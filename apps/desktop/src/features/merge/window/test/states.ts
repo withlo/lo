@@ -80,6 +80,7 @@ function offersOf(state: Omit<MergeState, 'offers'>): Offers {
       head,
       named: null,
       together: null,
+      commits: state.commits,
       ...said,
     },
   });
@@ -134,6 +135,7 @@ export function stateOf(change: Partial<MergeState> = {}): MergeState {
     stall: null,
     off: null,
     place: { kind: 'alone' },
+    commits: 'read',
     ...change,
   };
   return { ...state, offers: change.offers ?? offersOf(state) };

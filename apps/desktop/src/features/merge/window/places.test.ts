@@ -50,6 +50,7 @@ function state(change: Partial<MergeState> = {}): MergeState {
     stall: null,
     off: null,
     place: { kind: 'alone' },
+    commits: 'read',
     offers: NO_OFFERS,
     ...change,
   };

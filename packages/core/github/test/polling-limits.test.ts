@@ -72,7 +72,7 @@ test('a low rate limit doubles every interval', async () => {
       [220, 'GET /pulls/1 (since)'],
       [220, 'PullRequestCheck'],
       [240, 'GET /pulls/2 (since)'],
-      [240, 'GET /pulls?state=open&per_page=100 (etag)'],
+      [240, 'StackNeighbours'],
     ),
   );
 });
@@ -139,7 +139,7 @@ test('a used up rate limit pauses polling until the reset', async () => {
       // Its details are older than 5 minutes.
       [600, 'PullRequest'],
       [600, 'GET /pulls/2 (since)'],
-      [600, 'GET /pulls?state=open&per_page=100 (etag)'],
+      [600, 'StackNeighbours'],
       [620, 'GET /pulls/1 (since)'],
       [620, 'PullRequestCheck'],
     ),
@@ -231,7 +231,7 @@ test('an open only limit with nothing open wakes at the reset', async () => {
   expect(t.requests()).toEqual(
     log(
       [3600, 'GET /pulls/2 (since)'],
-      [3600, 'GET /pulls?state=open&per_page=100 (etag)'],
+      [3600, 'StackNeighbours'],
       // Half an hour since the rulesets were read.
       [3600, 'TrunkRules'],
       [3600, 'GET /pulls/1 (since)'],
@@ -263,7 +263,7 @@ test('a secondary limit waits as long as github asks then backs off', async () =
   });
   t.requests();
   await t.runUntil(500);
-  const pullOne = t.requests().filter(([, what]) => !what.includes('/pulls?'));
+  const pullOne = t.requests().filter(([, what]) => what !== 'StackNeighbours');
   expect(pullOne).toEqual(
     log(
       // retry-after: 90.
@@ -311,10 +311,10 @@ test('requests refused together are one refusal, then go one at a time, what the
   expect(t.requests()).toEqual([
     [61, 'GET /pulls/1'],
     [62, 'PullRequestCheck'],
-    [63, 'GET /pulls?state=open&per_page=100'],
+    [63, 'StackNeighbours'],
     [64, 'PullRequest'],
-    [65, 'OpenPullRequests'],
-    [66, 'TrunkRules'],
+    [65, 'TrunkRules'],
+    [66, 'StackNeighbours'],
   ]);
   // Ten minutes after the pause, several go at once again.
   await t.runUntil(700);
@@ -542,7 +542,6 @@ test('offline it backs off and answers from the cache with its age', async () =>
   await t.runUntil(900);
   expect(t.requests()).toEqual(
     log(
-      [0, 'GET /pulls?state=open&per_page=100'],
       ...[0, 20, 60, 140, 300, 600, 900].flatMap((secs): Logged[] => [
         [secs, 'GET /pulls/1'],
         [secs, 'PullRequestCheck'],
@@ -559,8 +558,7 @@ test('offline it backs off and answers from the cache with its age', async () =>
       [1200, 'GET /pulls/1'],
       [1200, 'PullRequestCheck'],
       [1200, 'PullRequest'],
-      [1200, 'GET /pulls?state=open&per_page=100'],
-      [1200, 'OpenPullRequests'],
+      [1200, 'StackNeighbours'],
       [1200, 'TrunkRules'],
     ),
   );
@@ -681,8 +679,8 @@ test('opening a pr while offline tries at once', async () => {
       [70, 'PullRequestCheck'],
       [70, 'PullRequest'],
       [70, 'GET /pulls/1'],
-      [70, 'GET /pulls?state=open&per_page=100'],
-      [70, 'OpenPullRequests'],
+      [70, 'StackNeighbours'],
+      [70, 'StackNeighbours'],
       [70, 'TrunkRules'],
     ),
   );
@@ -837,7 +835,7 @@ test('a refused token signs the account out until it signs in again', async () =
       [300, 'PullRequestCheck'],
       // Its details are older than 5 minutes.
       [300, 'PullRequest'],
-      [300, 'GET /pulls?state=open&per_page=100 (etag)'],
+      [300, 'StackNeighbours'],
     ),
   );
   expect(t.http.seen.at(-1)?.headers.get('authorization')).toBe('token gho_NEW');
@@ -870,8 +868,7 @@ test('a token that cant be read is tried again', async () => {
       [20, 'GET /pulls/1'],
       [20, 'PullRequestCheck'],
       [20, 'PullRequest'],
-      [20, 'GET /pulls?state=open&per_page=100'],
-      [20, 'OpenPullRequests'],
+      [20, 'StackNeighbours'],
       [20, 'TrunkRules'],
     ),
   );

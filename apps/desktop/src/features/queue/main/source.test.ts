@@ -1,8 +1,8 @@
-// Where a merge queue's tab reads from: the account's poller, whose word of the repository's open
-// pull requests and rulesets the tab follows from the start; and whether they're to come, which
-// takes a pull request's tab of the repository that acts as the account.
+// Where a merge queue's tab reads from: the account's poller, whose word of the repository's rulesets
+// the tab follows from the start; and whether they're to come, which takes a pull request's tab of
+// the repository that acts as the account.
 
-import { RepoRef, type OpenPullRequestList, type PollEvent } from '@lo/github';
+import { noTrunkRules, RepoRef, type PollEvent, type TrunkRuleList } from '@lo/github';
 import { describe, expect, it } from 'vitest';
 
 import type { QueueTab, Tab } from '../../tab/contract.ts';
@@ -18,25 +18,16 @@ const TAB: QueueTab = {
   login: 'rozed-bot',
 };
 const E2E = new RepoRef('rozed-dev', 'e2e');
-const LIST: OpenPullRequestList = {
-  pullRequests: [],
-  totalCount: 0,
-  truncated: false,
-  defaultBranch: 'main',
-  merged: [],
-  lookups: [],
-  mergedTruncated: false,
-};
+const RULES = noTrunkRules();
 
 /** A source, with the account's poller, what it has of the repository, and the tabs open. */
 function made() {
   const listeners = new Set<(event: PollEvent) => void>();
-  const has: { list: OpenPullRequestList | undefined } = { list: undefined };
+  const has: { rules: TrunkRuleList | undefined } = { rules: undefined };
   const poller = {
     readOnce: () => Promise.reject(new Error('Nothing is read here.')),
-    openPullRequests: (repo: RepoRef) =>
-      repo.equals(E2E) && has.list ? { value: has.list, fetchedAt: 0 } : undefined,
-    trunkRules: () => undefined,
+    trunkRules: (repo: RepoRef) =>
+      repo.equals(E2E) && has.rules ? { value: has.rules, fetchedAt: 0 } : undefined,
     onEvent(listener: (event: PollEvent) => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -47,7 +38,6 @@ function made() {
   const source = sourceFor(
     {
       access: { poller: () => Promise.resolve(poller) },
-      stacks: { forest: () => undefined },
       tabs: {
         list: () => ({ tabs, active: 'q' }),
         pull: (id) => pulls.get(id),
@@ -66,21 +56,20 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 describe('a merge queue’s tab’s source', () => {
   it('has what the poller has before anything is read, and says as it changes', async () => {
     const { source, has, say, listeners } = made();
-    has.list = LIST;
+    has.rules = RULES;
     let changes = 0;
     const stop = source.follow(() => (changes += 1));
-    expect(source.repository().list).toBeUndefined();
+    expect(source.repository().rules).toBeUndefined();
     await settle();
-    expect(source.repository().list).toBe(LIST);
+    expect(source.repository().rules).toBe(RULES);
     expect(changes).toBe(1);
-    say({ kind: 'openPullRequests', repo: E2E, list: LIST });
     say({ kind: 'trunkRules', repo: E2E });
-    expect(changes).toBe(3);
+    expect(changes).toBe(2);
     say({ kind: 'trunkRules', repo: new RepoRef('rozed-dev', 'other') });
-    expect(changes).toBe(3);
+    expect(changes).toBe(2);
     // The account was removed.
     source.forget();
-    expect(source.repository().list).toBeUndefined();
+    expect(source.repository().rules).toBeUndefined();
     expect(listeners.size).toBe(0);
     stop();
   });

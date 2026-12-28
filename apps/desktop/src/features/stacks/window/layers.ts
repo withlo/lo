@@ -113,18 +113,23 @@ export function layersOf(view: StackView | undefined): readonly number[] {
 /** A pull request's layer alone, where it's in a stack and no other layer shows. */
 type Lone = NonNullable<Extract<StackView, { kind: 'none' }>['lone']>;
 
+/** Whether `lone` may be in a stack all the same, as far as Lo could read. */
+export function mayHaveMore({ notes }: Lone): boolean {
+  return notes.some(({ kind }) => kind === 'busy');
+}
+
 /** Why the tree of `lone` shows no other layer, as `]s` and `v` say it. */
 export function whyAlone({ notes }: Lone): string {
   for (const note of notes) {
     switch (note.kind) {
       case 'mergedFailed':
+      case 'busy':
         return note.text;
       case 'limited':
         return 'The other layers weren’t found';
       case 'lost':
         return 'The other layers can’t be found';
       case 'github':
-      case 'busy':
       case 'merged':
       case 'cycle':
       case 'start':
@@ -185,7 +190,7 @@ export function keyboardLayer(
  * The layer `by` steps from `number` in `view`, the stack it's in: the next one for `]s`, the one
  * before for `[s`. The walk doesn't go round: at either end, or without a stack, it says why not. One
  * whose overview names a stack (`named`) is in one, though its other layers can't be found, and one
- * whose stack couldn't be read may be.
+ * whose stack couldn't be read, or not all of it, may be.
  */
 export function stepFrom(
   view: StackView | undefined,
@@ -201,7 +206,10 @@ export function stepFrom(
       const { lone } = view;
       const failed = lone?.notes.some((note) => note.kind === 'mergedFailed') === true;
       return {
-        why: lone && (named || failed) ? whyAlone(lone) : `#${number} isn’t in a stack`,
+        why:
+          lone && (named || failed || mayHaveMore(lone))
+            ? whyAlone(lone)
+            : `#${number} isn’t in a stack`,
       };
     }
     case 'stack': {

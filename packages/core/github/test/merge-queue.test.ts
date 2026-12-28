@@ -22,6 +22,7 @@ import { GithubClient } from '../src/client.ts';
 import { Fields } from '../src/json.ts';
 import { openPullsFromHead } from '../src/merge.ts';
 import {
+  queueAround,
   queueLeftOut,
   queueRemoval,
   queueView,
@@ -356,6 +357,39 @@ test('a pull request github left out of those waiting may be one waiting to join
 
   const whole = await queueWaiting(client(replayFetch('queue_waiting_e2e')), E2E, BRANCH);
   expect(queueWaitingCutShort(whole)).toBe(false);
+});
+
+/** A queue's entry of pull request `number`, in a GitHub stack of `layers`, or in none. */
+function stackedEntry(number: number, layers?: readonly (readonly [number, string])[]): Json {
+  const nodes = layers?.map(([layer, state]) => ({ pullRequest: { number: layer, state } }));
+  const stackEntry = nodes ? { stack: { entries: { nodes } } } : null;
+  return { pullRequest: { number, stackEntry } };
+}
+
+test('what the queue view shows around the queue: its entries’ stacks, and the branches that may have one', async () => {
+  // GitHub lists a stack's layers bottom up, those that merged too.
+  const layers = [
+    [80, 'MERGED'],
+    [81, 'OPEN'],
+    [82, 'OPEN'],
+  ] as const;
+  const fetch = edited('app_queue', isOperation('QueueAround'), ({ response }) => {
+    const repository = object(object(object(response.body)['data'])['repository']);
+    // The queue was empty as it was recorded.
+    object(object(repository['mergeQueue'])['entries'])['nodes'] = [
+      stackedEntry(82, layers),
+      stackedEntry(90),
+      null,
+    ];
+  });
+  const read = await queueAround(client(fetch), E2E, BRANCH);
+  expect([...read.stacks]).toEqual([
+    [82, [81, 82]],
+    [90, []],
+  ]);
+  expect(read.defaultBranch).toBe('main');
+  expect(read.bases).toContain(BRANCH);
+  expect(new Set(read.bases).size).toBe(read.bases.length);
 });
 
 test('the open pull requests from a branch are the repositorys own, never a forks', async () => {
