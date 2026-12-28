@@ -54,6 +54,8 @@ const on = vi.hoisted(() => ({
   connection: { kind: 'live' },
   shown: 'a'.repeat(40),
   newer: null as string | null,
+  /** The head it's compared up to, where that isn't the one it shows. */
+  compared: undefined as string | undefined,
   header: { title: 'Rate limit by cost', state: 'open', base: { branch: 'main' } },
 }));
 
@@ -70,6 +72,7 @@ const NEWER = 'b'.repeat(40);
 vi.mock('../../revisions/window/shared.ts', async (original) => ({
   ...(await original<typeof RevisionsShared>()),
   revisionLabel: (_view: unknown, head: string) => (head.startsWith('b') ? 'r5' : 'r3'),
+  headOnScreen: () => on.compared ?? on.shown,
 }));
 
 /** The panel as a tab has it before it's opened. */
@@ -118,6 +121,7 @@ beforeEach(() => {
   kept = undefined;
   on.shown = HEAD;
   on.newer = null;
+  on.compared = undefined;
   bridge.calls.length = 0;
   merging.setState({
     jobs: new Map(),
@@ -580,6 +584,18 @@ it('shows the newer push from the panel, which then merges it', async () => {
   await later();
   expect(panel()?.textContent).toContain('r5 into main');
   expect(panel()?.querySelector('[role="alert"]')).toBeNull();
+  send();
+  await until(() => asked('merge.confirm').length === 1);
+});
+
+it('names the revision that’s compared, and merges it where it’s the newest', async () => {
+  on.newer = NEWER;
+  on.compared = NEWER;
+  await opened(stateOf({ head: NEWER }));
+  expect(panel()?.textContent).toContain('r5 into main');
+  expect(button('Show r5')).toBeUndefined();
+  expect(panel()?.querySelector('[role="alert"]')).toBeNull();
+  await later();
   send();
   await until(() => asked('merge.confirm').length === 1);
 });

@@ -24,7 +24,7 @@
 //
 // Nothing here calls Electron, so it runs under unit tests.
 
-import { GitError, type Oid, type TreeEntry } from '@lo/git';
+import { type ChangedEntry, GitError, type Oid, type TreeEntry } from '@lo/git';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import type { ServerLog, ServerState, Servers } from '../contract.ts';
@@ -36,7 +36,8 @@ import type { PoolView, Root, ServerPool } from './servers.ts';
 export interface ServingRepo {
   checkout(number: number, head: Oid): Promise<string>;
   hashCheckoutFile(checkout: string, path: Uint8Array): Promise<Oid | undefined>;
-  tree(rev: Oid): Promise<TreeEntry[]>;
+  tree(rev: Oid): Promise<readonly TreeEntry[]>;
+  changedEntries(from: Oid, to: Oid): Promise<readonly ChangedEntry[]>;
 }
 
 /** A view, as servers follow it. */
@@ -118,20 +119,22 @@ export function repoKey(repo: string): string {
 
 /** The adapters `adapters` names that read a file the pull request adds or changes on its new side. */
 export async function changedLanguages(
-  repo: Pick<ServingRepo, 'tree'>,
+  repo: Pick<ServingRepo, 'tree' | 'changedEntries'>,
   sides: { readonly new: Oid; readonly old: Oid | undefined },
   adapters: readonly Adapter[],
 ): Promise<Set<string>> {
   const wants = new Set<string>();
   if (adapters.length === 0) return wants;
-  const ours = await repo.tree(sides.new);
-  const theirs = sides.old === undefined ? [] : await repo.tree(sides.old);
-  const before = new Map(theirs.map((entry) => [entry.path.toString('latin1'), entry]));
-  for (const entry of ours) {
-    if (entry.mode !== 'regular' && entry.mode !== 'executable') continue;
-    const there = before.get(entry.path.toString('latin1'));
-    if (there?.oid === entry.oid && there.mode === entry.mode) continue;
-    const match = adapterFor(adapters, entry.path.toString('utf8'));
+  const files =
+    sides.old === undefined
+      ? await repo.tree(sides.new)
+      : (await repo.changedEntries(sides.old, sides.new)).map(({ path, newMode }) => ({
+          path,
+          mode: newMode,
+        }));
+  for (const { path, mode } of files) {
+    if (mode !== 'regular' && mode !== 'executable') continue;
+    const match = adapterFor(adapters, path.toString('utf8'));
     if (match) wants.add(match.adapter.id);
   }
   return wants;

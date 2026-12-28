@@ -196,17 +196,36 @@ describe('marking files viewed', { timeout: 10_000 }, () => {
     expect(marks.viewed(LOGIN, PULL)).toEqual([]);
   });
 
-  it('refuses to mark at a head Lo saved, until GitHub has said it’s still the newest, but clears', async () => {
-    const fetch = replayFetch('graphql_viewed_marks');
-    // Offline at first, the tab shows the head the poller's cache had, which a push may have passed.
-    const { tab, marks } = viewedTab(fetch, info({ provisional: true }));
+  it('asks GitHub for the newest head before it marks at one Lo saved, and refuses once a push has passed it', async () => {
+    const replay = replayFetch('graphql_viewed_marks');
+    let newest = HEAD;
+    const fetch = Object.assign(
+      (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        const { pathname } = new URL(new Request(input, init).url);
+        if (!pathname.endsWith('/pulls/2')) return replay(input, init);
+        const summary = {
+          number: 2,
+          title: 'A title',
+          state: 'open',
+          updated_at: '2026-11-11T14:00:00Z',
+          head: { ref: 'feature', sha: newest },
+          base: { ref: 'main', sha: 'b'.repeat(40) },
+        };
+        return Promise.resolve(Response.json(summary));
+      },
+      { seen: replay.seen },
+    );
+    const { tab, marks } = viewedTab(fetch, info({ saved: true }));
 
-    expect(await tab.markViewed(FILE, true, HEAD)).toEqual({ kind: 'moved', latest: HEAD });
-    expect(await writesSent(fetch.seen)).toEqual([]);
+    expect(await tab.markViewed(FILE, true, HEAD)).toEqual({ kind: 'done' });
+    expect(marks.viewed(LOGIN, PULL)).toEqual([{ path: FILE, head: HEAD }]);
+    newest = NEWER;
+    expect(await tab.markViewed(FILE, true, HEAD)).toEqual({ kind: 'moved', latest: NEWER });
+    expect(await writesSent(fetch.seen)).toEqual(['MarkFileAsViewed']);
 
-    marks.noteViewed(LOGIN, PULL, FILE, OLDER, Date.now());
+    // Clearing needs no head.
     expect(await tab.markViewed(FILE, false, HEAD)).toEqual({ kind: 'done' });
-    expect(await writesSent(fetch.seen)).toEqual(['UnmarkFileAsViewed']);
+    expect(await writesSent(fetch.seen)).toEqual(['MarkFileAsViewed', 'UnmarkFileAsViewed']);
     expect(marks.viewed(LOGIN, PULL)).toEqual([]);
   });
 

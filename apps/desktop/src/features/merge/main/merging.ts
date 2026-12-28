@@ -333,6 +333,8 @@ const COUNTED_IN = 30_000;
 
 /** Why a press that names what it no longer goes with doesn't go, where nothing says more. */
 const STATUS_CHANGED = 'The merge status has changed.';
+/** Why a press didn't go, for another revision than the one it was made on. */
+const REVISION_CHANGED = 'The revision has changed.';
 
 /** A merge Lo sent, as it follows it. */
 interface Sent {
@@ -754,7 +756,7 @@ function changed(was: MergePlan, now: MergePlan): string | undefined {
   if (was.kind !== now.kind) return FOLLOWS_CHANGED;
   if (was.base !== now.base) return `#${now.number}’s base branch is now ${now.base}.`;
   if (was.method !== now.method) return 'The merge method has changed.';
-  if (was.head !== now.head) return 'The revision has changed.';
+  if (was.head !== now.head) return REVISION_CHANGED;
   // What the confirmation listed, as Lo read it then: anything new or gone asks again.
   if (!sameNamed(was.named, now.named)) {
     return now.kind === 'override' ? BYPASS_CHANGED : 'What auto-merge waits for has changed.';
@@ -935,12 +937,29 @@ export class Merging {
     for (const [key, each] of this.#offered) {
       if (!this.#options.view(each.plan.id)) this.#offered.delete(key);
     }
+    const merge = offer('merge');
+    this.#pushedPast(view, pull, merge);
     return {
-      merge: offer('merge'),
+      merge,
       autoMerge: offer('autoMerge'),
       override: offer('override'),
       ship: offer('ship'),
     };
+  }
+
+  /**
+   * Ends a press held in `view` for `pull` as soon as it can't go any more, whatever it still reads:
+   * a newer push is known, as `merge` has it, or another revision is on screen.
+   */
+  #pushedPast(view: PullTabInfo, pull: PullRef, merge: Offering): void {
+    const held = this.#sent.get(pull.key);
+    if (!held?.end || held.plan.id !== view.id) return;
+    const { head } = held.plan;
+    if (merge.kind === 'old' && merge.shown === head) {
+      held.end({ kind: 'refused', refusal: newerPush(head, merge.newest) });
+    } else if ((this.#options.headOnScreen(view.id) ?? head) !== head) {
+      held.end({ kind: 'notSent', why: REVISION_CHANGED });
+    }
   }
 
   /**
@@ -965,6 +984,10 @@ export class Merging {
     const head = this.#options.headOnScreen(view.id) ?? '';
     if (!isFullSha(head)) return readingOn('tab');
     const { latest } = view;
+    // Compared up to a push its tab hears of next, it's the newest: GitHub had it last.
+    if (latest === view.shown && facts.pullRequest.head === head && latest !== head) {
+      return readingOn('tab');
+    }
     if (latest !== undefined && latest !== head) {
       return isFullSha(latest) ? { kind: 'old', shown: head, newest: latest } : readingOn('tab');
     }
@@ -1188,9 +1211,16 @@ export class Merging {
   /** Sends what `held` holds, `pressed`, if `found` is all it was shown to be; else says why not. */
   #decide(held: Sent, pressed: Offered, found: Found, over: () => void): void {
     const { plan, pull, poller } = pressed;
-    if (!this.#options.view(plan.id)) {
+    const view = this.#options.view(plan.id);
+    if (!view) {
       held.end?.({ kind: 'notSent', why: 'Its tab closed first.' });
       return;
+    }
+    // Its tab hears of the push at once too, and shows it as soon as it's asked to.
+    if (found.kind === 'old' && view.latest !== found.newest) {
+      poller.changed(pull).catch((error: unknown) => {
+        this.#options.log(`${pull.toString()}: ${describe(error)}`);
+      });
     }
     // By what was just read, whatever read its tab keeps: that may be from before the head on screen.
     const cant =

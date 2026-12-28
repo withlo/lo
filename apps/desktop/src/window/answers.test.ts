@@ -49,6 +49,17 @@ describe('an answer', () => {
     expect(answers.take(onWay())).toEqual(new Set());
   });
 
+  test('holds what it was asked of by the name main gives that since', () => {
+    const answers = new Answers();
+    const asked = answers.ask('T1');
+    answers.take(onWay('T1'));
+    answers.moved('T1', 'T2');
+    expect(answers.take(onWay('T2'))).toEqual(new Set());
+    expect(answers.answered(asked, true)).toBe(true);
+    expect(answers.take(onWay('T2'))).toEqual(new Set(['T2']));
+    expect(answers.take(onWay())).toEqual(new Set());
+  });
+
   test('each key is held alone', () => {
     const answers = new Answers();
     const first = answers.ask('T1');

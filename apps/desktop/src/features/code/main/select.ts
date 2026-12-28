@@ -9,17 +9,16 @@ import { setImmediate as breathe } from 'node:timers/promises';
 import type { Oid, TreeEntry } from '@lo/git';
 import { taggedLanguageOfPath } from '@lo/syntax';
 
-import { FILE_BYTES, TREE_FILES } from '../jobs.ts';
+import { TREE_FILES } from '../jobs.ts';
 
 /** The longest path the index keeps, in bytes: a longer one is never a key. */
 export const PATH_BYTES = 1024;
 
-/** A file the index may read: its path, blob, the language it's read as, and its size if known. */
+/** A file the index may read: its path, blob, and the language it's read as. */
 export interface Candidate {
   readonly path: string;
   readonly oid: Oid;
   readonly language: string;
-  readonly size: number | undefined;
 }
 
 const strict = new TextDecoder('utf-8', { fatal: true });
@@ -49,49 +48,20 @@ function pathText(path: Uint8Array): string | undefined {
 
 /**
  * The files of a tree's listing the index may read: a file in a language with tags and not a
- * lockfile, under a path that's UTF-8 and at most {@link PATH_BYTES}, and not known to be larger
- * than 1 MB. Symlinks and submodules aren't files.
+ * lockfile, under a path that's UTF-8 and at most {@link PATH_BYTES}. Symlinks and submodules
+ * aren't files. One larger than 1 MB is left out once it's downloaded, when its size is known.
  */
 export async function candidates(entries: readonly TreeEntry[]): Promise<Candidate[]> {
   const found: Candidate[] = [];
   await inStretches(entries, (entry) => {
     if (entry.mode !== 'regular' && entry.mode !== 'executable') return;
-    if (entry.size !== undefined && entry.size > FILE_BYTES) return;
     const path = pathText(entry.path);
     if (path === undefined) return;
     const language = taggedLanguageOfPath(path);
     if (language === undefined) return;
-    found.push({ path, oid: entry.oid, language, size: entry.size });
+    found.push({ path, oid: entry.oid, language });
   });
   return found;
-}
-
-/** An entry's path by its bytes, which say which path is which. */
-const byBytes = (entry: TreeEntry) => entry.path.toString('latin1');
-
-/**
- * The paths that differ between two trees' listings, as text: a file added, removed, or with
- * another blob or mode. With no other side, every path of `ours`.
- */
-export async function changedPaths(
-  ours: readonly TreeEntry[],
-  theirs: readonly TreeEntry[] | undefined,
-): Promise<Set<string>> {
-  const changed = new Set<string>();
-  const add = (entry: TreeEntry) => changed.add(entry.path.toString('utf8'));
-  if (!theirs) {
-    await inStretches(ours, add);
-    return changed;
-  }
-  const other = new Map<string, TreeEntry>();
-  await inStretches(theirs, (entry) => other.set(byBytes(entry), entry));
-  await inStretches(ours, (entry) => {
-    const there = other.get(byBytes(entry));
-    other.delete(byBytes(entry));
-    if (!there || there.oid !== entry.oid || there.mode !== entry.mode) add(entry);
-  });
-  await inStretches(other.values(), add);
-  return changed;
 }
 
 /** The folder a path is in, `""` at the root. */

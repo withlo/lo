@@ -293,19 +293,35 @@ export function compareAgain(
   return compareTo(tab, compared);
 }
 
+/** The head on screen in tab `tab`, as main takes it: what it compares up to, or the head it shows. */
+export function headOnScreen(tab: string): string | undefined {
+  return views.get(tab)?.comparison?.to ?? pullOf(tab)?.shown ?? undefined;
+}
+
+/** Whether revision `head` was pushed after the one tab `tab` shows, as one it doesn't know yet was. */
+function pushedSince(tab: string, head: string): boolean {
+  const heads = views.get(tab)?.revisions.map((each) => each.head) ?? [];
+  const at = heads.indexOf(head);
+  return at === -1 || at > heads.indexOf(pullOf(tab)?.shown ?? '');
+}
+
 /**
  * Shows revision `head` of tab `tab`'s pull request, as "Show r5" does: a newer push by loading it, as
- * the tab's own banner does, so it's the revision on screen for everything the reader does next. What
- * was compared up to the one before goes on up to it; any other comparison gives way to `head`, whole.
- * With `from`, it's compared with that revision, to show what the push changed.
+ * the tab's own banner does, so it's the revision on screen for everything the reader does next, though
+ * the tab hasn't heard of it yet. What was compared up to the one before goes on up to it; any other
+ * comparison gives way to it, whole. With `from`, it's compared with that revision, to show what the
+ * push changed. One pushed again since gives way to the newest.
  */
 export async function showRevision(tab: string, head: string, from?: string): Promise<void> {
   const pull = pullOf(tab);
+  const asks = head.toLowerCase();
   const to = (comparisonComing(tab) ?? comparedIn(views.get(tab)))?.to;
-  if (pull?.newer?.toLowerCase() === head.toLowerCase()) {
-    await client(tabContract).reload({ id: tab });
-    const follows = to === undefined || to === pull.shown || to === head;
+  const loads = pushedSince(tab, asks);
+  const newest = (loads ? pull?.newer : undefined) ?? asks;
+  if (loads) {
+    await client(tabContract).reload({ id: tab, head: newest });
+    const follows = to === undefined || to === pull?.shown || to === newest;
     if (from === undefined && follows) return;
   }
-  await main().compare({ id: tab, from: from ?? null, to: head });
+  await main().compare({ id: tab, from: from ?? null, to: newest });
 }
