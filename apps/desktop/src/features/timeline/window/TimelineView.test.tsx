@@ -550,6 +550,11 @@ function held(status: ThreadsView['status'], rows: ThreadRow[] = []): ThreadsVie
   return { id: VIEW, status, threads: rows, missing: 0, compared: null, problem: null };
 }
 
+/** What was opened in the browser. */
+function went() {
+  return bridge.calls.filter(([channel]) => channel === 'tab.openExternal');
+}
+
 test('a key on a row scrolled out of sight brings it back, whole, and the next press acts on it', async () => {
   const registry = createRegistry(feature.commands, 'mac');
   onTestFinished(holdRegistry(registry));
@@ -563,7 +568,6 @@ test('a key on a row scrolled out of sight brings it back, whole, and the next p
   Object.defineProperty(pane, 'scrollHeight', { value: 600 });
   const press = () =>
     registry.run('timeline.openOnGithub', scopeTarget(findScope(pane)), undefined, true);
-  const went = () => bridge.calls.filter(([channel]) => channel === 'tab.openExternal');
   const row = host.querySelector('[data-key="c3"]')!;
   const draw = (y: number) => {
     row.getBoundingClientRect = () => DOMRect.fromRect({ y, width: 700, height: 100 });

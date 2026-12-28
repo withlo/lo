@@ -118,12 +118,12 @@ test('each key on a row of the timeline acts on one in sight, or brings it there
   const inList = onRows.filter(({ when }) => listOf(when?.scope).includes('timeline'));
   expect(inList).not.toHaveLength(0);
   for (const command of inList) {
-    expect(onRow(command), command.id).toEqual(['brings the row', 'acts']);
+    expect([command.id, ...onRow(command)]).toEqual([command.id, 'brings the row', 'acts']);
   }
   // One that holds there and isn't about the row, as `m`, has nothing to bring back.
   const anywhere = onRows.filter(({ when }) => listOf(when?.scope).length === 0);
   expect(anywhere).not.toHaveLength(0);
   for (const command of anywhere) {
-    expect(onRow(command), command.id).toEqual(['acts', 'acts']);
+    expect([command.id, ...onRow(command)]).toEqual([command.id, 'acts', 'acts']);
   }
 });
