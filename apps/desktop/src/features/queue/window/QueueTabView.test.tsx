@@ -5,7 +5,7 @@
 // GitHub left part of it out; each row's `⋯`, what's at work in its place, and what went wrong
 // under it; and the status bar's hints, which run what they name.
 
-import { holdRegistry, menuSections, type Registry } from '@lo/ui/commands';
+import { findScope, holdRegistry, menuSections, scopeTarget, type Registry } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -596,6 +596,31 @@ describe('a row’s actions', () => {
     act(() => buttonOf(host.querySelector('[role="grid"]'), 'Try again')?.click());
     await until(() => calls('queue.autoMergeOff').length === 2);
     await until(() => host.querySelector('[role="alert"]') === null);
+  });
+
+  it('run by a key on a row scrolled out of sight, bring it back, and the next runs', async () => {
+    act(() => showQueue(stateOf(QUEUE)));
+    const host = render();
+    act(() => focusedRows.set(TAB.id, 'queued-152'));
+    const row = host.querySelector<HTMLElement>('[data-key="queued-152"]')!;
+    const pane = row.closest<HTMLElement>('.overflow-auto')!;
+    pane.style.overflowY = 'auto';
+    Object.defineProperty(pane, 'clientHeight', { value: 400 });
+    Object.defineProperty(pane, 'scrollHeight', { value: 900 });
+    pane.scrollTop = 300;
+    pane.getBoundingClientRect = () => DOMRect.fromRect({ y: 0, width: 700, height: 400 });
+    row.getBoundingClientRect = () =>
+      DOMRect.fromRect({ y: 100 - pane.scrollTop, width: 700, height: 40 });
+    Reflect.set(row, 'getClientRects', () => [row.getBoundingClientRect()]);
+    const press = () => {
+      act(() => void registry.run('queue.open', scopeTarget(findScope(row)), undefined, true));
+    };
+    press();
+    expect(pane.scrollTop).toBe(100);
+    expect(calls('queue.open')).toEqual([]);
+    press();
+    await until(() => calls('queue.open').length === 1);
+    expect(calls('queue.open')).toEqual([{ id: 'q', number: 152 }]);
   });
 
   it('opens a row’s pull request on a double click', async () => {

@@ -754,7 +754,7 @@ function Rows({
   useLayoutEffect(() => (shown ? setDrawn(drawn) : undefined), [shown, drawn]);
   useEffect(() => {
     const own = root.current;
-    return own ? setScopeSource(own, { target: () => keyTarget(drawn, own) }) : undefined;
+    return own ? setScopeSource(own, { target: () => keyTarget(drawn) }) : undefined;
   }, [drawn]);
   const leave = useCallback(() => list.current?.focus({ preventScroll: true }), []);
   // The same for as long as it's drawn, so a row is drawn again only as it changes.

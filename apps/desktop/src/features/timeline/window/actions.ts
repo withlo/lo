@@ -4,7 +4,7 @@
 // on. A review and each thread under it show in the diff, and with code beside, the diff follows the
 // one the keyboard is on.
 
-import { inSight, reveal, type RevealOptions } from '@lo/ui';
+import { bringBack, reveal, type RevealOptions } from '@lo/ui';
 import type { RowTarget, Target } from '@lo/ui/commands';
 
 import { notify, refuse } from '../../../window/commands/notices.tsx';
@@ -115,21 +115,17 @@ export function rowTarget(timeline: DrawnTimeline): Target {
   return row === undefined ? { kind: 'none' } : { kind: 'row', row: row.key };
 }
 
-/** How tall a line of a row's text is, in pixels, by which half of one is told to be in sight. */
-const LINE = 20;
-
 /**
- * What a key in `timeline` acts on, `pane` being what scrolls it: the row the keyboard is on, saying
- * what brings that back where it's scrolled out of sight.
+ * What a key in `timeline` acts on: the row the keyboard is on, saying what brings that back where
+ * it's scrolled out of sight.
  */
-export function keyTarget(timeline: DrawnTimeline, pane: Element): Target {
+export function keyTarget(timeline: DrawnTimeline): Target {
   const target = rowTarget(timeline);
-  if (target.kind !== 'row') return target;
-  const row = rowElement(timeline.list(), target.row);
   // One a key has just gone to is on its way, and a key typed on after it acts there.
-  if (!row || coming === target.row || inSight(row, pane.getBoundingClientRect(), LINE))
-    return target;
-  return { ...target, away: { line: () => reveal(row, { land: true }) } };
+  if (target.kind !== 'row' || coming === target.row) return target;
+  const row = rowElement(timeline.list(), target.row);
+  const line = row && bringBack(row);
+  return line ? { ...target, away: { line } } : target;
 }
 
 /** The row `target` names in the timeline on screen, or why there's none. */

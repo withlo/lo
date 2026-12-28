@@ -245,7 +245,7 @@ export {
 } from './motion.ts';
 export { reveal, scrollPane, type RevealBlock, type RevealOptions } from './reveal.ts';
 export { isSelected } from './selection.ts';
-export { inSight } from './sight.ts';
+export { bringBack } from './sight.ts';
 export { keepEnd, scrollWithEnd } from './ends.ts';
 export { Steps, type StepItem, type StepsProps, type StepState } from './Steps.tsx';
 export { Mark, type MarkProps } from './Mark.tsx';
@@ -281,6 +281,7 @@ export {
   FileMarks,
   FileTree,
   FileTreePanel,
+  isRowOnScreen,
   ROW_HEIGHT,
   type FileTreeChange,
   type FileTreeFile,

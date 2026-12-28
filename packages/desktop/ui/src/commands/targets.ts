@@ -99,6 +99,8 @@ export interface NoteTarget {
 export interface FileTarget {
   kind: 'file';
   file: string;
+  /** From a key on its own row, as the file tree's, the row is out of sight: its `line` brings it back. */
+  away?: Away;
 }
 
 /**
@@ -127,7 +129,7 @@ export interface ThreadTarget {
   collapsed?: boolean;
   /** The comment of it the keyboard's ring is on, as in a thread's popover: what `i` edits. */
   comment?: string;
-  /** From a key in its popover, it's out of sight. */
+  /** From a key in its popover, or on its row in the threads panel, it's out of sight. */
   away?: Away;
 }
 
@@ -333,6 +335,7 @@ export function isOn(target: Target, kind: TargetKind | 'card'): boolean {
 export function awayOf(target: Target): Away | undefined {
   return target.kind === 'line' ||
     target.kind === 'header' ||
+    target.kind === 'file' ||
     target.kind === 'thread' ||
     target.kind === 'row'
     ? target.away
@@ -345,12 +348,12 @@ const AT_LINE: readonly TargetKind[] = ['line', 'header', 'thread', 'draft', 'no
 /**
  * What brings back what a key acts on at `target`, by its `kind`, while that's out of sight: the
  * thread there, or else the line, header or row itself. Nothing while it's in sight, or for what has
- * no one place on screen, as a file.
+ * no one place on screen, as the file a line is in.
  */
 export function hiddenOf(target: Target, kind: TargetKind): (() => void) | undefined {
   const away = awayOf(target);
   if (kind === 'thread' && fit(['thread'], target)) return away?.thread;
-  return AT_LINE.includes(kind) ? away?.line : undefined;
+  return kind === target.kind || AT_LINE.includes(kind) ? away?.line : undefined;
 }
 
 function isOneOf<K extends TargetKind>(target: Target, kinds: readonly K[]): target is TargetOf<K> {
