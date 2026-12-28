@@ -36,7 +36,6 @@ import {
   type BoxState,
   discardable,
   linesChange,
-  onTaken,
   pullIn,
   replacedOf,
   send,
@@ -194,8 +193,6 @@ export function useFrom(view: string, as?: string): CommentBoxHead['account'] {
 function Head({ box, composer }: { box: Box; composer: Composer }): ReactNode {
   const state = useBox(box);
   const linesMenu = useMenuTarget({ kind: 'lines', box: box.id });
-  // Main says again which lines take a comment each time where the diff starts changes.
-  const changes = useSyncExternalStore(onTaken, () => linesChange(box.id));
   const account = useFrom(box.view, box.login);
   const { place } = state;
   // The pull request's own box, at the timeline's end, is always there.
@@ -214,7 +211,7 @@ function Head({ box, composer }: { box: Box; composer: Composer }): ReactNode {
         account,
         close: closes ? { keys: boxKeys('close'), onClick: () => composer.leave() } : undefined,
         // On a new comment's lines, the words are a button whose menu changes them.
-        lines: changes ? { menu: linesMenu } : undefined,
+        lines: linesChange(box.id) ? { menu: linesMenu } : undefined,
       }}
     />
   );
