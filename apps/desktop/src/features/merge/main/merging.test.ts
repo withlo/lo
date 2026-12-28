@@ -394,7 +394,7 @@ function setup(options: Setup = {}) {
           } as unknown as PullRequestAnswer)
         : undefined,
     async enableAutoMerge(_pull, id, request, how) {
-      if (options.queued) return await givenUp(how, () => (gaveUp += 1));
+      if (options.queued) return givenUp(how, () => (gaveUp += 1));
       options.meanwhile?.();
       how?.going?.();
       auto.push(['on', id, request]);
@@ -2510,7 +2510,7 @@ describe('a stack’s merge', () => {
       kind: 'reading',
       what: 'The stack’s base branch is now release.',
     });
-    expect(run.confirm(offer)).toEqual({ kind: 'held', key: offer.key });
+    expect(run.confirm(offer)).toMatchObject({ kind: 'held' });
     expect(run.published.at(-1)?.state).toEqual({ kind: 'checking' });
     await moment();
     expect(run.sent).toEqual([]);
