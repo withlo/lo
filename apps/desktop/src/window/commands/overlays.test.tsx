@@ -16,6 +16,7 @@ import {
 } from './overlays.tsx';
 import { applyKeymapFile } from './keymap.ts';
 import { createRegistry, registry, setMiddle } from './registry.ts';
+import { countUse, startUses } from './uses.ts';
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
@@ -25,6 +26,7 @@ let root: Root | undefined;
 
 beforeEach(() => {
   createRegistry(keys.commands, 'mac');
+  startUses({}, () => undefined);
   const page = document.createElement('div');
   page.id = 'root';
   page.className = 'lo-app';
@@ -203,6 +205,15 @@ describe('keyboard shortcuts’ button for the keymap file', () => {
   });
 });
 
+/** The palette's headings, each with the first command under it. */
+function headed(): (string | null | undefined)[][] {
+  const palette = dialog('Command palette');
+  return [...(palette?.querySelectorAll('[role="group"]') ?? [])].map((group) => [
+    document.getElementById(group.getAttribute('aria-labelledby') ?? '')?.textContent,
+    group.querySelector('[role="option"]')?.textContent,
+  ]);
+}
+
 describe('the palette', () => {
   it('lists the commands for what had focus, and runs one with ⏎ once it has closed', async () => {
     act(() => togglePalette());
@@ -217,6 +228,25 @@ describe('the palette', () => {
     });
     await vi.waitFor(() => expect(dialog('Keyboard shortcuts')).toBeDefined());
     expect(dialog('Command palette')).toBeUndefined();
+  });
+
+  it('lists the commands it has run most under a heading of their own, and has each run kept', async () => {
+    const kept = vi.fn<(id: string) => void>();
+    startUses({ 'keys.menu': 1 }, kept);
+    act(() => openPalette());
+    expect(headed()[0]).toEqual(['Most used', expect.stringContaining('Show right-click menu')]);
+    const input = dialog('Command palette')?.querySelector('input');
+    for (let run = 0; run < 2; run++) countUse('keys.help');
+    type(input!, 'keyboard');
+    act(() => {
+      input?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await vi.waitFor(() => expect(dialog('Keyboard shortcuts')).toBeDefined());
+    expect(kept.mock.calls).toEqual([['keys.help'], ['keys.help'], ['keys.help']]);
+    act(() => closeOverlay(() => openPalette()));
+    await vi.waitFor(() =>
+      expect(headed()[0]).toEqual(['Most used', expect.stringContaining('Keyboard shortcuts')]),
+    );
   });
 
   it('leaves Go to view out with focus already where the middle view puts it, and nothing open', () => {

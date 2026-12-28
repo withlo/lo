@@ -1808,6 +1808,10 @@ Copying is always `y` plus a letter; there's no single-key `y`. `⌃o` returns f
 took you: from the code back to the overview block, from a definition or the other end of moved code
 back to the diff.
 
+The command palette lists the commands for what you're in first, the ones you've run from it most at
+the top, then the five others you've run most, then the rest by group. Once you type, the best match
+is first.
+
 `gh` turns inline type hints on for the whole window only when the code on screen gets some back;
 otherwise it says why, as on a repo Lo runs no language server for, and leaves them off. Once
 they're on, each view shows its server's hints where it has them and none, quietly, where it
