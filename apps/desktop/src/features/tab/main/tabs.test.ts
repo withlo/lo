@@ -150,11 +150,11 @@ describe('closing a tab', () => {
     const { tabs, heard } = tabsOn(database());
     tabs.open(fd);
     tabs.close();
-    expect(tabs.list()).toEqual({ tabs: [RECENT], active: 'recent' });
+    expect(tabs.list()).toEqual({ tabs: [RECENT], active: 'recent', closed: true });
     heard.length = 0;
     tabs.close();
     tabs.close('recent');
-    expect(tabs.list()).toEqual({ tabs: [RECENT], active: 'recent' });
+    expect(tabs.list()).toEqual({ tabs: [RECENT], active: 'recent', closed: true });
     expect(heard).toEqual([]);
   });
 
@@ -162,6 +162,76 @@ describe('closing a tab', () => {
     const { tabs, heard } = three();
     tabs.close('gone');
     expect(heard).toEqual([]);
+  });
+});
+
+describe('reopening a closed tab', () => {
+  it('brings the last one closed back at its place, and then the one before it', () => {
+    const { tabs, heard } = three();
+    tabs.describe('t2', { title: 'Theme the pager', state: 'draft' });
+    tabs.close('t2');
+    tabs.close('t1');
+    expect(tabs.list().closed).toBe(true);
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['*fd#2212', 'lo#1']);
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['fd#2212', '*bat#7', 'lo#1']);
+    // With what GitHub said of it, by an id of its own, and nothing left to reopen.
+    expect(tabs.list().tabs[1]).toEqual({
+      ...bat,
+      id: 't5',
+      title: 'Theme the pager',
+      state: 'draft',
+    });
+    expect(tabs.list().closed).toBeUndefined();
+    heard.length = 0;
+    tabs.reopen();
+    expect(heard).toEqual([]);
+  });
+
+  it('passes over one that’s open again, by any name', () => {
+    const { tabs } = three();
+    tabs.remember('t1', { repository: 'sharkdp/fd-find' });
+    tabs.close('t2');
+    tabs.close('t1');
+    tabs.open({ ...fd, repo: 'fd-find' });
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['lo#1', '*bat#7', 'fd-find#2212']);
+    expect(tabs.list().closed).toBeUndefined();
+  });
+
+  it('is at the layer it showed, without its stack or a run, which are found again', () => {
+    const { tabs } = three();
+    tabs.setLayers('t1', { layers: [2212, 2213], root: 'main' });
+    tabs.layer('t1', 2213);
+    tabs.openRun('t1:2213', { layers: [2212, 2213], start: 'a'.repeat(40) });
+    tabs.close('t1');
+    tabs.reopen();
+    expect(tabs.list().tabs[0]).toEqual({ ...fd, id: 't4', layer: 2213, layers: [2213] });
+  });
+
+  it('acts as the account its repository’s open tabs act as by then', () => {
+    const { tabs } = tabsOn(database());
+    tabs.open(fd, { login: 'ada' });
+    tabs.open({ ...fd, number: 1 }, { login: 'ada' });
+    tabs.open(queue('main', 'ada'));
+    tabs.close('t1');
+    tabs.close('t3');
+    tabs.actAs('tess', [new RepoRef('sharkdp', 'fd')]);
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['fd#1', '*fd queue main as tess']);
+    tabs.reopen();
+    expect(tabs.kept(tabs.list().active).login).toBe('tess');
+  });
+
+  it('keeps the last 25', () => {
+    const { tabs } = tabsOn(database());
+    for (let number = 1; number <= 27; number++) {
+      tabs.open({ ...fd, number });
+      tabs.close();
+    }
+    for (let count = 0; count < 30; count++) tabs.reopen();
+    expect(tabs.list().tabs).toHaveLength(25);
   });
 });
 
@@ -396,7 +466,8 @@ describe('restoring the tabs', () => {
     before.close('t3');
 
     const after = tabsOn(on).tabs;
-    expect(after.list()).toEqual(before.list());
+    // But for what was closed, which only the Lo it was closed in opens again.
+    expect({ ...after.list(), closed: true }).toEqual(before.list());
     expect(names(after.list())).toEqual(['lo#1', 'fd#2212', '*settings']);
     // Opening again finds what came back.
     expect(after.open({ kind: 'settings' })).toBe('t2');

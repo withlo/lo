@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The open box as drawn: a button under its field goes with what it acted on, and the field keeps
-// focus, so typing and `⏎` go on working in it.
+// The open box as drawn: its rows, what it says without any, and its buttons, each of which goes
+// with what it acted on while the field keeps focus, so typing and `⏎` go on working in it.
 
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -17,10 +17,11 @@ import {
 
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
-import type { Preview } from '../contract.ts';
+import type { FoundPull, Preview, RecentPull } from '../contract.ts';
 import { boxClosed, closeBox, openBox } from './box.ts';
 import open from './index.ts';
 import { OpenBox } from './OpenBox.tsx';
+import { recentStore } from './rows.ts';
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
@@ -28,6 +29,19 @@ beforeAll(() => {
 
 const ISSUE = 'https://github.com/rozed-dev/e2e/issues/12';
 const issue: Preview = { kind: 'web', url: ISSUE, github: true, page: 'issue', secure: true };
+
+/** Pull request `number` of rozed-dev/e2e, as GitHub's search finds it. */
+function found(number: number, title: string): FoundPull {
+  return { owner: 'rozed-dev', repo: 'e2e', number, title, state: 'merged', author: 'octocat' };
+}
+
+const lately: RecentPull = {
+  ...found(80, 'Retry with backoff'),
+  state: 'open',
+  viewed: { viewed: 2, files: 7 },
+  login: 'rozed-bot',
+  openedAt: 0,
+};
 
 /** What the window's bridge answers, which each test sets: the feature's client keeps one bridge. */
 const answers: Record<string, (input: unknown) => unknown> = {};
@@ -39,12 +53,15 @@ let frame: MockInstance<typeof window.requestAnimationFrame> | undefined;
 beforeEach(() => {
   frame = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(0);
   createRegistry(open.commands, 'mac');
+  answers['open.clipboard'] = () => null;
+  answers['open.recent'] = () => [lately];
 });
 
 afterEach(() => {
   act(() => {
     closeBox();
     boxClosed();
+    recentStore.setState({ rows: undefined });
   });
   frame?.mockRestore();
   for (const channel of Object.keys(answers)) Reflect.deleteProperty(answers, channel);
@@ -54,7 +71,7 @@ afterEach(() => {
 /** Lets the bridge's answers, and what waits on them, run. */
 async function settle(): Promise<void> {
   await act(async () => {
-    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    for (let turn = 0; turn < 20; turn++) await Promise.resolve();
   });
 }
 
@@ -83,6 +100,44 @@ async function press(label: string): Promise<void> {
   act(() => found.click());
   await settle();
 }
+
+/** What each row of the box says. */
+function rows(): (string | null)[] {
+  return [...document.querySelectorAll('[role="option"]')].map((row) => row.textContent);
+}
+
+describe('the open box’s rows', () => {
+  it('are the pull requests Lo knows, and then those GitHub’s search finds for words', async () => {
+    await render('');
+    expect(rows()).toEqual(['e2e #80Retry with backoffoctocat2 / 7']);
+    // Its icon says how it stands, and the foot what `⏎` does on it.
+    expect(document.querySelector('[role="option"] [aria-label="Open"]')).not.toBeNull();
+    expect(document.body.textContent).toContain('Open #80');
+
+    answers['open.search'] = () => ({ pulls: [found(5, 'Retry on 502')], failed: null });
+    act(() => openBox('retry'));
+    expect(document.body.textContent).toContain('Searching GitHub…');
+    await settle();
+    expect(rows()).toEqual(['e2e #80Retry with backoffoctocat2 / 7', 'e2e #5Retry on 502octocat']);
+    expect(document.body.textContent).toContain('On GitHub');
+    expect(document.body.textContent).not.toContain('Searching GitHub…');
+  });
+
+  it('give way to what happened when there are none: no match, or a search that failed', async () => {
+    answers['open.search'] = () => ({ pulls: [], failed: null });
+    await render('parser');
+    expect(rows()).toEqual([]);
+    expect(document.body.textContent).toContain('No pull requests match “parser”');
+
+    answers['open.search'] = () => ({ pulls: [], failed: { cause: { kind: 'github' } } });
+    act(() => openBox('lexer'));
+    await settle();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      'Couldn’t search GitHub',
+    );
+    expect(document.body.textContent).not.toContain('No pull requests match');
+  });
+});
 
 describe('the open box’s buttons', () => {
   it('give the field focus back as the link note’s button goes', async () => {

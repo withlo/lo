@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { explain } from '../../../window/explain.ts';
-import { blockedWords } from './words.ts';
+import type { Blocked } from '../contract.ts';
+import { blockedWords, wayLabel, webWords } from './words.ts';
 
 const pull = { owner: 'rozed-dev', repo: 'e2e', number: 9999 };
 
@@ -33,5 +34,43 @@ describe('blockedWords', () => {
       reason: 'rozed-dev/e2e has no #9999.',
       way: undefined,
     });
+  });
+
+  it('has the way on for each reason, as its button names it', () => {
+    /** What the button for `why` says, if it has one. */
+    const label = (why: Blocked): string | undefined => {
+      const { way } = blockedWords(why, pull);
+      return way && wayLabel(way);
+    };
+    const refused = (more: Partial<Extract<Blocked, { kind: 'refused' }>>): Blocked => ({
+      kind: 'refused',
+      cause: { kind: 'unapproved', org: 'rozed-dev' },
+      links: [],
+      openAnyway: false,
+      ...more,
+    });
+    const ask = { label: 'Request approval on GitHub', url: 'https://github.com/settings' };
+    expect(label(refused({ links: [ask], openAnyway: true }))).toBe('Request approval on GitHub');
+    expect(label(refused({ openAnyway: true }))).toBe('Open anyway');
+    expect(label(refused({ cause: { kind: 'signedOut', login: 'rozed-bot' } }))).toBe(
+      'Sign in again',
+    );
+    expect(label(refused({ cause: { kind: 'unreadable', login: 'rozed-bot' } }))).toBe('Try again');
+    expect(label(refused({}))).toBeUndefined();
+    expect(label({ kind: 'hidden', signedIn: false })).toBe('Sign in with GitHub…');
+    // With an account that can't see it, the way is another account.
+    expect(label({ kind: 'hidden', signedIn: true })).toBe('Add account…');
+  });
+});
+
+describe('a link that isn’t a pull request’s', () => {
+  it('goes to GitHub or the browser, or is only copied when it isn’t secure', () => {
+    const web = { github: true, page: 'issue', secure: true } as const;
+    expect(webWords(web)).toMatchObject({
+      title: 'This link is to an issue',
+      action: 'Open on GitHub',
+    });
+    expect(webWords({ ...web, github: false, page: null }).action).toBe('Open in browser');
+    expect(webWords({ ...web, secure: false }).action).toBe('Copy link');
   });
 });

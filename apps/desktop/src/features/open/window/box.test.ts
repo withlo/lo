@@ -1,23 +1,36 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { installBridge } from '../../../window/test/bridge.ts';
-import type { Blocked, Preview } from '../contract.ts';
+import type * as TabShared from '../../tab/window/shared.ts';
+import type { Blocked, Found, FoundPull, Preview, RecentPull } from '../contract.ts';
+import { openedLinks } from './actions.ts';
 import {
   boxClosed,
   boxStore,
   closeBox,
   currentPreview,
-  enterAction,
   LOOK_AFTER,
-  openAs,
-  type BoxState,
   openBox,
+  openListed,
+  openText,
+  rowAction,
+  searching,
   submit,
+  typedNow,
   typeText,
 } from './box.ts';
+import type { Row } from './listing.ts';
+import { recentStore } from './rows.ts';
 
 const E2E = 'https://github.com/rozed-dev/e2e/pull/78';
+
+/** The tab on screen. */
+const front = vi.hoisted(() => ({ tab: undefined as unknown }));
+vi.mock('../../tab/window/shared.ts', async (original) => ({
+  ...(await original<typeof TabShared>()),
+  activeTab: () => front.tab,
+}));
 
 const pull: Preview = {
   kind: 'pull',
@@ -52,201 +65,207 @@ function refused(why: Blocked): Preview {
   return { ...restricted, kind: 'blocked', why };
 }
 
-/** What the box holds once main has said `preview` of `text`. */
-function holding(text: string, preview: Preview | undefined, highlighted?: string): BoxState {
-  return {
-    ...boxStore.getState(),
-    text,
-    preview,
-    lookedAt: preview === undefined ? undefined : text,
-    highlighted,
-  };
+/** Pull request `number` of rozed-dev/e2e, as GitHub's search finds it. */
+function found(number: number, title = `Change ${number}`): FoundPull {
+  return { owner: 'rozed-dev', repo: 'e2e', number, title, state: 'open', author: 'octocat' };
 }
 
-const web = (secure: boolean): Preview => ({
-  kind: 'web',
-  url: E2E,
-  github: true,
-  page: 'issue',
-  secure,
-});
+/** The same, opened lately. */
+function recent(number: number): RecentPull {
+  return { ...found(number), viewed: null, login: 'rozed-bot', openedAt: number };
+}
+
+/** What a search that found `pulls` replies. */
+function answer(...pulls: FoundPull[]): Found {
+  return { pulls, failed: null };
+}
 
 /** What the window's bridge answers, which each test sets: the feature's client keeps one bridge. */
 const answers: Record<string, (input: unknown) => unknown> = {};
 const bridge = installBridge(answers);
 
-/** Answers with `given` from now on, and forgets what was asked before. */
+/**
+ * Answers with `given` from now on, and unless it says otherwise, with no link on the clipboard and
+ * #80 opened lately; and forgets what was asked before.
+ */
 function answering(given: Record<string, (input: unknown) => unknown>) {
   for (const channel of Object.keys(answers)) Reflect.deleteProperty(answers, channel);
-  Object.assign(answers, given);
+  Object.assign(
+    answers,
+    { 'open.clipboard': () => null, 'open.recent': () => [recent(80)] },
+    given,
+  );
   bridge.calls.length = 0;
-  return bridge;
 }
+
+/** What `channel` was asked, in order. */
+function asked(channel: string): unknown[] {
+  return bridge.calls.filter(([each]) => each === channel).map(([, input]) => input);
+}
+
+beforeEach(() => {
+  front.tab = undefined;
+  recentStore.setState({ rows: undefined, query: '', chosen: undefined });
+});
 
 afterEach(() => {
   closeBox();
   boxClosed();
+  openedLinks.clear();
   vi.useRealTimers();
 });
 
 /** Lets the bridge's answers, and what waits on them, run. */
 async function settle(): Promise<void> {
-  for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+  for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+}
+
+/** Types `text`, and lets the pause after it pass. */
+async function pauseAfter(text: string): Promise<void> {
+  typeText(text);
+  vi.advanceTimersByTime(LOOK_AFTER);
+  await settle();
 }
 
 describe('the open box', () => {
-  it('fills itself in with the link main finds on the clipboard, and looks it up', async () => {
-    answering({
-      'open.clipboard': () => E2E,
-      'open.look': () => pull,
-    });
-    openBox();
-    await settle();
-    expect(boxStore.getState()).toMatchObject({ open: true, text: E2E, fromClipboard: true });
-    expect(currentPreview()).toEqual(pull);
-    expect(bridge.calls).toEqual([
-      ['open.clipboard', undefined],
-      ['open.look', { text: E2E }],
-    ]);
-  });
-
-  it('leaves what was typed meanwhile, and stays empty when the clipboard holds no link', async () => {
-    answering({ 'open.clipboard': () => null });
-    openBox();
-    await settle();
-    expect(boxStore.getState()).toMatchObject({ text: '', fromClipboard: false });
-
-    const answer = { with: (_link: string): void => undefined };
+  it('lists the clipboard’s pull request and those opened lately together, once both are read', async () => {
+    const copied = { comes: (_link: string): void => undefined };
     answering({
       'open.clipboard': () =>
         new Promise<string>((resolve) => {
-          answer.with = resolve;
+          copied.comes = resolve;
         }),
       'open.look': () => pull,
     });
-    vi.useFakeTimers();
-    openBox();
-    typeText('https://github.com/rozed-dev/e2e/pull/7');
-    answer.with(E2E);
-    await settle();
-    expect(boxStore.getState()).toMatchObject({ text: 'https://github.com/rozed-dev/e2e/pull/7' });
-  });
-
-  it('looks a link up once typing pauses, and only shows what main said of the text there now', async () => {
-    vi.useFakeTimers();
-    answering({ 'open.clipboard': () => null, 'open.look': () => pull });
     openBox();
     await settle();
-    typeText('https://github.com/rozed-dev/e2e/pull/7');
-    typeText(E2E);
-    expect(bridge.calls.filter(([channel]) => channel === 'open.look')).toEqual([]);
-    vi.advanceTimersByTime(LOOK_AFTER);
+    expect(boxStore.getState()).toMatchObject({ open: true, text: '', ready: false });
+    copied.comes(E2E);
     await settle();
-    expect(bridge.calls.filter(([channel]) => channel === 'open.look')).toEqual([
-      ['open.look', { text: E2E }],
-    ]);
-    expect(currentPreview()).toEqual(pull);
-    typeText(`${E2E}/files`);
-    expect(currentPreview()).toBeUndefined();
+    expect(boxStore.getState()).toMatchObject({ ready: true, clipboard: E2E });
+    expect(boxStore.getState().looked.get(E2E)).toEqual(pull);
   });
 
-  it('opens as the account chosen, which main remembers once it opens as that one', async () => {
-    const ask: Preview = { ...pull, as: { kind: 'ask', logins: ['a', 'b'], remember: 'repo' } };
+  it('asks nothing of a pull request it knows, and offers none it opened already', async () => {
     answering({
-      'open.look': () => ask,
+      'open.clipboard': () => E2E,
+      'open.recent': () => [recent(78)],
       'open.open': () => ({ kind: 'tab', id: 't1' }),
     });
-    boxStore.setState({ ...holding(E2E, ask), open: true });
-    await openAs('b');
-    expect(bridge.calls).toEqual([
-      ['open.open', { text: E2E, chose: { login: 'b', remember: 'repo' } }],
-    ]);
-    expect(boxStore.getState().open).toBe(false);
+    openBox();
+    await settle();
+    expect(boxStore.getState().clipboard).toBe(E2E);
+    expect(asked('open.look')).toEqual([]);
+    await openText(E2E);
+    boxClosed();
+    openBox();
+    await settle();
+    expect(boxStore.getState()).toMatchObject({ ready: true, clipboard: undefined });
   });
 
-  it('says what ⏎ does for what’s in it', () => {
-    const ask: Preview = { ...pull, as: { kind: 'ask', logins: ['a', 'b'], remember: 'owner' } };
-    expect(enterAction(holding('', undefined))).toBeUndefined();
-    expect(enterAction(holding(E2E, undefined))).toBe('Open');
-    expect(enterAction(holding(E2E, pull))).toBe('Open #78');
-    expect(enterAction(holding(E2E, ask))).toBe('Open as a');
-    expect(enterAction(holding(E2E, ask, 'b'))).toBe('Open as b');
-    // A login highlighted for an earlier link that this one doesn't offer isn't who it opens as.
-    expect(enterAction(holding(E2E, ask, 'c'))).toBe('Open as a');
-    expect(enterAction(holding(E2E, web(true)))).toBe('Open on GitHub');
-    expect(
-      enterAction(holding(E2E, { kind: 'web', url: E2E, github: false, page: null, secure: true })),
-    ).toBe('Open in browser');
-    expect(enterAction(holding(E2E, web(false)))).toBe('Copy link');
-    expect(enterAction(holding('x', { kind: 'invalid', why: 'link' }))).toBeUndefined();
-    expect(enterAction(holding(E2E, restricted))).toBe('Request approval on GitHub');
-    const unapproved = { kind: 'unapproved', org: 'rozed-dev' } as const;
-    expect(
-      enterAction(
-        holding(E2E, refused({ kind: 'refused', cause: unapproved, links: [], openAnyway: true })),
-      ),
-    ).toBe('Open anyway');
-    expect(
-      enterAction(
-        holding(
-          E2E,
-          refused({
-            kind: 'refused',
-            cause: { kind: 'signedOut', login: 'rozed-bot' },
-            links: [],
-            openAnyway: false,
-          }),
-        ),
-      ),
-    ).toBe('Sign in again');
-    expect(
-      enterAction(
-        holding(
-          E2E,
-          refused({
-            kind: 'refused',
-            cause: { kind: 'unreadable', login: 'rozed-bot' },
-            links: [],
-            openAnyway: false,
-          }),
-        ),
-      ),
-    ).toBe('Try again');
-    expect(enterAction(holding(E2E, refused({ kind: 'hidden', signedIn: false })))).toBe(
-      'Sign in with GitHub…',
-    );
-    // With an account that can't see it, the way is another account.
-    expect(enterAction(holding(E2E, refused({ kind: 'hidden', signedIn: true })))).toBe(
-      'Add account…',
-    );
-    expect(enterAction(holding(E2E, refused({ kind: 'missing' })))).toBeUndefined();
-    // GitHub's rate limit holds opening anyway too: nothing to press.
-    const limit = { kind: 'rateLimit', resets: null } as const;
-    expect(
-      enterAction(
-        holding(E2E, refused({ kind: 'refused', cause: limit, links: [], openAnyway: true })),
-      ),
-    ).toBeUndefined();
-    expect(enterAction(holding(E2E, refused({ kind: 'unchecked', cause: limit })))).toBeUndefined();
-    expect(enterAction({ ...holding(E2E, pull), error: { title: 'x', retry: true } })).toBe(
-      'Try again',
-    );
+  it('looks up a link, or a pull request of the repository on screen, once typing pauses', async () => {
+    vi.useFakeTimers();
+    front.tab = { kind: 'pull', id: 't1', owner: 'rozed-dev', repo: 'e2e', number: 80 };
+    answering({ 'open.look': () => pull });
+    openBox();
+    await settle();
+    typeText('#7');
+    await pauseAfter('#78');
+    expect(asked('open.look')).toEqual([{ text: E2E }]);
+    expect(currentPreview()).toEqual(pull);
+    // The same one again, by its link, is known by now.
+    await pauseAfter(`${E2E}/files`);
+    expect(currentPreview()).toEqual(pull);
+    await pauseAfter('https://github.com/rozed-dev/e2e/issues/12');
+    expect(asked('open.look')).toEqual([
+      { text: E2E },
+      { text: 'https://github.com/rozed-dev/e2e/issues/12' },
+    ]);
+  });
+
+  it('searches GitHub for words, and lists what it finds after what it found before', async () => {
+    vi.useFakeTimers();
+    const late = { comes: (_found: Found): void => undefined };
+    const replies: Record<string, () => unknown> = {
+      retry: () => answer(found(5), found(6)),
+      'retry b': () =>
+        new Promise<Found>((resolve) => {
+          late.comes = resolve;
+        }),
+      'retry back': () => answer(found(7), found(6)),
+    };
+    answering({
+      'open.search': (input) => replies[String(Reflect.get(Object(input), 'text'))]?.(),
+    });
+    openBox();
+    await settle();
+    // A letter is only the start of a word.
+    await pauseAfter('r');
+    expect(asked('open.search')).toEqual([]);
+    await pauseAfter('retry');
+    const numbers = () => boxStore.getState().found.map(({ number }) => number);
+    expect(numbers()).toEqual([5, 6]);
+    await pauseAfter('retry b');
+    expect(searching(typedNow(), boxStore.getState())).toBe(true);
+    await pauseAfter('retry back');
+    expect(numbers()).toEqual([5, 6, 7]);
+    expect(boxStore.getState().searched).toMatchObject({
+      words: 'retry back',
+      keys: new Set(['rozed-dev/e2e#7', 'rozed-dev/e2e#6']),
+    });
+    // The answer to what's no longer typed is kept, and says nothing of what is.
+    late.comes(answer(found(8)));
+    await settle();
+    expect(numbers()).toEqual([5, 6, 7, 8]);
+    expect(boxStore.getState().searched?.words).toBe('retry back');
+    expect(searching(typedNow(), boxStore.getState())).toBe(false);
+  });
+
+  it('keeps why GitHub’s search failed, and searches again on ⏎', async () => {
+    const failed: Found = { pulls: [], failed: { cause: { kind: 'github' }, details: '502' } };
+    const replies = [failed, answer(found(5))];
+    answering({ 'open.search': () => replies.shift() });
+    openBox('backoff');
+    await settle();
+    expect(boxStore.getState().searched).toMatchObject({ words: 'backoff', failed: failed.failed });
+    submit();
+    expect(searching(typedNow(), boxStore.getState())).toBe(true);
+    await settle();
+    expect(asked('open.search')).toEqual([{ text: 'backoff' }, { text: 'backoff' }]);
+    expect(boxStore.getState().searched?.failed).toBeNull();
+  });
+
+  it('opens a row’s pull request, as the account it names, which main remembers', async () => {
+    answering({ 'open.open': () => ({ kind: 'tab', id: 't1' }) });
+    const row: Row = { kind: 'pull', id: 'rozed-dev/e2e#78', pull: found(78), reading: false };
+    const as: Row = { kind: 'as', id: 'as:b', pull: found(78), login: 'b', remember: 'repo' };
+    expect([row, as].map(rowAction)).toEqual(['Open #78', 'Open as b']);
+    openBox();
+    openListed(row);
+    // A second press as it opens opens nothing more.
+    openListed(as);
+    await settle();
+    expect(asked('open.open')).toEqual([{ text: E2E }]);
+    expect(boxStore.getState().open).toBe(false);
+    openBox();
+    openListed(as);
+    await settle();
+    expect(asked('open.open').at(-1)).toEqual({
+      text: E2E,
+      chose: { login: 'b', remember: 'repo' },
+    });
   });
 
   it('opens GitHub’s page for asking an organization to approve Lo on ⏎, and nothing else', async () => {
-    answering({
-      'open.clipboard': () => null,
-      'open.look': () => restricted,
-      'tab.openExternal': () => undefined,
-    });
+    answering({ 'open.look': () => restricted, 'tab.openExternal': () => undefined });
     openBox('https://github.com/rozed-dev/restricted/pull/3');
     await settle();
     submit();
     await settle();
-    expect(bridge.calls.slice(-1)).toEqual([
-      ['tab.openExternal', { url: 'https://github.com/settings/connections/applications/x' }],
+    expect(asked('tab.openExternal')).toEqual([
+      { url: 'https://github.com/settings/connections/applications/x' },
     ]);
-    expect(bridge.calls.some(([channel]) => channel === 'open.open')).toBe(false);
+    expect(asked('open.open')).toEqual([]);
   });
 
   it('looks a link up again on ⏎ when its account’s sign-in couldn’t be read', async () => {
@@ -263,10 +282,7 @@ describe('the open box', () => {
     expect(currentPreview()).toEqual(unreadable);
     submit();
     await settle();
-    expect(bridge.calls).toEqual([
-      ['open.look', { text: E2E }],
-      ['open.look', { text: E2E }],
-    ]);
+    expect(asked('open.look')).toEqual([{ text: E2E }, { text: E2E }]);
     expect(currentPreview()).toEqual(pull);
     expect(boxStore.getState().open).toBe(true);
   });
@@ -281,31 +297,18 @@ describe('the open box', () => {
     await settle();
     submit();
     await settle();
-    expect(bridge.calls.slice(1)).toEqual([['tab.copy', { text: insecure }]]);
+    expect(asked('tab.copy')).toEqual([{ text: insecure }]);
+    expect(asked('open.open')).toEqual([]);
     expect(boxStore.getState().open).toBe(false);
   });
 
-  it('opens a pull request and closes, or stays open and says why main didn’t', async () => {
-    const opened: unknown[] = [];
+  it('stays open and says why main didn’t open a link', async () => {
+    const issue = 'https://github.com/rozed-dev/e2e/issues/1';
     answering({
-      'open.look': () => pull,
-      'open.open': (input) => {
-        opened.push(input);
-        return { kind: 'tab', id: 't1' };
-      },
-    });
-    openBox(E2E);
-    await settle();
-    submit();
-    await settle();
-    expect(opened).toEqual([{ text: E2E }]);
-    expect(boxStore.getState().open).toBe(false);
-
-    answering({
-      'open.look': () => web(true),
+      'open.look': () => ({ kind: 'web', url: issue, github: true, page: 'issue', secure: true }),
       'open.open': () => ({ kind: 'refused', why: 'cameBack' }),
     });
-    openBox('https://github.com/rozed-dev/e2e/issues/1');
+    openBox(issue);
     await settle();
     submit();
     await settle();

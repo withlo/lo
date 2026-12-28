@@ -183,8 +183,8 @@ Keys are written as macOS shows them. On Linux, Ctrl takes the place of `⌘`.
 
 ### Opening a pull request
 
-- **In Lo:** press `⌘L` and paste a pull request's link, such as
-  `https://github.com/owner/repo/pull/123`. In the list of recent pull requests, `⌘V` opens the link
+- **In Lo:** press `⌘L` and type a few words of a pull request's title, its number, such as `#123`
+  or `owner/repo#123`, or paste its link. In the list of recent pull requests, `⌘V` opens the link
   on the clipboard.
 - **From a terminal:** install the `lo` command from the welcome, or with "Install command-line
   tool" in the command palette (on macOS, the app menu has it too). Then run `lo <link>`. The Linux
