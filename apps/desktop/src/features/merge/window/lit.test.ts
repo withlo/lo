@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { MergeState, Offer, Offering } from '../contract.ts';
 import { listOf, typeUnder, type Bypass } from './bypass.ts';
-import { litOf, type Lit, type PanelNow } from './lit.ts';
+import { litOf, type Lit, type LitNow, type PanelNow } from './lit.ts';
 import type { Sent } from './standing.ts';
 import { HEAD, KEYS, jobOf, stateOf, waitingOf } from './test/states.ts';
 
@@ -54,6 +54,11 @@ function offerOf(state: MergeState, change: Partial<Offer>): Offering {
   const { merge } = state.offers;
   if (merge.kind !== 'goes') throw new Error('Nothing is offered.');
   return { kind: 'goes', offer: { ...merge.offer, ...change } };
+}
+
+/** Whether that button can be pressed, or is busy, or why not. */
+function nowOf(state: MergeState, change?: Partial<PanelNow>): LitNow | undefined {
+  return lit(state, change)?.now;
 }
 
 const READY = { kind: 'ready' };
@@ -141,19 +146,18 @@ describe('the merge panel’s main button', () => {
   });
 
   it('is busy only while something is being read, and otherwise always says why it can’t', () => {
-    const why = (state: MergeState, change?: Partial<PanelNow>) => lit(state, change)?.now;
-    expect(why(stateOf(), { off: 'Offline' })).toEqual({ kind: 'off', why: 'Offline' });
-    expect(why(stateOf(), { old: 'Showing r3. r5 is newest' })).toEqual({
+    expect(nowOf(stateOf(), { off: 'Offline' })).toEqual({ kind: 'off', why: 'Offline' });
+    expect(nowOf(stateOf(), { old: 'Showing r3. r5 is newest' })).toEqual({
       kind: 'off',
       why: 'Showing r3. r5 is newest',
     });
-    expect(why(stateOf({ place: { kind: 'convert', offer: 'x' } }))).toEqual({
+    expect(nowOf(stateOf({ place: { kind: 'convert', offer: 'x' } }))).toEqual({
       kind: 'off',
       why: 'Convert to GitHub stack first',
     });
     // Where it sits isn't known yet, or is being looked up again.
     for (const place of [null, { kind: 'refused', why: 'Checking stack', again: true } as const]) {
-      expect(why(stateOf({ place }))).toEqual({ kind: 'busy', working: 'Checking…' });
+      expect(nowOf(stateOf({ place }))).toEqual({ kind: 'busy', working: 'Checking…' });
     }
     // Main always says why there's nothing, whatever it is.
     const others: [Offering, string][] = [
@@ -162,7 +166,7 @@ describe('the merge panel’s main button', () => {
       [{ kind: 'status' }, 'Merge status isn’t known'],
     ];
     for (const [merge, said] of others) {
-      expect(why(offering(stateOf(), merge))).toEqual({ kind: 'off', why: said });
+      expect(nowOf(offering(stateOf(), merge))).toEqual({ kind: 'off', why: said });
     }
   });
 
@@ -195,13 +199,7 @@ describe('the merge panel’s main button', () => {
         method: 'SQUASH',
         base: 'main',
         head: HEAD,
-        named: {
-          blockers: [],
-          unchecked: [],
-          partial: false,
-          afterPush: 'noReview',
-          queue: { required: false, method: null },
-        },
+        named: null,
         together: null,
       },
       typed: undefined,
@@ -212,13 +210,24 @@ describe('the merge panel’s main button', () => {
     const queue = { required: true, method: 'SQUASH' } as const;
     const queued = stateOf({ place: null, action: { kind: 'enqueue', method: 'SQUASH' }, queue });
     expect(lit(queued)?.press?.shown.kind).toBe('enqueue');
+    // Auto-merge names what it waits for, and what a push would do.
+    const waits = waitingOf();
+    const autoMerge = { kind: 'reading', what: null } as const;
+    const auto = lit({ ...waits, offers: { ...waits.offers, autoMerge } })?.press;
+    const named = {
+      blockers: waits.blockers,
+      unchecked: [],
+      partial: false,
+      afterPush: 'noReview',
+      queue: { required: false, method: null },
+    };
+    expect(auto).toMatchObject({ asked: 'autoMerge', shown: { kind: 'autoMerge', named } });
     // Once it has, it's for what main offers, whatever that names.
     const press = lit(stateOf())?.press;
     expect(press).toMatchObject({ asked: 'merge', key: KEYS.merge, shown: { named: null } });
     const pressed = (change: Partial<Offer>) =>
       lit(offering(stateOf(), offerOf(stateOf(), change)))?.press?.shown;
-    const { named } = reading?.shown ?? {};
-    expect(pressed({ named: named ?? null })?.named).toEqual(named);
+    expect(lit(waits)?.press?.shown).toEqual(auto?.shown);
     expect(pressed({ login: 'someone-else' })?.login).toBe('someone-else');
     expect(pressed({ head: 'b'.repeat(40) })?.head).toBe('b'.repeat(40));
     expect(pressed({ base: 'release' })?.base).toBe('release');

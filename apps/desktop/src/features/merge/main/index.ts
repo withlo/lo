@@ -53,7 +53,7 @@ let placing: Placing | undefined;
 let jobs: MergeJobs | undefined;
 let shipping: Shipping | undefined;
 let watch: ShipWatch | undefined;
-let typed: TypedStore | undefined;
+let texts: TypedStore | undefined;
 /** The turns of merge writes to pull requests, which other features take too. */
 const turns = new MergeTurns();
 const stops: (() => void)[] = [];
@@ -124,9 +124,9 @@ export default defineFeature(contract, {
     letGo({ key }) {
       merging?.letGo(key);
     },
-    typed: ({ id }) => typed?.get(id),
+    typed: ({ id }) => texts?.get(id),
     keepTyped({ id, title, message }) {
-      typed?.set(id, { title, message });
+      texts?.set(id, { title, message });
     },
     autoMergeOff: ({ id, as }) => merges().autoMergeOff(id, as),
     cancel({ key }) {
@@ -174,7 +174,7 @@ export default defineFeature(contract, {
       const { owner, name: repo } = view.repository;
       return { login: view.acting.login, owner, repo, number: view.number };
     });
-    typed = commits;
+    texts = commits;
     const followed = new MergeReads({
       poller: (login) => use(github).poller(login),
       view: (id) => service.pull(id),
@@ -306,6 +306,6 @@ export default defineFeature(contract, {
     placing = undefined;
     queues?.stop();
     queues = undefined;
-    typed = undefined;
+    texts = undefined;
   },
 });

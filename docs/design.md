@@ -1334,17 +1334,15 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   button goes only once you type the PR's number. The number is for the list you typed it under:
   once that changes, the field is empty again and what's new in the list is marked. While the field
   is there, `a` turns nothing on.
-- **What a press is for.** `⌘⏎`, or a click on the button, is for what the panel shows as you make
-  it. A click within a third of a second of the panel opening is part of the one that opened it, and
-  so is a double click, however slow. `m ⌘⏎` goes as fast as you type it.
-- **Pressed while Lo is still reading.** The press is held, with all the panel said, and never lost:
-  the header says "Checking… then merges into main". Once Lo has read the rest, the merge goes if
-  that's all there is to it. If there's more, such as a layer that would move, or another account,
-  branch, revision or method, nothing goes: the header says "Not merged" and why, and the panel
-  waits for another press. Nothing goes later than 15 seconds after the press. `Esc` in the panel,
-  or its Cancel, takes the press back until it's sent; closing the panel by a click elsewhere, or
-  switching tabs, doesn't, and the panel opened again still can. A PR has one press held at a time,
-  and a merge past the rules is never held.
+- **Pressed while Lo is still reading.** `⌘⏎`, or a click on the button, is for what the panel shows
+  as you make it. Made too early, it's held, with all the panel said, and never lost: the header
+  says "Checking… then merges into main". Once Lo has read the rest, the merge goes if that's all
+  there is to it. If there's more, such as a layer that would move, or another account, branch,
+  revision or method, nothing goes: the header says "Not merged" and why, and the panel waits for
+  another press. Nothing goes later than 15 seconds after the press. `Esc` in the panel, or its
+  Cancel, takes the press back until it's sent; closing the panel by a click elsewhere, or switching
+  tabs, doesn't, and the panel opened again still can. A PR has one press held at a time, and a
+  merge past the rules is never held.
 - **Before it's sent.** As you press, Lo checks what it has read, and waits for no other read: you
   still act as the account, and it's signed in, what it read of the PR is whole and at the head on
   screen, nothing else is merging it, no conversion to a GitHub stack is running on its path, and Lo
@@ -1540,8 +1538,9 @@ every dialog it presses the main button and `Esc` leaves. Only a fresh press sen
 key, and only what was on screen as it was pressed: one made while a dialog still checks waits for
 the check, and goes only if nothing it showed has changed. Pressed twice in a moment it counts once,
 so a doubled `⌘⏎` never sends what the first one opened, as a double click doesn't; opened by
-another key, as with `A ⌘⏎` or `m ⌘⏎`, it goes as fast as you type it. Plain `⏎` opens, goes to or
-picks something, and never sends.
+another key, as with `A ⌘⏎` or `m ⌘⏎`, it goes as fast as you type it. A panel that opens under the
+pointer, as the merge panel and Submit review do, takes no click in its first 350 ms, and never a
+double click, however slow. Plain `⏎` opens, goes to or picks something, and never sends.
 
 Copying is always `y` plus a letter; there's no single-key `y`. `⌃o` returns from anywhere a key
 took you: from the code back to the overview block, from a definition or the other end of moved code

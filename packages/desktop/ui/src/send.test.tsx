@@ -61,6 +61,11 @@ const send = (target: Element = popup(), init: KeyboardEventInit = {}) => {
   pressedElsewhere();
   return press(target, 'Enter', { metaKey: true, ...init });
 };
+/** The pointer's `detail`th click in a row, on the main button. */
+const clicked = (detail: number) =>
+  act(() => {
+    main().dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
+  });
 const settle = () => act(async () => {});
 const later = () => new Promise((resolve) => setTimeout(resolve, 2));
 /** `⌘⏎` pressed now, and not heard yet. */
@@ -176,19 +181,17 @@ it('takes a click on a button that comes up under it only once that’s been the
   );
   await settle();
   /** A click `ms` after the button came, the pointer's `detail`th in a row. */
-  const clicked = (ms: number, detail: number) => {
+  const clickedAt = (ms: number, detail: number) => {
     clock.mockReturnValue(1_000 + ms);
-    act(() => {
-      main().dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
-    });
+    clicked(detail);
   };
   // What opened it, clicked twice, however the system counts the clicks.
-  clicked(120, 2);
-  clicked(200, 1);
-  clicked(400, 2);
+  clickedAt(120, 2);
+  clickedAt(200, 1);
+  clickedAt(400, 2);
   expect(run).not.toHaveBeenCalled();
   // A second click made on purpose.
-  clicked(900, 1);
+  clickedAt(900, 1);
   expect(run).toHaveBeenCalledTimes(1);
   clock.mockRestore();
 });
@@ -200,10 +203,6 @@ it('takes a key typed as soon as it’s there, and a click where nothing was cli
   clock.mockReturnValue(1_010);
   send();
   expect(run).toHaveBeenCalledTimes(1);
-  const clicked = (detail: number) =>
-    act(() => {
-      main().dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
-    });
   clicked(1);
   expect(run).toHaveBeenCalledTimes(2);
   // The second of a double click on what opened it still isn't its own.
@@ -227,6 +226,7 @@ it('leaves every press to an action that keeps them, for what was on screen as e
   const event = sending();
   await later();
   rerender(host, keeps('read', { label: 'Merge 2 layers' }));
+  pressedElsewhere();
   act(() => {
     popup().dispatchEvent(event);
   });

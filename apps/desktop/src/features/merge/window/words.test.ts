@@ -279,7 +279,7 @@ test('the panel has a row for each reason, checks of a state together with their
   expect(panelHead(GATED)).toEqual({
     kind: 'blocked',
     verdict: 'Can’t merge',
-    before: 'into',
+    before: 'Into',
     branch: 'e4/gated',
     after: undefined,
   });
@@ -375,7 +375,7 @@ test('the panel’s head says which revision merges into what, and as whom', () 
   ).toEqual({
     kind: 'ready',
     verdict: 'Ready for merge queue',
-    before: 'into',
+    before: 'Into',
     branch: 'main',
     after: undefined,
   });
@@ -858,9 +858,12 @@ test('a chain’s merge that left layers where they were names them, with what m
   expect(leftLayers(left(['skipped'], { kind: 'enqueued' }))).toEqual([]);
 });
 
+/** The title of a press of `kind` that never went, for `why`. */
+function unsent(kind: JobView['kind'], why: string): string | undefined {
+  return outcomeTitle(jobOf({ kind: 'notSent', why }, { kind }));
+}
+
 test('a press that never went says what it didn’t do, and why, but one taken back', () => {
-  const unsent = (kind: JobView['kind'], why: string) =>
-    outcomeTitle(jobOf({ kind: 'notSent', why }, { kind }));
   const late = 'Couldn’t check it in time.';
   expect(unsent('merge', late)).toBe('#138 not merged');
   expect(unsent('enqueue', late)).toBe('#138 not added to merge queue');
@@ -884,22 +887,26 @@ test('a chain’s merge that isn’t confirmed says Lo still checks, and what mo
   expect(outcomeDetail({ ...waits, together: null })).toBe('GitHub didn’t respond.');
 });
 
+/** What's next after a merge that took `together` with it. */
+function nextAfter(together: JobView['together']): number | undefined {
+  return nextOf(jobOf({ kind: 'merged' }, { together }));
+}
+
 test('what’s next after a merge is the pull request above it, where one sat on it', () => {
-  const merged = (together: JobView['together']) => nextOf(jobOf({ kind: 'merged' }, { together }));
-  expect(merged(null)).toBeUndefined();
+  expect(nextAfter(null)).toBeUndefined();
   expect(
-    merged({ kind: 'stack', layers: [], above: [139, 140], takenAt: null, landed: [138] }),
+    nextAfter({ kind: 'stack', layers: [], above: [139, 140], takenAt: null, landed: [138] }),
   ).toBe(139);
   const chain = { kind: 'chain', phase: 'done', text: null } as const;
   const move = { pr: 139, from: 'merge/5/squash', to: 'main' };
   expect(
-    merged({
+    nextAfter({
       ...chain,
       moves: [{ move, before: false, status: 'done', detail: null }],
       needsRebase: [139, 140],
     }),
   ).toBe(139);
-  expect(merged({ ...chain, moves: [], needsRebase: [139] })).toBe(139);
+  expect(nextAfter({ ...chain, moves: [], needsRebase: [139] })).toBe(139);
   expect(nextOf(jobOf({ kind: 'pending', trouble: null }))).toBeUndefined();
 });
 

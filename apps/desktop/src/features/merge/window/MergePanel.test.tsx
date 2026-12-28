@@ -21,7 +21,15 @@ import { installBridge } from '../../../window/test/bridge.ts';
 import type * as RevisionsShared from '../../revisions/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
-import type { Confirmed, JobView, MergeState, Progress, Refusal, TypedText } from '../contract.ts';
+import type {
+  Confirmed,
+  JobView,
+  MergeState,
+  MergeView,
+  Progress,
+  Refusal,
+  TypedText,
+} from '../contract.ts';
 import { closePanel, leaveCommit, openPanel } from './actions.ts';
 import feature from './index.ts';
 import { MergeHeader } from './MergeHeader.tsx';
@@ -208,12 +216,12 @@ function pointed(at: Element): void {
   });
 }
 
-/** Types `text` in `field`, in place of what's there. */
-function typeIn(field: HTMLInputElement | null, text: string): void {
-  if (!field) throw new Error('There’s no field to type in.');
+/** Types `text` in the field `at`, in place of what's there. */
+function typeIn(at: HTMLInputElement | null, text: string): void {
+  if (!at) throw new Error('There’s no field to type in.');
   act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, text);
-    field.dispatchEvent(new Event('input', { bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(at, text);
+    at.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
 
@@ -232,9 +240,12 @@ async function opened(state: MergeState): Promise<HTMLElement> {
   return page;
 }
 
-/** What the header's status says. */
+/** What the header's status says: its verdict, then its detail. */
 function header(page: HTMLElement): string {
-  return page.querySelector('[data-gives="title"]')?.parentElement?.textContent ?? '';
+  const [verdict, detail] = ['title', 'detail'].map(
+    (part) => page.querySelector(`[data-gives="${part}"]`)?.textContent,
+  );
+  return detail === undefined ? (verdict ?? '') : `${verdict} · ${detail}`;
 }
 
 it('merges on `⌘⏎` with the method and the text the reader chose, and closes', async () => {
@@ -256,7 +267,7 @@ it('merges on `⌘⏎` with the method and the text the reader chose, and closes
   goes(jobOf({ kind: 'pending', trouble: null }));
   expect(header(page)).toContain('Merging…');
   goes(jobOf({ kind: 'merged' }));
-  expect(header(page)).toBe('Mergedinto main');
+  expect(header(page)).toBe('Merged · into main');
   // The header says it, so no toast says it again.
   expect(notices()).toEqual([]);
 });
@@ -324,13 +335,7 @@ it('holds a press made while Lo is still reading, with all the panel said, and c
         method: 'SQUASH',
         base: 'main',
         head: HEAD,
-        named: {
-          blockers: [],
-          unchecked: [],
-          partial: false,
-          afterPush: 'noReview',
-          queue: { required: false, method: null },
-        },
+        named: null,
         together: null,
       },
       title: 'Rate limits',
@@ -340,7 +345,7 @@ it('holds a press made while Lo is still reading, with all the panel said, and c
   goes(heldJob({ kind: 'checking' }));
   await later();
   // The panel and the header say what it waits for, and what it does then.
-  expect(header(page)).toBe('Checking…then merges into main');
+  expect(header(page)).toBe('Checking… · then merges into main');
   expect(titled()).toBe('Checking…');
   expect(panel()?.textContent).toContain('Then merges r3 into main as rozed-bot');
   expect(working()).toBe('Checking…');
@@ -428,7 +433,7 @@ it('says why a held press never went, in the header and in the panel it opens', 
   says(chained);
   goes(heldJob({ kind: 'notSent', why: '#139 would move with it.' }));
   await until(() => panel()?.querySelector('[role="alert"]') !== null);
-  expect(header(page)).toBe('Not merged#139 would move with it.');
+  expect(header(page)).toBe('Not merged · #139 would move with it.');
   const problem = panel()?.querySelector('[role="alert"]')?.textContent;
   expect(problem).toContain('#138 not merged');
   expect(problem).toContain('#139 would move with it.');
@@ -523,6 +528,21 @@ it('has a merge GitHub refused in the header, and in its panel until that closes
   expect(asked('merge.dismiss')).toEqual([{ key: KEYS.merge }]);
 });
 
+it('says how a merge went in a toast where its header has no status, as on a run of layers', async () => {
+  const page = draw(<MergeHeader tab={TAB} />);
+  says(stateOf());
+  goes(jobOf({ kind: 'sending' }));
+  expect(header(page)).toContain('Merging…');
+  const none: MergeView = { kind: 'none', why: 'Show a single layer first' };
+  act(() => bridge.push('merge.status', { id: TAB.id, view: none }));
+  expect(header(page)).toBe('');
+  goes(jobOf({ kind: 'refused', refusal: REFUSAL }));
+  // The words are the header's and the panel's.
+  expect(notices()).toMatchObject([
+    { title: 'Couldn’t merge #138', body: 'Required status check ci is expected.' },
+  ]);
+});
+
 it('merges nothing once a newer push is on GitHub, and offers to show it', async () => {
   on.newer = NEWER;
   await opened(stateOf());
@@ -560,7 +580,7 @@ it('follows a stack’s merge layer by layer, opened again while it runs', async
   expect([...(panel()?.querySelectorAll('li') ?? [])].map((row) => row.textContent)).toEqual([
     expect.stringMatching(/#136 Layer 136.*Merged/),
     expect.stringMatching(/#137 Layer 137.*Merging…/),
-    expect.stringMatching(/#138 Layer 138.*Waiting/),
+    expect.stringMatching(/#138 Rate limit by cost.*Waiting/),
   ]);
   expect(panel()?.textContent).toContain('#139 stays open and moves onto main.');
   // It's on its way: there's nothing to press but Close.
@@ -629,7 +649,7 @@ it('moves the layers a chain’s merge left, from the panel the merged header op
   await until(() => button('Dismiss') !== undefined);
   act(() => button('Dismiss')?.click());
   await until(() => panel() === null);
-  expect(header(page)).toBe('Mergedinto main');
+  expect(header(page)).toBe('Merged · into main');
 });
 
 it('goes on to the pull request above a merged one', async () => {
@@ -637,8 +657,7 @@ it('goes on to the pull request above a merged one', async () => {
   says(stateOf());
   goes(jobOf({ kind: 'merged' }));
   expect(page.querySelectorAll('button')).toHaveLength(0);
-  const moved = { ...chain('moving'), phase: 'done', needsRebase: [] } as const;
-  goes(jobOf({ kind: 'merged' }, { together: moved }));
+  goes(jobOf({ kind: 'merged' }, { together: chain('moving') }));
   const next = [...page.querySelectorAll('button')].find(
     (each) => each.textContent === 'Open #139',
   );
