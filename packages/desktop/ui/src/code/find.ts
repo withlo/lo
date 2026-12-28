@@ -10,7 +10,7 @@ import { type Range, StateEffect, StateField, type Text } from '@codemirror/stat
 import {
   Decoration,
   type DecorationSet,
-  EditorView,
+  type EditorView,
   ViewPlugin,
   type ViewUpdate,
 } from '@codemirror/view';

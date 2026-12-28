@@ -66,9 +66,9 @@ function isSkipped(element: HTMLElement): boolean {
 /** What a view drawn on the page says of itself to be searched. */
 export interface PageHost {
   /** The element that holds what's searched. */
-  root(): HTMLElement | null;
+  readonly root: () => HTMLElement | null;
   /** The box that scrolls it. */
-  scroller(): HTMLElement | null;
+  readonly scroller: () => HTMLElement | null;
 }
 
 /** What finds text in a view drawn on the page. */

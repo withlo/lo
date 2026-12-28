@@ -1160,7 +1160,7 @@ export interface DiffEvents {
   /** A right-click: the registry's menu for what was clicked. */
   menu(target: Target, x: number, y: number): void;
   /** A key that searches, pressed in the code with Vim keys off. */
-  find?(key: FindKey): void;
+  find?: ((key: FindKey) => void) | undefined;
   /**
    * The reader moved the edge between the sides somewhere new, side by side, and let go, or put it
    * back with a double-click: keep the old side's share for every side-by-side diff, or the
@@ -1438,7 +1438,7 @@ export interface FileEvents {
   /** A right-click: the registry's menu for what was clicked. */
   menu(target: Target, x: number, y: number): void;
   /** A key that searches, pressed in the code with Vim keys off. */
-  find?(key: FindKey): void;
+  find?: ((key: FindKey) => void) | undefined;
   /** The pointer rested on a word, or left it: see {@link Rested}. */
   rested?: Rested;
 }

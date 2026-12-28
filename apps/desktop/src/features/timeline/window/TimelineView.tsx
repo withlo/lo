@@ -749,9 +749,9 @@ function Rows({
         of={waiting ? undefined : 'rows'}
         root={() => list.current}
         scroller={() => root.current}
-        focus={(on) => {
+        focus={(match) => {
           // The keyboard's on the row it's in.
-          const row = on?.closest<HTMLElement>('li[data-key]')?.dataset['key'];
+          const row = match?.closest<HTMLElement>('li[data-key]')?.dataset['key'];
           if (row !== undefined) focusedRows.set(tab.id, row);
           list.current?.focus({ preventScroll: true });
         }}

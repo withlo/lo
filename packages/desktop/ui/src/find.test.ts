@@ -11,6 +11,7 @@ import { Finder, type FindSource, fold, type Matches, startsIn } from './find.ts
 function open(text: string, at = 0) {
   let [shown = '', collapsed = ''] = text.split('|');
   const reader = { at };
+  const draw = vi.fn<FindSource<number, number>['draw']>();
   const source: FindSource<number, number> = {
     here: () => reader.at,
     compare: (match, place) => match - place,
@@ -19,7 +20,7 @@ function open(text: string, at = 0) {
       over: false,
       more: [...startsIn(fold(collapsed), sought)].length,
     }),
-    draw: vi.fn<FindSource<number, number>['draw']>(),
+    draw,
     go: (match) => {
       reader.at = match;
     },
@@ -32,7 +33,7 @@ function open(text: string, at = 0) {
   return {
     finder,
     reader,
-    source,
+    draw,
     show: (next: string) => {
       shown = next;
       finder.changed();
@@ -80,10 +81,10 @@ describe('a search', () => {
   });
 
   it('marks its matches and moves nothing while the reader stays', () => {
-    const { finder, reader, source } = open('a-a-a', 1);
+    const { finder, reader, draw } = open('a-a-a', 1);
     finder.find('a', { stay: true });
     expect([reader.at, finder.found]).toEqual([1, found(3, 0)]);
-    expect(source.draw).toHaveBeenLastCalledWith('a', [0, 2, 4], undefined);
+    expect(draw).toHaveBeenLastCalledWith('a', [0, 2, 4], undefined);
     reader.at = 2;
     finder.find('a', { stay: true });
     expect([reader.at, finder.found]).toEqual([2, found(3, 2)]);
@@ -119,12 +120,12 @@ describe('a search', () => {
   });
 
   it('ends with nothing highlighted', () => {
-    const { finder, reader, source } = open('a-a', 0);
+    const { finder, reader, draw } = open('a-a', 0);
     finder.find('a');
     finder.step(1);
     finder.end();
     expect([reader.at, finder.found]).toEqual([2, found(0, 0)]);
-    expect(source.draw).toHaveBeenLastCalledWith('', [], undefined);
+    expect(draw).toHaveBeenLastCalledWith('', [], undefined);
   });
 });
 

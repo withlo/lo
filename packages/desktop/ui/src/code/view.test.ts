@@ -5136,40 +5136,40 @@ function poppedNotes(): string[] {
   return [...heads].map((head) => head.textContent ?? '');
 }
 
+/** What the search for `text` in `shown` says it found, once it has gone to the first. */
+function foundFor(shown: DiffView, text: string) {
+  shown.finder.find(text);
+  return shown.finder.found;
+}
+
+/** The matches drawn on the side labelled `label`, the one the reader is at in brackets. */
+function matched(label: string): string[] {
+  return [...parent!.querySelectorAll(`.cm-content[aria-label="${label}"] .lo-match`)].map(
+    (each) =>
+      each.classList.contains('is-current')
+        ? `[${each.textContent ?? ''}]`
+        : (each.textContent ?? ''),
+  );
+}
+
 describe('finding text', () => {
-  /** What `text`'s search says it found, and the line it went to. */
-  function find(shown: DiffView, text: string) {
-    shown.finder.find(text);
-    return shown.finder.found;
-  }
-
-  /** The matches drawn on one side, the one the reader is at in brackets. */
-  function marked(label: string): string[] {
-    return [...parent!.querySelectorAll(`.cm-content[aria-label="${label}"] .lo-match`)].map(
-      (each) =>
-        each.classList.contains('is-current')
-          ? `[${each.textContent ?? ''}]`
-          : (each.textContent ?? ''),
-    );
-  }
-
   test('both sides are searched, an unchanged line once, and collapsed lines are counted apart', () => {
     const shown = open();
-    expect(find(shown, 'LINE 5')).toEqual({ count: 2, over: false, at: 1, more: 0 });
+    expect(foundFor(shown, 'LINE 5')).toEqual({ count: 2, over: false, at: 1, more: 0 });
     // The change's old line first, then the new one.
     expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'old', 5) });
-    expect([marked('Before'), marked('After')]).toEqual([['[line 5]'], ['line 5']]);
+    expect([matched('Before'), matched('After')]).toEqual([['[line 5]'], ['line 5']]);
     shown.finder.step(1);
     expect(shown.finder.found.at).toBe(2);
     expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'new', 5) });
-    expect([marked('Before'), marked('After')]).toEqual([['line 5'], ['[line 5]']]);
-    // Lines 1, 18 and 19 show, and 10 to 17 are collapsed.
-    expect(find(shown, 'line 1')).toEqual({ count: 3, over: false, at: 1, more: 8 });
+    expect([matched('Before'), matched('After')]).toEqual([['line 5'], ['[line 5]']]);
+    // Lines 1, 18 and 19 show, and 10 to 17 are collapsed. It goes on from where the step went.
+    expect(foundFor(shown, 'line 1')).toEqual({ count: 3, over: false, at: 2, more: 8 });
   });
 
   test('collapsed lines with a match in them show, with a few around each', () => {
     const shown = open();
-    find(shown, 'line 13');
+    foundFor(shown, 'line 13');
     expect(shown.finder.found).toEqual({ count: 0, over: false, at: 0, more: 1 });
     shown.finder.showMore();
     expect(shown.finder.found).toEqual({ count: 1, over: false, at: 1, more: 0 });
@@ -5178,16 +5178,16 @@ describe('finding text', () => {
 
   test('it finds the same in either layout, the reader staying on their match', async () => {
     const shown = open();
-    find(shown, 'line 5');
+    foundFor(shown, 'line 5');
     shown.finder.step(1);
     shown.setLayout('inline');
-    await vi.waitFor(() => expect(marked('Changes')).toEqual(['line 5', '[line 5]']));
+    await vi.waitFor(() => expect(matched('Changes')).toEqual(['line 5', '[line 5]']));
     expect(shown.finder.found).toEqual({ count: 2, over: false, at: 2, more: 0 });
   });
 
   test('a closed file isn’t searched, and one opened is', async () => {
     const shown = open();
-    expect(find(shown, 'b 7').count).toBe(1);
+    expect(foundFor(shown, 'b 7').count).toBe(1);
     shown.setCollapsed('b', true);
     await vi.waitFor(() => expect(shown.finder.found.count).toBe(0));
     shown.setCollapsed('b', false);
@@ -5196,9 +5196,9 @@ describe('finding text', () => {
 
   test('it ends with nothing marked, and the reader where it took them', () => {
     const shown = open();
-    find(shown, 'line 5');
+    foundFor(shown, 'line 5');
     shown.finder.end();
-    expect(marked('Before')).toEqual([]);
+    expect(matched('Before')).toEqual([]);
     expect(shown.finder.found.count).toBe(0);
     expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'old', 5) });
   });

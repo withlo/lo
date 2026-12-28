@@ -198,12 +198,10 @@ export function fold(text: string): string {
   const lower = text.toLowerCase();
   if (lower.length === text.length) return lower;
   // A few letters are longer in lower case, `İ` among them: those stay as they are.
-  return [...text]
-    .map((letter) => {
-      const small = letter.toLowerCase();
-      return small.length === letter.length ? small : letter;
-    })
-    .join('');
+  return Array.from(text, (letter) => {
+    const small = letter.toLowerCase();
+    return small.length === letter.length ? small : letter;
+  }).join('');
 }
 
 /** Where `sought` starts in `text`, both folded: each time, none over the one before it. */

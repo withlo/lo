@@ -66,7 +66,8 @@ function finderOf(more = 0) {
 
 /** Does what the command `id` does, or says why it can't. */
 function run(id: 'open' | 'next' | 'previous' | 'more' | 'close'): true | string {
-  const handler = feature.commands.find((each) => each.id === `find.${id}`)!.handler;
+  const { handler } = feature.commands.find((each) => each.id === `find.${id}`)!;
+  if (!handler) throw new Error(`Nothing runs find.${id}.`);
   const enabled = handler.enabled?.(NO_TARGET) ?? true;
   if (enabled === true) act(() => void handler.run(NO_TARGET));
   return enabled;
