@@ -48,6 +48,43 @@ test('an image address is normalized, and a relative one reads from its page', (
   expect(imageAddress('a.png', 'https://github.com/o/r/pull/1')).toBe(undefined);
 });
 
+test('an attachment goes by the one address it keeps, whichever of its addresses it was given at', () => {
+  const uuid = '10f5a79c-9ad3-477f-8012-74f2521d8193';
+  const lasting = `https://github.com/user-attachments/assets/${uuid}`;
+  const signed = `https://private-user-images.githubusercontent.com/353226052/761278237-${uuid}.mp4`;
+  expect(imageAddress(`${signed}?jwt=a.b.c`)).toBe(lasting);
+  expect(imageAddress(signed)).toBe(lasting);
+  expect(imageAddress(lasting)).toBe(lasting);
+  expect(imageAddress(`https://github.com/o/r.js/assets/353226052/${uuid}`)).toBe(lasting);
+  // Its file's name ends in whatever was attached, in capitals or not.
+  const named = `https://private-user-images.githubusercontent.com/1/761278237-${uuid}`;
+  for (const end of ['.PNG', '.MOV', '.tar.gz', '.x%20y', '']) {
+    expect(imageAddress(`${named}${end}?jwt=a.b.c`)).toBe(lasting);
+  }
+  expect(imageAddress(`${named.replace(uuid, uuid.toUpperCase())}.png?jwt=a.b.c`)).toBe(lasting);
+  // One attached before GitHub moved them is where it was, which needs no signature.
+  const moved = `https://private-user-images.githubusercontent.com/1/236959102-${uuid}.png?jwt=x`;
+  expect(imageAddress(moved)).toBe(lasting);
+  const old = `353226052/208657448-${uuid}.MP4`;
+  expect(imageAddress(`https://private-user-images.githubusercontent.com/${old}?jwt=a.b.c`)).toBe(
+    `https://user-images.githubusercontent.com/${old}`,
+  );
+  // Only an address that is an attachment's is read as one.
+  for (const other of [
+    `https://github.com/o/r/assets/x/${uuid}`,
+    `https://github.com/o/r/tree/assets/1/${uuid}`,
+    `https://github.com/o/r/assets/1/${uuid}/more`,
+  ]) {
+    expect(imageAddress(other)).toBeUndefined();
+  }
+  // A signed one that doesn't say where it stays goes without its signature.
+  for (const path of ['1/2-abc.png', `new/1/${uuid}`, `1/2-${uuid}/thumb`]) {
+    const strange = `https://private-user-images.githubusercontent.com/${path}`;
+    expect(imageAddress(`${strange}?jwt=x#y`)).toBe(strange);
+    expect(imageAddress(strange)).toBe(strange);
+  }
+});
+
 test('the host list is fixed', () => {
   expect(Object.isFrozen(imageSources)).toBe(true);
   expect(imageSources.every((source) => Object.isFrozen(source))).toBe(true);

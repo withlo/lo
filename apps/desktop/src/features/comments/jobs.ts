@@ -67,10 +67,9 @@ export const excerptsInput = z
   );
 export type ExcerptsInput = z.output<typeof excerptsInput>;
 
-/** A post's tree, and whether it holds an image, whose address GitHub signs for a few minutes. */
+/** A post's tree. */
 export interface Rendered {
   tree: Tree;
-  images: boolean;
 }
 
 /**

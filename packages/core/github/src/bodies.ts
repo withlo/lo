@@ -1,8 +1,8 @@
 /**
  * The HTML GitHub renders for posts (`RenderedBodies`): a pull request's description, and the
  * comments, reviews and review comments named by node ID, which threads and the timeline show in
- * place of their Markdown. Its images' addresses are signed for a few minutes, so it's read for
- * what's on screen and never kept: every read brings new addresses.
+ * place of their Markdown. Its attachments' addresses are signed for a few minutes, and new at
+ * every read.
  */
 
 import type { GithubClient } from './client.ts';

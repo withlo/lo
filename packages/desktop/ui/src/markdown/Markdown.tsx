@@ -1,8 +1,9 @@
-import { useCallback, useId, useMemo, useRef } from 'react';
+import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 import { DEFAULT_LIMITS, type Extension, type Image, type Plain, type Tree } from '@lo/markdown';
 
+import { NodeKeys } from './keys.ts';
 import {
   firstImages,
   MarkdownBlocks,
@@ -13,7 +14,7 @@ import {
   type Rendering,
 } from './render.tsx';
 import { reveal as bringIntoView } from '../reveal.ts';
-import { Anchors, generationOf, scopePrefix } from './scope.ts';
+import { Anchors, scopePrefix } from './scope.ts';
 
 export interface MarkdownProps<X extends Extension = Plain> {
   tree: Tree<X>;
@@ -42,7 +43,11 @@ export const MAX_IMAGES = DEFAULT_LIMITS.images;
 
 const NONE: MarkdownExtension<Extension> = {};
 
-/** Text from anyone, such as a comment, drawn as Lo's own elements, with its anchors scoped to it. */
+/**
+ * Text from anyone, such as a comment, drawn as Lo's own elements, with its anchors scoped to it. A
+ * new tree is drawn into the same elements wherever it says the same, so its folds stay as the
+ * reader left them, its images loaded, and the selection and focus where they were.
+ */
 export function Markdown<X extends Extension = Plain>({
   tree,
   onFollow,
@@ -51,6 +56,12 @@ export function Markdown<X extends Extension = Plain>({
   replaced,
   className,
 }: MarkdownProps<X>) {
+  const [drawn, setDrawn] = useState(() => ({ tree, keys: new NodeKeys() }));
+  let { keys } = drawn;
+  if (drawn.tree !== tree) {
+    keys = drawn.keys.after(drawn.tree.blocks, tree.blocks);
+    setDrawn({ tree, keys });
+  }
   const prefix = scopePrefix(useId());
   const anchors = useMemo(() => new Anchors(prefix, tree.blocks), [prefix, tree.blocks]);
   const image = useMemo(() => {
@@ -69,13 +80,20 @@ export function Markdown<X extends Extension = Plain>({
     [anchors, onFollow],
   );
   const rendering = useMemo<Rendering<X>>(
-    () => ({ anchors, follow, extension: extension ?? NONE, interactive: true, image, replaced }),
-    [anchors, follow, extension, image, replaced],
+    () => ({
+      anchors,
+      follow,
+      extension: extension ?? NONE,
+      interactive: true,
+      image,
+      replaced,
+      keys,
+    }),
+    [anchors, follow, extension, image, replaced, keys],
   );
   return (
     <MarkdownProvider rendering={rendering}>
-      {/* A new tree is drawn afresh, its folds closed or open as it says. */}
-      <div key={generationOf(tree)} ref={root} className={className}>
+      <div ref={root} className={className}>
         <MarkdownBlocks blocks={tree.blocks} />
         <MarkdownNotes notes={tree.notes} />
       </div>

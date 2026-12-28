@@ -5,6 +5,7 @@
  * load an image, checks every address against the same list again.
  */
 
+import { isSignedAddress, lastingAddress } from './attachments.ts';
 import { parse } from './links.ts';
 
 export interface ImageSource {
@@ -17,26 +18,31 @@ export interface ImageSource {
 export const imageSources: readonly ImageSource[] = Object.freeze([
   // GitHub's image proxy, which serves every other host's images in GitHub's rendering of a post.
   Object.freeze({ host: 'camo.githubusercontent.com' }),
-  // Attachments, at addresses signed for a few minutes.
+  // Attachments, at addresses signed for a few minutes (`lastingAddress` says where each stays).
   Object.freeze({ host: 'private-user-images.githubusercontent.com' }),
-  // Attachments from before signed addresses.
+  // Attachments up to May 2023.
   Object.freeze({ host: 'user-images.githubusercontent.com' }),
-  // An attachment's address in a post's Markdown, which redirects to its signed address.
+  // Attachments since, whose address redirects to a signed one.
   Object.freeze({ host: 'github.com', path: '/user-attachments/assets/' }),
 ]);
 
 /**
  * `src` as an address an image may load from, normalized by `URL`, or undefined when it isn't
  * one: `https:` on the default port, with no user name or password, on one of `imageSources`'
- * hosts and under its path, with something after the path. A relative `src` resolves against
- * `base`. Nothing else about an image is read: GitHub's `data-canonical-src`, say, is whatever a
- * post says it is.
+ * hosts and under its path, with something after the path. An attachment's address is the one it
+ * keeps, whichever of its addresses `src` is, and never holds a signature: where Lo can't tell the
+ * one it keeps, it's the signed one's without that. A relative `src` resolves against `base`.
+ * Nothing else about an image is read: GitHub's `data-canonical-src`, say, is whatever a post says
+ * it is.
  */
 export function imageAddress(src: string, base?: string): string | undefined {
   const url = parse(src, base);
   if (!url) return undefined;
   if (url.protocol !== 'https:' || url.port !== '') return undefined;
   if (url.username !== '' || url.password !== '') return undefined;
+  const lasting = lastingAddress(url);
+  if (lasting !== undefined) return lasting;
+  if (isSignedAddress(url)) url.search = url.hash = '';
   const allowed = imageSources.some(
     (source) =>
       url.hostname === source.host &&

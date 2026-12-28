@@ -1,7 +1,8 @@
 import type { Repo } from '@lo/git';
-import { PullRef, sameLogin, type RepoRef } from '@lo/github';
+import { PullRef, sameLogin, type Remembered, type RepoRef } from '@lo/github';
 
 import { defineService } from '../../main/services.ts';
+import type { GithubAccess } from '../accounts/service.ts';
 import type {
   Acting,
   FrontView,
@@ -109,8 +110,8 @@ export interface TabService {
    * request already open, by any name it's known by, shows the tab it opened in, at its layer; else
    * one a tab's stack holds ({@link TabService.setLayers}) shows the first such tab, at that layer.
    * Settings when it's open shows its tab. A new pull request's tab acts as `as.login` when given,
-   * an account that can see its repository, and the one its open tabs act as, where one does
-   * ({@link accountOfTabs}); and otherwise works out its account itself. A repository's merge queues
+   * and otherwise works out its account itself; either way it asks GitHub for another when it turns
+   * out that one can't see the pull request ({@link accountToOpen}). A repository's merge queues
    * open in one tab for each repository and account, which shows the branch asked for: the tab open
    * for them shows it, else a new one does. A repository's glossary opens the same way, one tab for
    * each repository and account.
@@ -232,6 +233,58 @@ export function accountOfTabs(
   const sees = (login: string) => found.visible.some((each) => sameLogin(each, login));
   const did = (login: string) => before.some((each) => sameLogin(each, login));
   return acting(repo).find((login) => sees(login) || !did(login)) ?? acting(found.repo).find(sees);
+}
+
+/** What Lo keeps that says who a pull request opens as. */
+export interface KeptAccounts {
+  /** The accounts signed in, oldest first. */
+  readonly signedIn: readonly string[];
+  /** The ones remembered for its repository, by the name its link gives it. */
+  readonly remembered: Remembered;
+  /** The one that opened it last. */
+  readonly last: string | undefined;
+}
+
+/** Reads {@link KeptAccounts} for `pull`, asking GitHub nothing. */
+export async function keptAccounts(
+  github: Pick<GithubAccess, 'accounts' | 'remembered' | 'recent'>,
+  pull: PullRef,
+): Promise<KeptAccounts> {
+  const [accounts, remembered] = await Promise.all([
+    github.accounts(),
+    github.remembered(pull.repo),
+  ]);
+  return {
+    signedIn: accounts.flatMap(({ account, signedOut }) =>
+      signedOut === undefined ? [account.login] : [],
+    ),
+    remembered,
+    last: github.recent().find((each) => each.pull.equals(pull))?.login,
+  };
+}
+
+/**
+ * The account a pull request opens as before GitHub is asked, so its tab waits on nothing: the
+ * account its repository's open tabs act as (`acting`, {@link TabService.acting}); else the one the
+ * reader just `chose`; else the one remembered for its repository alone, the one that opened it
+ * last, the one remembered for its owner, or the only one there is. One signed out doesn't count,
+ * except that one remembered is never swapped for another. Nothing when Lo can't tell, as for the
+ * first pull request of an owner's with several accounts: GitHub is asked then.
+ */
+export function accountToOpen(
+  acting: readonly string[],
+  { signedIn, remembered, last }: KeptAccounts,
+  chose?: string,
+): string | undefined {
+  const as = (login: string | undefined) =>
+    login === undefined ? undefined : signedIn.find((each) => sameLogin(each, login));
+  const theirs = acting.map(as).find((login) => login !== undefined) ?? as(chose);
+  if (theirs !== undefined) return theirs;
+  if (remembered.repo !== undefined) return as(remembered.repo);
+  const before = as(last);
+  if (before !== undefined) return before;
+  if (remembered.owner !== undefined) return as(remembered.owner);
+  return signedIn.length === 1 ? signedIn[0] : undefined;
 }
 
 export const tabs = defineService<TabService>('tab.tabs');

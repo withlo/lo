@@ -35,6 +35,7 @@ import { askGitHub, BotPictures, BotTable } from './bots.ts';
 import { CommentableReads } from './commentable.ts';
 import { DraftStore } from './drafts.ts';
 import { IMAGE_LIMITS, ImageError, Images } from './images.ts';
+import { Signatures } from './signatures.ts';
 import { summaries } from './summary.ts';
 import { ThreadReads } from './threads.ts';
 import { Uploads } from './uploads.ts';
@@ -55,6 +56,8 @@ let writer: Writer | undefined;
 let commentable: CommentableReads | undefined;
 let store: DraftStore | undefined;
 let uploads: Uploads | undefined;
+/** The addresses GitHub signed in the posts read last, for the images in them. */
+const signatures = new Signatures();
 const stops: (() => void)[] = [];
 
 /** What `start` made, for a handler: the window asks nothing before main has started. */
@@ -72,6 +75,7 @@ export default defineFeature(contract, {
           {
             pull: (view) => context.use(tabs).pull(view),
             poller: (login) => context.use(github).poller(login),
+            signatures,
           },
           id,
           posts,
@@ -265,6 +269,7 @@ export default defineFeature(contract, {
       async token(login) {
         return (await use(github).client(login)).token;
       },
+      signatures,
       botPicture: (login) => bots.picture(login),
       botMissing: (login, address) => bots.missing(login, address),
     });

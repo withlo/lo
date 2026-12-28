@@ -13,13 +13,11 @@ const TEXT = 'Some text';
 function storeOf(answer: (posts: string[], description: boolean) => Promise<Bodies>) {
   const waits: { run: () => void; wait: number }[] = [];
   const asks: { view: string; posts: string[]; description: boolean }[] = [];
-  let now = 1_000;
   const store = new BodyStore({
     ask: (view, posts, description) => {
       asks.push({ view, posts, description });
       return answer(posts, description);
     },
-    now: () => now,
     later: (run, wait) => {
       const entry = { run, wait };
       waits.push(entry);
@@ -35,9 +33,6 @@ function storeOf(answer: (posts: string[], description: boolean) => Promise<Bodi
     tick: async () => {
       for (const { run } of waits.splice(0)) run();
       await vi.waitFor(() => Promise.resolve());
-    },
-    pass: (ms: number) => {
-      now += ms;
     },
   };
 }
@@ -61,7 +56,6 @@ describe('BodyStore', () => {
     expect(asks).toEqual([{ view: 'v1', posts: ['a', 'gone'], description: true }]);
     expect(store.held('v1', post('a'), TEXT)).toEqual({
       html: '<p>a</p>',
-      at: 1_000,
       version: TEXT,
     });
     expect(store.held('v1', DESCRIPTION, TEXT)?.html).toBe('<p>Description</p>');
@@ -145,17 +139,6 @@ describe('BodyStore', () => {
     await vi.waitFor(() => expect(asks).toHaveLength(2));
     expect(asks.map((ask) => ask.posts.length)).toEqual([100, 50]);
     expect(store.held('v1', post('p149'), TEXT)).toBeDefined();
-  });
-
-  it('asks again for a post it holds, once its images’ addresses are old', async () => {
-    const { store, asks, tick, pass } = storeOf(answered);
-    store.want('v1', post('a'), TEXT);
-    await tick();
-    pass(4 * 60_000);
-    store.again('v1', post('a'), TEXT);
-    await tick();
-    expect(asks).toHaveLength(2);
-    expect(store.held('v1', post('a'), TEXT)?.at).toBe(1_000 + 4 * 60_000);
   });
 
   it('tries a failed ask again after a wait that doubles', async () => {

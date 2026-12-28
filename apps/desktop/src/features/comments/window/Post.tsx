@@ -4,31 +4,23 @@
 // GitHub's rendering draws, it doesn't show that tree: three skeleton lines hold its place until
 // its rendering is in, which takes theirs in one Swap. Markdown that may hold a tag waits so too
 // until its tree says. It shows its Markdown all the same when the window sent or saved its text,
-// or when no rendering is coming. Its HTML is asked for as it comes near the screen, and again,
-// while its images are on screen, before their addresses lapse. The background process makes the
-// tree, tried again when the process restarts, is busy or doesn't answer; its images load through
-// main, as the view's account, and links open through main.
+// or when no rendering is coming. Once it shows a tree, as when it's edited, that stays until the
+// next can take its place, drawn into the same elements. Its HTML is asked for as it comes near the
+// screen. The background process makes the tree, tried again when the process restarts, is busy or
+// doesn't answer; its images load through main, as the view's account, and links open through main.
 
 import { mayHoldHtml } from '@lo/markdown';
 import { Skeleton, Swap } from '@lo/ui';
 import { Markdown, secureLink, type Followed } from '@lo/ui/markdown';
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { postImage } from '../../../window/images.ts';
 import { followLink } from '../../open/window/shared.ts';
 import { HTML_LIMIT, MARKDOWN_LIMIT, type Rendered } from '../jobs.ts';
-import { STALE_AFTER, type PostRef } from './bodies.ts';
+import type { PostRef } from './bodies.ts';
 import { commentsJobs } from './main.ts';
-import { seen, watchNear } from './near.ts';
+import { watchNear } from './near.ts';
 import { bodies, type Drawn, drawnOf, keepDrawn, writtenDrawn, wroteHere } from './store.ts';
 
 /** A pull request on github.com. */
@@ -68,31 +60,6 @@ function useHeld(view: string, post: PostRef, version: string) {
   return { held, missing };
 }
 
-/** One observer for the height of every post drawn from GitHub's rendering, and what each notes. */
-let sizes: ResizeObserver | undefined;
-const measured = new WeakMap<Element, (height: number) => void>();
-
-/**
- * Calls `keep` with `element`'s height as it's laid out and each time it changes, until the
- * returned function is called.
- */
-function watchHeight(element: Element, keep: (height: number) => void): () => void {
-  if (typeof ResizeObserver === 'undefined') return () => {};
-  sizes ??= new ResizeObserver((entries) => {
-    for (const { target, borderBoxSize } of entries) {
-      const height = borderBoxSize[0]?.blockSize;
-      if (height !== undefined) measured.get(target)?.(height);
-    }
-  });
-  const watching = sizes;
-  measured.set(element, keep);
-  watching.observe(element);
-  return () => {
-    watching.unobserve(element);
-    measured.delete(element);
-  };
-}
-
 /** How wide each line is that holds a post's place while its rendering comes. */
 const LINES = ['w-full', 'w-full', 'w-3/5'] as const;
 
@@ -111,9 +78,6 @@ function follow(target: Followed): void {
   const url = secureLink(target.url);
   if (url !== undefined) void followLink(url);
 }
-
-/** How often a post whose images are on screen, but hidden, looks again to read its HTML. */
-const HIDDEN_RECHECK = 30_000;
 
 /**
  * How a tree's job can fail and still work when tried again: the background process restarted, was
@@ -146,13 +110,18 @@ interface Failed {
   readonly markdown?: string;
 }
 
-export function Post({ view, post: given, markdown, pull, replaced }: PostProps) {
+export function Post(props: PostProps) {
+  const id = props.post.kind === 'post' ? props.post.id : '#description';
+  // What one post showed is never another's.
+  return <Text key={`${props.view} ${id}`} {...props} id={id} />;
+}
+
+function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id: string }) {
   const element = useRef<HTMLDivElement>(null);
-  const key = given.kind === 'post' ? given.id : '#description';
   // A post is the same post however its object was made.
   const post = useMemo<PostRef>(
-    () => (key === '#description' ? { kind: 'description' } : { kind: 'post', id: key }),
-    [key],
+    () => (id === '#description' ? { kind: 'description' } : { kind: 'post', id }),
+    [id],
   );
   const text = markdown.slice(0, MARKDOWN_LIMIT);
   const { held, missing } = useHeld(view, post, text);
@@ -177,9 +146,7 @@ export function Post({ view, post: given, markdown, pull, replaced }: PostProps)
   }>(undefined);
   const [retry, setRetry] = useState(0);
 
-  // Its tree, made anew from its HTML once that's there, or from its Markdown; the one before
-  // stays until the new one is made, unless the post was edited since: then its new Markdown shows
-  // at once, as text.
+  // Its tree, made anew from its HTML once that's there, or from its Markdown.
   useEffect(() => {
     const kept = keptFor(view, post, text);
     if (kept && kept.html === from && kept.markdown === text) {
@@ -224,37 +191,27 @@ export function Post({ view, post: given, markdown, pull, replaced }: PostProps)
     };
   }, [view, post, from, text, markdownFailed, retry, owner, repo, number]);
 
-  const shown = made?.markdown === text ? made : undefined;
-
+  // The tree of its text as it is now: one the window just saved is kept before the effect runs.
+  const newest = made?.markdown === text ? made : keptFor(view, post, text);
+  const now = newest?.markdown === text ? newest : undefined;
   // Whether what it would show holds raw HTML that only GitHub's rendering draws: as the tree of
   // its Markdown says, and, until that's made, if its Markdown may hold any.
   const may = useMemo(() => mayHoldHtml(text), [text]);
-  const raw = shown === undefined ? may : shown.html === null && shown.rendered.tree.raw === true;
+  const raw = now === undefined ? may : now.html === null && now.rendered.tree.raw === true;
   // That waits for its tree from GitHub's rendering, unless the window sent or saved its text,
   // which showed until its card came, or no tree from that is coming: GitHub gave none, the read
   // failed, it's longer than Lo reads, or its tree couldn't be made.
   const wrote = useMemo(() => wroteHere(view, text), [view, text]);
   const coming = !missing && !htmlFailed && (held === undefined || html !== null);
-  // Nor does it wait once it showed this text on screen or near it, before its rendering could
-  // come: that stays until the tree from it takes its place, as a post's text without a tag does.
-  const showing = useRef<string | undefined>(undefined);
-  const waits = raw && coming && !wrote && showing.current !== text;
-  useLayoutEffect(() => {
-    if (waits) showing.current = undefined;
-    else if (near) showing.current = text;
-  }, [waits, near, text]);
-  // Where it was drawn here from GitHub's rendering, as before an edit, it holds that room: as tall
-  // as it was in this place, at this width.
-  const height = useRef<number | undefined>(undefined);
-  const room = waits ? height.current : undefined;
-  const rendered = !waits && shown !== undefined && shown.html !== null;
-  useLayoutEffect(() => {
-    const own = element.current;
-    if (!rendered || !own) return undefined;
-    return watchHeight(own, (drawn) => {
-      if (drawn > 0) height.current = drawn;
-    });
-  }, [rendered]);
+  const awaited = raw && coming && !wrote;
+  // What it showed last stays until the next can take its place, as when it's edited: a tree, or
+  // its text as it's written, which any newer tree or text takes the place of. That's what shows
+  // while there's no tree at all, and when one can't be made.
+  const [last, setLast] = useState<Rendered | string>();
+  const written = markdownFailed || typeof last !== 'object' ? text : undefined;
+  const next = awaited ? undefined : (now?.rendered ?? written);
+  if (next !== undefined && next !== last) setLast(next);
+  const shown = next ?? last;
 
   // Whether it's on screen or near it, which asks for its HTML.
   useEffect(() => {
@@ -265,41 +222,21 @@ export function Post({ view, post: given, markdown, pull, replaced }: PostProps)
     if (near) bodies.want(view, post, text);
   }, [near, view, post, text]);
 
-  // While its images are on screen, its HTML is read again before their addresses lapse: once
-  // it's seen again, if it's hidden then, as in a middle view another has replaced.
-  const images = shown !== undefined && shown.html !== null && shown.rendered.images;
-  const readAt = held?.at;
-  useEffect(() => {
-    if (!near || !images || readAt === undefined) return undefined;
-    let timer: ReturnType<typeof setTimeout>;
-    const check = () => {
-      if (seen(element.current)) bodies.again(view, post, text);
-      else timer = setTimeout(check, HIDDEN_RECHECK);
-    };
-    timer = setTimeout(check, Math.max(0, readAt + STALE_AFTER - Date.now()));
-    return () => clearTimeout(timer);
-  }, [near, images, readAt, view, post, text]);
-
   return (
-    <div
-      ref={element}
-      data-lo-post={key}
-      aria-busy={waits ? true : undefined}
-      style={room === undefined ? undefined : { minHeight: room }}
-    >
-      <Swap id={waits ? 'waiting' : 'text'}>
-        {waits ? (
+    <div ref={element} data-lo-post={id} aria-busy={shown === undefined ? true : undefined}>
+      <Swap id={shown === undefined ? 'waiting' : 'text'}>
+        {shown === undefined ? (
           <Waiting />
-        ) : shown ? (
+        ) : typeof shown === 'object' ? (
           <Markdown
-            tree={shown.rendered.tree}
+            tree={shown.tree}
             onFollow={follow}
             images={image}
             replaced={replaced}
             className="lo-prose lo-prose--comment read-comment"
           />
         ) : (
-          <p className="whitespace-pre-wrap">{text}</p>
+          <p className="whitespace-pre-wrap">{shown}</p>
         )}
       </Swap>
     </div>

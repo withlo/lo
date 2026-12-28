@@ -45,14 +45,3 @@ export function watchNear(element: Element, listener: (near: boolean) => void): 
     listeners.delete(element);
   };
 }
-
-/**
- * Whether `element` is where the reader can see it: drawn, not hidden, and not in a part of the
- * window that's set aside, as a middle view is while another is on screen.
- */
-export function seen(element: Element | null): boolean {
-  if (!element?.isConnected || element.closest('[inert]') !== null) return false;
-  return typeof element.checkVisibility === 'function'
-    ? element.checkVisibility({ visibilityProperty: true })
-    : true;
-}

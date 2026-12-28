@@ -13,16 +13,17 @@ import type { Bodies } from '../contract.ts';
 import { HTML_LIMIT, type RenderInput, type Rendered } from '../jobs.ts';
 import { FIRST_WAIT } from './bodies.ts';
 import { FIRST_RETRY, Post, RETRIES } from './Post.tsx';
-import { keepOnly, wroteText } from './store.ts';
+import { keepOnly, keepWrittenTree, wroteText } from './store.ts';
 
 /**
- * What the test does with each ask for posts' HTML, each tree asked of the background, and what a
- * tree's job fails with, if it does.
+ * What the test does with each ask for posts' HTML, each tree asked of the background, what a tree's
+ * job fails with, if it does, and what each made meanwhile waits for.
  */
 const fake = vi.hoisted(() => ({
   ask: undefined as ((posts: string[]) => Promise<Bodies>) | undefined,
   renders: [] as RenderInput[],
   failing: undefined as ((input: RenderInput) => Error | undefined) | undefined,
+  held: undefined as Promise<void> | undefined,
 }));
 
 vi.mock('./main.ts', () => ({
@@ -31,16 +32,17 @@ vi.mock('./main.ts', () => ({
       fake.ask?.(posts) ?? new Promise<Bodies>(() => undefined),
   }),
   commentsJobs: () => ({
-    render: (input: RenderInput): Promise<Rendered> => {
+    render: async (input: RenderInput): Promise<Rendered> => {
       fake.renders.push(input);
       const error = fake.failing?.(input);
-      if (error) return Promise.reject(error);
+      if (error) throw error;
+      if (fake.held) await fake.held;
       const options = { repo: { owner: 'rozed-dev', name: 'e2e' }, page: input.page };
       const tree =
         input.html === null
           ? markdownTree(input.markdown, options)
           : githubTree({ html: input.html, markdown: input.markdown }, options);
-      return Promise.resolve({ tree, images: false });
+      return { tree };
     },
   }),
 }));
@@ -53,6 +55,7 @@ beforeEach(() => {
   fake.ask = undefined;
   fake.renders = [];
   fake.failing = undefined;
+  fake.held = undefined;
 });
 
 afterEach(() => {
@@ -93,7 +96,7 @@ function drawn(markdown: string, id = 'P1') {
     element.remove();
   };
   onTestFinished(unmount);
-  return { element, post: element.querySelector('[data-lo-post]'), draw, unmount };
+  return { element, post: element.querySelector('[data-lo-post]'), root, draw, unmount };
 }
 
 /** How many skeleton lines `post` has drawn from now on, those it shows now included. */
@@ -409,54 +412,98 @@ test('a post with a tag drawn again shows the tree it was drawn with from its fi
   expect(post?.querySelector('.move-swap')).toBeNull();
 });
 
-test('an edited post with a tag holds the room its rendering took while its new one comes', async () => {
-  const observed: Element[] = [];
-  // Every post measures 240 px as it's observed.
-  class Observer implements ResizeObserver {
-    readonly #callback: ResizeObserverCallback;
-    constructor(callback: ResizeObserverCallback) {
-      this.#callback = callback;
-    }
-    observe(target: Element) {
-      observed.push(target);
-      const size = { blockSize: 240, inlineSize: 600 };
-      const rect = {
-        x: 0,
-        y: 0,
-        width: 600,
-        height: 240,
-        top: 0,
-        left: 0,
-        right: 600,
-        bottom: 240,
-      };
-      const box = { ...rect, toJSON: () => rect };
-      const sizes = [size];
-      const entry: ResizeObserverEntry = {
-        target,
-        borderBoxSize: sizes,
-        contentBoxSize: sizes,
-        devicePixelContentBoxSize: sizes,
-        contentRect: box,
-      };
-      this.#callback([entry], this);
-    }
-    unobserve() {}
-    disconnect() {}
-  }
-  vi.stubGlobal('ResizeObserver', Observer);
-  onTestFinished(() => {
-    vi.unstubAllGlobals();
-  });
-  fake.ask = answering(RENDERED);
-  const { element, draw } = drawn(TAGGED, 'P2');
+test('an edited post keeps what it showed until its new text can take its place, in the same elements', async () => {
+  const before = '<p>First</p><details><summary>Logs</summary><p>Lines</p></details>';
+  fake.ask = answering(before);
+  const { post, draw } = drawn('First\n\n<details><summary>Logs</summary>\n\nLines\n\n</details>');
   await settle();
-  const post = element.querySelector<HTMLElement>('[data-lo-post]');
-  expect(post?.textContent).toContain('Reviewed by Bugbot');
-  expect(observed).toEqual([post]);
+  const fold = post?.querySelector('details');
+  act(() => fold?.querySelector('summary')?.click());
+  expect(fold?.open).toBe(true);
+  const lines = linesFrom(post);
+  const texts = textsFrom(post);
 
+  let answer: (() => void) | undefined;
+  fake.ask = (posts) =>
+    new Promise((resolve) => {
+      answer = () => void answering(`<p>New</p>${before}`)(posts).then(resolve);
+    });
+  draw('New\n\nFirst\n\n<details><summary>Logs</summary>\n\nLines\n\n</details>');
+  await settle();
+  // Its rendering isn't in yet: what it showed is still there, as it was left.
+  expect(post?.textContent).toBe('FirstLogsLines');
+  expect(post?.hasAttribute('aria-busy')).toBe(false);
+  answer?.();
+  await settle();
+  expect(post?.textContent).toBe('NewFirstLogsLines');
+  expect(post?.querySelector('details')).toBe(fold);
+  expect(fold?.open).toBe(true);
+  expect(lines()).toBe(0);
+  expect(texts().filter((text) => text.includes('<details>') || text === '')).toEqual([]);
+});
+
+test('a comment this window saves again shows its new text from the first frame', async () => {
+  fake.ask = answering('<p>Before</p>');
+  const { post, draw } = drawn('Before');
+  await settle();
+  wroteText('v1', 'After **it**');
+  keepWrittenTree('v1', 'After **it**', { tree: markdownTree('After **it**') });
   fake.ask = () => new Promise<Bodies>(() => undefined);
-  draw(`${TAGGED} Edited.`);
-  expect(post?.querySelectorAll('.skeleton')).toHaveLength(3);
-  expect(post?.style.minHeight).toBe('240px');
+  draw('After **it**');
+  expect(post?.textContent).toBe('After it');
+});
+
+test('an edited post whose new tree can’t be made shows its new text', async () => {
+  fake.ask = answering('<p>Before</p>');
+  const { post, draw } = drawn('Before');
+  await settle();
+  fake.ask = () => new Promise<Bodies>(() => undefined);
+  fake.failing = () => new Error('It threw.');
+  draw('After');
+  expect(post?.textContent).toBe('Before');
+  await settle();
+  expect(post?.textContent).toBe('After');
+});
+
+test('an edited post that shows its new text never shows its old one again', async () => {
+  fake.ask = answering('<p>Before</p>');
+  const { post, draw } = drawn('Before');
+  await settle();
+  let answer: (() => void) | undefined;
+  fake.ask = (posts) =>
+    new Promise((resolve) => {
+      answer = () => void answering('<p>After, drawn</p>')(posts).then(resolve);
+    });
+  fake.failing = () => new Error('It threw.');
+  draw('After');
+  await settle();
+  const texts = textsFrom(post);
+  // Its rendering is in, and the background process says nothing of it for a while.
+  fake.failing = undefined;
+  let release: (() => void) | undefined;
+  fake.held = new Promise((resolve) => {
+    release = resolve;
+  });
+  answer?.();
+  await settle();
+  expect(post?.textContent).toBe('After');
+  // Nor as it's edited again.
+  draw('Again');
+  await settle();
+  expect(post?.textContent).toBe('Again');
+  draw('After');
+  release?.();
+  await settle();
+  expect(post?.textContent).toBe('After, drawn');
+  expect(texts().filter((text) => text.includes('Before') || text === '')).toEqual([]);
+});
+
+test('a post drawn in another’s place shows nothing of it', async () => {
+  fake.ask = answering('<p>One</p>');
+  const { element, root } = drawn('One', 'ONE');
+  await settle();
+  act(() =>
+    root.render(<Post view="v1" post={{ kind: 'post', id: 'TWO' }} markdown="Two" pull={PULL} />),
+  );
+  expect(element.querySelector('[data-lo-post]')?.textContent).toBe('Two');
 });

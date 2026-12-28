@@ -1,14 +1,12 @@
 // Posts' HTML in the window, as main read it from GitHub for each view of a pull request's tab: in
-// the window's memory only, never kept anywhere else, since its images' addresses are signed for a
-// few minutes. Posts are asked for as they come on screen or near it, a hundred at most an ask, one
-// ask at a time for each view, so posts that come on screen together go in one read. HTML is held
-// for the version of the post it was asked for, its Markdown as the window has it: once the post is
-// edited, its HTML is no longer the post's, so it shows from its new Markdown, and is asked for
-// again. A post whose images are on screen is asked for again once its HTML is `STALE_AFTER` old,
-// before their addresses lapse. An ask that fails is tried again after a wait that doubles each
-// time, as long as the posts are still wanted. Meanwhile every post that came near the screen and
-// that it holds no HTML of is missing, as those GitHub gave nothing for are, the ones not asked for
-// yet too.
+// the window's memory only, never kept anywhere else. Posts are asked for as they come on screen or
+// near it, a hundred at most an ask, one ask at a time for each view, so posts that come on screen
+// together go in one read. HTML is held for the version of the post it was asked for, its Markdown
+// as the window has it: once the post is edited, its HTML is no longer the post's, so it shows from
+// its new Markdown, and is asked for again. An ask that fails is tried again after a wait that
+// doubles each time, as long as the posts are still wanted. Meanwhile every post that came near the
+// screen and that it holds no HTML of is missing, as those GitHub gave nothing for are, the ones not
+// asked for yet too.
 
 import { POSTS_AN_ASK, type Bodies } from '../contract.ts';
 
@@ -17,17 +15,13 @@ export type PostRef =
   { readonly kind: 'description' } | { readonly kind: 'post'; readonly id: string };
 
 /**
- * A post's HTML as main read it, when, in milliseconds since the Unix epoch, and the version of the
- * post it was asked for: its Markdown, as the window had it then.
+ * A post's HTML as main read it, and the version of the post it was asked for: its Markdown, as the
+ * window had it then.
  */
 export interface Held {
   readonly html: string;
-  readonly at: number;
   readonly version: string;
 }
-
-/** How old a post's HTML is when its images on screen ask for it again: GitHub signs them for 5. */
-export const STALE_AFTER = 4 * 60_000;
 
 /** The first wait after an ask fails, which doubles each time, up to {@link LONGEST_WAIT}. */
 export const FIRST_WAIT = 5_000;
@@ -48,7 +42,6 @@ export type Ask = (view: string, posts: string[], description: boolean) => Promi
 
 export interface BodyStoreOptions {
   readonly ask: Ask;
-  readonly now?: (() => number) | undefined;
   /** Runs `run` after `wait` milliseconds, and returns what cancels it. */
   readonly later?: ((run: () => void, wait: number) => () => void) | undefined;
   readonly log?: ((line: string) => void) | undefined;
@@ -83,13 +76,11 @@ interface ViewBodies {
 export class BodyStore {
   readonly #views = new Map<string, ViewBodies>();
   readonly #ask: Ask;
-  readonly #now: () => number;
   readonly #later: (run: () => void, wait: number) => () => void;
   readonly #log: (line: string) => void;
 
-  constructor({ ask, now, later, log }: BodyStoreOptions) {
+  constructor({ ask, later, log }: BodyStoreOptions) {
     this.#ask = ask;
-    this.#now = now ?? Date.now;
     this.#later =
       later ??
       ((run, wait) => {
@@ -141,14 +132,6 @@ export class BodyStore {
     this.#queue(view, bodies, key, version);
     // While asks fail, it's missing from now on.
     if (bodies.failures > 0) this.#tell(bodies, [key]);
-  }
-
-  /** Asks for `post`'s HTML again soon, though the window holds it, for new image addresses. */
-  again(view: string, post: PostRef, version: string): void {
-    const bodies = this.#viewOf(view);
-    const key = keyOf(post);
-    bodies.shown.set(key, version);
-    this.#queue(view, bodies, key, version);
   }
 
   /** Calls `listener` each time what the window has of `post` changes, until the returned function. */
@@ -262,7 +245,6 @@ export class BodyStore {
 
   /** Takes main's answer to an ask for `asked`, each post at the version it was asked for. */
   #took(bodies: ViewBodies, asked: ReadonlyMap<string, string>, answer: Bodies): void {
-    const at = this.#now();
     const changed = new Set<string>();
     const hold = (key: string, html: string | null) => {
       const version = asked.get(key);
@@ -272,7 +254,7 @@ export class BodyStore {
         bodies.held.delete(key);
         bodies.gone.set(key, version);
       } else {
-        bodies.held.set(key, { html, at, version });
+        bodies.held.set(key, { html, version });
         bodies.gone.delete(key);
       }
       changed.add(key);
