@@ -624,16 +624,16 @@ export class Cache {
     // whatever fetch is under way on it.
     if (lock.users > 0) {
       const using = lock.use();
-      try {
-        const [reason, points] = await Promise.all([
-          distrust(this.runner, folder, { checkouts: this.#checkoutsPlace(owner, name) }),
-          this.#pointsAt(folder, url),
-        ]);
-        if (reason === undefined && points) return opened(using);
-      } catch (error) {
-        using();
-        throw error;
-      }
+      // Whatever has the lock may take a file away as it's looked at: then it's looked at again once
+      // the lock is free.
+      const sound = await Promise.all([
+        distrust(this.runner, folder, { checkouts: this.#checkoutsPlace(owner, name) }),
+        this.#pointsAt(folder, url),
+      ]).then(
+        ([reason, points]) => reason === undefined && points,
+        () => false,
+      );
+      if (sound) return opened(using);
       using();
     }
     const release = await lock.acquire('opening its local copy', options.progress, {
