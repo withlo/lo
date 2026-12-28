@@ -636,12 +636,13 @@ that floats.
   be, and its list scrolls inside, so it never changes height. One that's part of the view, as
   Submit review is, hangs from the header control that opens it (`over`): no scrim, the view behind
   it live, and its buttons in its head, the main one over that control, so a second click in the
-  same place presses it. A double click doesn't: its second comes before what the first brought up
-  could be read. What comes in later grows it downward and moves no button, and its `Problem` is
-  first in its body, beside them. It comes with the Pop move. `onStep` is what `⇥` and `⇧⇥` choose
-  next, from a text field in it too, as a review's verdict; there `⌘]` and `⌘[` indent. Every
-  question Lo asks is a `Dialog` but one: whether to trust a repo is main's own native dialog, since
-  what runs in the window could answer a question the window draws.
+  same place presses it. A double click doesn't, nor `⌘⏎` doubled where it opened the dialog: the
+  second comes before what the first brought up could be read. What comes in later grows it downward
+  and moves no button, and its `Problem` is first in its body, beside them. It comes with the Pop
+  move. `onStep` is what `⇥` and `⇧⇥` choose next, from a text field in it too, as a review's
+  verdict; there `⌘]` and `⌘[` indent. Every question Lo asks is a `Dialog` but one: whether to
+  trust a repo is main's own native dialog, since what runs in the window could answer a question
+  the window draws.
 - **`Popover`** is a small panel beside what it's about: a status item's details, a picker. Give it
   its `trigger`, or an `anchor` when a key opens it. One that opens unasked, as an offer, takes
   `takeFocus={false}`, so focus stays where the reader is until they go to it.

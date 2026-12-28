@@ -31,9 +31,9 @@ function press(id: string, key: string, init: KeyboardEventInit = {}): KeyboardE
 }
 
 /** Presses `key` with focus nowhere in particular, as before a tab's view has drawn. */
-function pressNowhere(key: string): KeyboardEvent {
+function pressNowhere(key: string, init: KeyboardEventInit = {}): KeyboardEvent {
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
   document.body.dispatchEvent(event);
   return event;
 }
@@ -229,6 +229,40 @@ describe('the listener', () => {
     press('editor', 'y');
     press('editor', 'l');
     expect(ids()).toEqual(['diff.copyLink']);
+  });
+
+  test('`⌘⏎` doubled runs what it does once, and nothing the first brought up', () => {
+    const clock = vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(0);
+    /** `key` pressed on `id` at `ms`. */
+    const at = (
+      ms: number,
+      id: string,
+      key = 'Enter',
+      init: KeyboardEventInit = { metaKey: true },
+    ) => {
+      clock.mockReturnValue(ms);
+      return press(id, key, init);
+    };
+    // The first sends the comment, whose box closes: the second would submit the review.
+    at(1_000, 'text');
+    expect(ids()).toEqual(['review.add']);
+    expect(at(1_100, 'row').defaultPrevented).toBe(true);
+    at(1_400, 'row');
+    expect(ids()).toEqual(['review.add']);
+    // Pressed again on purpose, or after another key or a click, it's a press of its own.
+    at(1_750, 'row');
+    expect(ids()).toEqual(['review.add', 'review.submit']);
+    at(1_800, 'row', 'e', {});
+    at(1_850, 'row', 'Meta', { metaKey: true });
+    at(1_900, 'row');
+    element('row').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    at(1_950, 'row');
+    expect(ids().filter((id) => id === 'review.submit')).toHaveLength(3);
+    // Any other key does what it does each time.
+    at(2_000, 'row', 'e', {});
+    at(2_020, 'row', 'e', {});
+    expect(ids().filter((id) => id === 'diff.markViewed')).toHaveLength(3);
+    clock.mockRestore();
   });
 
   test('leaves keys during IME composition to the text', () => {
@@ -689,6 +723,9 @@ describe('a key pressed in no view', () => {
     press('plain', 'Escape');
     expect(document.activeElement).toBe(element('text'));
     expect(asked).toEqual([true, true]);
+    // Sent on, `⌘⏎` is still one press, not itself doubled.
+    pressNowhere('Enter', { metaKey: true });
+    expect(ids()).toEqual(['review.add']);
   });
 
   test('leaves what’s selected to be copied', () => {

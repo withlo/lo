@@ -8,6 +8,7 @@ import {
   systemStrokes,
   type System,
 } from './commands/notation.ts';
+import { isSendKey, SEEN } from './commands/press.ts';
 
 // The key that sends what's in front, the same everywhere: `⌘⏎` on macOS, Ctrl+⏎ on Linux. It
 // presses the lit button of what's in front and nothing else does, but that button itself. Plain
@@ -24,14 +25,9 @@ export function sendKey(): { readonly keys: string[]; readonly shortcut: string 
   return { keys: keyLabels(strokes, system()), shortcut: ariaShortcut(strokes) };
 }
 
-/**
- * Whether `event` is the key that sends: never while an input method composes, whose text isn't in
- * the field until it's committed.
- */
+/** Whether `event` is the key that sends, in this system's form. */
 export function isSend(event: KeyboardEvent): boolean {
-  if (event.key !== 'Enter' || event.altKey || event.shiftKey) return false;
-  if (event.isComposing || event.keyCode === 229) return false;
-  return system() === 'mac' ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  return isSendKey(event, system());
 }
 
 /** Whether `event`, a key held down, would press the button or link it's on once more. */
@@ -63,21 +59,14 @@ export interface SendState {
 export interface Send {
   /**
    * A fresh press of the key or the button, made at `at`, on the clock events are stamped by.
-   * `double` for a click that follows another in the same place, as a double click's second does:
-   * it counts only once what it presses has been there a moment ({@link SEEN}).
+   * `double` for a click that follows another in the same place, as a double click's second does,
+   * or a key that follows itself: it counts only once what it presses has been there a moment
+   * ({@link SEEN}).
    */
   readonly press: (at: number, double?: boolean) => void;
   /** Whether a press waits for the check. */
   readonly waiting: boolean;
 }
-
-/**
- * How long what a press does has to have been on screen, in milliseconds, for a click that follows
- * another in the same place to count. A double click's second comes sooner: it would press what the
- * first brought up, unseen. A second click made on purpose, where a panel puts its main button
- * under the first, comes later.
- */
-export const SEEN = 350;
 
 /** Whether a press that `asked` for something as it was checked asks for what there `is` now. */
 function stands(asked: SendState, is: SendState | undefined): is is SendState {

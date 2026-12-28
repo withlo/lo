@@ -5,6 +5,7 @@ import { act, type ReactNode } from 'react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { cleanUp, click, press, render, rerender } from '../test/dom.ts';
+import { pressedElsewhere, sinceSame } from './commands/press.ts';
 import { Dialog, type DialogAction, type DialogState } from './Dialog.tsx';
 
 beforeAll(() => {
@@ -54,9 +55,11 @@ const says = () => {
   const [rest, work] = main().querySelectorAll('span > span');
   return main().getAttribute('aria-busy') === 'true' ? work?.textContent : rest?.textContent;
 };
-/** `⌘⏎` in the dialog, or in `target`. */
-const send = (target: Element = popup(), init: KeyboardEventInit = {}) =>
-  press(target, 'Enter', { metaKey: true, ...init });
+/** `⌘⏎` in the dialog, or in `target`, on its own: never the last one doubled. */
+const send = (target: Element = popup(), init: KeyboardEventInit = {}) => {
+  pressedElsewhere();
+  return press(target, 'Enter', { metaKey: true, ...init });
+};
 const settle = () => act(async () => {});
 
 it('presses the main button from anywhere in the dialog, and shows its key there', async () => {
@@ -171,6 +174,44 @@ it('takes a click that follows another in the same place only once the button ha
   // A second click made on purpose.
   again(400);
   expect(run).toHaveBeenCalledTimes(1);
+  clock.mockRestore();
+});
+
+it('takes `⌘⏎` after itself only once the button has been there, and the key let be, a moment', async () => {
+  const clock = vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(1_000);
+  pressedElsewhere();
+  const opener = document.createElement('button');
+  document.body.append(opener);
+  /** `key` pressed `ms` after the first, in what's in front. */
+  const at = (ms: number, key = 'Enter', init: KeyboardEventInit = { metaKey: true }) => {
+    clock.mockReturnValue(1_000 + ms);
+    press(document.body.querySelector('[role="dialog"]') ?? opener, key, init);
+  };
+  const host = render(<div />);
+  document.addEventListener('keydown', sinceSame, { capture: true, once: true });
+  // It opens the dialog, and comes again at once.
+  at(0);
+  rerender(host, merge());
+  await settle();
+  at(120);
+  at(300);
+  at(600);
+  expect(run).not.toHaveBeenCalled();
+  at(1_000);
+  expect(run).toHaveBeenCalledTimes(1);
+  // After another key, it goes as fast as it's typed.
+  at(1_100, 'Tab', {});
+  at(1_120, 'Meta', { metaKey: true });
+  at(1_140);
+  expect(run).toHaveBeenCalledTimes(2);
+  // Pressed again long after, it still sends nothing that has only just come up.
+  clock.mockReturnValue(4_000);
+  rerender(host, merge({ label: 'Merge 2 layers' }));
+  await settle();
+  at(3_100);
+  expect(run).toHaveBeenCalledTimes(2);
+  at(3_500);
+  expect(run).toHaveBeenCalledTimes(3);
   clock.mockRestore();
 });
 

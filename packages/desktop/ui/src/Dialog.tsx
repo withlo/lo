@@ -10,6 +10,7 @@ import {
 } from 'react';
 
 import { Button } from './Button.tsx';
+import { SEEN, sinceSame } from './commands/press.ts';
 import { handOffFocus, useTakeFocus, type FocusTarget } from './focus.ts';
 import { Key } from './Key.tsx';
 import { motionReduced, useHeld, useOnClose } from './motion.ts';
@@ -335,6 +336,7 @@ export function Dialog(props: DialogProps) {
     // Before what has focus in it hears the key, such as an editor, which has its own for `⌘⏎`. A
     // menu or a popover over it has its own keys.
     const onKey = (event: KeyboardEvent) => {
+      const after = sinceSame(event);
       const { target } = event;
       const inside = target instanceof Node && panel.current?.contains(target) === true;
       if (!inside && target !== document.body) return;
@@ -349,7 +351,8 @@ export function Dialog(props: DialogProps) {
       if (!sends && !pressesAgain(event)) return;
       event.preventDefault();
       event.stopPropagation();
-      if (sends && !event.repeat) press(event.timeStamp);
+      // Doubled, it's the press that brought the dialog up, or that it has had already.
+      if (sends && !event.repeat && after >= SEEN) press(event.timeStamp, Number.isFinite(after));
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
