@@ -35,6 +35,7 @@ import {
   stepVerdict,
   subjectOf,
   submit,
+  submitThere,
   summariesIn,
   summaryBox,
   typed,
@@ -122,6 +123,9 @@ const sent = () =>
 /** What main was asked to keep as the summary, in turn. */
 const drafts = () =>
   bridge.calls.filter(([channel]) => channel === 'review.draft').map(([, input]) => input);
+
+/** The pages opened in the browser. */
+const opened = () => bridge.calls.filter(([channel]) => channel === 'tab.openExternal');
 
 /** Lets main's answers to what was asked come. */
 const answered = () => vi.advanceTimersByTimeAsync(0);
@@ -337,6 +341,38 @@ describe('a pending comment the dialog hadn’t shown', () => {
     heard(standing('sending'));
     heard(standing(null));
   });
+});
+
+test('a review Lo can’t read every comment of comes back to say so, with GitHub the way on, there and in a toast', async () => {
+  const four = { id: 'PRR_1', commit: HEAD, comments: 4 };
+  answers['review.submit'] = () => ({
+    kind: 'refused',
+    refusal: { kind: 'pendingUnread', review: four },
+  });
+  answers['tab.openExternal'] = () => undefined;
+  const there = ['tab.openExternal', { url: 'https://github.com/rozed-dev/e2e/pull/94' }];
+  open('APPROVE');
+  submit();
+  await answered();
+  heard(standing('sending'));
+  heard(standing(null));
+  expect(dialog()).toMatchObject({ event: 'APPROVE', on: HEAD, text: 'Ship it.' });
+  expect(subjectOf('v0')?.pending).toEqual({ kind: 'pending', ...four });
+  expect(stepNow()).toMatchObject({ does: 'submit', off: undefined, problem: { onGithub: true } });
+  submitThere();
+  expect(opened()).toEqual([there]);
+  submit();
+  tabs.active = { id: 'v7', kind: 'recent' };
+  await answered();
+  const note = notices().at(-1);
+  expect([note?.title, note?.action?.label]).toEqual([
+    'Couldn’t approve #94',
+    'Submit it on GitHub',
+  ]);
+  note?.action?.onClick();
+  expect(opened()).toEqual([there, there]);
+  heard(standing('sending'));
+  heard(standing(null));
 });
 
 test('away from its header, a toast says what the review did', async () => {

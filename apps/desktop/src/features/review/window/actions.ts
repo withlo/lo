@@ -41,6 +41,7 @@ import {
   namedIn,
   onActiveTab,
   onPullView,
+  openPullOnGithub,
   pullOf,
   runOf,
   sendsOff,
@@ -53,6 +54,7 @@ import {
   IN_A_LAYER,
   refusedAtOnce,
   SIGN_IN,
+  SUBMIT_THERE,
   type KeptReview,
   type ReviewEventRow,
   type ShownComments,
@@ -730,25 +732,40 @@ function setSent(view: string, sent: Sent): void {
   sents.set(view, { ...sent, pending: sents.get(view)?.pending ?? sent.pending });
 }
 
+/** Opens the pull request the dialog is on on github.com, where its review can go, if not from here. */
+export function submitThere(): void {
+  const { dialog } = reviewStore.getState();
+  const tab = dialog && tabHolding(dialog.view);
+  if (dialog && tab?.kind === 'pull') {
+    openPullOnGithub(`${tab.owner}/${tab.repo}`, dialog.number);
+  }
+}
+
 /**
  * The review `pressed` didn't go, for `refusal`: its header says so, or a toast, away from it. For
- * pending comments the dialog hadn't shown, the dialog comes back with them, for another press,
- * unless the reader has gone on to something else since.
+ * pending comments the dialog hadn't shown, the dialog comes back with them, for another press, or
+ * with what's to do where Lo can't show them all, unless the reader has gone on to something else
+ * since.
  */
 function failed(pressed: Pressed, refusal: SubmitRefusal): void {
   const { view, pull, sent, label, asked } = pressed;
   setSent(view, { ...sent, stage: 'failed', refusal });
-  if (refusal.kind === 'pendingUnseen' && tabHolding(view)) {
-    pendings.set(view, { kind: 'pending', ...refusal.review });
-  }
+  const held = 'review' in refusal ? refusal.review : undefined;
+  if (held && tabHolding(view)) pendings.set(view, { kind: 'pending', ...held });
   if (tabHolding(view) && onScreen(pull)) {
     const tab = pullOnScreen();
     const here = typeof tab !== 'string' && tab.id === view && inputsSoFar() === asked;
-    if (refusal.kind === 'pendingUnseen' && here) openDialog(tab, sent.event, sent.on);
+    if (held && here) openDialog(tab, sent.event, sent.on);
     return;
   }
-  const { reason, details } = whyOf(refusal, label);
-  tell(pressed, sent.event, couldntSubmit(sent.event, pull.number), reason ?? '', { details });
+  const { reason, details, onGithub } = whyOf(refusal, label);
+  tell(pressed, sent.event, couldntSubmit(sent.event, pull.number), reason ?? '', {
+    details,
+    action: onGithub && {
+      label: SUBMIT_THERE,
+      onClick: () => openPullOnGithub(pull.repo, pull.number),
+    },
+  });
 }
 
 /** Says how a review whose answer was lost stands, away from the header that does. */
@@ -765,7 +782,10 @@ function toldAway(
   }
 }
 
-/** Says in a toast that a review didn't go, or may not have, with a button that opens it again. */
+/**
+ * Says in a toast that a review didn't go, or may not have, with a button that opens it again, unless
+ * `more` has what's to do instead.
+ */
 function tell(
   { view, as }: Pick<Pressed, 'view' | 'as'>,
   event: ReviewEventRow | undefined,
@@ -777,7 +797,7 @@ function tell(
     withdraw(title, body);
     openReview(view, as, event ?? 'COMMENT');
   };
-  notify(title, body, { ...more, action: { label: 'Open review', onClick } });
+  notify(title, body, { ...more, action: more.action ?? { label: 'Open review', onClick } });
 }
 
 /**

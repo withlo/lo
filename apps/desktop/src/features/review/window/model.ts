@@ -11,6 +11,7 @@ import type { PendingReviewRow, ThreadRow } from '../../comments/contract.ts';
 import type { VerdictRead } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import {
+  CANT_READ,
   holdsUnseen,
   IN_A_LAYER,
   QUIT,
@@ -320,6 +321,8 @@ export function reasonOf(
       return IN_A_LAYER;
     case 'pendingUnseen':
       return holdsUnseen(refusal.unseen);
+    case 'pendingUnread':
+      return CANT_READ;
     case 'quit':
       return QUIT;
     case 'pendingUnknown':
@@ -342,6 +345,8 @@ export interface Why {
   readonly reason?: string | undefined;
   /** What GitHub, or the error, said, behind Details. */
   readonly details?: string | undefined;
+  /** It can go on github.com, and not from here. */
+  readonly onGithub?: true;
 }
 
 /** Why a review that was sent didn't go, for `refusal`: a sentence. */
@@ -353,7 +358,8 @@ export function whyOf(
   if (refusal.kind === 'pendingUnknown') return { reason: NO_ANSWER };
   if (refusal.kind === 'github') return { reason: GITHUB_FAILED, details: refusal.message };
   const reason = reasonOf(refusal, label, now);
-  return { reason: reason && `${reason}.` };
+  const why = { reason: reason && `${reason}.` };
+  return refusal.kind === 'pendingUnread' ? { ...why, onGithub: true } : why;
 }
 
 /** What went wrong with the review last sent, as the line in the dialog says it. */

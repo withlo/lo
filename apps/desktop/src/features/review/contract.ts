@@ -26,6 +26,13 @@ export type ReviewEventRow = z.output<typeof reviewEvent>;
 export const submitting = z.enum(['sending', 'checking', 'notSubmitted', 'unknown']);
 export type Submitting = z.output<typeof submitting>;
 
+/** Your pending review as GitHub has it now, for the dialog that comes back to show. */
+const heldReview = z.strictObject({
+  id: z.string().min(1).max(256),
+  commit: oid.nullable(),
+  comments: z.number().int().nonnegative(),
+});
+
 /**
  * Why a review wasn't submitted:
  *
@@ -35,6 +42,8 @@ export type Submitting = z.output<typeof submitting>;
  * - `pendingUnknown`: Lo couldn't tell whether you have a pending review, or what it holds;
  * - `pendingUnseen`: your pending review, as GitHub has it, `review`, holds `unseen` comments the
  *   dialog hadn't listed and that weren't written here since, as ones written on github.com;
+ * - `pendingUnread`: `review` holds a comment GitHub leaves out of what it gives Lo, so Lo can't
+ *   list all that would go: until it gives them all, only github.com can submit it;
  * - `ownPullRequest`: you opened it, and GitHub takes only comments from its author;
  * - `paused`: GitHub asked Lo to hold off writing until `until`;
  * - `busy`: one is being sent, Lo is checking whether one whose answer was lost was submitted, or
@@ -50,13 +59,10 @@ export const submitRefusal = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('pendingUnknown') }),
   z.strictObject({
     kind: z.literal('pendingUnseen'),
-    review: z.strictObject({
-      id: z.string().min(1).max(256),
-      commit: oid.nullable(),
-      comments: z.number().int().nonnegative(),
-    }),
+    review: heldReview,
     unseen: z.number().int().positive(),
   }),
+  z.strictObject({ kind: z.literal('pendingUnread'), review: heldReview }),
   z.strictObject({ kind: z.literal('ownPullRequest') }),
   z.strictObject({ kind: z.literal('paused'), until: z.number() }),
   z.strictObject({
@@ -123,6 +129,12 @@ export function holdsUnseen(unseen: number): string {
   return `Your pending review has ${unseen} ${comments} you haven’t seen`;
 }
 
+/** Why a review can't go from here: GitHub leaves out a comment that would go with it. */
+export const CANT_READ = 'Lo can’t read every comment in your pending review';
+
+/** What the button says that opens the pull request on github.com, where that review can go. */
+export const SUBMIT_THERE = 'Submit it on GitHub';
+
 /**
  * What main keeps for the submit dialog on a view: the account it's from (`login`); the `summary`
  * kept from before, if any, and whether it was kept before Lo started; how `submitting` stands, of
@@ -154,6 +166,7 @@ export function refusedAtOnce(refusal: SubmitRefusal): boolean {
     case 'nothingToSubmit':
     case 'pendingUnknown':
     case 'pendingUnseen':
+    case 'pendingUnread':
     case 'ownPullRequest':
     case 'paused':
     case 'quit':

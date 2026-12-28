@@ -1199,10 +1199,12 @@ trust.
   revision that was on screen, though you load another, leave the tab or close it. Submitting your
   pending review publishes every comment in it, so right before, Lo reads which it holds: with one
   the dialog hadn't listed, as one you wrote on github.com, nothing goes, and the dialog comes back
-  with your summary, to list that one too. Ones you wrote in Lo since go. A pull request's tabs
-  share one summary. If it fails, the header says so and opens the dialog again, your summary in it,
-  with why, until GitHub shows that verdict as yours, as when you give it on github.com. Away from
-  that header, or once its tab closes with GitHub's answer lost, a toast says how it went.
+  with your summary, to list that one too. Where GitHub leaves one out of what it gives, so Lo can't
+  list it, the dialog says so, with "Submit it on GitHub", and so does Approve and ship's. Ones you
+  wrote in Lo since go. A pull request's tabs share one summary. If it fails, the header says so and
+  opens the dialog again, your summary in it, with why, until GitHub shows that verdict as yours, as
+  when you give it on github.com. Away from that header, or once its tab closes with GitHub's answer
+  lost, a toast says how it went.
 - **Quitting.** What you pressed goes: the window closes at once, Lo stops polling, and it waits up
   to 5 seconds for the comments, reviews and merges under way. A review that still didn't go is said
   in its pull request's header when Lo next starts, "Couldn't approve r5", with your summary in the
