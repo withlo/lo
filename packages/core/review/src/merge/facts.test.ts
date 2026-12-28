@@ -110,6 +110,7 @@ function withRules(rules: BranchRule[]): MergeFacts {
       checks: [],
       checksPending: false,
       queuedApps: [],
+      checkCounts: undefined,
     },
     stack: undefined,
     protection: undefined,

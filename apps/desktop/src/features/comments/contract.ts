@@ -193,6 +193,11 @@ export const threadsView = z.strictObject({
   compared: compared.nullable(),
   problem: z.string().max(4096).nullable(),
   stall: cause.optional(),
+  /**
+   * They take the place of the first ones GitHub gave, which were from before something: what they
+   * add was there as the reader came, so none of it is new.
+   */
+  amends: z.boolean().optional(),
 });
 export type ThreadsView = z.output<typeof threadsView>;
 

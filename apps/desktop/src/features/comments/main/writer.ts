@@ -576,7 +576,8 @@ export class Writer {
     for (const { account, pull, kept } of options.drafts.marked()) {
       if (kept.sent === null) continue;
       const target = { login: account, pull };
-      this.#lost(target, this.#key(target, kept.place), kept.place, kept.sent, kept.sentAt);
+      const { place, sent, sentAt } = kept;
+      this.#lost(target, this.#key(target, place), place, sent, sentAt, undefined, true);
     }
     const unsent: { target: Target; act: ActRow }[] = [];
     for (const { login, pull, act, sentAt } of options.pressed.list()) {
@@ -1003,7 +1004,7 @@ export class Writer {
     const key = this.#key(target, place);
     const kept = this.#options.drafts.get(target.login, target.pull, place);
     if (kept?.sent == null || this.#sending.get(key) !== 'unknown') return;
-    this.#lost(target, key, place, kept.sent, kept.sentAt);
+    this.#lost(target, key, place, kept.sent, kept.sentAt, undefined, true);
   }
 
   /**
@@ -2215,7 +2216,9 @@ export class Writer {
    * sent before Lo started has no `how`, and says nothing.
    *
    * One whose own delete may have been done ({@link Writer.#maybeGone}) is settled only by reading it
-   * once the wait after that has passed: a read before then may show it as it goes.
+   * once the wait after that has passed: a read before then may show it as it goes. With `afresh`, as
+   * for one sent before Lo started, only what Lo reads for it from now on settles it: what's kept of
+   * the pull request may be from before such a delete.
    */
   #lost(
     target: Target,
@@ -2224,6 +2227,7 @@ export class Writer {
     text: string,
     sentAt: number | null,
     how?: 'review' | 'now',
+    afresh = false,
   ): void {
     const { login, pull } = target;
     const at = sentAt ?? this.#now();
@@ -2263,7 +2267,7 @@ export class Writer {
         const shown = heldComment(poller, pull, thread, comment);
         if (shown && sameCommentText(shown.body, text)) this.#posted(target, key, place, text);
       };
-      this.#lookAfter(target, at, still, { held, look }, unknown);
+      this.#lookAfter(target, at, still, { look, held: afresh ? undefined : held }, unknown);
       return;
     }
     if (place.kind === 'conversation') {
@@ -2292,7 +2296,7 @@ export class Writer {
         const timeline = poller.cachedRead<PullRequestTimeline>(pull, TIMELINE)?.value;
         if (timeline && posted(timeline, at + ahead)) this.#posted(target, key, place, text);
       };
-      this.#lookAfter(target, at, still, { held, look }, unknown);
+      this.#lookAfter(target, at, still, { look, held: afresh ? undefined : held }, unknown);
       return;
     }
     // The threads may have named it already.
@@ -2322,6 +2326,8 @@ export class Writer {
       if (read.ahead !== undefined) this.#knowAhead(login, read.ahead);
       const rows = threadRows(read.list);
       const ahead = read.ahead ?? 0;
+      // Named among threads kept from before, it may be gone.
+      if (afresh) missing.found = undefined;
       const [like] = this.#like(missing, rows, ahead);
       const found = this.#which(missing, rows, ahead) ?? like;
       // One alike still on its way may have made it, which its answer says.
@@ -2337,7 +2343,7 @@ export class Writer {
       const found = list && this.#which(missing, threadRows(list), ahead);
       if (found) this.#look(target, key, place, text, found, how);
     };
-    this.#lookAfter(target, at, still, { held, look }, unknown);
+    this.#lookAfter(target, at, still, { look, held: afresh ? undefined : held }, unknown);
   }
 
   /**
@@ -2357,7 +2363,7 @@ export class Writer {
       held,
       look,
     }: {
-      held?: (poller: WriterPoller, ahead: number) => void;
+      held?: ((poller: WriterPoller, ahead: number) => void) | undefined;
       look: (poller: WriterPoller) => Promise<'again' | undefined>;
     },
     unknown: (error: unknown) => void,

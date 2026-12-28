@@ -106,7 +106,7 @@ function bodyText(body: RequestInit['body']): string {
 
 /**
  * Replays a cassette, logging when each request was sent and what it was. It can pretend the
- * network is down, and make every request take a while.
+ * network is down, and make every request take a while. Each answer has its date by GitHub's clock.
  */
 export class Network {
   readonly replay: Replay;
@@ -117,13 +117,16 @@ export class Network {
   offline = false;
   readonly #delay: Delay | undefined;
   readonly #there: There | undefined;
+  readonly #ahead: number;
   readonly #replayed: typeof globalThis.fetch;
 
-  constructor(replay: Replay, { delay, there }: Pick<PollingOptions, 'delay' | 'there'>) {
+  constructor(replay: Replay, options: Pick<PollingOptions, 'delay' | 'there' | 'ahead'>) {
+    const { delay, there, ahead = 0 } = options;
     this.replay = replay;
     this.start = performance.now();
     this.#delay = delay;
     this.#there = there;
+    this.#ahead = ahead;
     this.#replayed = replayFetch(replay);
   }
 
@@ -145,8 +148,11 @@ export class Network {
       const down = Object.assign(new Error('the network is down'), { code: 'ENETDOWN' });
       throw new TypeError('fetch failed', { cause: down });
     }
-    if (there) return new Response(JSON.stringify(there.body), there);
-    return this.#replayed(input, init);
+    const answered = there
+      ? new Response(JSON.stringify(there.body), there)
+      : await this.#replayed(input, init);
+    answered.headers.set('date', new Date(Date.now() + this.#ahead * 1000).toUTCString());
+    return answered;
   };
 }
 
@@ -191,6 +197,8 @@ export interface PollingOptions {
   /** How long each request takes, in milliseconds. */
   delay?: Delay | undefined;
   there?: There | undefined;
+  /** How far GitHub's clock is ahead of this computer's, in seconds: not at all by default. */
+  ahead?: number | undefined;
   /** How the account signed in. */
   source?: AccountSource | undefined;
   /** Reads an account imported from `gh` from `gh` again, given the network. */

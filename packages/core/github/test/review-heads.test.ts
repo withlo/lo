@@ -18,6 +18,7 @@ import {
   withHeaders,
 } from './support/polling.ts';
 import type { GithubClient } from '../src/client.ts';
+import { GithubError } from '../src/errors.ts';
 import { sendReview, type ReviewWriter } from '../src/poll/review-writes.ts';
 import type { ReviewWrite } from '../src/review-writes.ts';
 
@@ -192,35 +193,72 @@ test('a delete whose answer is lost, or doesnt say it deleted, leaves the thread
   );
 });
 
-test('a delete that fails in a way lo doesnt know leaves the thread flagged as one that may be gone', async () => {
-  const thread = {
-    id: 'PRRT_3',
-    comments: {
-      nodes: [{ id: 'PRRC_3', commit: { oid: PUSHED }, pullRequestReview: { id: 'PRR_1' } }],
-    },
-  };
-  const client = {
-    graphqlWithErrors: (_document: unknown, asked: object) =>
-      'id' in asked
-        ? Promise.reject(new TypeError('undefined is not an object'))
-        : Promise.resolve({ data: { addPullRequestReviewThread: { thread } }, errors: [] }),
-  };
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are asked.
-  const asked = client as unknown as GithubClient;
-  const writer: ReviewWriter = {
-    async writeChanging(_targets, request, { followUp }) {
-      const answer = await request(asked);
-      void followUp?.(answer)?.(asked).catch(() => undefined);
-      return answer;
-    },
-    readOnce: () => Promise.reject(new Error('Nothing is read.')),
-    cachedRead: () => undefined,
-  };
-  expect(await sendReview(writer, pr(1), addThread(3))).toEqual({
-    ...made(3, PUSHED),
-    landedOn: { head: PUSHED, unsure: true },
-  });
-});
+test.each([
+  // Refused by GitHub, for a reason Lo knows, or never sent.
+  [
+    'github forbids',
+    new GithubError({ kind: 'graphql', errors: [{ type: 'FORBIDDEN', message: 'No.', path: [] }] }),
+    false,
+  ],
+  [
+    'github answers with 403',
+    new GithubError({ kind: 'api', status: 403, message: 'No.', errors: [] }),
+    false,
+  ],
+  [
+    'never goes without a token',
+    new GithubError({ kind: 'tokenUnavailable', message: 'Locked.' }),
+    false,
+  ],
+  // Down, the connection may have sent it first.
+  [
+    'the network fails under',
+    new GithubError({ kind: 'network', failure: 'offline', message: 'ENETDOWN' }),
+    true,
+  ],
+  [
+    'a proxy refuses',
+    new GithubError({ kind: 'network', failure: 'refused', message: 'TLS' }),
+    true,
+  ],
+  [
+    'github fails in a way of its own',
+    new GithubError({ kind: 'graphql', errors: [{ message: 'Odd.', path: [] }] }),
+    true,
+  ],
+  ['fails in a way lo doesnt know', new TypeError('undefined is not an object'), true],
+])(
+  'a delete %s leaves the thread flagged, as one that may be gone unless it wasnt done',
+  async (_, error, unsure) => {
+    const thread = {
+      id: 'PRRT_3',
+      comments: {
+        nodes: [{ id: 'PRRC_3', commit: { oid: PUSHED }, pullRequestReview: { id: 'PRR_1' } }],
+      },
+    };
+    const client = {
+      graphqlWithErrors: (_document: unknown, asked: object) =>
+        'id' in asked
+          ? Promise.reject(error)
+          : Promise.resolve({ data: { addPullRequestReviewThread: { thread } }, errors: [] }),
+    };
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are asked.
+    const asked = client as unknown as GithubClient;
+    const writer: ReviewWriter = {
+      async writeChanging(_targets, request, { followUp }) {
+        const answer = await request(asked);
+        void followUp?.(answer)?.(asked).catch(() => undefined);
+        return answer;
+      },
+      readOnce: () => Promise.reject(new Error('Nothing is read.')),
+      cachedRead: () => undefined,
+    };
+    expect(await sendReview(writer, pr(1), addThread(3))).toEqual({
+      ...made(3, PUSHED),
+      landedOn: { head: PUSHED, unsure },
+    });
+  },
+);
 
 test('a delete github refuses for the rate limit leaves the thread flagged and holds writes', async () => {
   const { t, send } = await sending('heads_limited', [added(3, PUSHED), deleted(3, 'limited')]);

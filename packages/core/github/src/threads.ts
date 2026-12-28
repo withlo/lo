@@ -169,16 +169,39 @@ const THREADS_AT_ONCE = 50;
 
 /**
  * `pull`'s review threads, each with every comment, several pages at once if there are more than one
- * holds. `count` is how many Lo last knew of. One added or deleted meanwhile may be in the list or
- * not: it changes the pull request's check, which has the list read again.
+ * holds. `count` is how many Lo last knew of, or, where it's still to hear, will. One added or
+ * deleted meanwhile may be in the list or not: it changes the pull request's check, which has the
+ * list read again.
  */
 export async function reviewThreads(
   client: GithubClient,
   pull: PullRef,
-  count = 0,
+  count: number | Promise<number> = 0,
 ): Promise<ReviewThreadList> {
+  if (typeof count !== 'number') return threadsUncounted(client, pull, count);
   if (count <= THREADS_AT_ONCE) return reviewThreadsPaged(client, pull, PAGE_SIZE);
   return withEveryComment(client, await pagesFrom(client, pull, null), PAGE_SIZE);
+}
+
+/**
+ * {@link reviewThreads} before Lo knows how many there are: the first hundred, which are all of most
+ * pull requests', and those after them as soon as `count`, or that page, says there are any.
+ */
+async function threadsUncounted(
+  client: GithubClient,
+  pull: PullRef,
+  count: Promise<number>,
+): Promise<ReviewThreadList> {
+  const first = threadsPage(client, pull, PAGE_SIZE, null);
+  const counted = await Promise.race([count, first.then(() => 0)]);
+  const { totalCount, pageInfo } = await (counted > PAGE_SIZE
+    ? cursorsPage(client, pull, null)
+    : first);
+  const pager = new Pager('review threads', totalCount, PAGE_SIZE);
+  const next = pager.next(pageInfo.hasNextPage, pageInfo.endCursor);
+  const rest = next === undefined ? [] : pagesFrom(client, pull, next, pager);
+  const [page, others] = await Promise.all([first, rest]);
+  return withEveryComment(client, [page, ...others], PAGE_SIZE);
 }
 
 /**
@@ -222,6 +245,16 @@ async function threadsPage(
   return threads;
 }
 
+/** Where the hundred of `pull`'s threads after `after`, or the first, are in the list. */
+async function cursorsPage(client: GithubClient, pull: PullRef, after: string | null) {
+  const { owner, name } = pull.repo;
+  const variables = { owner, name, number: pull.number, after };
+  const data = await client.graphql(ReviewThreadCursorsDocument, variables);
+  const threads = data.repository?.pullRequest?.reviewThreads;
+  if (!threads) throw notFound(`pull request ${pull.toString()}`);
+  return threads;
+}
+
 /**
  * `pull`'s threads after `after`, in pages of {@link THREADS_AT_ONCE}, each asked for as soon as it's
  * known where it starts: GitHub says that of a hundred threads well before it gives one page of them.
@@ -234,16 +267,11 @@ async function pagesFrom(
 ): Promise<ReviewThreadConnection[]> {
   const ask = (from: string | null) => threadsPage(client, pull, THREADS_AT_ONCE, from);
   const others = async (): Promise<ReviewThreadConnection[]> => {
-    const { owner, name } = pull.repo;
-    const variables = { owner, name, number: pull.number, after };
-    const data = await client.graphql(ReviewThreadCursorsDocument, variables);
-    const threads = data.repository?.pullRequest?.reviewThreads;
-    if (!threads) throw notFound(`pull request ${pull.toString()}`);
-    const { totalCount, pageInfo } = threads;
+    const { totalCount, pageInfo, edges } = await cursorsPage(client, pull, after);
     const pages = pager ?? new Pager('review threads', totalCount, PAGE_SIZE);
     const next = pages.next(pageInfo.hasNextPage, pageInfo.endCursor);
     // After every fiftieth but the last, which nothing follows, or the next hundred does.
-    const starts = (threads.edges ?? [])
+    const starts = (edges ?? [])
       .slice(0, -1)
       .filter((_, index) => (index + 1) % THREADS_AT_ONCE === 0)
       .map((edge) => {

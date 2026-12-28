@@ -132,10 +132,11 @@ function pollerOf(first: PullRequestTimeline | Error) {
       retryAt = at;
       changed();
     },
-    /** A poll read the timeline again, as `next`. */
-    read(next: PullRequestTimeline) {
+    /** A poll read the timeline again, as `next`, which `amends` the first one, if it does. */
+    read(next: PullRequestTimeline, amends = false) {
       kept.timeline = next;
-      for (const listener of listeners) listener({ kind: 'read', pull: PULL, name: TIMELINE.name });
+      const event = { kind: 'read', pull: PULL, name: TIMELINE.name, amends } as const;
+      for (const listener of listeners) listener(event);
     },
     failed(error: GithubErrorDetail = { kind: 'notFound', message: 'Not Found' }) {
       for (const listener of listeners) {
@@ -185,6 +186,20 @@ describe('TimelineTab', () => {
 
     tab.close();
     expect(polled.listeners.size).toBe(0);
+  });
+
+  it('says that a timeline puts the first one right, and nothing of that with the next', async () => {
+    const polled = pollerOf(timeline('First'));
+    const { tab, timelines } = tabOf(polled.poller);
+    tab.update(info());
+    tab.show(true);
+    await vi.waitFor(() => expect(timelines.at(-1)?.status).toBe('ready'));
+    expect(timelines.at(-1)?.amends).toBeUndefined();
+    polled.read(timeline('Right'), true);
+    expect(timelines.at(-1)?.amends).toBe(true);
+    polled.read(timeline('Later'));
+    expect(timelines.at(-1)?.amends).toBeUndefined();
+    tab.close();
   });
 
   it('reads the timeline and what goes beside it ahead of polls while its tab is on screen, then the push history', async () => {

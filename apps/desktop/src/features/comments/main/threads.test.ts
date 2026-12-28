@@ -195,7 +195,11 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 test('reads a view’s threads and pending review once it’s on screen, and sends them', async () => {
   const github = fakePoller(list('T1'), { kind: 'read', review: undefined });
   let shown: string | undefined;
-  const { reading, sendings, threads, reviews } = reads(github.poller, { onScreen: () => shown });
+  const { reading, sendings, threads, reviews } = reads(github.poller, {
+    // Before GitHub says which head it's at.
+    view: () => info({ shown: undefined, latest: undefined, head: undefined }),
+    onScreen: () => shown,
+  });
   reading.follow('t1');
   await settled();
   expect(github.asked).toEqual([]);
@@ -245,6 +249,13 @@ test('follows the poller’s reads of the pull request, and says when the first 
   expect(threads).toHaveLength(sent);
   github.send({ kind: 'confirmed', name: REVIEW_THREADS.name, pull: PULL });
   expect(threads.at(-1)?.threads.map((thread) => thread.id)).toEqual(['T1', 'T2']);
+  // Those that put the first ones right say so, and the next don't.
+  github.held.threads = list('T1', 'T2', 'T3');
+  github.send({ kind: 'read', name: REVIEW_THREADS.name, pull: PULL, amends: true });
+  expect(threads.at(-1)?.amends).toBe(true);
+  github.held.threads = list('T1', 'T2');
+  github.send({ kind: 'read', name: REVIEW_THREADS.name, pull: PULL });
+  expect(threads.at(-1)?.amends).toBeUndefined();
   // What was read stays though a read fails later.
   github.send({
     kind: 'readFailed',

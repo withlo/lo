@@ -108,7 +108,8 @@ in Settings.
 ## Focus
 
 - Keyboard focus shows `--lo-ring`: a 1.5 px Powder edge and a soft halo. Rows in lists, tabs and
-  summaries use `--lo-ring-inset`.
+  summaries use `--lo-ring-inset`. A list or tree shows it on its row, and nowhere while it has
+  none.
 - Focus only shows for the keyboard (`:focus-visible`). Pointer clicks don't draw a ring.
 - Focus is where the keyboard is. **Current** (a Powder ball, `lo-current` behind) is what's on
   screen. Both can show at once, on different rows.

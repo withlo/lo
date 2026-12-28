@@ -142,7 +142,6 @@ import {
 } from './rows.ts';
 import { reviewKey, sentRows } from './sent.ts';
 import {
-  comparisons,
   expandedRows,
   focusedRows,
   fronts,
@@ -152,6 +151,7 @@ import {
   NO_ROWS,
   places,
   readingAgain,
+  revisionsIn,
   ringedRows,
   rowsIn,
   shownHidden,
@@ -367,7 +367,7 @@ function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const view = useTabState(shownTimelines, tab.id);
   // What its rows are made from beside it (`rowsIn`).
   useTabState(sidebars, tab.id);
-  useTabState(comparisons, tab.id);
+  useTabState(revisionsIn, tab.id);
   const author = usePull(tab.id)?.header?.author ?? undefined;
   const timeline = view?.timeline ?? undefined;
   const status = view?.status;
@@ -451,7 +451,7 @@ function useSent(
 ): WithSent {
   const sent = useSentOnPull(tab);
   const review = useSentReview(tab);
-  const revision = useTabState(comparisons, tab, (now) => review && numberOf(now, review.on));
+  const revision = useTabState(revisionsIn, tab, (now) => review && numberOf(now, review.on));
   const login = useLogin(tab);
   const added = useMemo(() => {
     if (sent.length === 0 && !review) return undefined;
