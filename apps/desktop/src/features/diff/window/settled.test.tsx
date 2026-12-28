@@ -9,10 +9,17 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, expect, onTestFinished, test, vi } from 'vitest';
 
-import { showTabs } from '../../tab/window/store.ts';
+import type * as TabShared from '../../tab/window/shared.ts';
 import { useSaysWaiting, useThreadsSettled } from './settled.ts';
 import { setThreader, threadsChanged } from './shared.ts';
 import { NO_THREADS, WAIT_FOR_THREADS } from './threads.ts';
+
+/** What's left of the wait of each view that has been on screen a while, by its id. */
+const left = vi.hoisted(() => new Map<string, number>());
+vi.mock('../../tab/window/shared.ts', async (original) => ({
+  ...(await original<typeof TabShared>()),
+  waitLeft: (tab: string, limit: number) => left.get(tab) ?? limit,
+}));
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
@@ -96,11 +103,8 @@ test('it waits no longer than WAIT_FOR_THREADS, and never again for the view', (
 test('it counts what the threads have had since the view came on screen', () => {
   vi.useFakeTimers();
   threading();
-  const large = { id: 'large', kind: 'pull', owner: 'o', repo: 'r', number: 1 } as const;
-  showTabs({ tabs: [large], active: 'large' });
-  onTestFinished(() => showTabs({ tabs: [{ id: 'recent', kind: 'recent' }], active: 'recent' }));
   // Its files took nearly as long as its threads are given.
-  vi.advanceTimersByTime(WAIT_FOR_THREADS - 50);
+  left.set('large', LOADING_DELAY_MS);
   const view = asking('large');
   act(() => {
     vi.advanceTimersByTime(LOADING_DELAY_MS - 1);
