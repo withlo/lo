@@ -1321,14 +1321,14 @@ test(
 
 /** `repository` with a commit that twenty-five more hold, and a fork's branch named as one of its own. */
 function crowded({ open, merged }: Repository, roll: (sides: number) => number): Repository {
-  const [held, named] = [open[roll(open.length)], open[roll(open.length)]];
+  const [held, twin] = [open[roll(open.length)], open[roll(open.length)]];
   const commit = commitsOf(held)[0] ?? 'crowd';
   const crowd = Array.from({ length: 25 }, (_, index) => ({
     ...openPr(100 + index, 'main', `crowd${index}`, [commit, `crowd${index}`]),
     createdAt: `2026-11-07T08:${10 + index}:00Z`,
   }));
   const fork = {
-    ...openPr(130, 'main', text(named?.['headRefName']), ['fork']),
+    ...openPr(130, 'main', text(twin?.['headRefName']), ['fork']),
     createdAt: '2026-11-07T09:00:00Z',
     isCrossRepository: true,
   };
