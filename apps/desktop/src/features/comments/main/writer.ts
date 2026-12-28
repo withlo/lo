@@ -197,6 +197,9 @@ const LOOKS_AGAIN = 2;
 /** How long Lo waits for your pending review to be read again before it plans a write. */
 export const READ_WAIT = 120_000;
 
+/** How long after a comment went Lo may still hear that its base branch changed as it did. */
+const BASE_HEARD = 60_000;
+
 /** How long Lo waits to look again for a comment when it couldn't read the threads. */
 export const RETRY_AFTER = 30_000;
 
@@ -534,6 +537,13 @@ export class Writer {
   readonly #maybeGone = new Map<string, { thread: string; comment: string; at: number }>();
   /** The comments in threads not answered for, by their drafts' keys, until each is settled. */
   readonly #unanswered = new Map<string, Unanswered>();
+  /** The threads just sent on removed lines, by ID: from which view, where, and by which base. */
+  readonly #byBase = new Map<
+    string,
+    { target: Target; id: string; place: ThreadPlaceRow; base: string; at: number }
+  >();
+  /** Those of them whose base branch changed as they went, so they may be on other lines. */
+  readonly #baseMoved = new Set<string>();
   /** The waits before looking for comments whose answers were lost. */
   readonly #looking = new Set<ReturnType<typeof setTimeout>>();
   /**
@@ -614,6 +624,27 @@ export class Writer {
     }
     this.#publish(id);
     this.#publishActs(id);
+    if (info.base !== undefined && !info.provisional) void this.#baseHeard(id, info.base);
+  }
+
+  /**
+   * GitHub has view `id`'s pull request on its base branch's commit `base`. A comment on a removed
+   * line that just went is numbered by the one Lo had heard of, and GitHub may have put it on that
+   * line by this one: where it isn't the same line, or Lo can't tell, its thread says so.
+   */
+  async #baseHeard(id: string, base: string): Promise<void> {
+    for (const [thread, sent] of this.#byBase) {
+      const late = this.#now() - sent.at > BASE_HEARD;
+      if (!late && (sent.id !== id || sent.base === base)) continue;
+      this.#byBase.delete(thread);
+      if (late) continue;
+      const { target, place } = sent;
+      const old = { at: null, base: sent.base };
+      const now = await this.#numbered(id, place, old, { at: null, base });
+      if (typeof now === 'object' && placeJson(now) === placeJson(place)) continue;
+      this.#baseMoved.add(thread);
+      this.#options.found?.(target.login, target.pull);
+    }
   }
 
   /**
@@ -1493,6 +1524,10 @@ export class Writer {
         return { kind: 'lost', thread };
       }
       this.#knowMade(key, sent.comment);
+      if (place.kind === 'thread' && onOldSide(place) && thread !== undefined) {
+        const placed = { ...place, commit: on };
+        this.#byBase.set(thread, { target, id, place: placed, base, at: this.#now() });
+      }
       this.#posted(target, key, place, text);
       // A reply sent to be posted at once joins a pending review Lo hadn't read, quietly: GitHub's
       // answer says so, and the box does too.
@@ -1594,7 +1629,8 @@ export class Writer {
   /**
    * `threads`, just read of `pull` as `login`, each comment sent from Lo since it started naming the
    * send that made it, so whoever drew it on its way draws GitHub's in its place, and never both.
-   * One GitHub hasn't answered for is known here as they first hold it, once Lo knows its clock.
+   * One GitHub hasn't answered for is known here as they first hold it, once Lo knows its clock. One
+   * whose base branch changed as it went says that.
    */
   named(login: string, pull: PullRef, threads: readonly ThreadRow[]): ThreadRow[] {
     const on = keyOf({ login, pull });
@@ -1606,8 +1642,8 @@ export class Writer {
       const send = this.#sends.get(key);
       if (sent.found && send !== undefined) names.set(sent.found.id, send);
     }
-    return threads.map((thread) =>
-      thread.comments.some(({ id }) => names.has(id))
+    return threads.map((thread) => {
+      const own = thread.comments.some(({ id }) => names.has(id))
         ? {
             ...thread,
             comments: thread.comments.map((comment) => {
@@ -1615,8 +1651,9 @@ export class Writer {
               return send === undefined ? comment : { ...comment, sent: send };
             }),
           }
-        : thread,
-    );
+        : thread;
+      return this.#baseMoved.has(thread.id) ? { ...own, baseMoved: true } : own;
+    });
   }
 
   /**

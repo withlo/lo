@@ -173,6 +173,11 @@ test('a thread GitHub put on a later revision says which', () => {
   expect(drawn(row(), true).textContent).not.toContain('On r5');
 });
 
+test('a thread whose base branch changed as it was sent says it may be on another line', () => {
+  expect(drawn(row({ baseMoved: true }), true).textContent).toContain('May be on another line');
+  expect(drawn(row(), true).textContent).not.toContain('May be on another line');
+});
+
 test('a card drawn as its row goes, and comes back, draws nothing meanwhile', () => {
   installBridge();
   const tab: PullTab = {
