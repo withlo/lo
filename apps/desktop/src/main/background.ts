@@ -60,12 +60,14 @@ export function startBackground(settings: BackgroundSettings): Background {
   let stopped = false;
 
   const tell = (contents: WebContents, state: HandOver['state'], ports: MessagePortMain[] = []) => {
+    // A page that crashed gets a port as it loads again.
+    if (contents.isDestroyed() || contents.isCrashed()) return;
     const message: HandOver = { type: handOver, state, testing: settings.testJobs };
     contents.postMessage(handOver, message, ports);
   };
 
   const connect = (contents: WebContents) => {
-    if (!child || contents.isDestroyed()) return;
+    if (!child || contents.isDestroyed() || contents.isCrashed()) return;
     const { port1, port2 } = new MessageChannelMain();
     child.postMessage('connect', [port1]);
     tell(contents, 'connected', [port2]);
@@ -92,7 +94,7 @@ export function startBackground(settings: BackgroundSettings): Background {
       child = undefined;
       // The window fails the jobs it had sent now, rather than when the next port arrives, and so
       // does main.
-      for (const contents of windows) if (!contents.isDestroyed()) tell(contents, 'lost');
+      for (const contents of windows) tell(contents, 'lost');
       mainJobs.lose();
       if (stopped) return;
       attempt = nextAttempt(attempt, Date.now() - startedAt);

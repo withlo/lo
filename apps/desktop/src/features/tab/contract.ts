@@ -200,14 +200,23 @@ export const viewPlace = z.partialRecord(placePart, place);
 export type ViewPlace = z.output<typeof viewPlace>;
 
 /**
+ * What a view of a pull request's tab is drawn without, once the window has stopped on it more than
+ * once: its posts' pictures and videos (`media`), or all of it (`all`).
+ */
+export const without = z.enum(['media', 'all']);
+export type Without = z.output<typeof without>;
+
+/**
  * The tabs in the strip's order, and the one on screen. There's always at least one. `places` has
  * where the reader was in each view of a pull request's tab, by the view's id, for those anything is
- * kept of: with the tabs, so a tab that's back shows its place from its first frame.
+ * kept of: with the tabs, so a tab that's back shows its place from its first frame. `without` has
+ * what a view is drawn without, by its id, with them too, so what stopped the window isn't drawn.
  */
 export const tabs = z.strictObject({
   tabs: z.array(tab).min(1),
   active: tabId,
   places: z.record(tabId, viewPlace).optional(),
+  without: z.record(tabId, without).optional(),
 });
 export type Tabs = z.output<typeof tabs>;
 
@@ -777,6 +786,8 @@ export const contract = defineContract('tab', {
     reload: { input: byId, reply: reply<void>() },
     /** Starts a pull request's tab's diff where GitHub has it start, where it has `moved`. */
     takeStart: { input: byId, reply: reply<void>() },
+    /** Draws all of a view again that was drawn without some of it (`without`). */
+    showWhole: { input: byId, reply: reply<void>() },
     /** Tries again now what failed on a pull request's tab: reading it, and its local copy. */
     retry: { input: byId, reply: reply<void>() },
     /**
@@ -849,6 +860,8 @@ export const contract = defineContract('tab', {
   topics: {
     /** The tabs, each time they change. */
     tabs,
+    /** The window crashed, and came back by itself with all it had. */
+    crashed: z.literal(true),
     /** A view of a pull request's tab, each time what it shows changes. */
     pull,
     /** The accounts a tab may act as, each time they change, for the tab last asked about. */

@@ -17,7 +17,8 @@
 // starts, a box opens in its line's popover over the code, moving no line, sends there, and leaves
 // its draft's mark as it closes, which opens it again; closed by its tab, as the last letter is
 // typed, its draft is whole, and the note that says so opens it. With GitHub slow to answer, a
-// box opens at its key all the same, and gives the keys back as its comment is sent.
+// box opens at its key all the same, and gives the keys back as its comment is sent. A window that
+// crashes as one is sent comes back by itself on the same line, and the comment goes once.
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -160,16 +161,19 @@ function threadsUnder(page: Page, path: string, line: number): Promise<number> {
   );
 }
 
-/** Where the diff's cursor is: a file's path, and its side and line, or `header`. */
+/** In the page: where the diff's cursor is, a file's path, and its side and line, or `header`. */
+function cursorNow(): string | undefined {
+  const diff = window.loDiff;
+  const spot = diff?.probe.cursor()?.at;
+  if (!spot) return undefined;
+  const file = spot.kind === 'line' ? spot.at.file : spot.file;
+  const path = diff?.files.find((each) => each.id === file)?.path;
+  return spot.kind === 'line' ? `${path} ${spot.at.side} ${spot.at.line}` : `${path} header`;
+}
+
+/** Where the diff's cursor is, as {@link cursorNow} says it. */
 function cursor(page: Page): Promise<string | undefined> {
-  return page.evaluate(() => {
-    const diff = window.loDiff;
-    const spot = diff?.probe.cursor()?.at;
-    if (!spot) return undefined;
-    const file = spot.kind === 'line' ? spot.at.file : spot.file;
-    const path = diff?.files.find((each) => each.id === file)?.path;
-    return spot.kind === 'line' ? `${path} ${spot.at.side} ${spot.at.line}` : `${path} header`;
-  });
+  return page.evaluate(cursorNow);
 }
 
 /**
@@ -539,6 +543,76 @@ test.describe('when the connection drops once a comment has gone', () => {
         { timeout: 20_000 },
       )
       .toContain('"sending":"checking"');
+    expect(front.operations.filter((name) => name === 'AddPullRequestReview')).toHaveLength(1);
+  });
+});
+
+/** Crashes the page in Lo's window, and waits for it to load again, which nothing here asks for. */
+function crash(app: ElectronApplication): Promise<void> {
+  return app.evaluate(
+    ({ BrowserWindow }) =>
+      new Promise<void>((resolve) => {
+        const contents = BrowserWindow.getAllWindows()[0]!.webContents;
+        contents.once('did-finish-load', () => resolve());
+        contents.forcefullyCrashRenderer();
+      }),
+  );
+}
+
+/**
+ * What `ask` gives in the page Lo's window has now, asked through main: Playwright doesn't know the
+ * page a crash brings back.
+ */
+function inWindow(app: ElectronApplication, ask: () => unknown): Promise<unknown> {
+  return app.evaluate(async ({ BrowserWindow }, code) => {
+    const answer: unknown =
+      await BrowserWindow.getAllWindows()[0]!.webContents.executeJavaScript(code);
+    return answer;
+  }, `(${ask.toString()})()`);
+}
+
+/** In the page: how many threads line 2 of src/backoff.ts has, and how many boxes are open. */
+function onLineTwoNow(): { threads: number; boxes: number } {
+  const diff = window.loDiff;
+  const id = diff?.files.find((each) => each.path === 'src/backoff.ts')?.id;
+  const threads = (diff?.threads() ?? []).filter(
+    ({ at }) => 'line' in at && at.file === id && at.line === 2,
+  );
+  return { threads: threads.length, boxes: document.querySelectorAll('.lo-diffcomposer').length };
+}
+
+test.describe('when the window crashes as a comment is sent', () => {
+  // A trace is of the page that goes.
+  test.use({ cassette: 'app_comments_write', slow: 'AddPullRequestReview', traced: false });
+
+  test('it’s back by itself on the same line, saying so, and the comment goes to GitHub once', async ({
+    app,
+    page,
+    front,
+  }) => {
+    await open(page);
+    await onLineTwo(page);
+    // Kept once the reader rests there.
+    await expect
+      .poll(() => page.evaluate(async () => JSON.stringify(await window.lo.invoke('tab.list'))))
+      .toContain(String.raw`\"line\":2}`);
+    await page.keyboard.press('c');
+    await expect(boxes(page)).toHaveCount(1);
+    await page.keyboard.type(COMMENT);
+    await page.keyboard.press(`${cmd}+Enter`);
+    await expect.poll(() => front.operations).toContain('AddPullRequestReview');
+    await crash(app);
+
+    await expect
+      .poll(() => inWindow(app, () => document.body.innerText))
+      .toContain('Lo’s window crashed and reloaded');
+    await expect
+      .poll(() => inWindow(app, cursorNow), { timeout: 20_000 })
+      .toBe('src/backoff.ts new 2');
+    // GitHub's answer finds the page that came back: the comment is a thread, and its box is gone.
+    await expect
+      .poll(() => inWindow(app, onLineTwoNow), { timeout: 20_000 })
+      .toEqual({ threads: 2, boxes: 0 });
     expect(front.operations.filter((name) => name === 'AddPullRequestReview')).toHaveLength(1);
   });
 });

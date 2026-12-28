@@ -25,7 +25,10 @@ export function serveFeatures(
     services,
     isAllowedSender: (address) => isAppPage(address, dev),
     send(channel, value) {
-      for (const window of BrowserWindow.getAllWindows()) window.webContents.send(channel, value);
+      for (const { webContents } of BrowserWindow.getAllWindows()) {
+        // A page that crashed hears nothing, and asks for all of it as it loads again.
+        if (!webContents.isCrashed()) webContents.send(channel, value);
+      }
     },
     log: (message, ...error) => console.error(message, ...error),
   });

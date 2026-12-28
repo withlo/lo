@@ -3,7 +3,7 @@ import { createElement } from 'react';
 
 import { menuStale } from '../../../window/commands/bar.ts';
 import { openMenuOf } from '../../../window/commands/menus.tsx';
-import { announce, fail, saidBy } from '../../../window/commands/notices.tsx';
+import { announce, fail, remark, saidBy } from '../../../window/commands/notices.tsx';
 import { registry } from '../../../window/commands/registry.ts';
 import type { WindowFeature } from '../../../window/features.ts';
 import { client } from '../../../window/ipc.ts';
@@ -255,7 +255,8 @@ function pressable(kind: 'more' | 'dismiss'): true | string {
 function rowless(): string | undefined {
   const tab = pullOnScreen();
   if (typeof tab === 'string') return tab;
-  // Its panels' controls are off with the rest of what it can't show.
+  // Its panels' controls are off with the rest of what it can't show, or isn't drawn.
+  if (tabsStore.getState().without?.[tab.id] === 'all') return '';
   return blocked(pullsStore.getState().views.get(tab.id)) ? '' : undefined;
 }
 
@@ -415,6 +416,7 @@ export default {
     tabs.subscribe('accounts', takeAccounts);
     tabs.subscribe('files', showFiles);
     tabs.subscribe('local', showLocal);
+    tabs.subscribe('crashed', () => remark('Lo’s window crashed and reloaded'));
     tabsStore.subscribe(catchUp);
     keepPlaces((id, part, place) => {
       tabs

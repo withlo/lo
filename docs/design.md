@@ -119,7 +119,8 @@ syntax-aware diff. A small bridge turns tree-sitter's output into CodeMirror hig
   the syntax index's store. It starts git and language servers as child processes and speaks the
   protocol with the servers itself.
 - **Window.** It draws the interface in a sandbox with no access to Node or the file system. It asks
-  the main process for data through a small, typed set of messages, and it never sees a token.
+  the main process for data through a small, typed set of messages, and it never sees a token. When
+  it crashes, the main process loads it again ("A window that stops", section 13).
 - **Background process.** Parsing and highlighting, the syntax index, diffs and moved-code
   detection, and Markdown and artifact parsing run in one background process, each job with a time
   limit. The main process restarts it when its memory passes a cap, so a hostile file can't freeze
@@ -1671,6 +1672,24 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   it.
 - **PR state changes.** When a PR is closed, merged or reopened while it's open in Lo, the tab
   updates and the actions change to match.
+
+### A window that stops
+
+Your tabs, your place in each, your drafts and everything you sent are the main process's, so they
+outlive the window.
+
+- **It crashes.** It's back by itself, with the same tabs, view and line, and every draft in its
+  box. A line says so: "Lo’s window crashed and reloaded". What you sent before it went, such as a
+  comment or a merge, goes to GitHub all the same, once.
+- **It hangs.** Lo asks whether to reload it, in the system's own dialog, and takes the question
+  back if it answers. It never reloads it by itself, since it may only be slow.
+- **It stops again on the same PR within a minute.** That PR comes back without its posts' pictures
+  and videos, each a link instead, and a banner says so, with "Show pictures". After a third time,
+  the tab says why it isn't drawn, with "Try again". Other tabs are as they were.
+- **It keeps crashing.** From the fourth time in a row, Lo asks before it loads the window again.
+
+What's lost is what the window alone had: the last second of typing, a term being edited, and a
+merge message being written.
 
 ### The local copy
 

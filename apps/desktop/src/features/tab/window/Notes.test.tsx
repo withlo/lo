@@ -17,8 +17,19 @@ import feature from './index.ts';
 import { blocked } from './banners.ts';
 import { Banners, TabFailed, useHeaderConnection } from './Notes.tsx';
 import { banners, type BannerSaid, type PullTab } from './shared.ts';
+import { showTabs } from './store.ts';
 
-vi.mock('./main.ts', () => ({ main: () => ({ reload: () => Promise.resolve() }) }));
+/** The views main was asked to draw whole again. */
+const whole = vi.hoisted(() => ({ asked: [] as string[] }));
+vi.mock('./main.ts', () => ({
+  main: () => ({
+    reload: () => Promise.resolve(),
+    showWhole: ({ id }: { id: string }) => {
+      whole.asked.push(id);
+      return Promise.resolve();
+    },
+  }),
+}));
 
 // Each control whose menu a command opened, as a key does.
 const menus = vi.hoisted(() => ({ opened: [] as Element[] }));
@@ -278,6 +289,44 @@ describe('the tab’s banners', () => {
     act(() => left.set(undefined));
     expect(host.querySelector('[data-lo-banners] [data-closed]')).not.toBeNull();
     expect(titleOf(host)).toBe('#80 left the merge queue');
+  });
+});
+
+describe('a pull request the window stopped on', () => {
+  /** Has main say what `TAB` is drawn without, until the test ends. */
+  const drawnWithout = (without: 'media' | 'all') => {
+    whole.asked.length = 0;
+    showTabs({ tabs: [TAB], active: TAB.id, without: { [TAB.id]: without } });
+    onTestFinished(() => showTabs({ tabs: [TAB], active: TAB.id }));
+  };
+
+  it('says its pictures are links for as long as they are, and draws them as the reader asks', () => {
+    drawnWithout('media');
+    const host = draw(<Banners tab={TAB} view={undefined} />);
+    expect(titleOf(host)).toBe('Lo’s window stopped twice here, so pictures and videos are links');
+    expect(can('tab.dismissBanner')).toBe('This message can’t be dismissed');
+    const [show] = host.querySelectorAll('[data-lo-banners] button');
+    expect(show?.textContent).toBe('Show pictures');
+    click(show ?? null);
+    expect(whole.asked).toEqual([TAB.id]);
+    act(() => showTabs({ tabs: [TAB], active: TAB.id }));
+    expect(can('tab.dismissBanner')).toBe('No messages');
+  });
+
+  it('says why in place of its view where none of it is drawn, and draws it as the reader asks', () => {
+    drawnWithout('all');
+    const host = draw(<TabFailed tab={TAB} view={undefined} />);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      'Can’t open #80 Lo’s window stopped on it three times in a row.',
+    );
+    const buttons = [...host.querySelectorAll('button')];
+    expect(buttons.map((each) => each.textContent)).toEqual([
+      'Try again',
+      'Open on GitHub',
+      'Close tab',
+    ]);
+    click(buttons[0] ?? null);
+    expect(whole.asked).toEqual([TAB.id]);
   });
 });
 

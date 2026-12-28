@@ -13,6 +13,7 @@ import {
   type PullView,
   type Tab,
   type Tabs,
+  type Without,
 } from '../contract.ts';
 import { takePlaces } from './places.ts';
 import { forgetClosed, switching } from './switched.ts';
@@ -22,14 +23,16 @@ export interface TabsState {
   readonly tabs: readonly Tab[];
   /** The tab on screen: undefined only until main first says. */
   readonly active: string | undefined;
+  /** What a view is drawn without, by its id, where the window stopped on it more than once. */
+  readonly without?: Readonly<Record<string, Without>> | undefined;
 }
 
 export const tabsStore = createStore<TabsState>()(() => ({ tabs: [], active: undefined }));
 
 /** Shows the tabs main sent, each view new to the window from where main has the reader in it. */
-export function showTabs({ tabs, active, places = {} }: Tabs): void {
+export function showTabs({ tabs, active, places = {}, without }: Tabs): void {
   takePlaces(tabs, places);
-  tabsStore.setState({ tabs, active }, true);
+  tabsStore.setState({ tabs, active, without }, true);
 }
 
 /** The tab on screen in `state`, as main sent it. */
