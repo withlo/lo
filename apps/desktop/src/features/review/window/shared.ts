@@ -6,7 +6,7 @@ import { useMemo } from 'react';
 import { isUnnamed } from '../../comments/window/shared.ts';
 import { useTabState } from '../../tab/window/shared.ts';
 import type { ReviewEventRow, Submitting } from '../contract.ts';
-import { goesOn, letGo, onTaken, type Sent, sents, submitting } from './store.ts';
+import { goesOn, letGo, listReviewsWith, onTaken, type Sent, sents, submitting } from './store.ts';
 
 /** A review you submitted from a view, on its way or taken by GitHub. */
 export interface SentReview {
@@ -30,6 +30,8 @@ export interface SentReview {
   readonly id: string | undefined;
   /** The ID of your pending review that went with it, where GitHub had named that by then. */
   readonly pending: string | undefined;
+  /** The reviews the timeline had at the press, by their IDs: nothing where it wasn't all read. */
+  readonly listed: ReadonlySet<string> | undefined;
 }
 
 /**
@@ -67,4 +69,12 @@ export function settleReview(view: string, wentAt: number): void {
  */
 export function onReviewTaken(listener: (view: string, id: string) => void): () => void {
   return onTaken(listener);
+}
+
+/**
+ * Has `read` say which reviews each view's timeline has, by their IDs, as one is pressed there:
+ * nothing until the timeline is all read.
+ */
+export function readReviewsListed(read: (view: string) => ReadonlySet<string> | undefined): void {
+  listReviewsWith(read);
 }

@@ -724,7 +724,7 @@ describe('a change shows as done from the press', () => {
     const mine = comment({ state: 'PENDING', review: 'PRR_1' });
     mainHas(row({ comments: [mine], viewerCanResolve: false }));
     await resolveThread(TAB, shownT1()!);
-    layPosting(VIEW, { id: 'PRR_1', taken: false });
+    layPosting(VIEW, { id: 'PRR_1', stands: 'going' });
     onTestFinished(() => layPosting(VIEW, undefined));
     await resolveThread(TAB, shownT1()!);
     expect(said.refused).toEqual(['Submit your review to resolve this thread', 'Submitting…']);

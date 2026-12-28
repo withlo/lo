@@ -32,12 +32,15 @@ import {
 import { type Placed, placeThreads } from './placing.ts';
 import {
   namedBy,
+  postAlike,
   postedGoing,
+  postedNow,
   postedRows,
   type Posting,
   posting,
   postingOf,
   reviewLeft,
+  type Submitted,
 } from './posting.ts';
 
 /** A view's threads and pending review: nothing of each until main has said. */
@@ -150,7 +153,7 @@ const laid = new WeakMap<ThreadsView, Own & { made: ThreadsView }>();
 /** Main's threads, with what the reader did that they don't have: the same while both are. */
 function threadsOver(read: ThreadsView, { going, acts, posts }: Own): ThreadsView {
   const was = laid.get(read);
-  if (was?.going === going && was.acts === acts && was.posts === posts) return was.made;
+  if (was?.going === going && was.acts === acts && postAlike(was.posts, posts)) return was.made;
   const all = threadsWith(postedRows(read.threads, posts), postedGoing(going, posts));
   const threads = changedWith(all, acts);
   const made = threads === read.threads ? read : { ...read, threads };
@@ -169,8 +172,8 @@ function reviewOver(
   read: ThreadsView | undefined,
   was: ReviewView | undefined,
 ): ReviewView {
-  const left = reviewLeft(found, posts);
   const rows = postedRows(read?.threads ?? [], posts);
+  const left = reviewLeft(found, posts, rows);
   const full = reviewWith(left, postedGoing(going, posts), read && { ...read, threads: rows });
   const made = reviewWithout(left, full, acts, rows);
   return was && JSON.stringify(made) === JSON.stringify(was) ? was : made;
@@ -196,7 +199,7 @@ export function onReview(listener: (review: ReviewView) => void): () => void {
  */
 function layOver(view: string, acts = acting.get(view)): boolean {
   const { threads: read, review: found } = said.get(view);
-  const own = { going: outbox.get(view), acts, posts: posting.get(view) };
+  const own = { going: outbox.get(view), acts, posts: postedNow(posting.get(view)) };
   const was = held.get(view);
   const threads = read && threadsOver(read, own);
   const review = found && reviewOver(found, own, read, was.review);
@@ -245,6 +248,8 @@ export function takeThreads(view: ThreadsView): boolean {
   said.update(view.id, (now) => ({ ...now, threads: view }));
   holdThreads(view.id, view.threads);
   holdReview(view.id, said.get(view.id).review, view);
+  const posts = posting.get(view.id);
+  if (posts) posting.set(view.id, namedBy(posts, view.threads));
   // A change GitHub took is in them, or something newer is.
   const acts = [...acting.get(view.id)];
   const left = new Map(acts.filter(([, { done, thread }]) => done !== true || thread === null));
@@ -257,8 +262,6 @@ export function takeThreads(view: ThreadsView): boolean {
 /** Takes the pending review main sent. */
 export function takeReview(view: ReviewView): void {
   said.update(view.id, (now) => ({ ...now, review: view }));
-  const posts = posting.get(view.id);
-  if (posts) posting.set(view.id, namedBy(posts, view));
   holdReview(view.id, view, said.get(view.id).threads);
   layOver(view.id);
 }
@@ -303,22 +306,15 @@ export function layActs(view: string, acts: ReadonlyMap<string, Act>): void {
 }
 
 /**
- * Your pending review on view `view`, counted under `id` as it was submitted, is on its way, or
- * `taken`: its comments are posted from here on, wherever they're drawn and counted. With nothing,
- * none is, as when it didn't go.
+ * Your pending review on view `view`, submitted, stands as `now`: its comments are posted from here
+ * on, wherever they're drawn and counted, while it's on its way, taken or looked for. With nothing,
+ * it didn't go.
  */
-export function layPosting(
-  view: string,
-  now: { readonly id: string; readonly taken: boolean } | undefined,
-): void {
+export function layPosting(view: string, now: Submitted | undefined): void {
   const was = posting.get(view);
-  if (was === undefined && now === undefined) return;
-  if (was !== undefined && was.pressed === now?.id) {
-    // Nothing's drawn otherwise once it's taken.
-    if (was.taken !== now.taken) posting.set(view, { ...was, taken: now.taken });
-    return;
-  }
-  posting.set(view, now && { ...postingOf(view, now.id), taken: now.taken });
+  const next = now && postingOf(view, now, was, rowsSaid(view));
+  if (next === was) return;
+  posting.set(view, next);
   if (layOver(view)) drawAgain(view);
 }
 

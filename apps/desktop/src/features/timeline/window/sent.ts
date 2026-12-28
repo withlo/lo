@@ -87,28 +87,29 @@ export function reviewKey({ id, pending, wentAt }: Omit<SentReview, 'text'>): st
 
 /**
  * GitHub's copy of `login`'s review `sent` in `timeline`, by its ID: the one GitHub's answer named;
- * before that, the pending review it went with, submitted; or else one of theirs with its verdict,
- * revision and summary, submitted since it was pressed.
+ * before that, the pending review it went with, submitted. With no pending review GitHub had named,
+ * it's one of theirs with its verdict, revision and summary that the timeline didn't have at the
+ * press: none where what it had isn't known, as an earlier one can be just like it.
  */
 function copyOf(timeline: Timeline, sent: SentReview, login: string): string | undefined {
-  const { id, pending, event, on, text, wentAt } = sent;
+  const { id, pending, event, on, text, listed } = sent;
+  const known = id ?? pending;
   const by = login.toLowerCase();
-  const found = timeline.items.find(({ item }) => {
-    if (item.kind !== 'review') return false;
+  for (const { item } of timeline.items) {
+    if (item.kind !== 'review') continue;
     const { review } = item;
-    const { submittedAt } = review;
-    if (submittedAt === undefined || review.state === 'PENDING') return false;
-    if (id !== undefined) return review.id === id;
-    if (review.id === pending) return true;
-    return (
-      review.author?.login.toLowerCase() === by &&
-      review.state === VERDICTS[event].state &&
-      review.commit?.toLowerCase() === on &&
-      plain(review.body) === plain(text) &&
-      Date.parse(submittedAt) >= wentAt - CLOCK_SLACK
-    );
-  });
-  return found?.item.kind === 'review' ? found.item.review.id : undefined;
+    if (review.submittedAt === undefined || review.state === 'PENDING') continue;
+    const isIt =
+      known === undefined
+        ? listed?.has(review.id) === false &&
+          review.author?.login.toLowerCase() === by &&
+          review.state === VERDICTS[event].state &&
+          review.commit?.toLowerCase() === on &&
+          plain(review.body) === plain(text)
+        : review.id === known;
+    if (isIt) return review.id;
+  }
+  return undefined;
 }
 
 /** A review the reader submitted, and the number of the revision it's on, if that's known. */

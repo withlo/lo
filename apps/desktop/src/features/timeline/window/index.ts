@@ -16,7 +16,7 @@ import {
   readTimelineOnScreen,
   takeBack,
 } from '../../comments/window/shared.ts';
-import { onReviewTaken } from '../../review/window/shared.ts';
+import { onReviewTaken, readReviewsListed } from '../../review/window/shared.ts';
 import { middle, showingMiddle, type PullTab } from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
 import {
@@ -49,6 +49,7 @@ import { beforeOf } from './sent.ts';
 import {
   claim,
   newsIn,
+  reviewsListed,
   shownTimelines,
   takeRevisions,
   takeSidebar,
@@ -208,6 +209,8 @@ export default {
         return shown ? pullComment(shown, comment)?.body : undefined;
       },
     });
+    // A review the reader submits is told from those by what the timeline had before it.
+    readReviewsListed(reviewsListed);
     main().subscribe('sidebar', takeSidebar);
     revisions().subscribe('comparison', takeRevisions);
   },

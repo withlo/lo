@@ -68,6 +68,7 @@ import { onPull, type OnPull, type OnScreen, readOnScreenWith, settleOnPull } fr
 import type { ReviewView, ThreadRow } from '../contract.ts';
 import { isGoing, outbox, reviewWaits } from './outbox.ts';
 import { readyPosts as ready } from './store.ts';
+import type { Submitted } from './posting.ts';
 import { held, layPosting, onReview, pendingOf, threadOfReview } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
 
@@ -172,15 +173,11 @@ export function onPendingReview(listener: (review: ReviewView) => void): () => v
 }
 
 /**
- * Your pending review on view `view`, which was counted under `id` as you submitted it, is on its
- * way, or `taken` by GitHub: from the press its comments are posted, and it's counted no more. With
- * nothing, none is on its way, as when it didn't go: its comments are pending again, as they are on
- * GitHub.
+ * Your pending review on view `view`, which you submitted, stands as `sent`: the comments it had at
+ * the press are posted from then on, and it's counted no more, unless nobody knows whether it went.
+ * With nothing, it didn't: its comments are pending again, as they are on GitHub.
  */
-export function submitPending(
-  view: string,
-  sent: { readonly id: string; readonly taken: boolean } | undefined,
-): void {
+export function submitPending(view: string, sent: Submitted | undefined): void {
   layPosting(view, sent);
 }
 

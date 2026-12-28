@@ -75,7 +75,7 @@ const written = vi.hoisted(() => ({
   uploading: false,
   threads: [] as unknown[],
   /** What the threads and their count were told of the pending review submitted, in turn. */
-  posted: [] as unknown[],
+  posted: [] as ({ readonly stands: string } | undefined)[],
 }));
 vi.mock('../../comments/window/shared.ts', async (original) => ({
   ...(await original<typeof CommentsShared>()),
@@ -85,7 +85,7 @@ vi.mock('../../comments/window/shared.ts', async (original) => ({
   takeUploads: (box: unknown) => written.moved.push({ taken: box }),
   leavingFrom: () => written.leaving,
   reviewUploading: () => written.uploading,
-  submitPending: (_view: string, now: unknown) => written.posted.push(now),
+  submitPending: (_view: string, now: { stands: string } | undefined) => written.posted.push(now),
 }));
 
 /** The approvals a merge follows that the merge status says: what of, by repository, number and head. */
@@ -481,7 +481,7 @@ describe('a press heard once the dialog shows more than it did', () => {
     pendings.set('v0', { ...review, id: 'PRR_1' });
     runPrimary(asked);
     expect(sents.get('v0')).toMatchObject({ stage: 'going', pending: 'PRR_1' });
-    expect(written.posted).toEqual([{ id: 'PRR_1', taken: false }]);
+    expect(written.posted).toEqual([{ id: 'PRR_1', stands: 'going' }]);
     await answered();
     said('APPROVE');
   });
@@ -797,7 +797,7 @@ test('the pending review’s comments go with the review from the press, and are
   open('COMMENT');
   expect(subjectOf('v0')?.pending).toEqual(PENDING);
   submit();
-  expect(written.posted).toEqual([{ id: 'PRR_1', taken: false }]);
+  expect(written.posted).toEqual([{ id: 'PRR_1', stands: 'going' }]);
   await answered();
   expect(written.posted.at(-1)).toBeUndefined();
   heard(standing('sending'));
@@ -809,9 +809,12 @@ test('the pending review’s comments go with the review from the press, and are
   submit();
   await answered();
   said('COMMENT');
-  expect(written.posted.at(-1)).toEqual({ id: 'PRR_1', taken: true });
+  expect(written.posted.at(-1)).toEqual({ id: 'PRR_1', stands: 'taken', made: 'PRR_1' });
   expect(written.posted).not.toContain(undefined);
 });
+
+/** How the pending review submitted has stood, as the threads and their count were told, in turn. */
+const stood = () => [...new Set(written.posted.map((now) => now?.stands))];
 
 test('its answer lost, the pending review stays gone while Lo looks, and once it’s found, and is back once it isn’t', async () => {
   pendings.set('v0', PENDING);
@@ -822,15 +825,19 @@ test('its answer lost, the pending review stays gone while Lo looks, and once it
   heard(standing('checking'));
   await answered();
   heard({ ...standing(null), submitted: { event: 'COMMENT', on: HEAD, id: 'PRR_1' } });
-  expect(written.posted).not.toContain(undefined);
-  expect(written.posted.at(-1)).toEqual({ id: 'PRR_1', taken: true });
+  expect(stood()).toEqual(['going', 'checking', 'taken']);
 
   open('COMMENT');
+  written.posted = [];
   submit();
   heard(standing('sending'));
   heard(standing('checking'));
   await answered();
-  expect(written.posted.at(-1)).toEqual({ id: 'PRR_1', taken: false });
+  // Nobody knows whether it went, until Lo looks again.
+  heard(standing('unknown'));
+  heard(standing('checking'));
+  expect(stood()).toEqual(['going', 'checking', 'unknown']);
+  expect(written.posted.at(-1)).toEqual({ id: 'PRR_1', stands: 'checking' });
   heard(standing('notSubmitted'));
   expect(written.posted.at(-1)).toBeUndefined();
 });

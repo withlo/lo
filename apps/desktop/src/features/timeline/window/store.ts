@@ -74,6 +74,15 @@ export const expandedRows = tabState<ReadonlySet<string>>(() => new Set());
 /** Which threads show under each review of many before the rest, as `withThreads` keeps them. */
 export const fronts = tabState<Front>(() => new Map());
 
+/** The reviews view `id`'s timeline has, as main last sent it, by their IDs, once it's all read. */
+export function reviewsListed(id: string): ReadonlySet<string> | undefined {
+  const view = timelines.get(id);
+  if (view?.status !== 'ready' || !view.timeline) return undefined;
+  return new Set(
+    view.timeline.items.flatMap(({ item }) => (item.kind === 'review' ? [item.review.id] : [])),
+  );
+}
+
 /** A timeline on screen, as what comes to it asks of it. */
 export interface OnScreen {
   /** Takes where the reader is in it, just before what main sent goes on screen. */

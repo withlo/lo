@@ -292,14 +292,6 @@ export function reviewWith(
   }
 }
 
-/**
- * Whether the pending review main sent as `view` is the one shown under `id` until GitHub named it:
- * a comment it counts started it.
- */
-export function isReviewNamed({ review, sent = [] }: ReviewView, id: string): boolean {
-  return review.kind === 'pending' && sent.some((send) => sentId(send) === id);
-}
-
 /** Whether there's nothing left to wait for of `each`: main's threads and pending review have it. */
 function isDone({ state, shown, pending, counted }: Going): boolean {
   return state === 'sent' && shown === true && (!pending || counted === true);

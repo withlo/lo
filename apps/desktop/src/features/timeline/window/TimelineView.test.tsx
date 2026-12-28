@@ -139,6 +139,7 @@ vi.mock('../../review/window/shared.ts', () => ({
     reviews.settled.push(wentAt);
   },
   onReviewTaken: () => () => {},
+  readReviewsListed: () => {},
 }));
 
 /**
@@ -660,6 +661,7 @@ function approving(change: Partial<SentReview>): TimelineView {
     at: undefined,
     id: undefined,
     pending: undefined,
+    listed: new Set(),
     ...change,
   };
   reviews.sent = approval;

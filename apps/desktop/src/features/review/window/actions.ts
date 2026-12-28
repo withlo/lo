@@ -97,6 +97,7 @@ import {
   pendings,
   reviewStore,
   revisions,
+  reviewsListed,
   sents,
   setSent,
   setSubmitting,
@@ -746,7 +747,7 @@ function wroteOf(
     pendingComments([row], as).some(({ reply }) => !reply),
   );
   if (event === 'COMMENT' && text.trim() === '' && !starts) return undefined;
-  return { text, comments: count, wentAt: Date.now() };
+  return { text, comments: count, wentAt: Date.now(), listed: reviewsListed(view) };
 }
 
 /** The pending comments of `as`'s the dialog on view `view` shows, as it counts and lists them. */

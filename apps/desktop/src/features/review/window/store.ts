@@ -42,6 +42,8 @@ export interface Wrote {
   readonly comments: number;
   /** When it was pressed, by this computer's clock. */
   readonly wentAt: number;
+  /** The reviews the timeline had by then ({@link reviewsListed}), none of which is this one. */
+  readonly listed: ReadonlySet<string> | undefined;
 }
 
 /**
@@ -82,8 +84,16 @@ export function goesOn({ stage }: Sent, state: Submitting | null): boolean {
 /** Has view `view`'s pending comments, and what counts them, follow the review that took them. */
 function follow(view: string): void {
   const sent = sents.get(view);
-  const id = sent && goesOn(sent, submitting.get(view)) ? sent.pending : undefined;
-  submitPending(view, id === undefined ? undefined : { id, taken: sent?.stage === 'done' });
+  const pending = sent?.pending;
+  if (sent === undefined || pending === undefined || sent.stage === 'failed') {
+    submitPending(view, undefined);
+    return;
+  }
+  const { stage, id } = sent;
+  // One nobody knows about may still be found, with the comments it had.
+  const lost = goesOn(sent, submitting.get(view)) ? 'checking' : 'unknown';
+  const stands = stage === 'done' ? 'taken' : stage === 'going' ? 'going' : lost;
+  submitPending(view, { id: pending, stands, made: id });
 }
 
 /** How long one GitHub took waits for the timeline to show it before it's let go. */
@@ -110,6 +120,19 @@ export function setSubmitting(view: string, state: Submitting | null): void {
 export function letGo(view: string, wentAt: number): void {
   const sent = sents.get(view);
   if (sent?.wrote?.wentAt === wentAt) sents.set(view, { ...sent, wrote: undefined });
+}
+
+/** What says which reviews each view's timeline has: nothing until the timeline feature does. */
+let listedIn: (view: string) => ReadonlySet<string> | undefined = () => undefined;
+
+/** Has `read` say which reviews each view's timeline has. */
+export function listReviewsWith(read: typeof listedIn): void {
+  listedIn = read;
+}
+
+/** The reviews view `view`'s timeline has now, by their IDs: nothing until it's all read. */
+export function reviewsListed(view: string): ReadonlySet<string> | undefined {
+  return listedIn(view);
 }
 
 const takenListeners = new Set<(view: string, id: string) => void>();

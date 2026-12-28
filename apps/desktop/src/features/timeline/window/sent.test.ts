@@ -305,6 +305,7 @@ function approved(changes: Partial<SentReview> = {}): SentReview {
     at: undefined,
     id: undefined,
     pending: 'PRR_1',
+    listed: new Set(),
     ...changes,
   };
 }
@@ -397,22 +398,30 @@ describe('a review the reader submitted', () => {
     expect(made.rows).toEqual([]);
     expect([...made.shown]).toEqual([reviewKey(review)]);
     expect([...made.landed]).toEqual([[reviewKey(review), 'PRR_1']]);
+    // An earlier one just like it isn't it.
+    expect(submitted([reviewed('PRR_0')], review).rows).toHaveLength(1);
     const named = approved({ state: 'sent', at: SENT, id: 'PRR_2' });
     expect(submitted([reviewed('PRR_1')], named).rows).toHaveLength(1);
     expect([...submitted([reviewed('PRR_2')], named).landed.values()]).toEqual(['PRR_2']);
   });
 
-  test('with no comments of its own, is told by its verdict, revision, summary and time until then', () => {
-    const review = approved({ pending: undefined, comments: 0 });
+  test('with no pending review, is one like it that wasn’t there at the press, whatever the clocks say', () => {
+    const listed = new Set(['PRR_3']);
+    const review = approved({ pending: undefined, comments: 0, listed });
     const others = [
-      reviewed('PRR_3', since(-CLOCK_SLACK - 1000)),
+      reviewed('PRR_3', since(1000)),
       reviewed('PRR_4', since(1000), { state: 'COMMENTED' }),
       reviewed('PRR_5', since(1000), { commit: 'b'.repeat(40) }),
       reviewed('PRR_6', since(1000), { body: 'Not yet.' }),
       reviewed('PRR_7', since(1000), { author: MONA }),
     ];
     expect(submitted(others, review).rows).toHaveLength(1);
-    const made = submitted([...others, reviewed('PRR_8', since(1000))], review);
-    expect([...made.landed.values()]).toEqual(['PRR_8']);
+    const items = [...others, reviewed('PRR_8', since(-60_000))];
+    expect([...submitted(items, review).landed.values()]).toEqual(['PRR_8']);
+    // What was there isn't known: its own ID tells, once GitHub's answer names it.
+    const unread = { ...review, listed: undefined };
+    expect(submitted(items, unread).rows).toHaveLength(1);
+    const taken = { ...unread, state: 'sent', at: SENT, id: 'PRR_8' } as const;
+    expect([...submitted(items, taken).landed.values()]).toEqual(['PRR_8']);
   });
 });

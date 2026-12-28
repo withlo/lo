@@ -1313,7 +1313,9 @@ trust.
   can't tell: in the header, or in a toast where that isn't on screen.
 - **Shown everywhere.** From the press the review's comments are posted, nothing counts them as
   pending, and the review is in the timeline, with a ring where its time goes while GitHub takes
-  more than a moment. If it didn't go, they're pending again, and it's gone from the timeline.
+  more than a moment. What goes with it is what was pending at the press: a comment sent since is on
+  its own, or starts your next review. If it didn't go, they're pending again, and it's gone from
+  the timeline.
 - **Quitting.** What you pressed goes: the window closes at once, Lo stops polling, and it waits up
   to 5 seconds for the comments, reviews and merges under way. A review that still didn't go is said
   when Lo next starts, in its pull request's header, "Couldn't approve r5", with your summary in the
