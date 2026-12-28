@@ -49,8 +49,8 @@ const migrations = Object.fromEntries(
 const HEAD = 'a'.repeat(40);
 const OLDER = 'b'.repeat(40);
 const PULL = new PullRef('rozed-dev', 'e2e', 94);
-/** Commits of the base branch: the one GitHub has the pull request on, and one it goes to. */
-const STARTS = ['1'.repeat(40), '2'.repeat(40)] as const;
+/** Commits of the base branch: the one GitHub has the pull request on, and those it goes to. */
+const STARTS = ['1'.repeat(40), '2'.repeat(40), '3'.repeat(40)] as const;
 
 /** A line comment on new line 5 of `src/backoff.ts`, written at `commit`. */
 function onLine(commit = HEAD): ThreadPlaceRow {
@@ -391,13 +391,19 @@ function writer(
   return { made, drafts, published, last, database, joined, found, close, forgotten };
 }
 
+/** Has a look end at once, with what it `found`. */
+function atOnce<T>(found: T): Promise<T> {
+  return Promise.resolve(found);
+}
+
 /**
  * A writer whose view draws its diff from `drawn.from`, where GitHub has the pull request on
  * `fake.shown.base`: the old side's lines are the same only while they're one. From one to the
  * other, a line is `drawn.down` lines further down, or gone where that's nothing. A comment written
  * with nothing said of its numbers is on the lines as they're drawn. With `starts`, its diff is held
  * where Lo saved that it starts, and it starts there once that's taken. With `even`, its files are
- * the same at both. `oldSide` says what numbers its lines, where that's not `drawn.from`.
+ * the same at both. `oldSide` says what numbers its lines, where that's not `drawn.from`. Each look
+ * at the files ends as `drawn.look` has it.
  */
 function based(
   fake: ReturnType<typeof poller>,
@@ -409,7 +415,11 @@ function based(
     oldSide?: OldSide;
   } = {},
 ) {
-  const drawn: { from: string; down: number | undefined } = { from: STARTS[0], down: 2 };
+  const drawn: { from: string; down: number | undefined; look: typeof atOnce } = {
+    from: STARTS[0],
+    down: 2,
+    look: atOnce,
+  };
   const { even = false } = options;
   const now = () => options.oldSide ?? { at: drawn.from, base: null };
   const landing: WriterOptions['landing'] = {
@@ -418,15 +428,14 @@ function based(
       if (!on) return now();
       return 'at' in on ? on : { at: on.start, base: null };
     },
-    same: (_id, _place, old, to) =>
-      Promise.resolve(old?.at ? even || old.at === to.base : undefined),
+    same: (_id, _place, old, to) => drawn.look(old?.at ? even || old.at === to.base : undefined),
     renumbered(_id, place, old, to) {
       const { lines } = place;
       if (old.at === null) return Promise.resolve(undefined);
       if (!lines || old.at === (to.at ?? to.base)) return Promise.resolve(place);
       if (drawn.down === undefined) return Promise.resolve('gone');
       const end = { ...lines.end, number: lines.end.number + drawn.down };
-      return Promise.resolve({ ...place, lines: { ...lines, end } });
+      return drawn.look({ ...place, lines: { ...lines, end } });
     },
   };
   let taken = 0;
@@ -1206,6 +1215,17 @@ describe('sending', () => {
       expect(last()).toEqual([]);
     });
 
+    test('gone to its line in its turn, and then not posted, it’s there to be sent again', async () => {
+      const fake = poller([new GithubError({ kind: 'notFound', message: 'gone' })]);
+      const { drawn, made, last } = based(fake);
+      made.save('t1', 'rozed-bot', removed, 'Why?');
+      drawn.from = fake.shown.base = STARTS[1];
+      const sent = await made.send('t1', removed, 'Why?', 'now', 0, on);
+      expect(sent).toMatchObject({ kind: 'refused' });
+      expect(fake.sent).toMatchObject([{ variables: { threads: [{ line: 7, side: 'LEFT' }] } }]);
+      expect(last()).toMatchObject([{ place: at(7), text: 'Why?', sending: null, sent: null }]);
+    });
+
     test('nor does one whose answer was lost, until Lo finds it didn’t post, which it says there', async () => {
       vi.useFakeTimers();
       const fake = poller([lost()]);
@@ -1243,7 +1263,7 @@ describe('sending', () => {
     test('looked for again while a look is under way, each goes to its line once', async () => {
       const { drawn, made, last } = based(poller([]));
       made.save('t1', 'rozed-bot', at(3), 'Three.');
-      made.save('t1', 'rozed-bot', at(6), 'Six.');
+      made.save('t1', 'rozed-bot', at(5), 'Five.');
       drawn.from = STARTS[1];
       // Another, written before the diff came to start there, is saved as the first is looked at.
       let typed = false;
@@ -1260,12 +1280,57 @@ describe('sending', () => {
       await vi.waitFor(() =>
         expect(new Map(last().map(({ place, text }) => [text, place]))).toEqual(
           new Map([
-            ['Three.', at(5)],
-            ['Six.', at(8)],
+            ['Three.', { ...at(5), nth: 1 }],
+            ['Five.', at(7)],
             ['Nine.', at(11)],
           ]),
         ),
       );
+    });
+
+    test.each([
+      ['on the head', HEAD, [7, 9]],
+      ['on an older revision', OLDER, [5, 7]],
+    ])(
+      'looked for from two starts at once, the older done first, one %s is on its line by the newer',
+      async (_, commit, [first, last]) => {
+        const { drawn, made, last: rows } = based(poller([]), fresh(), { even: true });
+        made.save('t1', 'rozed-bot', { ...removed, commit }, 'Why?');
+        const ends: (() => void)[] = [];
+        drawn.look = (found) =>
+          new Promise((resolve) => {
+            ends.push(() => {
+              resolve(found);
+            });
+          });
+        const looks = [];
+        for (const from of [STARTS[1], STARTS[2]]) {
+          drawn.from = from;
+          looks.push(made.headShown('t1'));
+          await vi.waitFor(() => expect(ends).toHaveLength(looks.length));
+        }
+        drawn.look = atOnce;
+        ends[0]!();
+        await looks[0];
+        expect(rows()).toMatchObject([{ place: at(first!), old: { at: STARTS[1] } }]);
+        ends[1]!();
+        await vi.waitFor(() =>
+          expect(rows()).toMatchObject([{ place: at(last!), old: { at: STARTS[2] } }]),
+        );
+      },
+    );
+
+    test('another written where one was, as that one is looked for, stays there', async () => {
+      const { drawn, made, last } = based(poller([]));
+      made.save('t1', 'rozed-bot', removed, 'Why?');
+      drawn.from = STARTS[1];
+      drawn.look = (found) => {
+        made.discard('t1', 'rozed-bot', removed);
+        made.save('t1', 'rozed-bot', removed, 'And this?', null, { ...on, start: STARTS[1] });
+        return Promise.resolve(found);
+      };
+      await made.headShown('t1');
+      expect(last()).toMatchObject([{ place: removed, text: 'And this?', old: { at: STARTS[1] } }]);
     });
 
     test('a draft whose line is where another’s was is a comment of its own there', async () => {
@@ -1304,6 +1369,39 @@ describe('sending', () => {
       expect(last()).toMatchObject([{ place: { ...removed, commit: HEAD } }]);
       expect(drafts.get('rozed-bot', PULL, removed)?.old).toEqual({ at: STARTS[1], base: null });
     });
+
+    test('the diff come to start elsewhere as it’s compared, it’s numbered as it was compared', async () => {
+      const { drawn, made, last } = based(poller([]), fresh(), { even: true });
+      made.save('t1', 'rozed-bot', { ...removed, commit: OLDER }, 'Why?');
+      drawn.from = STARTS[1];
+      drawn.look = (found) => {
+        drawn.from = STARTS[2];
+        return Promise.resolve(found);
+      };
+      await made.headShown('t1');
+      expect(last()).toMatchObject([{ place: removed, old: { at: STARTS[1] } }]);
+      // So it's on its line as the diff is by then, once that's looked at.
+      await made.headShown('t1');
+      expect(last()).toMatchObject([{ place: at(7), old: { at: STARTS[2] } }]);
+    });
+
+    test.each([
+      ['the base branch’s commit the view heard', STARTS[1], STARTS[2]],
+      ['the one GitHub last had it on', null, STARTS[1]],
+    ])(
+      'on a push whose diff doesn’t say where it starts, it’s compared from %s, and numbered so',
+      async (_, base, latest) => {
+        const fake = poller([]);
+        fake.shown.base = latest;
+        const { made, last } = based(fake, fresh(), { oldSide: { at: null, base } });
+        const before = { ...on, start: STARTS[1] };
+        made.save('t1', 'rozed-bot', { ...removed, commit: OLDER }, 'Why?', null, before);
+        await made.headShown('t1');
+        await vi.waitFor(() =>
+          expect(last()).toMatchObject([{ place: removed, old: { at: null, base: STARTS[1] } }]),
+        );
+      },
+    );
 
     test('nor does it move to one drawn from where its lines are others, whatever GitHub’s start', async () => {
       const old = { ...removed, commit: OLDER };

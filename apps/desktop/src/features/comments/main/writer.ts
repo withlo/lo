@@ -220,6 +220,12 @@ interface Going<P extends DraftPlaceRow = DraftPlaceRow> {
   place: P;
 }
 
+/** A draft Lo looks for the lines of: where it was as it began, and what they were numbered in. */
+interface Looked {
+  readonly from: ThreadPlaceRow;
+  readonly old: OldSide | null;
+}
+
 /** What an account's writes to a pull request are known by. */
 function keyOf({ login, pull }: Target): string {
   return `${login.toLowerCase()}|${pull.key}`;
@@ -975,28 +981,31 @@ export class Writer {
    * the rest stay on the revision they were written on. Those written on that head while it was
    * drawn from another start, as before its base branch changed, go to their lines as it's drawn
    * now, where they still are. One Lo can't tell of yet is looked at again as the view changes, as
-   * once its local copy has the head. One on its way to GitHub stays too, as its send is of the
-   * draft where it is, and is looked at again if that ends without posting it.
+   * once its local copy has the head, and so is one that's no longer as this found it once it's done
+   * looking. One on its way to GitHub stays too, as its send is of the draft where it is, and is
+   * looked at again if that ends without posting it.
    */
   async headShown(id: string): Promise<void> {
     const head = this.#options.view(id)?.shown;
     const target = this.#targetOf(id);
-    const { landing } = this.#options;
+    const { landing, drafts } = this.#options;
     if (head === undefined || !target || !landing) return;
     const { login, pull } = target;
     const details = await this.#detailsOf(target);
     // It's told of again once GitHub has said.
     if (!details) return;
     const now = landing.oldSide(id, head) ?? null;
-    // Its old side as the view numbers it, which it's kept as numbered in.
-    const to = { head, base: now?.at ?? details.baseRefOid };
+    // Where its old side starts as the view shows it, or as GitHub has it where nothing says: what
+    // drafts on older revisions are compared with, and kept as numbered in, whatever it shows since.
+    const base = now?.at ?? now?.base ?? details.baseRefOid;
+    const there: OldSide = now && now.at !== null ? now : { at: null, base };
     // Each account's drafts move, as once the view acts as another.
     const shown = [login.toLowerCase(), head, JSON.stringify(now)].join('|');
     if (this.#shown.get(id) === shown) return;
     this.#shown.set(id, shown);
-    const same = new Set<string>();
-    const renumbered: (DraftMove & { readonly old: OldSide | null })[] = [];
-    for (const { place, sent, old } of this.#options.drafts.of(login, pull)) {
+    const same: Looked[] = [];
+    const renumbered: (Looked & DraftMove)[] = [];
+    for (const { place, sent, old } of drafts.of(login, pull)) {
       // A reply or an edit is wherever its thread is.
       if (place.kind !== 'thread') continue;
       if (sent !== null || this.#onItsWay(target, place)) {
@@ -1005,8 +1014,8 @@ export class Writer {
       }
       let moves: boolean | undefined;
       if (place.commit !== head) {
-        moves = await this.#same(id, place, old, to);
-        if (moves === true) same.add(placeJson(place));
+        moves = await this.#same(id, place, old, { head, base });
+        if (moves === true) same.push({ from: place, old });
       } else if (onOldSide(place) && now) {
         const found = now.unsure ? undefined : await this.#numbered(id, place, old, now);
         if (typeof found === 'object') renumbered.push({ from: place, to: found, old });
@@ -1015,41 +1024,44 @@ export class Writer {
       if (moves === undefined && this.#shown.get(id) === shown) this.#shown.delete(id);
     }
     if (this.#stopped) return;
-    if (now && renumbered.length > 0) {
-      const still = renumbered.filter(({ from, old }) => {
-        // Sent while its file was looked at.
-        if (this.#onItsWay(target, from)) {
-          this.#passed.add(id);
-          return false;
-        }
-        // Moved by another look meanwhile, which may have put another draft where it was.
-        const there = this.#options.drafts.get(login, pull, from);
-        return JSON.stringify(there?.old ?? null) === JSON.stringify(old);
-      });
-      const moved = this.#options.drafts.renumber(login, pull, still, now, id);
+    const missed: Looked[] = [];
+    const asFound = (looked: Looked) => {
+      const { from, old } = looked;
+      // Sent while its file was looked at.
+      if (this.#onItsWay(target, from)) {
+        this.#passed.add(id);
+        return false;
+      }
+      // Moved by another look meanwhile, by where the diff started then, which may have put another
+      // draft where it was.
+      const kept = drafts.get(login, pull, from);
+      if (kept && JSON.stringify(kept.old) === JSON.stringify(old)) return true;
+      missed.push(looked);
+      return false;
+    };
+    const stays = renumbered.filter(asFound);
+    const goes = new Set(same.filter(asFound).map(({ from }) => placeJson(from)));
+    if (now && stays.length > 0) {
+      const moved = drafts.renumber(login, pull, stays, now, id);
       this.#goWith(target, moved);
       if (moved.length > 0) this.#changed(target, moved);
     }
-    if (same.size === 0) return;
-    const moved = this.#options.drafts.moveToLatest(
-      login,
-      pull,
-      head,
-      id,
-      (place, nth) => {
-        const row = rowPlace(place, nth);
-        if (!row) return undefined;
-        // Sent while its file was looked at.
-        if (this.#onItsWay(target, row)) {
-          this.#passed.add(id);
-          return undefined;
-        }
-        return same.has(placeJson(row)) ? { ...place, commit: head } : undefined;
-      },
-      landing.oldSide(id, head),
-    );
-    this.#goWith(target, moved);
-    if (moved.length > 0) this.#changed(target, moved);
+    if (goes.size > 0) {
+      const moved = drafts.moveToLatest(
+        login,
+        pull,
+        head,
+        id,
+        (place, nth) => {
+          const row = rowPlace(place, nth);
+          return row && goes.has(placeJson(row)) ? { ...place, commit: head } : undefined;
+        },
+        there,
+      );
+      this.#goWith(target, moved);
+      if (moved.length > 0) this.#changed(target, moved);
+    }
+    if (missed.length > 0) this.#lookIn(id);
   }
 
   /** How sending each draft of `target`'s that moved, as `moved` says, stands goes with it. */
