@@ -13,6 +13,7 @@ import type {
   ThreadCommentRow,
   ThreadPlaceRow,
   ThreadRow,
+  ThreadsView,
 } from '../contract.ts';
 
 /**
@@ -28,7 +29,7 @@ export interface Going {
   readonly place: SentPlace;
   readonly text: string;
   /** What the comment an edit is of said as it was saved, where that's known. */
-  readonly before?: string | undefined;
+  readonly over?: string | undefined;
   /** Who it's from: the account that sent it. */
   readonly author: string;
   /** The revision it was written on, by its head, where that's known. */
@@ -46,7 +47,12 @@ export interface Going {
   readonly shown?: boolean;
   /** The pending review main last sent counts it, or never will. */
   readonly counted?: boolean;
+  /** The pending review main had sent as it went, which can't count it: none before it goes. */
+  readonly before?: ReviewView | undefined;
 }
+
+/** A comment as its box sends it, and what it says of how it stands. */
+export type Outgoing = Omit<Going, 'shown' | 'counted' | 'before'>;
 
 /** Each view's comments on their way, or taken, that main's threads don't hold yet. */
 export const outbox = tabState<readonly Going[]>(() => []);
@@ -86,6 +92,11 @@ export function commentNamed(row: ThreadRow, id: string): ThreadCommentRow | und
   return row.comments.find(
     (each) => each.id === id || (each.sent !== undefined && sentId(each.sent) === id),
   );
+}
+
+/** The comments of `rows` in the reader's pending review: GitHub shows nobody else's. */
+function pendingIn(rows: readonly ThreadRow[]): ThreadCommentRow[] {
+  return rows.flatMap(({ comments }) => comments.filter(({ state }) => state === 'PENDING'));
 }
 
 /** The sends that made comments among `rows`. */
@@ -187,23 +198,58 @@ export function savingOf(going: readonly Going[], comment: string): Going | unde
 }
 
 /**
- * `view`, the reader's pending review as main last sent it, with the comments of `going` that go in
- * it and that it doesn't count: one where there was none, once they start it. `view` itself where it
- * counts them all, or while nothing is known of it.
+ * Whether `view`, the reader's pending review as main last sent it, has the comment of send `send`
+ * counted, or never will: main says it was read once GitHub had it. Where it finds no review, while
+ * main's `threads` have the comment pending, one of the two was read before the other, and the
+ * comment is still pending as far as Lo knows.
  */
-export function reviewWith(view: ReviewView, going: readonly Going[]): ReviewView {
-  const { review } = view;
-  const taken = new Set(view.sent);
+function counts(
+  { review, sent = [] }: ReviewView,
+  send: string,
+  threads: ThreadsView | undefined,
+): boolean {
+  if (!sent.includes(send)) return false;
+  return (
+    review.kind !== 'none' || !pendingIn(threads?.threads ?? []).some((each) => each.sent === send)
+  );
+}
+
+/**
+ * How many comments the reader's pending review has with those of `going`, by main's `threads`:
+ * each is in them once, or is still to come. Nothing where they aren't all read.
+ */
+function listed(threads: ThreadsView | undefined, going: readonly Going[]): number | undefined {
+  if (threads?.status !== 'ready' || threads.missing > 0) return undefined;
+  const held = sendsIn(threads.threads);
   const left = going.filter(
-    ({ pending, counted, send }) => pending && counted !== true && !taken.has(send),
+    ({ pending, shown, send }) => pending && shown !== true && !held.has(send),
+  );
+  return pendingIn(threads.threads).length + left.length;
+}
+
+/**
+ * `view`, the reader's pending review as main last sent it, with the comments of `going` that go in
+ * it and that it doesn't count: one where there was none, once they start it. One main has sent
+ * since a comment went may count it with nothing yet to say so. Main's `threads` tell, where
+ * they're all read: the review has theirs, and those of `going` they don't hold. `view` itself
+ * where it says as much, or while nothing is known of it.
+ */
+export function reviewWith(
+  view: ReviewView,
+  going: readonly Going[],
+  threads?: ThreadsView,
+): ReviewView {
+  const { review } = view;
+  const left = going.filter(
+    ({ pending, counted, send }) => pending && counted !== true && !counts(view, send, threads),
   );
   const [first] = left;
-  if (!first) return view;
   switch (review.kind) {
     case 'loading':
     case 'unknown':
       return view;
     case 'none':
+      if (!first) return view;
       return {
         ...view,
         review: {
@@ -213,8 +259,14 @@ export function reviewWith(view: ReviewView, going: readonly Going[]): ReviewVie
           comments: left.length,
         },
       };
-    case 'pending':
-      return { ...view, review: { ...review, comments: review.comments + left.length } };
+    case 'pending': {
+      const more = left.filter(
+        ({ before, state }) => state === 'uploading' || before === view,
+      ).length;
+      const inThreads = listed(threads, going) ?? review.comments + left.length;
+      const comments = Math.max(review.comments + more, inThreads);
+      return comments === review.comments ? view : { ...view, review: { ...review, comments } };
+    }
     default:
       review satisfies never;
       return view;
@@ -250,16 +302,19 @@ function mark(view: string, which: (each: Going) => boolean, change: Partial<Goi
   );
 }
 
-/** Notes `sent` on its way from view `view`, or how one noted before stands, and where it goes now. */
-export function note(view: string, sent: Omit<Going, 'shown' | 'counted'>): void {
+/**
+ * Notes `sent` on its way from view `view`, with the pending review main had sent by then, `before`,
+ * or how one noted already stands, and where it goes now.
+ */
+export function note(view: string, sent: Outgoing, before?: ReviewView): void {
   const was = outbox.get(view);
   const old = was.find(({ send }) => send === sent.send);
-  if (!old) keep(view, [...was, sent]);
-  else if (JSON.stringify({ ...old, ...sent }) !== JSON.stringify(old)) {
-    mark(view, (each) => each === old, sent);
-  }
-  if (sent.state === 'sent' && old?.state !== 'sent') {
-    setTimeout(() => forget(view, sent.send), SENT_KEPT);
+  // One looked for when it's first heard of went before now.
+  const goes = sent.state === 'sending' && (!old || old.state === 'uploading');
+  const next = goes ? { ...sent, before } : sent;
+  if (!old) keep(view, [...was, next]);
+  else if (JSON.stringify({ ...old, ...next }) !== JSON.stringify(old)) {
+    mark(view, (each) => each === old, next);
   }
 }
 
@@ -310,15 +365,22 @@ export function asKept(text: string): string {
 function showsEdit(
   rows: readonly ThreadRow[],
   comment: string,
-  { text, before, state }: Going,
+  { text, over, state }: Going,
 ): boolean {
   const body = textIn(rows, comment);
   if (body !== undefined && asKept(body) === asKept(text)) return true;
   if (state !== 'sent') return false;
-  return body === undefined || (before !== undefined && body !== before);
+  return body === undefined || (over !== undefined && body !== over);
 }
 
-/** Main's pending review for view `view` was read after the sends `taken`: it counts theirs. */
-export function holdReview(view: string, taken: readonly string[] = []): void {
-  mark(view, ({ send, counted }) => counted !== true && taken.includes(send), { counted: true });
+/** Main's pending review for view `view` is `review` now, and its threads `threads`: it counts some. */
+export function holdReview(
+  view: string,
+  review: ReviewView | undefined,
+  threads: ThreadsView | undefined,
+): void {
+  if (!review) return;
+  mark(view, ({ send, counted }) => counted !== true && counts(review, send, threads), {
+    counted: true,
+  });
 }

@@ -381,8 +381,16 @@ export function Thread({
   if (first === undefined) return null;
   // A thread you've begun in your review is only yours: there's nothing on GitHub to resolve yet.
   const pendingAll = comments.every((each) => each.pending);
-  const state = pendingAll ? 'pending' : resolved ? 'resolved' : 'unresolved';
-  const word = { pending: 'Pending', resolved: 'Resolved', unresolved: 'Unresolved' }[state];
+  // One whose comments Lo is still looking for may not be there, so its state isn't said.
+  const looked = !pendingAll && comments.every((each) => each.going?.checking);
+  const state = pendingAll ? 'pending' : looked ? 'checking' : resolved ? 'resolved' : 'unresolved';
+  const word = {
+    pending: 'Pending',
+    checking: undefined,
+    resolved: 'Resolved',
+    unresolved: 'Unresolved',
+  }[state];
+  const name = `${word === undefined ? 'Thread' : `${word} thread`} by ${first.author}`;
   const newestMine = comments.findLast((each) => each.mine)?.id;
   const ground = focused ? 'focused' : 'rest';
   const popover = variant === 'popover';
@@ -399,7 +407,7 @@ export function Thread({
     return (
       <div
         role="group"
-        aria-label={`${word} thread by ${first.author}`}
+        aria-label={name}
         data-thread-state={state}
         data-focused={focused ? '' : undefined}
         // Its `⋯` shows under the pointer, with focus in it and while the keyboard is on it.
@@ -421,7 +429,7 @@ export function Thread({
               ) : (
                 <Icon name="message-square" size={12} />
               )}
-              <span className="flex-none">{word}</span>
+              {word !== undefined && <span className="flex-none">{word}</span>}
               <Avatar login={first.author} image={first.image} size="sm" />
               <span className="min-w-0 flex-1 truncate">
                 <span className="font-semibold text-fg">{first.author}</span>
@@ -468,7 +476,7 @@ export function Thread({
   );
   const tagged = (
     <>
-      <Tag tone={tone}>{word}</Tag>
+      {word !== undefined && <Tag tone={tone}>{word}</Tag>}
       {outdated && <Tag>Out of date</Tag>}
       {tags.map((tag) => (
         <Tag key={tag.label} tone={tag.tone}>
@@ -480,7 +488,7 @@ export function Thread({
   return (
     <div
       role="group"
-      aria-label={`${word} thread by ${first.author}`}
+      aria-label={name}
       data-thread-state={state}
       data-focused={focused ? '' : undefined}
       data-key-scope=""

@@ -19,7 +19,9 @@ import {
   holdThreads,
   note,
   outbox,
+  type Outgoing,
   reviewWith,
+  SENT_KEPT,
   threadsWith,
 } from './outbox.ts';
 import { type Placed, placeThreads } from './placing.ts';
@@ -95,26 +97,29 @@ export function threadOfReview(threads: readonly ThreadRow[], review: string): s
   return first?.thread;
 }
 
-/** `lay`, which makes what main sent with what's going, once for each of the two it's given. */
-function once<Read extends object>(lay: (read: Read, going: readonly Going[]) => Read) {
-  const last = new WeakMap<Read, { going: readonly Going[]; made: Read }>();
-  return (read: Read, going: readonly Going[]): Read => {
-    const was = last.get(read);
-    if (was?.going === going) return was.made;
-    const made = lay(read, going);
-    last.set(read, { going, made });
-    return made;
-  };
+/** Main's threads last laid over, with what was going, and what that made. */
+const laid = new WeakMap<ThreadsView, { going: readonly Going[]; made: ThreadsView }>();
+
+/** Main's threads, with the comments going that they don't hold: the same while both are. */
+function threadsOver(read: ThreadsView, going: readonly Going[]): ThreadsView {
+  const was = laid.get(read);
+  if (was?.going === going) return was.made;
+  const threads = threadsWith(read.threads, going);
+  const made = threads === read.threads ? read : { ...read, threads };
+  laid.set(read, { going, made });
+  return made;
 }
 
-/** Main's threads, with the comments going that they don't hold. */
-const threadsOver = once<ThreadsView>((read, going) => {
-  const threads = threadsWith(read.threads, going);
-  return threads === read.threads ? read : { ...read, threads };
-});
-
-/** Main's pending review, with the comments going that it doesn't count. */
-const reviewOver = once(reviewWith);
+/** Main's pending review, `found`, with the comments going: `was`, as it was, where it says the same. */
+function reviewOver(
+  found: ReviewView,
+  going: readonly Going[],
+  read: ThreadsView | undefined,
+  was: ReviewView | undefined,
+): ReviewView {
+  const made = reviewWith(found, going, read);
+  return was && JSON.stringify(made) === JSON.stringify(was) ? was : made;
+}
 
 /** What hears of each view's pending review. */
 const reviewListeners = new Set<(review: ReviewView) => void>();
@@ -137,9 +142,9 @@ export function onReview(listener: (review: ReviewView) => void): () => void {
 function layOver(view: string): boolean {
   const { threads: read, review: found } = said.get(view);
   const going = outbox.get(view);
-  const threads = read && threadsOver(read, going);
-  const review = found && reviewOver(found, going);
   const was = held.get(view);
+  const threads = read && threadsOver(read, going);
+  const review = found && reviewOver(found, going, read, was.review);
   const changed = was.threads !== threads;
   if (changed || was.review !== review) held.set(view, { threads, review });
   if (review && was.review !== review) for (const listener of reviewListeners) listener(review);
@@ -152,13 +157,14 @@ export function takeThreads(view: ThreadsView): boolean {
   if (said.get(view.id).threads === view) return false;
   said.update(view.id, (now) => ({ ...now, threads: view }));
   holdThreads(view.id, view.threads);
+  holdReview(view.id, said.get(view.id).review, view);
   return layOver(view.id);
 }
 
 /** Takes the pending review main sent. */
 export function takeReview(view: ReviewView): void {
   said.update(view.id, (now) => ({ ...now, review: view }));
-  holdReview(view.id, view.sent);
+  holdReview(view.id, view, said.get(view.id).threads);
   layOver(view.id);
 }
 
@@ -175,13 +181,16 @@ export function drawThreadsWith(given: (view: string) => void): void {
  * wherever its threads are drawn and counted, until main's threads hold GitHub's; or, drawn already,
  * as it stands now.
  */
-export function layComment(view: string, sent: Omit<Going, 'shown' | 'counted'>): void {
-  note(view, sent);
+export function layComment(view: string, sent: Outgoing): void {
+  const { send, state } = sent;
+  const was = outbox.get(view).find((each) => each.send === send)?.state;
+  note(view, sent, said.get(view).review);
+  if (state === 'sent' && was !== 'sent') setTimeout(() => liftComment(view, send), SENT_KEPT);
   holdThreads(view, rowsSaid(view));
   if (layOver(view)) drawAgain(view);
 }
 
-/** Takes back the comment of send `send` from view `view`: it didn't go. */
+/** Takes back the comment of send `send` from view `view`: it didn't go, or was waited for enough. */
 export function liftComment(view: string, send: string): void {
   forget(view, send);
   if (layOver(view)) drawAgain(view);

@@ -33,8 +33,8 @@ export type Submitting = z.output<typeof submitting>;
  *   longer has it), so it can only go as a comment from the one on screen;
  * - `nothingToSubmit`: a comment or a request for changes with no summary and no pending comment;
  * - `pendingUnknown`: Lo couldn't tell whether you have a pending review, or what it holds;
- * - `pendingUnseen`: your pending review, as GitHub has it, `review`, holds comments the dialog
- *   hadn't shown and that weren't written here since, as ones written on github.com;
+ * - `pendingUnseen`: your pending review, as GitHub has it, `review`, holds `unseen` comments the
+ *   dialog hadn't listed and that weren't written here since, as ones written on github.com;
  * - `ownPullRequest`: you opened it, and GitHub takes only comments from its author;
  * - `paused`: GitHub asked Lo to hold off writing until `until`;
  * - `busy`: one is being sent, Lo is checking whether one whose answer was lost was submitted, or
@@ -55,6 +55,7 @@ export const submitRefusal = z.discriminatedUnion('kind', [
       commit: oid.nullable(),
       comments: z.number().int().nonnegative(),
     }),
+    unseen: z.number().int().positive(),
   }),
   z.strictObject({ kind: z.literal('ownPullRequest') }),
   z.strictObject({ kind: z.literal('paused'), until: z.number() }),
@@ -97,8 +98,9 @@ export const submission = z.strictObject({
 export type Submission = z.output<typeof submission>;
 
 /**
- * The comments of your pending review a dialog showed as going with a review: how many, and the
- * node IDs of those it listed, fewer than it counted while the threads aren't all read.
+ * The comments of your pending review the reader was shown as going with a review: how many, and the
+ * node IDs of those listed, fewer than were counted while the threads aren't all read. One counted
+ * and not listed isn't seen.
  */
 export const shownComments = z.strictObject({
   count: z.number().int().nonnegative(),
@@ -115,9 +117,10 @@ export const IN_A_LAYER = 'Show a single layer to submit a review';
 /** Why a review pressed before Lo last quit didn't go. */
 export const QUIT = 'It wasn’t sent before Lo quit';
 
-/** Why a review waits for another press: your pending review holds more than was on screen. */
-export function holdsNow(comments: number): string {
-  return `Your pending review has ${comments} ${comments === 1 ? 'comment' : 'comments'} now`;
+/** Why a review waits for another press: your pending review holds `unseen` that weren't listed. */
+export function holdsUnseen(unseen: number): string {
+  const comments = unseen === 1 ? 'comment' : 'comments';
+  return `Your pending review has ${unseen} ${comments} you haven’t seen`;
 }
 
 /**

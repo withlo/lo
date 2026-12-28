@@ -1,9 +1,15 @@
 // The comments the reader sent that main's threads and pending review don't hold yet: drawn as the
 // comments they are, counted once, and gone as GitHub's own are there.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 
-import type { ReviewView, ThreadCommentRow, ThreadPlaceRow, ThreadRow } from '../contract.ts';
+import type {
+  ReviewView,
+  ThreadCommentRow,
+  ThreadPlaceRow,
+  ThreadRow,
+  ThreadsView,
+} from '../contract.ts';
 import {
   commentNamed,
   drawnBefore,
@@ -17,7 +23,6 @@ import {
   note,
   outbox,
   reviewWith,
-  SENT_KEPT,
   sentId,
   threadNamed,
   threadsWith,
@@ -58,7 +63,7 @@ function edit(box: string, comment: string, text: string, over: Partial<Going> =
   return going(box, {
     place: { kind: 'edit', thread: 'T1', comment },
     text,
-    before: 'Mine',
+    over: 'Mine',
     ...over,
   });
 }
@@ -97,6 +102,17 @@ function thread(id: string, ...comments: [string, string?][]): ThreadRow {
     viewerCanResolve: true,
     viewerCanUnresolve: false,
   };
+}
+
+/** {@link thread}, its comments in the reader's pending review. */
+function pendingThread(id: string, ...comments: [string, string?][]): ThreadRow {
+  const row = thread(id, ...comments);
+  return { ...row, comments: row.comments.map((each) => ({ ...each, state: 'PENDING' })) };
+}
+
+/** The threads as main sends them, `missing` of them left out. */
+function read(rows: ThreadRow[], missing = 0): ThreadsView {
+  return { id: 'view', status: 'ready', threads: rows, missing, compared: null, problem: null };
 }
 
 /** The reader's pending review as main sends it, of `comments`, those the sends `sent` made too. */
@@ -194,6 +210,41 @@ describe('a pending review with what’s on its way', () => {
     expect(reviewWith(after, [going('one', { pending: true, counted: true })])).toBe(after);
   });
 
+  it('counts one just once where GitHub counts it before main says so, by the threads', () => {
+    const was = pending(2);
+    const sent = [going('one', { pending: true, before: was })];
+    const two = pendingThread('T1', ['C1'], ['C2']);
+    // What main had sent as it went can't count it.
+    expect(reviewWith(was, sent, read([])).review).toMatchObject({ comments: 3 });
+    // GitHub counts it, and the threads don't hold it yet.
+    const counted = pending(3);
+    expect(reviewWith(counted, sent, read([two]))).toBe(counted);
+    // They do, and main's read of the review is from before.
+    const both = read([two, pendingThread('T2', ['C3', 'one'])]);
+    expect(reviewWith(pending(2), sent, both).review).toMatchObject({ comments: 3 });
+    expect(reviewWith(counted, sent, both)).toBe(counted);
+    // With threads left out, nothing tells.
+    expect(reviewWith(counted, sent, read([two], 1)).review).toMatchObject({ comments: 4 });
+  });
+
+  it('counts one that waits for its file in each review main sends, as none can have it', () => {
+    const sent = [going('one', { pending: true, state: 'uploading' })];
+    const missing = read([pendingThread('T1', ['C1'])], 1);
+    expect(reviewWith(pending(2), sent, missing).review).toMatchObject({ comments: 3 });
+    const behind = read([pendingThread('T1', ['C1'])]);
+    expect(reviewWith(pending(2), sent, behind).review).toMatchObject({ comments: 3 });
+  });
+
+  it('is there while the threads hold a comment of it pending that main found no review of', () => {
+    const found: ReviewView = { ...none, sent: ['one'] };
+    const sent = [going('one', { pending: true, shown: true })];
+    const held = read([pendingThread('T1', ['C1', 'one'])]);
+    expect(reviewWith(found, sent, held).review).toMatchObject({ kind: 'pending', comments: 1 });
+    // Submitted since, or deleted.
+    expect(reviewWith(found, sent, read([thread('T1', ['C1', 'one'])]))).toBe(found);
+    expect(reviewWith(found, sent, read([]))).toBe(found);
+  });
+
   it('is one as the first comment in it is sent, where there was none', () => {
     const sent = [going('one', { pending: true }), going('two', { pending: true })];
     expect(reviewWith(none, sent).review).toEqual({
@@ -240,13 +291,8 @@ describe('what’s kept of a comment on its way', () => {
   let view = '';
 
   beforeEach(() => {
-    vi.useFakeTimers();
     count += 1;
     view = `outbox-${count}`;
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
   });
 
   /** The sends the view keeps, with what each waits for still. */
@@ -265,11 +311,11 @@ describe('what’s kept of a comment on its way', () => {
     expect(kept()).toEqual(['one sending shown']);
     note(view, going('one', { pending: true, state: 'sent' }));
     expect(kept()).toEqual(['one sent shown']);
-    holdReview(view, ['one']);
+    holdReview(view, pending(1, ['one']), undefined);
     expect(kept()).toEqual([]);
 
     note(view, going('two', { pending: true }));
-    holdReview(view, ['two']);
+    holdReview(view, pending(2, ['one', 'two']), undefined);
     note(view, going('two', { pending: true, state: 'sent' }));
     expect(kept()).toEqual(['two sent counted']);
     holdThreads(view, [thread('T1', ['C1', 'one'], ['C2', 'two'])]);
@@ -296,6 +342,15 @@ describe('what’s kept of a comment on its way', () => {
     }
   });
 
+  it('is done where it posted at once, the review it was to join submitted meanwhile', () => {
+    note(view, going('one', { pending: true, state: 'sent' }));
+    const posted = [thread('T1', ['C1', 'one'])];
+    holdThreads(view, posted);
+    expect(kept()).toEqual(['one sent shown']);
+    holdReview(view, { id: view, review: { kind: 'none' }, sent: ['one'] }, read(posted));
+    expect(kept()).toEqual([]);
+  });
+
   it('is where it goes now, and says nothing changed when told the same', () => {
     note(view, going('one'));
     const was = outbox.get(view);
@@ -307,12 +362,10 @@ describe('what’s kept of a comment on its way', () => {
     ]);
   });
 
-  it('is nothing once it didn’t go, or threads never came to hold it for long after', () => {
+  it('is nothing once it didn’t go', () => {
     note(view, going('one'));
     note(view, going('two', { state: 'sent' }));
     forget(view, 'one');
     expect(kept()).toEqual(['two sent']);
-    vi.advanceTimersByTime(SENT_KEPT);
-    expect(kept()).toEqual([]);
   });
 });

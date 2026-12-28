@@ -11,7 +11,7 @@ import type { PendingReviewRow, ThreadRow } from '../../comments/contract.ts';
 import type { VerdictRead } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import {
-  holdsNow,
+  holdsUnseen,
   IN_A_LAYER,
   QUIT,
   SIGN_IN,
@@ -319,7 +319,7 @@ export function reasonOf(
     case 'run':
       return IN_A_LAYER;
     case 'pendingUnseen':
-      return holdsNow(refusal.review.comments);
+      return holdsUnseen(refusal.unseen);
     case 'quit':
       return QUIT;
     case 'pendingUnknown':

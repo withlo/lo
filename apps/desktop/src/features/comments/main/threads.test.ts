@@ -292,7 +292,13 @@ test('names the sends that made the comments it reads, and those your pending re
   expect(sent()).toEqual([[undefined], [undefined]]);
   reading.renamed('rozed-bot', PULL);
   expect(sent()).toEqual([[undefined], ['one']]);
+  // So is your pending review, which says what it counts by then.
+  expect(reviews.at(-1)).toEqual({ id: 't1', review: { kind: 'none' }, sent: ['one'] });
   expect(github.asked).toHaveLength(length);
+  // Told with nothing new to say, neither is.
+  const told = [threads.length, reviews.length];
+  reading.renamed('rozed-bot', PULL);
+  expect([threads.length, reviews.length]).toEqual(told);
   // Your pending review, read since, counts it.
   github.held.review = {
     kind: 'read',

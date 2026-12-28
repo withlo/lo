@@ -4,7 +4,7 @@
 // your pending review as read after the last one, on the revision that was on screen as it was
 // pressed. Pressed, it goes, though its tab closes before its turn comes. Submitting publishes every
 // comment your pending review holds, so right before, Lo reads which it holds now: with one that was
-// neither shown as it was pressed nor written here, nothing goes, and the reader sees it first.
+// neither listed as it was pressed nor written here, nothing goes, and the reader sees it first.
 // The summary is kept until GitHub takes it, and is marked with the text sent, and when, while it's
 // sent. When GitHub's answer is lost, the mark stays, a restart included, and once a while has
 // passed since it was sent, Lo reads your latest reviews afresh and looks among them for it, by
@@ -28,6 +28,7 @@ import {
   type GithubClient,
   type Poller,
   type PullIdentity,
+  type ReviewThreadList,
   type ReviewWriteRefusal,
 } from '@lo/github';
 import {
@@ -43,7 +44,7 @@ import { IpcError } from '../../../ipc/contract.ts';
 import type { DraftsService, ReviewsService, WriteTurn } from '../../comments/service.ts';
 import type { PullTabInfo, Written } from '../../tab/service.ts';
 import {
-  holdsNow,
+  holdsUnseen,
   IN_A_LAYER,
   QUIT,
   SIGN_IN,
@@ -60,7 +61,7 @@ import type { PressedReview, PressedStore } from './pressed.ts';
 /** What submitting uses of an account's poller. */
 export type SubmitPoller = Pick<
   Poller,
-  'pullRequest' | 'readOnce' | 'readAfresh' | 'pendingReview' | 'writesHeldUntil'
+  'pullRequest' | 'cachedRead' | 'readOnce' | 'readAfresh' | 'pendingReview' | 'writesHeldUntil'
 >;
 
 /** One of your reviews, as `YourReviews` reads it. */
@@ -200,7 +201,7 @@ export function approvalRefusal(refusal: SubmitRefusal): string {
     case 'pendingUnknown':
       return NO_ANSWER;
     case 'pendingUnseen':
-      return `${holdsNow(refusal.review.comments)}.`;
+      return `${holdsUnseen(refusal.unseen)}.`;
     case 'ownPullRequest':
       return 'Authors can’t approve their own pull request.';
     case 'paused':
@@ -245,20 +246,25 @@ export function planRefusal(refusal: ReviewRefusal): SubmitRefusal {
 }
 
 /**
- * How many comments `held`, those of a pending review, has that nobody was `shown`, nor `added` here
- * since. A comment that was counted on screen but not listed, its thread not read yet, stands for
- * one of them.
+ * How many comments `held`, those of a pending review, has that the reader didn't see: neither
+ * `added` here nor listed as they were `shown`, whatever was counted, or more than were counted.
  */
-export function unshown(
+export function unseen(
   held: readonly string[],
   shown: ShownComments,
   added: ReadonlySet<string>,
 ): number {
   const listed = new Set(shown.ids);
-  const others = held.filter((id) => !listed.has(id));
-  const written = others.filter((id) => added.has(id)).length;
-  const counted = Math.max(0, shown.count - listed.size - written);
-  return Math.max(0, others.length - written - counted);
+  const others = held.filter((id) => !added.has(id));
+  const unlisted = others.filter((id) => !listed.has(id));
+  return Math.max(unlisted.length, others.length - shown.count);
+}
+
+/** The comments of your pending review among `threads`, as the poller has them: GitHub shows no others. */
+function pendingAmong(threads: ReviewThreadList | undefined): string[] {
+  return (threads?.nodes ?? []).flatMap(({ comments }) =>
+    (comments.nodes ?? []).flatMap((each) => (each?.state === 'PENDING' ? [each.id] : [])),
+  );
 }
 
 /** GitHub's refusal of a review, or Lo's while GitHub asked it to hold off, in the core's words. */
@@ -463,8 +469,8 @@ export class Submitter {
           return { kind: 'refused', refusal };
         };
         if ('refusal' in planned) return refuse(planRefusal(planned));
-        const unseen = await this.#unseen(target, turn, review.pending, shown);
-        if (unseen) return refuse(unseen);
+        const stops = await this.#unseen(target, turn, review.pending, shown);
+        if (stops) return refuse(stops);
         // From here it may be on GitHub, until GitHub says otherwise: a restart keeps that.
         const sentAt = this.#now();
         this.#options.drafts.markSummarySent(login, pull, body, sentAt);
@@ -523,18 +529,14 @@ export class Submitter {
    * Approves `head`, the revision on screen in view `id`, as approve and ship does: your pending
    * review submitted as the approval, when it's recorded on `head`, else an approval with the
    * summary kept, which goes with it, in its turn among the writes to the pull request. It goes only
-   * while `head` is the revision on screen and GitHub's head as Lo last read it, with no pending
-   * comment that was neither `shown` nor written here since, and never while a review is being
-   * submitted, or one whose answer was lost isn't settled. A summary holding a file that may still
+   * while `head` is the revision on screen and GitHub's head as Lo last read it, with no more
+   * pending comments than the `said` ones and none Lo's threads don't show, but for those written
+   * here since, and never while a review is being submitted, or one whose answer was lost isn't
+   * settled. A summary holding a file that may still
    * be on its way in isn't sent from here. When GitHub's answer is lost, `lost` hears so at once,
    * and it resolves once a read of your reviews says how it went, as submitting does.
    */
-  async approve(
-    id: string,
-    head: string,
-    shown: ShownComments,
-    lost?: () => void,
-  ): Promise<Approved> {
+  async approve(id: string, head: string, said: number, lost?: () => void): Promise<Approved> {
     const info = this.#options.view(id);
     if (!info) return notApproved('Open a pull request first.');
     if (info.run) return notApproved(approvalRefusal({ kind: 'run' }));
@@ -577,8 +579,9 @@ export class Submitter {
         const review = yourReview(details.id, turn.review ?? { kind: 'unknown', why: 'not read' });
         const planned = review.submit('APPROVE', body, false, asked, details.headRefOid);
         if ('refusal' in planned) return refuse(planRefusal(planned));
-        const unseen = await this.#unseen(target, turn, review.pending, shown);
-        if (unseen) return refuse(unseen);
+        const ids = pendingAmong(poller.cachedRead(pull, REVIEW_THREADS)?.value);
+        const stops = await this.#unseen(target, turn, review.pending, { count: said, ids });
+        if (stops) return refuse(stops);
         // From here it may be on GitHub, until GitHub says otherwise: a restart keeps that.
         const sentAt = this.#now();
         this.#options.drafts.markSummarySent(login, pull, body, sentAt);
@@ -657,8 +660,8 @@ export class Submitter {
 
   /**
    * Why submitting `pending` can't go in `turn`, if it can't: it holds a comment now that was
-   * neither `shown` nor written here since, so your pending review and the threads are read again
-   * for the reader to see it; or Lo couldn't read which it holds.
+   * neither listed as it was `shown` nor written here since, so your pending review and the threads
+   * are read again for the reader to see it; or Lo couldn't read which it holds.
    */
   async #unseen(
     { login, pull }: Target,
@@ -676,13 +679,15 @@ export class Submitter {
       this.#options.log(`reading what your pending review holds: ${describe(error)}`);
       return this.#stopped ? QUITTING : { kind: 'pendingUnknown' };
     }
-    if (unshown(held, shown, added) === 0) return undefined;
+    const missed = unseen(held, shown, added);
+    if (missed === 0) return undefined;
     poller.readAfresh(pull, PENDING_REVIEW);
     poller.readAfresh(pull, REVIEW_THREADS);
     const { id, commit } = pending;
     return {
       kind: 'pendingUnseen',
       review: { id, commit: commit ?? null, comments: held.length },
+      unseen: missed,
     };
   }
 
