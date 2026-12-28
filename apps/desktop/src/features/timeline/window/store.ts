@@ -1,9 +1,10 @@
 // Each view's timeline in the window: what main last sent of it and what of that is on screen,
 // what goes beside its description, the tab's revisions, the row the keyboard is on, the hidden
-// comments the reader chose to show and the rows they expanded. Each is kept with its tab and goes
-// when the tab closes. What main sends while the timeline is on screen waits for the reader's next
-// key, click or scroll, unless it's what their own write changed (`holding.ts`). Its first rows wait
-// a moment for the posts among them, so none changes its size once it's drawn.
+// comments the reader chose to show, the rows they expanded and the threads that show under a review
+// of many. Each is kept with its tab and goes when the tab closes. What main sends while the
+// timeline is on screen waits for the reader's next key, click or scroll, unless it's what their own
+// write changed (`holding.ts`). Its first rows wait a moment for the posts among them, so none
+// changes its size once it's drawn.
 
 import { KEY_EVENT } from '@lo/ui/commands';
 
@@ -13,6 +14,7 @@ import { type PullTab, tabState } from '../../tab/window/shared.ts';
 import type { Sidebar, SidebarView, Timeline, TimelineView } from '../contract.ts';
 import { atOnce, CLAIM_FOR, type Claim, holding, stillToCome } from './holding.ts';
 import { main, revisions } from './main.ts';
+import type { Front } from './reviews.ts';
 import { loginOf } from './yours.ts';
 
 /** What main last sent of each view's timeline. */
@@ -31,6 +33,8 @@ export const focusedRows = tabState<string | undefined>(() => undefined);
 export const shownHidden = tabState<ReadonlySet<string>>(() => new Set());
 /** The rows that stand for several events the reader expanded, by their keys. */
 export const expandedRows = tabState<ReadonlySet<string>>(() => new Set());
+/** Which threads show under each review of many before the rest, as `withThreads` keeps them. */
+export const fronts = tabState<Front>(() => new Map());
 
 /** What takes each view's reading place as its timeline changes on screen. */
 const placeTakers = new Map<string, () => void>();

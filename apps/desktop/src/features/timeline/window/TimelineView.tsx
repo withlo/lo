@@ -107,7 +107,7 @@ import {
 } from './actions.ts';
 import { main, tabs } from './main.ts';
 import { keepPlace, readingPlace, type ReadingPlace } from './place.ts';
-import { type Front, withThreads } from './reviews.ts';
+import { withThreads } from './reviews.ts';
 import {
   commitPage,
   GHOST,
@@ -125,6 +125,7 @@ import {
   comparisons,
   expandedRows,
   focusedRows,
+  fronts,
   setLooked,
   showHeldOnInput,
   shownHidden,
@@ -308,8 +309,7 @@ function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const { rows, landed, saving } = useSent(tab.id, timeline, made ?? NO_ROWS, author);
   const threads = useReviewThreads(tab.id);
   const expanded = useTabState(expandedRows, tab.id);
-  // Which threads show under each review of many, for as long as the tab is open.
-  const [front] = useState<Front>(() => new Map());
+  const front = useTabState(fronts, tab.id);
   const lined = useMemo(
     () => withThreads(rows, threads, front, expanded),
     [rows, threads, front, expanded],
