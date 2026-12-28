@@ -20,6 +20,7 @@ import { controlOf, heldRegistry, runControl } from '@lo/ui/commands';
 import { useEffect, useId, useState, useSyncExternalStore } from 'react';
 
 import { useYourVerdict } from '../../merge/window/shared.ts';
+import { useHeadDrawn } from '../../revisions/window/shared.ts';
 import { usePull, useRun, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import type { ReviewEventRow } from '../contract.ts';
 import { approvable, openDialog, OPENER, pullOnScreen, readKept } from './actions.ts';
@@ -87,7 +88,8 @@ function useStanding(view: string): Standing | undefined {
     sent?.event === 'COMMENT' && sent.stage === 'done' ? sent.at : undefined,
     SAYS_COMMENTED,
   );
-  const on = (headOnScreen(comparison) ?? pull?.shown ?? undefined)?.toLowerCase();
+  const drawn = useHeadDrawn(view);
+  const on = (drawn ?? headOnScreen(comparison) ?? pull?.shown ?? undefined)?.toLowerCase();
   return standingOf(
     {
       ...stillSaid(said ? undefined : sent, state, read),

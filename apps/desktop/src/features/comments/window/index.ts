@@ -25,8 +25,9 @@ import type { WindowFeature } from '../../../window/features.ts';
 import { redrawBot } from '../../../window/images.ts';
 import { defineView } from '../../../window/slots.tsx';
 import {
-  onDiffDrawn,
+  boxesChanged,
   onDiffLines,
+  onDiffShown,
   setThreader,
   threadsChanged,
   writingDiff,
@@ -92,12 +93,15 @@ import {
   comment,
   commentOnBlock,
   commentOnFile,
+  crossBoxes,
   discarding,
   draftsIn,
   fileSought,
+  filesWritten,
   focusAgainIn,
   frameWith,
   keepBoxesOf,
+  keepsDiff,
   keptAway,
   knowPull,
   landEdits,
@@ -117,6 +121,7 @@ import {
   restoreBlock,
   saveAll,
   sayUnsaid,
+  seekForNext,
   showKeptDrafts,
   takeDrafts,
   takeEarlyDrafts,
@@ -173,6 +178,7 @@ import {
   placedIn,
   rowsSaid,
   sameCounts,
+  shownAt,
   takeReview,
   whenThreadsCome,
 } from './threads.ts';
@@ -259,6 +265,8 @@ function threadsCame(view: string): void {
   restoreSoon(view);
   // Once they're drawn: an edit they show GitHub has is done with.
   landEdits(view);
+  // The next diff may have a box's thread now.
+  boxesChanged(view);
 }
 
 /** On lines selected, what Comment's row in their right-click menu says: "Comment on lines 35–38". */
@@ -550,7 +558,7 @@ export default {
       console.error("Lo couldn't ask which comments didn't go:", error);
     });
     frameWith(frameOf);
-    onDiffDrawn((view) => {
+    onDiffShown((view) => {
       catchUpDrafts(view);
       // Beside lines, its marks show the drafts no box shows.
       markDrafts(view);
@@ -589,7 +597,12 @@ export default {
       },
       pathOf: (view, thread) =>
         held.get(view).threads?.threads.find((row) => row.id === thread)?.path,
+      has: (view, thread) => shownAt(view, thread) !== undefined,
       sought: fileSought,
+      written: filesWritten,
+      keeps: keepsDiff,
+      seeks: seekForNext,
+      crosses: crossBoxes,
       render(tab, toggle) {
         knowPull(tab);
         const draw = renderThreads(tab, toggle);

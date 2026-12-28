@@ -3,11 +3,12 @@
 // Chromium's network stack, which every read takes (`fetch.ts`), sends a request again by itself,
 // whatever its method, when the kept-alive connection it reused drops before any of the answer
 // comes: a comment would post twice. undici never sends a request again once it has gone, and says
-// when its connection dropped. Each write gets a dispatcher of its own, for one HTTP/1.1 connection
-// that's closed once the write is answered, so it never goes on a connection that may already be
-// dead. It takes the way Chromium names first for the address (`session.resolveProxy`), so it
-// follows the same proxy settings, PAC included, as reads, and never another: a proxy that fails
-// stops the write.
+// when one starts on its open connection: one that fails after that may have reached GitHub, whatever
+// the system says of it, and one that fails before never did. Each write gets a dispatcher of its own,
+// for one HTTP/1.1 connection that's closed once the write is answered, so it never goes on a
+// connection that may already be dead. It takes the way Chromium names first for the address
+// (`session.resolveProxy`), so it follows the same proxy settings, PAC included, as reads, and never
+// another: a proxy that fails stops the write.
 
 import { Readable } from 'node:stream';
 import { getCACertificates } from 'node:tls';
@@ -93,6 +94,20 @@ class GithubTimedOut extends Error {
   readonly code = 'UND_ERR_CONNECT_TIMEOUT';
 }
 
+/**
+ * A write that failed once it had started on its open connection, so GitHub may have done it, though
+ * the system can say of it what it says of a connection that never opened, as `ENETDOWN` when the
+ * network goes away. GitHub's client goes by the name (`classifyNetworkError` in `@lo/github`). Its
+ * message is only what Details shows: what `error` said.
+ */
+class AnswerLost extends Error {
+  override name = 'AnswerLost';
+
+  constructor(error: unknown) {
+    super(error instanceof Error ? error.message : String(error));
+  }
+}
+
 /** Statuses whose answer has no body. */
 const NO_BODY: ReadonlySet<number> = new Set([204, 205, 304]);
 
@@ -102,11 +117,11 @@ const CHUNK = 64 * 1024;
 /**
  * A `fetch` that sends each request once, never again by itself, and reads the whole answer before
  * resolving. It follows no redirect: one is the answer. A request given up through its signal is
- * cancelled, and fails with the signal's reason. When its connection drops after the request went,
- * it fails as undici says (`UND_ERR_SOCKET`), which GitHub's client counts as an answer lost. One
- * whose `init` has an `uploadProgress` hears how much of its body has gone every
- * {@link UPLOAD_PROGRESS_EVERY} ms while that changes, and once more as the answer starts, and one
- * with an `answerBegan` hears as the answer starts.
+ * cancelled, and fails with the signal's reason. One that fails any other way once it has started on
+ * its connection is one whose answer was lost ({@link AnswerLost}); before that, it fails as undici
+ * says, or says its proxy stopped it ({@link ProxyStopped}). One whose `init` has an `uploadProgress`
+ * hears how much of its body has gone every {@link UPLOAD_PROGRESS_EVERY} ms while that changes, and
+ * once more as the answer starts, and one with an `answerBegan` hears as the answer starts.
  */
 export function onceFetch(options: OnceOptions): typeof globalThis.fetch {
   return async (input, init?: FetchInit) => {
@@ -128,6 +143,8 @@ export function onceFetch(options: OnceOptions): typeof globalThis.fetch {
     const { timeout } = options;
     /** Whether the connection to the proxy opened: one that takes too long after it is GitHub's. */
     let reached = false;
+    /** Whether the request started on its open connection, so GitHub may have it. */
+    let went = false;
     // One HTTP/1.1 connection, for this write alone.
     const dispatcher: Dispatcher =
       route.kind === 'direct'
@@ -157,13 +174,19 @@ export function onceFetch(options: OnceOptions): typeof globalThis.fetch {
     const progress = listener && body ? reportProgress(body.length, listener) : undefined;
     try {
       const answer = await request(asked.url, {
-        dispatcher,
+        dispatcher: dispatcher.compose(
+          (dispatch) => (to, handler) =>
+            dispatch(
+              to,
+              starting(handler, () => {
+                went = true;
+              }),
+            ),
+        ),
         method: asked.method,
         headers,
         body: progress && body ? progress.chunks(body) : body,
         signal,
-      }).catch((error: unknown) => {
-        throw route.kind === 'proxy' ? stopped(error, route.shown, reached) : error;
       });
       progress?.report();
       progress?.stop();
@@ -184,6 +207,12 @@ export function onceFetch(options: OnceOptions): typeof globalThis.fetch {
         statusText: answer.statusText,
         headers: answered,
       });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      const refused = route.kind === 'proxy' ? refusedBy(error, route.shown) : undefined;
+      if (refused) throw refused;
+      if (went) throw new AnswerLost(error);
+      throw route.kind === 'proxy' ? unopened(error, route.shown, reached) : error;
     } finally {
       progress?.stop();
       void dispatcher.destroy().catch(() => undefined);
@@ -224,16 +253,37 @@ function opening(options: object, opened: () => void): Pool.Options {
   };
 }
 
+/** `handler`, with `started` called as its request starts on its open connection, before any of it goes. */
+function starting(
+  handler: Dispatcher.DispatchHandler,
+  started: () => void,
+): Dispatcher.DispatchHandler {
+  return {
+    onRequestStart: (controller, context: unknown) => {
+      started();
+      handler.onRequestStart?.(controller, context);
+    },
+    onResponseStart: (...answer) => handler.onResponseStart?.(...answer),
+    onResponseData: (...answer) => handler.onResponseData?.(...answer),
+    onResponseEnd: (...answer) => handler.onResponseEnd?.(...answer),
+    onResponseError: (...failure) => handler.onResponseError?.(...failure),
+  };
+}
+
+/** The code on `error`, such as `ECONNREFUSED`, or nothing. */
+function codeOf(error: unknown): string {
+  const code = typeof error === 'object' && error !== null ? Reflect.get(error, 'code') : undefined;
+  return typeof code === 'string' ? code : '';
+}
+
 /**
- * What `error`, from a write through the proxy `shown`, says when the proxy stopped the write
- * before it went: the proxy asked Lo to sign in, wouldn't connect to GitHub, or couldn't be
- * reached. Once Lo had `reached` an HTTP or HTTPS proxy, a connection that took too long to open
- * was GitHub's, through the proxy's tunnel. Anything else is as undici said. Each says only where
- * the proxy is, and what it answered or the system's code, a line each.
+ * What `error`, from a write through the proxy `shown`, says when the proxy itself stopped the write:
+ * it asked Lo to sign in, or wouldn't connect to GitHub. Nothing for any other error. It says only
+ * where the proxy is, and what it answered or the system's code, a line each, as {@link unopened}'s
+ * does.
  */
-function stopped(error: unknown, shown: string, reached: boolean): unknown {
-  const said = typeof error === 'object' && error !== null ? Reflect.get(error, 'code') : undefined;
-  const code = typeof said === 'string' ? said : '';
+function refusedBy(error: unknown, shown: string): ProxyStopped | undefined {
+  const code = codeOf(error);
   // A proxy's answer to `CONNECT`, or its refusal of a request for an `http` address it forwards.
   const answered = /^Proxy (?:response|Authentication Required) \((\d{3})\)/.exec(
     error instanceof Error ? error.message : '',
@@ -248,6 +298,17 @@ function stopped(error: unknown, shown: string, reached: boolean): unknown {
   if (status !== undefined || code === 'UND_ERR_PRX_CONN' || code.startsWith('UND_ERR_SOCKS5_')) {
     return new ProxyStopped(`${shown}\n${status ?? code}`, 'ERR_TUNNEL_CONNECTION_FAILED');
   }
+  return undefined;
+}
+
+/**
+ * What `error`, from a write through the proxy `shown` that failed before it went, says when its
+ * connection never opened: the proxy couldn't be reached. Once Lo had `reached` an HTTP or HTTPS
+ * proxy, a connection that took too long to open was GitHub's, through the proxy's tunnel. Anything
+ * else is as undici said.
+ */
+function unopened(error: unknown, shown: string, reached: boolean): unknown {
+  const code = codeOf(error);
   // The handshake with GitHub, through the tunnel, timed out: the proxy did its part.
   if (reached && code === 'UND_ERR_CONNECT_TIMEOUT') {
     return new GithubTimedOut(`${shown}\n${code}`);

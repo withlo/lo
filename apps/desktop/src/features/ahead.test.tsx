@@ -289,6 +289,19 @@ beforeAll(() => {
     unobserve(): void {}
     disconnect(): void {}
   };
+  // jsdom doesn't have `inert`, which takes focus from what's in it.
+  Object.defineProperty(HTMLElement.prototype, 'inert', {
+    get(this: HTMLElement) {
+      return this.hasAttribute('inert');
+    },
+    set(this: HTMLElement, on: boolean) {
+      this.toggleAttribute('inert', on);
+      const { activeElement } = document;
+      if (on && activeElement instanceof HTMLElement && this.contains(activeElement)) {
+        activeElement.blur();
+      }
+    },
+  });
   startCommands();
   for (const feature of [comments, diff, revisions, tree]) feature.start?.();
 });
@@ -813,6 +826,81 @@ test.each([['r'], ['c'], ['i']])(
     await settled();
     expect(boxes(host).filter(({ ahead: over }) => over)).toEqual([]);
     expect(boxes(host)).toContainEqual(expect.objectContaining({ focused: true }));
-    expect(asked('comments.draft')).toContainEqual(expect.objectContaining({ text: 'Another.' }));
+    // The other was on the diff that was on screen: a draft now, which the status bar counts.
+    expect(keptAway.get(TAB.id)).toMatchObject([
+      { where: expect.stringMatching(/^retry.ts · line 3/) },
+    ]);
   },
 );
+
+/** The same thread where it is at r1 and at r2: the push leaves its line as it was. */
+function onBoth(id: string): ThreadRow {
+  return { ...outdated(id), line: 20, outdated: false };
+}
+
+/**
+ * A comment written on line 3 of r2's diff, which r1's has no place for, with r1's ready to take the
+ * place of that, or its `lines` still on their way. The review threads are `rows`.
+ */
+async function r1Waits(rows: readonly ThreadRow[], lines?: Promise<void>): Promise<HTMLElement> {
+  const host = await opened();
+  await act(() => comment(TAB, { kind: 'line', at: lineOn(3) }, 'review'));
+  await settled();
+  type('Another.');
+  work.texts = lines;
+  act(() => {
+    pullIs({ compared: 'now' });
+    threadsAre(rows, true);
+    diffIs(true);
+  });
+  await settled();
+  expect(drawnFor(TAB.id)?.held).toBe(true);
+  list(host).focus();
+  return host;
+}
+
+test('while the next diff waits for a comment, a thread that only that has brings it, and `⌘⏎` sends nothing before', async () => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const host = await r1Waits([outdated('T1')], promise);
+  press('c');
+  type('And here.');
+  press('Enter', { mod: true });
+  await settled();
+  expect(drawnFor(TAB.id)?.held).toBe(true);
+  expect(boxes(host)).toContainEqual({ ahead: true, text: 'And here.', focused: true });
+  expect(asked('comments.send')).toEqual([]);
+  resolve();
+  await settled();
+  expect(drawnFor(TAB.id)?.held).toBe(false);
+  expect(boxes(host)).toEqual([{ ahead: false, text: 'And here.', focused: true }]);
+  // The comment that was being written is a draft.
+  expect(keptAway.get(TAB.id)).toMatchObject([
+    { where: expect.stringMatching(/^retry.ts · line 3/) },
+  ]);
+  // Another key than the last, which pressed twice this fast sends once.
+  press('Enter', { alt: true });
+  // On the revision its thread is on.
+  await vi.waitFor(() =>
+    expect(asked('comments.send')).toMatchObject([
+      { place: { kind: 'thread', commit: R1 }, text: 'And here.' },
+    ]),
+  );
+});
+
+test('a box put in the diff on screen while the next is on its way holds that back, or goes on in it', async () => {
+  // Only r2 has the thread.
+  const host = await r1Waits([onScreen('T2')]);
+  press('r');
+  await settled();
+  expect(boxes(host)).toEqual([{ ahead: false, text: '', focused: true }]);
+  type('Yes, ');
+  await settled();
+  expect(drawnFor(TAB.id)?.held).toBe(true);
+  // Both have it.
+  act(() => threadsAre([onBoth('T2')], true));
+  await settled();
+  expect(drawnFor(TAB.id)?.held).toBe(false);
+  expect(boxes(host)).toEqual([{ ahead: false, text: 'Yes, ', focused: true }]);
+  type('doubling');
+  expect(boxes(host)).toMatchObject([{ text: 'Yes, doubling' }]);
+});

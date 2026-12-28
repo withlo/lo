@@ -509,6 +509,36 @@ test('a write is sent at most once, and a read, a GraphQL query too, may go agai
   ]);
 });
 
+/** What `asked` failed with: its kind, and whether a write that failed so may have been done. */
+async function failing(asked: Promise<unknown>): Promise<unknown> {
+  const error: unknown = await asked.catch((failed: unknown) => failed);
+  return error instanceof GithubError ? [error.detail.kind, error.mayHavePosted()] : error;
+}
+
+/** A client GitHub answers with `field`'s errors under it, and no more of it. */
+function partly(field: string): GithubClient {
+  const errors = [{ type: 'NOT_FOUND', path: [field, 'node'], message: 'Could not resolve' }];
+  const body = JSON.stringify({ data: { [field]: null }, errors });
+  return client(() => Promise.resolve(new Response(body, { status: 200 })));
+}
+
+test('a mutation answered in part was done, and a query answered in part has its error', async () => {
+  const write = partly('addComment').graphql(AddCommentDocument, { subjectId: 'PR_1', body: 'Hm' });
+  const read = partly('viewer').graphql(ViewerDocument, {});
+
+  expect(await failing(write)).toEqual(['decode', true]);
+  expect(await failing(read)).toEqual(['notFound', false]);
+});
+
+test('a write whose answer can’t be read may have been done', async () => {
+  const github = client(() => Promise.resolve(new Response('{}', { status: 201 })));
+  const made = github.write('POST', '/repos/o/r/pulls/1/comments', '{}', () => {
+    throw new TypeError('no ID in it');
+  });
+
+  expect(await failing(made)).toEqual(['decode', true]);
+});
+
 test('a request given up fails with the reason, and one given up first is never sent', async () => {
   const sent: string[] = [];
   const hanging: typeof globalThis.fetch = (input, init) => {

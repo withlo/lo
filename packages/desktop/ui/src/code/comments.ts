@@ -30,7 +30,7 @@ import {
   Prec,
   Transaction,
 } from '@codemirror/state';
-import { drawSelection, EditorView, keymap, placeholder, runScopeHandlers } from '@codemirror/view';
+import { EditorView, keymap, placeholder, runScopeHandlers } from '@codemirror/view';
 import { classHighlighter } from '@lezer/highlight';
 import { getCM, Vim } from '@replit/codemirror-vim';
 
@@ -75,6 +75,7 @@ import {
 } from './keys.ts';
 import type { Side } from './layout.ts';
 import type { ModeName } from './mode.ts';
+import { blinkingSelection } from './selection.ts';
 import type { BoxHost } from './widgets.ts';
 
 /** The scope of the box's own keys, `⌘⏎`, `⌥⏎`, `⌘⇧V` and `⌘⇧A`, which its editor runs first. */
@@ -196,6 +197,8 @@ export class CommentBox implements BoxHost, KeySource {
   #doubled = false;
   /** Focus left the box as it moved into another widget, and is on its way back. */
   #refocusing = false;
+  /** Another box goes on from it: it stays as it looked, under what that's drawn in. */
+  #passedOn = false;
   readonly #shown: ((box: CommentBox) => void) | undefined;
   /** Stops keeping the box on screen whole, while it's kept there. */
   #settle: (() => void) | undefined;
@@ -252,7 +255,7 @@ export class CommentBox implements BoxHost, KeySource {
       // Without Vim, the editor's own keys: typing, moving, selecting and undoing, as anywhere.
       switchVim(keymap.of([...historyKeymap, ...boxKeymap])),
       this.#held.of([]),
-      drawSelection(),
+      blinkingSelection,
       history(),
       markdown(),
       syntaxHighlighting(classHighlighter),
@@ -359,7 +362,8 @@ export class CommentBox implements BoxHost, KeySource {
     this.dom.addEventListener('focusin', () => this.dom.classList.add('is-focused'));
     this.dom.addEventListener('focusout', (event) => {
       const to = event.relatedTarget;
-      if (!(to instanceof Node) || !this.dom.contains(to)) this.dom.classList.remove('is-focused');
+      if (this.#passedOn || (to instanceof Node && this.dom.contains(to))) return;
+      this.dom.classList.remove('is-focused');
     });
     this.#takeFiles();
     if (was) this.#resumeAs(was.editor);
@@ -654,8 +658,9 @@ export class CommentBox implements BoxHost, KeySource {
     if (cm && !inserting) Vim.handleKey(cm, 'A', 'user');
   }
 
-  /** The box as it is, for another to open as it was. */
+  /** The box as it is, for another to open as it was, in its place. */
   keep(): KeptBox {
+    this.#passedOn = true;
     const cm = vimOn() ? getCM(this.view) : null;
     const sel = cm?.state.vim?.visualMode ? cm.state.vim.sel : undefined;
     const editor: Editor = {

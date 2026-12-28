@@ -1,7 +1,9 @@
 // The open box: what's in it, what main said of it, the rows it lists for that, and what `⏎` does.
 // Main reads the links and looks them up, says which pull requests were opened lately as they change,
 // so the box draws them at once, and searches GitHub; the window never reads the clipboard itself, and
-// asks main for the pull request link on it, if there's one, as the box opens.
+// asks main for the pull request link on it, if there's one, as the box opens. The box shows once main
+// has said, or not much later, so that its row is the first from the first frame or isn't there: what
+// `⏎` opens is what was highlighted as the box came.
 
 import { hasAddress } from '@lo/github';
 import type { PullLink } from '@lo/review';
@@ -51,6 +53,11 @@ export type Search =
 
 export interface BoxState {
   readonly open: boolean;
+  /**
+   * Whether it shows. Open, it has focus and takes what's typed from the press, and shows, its rows
+   * listed, once main has said what the clipboard links to, or {@link CLIPBOARD_WAIT} later.
+   */
+  readonly shown: boolean;
   readonly text: string;
   /**
    * What the text is, as Lo read it when it was typed: the pull requests it learns of since change
@@ -64,7 +71,7 @@ export interface BoxState {
   readonly pasted: boolean;
   /** The tab on screen as the box opened. */
   readonly here: Tab | undefined;
-  /** The pull request the clipboard links to, unless one opened from here already. */
+  /** The pull request the clipboard links to, unless it was opened from here, or came too late. */
   readonly clipboard: PullLink | undefined;
   /** What main said of each link the box looked up, by the link. */
   readonly looked: ReadonlyMap<string, Preview>;
@@ -84,6 +91,7 @@ export interface BoxState {
 
 const closed: BoxState = {
   open: false,
+  shown: false,
   text: '',
   typed: { kind: 'empty' },
   pasted: false,
@@ -102,6 +110,9 @@ export const boxStore = createStore<BoxState>()(() => closed);
 
 /** How long typing has to pause before Lo looks up what's typed. */
 export const LOOK_AFTER = 200;
+
+/** How long the box may wait for main to read the clipboard, in ms: too short to feel slow. */
+export const CLIPBOARD_WAIT = 100;
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -163,7 +174,7 @@ function listing(state: BoxState): Listing {
  */
 function update(change: Partial<BoxState>, anew = false): void {
   const state = { ...boxStore.getState(), ...change };
-  const now = groupsOf(listing(state));
+  const now = state.shown ? groupsOf(listing(state)) : [];
   boxStore.setState({ ...change, groups: anew ? now : grown(state.groups, now) });
 }
 
@@ -271,13 +282,14 @@ function searchFor(words: string): void {
 }
 
 /**
- * Opens the box with `text` in it, or empty, listing the pull requests Lo knows at once, and the one
- * the clipboard links to, if it does, as soon as main says so.
+ * Opens the box with `text` in it, at once, or empty, once main has said what the clipboard links to:
+ * it lists that and the pull requests Lo knows.
  */
 export function openBox(text = ''): void {
   stop();
+  copied = undefined;
   const here = activeTab();
-  update({ ...closed, open: true, text, here, typed: read(text, here) }, true);
+  update({ ...closed, open: true, shown: text !== '', text, here, typed: read(text, here) }, true);
   stops = [
     recentStore.subscribe((now, was) => {
       if (now.rows !== was.rows) update({});
@@ -289,27 +301,20 @@ export function openBox(text = ''): void {
   lookUp();
 }
 
+/** What the clipboard links to, as main said since the box opened: a list drawn before goes without. */
+let copied: PullLink | undefined;
+
+/** Whether `⏎` was pressed before the box showed. */
+let pressed = false;
+
 /**
- * Asks main for the pull request the clipboard links to. Its row goes first, where main answers
- * within the frame after the box's first, before anything could be pressed on what that one drew; and
- * under the others from then on. GitHub is asked nothing about it before it opens. Returns a function
- * that stops waiting for it.
+ * Asks main for the pull request the clipboard links to, and shows the box once it has said, or
+ * {@link CLIPBOARD_WAIT} later without it. GitHub is asked nothing about it before it opens. Returns
+ * a function that stops waiting for it.
  */
 function askClipboard(): () => void {
   let stopped = false;
-  let frame = requestAnimationFrame(() => {
-    frame = requestAnimationFrame(settle);
-  });
-  const waiting: Waiting = { pressed: undefined };
-  waitingFor = waiting;
-  /** Whether its row may still go first. */
-  const early = (): boolean => waitingFor === waiting;
-  function settle(): void {
-    if (!early()) return;
-    cancelAnimationFrame(frame);
-    waitingFor = undefined;
-    waiting.pressed?.();
-  }
+  const late = setTimeout(show, CLIPBOARD_WAIT);
   main()
     .clipboard()
     .catch((error: unknown) => {
@@ -319,54 +324,32 @@ function askClipboard(): () => void {
     .then((link) => {
       if (stopped) return;
       // One opened from here is among the recent ones, and no longer what the reader has in hand.
-      const copied =
+      const typed =
         link === null || openedLinks.has(link) ? undefined : readTyped(link, undefined, []);
-      if (copied?.kind === 'pull') {
-        const { typed, highlighted } = boxStore.getState();
-        const onFirst = highlighted === undefined || highlighted === firstRow()?.id;
-        update({ clipboard: copied.pull }, early() && typed.kind === 'empty' && onFirst);
-      }
-      settle();
+      if (typed?.kind === 'pull') copied = typed.pull;
+      show();
     })
     .catch((error: unknown) => console.error("Lo couldn't offer the clipboard's link:", error));
   return () => {
     stopped = true;
-    cancelAnimationFrame(frame);
-    if (early()) waitingFor = undefined;
+    clearTimeout(late);
   };
 }
 
-/** `⏎` pressed on the first row, or with none, before the clipboard's could go first. */
-interface Waiting {
-  pressed: (() => void) | undefined;
-}
-
-/** The wait for the clipboard's row, while it may still go first. */
-let waitingFor: Waiting | undefined;
-
-/** The first row listed, if there's any. */
-function firstRow(): Row | undefined {
-  return boxStore.getState().groups[0]?.items[0];
-}
-
-/**
- * Whether `⏎` on `row`, the first, or with none, waits for the clipboard's row, which may still go
- * before it: a frame at most, and then it opens the row that's first.
- */
-function waits(row: Row | undefined): boolean {
-  if (waitingFor === undefined || boxStore.getState().typed.kind !== 'empty') return false;
-  if (row?.id !== firstRow()?.id) return false;
-  waitingFor.pressed = () => {
-    const first = firstRow();
-    if (first && boxStore.getState().open) openListed(first);
-  };
-  return true;
+/** Shows the box, unless it does: `⏎` pressed since it opened opens its first row, as it's drawn. */
+function show(): void {
+  if (boxStore.getState().shown) return;
+  update({ shown: true, clipboard: copied }, true);
+  const first = boxStore.getState().groups[0]?.items[0];
+  if (pressed && first) openListed(first);
+  pressed = false;
 }
 
 /** Stops what's about to be asked, and what the box follows. */
 function stop(): void {
   clearTimeout(timer);
   timer = undefined;
+  pressed = false;
   for (const each of stops.splice(0)) each();
 }
 
@@ -386,8 +369,12 @@ export function boxClosed(): void {
  */
 export function typeText(text: string, event?: Event): void {
   const { here, pasted } = boxStore.getState();
+  pressed = false;
   update(
     {
+      // It's another list: with the text all taken out, one that has the clipboard's, however late.
+      shown: true,
+      clipboard: copied,
       text,
       typed: read(text, here),
       pasted: text !== '' && !typedAll(text, pasted, event),
@@ -487,7 +474,7 @@ export async function openText(
  * on GitHub. On one that can't be opened, it only says why again: what helps has rows of its own.
  */
 export function openListed(row: Row): void {
-  if (boxStore.getState().opening || waits(row)) return;
+  if (boxStore.getState().opening) return;
   switch (row.kind) {
     case 'search':
       searchAgain(row.words);
@@ -553,10 +540,14 @@ export function tryAgain(): void {
   } else if (typed.kind === 'words') searchAgain(typed.words);
 }
 
-/** `⏎` with no row to act on: what the box offers for what's in it. */
+/** `⏎` with no row to act on: what the box offers for what's in it, once it shows. */
 export function submit(): void {
   const state = boxStore.getState();
-  if (state.opening || waits(undefined)) return;
+  if (state.opening) return;
+  if (!state.shown) {
+    pressed = true;
+    return;
+  }
   const { typed } = state;
   const search = searchNow(state);
   if (

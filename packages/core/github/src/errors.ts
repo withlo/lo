@@ -20,12 +20,14 @@ export const MAX_RETRY_AFTER = 60 * 60;
  * Why a request got no answer, as far as Lo can tell from what `fetch` threw:
  *
  * - `offline`: no connection could be made, as when the computer is offline, has no route or DNS
- *   answer, or goes through a proxy that's down.
+ *   answer, or goes through a proxy that's down. For a read, its connection may also have gone away
+ *   with the network.
  * - `tunnel`: a proxy couldn't open the tunnel to GitHub, as when it can't reach GitHub itself.
  * - `refused`: connecting failed for a reason waiting doesn't fix: a TLS failure, or a proxy that
  *   refused the request.
  * - `lost`: the request was sent, or about to be, and its answer didn't come: it timed out, or its
- *   connection went away under it.
+ *   connection went away under it. A write is lost however it fails once it has started on its open
+ *   connection.
  * - `unknown`: anything else, such as Lo stopping before the answer came.
  */
 export type NetworkFailure = 'offline' | 'tunnel' | 'refused' | 'lost' | 'unknown';
@@ -36,6 +38,23 @@ export type NetworkFailure = 'offline' | 'tunnel' | 'refused' | 'lost' | 'unknow
  * settings name a proxy of a kind Lo doesn't send through (`unsupported`).
  */
 export type ProxyFailure = 'refused' | 'signIn' | 'unsupported';
+
+/** GitHub's types of GraphQL error that refuse a write, so none of it was done. */
+const REFUSALS: ReadonlySet<string> = new Set([
+  'FORBIDDEN',
+  'INSUFFICIENT_SCOPES',
+  'NOT_FOUND',
+  'UNPROCESSABLE',
+]);
+
+/**
+ * Whether a write that got `error` wasn't done: GitHub refused it, or never ran it, as for a field or
+ * a variable that doesn't fit its schema, which it says in `extensions` and gives no type.
+ */
+function refuses({ type, message, extensions }: GraphQLError): boolean {
+  if (type !== undefined) return REFUSALS.has(type);
+  return extensions !== undefined && !message.includes('Something went wrong');
+}
 
 /** What went wrong, with what GitHub said. */
 export type GithubErrorDetail =
@@ -250,18 +269,20 @@ export class GithubError extends Error {
    *
    * It may have whenever the request may have reached GitHub and its answer didn't reach Lo, or
    * didn't make sense: a lost answer or an unknown network failure, a server error (`5xx`), an
-   * answer Lo couldn't read, or GitHub's GraphQL saying something went wrong while running it,
-   * which a timeout inside GitHub gives. An answer that refuses the write, a rate limit, a refused
-   * token, single sign-on, "not found", or a connection that never opened means it wasn't done.
+   * answer Lo couldn't read, or a GraphQL error that doesn't refuse it, as when something went wrong
+   * while GitHub ran it, which a timeout inside GitHub gives. An answer that refuses the write, a
+   * rate limit, a refused token, single sign-on, "not found", or a connection that never opened means
+   * it wasn't done.
+   *
+   * What a write throws that isn't a `GithubError` was thrown before it went, as when Lo quits while
+   * it waits its turn.
    */
   mayHavePosted(): boolean {
     const { detail } = this;
     if (detail.kind === 'network') return detail.failure === 'lost' || detail.failure === 'unknown';
     if (detail.kind === 'api') return detail.status >= 500;
     if (detail.kind === 'graphql') {
-      return detail.errors.some(
-        (error) => error.type === undefined && error.message.includes('Something went wrong'),
-      );
+      return !detail.errors.every(refuses);
     }
     return detail.kind === 'decode';
   }
@@ -698,13 +719,14 @@ export function classifyProxy(error: unknown): ProxyFailure | undefined {
 
 /**
  * Why `fetch` failed, from what it threw: Node's `fetch` puts a system error code on the error's
- * `cause`, and Electron's `net.fetch` puts Chromium's network error name in its message. Code
- * whose `fetch` throws something else passes its own.
+ * `cause`, and Electron's `net.fetch` puts Chromium's network error name in its message. Lo's own
+ * writes throw an `AnswerLost` once they have gone, whatever failed then. Code whose `fetch` throws
+ * something else passes its own.
  */
 export function classifyNetworkError(error: unknown): NetworkFailure {
   const said = namesIn(error);
   const has = (pattern: RegExp) => pattern.test(said);
-  if (has(/\bTimeoutError\b/)) return 'lost';
+  if (has(/\b(TimeoutError|AnswerLost)\b/)) return 'lost';
   if (has(/ERR_TUNNEL_CONNECTION_FAILED|unsuccessful tunnel/)) return 'tunnel';
   if (
     has(

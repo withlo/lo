@@ -22,6 +22,7 @@ import { explain } from '../../../window/explain.ts';
 import { signInAsk, type SignedIn } from '../../accounts/window/shared.ts';
 import {
   type AskedThere,
+  diffDrawn,
   diffFailure,
   diffStateOf,
   goToThread as goInDiff,
@@ -56,7 +57,7 @@ import { focusedIn, nextFilter, rowKeys, stepRow, threadGroups } from './list.ts
 import { isGoing, threadNamed } from './outbox.ts';
 import { placeThreads, threadOf } from './placing.ts';
 import { tell } from './Said.tsx';
-import { held, listed, shownAt } from './threads.ts';
+import { comparedBy, held, listed, shownAt } from './threads.ts';
 import { threadWhere } from './writing.ts';
 
 /** What the panel lists, the same in every tab: the unresolved threads until the reader asks. */
@@ -770,6 +771,8 @@ export function canEnter(view: string, id: string): boolean {
  * its lines there, as the diff places its threads. Nothing before it's drawn.
  */
 function onScreenNow(view: string, row: ThreadRow): boolean | undefined {
+  // Drawn in it now, while another is on its way.
+  if (diffDrawn(view) && shownAt(view, row.id) !== undefined) return true;
   const state = diffStateOf(view);
   if (state?.at === null || state?.at === undefined) return undefined;
   const { at, comparison, compareFrom, start } = state;
@@ -778,7 +781,7 @@ function onScreenNow(view: string, row: ThreadRow): boolean | undefined {
   const same = now?.at === at && now.comparison === comparison && now.compareFrom === compareFrom;
   const files = same ? now.files : (state.files?.map(threadedFile) ?? [anyFile(row.path)]);
   const diff = { at, comparison, compareFrom, start, files };
-  return placeThreads([row], diff, held.get(view).threads?.compared ?? null).threads.length > 0;
+  return placeThreads([row], diff, comparedBy(view, state)).threads.length > 0;
 }
 
 /** File `versions` of a diff yet to be drawn, as its threads are placed on it. */

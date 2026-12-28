@@ -1075,6 +1075,17 @@ test('side by side and narrow, a box takes both sides, and two boxes, one on eac
   expect(Math.max(...both.map((each) => each.width))).toBeLessThan(280);
 });
 
+test('a comment box between two lines shows its own selection, with none of the browser’s over it', async () => {
+  const page = await open('split');
+  await page.evaluate(() => window.harness.compose(24, 'some words'));
+  const box = page.locator('.lo-diffcomposer .cm-content');
+  await expect(box).toBeFocused();
+  const browsers = await box
+    .locator('.cm-line')
+    .evaluate((line) => getComputedStyle(line, '::selection').backgroundColor);
+  expect(browsers).toBe('rgba(0, 0, 0, 0)');
+});
+
 for (const layout of ['split', 'inline'] as const) {
   test(`${layout}, beside lines, threads, a pinned popover and a comment box lay out every row as the same diff without them`, async () => {
     const page = await open(layout, { wrapped: 6 });
@@ -1883,10 +1894,11 @@ test('threads and a comment box on screen stay level with their lines as the sid
 
 test('a box on a side narrower than a box may be takes both sides, and one on a wide side keeps to it', async () => {
   const page = await open('split');
-  await page.evaluate(() => {
-    window.harness.sides(0.25);
-    window.harness.compose(22, '', 'old');
-  });
+  await page.evaluate(() => window.harness.sides(0.25));
+  // Until the sides are drawn anew, the first line under the pinned header is held where it is, so a
+  // box opened above it would come partly under that header.
+  await frames(page);
+  await page.evaluate(() => window.harness.compose(22, '', 'old'));
   await frames(page);
   const [spanned] = await boxesOn(page);
   expect(spanned!.width).toBeGreaterThan(700);

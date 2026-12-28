@@ -9,7 +9,7 @@
 // around the editor that cut it off shows it whole.
 
 import { EditorState, type Extension } from '@codemirror/state';
-import { drawSelection, EditorView, highlightActiveLineGutter } from '@codemirror/view';
+import { EditorView, highlightActiveLineGutter } from '@codemirror/view';
 
 import { askToShow } from '../reveal.ts';
 import { matchMarks } from './find.ts';
@@ -18,6 +18,7 @@ import { handlingKey, readOnly, switchVim } from './keys.ts';
 import { landings } from './landing.ts';
 import { plainCode } from './plain.ts';
 import { bodyOf, caretOf, leaveOnScreen } from './screen.ts';
+import { stillSelection } from './selection.ts';
 
 /**
  * A code view's editor, whose view hears through `moved` when its cursor moves, its text changes
@@ -27,7 +28,7 @@ import { bodyOf, caretOf, leaveOnScreen } from './screen.ts';
 export function codeEditor(nonce: string, moved: () => void): Extension {
   return [
     switchVim(plainCode()),
-    drawSelection({ cursorBlinkRate: 0 }),
+    stillSelection,
     highlightActiveLineGutter(),
     EditorState.lineSeparator.of('\n'),
     readOnly(),

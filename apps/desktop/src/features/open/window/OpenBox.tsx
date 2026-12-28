@@ -319,6 +319,7 @@ export function OpenBox() {
   return (
     <Palette<Row>
       open={state.open}
+      unseen={!state.shown}
       onOpenChange={(next) => {
         if (!next) closeBox();
       }}

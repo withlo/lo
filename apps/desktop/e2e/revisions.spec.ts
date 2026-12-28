@@ -1,8 +1,9 @@
 // A pull request's revisions in the app: Lo started on the replay server, as rozed-bot, opens
 // rozed-dev/e2e#80, whose second push rebased its first onto a newer base. The header's button and
 // the revision picker (`gv`) compare any two revisions, across the rebase, and the diff and the tree
-// follow; a tab the reader left at the first push opens on what changed since; and a revision
-// GitHub no longer has, which Lo never fetched, shows as no longer available.
+// follow, the diff on screen taking every key until the next is there; a tab the reader left at the
+// first push opens on what changed since; and a revision GitHub no longer has, which Lo never
+// fetched, shows as no longer available.
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -275,9 +276,8 @@ test('the comparison takes the held diff’s place in one Swap, with the bar’s
       ),
     ).toMatchObject({ ok: true });
     await expect(held(page).locator('.lo-diffview')).toBeVisible();
-    // The tree holds the rows it drew, taking no input, while the diff holds its view.
+    // The tree goes on with the rows it drew while the diff holds its view.
     await expect(tree).toHaveAttribute('aria-busy', 'true');
-    await expect(tree).toHaveAttribute('inert', '');
     expect(await tree.getByRole('treeitem').allTextContents()).toEqual(rows);
     // Each frame drawn from here on, and what the page says of the note, the tree and the
     // diff in each.
@@ -310,6 +310,114 @@ test('the comparison takes the held diff’s place in one Swap, with the bar’s
   const ink = await inkIn(app, painted, box, width);
   expect(ink.filter((share) => share < 0.01)).toEqual([]);
 });
+
+/** In the page: where the diff's cursor is, a file's path, and its side and line, or `header`. */
+function cursorNow(): string | undefined {
+  const diff = window.loDiff;
+  const spot = diff?.probe.cursor()?.at;
+  if (!spot) return undefined;
+  const file = spot.kind === 'line' ? spot.at.file : spot.file;
+  const path = diff?.files.find((each) => each.id === file)?.path;
+  return spot.kind === 'line' ? `${path} ${spot.at.side} ${spot.at.line}` : `${path} header`;
+}
+
+test('the diff takes every key until the comparison is there, and a comment open goes across with each letter', async ({
+  app,
+  page,
+}) => {
+  const id = await shown(page);
+  await expect.poll(() => diffFiles(page)).toHaveLength(7);
+  // The first push whole, so the second comes as a newer push does, and the note over the diff goes.
+  const compare = (from: string | null, to: string) =>
+    page.evaluate((input) => window.lo.invoke('revisions.compare', input), { id, from, to });
+  expect(await compare(null, APP_PULL.firstHead)).toMatchObject({ ok: true });
+  await expect(note(page)).toHaveText(/^base → r1/);
+  await expect(held(page)).toHaveCount(0);
+  // To a line of src/text/wrap.ts, which both have just the same, with files before it and after:
+  // what comes can be scrolled to have the line where it was, as one short file couldn't be.
+  await keysToDiff(page);
+  await expect(async () => {
+    await page.keyboard.press(']');
+    await page.keyboard.press('f');
+    expect(await page.evaluate(cursorNow)).toBe('src/text/wrap.ts header');
+  }).toPass({ timeout: 20_000 });
+  await page.keyboard.press(']');
+  await page.keyboard.press('c');
+  await expect.poll(() => page.evaluate(cursorNow)).toBe('src/text/wrap.ts new 1');
+  const background = await app.evaluate(
+    ({ app: main }) => main.getAppMetrics().find((metric) => metric.name === 'Lo background')?.pid,
+  );
+  if (background === undefined) throw new Error('Lo has no background process.');
+  process.kill(background, 'SIGSTOP');
+  const box = page.locator('[data-lo-diff] .lo-diffcomposer .cm-content');
+  try {
+    expect(await compare(null, APP_PULL.head)).toMatchObject({ ok: true });
+    await expect(held(page)).toBeVisible();
+    await page.keyboard.press('j');
+    await expect.poll(() => page.evaluate(cursorNow)).toBe('src/text/wrap.ts new 2');
+    await page.keyboard.press('k');
+    await expect.poll(() => page.evaluate(cursorNow)).toBe('src/text/wrap.ts new 1');
+    await page.keyboard.press('c');
+    await expect(box).toBeFocused();
+    await page.keyboard.type('Does an empty file ');
+    await expect(held(page)).toBeVisible();
+    // Moves on, as a reader has them: the box has come with its own by now.
+    await page.evaluate(() => document.documentElement.setAttribute('data-lo-motion', 'full'));
+    await page.evaluate(watchBox);
+  } finally {
+    process.kill(background, 'SIGCONT');
+  }
+  // Typed on as the comparison takes the diff's place.
+  await page.keyboard.type('count as no lines, or as one that is empty?', { delay: 40 });
+  await expect(note(page)).toHaveCount(0, { timeout: 20_000 });
+  await expect(held(page)).toHaveCount(0);
+  await expect(box).toHaveText('Does an empty file count as no lines, or as one that is empty?');
+  await expect(box).toBeFocused();
+  // The box stays where it is as it goes across and the note goes, but for the part of a pixel the
+  // diff can't scroll by, and its ring never goes: it's one box throughout.
+  await expect.poll(() => page.locator('[data-lo-diff] .lo-diffview').count()).toBe(1);
+  const boxes = await page.evaluate(() => window.loBoxes ?? []);
+  const tops = boxes.map(({ top }) => top);
+  expect(boxes.filter(({ ringed }) => !ringed)).toEqual([]);
+  expect(
+    Math.max(...tops) - Math.min(...tops),
+    JSON.stringify([...new Set(tops)]),
+  ).toBeLessThanOrEqual(1);
+});
+
+declare global {
+  interface Window {
+    /** Where each comment box drawn was in each frame, and whether it was ringed, by `watchBox`. */
+    loBoxes?: { top: number; ringed: boolean }[];
+  }
+}
+
+/**
+ * In the page: has each frame from now say where the comment boxes that can be seen in the diff are,
+ * in the view that goes as in the one that comes, and whether they're ringed. It's read once the
+ * frame is drawn: as one starts, the diff hasn't yet scrolled for the note that comes or goes.
+ */
+function watchBox(): void {
+  const seen: { top: number; ringed: boolean }[] = [];
+  window.loBoxes = seen;
+  const drawn = new MessageChannel();
+  drawn.port1.addEventListener('message', () => {
+    const boxes = [...document.querySelectorAll('[data-lo-diff] .lo-diffcomposer')].filter(
+      (box) => !box.closest('.opacity-0'),
+    );
+    if (boxes.length === 0) seen.push({ top: Number.NaN, ringed: false });
+    for (const box of boxes) {
+      const { top } = box.getBoundingClientRect();
+      seen.push({ top, ringed: box.classList.contains('is-focused') });
+    }
+  });
+  drawn.port1.start();
+  const look = () => {
+    drawn.port2.postMessage(undefined);
+    requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+}
 
 /** The frames a page draws, as JPEG in Base64, and what it says of the diff in each frame. */
 interface Frames {

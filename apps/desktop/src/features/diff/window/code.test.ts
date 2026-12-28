@@ -12,6 +12,8 @@ import type * as Tabs from './tabs.ts';
 
 const seen = vi.hoisted(() => ({
   loader: undefined as unknown,
+  /** What the view on screen goes on with, while the loader is on what's next. */
+  held: undefined as unknown,
   recorded: [] as unknown[],
   revealed: [] as unknown[],
   compared: undefined as { from: string | null; to: string } | undefined,
@@ -29,13 +31,13 @@ vi.mock('../../../window/commands/registry.ts', () => ({
 }));
 
 vi.mock('../../revisions/window/shared.ts', () => ({
-  revisionsOf: () => undefined,
-  comparedIn: () => seen.compared,
+  comparedHere: () => seen.compared,
 }));
 
 vi.mock('./tabs.ts', async (original) => ({
   ...(await original<typeof Tabs>()),
   loaderOf: () => seen.loader,
+  filesOn: () => seen.held ?? seen.loader,
   drawnFor: () => ({
     loader: seen.loader,
     view: {
@@ -113,9 +115,23 @@ beforeEach(() => {
   seen.recorded.length = 0;
   seen.revealed.length = 0;
   seen.compared = undefined;
+  seen.held = undefined;
 });
 
 describe('codeViewsOf', () => {
+  it('goes by the files on screen while a push loads', () => {
+    const diff = loader();
+    diff.take(state([renamed]));
+    seen.held = diff;
+    const next = loader();
+    next.take(state([changed('src/other.ts')], { at: OLDER }));
+    const views = codeViewsOf('t1');
+    const file = diff.ids.of(keyOf(renamed));
+    expect(views.fileAt({ file, side: 'new', line: 2 })?.commit).toBe(HEAD);
+    expect(views.inDiff('src/parser.ts', 'new')).toBe(true);
+    expect(views.inDiff('src/other.ts', 'new')).toBe(false);
+  });
+
   it('names a place’s file by its path on that side, and the commit that side shows', () => {
     const diff = loader();
     diff.take(state([renamed]));

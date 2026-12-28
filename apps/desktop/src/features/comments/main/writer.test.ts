@@ -176,7 +176,7 @@ function poller(
    * clock is ahead.
    */
   const threads: {
-    now: ReviewThreadList | Error;
+    now: ReviewThreadList | Error | Promise<ReviewThreadList>;
     had: ReviewThreadList | undefined;
     ahead: number | undefined;
   } = { now: { nodes: [], missing: 0 }, had: undefined, ahead: undefined };
@@ -205,9 +205,15 @@ function poller(
     githubAhead: () => threads.ahead,
     get(_path: string, read: (json: unknown) => unknown) {
       asked.times += 1;
+      if (asked.refused) return Promise.reject(asked.refused);
       const at = { node_id: 'PR_94', head: { sha: HEAD }, base: { sha: asked.base } };
       return Promise.resolve(read(at));
     },
+    /** One comment, by its ID. */
+    graphql: () =>
+      one.now instanceof Error
+        ? Promise.reject(one.now)
+        : Promise.resolve({ comment: one.now, thread: null }),
     async graphqlWithErrors(_query: unknown, variables: Record<string, unknown>) {
       // Only your pending review's names whose it is.
       if ('login' in variables) {
@@ -216,7 +222,7 @@ function poller(
         const nodes = now ? [now] : [];
         return { data: { repository: { pullRequest: { reviews: { nodes } } } }, errors: [] };
       }
-      const { now } = threads;
+      const now = await threads.now;
       if (now instanceof Error) return Promise.reject(now);
       const reviewThreads = {
         totalCount: now.nodes.length,
@@ -229,8 +235,17 @@ function poller(
       });
     },
   };
-  /** The base branch's commit GitHub has the pull request on as it's asked, and how often it was. */
-  const asked = { base: STARTS[0], times: 0 };
+  /** What a read of one comment made now gets. */
+  const one: { now: unknown } = { now: new GithubError({ kind: 'notFound', message: 'gone' }) };
+  /**
+   * The base branch's commit GitHub has the pull request on as it's asked, how often it was, and
+   * why it says nothing, if it doesn't.
+   */
+  const asked = {
+    base: STARTS[0],
+    times: 0,
+    refused: undefined as GithubError | undefined,
+  };
   /**
    * Whether a tab shows the pull request, without which the poller has nothing of it, and whether
    * the poller has read it yet.
@@ -256,7 +271,7 @@ function poller(
       if (answer instanceof Error) throw answer;
       if (answer === undefined) throw new Error('No answer left.');
       // Told of before the reads hold it.
-      if (typeof answer === 'object' && !('refusal' in answer)) made?.(answer);
+      if (typeof answer === 'object' && !('refusal' in answer) && !answer.landedOn) made?.(answer);
       // What it says of your pending review is what the poller has of it from then on.
       if (typeof answer === 'object' && !('refusal' in answer) && answer.now?.pending) {
         had = { kind: 'read', review: answer.now.pending.review };
@@ -302,6 +317,7 @@ function poller(
     afresh,
     threads,
     review,
+    one,
     asked,
     shown,
     readAt,
@@ -911,6 +927,29 @@ describe('sending', () => {
     expect(last()).toMatchObject([{ place: there }]);
     // Its box goes with it, whatever it holds by then.
     expect(published.at(-1)).toMatchObject({ moved: [{ from: old, to: there }] });
+  });
+
+  test('one begun on the revision before, still on screen as a push loads, goes on to it, and one compared up to there stays', async () => {
+    const old = { ...onLine(), commit: OLDER };
+    const compared = { ...onLine(), commit: 'e'.repeat(40) };
+    const landing: WriterOptions['landing'] = {
+      oldSide: (_id, commit) =>
+        commit === compared.commit ? { at: STARTS[0], base: null } : undefined,
+      asWritten: () => ({ at: null, base: null }),
+      same: () => Promise.resolve(true),
+      renumbered: () => Promise.resolve(undefined),
+    };
+    const { made, last, published } = writer(poller([]), info(), fresh(), landing);
+    await made.headShown('t1');
+    made.save('t1', 'rozed-bot', compared, 'On that one.');
+    made.save('t1', 'rozed-bot', old, 'Wh');
+    const there = { ...old, commit: HEAD };
+    await vi.waitFor(() =>
+      expect(published.at(-1)).toMatchObject({
+        moved: expect.arrayContaining([{ from: old, to: there }]),
+      }),
+    );
+    expect(last()).toContainEqual(expect.objectContaining({ place: there, text: 'Wh' }));
   });
 
   test('nor does it move before GitHub said what the pull request is on, but once it has', async () => {
@@ -1995,6 +2034,110 @@ describe('the send that made a comment', () => {
   });
 });
 
+/**
+ * Sends a comment GitHub puts on a newer push, whose delete's answer is lost after 20 s. Lo's clock
+ * is GitHub's.
+ */
+async function tookBack(database = fresh()) {
+  vi.useFakeTimers();
+  const { promise, resolve } = Promise.withResolvers<Sent>();
+  const fake = poller([promise]);
+  fake.threads.ahead = 0;
+  const { made, last } = writer(fake, info(), database);
+  const sending = made.send('t1', onLine(), 'Kept?', 'review');
+  await vi.advanceTimersByTimeAsync(20_000);
+  const landedOn = { head: OLDER, unsure: true };
+  resolve({ review: 'PRR_1', thread: 'T_1', comment: 'C_1', landedOn });
+  // Its thread may be on the newer push, which its card would say.
+  expect(await sending).toEqual({ kind: 'lost', thread: 'T_1' });
+  return { fake, made, last };
+}
+
+/**
+ * What came of {@link tookBack}, once it's read whether it went, which is answered with `now`, and
+ * with `refused` of the pull request.
+ */
+async function maybeGone(now: unknown, refused?: GithubError) {
+  const { fake, made, last } = await tookBack();
+  // A review submitted now is told of it, as of one it doesn't know.
+  expect(await made.inTurn('t1', ({ added }) => Promise.resolve([...added]))).toEqual([]);
+  // The threads as they were before the delete took it settle nothing.
+  fake.threadsRead({ nodes: [node('src/backoff.ts', 'Kept?')], missing: 0 });
+  await vi.advanceTimersByTimeAsync(9_000);
+  expect(last()).toMatchObject([{ sending: 'checking', sent: 'Kept?', text: 'Kept?' }]);
+  Object.assign(fake.one, { now });
+  fake.asked.refused = refused;
+  await vi.advanceTimersByTimeAsync(1_000);
+  return { fake, made, last };
+}
+
+/** A comment as a read of it by its ID gets it. */
+const THERE = {
+  __typename: 'PullRequestReviewComment',
+  body: 'Kept?',
+  state: 'PENDING',
+  viewerDidAuthor: true,
+  viewerCannotUpdateReasons: [],
+};
+const NOT_FOUND = new GithubError({ kind: 'notFound', message: 'gone' });
+
+/** Old line `number` of `src/backoff.ts`. */
+function onOldLine(number = 5): ThreadPlaceRow {
+  return { ...onLine(), lines: { start: null, end: { side: 'LEFT', number } } };
+}
+
+/**
+ * Whether the thread of a comment sent at `place` says it may be on another line, once Lo hears
+ * `after` it went that the base branch is on `base`, where its line is `now`.
+ */
+async function saysMoved(
+  now: ThreadPlaceRow | 'gone' | undefined,
+  { base = STARTS[1], after = 5_000, place = onOldLine() } = {},
+) {
+  vi.useFakeTimers();
+  const view = info({ base: STARTS[0] });
+  const asked: unknown[] = [];
+  const { made, found } = writer(poller([{ thread: 'T_1', comment: 'C_1' }]), view, fresh(), {
+    oldSide: () => undefined,
+    asWritten: () => ({ at: null, base: STARTS[0] }),
+    same: () => Promise.resolve(true),
+    renumbered(_id, from, old, to) {
+      asked.push([from, old, to]);
+      return Promise.resolve(now);
+    },
+  });
+  expect(await made.send('t1', place, 'Why?', 'review')).toMatchObject({ kind: 'sent' });
+  found.length = 0;
+  await vi.advanceTimersByTimeAsync(after);
+  Object.assign(view, { base });
+  made.follow('t1');
+  await vi.advanceTimersByTimeAsync(0);
+  const rows = threadRowsOf({ nodes: [{ ...node('a.ts', 'Why?'), id: 'T_1' }], missing: 0 });
+  const [row] = made.named('rozed-bot', PULL, rows);
+  // The views of it are told again, so its card says so.
+  expect(found).toEqual(row?.baseMoved ? ['rozed-bot rozed-dev/e2e#94'] : []);
+  return { moved: row?.baseMoved === true, asked };
+}
+
+describe('a comment on a removed line, sent as the base branch changes', () => {
+  test('says it may be on another line where it isn’t the same one there, or Lo can’t tell', async () => {
+    const other = await saysMoved(onOldLine(7));
+    expect(other.moved).toBe(true);
+    expect(other.asked).toEqual([
+      [onOldLine(), { at: null, base: STARTS[0] }, { at: null, base: STARTS[1] }],
+    ]);
+    expect((await saysMoved('gone')).moved).toBe(true);
+    expect((await saysMoved(undefined)).moved).toBe(true);
+  });
+
+  test('says nothing where it’s the same line, the base didn’t change, or did long after, nor for one on the new side', async () => {
+    expect((await saysMoved(onOldLine())).moved).toBe(false);
+    expect((await saysMoved('gone', { base: STARTS[0] })).asked).toEqual([]);
+    expect((await saysMoved('gone', { after: 61_000 })).asked).toEqual([]);
+    expect((await saysMoved('gone', { place: onLine() })).asked).toEqual([]);
+  });
+});
+
 describe('a lost answer', () => {
   test('is looked for with a read made the wait after it was sent, which finds what came late', async () => {
     vi.useFakeTimers();
@@ -2116,6 +2259,75 @@ describe('a lost answer', () => {
     // A look for a draft that isn't in doubt does nothing.
     absent.made.check('t1', onLine());
     expect(absent.last()).toMatchObject([{ sending: 'notPosted' }]);
+  });
+
+  test('to the delete of one GitHub put on a newer push keeps its draft until a read says it’s there', async () => {
+    const kept = await maybeGone(THERE);
+    expect(kept.last()).toEqual([]);
+    const gone = await maybeGone(NOT_FOUND);
+    expect(gone.last()).toMatchObject([{ sending: 'notPosted', sent: null, text: 'Kept?' }]);
+    // Offline, it's looked at again in a while.
+    const away = await maybeGone(
+      new GithubError({ kind: 'network', failure: 'offline', message: 'down' }),
+    );
+    expect(away.last()).toMatchObject([{ sending: 'checking', sent: 'Kept?' }]);
+    away.fake.one.now = NOT_FOUND;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(away.last()).toMatchObject([{ sending: 'notPosted', text: 'Kept?' }]);
+  });
+
+  test('to that delete, as Lo quits before it’s settled, keeps its draft until the next start reads it itself', async () => {
+    for (const isThere of [false, true]) {
+      const database = fresh();
+      const before = await tookBack(database);
+      before.made.stop();
+      // The threads kept from before still have it.
+      const kept = { nodes: [node('src/backoff.ts', 'Kept?')], missing: 0 };
+      await vi.advanceTimersByTimeAsync(2_000);
+      const fake = poller([]);
+      fake.threads.ahead = 0;
+      const gate = Promise.withResolvers<ReviewThreadList>();
+      fake.threads.now = gate.promise;
+      const { made, last } = writer(fake, info(), database);
+      made.named('rozed-bot', PULL, threadRowsOf(kept));
+      fake.threadsRead(kept);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(last()).toMatchObject([{ sending: 'checking', sent: 'Kept?', text: 'Kept?' }]);
+      made.named('rozed-bot', PULL, threadRowsOf(kept));
+      gate.resolve(isThere ? kept : { nodes: [], missing: 0 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(last()).toMatchObject(isThere ? [] : [{ sending: 'notPosted', text: 'Kept?' }]);
+      expect(last()).toHaveLength(isThere ? 0 : 1);
+    }
+  });
+
+  test('to that delete, where GitHub didn’t say which comment it was, has it looked for by its text', async () => {
+    vi.useFakeTimers();
+    for (const [body, left] of [
+      ['Kept?', []],
+      ['Another', [{ sending: 'notPosted', sent: null, text: 'Kept?' }]],
+    ] as const) {
+      const fake = poller([{ review: 'PRR_1', landedOn: { head: OLDER, unsure: true } }]);
+      const { made, last } = writer(fake);
+      expect(await made.send('t1', onLine(), 'Kept?', 'review')).toEqual({ kind: 'lost' });
+      expect(last()).toMatchObject([{ sending: 'checking', sent: 'Kept?' }]);
+      fake.threads.now = { nodes: [node('src/backoff.ts', body)], missing: 0 };
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(last()).toMatchObject(left);
+      expect(last()).toHaveLength(left.length);
+    }
+  });
+
+  test('to that delete, where the pull request can’t be seen either, isn’t taken for one that went', async () => {
+    const { fake, made, last } = await maybeGone(NOT_FOUND, NOT_FOUND);
+    expect(last()).toMatchObject([{ sending: 'unknown', sent: 'Kept?', text: 'Kept?' }]);
+    // Asked to look again, once it can be: it's the same comment that's looked for, by its ID.
+    fake.asked.refused = undefined;
+    fake.one.now = THERE;
+    made.check('t1', onLine());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(last()).toEqual([]);
+    expect(fake.sent).toHaveLength(1);
   });
 
   describe('found in your pending review', () => {

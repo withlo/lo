@@ -133,7 +133,11 @@ export const threadComment = z.strictObject({
 });
 export type ThreadCommentRow = z.output<typeof threadComment>;
 
-/** A review thread, as `@lo/review`'s `Thread` has it, with `null` for what GitHub didn't give. */
+/**
+ * A review thread, as `@lo/review`'s `Thread` has it, with `null` for what GitHub didn't give. One on
+ * a removed line, whose base branch changed as Lo sent it (`baseMoved`), may be on another line than
+ * it was written on.
+ */
 export const reviewThread = z.strictObject({
   id: nodeId,
   path: z.string().min(1).max(4096),
@@ -152,6 +156,7 @@ export const reviewThread = z.strictObject({
   viewerCanReply: z.boolean(),
   viewerCanResolve: z.boolean(),
   viewerCanUnresolve: z.boolean(),
+  baseMoved: z.boolean().optional(),
 });
 export type ThreadRow = z.output<typeof reviewThread>;
 
@@ -505,7 +510,8 @@ export type SendRefusal =
  * and, for a line thread GitHub put on a newer push that couldn't be taken back from it
  * (`landedOn`), that push's head when GitHub named it, and, for a comment on the pull request
  * itself, the comment GitHub made, by its node ID (`comment`); `refused`, the draft kept; or
- * `lost`, when GitHub's answer was lost, and Lo checks whether it posted, as its draft says.
+ * `lost`, when GitHub's answer was lost, and Lo checks whether it posted, as its draft says, with
+ * the `thread` it may have left on a newer push.
  */
 export type SendOutcome =
   | {
@@ -517,7 +523,7 @@ export type SendOutcome =
       comment?: string | undefined;
     }
   | { kind: 'refused'; refusal: SendRefusal }
-  | { kind: 'lost' };
+  | { kind: 'lost'; thread?: string | undefined };
 
 /**
  * The most bytes a file attached to a comment may hold: GitHub's limit for a video, the largest it

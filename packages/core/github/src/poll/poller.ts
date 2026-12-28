@@ -2182,7 +2182,9 @@ export class Poller {
           const answer = await settle(request(sending));
           // Noted and taken in within the turn, so nothing read before the write lands meanwhile, and
           // the write after it sees what this one's answer said.
-          wrote(answer.ok ? took?.(answer.value) : undefined);
+          let said: readonly Took[] | undefined;
+          if (answer.ok) this.#safely(() => (said = took?.(answer.value)));
+          wrote(said);
           this.#answeredWith(client, answer);
           this.#heardWrite(client, answer, content ?? false);
           if (answer.ok && followUp) {
