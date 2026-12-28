@@ -655,6 +655,8 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   Collapsed code opens only when you ask: a line at the top of the screen that a new push or the
   local copy's diff would collapse stays drawn, that line alone. Selecting from or to collapsed code
   takes all its lines.
+- **On a file's header.** The cursor there is a dot at the header's left end, and a ring around the
+  header too once a key has moved it there.
 - **Jumps.** A jump lands where what it goes to can be read. A file's header goes to the top of the
   screen. A change, a thread, a match or a definition goes a quarter of the way down, unless all of
   it is on screen already, with a few lines under it: then nothing scrolls. Where there's no further
@@ -1393,11 +1395,12 @@ read-only in Lo.
 
 It's the third middle view, after the overview and the diff. Lo reads it from GitHub when you first
 show it, before what it reads in the background, and keeps it current from then on. A long one shows
-its newest events while the older ones are read. `j` and `k` move between its events, `⇥` goes
-through the links and buttons of the one you're on, `Esc` goes back to the list, and `gx` opens it
-on GitHub. What an event's buttons do is also in its menu, from a right-click or the `⋯` that shows
-on the event under the pointer or the keyboard. A tab acting as nobody asks you to sign in to see
-it, and a run of a stack's layers has none of its own.
+its newest events while the older ones are read. `j` and `k` move between its events, the one you're
+on with a dot at its left, and a ring around it once a key has moved you there. `⇥` goes through the
+links and buttons of the one you're on, `Esc` goes back to the list, and `gx` opens it on GitHub.
+What an event's buttons do is also in its menu, from a right-click or the `⋯` that shows on the
+event under the pointer or the keyboard. A tab acting as nobody asks you to sign in to see it, and a
+run of a stack's layers has none of its own.
 
 What changes on GitHub while you read the timeline shows as it comes where that moves nothing on
 screen. Anything else, such as a comment above the comment box you're looking at, is held, and a

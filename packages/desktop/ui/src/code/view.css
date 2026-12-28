@@ -153,8 +153,8 @@
 }
 
 /*
- * The cursor on a file's header, or the row under it, is the ring around the header's band: no
- * column draws a cursor there, focused or hollow.
+ * The cursor on a file's header, or the row under it, is the ball on the header's band, and the ring
+ * around it once a key brought it there: no column draws a cursor there, focused or hollow.
  */
 .lo-diffview .cm-editor.lo-onheader :is(.cm-cursorLayer, .cm-vimCursorLayer) {
   visibility: hidden;

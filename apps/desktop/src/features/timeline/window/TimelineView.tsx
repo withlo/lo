@@ -132,6 +132,7 @@ import {
   newsIn,
   NO_ROWS,
   places,
+  ringedRows,
   rowsIn,
   shownHidden,
   shownTimelines,
@@ -666,6 +667,7 @@ function Rows({
   const waiting = lead !== undefined;
   const ahead = useBoxAhead(tab.id);
   const kept = useTabState(focusedRows, tab.id);
+  const ringed = useTabState(ringedRows, tab.id);
   // The keyboard on a comment just sent is on GitHub's copy of it, which took its place.
   const on = kept === undefined ? undefined : (landed.get(kept) ?? kept);
   const focused = (rowNamed(rows, on) ?? rows[0])?.key;
@@ -757,6 +759,13 @@ function Rows({
         listRef={list}
         tabIndex={0}
         focused={focused}
+        ringed={ringed}
+        onBlur={(event) => {
+          // Not as the window loses focus: the list keeps its own.
+          const { target, currentTarget } = event;
+          if (target !== currentTarget || document.activeElement === currentTarget) return;
+          ringedRows.set(tab.id, false);
+        }}
         links={links}
         aria-label="Timeline"
         aria-busy={waiting || undefined}
@@ -785,6 +794,7 @@ function Rows({
             onFocus={(event) => {
               // The keyboard moves to what was clicked, which stays where it is on screen.
               focusedRows.set(tab.id, row.key);
+              ringedRows.set(tab.id, false);
               // A link or button clicked in the row keeps focus, for what it does.
               if (!inStop(event.target)) list.current?.focus({ preventScroll: true });
             }}

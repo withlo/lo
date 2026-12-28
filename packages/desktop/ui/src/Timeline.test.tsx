@@ -54,6 +54,9 @@ const LINKS: TimelineLinks = {
   follow: () => undefined,
 };
 
+/** The ring on the row a key moved the keyboard to. */
+const RING = 'group-focus-visible/timeline:shadow-ring-inset';
+
 /** What opens and closes a row's list. The app's own command for it isn't the design system's. */
 const EXPAND = { command: 'terms.expand', target: { kind: 'row', row: 'c1' } } as const;
 
@@ -596,6 +599,18 @@ describe('Timeline', () => {
       'false',
     ]);
     expect(rows.map((each) => each.hasAttribute('data-focused'))).toEqual([false, true, false]);
+    // It's marked, and ringed only once a key has moved the keyboard there.
+    expect(rows.map((each) => each.classList.contains('tl-current'))).toEqual([false, true, false]);
+    expect(rows.some((each) => each.classList.contains(RING))).toBe(false);
+    const ringed = render(
+      <Timeline links={LINKS} tabIndex={0} focused="PRR_1" ringed>
+        <TimelineEvent glyph="queue" when="now" at={AT} item="PRR_1">
+          queued
+        </TimelineEvent>
+        <TimelineOlder count={3} item="older" />
+      </Timeline>,
+    ).querySelectorAll('ol > li');
+    expect([...ringed].map((each) => each.classList.contains(RING))).toEqual([true, false]);
     // With no row named, it names none.
     const unfocused = render(
       <Timeline links={LINKS}>
@@ -896,9 +911,7 @@ describe('Timeline', () => {
         <TimelineOlder count={3} menu />
       </Timeline>,
     );
-    expect(await missingRules(host, ['group-focus-visible/timeline:shadow-ring-inset'])).toEqual(
-      [],
-    );
+    expect(await missingRules(host, [RING])).toEqual([]);
     expect(await missingRules(render(<TimelineSkeleton />))).toEqual([]);
     const css = await buildCss(['tl-row']);
     expect(css).toMatch(/&:first-child::before\s*\{\s*top: calc\(/);

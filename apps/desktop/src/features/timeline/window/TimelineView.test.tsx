@@ -500,6 +500,27 @@ test('a scroll while something is held measures as few rows however long the tim
   expect(await scrolled(100)).toBe(few);
 });
 
+test('the event it opens on is marked, and ringed once a key moves the keyboard, until focus leaves the list', async () => {
+  layOut();
+  const host = await drawTimeline();
+  act(() => takeTimeline(read('IC_1', 'IC_2')));
+  await settle();
+  const list = host.querySelector<HTMLElement>('[role="listbox"]')!;
+  const on = () => list.querySelector('[aria-selected="true"]')!;
+  const ringed = () => on().className.includes('shadow-ring-inset');
+  act(() => list.focus());
+  expect(on().classList.contains('tl-current')).toBe(true);
+  expect(ringed()).toBe(false);
+  await act(async () => {
+    await command('timeline.down').run(NO_TARGET);
+  });
+  expect(ringed()).toBe(true);
+  act(() => list.blur());
+  expect(ringed()).toBe(false);
+  act(() => list.focus());
+  expect(ringed()).toBe(false);
+});
+
 test('its key shows what’s held, from the list, where the button shows the key', async () => {
   onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
   layOut();

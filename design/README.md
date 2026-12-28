@@ -82,6 +82,10 @@ Dark (Lo Glow Dark) is the default. Every color comes from `tokens.json` through
 - One main (`lo-btn--primary`) button per view at most.
 - Don't use the accent for headings, icons at rest, borders at rest or to make something "pop".
 - The on-screen tint and Powder mean "this is where you are", and nothing else.
+- The focus ring answers a key. A view that opens on an item as big as a post or a file, or goes to
+  one for a click, marks it with a Powder ball at its left, as the tree marks the file on screen,
+  and rings it only once a key has moved there: `Timeline`'s `ringed`, and a file's header in the
+  diff.
 
 ### Status, PR state and diffs
 

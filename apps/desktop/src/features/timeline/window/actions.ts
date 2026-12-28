@@ -12,7 +12,7 @@ import { firstThreadOf } from '../../comments/window/shared.ts';
 import { goToThread, showDiff, type ShowHow } from '../../diff/window/shared.ts';
 import { activeTab, type PullTab } from '../../tab/window/shared.ts';
 import { keysIn, rowNamed, type Row, type RevisionMark } from './rows.ts';
-import { expandedRows, focusedRows, newsIn, showHeld, shownHidden } from './store.ts';
+import { expandedRows, focusedRows, newsIn, ringedRows, showHeld, shownHidden } from './store.ts';
 import { revisions, tabs } from './main.ts';
 
 /** The timeline drawn on screen: its tab, its rows, and its list. */
@@ -154,6 +154,7 @@ export function move(by: 1 | -1): void {
   const held = first !== undefined && (there < 0 || there === at);
   if (by === 1 && held && at === timeline.rows.length - 1) nextNew();
   else if (next) focusRow(timeline, next.key);
+  ringedRows.set(timeline.tab.id, true);
   const list = timeline.list();
   if (list && document.activeElement !== list) list.focus({ preventScroll: true });
 }
