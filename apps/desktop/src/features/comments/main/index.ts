@@ -334,8 +334,9 @@ export default defineFeature(contract, {
       }),
     );
   },
-  async stop() {
-    // What was pressed goes, before anything it needs stops.
+  async stop({ use }) {
+    // What was pressed goes, before anything it needs stops, and no poll holds it up.
+    use(github).finishing();
     await writer?.finish(QUIT_WAIT);
     for (const stop of stops.splice(0)) stop();
     reads?.stop();

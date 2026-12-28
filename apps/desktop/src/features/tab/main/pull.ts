@@ -266,6 +266,8 @@ export class PullTab {
    * begun at another count takes nothing in, however late it comes.
    */
   #turn = 0;
+  /** Gives up its read of the pull request with its poller, as it lets go of that ({@link #detach}). */
+  #reads = new AbortController();
   /** The accounts it acted as before it was given another ({@link actAs}), or worked out another. */
   #acted: readonly string[] = [];
   /** Whether it shows what it read as another account, until it's read as the one it acts as now. */
@@ -973,6 +975,8 @@ export class PullTab {
 
   #detach(): void {
     for (const unsubscribe of this.#unsubscribe.splice(0)) unsubscribe();
+    this.#reads.abort(new Error('the tab closed, or acts as another account'));
+    this.#reads = new AbortController();
     const poller = this.#poller;
     this.#poller = undefined;
     if (poller) {
@@ -1016,19 +1020,14 @@ export class PullTab {
     try {
       let opened: Opened;
       if (acting.kind === 'account') {
-        const client = await github.client(acting.login);
-        const queue = this.#poller?.queue;
         const waited = (): ReadPriority => (this.#active ? 'foreground' : 'background');
-        // The open pull request's first poll waits for the read as the tab opens: it never gives
-        // way to what that poll leads.
-        opened = queue
-          ? await queue.read(
-              () => readPull(client, this.pull),
-              undefined,
+        opened = this.#poller
+          ? await this.#poller.readOnce(
+              (client) => readPull(client, this.pull),
+              this.#reads.signal,
               waited,
-              after === undefined,
             )
-          : await readPull(client, this.pull);
+          : await readPull(await github.client(acting.login), this.pull);
       } else {
         opened = await readPull(github.anonymous, this.pull);
       }

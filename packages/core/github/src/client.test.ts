@@ -586,6 +586,91 @@ function settled<T>(promise: Promise<T>): { error?: unknown; value?: T; done: bo
   return state;
 }
 
+/** A client whose requests are answered when told, by when they were sent, and what each asked. */
+function answering() {
+  const asked: string[] = [];
+  const cancelled: string[] = [];
+  const answers: ((body: string) => void)[] = [];
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    const { method, url } = new Request(input, init);
+    const what = `${method} ${new URL(url).pathname}`;
+    asked.push(what);
+    return new Promise((resolve, reject) => {
+      answers.push((body) => resolve(new Response(body)));
+      init?.signal?.addEventListener('abort', () => {
+        cancelled.push(what);
+        reject(new Error('cancelled'));
+      });
+    });
+  };
+  const answer = (request: number, body: string) => answers[request]?.(body);
+  return { github: client(fetch), asked, cancelled, answer };
+}
+
+test('a read asked for again while it’s under way is one request', async () => {
+  const { github, asked, answer } = answering();
+  const queued = github.gated(new RequestQueue(0).gate('foreground'));
+  const users = [queued.get('/user', json), queued.get('/user', json), github.get('/user', json)];
+  const viewers = [queued.graphql(ViewerDocument, {}), github.graphql(ViewerDocument, {})];
+  // What's asked in another way is a request of its own.
+  const other = queued.getConditional('/user', '"etag"', json);
+  await vi.waitFor(() => expect(asked).toEqual(['GET /user', 'POST /graphql', 'GET /user']));
+  answer(0, '{"login":"a"}');
+  answer(1, '{"data":{"viewer":{"login":"b"}}}');
+  answer(2, '{"login":"c"}');
+  expect(await Promise.all(users)).toEqual([{ login: 'a' }, { login: 'a' }, { login: 'a' }]);
+  expect(await Promise.all(viewers)).toMatchObject([
+    { viewer: { login: 'b' } },
+    { viewer: { login: 'b' } },
+  ]);
+  expect(await other).toMatchObject({ value: { login: 'c' } });
+
+  // Once it's answered, it's asked for again, and with a new token, whatever the old one is told.
+  const later = github.get('/user', json);
+  github.setToken(new Token('gho_NEW'));
+  const renewed = github.get('/user', json);
+  answer(3, '{"login":"d"}');
+  answer(4, '{"login":"e"}');
+  expect(await later).toEqual({ login: 'd' });
+  expect(await renewed).toEqual({ login: 'e' });
+});
+
+test('a read asked for after a write isn’t answered by one from before it', async () => {
+  const { github, asked, answer } = answering();
+  const before = github.get('/user', json);
+  const write = github.write('POST', '/user/emails', '{}', json);
+  const twice = github.write('POST', '/user/emails', '{}', json);
+  answer(1, '{}');
+  await write;
+  const after = github.get('/user', json);
+  expect(asked).toEqual(['GET /user', 'POST /user/emails', 'POST /user/emails', 'GET /user']);
+  answer(0, '{"login":"old"}');
+  answer(2, '{}');
+  answer(3, '{"login":"new"}');
+  expect(await before).toEqual({ login: 'old' });
+  expect(await after).toEqual({ login: 'new' });
+  await twice;
+});
+
+test('a read several wait on is cancelled once they’ve all given up on it', async () => {
+  const { github, asked, cancelled, answer } = answering();
+  const [one, two] = [new AbortController(), new AbortController()];
+  const gate = new RequestQueue(0).gate('foreground');
+  const first = settled(github.gated(gate, one.signal).get('/user', json));
+  const second = settled(github.gated(gate, two.signal).get('/user', json));
+  await vi.waitFor(() => expect(asked).toEqual(['GET /user']));
+  one.abort(new Error('its tab closed'));
+  await vi.waitFor(() => expect(first.error).toEqual(new Error('its tab closed')));
+  expect(cancelled).toEqual([]);
+  two.abort(new Error('and so did this one'));
+  await vi.waitFor(() => expect(second.error).toEqual(new Error('and so did this one')));
+  expect(cancelled).toEqual(['GET /user']);
+  // One asked for since isn't answered by the one that was cancelled.
+  const third = github.get('/user', json);
+  answer(1, '{"login":"a"}');
+  expect(await third).toEqual({ login: 'a' });
+});
+
 test('a request whose answer never begins is given up as lost, and the queue goes on', async () => {
   vi.useFakeTimers();
   try {
@@ -596,7 +681,7 @@ test('a request whose answer never begins is given up as lost, and the queue goe
       new Request(input, init).url.endsWith('/hangs')
         ? stalled(sent)(input, init)
         : answers(input, init);
-    const github = client(fetch).gated(queue.gate());
+    const github = client(fetch).gated(queue.gate('background'));
     const hung = settled(github.get('/hangs', json));
     const next = settled(github.get('/user', json));
     await vi.advanceTimersByTimeAsync(ANSWER_START_MS - 1);
@@ -626,7 +711,7 @@ test('a client given another wait for an answer to begin gives up after it, as d
   try {
     const sent: string[] = [];
     const github = new GithubClient({ fetch: stalled(sent), answerStartMs: 2_000 }).gated(
-      new RequestQueue(0).gate(),
+      new RequestQueue(0).gate('foreground'),
     );
     const hung = settled(github.get('/hangs', json));
     await vi.advanceTimersByTimeAsync(2_000 - 1);

@@ -3,7 +3,7 @@
 // for the whole-file view. The window says once it has drawn the diff, and the tab keeps that head
 // on screen.
 
-import type { FilesAsker, GithubClient } from '@lo/github';
+import type { FilesAsker, GithubClient, ReadPriority } from '@lo/github';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { defineFeature, type FeatureContext } from '../../../main/features.ts';
@@ -42,24 +42,23 @@ function follow(context: FeatureContext<typeof contract>, id: string): void {
   let diff = diffs.get(id);
   if (!diff) {
     const access = context.use(github);
+    // The diff on screen waits on what it's drawn from. Behind another view of its tab, that's the
+    // rest of what the tab shows.
+    const priority = (): ReadPriority => {
+      if (service.list().active !== id) return 'background';
+      return onScreen.has(id) ? 'foreground' : 'next';
+    };
     diff = new DiffTab({
       id,
       reads: {
         clone: () => service.clone(id),
         async github<T>(acting: Acting, request: (client: GithubClient) => Promise<T>) {
           if (acting.kind === 'anonymous') return request(access.anonymous);
-          const client = await access.client(acting.login);
           const poller = await access.poller(acting.login);
-          return poller.queue.read(() => request(client));
+          return poller.readOnce(request, undefined, priority);
         },
         async pullFiles(acting, pull, head, limits, wanted) {
-          // The diff on screen waits on its files: they go first. Else they're the Files panel's,
-          // which asks for them itself.
-          const asker: FilesAsker = {
-            wanted,
-            priority: () =>
-              service.list().active === id && onScreen.has(id) ? 'foreground' : 'background',
-          };
+          const asker: FilesAsker = { wanted, priority };
           if (acting.kind === 'anonymous') {
             return access.anonymousPullFiles(pull, head, limits, asker);
           }

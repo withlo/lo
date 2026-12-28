@@ -8,7 +8,6 @@ import {
   answer,
   at,
   comment,
-  oneAtATime,
   outcome,
   pr,
   Polling,
@@ -17,7 +16,6 @@ import {
   recorded,
   useFakeClock,
   wall,
-  type Logged,
 } from './support/polling.ts';
 import { prepareAttachment, type PreparedAttachment } from '../src/attachments.ts';
 import { GithubError } from '../src/errors.ts';
@@ -88,24 +86,14 @@ test('uploads go one at a time beside the accounts queue, which polls go on usin
 
   const requests = t.requests();
   const uploads = requests.filter(([, what]) => what === UPLOAD);
-  // The target is read once, in the queue after the open pull request's poll (0–3 s), as a read
-  // someone waits on: before the repository's poll that was waiting.
-  expect(requests.filter(([, what]) => what === TARGET)).toEqual([[3, TARGET]]);
+  // The target is read once, in the account's queue.
+  expect(requests.filter(([, what]) => what === TARGET)).toEqual([[0, TARGET]]);
   expect(uploads).toEqual([
-    [4, UPLOAD],
-    [14, UPLOAD],
+    [1, UPLOAD],
+    [11, UPLOAD],
   ]);
-  // The account's queue goes on one request at a time while each upload is under way.
-  const queued: Logged[] = requests.filter(([, what]) => what !== UPLOAD);
-  expect(queued).toSatisfy(oneAtATime);
-  expect(queued.filter(([secs]) => secs >= 4 && secs < 14).map(([, what]) => what)).toEqual([
-    'GET /pulls?state=open&per_page=100',
-    'OpenPullRequests',
-    'TrunkRules',
-  ]);
-  expect(queued.filter(([secs]) => secs >= 14 && secs < 24).map(([, what]) => what)).toEqual([
-    'GET /pulls/1 (since)',
-  ]);
+  // The account's queue goes on while each upload is under way.
+  expect(requests).toContainEqual([21, 'PullRequestCheck']);
   // The replayer can't tell how much has gone.
   expect(heard).toEqual([]);
 });

@@ -140,9 +140,9 @@ export interface AddOptions {
  * began to send after it was recorded, so the rest of it stays as it was. Each cassette gets its
  * own request to GitHub. Nothing else changes but `cassette.json`, which notes when the operation
  * was added. As {@link rerecord} does, it sends only queries and keeps only what the recorder
- * keeps; it writes nothing unless every answer came back `200` without errors and without a
- * secret, and refuses a cassette that already holds the operation with the same variables.
- * Returns how many it added in each folder.
+ * keeps; it writes nothing unless every answer came back `200`, without a secret and without errors
+ * but for what was asked for not being there, and refuses a cassette that already holds the
+ * operation with the same variables. Returns how many it added in each folder.
  */
 export async function addAnswers(options: AddOptions): Promise<Map<string, number>> {
   const { fetch, token, query, variables, dirs, at } = options;
@@ -169,9 +169,9 @@ export async function addAnswers(options: AddOptions): Promise<Map<string, numbe
         response: { status: 200, headers: {} },
       };
       const answer = await ask(fetch, token, query, operation, request);
-      if (answer.response.status !== 200 || hasErrors(answer.response)) {
+      if (answer.response.status !== 200 || isRefusal(answer.response)) {
         throw new Error(
-          `${dir}: GitHub answered ${operation} with ${JSON.stringify(asked)} ${answer.response.status}${hasErrors(answer.response) ? ' with errors' : ''}`,
+          `${dir}: GitHub answered ${operation} with ${JSON.stringify(asked)} ${answer.response.status}${isRefusal(answer.response) ? ' with errors' : ''}`,
         );
       }
       index += 1;
@@ -216,7 +216,7 @@ export interface AddRestOptions {
  * each cassette's others: the first answer, then the `304` to the same read asked again with the
  * first answer's ETag, as what replays them asks it again, so both are there to replay. A cassette
  * that holds the read already, but never asked it again, gets only the `304` to the ETag of the
- * last answer it holds. Each cassette gets its own requests to GitHub. Nothing else changes but
+ * last answer it holds, and a read of what isn't there gets only its `404`. Each cassette gets its own requests to GitHub. Nothing else changes but
  * `cassette.json`, which notes when the read was added. As {@link addAnswers} does, it keeps only
  * what the recorder keeps, and writes nothing unless every first answer came back `200` with an
  * ETag, every second `304`, and nothing holds a secret; it refuses a cassette that already holds
@@ -254,14 +254,16 @@ export async function addRestAnswers(options: AddRestOptions): Promise<Map<strin
     } else {
       first = await get(fetch, token, url, undefined);
       etag = first.response.headers['etag'];
-      if (first.response.status !== 200 || etag === undefined) {
+      const { status } = first.response;
+      if (status !== 404 && (status !== 200 || etag === undefined)) {
         throw new Error(
-          `${dir}: GitHub answered ${what} ${first.response.status}${etag === undefined ? ' without an ETag' : ''}`,
+          `${dir}: GitHub answered ${what} ${status}${etag === undefined ? ' without an ETag' : ''}`,
         );
       }
     }
-    const again = await get(fetch, token, url, etag);
-    if (again.response.status !== 304) {
+    // What isn't there has nothing to ask about again.
+    const again = first?.response.status === 404 ? undefined : await get(fetch, token, url, etag);
+    if (again && again.response.status !== 304) {
       throw new Error(
         `${dir}: GitHub answered ${what} with its ETag ${again.response.status}, not 304`,
       );
@@ -270,7 +272,7 @@ export async function addRestAnswers(options: AddRestOptions): Promise<Map<strin
       0,
       ...cassette.interactions.map(({ file }) => Number.parseInt(file, 10) || 0),
     );
-    const added = first ? [first, again] : [again];
+    const added = [first, again].filter((interaction) => interaction !== undefined);
     for (const [step, interaction] of added.entries()) {
       writes.push({
         path: join(dir, fileName(index + step + 1, interaction.request)),
@@ -359,6 +361,15 @@ export function copyAnswer({ from, dirs, at }: CopyOptions): void {
 /** Whether a GraphQL answer holds errors. */
 function hasErrors(response: RecordedResponse): boolean {
   return isObject(response.body) && Array.isArray(response.body['errors']);
+}
+
+/** Whether a GraphQL answer has any error but that what was asked for isn't there. */
+function isRefusal(response: RecordedResponse): boolean {
+  const errors = isObject(response.body) ? response.body['errors'] : undefined;
+  return (
+    Array.isArray(errors) &&
+    errors.some((error) => !isObject(error) || error['type'] !== 'NOT_FOUND')
+  );
 }
 
 /** `interaction`'s request sent again with `query`, and GitHub's answer, as the recorder keeps them. */

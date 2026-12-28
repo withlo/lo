@@ -346,6 +346,26 @@ export function dueInFull(timeline: PullRequestTimeline, now: Date): boolean {
 }
 
 /**
+ * `timeline` with the comments a write changed as `known` has them: those whose ID is in `written`.
+ * One only `timeline` has stays as it is there.
+ */
+export function timelineAround(
+  timeline: PullRequestTimeline,
+  known: PullRequestTimeline,
+  written: ReadonlySet<string>,
+): PullRequestTimeline {
+  const kept = new Map<string, TimelineEntry>();
+  for (const entry of known.items) {
+    const { item } = entry;
+    if (item.kind === 'comment' && written.has(item.comment.id)) kept.set(item.comment.id, entry);
+  }
+  const items = timeline.items.map((entry) =>
+    entry.item.kind === 'comment' ? (kept.get(entry.item.comment.id) ?? entry) : entry,
+  );
+  return { ...timeline, items };
+}
+
+/**
  * `known` with `page`, its newest, joined on: the items from the page's first on are the page's.
  * `undefined` when it must be read in full instead: the page doesn't join, the items it adds don't
  * match how far GitHub's count moved, or an older item may have changed (see the module's docs).

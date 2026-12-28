@@ -31,6 +31,9 @@ export const SWITCHES = [
   '--disable-backgrounding-occluded-windows',
   '--disable-renderer-backgrounding',
   '--disable-background-timer-throttling',
+  // GitHub takes any number of requests over one connection. Over the made GitHub's, Chromium sends
+  // one at a time, and opens six at most.
+  '--ignore-connections-limit=127.0.0.1',
 ];
 
 export interface Setup {

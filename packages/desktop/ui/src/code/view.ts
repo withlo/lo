@@ -161,7 +161,7 @@ import {
   vimOn,
   vimPending,
 } from './keys.ts';
-import { laneUpdate, setLane, threadLane } from './lanes.ts';
+import { laneTaken, laneUpdate, setLane, threadLane } from './lanes.ts';
 import { Layout } from './layout.ts';
 import { swapping } from './lines.ts';
 import {
@@ -639,10 +639,12 @@ class View implements DiffView {
   #said: { cursor?: string; mode: Mode; file: number } = { mode: 'normal', file: -1 };
   readonly #stops: (() => void)[] = [];
   /**
-   * The `+` that follows the pointer down the gutter, the line it's at, and that line's document
-   * line in the pane it's drawn in.
+   * The control that follows the pointer down the gutter, over its line's number and the threads'
+   * lane, where it draws a `+`; the line it's at, and that line's document line in the pane it's
+   * drawn in.
    */
   readonly #add = document.createElement('button');
+  readonly #plus = document.createElement('span');
   #addAt: Target | undefined;
   #addRow: { pane: Pane; line: number } | undefined;
   /** The lines a drag from the `+` or an end of an open box's bracket picks, while one is on. */
@@ -848,12 +850,15 @@ class View implements DiffView {
     this.dom.addEventListener('pointerup', this.#followSeam, { passive: true, capture: true });
     this.dom.addEventListener('pointerleave', this.#leaveSeam, { passive: true });
     this.dom.addEventListener('scroll', this.#seamScrolled, { passive: true });
-    // The view's own controls: the viewed ball in a file's header and the `+` in the gutter.
+    // The view's own controls: the viewed ball in a file's header, and a line's gutter, which the
+    // `+` is in.
     this.#add.className = 'lo-gutteradd';
     this.#add.type = 'button';
     this.#add.tabIndex = -1;
     this.#add.hidden = true;
-    this.#add.textContent = '+';
+    this.#plus.className = 'lo-gutteradd__plus';
+    this.#plus.textContent = '+';
+    this.#add.append(this.#plus);
     this.#add.dataset.command = viewControls.comment;
     // A press on it leaves focus, and what's selected, where they are. A drag from it picks lines.
     this.#add.addEventListener('mousedown', (event) => event.preventDefault());
@@ -4904,10 +4909,25 @@ class View implements DiffView {
     const text = Array.isArray(whole.type)
       ? (whole.type.find((each) => each.type === BlockType.Text) ?? whole)
       : whole;
-    const top = view.documentTop + text.top + (view.defaultLineHeight - 16) / 2;
-    this.#add.style.top = `${top}px`;
     // Out of sight, it's hidden, not taken away: it holds the pointer until the drag ends.
-    this.#add.style.visibility = top + 16 <= band.top || top >= band.bottom ? 'hidden' : '';
+    const shown = this.#layAdd(view, text, band);
+    this.#add.style.visibility = shown ? '' : 'hidden';
+  }
+
+  /**
+   * Lays the `+`'s control down the rows of `text`, a line in `view`, as far as `band` shows them,
+   * the `+` on the first of those: whether it shows any.
+   */
+  #layAdd(
+    view: EditorView,
+    text: { readonly top: number; readonly bottom: number },
+    band: { top: number; bottom: number },
+  ): boolean {
+    const top = Math.max(band.top, view.documentTop + text.top);
+    const bottom = Math.min(band.bottom, view.documentTop + text.bottom);
+    this.#add.style.top = `${top}px`;
+    this.#add.style.height = `${Math.max(0, bottom - top)}px`;
+    return top < bottom;
   }
 
   /** The lines `pick` covers, as the caller names them. */
@@ -5015,8 +5035,9 @@ class View implements DiffView {
   }
 
   /**
-   * Puts the `+` in the gutter beside the line of code the pointer is over, where a click comments
-   * on that line, and takes it away over anything else: a header, a thread, a box, a note.
+   * Puts the `+` in the gutter beside the line of code the pointer is over, its control over the
+   * line's number too, where a click comments on that line, and takes it away over anything else: a
+   * header, a thread, a box, a note.
    */
   #followAdd = (event: MouseEvent): void => {
     // Read once a frame, however often the pointer moves: placing it reads the layout.
@@ -5035,10 +5056,14 @@ class View implements DiffView {
   #addFrame = 0;
 
   #placeAdd(target: EventTarget | null, y: number, pressed: boolean): void {
-    if (target === this.#add || this.#pick) return;
+    // On its own control, it's placed again: a mark may have come beside the line meanwhile.
+    const own = target instanceof Node && this.#add.contains(target);
+    if (this.#pick || (own && pressed)) return;
     const pane =
       target instanceof Element && !pressed
-        ? this.#panes().find((each) => this.#viewOf(each).dom.contains(target))
+        ? this.#panes().find((each) =>
+            own ? each === this.#addRow?.pane : this.#viewOf(each).dom.contains(target),
+          )
         : undefined;
     const view = pane && this.#viewOf(pane);
     const height = view ? y - view.documentTop : 0;
@@ -5053,15 +5078,14 @@ class View implements DiffView {
       return;
     }
     const at = this.#placeAt(pane, view.state.doc.lineAt(block.from).number);
-    // Over the start of the line's number, clear of the lanes after it, whose marks take clicks of
-    // their own.
-    const numbers = (
-      view.dom.querySelector('.cm-gutters .cm-lineNumbers') ?? view.dom.querySelector('.cm-gutters')
-    )?.getBoundingClientRect();
+    const gutters = view.dom.querySelector('.cm-gutters');
+    const lane = gutters?.querySelector('.lo-threadlane')?.getBoundingClientRect();
+    const edge = gutters?.getBoundingClientRect().left;
     const line = this.#lineTarget(at);
     // On this line: one that takes no comment shows the `+` dimmed from the start.
-    const shown = at.line === 0 || !numbers ? undefined : controlOf(viewControls.comment, line);
-    if (!shown || !numbers) {
+    const shown = at.line === 0 ? undefined : controlOf(viewControls.comment, line);
+    const drawn = shown && this.#layAdd(view, block, this.#pickBand());
+    if (!shown || !drawn || !lane || edge === undefined) {
       this.#hideAdd();
       return;
     }
@@ -5076,8 +5100,14 @@ class View implements DiffView {
     add.setAttribute('aria-label', shown.label);
     if (shown.off === undefined) add.removeAttribute('aria-disabled');
     else add.setAttribute('aria-disabled', 'true');
-    add.style.left = `${numbers.left}px`;
-    add.style.top = `${view.documentTop + block.top + (view.defaultLineHeight - 16) / 2}px`;
+    // From the sheet's edge, clear of the edge between the sides, over the line's number, and over
+    // the lane, where a comment's mark goes. One already there takes clicks of its own: the control
+    // is the number's alone, with no `+`.
+    const taken = laneTaken(view, block.from);
+    const left = edge + (pane === 'new' ? this.#seamReach() : 0);
+    this.#plus.hidden = taken;
+    add.style.left = `${left}px`;
+    add.style.width = `${(taken ? lane.left : lane.right) - left}px`;
     add.hidden = false;
   }
 
@@ -5789,13 +5819,18 @@ class View implements DiffView {
   #onSeam(x: number, y: number): boolean {
     if (this.#seam.hidden || this.#pane !== 'split') return false;
     const grip = this.#grip.getBoundingClientRect();
-    this.#gripHalf ??=
-      parseFloat(getComputedStyle(this.#grip).getPropertyValue('--lo-splitter-w')) / 2 || 4;
-    const half = this.#gripHalf;
+    const half = this.#seamReach();
     if (x < grip.left - half || x >= grip.left + half || y < grip.top || y >= grip.bottom) {
       return false;
     }
     return this.#keeperUnder(x, y) === undefined;
+  }
+
+  /** How far either side of the edge between the sides its grip reaches, in pixels. */
+  #seamReach(): number {
+    this.#gripHalf ??=
+      parseFloat(getComputedStyle(this.#grip).getPropertyValue('--lo-splitter-w')) / 2 || 4;
+    return this.#gripHalf;
   }
 
   /**
