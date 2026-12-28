@@ -31,6 +31,9 @@
   padding-left: calc(8px + var(--hang));
   text-indent: calc(var(--hang) * -1);
 }
+/* A line's first word, where it may be too long for its row: it breaks where the row ends, and never
+   leaves the line's indent alone on one. */
+.lo-first { line-break: anywhere; }
 .lo-app .cm-editor .cm-gutters {
   background: var(--lo-code-bg);
   color: var(--lo-code-gutter);

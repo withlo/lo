@@ -810,8 +810,14 @@ export const contract = defineContract('tab', {
      * its tab.
      */
     open: { input: opening, reply: reply<string>() },
-    /** Closes a tab, or without an id, the one on screen. Recent can't be closed. */
-    close: { input: z.strictObject({ id: tabId.optional() }), reply: reply<void>() },
+    /**
+     * Closes tabs in one go, each as if after the one before it, or without `ids`, the one on screen.
+     * Recent can't be closed.
+     */
+    close: {
+      input: z.strictObject({ ids: z.array(tabId).min(1).optional() }),
+      reply: reply<void>(),
+    },
     /**
      * Opens the tab closed last again and shows it, at its place in the strip and the layer it was
      * at: nothing with none closed since Lo started that isn't open again.

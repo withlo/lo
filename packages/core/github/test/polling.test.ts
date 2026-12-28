@@ -52,8 +52,7 @@ test('the first poll fetches everything and later ones only ask', async () => {
       [0, 'PullRequestCheck'],
       [0, 'PullRequest'],
       [0, 'GET /pulls/2'],
-      // Around the first to be read, then around both.
-      [0, 'StackNeighbours'],
+      // Around both at once: what each is shows before its check is in.
       [0, 'StackNeighbours'],
       [0, 'TrunkRules'],
     ),
@@ -61,7 +60,6 @@ test('the first poll fetches everything and later ones only ask', async () => {
   expect(t.events().toSorted()).toEqual([
     'check #1',
     'details #1: feat: stack layer A',
-    'open PRs of rozed-dev/playground: 1',
     'open PRs of rozed-dev/playground: 2',
     'rulesets of rozed-dev/playground',
     'summary #1: feat: stack layer A',
@@ -81,7 +79,7 @@ test('the first poll fetches everything and later ones only ask', async () => {
 
   // The open PR is asked about changes since GitHub last updated it.
   const since = lastModified(at(recorded(), 0));
-  expect(t.http.seen[7]?.headers.get('if-modified-since')).toBe(since);
+  expect(t.http.seen[6]?.headers.get('if-modified-since')).toBe(since);
   expect(t.status()).toEqual(QUIET);
 
   const answered = t.poller.pullRequest(pr(1));
@@ -148,9 +146,9 @@ test('details are fetched again only when what they say changed', async () => {
   expect(t.events()).toEqual([
     'summary #1: feat: stack layer A',
     'check #1',
-    'details #1: feat: stack layer A',
     'rulesets of rozed-dev/playground',
     'open PRs of rozed-dev/playground: 1',
+    'details #1: feat: stack layer A',
     'check #1',
     'summary #1: retitled',
     'details #1: retitled',
@@ -972,6 +970,29 @@ test.for(FOR_GOOD)(
     expect(t.poller.check(pr(1))?.headRefOid).toBe(pull.head);
   },
 );
+
+test('an answer asked for before a push the tab’s read brought doesn’t undo it', async () => {
+  const r = recorded();
+  const pull = { head: 'one', title: 'Title' };
+  let taking = 500;
+  const t = await Polling.start('push_over_answer', r, {
+    delay: (what) => (what.startsWith('GET /pulls/1') ? taking : 500),
+    there: living(r, pull),
+  });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(5);
+  // A poll asks what changed since, and hears it 3 s later. Left and opened again after a push
+  // meanwhile, the tab's own read has that.
+  taking = 3000;
+  pull.title = 'Another';
+  void t.poller.refresh(pr(1));
+  await t.runUntil(6);
+  pull.head = 'two';
+  void t.poller.setOpen(undefined);
+  void t.poller.setOpen(pr(1), Promise.resolve(readAs(r, pull)));
+  expect(await headsUntil(t, 20)).toEqual(['two']);
+  expect(t.poller.summary(pr(1))?.head.sha).toBe('two');
+});
 
 test('a tab’s read from before a push a poll brought is put right, as the tab took it', async () => {
   const r = recorded();

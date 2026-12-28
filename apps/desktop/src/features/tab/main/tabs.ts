@@ -107,12 +107,13 @@ export interface TabList {
     heading?: Heading,
   ): string;
   /**
-   * Closes `id`, or the tab on screen, with every view it has. Closing the tab on screen shows the
-   * one shown last before it that's still open, as Settings closed goes back to the pull request it
-   * was opened over; with none shown since Lo started, the one after it, or the one before it at the
-   * end of the strip; or Recent once nothing is open. Recent stays.
+   * Closes `ids`, or with none the tab on screen, with every view they have. Closing the tab on
+   * screen shows the one shown last before it that's still open, as Settings closed goes back to the
+   * pull request it was opened over; with none shown since Lo started, the one after it, or the one
+   * before it at the end of the strip; or Recent once nothing is open. Recent stays. Several close
+   * in one change, each as if after the one before it, so reopened one by one they're back in place.
    */
-  close(id?: string): void;
+  close(...ids: string[]): void;
   /**
    * Opens the tab closed last again and shows it, at its place in the strip, as it would be after a
    * restart: at the layer it showed and where the reader was in it, but acting as the account its
@@ -535,18 +536,22 @@ export function createTabs(options: TabListOptions): TabList {
       }
     },
 
-    close(id) {
-      const closing = id === undefined ? state.active : tabOf(id);
-      const index = state.kept.findIndex((tab) => tab.id === closing);
-      const tab = state.kept[index];
-      if (!tab) return;
-      const kept = state.kept.toSpliced(index, 1);
-      const next = before[0] ?? (kept[index] ?? kept[index - 1])?.id;
-      commit(
-        { kept, active: closing === state.active ? next : state.active },
-        [{ tab, place: index }, ...closed].slice(0, CLOSED_LIMIT),
-      );
-      for (const view of viewIds([tab])) described.delete(view);
+    close(...ids) {
+      let { kept, active } = state;
+      const gone: Closed[] = [];
+      for (const id of ids.length === 0 ? [active] : ids.map(tabOf)) {
+        const place = kept.findIndex((tab) => tab.id === id);
+        const tab = kept[place];
+        if (!tab) continue;
+        kept = kept.toSpliced(place, 1);
+        gone.unshift({ tab, place });
+        if (id !== active) continue;
+        const last = before.find((each) => kept.some((open) => open.id === each));
+        active = last ?? (kept[place] ?? kept[place - 1])?.id;
+      }
+      if (gone.length === 0) return;
+      commit({ kept, active }, [...gone, ...closed].slice(0, CLOSED_LIMIT));
+      for (const view of viewIds(gone.map(({ tab }) => tab))) described.delete(view);
     },
 
     reopen() {

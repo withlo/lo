@@ -16,6 +16,7 @@ import {
   REVIEW_THREADS,
   STACK_LAYERS,
   stamp,
+  stampDate,
   TIMELINE,
   type AnyReadKind,
 } from './reads.ts';
@@ -347,6 +348,23 @@ test('a first read has a change github dates to well before it was sent', () => 
   ]);
   // An item of the timeline has its date before the pull request does.
   expect(dated((pull) => (pull.timelineEvents.updatedAt = '2026-11-07T12:00:01Z'))).toBe(false);
+});
+
+test('a timeline is from before a check that dates something newer in it', () => {
+  const [newest, before, after] = [LATER, '2026-11-07T11:59:59Z', '2026-11-07T12:00:01Z'];
+  const pull = unchecked<PullRequestCheck>({ timelineEvents: { updatedAt: newest } });
+  const predates = (shownUpdatedAt: string) =>
+    TIMELINE.predates?.(unchecked<PullRequestTimeline>({ shownUpdatedAt }), pull);
+  expect([before, newest, after].map(predates)).toEqual([true, false, false]);
+});
+
+test('a stamp says when the pull request last changed, where it has that', () => {
+  const pull = { headRefOid: 'abc', updatedAt: '2026-11-07T12:00:00Z' };
+  const said = (watched: string[], of: Json = pull) => stampDate(stamp(of, watched), watched);
+  expect(said(['/headRefOid', '/updatedAt'])).toBe(Date.parse('2026-11-07T12:00:00Z'));
+  expect(said(['/headRefOid'])).toBeUndefined();
+  expect(said(['/updatedAt'], {})).toBeUndefined();
+  expect(stampDate(undefined, ['/updatedAt'])).toBeUndefined();
 });
 
 test('a stamp holds the watched fields values', () => {

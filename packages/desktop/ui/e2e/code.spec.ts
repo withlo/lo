@@ -8,7 +8,8 @@
 // least scroll shows it whole. A word is found where it's drawn, and under the pointer. Beside
 // lines, threads, their popover and a comment box in it lay out no row other than the same diff
 // does without them. A jump lands where what it goes to can be read, a fold opens with the code at
-// that end where it was, and `j` and `k` cross one as the one row it is.
+// that end where it was, and `j` and `k` cross one as the one row it is. A line starts on its first
+// row, however long its first word.
 
 import { readFileSync } from 'node:fs';
 
@@ -31,6 +32,12 @@ const STYLE = [
   '* { box-sizing: border-box; }',
   'body { margin: 0; } #root { width: 1000px; height: 600px; } .card { background: #ddd; }',
 ].join('\n');
+
+/** The rules of the code itself, for what depends on them. */
+const CODE_STYLE = readFileSync(
+  new URL('../../../../design/css/code.css', import.meta.url),
+  'utf8',
+);
 
 /** Where the page is built, once in each worker. */
 const harness = () => buildPage('code.ts', 'Code', STYLE);
@@ -844,6 +851,25 @@ for (const where of ['above', 'below'] as const) {
     await still(page, before);
   });
 }
+
+test('a long first word starts on its line’s first row, beside its indent, and breaks inside', async () => {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  await page.addStyleTag({ content: CODE_STYLE });
+  const long = `'${'word'.repeat(30)}',`;
+  const rows = await page.evaluate((word) => {
+    window.harness.narrow(400);
+    return window.harness.rowsOf([`    ${word}`, `\t\t${word}`, word, '    short']);
+  }, long);
+  expect(rows).toEqual([
+    { rows: expect.any(Number), from: 1 },
+    { rows: expect.any(Number), from: 1 },
+    { rows: expect.any(Number), from: 1 },
+    { rows: 1, from: 1 },
+  ]);
+  for (const each of rows.slice(0, 3)) expect(each.rows).toBeGreaterThan(1);
+});
 
 test('the whole file drawn again is back where it was, partway down a line, though its cursor is off the screen', async () => {
   const page = await openWhole();
@@ -1980,6 +2006,15 @@ async function openPicking(layout: DiffLayout, unknown = false): Promise<Page> {
   return page;
 }
 
+/** The text of the line the caret is on. */
+function cursorText(page: Page): Promise<string | null | undefined> {
+  return page.evaluate(() => {
+    const node = document.getSelection()?.anchorNode;
+    const element = node instanceof Element ? node : node?.parentElement;
+    return element?.closest('.cm-line')?.textContent;
+  });
+}
+
 /** The middle of the row `text` is drawn on in `editor` ("Before", "After" or "Changes"). */
 async function rowOf(page: Page, editor: string, text: string): Promise<{ x: number; y: number }> {
   const row = await page.evaluate(
@@ -2806,14 +2841,28 @@ for (const mode of ['beside', 'between'] as const) {
     expect((await boxBy(page, 'After', 'a 9')).focused).toBe(true);
     await page.evaluate(() => window.harness.freezeLines());
     expect(await page.evaluate(() => window.harness.focused())).toBe('After');
-    const line = await page.evaluate(() => {
-      const node = document.getSelection()?.anchorNode;
-      const element = node instanceof Element ? node : node?.parentElement;
-      return element?.closest('.cm-line')?.textContent;
-    });
-    expect(line).toBe('a 9');
+    expect(await cursorText(page)).toBe('a 9');
   });
 }
+
+test('beside lines, the popover of a comment on its way stays as the cursor moves above it, and goes as it comes to a line under it', async () => {
+  const page = await openPicking('split');
+  await page.evaluate(() => window.harness.composeLines(5, 7, 'beside', 'Kept text'));
+  await frames(page);
+  await page.locator('.lo-diffcomposer .cm-content').focus();
+  await page.evaluate(() => window.harness.freezeLines());
+  const composer = page.locator('.lo-diffcomposer');
+  for (const [keys, line, shown] of [
+    ['kkkk', 'a 3', true],
+    ['jjjj', 'a 7', true],
+    ['j', 'a 8', false],
+  ] as const) {
+    await page.keyboard.type(keys);
+    await frames(page);
+    expect(await cursorText(page)).toBe(line);
+    expect(await composer.isVisible()).toBe(shown);
+  }
+});
 
 test('let go over the end of a box’s bracket it dragged, that end shows no tip over the box until the pointer leaves it', async () => {
   const page = await openPicking('split');

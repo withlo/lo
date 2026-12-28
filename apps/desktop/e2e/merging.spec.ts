@@ -288,7 +288,7 @@ test.describe('with GitHub’s answer to the merge lost', () => {
     const { number } = pulls.moved;
     const id = await panelOf(page, number);
     await page.keyboard.press('ControlOrMeta+Enter');
-    await page.evaluate((tab) => window.lo.invoke('tab.close', { id: tab }), id);
+    await page.evaluate((tab) => window.lo.invoke('tab.close', { ids: [tab] }), id);
     await app.close();
     expect(mergesOf(github, number)).toHaveLength(1);
 

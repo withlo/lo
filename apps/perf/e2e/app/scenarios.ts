@@ -227,7 +227,7 @@ export async function opening(run: Run, size: Size): Promise<void> {
         }
 
         // Known now: closed, and opened again from Recent, where it's first.
-        await lo.page.evaluate((id) => window.lo.invoke('tab.close', { id }), tab);
+        await lo.page.evaluate((id) => window.lo.invoke('tab.close', { ids: [id] }), tab);
         if ((await seen(lo, 'recent')) === null) throw new Error('Recent never showed.');
         await pause(1000);
         const tabbed = seen(lo, 'tab');

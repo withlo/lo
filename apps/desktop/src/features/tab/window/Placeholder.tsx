@@ -271,7 +271,7 @@ export function Placeholder({
           slow={slowLine}
           onCancel={() => {
             main()
-              .close({ id: tab })
+              .close({ ids: [tab] })
               .catch((error: unknown) => console.error("The tab didn't close:", error));
           }}
           cancelKeys={closeKeys()}
