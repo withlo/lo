@@ -643,7 +643,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
         head: APP_PULL.head,
         base: APP_PULL.base,
         mergeBase: APP_PULL.base,
-        offline: true,
+        // It has the head and base GitHub named last, so there's nothing it couldn't fetch.
+        offline: false,
         folder: CLONE,
       });
     expect(after.sent.pull?.header?.title).toBe(TITLE);
