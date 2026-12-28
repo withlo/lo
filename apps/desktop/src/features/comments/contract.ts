@@ -17,7 +17,7 @@ import { cause } from '../../ipc/cause.ts';
 import { defineContract, reply } from '../../ipc/contract.ts';
 import { login as account } from '../accounts/contract.ts';
 import { comparisonKey } from '../diff/contract.ts';
-import { oid, tabId } from '../tab/contract.ts';
+import { oid, pullOpening, type PullOpening, tabId } from '../tab/contract.ts';
 
 /**
  * The most posts one ask names: what one read asks GitHub for (`RenderedBodies`' `nodes(ids:)`
@@ -664,6 +664,16 @@ export const deleteAsked = z.strictObject({
 });
 export type DeleteAsked = z.output<typeof deleteAsked>;
 
+/**
+ * A comment, or an edit, that didn't go, as its window went while it waited for a file in it to
+ * upload: whose draft it is (`as`), on which pull request, and where.
+ */
+export interface UnsaidComment {
+  pull: PullOpening;
+  as: string;
+  place: DraftPlaceRow;
+}
+
 export const contract = defineContract('comments', {
   requests: {
     /**
@@ -706,7 +716,8 @@ export const contract = defineContract('comments', {
      * account that wrote it, `as`, which the view acts as, or did: blank text removes it. `home`,
      * when it's given, is the code block the box was written on, or none; otherwise the draft keeps
      * the one it has. A comment on the diff's old side says `on`, what numbers its lines: the view
-     * may start elsewhere by now, and its draft goes to its lines there. A view whose tab has closed
+     * may start elsewhere by now, and its draft goes to its lines there. `waits` says the comment was
+     * pressed to go, and waits for a file in it to upload (`unsaid`). A view whose tab has closed
      * keeps it too: what was typed last can come as the tab goes, unless another view has written it
      * since. Fails as `missing` for no such view, and as `refused` for that, or for an account it
      * never acted as.
@@ -719,6 +730,7 @@ export const contract = defineContract('comments', {
         text: z.string().max(BODY_LIMIT),
         home: draftHome.nullable().optional(),
         on: numbered.optional(),
+        waits: z.boolean().optional(),
       }),
       reply: reply<void>(),
     },
@@ -731,11 +743,23 @@ export const contract = defineContract('comments', {
       reply: reply<void>(),
     },
     /**
-     * Opens the pull request of view `id`, whose tab has closed, in a tab again, as `as`, who wrote
-     * a draft there, unless the repository's other tabs act as another account by now. Replies with
-     * the view that shows it.
+     * Opens the pull request of view `id`, whose tab has closed, or `pull`, as one of `unsaid` names
+     * it, in a tab again, as `as`, who wrote a draft there, unless the repository's other tabs act as
+     * another account by now. Replies with the view that shows it.
      */
-    openAgain: { input: z.strictObject({ id: tabId, as: account }), reply: reply<string>() },
+    openAgain: {
+      input: z.union([
+        z.strictObject({ id: tabId, as: account }),
+        z.strictObject({ pull: pullOpening, as: account }),
+      ]),
+      reply: reply<string>(),
+    },
+    /**
+     * The comments that waited for a file to upload as the window they were pressed in went, so they
+     * didn't go: a window asks as it opens, and says each in a toast. Each is said once, and is a
+     * draft like any other from then on.
+     */
+    unsaid: { input: z.undefined(), reply: reply<UnsaidComment[]>() },
     /**
      * Which comments GitHub takes on the file at `path` (at `previous` in the base, when the pull
      * request renames it), as view `id` shows it, its lines numbered as `on` says, from the local

@@ -37,7 +37,7 @@ import { drafted, editing, replacedIn, replying } from './boxes.ts';
 import { useExcerpt } from './excerpts.ts';
 import { landed } from './landed.ts';
 import { refOf } from './marks.ts';
-import { type Going, isGoing, outbox, savingOf, sentId, threadNamed } from './outbox.ts';
+import { type Going, isAhead, isGoing, outbox, savingOf, sentId, threadNamed } from './outbox.ts';
 import { Post, type PostPull } from './Post.tsx';
 import { held } from './threads.ts';
 
@@ -127,6 +127,7 @@ export function Card({
       post={{ kind: 'post', id: comment.id }}
       was={comment.sent === undefined ? undefined : sentId(comment.sent)}
       markdown={comment.body}
+      ahead={isAhead(going, comment.id)}
       pull={pull}
       replaced={replaced}
     />

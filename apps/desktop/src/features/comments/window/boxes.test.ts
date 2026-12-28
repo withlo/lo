@@ -99,8 +99,10 @@ import {
   openInBlock,
   restore,
   restoreBlock,
+  reviewAwaitsFile,
   SAVE_AGAIN,
   saveAll,
+  sayUnsaid,
   send,
   sendingNow,
   showKeptDrafts,
@@ -1188,7 +1190,10 @@ describe('a switch of the repo’s account', () => {
 
   test('says of a comment that waits for its file that it didn’t go, and keeps it as a draft with the file', async () => {
     const { sent, uploaded } = await sentUploading();
+    expect(reviewAwaitsFile(VIEW)).toBe(true);
     switched();
+    // The new account's review waits for nothing of the old one's.
+    expect(reviewAwaitsFile(VIEW)).toBe(false);
     expect(notice()).toMatchObject({
       title: 'Couldn’t send the comment on #94',
       body: ACCOUNT_CHANGED,
@@ -1935,6 +1940,31 @@ describe('its tab closing', () => {
       ).toBeGreaterThan(0),
     );
     expect(drawn.find((each) => each.composer.text === 'Another')?.composer.focused ?? 0).toBe(0);
+  });
+
+  test('says once, as the window opens, that a comment that waited for its file when the last one went didn’t go', async () => {
+    const { drawn } = fakeDiff();
+    const pullRequest = { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 };
+    const place = onLines(null, 5);
+    answers['comments.unsaid'] = () => [{ pull: pullRequest, as: 'rozed-bot', place }];
+    await sayUnsaid();
+    expect(notices()).toMatchObject([
+      {
+        title: 'Couldn’t send the comment on rozed-dev/e2e#94',
+        body: 'A file was still uploading.',
+        tone: 'danger',
+        action: { label: 'Open draft' },
+      },
+    ]);
+    answers['comments.openAgain'] = () => 'again';
+    notice()!.action!.onClick();
+    expect(notices()).toEqual([]);
+    await vi.waitFor(() =>
+      expect(asked('comments.openAgain')).toEqual([{ pull: pullRequest, as: 'rozed-bot' }]),
+    );
+    openedAgain('again', [row(place, 'Ship it?', { restored: true })]);
+    await vi.waitFor(() => expect(drawn.at(-1)?.composer).toMatchObject({ text: 'Ship it?' }));
+    await vi.waitFor(() => expect(drawn.at(-1)?.composer.focused).toBeGreaterThan(0));
   });
 
   test('takes no focus for a draft asked for once the reader has done something since', async () => {
@@ -3599,6 +3629,34 @@ describe('sending', () => {
       answer(TAKEN);
       await sent;
       expect(draftsIn(VIEW)).toBe(0);
+    });
+
+    test('one whose file’s place was taken out of the text goes at once, and gives up the file', async () => {
+      answers['comments.cancelUpload'] = () => undefined;
+      const { drawn, box, draft } = await uploading();
+      drawn[0]!.composer.replace(0, draft.length, 'Ship it?');
+      answers['comments.send'] = () => TAKEN;
+      await send(box, 'review');
+      expect(asked('comments.send')).toMatchObject([{ text: 'Ship it?' }]);
+      expect(asked('comments.cancelUpload')).toHaveLength(1);
+    });
+
+    test('main keeps with its draft that it waits, from the press until it goes or stays a draft', async () => {
+      const last = () => asked('comments.draft').at(-1);
+      const place = onLines(null, 5);
+      const { box, draft, uploaded } = await sentUploading();
+      const kept = { id: VIEW, place, text: draft, home: null };
+      expect(last()).toEqual({ ...kept, waits: true });
+      takeBack(VIEW, sentId(box.send!));
+      expect(last()).toEqual(kept);
+      // Its tab closes: a toast has said it didn't go.
+      const again = send(box, 'review');
+      expect(last()).toEqual({ ...kept, waits: true });
+      close();
+      expect(last()).toEqual(kept);
+      uploaded();
+      await again;
+      expect(asked('comments.send')).toEqual([]);
     });
 
     test('where the file fails, nothing goes, and its box is back with its text, saying so', async () => {
@@ -6033,6 +6091,49 @@ describe('acting on a thread', () => {
     expect(firstSays()).toBe('Mine, and edited elsewhere.');
     threadsCome(mineSaying('Mine.'));
     expect(firstSays()).toBe('Mine.');
+  });
+
+  test('an edit that waited for its file is its comment’s text through GitHub’s answer, until the threads have it', async () => {
+    let end!: (outcome: UploadOutcome) => void;
+    answers['comments.attachable'] = () => ({ kind: 'open', login: 'rozed-bot' });
+    answers['comments.upload'] = () => new Promise<UploadOutcome>((resolve) => (end = resolve));
+    answers['comments.editing'] = (): ActOutcome => ({ kind: 'done' });
+    answers['comments.edit'] = (): ActOutcome => ({ kind: 'done' });
+    const { drawn } = withThreads(mineSaying('Mine.'));
+    await acts.edit(tab(), ON_TWO);
+    const { composer, on } = drawn[0]!;
+    composer.insert = (text) => composer.replace(0, 0, `${text}\n`);
+    on.files?.([png()]);
+    await vi.waitFor(() => expect(asked('comments.upload')).toHaveLength(1));
+    const saving = send(boxIn(drawn[0]!), 'review');
+    expect(firstSays()).toMatch(/^!\[Uploading shot\.png…\]\(lo-upload:\w+\)\nMine\.$/);
+    end({ kind: 'uploaded', markdown: SHOT, viaGh: false });
+    await saving;
+    // GitHub took it, and main hasn't read the threads since.
+    expect(firstSays()).toBe(`${SHOT}\nMine.`);
+    threadsCome(mineSaying('Mine.'));
+    expect(firstSays()).toBe(`${SHOT}\nMine.`);
+    threadsCome(mineSaying(`${SHOT}\nMine.`));
+    expect(outbox.get(VIEW)).toEqual([]);
+  });
+
+  test('a second edit saved before the threads have the first is its comment’s text through both', async () => {
+    const { drawn, done, answer } = await editLater();
+    answer({ kind: 'done' });
+    await done;
+    answers['comments.edit'] = (): ActOutcome => ({ kind: 'done' });
+    await acts.edit(tab(), ON_TWO);
+    const { composer } = drawn.at(-1)!;
+    expect(composer.text).toBe('Mine, edited.');
+    composer.replace(0, composer.text.length, 'Mine, edited twice.');
+    await send(boxIn(drawn.at(-1)!), 'review');
+    for (const older of ['Mine.', 'Mine, edited.']) {
+      expect(firstSays()).toBe('Mine, edited twice.');
+      threadsCome(mineSaying(older));
+    }
+    expect(firstSays()).toBe('Mine, edited twice.');
+    threadsCome(mineSaying('Mine, edited twice.'));
+    expect(outbox.get(VIEW)).toEqual([]);
   });
 
   test('an edit that wasn’t saved is back in its box, its comment as it was', async () => {

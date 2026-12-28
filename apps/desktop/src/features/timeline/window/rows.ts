@@ -107,6 +107,8 @@ export type Row =
       readonly canDelete: boolean;
       /** How an edit of it on its way stands, in its time's place, until GitHub has it. */
       readonly going?: CommentGoing | undefined;
+      /** Its text is the reader's own edit, which the timeline doesn't show yet. */
+      readonly ahead?: boolean | undefined;
     }
   | {
       readonly kind: 'review';

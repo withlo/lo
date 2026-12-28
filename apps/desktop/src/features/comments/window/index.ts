@@ -99,6 +99,7 @@ import {
   restore,
   restoreBlock,
   saveAll,
+  sayUnsaid,
   showKeptDrafts,
   takeDrafts,
   takeEarlyDrafts,
@@ -480,6 +481,10 @@ export default {
     main().subscribe('joined', takeJoined);
     main().subscribe('uploads', takeProgress);
     main().subscribe('bots', ({ login }) => redrawBot(login));
+    // What the window before this one had wait for its files didn't go.
+    sayUnsaid().catch((error: unknown) => {
+      console.error("Lo couldn't ask which comments didn't go:", error);
+    });
     frameWith(frameOf);
     onDiffDrawn((view) => {
       catchUpDrafts(view);

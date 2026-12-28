@@ -558,8 +558,9 @@ export class Writer {
    * Keeps `text` as the draft at `place` on view `id` of the account that wrote it, `as`, as typed:
    * blank removes it. `home`, when it's given, is the overview's code block its box was written on,
    * or none. `on` is what the window says numbers its lines, on the diff's old side: where the view
-   * starts elsewhere by now, it goes to its lines there. Refused where another view has written it
-   * since this one closed: what's there is newer.
+   * starts elsewhere by now, it goes to its lines there. `waits` says the comment was pressed to go,
+   * and waits for a file in it to upload. Refused where another view has written it since this one
+   * closed: what's there is newer.
    */
   save(
     id: string,
@@ -568,6 +569,7 @@ export class Writer {
     text: string,
     home?: DraftHomeRow | null,
     on?: Numbered,
+    waits = false,
   ): void {
     const { login, pull } = this.wrote(id, as);
     const { drafts } = this.#options;
@@ -582,7 +584,7 @@ export class Writer {
     const kept = at === place ? old : (drafts.get(login, pull, at)?.old ?? null);
     const block =
       home && kept && at !== place && at.kind === 'thread' ? homeOn(home, at, kept) : home;
-    if (drafts.save(login, pull, at, text, block, kept)) this.#changed({ login, pull });
+    if (drafts.save(login, pull, at, text, block, kept, waits)) this.#changed({ login, pull });
     this.#toItsLines(id, at, kept);
   }
 

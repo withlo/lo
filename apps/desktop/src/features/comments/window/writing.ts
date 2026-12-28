@@ -589,6 +589,9 @@ export function couldntSaveOn(number: number): string {
 /** Why a comment sent as its tab closed didn't go. */
 export const CLOSED_FIRST = 'Its tab closed first.';
 
+/** Why one that waited for its file as its window went didn't go. */
+export const STILL_UPLOADING = 'A file was still uploading.';
+
 /** What a note's button opens a draft's closed tab again with, and the draft in it. */
 export const OPEN_DRAFT = 'Open draft';
 

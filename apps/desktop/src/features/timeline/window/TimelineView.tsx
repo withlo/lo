@@ -383,7 +383,8 @@ function useSent(
         ? made
         : made.map((row) => {
             const edited = row.kind === 'comment' ? edits.get(row.id) : undefined;
-            return edited === undefined ? row : { ...row, body: edited.text, going: edited.going };
+            if (edited === undefined) return row;
+            return { ...row, body: edited.text, going: edited.going, ahead: true };
           });
     return { rows: [...rows, ...added.rows], landed: added.landed };
   }, [made, added]);
@@ -926,6 +927,7 @@ function RowOf({
                 view={tab}
                 post={{ kind: 'post', id: row.id }}
                 markdown={row.body}
+                ahead={row.ahead}
                 pull={pull}
               />
             </>

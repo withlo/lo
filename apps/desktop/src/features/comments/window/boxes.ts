@@ -69,6 +69,7 @@ import {
   notify,
   refuse,
   remark,
+  roomForNote,
   saidBy,
   withdraw,
 } from '../../../window/commands/notices.tsx';
@@ -148,8 +149,9 @@ import {
   settleOnPull,
   standing,
   type SentBefore,
+  textsOnPull,
 } from './onpull.ts';
-import { asKept, type Outgoing, sentId, textIn } from './outbox.ts';
+import { asKept, editsOver, hasText, type Outgoing, sentId, textIn } from './outbox.ts';
 import { drawWritten, TreeAhead, wroteText } from './store.ts';
 import { held, layComment, liftComment, liftComments, rowsSaid, shownAt } from './threads.ts';
 import {
@@ -209,6 +211,7 @@ import {
   NOTHING_TO_DISCARD,
   NOTHING_TO_UNDO,
   OPEN_DRAFT,
+  STILL_UPLOADING,
   notFollowed,
 } from './writing.ts';
 
@@ -569,8 +572,11 @@ export class Box {
    * button: where that has the diff drawn again, the box has focus again in it.
    */
   #blurredAt: number | undefined;
-  /** The text of the comment its edit is of as it was last sent, to tell its card by as it comes. */
-  before: string | undefined;
+  /**
+   * What GitHub may still have shown of the comment its edit is of as it was last pressed, to tell
+   * the edit by as it comes: what it last said, and the reader's edits of it before this one.
+   */
+  over: readonly string[] = [];
   /** How many times it's been sent here: which send its comment on its way is. */
   sends = 0;
   /** What names its last send, for the comment GitHub makes of it: here, and to main. */
@@ -728,6 +734,7 @@ export class Box {
       wentAt: this.wentAt,
       sentAt: this.sentAt,
       before: this.sentBefore,
+      over: this.over,
       copy: this.copy,
       editedAt: this.editedAt,
     });
@@ -886,7 +893,10 @@ function boxesOf(view: string): Map<string, Box> {
   return own;
 }
 
-/** Has main keep `text` as `box`'s draft at `place`, of the account it's written as. */
+/**
+ * Has main keep `text` as `box`'s draft at `place`, of the account it's written as, with whether its
+ * comment waits for a file to upload.
+ */
 function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow | null): void {
   const { view, login } = box;
   if (login === undefined) return;
@@ -894,8 +904,10 @@ function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow |
   const settle = placeKey(place) === box.key ? box.asksSave() : undefined;
   // What main couldn't save of it before is older: it never goes over this.
   const again = settle && isGone(box) ? forgetUnsaved(box, login) : undefined;
+  const waits = settle && box.state.uploading ? true : undefined;
+  const on = numbersOf(place, box.numbered);
   const saved = main()
-    .draft({ id: view, as: login, place, text, home, on: numbersOf(place, box.numbered) })
+    .draft({ id: view, as: login, place, text, home, on, waits })
     .then(
       (): Saved => {
         settle?.(true);
@@ -3367,12 +3379,14 @@ function sendable(box: Box, own = false): boolean {
 
 /**
  * Lets go box `box`, held from its send's press, where its comment can't go after all: one still
- * among its view's boxes says why, as a send main refused does, where it doesn't say it already.
+ * among its view's boxes says `why`, as a send main refused does, where it doesn't say it already.
  */
-function letGo(box: Box): void {
-  const { view } = box;
-  const here = boxesOf(view).get(box.key) === box;
-  box.set({ busy: false, uploading: false, refusal: here ? unsent(view) : undefined });
+function letGo(box: Box, why = unsent(box.view)): void {
+  const here = boxesOf(box.view).get(box.key) === box;
+  const waited = box.state.uploading;
+  box.set({ busy: false, uploading: false, refusal: here ? why : undefined });
+  // Main has it as one that waits for a file.
+  if (here && waited) keepNow(box);
 }
 
 /**
@@ -3430,6 +3444,7 @@ function nameSend(box: Box, how: Send): string {
   box.send = name;
   box.wentAt = Date.now();
   box.joins = how === 'review' || joinsPending(box.view);
+  box.over = textsOver(box);
   box.sentAt = undefined;
   box.copy = undefined;
   box.editedAt = undefined;
@@ -3448,27 +3463,46 @@ const awaiting = new Map<Box, () => void>();
 async function filesFor(box: Box, how: Send): Promise<string | undefined> {
   const { view } = box;
   const said = saysOf(box);
-  // Saved as it is, in case it doesn't go.
-  box.saveNow();
   const name = nameSend(box, how);
   const back = new Promise<'back'>((resolve) => awaiting.set(box, () => resolve('back')));
   const files = filesIn(box);
   box.set({ busy: true, uploading: true, refusal: undefined });
+  // Saved as it is, in case it doesn't go: main keeps that it waits, too.
+  keepNow(box);
   const all = await Promise.race([files, back]);
   if (all === 'back') return undefined;
   awaiting.delete(box);
   const here = boxesOf(view).get(box.key) === box;
   if (here && !(all && saysOf(box) === said)) {
-    const kind = all ? 'elsewhere' : 'notAttached';
-    box.set({ busy: false, uploading: false, refusal: { kind } });
+    letGo(box, { kind: all ? 'elsewhere' : 'notAttached' });
     return undefined;
   }
-  // Gone meanwhile, as with its tab, or it can't go now.
+  // Gone meanwhile, as discarded, or it can't go now.
   if (!here || !sendable(box, true)) {
     letGo(box);
     return undefined;
   }
   return name;
+}
+
+/** Has main keep box `box`'s text now, as it stands. */
+function keepNow(box: Box): void {
+  box.dropSave();
+  save(box, box.state.place, box.state.text, homeRow(box.home));
+}
+
+/**
+ * Box `box`'s comment, if it waits for a file, doesn't go: it's a draft like any other again, its
+ * files still on their way in. Says whether it waited.
+ */
+function stopWaiting(box: Box): boolean {
+  const giveUp = awaiting.get(box);
+  if (!giveUp) return false;
+  awaiting.delete(box);
+  giveUp();
+  box.set({ busy: false, uploading: false });
+  keepNow(box);
+  return true;
 }
 
 /** View `view`'s box whose comment, `id` as it's drawn, or an edit of `id`, waits for a file. */
@@ -3501,11 +3535,7 @@ export function waitsForFile(view: string, id: string): boolean {
  */
 export function takeBack(view: string, id: string): boolean {
   const box = awaitingAs(view, id);
-  if (!box) return false;
-  const giveUp = awaiting.get(box);
-  awaiting.delete(box);
-  giveUp?.();
-  box.set({ busy: false, uploading: false });
+  if (!box || !stopWaiting(box)) return false;
   showDraft(box);
   return true;
 }
@@ -3581,8 +3611,11 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
   box.dropSave();
   // One that waited for its files went as they came in, by the name it's drawn by already.
   if (name === undefined) name = nameSend(box, how);
-  else box.wentAt = Date.now();
-  box.before = editedIn(view, place);
+  else {
+    box.wentAt = Date.now();
+    // Its files' links are in its text since it was drawn.
+    wroteText(view, text);
+  }
   box.sentBefore = place.kind === 'conversation' ? beforeOnPull(view, text) : undefined;
   box.set({ busy: true, uploading: false, refusal: undefined });
   const answer = answersOf(view);
@@ -3870,7 +3903,7 @@ export function takesFocus(box: Box): boolean {
  * The drafts asked for in views opened again, whose boxes come as main sends their drafts: each
  * opens then, if the reader has done nothing since.
  */
-const sought = new Map<string, { readonly draft: Box; readonly asked: number }>();
+const sought = new Map<string, { readonly place: DraftPlaceRow; readonly asked: number }>();
 
 /**
  * Opens the pull request box `box` was on, `pull`, whose tab has closed, in a tab again, and its
@@ -3878,13 +3911,21 @@ const sought = new Map<string, { readonly draft: Box; readonly asked: number }>(
  */
 function openAgain(box: Box, pull: PostPull): void {
   const { view, login } = box;
-  if (login === undefined) return;
+  if (login !== undefined) openDraft({ id: view, as: login }, pull, box.state.place);
+}
+
+/** Opens `pull`, which `from` names to main, in a tab again, and the draft at `place` there. */
+function openDraft(
+  from: Parameters<ReturnType<typeof main>['openAgain']>[0],
+  pull: PostPull,
+  place: DraftPlaceRow,
+): void {
   withdrawSaved(pullKey(pull));
   const asked = inputsSoFar();
   main()
-    .openAgain({ id: view, as: login })
+    .openAgain(from)
     .then((again) => {
-      sought.set(again, { draft: box, asked });
+      sought.set(again, { place, asked });
       openSought(again);
     })
     .catch((error: unknown) => {
@@ -3897,7 +3938,7 @@ function openAgain(box: Box, pull: PostPull): void {
 function openSought(view: string): void {
   const found = sought.get(view);
   if (!found) return;
-  const { draft, asked } = found;
+  const { place, asked } = found;
   if (inputsSoFar() !== asked) {
     sought.delete(view);
     return;
@@ -3905,11 +3946,29 @@ function openSought(view: string): void {
   const own = boxesOf(view);
   // Main moves a draft whose lines are the same at a newer push there.
   const box =
-    own.get(draft.key) ??
-    [...own.values()].find((each) => sameLines(each.state.place, draft.state.place));
+    own.get(placeKey(place)) ??
+    [...own.values()].find((each) => sameLines(each.state.place, place));
   if (!box || box.state.text.trim() === '') return;
   sought.delete(view);
   showDraft(box);
+}
+
+/**
+ * Says each comment that waited for a file to upload as the window it was pressed in went, and so
+ * didn't go, in a toast: as this window opens, each once there's room for it.
+ */
+export async function sayUnsaid(): Promise<void> {
+  for (const { pull, as, place } of await main().unsaid()) {
+    await roomForNote();
+    const { owner, repo, number } = pull;
+    // Its tab may never have been open here, so its repo is said too.
+    const title = `${couldnt(place.kind === 'edit' ? 'edit' : 'comment')} on ${owner}/${repo}#${number}`;
+    const onClick = () => {
+      withdraw(title, STILL_UPLOADING);
+      openDraft({ pull, as }, pull, place);
+    };
+    notify(title, STILL_UPLOADING, { action: { label: OPEN_DRAFT, onClick } });
+  }
 }
 
 /**
@@ -4018,16 +4077,14 @@ function followOnPull(box: Box): void {
 
 /** `box`'s comment, sent, as its threads draw it while it stands as `state` says: none in no thread. */
 function goingOf(box: Box, state: Outgoing['state']): Outgoing | undefined {
-  const { view, wentAt, joins, before, login } = box;
+  const { view, wentAt, joins, over, login } = box;
   const { place, text } = box.state;
   const name = nameOf(box);
   if (place.kind === 'conversation' || inTimeline(place)) return undefined;
   if (name === undefined || login === undefined) return undefined;
   const on = place.kind === 'thread' ? place.commit : (pullOf(view)?.shown ?? null);
   const sent = { send: name, place, text, author: login, on, state, at: wentAt };
-  return place.kind === 'edit'
-    ? { ...sent, over: before, pending: false }
-    : { ...sent, pending: joins };
+  return place.kind === 'edit' ? { ...sent, over, pending: false } : { ...sent, pending: joins };
 }
 
 /** What names `box`'s comment, sent, among those on their way: its send, or, an edit's, its box. */
@@ -4122,6 +4179,8 @@ function closeSent(box: Box): void {
   if (here) own.delete(box.key);
   const sent = here && box.laid ? goingOf(box, 'sent') : undefined;
   if (sent) layComment(view, sent);
+  // One on its way in still is one whose place in the text the reader took out.
+  endUploads(box);
   box.open = false;
   unsay(box);
   box.set({ landing: true });
@@ -4137,9 +4196,17 @@ function rowsOf(view: string): readonly ThreadRow[] {
   return held.get(view).threads?.threads ?? [];
 }
 
-/** The text view `view`'s threads show of the comment an edit at `place` is of, if they have it. */
-function editedIn(view: string, place: DraftPlaceRow): string | undefined {
-  return place.kind === 'edit' ? textIn(rowsOf(view), place.comment) : undefined;
+/**
+ * What GitHub may still show of the comment box `box`'s edit is of, as it's pressed: what it last
+ * said, and the reader's edits of it that it hasn't shown yet. None for a new comment, or where the
+ * comment isn't read.
+ */
+function textsOver({ view, state: { place } }: Box): readonly string[] {
+  if (place.kind !== 'edit') return [];
+  const { thread, comment } = place;
+  if (thread === null) return textsOnPull(view, comment);
+  const said = textIn(rowsSaid(view), comment);
+  return said === undefined ? [] : [said, ...editsOver(view, comment)];
 }
 
 /**
@@ -4162,11 +4229,10 @@ export function landEdits(view: string): void {
  * Whether main's threads show the edit `box` saved: its text, which wasn't there before. An edit
  * that changes nothing shows nothing new: its answer says how it went.
  */
-function isOnGitHub({ view, state: { place, text }, before }: Box): boolean {
-  if (place.kind !== 'edit' || before === undefined) return false;
+function isOnGitHub({ view, state: { place, text }, over }: Box): boolean {
+  if (place.kind !== 'edit' || over.length === 0 || hasText(over, text)) return false;
   const body = textIn(rowsSaid(view), place.comment);
-  if (body === undefined) return false;
-  return asKept(before) !== asKept(text) && asKept(body) === asKept(text);
+  return body !== undefined && asKept(body) === asKept(text);
 }
 
 /** Does what a box's note offers. */
@@ -4480,6 +4546,7 @@ export function leaveBoxes(view: string): void {
   replyingChanged(view);
   for (const box of boxes) {
     if (handing.has(box)) {
+      stopWaiting(box);
       toastAway(box, { key: 'switched', tone: 'danger', text: ACCOUNT_CHANGED });
     } else if (box.state.sending === 'checking') {
       box.set({ sending: 'unknown' });
@@ -4546,6 +4613,7 @@ export function keepBoxesOf(kept: ReadonlySet<string>): void {
     }
     saySaved(pulls.get(view), [...own.values()]);
     views.delete(view);
+    for (const box of own.values()) stopWaiting(box);
     sought.delete(view);
     pulls.delete(view);
     dropped.delete(view);

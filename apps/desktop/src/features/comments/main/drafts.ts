@@ -56,6 +56,8 @@ export interface Kept<P extends StoredPlace = DraftPlaceRow> {
   readonly home: DraftHomeRow | null;
   /** What its lines were numbered in as it was written, for a comment on the diff's old side. */
   readonly old: OldSide | null;
+  /** Whether it was pressed to go, and its window has it wait for a file in it to upload. */
+  readonly waits: boolean;
 }
 
 /** A new thread's draft that goes from a place to another. */
@@ -255,7 +257,7 @@ export class DraftStore {
     this.#now = now;
     const rows = database
       .prepare(
-        'SELECT account, owner, repo, number, place, body, sent, sent_at, saved_at, base, home, old_side FROM comments_drafts',
+        'SELECT account, owner, repo, number, place, body, sent, sent_at, saved_at, base, home, old_side, waits FROM comments_drafts',
       )
       .all();
     for (const row of rows) {
@@ -272,6 +274,7 @@ export class DraftStore {
         base: row.base === null ? null : String(row.base),
         home: readHome(row.home),
         old: readOldSide(row.old_side),
+        waits: integer(row.waits) === 1,
       });
     }
   }
@@ -306,6 +309,22 @@ export class DraftStore {
         if (kept.sent !== null && is(kept)) found.push({ ...named, kept });
     }
     return found;
+  }
+
+  /**
+   * The boxes' drafts whose comments wait for a file to upload, each with its account and pull
+   * request: from here on they're drafts like any other.
+   */
+  takeWaiting(): { account: string; pull: PullRef; place: DraftPlaceRow }[] {
+    const waiting = [...this.#kept].flatMap(([key, own]) => {
+      const named = this.#named.get(key);
+      const kept = [...own.values()].filter(isBoxDraft).filter(({ waits }) => waits);
+      return named ? kept.map((each) => ({ ...named, kept: each })) : [];
+    });
+    return waiting.map(({ account, pull, kept }) => {
+      this.#put(account, pull, placeJson(kept.place), { ...kept, waits: false });
+      return { account, pull, place: kept.place };
+    });
   }
 
   /** The draft at `place`, if there is one. */
@@ -405,7 +424,8 @@ export class DraftStore {
    * started from until it's sent or discarded. `home`, when it's given, is the code block its box
    * was written on, or none; otherwise it keeps the one it has. `old` is what the old side's lines
    * are numbered in where it's written, for a comment there: a draft keeps what it had where that
-   * says nothing. Says whether anything changed.
+   * says nothing. `waits` says it was pressed to go, and waits for a file in it to upload. Says
+   * whether anything changed.
    */
   save(
     account: string,
@@ -414,6 +434,7 @@ export class DraftStore {
     text: string,
     home?: DraftHomeRow | null,
     old: OldSide | null = null,
+    waits = false,
   ): boolean {
     const json = placeJson(place);
     const was = this.#kept.get(keyOf(account, pull))?.get(json);
@@ -421,7 +442,8 @@ export class DraftStore {
       return this.take(account, pull, place) !== undefined;
     const kept = home === undefined ? (was?.home ?? null) : home;
     const numbered = was && (old === null || old.unsure) ? was.old : old;
-    if (was?.text === text && sameJson(was.home, kept) && sameJson(was.old, numbered)) return false;
+    const same = was?.text === text && was.waits === waits;
+    if (same && sameJson(was.home, kept) && sameJson(was.old, numbered)) return false;
     this.#put(account, pull, json, {
       place,
       text,
@@ -432,6 +454,7 @@ export class DraftStore {
       base: was?.base ?? null,
       home: kept,
       old: numbered,
+      waits,
     });
     return true;
   }
@@ -533,6 +556,7 @@ export class DraftStore {
       base,
       home: null,
       old: null,
+      waits: false,
     });
     return true;
   }
@@ -564,6 +588,7 @@ export class DraftStore {
             base: null,
             home: null,
             old: null,
+            waits: false,
           }
         : undefined);
     if (!was || (was.sent === null && sent === null)) return;
@@ -664,12 +689,13 @@ export class DraftStore {
     this.#database
       .prepare(
         `INSERT INTO comments_drafts
-           (account, owner, repo, number, place, body, sent, sent_at, saved_at, base, home, old_side)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           (account, owner, repo, number, place, body, sent, sent_at, saved_at, base, home, old_side,
+            waits)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (account, owner, repo, number, place) DO UPDATE SET
            body = excluded.body, sent = excluded.sent, sent_at = excluded.sent_at,
            saved_at = excluded.saved_at, base = excluded.base, home = excluded.home,
-           old_side = excluded.old_side`,
+           old_side = excluded.old_side, waits = excluded.waits`,
       )
       .run(
         account,
@@ -684,6 +710,7 @@ export class DraftStore {
         kept.base,
         kept.home === null ? null : JSON.stringify(kept.home),
         kept.old === null ? null : JSON.stringify(kept.old),
+        kept.waits ? 1 : 0,
       );
   }
 }

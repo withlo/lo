@@ -477,6 +477,21 @@ describe('a placeholder whose upload isn’t under way', () => {
     expect(await failed).toBe(false);
   });
 
+  test('one that fails is said at once, the rest still on their way, and one out of the text isn’t waited for', async () => {
+    const box = boxWith();
+    attachFiles(box, [png('a.png'), png('b.png')]);
+    const all = filesIn(box);
+    await settle();
+    asked.answers[0]!({ kind: 'failed', message: 'HTTP 500' });
+    expect(await all).toBe(false);
+    expect(isUploading(box)).toBe(true);
+    // The reader takes b's placeholder out: nothing of the text waits for it.
+    box.composer!.replace(0, box.text().length, 'Repro: ');
+    expect(isUploading(box)).toBe(false);
+    expect(await filesIn(box)).toBe(true);
+    expect(attachingOf(box).state.rows).toMatchObject([{ name: 'b.png', uploaded: false }]);
+  });
+
   test('a video goes in a paragraph of its own, which GitHub plays one in, whatever it’s beside', async () => {
     const box = boxWith('Repro: ');
     attachFiles(box, [png('a.png'), png('b.png'), mp4(), png('c.png'), mp4()]);

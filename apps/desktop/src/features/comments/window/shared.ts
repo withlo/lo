@@ -59,7 +59,7 @@ import {
   type Attachable,
 } from './uploads.ts';
 import { chooseVimKeys as chooseVim } from './vim.ts';
-import { onPull, readBeforeWith, settleOnPull, type OnPull, type SentBefore } from './onpull.ts';
+import { onPull, type OnPull, type OnScreen, readOnScreenWith, settleOnPull } from './onpull.ts';
 import type { ReviewView, ThreadRow } from '../contract.ts';
 import { isReviewNamed } from './outbox.ts';
 import { held, onReview, threadOfReview } from './threads.ts';
@@ -335,12 +335,11 @@ export function settleSent(view: string, keys: ReadonlySet<string>): void {
 }
 
 /**
- * Has `read` say what view `view`'s timeline on screen holds of the reader's comments with the
- * text `text`, as one is sent from the box at its end, which tells GitHub's copy of it: nothing
- * while it has none.
+ * Has `read` say what each view's timeline on screen holds as the reader sends a comment from the box
+ * at its end, or edits one there, which tells what GitHub shows of that from what it did before.
  */
-export function readSentBefore(read: (view: string, text: string) => SentBefore | undefined): void {
-  readBeforeWith(read);
+export function readTimelineOnScreen(read: OnScreen): void {
+  readOnScreenWith(read);
 }
 
 /**
