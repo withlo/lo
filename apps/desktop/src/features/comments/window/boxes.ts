@@ -105,6 +105,7 @@ import { contract as revisionsContract } from '../../revisions/contract.ts';
 import {
   activeTab,
   insteadShown,
+  localCopyOf,
   namedIn,
   pullOf,
   runOf,
@@ -1042,6 +1043,18 @@ function numberingOn(block: DrawnBlock, head: string): Numbering {
   return { commit: head, comparison: null, compareFrom: block.from, start };
 }
 
+/** What numbers the lines of view `view`'s whole pull request at `head` now, as its local copy says. */
+function numberingNow(view: string, head: string): Numbering {
+  const local = localCopyOf(view);
+  const now = local?.kind === 'ready' && local.head === head ? local : undefined;
+  return {
+    commit: head,
+    comparison: null,
+    compareFrom: now?.from?.commit ?? null,
+    start: now?.mergeBase ?? null,
+  };
+}
+
 /** What numbers the lines at `place`, chosen in `diff` or on code block `block`, as it's drawn. */
 function numberingAt(
   place: DraftPlaceRow,
@@ -1052,17 +1065,13 @@ function numberingAt(
   return block && place.kind === 'thread' ? numberingOn(block.block, place.commit) : undefined;
 }
 
-/**
- * Whether lines numbered as `was` says keep their numbers as `now` says: not in another revision,
- * nor once its changes start elsewhere. The local copy's files say where GitHub's, whose place they
- * take, start.
- */
+/** Whether lines numbered as `was` says have the same numbers as `now` says. */
 function sameNumbers(was: Numbering, now: Numbering): boolean {
   return (
     now.commit === was.commit &&
     now.comparison === was.comparison &&
     now.compareFrom === was.compareFrom &&
-    (was.start === null || now.start === was.start)
+    now.start === was.start
   );
 }
 
@@ -1129,6 +1138,75 @@ function commentableNow(
   return undefined;
 }
 
+/**
+ * What's known now of which comments `file` of view `view`'s diff takes, at `path`. While the diff is
+ * GitHub's files, that's what the patch it's drawn from says: nothing says where they start, so
+ * another read of them could number their removed lines otherwise. After that it's what main last
+ * said, as `commentableNow` has it.
+ */
+function takenNow(
+  view: string,
+  diff: WritingDiff,
+  file: DrawnDiff['files'][number],
+  path: string,
+): Commentable | undefined {
+  const numbering = numberingOf(diff.drawn());
+  if (numbering.comparison !== null || numbering.start !== null) {
+    return commentableNow(view, numbering, path, previousOf(file));
+  }
+  const hunks = diff.hunks(file.id);
+  return hunks && { kind: 'diff', hunks: [...hunks] };
+}
+
+/**
+ * What to ask main by of which comments the file of code block `block`'s lines takes at `head`, the
+ * lines `onHead` there. Those on the newer side have their numbers wherever the head's changes
+ * start, so that's as it is now. Those on the older have the block's own: nothing once the changes
+ * start elsewhere than it was read from, as main can't say of them any more.
+ */
+function askedOn(
+  view: string,
+  block: DrawnBlock,
+  head: string,
+  onHead: CommentOnHead,
+): Numbering | undefined {
+  const now = numberingNow(view, head);
+  if (onHead.kind !== 'lines' || onHead.side === 'new') return now;
+  return sameNumbers(numberingOn(block, head), now) ? now : undefined;
+}
+
+/**
+ * What's known now of which comments the file of code block `block`'s lines takes at `head`, the
+ * lines `onHead` there, as `commentableNow` has it. Where main can't say of lines the block was read
+ * with, they take one: its draft goes to its lines as they're numbered now.
+ */
+function takenOnBlock(
+  view: string,
+  block: DrawnBlock,
+  head: string,
+  onHead: CommentOnHead,
+): Commentable | undefined {
+  const on = askedOn(view, block, head, onHead);
+  if (!on) return takesThese(onHead);
+  return commentableNow(view, on, onHead.path, previousOnHead(view, onHead));
+}
+
+/** {@link takenOnBlock}, once it's known, by where the head's changes start by then. */
+async function takenOnBlockLater(
+  view: string,
+  block: DrawnBlock,
+  head: string,
+  onHead: CommentOnHead,
+): Promise<Commentable> {
+  for (;;) {
+    const on = askedOn(view, block, head, onHead);
+    if (!on) return takesThese(onHead);
+    const said = await commentableOf(view, on, onHead.path, previousOnHead(view, onHead));
+    const now = askedOn(view, block, head, onHead);
+    if (now && sameNumbers(on, now)) return said;
+  }
+}
+
 /** A file none of whose lines take a comment. */
 const NO_LINES_TAKEN: CommentLines = { on: () => undefined };
 
@@ -1144,7 +1222,7 @@ export function linesTaken(view: string, id: string): CommentLines | undefined {
   const file = drawn.files.find((each) => each.id === id);
   const path = file && githubPath(file);
   if (!file || path === undefined) return NO_LINES_TAKEN;
-  const answer = commentableNow(view, numberingOf(drawn), path, previousOf(file));
+  const answer = takenNow(view, diff, file, path);
   if (!answer) return undefined;
   const takes = commentableOn(screenFor(view, diff, file.since), answer);
   return {
@@ -1778,7 +1856,7 @@ export function takeDrafts(given: DraftsView): void {
   takeUnsaved(view);
   const rows = new Map(given.drafts.map((row) => [placeKey(row.place), row]));
   const left = (given.moved ?? []).filter(({ from, to }) =>
-    takeMoved(view, from, to, rows.get(placeKey(to))?.old),
+    takeMoved(view, from, to, rows.get(placeKey(to))),
   );
   // A draft dropped here is gone, whatever main sent before it heard; once it says so, it's done.
   const dropping = dropped.get(view);
@@ -1860,22 +1938,22 @@ export function takeDrafts(given: DraftsView): void {
 
 /**
  * The box of view `view`'s draft at `from` goes with it to `to`, where main found its lines as the
- * diff numbers them now, as `numbered` says: an open one under them, as it is, or drawn again there
- * once they are. One the reader has begun there meanwhile, which main hadn't heard of, is another
- * comment there. Says whether main may make it a draft at `from` again meanwhile, from what was
- * typed before the window heard: that goes.
+ * diff numbers them now, `row` there: an open one under them, as it is, or drawn again there once
+ * they are. One the reader has begun there meanwhile, which main hadn't heard of, is another comment
+ * there. Says whether main may make it a draft at `from` again meanwhile, from what was typed before
+ * the window heard: that goes.
  */
 function takeMoved(
   view: string,
   from: DraftPlaceRow,
   to: DraftPlaceRow,
-  numbered: Numbered | undefined,
+  row: DraftRow | undefined,
 ): boolean {
   const own = boxesOf(view);
   const [old, key] = [placeKey(from), placeKey(to)];
   // Its lines are known again, though they may have the numbers they had.
   const sure = own.get(old);
-  if (sure) sure.numbered = numbered;
+  if (sure) sure.numbered = row?.old;
   if (sure?.state.refusal?.kind === 'baseChanged') sure.set({ refusal: undefined });
   if (key === old) return false;
   // What's there from here on is this draft, whichever was dropped there before.
@@ -1885,6 +1963,8 @@ function takeMoved(
   const { composer } = box;
   const again = box.unsaved;
   const text = composer?.text ?? box.state.text;
+  // Its lines on its code block have other numbers with it, unless they've changed since main heard.
+  if (row?.home && box.home.kind === 'block' && !placings.has(box)) box.home = homeOf(row);
   const home = homeRow(box.home);
   box.dropSave();
   own.delete(old);
@@ -2170,8 +2250,10 @@ export async function comment(
   if (!file || path === undefined) return;
   const screen = screenFor(view, diff, file.since);
   const numbering = numberingOf(drawn);
-  const asked = commentableOf(view, numbering, path, previousOf(file));
-  const known = commentableNow(view, numbering, path, previousOf(file));
+  const known = takenNow(view, diff, file, path);
+  const asked = known
+    ? Promise.resolve(known)
+    : commentableOf(view, numbering, path, previousOf(file));
   const seen = known ? undefined : diff.hunks(file.id);
   let takes = known
     ? commentableOn(screen, known)
@@ -2371,7 +2453,7 @@ function reliningOf(box: Box): Relining | BlockRelining | string {
   if (place.commit.toLowerCase() !== drawn.at.toLowerCase()) return '';
   const file = drawn.files.find((each) => githubPath(each) === place.path);
   if (!file) return '';
-  const answer = commentableNow(view, numberingOf(drawn), place.path, previousOf(file));
+  const answer = takenNow(view, diff, file, place.path);
   // Main hasn't said which lines take a comment, or can't tell.
   if (!answer) return '';
   const takes = commentableOn(screenFor(view, diff, file.since), answer);
@@ -2506,16 +2588,13 @@ function blockGoesNow(relining: BlockRelining, at: BlockSpan): BlockGoes | undef
   if (head === undefined) return undefined;
   const onHead = commentOnHeadNow(view, home.commit, home.path, at);
   if (!onHead) return undefined;
-  // A file gone at the head is named by its path in the base, as GitHub names one it deletes.
-  const previous = onHead.kind === 'gone' ? null : previousAt(view, onHead.path);
-  const numbering = numberingOn(relining.writing.block, head);
-  const commentable = commentableNow(view, numbering, onHead.path, previous);
+  const commentable = takenOnBlock(view, relining.writing.block, head, onHead);
   return commentable && blockGoes(relining, at, head, onHead, commentable);
 }
 
 /**
  * Where a comment on lines `at` of the block in `relining` goes, once Lo has worked it out: none
- * where another push came meanwhile, or the block's changes came to start elsewhere.
+ * where another push came meanwhile.
  */
 async function blockGoesLater(
   relining: BlockRelining,
@@ -2526,12 +2605,8 @@ async function blockGoesLater(
   const head = pullOf(view)?.shown ?? undefined;
   if (head === undefined) return undefined;
   const onHead = await commentOnHead(view, home.commit, home.path, at);
-  const previous = onHead.kind === 'gone' ? null : previousAt(view, onHead.path);
-  const numbering = numberingOn(relining.writing.block, head);
-  const commentable = await commentableOf(view, numbering, onHead.path, previous);
+  const commentable = await takenOnBlockLater(view, relining.writing.block, head, onHead);
   if (pullOf(view)?.shown !== head) return undefined;
-  const now = blockDrawn(view, keyOfBlock(home), relining.writing);
-  if (now && !sameNumbers(numbering, numberingOn(now.block, head))) return undefined;
   return blockGoes(relining, at, head, onHead, commentable);
 }
 
@@ -4624,6 +4699,14 @@ function onLines(id: string): boolean {
 /** "Move comment to file" where a box's note offers it. */
 const onFileOffered = offering('onFile');
 
+/**
+ * The path in the base of the file `onHead` is in, for one the pull request renames at the head on
+ * screen. One gone there is named by its path in the base, as GitHub names one it deletes.
+ */
+function previousOnHead(view: string, onHead: CommentOnHead): string | null {
+  return onHead.kind === 'gone' ? null : previousAt(view, onHead.path);
+}
+
 /** A file's path in the base at the head on screen, for one the pull request renames there. */
 function previousAt(view: string, path: string): string | null {
   const state = diffStateOf(view);
@@ -4664,11 +4747,9 @@ export async function commentOnBlock(tab: PullTab, target: Target, how: Send): P
   // The reader moved on meanwhile: to another push or tab, or the diff, or the block let go.
   const moved = pullOf(view)?.shown !== head || activeTab()?.id !== view || !overviewOnScreen(view);
   if (moved || !writingBlocks(view).includes(writing)) return;
-  // A file gone at the head is named by its path in the base, as GitHub names one it deletes.
-  const previous = onHead.kind === 'gone' ? null : previousAt(view, onHead.path);
   // The box is open before main says which lines there take a comment, as if these do, and its
   // comment goes where main says once it has.
-  const known = commentableNow(view, numberingOn(block, head), onHead.path, previous);
+  const known = takenOnBlock(view, block, head, onHead);
   const screen = block.from === null ? Screen.full(head) : Screen.replayed(block.from, head);
   const takes = commentableOn(screen, known ?? takesThese(onHead));
   const goes = blockComment(onHead, takes);

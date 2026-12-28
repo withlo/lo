@@ -990,6 +990,26 @@ describe('sending', () => {
         expect(fake.sent).toMatchObject([{ variables: { threads: [{ line: 7, side: 'LEFT' }] } }]);
       });
 
+      test('on a code block, it’s on the same lines of it, as they’re numbered by then', async () => {
+        const { drawn, made, last } = based(poller([]));
+        const home: DraftHomeRow = {
+          ...BLOCK,
+          commit: HEAD,
+          at: { side: 'old', from: 5, to: 5 },
+          why: null,
+        };
+        drawn.from = STARTS[1];
+        await made.headShown('t1');
+        made.save('t1', 'rozed-bot', removed, 'Why', home, on);
+        await vi.waitFor(() =>
+          expect(last()).toMatchObject([{ place: at(7), home: { at: { from: 7, to: 7 } } }]),
+        );
+        made.save('t1', 'rozed-bot', removed, 'Why?', home, on);
+        expect(last()).toMatchObject([
+          { place: at(7), text: 'Why?', home: { at: { from: 7, to: 7 } } },
+        ]);
+      });
+
       test('sent so before it was ever saved, it goes nowhere with its text kept, and then from its line', async () => {
         const fake = poller([{ review: 'PRR_1', comment: 'C_1' }]);
         const { drawn, made, last } = based(fake);

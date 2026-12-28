@@ -393,8 +393,7 @@ export interface HunkRow {
  * Which comments GitHub takes on a file at a revision: line comments on the lines of `hunks`, and
  * a comment on the file (`diff`, with no hunks for a file whose patch has none, such as a binary
  * one); none, for a file not in the pull request's diff there (`notInDiff`); or a comment on the
- * file only, when Lo has neither GitHub's patch nor the local copy's, or the diff has come to start
- * elsewhere since it was asked about (`unknown`).
+ * file only, when Lo can't tell of its lines (`unknown`).
  */
 export type Commentable =
   { kind: 'diff'; hunks: HunkRow[] } | { kind: 'notInDiff' } | { kind: 'unknown' };
@@ -710,9 +709,9 @@ export const contract = defineContract('comments', {
     openAgain: { input: z.strictObject({ id: tabId, as: account }), reply: reply<string>() },
     /**
      * Which comments GitHub takes on the file at `path` (at `previous` in the base, when the pull
-     * request renames it), as view `id` shows it, its lines numbered as `on` says: from the local
-     * copy's diff of it, or GitHub's patch at the latest head until the copy is in. Where the view
-     * starts elsewhere by now, `unknown`.
+     * request renames it), as view `id` shows it, its lines numbered as `on` says, from the local
+     * copy's diff of it: `unknown` before the copy is in, and where the view starts elsewhere by now.
+     * Until the copy is in, the diff is GitHub's files, and only the patches it's drawn from say.
      */
     commentable: {
       input: z.strictObject({ id: tabId, on: numbering, path, previous: path.nullable() }),

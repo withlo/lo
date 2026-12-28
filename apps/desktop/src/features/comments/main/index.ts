@@ -210,7 +210,6 @@ export default defineFeature(contract, {
     });
     commentable = new CommentableReads({
       view: (id) => service.pull(id),
-      poller: (login) => use(github).poller(login),
       clone: (id) => service.clone(id),
       comparing,
       log: (line) => log(`commentable lines: ${line}`),
@@ -242,10 +241,7 @@ export default defineFeature(contract, {
         threads.follow(id);
         followWriting(id);
       }),
-      service.onTabs(() => {
-        commentable?.forgetClosed();
-        landing.closed();
-      }),
+      service.onTabs(() => landing.closed()),
       use(github).onEvent((event) => {
         if (event.kind === 'removed') writing.forget(event.login);
       }),

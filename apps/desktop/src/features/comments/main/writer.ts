@@ -92,7 +92,14 @@ import {
   pullCommentRow,
   readPullComment,
 } from './conversation.ts';
-import { type DraftMove, type DraftStore, type Kept, placeJson, rowPlace } from './drafts.ts';
+import {
+  type DraftMove,
+  type DraftStore,
+  homeAt,
+  type Kept,
+  placeJson,
+  rowPlace,
+} from './drafts.ts';
 import { type Destination, type Landing, sameOldSide } from './landing.ts';
 import { threadRows } from './threads.ts';
 
@@ -481,7 +488,8 @@ export class Writer {
     // posted still stands.
     if (this.#sending.get(key) === 'notPosted') this.#sending.delete(key);
     const kept = at === place ? old : (drafts.get(login, pull, at)?.old ?? null);
-    if (drafts.save(login, pull, at, text, home, kept)) this.#changed({ login, pull });
+    const block = home && homeAt(home, place, at);
+    if (drafts.save(login, pull, at, text, block, kept)) this.#changed({ login, pull });
     this.#toItsLines(id, at, kept);
   }
 

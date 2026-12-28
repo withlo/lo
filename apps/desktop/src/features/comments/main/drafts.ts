@@ -168,6 +168,28 @@ export function rowPlace(place: DraftPlace, nth: number | undefined): ThreadPlac
   };
 }
 
+/** The lines on the old side a comment at `place` is on, as a code block's are named, if it is. */
+function oldLines(place: DraftPlaceRow): DraftHomeRow['at'] | undefined {
+  if (place.kind !== 'thread' || place.lines?.end.side !== 'LEFT') return undefined;
+  const { start, end } = place.lines;
+  return { side: 'old', from: start?.number ?? end.number, to: end.number };
+}
+
+/**
+ * The code block `home` a draft at `from` was written on, once its lines are at `to`: those it has
+ * there have the same numbers, where its comment was on them.
+ */
+export function homeAt(
+  home: DraftHomeRow | null,
+  from: DraftPlaceRow,
+  to: DraftPlaceRow,
+): DraftHomeRow | null {
+  const [was, now] = [oldLines(from), oldLines(to)];
+  if (!home || !was || !now || home.at.side !== 'old') return home;
+  if (home.at.from !== was.from || home.at.to !== was.to) return home;
+  return { ...home, at: now };
+}
+
 /** Whether `kept` is kept by a place of `place`'s kind, as one kept by its JSON is. */
 function sameKind<P extends StoredPlace>(kept: Kept<StoredPlace>, place: P): kept is Kept<P> {
   return kept.place.kind === place.kind;
@@ -408,7 +430,7 @@ export class DraftStore {
       let to = lines;
       for (let nth = 1; taken.has(placeJson(to)); nth++) to = { ...lines, nth };
       taken.add(placeJson(to));
-      this.#move(account, pull, kept, to, old, view);
+      this.#move(account, pull, { ...kept, home: homeAt(kept.home, from, to) }, to, old, view);
       moved.push({ from, to });
       const key = keyOf(account, pull);
       this.#renumbered.delete(`${key}|${placeJson(to)}`);

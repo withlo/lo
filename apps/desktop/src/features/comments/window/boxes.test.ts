@@ -50,6 +50,7 @@ import {
   type DrawnBlock,
   type WritingBlock,
 } from '../../overview/window/shared.ts';
+import type { LocalState } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import type {
@@ -181,6 +182,8 @@ const said = vi.hoisted(() => ({
   screen: undefined as string | undefined,
   /** Whether its timeline is what's on screen of it. */
   timeline: false,
+  /** Its local copy. */
+  copy: undefined as unknown,
 }));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
@@ -188,6 +191,7 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
   runOf: () => said.run,
   activeTab: () => (said.screen === undefined ? undefined : { kind: 'pull', id: said.screen }),
   insteadShown: () => said.timeline,
+  localCopyOf: () => said.copy,
 }));
 
 /** A box the fake diff drew, with the events it was given. */
@@ -554,6 +558,18 @@ function tab(): PullTab {
   return { kind: 'pull', id: VIEW, owner: 'rozed-dev', repo: 'e2e', number: 94 };
 }
 
+/** The view's local copy has its head's changes start at `mergeBase`. */
+function startsAt(mergeBase: string): void {
+  said.copy = {
+    kind: 'ready',
+    head: HEAD,
+    base: mergeBase,
+    mergeBase,
+    offline: false,
+    folder: '/cache/e2e.git',
+  } satisfies LocalState;
+}
+
 /** What numbers the fake diff's lines, as main is asked of them. */
 const NUMBERED = { commit: HEAD, comparison: null, compareFrom: null, start: START };
 
@@ -659,6 +675,7 @@ beforeEach(() => {
   said.run = undefined;
   said.screen = VIEW;
   said.timeline = false;
+  startsAt(START);
   bridge.calls.length = 0;
   answers['comments.commentable'] = () => IN_DIFF;
   answers['comments.draft'] = () => undefined;
@@ -785,19 +802,40 @@ describe('opening a box', () => {
       expect(boxIn(drawn[0]!).state.refusal).toBeUndefined();
     });
 
-    test('where the local copy says GitHub’s files start, it’s the same start', async () => {
+    test('while the diff is GitHub’s files, the patch they’re drawn from says, and main isn’t asked', async () => {
       const { drawn, shown } = fakeDiff();
       shown.start = null;
-      let say!: (answer: Commentable) => void;
-      answers['comments.commentable'] = () =>
-        new Promise<Commentable>((resolve) => {
-          say = resolve;
-        });
-      const waits = comment(tab(), removed, 'review');
-      shown.start = START;
-      say(fromStart);
-      await waits;
-      expect(drawn.map((each) => boxIn(each).state.place)).toEqual([onOldLine(12)]);
+      hunksIn([{ old: 9, new: 9, kinds: '  -+ ' }]);
+      // The local copy has them start elsewhere by now, as after a changed base.
+      startsAt(LAYER);
+      answers['comments.commentable'] = () => fromLayer;
+      expect(linesTaken(VIEW, 'f0')).toBeDefined();
+      await comment(tab(), removed, 'review');
+      await relined();
+      const box = boxIn(drawn[0]!);
+      expect(box.state).toMatchObject({ place: onOldLine(12), refusal: undefined });
+      expect(asked('comments.commentable')).toEqual([]);
+      drawn[0]!.composer.replace(0, 0, 'Why?');
+      box.saveNow();
+      const on = { ...NUMBERED, start: null };
+      expect(asked('comments.draft').at(-1)).toMatchObject({ place: onOldLine(12), on });
+    });
+
+    test.each<[string, NonNullable<ReturnType<WritingDiff['hunks']>> | undefined, string]>([
+      ['has no such line in its patch', [{ old: 30, new: 30, kinds: ' -+ ' }], NOT_IN_DIFF],
+      ['came without its patch', undefined, NO_LINES],
+    ])('a file of GitHub’s that %s says why, and offers the file', async (_, rows, why) => {
+      const { drawn, shown } = fakeDiff();
+      shown.start = null;
+      if (rows) hunksIn(rows);
+      answers['comments.commentable'] = () => ({ kind: 'unknown' });
+      await comment(tab(), removed, 'review');
+      expect(drawn).toEqual([]);
+      expect(notice()?.title).toBe(why);
+      expect(takeOffer(tab())).toBe(true);
+      await vi.waitFor(() => expect(drawn.map((each) => each.at)).toEqual([{ file: 'f0' }]));
+      await relined();
+      expect(boxIn(drawn[0]!).state).toMatchObject({ place: onTheFile(), refusal: undefined });
     });
   });
 
@@ -1900,8 +1938,8 @@ describe('a box on a code block', () => {
     });
     expect(asked('comments.commentable')).toContainEqual({
       id: VIEW,
-      // The block shows another commit, whose older side's lines are never the head's.
-      on: { ...NUMBERED, start: null },
+      // The block shows another commit, but it's the head's lines that are asked about.
+      on: NUMBERED,
       path: 'src/old.ts',
       previous: null,
     });
@@ -1932,6 +1970,7 @@ describe('a box on a code block', () => {
       [LAYER, onLines(null, 8)],
       [START, onOldLine(5)],
     ] as const) {
+      startsAt(start);
       const { drawn, writing } = fakeBlock(HEAD, 'x0', start);
       await onBlock(writing, line, sameAtHead(line));
       const box = boxIn(drawn[0]!);
@@ -1943,6 +1982,68 @@ describe('a box on a code block', () => {
       expect(asked('comments.draft').at(-1)).toMatchObject({ place, on });
       shut(drawn[0]!, true);
     }
+  });
+
+  describe('once the head’s changes start elsewhere than its block was read from', () => {
+    const line = { from: 5, to: 5, side: 'old' } as const;
+    /** Has main hold its answers about which lines take a comment until each is said. */
+    const holds = () => {
+      const says: ((answer: Commentable) => void)[] = [];
+      answers['comments.commentable'] = () =>
+        new Promise<Commentable>((resolve) => {
+          says.push(resolve);
+        });
+      return says;
+    };
+
+    test('`c` on a removed line of it is on that line, as the block numbers it', async () => {
+      const { drawn, writing } = fakeBlock(HEAD, 'x0', START);
+      startsAt(LAYER);
+      await onBlock(writing, line, sameAtHead(line));
+      await relined();
+      const box = boxIn(drawn[0]!);
+      expect(box.state.place).toEqual(onOldLine(5));
+      expect(asked('comments.commentable')).toEqual([]);
+      drawn[0]!.composer.replace(0, 0, 'Why?');
+      box.saveNow();
+      expect(asked('comments.draft').at(-1)).toMatchObject({ place: onOldLine(5), on: NUMBERED });
+    });
+
+    test.each([
+      ['before the block is read again', START],
+      ['the block read again', LAYER],
+    ])('a box waiting to hear of a removed line stays on it, %s', async (_, start) => {
+      const { drawn, writing } = fakeBlock(HEAD, 'x0', START);
+      const says = holds();
+      await onBlock(writing, line, sameAtHead(line));
+      startsAt(LAYER);
+      fakeBlock(HEAD, 'x0', start);
+      says[0]!({ kind: 'unknown' });
+      await relined();
+      const box = boxIn(drawn[0]!);
+      expect(box.state.place).toEqual(onOldLine(5));
+      expect(box.numbered).toEqual(NUMBERED);
+    });
+
+    test.each([HEAD, OLDER])(
+      'a line on its newer side is asked about as they start by then, in a block of %s',
+      async (commit) => {
+        const { drawn, writing } = fakeBlock(commit, 'x0', commit === HEAD ? START : null);
+        const says = holds();
+        const only = { from: 5, to: 5 };
+        await onBlock(writing, only, sameAtHead({ side: 'new', ...only }));
+        startsAt(LAYER);
+        says[0]!({ kind: 'unknown' });
+        await vi.waitFor(() => expect(says).toHaveLength(2));
+        says[1]!(IN_DIFF);
+        await relined();
+        expect(asked('comments.commentable')).toMatchObject([
+          { on: NUMBERED },
+          { on: { ...NUMBERED, start: LAYER } },
+        ]);
+        expect(boxIn(drawn[0]!).state.place).toEqual(onLines(null, 5));
+      },
+    );
   });
 
   test.each<[string, Commentable, string, DraftPlaceRow]>([
