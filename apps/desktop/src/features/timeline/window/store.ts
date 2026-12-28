@@ -1,9 +1,9 @@
 // Each view's timeline in the window: what main last sent of it, what of that is on screen, and what
 // of it the reader hasn't seen; what goes beside its description, the tab's revisions, the row the
-// keyboard is on, and the hidden comments the reader chose to show. Each is kept with its tab and
-// goes when the tab closes. What main sends while the timeline is on screen is held where it would
-// move what's there, unless it's what the reader did (`holding.ts`, `place.ts`), and what they
-// haven't seen is said (`news.ts`), until they ask for it.
+// keyboard is on, the hidden comments the reader chose to show and the rows they expanded. Each is
+// kept with its tab and goes when the tab closes. What main sends while the timeline is on screen is
+// held where it would move what's there, unless it's what the reader did (`holding.ts`,
+// `place.ts`), and what they haven't seen is said (`news.ts`), until they ask for it.
 
 import type { ComparisonView } from '../../revisions/contract.ts';
 import { namedIn, pullOf, tabState } from '../../tab/window/shared.ts';
@@ -11,7 +11,7 @@ import type { Sidebar, SidebarView, Timeline, TimelineView } from '../contract.t
 import { atOnce, CLAIM_FOR, type Claim, holding, stillToCome, type Write } from './holding.ts';
 import { main, revisions } from './main.ts';
 import { type Changes, changesOf, type News, newsOf, ownIn } from './news.ts';
-import { type Row, type RowsContext, rowsOf } from './rows.ts';
+import { keysIn, type Row, type RowsContext, rowsOf } from './rows.ts';
 import { loginOf } from './yours.ts';
 
 /** What main last sent of each view's timeline. */
@@ -31,6 +31,8 @@ export const comparisons = tabState<ComparisonView | undefined>(() => undefined)
 export const focusedRows = tabState<string | undefined>(() => undefined);
 /** The hidden comments and reviews the reader chose to show, by their keys. */
 export const shownHidden = tabState<ReadonlySet<string>>(() => new Set());
+/** The rows that stand for several events the reader expanded, by their keys. */
+export const expandedRows = tabState<ReadonlySet<string>>(() => new Set());
 
 /** A timeline on screen, as what comes to it asks of it. */
 export interface OnScreen {
@@ -126,10 +128,13 @@ function showIfStill(id: string): void {
 function noteNew(before: TimelineView | undefined, view: TimelineView): void {
   // What the first read brings, a page at a time, isn't new.
   if (before?.status !== 'ready' || !before.timeline || !view.timeline) return;
-  const had = new Set(rowsIn(before).map((row) => row.key));
+  const had = new Set(rowsIn(before).flatMap(keysIn));
   const rows = rowsIn(view);
   const own = ownIn(rows, loginOf(view.id));
-  const came = rows.flatMap(({ key }) => (had.has(key) || own.has(key) ? [] : [key]));
+  // One that joins others in a row makes that row new again.
+  const came = rows.flatMap((row) =>
+    own.has(row.key) || keysIn(row).every((key) => had.has(key)) ? [] : [row.key],
+  );
   if (came.length > 0) unseen.update(view.id, (keys) => new Set([...keys, ...came]));
 }
 

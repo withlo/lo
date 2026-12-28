@@ -127,6 +127,7 @@ function reviewRow({ review, revision }: Submitted, author: Person): Row {
     body: text,
     url: '',
     verdict: VERDICTS[event].verdict,
+    dismissed: false,
     revision,
     hidden: false,
     comments,

@@ -3,7 +3,7 @@
 // sight; or, with none, the events drawn that changed since. What the reader did themselves is never
 // news, wherever they did it. Plain functions, tested alone.
 
-import type { Row } from './rows.ts';
+import { keysIn, type Row } from './rows.ts';
 
 /** What has come to a timeline that the reader hasn't seen. */
 export interface News {
@@ -89,19 +89,20 @@ export function changesOf(
   const own = new Set([...ownIn(drawn, login), ...ownIn(next, login)]);
   if (drawn === next) return { came: [], under: new Set(), changed: [], gone: [], own };
   const before = new Map(drawn.map((row) => [row.key, row]));
-  const there = new Set(next.map((row) => row.key));
+  const there = new Set(next.flatMap(keysIn));
   const came: Row[] = [];
   const under = new Set<string | undefined>();
   const changed: Row[] = [];
   let above: string | undefined;
   for (const row of next) {
-    const was = before.get(row.key);
-    if (was) above = row.key;
+    // By any of its keys: one drawn can be in a row with others since.
+    const was = keysIn(row).flatMap((key) => before.get(key) ?? []);
+    above = was.at(-1)?.key ?? above;
     if (own.has(row.key)) continue;
-    if (!was) {
+    if (was.length === 0) {
       came.push(row);
       under.add(above);
-    } else if (!drawsSame(was, row)) changed.push(row);
+    } else if (was.length > 1 || !drawsSame(was[0]!, row)) changed.push(row);
   }
   const gone = drawn.flatMap(({ key }) => (there.has(key) || own.has(key) ? [] : [key]));
   return { came, under, changed, gone, own };

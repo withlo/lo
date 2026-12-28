@@ -19,6 +19,7 @@ import { onReviewTaken } from '../../review/window/shared.ts';
 import { middle, showingMiddle, type PullTab } from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
 import {
+  canExpand,
   compare,
   focusRow,
   hasCode,
@@ -33,6 +34,8 @@ import {
   showReviewInDiff,
   stillHidden,
   stopWithFocus,
+  toggleName,
+  toggleRow,
 } from './actions.ts';
 import { main, revisions } from './main.ts';
 import type { Row } from './rows.ts';
@@ -145,6 +148,14 @@ export default {
       },
     ),
     showInDiff: shownInDiff,
+    expand: {
+      ...onRow(
+        (row) => (canExpand(row) ? undefined : 'Nothing to expand on this event'),
+        (row, timeline) => toggleRow(timeline, row),
+      ),
+      named: toggleName,
+      labelled: toggleName,
+    },
     compare: onRow(
       (row) =>
         row.kind === 'forcePush' && row.compare ? undefined : 'Nothing to compare on this event',

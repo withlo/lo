@@ -12,6 +12,7 @@ import {
 
 import { Avatar } from './Avatar.tsx';
 import { Button } from './Button.tsx';
+import { Chevron, type ChevronProps } from './Chevron.tsx';
 import { Collapse } from './Collapse.tsx';
 import { CommandButton } from './CommandButton.tsx';
 import { CommentTime, type CommentGoing } from './CommentTime.tsx';
@@ -275,8 +276,8 @@ export function TimelineNews({ command, says, above = false, chip }: TimelineNew
         {heard.current}
       </span>
       <Collapse open={says !== undefined && !above}>
-        <div className="rounded-md bg-bg-overlay p-2 shadow-pop">
-          <HintButton command={command} chip={chip}>
+        <div className="rounded-sm shadow-pop">
+          <HintButton command={command} variant="secondary" chip={chip}>
             {says}
           </HintButton>
         </div>
@@ -415,7 +416,8 @@ export function TimelineEvent({
   return (
     <TimelineRow marker={{ glyph, tone }} {...row} {...shyScope(menu)}>
       <Line when={when} menu={menu}>
-        {children}
+        {/* Beside its time however long it is, as one that names many labels. */}
+        <span className="min-w-0 flex-1">{children}</span>
       </Line>
     </TimelineRow>
   );
@@ -450,13 +452,33 @@ export function TimelineChecks({ state, revision, when, focused, ...row }: Timel
   );
 }
 
+/** A commit, as a push lists it. */
+export interface TimelineCommit {
+  oid: string;
+  headline: string;
+}
+
+/** The commits a push brought, oldest first. */
+function Commits({ commits }: { commits: readonly TimelineCommit[] }) {
+  return (
+    <ul className="mt-6 flex list-none flex-col gap-4">
+      {commits.map((commit) => (
+        <li key={commit.oid} className="flex items-center gap-8 text-fg text-small">
+          <Oid>{commit.oid}</Oid>
+          <span className="min-w-0 truncate">{commit.headline}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export interface TimelinePushProps extends TimelineRowAttributes, RowMenu {
   actor: string;
   when: string;
   /** The revision the push made: "r2". */
   revision?: string | undefined;
   /** The commits, oldest first. Consecutive commits are one push. */
-  commits: readonly { oid: string; headline: string }[];
+  commits: readonly TimelineCommit[];
   focused?: boolean | undefined;
 }
 
@@ -479,23 +501,13 @@ export function TimelinePush({
         </span>{' '}
         {revision !== undefined && <Revision>{revision}</Revision>}
       </Line>
-      <ul className="mt-6 flex list-none flex-col gap-4">
-        {commits.map((commit) => (
-          <li key={commit.oid} className="flex items-center gap-8 text-fg text-small">
-            <Oid>{commit.oid}</Oid>
-            <span className="min-w-0 truncate">{commit.headline}</span>
-          </li>
-        ))}
-      </ul>
+      <Commits commits={commits} />
     </TimelineRow>
   );
 }
 
-export interface TimelineForcePushProps extends TimelineRowAttributes, RowMenu {
-  actor: string;
-  when: string;
-  /** The head branch, or the base branch. */
-  branch?: 'head' | 'base' | undefined;
+/** What a force-push did. */
+export interface TimelineForced {
   /** The branch's commit before and after, when GitHub still has them. */
   before?: string | undefined;
   after?: string | undefined;
@@ -503,12 +515,55 @@ export interface TimelineForcePushProps extends TimelineRowAttributes, RowMenu {
   revision?: string | undefined;
   /** The comparison of what changed: "Compare r2 → r3", which the button sets. */
   compare?: { from: string; to: string; onCompare?: (() => void) | undefined } | undefined;
+}
+
+function Forced({ before, after, revision, compare }: TimelineForced) {
+  return (
+    <>
+      {before !== undefined && after !== undefined && (
+        <span className="inline-flex items-center gap-4">
+          <Oid>{before}</Oid>
+          <Glyphs text="→" />
+          <Oid>{after}</Oid>
+        </span>
+      )}{' '}
+      {revision !== undefined && <Revision>{revision}</Revision>}
+      {compare !== undefined && (
+        <Button variant="ghost" size="sm" onClick={compare.onCompare}>
+          <span>
+            <Glyphs text={`Compare ${compare.from} → ${compare.to}`} />
+          </span>
+        </Button>
+      )}
+    </>
+  );
+}
+
+export interface TimelineForcePushProps extends TimelineRowAttributes, RowMenu, TimelineForced {
+  actor: string;
+  when: string;
+  /** The head branch, or the base branch. */
+  branch?: 'head' | 'base' | undefined;
+  /** The commits it brought, oldest first, where GitHub lists them with it. */
+  commits?: readonly TimelineCommit[] | undefined;
+  /**
+   * Each of several force-pushes with nothing between them, oldest first, which the row stands for
+   * as one: it says how many, what they did together, and lists them while its chevron is `open`.
+   */
+  each?:
+    | {
+        pushes: readonly (TimelineForced & { when: string })[];
+        /** The command that opens and closes the list. */
+        command: ChevronProps['command'];
+        open: boolean;
+      }
+    | undefined;
   focused?: boolean | undefined;
 }
 
 /**
- * A force-push, never folded into the pushes around it: the commit before and after it, its
- * revision, and a button that compares the revision before with it.
+ * A force-push: the commit before and after it, its revision, a button that compares the revision
+ * before with it, and the commits it brought; or several, one after another, as one.
  */
 export function TimelineForcePush({
   actor,
@@ -518,10 +573,13 @@ export function TimelineForcePush({
   after,
   revision,
   compare,
+  commits = [],
+  each,
   focused,
   menu = false,
   ...row
 }: TimelineForcePushProps) {
+  const list = useId();
   return (
     <TimelineRow
       marker={{ glyph: 'force', tone: 'warn' }}
@@ -531,23 +589,35 @@ export function TimelineForcePush({
     >
       <Line when={when} menu={menu}>
         <TimelineName>{actor}</TimelineName>{' '}
-        <span>force-pushed{branch === 'base' && ' the base branch'}</span>{' '}
-        {before !== undefined && after !== undefined && (
-          <span className="inline-flex items-center gap-4">
-            <Oid>{before}</Oid>
-            <Glyphs text="→" />
-            <Oid>{after}</Oid>
-          </span>
-        )}{' '}
-        {revision !== undefined && <Revision>{revision}</Revision>}
-        {compare !== undefined && (
-          <Button variant="ghost" size="sm" onClick={compare.onCompare}>
-            <span>
-              <Glyphs text={`Compare ${compare.from} → ${compare.to}`} />
-            </span>
-          </Button>
+        <span>
+          force-pushed{branch === 'base' && ' the base branch'}
+          {each && ` ${each.pushes.length} times`}
+        </span>{' '}
+        {each && (
+          <Chevron
+            command={each.command}
+            open={each.open}
+            controls={each.open ? list : undefined}
+          />
         )}
+        <Forced before={before} after={after} revision={revision} compare={compare} />
       </Line>
+      {each && (
+        <Collapse open={each.open}>
+          <ol id={list} className="flex list-none flex-col gap-4 pt-4">
+            {each.pushes.map(({ when: at, ...push }, index) => (
+              <li
+                key={index}
+                className="flex min-h-24 flex-wrap items-center gap-x-6 gap-y-4 text-fg-muted text-small"
+              >
+                <Forced {...push} />
+                <time>{at}</time>
+              </li>
+            ))}
+          </ol>
+        </Collapse>
+      )}
+      {commits.length > 0 && <Commits commits={commits} />}
     </TimelineRow>
   );
 }
@@ -677,20 +747,24 @@ export function TimelineComment({
 }
 
 /** What a review said. */
-export type TimelineVerdict = 'approved' | 'changes' | 'commented' | 'dismissed';
+export type TimelineVerdict = 'approved' | 'changes' | 'commented';
 
-const VERDICTS: Readonly<Record<TimelineVerdict, { words: string; marker: TimelineMarker }>> = {
-  approved: { words: 'approved these changes', marker: { glyph: 'check', tone: 'ok' } },
-  changes: { words: 'requested changes', marker: { glyph: 'changes', tone: 'fail' } },
-  commented: { words: 'left a review', marker: { glyph: 'comment' } },
-  dismissed: { words: 'left a review', marker: { glyph: 'comment' } },
-};
+const VERDICTS = {
+  approved: { words: 'approved these changes', glyph: 'check', tone: 'ok' },
+  changes: { words: 'requested changes', glyph: 'changes', tone: 'fail' },
+  commented: { words: 'left a review', glyph: 'comment', tone: 'neutral' },
+} as const satisfies Record<
+  TimelineVerdict,
+  { words: string; glyph: TimelineGlyph; tone: TimelineTone }
+>;
 
 export interface TimelineReviewProps extends TimelineRowAttributes, RowMenu {
   author: string;
   image?: string | undefined;
   when: string;
   verdict: TimelineVerdict;
+  /** It was dismissed since: it says what it said, and that it no longer counts. */
+  dismissed?: boolean | undefined;
   /** The revision it reviewed: "r2". */
   revision?: string | undefined;
   /** The review's summary, already drawn, if it has one. */
@@ -717,6 +791,7 @@ export function TimelineReview({
   image,
   when,
   verdict,
+  dismissed = false,
   revision,
   body,
   hidden,
@@ -727,9 +802,14 @@ export function TimelineReview({
   going,
   ...row
 }: TimelineReviewProps) {
-  const { words, marker } = VERDICTS[verdict];
+  const { words, glyph, tone } = VERDICTS[verdict];
   return (
-    <TimelineRow marker={marker} focused={focused} {...row} {...shyScope(menu)}>
+    <TimelineRow
+      marker={{ glyph, tone: dismissed ? 'neutral' : tone }}
+      focused={focused}
+      {...row}
+      {...shyScope(menu)}
+    >
       <div className={card}>
         <div
           className={cardHead({
@@ -741,7 +821,7 @@ export function TimelineReview({
             <TimelineName>{author}</TimelineName> {words}
             {revision !== undefined && ` · ${revision}`}
           </span>
-          {verdict === 'dismissed' && <Tag>Dismissed</Tag>}
+          {dismissed && <Tag>Dismissed</Tag>}
           <span className="ms-auto flex items-center gap-x-8">
             <CommentTime when={when} going={going} />
             {menu && <MoreButton shy />}
