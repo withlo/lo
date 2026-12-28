@@ -179,8 +179,8 @@ test('what went wrong shows until the next review goes, and the button still sub
   });
   expect(failed({ kind: 'pendingUnknown' }).problem?.reason).toBe('GitHub didn’t respond.');
   const review = { id: 'PRR_1', commit: R3, comments: 1 };
-  expect(failed({ kind: 'pendingUnseen', review }).problem?.reason).toBe(
-    'Your pending review has 1 comment now.',
+  expect(failed({ kind: 'pendingUnseen', review, unseen: 1 }).problem?.reason).toBe(
+    'Your pending review has 1 comment you haven’t seen.',
   );
   expect(failed({ kind: 'otherRevision', reviewOn: R2 }).problem?.reason).toBe(
     'Your pending review is on r2.',

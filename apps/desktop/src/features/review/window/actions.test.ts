@@ -272,7 +272,7 @@ describe('a pending comment the dialog hadn’t shown', () => {
     ];
     answers['review.submit'] = () => ({
       kind: 'refused',
-      refusal: { kind: 'pendingUnseen', review: four },
+      refusal: { kind: 'pendingUnseen', review: four, unseen: 3 },
     });
   });
 
@@ -288,14 +288,14 @@ describe('a pending comment the dialog hadn’t shown', () => {
     expect(subjectOf('v0')?.pending).toEqual({ kind: 'pending', ...four });
     expect(stepNow()?.problem).toEqual({
       title: `Couldn’t approve ${HEAD.slice(0, 7)}`,
-      reason: 'Your pending review has 4 comments now.',
+      reason: 'Your pending review has 3 comments you haven’t seen.',
     });
     heard(standing('sending'));
     heard(standing(null));
     answers['review.submit'] = () => ({ kind: 'submitted', event: 'APPROVE' });
     submit();
     await answered();
-    // The three its threads don't have yet are counted.
+    // The three its threads don't have yet are counted, and not said to be listed.
     expect(sent().at(-1)).toMatchObject({ shown: { count: 4, ids: ['PRRC_1'] } });
     said('APPROVE');
   });

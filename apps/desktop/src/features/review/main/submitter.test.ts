@@ -25,7 +25,7 @@ import {
   Submitter,
   type SubmitPoller,
   type SubmitterOptions,
-  unshown,
+  unseen,
 } from './submitter.ts';
 
 // The feature's migrations, named by their paths in the app, as main finds them.
@@ -99,6 +99,8 @@ interface Setup {
   turn?: 'held' | 'never';
   /** The comments your pending review holds as it's submitted, or why they can't be read. */
   holds?: string[] | Error;
+  /** Those of them Lo's threads show: every one, unless it says. */
+  listed?: string[];
   /** The comments Lo has added to it since it started. */
   added?: string[];
   /** The summaries kept on this computer, as the database keeps them through a restart. */
@@ -129,8 +131,8 @@ class Pressed extends Submitter {
     return super.submit(id, on, event, body, shown ?? this.#all);
   }
 
-  override approve(id: string, head: string, shown?: ShownComments, heard?: () => void) {
-    return super.approve(id, head, shown ?? this.#all, heard);
+  override approve(id: string, head: string, said?: number, heard?: () => void) {
+    return super.approve(id, head, said ?? this.#all.count, heard);
   }
 }
 
@@ -145,6 +147,7 @@ function setup({
   view = info(),
   turn,
   holds = holding((pending.kind === 'read' && pending.review?.comments.totalCount) || 0),
+  listed = holds instanceof Error ? [] : holds,
   added = [],
   kept = new Map(),
   pressed = pressedStore(),
@@ -179,6 +182,10 @@ function setup({
       details.closed
         ? undefined
         : { details: { id: 'PR_94', headRefOid: latest, author: { login: author } } },
+    cachedRead: () => {
+      const nodes = listed.map((each) => ({ id: each, state: 'PENDING' }));
+      return { value: { nodes: [{ comments: { nodes } }], missing: 0 }, fetchedAt: 0 };
+    },
     readOnce: (request: (from: typeof client) => Promise<unknown>) => request(client),
     readAfresh: (_pull: PullRef, { name }: { name: string }) => due.push(name),
     pendingReview: (_pull: PullRef, first?: unknown) => {
@@ -439,7 +446,7 @@ describe('submitting', () => {
     });
   });
 
-  test('a pending comment the dialog hadn’t shown stops the review, and is read again to be shown', async () => {
+  test('a pending comment the dialog hadn’t listed stops the review, and is read again to be shown', async () => {
     // As Lo last read it your pending review had one comment, and GitHub has four by now.
     const { made, sent, state, summary, due } = setup({
       pending: pendingOn(HEAD, 1),
@@ -448,16 +455,34 @@ describe('submitting', () => {
     const shown = { count: 1, ids: ['PRRC_1'] };
     await expect(made.submit('t1', HEAD, 'APPROVE', 'Fine', shown)).resolves.toEqual({
       kind: 'refused',
-      refusal: { kind: 'pendingUnseen', review: { id: 'PRR_1', commit: HEAD, comments: 4 } },
+      refusal: {
+        kind: 'pendingUnseen',
+        review: { id: 'PRR_1', commit: HEAD, comments: 4 },
+        unseen: 3,
+      },
     });
     expect(sent).toEqual([]);
     expect(state()).toBeNull();
     expect(summary()).toMatchObject({ text: 'Fine', sent: null });
     expect(due).toEqual([PENDING_REVIEW.name, REVIEW_THREADS.name]);
     // Approve and ship stops the same way.
-    await expect(made.approve('t1', HEAD, { count: 1, ids: [] })).resolves.toEqual({
+    await expect(made.approve('t1', HEAD, 1)).resolves.toEqual({
       kind: 'refused',
-      why: 'Your pending review has 4 comments now.',
+      why: 'Your pending review has 3 comments you haven’t seen.',
+    });
+    expect(sent).toEqual([]);
+  });
+
+  test('a pending comment that was counted and not listed stops it too, in the dialog and in approve and ship', async () => {
+    const { made, sent } = setup({ pending: pendingOn(HEAD), listed: ['PRRC_1'] });
+    // As many as GitHub has, however the count came to be that.
+    const shown = { count: 2, ids: ['PRRC_1'] };
+    await expect(made.submit('t1', HEAD, 'APPROVE', 'Fine', shown)).resolves.toMatchObject({
+      refusal: { kind: 'pendingUnseen', unseen: 1 },
+    });
+    await expect(made.approve('t1', HEAD, 2)).resolves.toEqual({
+      kind: 'refused',
+      why: 'Your pending review has 1 comment you haven’t seen.',
     });
     expect(sent).toEqual([]);
   });
@@ -824,16 +849,18 @@ test('a review is found by its pending review, or else by when it was submitted,
   ).toEqual({ event: null, on: HEAD });
 });
 
-test('a comment counted on screen but not listed yet stands for one of those held', () => {
+test('a comment is unseen unless it was listed or written here, whatever was counted', () => {
   const written = new Set(['PRRC_4']);
   const of = (held: string[], count: number, ids: string[] = []) =>
-    unshown(held, { count, ids }, written);
-  expect(of(holding(3), 3)).toBe(0);
-  expect(of(holding(3), 2, ['PRRC_1'])).toBe(1);
+    unseen(held, { count, ids }, written);
+  expect(of(holding(3), 3, holding(3))).toBe(0);
+  expect(of(holding(3), 3)).toBe(3);
+  expect(of(holding(2), 3, ['PRRC_1'])).toBe(1);
   expect(of(['PRRC_9'], 1, ['PRRC_1'])).toBe(1);
-  // One written here since may be among those counted.
-  expect(of(['PRRC_1', 'PRRC_4', 'PRRC_9'], 2, ['PRRC_1'])).toBe(1);
   expect(of(['PRRC_1', 'PRRC_4'], 1, ['PRRC_1'])).toBe(0);
+  expect(of(['PRRC_1', 'PRRC_4', 'PRRC_9'], 3, ['PRRC_1'])).toBe(1);
+  // More than were counted, though each is listed by now.
+  expect(of(holding(3), 2, holding(3))).toBe(1);
 });
 
 test('a closed tab’s summary never replaces one written since', () => {
