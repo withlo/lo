@@ -699,9 +699,9 @@ Each push to a PR's branch is a revision, numbered r1, r2 and so on, taken from 
 pushed commits and force-pushes. A revision's base is where its head branched off the base branch:
 for the latest, where GitHub's own diff starts, so both number the old side's lines alike.
 
-- **Picker.** Compare any two revisions. Two markers show where you left off: "your last review"
-  (the commit your latest review was made on) and "last seen here" (the newest revision on screen
-  when you last left the PR, saved on this computer only).
+- **Picker.** Compare any two revisions, each named by the first line of its commit. Two markers
+  show where you left off: "your last review" (the commit your latest review was made on) and "last
+  seen here" (the newest revision on screen when you last left the PR, saved on this computer only).
 - **Default.** A PR's tab opens on what it compared as Lo quit, unless there's a push since that you
   haven't seen, or Lo couldn't make that comparison twice in a row. Otherwise Lo compares the more
   recent of those two markers with the latest revision. With neither marker, it shows the full diff.

@@ -204,6 +204,9 @@ const UNAVAILABLE_FOLDER = 'lo-unavailable';
  */
 const REMOTE = 'lo';
 
+/** The most of a commit message's first line that's read, in characters. */
+const MAX_SUBJECT = 300;
+
 /** How many answers about two commits, such as where they meet, a repository keeps. */
 const RELATIONS_KEPT = 1000;
 
@@ -1052,6 +1055,26 @@ export class Repo {
     const output = await this.#git().arg('rev-list', '--parents', '--no-walk', oid, '--').run();
     // The commit, then its parents.
     return output.toString('utf8').trim().split(/\s+/).slice(1).map(parseOid);
+  }
+
+  /**
+   * The subject of each of `commits`' messages, its first line, by commit: none for one the clone
+   * lacks, or with no message. Never downloads anything.
+   */
+  async subjects(commits: readonly Oid[]): Promise<Map<Oid, string>> {
+    const present = await this.#commitsPresent(commits);
+    const here = commits.filter((_, index) => present[index]);
+    if (here.length === 0) return new Map();
+    const output = await this.#git()
+      .arg('rev-list', '--no-walk=unsorted', '--no-commit-header', '--format=%H %s', '--stdin')
+      .run(here.map((oid) => `${oid}\n`).join(''));
+    return new Map(
+      lines(output).flatMap((line): [Oid, string][] => {
+        const at = line.indexOf(' ');
+        const subject = line.slice(at + 1, at + 1 + MAX_SUBJECT).trim();
+        return subject === '' ? [] : [[parseOid(line.slice(0, at)), subject]];
+      }),
+    );
   }
 
   /**
