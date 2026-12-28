@@ -490,6 +490,10 @@ test('`⇥` stays in it, and `Esc` closes it with its words kept, focus back in 
 });
 
 test.each<[string, () => void]>([
+  [
+    'a press elsewhere',
+    () => void document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })),
+  ],
   ['another view', () => setViewsShown(TAB.id, ['timeline'])],
   ['another tab', () => showTabs({ tabs: [TAB, { ...TAB, id: 'other' }], active: 'other' })],
   ['another account', () => leaveBoxes(TAB.id)],
