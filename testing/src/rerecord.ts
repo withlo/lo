@@ -216,7 +216,7 @@ export interface AddRestOptions {
  * each cassette's others: the first answer, then the `304` to the same read asked again with the
  * first answer's ETag, as what replays them asks it again, so both are there to replay. A cassette
  * that holds the read already, but never asked it again, gets only the `304` to the ETag of the
- * last answer it holds. Each cassette gets its own requests to GitHub. Nothing else changes but
+ * last answer it holds, and a read of what isn't there gets only its `404`. Each cassette gets its own requests to GitHub. Nothing else changes but
  * `cassette.json`, which notes when the read was added. As {@link addAnswers} does, it keeps only
  * what the recorder keeps, and writes nothing unless every first answer came back `200` with an
  * ETag, every second `304`, and nothing holds a secret; it refuses a cassette that already holds
@@ -254,14 +254,16 @@ export async function addRestAnswers(options: AddRestOptions): Promise<Map<strin
     } else {
       first = await get(fetch, token, url, undefined);
       etag = first.response.headers['etag'];
-      if (first.response.status !== 200 || etag === undefined) {
+      const { status } = first.response;
+      if (status !== 404 && (status !== 200 || etag === undefined)) {
         throw new Error(
-          `${dir}: GitHub answered ${what} ${first.response.status}${etag === undefined ? ' without an ETag' : ''}`,
+          `${dir}: GitHub answered ${what} ${status}${etag === undefined ? ' without an ETag' : ''}`,
         );
       }
     }
-    const again = await get(fetch, token, url, etag);
-    if (again.response.status !== 304) {
+    // What isn't there has nothing to ask about again.
+    const again = first?.response.status === 404 ? undefined : await get(fetch, token, url, etag);
+    if (again && again.response.status !== 304) {
       throw new Error(
         `${dir}: GitHub answered ${what} with its ETag ${again.response.status}, not 304`,
       );
@@ -270,7 +272,7 @@ export async function addRestAnswers(options: AddRestOptions): Promise<Map<strin
       0,
       ...cassette.interactions.map(({ file }) => Number.parseInt(file, 10) || 0),
     );
-    const added = first ? [first, again] : [again];
+    const added = [first, again].filter((interaction) => interaction !== undefined);
     for (const [step, interaction] of added.entries()) {
       writes.push({
         path: join(dir, fileName(index + step + 1, interaction.request)),

@@ -335,6 +335,31 @@ test('adds only the 304 to a REST read a cassette holds but never asked again', 
   ).rejects.toThrow('holds GET');
 });
 
+test('adds only the 404 to a REST read of what isn’t there', async () => {
+  const dir = cassette();
+  let asked = 0;
+  const fetch: typeof globalThis.fetch = () => {
+    asked += 1;
+    return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }));
+  };
+  const counts = await addRestAnswers({
+    fetch,
+    token: FAKE_TOKEN,
+    path: RULES,
+    dirs: [dir],
+    at: 'now',
+  });
+  expect([asked, counts.get(dir)]).toEqual([1, 1]);
+  expect(readCassette(dir).interactions[2]?.interaction).toEqual({
+    request: { method: 'GET', url: `https://api.github.com${RULES}` },
+    response: {
+      status: 404,
+      headers: { 'content-type': 'application/json' },
+      body: { message: 'Not Found' },
+    },
+  });
+});
+
 test('adds no 304 to a REST read a cassette holds without an ETag', async () => {
   const dir = cassette();
   const read: Interaction = {
