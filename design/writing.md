@@ -198,22 +198,22 @@ command that writes a suggested change is “Suggest change”, and a suggested 
 The merge status is a verdict, then one detail: “Queued, 2nd · merges in about 12 min”. Each verdict
 has one wording.
 
-| Write                 | When                                                                                          |
-| --------------------- | --------------------------------------------------------------------------------------------- |
-| Checking…             | GitHub hasn’t answered yet. A merge pressed before it has: “Checking… then merges into main”. |
-| Ready to merge        | It can merge now.                                                                             |
-| Ready for merge queue | It can be added to the merge queue.                                                           |
-| Can’t merge yet       | Something is still to come: a review, running checks.                                         |
-| Can’t merge           | Something has to change first: conflicts, a failed check.                                     |
-| Auto-merge is on      | GitHub merges it once nothing blocks it.                                                      |
-| Queued                | It’s in the merge queue. With its place: “Queued, 2nd”.                                       |
-| Leaving merge queue   | It’s in the merge queue, and about to leave without merging.                                  |
-| Left merge queue      | It was in the merge queue, and is neither there nor merged.                                   |
-| Merging…              | A merge was sent, and GitHub hasn’t answered yet.                                             |
-| Not merged            | It was pressed and never sent, for the reason after it.                                       |
-| Couldn’t merge        | It was sent, and didn’t go, until the reader has seen why.                                    |
-| Merge not confirmed   | It was sent, and how it went isn’t known.                                                     |
-| Merged, Closed        | GitHub’s own words for its state.                                                             |
+| Write                 | When                                                                                                                                  |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Checking…             | GitHub hasn’t answered yet. A merge pressed before it has: “Checking… then merges into main”. A review: “Checking… then approves r5”. |
+| Ready to merge        | It can merge now.                                                                                                                     |
+| Ready for merge queue | It can be added to the merge queue.                                                                                                   |
+| Can’t merge yet       | Something is still to come: a review, running checks.                                                                                 |
+| Can’t merge           | Something has to change first: conflicts, a failed check.                                                                             |
+| Auto-merge is on      | GitHub merges it once nothing blocks it.                                                                                              |
+| Queued                | It’s in the merge queue. With its place: “Queued, 2nd”.                                                                               |
+| Leaving merge queue   | It’s in the merge queue, and about to leave without merging.                                                                          |
+| Left merge queue      | It was in the merge queue, and is neither there nor merged.                                                                           |
+| Merging…              | A merge was sent, and GitHub hasn’t answered yet.                                                                                     |
+| Not merged            | It was pressed and never sent, for the reason after it.                                                                               |
+| Couldn’t merge        | It was sent, and didn’t go, until the reader has seen why.                                                                            |
+| Merge not confirmed   | It was sent, and how it went isn’t known.                                                                                             |
+| Merged, Closed        | GitHub’s own words for its state.                                                                                                     |
 
 What the reader asks for is said as it will be, from the press: “Queued”, “Auto-merge is on”. What
 didn’t go has the verb of its own error: “Couldn’t add to merge queue”, “Couldn’t turn on

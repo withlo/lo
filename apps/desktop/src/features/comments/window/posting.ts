@@ -1,7 +1,8 @@
 // The pending review the reader submitted from a view. From the press its comments are posted, laid
 // over main's threads wherever they're drawn or counted, and nothing counts it as pending, until
 // main's threads and pending review say so themselves. What goes with it is settled once, at the
-// press: a comment sent since starts the next one. Once GitHub's answer, or what Lo found, names the
+// press: a comment sent since starts the next one. While it waits for one of them that Lo looks for,
+// they're pending as they were. Once GitHub's answer, or what Lo found, names the
 // review, its ID alone says which comments are in it. If it didn't go, it's lifted, and they show
 // what's on GitHub; and while nobody knows whether it did, too, until Lo looks again. In the window's
 // memory only, until the view's tab closes. Plain functions, tested alone.
@@ -15,10 +16,11 @@ export interface Submitted {
   /** The ID it was counted under at the press: one of Lo's while its first comment was on its way. */
   readonly id: string;
   /**
-   * It's on its way (`going`), or GitHub took it (`taken`); or, its answer lost, Lo looks whether it
-   * went (`checking`), or couldn't tell (`unknown`).
+   * It's on its way (`going`), or waits for a comment in it first (`waiting`), or GitHub took it
+   * (`taken`); or, its answer lost, Lo looks whether it went (`checking`), or couldn't tell
+   * (`unknown`).
    */
-  readonly stands: 'going' | 'checking' | 'unknown' | 'taken';
+  readonly stands: 'going' | 'waiting' | 'checking' | 'unknown' | 'taken';
   /** The ID of the review it became, once GitHub's answer, or what Lo found, names it. */
   readonly made?: string | undefined;
 }
@@ -52,12 +54,17 @@ export function postingOf(
   was: Posting | undefined,
   rows: readonly ThreadRow[],
 ): Posting {
-  const again = now.stands === 'going' && was?.stands !== 'going';
+  const again = goesYet(now.stands) && !goesYet(was?.stands);
   const kept = was && !again && was.pressed === now.id ? was : pressedAs(view, now, rows);
   const id = now.made ?? kept.id;
   const made = kept.made || now.made !== undefined;
   if (kept.stands === now.stands && kept.made === made && kept.id === id) return kept;
   return namedBy({ ...kept, id, made, stands: now.stands }, rows);
+}
+
+/** Whether a review that `stands` so has been pressed and has no answer yet. */
+function goesYet(stands: Submitted['stands'] | undefined): boolean {
+  return stands === 'going' || stands === 'waiting';
 }
 
 /** View `view`'s pending review as it's submitted, with the comments that go with it. */
@@ -82,9 +89,9 @@ export function namedBy(now: Posting, rows: readonly ThreadRow[]): Posting {
   return id ? { ...now, id } : now;
 }
 
-/** `now`, if its comments are posted: not while nobody knows whether it went. */
+/** `now`, if its comments are posted: not while it waits, or nobody knows whether it went. */
 export function postedNow(now: Posting | undefined): Posting | undefined {
-  return now?.stands === 'unknown' ? undefined : now;
+  return now?.stands === 'waiting' || now?.stands === 'unknown' ? undefined : now;
 }
 
 /** Whether reviews `a` and `b` post the same comments. */

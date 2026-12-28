@@ -442,6 +442,9 @@ describe('a box’s notes', () => {
       'rozed-bot can’t unresolve this thread',
     );
     expect(actText({ kind: 'changed' }, 'delete')).toBe('This comment was edited elsewhere');
+    expect(actText({ kind: 'posted' }, 'delete')).toBe('It was posted with your review');
+    expect(actText({ kind: 'replied' }, 'delete')).toBe('It has a reply now');
+    expect(actText({ kind: 'alone' }, 'delete')).toBe('The rest of its thread was deleted');
     expect(actText({ kind: 'paused', until: Date.now() + 60_000 }, 'resolve')).toMatch(
       /^GitHub’s rate limit resets at [^.]+$/,
     );

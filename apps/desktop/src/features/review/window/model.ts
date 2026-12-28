@@ -15,6 +15,7 @@ import {
   CANT_READ,
   CATCHES_UP,
   holdsUnseen,
+  howComments,
   IN_A_LAYER,
   LATE,
   SIGN_IN,
@@ -340,6 +341,8 @@ export function reasonOf(
       return SUMMARY_UNSEEN;
     case 'uploading':
       return UPLOADING;
+    case 'comments':
+      return howComments(refusal.why, refusal.count);
     case 'quit':
       return QUIT;
     case 'late':
@@ -479,9 +482,10 @@ export function stepOf(input: StepInput, label: (head: string) => string, now = 
       problem: { title, reason: NO_ANSWER },
     };
   }
-  // On its way, its text is held as it is.
-  if (sent?.stage === 'going' || state === 'sending') {
-    return { ...submits, busy: true, takes: false, working: WORKING[sent?.event ?? event] };
+  // On its way, or waiting to be, its text is held as it is.
+  if (sent?.stage === 'going' || state === 'sending' || state === 'waiting') {
+    const working = state === 'waiting' ? CHECKING : WORKING[sent?.event ?? event];
+    return { ...submits, busy: true, takes: false, working };
   }
   const problem = lastProblem(sent, state, label, now);
   if (subject === undefined) return { ...submits, off: READING, problem };
@@ -523,10 +527,11 @@ function couldntOn({ event, on }: Sent, label: (head: string) => string): string
 /** How your review stands, as the header says it, in place of what approves. */
 export interface Standing {
   /**
-   * `yours`: GitHub has it, or, while it's `going`, will as far as Lo knows; `failed`: it didn't
-   * go; `unknown`: it may have, and, while it's `going`, Lo looks.
+   * `yours`: GitHub has it, or, while it's `going`, will as far as Lo knows; `waiting`: it goes once
+   * Lo has found a comment in it; `failed`: it didn't go; `unknown`: it may have, and, while it's
+   * `going`, Lo looks.
    */
-  readonly kind: 'yours' | 'failed' | 'unknown';
+  readonly kind: 'yours' | 'waiting' | 'failed' | 'unknown';
   readonly event: ReviewEventRow | undefined;
   readonly going: boolean;
   readonly text: string;
@@ -537,6 +542,13 @@ const DID: Readonly<Record<ReviewEventRow, string>> = {
   COMMENT: 'You commented on',
   APPROVE: 'You approved',
   REQUEST_CHANGES: 'You requested changes on',
+};
+
+/** What each verdict does once what it waits for is known: "Checking… then approves r5". */
+const THEN: Readonly<Record<ReviewEventRow, string>> = {
+  COMMENT: 'then comments on',
+  APPROVE: 'then approves',
+  REQUEST_CHANGES: 'then requests changes on',
 };
 
 /** What each verdict didn't do. */
@@ -602,6 +614,10 @@ export function standingOf(
     going,
     text: `${DID[event]} ${label(head)}`,
   });
+  if (sent?.stage === 'going' && state === 'waiting') {
+    const text = `${CHECKING} ${THEN[sent.event]} ${label(sent.on)}`;
+    return { kind: 'waiting', event: sent.event, going: true, text };
+  }
   if (sent?.stage === 'going') return did(sent.event, sent.on, true);
   const settled = read !== undefined && read.readAt > (sent?.at ?? 0) + CATCHES_UP;
   if (sent?.stage === 'done' && sent.on === on && !settled) return did(sent.event, sent.on, false);
@@ -618,9 +634,9 @@ export function pausedUntil(until: number | null | undefined, now: number): numb
   return until != null && until > now ? until : undefined;
 }
 
-/** Whether a review can't be sent now, as submitting stands: it's sent, or may be on GitHub. */
+/** Whether a review can't be sent now, as submitting stands: one goes, or may be on GitHub. */
 export function held(state: Submitting | null): boolean {
-  return state === 'sending' || state === 'checking' || state === 'unknown';
+  return state !== null && state !== 'notSubmitted';
 }
 
 /** What a review submitted did, as its toast says it, where its header isn't on screen: "Approved #4821". */

@@ -153,6 +153,31 @@ test('on its way, the button says so by its verdict, and a press does nothing mo
   });
 });
 
+test('while it waits for a comment in it, the button is at work and a press does nothing', () => {
+  const step = stepOf(input({ sent: sent('APPROVE'), state: 'waiting' }), label);
+  expect(step).toMatchObject({ busy: true, takes: false, working: 'Checking…', off: undefined });
+  expect(step.problem).toBeUndefined();
+});
+
+test.each([
+  ['unsent', 1, '1 comment wasn’t sent.'],
+  ['unsent', 2, '2 comments weren’t sent.'],
+  ['unconfirmed', 1, '1 comment isn’t confirmed.'],
+  ['unconfirmed', 2, '2 comments aren’t confirmed.'],
+  ['checking', 1, '1 comment isn’t confirmed yet.'],
+  ['unsaved', 1, '1 edit wasn’t saved.'],
+  ['unsaved', 2, '2 edits weren’t saved.'],
+  ['undeleted', 1, '1 comment you deleted is still in your pending review.'],
+  ['undeleted', 2, '2 comments you deleted are still in your pending review.'],
+  ['deleted', 1, 'You deleted a comment in it.'],
+  ['changed', 2, 'You changed a comment in it.'],
+] as const)('a review with comments that are %s, %i of them, says so', (why, count, reason) => {
+  const refusal = { kind: 'comments', why, count } as const;
+  const failed = sent('APPROVE', { stage: 'failed', refusal });
+  const { problem } = stepOf(input({ sent: failed }), label);
+  expect(problem).toEqual({ title: 'Couldn’t approve r3', reason });
+});
+
 test('what went wrong shows until the next review goes, and the button still submits', () => {
   const failed = (refusal: Sent['refusal']) =>
     stepOf(input({ sent: sent('APPROVE', { stage: 'failed', refusal }) }), label);
@@ -245,6 +270,19 @@ test('the header says your review from the press, then as GitHub has it', () => 
     text: 'You requested changes on r3',
     going: true,
   });
+  // One that waits for a comment in it is nobody's yet.
+  expect(says({ sent: sent('APPROVE'), state: 'waiting' })).toEqual({
+    kind: 'waiting',
+    event: 'APPROVE',
+    going: true,
+    text: 'Checking… then approves r3',
+  });
+  expect(says({ sent: sent('COMMENT'), state: 'waiting' })?.text).toBe(
+    'Checking… then comments on r3',
+  );
+  expect(says({ sent: sent('REQUEST_CHANGES'), state: 'waiting' })?.text).toBe(
+    'Checking… then requests changes on r3',
+  );
   // GitHub took it, and the merge status read just before or just after doesn't show it yet.
   const done = sent('APPROVE', { stage: 'done', at });
   expect(says({ sent: done, read: read(null, R3, at + 1_000) })?.text).toBe('You approved r3');

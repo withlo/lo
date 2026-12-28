@@ -1224,11 +1224,11 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
 - **Never a blind resend.** When GitHub's answer never came, nobody knows whether the comment
   posted, and sending it again could post it twice. Its card says "Checking…" where its time will be
   while Lo looks for it, and a thread that's only that comment says no state but "Pending", where
-  that's known. If Lo can't tell, its box opens again, saying "Comment not confirmed", and offers
-  "Check again", which only looks. Its buttons are dimmed with "Check again first" until Lo knows:
-  found, the card takes the box's place; not found, the box's action sends it again. An edit and a
-  resolve follow the same rule: a card's "Resolve not confirmed" offers "Check again", and "Try
-  again" only once Lo has read that the thread isn't resolved.
+  that's known. If three looks can't tell, its box opens again, saying "Comment not confirmed", and
+  offers "Check again", which only looks. Its buttons are dimmed with "Check again first" until Lo
+  knows: found, the card takes the box's place; not found, the box's action sends it again. An edit
+  and a resolve follow the same rule: a card's "Resolve not confirmed" offers "Check again", and
+  "Try again" only once Lo has read that the thread isn't resolved.
 - **A change shows as done.** A resolve, an unresolve or a delete shows from the frame after the
   press, wherever its thread is drawn or counted: the card is resolved and folds, or the comment is
   gone, and its thread with it when that was its only one. After 300 ms a small ring takes the place
