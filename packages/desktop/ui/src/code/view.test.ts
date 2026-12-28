@@ -512,7 +512,7 @@ describe('jumps', () => {
     shown.jump('change', 1, 'a');
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 5));
     onScreen(['b 1']);
-    onTestFinished(() => vi.restoreAllMocks());
+    onTestFinished(() => void vi.restoreAllMocks());
     shown.reveal(onLine('b', 'new', 1));
     shown.jump('change', 1, 'a');
     expect(shown.probe.cursor()?.at).toMatchObject(onHeader('c', 'new'));
@@ -3962,7 +3962,7 @@ describe('the inline layout', () => {
     [480, 'split', 470, 'inline'],
   ] as const)(
     'comes once while an edge is dragged back and forth over %i px, %s where two sides are tight, and let go at %i px, is %s',
-    (at, tight, last, layout) => {
+    (least, tight, last, layout) => {
       const sizes = observers();
       const shown = open(events(), { tight });
       setWidth(sizes, 1000);
@@ -3977,10 +3977,12 @@ describe('the inline layout', () => {
         onEnd() {},
         onCancel() {},
       });
-      const drawn = [at + 1, at - 1, at, at - 2, at + 1, at + 80, last].map((x) => {
-        edge.dispatchEvent(pointer('pointermove', x));
-        return shown.probe.layout;
-      });
+      const drawn = [least + 1, least - 1, least, least - 2, least + 1, least + 80, last].map(
+        (x) => {
+          edge.dispatchEvent(pointer('pointermove', x));
+          return shown.probe.layout;
+        },
+      );
       expect(drawn).toEqual(['split', ...Array.from({ length: 6 }, () => 'inline')]);
       edge.dispatchEvent(pointer('pointerup', last));
       expect(shown.probe.layout).toBe(layout);
