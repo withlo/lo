@@ -18,7 +18,7 @@ import {
   useUploads as uploadsOf,
 } from './Attached.tsx';
 import type { BoxUploads } from './Attached.tsx';
-import { aheadOfRows, boxOpen, leavingFrom as leaving, takeOffer } from './boxes.ts';
+import { aheadOfRows, boxFocused, boxOpen, leavingFrom as leaving, takeOffer } from './boxes.ts';
 import { boxKeys as keysOf, type BoxKey } from './boxkeys.ts';
 import {
   editOnPull,
@@ -105,6 +105,11 @@ export function leavingFrom(view: string): Promise<unknown> | undefined {
  */
 export function writingIn(view: string): boolean {
   return boxOpen(view);
+}
+
+/** Whether focus is in a comment box of view `view`, its text or a button of it. */
+export function typingIn(view: string): boolean {
+  return boxFocused(view);
 }
 
 /**

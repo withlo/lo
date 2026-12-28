@@ -69,6 +69,7 @@ import {
 import { MiddleViewOf, Placeholder, useAllWaiting, useWaiting } from './Placeholder.tsx';
 import { LeftPanel, RightPanel, ViewsRow, type Sheet } from './Row.tsx';
 import { BesideToggle, LeftToggle, RightToggle } from './Toggles.tsx';
+import { useTakesStart } from './start.ts';
 import { ViewSwitch } from './ViewSwitch.tsx';
 
 /**
@@ -150,6 +151,7 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
   const view = usePull(tab.id);
   const local = useLocalCopy(tab.id);
   const connection = useHeaderConnection(tab, view);
+  useTakesStart(tab.id, view?.moved === true);
   // A pull request the tab can't show takes the middle's place, with why, over what's drawn.
   const failed = blocked(view);
   const kept = useTabPanels(tab.id);

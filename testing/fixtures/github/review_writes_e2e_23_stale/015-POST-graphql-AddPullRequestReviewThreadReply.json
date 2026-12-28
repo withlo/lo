@@ -4,20 +4,20 @@
     "url": "https://api.github.com/graphql",
     "operation": "AddPullRequestReviewThreadReply",
     "variables": {
-      "pullRequestReviewThreadId": "PRRT_kwDOVleUfc68p_ym",
+      "pullRequestReviewThreadId": "PRRT_kwDOVleUfc7JZ1Hr",
       "body": "Fixture E11: a reply to a thread deleted since."
     },
-    "query_sha256": "97014655e17706c750cecd7cfe27c306828f75b5c3e3285520aa2aebadac5136"
+    "query_sha256": "f8a0490d6385d479a8f5f082d032ee314b5e5108c8d0a5a2ed56dccc21850646"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4938",
-      "x-ratelimit-reset": "1795760687",
+      "x-ratelimit-remaining": "4895",
+      "x-ratelimit-reset": "1798416780",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "62"
+      "x-ratelimit-used": "105"
     },
     "body": {
       "data": {
@@ -35,7 +35,7 @@
               "column": 3
             }
           ],
-          "message": "Could not resolve to a node with the global id of 'PRRT_kwDOVleUfc68p_ym'."
+          "message": "Could not resolve to a node with the global id of 'PRRT_kwDOVleUfc7JZ1Hr'."
         }
       ]
     }

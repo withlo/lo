@@ -8,7 +8,7 @@
 
 import { readFileSync } from 'node:fs';
 
-import { Replay, ReplayError, type SeenRequest } from '@lo/testing';
+import { cassette as recorded, Replay, ReplayError, type SeenRequest } from '@lo/testing';
 import { MERGE_PULLS } from '@lo/testing/git';
 import { expect, it } from 'vitest';
 
@@ -85,7 +85,9 @@ const DELETE: SeenRequest = {
         'utf8',
       ),
       operationName: 'DeleteIssueComment',
-      variables: { id: 'IC_kwDOVleUfc8AAAABmZVUog' },
+      variables: recorded('app_comments_box')
+        .interactions.map(({ interaction }) => interaction.request)
+        .find(({ operation }) => operation === 'DeleteIssueComment')?.variables,
     }),
   ),
 };

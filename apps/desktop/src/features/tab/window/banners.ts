@@ -520,6 +520,9 @@ function fetchReason(
   }
 }
 
+/** What the tab's banner says once the base branch changed and the diff starts elsewhere for it. */
+const BASE_CHANGED = 'The base branch changed';
+
 /** A revision as the tab's banner names it: its head, its number, and who pushed it. */
 export interface Pushed {
   readonly head: string;
@@ -536,21 +539,35 @@ export function pushedIn(
 }
 
 /**
- * The tab's own banners, for a change to its pull request: a newer push than the one on screen,
- * until it's shown or the reader dismisses it. `dismissed` is the newer push the reader dismissed.
- * Where `revisions` name the push and who pushed it, the banner does too: "ravi-k pushed r5", with
- * "Show r5". Otherwise it says the revision shown is out of date, and "Show latest" where it has no
- * number either.
+ * What a tab offers in place of the diff on screen, by its commit: the newer push, or, while there's
+ * none, where the diff starts now that its base branch changed.
+ */
+export function newestOf(view: PullView | undefined): string | null {
+  return view?.newer ?? view?.newStart ?? null;
+}
+
+/**
+ * The tab's own banners, for a change to its pull request: a newer push than the one on screen, or
+ * its base branch, once its diff starts elsewhere for it, until it's shown or the reader dismisses
+ * it. `dismissed` is the one the reader dismissed, by its commit. Where `revisions` name the push and
+ * who pushed it, the banner does too: "ravi-k pushed r5", with "Show r5". Otherwise it says the
+ * revision shown is out of date, and "Show latest" where it has no number either.
  */
 export function bannersFor(
   view: PullView | undefined,
   dismissed?: string | null,
   revisions?: readonly Pushed[],
 ): BannerSpec[] {
-  const newer = view?.newer;
-  if (!newer || !view.shown || newer === dismissed) return [];
-  const pushed = pushedIn(newer, revisions);
+  if (!view?.shown) return [];
+  const { newer, newStart } = view;
   const reload: BannerDo = { kind: 'reload' };
+  const latest = { label: 'Show latest', do: reload };
+  if (newer === null) {
+    if (newStart === undefined || newStart === dismissed) return [];
+    return [{ id: 'newer', tone: 'info', title: BASE_CHANGED, actions: [latest] }];
+  }
+  if (newer === dismissed) return [];
+  const pushed = pushedIn(newer, revisions);
   const number = pushed?.number ?? null;
   const pusher = pushed?.pusher ?? null;
   if (number !== null && pusher !== null) {
@@ -568,7 +585,7 @@ export function bannersFor(
       id: 'newer',
       tone: 'info',
       title: 'This revision is out of date',
-      actions: [{ label: number === null ? 'Show latest' : `Show r${number}`, do: reload }],
+      actions: [number === null ? latest : { label: `Show r${number}`, do: reload }],
     },
   ];
 }

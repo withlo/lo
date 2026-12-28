@@ -1,13 +1,22 @@
-// How the window words a pull request in a merge queue: the merge panel's line for one queued, or
-// ready to join a queue, with what's ahead; the panel's row once it's leaving, and once it left;
-// and the banner that says it left. Text from GitHub, such as check names and
-// logins, is drawn as text without the characters that turn text around, which the components take
-// out. Nothing here draws.
+// How the window words a pull request in a merge queue: the merge panel's line for one queued, and for
+// one ready to join a queue, with what's ahead; the panel's row once it's leaving, and once it left;
+// and the banner that says it left. Text from GitHub, such as check names and logins, is drawn as
+// text without the characters that turn text around, which the components take out. Nothing here
+// draws.
 
 import { about } from '@lo/ui';
 
-import type { Ahead, InQueue, LeftQueue, MergeState } from '../contract.ts';
-import { counted, listed, ordinal, rowsOf, type PanelHead, type Row, type Who } from './words.ts';
+import type { Ahead, InQueue, LeftQueue, MergeState, Method } from '../contract.ts';
+import {
+  counted,
+  listed,
+  ordinal,
+  queueLine,
+  rowsOf,
+  type PanelHead,
+  type Row,
+  type Who,
+} from './words.ts';
 
 /**
  * What's ahead in the merge queue of the branch a pull request would join, as the merge panel read
@@ -32,55 +41,56 @@ export function aheadWords(ahead: Ahead): string | undefined {
 }
 
 /**
- * The merge panel's head for a pull request in a merge queue, or ready to join one, from `head`,
- * the head for `state` alone: where it is in the queue as Lo last read it (`queue`), or what's
- * ahead of it, as the panel read it as it opened (`ahead`).
+ * What stands where the method control would for a pull request ready to join a merge queue: its
+ * method, which the queue's settings choose, and what's `ahead`, as the panel read it as it opened.
+ */
+export function joinLine(method: Method | null, ahead: AheadRead): string {
+  const line = queueLine(method);
+  switch (ahead.kind) {
+    case 'read': {
+      const words = aheadWords(ahead.ahead);
+      return words === undefined ? line : `${line} · ${words}`;
+    }
+    case 'failed':
+      return `${line} · place not known`;
+    case 'none':
+    case 'reading':
+      return line;
+    default:
+      ahead satisfies never;
+      return line;
+  }
+}
+
+/**
+ * The merge panel's head for a pull request in a merge queue, from `head`, the head for `state`
+ * alone: where it is in the queue as Lo last read it (`queue`).
  */
 export function queueHead(
   head: PanelHead,
   state: MergeState,
   queue: InQueue | undefined,
-  ahead: AheadRead,
 ): PanelHead {
-  if (state.verdict === 'queued') {
-    const place = queue?.place;
-    if (place?.kind === 'unlisted' && !place.partial) {
-      return {
-        kind: 'waiting',
-        verdict: 'Left merge queue',
-        before: undefined,
-        branch: undefined,
-        after: 'Checking…',
-      };
-    }
-    const position = place?.kind === 'listed' ? place.position : state.position;
-    const removal = place?.kind === 'listed' && place.state === 'UNMERGEABLE';
+  if (state.verdict !== 'queued') return head;
+  const place = queue?.place;
+  if (place?.kind === 'unlisted' && !place.partial) {
     return {
-      kind: removal ? 'blocked' : 'queued',
-      verdict: removal ? 'Leaving merge queue' : 'Queued',
-      before: 'In the merge queue for',
-      branch: state.base,
-      after: position === null ? undefined : `· ${ordinal(position)}`,
+      kind: 'waiting',
+      verdict: 'Left merge queue',
+      before: undefined,
+      branch: undefined,
+      after: 'Checking…',
     };
   }
-  if (state.verdict === 'ready' && state.action.kind === 'enqueue') {
-    const before = head.after ?? '';
-    switch (ahead.kind) {
-      case 'read': {
-        const words = aheadWords(ahead.ahead);
-        return words === undefined ? head : { ...head, after: `${before} · ${words}` };
-      }
-      case 'failed':
-        return { ...head, after: `${before} · place not known` };
-      case 'none':
-      case 'reading':
-        return head;
-      default:
-        ahead satisfies never;
-        return head;
-    }
-  }
-  return head;
+  const position = place?.kind === 'listed' ? place.position : state.position;
+  const removal = place?.kind === 'listed' && place.state === 'UNMERGEABLE';
+  return {
+    kind: removal ? 'blocked' : 'queued',
+    verdict: removal ? 'Leaving merge queue' : 'Queued',
+    before: 'In the merge queue for',
+    branch: state.base,
+    after: position === null ? undefined : `· ${ordinal(position)}`,
+  };
 }
 
 /**

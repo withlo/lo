@@ -8,6 +8,9 @@ import {
   joinNewestPage,
   READ_IN_FULL_EVERY,
   timelineAround,
+  withChanged,
+  withItem,
+  withoutItem,
   type Actor,
   type ForcePushedBranch,
   type PullRequestTimeline,
@@ -283,6 +286,35 @@ test('a timeline read around a write has the comment it changed as it was known'
   expect(timelineAround(read, known, new Set())).toEqual(read);
   // Gone from what was read, it's gone.
   expect(timelineAround(timeline([], 0, 0), known, new Set(['IC_1'])).items).toEqual([]);
+});
+
+test('a comment a write answered with is last, once, until a page brings it with its cursor', () => {
+  const known = timeline(plain(['a', 'b']), 0, 2);
+  const posted = withItem(known, comment('Hi'));
+  expect(posted.items.map((entry) => entry.item)).toEqual([other(), other(), comment('Hi')]);
+  expect(withItem(posted, comment('Hi'))).toBe(posted);
+
+  const read: Items = [
+    ['b', other()],
+    ['c', comment('Hi')],
+  ];
+  const joined = joinNewestPage(posted, page(read, 3, 1), 100);
+  expect(cursors(joined)).toEqual(['a', 'b', 'c']);
+  // Laid over it once more, as over a read that started before the answer, it's there already.
+  expect(joined && withItem(joined, comment('Hi'))).toBe(joined);
+
+  const edited = joined && withChanged(joined, comment('Hello'));
+  expect(edited?.items[2]).toEqual({ cursor: 'c', item: comment('Hello') });
+  expect(withChanged(known, comment('Hello'))).toBe(known);
+  expect(joined && cursors(withoutItem(joined, 'IC_1'))).toEqual(['a', 'b']);
+});
+
+test('a review submitted is in the timeline beside what was held of it while it was pending', () => {
+  const submitted = review('PRR_1');
+  const pending = structuredClone(submitted);
+  if (pending.kind === 'review') pending.review.state = 'PENDING';
+  const posted = withItem(timeline([['a', pending]], 0, 1), submitted);
+  expect(posted.items.map((entry) => entry.item)).toEqual([pending, submitted]);
 });
 
 test('a page is read before its first item with a later time', () => {

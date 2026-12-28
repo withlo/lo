@@ -38,12 +38,13 @@ import {
   withConflicts,
 } from './compare.ts';
 import {
+  type ChangedEntry,
   type ChangedFile,
   changedPath,
+  entryBlobs,
   type FileVersion,
+  parseChangedEntries,
   parseChanges,
-  parseRawRecords,
-  rawDiffBlobs,
 } from './diff.ts';
 import type { ProxySource } from './cache.ts';
 import { checkoutGitDir } from './cleanup.ts';
@@ -52,8 +53,9 @@ import { type FetchFailure, GitError } from './errors.ts';
 import { type Fetching, failureMessage, type GitCommand, type Runner } from './git.ts';
 import type { FetchLimits } from './limits.ts';
 import type { CloneLock, Release } from './lock.ts';
-import type { ObjectReader } from './objects.ts';
+import type { ObjectInfo, ObjectReader } from './objects.ts';
 import { type Oid, oidFromOutput, parseOid } from './oid.ts';
+import { Once } from './once.ts';
 import {
   type FilePatch,
   lineCount,
@@ -202,6 +204,12 @@ const UNAVAILABLE_FOLDER = 'lo-unavailable';
  */
 const REMOTE = 'lo';
 
+/** How many answers about two commits, such as where they meet, a repository keeps. */
+const RELATIONS_KEPT = 1000;
+
+/** How many comparisons a repository keeps: a pull request's, and a few between its revisions. */
+const COMPARISONS_KEPT = 4;
+
 /** Which of a pull request's commits a fetch by ID pins. */
 type Pins = 'revisions' | 'revisionBases';
 
@@ -223,6 +231,16 @@ export class Repo {
   readonly #reader: ObjectReader;
   readonly #replays: Set<Oid>;
   readonly #checkouts: string;
+  /** Where two commits meet, and whether one holds another: neither ever changes. */
+  readonly #meets = new Once<Oid | undefined>(RELATIONS_KEPT);
+  readonly #holds = new Once<boolean>(RELATIONS_KEPT);
+  /** Each tree being listed, shared by everyone who asks for it meanwhile. */
+  readonly #listings = new Once<TreeEntry[]>(Infinity, () => false);
+  /** The comparisons made with the usual limits, but one refused, which may fit when asked again. */
+  readonly #comparisons = new Once<Comparison | ComparisonRefused>(
+    COMPARISONS_KEPT,
+    (compared) => !('refused' in compared),
+  );
   /** Whether a fetch made the clone, the first to bring anything into it. */
   #madeClone = false;
 
@@ -298,8 +316,8 @@ export class Repo {
         });
         baseSource = 'api';
       }
-      const pullHead = await this.#resolve(head);
-      const baseTip = await this.#resolve(base);
+      const pullHead = await this.#commit(head);
+      const baseTip = await this.#commit(base);
       await this.#pin([
         [revisionRef(number, pullHead), pullHead],
         [baseRef(number, baseTip), baseTip],
@@ -329,6 +347,21 @@ export class Repo {
   }
 
   /**
+   * Whether the clone has all {@link Repo.fetchPull} would bring for `pull`, as GitHub's API
+   * describes it, so there's nothing to fetch: its head, pinned as one of its revisions, its base
+   * commit, and a tip of its base branch from a fetch before, which stands in for a base commit the
+   * clone can't get. Never when `pull` doesn't say which head or base GitHub has. It waits for
+   * nothing else on the clone.
+   */
+  async hasPull(pull: PullRequestRefs): Promise<boolean> {
+    const { number, head, base, baseBranch } = pull;
+    checkNumber(number);
+    if (head === undefined || base === undefined) return false;
+    const needs = [revisionRef(number, head), branchBaseRef(number, baseBranch), base];
+    return (await this.#commitsPresent(needs)).every(Boolean);
+  }
+
+  /**
    * Makes sure commit `oid` is in the clone, fetching it by ID if it isn't, and pins it. For a
    * revision Lo knows from GitHub's API but never fetched. Fails as `unavailable` when GitHub no
    * longer has it.
@@ -341,10 +374,15 @@ export class Repo {
   /**
    * Makes sure every head in `heads` is in the clone and pins each as one of pull request
    * `number`'s revisions. Those the clone lacks are fetched by ID in one fetch. Returns the ones
-   * GitHub no longer has, which are left out and remembered, so they're never asked for again.
+   * GitHub no longer has, which are left out and remembered, so they're never asked for again. With
+   * every one pinned already, it waits for nothing else on the clone.
    */
   async fetchCommits(number: number, heads: readonly Oid[]): Promise<Oid[]> {
     checkNumber(number);
+    if (!this.offline) {
+      const pinned = await this.#commitsPresent(heads.map((head) => revisionRef(number, head)));
+      if (pinned.every(Boolean)) return [];
+    }
     return this.#locked(`fetching pull request #${number}’s revisions`, () =>
       this.#fetchPinned(number, heads, 'revisions'),
     );
@@ -357,9 +395,14 @@ export class Repo {
    */
   async fetchRevisionBases(number: number, tips: readonly Oid[]): Promise<Oid[]> {
     checkNumber(number);
+    const prefix = pullRef(number, 'revision-bases/');
+    if (!this.offline) {
+      const pinned = await this.#refs(prefix);
+      const kept = pinned.every((oid) => tips.includes(oid));
+      if (kept && tips.every((tip) => pinned.includes(tip))) return [];
+    }
     return this.#locked(`fetching the bases of pull request #${number}’s revisions`, async () => {
       const lost = await this.#fetchPinned(number, tips, 'revisionBases');
-      const prefix = pullRef(number, 'revision-bases/');
       const pinned = await this.#refs(prefix);
       const stale = pinned.filter((oid) => !tips.includes(oid));
       if (stale.length > 0) {
@@ -390,7 +433,7 @@ export class Repo {
   /** Whether `base` was ever fetched as the tip of pull request `number`'s base branch. */
   async hasBase(number: number, base: Oid): Promise<boolean> {
     checkNumber(number);
-    return (await this.#refs(baseRef(number, base)))[0] === base;
+    return (await this.#reader.info(baseRef(number, base)))?.oid === base;
   }
 
   /**
@@ -399,7 +442,7 @@ export class Repo {
    */
   async branchBase(number: number, branch: string): Promise<Oid | undefined> {
     checkNumber(number);
-    return (await this.#refs(branchBaseRef(number, branch)))[0];
+    return (await this.#reader.info(branchBaseRef(number, branch)))?.oid;
   }
 
   /**
@@ -423,39 +466,40 @@ export class Repo {
   }
 
   /** The best common ancestor of `a` and `b`, or `undefined` when they share no history. */
-  async mergeBase(a: Oid, b: Oid): Promise<Oid | undefined> {
-    const command = this.#git().arg('merge-base', a, b);
-    const finished = await command.finish();
-    if (finished.code === 0) return oidFromOutput(finished.stdout);
-    if (finished.code === 1 && finished.stderr.trim() === '') return undefined;
-    throw GitError.fromGit(command.display, failureMessage(finished));
+  mergeBase(a: Oid, b: Oid): Promise<Oid | undefined> {
+    return this.#meets.get(`${a} ${b}`, async () => {
+      const command = this.#git().arg('merge-base', a, b);
+      const finished = await command.finish();
+      if (finished.code === 0) return oidFromOutput(finished.stdout);
+      if (finished.code === 1 && finished.stderr.trim() === '') return undefined;
+      throw GitError.fromGit(command.display, failureMessage(finished));
+    });
   }
 
   /** Whether `ancestor` is `descendant` or one of its ancestors. */
   async isAncestor(ancestor: Oid, descendant: Oid): Promise<boolean> {
-    const command = this.#git().arg('merge-base', '--is-ancestor', ancestor, descendant);
-    const finished = await command.finish();
-    if (finished.code === 0) return true;
-    if (finished.code === 1 && finished.stderr.trim() === '') return false;
-    throw GitError.fromGit(command.display, failureMessage(finished));
+    if (ancestor === descendant) return true;
+    return this.#holds.get(`${ancestor} ${descendant}`, async () => {
+      const command = this.#git().arg('merge-base', '--is-ancestor', ancestor, descendant);
+      const finished = await command.finish();
+      if (finished.code === 0) return true;
+      if (finished.code === 1 && finished.stderr.trim() === '') return false;
+      throw GitError.fromGit(command.display, failureMessage(finished));
+    });
   }
 
   /** Which of `oids` the clone lacks. Never downloads anything. */
   async missingObjects(oids: readonly Oid[]): Promise<Oid[]> {
-    if (oids.length === 0) return [];
-    const output = await this.#git()
-      .arg('cat-file', '--batch-check=%(objectname)')
-      .run(oids.map((oid) => `${oid}\n`).join(''));
-    return lines(output)
-      .filter((line) => line.endsWith(' missing'))
-      .map((line) => parseOid(line.slice(0, -' missing'.length)));
+    const infos = await this.#reader.infos(oids);
+    return oids.filter((_, index) => infos[index] === undefined);
   }
 
   /**
    * Downloads the objects in `oids` the clone lacks, such as the files a diff shows, by ID:
    * {@link OBJECTS_PER_FETCH} at a time, one fetch each, each stopped once it brings more than
    * `maxBytes`, or once `signal` aborts. Each fetch tells `received` how many bytes it brought,
-   * stopped or not, as its byte cap counts them. Returns the ones still missing.
+   * stopped or not, as its byte cap counts them. Returns the ones still missing. With none missing,
+   * it waits for nothing else on the clone.
    */
   async download(
     oids: readonly Oid[],
@@ -467,10 +511,13 @@ export class Repo {
     } = {},
   ): Promise<Oid[]> {
     const { maxBytes, signal, received } = options;
+    const lacking = await this.missingObjects(unique(oids));
+    if (lacking.length === 0) return [];
     return this.#locked(
       `downloading ${what}`,
       async () => {
-        const missing = await this.missingObjects([...new Set(oids)]);
+        // Whatever held the lock may have brought some of them, or all.
+        const missing = await this.missingObjects(lacking);
         for (let at = 0; at < missing.length; at += OBJECTS_PER_FETCH) {
           const batch = missing.slice(at, at + OBJECTS_PER_FETCH);
           await this.#fetch(what, [], { objects: batch, maxBytes, signal, received });
@@ -493,22 +540,27 @@ export class Repo {
   /**
    * The files in `rev`, a commit or a tree, with its symlinks and submodules, in git's order, by
    * path; folders aren't listed. It reads only trees, which a partial clone has, so it downloads
-   * nothing. A file's size is known only once the clone has its contents: list the tree again
-   * after {@link Repo.downloadFiles} for the sizes of what it brought. More than `maxEntries`
-   * entries, {@link MAX_ENTRIES} unless it says otherwise, is `tooLarge`.
+   * nothing. It says nothing of files' sizes, which take git a look at each file, seconds for a
+   * large tree: {@link Repo.objectSizes} says those of a few. More than `maxEntries` entries,
+   * {@link MAX_ENTRIES} unless it says otherwise, is `tooLarge`. Whoever asks for a tree while it's
+   * being listed shares the listing, so never change it.
    */
-  async tree(rev: Oid, options: { maxEntries?: number | undefined } = {}): Promise<TreeEntry[]> {
+  async tree(
+    rev: Oid,
+    options: { maxEntries?: number | undefined } = {},
+  ): Promise<readonly TreeEntry[]> {
     const maxEntries = options.maxEntries ?? MAX_ENTRIES;
-    await this.treeId(rev);
-    const entries: TreeEntry[] = [];
-    // Told not to download, `-l` prints `BAD` for the size of a file the clone lacks.
-    const listing = this.#git().arg('ls-tree', '-r', '-z', '-l', '--full-tree', rev, '--');
-    for await (const record of listing.records()) {
-      // Stopping the listing stops git.
-      if (entries.length === maxEntries) throw tooManyEntries(listing.display, maxEntries);
-      entries.push(treeEntry(parseListed(record)));
-    }
-    return entries;
+    const root = await this.treeId(rev);
+    return this.#listings.get(`${root} ${maxEntries}`, async () => {
+      const entries: TreeEntry[] = [];
+      const listing = this.#git().arg('ls-tree', '-r', '-z', '--full-tree', root, '--');
+      for await (const record of listing.records()) {
+        // Stopping the listing stops git.
+        if (entries.length === maxEntries) throw tooManyEntries(listing.display, maxEntries);
+        entries.push(treeEntry(parseListed(record)));
+      }
+      return entries;
+    });
   }
 
   /**
@@ -619,6 +671,15 @@ export class Repo {
    * downloads nothing.
    */
   async changedObjects(from: Oid, to: Oid): Promise<Oid[]> {
+    return entryBlobs(await this.changedEntries(from, to));
+  }
+
+  /**
+   * Every path that differs from `from` to `to`, commits or trees, and what each side has there, in
+   * git's order, by path. It finds no renames, so it compares trees alone and downloads nothing:
+   * far quicker than listing both. More than {@link MAX_ENTRIES} is `tooLarge`.
+   */
+  async changedEntries(from: Oid, to: Oid): Promise<ChangedEntry[]> {
     const command = this.#git().arg(
       'diff',
       '--no-ext-diff',
@@ -634,7 +695,7 @@ export class Repo {
     );
     const finished = await command.finish();
     if (finished.code !== 0) throw await this.#readFailure(command, finished, [from, to]);
-    return rawDiffBlobs(finished.stdout);
+    return parseChangedEntries(finished.stdout);
   }
 
   /**
@@ -854,37 +915,26 @@ export class Repo {
   }
 
   /**
-   * The size of each of `oids`, in the order asked, or `undefined` for one the clone lacks: one
-   * batch, which downloads nothing.
+   * The size of each of `oids`, in the order asked, or `undefined` for one the clone lacks. It
+   * downloads nothing.
    */
   async objectSizes(oids: readonly Oid[]): Promise<(number | undefined)[]> {
     const sizes = await this.#sizes(oids);
     return oids.map((oid) => sizes.get(oid));
   }
 
-  /** The size of each of `oids` the clone has, by ID, from one `git cat-file --batch-check`. */
+  /** The size of each of `oids` the clone has, by ID. */
   async #sizes(oids: readonly Oid[]): Promise<Map<string, number>> {
     const sizes = new Map<string, number>();
     for (const [oid, { size }] of await this.#headers(oids)) sizes.set(oid, size);
     return sizes;
   }
 
-  /**
-   * The type and size of each of `oids` the clone has, by ID, from one `git cat-file
-   * --batch-check`, which downloads nothing.
-   */
-  async #headers(oids: readonly Oid[]): Promise<Map<string, { type: string; size: number }>> {
-    const headers = new Map<string, { type: string; size: number }>();
-    const wanted = unique(oids);
-    if (wanted.length === 0) return headers;
-    const output = await this.#git()
-      .arg('cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)')
-      .run(wanted.map((oid) => `${oid}\n`).join(''));
-    for (const line of lines(output)) {
-      const [oid = '', type = '', size = ''] = line.split(' ');
-      if (/^[a-z]+$/.test(type) && /^\d+$/.test(size)) {
-        headers.set(oid, { type, size: Number(size) });
-      }
+  /** The type and size of each of `oids` the clone has, by ID. It downloads nothing. */
+  async #headers(oids: readonly Oid[]): Promise<Map<string, ObjectInfo>> {
+    const headers = new Map<string, ObjectInfo>();
+    for (const info of await this.#reader.infos(unique(oids))) {
+      if (info !== undefined) headers.set(info.oid, info);
     }
     return headers;
   }
@@ -1101,6 +1151,16 @@ export class Repo {
     return found;
   }
 
+  /** {@link Repo.#attributeFilesAt}, or none when more apply than anything reads. */
+  async #fewAttributeFilesAt(rev: Oid, paths: readonly Uint8Array[]): Promise<{ oid: Oid }[]> {
+    try {
+      return await this.#attributeFilesAt(rev, paths);
+    } catch (error) {
+      if (error instanceof GitError && error.detail.kind === 'tooManyAttributeFiles') return [];
+      throw error;
+    }
+  }
+
   /** What `git check-attr` says of `attribute` for each of `paths` in `rev`. */
   async #checkAttr(
     rev: Oid,
@@ -1153,9 +1213,10 @@ export class Repo {
    *   head or one of its ancestors is `baseNotAncestor`.
    * - It downloads what it needs, as {@link Repo.downloadFiles} does: first the files both sides
    *   changed, which the replay merges, and what finding the files either side moved needs; then
-   *   both sides of each file the comparison lists. A replay of changes each made on one side
-   *   alone needs no file. Opened offline, it downloads nothing, and lacking anything is
-   *   `notDownloaded`.
+   *   both sides of each file the comparison lists, with the `.gitattributes` files that apply to
+   *   them in the new head, so asking what those say ({@link Repo.attribute}) takes no fetch of its
+   *   own. A replay of changes each made on one side alone needs no file. Opened offline, it
+   *   downloads nothing, and lacking anything is `notDownloaded`.
    * - Its downloads may bring `maxBytes` in all, {@link COMPARE_LIMIT} unless it says otherwise,
    *   counted as they come, compressed, past which they're stopped and the comparison is refused:
    *   never part of one. Each download tells `received` how many bytes it brought, a stopped one
@@ -1167,16 +1228,26 @@ export class Repo {
    *   Comparing the same revisions again makes the same tree.
    * - With `paths`, only files at those paths, on either side, are listed, as
    *   {@link Repo.changedFiles} lists them.
+   * - Asked with none of the options, as a pull request's file tree and diff both ask, it's made
+   *   once and shared, so never change what it lists.
    */
   async compareRevisions(
     old: Revision,
     now: Revision,
-    options: {
-      paths?: readonly Uint8Array[] | undefined;
-      maxBytes?: number | undefined;
-      signal?: AbortSignal | undefined;
-      received?: ((bytes: number) => void) | undefined;
-    } = {},
+    options: CompareOptions = {},
+  ): Promise<Comparison | ComparisonRefused> {
+    if (Object.values(options).some((option) => option !== undefined)) {
+      return this.#compareWithin(old, now, options);
+    }
+    const question = [old.base, old.head, now.base, now.head].join(' ');
+    return this.#comparisons.get(question, () => this.#compareWithin(old, now, options));
+  }
+
+  /** {@link Repo.compareRevisions}, made anew. */
+  async #compareWithin(
+    old: Revision,
+    now: Revision,
+    options: CompareOptions,
   ): Promise<Comparison | ComparisonRefused> {
     options.signal?.throwIfAborted();
     const limit = options.maxBytes ?? COMPARE_LIMIT;
@@ -1269,7 +1340,8 @@ export class Repo {
 
   /**
    * The files that changed between each pair of `pairs`, both sides of every one downloaded first
-   * in one go, unless the clone was opened offline.
+   * in one go, with the `.gitattributes` files that apply to them in the pair's second, unless the
+   * clone has every side or was opened offline.
    */
   async #compared(
     pairs: readonly (readonly [Oid, Oid])[],
@@ -1277,8 +1349,19 @@ export class Repo {
     downloads: Downloads,
   ): Promise<ChangedFile[][]> {
     const needs: Oid[] = [];
-    for (const [from, to] of pairs) needs.push(...(await this.changedObjects(from, to)));
-    await this.#downloadMissing(needs, downloads);
+    const changed: { to: Oid; touched: Buffer[] }[] = [];
+    for (const [from, to] of pairs) {
+      const entries = await this.changedEntries(from, to);
+      for (const oid of entryBlobs(entries)) needs.push(oid);
+      changed.push({ to, touched: entries.map((entry) => entry.path) });
+    }
+    const lacking = await this.missingObjects(unique(needs));
+    if (lacking.length > 0) {
+      for (const { to, touched } of changed) {
+        for (const { oid } of await this.#fewAttributeFilesAt(to, touched)) lacking.push(oid);
+      }
+      await this.#downloadMissing(lacking, downloads);
+    }
     const lists: ChangedFile[][] = [];
     for (const [from, to] of pairs) lists.push(await this.changedFiles(from, to, { paths }));
     return lists;
@@ -1335,24 +1418,8 @@ export class Repo {
    */
   async #replayNeeds(old: Revision, onto: Oid): Promise<Oid[]> {
     const raw = async (to: Oid) => {
-      const output = await this.#git()
-        .arg(
-          'diff',
-          '--no-ext-diff',
-          '--no-textconv',
-          '--no-color',
-          '--no-renames',
-          '-z',
-          '--raw',
-          '--no-abbrev',
-          old.base,
-          to,
-          '--',
-        )
-        .run();
-      return new Map(
-        parseRawRecords(output).map((record) => [record.path.toString('latin1'), record]),
-      );
+      const entries = await this.changedEntries(old.base, to);
+      return new Map(entries.map((entry) => [entry.path.toString('latin1'), entry]));
     };
     const sides = [
       { changes: await raw(onto), tree: onto },
@@ -1604,7 +1671,7 @@ export class Repo {
       });
     }
     // Also checks it's a commit.
-    await this.#resolve(oid);
+    await this.#commit(oid);
     await this.#pin([[pin, oid]]);
   }
 
@@ -1700,28 +1767,25 @@ export class Repo {
     return join(this.folder, UNAVAILABLE_FOLDER, name);
   }
 
-  /** Whether each of `oids` is a commit in the clone. Never downloads anything. */
-  async #commitsPresent(oids: readonly Oid[]): Promise<boolean[]> {
-    if (oids.length === 0) return [];
-    const output = await this.#git()
-      .arg('cat-file', '--batch-check=%(objectname) %(objecttype)')
-      .run(oids.map((oid) => `${oid}\n`).join(''));
-    const answers = lines(output);
-    return oids.map((oid, index) => answers[index] === `${oid} commit`);
+  /**
+   * Whether each of `names`, commits' IDs or Lo's own refs, is a commit in the clone. Never
+   * downloads anything.
+   */
+  async #commitsPresent(names: readonly string[]): Promise<boolean[]> {
+    return (await this.#reader.infos(names)).map((info) => info?.type === 'commit');
   }
 
-  /** The commits pinned under `prefix`, or at exactly `prefix` when it names one ref. */
+  /** The commits pinned under `prefix`. */
   async #refs(prefix: string): Promise<Oid[]> {
     const output = await this.#git().arg('for-each-ref', '--format=%(objectname)', prefix).run();
     return lines(output).map(parseOid);
   }
 
-  /** The commit `rev` names. */
-  async #resolve(rev: string): Promise<Oid> {
-    const output = await this.#git()
-      .arg('rev-parse', '--verify', '--end-of-options', `${rev}^{commit}`)
-      .run();
-    return oidFromOutput(output);
+  /** The commit `name`, a commit's ID or one of Lo's own refs, names. */
+  async #commit(name: string): Promise<Oid> {
+    const found = await this.#reader.info(`${name}^{commit}`);
+    if (found !== undefined) return found.oid;
+    throw new GitError({ kind: 'git', command: READER, message: `${name} isn’t a commit` });
   }
 
   /** Points each reference at its commit, in one transaction. The lock is held. */
@@ -1910,6 +1974,14 @@ interface FetchOptions {
   /** Stops the fetch once it aborts. */
   readonly signal?: AbortSignal | undefined;
   /** Told how many bytes the fetch brought, as `maxBytes` counts them, once it's done or stopped. */
+  readonly received?: ((bytes: number) => void) | undefined;
+}
+
+/** How {@link Repo.compareRevisions} compares, when not as it does for whoever asks. */
+interface CompareOptions {
+  readonly paths?: readonly Uint8Array[] | undefined;
+  readonly maxBytes?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
   readonly received?: ((bytes: number) => void) | undefined;
 }
 

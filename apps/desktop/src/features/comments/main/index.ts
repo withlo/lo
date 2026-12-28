@@ -130,17 +130,24 @@ export default defineFeature(contract, {
     reread({ id }) {
       reads?.reread(id);
     },
-    draft({ id, as, place, text, home }) {
-      started(writer).save(id, as, place, text, home);
+    draft({ id, as, place, text, home, on }) {
+      started(writer).save(id, as, place, text, home, on);
     },
     discard({ id, as, place }) {
       started(writer).discard(id, as, place);
     },
     openAgain: ({ id, as }, { use }) => openAgain(use(tabs), started(writer).wrote(id, as)),
     commentable: ({ id, on, path, previous }) => started(commentable).read(id, on, path, previous),
-    send: ({ id, as, place, text, how }, { use }) =>
-      started(writer).keeping(id, as, place, text, () =>
-        use(tabs).sending(id, as, () => started(writer).send(id, place, text, how)),
+    numbered: ({ id, place, on }) => started(writer).numbered(id, place, on),
+    send: ({ id, as, place, text, how, moves, on }, { use }) =>
+      started(writer).keeping(
+        id,
+        as,
+        place,
+        text,
+        () =>
+          use(tabs).sending(id, as, () => started(writer).send(id, place, text, how, moves, on)),
+        on,
       ),
     check({ id, place }) {
       started(writer).check(id, place);
@@ -182,7 +189,7 @@ export default defineFeature(contract, {
     const landing = new Landing({
       view: (id) => service.pull(id),
       clone: (id) => service.clone(id),
-      comparing: (id) => comparing(id)?.new,
+      comparing,
     });
     const writing = new Writer({
       poller: (login) => use(github).poller(login),
@@ -193,6 +200,7 @@ export default defineFeature(contract, {
       publishActs: (view) => publish('acts', view),
       publishJoined: (view) => publish('joined', view),
       landing,
+      takeStart: (id) => service.takeStart(id),
       log: (line) => log(`writing: ${line}`),
       ahead: async (login) => (await use(github).client(login)).githubAhead(),
     });
@@ -207,7 +215,6 @@ export default defineFeature(contract, {
     });
     commentable = new CommentableReads({
       view: (id) => service.pull(id),
-      poller: (login) => use(github).poller(login),
       clone: (id) => service.clone(id),
       comparing,
       log: (line) => log(`commentable lines: ${line}`),
@@ -239,10 +246,7 @@ export default defineFeature(contract, {
         threads.follow(id);
         followWriting(id);
       }),
-      service.onTabs(() => {
-        commentable?.forgetClosed();
-        landing.forgetClosed();
-      }),
+      service.onTabs(() => landing.closed()),
       use(github).onEvent((event) => {
         if (event.kind === 'removed') writing.forget(event.login);
       }),

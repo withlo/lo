@@ -3,9 +3,10 @@ import { expect, test } from 'vitest';
 import {
   type ChangedFile,
   changedPath,
+  entryBlobs,
   type FileVersion,
+  parseChangedEntries,
   parseChanges,
-  rawDiffBlobs,
 } from './diff.ts';
 import { parseOid } from './oid.ts';
 import { displayPath, type FileMode } from './tree.ts';
@@ -138,13 +139,20 @@ test('refuses output it doesnt understand', () => {
   }
 });
 
-test('a raw diff names both sides blobs but not submodules or missing sides', () => {
+test('a raw diffs entries name both sides blobs but not submodules or missing sides', () => {
   const [a, b, c] = ['a', 'b', 'c'].map((digit) => digit.repeat(40));
-  // The second path starts with a colon and has spaces, as a file's name can: read as an entry,
-  // it would name blobs that aren't there.
+  // The second path starts with a colon and has spaces, as a file's name can: read as an entry of
+  // its own, it would name blobs that aren't there.
   const output =
     `:100644 100644 ${a} ${b} M\0x.rs\0:000000 100644 ${ZERO} ${c} A\0:x y z w\0` +
     `:160000 160000 ${a} ${b} M\0sub\0`;
 
-  expect(rawDiffBlobs(Buffer.from(output))).toEqual([a, b, c]);
+  const entries = parseChangedEntries(Buffer.from(output));
+
+  expect(entries.map((entry) => [displayPath(entry.path), entry.oldMode, entry.newMode])).toEqual([
+    ['x.rs', 'regular', 'regular'],
+    [':x y z w', undefined, 'regular'],
+    ['sub', 'submodule', 'submodule'],
+  ]);
+  expect(entryBlobs(entries)).toEqual([a, b, c]);
 });
