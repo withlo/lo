@@ -1166,7 +1166,8 @@ them.
 
 - **Its box never changes size:** 16 by 9 over a 32 px bar, as wide as the text up to 853 px, from
   the first frame, whatever shape the video turns out to be. Its first picture is asked for once
-  it's within a screen of the one on screen, three at a time; one the reader plays never waits.
+  it's within a screen of the one on screen, three at a time and the nearest first. One the reader
+  plays never waits.
 - **At rest** it has a play disc in the middle, and its bar says the file's name, where GitHub's
   HTML does, and its length. Once it's played or moved, the bar has the time and the scrubber
   instead. Sound, Show large and Open on GitHub stay at the bar's end.

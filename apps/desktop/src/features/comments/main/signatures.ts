@@ -15,6 +15,9 @@ export const SIGNED_FOR = 4.5 * 60_000;
 /** The most attachments a signed address is kept of, the newest: each is about a kilobyte. */
 export const SIGNED_KEPT = 2_000;
 
+/** How far ahead no signature of GitHub's lapses, by a computer's clock that's hours behind. */
+const CLAIMED = 24 * 60 * 60_000;
+
 /** How long a post that couldn't be read again isn't asked for, whatever of it is wanted. */
 export const READ_WAIT = 60_000;
 
@@ -97,10 +100,8 @@ export class Signatures {
     if (address === null || lasting === undefined) return '';
     const key = keyOf(login, lasting);
     const last = this.#kept.get(key);
-    // One copied into this post from another was signed long before, and never takes a good one's
-    // place. That's told by GitHub's clock alone: the computer's may be wrong.
-    const older = last?.dropped === false && lapsesAt(last.address) > lapsesAt(address);
-    if (lasting !== address.href && address.href.length <= MOST && !older) {
+    const isBehind = last?.dropped === false && this.#isBefore(address, last.address);
+    if (lasting !== address.href && address.href.length <= MOST && !isBehind) {
       this.#kept.delete(key);
       this.#kept.set(key, { address, dropped: false, read });
       for (const oldest of this.#kept.keys()) {
@@ -109,6 +110,18 @@ export class Signatures {
       }
     }
     return lasting.replaceAll('&', '&amp;');
+  }
+
+  /**
+   * Whether `address` was signed before `other`, as one copied into a post from another was, so that
+   * it never takes its place. That's told by GitHub's clock alone, since the computer's may be wrong.
+   * But one that claims to last for days, as GitHub signs none, comes before any that doesn't.
+   */
+  #isBefore(address: URL, other: URL): boolean {
+    const at = lapsesAt(address);
+    const than = lapsesAt(other);
+    const claimed = this.#now() + CLAIMED;
+    return at > claimed === than > claimed ? at < than : at > claimed;
   }
 
   /** The signed address account `login` has for the attachment at `lasting`, while it's good. */

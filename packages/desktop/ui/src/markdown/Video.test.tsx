@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 
 import { cleanUp, click, press, render, rerender } from '../../test/dom.ts';
+import { FakeIntersectionObserver, FakeResizeObserver, place, resize } from '../../test/figures.ts';
 import { createComposer } from '../code/index.ts';
 import { listen } from '../commands/listener.ts';
 import { Registry } from '../commands/registry.ts';
@@ -26,6 +27,12 @@ const stateOf = (video: HTMLMediaElement): Media => {
   states.set(video, state);
   return state;
 };
+
+/** What's shown large, over the page. */
+const shownLarge = new WeakSet<Element>();
+
+const isMatch = (element: HTMLElement, selectors: string) =>
+  Element.prototype.matches.call(element, selectors);
 
 let stop: () => void;
 
@@ -60,7 +67,18 @@ beforeAll(() => {
     this.dispatchEvent(new Event('pause'));
   });
   vi.spyOn(prototype, 'load').mockImplementation(() => undefined);
-  HTMLElement.prototype.showPopover = () => undefined;
+  HTMLElement.prototype.showPopover = function (this: HTMLElement) {
+    shownLarge.add(this);
+  };
+  Object.defineProperty(HTMLElement.prototype, 'matches', {
+    configurable: true,
+    value(this: HTMLElement, selectors: string) {
+      return selectors === ':popover-open' ? shownLarge.has(this) : isMatch(this, selectors);
+    },
+  });
+  Element.prototype.checkVisibility = () => true;
+  vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+  vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver);
   // Nor does it lay text out, which a comment box's editor asks of it.
   Range.prototype.getClientRects = () => document.createElement('div').getClientRects();
   // As an attribute it has no name for, since jsdom hides one with a popover's, which it never shows.
@@ -70,13 +88,18 @@ beforeAll(() => {
       return this.getAttribute('data-shown-large');
     },
     set(this: HTMLElement, to: string | null) {
-      if (to === null) this.removeAttribute('data-shown-large');
-      else this.setAttribute('data-shown-large', to);
+      if (to === null) {
+        this.removeAttribute('data-shown-large');
+        shownLarge.delete(this);
+      } else this.setAttribute('data-shown-large', to);
     },
   });
 });
 
-afterAll(() => vi.restoreAllMocks());
+afterAll(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 /** The keys that went on to the view a video is in. */
 let onward: string[];
@@ -290,6 +313,36 @@ test('large, no key with a modifier acts on what’s behind it: not a comment bo
   host.remove();
 });
 
+test('closed by the browser as it’s taken out of the page and put back, it leaves the keys to what’s behind it', () => {
+  const { page, screen, focus, button } = drawn('demo.mp4');
+  const player = page.querySelector<HTMLElement>('.video-player')!;
+  const paste = vi.fn<() => void>();
+  document.body.addEventListener('paste', paste);
+  focus();
+  press(screen, 'Enter');
+  expect(player.getAttribute('data-lo-scope')).toBe('dialog');
+  // As a comment box in the diff is, drawn again on its line. The browser says nothing of it.
+  act(() => {
+    page.remove();
+    document.body.append(page);
+    shownLarge.delete(player);
+  });
+  expect(document.activeElement).toBe(document.body);
+  for (const key of ['Enter', 'Escape', 'f', 'Tab']) press(page, key);
+  press(page, 'Enter', { metaKey: true });
+  page.dispatchEvent(new Event('paste', { bubbles: true }));
+  expect(onward).toEqual(['Enter', 'Escape', 'f', 'Tab', 'Enter']);
+  expect(paste).toHaveBeenCalledOnce();
+  // It's as it is in its place, with the focus nothing else took.
+  act(() => resize(player));
+  expect(player.hasAttribute('data-lo-scope')).toBe(false);
+  expect(button('Show large')).not.toBeNull();
+  expect(document.activeElement).toBe(screen);
+  press(screen, 'Enter');
+  expect(player.getAttribute('data-lo-scope')).toBe('dialog');
+  document.body.removeEventListener('paste', paste);
+});
+
 test('one plays at a time, with one choice of sound for all', () => {
   const one = drawn('one.mp4');
   const two = drawn('two.mp4');
@@ -305,25 +358,75 @@ test('one plays at a time, with one choice of sound for all', () => {
   expect([one.video.muted, two.video.muted]).toEqual([true, true]);
 });
 
-test('three fetch their first picture at once, and the rest in turn, but for one that’s played', () => {
-  const videos = Array.from({ length: 6 }, (_, at) => drawn(`${at}.mp4`));
-  const fetched = () =>
-    videos.flatMap(({ video }, at) => (video.preload === 'metadata' ? [at] : []));
-  expect(fetched()).toEqual([0, 1, 2]);
-  videos[1]!.said('loadeddata');
-  expect(fetched()).toEqual([0, 1, 2, 3]);
+/** What's nearest the screen has its turn, a moment after it comes near. */
+const turns = () =>
+  act(async () => {
+    await new Promise((done) => setTimeout(done));
+  });
+
+/** `count` videos, each `far(at)` pixels under the screen's top, near the screen or not. */
+function several(count: number, far: (at: number) => number) {
+  const videos = Array.from({ length: count }, (_, at) => drawn(`${at}.mp4`));
+  for (const [at, { video }] of videos.entries()) {
+    video.getBoundingClientRect = () => new DOMRect(0, far(at), 320, 180);
+  }
+  return {
+    videos,
+    near: (at: number, isNear = true) =>
+      act(() => place(videos[at]!.page.querySelector('.video-player')!, isNear)),
+    fetched: () => videos.flatMap(({ video }, at) => (video.preload === 'metadata' ? [at] : [])),
+  };
+}
+
+test('three fetch their first picture at once, those on screen first, but for one that’s played', async () => {
+  // The first two are above the screen, and the last below it.
+  const { videos, near, fetched } = several(7, (at) => (at - 2) * 200);
+  for (const at of videos.keys()) near(at);
+  await turns();
+  expect(fetched()).toEqual([2, 3, 4]);
+  videos[3]!.said('loadeddata');
+  await turns();
+  expect(fetched()).toEqual([2, 3, 4, 5]);
   // Played, it has what it needs without a turn, and leaves the line.
-  click(videos[4]!.button('Play'));
-  expect(videos[4]!.playing()).toBe(true);
-  videos[4]!.said('loadeddata');
+  click(videos[6]!.button('Play'));
+  expect(videos[6]!.playing()).toBe(true);
+  videos[6]!.said('loadeddata');
+  // Gone from near the screen, it does too, until it's back.
+  near(1, false);
   // One whose host is silent, or that fails, gives up its turn, once.
-  videos[0]!.said('stalled');
-  videos[0]!.said('error');
-  expect(fetched()).toEqual([0, 1, 2, 3, 5]);
-  const next = drawn('next.mp4');
-  expect(next.video.preload).toBe('none');
-  rerender(videos[2]!.page, null);
-  expect(next.video.preload).toBe('metadata');
+  videos[2]!.said('stalled');
+  videos[2]!.said('error');
+  await turns();
+  expect(fetched()).toEqual([0, 2, 3, 4, 5]);
+  near(1);
+  await turns();
+  expect(fetched()).not.toContain(1);
+  rerender(videos[4]!.page, null);
+  await turns();
+  expect(fetched()).toContain(1);
+});
+
+test('as the network comes back, those that failed are tried again in their turn', async () => {
+  const { videos, near } = several(5, (at) => (4 - at) * 1_000);
+  const load = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => undefined);
+  for (const at of videos.keys()) near(at);
+  for (const { said } of videos) said('error');
+  await turns();
+  for (const { said } of videos) said('error');
+  await turns();
+  for (const { said } of videos) said('error');
+  load.mockClear();
+  window.dispatchEvent(new Event('online'));
+  await turns();
+  const tried = () =>
+    load.mock.contexts.map((video) => videos.findIndex((each) => each.video === video));
+  expect(tried()).toEqual([4, 3, 2]);
+  // The reader's own try waits for none.
+  click(videos[0]!.page.querySelector('.video-mark button')!);
+  expect(tried()).toEqual([4, 3, 2, 0]);
+  videos[4]!.said('loadeddata');
+  await turns();
+  expect(tried()).toEqual([4, 3, 2, 0, 1]);
 });
 
 test('it pauses once the view it’s in is hidden', () => {
@@ -338,7 +441,7 @@ test('it pauses once the view it’s in is hidden', () => {
   expect(playing()).toBe(false);
 });
 
-test('one that fails says so, and goes on from where it was once it’s tried again', () => {
+test('one that fails says so, and goes on from where it was once it’s tried again', async () => {
   const { page, video, ready, said, button, playing } = drawn('demo.mp4');
   const loads = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => undefined);
   loads.mockClear();
@@ -349,7 +452,8 @@ test('one that fails says so, and goes on from where it was once it’s tried ag
   expect(page.querySelector('[role="status"]')?.textContent).toContain('Couldn’t play the video');
   expect(playing()).toBe(false);
   // The network is back: it's asked for again by itself, and plays on.
-  act(() => void window.dispatchEvent(new Event('online')));
+  window.dispatchEvent(new Event('online'));
+  await turns();
   expect(loads).toHaveBeenCalledTimes(1);
   expect(page.querySelector('[role="status"]')).toBeNull();
   // It's playing before anything of it has come, so its wait shows.
@@ -360,7 +464,8 @@ test('one that fails says so, and goes on from where it was once it’s tried ag
   // One that never played loads, and stays as it was.
   const other = drawn('other.mp4');
   other.said('error');
-  act(() => void window.dispatchEvent(new Event('online')));
+  window.dispatchEvent(new Event('online'));
+  await turns();
   other.ready();
   expect(other.playing()).toBe(false);
 });

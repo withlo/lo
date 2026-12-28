@@ -124,6 +124,24 @@ describe('Signatures', () => {
     expect(found()).toBe(good);
   });
 
+  it('keeps a real one over one that claims to last for days, whichever was read first', () => {
+    const forged = shown(lapsing(9_999_999_999));
+    for (const posts of [
+      [forged, shown(lapsing(300))],
+      [shown(lapsing(300)), forged],
+    ]) {
+      const { kept, take } = signatures();
+      for (const post of posts) expect(take('octocat', post)).toBe(shown(LASTING));
+      expect(kept.find('octocat', LASTING)?.href).toBe(lapsing(300));
+    }
+    // Where the computer's clock is days behind, they're all the same to it, and GitHub's says.
+    const { kept, take } = signatures();
+    const [older, newer] = [lapsing(1_000_000), lapsing(1_000_300)];
+    take('octocat', shown(newer));
+    take('octocat', shown(older));
+    expect(kept.find('octocat', LASTING)?.href).toBe(newer);
+  });
+
   it('keeps the newest, so many at most', () => {
     const { kept, take } = signatures();
     for (let at = 0; at <= SIGNED_KEPT; at++) {

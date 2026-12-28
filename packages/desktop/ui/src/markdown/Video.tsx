@@ -48,31 +48,48 @@ const NEAR = '100% 0px';
  */
 const FETCHED_AT_ONCE = 3;
 
-/** How many are being fetched, and what starts each one in line, in the order they came near. */
-let fetching = 0;
-const line = new Set<() => void>();
+/** The videos whose first picture is being fetched, and what starts each one still in line. */
+const fetching = new Set<HTMLVideoElement>();
+const line = new Map<HTMLVideoElement, () => void>();
+let choosing = false;
 
-/** Calls `start` once a first picture may be fetched. What it returns ends that turn, or the wait. */
-function inTurn(start: () => void): () => void {
-  let began = false;
-  const begin = () => {
-    line.delete(begin);
-    began = true;
-    fetching += 1;
-    start();
-  };
-  line.add(begin);
-  const next = () => {
-    const [first] = line;
-    if (first && fetching < FETCHED_AT_ONCE) first();
-  };
-  next();
-  return () => {
-    line.delete(begin);
-    if (began) fetching -= 1;
-    began = false;
-    next();
-  };
+/**
+ * Calls `start`, which fetches `video`, once it's its turn: the nearest to the screen goes first, as
+ * the line is then, so that one scrolled past never holds up one the reader looks at. Its turn is
+ * over with `endTurn`.
+ */
+function getInLine(video: HTMLVideoElement, start: () => void): void {
+  if (fetching.has(video)) return;
+  line.set(video, start);
+  chooseNext();
+}
+
+function endTurn(video: HTMLVideoElement): void {
+  line.delete(video);
+  if (fetching.delete(video)) chooseNext();
+}
+
+/** Gives the turns there are, once all that come near together are in line. */
+function chooseNext(): void {
+  if (choosing) return;
+  choosing = true;
+  setTimeout(() => {
+    choosing = false;
+    const nearest = [...line].map(([video, start]) => ({ video, start, away: awayFrom(video) }));
+    nearest.sort((one, other) => one.away - other.away);
+    for (const { video, start } of nearest.slice(0, FETCHED_AT_ONCE - fetching.size)) {
+      line.delete(video);
+      fetching.add(video);
+      start();
+    }
+  });
+}
+
+/** How far off the screen `video` is, in pixels. One in a view that isn't shown is further still. */
+function awayFrom(video: HTMLVideoElement): number {
+  if (!isShown(video)) return Number.MAX_VALUE;
+  const { top, bottom } = video.getBoundingClientRect();
+  return Math.max(0, top - window.innerHeight, -bottom);
 }
 
 /** The video playing now, which another that starts pauses. */
@@ -128,10 +145,8 @@ export function Video({ src, name, onOpen }: VideoProps) {
   const video = useRef<HTMLVideoElement>(null);
   const clock = useRef<HTMLSpanElement>(null);
   const scrub = useRef<HTMLInputElement>(null);
-  const [near, setNear] = useState(false);
-  /** Whether its first picture is fetched before the reader asks for more, and what ends its turn. */
+  /** Whether its first picture is fetched, before the reader asks for more. */
   const [fetched, setFetched] = useState(false);
-  const turn = useRef<() => void>(undefined);
   const [runs, setRuns] = useState(false);
   /** Whether the reader has played or moved it. Until then it says what it is. */
   const [begun, setBegun] = useState(false);
@@ -139,7 +154,7 @@ export function Video({ src, name, onOpen }: VideoProps) {
   const [failed, setFailed] = useState(false);
   /** How long it is, in seconds, once that's known: some files don't say. */
   const [length, setLength] = useState<number>();
-  /** Its screen, while it's shown large. */
+  /** Its screen, while it's shown large: as it was last drawn, which `isLarge` may be ahead of. */
   const [large, setLarge] = useState<HTMLElement>();
   const [full, setFull] = useState(false);
   const heard = useSound();
@@ -198,7 +213,7 @@ export function Video({ src, name, onOpen }: VideoProps) {
 
   const enlarge = () => {
     const { current: own } = player;
-    if (!own || !screen.current || large) return;
+    if (!own || !screen.current || isLarge(own)) return;
     const from = own.getBoundingClientRect();
     own.popover = 'manual';
     own.showPopover();
@@ -236,7 +251,7 @@ export function Video({ src, name, onOpen }: VideoProps) {
       case ' ':
         return once(toggle);
       case 'Enter':
-        return once(() => (large ? shrink(true) : enlarge()));
+        return once(() => (isLarge(player.current) ? shrink(true) : enlarge()));
       case 'ArrowLeft':
       case 'ArrowRight': {
         const at = going.current ?? video.current?.currentTime ?? 0;
@@ -245,7 +260,7 @@ export function Video({ src, name, onOpen }: VideoProps) {
       }
       default:
         // Large, a key it doesn't use does nothing: what it would act on is out of sight.
-        if (!large) return false;
+        if (!isLarge(player.current)) return false;
         if (key === 'Escape') {
           if (full) fill();
           else shrink(true);
@@ -255,32 +270,35 @@ export function Video({ src, name, onOpen }: VideoProps) {
     }
   });
 
-  // Its first picture is asked for once it's near the screen. Large, it's on the screen until the
-  // view it's in goes.
+  // Its first picture is asked for once it's near the screen, in its turn, which it loses as it goes
+  // off again. Large, it's on the screen until the view it's in goes.
   useEffect(() => {
-    if (!player.current || typeof IntersectionObserver === 'undefined') {
-      setNear(true);
-      return undefined;
+    const { current: own } = video;
+    if (!own || !player.current) return undefined;
+    const fetch = () => getInLine(own, () => setFetched(true));
+    if (typeof IntersectionObserver === 'undefined') {
+      fetch();
+      return () => endTurn(own);
     }
     const watch = new IntersectionObserver(
       (entries) => {
-        if (entries.at(-1)?.isIntersecting) setNear(true);
-        else shrink(false);
+        if (entries.at(-1)?.isIntersecting) {
+          // Once, and not for one that was played before its turn: it has its picture, or failed.
+          const isNew = own.preload === 'none' && !own.error;
+          if (isNew && own.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) fetch();
+        } else {
+          line.delete(own);
+          shrink(false);
+        }
       },
       { rootMargin: NEAR, scrollMargin: NEAR },
     );
     watch.observe(player.current);
-    return () => watch.disconnect();
+    return () => {
+      watch.disconnect();
+      endTurn(own);
+    };
   }, [shrink]);
-
-  // In its turn, but for one the reader plays, which fetches what it needs at once.
-  useEffect(() => {
-    if (!near) return undefined;
-    const end = inTurn(() => setFetched(true));
-    turn.current = end;
-    return end;
-  }, [near]);
-  const ended = () => turn.current?.();
 
   // Its clock and its bar follow it in each frame while it plays.
   useLayoutEffect(paint, [paint]);
@@ -294,11 +312,18 @@ export function Video({ src, name, onOpen }: VideoProps) {
     return () => cancelAnimationFrame(frame);
   }, [runs, paint]);
 
-  // The network is back, which may be all it wanted.
+  // The network is back, which may be all it wanted. It waits its turn, as all that failed do.
   useEffect(() => {
-    if (!failed) return undefined;
-    window.addEventListener('online', again);
-    return () => window.removeEventListener('online', again);
+    const { current: own } = video;
+    if (!failed || !own) return undefined;
+    const online = () =>
+      getInLine(own, () => {
+        // Its picture at least, which ends its turn.
+        setFetched(true);
+        again();
+      });
+    window.addEventListener('online', online);
+    return () => window.removeEventListener('online', online);
   }, [failed, again]);
 
   useEffect(() => {
@@ -309,19 +334,28 @@ export function Video({ src, name, onOpen }: VideoProps) {
     const filled = () => setFull(document.fullscreenElement === large);
     // A key it doesn't take is the window's commands', which had it before this, and the app menu's:
     // it goes no further, to a comment box or a dialog the video is in, nor does what's pasted.
-    const keep = (event: Event) => event.stopPropagation();
+    const keep = (event: Event) => {
+      if (isLarge(own)) event.stopPropagation();
+    };
+    // Taken out of the page, as a comment box drawn again is, even to be put straight back, the
+    // browser closes it and says nothing. It's as large as its place then, and may have lost focus.
+    const placed = new ResizeObserver(() => {
+      if (!isLarge(own)) shrink(document.activeElement === document.body);
+    });
+    placed.observe(own);
     window.addEventListener('keydown', keep, { capture: true });
     window.addEventListener('paste', keep, { capture: true });
     own.addEventListener('wheel', hold, { passive: false });
     own.addEventListener('fullscreenchange', filled);
     return () => {
+      placed.disconnect();
       window.removeEventListener('keydown', keep, { capture: true });
       window.removeEventListener('paste', keep, { capture: true });
       own.removeEventListener('wheel', hold);
       own.removeEventListener('fullscreenchange', filled);
       setFull(false);
     };
-  }, [large]);
+  }, [large, shrink]);
 
   const slow = useSlow(runs && waits);
   const called = name === undefined ? 'Video' : withoutBidi(name);
@@ -396,9 +430,9 @@ export function Video({ src, name, onOpen }: VideoProps) {
                 left.current = undefined;
                 if (from !== undefined) currentTarget.currentTime = from.at;
               }}
-              onLoadedData={ended}
+              onLoadedData={({ currentTarget }) => endTurn(currentTarget)}
               // Its host sends nothing for now, which mustn't hold up the rest.
-              onStalled={ended}
+              onStalled={({ currentTarget }) => endTurn(currentTarget)}
               onSeeked={({ currentTarget }) => {
                 const { current: to } = going;
                 // The reader moved it on meanwhile.
@@ -413,7 +447,7 @@ export function Video({ src, name, onOpen }: VideoProps) {
                 if (!isShown(currentTarget)) currentTarget.pause();
               }}
               onError={({ currentTarget }) => {
-                ended();
+                endTurn(currentTarget);
                 left.current ??= {
                   at: going.current ?? currentTarget.currentTime,
                   plays: !currentTarget.paused,
@@ -543,6 +577,11 @@ function focusByPointer(screen: HTMLElement | null): void {
   screen?.focus({ preventScroll: true, focusVisible: false });
 }
 
+/** Whether the browser shows `player` large now: it closes one that leaves the page by itself. */
+function isLarge(player: HTMLElement | null): boolean {
+  return player?.matches(':popover-open') ?? false;
+}
+
 /** Whether `video` is in a view that's shown, whatever part of it is on screen. */
 function isShown(video: HTMLVideoElement): boolean {
   return video.checkVisibility() && video.closest('[inert]') === null;
@@ -584,7 +623,8 @@ function useKeys(
     if (!own) return undefined;
     let stop: (() => void) | undefined;
     const into = () => {
-      stop ??= takeKeys((event) => latest.current(event));
+      // Only while focus is in it: what leaves the page loses its own, and needn't say so.
+      stop ??= takeKeys((event) => own.contains(document.activeElement) && latest.current(event));
     };
     const out = ({ relatedTarget }: FocusEvent) => {
       if (relatedTarget instanceof Node && own.contains(relatedTarget)) return;
