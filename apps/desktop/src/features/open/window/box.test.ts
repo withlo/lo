@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { installBridge } from '../../../window/test/bridge.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
-import type { Blocked, Found, FoundPull, Preview, RecentPull } from '../contract.ts';
+import type { Found, FoundPull, Preview, RecentPull } from '../contract.ts';
 import { openedLinks } from './actions.ts';
 import {
   boxClosed,
@@ -61,11 +61,6 @@ const restricted: Extract<Preview, { kind: 'blocked' }> = {
     openAnyway: false,
   },
 };
-
-/** The restricted pull request, blocked for `why`. */
-function refused(why: Blocked): Preview {
-  return { ...restricted, kind: 'blocked', why };
-}
 
 /** Pull request `number` of rozed-dev/e2e, as GitHub's search finds it. */
 function found(number: number, title = `Change ${number}`): FoundPull {
@@ -560,7 +555,7 @@ describe('text pasted in the open box', () => {
     await settle();
     for (const text of ['see git@github.com:acme/x.git', 'docs.google.com/document/d/1x']) {
       await pauseAfter(text);
-      input(text, 'insertFromPaste');
+      changeTo(text, 'insertFromPaste');
       vi.advanceTimersByTime(LOOK_AFTER);
       await settle();
       expect(ids()).toEqual([]);
