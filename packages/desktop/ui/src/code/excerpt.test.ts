@@ -755,6 +755,19 @@ describe('threads and comment boxes', () => {
     expect(asked).toEqual(['draw here', 'update here collapsed', 'destroy here']);
   });
 
+  test('a thread given another id is the thread it was, in the card it had', () => {
+    const shown = open();
+    const { render, asked } = plain();
+    shown.setThreads([thread('mine', 6)], render);
+    const card = parent!.querySelector('[data-thread-id]');
+    shown.setThreads([{ ...thread('theirs', 6), was: 'mine' }], render);
+    expect(drawnThreads()).toEqual(['theirs']);
+    expect(parent!.querySelector('[data-thread-id]')).toBe(card);
+    expect(asked).toEqual(['draw mine', 'update theirs open']);
+    shown.reveal({ kind: 'line', at: at(6) });
+    expect(shown.keyState().target).toMatchObject({ thread: 'theirs' });
+  });
+
   test('the cursor coming to a line, and a thread or a box opening under it, say the line is shown', () => {
     const shown = open();
     const { render } = plain();

@@ -573,6 +573,29 @@ test('`e` goes on to the next file not viewed, its header staying put or coming 
   await expect
     .poll(() => fake.writes, { timeout: 20_000 })
     .toEqual(rest.map((file) => `MarkFileAsViewed ${file.path}`));
+
+  // The rest too: once the last is viewed, a line under the diff says so, clear of the last header,
+  // where the cursor stays.
+  const all = page.getByRole('status').filter({ hasText: `All ${order.length} files viewed` });
+  await expect(all).toHaveCount(0);
+  for (const file of order.slice(0, at)) {
+    await expect.poll(() => cursorPath(page)).toBe(file.path);
+    await page.keyboard.press('e');
+  }
+  await expect(all).toHaveCount(1);
+  const last = order[at - 1];
+  if (!last) throw new Error('src/format.ts is the first file');
+  expect(await cursorPath(page)).toBe(last.path);
+  await expect
+    .poll(async () => {
+      const { top, height } = await box(page);
+      const header = (await headerTop(page, last.id)) ?? Number.NaN;
+      return top + height - header - ((await headerHeight(page, last.path)) ?? Number.NaN);
+    })
+    .toBeGreaterThan(-1);
+  await expect
+    .poll(() => fake.writes, { timeout: 20_000 })
+    .toEqual([...rest, ...order.slice(0, at)].map((file) => `MarkFileAsViewed ${file.path}`));
 });
 
 // 12 px of the next header on screen, between a sliver and most of it: the arithmetic for the rest

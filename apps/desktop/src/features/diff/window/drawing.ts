@@ -249,6 +249,12 @@ export class Pacer {
 /** How long the scroll stays still before the reader counts as having stopped, in milliseconds. */
 const STILL_AFTER = 150;
 
+/** How tall the line under the diff is once every file is viewed, in pixels (`AllViewed.tsx`). */
+function endHeight(): number {
+  const style = getComputedStyle(document.documentElement);
+  return parseFloat(style.getPropertyValue('--lo-diffnote-h')) || 0;
+}
+
 /** Whether Lo runs as it ships, which keeps the smoke test's readings out of the page. */
 export interface DrawOptions {
   parent: HTMLElement;
@@ -792,7 +798,8 @@ export function draw(options: DrawOptions): Drawing {
         toTop,
         viewedHere(id, viewed, next) {
           // The next file's header stays where it is on screen, if it's there, and otherwise
-          // comes to the top, as the next thing to read; with no file left to read, this one's.
+          // comes to the top, as the next thing to read; with no file left to read, this one's, over
+          // the line that then comes under the diff.
           // One the foot of the screen cuts off comes up just far enough to show whole, since the
           // cursor goes to it. Where it is is where the reader sees it now, before anything of
           // this file changes: the lines it takes in below, held back while the reader looked at
@@ -823,7 +830,8 @@ export function draw(options: DrawOptions): Drawing {
             drawn.set(id, 'collapsed');
           }
           const height = top !== undefined && bottom !== undefined ? bottom - top : 0;
-          const place = onScreen ? Math.max(box.top, Math.min(top, box.bottom - height)) : box.top;
+          const foot = box.bottom - (next === undefined ? endHeight() : 0);
+          const place = onScreen ? Math.max(box.top, Math.min(top, foot - height)) : box.top;
           view.reveal({ kind: 'file', file: to });
           view.scrollTo({ at: header, offset: box.top - place });
         },

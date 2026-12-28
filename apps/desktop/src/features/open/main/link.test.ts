@@ -197,6 +197,8 @@ describe('readLink', () => {
     ['github.com/rozed-dev/e2e/commit/abc', true, 'commit'],
     ['https://github.com/rozed-dev/e2e/tree/main/src', true, 'folder'],
     ['https://example.com/rozed-dev/e2e/pull/80', false, null],
+    ['docs.google.com/document/d/1x', false, null],
+    ['Localhost.example.dev:8443/x', false, null],
   ])('reads %j as a web link for the browser', (text, github, page) => {
     expect(readLink(text)).toMatchObject({ kind: 'web', github, page, secure: true });
   });
@@ -319,6 +321,14 @@ describe('link', () => {
       'rozed-bot',
       'work-bot',
     ]);
+  });
+
+  it('opens as the account the reader’s row named, and remembers nothing for that', async () => {
+    const github = await signedIn(['rozed-bot', 'work-bot'], nothing);
+    const made = options(github);
+    await link(E2E, made.options, { login: 'work-bot' });
+    expect(made.tabs.opened.map(({ as }) => as?.login)).toEqual(['work-bot']);
+    expect(await github.remembered(new RepoRef('rozed-dev', 'e2e'))).toEqual({});
   });
 
   it('remembers only an account it opens as, and opens as the one its tabs were switched to meanwhile', async () => {
@@ -472,9 +482,21 @@ describe('look', () => {
       ['rozed-bot', 'work-bot'],
       byToken({ 'rozed-bot': seeing, 'work-bot': seeing }, nothing),
     );
+    const asks = { kind: 'ask', logins: ['rozed-bot', 'work-bot'], remember: 'owner' };
     expect(await look(E2E, looking(github))).toMatchObject({
       kind: 'pull',
-      as: { kind: 'ask', logins: ['rozed-bot', 'work-bot'], remember: 'owner' },
+      as: { ...asks, first: null },
+      title: TITLE,
+    });
+    // It opens as the one that opened it last, unless another is chosen.
+    github.opened.push({
+      pull: new PullRef('rozed-dev', 'e2e', 80),
+      title: undefined,
+      login: 'Work-Bot',
+      openedAt: 1,
+    });
+    expect(await look(E2E, looking(github))).toMatchObject({
+      as: { ...asks, first: 'work-bot' },
       title: TITLE,
     });
   });

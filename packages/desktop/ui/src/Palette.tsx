@@ -22,8 +22,12 @@ export interface PaletteProps<T> {
   label: string;
   placeholder: string;
   query: string;
-  onQueryChange: (query: string) => void;
-  /** The items that match the query, in the order to show them. */
+  /** The query changed, by the input's own `event`: a key, a paste, an undo. */
+  onQueryChange: (query: string, event: Event) => void;
+  /**
+   * The items that match the query, in the order to show them. The highlight keeps its place among
+   * them while the query stays, so items that come later go after those there.
+   */
   groups: readonly PaletteGroup<T>[];
   itemId: (item: T) => string;
   /** An item's row: its label, a detail, and its marks or keys at the end. */
@@ -44,16 +48,12 @@ export interface PaletteProps<T> {
   onHighlight?: ((item: T | undefined) => void) | undefined;
   /** What the list says when nothing matches, as one of its rows: an `EmptyState` `row`. */
   empty: ReactNode;
-  /** Whether what's typed is code, such as a link, set in the code font. */
-  mono?: boolean | undefined;
   /** The icon before the input, in place of the prompt's (`terminal`). */
   icon?: IconName | undefined;
-  /** A note at the end of the input, on where what's in it came from: "from clipboard". */
-  mode?: ReactNode;
   /**
-   * A message under the input, above the list: what's typed can't be used, and why. It's no live
-   * region of its own: the line in it that a screen reader should hear says so itself, as a
-   * `Problem` does, so no region holds another.
+   * A message under the list, or under the input with none, so that it moves no item as it comes:
+   * what's typed can't be used, and why. It's no live region of its own: the line in it that a
+   * screen reader should hear says so itself, as a `Problem` does, so no region holds another.
    */
   message?: ReactNode;
   /** `⏎` with no row to act on, such as under a message: what the foot says `⏎` does. */
@@ -71,8 +71,8 @@ export interface PaletteProps<T> {
 }
 
 /**
- * A keyboard list over the window: the command palette, the file finder and the box that takes a
- * pull request's link. Typing narrows it, the arrows move through it, and `⏎` acts on the
+ * A keyboard list over the window: the command palette, the file finder and the box that opens
+ * a pull request. Typing narrows it, the arrows move through it, and `⏎` acts on the
  * highlighted row, which is always one: nothing hides behind a second step. It comes and goes with
  * the Pop move, from the top of the window.
  */
@@ -82,17 +82,7 @@ export function Palette<T>(props: PaletteProps<T>) {
   const { itemChecked, container, onClosed } = props;
   // What it shows stays as it was while it leaves.
   const held = useHeld(open, props);
-  const {
-    label,
-    placeholder,
-    query,
-    groups,
-    renderItem,
-    empty,
-    mono,
-    icon = 'terminal',
-    mode,
-  } = held;
+  const { label, placeholder, query, groups, renderItem, empty, icon = 'terminal' } = held;
   const { message, foot } = held;
   const input = useRef<HTMLInputElement>(null);
   const popup = useRef<HTMLDivElement | null>(null);
@@ -138,7 +128,7 @@ export function Palette<T>(props: PaletteProps<T>) {
               autoHighlight="always"
               items={groups}
               value={query}
-              onValueChange={(value) => onQueryChange(value)}
+              onValueChange={(value, { event }) => onQueryChange(value, event)}
               onItemHighlighted={(item: T | undefined) => onHighlight?.(item)}
             >
               <div
@@ -149,7 +139,7 @@ export function Palette<T>(props: PaletteProps<T>) {
                   ref={input}
                   placeholder={placeholder}
                   aria-label={label}
-                  spellCheck={mono ? false : undefined}
+                  spellCheck={false}
                   onKeyDown={(event) => {
                     // With no row to act on, `⏎` does what the palette offers instead, if anything.
                     if (event.key !== 'Enter' || rows || event.nativeEvent.isComposing) return;
@@ -157,17 +147,9 @@ export function Palette<T>(props: PaletteProps<T>) {
                     event.preventDefault();
                     onSubmit?.();
                   }}
-                  className={`h-full min-w-0 flex-1 border-0 bg-transparent text-fg outline-none placeholder:text-fg-subtle focus-visible:shadow-none ${mono ? 'code-text' : 'read-body'}`}
+                  className="h-full min-w-0 flex-1 border-0 bg-transparent text-fg outline-none read-body placeholder:text-fg-subtle focus-visible:shadow-none"
                 />
-                {mode !== undefined && (
-                  <span className="flex-none rounded-xs bg-hover px-6 text-fg-muted code-small">
-                    {mode}
-                  </span>
-                )}
               </div>
-              {message !== undefined && (
-                <div className="flex gap-12 px-16 py-12 text-ui">{message}</div>
-              )}
               <Autocomplete.List
                 aria-label={`${label} results`}
                 // With no rows it takes no room, so what's above it is the last thing in the box.
@@ -175,7 +157,7 @@ export function Palette<T>(props: PaletteProps<T>) {
               >
                 {(group: PaletteGroup<T>) => (
                   <Autocomplete.Group
-                    key={group.label ?? ''}
+                    key={groupKey(groups, group)}
                     items={group.items}
                     className="flex flex-col"
                   >
@@ -210,6 +192,13 @@ export function Palette<T>(props: PaletteProps<T>) {
                 )}
               </Autocomplete.Empty>
             </Autocomplete.Root>
+            {message !== undefined && (
+              <div
+                className={`flex flex-none gap-12 px-16 py-12 text-ui ${rows ? 'border-t border-border-subtle' : ''}`}
+              >
+                {message}
+              </div>
+            )}
             {foot !== undefined && (
               <div className="flex flex-none flex-wrap items-center gap-16 border-t border-border-subtle bg-bg-chrome px-16 py-8 text-fg-muted text-small">
                 {foot}
@@ -220,6 +209,12 @@ export function Palette<T>(props: PaletteProps<T>) {
       </Dialog.Portal>
     </Dialog.Root>
   );
+}
+
+/** What tells `group` from the others: its label, and how many before it have the same. */
+function groupKey<T>(groups: readonly PaletteGroup<T>[], group: PaletteGroup<T>): string {
+  const same = groups.filter(({ label }) => label === group.label);
+  return `${same.indexOf(group)} ${group.label ?? ''}`;
 }
 
 /**

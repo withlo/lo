@@ -162,7 +162,8 @@ Ctrl takes the place of `⌘` in every key. Vim's `⌃` keys keep their meanings
 from what that rule would give, on both systems, and two on Linux alone:
 
 - **`⌘L` opens a PR,** the browser's "type an address" key. `⌘O` would become Ctrl+O, which is `⌃o`
-  (back), so it stays a macOS alias only.
+  (back), and `⌘T` Ctrl+T, which is `⌃t` (indent, in a comment box in insert mode), so they stay
+  macOS aliases only.
 - **`⌥⏎` shows a command's key in the palettes.** `⌃⏎` would be the same as `⌘⏎`, the other way.
 - **Find… is Ctrl+Shift+F,** as in a terminal, whose program keeps Ctrl+F. Ctrl+F is Vim's `⌃f`, a
   page down. With Vim keys off, a code view's own Ctrl+F opens the find bar, as `/` does.

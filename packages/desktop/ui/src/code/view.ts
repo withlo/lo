@@ -215,7 +215,7 @@ import {
 } from './rows.ts';
 import { heldByScreenKey } from './screen.ts';
 import { cardInSight, type Down, lineInSight, lineOn, uncovered } from './sight.ts';
-import { commentIn, type ThreadHost, Threads } from './threads.ts';
+import { commentIn, named, newNames, rangeNamed, type ThreadHost, Threads } from './threads.ts';
 import {
   type BoxHost,
   CollapsedWidget,
@@ -1456,8 +1456,9 @@ class View implements DiffView {
     this.#hosts.render = render;
     this.#given = { threads, render };
     if (options.popover) this.#beside.render = options.popover;
+    const renamed = this.#rename(threads);
     if (this.#mode === 'beside') {
-      this.#placeBeside(threads);
+      this.#placeBeside(threads, false, renamed);
       return;
     }
     // What comes under the line of a comment box, open or closed since, is the reader's doing,
@@ -1465,7 +1466,7 @@ class View implements DiffView {
     // screen stays where it is.
     const theirs = this.#readerLines();
     const changed = new Set<string>();
-    const marked = new Set<number>();
+    const marked = new Set<number>(renamed);
     const next: FileThreads[] = this.#ids.map(() => new Map());
     const given = new Set<string>();
     for (const thread of threads) {
@@ -1523,12 +1524,51 @@ class View implements DiffView {
   }
 
   /**
+   * The threads drawn that `threads` gives another id go by it from now on, wherever the view tells
+   * one by its id: each stays the thread it was, its card, its mark and the keyboard on it. Hands
+   * back the files one of whose own threads did, whose headers draw them.
+   */
+  #rename(threads: readonly ThreadView[]): ReadonlySet<number> {
+    const files = new Set<number>();
+    const names = newNames(
+      threads,
+      (id) =>
+        this.#hosts.get(id) !== undefined ||
+        this.#threads.some((_, file) => this.#drawnKey(file, id) !== undefined),
+    );
+    if (names.size === 0) return files;
+    this.#hosts.rename(names);
+    this.#threads.forEach((byPlace, file) => {
+      for (const [key, drawn] of byPlace) {
+        if (!drawn.some((thread) => names.has(thread.id))) continue;
+        byPlace.set(key, named(drawn, names));
+        // Its marks are drawn again, as they were but for the id.
+        this.#laneDirty.add(file);
+        if (key === 'new:0') files.add(file);
+      }
+    });
+    const landed = this.#landed;
+    if (landed) this.#landed = { ...landed, thread: names.get(landed.thread) ?? landed.thread };
+    const walk = this.#walk;
+    if (walk) this.#walk = { ...walk, thread: names.get(walk.thread) ?? walk.thread };
+    if (this.#keyed !== undefined) this.#keyed = names.get(this.#keyed) ?? this.#keyed;
+    this.#keyLit = rangeNamed(this.#keyLit, names);
+    this.#pointed = rangeNamed(this.#pointed, names);
+    this.#beside.rename(names);
+    return files;
+  }
+
+  /**
    * Beside lines, each line takes its threads at once, as nothing in the flow moves for them: their
    * marks change, and fade in where they're new. A line that comes out of a fold as a thread comes
    * to it leaves what's on screen where it is. `switching` to this mode, the caller draws every
-   * file again, and nothing fades in.
+   * file again, and nothing fades in. The headers of files `renamed` draw their threads by other ids.
    */
-  #placeBeside(threads: readonly ThreadView[], switching = false): void {
+  #placeBeside(
+    threads: readonly ThreadView[],
+    switching = false,
+    renamed: ReadonlySet<number> = new Set(),
+  ): void {
     const next: FileThreads[] = this.#ids.map(() => new Map());
     const given = new Set<string>();
     for (const thread of threads) {
@@ -1543,7 +1583,7 @@ class View implements DiffView {
     }
     this.#wanted = next;
     const seen = !switching && (this.#seen === 'settling' || this.#seen === 'yes');
-    const redraw = new Set<number>();
+    const redraw = new Set<number>(renamed);
     // A sent box in the popover goes as the threads at its line change, which bring what it sent,
     // in the same drawing.
     this.#beside.takeThreads(() => {
