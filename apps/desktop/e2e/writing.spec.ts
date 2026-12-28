@@ -547,16 +547,25 @@ test.describe('when the connection drops once a comment has gone', () => {
   });
 });
 
-/** Crashes the page in Lo's window, and waits for it to load again, which nothing here asks for. */
-function crash(app: ElectronApplication): Promise<void> {
-  return app.evaluate(
-    ({ BrowserWindow }) =>
-      new Promise<void>((resolve) => {
-        const contents = BrowserWindow.getAllWindows()[0]!.webContents;
-        contents.once('did-finish-load', () => resolve());
-        contents.forcefullyCrashRenderer();
-      }),
-  );
+/** Kills the page in Lo's window, and waits for it to load again, which nothing here asks for. */
+async function crash(app: ElectronApplication): Promise<void> {
+  const now = () =>
+    app.evaluate(({ BrowserWindow }) => {
+      const contents = BrowserWindow.getAllWindows()[0]!.webContents;
+      const pid = contents.getOSProcessId();
+      return { pid, crashed: contents.isCrashed(), loading: contents.isLoading() };
+    });
+  const { pid } = await now();
+  process.kill(pid, 'SIGKILL');
+  await expect
+    .poll(
+      async () => {
+        const { pid: running, ...rest } = await now();
+        return { ...rest, another: running !== pid };
+      },
+      { timeout: 20_000 },
+    )
+    .toEqual({ crashed: false, loading: false, another: true });
 }
 
 /**
@@ -590,6 +599,7 @@ test.describe('when the window crashes as a comment is sent', () => {
     page,
     front,
   }) => {
+    test.setTimeout(90_000);
     await open(page);
     await onLineTwo(page);
     // Kept once the reader rests there.

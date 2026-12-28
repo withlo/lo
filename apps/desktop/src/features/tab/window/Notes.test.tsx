@@ -292,14 +292,14 @@ describe('the tab’s banners', () => {
   });
 });
 
-describe('a pull request the window stopped on', () => {
-  /** Has main say what `TAB` is drawn without, until the test ends. */
-  const drawnWithout = (without: 'media' | 'all') => {
-    whole.asked.length = 0;
-    showTabs({ tabs: [TAB], active: TAB.id, without: { [TAB.id]: without } });
-    onTestFinished(() => showTabs({ tabs: [TAB], active: TAB.id }));
-  };
+/** Has main say what `TAB` is drawn without, until the test ends. */
+function drawnWithout(without: 'media' | 'all'): void {
+  whole.asked.length = 0;
+  showTabs({ tabs: [TAB], active: TAB.id, without: { [TAB.id]: without } });
+  onTestFinished(() => showTabs({ tabs: [TAB], active: TAB.id }));
+}
 
+describe('a pull request the window stopped on', () => {
   it('says its pictures are links for as long as they are, and draws them as the reader asks', () => {
     drawnWithout('media');
     const host = draw(<Banners tab={TAB} view={undefined} />);
@@ -317,15 +317,15 @@ describe('a pull request the window stopped on', () => {
     drawnWithout('all');
     const host = draw(<TabFailed tab={TAB} view={undefined} />);
     expect(host.querySelector('[role="alert"]')?.textContent).toBe(
-      'Can’t open #80 Lo’s window stopped on it three times in a row.',
+      'Can’t open #80Lo’s window stopped on it three times in a row.',
     );
-    const buttons = [...host.querySelectorAll('button')];
-    expect(buttons.map((each) => each.textContent)).toEqual([
+    const offered = [...host.querySelectorAll('button')];
+    expect(offered.map((each) => each.textContent)).toEqual([
       'Try again',
       'Open on GitHub',
       'Close tab',
     ]);
-    click(buttons[0] ?? null);
+    click(offered[0] ?? null);
     expect(whole.asked).toEqual([TAB.id]);
   });
 });

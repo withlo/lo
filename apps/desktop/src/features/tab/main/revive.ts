@@ -42,7 +42,7 @@ export interface ReviveOptions {
 /** The question about a window that hangs. */
 export const HUNG = {
   type: 'warning',
-  message: 'Lo isn’t responding',
+  message: 'Lo’s window isn’t responding',
   detail: 'Reloading brings back your tabs and drafts.',
   buttons: ['Wait', 'Reload'],
   defaultId: 0,

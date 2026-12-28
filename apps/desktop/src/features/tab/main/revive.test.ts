@@ -57,8 +57,10 @@ function start(returns: Returns = 'whole') {
   };
 }
 
-/** Lets what was queued run. */
-const settled = () => new Promise((resolve) => setImmediate(resolve));
+/** Lets what was queued run, and what that queues in turn. */
+async function settled(): Promise<void> {
+  for (let turn = 0; turn < 2; turn++) await new Promise((resolve) => setImmediate(resolve));
+}
 
 describe('a window whose page crashes', () => {
   it('loads again by itself, has the keyboard back, and says so once', async () => {
