@@ -134,7 +134,16 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
 
 - **Scripts.** The window loads only Lo's own files, and a content security policy blocks every
   other script.
-- **Markdown and SVG** are sanitized before they're shown.
+- **Markdown** is sanitized before it's shown, and so is an overview's SVG figure, which is drawn in
+  the page.
+- **An SVG among a post's images,** as most badges are, is shown only as an image, where it runs no
+  script, loads nothing and takes no click. A file of a few hundred bytes can still hang a window
+  for good, so the window never gets the file: main reads it, and writes a new one when it's as
+  plain as a badge. That's filled shapes, words, thin solid lines, gradients along a line, clips
+  that are rectangles, and small pictures, all within one limit on how much is drawn. A file with
+  anything else isn't shown, since what's left without it might say something else. Only a blurred
+  copy of words is left out, when the same words follow in the same place, as shields.io draws a
+  shadow: the words are drawn anyway.
 - **Images** load only through the main process, and only from GitHub's image hosts. Main adds the
   account's token only for an attachment's address on github.com, which needs it in private repos;
   the signed and proxied addresses GitHub renders need none. An address GitHub signed never leaves
@@ -335,6 +344,16 @@ and the whole-file view.
 - **Sign-in.** Git signs in with the account's token, and your git config is never touched.
 - **Checkouts.** Trusted repos get a checkout at the PR head for language servers. The old side is
   read straight from git.
+- **A PR read before** opens on what Lo saved of it, without waiting for GitHub or for a fetch of
+  another tab's: its header, timeline and threads as GitHub last gave them, and its files and diff
+  from the copy, at the revision GitHub last named. After a restart, offline, or while GitHub is
+  slow to answer, it can be read all the same. What GitHub then says changes in place, and a push Lo
+  hadn't seen waits in its banner once the diff is drawn, as one made while you read does. Loading
+  it shows what changed since you last looked, as opening there does. Where the PR's base has moved,
+  the files and their diff change together, once you've done nothing for a second: never while you
+  type, select, or have a dialog or a menu open. A comment sent before then goes on its line as
+  GitHub has it now. The base GitHub names is the newest push's: an older one on screen goes on
+  starting where it did until the newer one is loaded.
 - **Before the copy is ready.** Lo shows GitHub's own diff, builds the file tree from GitHub's API
   and shows the overview. A stack's layer shows GitHub's comparison with the layer below instead,
   which lists 300 files at most. When GitHub can't compare them, the layer shows its own pull
@@ -423,6 +442,13 @@ has its row, the one layer, and why there are no others.
 - **After a merge.** When a lower layer is squash-merged, the layer above is compared against the
   merged layer's last commit. Changes that already landed stay hidden, and the layer is marked
   "needs rebase." A layer that needs a rebase shows its stack even when it's the only layer left.
+- **A layer read before** starts where it did when you last had it on screen. Once GitHub has said
+  which base it's on, where the layer starts is worked out again with that, as if nothing were
+  drawn, and the diff changes once, for both. Until Lo knows the stack as GitHub has it now, reading
+  the repo's open PRs again if it must, the diff stays as it is, whichever answers first. Where the
+  PRs listed no longer have the layer below, Lo looks up what merged from its branch before the diff
+  changes, so a layer never opens on the changes of one squash-merged a while ago. A newer push
+  starts where the head before it did until the stack says otherwise.
 - **Found late.** When Lo knows the stack before the diff is drawn, the diff starts at the right
   place. When it learns where a layer starts only after the diff is on screen, the diff stays as it
   is, and a banner offers the change: "#4821's diff includes #4819's changes" with "Show only
@@ -608,6 +634,9 @@ says so. The same applies to a stacked layer when the layer below it gets a new 
   above the PR's base, and comparing revisions doesn't change it: files that only changed between
   two revisions aren't in it. A layer's own files are good for the head and start they were listed
   at: after a push or a new start, GitHub's count shows until they're listed again.
+- **At the newest revision only.** GitHub marks a file as of the PR's newest push, so Lo marks one
+  only while that's on screen. In a PR that has just opened on what Lo saved, it asks GitHub which
+  push is the newest before it marks, and takes the mark back, saying why, if there's a newer one.
 - **Changed since viewed.** When a push changes a viewed file, GitHub resets it to "changed since
   viewed." Lo remembers, on this computer, the revision at which you marked each file viewed, and
   opens the file to what changed since then. For a file marked viewed elsewhere, it shows what

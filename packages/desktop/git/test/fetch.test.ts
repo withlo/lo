@@ -1,6 +1,14 @@
 // Opening clones, and fetching pull requests and commits into them.
 
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
 import { git, missingObjects, packs } from '@lo/testing/git';
@@ -50,6 +58,45 @@ test('opens a bare partial clone on first use', async () => {
   // A new canonical name (different case) for the same repository updates the URL.
   await cache.open('owner', 'repo.rs');
   expect(git(folder, 'config', 'remote.origin.url')).toBe(`${server.baseUrl}/owner/repo.rs.git`);
+});
+
+test('opening a clone that’s open waits for no fetch under way on it', async () => {
+  const server = repoServer();
+  const pr = pullRequest(server);
+  const cache = await cacheFor(server);
+  const first = await cache.open('owner', 'repo');
+  await fetch(first, 1);
+  const release = await cache.cloneLock('owner', 'repo').acquire('fetching pull request #2');
+
+  const again = await cache.open('owner', 'repo');
+  expect(await again.hasCommit(pr.head)).toBe(true);
+  // It counts as open too: cleanup takes nothing from it once the first closes.
+  first.close();
+  expect(cache.cloneLock('owner', 'repo').users).toBe(1);
+  release();
+});
+
+test('opening a clone that’s open waits for whatever takes a file from under it', async () => {
+  const server = repoServer();
+  const pr = pullRequest(server);
+  const cache = await cacheFor(server);
+  const first = await cache.open('owner', 'repo');
+  await fetch(first, 1);
+  const release = await cache.cloneLock('owner', 'repo').acquire('removing its checkouts');
+  // A checkout's file is listed and then can't be found, as while its folder is removed.
+  const checkout = join(first.folder, 'worktrees', 'pull-1');
+  mkdirSync(checkout, { recursive: true });
+  writeFileSync(join(checkout, 'gitdir'), '');
+  chmodSync(checkout, 0o444);
+
+  const waiting = Promise.withResolvers<void>();
+  const opening = cache.open('owner', 'repo', { progress: () => waiting.resolve() });
+  await Promise.race([waiting.promise, opening]);
+  chmodSync(checkout, 0o755);
+  rmSync(checkout, { recursive: true });
+  release();
+  expect(await (await opening).hasCommit(pr.head)).toBe(true);
+  expect(cache.cloneLock('owner', 'repo').users).toBe(2);
 });
 
 test('git never uses a repository above the cache', async () => {

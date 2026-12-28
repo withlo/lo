@@ -122,15 +122,15 @@ export default defineFeature(contract, {
     reread({ id }) {
       reads?.reread(id);
     },
-    draft({ id, as, place, text, home }) {
-      started(writer).save(id, as, place, text, home);
+    draft({ id, as, place, text, home, start }) {
+      started(writer).save(id, as, place, text, home, start);
     },
     discard({ id, as, place }) {
       started(writer).discard(id, as, place);
     },
     openAgain: ({ id, as }, { use }) => openAgain(use(tabs), started(writer).wrote(id, as)),
-    commentable: ({ id, commit, path, previous }) =>
-      started(commentable).read(id, commit, path, previous),
+    commentable: ({ id, on, path, previous }) => started(commentable).read(id, on, path, previous),
+    numbered: ({ id, place, start }) => started(writer).numbered(id, place, start),
     send: ({ id, as, place, text, how }, { use }) =>
       started(writer).keeping(id, as, place, text, () =>
         use(tabs).sending(id, as, () => started(writer).send(id, place, text, how)),
@@ -170,12 +170,12 @@ export default defineFeature(contract, {
     store = kept;
     const comparing = (id: string) => {
       const on = use(comparisons).onScreen(id);
-      return on.kind === 'revisions' ? on.comparing.new : undefined;
+      return on.kind === 'revisions' ? on.comparing : undefined;
     };
     const landing = new Landing({
       view: (id) => service.pull(id),
       clone: (id) => service.clone(id),
-      comparing,
+      comparing: (id) => comparing(id)?.new,
     });
     const writing = new Writer({
       poller: (login) => use(github).poller(login),
@@ -186,6 +186,7 @@ export default defineFeature(contract, {
       publishActs: (view) => publish('acts', view),
       publishJoined: (view) => publish('joined', view),
       landing,
+      takeStart: (id) => service.takeStart(id),
       log: (line) => log(`writing: ${line}`),
       ahead: async (login) => (await use(github).client(login)).githubAhead(),
     });

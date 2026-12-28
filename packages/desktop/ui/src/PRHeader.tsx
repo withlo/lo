@@ -79,6 +79,19 @@ const chip = cva(
   },
 );
 
+/** A title with what its author wrote between backticks as code, as GitHub draws it. */
+function codeIn(title: string): ReactNode {
+  return title.split(/`([^`]+)`/).map((part, at) =>
+    at % 2 === 0 ? (
+      part
+    ) : (
+      <code key={at} className="lo-mono">
+        {part}
+      </code>
+    ),
+  );
+}
+
 /**
  * The two rows above a pull request: its state, title and number, how the connection stands when
  * it isn't as usual, whether it can merge, and who Lo acts as; then who wants to merge which branch
@@ -112,7 +125,7 @@ export function PRHeader({
         {title !== undefined || missing !== undefined ? (
           // Whole until the key chips and the merge status's detail have gone (`cut`).
           <h1 data-cuts className="lo-selectable min-w-cut truncate text-fg text-title">
-            {title ?? missing?.repo}
+            {title === undefined ? missing?.repo : codeIn(title)}
           </h1>
         ) : (
           <Skeleton className="w-tab-w max-w-full min-w-0" />

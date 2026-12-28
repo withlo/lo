@@ -119,6 +119,8 @@ interface At {
   listedOmitted: number;
   /** What's been started for it, so nothing starts twice. */
   readonly started: Set<Read>;
+  /** Where the local copy said the head meets what it's compared with, as it was asked. */
+  meets: Oid | undefined;
   /** Whether to read from GitHub: the local copy isn't ready, or couldn't say what changed. */
   wantsGithub: boolean;
   /** Failed reads in a row, of each kind. */
@@ -258,6 +260,7 @@ export class TreeTab {
         problem: undefined,
         listedOmitted: kept?.listedOmitted ?? 0,
         started: new Set(),
+        meets: undefined,
         wantsGithub: false,
         failures: { local: 0, github: 0 },
         timers: new Set(),
@@ -277,9 +280,13 @@ export class TreeTab {
     if (local.kind === 'ready' && local.head === head) {
       // Until the copy has worked out where the head meets the commit it's compared with now, it
       // will soon: GitHub isn't asked meanwhile.
-      if (local.from?.commit === compareFrom && !at.started.has('local')) {
+      const mergeBase = local.mergeBase === null ? undefined : parseOid(local.mergeBase);
+      // Read again where it starts elsewhere than it did, as after a move to another base branch
+      // since Lo saved it.
+      const moved = at.started.has('local') && at.meets !== mergeBase;
+      if (local.from?.commit === compareFrom && (moved || !at.started.has('local'))) {
         at.started.add('local');
-        void this.#fromLocal(at, local.mergeBase === null ? undefined : parseOid(local.mergeBase));
+        void this.#fromLocal(at, mergeBase);
       }
     } else {
       at.wantsGithub = true;
@@ -384,6 +391,8 @@ export class TreeTab {
   }
 
   async #fromLocal(at: At, mergeBase: Oid | undefined): Promise<void> {
+    at.meets = mergeBase;
+    const current = () => this.#current(at) && at.meets === mergeBase;
     const opening = this.#options.reads.clone();
     if (!opening) return;
     let repo: Repo;
@@ -391,12 +400,12 @@ export class TreeTab {
       repo = await opening;
     } catch (error) {
       this.#options.log(`opening the local copy: ${describe(error)}`);
-      if (this.#current(at)) this.#retry(at, 'local');
+      if (current()) this.#retry(at, 'local');
       return;
     }
     // The files, unless they're listed already, for another comparison at the same commit.
     let failed = at.from === 'local' ? false : await this.#list(repo, at);
-    if (!this.#current(at)) return;
+    if (!current()) return;
     this.#publish();
     // What changed, from where the head branched off the base. With no history in common, the
     // copy can't say, and GitHub's list stands.
@@ -410,7 +419,7 @@ export class TreeTab {
         { base: mergeBase, head: mergeBase },
         { base: mergeBase, head: at.head },
       );
-      if (!this.#current(at)) return;
+      if (!current()) return;
       // The diff says the changes are too large to read here, and GitHub's list stands.
       if ('refused' in compared) {
         this.#publish();
@@ -421,7 +430,7 @@ export class TreeTab {
       const files = compared.files.flatMap((file) => (file.change ? [file.change] : []));
       // Between two revisions, what changed from one to the other.
       const between = at.comparing ? await at.comparing.compared() : undefined;
-      if (!this.#current(at)) return;
+      if (!current()) return;
       if (between && 'refused' in between) throw new TooLarge(between.limit);
       const betweenFiles = (between?.files ?? []).flatMap((file) =>
         file.change ? [file.change] : [],
@@ -430,7 +439,7 @@ export class TreeTab {
       const all = [...files, ...betweenFiles];
       const short = all.filter((file) => changedPath(file).length <= PATH_LIMIT);
       const generated = await this.#generated(repo, at.head, short.map(changedPath));
-      if (!this.#current(at)) return;
+      if (!current()) return;
       const attributes = new Map(short.map((file, index) => [file, generated[index]]));
       const changes = files.map((file) => localChange(file, attributes.get(file)));
       if (between) {
@@ -445,7 +454,7 @@ export class TreeTab {
       at.changesFrom = 'local';
       at.partial = false;
     } catch (error) {
-      if (!this.#current(at)) return;
+      if (!current()) return;
       this.#options.log(`finding what changed at ${at.head}: ${describe(error)}`);
       at.problem =
         error instanceof TooLarge
@@ -492,12 +501,13 @@ export class TreeTab {
 
   /**
    * Reads from GitHub what's still wanted of `at`, unless it's under way: once the tab knows who
-   * it acts as, and only of the head GitHub gave, never one Lo saved, which it may replace.
+   * it acts as, and only of the head GitHub gave, never one Lo saved, which it may replace, nor
+   * while where its changes start is yet to be chosen anew.
    */
   #fromGithubIfWanted(at: At): void {
     const info = this.#info;
     if (!info || !at.wantsGithub || at.started.has('github')) return;
-    if (info.acting === undefined || info.provisional) return;
+    if (info.acting === undefined || info.provisional || info.start?.kind === 'again') return;
     at.started.add('github');
     void this.#fromGithub(at, info.acting);
   }

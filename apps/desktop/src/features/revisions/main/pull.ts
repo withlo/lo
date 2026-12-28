@@ -24,6 +24,7 @@ import {
   type PollEvent,
   type PullRequest,
   type PushHistory,
+  readPullSummary,
   saidBy,
   unavailableHeads,
   unmarkFileAsViewed,
@@ -121,6 +122,11 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Whether `info`'s newest head is GitHub's, rather than only what Lo saved, which a push may have passed. */
+function saysNewest(info: PullTabInfo): boolean {
+  return info.saved !== true && !info.provisional;
+}
+
 function same(a: Compared | undefined, b: Compared | undefined): boolean {
   return a?.from === b?.from && a?.to === b?.to;
 }
@@ -160,12 +166,21 @@ export class RevisionsTab {
   /** Each revision's base tip, and base, by head, once worked out. */
   readonly #tips = new Map<string, BaseTip>();
   readonly #bases = new Map<string, BaseOf>();
+  /**
+   * The base branch's tip taken for each revision pushed since the push history was read, by head,
+   * until a history that has it says which it was.
+   */
+  readonly #assumed = new Map<string, string>();
+  /** Counts the times more was known of the tips, so a base worked out from less isn't kept. */
+  #tipsVersion = 0;
   /** "Last seen here", as it was when the tab first showed. */
   #lastSeen: string | undefined;
   /** The newest head the reader has seen in the tab, written as "last seen here" on leaving. */
   #seenNewest: string | undefined;
   /** The head on screen when the tab was last updated. */
   #shownBefore: string | undefined;
+  /** The head Lo had saved, if the tab opened at it, until GitHub's newest is on screen. */
+  #openedAt: string | undefined;
   #started = false;
   /** What to compare, when it isn't the whole pull request at the head on screen. */
   #chosen: Compared | undefined;
@@ -292,13 +307,21 @@ export class RevisionsTab {
     }
     if (!this.#started) this.#start(pull, login, info.shown);
     const before = this.#shownBefore;
-    if (before !== undefined && before !== info.shown) this.#shownMoved(before, info.shown);
+    if (before !== undefined && before !== info.shown) {
+      if (before === this.#openedAt && !this.#picked) this.#openAgain(info.shown);
+      else this.#shownMoved(before, info.shown);
+    }
     this.#shownBefore = info.shown;
+    if (info.saved !== true && info.latest === info.shown) this.#openedAt = undefined;
     // A history kept until GitHub's newest head was its own may be the one now.
     if (this.#candidate && this.#candidate !== this.#history) this.#takeHistory(this.#candidate);
     const pushed = this.#newest() !== this.#builtTo;
     if (this.#revisions && (pushed || (info.local.kind === 'ready' && !this.#withCommits))) {
       void this.#rebuild();
+    }
+    const { local } = info;
+    if (local.kind === 'ready') {
+      this.#forgetAssumed((head, tip) => head === local.head && tip !== local.base);
     }
     this.#advance();
     this.#refreshSince();
@@ -391,10 +414,12 @@ export class RevisionsTab {
   /**
    * Marks the file GitHub lists at `path` viewed, or clears its mark, as the tab's account, through
    * its poller: `at` is the head of what the diff shows. GitHub marks a file as of its newest head
-   * (`markFileAsViewed` takes no commit), so marking refuses as `moved` unless that's `at`, as GitHub
-   * has said since Lo started rather than from what Lo saved; clearing goes whatever the head. Both refuse as `paused` while GitHub has asked Lo to hold off, rather
-   * than land minutes after the key, and say why as `failed` when GitHub doesn't take them. A file marked is noted at `at`, and its note forgotten once its
-   * mark is cleared, even if the tab has moved on by then: the mark is the pull request's.
+   * (`markFileAsViewed` takes no commit), so marking refuses as `moved` unless that's `at`: GitHub is
+   * asked first while the tab knows only the head Lo saved, which a push may have passed. Clearing
+   * goes whatever the head. Both refuse as `paused` while GitHub has asked Lo to hold off, rather
+   * than land minutes after the key, and say why as `failed` when GitHub doesn't take them. A file
+   * marked is noted at `at`, and its note forgotten once its mark is cleared, even if the tab has
+   * moved on by then: the mark is the pull request's.
    */
   async markViewed(path: string, viewed: boolean, at: string): Promise<Marked> {
     const login = this.#login;
@@ -406,11 +431,7 @@ export class RevisionsTab {
     if (login === undefined) {
       throw new IpcError('refused', 'Sign in to mark files viewed');
     }
-    // A head taken from what Lo saved, until GitHub says which is its newest, may be one a push has
-    // since passed.
-    if (viewed && (info.provisional || info.latest !== at)) {
-      return { kind: 'moved', latest: info.latest ?? null };
-    }
+    if (viewed && info.latest !== at) return { kind: 'moved', latest: info.latest ?? null };
     const poller = this.#poller ?? (await this.#options.github.poller(login));
     const details = poller.pullRequest(pull)?.details;
     if (!details) {
@@ -425,8 +446,16 @@ export class RevisionsTab {
       marked = await poller.writeChanging(
         [pull],
         async (client): Promise<Marked> => {
-          if (viewed) await markFileAsViewed(client, id, path);
-          else await unmarkFileAsViewed(client, id, path);
+          if (!viewed) {
+            await unmarkFileAsViewed(client, id, path);
+            return { kind: 'done' };
+          }
+          const now = this.#info ?? info;
+          const latest = saysNewest(now)
+            ? now.latest
+            : (await client.get(pull.restPath(), readPullSummary)).head.sha;
+          if (latest !== at) return { kind: 'moved', latest: latest ?? null };
+          await markFileAsViewed(client, id, path);
           return { kind: 'done' };
         },
         {
@@ -542,9 +571,12 @@ export class RevisionsTab {
     this.#fetching = undefined;
     this.#tips.clear();
     this.#bases.clear();
+    this.#assumed.clear();
+    this.#tipsVersion += 1;
     this.#lastSeen = undefined;
     this.#seenNewest = undefined;
     this.#shownBefore = undefined;
+    this.#openedAt = undefined;
     this.#started = false;
     this.#chosen = undefined;
     this.#picked = false;
@@ -574,20 +606,43 @@ export class RevisionsTab {
    */
   #start(pull: PullRef, login: string, shown: string): void {
     this.#started = true;
+    this.#openedAt = this.#info?.saved === true ? shown : undefined;
     this.#lastSeen = this.#leftOff(pull, login);
-    if (
-      this.#lastSeen !== undefined &&
-      this.#lastSeen !== shown &&
-      this.#info?.local.kind !== 'noGit'
-    ) {
-      this.#holding = true;
-      this.#holdTimer = setTimeout(
-        () => this.#holdExpired(),
-        this.#options.holdLimit ?? HOLD_LIMIT,
-      );
-      this.#options.changed();
-    }
+    if (this.#hold(shown)) this.#options.changed();
     void this.#watch(pull, login);
+  }
+
+  /**
+   * Holds the diff for the comparison "last seen here" asks for, up to {@link HOLD_LIMIT}, if it's on
+   * an older head than `shown`. Returns whether it does.
+   */
+  #hold(shown: string): boolean {
+    const lastSeen = this.#lastSeen;
+    if (lastSeen === undefined || lastSeen === shown || this.#info?.local.kind === 'noGit') {
+      return false;
+    }
+    this.#holding = true;
+    clearTimeout(this.#holdTimer);
+    this.#holdTimer = setTimeout(() => this.#holdExpired(), this.#options.holdLimit ?? HOLD_LIMIT);
+    return true;
+  }
+
+  /**
+   * GitHub's newest head, `shown`, took the place of the one Lo had saved, which the tab opened at:
+   * what it opens on is decided again, up to that head, as if it had opened there.
+   */
+  #openAgain(shown: string): void {
+    this.#openedAt = undefined;
+    this.#defaulted = false;
+    this.#offered = undefined;
+    this.#chosen = undefined;
+    this.#preparing = undefined;
+    this.#nothingNewSince = undefined;
+    const compared = this.#ready !== undefined;
+    this.#ready = undefined;
+    this.#replay = undefined;
+    if (this.#hold(shown) || compared) this.#options.changed();
+    void this.#rebuild();
   }
 
   /**
@@ -865,6 +920,12 @@ export class RevisionsTab {
     const latest = this.#info?.latest;
     if (latest === undefined || history.head !== latest) return;
     if (this.#history === history) return;
+    if (this.#history?.head !== history.head) {
+      // It says where the base branch was as each was pushed.
+      this.#fetched = undefined;
+      this.#tipsVersion += 1;
+      this.#forgetAssumed(() => true);
+    }
     this.#history = history;
     const pull = this.#pull;
     if (pull) {
@@ -1026,7 +1087,8 @@ export class RevisionsTab {
         this.#refreshSince();
         this.#options.changed();
       }
-      this.#release();
+      // Until it's decided what the tab opens on, the diff waits for it.
+      if (this.#defaulted) this.#release();
       return;
     }
     if (same(this.#ready?.chosen, chosen) || same(this.#preparing, chosen)) return;
@@ -1116,10 +1178,13 @@ export class RevisionsTab {
     const bases = baseHistory(history, tip);
     const tips = new Map<string, BaseTip>();
     for (const revision of revisions) {
-      if (!revision.available) continue;
+      if (!revision.available || this.#sinceRead(revision.head)) continue;
       const found = baseTipAt(bases, revision.pushedAt, revision.head, () => false);
       if (found) tips.set(revision.head, found);
     }
+    // The one on screen's too, if it was pushed since the history was read.
+    const local = info?.local;
+    const shown = local?.kind === 'ready' && this.#sinceRead(local.head) ? local.head : undefined;
     const wanted = [...new Set([...tips.values()].map((each) => parseOid(each.commit)))];
     if (!repo.offline && wanted.length > 0) {
       try {
@@ -1128,8 +1193,8 @@ export class RevisionsTab {
         this.#options.log(`fetching the revisions' bases: ${describe(error)}`);
       }
     }
-    for (const [head, found] of tips) {
-      this.#tips.set(head, found);
+    for (const [head, found] of tips) this.#tips.set(head, found);
+    for (const head of [...tips.keys(), ...(shown === undefined ? [] : [shown])]) {
       await this.#baseOf(repo, head).catch((error: unknown) => {
         this.#options.log(`finding where ${this.#label(head)} branched off: ${describe(error)}`);
       });
@@ -1146,12 +1211,13 @@ export class RevisionsTab {
   async #baseOf(repo: Repo, head: string): Promise<BaseOf> {
     const known = this.#bases.get(head);
     if (known) return known;
+    const version = this.#tipsVersion;
     const label = this.#label(head);
     const oid = parseOid(head);
-    const tip = this.#tips.get(head);
     if (!(await repo.hasCommit(oid))) {
       throw new Uncompared({ kind: 'notFetched' }, `the local copy doesn’t have ${label}`);
     }
+    const tip = this.#tips.get(head) ?? (await this.#assumeTip(repo, head));
     if (!tip) {
       throw new Uncompared(
         { kind: 'noBase', head },
@@ -1175,13 +1241,75 @@ export class RevisionsTab {
       );
     }
     const found = { base, uncertain: holds || tip.source === 'uncertain' };
-    this.#bases.set(head, found);
+    // Not kept once more is known of the tips than it was worked out from.
+    if (version === this.#tipsVersion) this.#bases.set(head, found);
     return found;
+  }
+
+  /** Whether `head`'s revision was pushed since the push history was read, which says nothing of it. */
+  #sinceRead(head: string): boolean {
+    const at = this.#revisions?.position(head);
+    const read = this.#history && this.#revisions?.position(this.#history.head);
+    return at !== undefined && read !== undefined && at > read;
+  }
+
+  /**
+   * The base branch's tip for `head`'s revision, pushed since the push history was read: the commit
+   * GitHub has the newest on. For one before it, or where the clone can't get that, where the branch
+   * is now, as the local copy last fetched it, which meets the head where the tip then did unless
+   * the branch was force-pushed since.
+   */
+  async #assumeTip(repo: Repo, head: string): Promise<BaseTip | undefined> {
+    const history = this.#history;
+    const pull = this.#pull;
+    if (!history || !pull || !this.#sinceRead(head)) return undefined;
+    const { local, latest, base } = this.#info ?? {};
+    const commit =
+      local?.kind === 'ready' && local.head === head
+        ? local.base
+        : head === latest && base !== undefined && (await this.#get(repo, parseOid(base)))
+          ? base
+          : await repo.branchBase(pull.number, history.baseBranch);
+    if (commit === undefined) return undefined;
+    this.#assumed.set(head, commit);
+    return { commit, source: 'now' };
+  }
+
+  /** Whether `repo` has commit `oid`, fetched by its ID if it lacked it. */
+  async #get(repo: Repo, oid: Oid): Promise<boolean> {
+    if (await repo.hasCommit(oid)) return true;
+    if (repo.offline) return false;
+    await repo.fetchCommit(oid).catch(() => undefined);
+    return repo.hasCommit(oid);
+  }
+
+  /**
+   * Forgets the bases worked out from the assumed tips that are `wrong`, or may be, now more is
+   * known. A comparison on screen that has one is made again from what's known now.
+   */
+  #forgetAssumed(wrong: (head: string, tip: string) => boolean): void {
+    const forgotten = [...this.#assumed].filter(([head, tip]) => wrong(head, tip));
+    if (forgotten.length === 0) return;
+    this.#tipsVersion += 1;
+    // Theirs are worked out again with the revisions'.
+    this.#fetched = undefined;
+    for (const [head] of forgotten) {
+      this.#assumed.delete(head);
+      this.#bases.delete(head);
+    }
+    const chosen = this.#ready?.chosen;
+    if (!chosen || this.#preparing || !forgotten.some(([head]) => head === chosen.to)) return;
+    this.#preparing = chosen;
+    // Once the history that's being taken is the one known.
+    queueMicrotask(() => void this.#prepare(chosen));
   }
 
   /** Makes `chosen` ready to show: both sides fetched, their bases found. */
   async #prepare(chosen: Compared): Promise<void> {
     const current = () => !this.#closed && same(this.#preparing, chosen);
+    // Whether more is known of the tips now than its bases are worked out from: it's made again.
+    const version = this.#tipsVersion;
+    const outdated = () => version !== this.#tipsVersion;
     try {
       const opening = this.#options.clone();
       if (!opening) throw new Uncompared({ kind: 'local' }, 'the local copy isn’t open');
@@ -1201,6 +1329,10 @@ export class RevisionsTab {
       const older: BaseOf | undefined =
         chosen.from === null ? undefined : await this.#baseOf(repo, chosen.from);
       if (!current()) return;
+      if (outdated()) {
+        await this.#prepare(chosen);
+        return;
+      }
       const sides = {
         old: {
           head: older ? parseOid(chosen.from ?? '') : newer.base,
@@ -1210,6 +1342,8 @@ export class RevisionsTab {
       };
       const comparing = comparingOf(repo, sides.old, sides.new);
       this.#preparing = undefined;
+      // Made again, it came to the same.
+      if (this.#ready?.comparing.key === comparing.key) return;
       this.#ready = { chosen, comparing };
       this.#replay = undefined;
       this.#conflicted = 0;
@@ -1223,6 +1357,10 @@ export class RevisionsTab {
       await this.#describe(chosen, comparing);
     } catch (error) {
       if (!current()) return;
+      if (outdated()) {
+        await this.#prepare(chosen);
+        return;
+      }
       this.#preparing = undefined;
       this.#couldnt(chosen, error);
     }

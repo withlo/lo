@@ -263,6 +263,8 @@ export const draftHome = z.strictObject({
   path,
   block: z.strictObject({ start: lineNumber, end: lineNumber }),
   at: z.strictObject({ side: z.enum(['old', 'new']), from: lineNumber, to: lineNumber }),
+  /** For lines on the older side, the commit they're of, where the block's changes started then. */
+  start: oid.optional(),
   why: blockWhy.nullable(),
   head: oid,
 });
@@ -311,8 +313,8 @@ export type DraftRow = z.output<typeof draftRow>;
 
 /**
  * The drafts of a view's account on its pull request, sent each time they change, with those that
- * just moved, `from` a place `to` where their lines are now that the diff starts elsewhere: a box
- * open on one goes with it.
+ * just moved, `from` a place `to` another: where their lines are now that the diff starts elsewhere,
+ * or after the draft another name of the repository has at `from`. A box open on one goes with it.
  */
 export const draftsView = z.strictObject({
   id: tabId,
@@ -344,10 +346,26 @@ export interface HunkRow {
  * Which comments GitHub takes on a file at a revision: line comments on the lines of `hunks`, and
  * a comment on the file (`diff`, with no hunks for a file whose patch has none, such as a binary
  * one); none, for a file not in the pull request's diff there (`notInDiff`); or a comment on the
- * file only, when Lo has neither GitHub's patch nor the local copy's (`unknown`).
+ * file only, when Lo has neither GitHub's patch nor the local copy's, or the diff has come to start
+ * elsewhere since it was asked about (`unknown`).
  */
 export type Commentable =
   { kind: 'diff'; hunks: HunkRow[] } | { kind: 'notInDiff' } | { kind: 'unknown' };
+
+/**
+ * What numbers the lines on screen, in a diff or a code block: the revision on the newer side,
+ * `commit`; and on the older, where that revision's changes start, `start`, or none where that isn't
+ * known, as in GitHub's files. A revision's changes can come to start elsewhere while its tab is
+ * open, as when a stack's layer is compared with another commit, `compareFrom`, or when two
+ * revisions, `comparison`, are compared: its older side's lines have other numbers then.
+ */
+export const numbering = z.strictObject({
+  commit: oid,
+  comparison: comparisonKey.nullable(),
+  compareFrom: oid.nullable(),
+  start: oid.nullable(),
+});
+export type Numbering = z.output<typeof numbering>;
 
 /**
  * Why a comment wasn't sent, as the box says it, with what to do:
@@ -623,9 +641,11 @@ export const contract = defineContract('comments', {
      * Keeps `text` as the draft of the comment box at `place` on view `id`'s pull request, for the
      * account that wrote it, `as`, which the view acts as, or did: blank text removes it. `home`,
      * when it's given, is the code block the box was written on, or none; otherwise the draft keeps
-     * the one it has. A view whose tab has closed keeps it too: what was typed last can come as the
-     * tab goes, unless another view has written it since. Fails as `missing` for no such view, and as
-     * `refused` for that, or for an account it never acted as.
+     * the one it has. `start` is the commit its lines on the older side are of, as the reader had
+     * them on screen: the diff may have come to start elsewhere since. A view whose tab has closed
+     * keeps it too: what was typed last can come as the tab goes, unless another view has written it
+     * since. Fails as `missing` for no such view, and as `refused` for that, or for an account it
+     * never acted as.
      */
     draft: {
       input: z.strictObject({
@@ -634,6 +654,7 @@ export const contract = defineContract('comments', {
         place: draftPlace,
         text: z.string().max(BODY_LIMIT),
         home: draftHome.nullable().optional(),
+        start: oid.optional(),
       }),
       reply: reply<void>(),
     },
@@ -653,12 +674,23 @@ export const contract = defineContract('comments', {
     openAgain: { input: z.strictObject({ id: tabId, as: account }), reply: reply<string>() },
     /**
      * Which comments GitHub takes on the file at `path` (at `previous` in the base, when the pull
-     * request renames it) at revision `commit`, as view `id` shows it: from GitHub's patch at the
-     * latest head, or else the local copy's from where that revision branched off.
+     * request renames it), as view `id` shows it, its lines numbered as `on` says: from the local
+     * copy's diff of it, or GitHub's patch at the latest head until the copy is in. Where the view
+     * starts elsewhere by now, `unknown`.
      */
     commentable: {
-      input: z.strictObject({ id: tabId, commit: oid, path, previous: path.nullable() }),
+      input: z.strictObject({ id: tabId, on: numbering, path, previous: path.nullable() }),
       reply: reply<Commentable>(),
+    },
+    /**
+     * Where the lines of `place`, a comment's on the diff's old side as numbered from commit `start`,
+     * are now that view `id`'s diff starts elsewhere: `null` where they're no longer there, and
+     * `place` itself where Lo can't tell. A draft goes there by itself (`moved`): this is for a box
+     * with nothing in it yet.
+     */
+    numbered: {
+      input: z.strictObject({ id: tabId, place: threadPlace, start: oid }),
+      reply: reply<ThreadPlaceRow | null>(),
     },
     /**
      * Sends `text` as the comment at `place` on view `id`'s pull request, as its account, `as`:

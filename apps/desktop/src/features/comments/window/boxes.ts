@@ -81,6 +81,7 @@ import {
   onDiffDrawn,
   showDiff,
   writingDiff,
+  type DrawnDiff,
   type WritingDiff,
 } from '../../diff/window/shared.ts';
 import {
@@ -97,6 +98,7 @@ import {
   showOverview,
   writingBlock,
   writingBlocks,
+  type DrawnBlock,
   type WritingBlock,
 } from '../../overview/window/shared.ts';
 import { contract as revisionsContract } from '../../revisions/contract.ts';
@@ -120,9 +122,11 @@ import {
   type DraftRow,
   type DraftsView,
   type JoinedView,
+  type Numbering,
   refusedAtOnce,
   type SendOutcome,
   type Sending,
+  type ThreadPlaceRow,
   type ThreadRow,
 } from '../contract.ts';
 import { threadsOnBlock } from './blocks.ts';
@@ -572,6 +576,8 @@ export class Box {
    * ({@link placeKept}).
    */
   kept: Kept | undefined;
+  /** The commit the older side of the diff it was last drawn in is of, if that's known, even gone. */
+  numberedFrom: (() => string | null) | undefined;
   /** The pull request its tab showed, once that tab has closed with a draft in the box. */
   closedOn: PostPull | undefined;
   /** When its text was last written, here or as main kept it. */
@@ -765,7 +771,7 @@ interface Asked {
   when?: number;
 }
 
-/** What main said of the comments each file takes, by view, commit and path. */
+/** What main said of the comments each file takes, by view, what numbers its lines, and path. */
 const commentables = new Map<string, Asked>();
 
 /** How long a drag from the `+` waits to ask main again while it can't tell, in milliseconds. */
@@ -815,6 +821,22 @@ function boxesOf(view: string): Map<string, Box> {
   return own;
 }
 
+/**
+ * The commit the older side's lines at `place` are of where the reader has box `box`, on code block
+ * `home` or in the diff, as main keeps its draft by: nothing on the newer side, or while it isn't
+ * known.
+ */
+function writtenFrom(
+  box: Box,
+  place: DraftPlaceRow,
+  home: DraftHomeRow | null,
+): { start?: string } {
+  if (!onOldLines(place)) return {};
+  const onBlock = home?.commit === place.commit ? home.start : undefined;
+  const start = onBlock ?? box.numberedFrom?.() ?? undefined;
+  return start === undefined ? {} : { start };
+}
+
 /** Has main keep `text` as `box`'s draft at `place`, of the account it's written as. */
 function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow | null): void {
   const { view, login } = box;
@@ -822,7 +844,7 @@ function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow |
   // What leaves a place its box moved from says nothing of its text.
   const settle = placeKey(place) === box.key ? box.asksSave() : undefined;
   const saved = main()
-    .draft({ id: view, as: login, place, text, home })
+    .draft({ id: view, as: login, place, text, home, ...writtenFrom(box, place, home) })
     .then(
       () => {
         settle?.(true);
@@ -857,6 +879,8 @@ function isGone(box: Box): boolean {
 interface Unsaved extends Discarded {
   /** The account that wrote it. */
   readonly login: string;
+  /** What its lines on the older side are of, as {@link writtenFrom} has it. */
+  readonly start?: string;
 }
 
 /**
@@ -880,7 +904,8 @@ function keepUnsaved(box: Box, login: string): void {
   const own = unsaved.get(pullKey(pull)) ?? new Map<string, Unsaved>();
   unsaved.set(pullKey(pull), own);
   const key = `${login.toLowerCase()} ${placeKey(place)}`;
-  own.set(key, { view, login, place, home, primary, text, where });
+  const from = writtenFrom(box, place, homeRow(home));
+  own.set(key, { view, login, place, home, primary, text, where, ...from });
   // Switched back, or open again, already.
   for (const open of views.keys()) {
     if (!takeUnsaved(open)) continue;
@@ -921,9 +946,9 @@ function saveAgainSoon(): void {
 function saveUnsaved(): void {
   for (const [pull, own] of unsaved) {
     for (const [key, each] of own) {
-      const { view, login, place, text, home } = each;
+      const { view, login, place, text, home, start } = each;
       main()
-        .draft({ id: view, as: login, place, text, home: homeRow(home) })
+        .draft({ id: view, as: login, place, text, home: homeRow(home), start })
         .then(
           () => {
             if (own.get(key) === each) own.delete(key);
@@ -992,23 +1017,63 @@ function screenFor(view: string, diff: WritingDiff, since: boolean) {
   return since ? { ...screen, left: { kind: 'replayed' as const, head: drawn.at } } : screen;
 }
 
+/** What numbers the lines of a diff, as it's drawn. */
+function numberingOf({ at, comparison, compareFrom, start }: DrawnDiff): Numbering {
+  return { commit: at, comparison, compareFrom, start };
+}
+
 /**
- * Which comments GitHub takes on a file at a revision, as main says, asked once a view: asked again
- * while main can't tell.
+ * What numbers the lines of code block `block` at `head`, the head on screen, where they are there:
+ * its older side's only where that's the commit it shows, as they're mapped to no other.
+ */
+function numberingOn(block: DrawnBlock, head: string): Numbering {
+  const start = block.commit.toLowerCase() === head.toLowerCase() ? block.start : null;
+  return { commit: head, comparison: null, compareFrom: block.from, start };
+}
+
+/**
+ * Whether lines numbered as `was` says keep their numbers as `now` says: not in another revision,
+ * nor once its changes start elsewhere. The local copy's files say where GitHub's, whose place they
+ * take, start.
+ */
+function sameNumbers(was: Numbering, now: Numbering): boolean {
+  return (
+    now.commit === was.commit &&
+    now.comparison === was.comparison &&
+    now.compareFrom === was.compareFrom &&
+    (was.start === null || now.start === was.start)
+  );
+}
+
+/** Whether view `view`'s diff is on screen, its lines still numbered as `was` says. */
+function numbersAs(view: string, was: Numbering): boolean {
+  const diff = writingDiff(view);
+  return diff !== undefined && sameNumbers(was, numberingOf(diff.drawn()));
+}
+
+/** What's kept of the comments a file of view `view` takes, its lines numbered as `on` says, by. */
+function askedKey(view: string, on: Numbering, path: string, previous: string | null): string {
+  const { commit, comparison, compareFrom, start } = on;
+  return JSON.stringify([view, commit, comparison, compareFrom, start, path, previous]);
+}
+
+/**
+ * Which comments GitHub takes on a file whose lines are numbered as `on` says, as main says, asked
+ * once a view: asked again while main can't tell.
  */
 function commentableOf(
   view: string,
-  commit: string,
+  on: Numbering,
   path: string,
   previous: string | null,
 ): Promise<Commentable> {
-  const key = JSON.stringify([view, commit, path, previous]);
+  const key = askedKey(view, on, path, previous);
   const known = commentables.get(key);
   if (known && known.answer?.kind !== 'unknown') return known.asked;
   const entry: Asked = {
     view,
     asked: main()
-      .commentable({ id: view, commit, path, previous })
+      .commentable({ id: view, on, path, previous })
       .catch((error: unknown): Commentable => {
         console.error("Lo couldn't read which lines take a comment:", error);
         return { kind: 'unknown' };
@@ -1024,21 +1089,21 @@ function commentableOf(
 }
 
 /**
- * What main last said of which comments a file takes at a revision, once it has, asked as
- * `commentableOf` asks; while it can't tell, as before its copy of the pull request is in, nothing,
- * and asked again a second after it last said so.
+ * What main last said of which comments a file takes, its lines numbered as `on` says, once it has,
+ * asked as `commentableOf` asks; while it can't tell, as before its copy of the pull request is in,
+ * nothing, and asked again a second after it last said so.
  */
 function commentableNow(
   view: string,
-  commit: string,
+  on: Numbering,
   path: string,
   previous: string | null,
 ): Commentable | undefined {
-  const known = commentables.get(JSON.stringify([view, commit, path, previous]));
+  const known = commentables.get(askedKey(view, on, path, previous));
   const answer = known?.answer;
   if (answer && answer.kind !== 'unknown') return answer;
   if (!known || (answer && performance.now() - (known.when ?? 0) >= ASK_AGAIN_MS)) {
-    void commentableOf(view, commit, path, previous);
+    void commentableOf(view, on, path, previous);
   }
   return undefined;
 }
@@ -1058,7 +1123,7 @@ export function linesTaken(view: string, id: string): CommentLines | undefined {
   const file = drawn.files.find((each) => each.id === id);
   const path = file && githubPath(file);
   if (!file || path === undefined) return NO_LINES_TAKEN;
-  const answer = commentableNow(view, drawn.at, path, previousOf(file));
+  const answer = commentableNow(view, numberingOf(drawn), path, previousOf(file));
   if (!answer) return undefined;
   const takes = commentableOn(screenFor(view, diff, file.since), answer);
   return {
@@ -1209,6 +1274,7 @@ function show(box: Box, diff: WritingDiff | undefined, preferred?: WritingBlock)
       if (!where) return false;
       const { text } = box.state;
       drew(box, diff.compose(where.at, text, eventsOf(box), framer?.(box), options), 'diff');
+      box.numberedFrom = () => diff.drawn().start;
     }
   } catch {
     // Its line isn't drawn yet, as while its file's diff is worked out.
@@ -1230,6 +1296,11 @@ function stepAside(box: Box): void {
     eventsOf(box).close(hasWords(box));
   }
   composer?.dismiss();
+}
+
+/** What a home on `side` of code block `block` says its lines are of: nothing on the newer side. */
+function startIn({ start }: DrawnBlock, side: 'old' | 'new'): Pick<DraftHomeRow, 'start'> {
+  return side === 'old' && start !== null ? { start } : {};
 }
 
 /** The line or lines of code block `block` a box with home `home` is on. */
@@ -1305,6 +1376,11 @@ export function boxOpen(view: string): boolean {
   );
 }
 
+/** Whether focus is in a comment box of view `view`, wherever it's drawn. */
+export function boxFocused(view: string): boolean {
+  return [...(views.get(view)?.values() ?? [])].some((box) => box.state.focused);
+}
+
 /** A box the diff took down open as it was drawn again: what opens it as it was there anew. */
 interface Kept {
   /** The box as it was. */
@@ -1378,6 +1454,7 @@ function showKept(
   };
   try {
     drew(box, diff.compose(at, box.state.text, eventsOf(box), framer?.(box), options), 'diff');
+    box.numberedFrom = () => diff.drawn().start;
   } catch {
     // Its lines aren't drawn yet, as while its file's diff is worked out.
     return false;
@@ -1503,6 +1580,7 @@ export function restore(view: string): void {
       continue;
     }
     if (box.kept) {
+      if (seeksLines(box, diff)) continue;
       const went = placeKept(box, box.kept, diff);
       if (went === 'waits') again = true;
       else if (went === 'block') moved = true;
@@ -1529,6 +1607,135 @@ export function restore(view: string): void {
   }
 }
 
+/** The boxes main is asked where the lines of are, now that their diff starts elsewhere. */
+const seeking = new WeakSet<Box>();
+
+/**
+ * Whether box `box`, kept as `diff` was drawn anew, waits for main to say where its lines are: it's
+ * on the older side, which `diff` shows at another commit, and has nothing typed in it, so main has
+ * no draft of it to move as it moves the others. It opens there once main says, and closes where
+ * its lines are no longer there.
+ */
+function seeksLines(box: Box, diff: WritingDiff): boolean {
+  if (seeking.has(box)) return true;
+  const { view } = box;
+  const { place, text } = box.state;
+  const { at, start } = diff.drawn();
+  if (!onOldLines(place) || text.trim() !== '') return false;
+  if (place.commit.toLowerCase() !== at.toLowerCase()) return false;
+  const was = box.numberedFrom?.() ?? null;
+  if (was === null || start === null || was === start) return false;
+  seeking.add(box);
+  main()
+    .numbered({ id: view, place, start: was })
+    .catch((error: unknown) => {
+      console.error("Lo couldn't look where a comment box's lines are now:", error);
+      return place;
+    })
+    .then((to) => {
+      seeking.delete(box);
+      box.numberedFrom = () => start;
+      // It closed, or its tab did, meanwhile.
+      if (boxesOf(view).get(box.key) !== box || box.composer) return;
+      if (to === null) dropEmpty(box);
+      else {
+        putAt(box, to);
+        restoreSoon(view);
+      }
+    })
+    .catch((error: unknown) => console.error("Lo couldn't open a comment box again:", error));
+  return true;
+}
+
+/** Whether `place` is on the older side of its revision's diff, any of it. */
+function onOldLines(place: DraftPlaceRow): place is ThreadPlaceRow {
+  if (place.kind !== 'thread') return false;
+  return place.lines?.end.side === 'LEFT' || place.lines?.start?.side === 'LEFT';
+}
+
+/** Box `box`, with nothing typed in it, goes: its lines are no longer there. */
+function dropEmpty(box: Box): void {
+  boxesOf(box.view).delete(box.key);
+  box.open = false;
+  box.kept = undefined;
+  unsay(box);
+  replyingChanged(box.view);
+}
+
+/** Box `box`, with nothing typed in it, is at `to` now, beside any box already there. */
+function putAt(box: Box, to: DraftPlaceRow): void {
+  if (placeKey(to) === box.key) return;
+  const own = boxesOf(box.view);
+  const place = nextAt(box.view, to);
+  own.delete(box.key);
+  box.key = placeKey(place);
+  own.set(box.key, box);
+  box.set({ place });
+}
+
+/**
+ * Whether box `box`, on the older side of code block `writing`, just drawn, waits for main to say
+ * where its lines are: that side is of another commit than its home's lines are of, as once the pull
+ * request's changes start elsewhere. It's drawn once main says ({@link followOnBlock}).
+ */
+function seeksOnBlock(box: Box, { block: { key, start } }: WritingBlock): boolean {
+  const { home } = box;
+  if (home.kind !== 'block' || keyOfBlock(home.block) !== key) return false;
+  if (seeking.has(box)) return true;
+  const { at, start: was } = home.block;
+  if (at.side !== 'old' || was === undefined || start === null || was === start) return false;
+  seeking.add(box);
+  followOnBlock(box, was, start)
+    .catch((error: unknown) => console.error("Lo couldn't move a comment box to its lines:", error))
+    .finally(() => {
+      seeking.delete(box);
+      const writing = writingBlock(box.view, key);
+      if (!writing) return;
+      // Open as its block was drawn anew, it opens again, beside lines too.
+      if (box.open && box.drawnIn === 'block') show(box, undefined, writing);
+      restoreBlock(writing);
+    });
+  return true;
+}
+
+/**
+ * Has the home of box `box`, on the older side of a code block, on lines of commit `was`, be on the
+ * same lines of commit `start`: an empty box goes there, or closes where they're gone. A draft on
+ * those lines in the diff goes to its place there as main moves it, its home with it.
+ */
+async function followOnBlock(box: Box, was: string, start: string): Promise<void> {
+  const { view } = box;
+  // Where its comment goes on its lines comes first, while Lo is working that out.
+  await placings.get(box)?.done;
+  const home = homeRow(box.home);
+  if (home?.start !== was) return;
+  const asked = placeOf(home.commit, home.path, linesOfBlock(home.at));
+  const to = await main()
+    .numbered({ id: view, place: asked, start: was })
+    .catch((error: unknown) => {
+      console.error("Lo couldn't look where a comment box's lines are now:", error);
+      return asked;
+    });
+  // It closed, was moved, or its tab closed, meanwhile.
+  if (boxesOf(view).get(box.key) !== box || homeRow(box.home) !== home) return;
+  const { text } = box.state;
+  const empty = text.trim() === '';
+  if (to === null && empty) {
+    dropEmpty(box);
+    return;
+  }
+  const lines = to?.lines;
+  const at = lines
+    ? { ...home.at, from: (lines.start ?? lines.end).number, to: lines.end.number }
+    : home.at;
+  const goes: DraftHomeRow = { ...home, at, start };
+  box.home = { kind: 'block', block: goes };
+  const { place } = box.state;
+  if (empty && lines && onOldLines(place)) putAt(box, { ...place, lines });
+  else if (!empty && !onOldLines(place)) save(box, place, text, goes);
+  box.set({ where: whereOf(view, goes, box.state.place) });
+}
+
 /**
  * Opens the boxes of a code block just drawn, `block`, that were open on its lines, unfocused, but
  * one the reader asked for: once its drawing is done. Beside lines, as in the diff, a box opens in
@@ -1540,7 +1747,7 @@ export function restoreBlock(block: WritingBlock): void {
   queueMicrotask(() => {
     let closed = false;
     for (const box of views.get(tab)?.values() ?? []) {
-      if (!box.open || box.composer) continue;
+      if (box.composer || seeksOnBlock(box, block) || !box.open) continue;
       const opens = opensAt(box);
       if (opens.kind !== 'block' || keyOfBlock(opens.block) !== key) continue;
       // One asked for before the block was drawn takes focus only if the reader has done nothing
@@ -1690,8 +1897,10 @@ export function takeDrafts(given: DraftsView): void {
   const first = !heard.has(view);
   heard.add(view);
   takeUnsaved(view);
-  const left = (given.moved ?? []).filter(({ from, to }) => takeMoved(view, from, to));
   const rows = new Map(given.drafts.map((row) => [placeKey(row.place), row]));
+  const left = (given.moved ?? []).filter(({ from, to }) =>
+    takeMoved(view, from, to, rows.get(placeKey(to))?.home, rows.has(placeKey(from))),
+  );
   // A draft dropped here is gone, whatever main sent before it heard; once it says so, it's done.
   const dropping = dropped.get(view);
   for (const key of dropping ?? []) {
@@ -1775,9 +1984,15 @@ export function takeDrafts(given: DraftsView): void {
  * diff numbers them now: an open one under them, as it is, or drawn again there once they are. One
  * the reader has begun there meanwhile, which main hadn't heard of, is another comment there. Says
  * whether main may make it a draft at `from` again meanwhile, from what was typed before the window
- * heard: that goes.
+ * heard: that goes, but where `taken`, as another draft is there now, which this one went after.
  */
-function takeMoved(view: string, from: DraftPlaceRow, to: DraftPlaceRow): boolean {
+function takeMoved(
+  view: string,
+  from: DraftPlaceRow,
+  to: DraftPlaceRow,
+  goes: DraftHomeRow | null | undefined,
+  taken: boolean,
+): boolean {
   const own = boxesOf(view);
   const [old, key] = [placeKey(from), placeKey(to)];
   // What's there from here on is this draft, whichever was dropped there before.
@@ -1785,8 +2000,14 @@ function takeMoved(view: string, from: DraftPlaceRow, to: DraftPlaceRow): boolea
   const box = own.get(old);
   if (!box) return false;
   const { composer } = box;
-  const again = box.unsaved;
+  const typed = box.unsaved;
+  const again = typed && !taken;
+  // On its way, it goes from there: main says how that stands by its new place.
+  answers.get(view)?.moved(old, key);
   const text = composer?.text ?? box.state.text;
+  // On its code block's lines as main numbers them now, unless Lo is placing it on others there.
+  if (goes && box.home.kind === 'block' && !placings.has(box))
+    box.home = { kind: 'block', block: goes };
   const home = homeRow(box.home);
   box.dropSave();
   own.delete(old);
@@ -1795,24 +2016,30 @@ function takeMoved(view: string, from: DraftPlaceRow, to: DraftPlaceRow): boolea
   box.key = key;
   own.set(key, box);
   box.set({ place: to, ...(home ? { where: whereOf(view, home, to) } : {}) });
+  // Its lines are as main numbers them now, whichever the diff it's in shows.
+  box.numberedFrom = undefined;
   // What the other had asked main to save there would be over it.
-  if (again || there?.unsaved) save(box, to, text, home);
+  if (typed || there?.unsaved) save(box, to, text, home);
   if (there) {
     const next = nextAt(view, to);
-    const { text: typed } = there.state;
+    const { text: begun } = there.state;
     there.dropSave();
     there.key = placeKey(next);
     own.set(there.key, there);
     there.set({ place: next });
-    if (typed.trim() !== '') save(there, next, typed, homeRow(there.home));
+    if (begun.trim() !== '') save(there, next, begun, homeRow(there.home));
   }
   if (keptAway.get(view).some((each) => each.box === box.id)) say(view, [box]);
   if (!composer || box.drawnIn !== 'diff') return again;
   const diff = writingDiff(view);
-  const at = diff && boxAt(diff.drawn(), screenFor(view, diff, false), to)?.at;
+  // The one it's in stays on screen, taking no input, until the one drawn anew takes its place.
+  if (!diff) return again;
+  const at = boxAt(diff.drawn(), screenFor(view, diff, false), to)?.at;
+  box.numberedFrom = () => diff.drawn().start;
   if (at && 'side' in at && composer.move(at)) return again;
   box.composer = undefined;
   box.drawnIn = undefined;
+  keepFrom(box, composer);
   composer.dismiss();
   return again;
 }
@@ -2063,8 +2290,9 @@ export async function comment(
   const path = file && githubPath(file);
   if (!file || path === undefined) return;
   const screen = screenFor(view, diff, file.since);
-  const asked = commentableOf(view, drawn.at, path, previousOf(file));
-  const known = commentableNow(view, drawn.at, path, previousOf(file));
+  const numbering = numberingOf(drawn);
+  const asked = commentableOf(view, numbering, path, previousOf(file));
+  const known = commentableNow(view, numbering, path, previousOf(file));
   const seen = known ? undefined : diff.hunks(file.id);
   let takes = known
     ? commentableOn(screen, known)
@@ -2072,15 +2300,19 @@ export async function comment(
   if (!takes && !known && target.kind !== 'header') {
     // Its lines aren't in yet, so the diff can't say either.
     const commentable = await asked;
-    // The reader moved on meanwhile: to another tab, or the diff drawn again.
-    if (writingDiff(view)?.drawn().at !== drawn.at) return;
+    // The reader moved on meanwhile, to another tab, or the diff to another push or start.
+    if (!numbersAs(view, numbering)) return;
     takes = commentableOn(screen, commentable);
   }
   /** Opens a box at `place`, which main may yet say takes no comment, or the draft `meant`. */
   const open = (place: DraftPlaceRow, draft = '', meant?: Box): Box | undefined => {
     const box = openAt(view, diff, IN_DIFF, place, how, draft, undefined, undefined, meant);
     if (box && !known) {
-      void asked.then((commentable) => checkTaken(box, commentableOn(screen, commentable)));
+      void asked.then((commentable) => {
+        // The lines main answered of may have other numbers by now.
+        if (writingDiff(view) && !numbersAs(view, numbering)) return;
+        checkTaken(box, commentableOn(screen, commentable));
+      });
     }
     return box;
   };
@@ -2114,7 +2346,7 @@ export async function comment(
     if (known || !seen) return;
     const inputs = inputsSoFar();
     const commentable = await asked;
-    if (inputsSoFar() !== inputs || writingDiff(view)?.drawn().at !== drawn.at) return;
+    if (inputsSoFar() !== inputs || !numbersAs(view, numbering)) return;
     if (!linesAt(commentableOn(screen, commentable), target.at)) return;
     withdraw(said, '');
     offered = undefined;
@@ -2260,7 +2492,7 @@ function reliningOf(box: Box): Relining | BlockRelining | string {
   if (place.commit.toLowerCase() !== drawn.at.toLowerCase()) return '';
   const file = drawn.files.find((each) => githubPath(each) === place.path);
   if (!file) return '';
-  const answer = commentableNow(view, drawn.at, place.path, previousOf(file));
+  const answer = commentableNow(view, numberingOf(drawn), place.path, previousOf(file));
   // Main hasn't said which lines take a comment, or can't tell.
   if (!answer) return '';
   const takes = commentableOn(screenFor(view, diff, file.since), answer);
@@ -2394,13 +2626,14 @@ function blockGoesNow(relining: BlockRelining, at: BlockSpan): BlockGoes | undef
   if (!onHead) return undefined;
   // A file gone at the head is named by its path in the base, as GitHub names one it deletes.
   const previous = onHead.kind === 'gone' ? null : previousAt(view, onHead.path);
-  const commentable = commentableNow(view, head, onHead.path, previous);
+  const numbering = numberingOn(relining.writing.block, head);
+  const commentable = commentableNow(view, numbering, onHead.path, previous);
   return commentable && blockGoes(relining, at, head, onHead, commentable);
 }
 
 /**
  * Where a comment on lines `at` of the block in `relining` goes, once Lo has worked it out: none
- * where another push came meanwhile.
+ * where another push came meanwhile, or the block's changes came to start elsewhere.
  */
 async function blockGoesLater(
   relining: BlockRelining,
@@ -2412,8 +2645,11 @@ async function blockGoesLater(
   if (head === undefined) return undefined;
   const onHead = await commentOnHead(view, home.commit, home.path, at);
   const previous = onHead.kind === 'gone' ? null : previousAt(view, onHead.path);
-  const commentable = await commentableOf(view, head, onHead.path, previous);
+  const numbering = numberingOn(relining.writing.block, head);
+  const commentable = await commentableOf(view, numbering, onHead.path, previous);
   if (pullOf(view)?.shown !== head) return undefined;
+  const now = blockDrawn(view, keyOfBlock(home), relining.writing);
+  if (now && !sameNumbers(numbering, numberingOn(now.block, head))) return undefined;
   return blockGoes(relining, at, head, onHead, commentable);
 }
 
@@ -3458,14 +3694,16 @@ const sentBoxes = new WeakSet<Box>();
 /**
  * GitHub took what `box` sent, making thread `thread` if it said so: the box closes as its
  * comment's card is drawn, and shows the comment until then, so its text is on screen in every
- * frame from the send to the card. A comment no thread draws, or a box that isn't drawn, closes
- * now, and so does one whose card hasn't come in `LAND_WAIT`. Told again of a box that waits, as
+ * frame from the send to the card. A comment no thread draws, or a box that isn't drawn, nor kept
+ * to be drawn again, closes now, and so does one whose card hasn't come in `LAND_WAIT`. Told again of a box that waits, as
  * when main's answer names the thread after its drafts said the comment was taken, it waits on,
  * no longer, for what it's now known to be.
  */
 function closeOnceLanded(box: Box, thread: string | null): void {
   if (sentBoxes.has(box)) return;
-  const shows = box.composer && box.drawnIn !== 'timeline' ? landedIn(box, thread) : undefined;
+  // Drawn, or about to be again, as the diff is.
+  const drawn = box.composer ? box.drawnIn !== 'timeline' : box.kept !== undefined;
+  const shows = drawn ? landedIn(box, thread) : undefined;
   if (!shows) {
     closeSent(box);
     return;
@@ -4372,12 +4610,17 @@ export function takenDown(box: Box, composer: Composer): void {
   // the status bar counts it, unless it's on its way. The diff drawn anew may be drawn already, as
   // one drawn over the last is before the last goes: it places the box now.
   else if (box.drawnIn === 'diff' && box.open) {
-    box.retries = 0;
-    box.kept = { box: composer.keep(), focused: box.state.focused, inputs: inputsSoFar() };
+    keepFrom(box, composer);
     if (!keptOnScreen(box)) return;
     if (!sendingNow(box.state)) say(box.view, [box]);
     restoreSoon(box.view);
   }
+}
+
+/** Keeps box `box` as `composer` has it, to open again as it was once the diff is drawn anew. */
+function keepFrom(box: Box, composer: Composer): void {
+  box.retries = 0;
+  box.kept = { box: composer.keep(), focused: box.state.focused, inputs: inputsSoFar() };
 }
 
 /**
@@ -4537,7 +4780,7 @@ export async function commentOnBlock(tab: PullTab, target: Target, how: Send): P
   const previous = onHead.kind === 'gone' ? null : previousAt(view, onHead.path);
   // The box is open before main says which lines there take a comment, as if these do, and its
   // comment goes where main says once it has.
-  const known = commentableNow(view, head, onHead.path, previous);
+  const known = commentableNow(view, numberingOn(block, head), onHead.path, previous);
   const screen = block.from === null ? Screen.full(head) : Screen.replayed(block.from, head);
   const takes = commentableOn(screen, known ?? takesThese(onHead));
   const goes = blockComment(onHead, takes);
@@ -4548,6 +4791,7 @@ export async function commentOnBlock(tab: PullTab, target: Target, how: Send): P
       path: block.path,
       block: block.named,
       at: lines,
+      ...startIn(block, lines.side),
       why: whyOf(goes),
       head: head.toLowerCase(),
     },
@@ -4597,6 +4841,7 @@ export function homeInBlock(view: string, writing: WritingBlock, thread: string)
       path: block.path,
       block: block.named,
       at: { side: at.side, from: at.line, to: at.line },
+      ...startIn(block, at.side),
       why: null,
       head: head.toLowerCase(),
     },
