@@ -126,8 +126,8 @@ export default defineFeature(contract, {
       ...(reads?.current(id) ?? { threads: undefined, review: undefined }),
       drafts: writer?.draftsOf(id),
     }),
-    reread({ id }) {
-      reads?.reread(id);
+    async reread({ id }) {
+      await reads?.reread(id);
     },
     draft({ id, as, place, text, home, on }) {
       started(writer).save(id, as, place, text, home, on);

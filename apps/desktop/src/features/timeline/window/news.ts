@@ -1,8 +1,10 @@
 // What has come to a timeline that the reader hasn't seen, as the button at its events' end says it:
-// the events held back, since showing them would move what's on screen, and those drawn out of
-// sight; or, with none, the events drawn that changed since. What the reader did themselves is never
-// news, wherever they did it. Plain functions, tested alone.
+// the events held back, since showing them would move what's on screen, those drawn out of sight, and
+// the replies in the threads under its reviews; or, with none, the events drawn that changed since.
+// What the reader did themselves is never news, wherever they did it. Plain functions, tested alone.
 
+import type { Reply, ReviewThreads } from '../../comments/window/shared.ts';
+import { lineKey } from './reviews.ts';
 import { keysIn, type Row } from './rows.ts';
 
 /** What has come to a timeline that the reader hasn't seen. */
@@ -30,6 +32,9 @@ function doerOf(row: Row): string | undefined {
     }
     case 'checks':
     case 'older':
+    case 'thread':
+    case 'moreThreads':
+    case 'unread':
       return undefined;
     default:
       row satisfies never;
@@ -108,35 +113,100 @@ export function changesOf(
   return { came, under, changed, gone, own };
 }
 
-/** `count` of `what`, in words. */
-function counted(count: number, what: string): string {
-  return `${count} ${what}${count === 1 ? '' : 's'}`;
+/** What each thing that comes is called, and several of it: `event`, those of several kinds. */
+const CALLED = {
+  comment: 'comments',
+  review: 'reviews',
+  reply: 'replies',
+  event: 'events',
+} as const;
+type Called = keyof typeof CALLED;
+
+function calledOf(kind: Row['kind']): Called {
+  return kind === 'comment' || kind === 'review' ? kind : 'event';
 }
 
-/** What `rows` are called together. */
-function nounOf(rows: readonly Row[]): string {
-  const kinds = new Set(rows.map((row) => row.kind));
-  const [only] = kinds;
-  return kinds.size === 1 && (only === 'comment' || only === 'review') ? only : 'event';
+/** Replies that came to a thread and haven't been on screen, and the review it's under. */
+export interface NewReplies {
+  readonly replies: readonly Reply[];
+  /** The review's row's key. */
+  readonly review: string;
 }
+
+/** New replies, by the key of their thread's line. */
+export type Replies = ReadonlyMap<string, NewReplies>;
+
+/**
+ * The new replies there are, with `unseen` those before, as the threads of `rows`' reviews go from
+ * `before` to `after`: each on the line of the first review its thread is under. A reply of the
+ * reader's, `login`, isn't new, and neither is what was in its thread before it, nor what GitHub had
+ * left out and gives now.
+ */
+export function repliesCame(
+  rows: readonly Row[],
+  before: ReviewThreads,
+  after: ReviewThreads,
+  unseen: Replies,
+  login: string | undefined,
+): Replies {
+  const me = login?.toLowerCase();
+  const filled = before.status === 'partly' && after.status === 'ready';
+  const came = new Map<string, NewReplies>();
+  const noted = new Set<string>();
+  for (const row of rows) {
+    if (row.kind !== 'review') continue;
+    for (const { thread } of after.lines.get(row.id) ?? []) {
+      if (noted.has(thread)) continue;
+      noted.add(thread);
+      const key = lineKey(row.key, thread);
+      const now = after.replies.get(thread) ?? [];
+      const had = new Set(
+        (filled ? now : (before.replies.get(thread) ?? now)).map((reply) => reply.id),
+      );
+      const waiting = new Set(unseen.get(key)?.replies.map((reply) => reply.id));
+      const mine = now.findLastIndex(
+        ({ author }) => me !== undefined && author?.toLowerCase() === me,
+      );
+      const replies = now.slice(mine + 1).filter(({ id }) => waiting.has(id) || !had.has(id));
+      if (replies.length > 0) came.set(key, { replies, review: row.key });
+    }
+  }
+  return came;
+}
+
+const NO_REPLIES: Replies = new Map();
 
 /**
  * What has come that the reader hasn't seen, with `next` the rows with all that main has sent,
  * `changes` what those change of the rows on screen, and `unseen` the events that came and haven't
- * been on screen, by their rows' keys. Nothing when there's none.
+ * been on screen, by their rows' keys, and the `replies` that haven't: but those of a review that's
+ * a row itself, which is what's new. Nothing when there's none.
  */
 export function newsOf(
   next: readonly Row[],
   { came, changed, gone, own }: Changes,
   unseen: ReadonlySet<string>,
+  replies: Replies = NO_REPLIES,
 ): News | undefined {
   const held = new Set(came.map((row) => row.key));
-  const fresh = next.filter(
-    ({ key, kind }) => kind !== 'older' && !own.has(key) && (held.has(key) || unseen.has(key)),
-  );
+  const rows = new Set(next.flatMap((row) => (row.kind === 'review' ? [row.id] : [])));
+  const fresh = next.flatMap(({ key, kind }): { key: string; called: Called; count: number }[] => [
+    ...(kind !== 'older' && !own.has(key) && (held.has(key) || unseen.has(key))
+      ? [{ key, called: calledOf(kind), count: 1 }]
+      : []),
+    ...[...replies].flatMap(([line, { review, replies: each }]) => {
+      if (review !== key) return [];
+      const count = each.filter((reply) => reply.review === null || !rows.has(reply.review)).length;
+      return count === 0 ? [] : [{ key: line, called: 'reply' as const, count }];
+    }),
+  ]);
   const [first] = fresh;
-  if (first) return { says: counted(fresh.length, `new ${nounOf(fresh)}`), first: first.key };
+  if (first) {
+    const count = fresh.reduce((sum, each) => sum + each.count, 0);
+    const called = fresh.every((each) => each.called === first.called) ? first.called : 'event';
+    return { says: `${count} new ${count === 1 ? called : CALLED[called]}`, first: first.key };
+  }
   const count = changed.length + gone.length;
   if (count === 0) return undefined;
-  return { says: counted(count, 'changed event'), first: changed[0]?.key };
+  return { says: `${count} changed ${count === 1 ? 'event' : 'events'}`, first: changed[0]?.key };
 }

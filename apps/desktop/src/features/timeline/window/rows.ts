@@ -6,7 +6,9 @@
 // another. Plain functions of what main sent, so each kind's words are tested alone.
 
 import type { TimelineGlyph, TimelineReviewerState, TimelineTone, TimelineVerdict } from '@lo/ui';
+import { shallow } from 'zustand/shallow';
 
+import type { ReviewLine } from '../../comments/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import type { Actor, Item, Reviewer, Sidebar, Timeline } from '../contract.ts';
 
@@ -125,7 +127,32 @@ export type Row =
       readonly hidden: boolean;
       /** How many comments it left in threads. */
       readonly comments: number;
+      /**
+       * Its threads' lines come after it (`under`), or hold their room until they're read
+       * (`reading`), or its card says they couldn't be (`unread`). Without lines, as for one that
+       * came since the threads were read, its card says how many comments it left.
+       */
+      readonly threads?: 'under' | 'reading' | 'unread';
     } & Written)
+  /** A thread a review left a comment in, under the review: no `line` until it's read. */
+  | ({
+      readonly kind: 'thread';
+      readonly key: string;
+      readonly line: ReviewLine | undefined;
+    } & Gathered)
+  /**
+   * The rest of a review's threads: how many, how many unresolved once they're read, and whether they
+   * show, after it. Until they do, it stands for their lines.
+   */
+  | ({
+      readonly kind: 'moreThreads';
+      readonly key: string;
+      readonly count: number;
+      readonly unresolved: number | undefined;
+      readonly open: boolean;
+    } & Gathered)
+  /** The last line under a review some of whose comments couldn't be read: how many. */
+  | { readonly kind: 'unread'; readonly key: string; readonly count: number }
   | ({
       readonly kind: 'push';
       readonly key: string;
@@ -999,6 +1026,11 @@ export function keysIn(row: Row): string[] {
   return [row.key, ...('also' in row ? row.also : [])];
 }
 
+/** The key of the review whose line `key` names, which starts it: empty for no line. */
+export function reviewOf(key: string): string {
+  return key.slice(0, Math.max(0, key.lastIndexOf('/')));
+}
+
 /**
  * The row of `rows` that stands for the item `key` names, by itself or with others: what was a row
  * of its own can be in one with others since, as older events are read.
@@ -1009,6 +1041,38 @@ export function rowNamed(rows: readonly Row[], key: string | undefined): Row | u
     rows.find((row) => row.key === key) ??
     rows.find((row) => 'also' in row && row.also.includes(key))
   );
+}
+
+/**
+ * The row of `rows` the reader was on, by its key: a thread's line that isn't there, as after a
+ * restart until its review's threads are read, is the review's.
+ */
+export function rowFor(rows: readonly Row[], key: string | undefined): Row | undefined {
+  return rowNamed(rows, key) ?? rowNamed(rows, key && reviewOf(key));
+}
+
+/** Whether `row` says what `was`, the row in its place before, did. */
+function saysSame(was: Row, row: Row): boolean {
+  if (was === row) return true;
+  const had = new Map<string, unknown>(Object.entries(was));
+  const fields: [string, unknown][] = Object.entries(row);
+  return (
+    had.size === fields.length && fields.every(([field, value]) => shallow(had.get(field), value))
+  );
+}
+
+/**
+ * `next`, with each row that says what it did in `drawn` as it was there, so only the rows that
+ * changed are drawn again: `drawn` itself when none did.
+ */
+export function keepSame(drawn: readonly Row[], next: readonly Row[]): readonly Row[] {
+  const before = new Map(drawn.map((row) => [row.key, row]));
+  const rows = next.map((row) => {
+    const was = before.get(row.key);
+    return was && saysSame(was, row) ? was : row;
+  });
+  const isSame = rows.length === drawn.length && rows.every((row, at) => row === drawn[at]);
+  return isSame ? drawn : rows;
 }
 
 /** The words of a one-line event, as plain text. */

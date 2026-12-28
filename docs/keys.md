@@ -157,6 +157,7 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Delete comment…         | `d d`                                                          | In `timeline`                                                                                          | `timeline.deleteComment`   |
 | Show comment            | None: its right-click menu or the command palette              | In `timeline`                                                                                          | `timeline.showComment`     |
 | Show in diff            | `⏎`                                                            | In `timeline`                                                                                          | `timeline.showInDiff`      |
+| Resolve thread          | `x`                                                            | In `timeline`                                                                                          | `timeline.resolveThread`   |
 
 The comment box's editor runs these keys itself, so Lo's key engine never does: the command palette
 and menus don't offer them, and neither the keymap file nor a `vim` line in it can change them. A
