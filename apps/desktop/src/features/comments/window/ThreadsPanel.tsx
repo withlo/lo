@@ -1,8 +1,8 @@
 // The threads panel, in a pull request's tab's right panel: every thread of the view on screen, so
 // each layer of a stack shows its own, grouped by file in the left panel's order, filtered to the
 // unresolved ones, all of them, or yours. The list is the panel's scope, `threads`, and takes focus
-// as the panel opens. And the count the header's toggle shows: the unresolved threads, yours not
-// yet sent among them.
+// as the panel opens; a right-click on a row has the thread's menu. And the count the header's
+// toggle shows: the unresolved threads, yours not yet sent among them.
 
 import {
   EmptyState,
@@ -31,12 +31,15 @@ import {
   type RefObject,
 } from 'react';
 
+import { currentMenu, useMenuTarget } from '../../../window/commands/menus.tsx';
+import { overlay } from '../../../window/commands/overlays.tsx';
 import { registry, useKeys } from '../../../window/commands/registry.ts';
 import { useSignedIn } from '../../accounts/window/shared.ts';
 import { catchUpRevisions, useRevisions } from '../../revisions/window/shared.ts';
 import { usePull, useRun, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import { useFileOrder } from '../../tree/window/shared.ts';
 import type { ThreadsView } from '../contract.ts';
+import { deleteAsking } from './acts.ts';
 import { useExcerpts } from './excerpts.ts';
 import { filterCounts } from './list.ts';
 import {
@@ -51,6 +54,7 @@ import {
   panelLeft,
   panelRows,
   panelTarget,
+  putKeyboard,
   setFilter,
   showThread,
   shownRows,
@@ -218,7 +222,7 @@ function Foot({
         <HintButton command="comments.showThread" target={target}>
           Show
         </HintButton>
-        <HintButton command="comments.resolveInPanel" target={target}>
+        <HintButton command="comments.resolve" target={target}>
           {resolved ? 'Unresolve' : 'Resolve'}
         </HintButton>
       </HintRow>
@@ -241,6 +245,17 @@ function keyTarget(view: string, list: HTMLElement): Target {
   const row = target.kind === 'thread' ? rowElement(list, target.thread) : undefined;
   const thread = row && bringBack(row);
   return target.kind === 'thread' && thread ? { ...target, away: { thread } } : target;
+}
+
+/**
+ * Whether the reader is still in `list` as focus goes from it to `next`: as the window loses focus,
+ * as it goes to the list from its button, and over a menu, the palette or the question before a
+ * delete, which give it back as they close.
+ */
+function staysIn(list: HTMLElement, next: Element | null): boolean {
+  if (deleteAsking() !== undefined) return true;
+  const back = [next ?? document.activeElement, overlay()?.from, currentMenu()?.from];
+  return back.some((each) => list.contains(each ?? null));
 }
 
 /** The threads panel of view `tab`, the view on screen. */
@@ -302,6 +317,15 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
     [view],
   );
 
+  // A right-click on a row: its menu, the keys moving to it.
+  const menu = useMenuTarget((event) => {
+    const row = event.target instanceof Element ? event.target.closest('[data-key]') : null;
+    const key = row instanceof HTMLElement ? row.dataset['key'] : undefined;
+    if (key === undefined) return undefined;
+    putKeyboard(view, key);
+    return { kind: 'thread', thread: key, row: true };
+  });
+
   // Its rows, coming after the wait for the first read, or for a read again, take the skeleton's
   // place in one Swap.
   const [asking, setAsking] = useState(false);
@@ -352,6 +376,7 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
         aria-busy={reading || undefined}
       >
         <ThreadList
+          {...menu}
           groups={groups}
           current={current}
           focused={on}
@@ -359,9 +384,7 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
           empty={<Empty view={view} empty={empty} onAsking={setAsking} />}
           listRef={listRef}
           onBlur={({ currentTarget, relatedTarget }) => {
-            // It's still there as the window loses it, or as it goes to the list from its button.
-            const next = relatedTarget ?? document.activeElement;
-            if (!currentTarget.contains(next)) leaveKeyboard(view);
+            if (!staysIn(currentTarget, relatedTarget)) leaveKeyboard(view);
           }}
           className="outline-none"
           data-lo-scope="threads"

@@ -25,12 +25,16 @@
 .lo-app .cm-editor .cm-scroller { font-family: inherit; line-height: var(--lo-code-line); }
 .lo-app .cm-editor .cm-content { padding: 4px 0; caret-color: var(--lo-code-cursor); }
 .lo-app .cm-editor .cm-line { padding: 0 16px 0 8px; }
-/* A code view's line that wraps continues four columns past its own indent (`--ind`, in columns). */
+/* A code view's line that wraps continues four columns past its own indent (`--ind`, in columns), but
+   at most a third of the way across the view, in whole columns: a line indented past that still has
+   room for its words, and never makes the view wider, which would cut off every other line. */
+.lo-app .cm-editor.lo-hangs > .cm-scroller { container-type: inline-size; }
 .lo-app .cm-editor .cm-line.lo-hang {
-  --hang: calc((var(--ind, 0) + 4) * 1ch);
-  padding-left: calc(8px + var(--hang));
-  text-indent: calc(var(--hang) * -1);
+  text-indent: min((var(--ind, 0) + 4) * 1ch, round(down, 33cqi, 1ch)) hanging;
 }
+/* A line's first word, where it may be too long for its row: it breaks where the row ends, and never
+   leaves the line's indent alone on one. */
+.lo-first { line-break: anywhere; }
 .lo-app .cm-editor .cm-gutters {
   background: var(--lo-code-bg);
   color: var(--lo-code-gutter);
@@ -558,14 +562,15 @@
   user-select: none;
 }
 .lo-ln.is-active { color: var(--lo-code-gutter-active); }
-/* Wrapped lines continue four columns past the line's own indent. --ind is
-   the count of leading spaces; in CodeMirror, the code views' editors set it
-   on every line they draw (`hang.ts`, with .lo-hang, under "Editor"). */
+/* Wrapped lines continue four columns past the line's own indent, and at most
+   two fifths of the way across the line, which has no gutter in it: about the
+   third of the view that the editors measure with theirs (under "Editor").
+   --ind is the count of leading spaces; in CodeMirror, the code views' editors
+   set it on every line they draw (`hang.ts`, with .lo-hang). */
 .lo-sbs .lo-line,
 .lo-uni .lo-line {
-  --hang: calc((var(--ind, 0) + 4) * 1ch);
-  padding: 0 16px 0 calc(6px + var(--hang));
-  text-indent: calc(var(--hang) * -1);
+  padding: 0 16px 0 6px;
+  text-indent: min((var(--ind, 0) + 4) * 1ch, round(down, 40%, 1ch)) hanging;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;

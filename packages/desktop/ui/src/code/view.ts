@@ -152,7 +152,7 @@ import {
   type ViewThread,
 } from './decorations.ts';
 import { codeEditor } from './editor.ts';
-import { gutterReach, gutterWidth, HEADER_HEIGHT, Pin } from './heads.ts';
+import { gutterReach, HEADER_HEIGHT, Pin } from './heads.ts';
 import { type FileTokens, highlighting, lineStarts, tokensChanged } from './highlight.ts';
 import { columnAt, type FileHints, hintRanges, hintsOf, sameHints } from './hints.ts';
 import { LAND_AT, LAND_ROOM, landLine } from './landing.ts';
@@ -590,6 +590,17 @@ class View implements DiffView {
     file: (file) => this.#searchedAt(file),
     missed: () => this.#unsearched(),
     reader: () => this.#readerAt(),
+    keep: () => {
+      const { column, ...place } = this.#cursorPlace();
+      const cursor = this.#spot(place, column);
+      const top = this.viewport();
+      return () => {
+        // Its file can be gone since, or in another place.
+        const found = this.#atOf(cursor);
+        if (found) this.#moveCursor(found, 'still');
+        if (this.scrollTo(top)) this.#putBack(top);
+      };
+    },
     go: ({ file, side, line, column }) => {
       this.#stray('jump');
       this.#moveCursor({ place: { file, side, line }, column });
@@ -3637,8 +3648,11 @@ class View implements DiffView {
     sought?.waiting.drop();
   }
 
-  /** Moves the cursor to `found`, and brings its line on screen, as `how` says (`#bring`). */
-  #moveCursor({ place, column }: { place: At; column: number }, how: Landing = {}): void {
+  /**
+   * Moves the cursor to `found`, and brings its line on screen, as `how` says (`#bring`), or with
+   * `still`, leaves the scroll to what comes right after.
+   */
+  #moveCursor({ place, column }: { place: At; column: number }, how: Landing | 'still' = {}): void {
     // The move starts from what the reader sees: what the text changing width moved goes back.
     this.#unwrap();
     // What's at the top is wherever this puts it now.
@@ -3656,7 +3670,7 @@ class View implements DiffView {
     this.#lastSide = place.side;
     this.#aligner.follow(pane === 'inline' ? undefined : pane);
     view.dispatch({ selection: { anchor: line.from + Math.min(column, line.length) } });
-    this.#bring(pane, line.number, how);
+    if (how !== 'still') this.#bring(pane, line.number, how);
     // The ring goes onto a header the cursor moves to, or off one, with focus here or elsewhere.
     this.#markKeyed(place);
     this.#watchFile();
@@ -4256,6 +4270,11 @@ class View implements DiffView {
         return { file: this.#fileOf(file), side, line, column: -1 };
       }
     }
+    return this.#cursorPlace();
+  }
+
+  /** The cursor, or the start of what's selected, in the pane the keys go to. */
+  #cursorPlace(): DiffPlace {
     const pane = this.#activePane();
     const { doc, selection } = this.#viewOf(pane).state;
     const { from } = selection.main;
@@ -5216,7 +5235,8 @@ class View implements DiffView {
    * it changes: the one the cursor is in while it's on screen, or else the one at the top. Read as
    * the editor next reads the layout, with what else it reads, once a frame at most. It's asked
    * after every scroll, the reader's or one set from code, as the cursor moves, and whenever what an
-   * editor drew moves, which no scroll event follows.
+   * editor drew moves, which no scroll event follows. Asked of an editor that no longer shows when
+   * it's read, as the two sides are where a view is drawn inline from the start, it says nothing.
    */
   readonly #watchFile = (): void => {
     const pane: Pane = this.#pane === 'inline' ? 'inline' : 'new';
@@ -5226,12 +5246,15 @@ class View implements DiffView {
     view.requestMeasure({
       key: this.#watchFile,
       read: () => {
+        if (view.dom.hidden) return undefined;
         const { file, pinned, shift } = this.#atTop(pane, view);
         // The path starts where the left column's code does.
-        const start = gutterWidth(pane === 'inline' ? view : this.views.old);
+        const start = (pane === 'inline' ? view : this.views.old).contentDOM.offsetLeft;
         return { file, pinned, shift, start, on: this.#cursorFile() ?? file };
       },
-      write: ({ file, pinned, shift, start, on }) => {
+      write: (read) => {
+        if (!read) return;
+        const { file, pinned, shift, start, on } = read;
         this.#pin.show(pinned ? { file, info: this.#files[file]!, shift } : undefined, start);
         if (on === this.#said.file) return;
         this.#said.file = on;
@@ -6149,10 +6172,12 @@ class View implements DiffView {
           this.#editorScroll ??= this.dom.scrollTop;
         },
       })),
-      // As the editor brings the cursor, or what else it was asked for, on screen.
+      // As the editor brings the cursor, or what else it was asked for, on screen. What's at the top
+      // then is read once it has, in the same frame: the scroll itself is heard only in the next.
       Prec.high(
         EditorView.scrollHandler.of(() => {
           this.#intoView();
+          this.#watchFile();
           return false;
         }),
       ),
@@ -6482,9 +6507,10 @@ class View implements DiffView {
   }
 
   /**
-   * Puts the line `#hold` holds, `top`, where it goes before the frame is drawn, the layout having
-   * just changed: the editors measure what they now draw, the sides line up, and the scroll takes
-   * what the line moved, again as what comes on screen is measured. The hold keeps it there after.
+   * Puts the line `#hold` holds, `top`, where it goes before the frame is drawn, as after a change
+   * of layout, or from far away: the editors measure what they now draw, the sides line up, and the
+   * scroll takes what the line moved, again as what comes on screen is measured. The hold keeps it
+   * there after.
    */
   #putBack(top: Viewport): void {
     const found = this.#atOf(top.at);

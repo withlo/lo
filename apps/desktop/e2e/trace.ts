@@ -11,6 +11,7 @@ interface TraceEvent {
   ts?: number;
   dur?: number;
   tdur?: number;
+  args?: { beginData?: { dirtyObjects?: number } };
 }
 
 /** What a trace of the page's main thread has. */

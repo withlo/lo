@@ -5,6 +5,7 @@ import {
   classifyNetworkError,
   classifyProxy,
   GithubError,
+  neverSent,
   parseSsoHeader,
   type GithubErrorDetail,
   type NetworkFailure,
@@ -108,7 +109,7 @@ export interface FetchInit extends RequestInit {
    * write that gets no answer fails, and the client counts its answer as lost
    * ({@link GithubError.mayHavePosted}). The system can say the same of a connection that went away
    * with the write on it as of one that never opened, so a `fetch` that knows the write had gone
-   * throws an error named `AnswerLost`.
+   * throws an error named `AnswerLost`, and one that knows it never started, `NeverSent`.
    */
   once?: boolean | undefined;
 }
@@ -666,6 +667,7 @@ export class GithubClient {
           failure: this.#classify(error),
           message: describeThrown(error),
           proxy: classifyProxy(error),
+          unsent: neverSent(error) || undefined,
         },
         { cause: error },
       );
@@ -963,7 +965,9 @@ function errorIn(
     const message = `GitHub made the change, and left part of its answer out: ${said}`;
     return new GithubError({ kind: 'decode', message });
   }
-  return GithubError.fromGraphQL(errors, headers);
+  return isMutation
+    ? GithubError.fromMutation(errors, headers)
+    : GithubError.fromGraphQL(errors, headers);
 }
 
 /** What `fetch` threw, in a few words, with its cause's. */

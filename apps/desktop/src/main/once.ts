@@ -108,6 +108,21 @@ class AnswerLost extends Error {
   }
 }
 
+/**
+ * A write that failed before it started, so GitHub never had it, though the system can say of it what
+ * it says of one cut off on its way, as `ECONNRESET` during the TLS handshake. GitHub's client goes by
+ * the name (`neverSent` in `@lo/github`), and by the code, `error`'s, for why.
+ */
+class NeverSent extends Error {
+  override name = 'NeverSent';
+  readonly code: string;
+
+  constructor(error: unknown) {
+    super(error instanceof Error ? error.message : String(error));
+    this.code = codeOf(error);
+  }
+}
+
 /** Statuses whose answer has no body. */
 const NO_BODY: ReadonlySet<number> = new Set([204, 205, 304]);
 
@@ -118,10 +133,11 @@ const CHUNK = 64 * 1024;
  * A `fetch` that sends each request once, never again by itself, and reads the whole answer before
  * resolving. It follows no redirect: one is the answer. A request given up through its signal is
  * cancelled, and fails with the signal's reason. One that fails any other way once it has started on
- * its connection is one whose answer was lost ({@link AnswerLost}); before that, it fails as undici
- * says, or says its proxy stopped it ({@link ProxyStopped}). One whose `init` has an `uploadProgress`
- * hears how much of its body has gone every {@link UPLOAD_PROGRESS_EVERY} ms while that changes, and
- * once more as the answer starts, and one with an `answerBegan` hears as the answer starts.
+ * its connection is one whose answer was lost ({@link AnswerLost}); before that, it was never sent
+ * ({@link NeverSent}), or its proxy stopped it ({@link ProxyStopped}). One whose `init` has an
+ * `uploadProgress` hears how much of its body has gone every {@link UPLOAD_PROGRESS_EVERY} ms while
+ * that changes, and once more as the answer starts, and one with an `answerBegan` hears as the answer
+ * starts.
  */
 export function onceFetch(options: OnceOptions): typeof globalThis.fetch {
   return async (input, init?: FetchInit) => {
@@ -212,7 +228,7 @@ export function onceFetch(options: OnceOptions): typeof globalThis.fetch {
       const refused = route.kind === 'proxy' ? refusedBy(error, route.shown) : undefined;
       if (refused) throw refused;
       if (went) throw new AnswerLost(error);
-      throw route.kind === 'proxy' ? unopened(error, route.shown, reached) : error;
+      throw route.kind === 'proxy' ? unopened(error, route.shown, reached) : new NeverSent(error);
     } finally {
       progress?.stop();
       void dispatcher.destroy().catch(() => undefined);
@@ -305,9 +321,9 @@ function refusedBy(error: unknown, shown: string): ProxyStopped | undefined {
  * What `error`, from a write through the proxy `shown` that failed before it went, says when its
  * connection never opened: the proxy couldn't be reached. Once Lo had `reached` an HTTP or HTTPS
  * proxy, a connection that took too long to open was GitHub's, through the proxy's tunnel. Anything
- * else is as undici said.
+ * else says only that it was never sent.
  */
-function unopened(error: unknown, shown: string, reached: boolean): unknown {
+function unopened(error: unknown, shown: string, reached: boolean): Error {
   const code = codeOf(error);
   // The handshake with GitHub, through the tunnel, timed out: the proxy did its part.
   if (reached && code === 'UND_ERR_CONNECT_TIMEOUT') {
@@ -320,7 +336,7 @@ function unopened(error: unknown, shown: string, reached: boolean): unknown {
   ) {
     return new ProxyStopped(`${shown}\n${code}`, code);
   }
-  return error;
+  return new NeverSent(error);
 }
 
 /**

@@ -44,7 +44,8 @@
  * takes the pointer itself, so what's under it always gets a press: the view finds a press, or
  * the pointer, on its grip over code, its line numbers or the room between rows, and nothing else
  * drawn there, and then draws it under the pointer (`is-near`, and its cursor over everything in
- * the view, `data-lo-seam`) or drags it.
+ * the view, `data-lo-seam`) or drags it. Its line is drawn by the new side's gutters, so what's
+ * drawn across the seam, as a file's header, covers it, and nothing in the code does.
  */
 .lo-diffseam {
   position: sticky;
@@ -64,8 +65,26 @@
   height: calc(var(--lo-seam-h, 0px) - var(--lo-file-header-h));
   pointer-events: none;
 }
-.lo-diffseam > .splitter.is-near:not([data-dragging], [data-stepped])::after {
+.lo-diffseam > .splitter::after {
+  content: none;
+}
+.lo-diffview > .cm-editor[data-side='new'] .cm-gutters::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 2px;
+  background-color: transparent;
+  pointer-events: none;
+  transition: background-color var(--lo-dur-fast) var(--lo-ease-out);
+}
+.lo-diffseam:has(> .splitter.is-near) ~ .cm-editor[data-side='new'] .cm-gutters::after {
   background-color: var(--lo-border);
+}
+.lo-diffseam:has(> .splitter:is([data-dragging], [data-stepped]))
+  ~ .cm-editor[data-side='new']
+  .cm-gutters::after {
+  background-color: var(--lo-accent);
 }
 .lo-diffseam > .splitter[data-dragging] {
   pointer-events: auto;

@@ -310,8 +310,11 @@ beforeAll(() => {
       this.toggleAttribute('inert', on);
     },
   });
-  startCommands();
+  const stop = startCommands();
   for (const feature of [comments, diff, revisions, tree]) feature.start?.();
+  // Once the last test's diff is gone: what follows focus as it goes would look in a window that's
+  // gone too.
+  return stop;
 });
 
 beforeEach(() => {
@@ -542,6 +545,22 @@ test('a comment on lines the push doesn’t have holds it back, which the note s
   pressIn(host.querySelector('[data-lo-scope="box"] .cm-content'), { key: 'Escape' });
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+});
+
+test('a comment begun beside another line as the push waits for one goes across as that closes', async () => {
+  const { host } = await opened();
+  await commentOn(0, 20);
+  type('Why?');
+  loads()();
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  // The push has its line as it was.
+  await commentOn(1, 5);
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(boxes(host)).toEqual([{ text: '', focused: true }]);
+  type('And here?');
+  await settled();
+  expect(boxes(host)).toEqual([{ text: 'And here?', focused: true }]);
 });
 
 test('`⌘R` shows the push that waits for a comment, which is kept as a draft', async () => {

@@ -290,6 +290,20 @@ describe('uploading', () => {
   });
 });
 
+test('an upload that never started doesn’t say it may have reached GitHub', async () => {
+  const unsent = new GithubError({
+    kind: 'network',
+    failure: 'lost',
+    message: 'ECONNRESET',
+    unsent: true,
+  });
+  const { uploads } = setUp([answers.refused(unsent)]);
+  expect(await uploads.upload('t1', 'u1', 'shot.png', PNG)).toEqual({
+    kind: 'failed',
+    message: "couldn't reach GitHub: ECONNRESET.",
+  });
+});
+
 describe('gh’s sign-in, when GitHub won’t take Lo’s for uploads', () => {
   test('is asked for once, after Not Found from an account that can write, and sends the file once more with it', async () => {
     const { uploads, sent, ghAsked } = setUp([answers.refused(NOT_FOUND), answers.taken], {

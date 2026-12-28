@@ -8,14 +8,15 @@
 // least scroll shows it whole. A word is found where it's drawn, and under the pointer. Beside
 // lines, threads, their popover and a comment box in it lay out no row other than the same diff
 // does without them. A jump lands where what it goes to can be read, a fold opens with the code at
-// that end where it was, and `j` and `k` cross one as the one row it is.
+// that end where it was, and `j` and `k` cross one as the one row it is. A line starts on its first
+// row, however long its first word.
 
 import { readFileSync } from 'node:fs';
 
 import type { ElectronApplication, Page } from '@playwright/test';
 
 import type { DiffLayout } from '../src/code/index.ts';
-import { buildPage, expect, launch, test } from './electron.ts';
+import { buildPage, expect, launch, test, utilities } from './electron.ts';
 
 /** How tall the file's header pinned over the top of the diff is, as `--lo-file-header-h` has it. */
 const PINNED = 38;
@@ -31,6 +32,12 @@ const STYLE = [
   '* { box-sizing: border-box; }',
   'body { margin: 0; } #root { width: 1000px; height: 600px; } .card { background: #ddd; }',
 ].join('\n');
+
+/** The rules of the code itself, for what depends on them. */
+const CODE_STYLE = readFileSync(
+  new URL('../../../../design/css/code.css', import.meta.url),
+  'utf8',
+);
 
 /** Where the page is built, once in each worker. */
 const harness = () => buildPage('code.ts', 'Code', STYLE);
@@ -141,8 +148,14 @@ function frames(page: Page): Promise<void> {
   );
 }
 
+/** An unchanged line, and where it starts, down from the top of the screen. */
+interface Shown {
+  line: number;
+  top: number;
+}
+
 /** The unchanged lines all on screen, top to bottom. */
-function onScreen(page: Page): Promise<{ line: number; top: number }[]> {
+function onScreen(page: Page): Promise<Shown[]> {
   return page.evaluate(() => window.harness.onScreen());
 }
 
@@ -158,14 +171,43 @@ async function drawn(page: Page, ids: string[]): Promise<void> {
   await expect.poll(shown, { timeout: 20_000 }).toEqual({ ids, held: 0 });
 }
 
-/** The same lines are all on screen as `before` were, each within a pixel of where it was. */
-async function still(page: Page, before: { line: number; top: number }[]): Promise<void> {
-  const after = await onScreen(page);
+/** The lines of `after` are those of `before`, each within a pixel of where it was. */
+function same(after: Shown[], before: Shown[]): void {
   expect(after.map((each) => each.line)).toEqual(before.map((each) => each.line));
   near(
     after.map((each) => each.top),
     before.map((each) => each.top),
   );
+}
+
+/** The same lines are all on screen as `before` were, each within a pixel of where it was. */
+async function still(page: Page, before: Shown[]): Promise<void> {
+  same(await onScreen(page), before);
+}
+
+/**
+ * A search goes to a line far down, and a letter more finds nothing: the next frame painted shows the
+ * screen as it was, and the cursor is on `line`.
+ */
+async function comesBack(page: Page, line: number): Promise<void> {
+  const before = await onScreen(page);
+  expect(await page.evaluate(() => window.harness.find('line 256'))).toBe(1);
+  await frames(page);
+  expect(await lineTop(page, 256)).toBeGreaterThan(0);
+  const next = await page.evaluate(async () => {
+    const count = window.harness.find('line 256x');
+    await window.waits.frames('the frame after the letter');
+    // Once it's painted: until then, more of it can still be laid out.
+    await new Promise((painted) => {
+      setTimeout(painted);
+    });
+    return { count, shown: window.harness.onScreen() };
+  });
+  expect(next.count).toBe(0);
+  same(next.shown, before);
+  await frames(page);
+  await still(page, before);
+  expect(await page.evaluate(() => window.harness.cursorLine())).toBe(line);
 }
 
 /** Each of `after` is within a pixel of the same of `before`. */
@@ -268,6 +310,17 @@ for (const layout of ['split', 'inline'] as const) {
         await still(page, before);
       });
     }
+
+    test('a search that finds nothing has the screen as it was before it, whose first letters were far down', async () => {
+      const page = await open(layout);
+      // Partway down a line, the cursor scrolled off the top.
+      await page.evaluate(() => {
+        window.harness.cursor(20);
+        window.harness.scrollTo(60, -8);
+      });
+      await frames(page);
+      await comesBack(page, 20);
+    });
 
     // Line 20, 18 px tall, partly above the top, 10 px or 2 px of it on screen, or at the top
     // where a jump left it, the cursor on it: the peek under it ends on screen.
@@ -799,6 +852,46 @@ for (const where of ['above', 'below'] as const) {
   });
 }
 
+test('a long first word starts on its line’s first row, beside its indent, and breaks inside', async () => {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  await page.addStyleTag({ content: CODE_STYLE });
+  const long = `'${'word'.repeat(30)}',`;
+  const rows = await page.evaluate((word) => {
+    window.harness.narrow(400);
+    return window.harness.rowsOf([`    ${word}`, `\t\t${word}`, word, '    short']);
+  }, long);
+  expect(rows).toEqual([
+    { rows: expect.any(Number), from: 1, inside: true },
+    { rows: expect.any(Number), from: 1, inside: true },
+    { rows: expect.any(Number), from: 1, inside: true },
+    { rows: 1, from: 1, inside: true },
+  ]);
+  for (const each of rows.slice(0, 3)) expect(each.rows).toBeGreaterThan(1);
+});
+
+test('a line indented past the view’s edge wraps inside it, and changes no other line', async () => {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  await page.addStyleTag({ content: CODE_STYLE });
+  const { without, within } = await page.evaluate(() => {
+    window.harness.narrow(350);
+    const lines = ['short', '    some(words, that, go, on, past, the, edge, of, a, narrow, view);'];
+    const deep = ' '.repeat(60);
+    const far = [`${deep}// a comment far in`, `${deep}${'word'.repeat(20)}`];
+    return {
+      without: window.harness.rowsOf(lines),
+      within: window.harness.rowsOf([...lines, ...far]),
+    };
+  });
+  expect(within.slice(0, 2)).toEqual(without);
+  expect(within.map(({ inside }) => inside)).toEqual([true, true, true, true]);
+  // Its words are read as words, not a letter a row.
+  for (const { rows } of within) expect(rows).toBeLessThan(10);
+});
+
 test('the whole file drawn again is back where it was, partway down a line, though its cursor is off the screen', async () => {
   const page = await openWhole();
   await page.evaluate(() => window.harness.fileScrollTo(20, -8));
@@ -809,6 +902,16 @@ test('the whole file drawn again is back where it was, partway down a line, thou
   await page.evaluate(() => window.harness.fileAgain(2));
   await frames(page);
   await still(page, before);
+});
+
+test('in the whole file, a search that finds nothing has the screen as it was before it', async () => {
+  const page = await openWhole();
+  await page.evaluate(() => {
+    window.harness.fileCursor(2);
+    window.harness.fileScrollTo(20, -8);
+  });
+  await frames(page);
+  await comesBack(page, 2);
 });
 
 test('in the whole file, a peek under a line partly above the top of the screen opens under it, the line staying where it is', async () => {
@@ -1128,6 +1231,36 @@ for (const layout of ['split', 'inline'] as const) {
     expect(await rows()).not.toEqual(bare);
   });
 }
+
+test('beside lines, a comment box fades in with its popover as the reader opens it, and one that was open elsewhere is there whole in the first frame', async () => {
+  const page = await open('split');
+  // The moves, as the window has them.
+  await page.addStyleTag({ content: await utilities() });
+  await page.evaluate(() => {
+    window.harness.threadsMode('beside');
+    window.harness.markedThreads([{ id: 't', line: 28 }]);
+  });
+  /** How opaque the popover is in its first frame, a box opening in it, or in thread `t`'s first. */
+  const first = (line: number, kept: boolean, thread = false) =>
+    page.evaluate(
+      async ([at, goesOn, pinned]) => {
+        window.harness.closePopover();
+        if (pinned) {
+          window.harness.pin('t');
+          // It has a style by then, as focus going in it needs.
+          document.querySelector('.lo-threadpop')!.getBoundingClientRect();
+        }
+        window.harness.compose(at, 'Its words', 'new', goesOn);
+        await window.waits.frames('the popover to come', 1);
+        return Number(getComputedStyle(document.querySelector('.lo-threadpop')!).opacity);
+      },
+      [line, kept, thread] as const,
+    );
+  expect(await first(24, false)).toBeLessThan(1);
+  expect(await first(32, true)).toBe(1);
+  // In a thread's, opened for it.
+  expect(await first(28, true, true)).toBe(1);
+});
 
 test('beside lines, a box being written in stays on screen as threads land over it, in a popover with room to grow and in one as tall as it gets', async () => {
   const page = await open('split');
@@ -1922,6 +2055,15 @@ async function openPicking(layout: DiffLayout, unknown = false): Promise<Page> {
   ] as const);
   await frames(page);
   return page;
+}
+
+/** The text of the line the caret is on. */
+function cursorText(page: Page): Promise<string | null | undefined> {
+  return page.evaluate(() => {
+    const node = document.getSelection()?.anchorNode;
+    const element = node instanceof Element ? node : node?.parentElement;
+    return element?.closest('.cm-line')?.textContent;
+  });
 }
 
 /** The middle of the row `text` is drawn on in `editor` ("Before", "After" or "Changes"). */
@@ -2750,14 +2892,28 @@ for (const mode of ['beside', 'between'] as const) {
     expect((await boxBy(page, 'After', 'a 9')).focused).toBe(true);
     await page.evaluate(() => window.harness.freezeLines());
     expect(await page.evaluate(() => window.harness.focused())).toBe('After');
-    const line = await page.evaluate(() => {
-      const node = document.getSelection()?.anchorNode;
-      const element = node instanceof Element ? node : node?.parentElement;
-      return element?.closest('.cm-line')?.textContent;
-    });
-    expect(line).toBe('a 9');
+    expect(await cursorText(page)).toBe('a 9');
   });
 }
+
+test('beside lines, the popover of a comment on its way stays as the cursor moves above it, and goes as it comes to a line under it', async () => {
+  const page = await openPicking('split');
+  await page.evaluate(() => window.harness.composeLines(5, 7, 'beside', 'Kept text'));
+  await frames(page);
+  await page.locator('.lo-diffcomposer .cm-content').focus();
+  await page.evaluate(() => window.harness.freezeLines());
+  const composer = page.locator('.lo-diffcomposer');
+  for (const [keys, line, shown] of [
+    ['kkkk', 'a 3', true],
+    ['jjjj', 'a 7', true],
+    ['j', 'a 8', false],
+  ] as const) {
+    await page.keyboard.type(keys);
+    await frames(page);
+    expect(await cursorText(page)).toBe(line);
+    expect(await composer.isVisible()).toBe(shown);
+  }
+});
 
 test('let go over the end of a box’s bracket it dragged, that end shows no tip over the box until the pointer leaves it', async () => {
   const page = await openPicking('split');

@@ -718,6 +718,39 @@ const harness = {
     harness.fileScrollTo(line);
   },
   /**
+   * Draws a file of `lines` whole, one of them short, and says how many rows each takes, which its
+   * words start on, and whether all of it is within the view.
+   */
+  rowsOf(lines: string[]): { rows: number; from: number; inside: boolean }[] {
+    whole?.destroy();
+    changed = lines;
+    drawFile();
+    const drawn = [...document.querySelectorAll('.cm-line')].map((line) => {
+      const texts = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      const first = document.createRange();
+      for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+        const at = text.textContent!.search(/\S/);
+        if (at === -1) continue;
+        first.setStart(text, at);
+        first.setEnd(text, at + 1);
+        break;
+      }
+      const { top, height } = line.getBoundingClientRect();
+      const word = first.getBoundingClientRect();
+      const all = document.createRange();
+      all.selectNodeContents(line);
+      const inside = all.getBoundingClientRect().right <= root().getBoundingClientRect().right;
+      return { height, from: word.top + word.height / 2 - top, inside };
+    });
+    // One of them is short.
+    const row = Math.min(...drawn.map(({ height }) => height));
+    return drawn.map(({ height, from, inside }) => ({
+      rows: Math.round(height / row),
+      from: Math.floor(from / row) + 1,
+      inside,
+    }));
+  },
+  /**
    * Draws the whole file again, as when its tab is back, with the cursor on line `line` and what was
    * at the top of the screen put back there.
    */
@@ -843,9 +876,15 @@ const harness = {
     const at = view().keyState().target;
     view().fold(at, how);
   },
+  /** Searches for `text`, as the find bar does as it's typed, and says how many there are. */
+  find(text: string): number | undefined {
+    const { finder } = shown ?? file();
+    finder.find(text);
+    return finder.found?.count;
+  },
   /** The new side's line the cursor is on. */
   cursorLine(): number | undefined {
-    const { target } = view().keyState();
+    const { target } = (shown ?? file()).keyState();
     if (target.kind !== 'line') return undefined;
     return 'line' in target.at ? target.at.line : target.at.to;
   },
@@ -1054,13 +1093,14 @@ const harness = {
   vim(on: boolean): void {
     setVim(on);
   },
-  /** Opens a comment box under `side`'s line `line`, holding `text`, with focus in it. */
-  compose(line: number, text = '', side: 'old' | 'new' = 'new'): void {
-    view().compose({ file: 'a', side, line }, text, {
-      change: ignore,
-      submit: ignore,
-      close: ignore,
-    });
+  /**
+   * Opens a comment box under `side`'s line `line`, holding `text`, with focus in it: `kept`, as one
+   * already open elsewhere that goes on here.
+   */
+  compose(line: number, text = '', side: 'old' | 'new' = 'new', kept = false): void {
+    const on = { change: ignore, submit: ignore, close: ignore };
+    const options = kept ? { kept: { text, editor: undefined } } : {};
+    view().compose({ file: 'a', side, line }, text, on, undefined, options);
   },
   /** Opens a peek under new line `line`, its code `lines` lines long, in its frame. */
   peek(line: number, lines = 9): boolean {

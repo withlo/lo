@@ -301,6 +301,8 @@ export interface Popover<At extends PopAt> {
   close(focus?: boolean): void;
   /** Closes it at once, and takes down what it holds, built ahead or fading. */
   clear(): void;
+  /** It's just there: the Pop it may still be coming with ends now. */
+  still(): void;
   /** What it shows changed: drawn again, and placed again. */
   refresh(): void;
   /** What draws it changed: drawn anew. */
@@ -578,6 +580,12 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
     this.#drop();
   }
 
+  still(): void {
+    if (this.#state === 'closed') return;
+    // Asked for, its style is worked out first, so a Pop that's to start with the next frame is here.
+    for (const pop of this.dom.getAnimations?.() ?? []) pop.finish();
+  }
+
   /**
    * What it shows changed, as its threads did: drawn again, and placed again. Its threads gone, it
    * closes, focus in it going to the line.
@@ -773,13 +781,8 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
       // its first shown. Moved, it comes anew where it's going, with no fade from where it was.
       this.dom.hidden = true;
       void getComputedStyle(this.dom).display;
-      this.dom.classList.toggle(POP, !still);
       this.dom.hidden = false;
-      if (still) {
-        // Its first style is the one it stays in: with its Pop back, for as it closes, none runs.
-        void getComputedStyle(this.dom).opacity;
-        this.dom.classList.add(POP);
-      }
+      if (still) this.still();
     }
     this.dom.style.visibility = '';
     this.#host.shown(at);
@@ -1051,6 +1054,10 @@ class SharedHandle<At extends PopAt> implements Popover<At> {
 
   clear(): void {
     if (this.#drawsHere()) this.#shared.pop.clear();
+  }
+
+  still(): void {
+    if (this.open) this.#shared.pop.still();
   }
 
   refresh(): void {

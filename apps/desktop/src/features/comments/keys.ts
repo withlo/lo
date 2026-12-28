@@ -9,7 +9,9 @@
 // newest comment in it and `dd` deletes that comment, after asking. Each replaces Vim's key, since
 // the code is read-only. The thread's menu, from a right-click on it or the `⋯` in its head, has
 // them too. A right-click on one of your comments, or its own `⋯`, opens the same menu, with Edit
-// and Delete acting on that comment.
+// and Delete acting on that comment. They're the thread's keys wherever it's listed or drawn: in its
+// popover and the threads panel too, where `c` and `C` comment on the line it's on, and `gx` opens
+// it on GitHub.
 // A line GitHub takes no comment on says so, and then `⏎` comments on its file instead; anywhere
 // else `⏎` is Vim's. The box's own keys, in the Comment box group, are the box's editor's: `⌘⏎`
 // presses the box's filled button (adding the comment to your review from `c`, posting it from `C`;
@@ -43,9 +45,10 @@
 //
 // In the threads panel, the `threads` scope: `j` and `k` move between its threads, `⏎` shows the
 // one the keyboard is on in the diff, and `f` steps through what it lists: the unresolved threads,
-// every thread, or yours. `⌘⌫` clears the filter, listing every thread. `x` resolves or
-// unresolves the thread the keyboard is on, as in the diff. `Esc` goes back to the middle view, as
-// it does anywhere.
+// every thread, or yours. `⌘⌫` clears the filter, listing every thread. A thread's own keys act on
+// the one the keyboard is on: `x` and `dd` right there, and `r`, `i`, `c` and `C`, which write, in
+// the diff, which shows it first, as `⏎` does. `Esc` goes back to the middle view, as it does
+// anywhere.
 //
 // In a video in a post or an overview, the `video` scope: `Space` plays and pauses it, `←` and `→`
 // move it five seconds, and `⏎` shows it large over the window, where `f` fills the screen with it
@@ -57,11 +60,17 @@ import { defineCommands, type When } from '@lo/ui/commands';
 /** In the diff, on the cursor's line or header, or the lines `v` selected. */
 const diff: When = { scope: 'diff', mode: ['normal', 'visual'] };
 
+/** There, or on a thread in its popover or the threads panel, for the line it's on. */
+const onLines: When = { scope: ['diff', 'thread', 'threads'], mode: ['normal', 'visual'] };
+
 /** In a comment box. */
 const box: When = { scope: 'box' };
 
-/** In the diff, on the thread the cursor's on, or in a thread's popover. */
-const onThread: When = { scope: ['diff', 'thread'], mode: 'normal' };
+/**
+ * On a thread: in the diff, the one the cursor's on; in its popover; or in the threads panel, the
+ * one the keyboard is on.
+ */
+const onThread: When = { scope: ['diff', 'thread', 'threads'], mode: 'normal' };
 
 /** In a thread's popover, beside lines. */
 const popover: When = { scope: 'thread' };
@@ -80,16 +89,17 @@ export default defineCommands(
      * A comment box on the cursor's line, the lines `v` selected, or, on a header, on the file. By
      * the mouse, the `+` beside a line: a click on that line, a drag from it on the lines it
      * crosses, and a click with Shift on the lines from the cursor's; or the right-click menu, on
-     * the lines selected where it's inside them.
+     * the lines selected where it's inside them. On a thread, in its popover or the threads panel,
+     * the line it's on: another comment there, not a reply.
      */
     comment: {
       label: 'Comment',
       control: 'the + beside a line, in the gutter, or a drag from it',
       group: 'Comments',
       keys: ['c'],
-      targets: ['line', 'header'],
+      targets: ['line', 'header', 'thread'],
       overVim: true,
-      when: diff,
+      when: onLines,
       menu: { on: 'line', order: 1 },
     },
     /** The same box, whose main button posts the comment right away, outside your pending review. */
@@ -98,9 +108,9 @@ export default defineCommands(
       description: 'Sends at once, outside your pending review.',
       group: 'Comments',
       keys: ['C'],
-      targets: ['line', 'header'],
+      targets: ['line', 'header', 'thread'],
       overVim: true,
-      when: diff,
+      when: onLines,
       menu: { on: 'line', order: 2 },
     },
     /**
@@ -289,6 +299,19 @@ export default defineCommands(
       overVim: true,
       when: onThread,
       menu: { on: 'thread', order: 50 },
+    },
+    /**
+     * Opens the thread's page on GitHub: at the comment the ring is on in a popover, or the one a
+     * comment's own menu names, and otherwise at its first.
+     */
+    openOnGithub: {
+      label: 'Open on GitHub',
+      description: 'The comment the keyboard is on, or the thread.',
+      group: 'Tabs',
+      keys: ['g x'],
+      targets: ['thread'],
+      when: { scope: ['thread', 'threads'] },
+      menu: { on: 'thread', order: 60 },
     },
     /** Drops the box's draft, and the box, as its "Discard draft" does. */
     discard: {
@@ -520,15 +543,8 @@ export default defineCommands(
       keys: ['enter'],
       targets: ['thread'],
       when: panel,
-    },
-    /** Resolves the thread the keyboard is on, or unresolves it, as `x` in the diff does. */
-    resolveInPanel: {
-      label: 'Resolve thread',
-      control: 'Resolve in the threads panel’s foot',
-      group: 'Comments',
-      keys: ['x'],
-      targets: ['thread'],
-      when: panel,
+      // On a row's menu alone: a thread's card is in the code already.
+      menu: { on: 'thread', order: 5 },
     },
     /** Lists the unresolved threads, every thread, or yours, round the end. */
     filterThreads: {

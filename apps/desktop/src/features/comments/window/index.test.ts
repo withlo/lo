@@ -50,8 +50,9 @@ vi.mock('./render.ts', () => ({
 installBridge({});
 
 beforeAll(() => {
-  startCommands();
+  const stop = startCommands();
   feature.start?.();
+  return stop;
 });
 
 test('a tab’s closing waits for the comments sent from it', () => {
