@@ -115,6 +115,7 @@ import {
   type SendHooks,
 } from './review-writes.ts';
 import {
+  CHANGE_LANDS_WITHIN,
   changedBefore,
   MERGE_FACTS,
   PENDING_REVIEW,
@@ -487,10 +488,11 @@ interface Kind {
   around: ((value: unknown, known: unknown, written: ReadonlySet<string>) => unknown) | undefined;
   agrees: ((value: unknown, check: PullRequestCheck) => boolean) | undefined;
   early: boolean;
+  behind: ((value: unknown, check: PullRequestCheck) => boolean) | undefined;
 }
 
 function erase<T>(kind: ReadKind<T>): Kind {
-  const { complete, settled, around, agrees, early = false } = kind;
+  const { complete, settled, around, agrees, early = false, behind } = kind;
   return {
     name: kind.name,
     watched: kind.watched,
@@ -501,6 +503,7 @@ function erase<T>(kind: ReadKind<T>): Kind {
       ((value, known, written) => around(unchecked<T>(value), unchecked<T>(known), written)),
     agrees: agrees && ((value, check) => agrees(unchecked<T>(value), check)),
     early,
+    behind: behind && ((value, check) => behind(unchecked<T>(value), check)),
   };
 }
 
@@ -572,6 +575,8 @@ interface ReadState {
   tried: number | undefined;
   /** When it's due again after a write it shows, whatever its stamp. */
   againAt: number | undefined;
+  /** When it's read again after a run that was behind, and so wasn't taken ({@link ReadKind.behind}). */
+  laterAt: number | undefined;
   /** Whether its next run is given nothing Lo has, so it reads everything again. A run that started since clears it. */
   afresh: boolean;
   /** Whether what the cache holds is still loading, which the read waits for. */
@@ -1608,6 +1613,7 @@ export class Poller {
       landed: undefined,
       tried: undefined,
       againAt: undefined,
+      laterAt: undefined,
       afresh: false,
       loading: true,
       first,
@@ -3173,6 +3179,8 @@ export class Poller {
     let at: number | undefined;
     if (read.value === undefined || hasNews(state, read)) {
       at = now;
+    } else if (read.laterAt !== undefined && !isSuperseded(read)) {
+      at = read.laterAt;
     } else if (check ? read.stamp !== stamp(check, read.kind.watched) : isSuperseded(read)) {
       // A check asked for at once is on its way, and may say something else changed too: a read that
       // has something to show waits for it, rather than run twice, but for no more than one.
@@ -3708,7 +3716,10 @@ export class Poller {
         }
         const outdated = areDetailsOutdated(state, check);
         for (const read of state.stale) read.passed = true;
-        see(target, [summary?.head.sha, changedCheck?.headRefOid]);
+        // The summary's own is noted as that comes in, before the check that gives the same.
+        const known = state.summary?.value.head.sha;
+        const other = changedCheck?.headRefOid === known ? undefined : changedCheck?.headRefOid;
+        see(target, [summary?.head.sha, other]);
         // On screen, and unless the rate limit is very low, details older than `detailsMaxAge`, or
         // from right after a push, are fetched again whatever the check says.
         const old =
@@ -3870,6 +3881,17 @@ export class Poller {
           value = around(value, read.value, new Set(items));
         }
         value = layOver(since, value);
+        const { latestCheck: check } = state;
+        const behind =
+          check !== undefined &&
+          outcome.stamp === stamp(check, read.kind.watched) &&
+          read.kind.behind?.(value, check) === true;
+        // A first one is taken as it is, and one asked for again: someone may wait on it.
+        if (behind && read.laterAt === undefined && !isSuperseded(read)) {
+          read.laterAt = this.#config.monotonic() + CHANGE_LANDS_WITHIN;
+          return writes;
+        }
+        read.laterAt = undefined;
         const changed = read.value === undefined || !sameJson(read.value, value);
         // A value that isn't complete is kept without a stamp, so it's read again once its wait is
         // over. So is one whose read started before it was asked to read again, which it then does

@@ -971,6 +971,29 @@ test.for(FOR_GOOD)(
   },
 );
 
+test('an answer asked for before a push the tab’s read brought doesn’t undo it', async () => {
+  const r = recorded();
+  const pull = { head: 'one', title: 'Title' };
+  let taking = 500;
+  const t = await Polling.start('push_over_answer', r, {
+    delay: (what) => (what.startsWith('GET /pulls/1') ? taking : 500),
+    there: living(r, pull),
+  });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(5);
+  // A poll asks what changed since, and hears it 3 s later. Left and opened again after a push
+  // meanwhile, the tab's own read has that.
+  taking = 3000;
+  pull.title = 'Another';
+  void t.poller.refresh(pr(1));
+  await t.runUntil(6);
+  pull.head = 'two';
+  void t.poller.setOpen(undefined);
+  void t.poller.setOpen(pr(1), Promise.resolve(readAs(r, pull)));
+  expect(await headsUntil(t, 20)).toEqual(['two']);
+  expect(t.poller.summary(pr(1))?.head.sha).toBe('two');
+});
+
 test('a tab’s read from before a push a poll brought is put right, as the tab took it', async () => {
   const r = recorded();
   const t = await Polling.start('push_over_reading', r, {

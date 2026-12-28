@@ -60,6 +60,12 @@ export interface ReadKind<T> {
    * watches that date, `/updatedAt`.
    */
   readonly early?: boolean | undefined;
+  /**
+   * Whether `value` is from before `check`, which it was read for, as one of GitHub's servers that's
+   * behind gives. It would take away what was read early, so what's there stays, and it's read once
+   * more a little later. Whatever that one says is taken.
+   */
+  readonly behind?: ((value: T, check: PullRequestCheck) => boolean) | undefined;
 }
 
 /** A kind of read, whatever it reads: what names it. */
@@ -96,7 +102,7 @@ export function stampDate(
  * read to have it. GitHub's dates are cut to the second, so one in the read's own second may be of
  * after it, and not every one of its servers has a change at once.
  */
-const CHANGE_LANDS_WITHIN = 5000;
+export const CHANGE_LANDS_WITHIN = 5000;
 
 /**
  * Whether GitHub dates the last change to the pull request, as `check` has it, to before `sentAt`, by
@@ -266,6 +272,7 @@ export const TIMELINE: ReadKind<PullRequestTimeline> = {
   watched: ['/timelineEvents', '/statusCheckRollup', '/lastEditedAt', '/updatedAt'],
   around: timelineAround,
   early: true,
+  behind: ({ shownUpdatedAt }, { timelineEvents }) => shownUpdatedAt < timelineEvents.updatedAt,
   agrees: ({ description, items, shownUpdatedAt }, check) =>
     shownUpdatedAt === check.timelineEvents.updatedAt &&
     description.lastEditedAt === (check.lastEditedAt ?? undefined) &&
