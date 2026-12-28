@@ -130,6 +130,7 @@ import {
   GHOST,
   isBot,
   keepSame,
+  rowFor,
   rowNamed,
   type ForcePush,
   type Part,
@@ -615,7 +616,7 @@ function useKeptRow(
       return;
     }
     if (key === undefined || rows.some((row) => row.key === key)) return;
-    const there = rowNamed(rows, key)?.key ?? landed.get(key);
+    const there = landed.get(key) ?? rowNamed(rows, key)?.key;
     // Not drawn before either, as the row it was on before a restart while its rows are read.
     if (there === undefined && !was.some((row) => row.key === key)) return;
     const kept = there ?? keptRow(was, rows, key);
@@ -640,7 +641,9 @@ function useLastPlace(
     const own = root.current;
     if (!there || !own) return undefined;
     const last = places.get(tab);
-    if (last && !ahead) keepPlace(own, last, rows);
+    // On a thread's line that isn't read yet, at its review.
+    const at = last && { ...last, key: rowFor(rows, last.key)?.key ?? last.key };
+    if (at && !ahead) keepPlace(own, at, rows);
     const keep = () => places.set(tab, readingPlace(own, focusedRows.get(tab)));
     own.addEventListener('scrollend', keep);
     return () => {
@@ -715,7 +718,7 @@ function Rows({
   const kept = useTabState(focusedRows, tab.id);
   // The keyboard on a comment just sent is on GitHub's copy of it, which took its place.
   const on = kept === undefined ? undefined : (landed.get(kept) ?? kept);
-  const focused = (rowNamed(rows, on) ?? rows[0])?.key;
+  const focused = (rowFor(rows, on) ?? rows[0])?.key;
   const now = useNow(shown);
   useTabState(shownHidden, tab.id);
   useTabState(expandedRows, tab.id);
@@ -752,7 +755,7 @@ function Rows({
       registry().history.register(tab.id, 'timeline', (at) => {
         const timeline = latest.current;
         const there = viewsShown(tab.id).includes(TIMELINE_VIEW);
-        const row = at.kind === 'row' ? rowNamed(timeline.rows, at.row) : undefined;
+        const row = at.kind === 'row' ? rowFor(timeline.rows, at.row) : undefined;
         if (row) focusRow(timeline, row.key);
         showMiddle(tab.id, TIMELINE_VIEW);
         // On screen already, beside the code, it takes focus back itself.

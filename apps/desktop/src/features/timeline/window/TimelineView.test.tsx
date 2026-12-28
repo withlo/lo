@@ -356,6 +356,23 @@ test('it opens on an event the reader was on, though that’s one with others by
   expect(focusedRows.get(VIEW)).toBe('c0');
 });
 
+test('it opens at the review whose thread the reader was last on, until its threads are read', async () => {
+  layOut();
+  focusedRows.set(VIEW, 'R2/T2');
+  places.set(VIEW, { key: 'R2/T2', offset: 20 });
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([review(3), review(3, 'R2')])));
+  await settle();
+  const pane = host.querySelector('[data-lo-scope="timeline"]')!;
+  const keys = [...host.querySelectorAll<HTMLElement>('li[data-key]')].map(
+    (row) => row.dataset['key'],
+  );
+  expect(host.querySelector('[aria-selected="true"]')?.getAttribute('data-key')).toBe('R2');
+  expect(pane.scrollTop).toBe(keys.indexOf('R2') * 100 - 20);
+  // The line has the keyboard once it's there.
+  expect(focusedRows.get(VIEW)).toBe('R2/T2');
+});
+
 test('a timeline that can’t be read leaves the box it was asked for with, under why', async () => {
   const host = await drawTimeline();
   await act(async () => {
@@ -567,14 +584,14 @@ test('its key shows what’s held, from the list, where the button shows the key
   expect(newsButton(host)).toBeUndefined();
 });
 
-/** The review `R1`, which left `comments` comments in threads and has no text of its own. */
-function review(comments: number): Timeline['items'][number] {
+/** The review `id`, which left `comments` comments in threads and has no text of its own. */
+function review(comments: number, id = 'R1'): Timeline['items'][number] {
   return {
-    cursor: 'c0',
+    cursor: `c${id}`,
     item: {
       kind: 'review',
       review: {
-        id: 'R1',
+        id,
         author: { login: 'mira-chen', type: 'User' },
         body: '',
         state: 'COMMENTED',
