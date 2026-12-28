@@ -1,5 +1,6 @@
 import { Tooltip as Base } from '@base-ui/react/tooltip';
 import {
+  cloneElement,
   createContext,
   Fragment,
   useCallback,
@@ -9,69 +10,35 @@ import {
   useState,
   type ReactElement,
   type ReactNode,
+  type Ref,
 } from 'react';
 
-import { movedByKey } from './commands/focus.ts';
 import { cutShort } from './cut.ts';
 import { Glyphs } from './Icon.tsx';
 import { Key } from './Key.tsx';
+import { sendTipAway, setTip, tipShows } from './pointed.ts';
 
-/** How long the pointer rests on a control before its tooltip comes, in milliseconds. */
-export const TOOLTIP_DELAY = 500;
-
-/** How long after a tooltip has gone the next one still comes at once, in milliseconds. */
-const TOOLTIP_STILL = 400;
-
-/** The tooltips on screen now, and when the last one went. */
-const showing = { count: 0, until: Number.NEGATIVE_INFINITY };
-
-/**
- * How long the pointer rests on something before the tooltip its owner opens comes ({@link TipAt}):
- * not at all while another shows or just did, as in a {@link TooltipGroup}.
- */
-export function tooltipDelay(): number {
-  const isShowing = showing.count > 0 || performance.now() - showing.until < TOOLTIP_STILL;
-  return isShowing ? 0 : TOOLTIP_DELAY;
-}
+export { TOOLTIP_DELAY, tooltipDelay } from './pointed.ts';
 
 /** In each tooltip, for as long as it's on screen. */
 function Showing(): null {
-  useEffect(() => {
-    showing.count += 1;
-    return () => {
-      showing.count -= 1;
-      showing.until = performance.now();
-    };
-  }, []);
+  useEffect(tipShows, []);
   return null;
 }
 
 const Container = createContext<HTMLElement | null | undefined>(undefined);
 
-export interface TooltipGroupProps {
+export interface TooltipsInProps {
   children?: ReactNode;
   /** Where tooltips are put in the page: an element inside `.lo-app`. */
-  container?: HTMLElement | null | undefined;
-}
-
-/**
- * Makes neighbours of the controls inside it: once one tooltip has shown, the next control's comes
- * with no delay, so a row of icon buttons can be read by running the pointer along it. One goes
- * around the window.
- */
-export function TooltipGroup({ children, container }: TooltipGroupProps) {
-  return (
-    <Base.Provider delay={TOOLTIP_DELAY} closeDelay={0} timeout={TOOLTIP_STILL}>
-      <Container value={container}>{children}</Container>
-    </Base.Provider>
-  );
+  container: HTMLElement | null | undefined;
 }
 
 /**
  * Puts the tooltips of the controls inside it in `container`: an element in the top layer, as a
  * video shown large is, which nothing outside it draws over. Without one, they go where they did.
  */
-export function TooltipsIn({ children, container }: TooltipGroupProps) {
+export function TooltipsIn({ children, container }: TooltipsInProps) {
   const outer = useContext(Container);
   return <Container value={container ?? outer}>{children}</Container>;
 }
@@ -93,8 +60,8 @@ export interface TooltipProps {
    * tooltip: it would only say it again.
    */
   cut?: boolean | undefined;
-  /** The control: one element, which takes the props that make it the trigger. */
-  children: ReactElement<Record<string, unknown>>;
+  /** The control: one element, which takes a `ref`. */
+  children: ReactElement<{ ref?: Ref<Element> | undefined }>;
 }
 
 /**
@@ -115,42 +82,69 @@ export interface TooltipProps {
  * It isn't the control's accessible name: an icon button still has its `aria-label`, and gives its
  * key with `aria-keyshortcuts`, as `Button` does from its `hintShortcut`.
  */
-export function Tooltip({ label, keys, side = 'bottom', cut, children }: TooltipProps) {
-  const trigger = useRef<HTMLElement | null>(null);
-  // One function throughout, so the ref Base UI merges it into, and the control's own, stay put.
-  const setTrigger = useCallback((element: HTMLElement | null) => {
-    trigger.current = element;
-  }, []);
-  // How many times it has opened. Its label is drawn again each time, so a label read as it opens,
-  // as the merge status's is, is read again when it opens before it has gone, rather than saying
-  // what it said the time before.
-  const [opened, setOpened] = useState(0);
-  return (
-    <Base.Root
-      disabled={label === null}
-      disableHoverablePopup
-      onOpenChange={(open, details) => {
-        if (!open) return;
-        if (details.reason === 'trigger-focus' && !movedByKey()) details.cancel();
-        // Asked as it's about to show, so a row that narrowed or widened since is taken as it is.
-        else if (cut === true && !(trigger.current !== null && cutShort(trigger.current))) {
-          details.cancel();
-        } else setOpened((count) => count + 1);
-      }}
-    >
-      <Base.Trigger ref={setTrigger} render={children} delay={TOOLTIP_DELAY} />
-      <Box side={side}>
-        {typeof label === 'string' ? (
-          <span>
-            <Glyphs text={label} />
-          </span>
-        ) : (
-          <Fragment key={opened}>{label}</Fragment>
-        )}
-        {keys !== undefined && keys.length > 0 && <Key keys={keys} quiet decorative />}
-      </Box>
-    </Base.Root>
+export function Tooltip(props: TooltipProps) {
+  const { label, keys, side = 'bottom', children } = props;
+  const [shown, setShown] = useState<Shown | undefined>();
+  const said = useRef(props);
+  said.current = props;
+  const given = children.props.ref;
+  // The same function while the control's own ref is, so neither is let go of and taken again.
+  const control = useCallback(
+    (element: Element | null) => {
+      if (!element) return undefined;
+      const letGo = typeof given === 'function' ? given(element) : undefined;
+      if (given && typeof given === 'object') given.current = element;
+      setTip(element, {
+        says: () => said.current.label !== null,
+        show: () => {
+          // Asked as it's about to show, so a row that narrowed or widened since is taken as it is.
+          if (said.current.cut === true && !cutShort(element)) return false;
+          setShown((was) => ({ on: element, open: true, times: (was?.times ?? 0) + 1 }));
+          return true;
+        },
+        hide: () => setShown((was) => was && { ...was, open: false }),
+      });
+      return () => {
+        if (typeof letGo === 'function') letGo();
+        else if (typeof given === 'function') given(null);
+        else if (given) given.current = null;
+      };
+    },
+    [given],
   );
+  return (
+    <>
+      {cloneElement(children, { ref: control })}
+      {shown && (
+        <TipAt
+          open={shown.open && label !== null}
+          anchor={shown.on}
+          side={side}
+          onClose={() => sendTipAway(shown.on)}
+          onGone={() => setShown((was) => (was?.open === true ? was : undefined))}
+        >
+          {typeof label === 'string' ? (
+            <span>
+              <Glyphs text={label} />
+            </span>
+          ) : (
+            // Drawn again each time it opens, so a label read as it opens, as the merge status's is,
+            // is read again when it opens before it has gone, rather than saying what it said the
+            // time before.
+            <Fragment key={shown.times}>{label}</Fragment>
+          )}
+          {keys !== undefined && keys.length > 0 && <Key keys={keys} quiet decorative />}
+        </TipAt>
+      )}
+    </>
+  );
+}
+
+/** A tooltip on `on`, open or leaving, and how many times it has opened since it last was gone. */
+interface Shown {
+  readonly on: Element;
+  readonly open: boolean;
+  readonly times: number;
 }
 
 /** Somewhere on the page a tooltip shows beside: a part of `contextElement`, wherever that goes. */
@@ -161,17 +155,24 @@ export interface TipAnchor {
 
 export interface TipAtProps {
   open: boolean;
-  anchor: TipAnchor;
+  anchor: Element | TipAnchor;
+  /** Which side of that it shows on, unless there's no room. */
+  side?: TooltipProps['side'];
   /** `Esc` was pressed, or somewhere else on the page. */
   onClose: () => void;
+  /** It has closed, and faded. */
+  onGone?: (() => void) | undefined;
   children: ReactNode;
 }
 
 /**
- * A tooltip whose owner opens and closes it, beside `anchor`: for what draws one for many places, as
- * a document does for its links. Anything else that names a control is a `Tooltip`.
+ * A tooltip whose owner opens and closes it, beside `anchor`: a `Tooltip`'s, once it shows, and what
+ * draws one for many places, as a document does for its links. Anything else that names a control is
+ * a `Tooltip`.
  */
-export function TipAt({ open, anchor, onClose, children }: TipAtProps) {
+export function TipAt({ open, anchor, side = 'bottom', onClose, onGone, children }: TipAtProps) {
+  const container = useContext(Container);
+  const about = anchor instanceof Element ? anchor : anchor.contextElement;
   return (
     <Base.Root
       open={open}
@@ -179,42 +180,27 @@ export function TipAt({ open, anchor, onClose, children }: TipAtProps) {
       onOpenChange={(next, { event, reason }) => {
         // A press on what it's for is that's to answer: it may be about to say something else.
         const { target } = event;
-        const own = target instanceof Node && anchor.contextElement.contains(target);
+        const own = target instanceof Node && about.contains(target);
         if (!next && !(reason === 'outside-press' && own)) onClose();
       }}
+      onOpenChangeComplete={(next) => {
+        if (!next) onGone?.();
+      }}
     >
-      <Box side="bottom" anchor={anchor}>
-        {children}
-      </Box>
+      <Base.Portal container={container ?? globalThis.document?.querySelector('.lo-app')}>
+        <Base.Positioner
+          side={side}
+          anchor={anchor}
+          sideOffset={6}
+          collisionPadding={8}
+          className="z-tooltip"
+        >
+          <Base.Popup className="move-pop flex tooltip items-center gap-8 rounded-sm bg-bg-overlay px-8 py-4 text-fg shadow-pop text-small">
+            <Showing />
+            {children}
+          </Base.Popup>
+        </Base.Positioner>
+      </Base.Portal>
     </Base.Root>
-  );
-}
-
-/** A tooltip's box and what it says, over everything in the window. */
-function Box({
-  side,
-  anchor,
-  children,
-}: {
-  side: NonNullable<TooltipProps['side']>;
-  anchor?: TipAnchor | undefined;
-  children: ReactNode;
-}) {
-  const container = useContext(Container);
-  return (
-    <Base.Portal container={container ?? globalThis.document?.querySelector('.lo-app')}>
-      <Base.Positioner
-        side={side}
-        anchor={anchor}
-        sideOffset={6}
-        collisionPadding={8}
-        className="z-tooltip"
-      >
-        <Base.Popup className="move-pop flex tooltip items-center gap-8 rounded-sm bg-bg-overlay px-8 py-4 text-fg shadow-pop text-small">
-          <Showing />
-          {children}
-        </Base.Popup>
-      </Base.Positioner>
-    </Base.Portal>
   );
 }

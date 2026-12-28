@@ -1,4 +1,4 @@
-import { CopyRoute, TooltipGroup } from '@lo/ui';
+import { CopyRoute } from '@lo/ui';
 import { NO_TARGET } from '@lo/ui/commands';
 import { useEffect, type UIEvent } from 'react';
 
@@ -47,24 +47,22 @@ export function Window() {
   const menu = useMenuTarget(NO_TARGET);
   useUnscrolledPage();
   return (
-    <TooltipGroup>
-      <CopyRoute copy={copy}>
-        <div
-          className="relative flex h-full flex-col overflow-hidden bg-bg-chrome"
-          data-lo-scope="window"
-          onScroll={(event: UIEvent<HTMLElement>) => unscroll(event.currentTarget)}
-          {...menu}
-        >
-          <TabStrip />
-          <main className="relative flex min-h-0 flex-1 flex-col" data-lo-middle tabIndex={-1}>
-            <TabPage />
-          </main>
-          <Overlays />
-          <Slot slot={dialogs} props={{}} />
-          <Menus />
-          <Notices waiting={<Slot slot={toasts} props={{}} />} />
-        </div>
-      </CopyRoute>
-    </TooltipGroup>
+    <CopyRoute copy={copy}>
+      <div
+        className="relative flex h-full flex-col overflow-hidden bg-bg-chrome"
+        data-lo-scope="window"
+        onScroll={(event: UIEvent<HTMLElement>) => unscroll(event.currentTarget)}
+        {...menu}
+      >
+        <TabStrip />
+        <main className="relative flex min-h-0 flex-1 flex-col" data-lo-middle tabIndex={-1}>
+          <TabPage />
+        </main>
+        <Overlays />
+        <Slot slot={dialogs} props={{}} />
+        <Menus />
+        <Notices waiting={<Slot slot={toasts} props={{}} />} />
+      </div>
+    </CopyRoute>
   );
 }

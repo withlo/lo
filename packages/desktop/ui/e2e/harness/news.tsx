@@ -9,7 +9,6 @@ import { holdRegistry } from '../../src/commands/control.ts';
 import { Registry } from '../../src/commands/registry.ts';
 import { setMotion } from '../../src/motion.ts';
 import { Timeline, TimelineEnd, TimelineNews, TimelineRow } from '../../src/Timeline.tsx';
-import { TooltipGroup } from '../../src/Tooltip.tsx';
 
 holdRegistry(new Registry({ system: 'mac', commands: testCommands() }));
 setMotion('reduce');
@@ -30,31 +29,29 @@ const root = createRoot(document.getElementById('root')!);
 
 function draw({ says, above = false, box }: Drawn): void {
   root.render(
-    <TooltipGroup>
-      <div
-        id="pane"
-        className="relative overflow-y-auto bg-bg text-fg"
-        style={{ height: '400px', width: '700px' }}
+    <div
+      id="pane"
+      className="relative overflow-y-auto bg-bg text-fg"
+      style={{ height: '400px', width: '700px' }}
+    >
+      <Timeline
+        news={<TimelineNews command={COMMAND} says={says} above={above} />}
+        end={
+          <TimelineEnd
+            marker={{ login: 'tess-okafor' }}
+            news={says !== undefined && above ? { command: COMMAND, says } : undefined}
+          >
+            <div id="box" style={{ height: `${box}px` }} />
+          </TimelineEnd>
+        }
       >
-        <Timeline
-          news={<TimelineNews command={COMMAND} says={says} above={above} />}
-          end={
-            <TimelineEnd
-              marker={{ login: 'tess-okafor' }}
-              news={says !== undefined && above ? { command: COMMAND, says } : undefined}
-            >
-              <div id="box" style={{ height: `${box}px` }} />
-            </TimelineEnd>
-          }
-        >
-          {Array.from({ length: 12 }, (_, row) => (
-            <TimelineRow key={row} marker={{ glyph: 'comment' }}>
-              <div style={{ height: '60px' }}>Row {row + 1}</div>
-            </TimelineRow>
-          ))}
-        </Timeline>
-      </div>
-    </TooltipGroup>,
+        {Array.from({ length: 12 }, (_, row) => (
+          <TimelineRow key={row} marker={{ glyph: 'comment' }}>
+            <div style={{ height: '60px' }}>Row {row + 1}</div>
+          </TimelineRow>
+        ))}
+      </Timeline>
+    </div>,
   );
 }
 
