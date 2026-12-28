@@ -274,11 +274,12 @@ export const contract = defineContract('review', {
      */
     check: { input: z.strictObject({ id: tabId }), reply: reply<boolean>() },
     /**
-     * The reviews that didn't go that no window has said yet, as a window opens, or hears that one
-     * didn't (`refused`). It says each in a toast, once: none whose pull request is on screen, where
-     * the header says it.
+     * The next review that didn't go that no window has said yet, or `null` with none left: a window
+     * asks as it opens, and as it hears that one didn't (`refused`). It says each in a toast, once,
+     * and asks for the next only when there's room for it. None is of the pull request on screen,
+     * where the header says it.
      */
-    unsaid: { input: z.undefined(), reply: reply<readonly UnsaidReview[]>() },
+    unsaid: { input: z.undefined(), reply: reply<UnsaidReview | null>() },
     /**
      * Opens `pull` in a tab, or shows the tab it's in, as `as`, who reviewed it, as one of `unsaid`
      * names them, unless the repository's other tabs act as another account by now. Replies with

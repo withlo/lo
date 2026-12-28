@@ -20,6 +20,7 @@ import {
   announce,
   notify,
   refuse,
+  roomForNote,
   saidBy,
   withdraw,
   type NoteMore,
@@ -796,28 +797,35 @@ function failed(pressed: Pressed, refusal: SubmitRefusal): void {
     return;
   }
   const { reason, details } = whyOf(refusal, label);
-  const title = couldntSubmit(sent.event, pull.number);
+  const title = couldntSubmit(sent.event, `#${pull.number}`);
   tell(leftIn(pressed), sent.event, title, reason ?? '', { details });
 }
+
+/** Settles once every review that didn't go, as last asked, is said. */
+let saying = Promise.resolve();
 
 /**
  * Says each review that didn't go that no window has said, in a toast: as this one opens, and as
  * main says one didn't once the window that pressed it had closed.
  */
 export function sayUnsaid(): void {
-  main()
-    .unsaid()
-    .then((reviews) => {
-      for (const { pull, as, review, refusal } of reviews) {
-        const { reason, details } = whyOf(refusal, (head) => revisionLabel(undefined, head));
-        const title = couldntSubmit(review.event, pull.number);
-        const open = () => main().openAgain({ pull, as });
-        tell({ as, open }, review.event, title, reason ?? '', { details });
-      }
-    })
-    .catch((error: unknown) => {
-      console.error("Lo couldn't ask which reviews didn't go:", error);
-    });
+  saying = saying.then(sayNext).catch((error: unknown) => {
+    console.error("Lo couldn't ask which reviews didn't go:", error);
+  });
+}
+
+/** Says the next of them once its toast sends no other away, then those after it. */
+async function sayNext(): Promise<void> {
+  await roomForNote();
+  const next = await main().unsaid();
+  if (next === null) return;
+  const { pull, as, review, refusal } = next;
+  const { reason, details } = whyOf(refusal, (head) => revisionLabel(undefined, head));
+  // Its tab may never have been open here, so its repo is said too.
+  const title = couldntSubmit(review.event, `${pull.owner}/${pull.repo}#${pull.number}`);
+  const open = () => main().openAgain({ pull, as });
+  tell({ as, open }, review.event, title, reason ?? '', { details });
+  await sayNext();
 }
 
 /**
@@ -839,7 +847,7 @@ function toldAway(
   if (state === 'unknown') {
     tell(away, event, notConfirmedOn(event, number), NO_ANSWER, { tone: 'warning' });
   } else {
-    tell(away, event, couldntSubmit(event, number), NO_ANSWER);
+    tell(away, event, couldntSubmit(event, `#${number}`), NO_ANSWER);
   }
 }
 

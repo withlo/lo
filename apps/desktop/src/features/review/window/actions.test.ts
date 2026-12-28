@@ -8,7 +8,7 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
-import { notices } from '../../../window/commands/notices.tsx';
+import { NOTICE_TIME, notices } from '../../../window/commands/notices.tsx';
 import { inputsSoFar } from '../../../window/inputs.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { PendingReviewRow } from '../../comments/contract.ts';
@@ -438,6 +438,8 @@ describe('a review pressed in a window that has closed', () => {
     heard({ ...standing('sending'), review });
     expect(sents.get('v0')).toMatchObject({ ...review, stage: 'going' });
     heard({ ...standing('notSubmitted'), review, refusal });
+    // It stays as main lets go of it, which it does as something's typed after it.
+    heard(standing(null));
     expect(sents.get('v0')).toMatchObject({ ...review, stage: 'failed', refusal });
     heard({ ...standing('sending'), review });
     // One refused that another tab says is over here.
@@ -450,19 +452,40 @@ describe('a review pressed in a window that has closed', () => {
 
   test('is said in a toast where it didn’t go, which opens its pull request, as whoever it was from', async () => {
     const pull = { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 7 };
-    answers['review.unsaid'] = () => [{ pull, as: 'elle-kzn', review, refusal }];
+    const left = [{ pull, as: 'elle-kzn', review, refusal }];
+    answers['review.unsaid'] = () => left.shift() ?? null;
     answers['review.openAgain'] = () => 'v7';
     sayUnsaid();
     await answered();
     const [note] = notices();
     expect(note).toMatchObject({
-      title: 'Couldn’t approve #7',
+      title: 'Couldn’t approve rozed-dev/e2e#7',
       body: 'It took too long to send.',
       action: { label: 'Open review' },
     });
     note?.action?.onClick();
     await answered();
     expect(bridge.calls).toContainEqual(['review.openAgain', { pull, as: 'elle-kzn' }]);
+  });
+
+  test('has a toast of its own, beside two others at most, and the next waits until one goes', async () => {
+    const left = ['e2e', 'docs', 'site', 'tools'].map((repo) => {
+      const pull = { kind: 'pull', owner: 'rozed-dev', repo, number: 7 };
+      return { pull, as: 'elle-kzn', review, refusal };
+    });
+    answers['review.unsaid'] = () => left.shift() ?? null;
+    sayUnsaid();
+    // Main says another didn't go meanwhile.
+    sayUnsaid();
+    await answered();
+    expect(toasts()).toEqual([
+      'Couldn’t approve rozed-dev/e2e#7',
+      'Couldn’t approve rozed-dev/docs#7',
+      'Couldn’t approve rozed-dev/site#7',
+    ]);
+    expect(left).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2 * NOTICE_TIME);
+    expect(toasts()).toEqual(['Couldn’t approve rozed-dev/tools#7']);
   });
 });
 

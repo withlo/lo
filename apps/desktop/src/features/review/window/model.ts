@@ -378,11 +378,9 @@ export interface Problem extends Why {
   readonly title: string;
 }
 
-/** What a review that didn't go is titled away from its pull request: "Couldn’t approve #94". */
-export function couldntSubmit(event: ReviewEventRow | undefined, number: number): string {
-  return event === undefined
-    ? `Couldn’t submit the review of #${number}`
-    : `${DIDNT[event]} #${number}`;
+/** What a review of `pull` that didn't go is titled away from it: "Couldn’t approve #94". */
+export function couldntSubmit(event: ReviewEventRow | undefined, pull: string): string {
+  return event === undefined ? `Couldn’t submit the review of ${pull}` : `${DIDNT[event]} ${pull}`;
 }
 
 /** What a review that may be on GitHub is titled away from its pull request. */

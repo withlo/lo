@@ -408,21 +408,26 @@ export class Submitter {
   }
 
   /**
-   * The reviews that didn't go that no window has said, for the one that asks to say, once each: but
-   * for one of the view on screen, whose header says it, as the header of any other will.
+   * The next review that didn't go that no window has said, for the one that asks to say, once: but
+   * for one of the view on screen, whose header says it, as the header of any other will. The rest
+   * are kept until they're asked for.
    */
-  unsaid(): UnsaidReview[] {
+  unsaid(): UnsaidReview | null {
     const front = this.#targetOf(this.#options.front());
-    return this.#options.pressed.list().flatMap((each): UnsaidReview[] => {
-      const { login, pull, event, on, refusal } = each;
-      if (!refusal) return [];
+    for (const { login, pull, event, on, refusal } of this.#options.pressed.list()) {
+      if (!refusal) continue;
       this.#options.pressed.drop(login, pull);
-      if (front && keyOf(front) === keyOf({ login, pull })) return [];
+      if (front && keyOf(front) === keyOf({ login, pull })) continue;
       const { owner, name: repo } = pull.repo;
       const { number } = pull;
-      const named = { kind: 'pull', owner, repo, number } as const;
-      return [{ pull: named, as: login, review: { event, on }, refusal }];
-    });
+      return {
+        pull: { kind: 'pull', owner, repo, number },
+        as: login,
+        review: { event, on },
+        refusal,
+      };
+    }
+    return null;
   }
 
   /**
@@ -531,7 +536,9 @@ export class Submitter {
     const at = on.toLowerCase();
     const unseen = press.known ? '' : (this.#wroteOver.get(id) ?? kept?.text ?? '');
     if (unseen.trim() !== '') {
-      const both = body.trim() === '' ? unseen : `${unseen}\n\n${body}`;
+      // A second press before the dialog has heard finds what the first kept.
+      const has = body.trim() === '' || unseen.endsWith(`\n\n${body}`);
+      const both = has ? unseen : `${unseen}\n\n${body}`;
       this.#options.drafts.saveSummary(login, pull, both);
       const refusal: SubmitRefusal = { kind: 'summaryUnseen' };
       if (!this.#options.listening(press.window)) {
