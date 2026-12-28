@@ -6,7 +6,7 @@
  * repositories only.
  */
 
-import type { GithubClient, RestResponse } from './client.ts';
+import type { Conditional, GithubClient, RestResponse } from './client.ts';
 import { GithubError } from './errors.ts';
 import { Fields } from './json.ts';
 import type { PullRequest } from './queries.ts';
@@ -53,6 +53,80 @@ export function pullMerged(summary: PullSummary): boolean {
 export function pullLastModified(summary: PullSummary): string | undefined {
   const time = Date.parse(summary.updated_at);
   return Number.isNaN(time) ? undefined : new Date(time).toUTCString();
+}
+
+/** A pull request as GitHub last answered for it, to ask whether anything about it changed. */
+export interface PullSeen {
+  /** The answer's ETag, which moves with a push to its repository too, or a star. */
+  readonly etag: string;
+  /** What moves with it and is in no summary: nothing where the answer didn't say. */
+  readonly rest: PullRest | undefined;
+  /** Where GitHub sent Lo on to for it, if it did, as once its repository was renamed. */
+  readonly at?: string | undefined;
+}
+
+/** What of a pull request changes without its summary, as when someone comments on a line. */
+export interface PullRest {
+  readonly comments: number | undefined;
+  readonly reviewComments: number | undefined;
+  /** Whether it can merge, as GitHub names it: `clean`, `blocked` or `unknown`, for one. */
+  readonly mergeable: string | undefined;
+}
+
+/** What asking whether a pull request changed came to. */
+export interface PullAsked {
+  readonly summary: Conditional<PullSummary>;
+  readonly seen: PullSeen | undefined;
+}
+
+/** How long a glance waits for its answer, in milliseconds: the poll due soon after asks the same. */
+const GLANCE_WAIT = 10_000;
+
+/**
+ * Asks GitHub whether `pull` changed since the answer `last`, at the address that came from, or
+ * without one, since it last updated `known`: free when it didn't. A changed line comment or merge
+ * state moves the ETag alone. An answer from before `known`, as one of GitHub's servers that's behind
+ * gives, says nothing.
+ */
+export async function askPull(
+  client: GithubClient,
+  pull: PullRef,
+  known: PullSummary | undefined,
+  last?: PullSeen,
+): Promise<PullAsked> {
+  const since = known && pullLastModified(known);
+  const updated = since === undefined ? undefined : { ifModifiedSince: since };
+  const response = await client.send(
+    'GET',
+    last?.at ?? pull.restPath(),
+    last
+      ? { condition: { ifNoneMatch: last.etag }, timeoutMs: GLANCE_WAIT }
+      : { condition: updated },
+  );
+  const { etag, movedTo } = response;
+  const seen = (rest: PullRest | undefined) =>
+    etag === undefined ? undefined : { etag, rest, at: movedTo ?? last?.at };
+  if (response.status === 304) return { summary: { notModified: true }, seen: seen(undefined) };
+  const { summary, rest } = response.json((json) => ({
+    summary: readPullSummary(json),
+    rest: readPullRest(json),
+  }));
+  if (known && Date.parse(summary.updated_at) < Date.parse(known.updated_at)) {
+    return { summary: { notModified: true }, seen: undefined };
+  }
+  return {
+    summary: { notModified: false, value: summary, etag },
+    seen: seen(rest),
+  };
+}
+
+function readPullRest(json: unknown): PullRest {
+  const pull = new Fields(json, 'pull');
+  return {
+    comments: pull.maybeInteger('comments'),
+    reviewComments: pull.maybeInteger('review_comments'),
+    mergeable: pull.maybeText('mergeable_state'),
+  };
 }
 
 /** GitHub's answer for a pull request, read as a {@link PullSummary}. */

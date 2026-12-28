@@ -97,6 +97,9 @@ function gapText(gap: Gap, { number, repository }: ReasonContext): string {
 /** What's said while merged pull requests a stack links through are still being looked up. */
 export const CHECKING_MERGED = 'Checking merged pull requests…';
 
+/** What's said while a stack last read a while ago is read again. */
+export const CHECKING_STACK = 'Checking stack…';
+
 /** What's said while what a refusal waits on is still being read. */
 const CHECKING = 'Checking…';
 

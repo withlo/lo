@@ -132,6 +132,11 @@ describe('⏎ on a thread', () => {
       kind: 'why',
       why: 'This thread’s lines aren’t in this diff',
     });
+    const onFile = row({ subject: 'FILE', originalLine: null });
+    expect(planShow(onFile, false, revisions({ comparison: first }), undefined)).toEqual({
+      kind: 'why',
+      why: 'This thread’s file isn’t in this diff',
+    });
     expect(planShow(row({ writtenOn: null }), false, revisions(), undefined)).toEqual({
       kind: 'why',
       why: 'This thread’s commit is no longer on GitHub',
