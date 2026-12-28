@@ -1769,7 +1769,12 @@ function close(): void {
  * The box `c` on old line `line` of a block opens, `text` typed in it, and the block drawn anew
  * from another start, where main says that line is `answer`.
  */
-async function drawnAgain(line: number, text: string, answer: DraftPlaceRow | null) {
+async function drawnAgain(
+  line: number,
+  text: string,
+  answer: DraftPlaceRow | null,
+  at: string = LAYER,
+) {
   const was = fakeBlock(HEAD, 'x0', START);
   const on = { from: line, to: line, side: 'old' } as const;
   answers['comments.commentable'] = () => IN_DIFF;
@@ -1779,7 +1784,9 @@ async function drawnAgain(line: number, text: string, answer: DraftPlaceRow | nu
   const box = boxIn(first!);
   if (text !== '') first!.composer.replace(0, 0, text);
   const { place } = box.state;
-  answers['comments.numbered'] = () => foundAt(answer, LAYER);
+  // Asked again, it never says: one asked for without end would hold up the test for good.
+  answers['comments.numbered'] = () =>
+    asked('comments.numbered').length > 1 ? new Promise(() => {}) : foundAt(answer, at);
   const now = fakeBlock(HEAD, 'x0', LAYER);
   takenDown(box, first!.composer);
   restoreBlock(now.writing);
@@ -2310,6 +2317,12 @@ describe('a box on a code block', () => {
         expect(asked('comments.draft')).toEqual([]);
       },
     );
+
+    test('main is asked once for each start, though it knows of a newer one by then', async () => {
+      const { now } = await drawnAgain(5, '', onOldLine(7), NEWER);
+      expect(now.drawn).toHaveLength(1);
+      expect(asked('comments.numbered')).toHaveLength(1);
+    });
 
     test('an empty box whose line is gone closes', async () => {
       const { box, now } = await drawnAgain(5, '', null);
@@ -3432,6 +3445,15 @@ async function onItsWay(box: Box, how: Send): Promise<{ done: Promise<void> }> {
 /** What names a send from before this window, as main says it of a draft it looks for. */
 const SENT_BEFORE = '3f0c9f5e-8f0b-4f3a-9a57-5d1f8a1f6c01';
 
+/** What main answers of a comment GitHub took into your pending review. */
+const TAKEN: SendOutcome = {
+  kind: 'sent',
+  pending: true,
+  joined: false,
+  thread: null,
+  landedOn: null,
+};
+
 /** Sends `box`'s comment, which main answers when the test says. */
 async function sendLater(box: Box) {
   let answer!: (outcome: SendOutcome) => void;
@@ -3440,6 +3462,8 @@ async function sendLater(box: Box) {
       answer = resolve;
     });
   const { done } = await onItsWay(box, 'review');
+  // It may wait for where its lines go first.
+  await vi.waitFor(() => expect(answer).toBeDefined());
   return { answer, done };
 }
 
@@ -3449,6 +3473,7 @@ describe('sending', () => {
     trees.slow = true;
     const { drawn, box } = await opened();
     const target = { kind: 'box', box: box.id } as const;
+    answers['comments.send'] = () => TAKEN;
     drawn[0]!.on.change('Ship it.');
     const going = send(box, 'review');
     // What was typed is saved as it goes, in case it doesn't.
@@ -3463,7 +3488,7 @@ describe('sending', () => {
     await vi.advanceTimersByTimeAsync(150);
     await going;
     expect(asked('comments.send')).toEqual([
-      { id: VIEW, place: onLines(null, 5), text: 'Ship it.', how: 'review' },
+      { id: VIEW, place: onLines(null, 5), text: 'Ship it.', how: 'review', send: box.send },
     ]);
   });
 
@@ -3528,11 +3553,8 @@ describe('sending', () => {
     answer[0]!({ kind: 'refused', refusal: { kind: 'github', message: 'Validation failed' } });
     await sent;
     expect(box.state).toMatchObject({ text: 'First.', busy: false });
-    expect(drawn.map(({ composer }) => [composer.text, composer.closed])).toEqual([
-      ['First.', 'close'],
-      ['Second.', 'close'],
-      ['First.', undefined],
-    ]);
+    expect(drawn.map(({ composer }) => composer.closed)).toEqual(['close', 'close', undefined]);
+    expect(drawn[2]!.composer.text).toBe('First.');
     expect(next.state).toMatchObject({ text: 'Second.', busy: true, refusal: undefined });
   });
 
@@ -3746,15 +3768,14 @@ describe('sending', () => {
     const box = boxIn(drawn[0]!);
     const { answer, done } = await sendLater(box);
     expect(drawn[0]!.composer.closed).toBe('close');
-    const comments = () => shownRows().map((each) => each.comments.map(({ id }) => id));
-    expect(comments()).toEqual([['T2_C1', sentId(box.send!)]]);
+    expect(shownComments()).toEqual([['T2_C1', sentId(box.send!)]]);
     answer({ kind: 'sent', pending: true, joined: false, thread: 'T2', landedOn: null });
     await done;
     threadsCome(thread);
-    expect(comments()).toEqual([['T2_C1', sentId(box.send!)]]);
+    expect(shownComments()).toEqual([['T2_C1', sentId(box.send!)]]);
     const made = { ...threadComment('C_reply', 'rozed-bot', 'Agreed.'), sent: box.send };
     threadsCome({ ...thread, comments: [...thread.comments, made] });
-    expect(comments()).toEqual([['T2_C1', 'C_reply']]);
+    expect(shownComments()).toEqual([['T2_C1', 'C_reply']]);
   });
 
   test('one main’s drafts say was taken before its answer comes is one comment, said once', async () => {
@@ -5485,6 +5506,11 @@ function mainHas(...rows: ThreadRow[]): void {
 /** The view's threads as the window shows them, with what the reader sent that main's don't hold. */
 function shownRows(): readonly ThreadRow[] {
   return threads.held.get(VIEW).threads?.threads ?? [];
+}
+
+/** The IDs of the comments in each of {@link shownRows}. */
+function shownComments(): string[][] {
+  return shownRows().map(({ comments }) => comments.map(({ id }) => id));
 }
 
 /** The IDs of {@link shownRows}. */

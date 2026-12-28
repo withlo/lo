@@ -1879,7 +1879,7 @@ describe('threads', () => {
   test('a thread given another id is the thread it was: its card, and what ]t landed on', () => {
     const shown = open();
     const { render, asked } = plain();
-    const [mine, ours] = [thread('mine', at('a', 'new', 4)), onFile('ours', 'b')];
+    const [mine, ours] = [thread('mine', at('a', 'new', 4)), onFile('ours', 'a')];
     shown.setThreads([thread('one', at('a', 'new', 4)), mine, ours], render);
     shown.reveal(onLine('a', 'new', 1));
     shown.jump('thread', 2);
@@ -1894,11 +1894,11 @@ describe('threads', () => {
       ],
       render,
     );
-    expect(drawnThreads()).toEqual(['one', 'theirs', 'yours']);
+    expect(drawnThreads()).toEqual(['yours', 'one', 'theirs']);
     expect([...parent!.querySelectorAll('[data-thread-id]')]).toEqual(cards);
     expect(asked.toSorted()).toEqual(['update theirs', 'update yours']);
     expect(shown.keyState().target).toMatchObject({ kind: 'line', thread: 'theirs' });
-    expect(shown.threadsDrawn({ file: 'b' })).toEqual(['yours']);
+    expect(shown.threadsDrawn({ file: 'a' })).toEqual(['yours']);
   });
 
   test('a thread on screen given another id has it at once, and nothing waits to come', () => {

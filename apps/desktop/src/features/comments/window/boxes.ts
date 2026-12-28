@@ -3756,10 +3756,11 @@ function takeAway(box: Box, how: 'close' | 'landed' | 'dismiss'): void {
 }
 
 /** Whether `box`'s comment is drawn elsewhere than in it once it's sent: not an edit's yet. */
-function isDrawnSent({ state: { place }, home, send }: Box): boolean {
-  if (send === undefined) return false;
+function isDrawnSent(box: Box): boolean {
+  if (box.send === undefined) return false;
+  const { kind } = box.state.place;
   // One on the pull request is the timeline's last row, and its box there stays where it is.
-  return place.kind === 'conversation' ? home.kind === 'block' : place.kind !== 'edit';
+  return kind === 'conversation' ? box.home.kind === 'block' : kind !== 'edit';
 }
 
 /** The boxes {@link follow} is at work on, which what it changes of them says nothing new of. */
@@ -3804,28 +3805,28 @@ function lay(box: Box): void {
     // Nothing else shows where it went.
     if (box.went) announce(box.went.title, box.went.body);
   }
-  const going = goingOf(box, box.state.sending === 'checking' ? 'checking' : 'sending');
-  if (going) layComment(view, going);
+  const sent = goingOf(box, box.state.sending === 'checking' ? 'checking' : 'sending');
+  if (sent) layComment(view, sent);
   replyingChanged(view);
 }
 
 /** `box`'s comment, sent, as its threads draw it while it stands as `state` says: none in no thread. */
 function goingOf(box: Box, state: Going['state']): Going | undefined {
-  const { view, send, wentAt, joins, login } = box;
+  const { view, send: name, wentAt, joins, login } = box;
   const { place, text } = box.state;
   if (place.kind !== 'thread' && place.kind !== 'reply') return undefined;
-  if (send === undefined || login === undefined) return undefined;
+  if (name === undefined || login === undefined) return undefined;
   const on = place.kind === 'thread' ? place.commit : (pullOf(view)?.shown ?? null);
-  return { send, place, text, author: login, on, pending: joins, state, at: wentAt };
+  return { send: name, place, text, author: login, on, pending: joins, state, at: wentAt };
 }
 
 /** `box`'s comment is drawn no more: it didn't go, or nobody can say that it did. */
 function lift(box: Box): void {
-  const { view, send, went } = box;
+  const { went } = box;
   box.laid = false;
   box.went = undefined;
   if (went) withdraw(went.title, went.body);
-  if (send !== undefined) liftComment(view, send);
+  if (box.send !== undefined) liftComment(box.view, box.send);
 }
 
 /**
@@ -3835,8 +3836,8 @@ function lift(box: Box): void {
  * nothing else being written, and is otherwise its draft's mark, as a toast says it ({@link told}).
  */
 function bringBack(box: Box): void {
-  const { view, send, state } = box;
-  const thread = state.place.kind === 'reply' ? state.place.thread : sentId(send ?? '');
+  const { view, state } = box;
+  const thread = state.place.kind === 'reply' ? state.place.thread : sentId(box.send ?? '');
   const opens = opensAt(box);
   const diff = opens.kind === 'diff' ? writingDiff(view) : undefined;
   const block =
@@ -3876,8 +3877,8 @@ function closeSent(box: Box, drawn = false): void {
   // Unless main's drafts took it down first, and another box is there now, or its tab has closed.
   const here = own.get(box.key) === box;
   if (here) own.delete(box.key);
-  const going = here && box.laid ? goingOf(box, 'sent') : undefined;
-  if (going) layComment(view, going);
+  const sent = here && box.laid ? goingOf(box, 'sent') : undefined;
+  if (sent) layComment(view, sent);
   box.open = false;
   unsay(box);
   if (!drawn) box.set({ landing: true });

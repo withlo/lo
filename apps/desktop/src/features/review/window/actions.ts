@@ -28,6 +28,7 @@ import {
   endUploads,
   leaveUploads,
   leavingFrom,
+  type Saved,
   takeUploads,
   threadsOf,
   uploadsHold,
@@ -167,7 +168,7 @@ class SummaryBox implements Attachable {
     takeUploads(this);
   }
 
-  rewrite(text: string): Promise<boolean> | undefined {
+  rewrite(text: string): Promise<Saved> | undefined {
     this.#text = text;
     const { dialog } = reviewStore.getState();
     if (!dialog || summaries.get(dialog.view) !== this) return save(this.view, this.login, text);
@@ -404,14 +405,14 @@ let saving:
   | undefined;
 
 /** Saves the summary on view `view` of `as`, which wrote it, now. Answers whether main has it. */
-async function save(view: string, as: string | undefined, text: string): Promise<boolean> {
-  if (as === undefined) return false;
+async function save(view: string, as: string | undefined, text: string): Promise<Saved> {
+  if (as === undefined) return 'failed';
   try {
     await main().draft({ id: view, as, text });
-    return true;
+    return 'saved';
   } catch (error) {
     console.error("Lo couldn't save the review's summary:", error);
-    return false;
+    return 'failed';
   }
 }
 

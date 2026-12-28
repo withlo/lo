@@ -638,7 +638,8 @@ export function threadFor(view: string, target: ThreadKeyTarget): ThreadRow | st
       return target.kind === 'header' ? 'No thread on this file' : 'No thread on this line';
     }
   }
-  const row = threadNamed(held.get(view).threads?.threads ?? [], id);
+  const rows = held.get(view).threads?.threads ?? [];
+  const row = id === undefined ? undefined : threadNamed(rows, id);
   if (!row) return 'That thread was deleted elsewhere';
   return isGoing(row.id) ? ON_ITS_WAY : row;
 }
