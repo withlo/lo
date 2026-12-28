@@ -7,7 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from '
 
 import { buildCss } from '../scripts/stylesheet.ts';
 import { missingRules } from '../test/classes.ts';
-import { testCommands, type Ran } from '../test/commands.ts';
+import { terms, testCommands, type Ran } from '../test/commands.ts';
 import { cleanUp, click, render, rerender, tipOf } from '../test/dom.ts';
 import { holdRegistry } from './commands/control.ts';
 import { Registry } from './commands/registry.ts';
@@ -33,9 +33,18 @@ beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 });
 
-afterEach(() => {
-  cleanUp();
-});
+afterEach(cleanUp);
+
+/** Holds a registry for the timeline's controls until the test ends, and returns what they run. */
+function holdCommands(): Ran[] {
+  const ran: Ran[] = [];
+  const registry = new Registry({ system: 'mac', commands: testCommands(ran, [terms]) });
+  onTestFinished(holdRegistry(registry));
+  return ran;
+}
+
+/** What opens and closes a row's list. The app's own command for it isn't the design system's. */
+const EXPAND = { command: 'terms.expand', target: { kind: 'row', row: 'c1' } } as const;
 
 function row(host: HTMLElement, at = 0): HTMLElement {
   const found = host.querySelectorAll<HTMLElement>('ol > li')[at];
@@ -235,7 +244,8 @@ describe('Timeline', () => {
         <TimelineReview
           author="mira-chen"
           when="1 day ago"
-          verdict="dismissed"
+          verdict="approved"
+          dismissed
           comments={{ count: 0 }}
         />
       </Timeline>,
@@ -249,7 +259,9 @@ describe('Timeline', () => {
     expect(approved.textContent).toContain('jun-park approved these changes');
     // No comments, no footer.
     expect(approved.textContent).not.toContain('Show in diff');
-    expect(dismissed.textContent).toContain('Dismissed');
+    // What it said, and that it no longer counts.
+    expect(dismissed.textContent).toContain('mira-chen approved these changesDismissed');
+    expect(approved.textContent).not.toContain('Dismissed');
     expect(dismissed.textContent).not.toContain('Show in diff');
   });
 
@@ -306,6 +318,67 @@ describe('Timeline', () => {
     expect(onCompare).toHaveBeenCalledOnce();
     expect(row(host, 1).textContent).toContain('force-pushed the base branch');
     expect(row(host, 1).textContent).not.toContain('Compare');
+  });
+
+  it('draws force-pushes one after another as one, which its chevron lists', () => {
+    const ran = holdCommands();
+    const onCompare = vi.fn<() => void>();
+    const drawn = (open: boolean) => (
+      <Timeline>
+        <TimelineForcePush
+          actor="ravi-k"
+          when="1 h ago"
+          before="9c1d2aaffffffff"
+          after="b2f19d4bbbbbbbb"
+          revision="r4"
+          compare={{ from: 'r2', to: 'r4' }}
+          commits={[{ oid: 'b2f19d4bbbbbbbb', headline: 'Refuse queries over the plan ceiling' }]}
+          each={{
+            pushes: [
+              {
+                when: '1 day ago',
+                before: '9c1d2aaffffffff',
+                after: 'a91c4e2eeeeeeee',
+                revision: 'r3',
+                compare: { from: 'r2', to: 'r3', onCompare },
+              },
+              {
+                when: '1 h ago',
+                before: 'a91c4e2eeeeeeee',
+                after: 'b2f19d4bbbbbbbb',
+                revision: 'r4',
+              },
+            ],
+            command: EXPAND,
+            open,
+          }}
+        />
+      </Timeline>
+    );
+    const host = render(drawn(false));
+    const only = row(host);
+    // Folded, what they did together, and the commits they brought.
+    expect(only.textContent).toContain('ravi-k force-pushed 2 times 9c1d2aa→b2f19d4 r4');
+    expect(only.textContent).not.toContain('a91c4e2');
+    expect(only.querySelector('ul')?.textContent).toBe(
+      'b2f19d4Refuse queries over the plan ceiling',
+    );
+    const chevron = only.querySelector('[aria-expanded]')!;
+    expect(chevron.getAttribute('aria-expanded')).toBe('false');
+    click(chevron);
+    expect(ran).toEqual([[EXPAND.command, EXPAND.target]]);
+
+    rerender(host, drawn(true));
+    expect(chevron.getAttribute('aria-expanded')).toBe('true');
+    const list = host.ownerDocument.getElementById(chevron.getAttribute('aria-controls') ?? '');
+    const pushes = [...(list?.querySelectorAll('li') ?? [])];
+    expect(pushes.map((each) => each.querySelector('time')?.textContent)).toEqual([
+      '1 day ago',
+      '1 h ago',
+    ]);
+    expect(pushes[0]?.textContent).toContain('9c1d2aa→a91c4e2 r3');
+    click(button(pushes[0]!, 'Compare r2 → r3'));
+    expect(onCompare).toHaveBeenCalledOnce();
   });
 
   it("says a commit's checks by their state and revision", () => {
@@ -578,8 +651,7 @@ describe('Timeline', () => {
   });
 
   it('says what’s new on a button that goes to it, heard once however its count changes', () => {
-    const ran: Ran[] = [];
-    onTestFinished(holdRegistry(new Registry({ system: 'mac', commands: testCommands(ran) })));
+    const ran = holdCommands();
 
     const host = render(news(undefined));
     // There from the start, so what comes in it is heard.
@@ -606,8 +678,7 @@ describe('Timeline', () => {
   });
 
   it('says what’s new beside the box at the end while the rows’ end is out of sight above it', () => {
-    const ran: Ran[] = [];
-    onTestFinished(holdRegistry(new Registry({ system: 'mac', commands: testCommands(ran) })));
+    const ran = holdCommands();
     const host = render(
       <Timeline
         news={<TimelineNews command="overview.nextBlock" says="1 new comment" above />}
@@ -637,7 +708,7 @@ describe('Timeline', () => {
   });
 
   it("only uses utilities that Lo's stylesheet has, and runs the rail marker to marker", async () => {
-    onTestFinished(holdRegistry(new Registry({ system: 'mac', commands: testCommands() })));
+    holdCommands();
     const said = { command: 'overview.nextBlock', says: '1 new comment' };
     const host = render(
       <Timeline
@@ -659,13 +730,25 @@ describe('Timeline', () => {
         <TimelineReview
           author="tess-okafor"
           when="now"
-          verdict="dismissed"
+          verdict="changes"
+          dismissed
           body="x"
           comments={{ count: 1 }}
           menu
         />
         <TimelinePush actor="a" when="now" commits={[{ oid: 'abcdef0', headline: 'h' }]} menu />
-        <TimelineForcePush actor="a" when="now" compare={{ from: 'r1', to: 'r2' }} menu />
+        <TimelineForcePush
+          actor="a"
+          when="now"
+          compare={{ from: 'r1', to: 'r2' }}
+          commits={[{ oid: 'abcdef1', headline: 'h' }]}
+          each={{
+            pushes: [{ when: 'now', before: 'a', after: 'b' }, { when: 'now' }],
+            command: EXPAND,
+            open: true,
+          }}
+          menu
+        />
         <TimelineChecks state="passed" menu />
         <TimelineEvent glyph="merged" tone="merged" when="now" focused menu>
           merged
