@@ -160,14 +160,14 @@ describe('comparing another pair', () => {
   });
 });
 
-describe('showing one revision', () => {
-  /** What main is asked for to show `head`, with `comparison` on screen. */
-  const shows = (comparison: ComparisonView['comparison'], head: string, from?: string) => {
-    asks.length = 0;
-    views.set('tab', view({ comparison }));
-    return showRevision('tab', head, from);
-  };
+/** Has the tab show `head`, with `comparison` on screen, for what main is then asked. */
+function shows(comparison: ComparisonView['comparison'], head: string, from?: string) {
+  asks.length = 0;
+  views.set('tab', view({ comparison }));
+  return showRevision('tab', head, from);
+}
 
+describe('showing one revision', () => {
   it('loads a newer push, and what’s compared up to the last one goes on up to it', async () => {
     for (const from of [null, FIRST]) {
       await shows({ from, to: HEAD }, NEWER);

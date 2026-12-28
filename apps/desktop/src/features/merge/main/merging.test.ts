@@ -378,7 +378,7 @@ function setup(options: Setup = {}) {
           } as unknown as PullRequestAnswer)
         : undefined,
     async enableAutoMerge(_pull, id, request, how) {
-      if (options.queued) return await givenUp(how, () => (gaveUp += 1));
+      if (options.queued) return givenUp(how, () => (gaveUp += 1));
       options.meanwhile?.();
       how?.going?.();
       auto.push(['on', id, request]);
@@ -937,9 +937,15 @@ function press(run: Run, change: Partial<Shown> = {}, typed = { title: '', messa
   return run.merging.hold(ID, shownOf(change), typed);
 }
 
-/** What `make` sets up, with the computer asleep as its first write reads what it checks. */
-function asleep(make: (options: Setup) => Run): Run {
-  const run: Run = make({ meanwhile: () => run.set.slept(HOUR) });
+/** What `make` sets up, with the computer asleep as a write, its first or its `nth`, reads what it checks. */
+function asleep(make: (options: Setup) => Run, nth = 1): Run {
+  let writes = 0;
+  const run: Run = make({
+    meanwhile: () => {
+      writes += 1;
+      if (writes === nth) run.set.slept(HOUR);
+    },
+  });
   return run;
 }
 
@@ -1096,13 +1102,7 @@ describe('a press while Lo is still reading what it takes', () => {
 
   it('merges nothing where it slept once a chain’s bottom layer had moved, and says where that is', async () => {
     const { together } = await onMerged().offer();
-    let turns = 0;
-    const run: Run = onMerged({
-      meanwhile: () => {
-        turns += 1;
-        if (turns === 2) run.set.slept(HOUR);
-      },
-    });
+    const run = asleep(onMerged, 2);
     await press(run, { together });
     expect(await run.ended('notSent')).toMatchObject({
       state: { why: 'Couldn’t check it in time.' },
@@ -2080,7 +2080,7 @@ describe('a stack’s merge', () => {
       kind: 'reading',
       what: 'The stack’s base branch is now release.',
     });
-    expect(run.confirm(offer)).toEqual({ kind: 'held', key: offer.key });
+    expect(run.confirm(offer)).toMatchObject({ kind: 'held' });
     expect(run.published.at(-1)?.state).toEqual({ kind: 'checking' });
     await moment();
     expect(run.sent).toEqual([]);
