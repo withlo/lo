@@ -3,11 +3,18 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ReviewView, ThreadCommentRow, ThreadRow, ThreadsView } from '../contract.ts';
+import type {
+  ReviewView,
+  ThreadCommentRow,
+  ThreadRow,
+  ThreadsSent,
+  ThreadsView,
+} from '../contract.ts';
 import { excerptOf } from './excerpts.ts';
 import { type Going, SENT_KEPT, sentId } from './outbox.ts';
 import {
   drawThreadsWith,
+  hearThreads,
   held,
   layComment,
   liftComment,
@@ -23,8 +30,18 @@ import {
 /** The reads of openings the background process was asked for, to answer when a test says. */
 const reads: { bodies: string[]; answer: () => void; fail: () => void }[] = [];
 
+/** What main answers each time it's asked what it has of a view, in turn. */
+const answers: Promise<{ threads: ThreadsView; turn: number }>[] = [];
+/** How many times it was asked. */
+let asked = 0;
+
 vi.mock('./main.ts', () => ({
-  main: () => ({ current: () => Promise.resolve({}) }),
+  main: () => ({
+    current: () => {
+      asked += 1;
+      return answers.shift() ?? Promise.resolve({});
+    },
+  }),
   commentsJobs: () => ({
     excerpts: ({ bodies }: { bodies: string[] }) =>
       new Promise<string[]>((resolve, reject) => {
@@ -86,6 +103,16 @@ function view(id: string, threads: ThreadRow[], status: ThreadsView['status'] = 
   return { id, status, threads, missing: 0, compared: null, problem: null } satisfies ThreadsView;
 }
 
+/** Sending `turn` of view `id`'s `threads`, going on from sending `after`. */
+function sending(
+  id: string,
+  turn: number,
+  after: number | null,
+  threads: ThreadsSent['threads'],
+): ThreadsSent {
+  return { ...view(id, []), threads, turn, after };
+}
+
 /** Lets the asks that are due go to the background process. */
 async function due(): Promise<void> {
   await vi.advanceTimersByTimeAsync(1);
@@ -94,6 +121,8 @@ async function due(): Promise<void> {
 beforeEach(() => {
   vi.useFakeTimers();
   reads.length = 0;
+  answers.length = 0;
+  asked = 0;
 });
 
 afterEach(() => {
@@ -247,6 +276,46 @@ function counted(id: string): number {
   const review = held.get(id).review?.review;
   return review?.kind === 'pending' ? review.comments : 0;
 }
+
+describe('the threads main sends as they change', () => {
+  it('are put together with those it names, which stay the rows they were', () => {
+    const id = fresh();
+    const [first, second] = [thread('T1', 'First'), thread('T2', 'Second')];
+    expect(hearThreads(sending(id, 1, null, [first, second]), vi.fn<() => void>())).toBe(true);
+    const third = thread('T3', 'Third');
+    expect(hearThreads(sending(id, 4, 1, [third, 'T1']), vi.fn<() => void>())).toBe(true);
+    const rows = held.get(id).threads?.threads;
+    expect(rows).toHaveLength(2);
+    expect(rows?.[0]).toBe(third);
+    expect(rows?.[1]).toBe(first);
+    expect(asked).toBe(0);
+  });
+
+  it('are asked for whole once one was missed, and again if another came meanwhile', async () => {
+    const id = fresh();
+    const answer = Promise.withResolvers<{ threads: ThreadsView; turn: number }>();
+    answers.push(answer.promise);
+    const came = vi.fn<() => void>();
+    // Main sent the first before the window was there.
+    expect(hearThreads(sending(id, 2, 1, ['T1']), came)).toBe(false);
+    expect(held.get(id).threads).toBeUndefined();
+    // It answered as of that one, and has sent another since.
+    expect(hearThreads(sending(id, 3, 2, ['T1', thread('T2', 'Second')]), came)).toBe(false);
+    expect(asked).toBe(1);
+    const latest = view(id, [thread('T1', 'First'), thread('T2', 'Second')]);
+    answers.push(Promise.resolve({ threads: latest, turn: 3 }));
+    answer.resolve({ threads: view(id, [thread('T1', 'First')]), turn: 2 });
+    await due();
+    expect(asked).toBe(2);
+    expect(came).toHaveBeenCalledTimes(2);
+    expect(held.get(id).threads).toBe(latest);
+    // One that comes after what main answered since says nothing new.
+    expect(hearThreads(sending(id, 3, 2, ['T1']), came)).toBe(false);
+    expect(held.get(id).threads).toBe(latest);
+    expect(hearThreads(sending(id, 4, 3, ['T2']), came)).toBe(true);
+    expect(shown(id)).toEqual(['T2']);
+  });
+});
 
 describe('threads with a comment the reader sent', () => {
   let drawn: string[] = [];

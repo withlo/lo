@@ -157,11 +157,12 @@ import {
   catchUp,
   countsIn,
   drawThreadsWith,
+  hearThreads,
   held,
   placedIn,
+  rowsSaid,
   sameCounts,
   takeReview,
-  takeThreads,
 } from './threads.ts';
 import { followVim, switchVim } from './vim.ts';
 import { commentedOn, commentOnText } from './writing.ts';
@@ -235,6 +236,19 @@ function onBlock(target: Target): PullTab | string {
 function changed(view: string): void {
   threadsChanged(view);
   blockThreadsChanged(view);
+}
+
+/** Takes in that main's threads of tab `view` aren't what they were. */
+function threadsCame(view: string): void {
+  renameRows(view, rowsSaid(view));
+  // A change GitHub took that the threads now show is done with, in the same drawing.
+  settleActs(view);
+  changed(view);
+  // A reply's or an edit's mark is on its thread's, which may have come only now, and so is its box.
+  marksSoon(view);
+  restoreSoon(view);
+  // Once they're drawn: an edit they show GitHub has is done with.
+  landEdits(view);
 }
 
 /** On lines selected, what Comment's row in their right-click menu says: "Comment on lines 35–38". */
@@ -510,18 +524,8 @@ export default {
     onOverviewChanged(() => queueMicrotask(reopenAll));
     // What waits to be saved is saved as the window goes.
     window.addEventListener('pagehide', saveAll);
-    main().subscribe('threads', (view) => {
-      if (!takeThreads(view)) return;
-      renameRows(view.id, view.threads);
-      // A change GitHub took that the threads now show is done with, in the same drawing.
-      settleActs(view.id);
-      changed(view.id);
-      // A reply's or an edit's mark is on its thread's, which may have come only now, and so is its
-      // box.
-      marksSoon(view.id);
-      restoreSoon(view.id);
-      // Once they're drawn: an edit they show GitHub has is done with.
-      landEdits(view.id);
+    main().subscribe('threads', (sent) => {
+      if (hearThreads(sent, () => threadsCame(sent.id))) threadsCame(sent.id);
     });
     // A comment sent from here is drawn with them from the press, until they have GitHub's.
     drawThreadsWith(changed);

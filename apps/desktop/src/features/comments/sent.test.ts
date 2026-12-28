@@ -27,7 +27,7 @@ import { DraftStore } from './main/drafts.ts';
 import { ThreadReads, type ThreadsPoller } from './main/threads.ts';
 import { Writer, type WriterPoller } from './main/writer.ts';
 import { outbox } from './window/outbox.ts';
-import { held, layComment, takeReview, takeThreads } from './window/threads.ts';
+import { hearThreads, held, layComment, takeReview } from './window/threads.ts';
 
 vi.mock('./window/main.ts', () => ({
   main: () => ({ current: () => Promise.resolve({}) }),
@@ -250,7 +250,7 @@ async function pressed(view: string, { had = [], alike, out = [] }: Beside = {})
     onScreen: () => view,
     compared: () => null,
     publishThreads(each) {
-      takeThreads(structuredClone(each));
+      hearThreads(structuredClone(each), () => undefined);
       drawn.add(now());
     },
     publishReview(each) {

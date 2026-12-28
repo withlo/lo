@@ -6,7 +6,10 @@
 // so the window isn't left waiting for it. The poller reads them again only for the pull request
 // on screen, so a hidden view keeps what it had and catches up once it's shown. A view that acts as
 // nobody, or shows a run of a stack's layers, reads none. With them goes the comparison of
-// revisions the view shows, which says where its threads are. Nothing here calls Electron.
+// revisions the view shows, which says where its threads are. What's sent of them each time is what
+// changed (`../sendings.ts`). Nothing here calls Electron.
+
+import { isDeepStrictEqual } from 'node:util';
 
 import {
   type Cached,
@@ -32,8 +35,10 @@ import {
   type PendingReviewRow,
   type ReviewView,
   type ThreadRow,
+  type ThreadsSent,
   type ThreadsView,
 } from '../contract.ts';
+import { type AsOf, sendingOf } from '../sendings.ts';
 
 /** What the threads use of an account's poller: its two reads, its events and its status. */
 export interface ThreadsPoller extends Pick<
@@ -52,7 +57,7 @@ export interface ThreadReadsOptions {
   readonly onScreen: () => string | undefined;
   /** The comparison of revisions a view shows, if it shows one. */
   readonly compared: (id: string) => Compared | null;
-  readonly publishThreads: (view: ThreadsView) => void;
+  readonly publishThreads: (sent: ThreadsSent) => void;
   readonly publishReview: (view: ReviewView) => void;
   /** Which sends from Lo made what's read of a pull request, as an account. */
   readonly sends?: {
@@ -82,6 +87,8 @@ interface Followed {
   threadsRead: ReviewThreadList | undefined;
   reviewRead: PendingReviewRead | undefined;
   threads: ThreadsView;
+  /** Its threads as last sent, which the next sending goes on from. */
+  sent: AsOf | undefined;
   review: ReviewView;
   /** Whether `threads` are still those another account read, which the view acted as before. */
   carried: boolean;
@@ -103,6 +110,18 @@ function namesIn(threads: readonly ThreadRow[]): string {
       comments.flatMap(({ id, sent }) => (sent === undefined ? [] : `${id} ${sent}`)),
     )
     .join('\n');
+}
+
+/**
+ * `rows`, each that says what the thread did in `before` as the same object, which isn't sent
+ * again.
+ */
+function keeping(before: readonly ThreadRow[], rows: readonly ThreadRow[]): ThreadRow[] {
+  const had = new Map(before.map((row) => [row.id, row]));
+  return rows.map((row) => {
+    const was = had.get(row.id);
+    return was && isDeepStrictEqual(was, row) ? was : row;
+  });
 }
 
 /** Whether two comparisons are the same, or both none. */
@@ -207,6 +226,8 @@ function withoutYours(threads: readonly ThreadRow[]): ThreadRow[] {
 export class ThreadReads {
   readonly #options: ThreadReadsOptions;
   readonly #views = new Map<string, Followed>();
+  /** How many sendings of threads there have been, of every view's. */
+  #sendings = 0;
   #stopped = false;
 
   constructor(options: ThreadReadsOptions) {
@@ -346,10 +367,17 @@ export class ThreadReads {
     }
   }
 
-  /** What's held of view `id`'s threads and pending review now. */
-  current(id: string): { threads: ThreadsView | undefined; review: ReviewView | undefined } {
+  /**
+   * What's held of view `id`'s threads and pending review now, and the sending that said its
+   * threads.
+   */
+  current(id: string): {
+    threads: ThreadsView | undefined;
+    turn: number | undefined;
+    review: ReviewView | undefined;
+  } {
     const followed = this.#views.get(id);
-    return { threads: followed?.threads, review: followed?.review };
+    return { threads: followed?.threads, turn: followed?.sent?.turn, review: followed?.review };
   }
 
   /** Follows nothing more, and sends nothing more. */
@@ -378,6 +406,7 @@ export class ThreadReads {
         compared: null,
         problem: null,
       },
+      sent: undefined,
       review: { id, review: { kind: 'loading' } },
       carried: false,
     };
@@ -504,11 +533,12 @@ export class ThreadReads {
     this.#sendThreads(followed);
   }
 
-  /** The threads in `list` as `followed`'s view takes them. */
-  #rows({ login, pull }: Followed, list: ReviewThreadList): ThreadRow[] {
+  /** The threads in `list` as `followed`'s view takes them: those it has already as they are. */
+  #rows({ login, pull, threads }: Followed, list: ReviewThreadList): ThreadRow[] {
     const rows = threadRows(list);
     const { sends } = this.#options;
-    return sends && login !== undefined ? sends.named(login, pull, rows) : rows;
+    const named = sends && login !== undefined ? sends.named(login, pull, rows) : rows;
+    return keeping(threads.threads, named);
   }
 
   #takeReview(followed: Followed, read: PendingReviewRead): void {
@@ -538,8 +568,12 @@ export class ThreadReads {
   }
 
   #sendThreads(followed: Followed): void {
+    this.#sendings += 1;
+    const sent = sendingOf(followed.threads, this.#sendings, followed.sent);
+    // Counted whether or not it gets there: a window it didn't get to asks for them all.
+    followed.sent = { turn: sent.turn, threads: followed.threads.threads };
     try {
-      this.#options.publishThreads(followed.threads);
+      this.#options.publishThreads(sent);
     } catch (error) {
       this.#options.log(`sending the threads: ${describe(error)}`);
     }
