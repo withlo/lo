@@ -1,13 +1,29 @@
 // @vitest-environment jsdom
 // A timeline's first rows wait for the posts among them to be ready to draw, so none changes its size
-// once it's drawn.
+// once it's drawn. One read before the reader comes to it waits for them, and nothing in it is new.
 
-import { beforeEach, expect, test, vi } from 'vitest';
+import { beforeAll, beforeEach, expect, test, vi } from 'vitest';
 
-import { installBridge } from '../../../window/test/bridge.ts';
+import { type FakeBridge, installBridge } from '../../../window/test/bridge.ts';
 import type * as Comments from '../../comments/window/shared.ts';
+import type * as TabShared from '../../tab/window/shared.ts';
+import type { PullTab } from '../../tab/window/shared.ts';
 import type { TimelineView } from '../contract.ts';
-import { places, showTimeline, shownTimelines, takeTimeline } from './store.ts';
+import {
+  places,
+  readTimeline,
+  showTimeline,
+  shownTimelines,
+  takeTimeline,
+  unseen,
+} from './store.ts';
+
+/** Whether the tab still finds out what to open on. */
+const tabs = vi.hoisted(() => ({ choosing: false }));
+vi.mock('../../tab/window/shared.ts', async (original) => ({
+  ...(await original<typeof TabShared>()),
+  stillChoosing: () => tabs.choosing,
+}));
 
 /** The posts asked to be made ready, and what says they are. */
 const posts = vi.hoisted(() => ({ asked: [] as string[][], ready: (): void => undefined }));
@@ -27,6 +43,12 @@ vi.mock(
 );
 
 let id = 't0';
+
+/** The tab on screen. */
+const tab = (): PullTab => ({ kind: 'pull', id, owner: 'rozed-dev', repo: 'e2e', number: 94 });
+
+/** Main, which the window asks. */
+let bridge: FakeBridge;
 
 const at = '2026-11-06T12:00:00Z';
 
@@ -66,17 +88,27 @@ function read(body: string, said: readonly string[] = []): TimelineView {
   };
 }
 
+/** What main answers when it's asked for a timeline: nothing yet, unless a test says. */
+let answer: () => unknown = () => new Promise(() => undefined);
+
+// The feature's client keeps the bridge it was made with.
+beforeAll(() => {
+  bridge = installBridge({
+    'timeline.show': () => answer(),
+    'revisions.list': () => undefined,
+  });
+});
+
 beforeEach(() => {
   id = `t${Number(id.slice(1)) + 1}`;
   posts.asked = [];
-  installBridge({
-    'timeline.show': () => new Promise(() => undefined),
-    'revisions.list': () => undefined,
-  });
-  showTimeline({ kind: 'pull', id, owner: 'rozed-dev', repo: 'e2e', number: 94 });
+  tabs.choosing = false;
+  answer = () => new Promise(() => undefined);
+  bridge.calls.length = 0;
 });
 
 test('a timeline’s first rows come once its posts are ready to draw, as main last sent them, and what comes after at once', async () => {
+  showTimeline(tab());
   takeTimeline(read('Plain words.'));
   const last = read('Edited words.');
   takeTimeline(last);
@@ -94,6 +126,60 @@ test('the posts made ready are those the timeline opens on, on both sides of whe
   const said = Array.from({ length: 30 }, (_, index) => `${index}`);
   const view = read('Plain words.', said);
   places.set(id, { key: '20', offset: 300 });
+  showTimeline(tab());
   takeTimeline(view);
   expect(posts.asked).toEqual([said.slice(12, 28)]);
+});
+
+test('a timeline read behind another view is there as the reader comes to it, as main last sent it, with nothing new', async () => {
+  readTimeline(tab(), false);
+  takeTimeline(read('Plain words.', ['First']));
+  const last = read('Plain words.', ['First', 'Second']);
+  takeTimeline(last);
+  expect(posts.asked).toEqual([]);
+
+  showTimeline(tab());
+  expect(posts.asked).toEqual([['Plain words.', 'First', 'Second']]);
+  posts.ready();
+  await vi.waitFor(() => expect(shownTimelines.get(id)).toBe(last));
+  expect(unseen.get(id).size).toBe(0);
+  // Main hears that the reader waits on it now, and nothing else twice.
+  expect(bridge.calls).toEqual([
+    ['timeline.show', { id, waited: false }],
+    ['revisions.list', { id }],
+    ['timeline.show', { id, waited: true }],
+  ]);
+  takeTimeline(read('Plain words.', ['First', 'Second', 'Third']));
+  expect(unseen.get(id).size).toBe(1);
+});
+
+test('one that failed before the reader came loads as they come, and says why again only once main does', async () => {
+  const failed: TimelineView = { ...read(''), status: 'failed', timeline: null };
+  readTimeline(tab(), true);
+  takeTimeline(failed);
+  showTimeline(tab());
+  // Nothing of the failure is drawn as main is asked, which reads it again.
+  expect(shownTimelines.get(id)).toBeUndefined();
+  expect(bridge.calls.at(-1)).toEqual(['timeline.show', { id, waited: true }]);
+  const loading: TimelineView = { ...failed, status: 'loading' };
+  takeTimeline(loading);
+  expect(shownTimelines.get(id)).toBe(loading);
+  takeTimeline(failed);
+  expect(shownTimelines.get(id)).toBe(failed);
+});
+
+test('one that failed since GitHub can’t be reached says so once main has answered', async () => {
+  const failed: TimelineView = { ...read(''), status: 'failed', timeline: null };
+  readTimeline(tab(), false);
+  takeTimeline(failed);
+  answer = () => ({ timeline: failed, sidebar: { id, sidebar: null } });
+  showTimeline(tab());
+  await vi.waitFor(() => expect(shownTimelines.get(id)).toBe(failed));
+});
+
+test('one read while its tab finds out what to open on is made ready at once', () => {
+  tabs.choosing = true;
+  readTimeline(tab(), true);
+  takeTimeline(read('Plain words.'));
+  expect(posts.asked).toEqual([['Plain words.']]);
 });

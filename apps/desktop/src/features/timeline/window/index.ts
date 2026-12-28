@@ -1,5 +1,5 @@
 // The timeline feature in the window: each pull request's tab's timeline, the third of its middle
-// views, read the first time it's shown, its keys, and its rows' menu: `c` comments on the pull
+// views, read as the tab comes on screen, its keys, and its rows' menu: `c` comments on the pull
 // request in the box at its end, and `i` and `dd` edit and delete your comments there.
 
 import { handlers, type RowTarget } from '@lo/ui/commands';
@@ -16,7 +16,14 @@ import {
   readTimelineOnScreen,
   takeBack,
 } from '../../comments/window/shared.ts';
-import { middle, showingMiddle, type PullTab } from '../../tab/window/shared.ts';
+import {
+  middle,
+  namedIn,
+  onViewsShown,
+  showingMiddle,
+  stillChoosing,
+  type PullTab,
+} from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
 import {
   compare,
@@ -48,6 +55,7 @@ import { beforeOf } from './sent.ts';
 import {
   claim,
   newsIn,
+  readTimeline,
   shownTimelines,
   takeRevisions,
   takeSidebar,
@@ -191,6 +199,14 @@ export default {
   ],
   start() {
     main().subscribe('timeline', takeTimeline);
+    // Whatever a tab opens on, its timeline is read as it comes on screen. The reader waits on it
+    // where it's shown, or may be about to be, in place of an overview there isn't.
+    onViewsShown((id, views) => {
+      const pull = namedIn(id);
+      if (!pull) return;
+      const waited = views.includes(TIMELINE_VIEW) || stillChoosing(id);
+      readTimeline({ kind: 'pull', id, ...pull }, waited);
+    });
     // What the reader's own write changed shows at once, as it comes.
     onCommentWritten(claim);
     // What the timeline on screen holds as a comment is sent from its box, or edited there, tells

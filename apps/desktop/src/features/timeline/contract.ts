@@ -1,7 +1,7 @@
 // A pull request's timeline: its description, and everything that happened to it since, as GitHub
 // lists it, with its labels, reviewers, assignees and draft state beside the description. Main
-// reads them the first time the window shows a view's timeline, through the account's poller, which
-// keeps them current from then on; the window draws them as the timeline's rows.
+// reads them once a view's tab comes on screen, whatever it opens on, through the account's poller,
+// which keeps them current from then on; the window draws them as the timeline's rows.
 
 import { z } from 'zod';
 
@@ -241,13 +241,14 @@ export type SidebarView = z.output<typeof sidebarView>;
 export const contract = defineContract('timeline', {
   requests: {
     /**
-     * Reads view `id`'s timeline and what goes beside its description, the first time the window
-     * shows it, and keeps them current from then on, as the account's poller reads them again; and
-     * answers with what main has now, which `timeline` and `sidebar` then keep up to date. Fails as
-     * `missing` for no such view.
+     * Reads view `id`'s timeline and what goes beside its description, the first time it's asked
+     * to, and keeps them current from then on, as the account's poller reads them again; and answers
+     * with what main has now, which `timeline` and `sidebar` then keep up to date. The first read
+     * goes ahead of polls once the reader waits on it (`waited`), as while it's on screen, and
+     * behind what's on screen before. Fails as `missing` for no such view.
      */
     show: {
-      input: z.strictObject({ id: tabId }),
+      input: z.strictObject({ id: tabId, waited: z.boolean() }),
       reply: reply<{ timeline: TimelineView; sidebar: SidebarView }>(),
     },
     /**
