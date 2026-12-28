@@ -37,3 +37,18 @@ test('holds every request until the test lets them go, then answers each', async
   expect((await listed).stdout).toBe(`${head}\trefs/heads/trunk\n`);
   expect(server.waiting).toBe(0);
 });
+
+test('gives git’s answer to a request whose body it never read', async () => {
+  const server = await GitHttpServer.start(repos.remotes, TOKEN);
+  onTestFinished(() => server.close());
+  // More than a pipe holds, so it's still being written as git goes.
+  const answer = await fetch(`${server.url}/owner/none.git/git-upload-pack`, {
+    method: 'POST',
+    headers: {
+      authorization: `Basic ${Buffer.from(`git:${TOKEN}`).toString('base64')}`,
+      'content-type': 'application/x-git-upload-pack-request',
+    },
+    body: new Uint8Array(4 * 1024 * 1024),
+  });
+  expect(answer.status).toBe(404);
+});

@@ -582,6 +582,23 @@ test('the open pr polls most often in front and less often behind another window
   );
 });
 
+test('a poll that comes due as Lo works out how long to wait for it isn’t missed', async () => {
+  // A clock that's further on each time it's looked at, as it is while Lo works.
+  let looks = 0;
+  const t = await Polling.start('clock_moves_on', recorded(), {
+    config: { openInterval: 10_000, monotonic: () => performance.now() + looks++ * 0.37 },
+  });
+  void t.poller.setOpen(pr(1));
+  await t.run();
+  await t.runUntil(300);
+  const polled = t
+    .requests()
+    .flatMap(([secs, what]) => (what === 'PullRequestCheck' ? [secs] : []));
+  const waits = polled.slice(1).map((secs, index) => secs - polled[index]!);
+  expect(waits.length).toBeGreaterThanOrEqual(29);
+  expect(Math.max(...waits)).toBeLessThanOrEqual(11);
+});
+
 test('reopening shows the cache at once and its first poll is free', async () => {
   const t = await Polling.start('reopen', recorded());
   void t.poller.setOpen(pr(1));
