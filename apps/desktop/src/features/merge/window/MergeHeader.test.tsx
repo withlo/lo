@@ -11,9 +11,8 @@
 // left, a banner says so, and the panel's first row says why. One ready for a queue says what's
 // ahead of it, read once as the panel opens. Where the pull request sits says what its main button
 // merges: a GitHub stack's layers below it too, a chain's bottom layer alone, or nothing until the
-// chain is a GitHub stack, which the panel offers while the stacks offer it over the tree. That's
-// asked each time the panel opens and as the stack's layers move, the button is busy until the
-// first answer, and `⏎` asks again where what the panel heard keeps it from merging.
+// chain is a GitHub stack, which the panel offers while the stacks offer it over the tree. The
+// button is busy while the status doesn't say yet.
 
 import { handlers, holdRegistry } from '@lo/ui/commands';
 import { act, type ReactNode } from 'react';
@@ -21,16 +20,13 @@ import { createRoot } from 'react-dom/client';
 import { beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { IpcError } from '../../../ipc/contract.ts';
-import { notice } from '../../../window/commands/notices.tsx';
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import queueKeys from '../../queue/keys.ts';
-import type { StackView } from '../../stacks/contract.ts';
 import type * as StacksShared from '../../stacks/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { InQueue, JobView, MergeState, MergeView, Placement } from '../contract.ts';
-import { closePanel } from './actions.ts';
 import feature from './index.ts';
 import { LeftBanner } from './LeftBanner.tsx';
 import { MergeHeader } from './MergeHeader.tsx';
@@ -121,11 +117,6 @@ const queues = new Map<string, InQueue>();
 /** Each time the merge queue was shown, as `gq` shows it. */
 let queueShown = 0;
 
-/** Where main says each view's pull request sits, by its id: alone unless a test says. */
-const places = new Map<string, Placement>();
-/** What main waits on before it says where a view's pull request sits, by its id. */
-const holds = new Map<string, Promise<void>>();
-
 /** What main waits on before it answers that it couldn't turn off auto-merge. */
 let autoOff: Promise<void> = Promise.resolve();
 
@@ -147,11 +138,6 @@ const bridge = installBridge({
     };
   },
   'merge.open': () => undefined,
-  'merge.place': async (input) => {
-    const id = String(Reflect.get(Object(input), 'id'));
-    await holds.get(id);
-    return places.get(id) ?? { kind: 'alone' };
-  },
   'merge.plan': () => ({ kind: 'refused', why: 'Main planned it.' }),
   'merge.queue': (input) =>
     queues.get(String(Reflect.get(Object(input), 'id'))) ?? { place: null, left: null },
@@ -239,6 +225,7 @@ function state(change: Partial<MergeState> = {}): MergeState {
     stale: null,
     stall: null,
     off: null,
+    place: { kind: 'alone' },
     ...change,
   };
 }
@@ -676,8 +663,10 @@ it('stays turning auto-merge off once main says it’s off, until the status, re
 });
 
 it('says what the main button merges, by where the pull request sits', async () => {
-  views.set('t14', { kind: 'known', state: state() });
-  places.set('t14', { kind: 'stack', stack: 90, below: [136, 137] });
+  views.set('t14', {
+    kind: 'known',
+    state: state({ place: { kind: 'stack', stack: 90, below: [136, 137] } }),
+  });
   const page = draw(<MergeHeader tab={tabOf('t14')} />);
   await until(() => page.querySelector('button') !== null);
   act(() => page.querySelector('button')?.click());
@@ -688,10 +677,14 @@ it('says what the main button merges, by where the pull request sits', async () 
 });
 
 it('offers to convert a chain to a GitHub stack first, and merges nothing until it is one', async () => {
-  views.set('t15', { kind: 'known', state: state() });
-  places.set('t15', {
-    kind: 'convert',
-    offer: 'These PRs share commits but aren’t a GitHub stack. As one, they’d merge together.',
+  views.set('t15', {
+    kind: 'known',
+    state: state({
+      place: {
+        kind: 'convert',
+        offer: 'These PRs share commits but aren’t a GitHub stack. As one, they’d merge together.',
+      },
+    }),
   });
   offerConvert('t15', true);
   const page = draw(<MergeHeader tab={tabOf('t15')} />);
@@ -714,12 +707,11 @@ it('makes the offer to convert only while the stacks make it, and otherwise has 
     kind: 'convert',
     offer: 'These PRs share commits but aren’t a GitHub stack. As one, they’d merge together.',
   };
-  views.set('t22', { kind: 'known', state: state() });
-  places.set('t22', placement);
+  views.set('t22', { kind: 'known', state: state({ place: placement }) });
   const page = draw(<MergeHeader tab={tabOf('t22')} />);
   await until(() => page.querySelector('button') !== null);
   act(() => page.querySelector('button')?.click());
-  await until(() => panels.get('t22').place.kind === 'read');
+  await until(() => panel() !== null);
   // Turned off, or dismissed for the stack: under the head, the method switch, and no Dismiss.
   const body = () => panel()?.children[1];
   expect(body()?.firstElementChild?.querySelector('[role="radiogroup"]')).not.toBeNull();
@@ -740,10 +732,14 @@ it('makes the offer to convert only while the stacks make it, and otherwise has 
 });
 
 it('gives the panel focus as its offer to convert leaves with focus in it, as once it’s dismissed there', async () => {
-  views.set('t23', { kind: 'known', state: state() });
-  places.set('t23', {
-    kind: 'convert',
-    offer: 'These PRs share commits but aren’t a GitHub stack. As one, they’d merge together.',
+  views.set('t23', {
+    kind: 'known',
+    state: state({
+      place: {
+        kind: 'convert',
+        offer: 'These PRs share commits but aren’t a GitHub stack. As one, they’d merge together.',
+      },
+    }),
   });
   offerConvert('t23', true);
   const page = draw(<MergeHeader tab={tabOf('t23')} />);
@@ -762,12 +758,16 @@ it('gives the panel focus as its offer to convert leaves with focus in it, as on
 });
 
 it('says a chain’s bottom layer merges alone, and why it can’t be a GitHub stack', async () => {
-  views.set('t16', { kind: 'known', state: state() });
-  places.set('t16', {
-    kind: 'chain',
-    into: 'main',
-    above: [139, 140],
-    reasons: ['This repo has no stacks.'],
+  views.set('t16', {
+    kind: 'known',
+    state: state({
+      place: {
+        kind: 'chain',
+        into: 'main',
+        above: [139, 140],
+        reasons: ['This repo has no stacks.'],
+      },
+    }),
   });
   const page = draw(<MergeHeader tab={tabOf('t16')} />);
   await until(() => page.querySelector('button') !== null);
@@ -784,8 +784,10 @@ it('says a chain’s bottom layer merges alone, and why it can’t be a GitHub s
 
 it('says why it can’t merge where it sits, with the pull request on GitHub a click away', async () => {
   const why = 'Lo can’t read the GitHub stack #138 is in.';
-  views.set('t21', { kind: 'known', state: state() });
-  places.set('t21', { kind: 'refused', why, again: false });
+  views.set('t21', {
+    kind: 'known',
+    state: state({ place: { kind: 'refused', why, again: false } }),
+  });
   const page = draw(<MergeHeader tab={tabOf('t21')} />);
   await until(() => page.querySelector('button') !== null);
   act(() => page.querySelector('button')?.click());
@@ -801,72 +803,9 @@ it('says why it can’t merge where it sits, with the pull request on GitHub a c
   });
 });
 
-it('stays checking, saying nothing of it, while Lo lists the open pull requests again, then asks again', async () => {
-  views.set('t17', { kind: 'known', state: state() });
-  places.set('t17', {
-    kind: 'refused',
-    why: 'Some merged pull requests weren’t looked up yet. Lo is listing the open pull requests again.',
-    again: true,
-  });
-  const page = draw(<MergeHeader tab={tabOf('t17')} />);
-  await until(() => page.querySelector('button') !== null);
-  vi.useFakeTimers({ shouldAdvanceTime: true });
-  onTestFinished(() => {
-    vi.useRealTimers();
-  });
-  act(() => page.querySelector('button')?.click());
-  await until(() => panels.get('t17').place.kind === 'read');
-  expect(primary()?.getAttribute('aria-busy')).toBe('true');
-  expect(showing(primary())).toBe('Checking…');
-  expect(panel()?.textContent).not.toContain('weren’t looked up yet');
-  places.set('t17', { kind: 'stack', stack: 90, below: [136] });
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(3_000);
-  });
-  await until(() => panel()?.textContent?.includes('#136 merges too') === true);
-  expect(primary()?.textContent).toContain('Merge 2 layers…');
-  expect(primary()?.getAttribute('aria-busy')).toBeNull();
-});
-
-/** A chain of `layers` on `main`, bottom first, with #138 on screen. */
-function chainOf(layers: readonly number[]): StackView {
-  return {
-    kind: 'stack',
-    root: 'main',
-    start: null,
-    githubStack: false,
-    rows: layers.map((number, index) => ({
-      number,
-      title: `Layer ${number}`,
-      author: 'rozed-bot',
-      authorType: 'User',
-      head: `chain/${number}`,
-      state: 'open',
-      endedAt: null,
-      current: number === 138,
-      branch: false,
-      on: null,
-      path: layers.slice(0, index + 1),
-      from: layers[0] ?? number,
-      review: null,
-      checks: null,
-      queue: null,
-      needsRebase: false,
-      overview: null,
-      viewed: null,
-      threads: null,
-    })),
-    notes: [],
-    offered: true,
-    callout: null,
-  };
-}
-
-/** How many times the window asked main where view `id`'s pull request sits. */
-function placeAsked(id: string): number {
-  return bridge.calls.filter(
-    ([channel, input]) => channel === 'merge.place' && Reflect.get(Object(input), 'id') === id,
-  ).length;
+/** Main says view `id`'s pull request sits so now. */
+function placed(id: string, place: Placement | null): void {
+  act(() => bridge.push('merge.status', { id, view: { kind: 'known', state: state({ place }) } }));
 }
 
 /** How many times the window asked main for a merge's plan. */
@@ -874,43 +813,8 @@ function planAsked(): number {
   return bridge.calls.filter(([channel]) => channel === 'merge.plan').length;
 }
 
-const CONVERT: Placement = {
-  kind: 'convert',
-  offer: 'These PRs share commits but aren’t a GitHub stack. As one, they’d merge together.',
-};
-
-it('asks afresh where it sits each time the panel opens, and as its stack’s layers move', async () => {
-  views.set('t18', { kind: 'known', state: state() });
-  places.set('t18', CONVERT);
-  offerConvert('t18', true);
-  act(() =>
-    bridge.push('stacks.stack', { id: 't18', stack: chainOf([137, 138, 139]), offer: null }),
-  );
-  const page = draw(<MergeHeader tab={tabOf('t18')} />);
-  await until(() => page.querySelector('button') !== null);
-  act(() => page.querySelector('button')?.click());
-  await until(() => panel()?.textContent?.includes('As one, they’d merge together.') === true);
-  // #137 merged, and the stack's tree heard it: #138 is now the bottom of a chain on main.
-  places.set('t18', { kind: 'chain', into: 'main', above: [139], reasons: [] });
-  act(() => bridge.push('stacks.stack', { id: 't18', stack: chainOf([138, 139]), offer: null }));
-  await until(() => panel()?.textContent?.includes('#138 merges alone.') === true);
-  expect(primary()?.getAttribute('aria-disabled')).toBeNull();
-  // What it sits on changed with nothing the stack's tree says: opened again, it asks again.
-  act(() => closePanel('t18'));
-  await until(() => panel() === null);
-  places.set('t18', { kind: 'stack', stack: 91, below: [137] });
-  act(() => page.querySelector('button')?.click());
-  await until(
-    () => panel()?.textContent?.includes('#137 merges too, below it in the GitHub stack.') === true,
-  );
-  expect(primary()?.textContent).toContain('Merge 2 layers…');
-});
-
-it('is busy checking what merges with it until main first says, and `⏎` waits for that', async () => {
-  views.set('t19', { kind: 'known', state: state() });
-  places.set('t19', { kind: 'stack', stack: 90, below: [137] });
-  const answer = Promise.withResolvers<void>();
-  holds.set('t19', answer.promise);
+it('is busy checking what merges with it until Lo knows, saying nothing of it', async () => {
+  views.set('t19', { kind: 'known', state: state({ place: null }) });
   onScreen(tabOf('t19'));
   const plans = planAsked();
   const page = draw(<MergeHeader tab={tabOf('t19')} />);
@@ -919,35 +823,33 @@ it('is busy checking what merges with it until main first says, and `⏎` waits 
   await until(() => primary()?.getAttribute('aria-busy') === 'true');
   expect(showing(primary())).toBe('Checking…');
   expect(primary()?.getAttribute('aria-disabled')).toBe('true');
-  // `⏎` waits for the answer, however often it's pressed.
-  act(() => mergeFromPanel());
-  act(() => mergeFromPanel());
+  // Still being looked up, as while Lo lists the open pull requests again.
+  placed('t19', { kind: 'refused', why: 'Checking stack · 3 branches left', again: true });
+  expect(showing(primary())).toBe('Checking…');
+  expect(panel()?.querySelector('[role="alert"]')).toBeNull();
   expect(planAsked()).toBe(plans);
-  expect(placeAsked('t19')).toBe(1);
-  holds.delete('t19');
-  answer.resolve();
+  placed('t19', { kind: 'stack', stack: 90, below: [137] });
+  expect(primary()?.getAttribute('aria-busy')).toBeNull();
+  expect(primary()?.textContent).toContain('Merge 2 layers…');
+  act(() => mergeFromPanel());
   await until(() => planAsked() === plans + 1);
 });
 
-it('`⏎` asks again where it sits when what the panel heard keeps it from merging', async () => {
-  views.set('t20', { kind: 'known', state: state() });
-  places.set('t20', CONVERT);
-  offerConvert('t20', true);
+it('says anew what merges with it as its status does, and why it can’t from there on a press', async () => {
+  views.set('t20', {
+    kind: 'known',
+    state: state({ place: { kind: 'chain', into: 'main', above: [139], reasons: [] } }),
+  });
   onScreen(tabOf('t20'));
   const page = draw(<MergeHeader tab={tabOf('t20')} />);
   await until(() => page.querySelector('button') !== null);
   act(() => page.querySelector('button')?.click());
-  await until(() => panel()?.textContent?.includes('As one, they’d merge together.') === true);
-  const plans = planAsked();
-  // Still so, it says why.
-  act(() => mergeFromPanel());
-  await until(() => placeAsked('t20') === 2);
-  await until(() => notice()?.title === 'Convert to GitHub stack first');
-  expect(planAsked()).toBe(plans);
-  // It moved, which the panel hadn't heard: it asks main for the merge.
-  places.set('t20', { kind: 'chain', into: 'main', above: [139], reasons: [] });
-  act(() => mergeFromPanel());
-  await until(() => planAsked() === plans + 1);
+  await until(() => panel()?.textContent?.includes('#138 merges alone.') === true);
+  expect(canMerge()).toBe(true);
+  placed('t20', { kind: 'refused', why: 'Merge #137 first', again: false });
+  expect(panel()?.textContent).not.toContain('#138 merges alone.');
+  expect(primary()?.getAttribute('aria-disabled')).toBe('true');
+  expect(canMerge()).toBe('Merge #137 first');
 });
 
 /** Into `e4/queued`, whose queue squashes, 2nd as GitHub last said. */

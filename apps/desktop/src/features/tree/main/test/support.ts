@@ -101,14 +101,14 @@ export function replayClient(cassette: string): GithubClient {
 }
 
 /** The local copy ready at #80's head. */
-export const READY: Extract<LocalState, { kind: 'ready' }> = {
+export const READY = {
   kind: 'ready',
   head: APP_PULL.head,
   base: APP_PULL.base,
   mergeBase: APP_PULL.base,
   offline: false,
   folder: '/cache/e2e.git',
-};
+} satisfies LocalState;
 
 /** rozed-dev/e2e#80's tab, as the tab feature says it, shown at its head. */
 export function e2eInfo(

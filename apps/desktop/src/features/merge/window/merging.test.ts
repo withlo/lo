@@ -3,18 +3,40 @@
 // control that asked stays at work until it comes. Turning auto-merge off, sent, is "Turning off…"
 // until main says the write it sent; asking GitHub again how a merge went, which main does about
 // the merge itself, is "Checking…" until main says the merge is pending again. Refused, or only a
-// read, it's the control's own again as the answer comes.
+// read, it's the control's own again as the answer comes. And how a merge confirmed before Lo last
+// quit ended, once Lo has started.
 
-import { beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
+import { notices, withdraw } from '../../../window/commands/notices.tsx';
 import { installBridge } from '../../../window/test/bridge.ts';
+import type { Tab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { Confirmed, JobView } from '../contract.ts';
-import { askAgain, checking, heardJob, turnOffAutoMerge, turningOff } from './merging.ts';
+import {
+  askAgain,
+  catchUpJobs,
+  checking,
+  heardJob,
+  moveLayers,
+  turnOffAutoMerge,
+  turningOff,
+} from './merging.ts';
 import { merging, pullKey } from './store.ts';
+
+/** The tab on screen: none until main says. */
+const screen = vi.hoisted(() => ({
+  tab: undefined as Tab | undefined,
+  heard: new Set<(tab: Tab | undefined) => void>(),
+}));
 
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
+  activeTab: () => screen.tab,
+  onActiveTab: (listener: (tab: Tab | undefined) => void) => {
+    screen.heard.add(listener);
+    return () => screen.heard.delete(listener);
+  },
   pullOf: () => ({
     acting: { kind: 'account', login: 'rozed-bot' },
     connection: { kind: 'live' },
@@ -47,11 +69,18 @@ const OFF = '00000000-0000-4000-8000-000000000002';
 
 let off: Confirmed = { kind: 'sent' };
 let asks = true;
+let moves: Confirmed = { kind: 'sent' };
 
-installBridge({
+/** The merges main has as the window loads. */
+let sent: JobView[] = [];
+
+const bridge = installBridge({
+  'merge.sent': () => sent,
+  'tab.open': () => 't2',
   'merge.autoMergeOff': () => off,
   'merge.askAgain': () => asks,
   'merge.dismiss': () => undefined,
+  'merge.moveLayers': () => moves,
 });
 
 /** Lets main's answers to what was asked come. */
@@ -62,6 +91,7 @@ async function answered(): Promise<void> {
 beforeEach(() => {
   off = { kind: 'sent' };
   asks = true;
+  moves = { kind: 'sent' };
   // Auto-merge turned on by an earlier write, which ended.
   const on = job(ON, 'autoMerge', { kind: 'autoMergeOn' });
   merging.setState({
@@ -74,8 +104,8 @@ beforeEach(() => {
 
 test('turning auto-merge off, sent, is at work until main says the write it sent, however late', async () => {
   let done = false;
-  const turned = turnOffAutoMerge(TAB).then((sent) => {
-    done = sent;
+  const turned = turnOffAutoMerge(TAB).then((went) => {
+    done = went;
   });
   await answered();
   // Main's answer came first: what it said as it answered is still to come.
@@ -130,4 +160,127 @@ test('asking again by a read of the pull request is the button’s own again as 
   asks = false;
   await askAgain(OFF);
   expect(checking(OFF)).toBe(false);
+});
+
+/** #225's merge named `key`, confirmed before Lo last quit, as `state` says. */
+function earlier(key: string, state: JobView['state']): JobView {
+  return { ...job(key, 'merge', state), earlier: true };
+}
+
+/** Brings `tab` on screen, as main says. */
+function shown(tab: Tab): void {
+  screen.tab = tab;
+  for (const listener of screen.heard) listener(tab);
+}
+
+const RECENT: Tab = { id: 'recent', kind: 'recent' };
+const REFUSED: JobView['state'] = {
+  kind: 'refused',
+  refusal: {
+    kind: 'quit',
+    text: 'It wasn’t sent before Lo quit.',
+    rules: [],
+    until: null,
+    newer: null,
+  },
+};
+
+afterEach(() => {
+  for (const { title, body } of notices()) withdraw(title, body);
+  screen.tab = undefined;
+  screen.heard.clear();
+  bridge.calls.length = 0;
+});
+
+test('a merge confirmed before Lo last quit that merged says so as Lo starts, and is forgotten', async () => {
+  merging.setState({ jobs: new Map() });
+  const key = '00000000-0000-4000-8000-000000000010';
+  sent = [earlier(key, { kind: 'merged' })];
+  catchUpJobs();
+  await vi.waitFor(() => expect(notices()).toMatchObject([{ title: 'Merged #225', done: true }]));
+  await vi.waitFor(() => expect(bridge.calls).toContainEqual(['merge.dismiss', { key }]));
+  // One from this run of Lo said it already, as the window before heard it.
+  withdraw('Merged #225', '');
+  merging.setState({ jobs: new Map() });
+  sent = [job('00000000-0000-4000-8000-000000000011', 'merge', { kind: 'merged' })];
+  catchUpJobs();
+  await vi.waitFor(() => expect(merging.getState().jobs.size).toBe(1));
+  expect(notices()).toEqual([]);
+});
+
+test('one that needs the reader is said once a tab is on screen, away from its own, with a way there', () => {
+  const key = '00000000-0000-4000-8000-000000000012';
+  heardJob(earlier(key, REFUSED));
+  // Main hasn't said which tab is on screen.
+  expect(notices()).toEqual([]);
+  shown(RECENT);
+  expect(notices()).toMatchObject([
+    {
+      title: 'Couldn’t merge #225',
+      body: 'It wasn’t sent before Lo quit.',
+      tone: 'danger',
+      action: { label: 'Open #225' },
+    },
+  ]);
+  notices()[0]?.action?.onClick();
+  expect(notices()).toEqual([]);
+  expect(bridge.calls).toContainEqual([
+    'tab.open',
+    { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 225 },
+  ]);
+  heardJob(earlier(key, REFUSED));
+  expect(notices()).toEqual([]);
+});
+
+test('a chain’s merge that left a layer says so, and that it moved once asked', async () => {
+  shown(RECENT);
+  const key = '00000000-0000-4000-8000-000000000014';
+  const chain = (phase: 'stopped' | 'done', text: string): JobView => ({
+    ...earlier(key, { kind: 'merged' }),
+    together: {
+      kind: 'chain',
+      phase,
+      moves: [
+        {
+          move: { pr: 226, from: 'chain-1', to: 'main' },
+          before: false,
+          status: phase === 'done' ? 'done' : 'skipped',
+          detail: null,
+        },
+      ],
+      needsRebase: [],
+      text,
+    },
+  });
+  const left = chain('stopped', '#225 merged.');
+  heardJob(left);
+  expect(notices()).toMatchObject([
+    { title: '#226 wasn’t moved onto main', body: '#225 merged.', action: { label: 'Open #225' } },
+  ]);
+  notices()[0]?.action?.onClick();
+  moveLayers(TAB.id, left);
+  await vi.waitFor(() =>
+    expect(bridge.calls).toContainEqual(['merge.moveLayers', { key, as: 'rozed-bot' }]),
+  );
+  heardJob(chain('done', 'Moved #226 onto main'));
+  expect(notices()).toMatchObject([{ title: 'Moved #226 onto main', done: true }]);
+  withdraw('Moved #226 onto main', '');
+
+  moves = {
+    kind: 'refused',
+    refusal: { kind: 'busy', text: '#226 is still merging', rules: [], until: null, newer: null },
+  };
+  moveLayers(TAB.id, left);
+  await vi.waitFor(() => expect(notices()).toHaveLength(1));
+  expect(JSON.stringify(notices()[0])).toContain('#226 is still merging');
+});
+
+test('one whose tab is on screen leaves it to the tab’s banner, and says how it ended once it’s known', () => {
+  shown({ ...TAB, kind: 'pull' });
+  const key = '00000000-0000-4000-8000-000000000013';
+  const unknown = { why: 'stopped', text: '', askAgain: false } as const;
+  heardJob(earlier(key, { kind: 'unknown', ...unknown, shows: 'open' }));
+  expect(notices()).toEqual([]);
+  heardJob(earlier(key, { kind: 'merged' }));
+  expect(notices()).toMatchObject([{ title: 'Merged #225' }]);
 });

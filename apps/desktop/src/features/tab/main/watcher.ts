@@ -28,6 +28,7 @@ import {
   type TabGithub,
   type TabPublish,
 } from './pull.ts';
+import type { Starts } from './starts.ts';
 
 /**
  * What the watcher keeps with each tab, and reads back as it restores one, by the id of the view
@@ -48,6 +49,8 @@ export interface WatcherOptions {
   readonly git: LocalGit;
   readonly publish: TabPublish;
   readonly store: TabStore;
+  /** Where each pull request's diff started as an account last had it on screen. */
+  readonly starts?: Pick<Starts, 'get' | 'keep' | 'forget'> | undefined;
   readonly log: (line: string) => void;
   /** How long GitHub must be out of reach before a tab says so, if not the tab's own wait. */
   readonly offlineAfter?: number | undefined;
@@ -148,6 +151,7 @@ export class Watcher {
       acting: (repo) => this.#options.store.acting(repo),
       changed: () => this.#changed(id),
       sharing: (ref, poller) => this.#sharing(id, ref, poller),
+      starts: this.#options.starts,
       log: (line) => this.#options.log(`${name}: ${line}`),
       offlineAfter: this.#options.offlineAfter,
       run: run && { layers: run.layers, start: run.start },
@@ -223,9 +227,9 @@ export class Watcher {
    * Compares view `id` with `commit`, a stack's layer's start, or with its base branch. A run of
    * layers starts where its tab says.
    */
-  compareFrom(id: string, commit: string | undefined): void {
+  compareFrom(id: string, commit: string | undefined, below?: string): void {
     const pull = this.#tabs.get(id);
-    if (pull?.info().run === undefined) pull?.compareFrom(commit);
+    if (pull?.info().run === undefined) pull?.compareFrom(commit, below);
   }
 
   /** Where the own changes of view `id`'s stack's layer start: `commit`, or at its base branch. */
@@ -235,6 +239,11 @@ export class Watcher {
 
   reload(id: string): void {
     this.#tabs.get(id)?.reload();
+  }
+
+  /** A view's diff starts where GitHub has it start: {@link PullTab.takeStart}. */
+  takeStart(id: string): void {
+    this.#tabs.get(id)?.takeStart();
   }
 
   retry(id: string): void {
@@ -282,8 +291,12 @@ export class Watcher {
     this.#tabs.clear();
   }
 
-  /** An account was removed, its drafts with it: nothing typed as it in a closed view is kept. */
+  /**
+   * An account was removed, its drafts with it: nothing typed as it in a closed view is kept, nor
+   * where its diffs started.
+   */
   #forgetAccount(login: string): void {
+    this.#options.starts?.forget(login);
     for (const [id, info] of this.#closed) {
       const { acting, acted } = info;
       this.#closed.set(id, {

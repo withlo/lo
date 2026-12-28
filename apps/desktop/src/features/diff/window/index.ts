@@ -53,9 +53,9 @@ import {
   type Read,
   reads,
   readWhole,
-  startOf,
   WHOLE_VIEW,
   wholeDrawn,
+  wholeFrom,
   wholeWork,
 } from './whole.ts';
 
@@ -115,7 +115,7 @@ interface WholeOn {
   readonly path: TreePath;
   /** The head on screen. */
   readonly head: string | undefined;
-  /** What its base side is read at. */
+  /** Where the version shown is read from, as {@link wholeFrom} says. */
   readonly from: string | null;
   readonly read: Read | undefined;
 }
@@ -126,8 +126,7 @@ function wholeOnScreen(): WholeOn | undefined {
   if (tab?.kind !== 'pull' || !wholeDrawn(tab.id)) return undefined;
   const open = opened.get(tab.id);
   if (!open) return undefined;
-  const snapshot = loaderOf(tab.id).snapshot();
-  const { state } = snapshot;
+  const state = loaderOf(tab.id).snapshot().state;
   const change = changedIn(state?.files, open.key);
   const path = pathIn(change, open.version, () => open.path);
   return {
@@ -136,7 +135,7 @@ function wholeOnScreen(): WholeOn | undefined {
     change,
     path,
     head: state?.at ?? undefined,
-    from: startOf(snapshot, open.version),
+    from: wholeFrom(state, open.version),
     read: reads.get(tab.id),
   };
 }

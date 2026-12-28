@@ -110,6 +110,7 @@ import {
   retargetIn,
   runConversionStepIn,
   unstackIn,
+  type MergeSendOptions,
 } from './merge-writes.ts';
 import {
   addConversationCommentOn,
@@ -1916,7 +1917,9 @@ export class Poller {
    * it holds. That's no read: what was changed on GitHub since, as a comment just made and deleted
    * there, may leave what it watches as it was, so it's read again whatever the next check says.
    */
-  #lay({ pull, reads }: PullState, { name, change }: Took): void {
+  #lay(state: PullState, { name, change, merged }: Took): void {
+    const { pull, reads } = state;
+    if (merged) state.merged ??= this.#config.monotonic();
     const read = reads.get(name);
     if (!read) return;
     read.writes.push(change);
@@ -2028,6 +2031,8 @@ export class Poller {
           if (this.writesHeldUntil() !== undefined) return undefined;
           // Right before it goes: nothing waits between this and the request.
           this.#guard?.check(this.#login, repos);
+          // What it reads before it goes is as of now, not what a read under way brings.
+          client.readAnew();
           const answer = await settle(request(sending));
           // Noted and taken in within the turn, so nothing read before the write lands meanwhile, and
           // the write after it sees what this one's answer said.
@@ -2053,6 +2058,17 @@ export class Poller {
     }
     await Promise.all(targets.map((target) => this.#invalidate(target)));
     return result;
+  }
+
+  /**
+   * Lays `changes` over what's kept of `pull`, as a write's own answer does ({@link WriteOptions.took}):
+   * for a write that ends later, as an async merge does, once a read says how.
+   */
+  took(pull: PullRef, changes: readonly Took[]): void {
+    const state = this.#pulls.get(pull.key);
+    if (!state) return;
+    for (const each of changes) this.#safely(() => this.#lay(state, each));
+    this.#wake();
   }
 
   /**
@@ -2352,14 +2368,14 @@ export class Poller {
 
   /**
    * Asks GitHub to merge `pull` in the background ({@link mergeAsyncOn}). Only `MergeJobs` sends
-   * one. One given up on through `signal` while it waits for its turn is never sent.
+   * one.
    */
   mergeAsync(
     pull: PullRef,
     request: MergeRequest,
-    signal?: AbortSignal,
+    options?: MergeSendOptions,
   ): Promise<Submitted | MergeRefusal> {
-    return mergeAsyncOn(this, pull, request, signal);
+    return mergeAsyncOn(this, pull, request, options);
   }
 
   /** Where an async merge stands: a read in the account's queue ({@link mergeAsyncResultOf}). */
@@ -2397,13 +2413,18 @@ export class Poller {
     pull: PullRef,
     pullRequestId: string,
     request: AutoMergeRequest,
+    options?: MergeSendOptions,
   ): Promise<AutoMergeState | MergeRefusal> {
-    return enableAutoMergeOn(this, pull, pullRequestId, request);
+    return enableAutoMergeOn(this, pull, pullRequestId, request, options);
   }
 
   /** Turns auto-merge off for `pull` ({@link disableAutoMergeOn}). */
-  disableAutoMerge(pull: PullRef, pullRequestId: string): Promise<AutoMergeState | MergeRefusal> {
-    return disableAutoMergeOn(this, pull, pullRequestId);
+  disableAutoMerge(
+    pull: PullRef,
+    pullRequestId: string,
+    options?: MergeSendOptions,
+  ): Promise<AutoMergeState | MergeRefusal> {
+    return disableAutoMergeOn(this, pull, pullRequestId, options);
   }
 
   /**

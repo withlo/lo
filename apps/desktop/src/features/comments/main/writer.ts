@@ -94,9 +94,10 @@ import {
   readPullComment,
 } from './conversation.ts';
 import {
+  type AccountMove,
   type DraftMove,
   type DraftStore,
-  homeAt,
+  homeOn,
   type Kept,
   placeJson,
   rowPlace,
@@ -139,6 +140,11 @@ export interface WriterOptions {
   readonly publishJoined?: (view: JoinedView) => void;
   /** Whether a new thread goes on the lines it was written on, as {@link Landing} tells. */
   readonly landing?: Pick<Landing, 'oldSide' | 'asWritten' | 'same' | 'renumbered'>;
+  /**
+   * Starts a view's diff where GitHub has it start, where it's held where Lo saved it did for the
+   * reader to go on writing: what's sent goes on its line as GitHub numbers them.
+   */
+  readonly takeStart?: (id: string) => void;
   readonly log: (line: string) => void;
   readonly now?: () => number;
   /** How long after sending a comment whose answer was lost Lo waits before it looks for it. */
@@ -188,6 +194,12 @@ export interface Turn extends Target {
   readonly added: ReadonlySet<string>;
   /** Sends `write` with the poller, so the next write in turn plans from what its answer left. */
   send(write: ReviewWrite): Promise<Sent | ReviewWriteRefusal>;
+}
+
+/** Where a draft on its way is sent from, which its line may leave meanwhile, and its sending's key. */
+interface Going {
+  key: string;
+  place: DraftPlaceRow;
 }
 
 /** What an account's writes to a pull request are known by. */
@@ -385,6 +397,10 @@ export class Writer {
   readonly #now: () => number;
   /** The views heard of, which each get their account's drafts on their pull request. */
   readonly #views = new Set<string>();
+  /** The pull request each view shows, by the name GitHub last gave its repository. */
+  readonly #pulls = new Map<string, PullRef>();
+  /** The names pull requests had until GitHub gave theirs anew, by their keys, with that one. */
+  readonly #renamed = new Map<string, { from: PullRef; to: PullRef; view: string }>();
   /** How sending each draft stands, by its account, pull request and place. */
   readonly #sending = new Map<string, Sending>();
   /** The head on screen each view's drafts were last moved to. */
@@ -439,15 +455,48 @@ export class Writer {
    */
   follow(id: string): void {
     if (this.#stopped) return;
-    const open = this.#options.view(id) !== undefined;
-    this.#options.drafts.follow(id, open);
-    if (!open) {
+    const info = this.#options.view(id);
+    this.#options.drafts.follow(id, info !== undefined);
+    if (!info) {
       this.#views.delete(id);
+      this.#pulls.delete(id);
       return;
     }
     this.#views.add(id);
+    const from = this.#pulls.get(id);
+    const to = new PullRef(info.repository.owner, info.repository.name, info.number);
+    this.#pulls.set(id, to);
+    if (from && !from.equals(to)) {
+      this.#renamed.set(from.key, { from, to, view: id });
+      this.#rename(from.key);
+    }
     this.#publish(id);
     this.#publishActs(id);
+  }
+
+  /**
+   * Keeps the drafts on the pull request keyed `key` by the name GitHub gave its repository since, if
+   * it did, and tells the views of it by that name: one on its way, or that Lo looks for on GitHub,
+   * once that's settled.
+   */
+  #rename(key: string): void {
+    const renamed = this.#renamed.get(key);
+    if (!renamed) return;
+    const { from, to, view } = renamed;
+    const moved = this.#options.drafts.renamed(from, to, view, (login, { place, sent }) => {
+      if (sent !== null) return true;
+      if (place.kind === 'summary') return false;
+      return this.#onItsWay({ login, pull: from }, place);
+    });
+    for (const id of this.#views) {
+      const target = this.#targetOf(id);
+      if (!target?.pull.equals(to)) continue;
+      const theirs = moved.filter(({ account }) => sameLogin(account, target.login));
+      this.#publish(
+        id,
+        theirs.map((move) => ({ from: move.from, to: move.to })),
+      );
+    }
   }
 
   /** The drafts of view `id`'s account on its pull request now. */
@@ -489,7 +538,8 @@ export class Writer {
     // posted still stands.
     if (this.#sending.get(key) === 'notPosted') this.#sending.delete(key);
     const kept = at === place ? old : (drafts.get(login, pull, at)?.old ?? null);
-    const block = home && homeAt(home, place, at);
+    const block =
+      home && kept && at !== place && at.kind === 'thread' ? homeOn(home, at, kept) : home;
     if (drafts.save(login, pull, at, text, block, kept)) this.#changed({ login, pull });
     this.#toItsLines(id, at, kept);
   }
@@ -519,6 +569,29 @@ export class Writer {
     this.headShown(id).catch((error: unknown) => {
       this.#options.log(`looking where a draft goes: ${describe(error)}`);
     });
+  }
+
+  /** What the lines of a comment at `place` on the old side are numbered in, as view `id` shows it. */
+  #oldSide(id: string, place: DraftPlaceRow): OldSide | null {
+    if (!onOldSide(place)) return null;
+    return this.#options.landing?.oldSide(id, place.commit) ?? null;
+  }
+
+  /**
+   * Where the lines of `place`, on the old side as numbered by `on`, are as view `id` numbers them
+   * now, and what does: nothing where they're gone, and as they were where Lo can't tell.
+   */
+  async numbered(
+    id: string,
+    place: ThreadPlaceRow,
+    on: Numbered,
+  ): Promise<{ place: ThreadPlaceRow; old: OldSide } | null> {
+    const old = this.#asWritten(id, place, on);
+    const now = this.#oldSide(id, place);
+    const to = old && now && (await this.#numbered(id, place, old, now));
+    if (to === 'gone') return null;
+    if (now && to) return { place: to, old: now };
+    return { place, old: old ?? { at: null, base: null } };
   }
 
   /**
@@ -559,13 +632,13 @@ export class Writer {
    * Sends `text` as the comment at `place` on view `id`, into your pending review or posted now,
    * once the last write to its pull request has its answer. The text is kept as the draft until
    * GitHub takes it. `heard` is how many of the drafts' moves the window had heard of as it was
-   * pressed: one whose draft has gone from `place` since goes nowhere, as `place` names other lines
-   * now. `on` is what the window says numbers its lines, on the diff's old side: it goes only where
-   * GitHub has the same ones.
+   * pressed: one whose draft has gone from `pressed` since is sent from where it is, as `pressed`
+   * names other lines now. `on` is what the window says numbers its lines, on the diff's old side:
+   * it goes only where GitHub has the same ones, as numbered there or as the view numbers them now.
    */
   send(
     id: string,
-    place: DraftPlaceRow,
+    pressed: DraftPlaceRow,
     text: string,
     how: 'review' | 'now',
     heard = 0,
@@ -573,15 +646,14 @@ export class Writer {
   ): Promise<SendOutcome> {
     const info = this.#options.view(id);
     if (!info) throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
-    if (place.kind === 'edit') throw new IpcError('refused', 'An edit is sent with `edit`.');
+    if (pressed.kind === 'edit') throw new IpcError('refused', 'An edit is sent with `edit`.');
     if (info.run) return Promise.resolve({ kind: 'refused', refusal: { kind: 'run' } });
     const target = this.#targetOf(id);
     if (!target) return Promise.resolve({ kind: 'refused', refusal: { kind: 'signIn' } });
-    if (this.#options.drafts.movedSince(target.login, target.pull, place, heard)) {
-      return Promise.resolve({ kind: 'refused', refusal: { kind: 'elsewhere' } });
-    }
+    const place = this.#options.drafts.followed(target.login, target.pull, pressed, heard);
     const key = this.#key(target, place);
-    const stands = this.#standing(key, this.#options.drafts.get(target.login, target.pull, place));
+    const kept = this.#options.drafts.get(target.login, target.pull, place);
+    const stands = this.#standing(key, kept);
     // Sent already, and not settled: sending it again could post it twice.
     if (stands === 'waiting' || stands === 'sending' || stands === 'checking') {
       return Promise.resolve({ kind: 'refused', refusal: { kind: 'busy' } });
@@ -593,22 +665,45 @@ export class Writer {
     // From here the drafts say it's on its way, then that it isn't, before any answer: the
     // window holds what comes after the answer. The refusals above come first (`refusedAtOnce`).
     this.#options.drafts.writes(target.login, target.pull, place, id);
-    const old = this.#asWritten(id, place, on);
+    const old = place === pressed ? this.#asWritten(id, place, on) : (kept?.old ?? null);
     this.#options.drafts.save(target.login, target.pull, place, text, undefined, old);
     const pull = target.pull.key;
     this.#sending.set(key, this.#lastWrite.has(pull) ? 'waiting' : 'sending');
     this.#changed(target);
+    if (onOldSide(place)) this.#options.takeStart?.(id);
     this.#toItsLines(id, place, old);
     // Its tab may close before its turn comes, and the poller lets go of the pull request then.
     const known = this.#detailsOf(target).catch((): undefined => undefined);
+    const going: Going = { key, place };
     return this.#inTurn(pull, () =>
-      this.#send(id, target, key, place, text, how, known).catch((error: unknown): SendOutcome => {
+      this.#send(id, target, going, text, how, known).catch((error: unknown): SendOutcome => {
         this.#options.log(`sending a comment: ${describe(error)}`);
         // It didn't post: what may have came back as lost.
-        this.#unsent(target, key, place);
+        this.#unsent(target, going.key, going.place);
         return { kind: 'refused', refusal: { kind: 'github', message: describe(error) } };
       }),
     );
+  }
+
+  /**
+   * The draft `going` from view `id` goes to its line as the view numbers it now, where that's
+   * otherwise than as it was written, as {@link Writer.headShown} has the others do. Says whether it
+   * did.
+   */
+  async #toItsLine(id: string, target: Target, going: Going): Promise<boolean> {
+    const { login, pull } = target;
+    const { place } = going;
+    const now = this.#oldSide(id, place);
+    const old = this.#options.drafts.get(login, pull, place)?.old ?? null;
+    if (place.kind !== 'thread' || !now || now.unsure || sameOldSide(old, now)) return false;
+    const to = await this.#numbered(id, place, old, now);
+    if (typeof to !== 'object') return false;
+    const [moved] = this.#options.drafts.renumber(login, pull, [{ from: place, to }], now, id);
+    if (!moved) return false;
+    this.#goWith(target, [moved]);
+    Object.assign(going, { key: this.#key(target, moved.to), place: moved.to });
+    this.#changed(target, [moved]);
+    return true;
   }
 
   /** What `target`'s account last read of its pull request, while a tab shows it. */
@@ -617,22 +712,35 @@ export class Writer {
   }
 
   /**
-   * What `pull` is at, for a comment in its turn: `known`, as it was pressed, or, before Lo has read
-   * the pull request, as just after its tab opened, read now. The press has gone: it waits for that
-   * rather than be refused.
+   * What GitHub has `pull` at, as view `id` last heard, which the poller's details may be behind:
+   * nothing before Lo has read them, or while the view goes by what Lo saved.
+   */
+  #heardAt(id: string, poller: WriterPoller, pull: PullRef): PullAt | undefined {
+    const info = this.#options.view(id);
+    const details = poller.pullRequest(pull)?.details;
+    if (!details || info?.saved || info?.provisional) return undefined;
+    const { latest, base } = info ?? {};
+    if (latest === undefined || base === undefined) return details;
+    return { id: details.id, headRefOid: latest, baseRefOid: base };
+  }
+
+  /**
+   * What GitHub has `pull` at, for a comment from view `id` in its turn: {@link Writer.#heardAt}, or,
+   * once its tab has closed, `known`, as it was pressed; or else read now, once. The press has gone:
+   * it waits for that rather than be refused.
    */
   async #at(
+    id: string,
     poller: WriterPoller,
     pull: PullRef,
     known: Promise<PullAt | undefined>,
   ): Promise<PullAt> {
-    const held = () => poller.pullRequest(pull)?.details;
     return (
-      held() ??
-      (await known) ??
+      this.#heardAt(id, poller, pull) ??
+      (this.#options.view(id) ? undefined : await known) ??
       // The poller may have read it by the time this one's turn comes.
       poller.readOnce(
-        async (client) => held() ?? (await pullAt(client, pull)),
+        async (client) => this.#heardAt(id, poller, pull) ?? (await pullAt(client, pull)),
         undefined,
         'foreground',
       )
@@ -841,8 +949,9 @@ export class Writer {
     const details = await this.#detailsOf(target);
     // It's told of again once GitHub has said.
     if (!details) return;
-    const to = { head, base: details.baseRefOid };
     const now = landing.oldSide(id, head) ?? null;
+    // Its old side as the view numbers it, which it's kept as numbered in.
+    const to = { head, base: now?.at ?? details.baseRefOid };
     // Each account's drafts move, as once the view acts as another.
     const shown = [login.toLowerCase(), head, JSON.stringify(now)].join('|');
     if (this.#shown.get(id) === shown) return;
@@ -1009,13 +1118,13 @@ export class Writer {
   async #send(
     id: string,
     target: Target,
-    key: string,
-    place: DraftPlaceRow,
+    going: Going,
     text: string,
     how: 'review' | 'now',
     known: Promise<PullAt | undefined>,
   ): Promise<SendOutcome> {
     const { login, pull } = target;
+    let { key, place } = going;
     // Discarded while it waited: nothing goes.
     if (!this.#options.drafts.get(login, pull, place)) {
       this.#settled(target, key, null);
@@ -1026,28 +1135,37 @@ export class Writer {
     if (place.kind === 'edit') throw new Error('An edit is sent with `edit`.');
     const poller = await this.#options.poller(login);
     if (place.kind === 'conversation') {
-      const { id: on } = await this.#at(poller, pull, known);
+      // Its ID is all it takes, which never changes: what Lo saved says it too.
+      const { id: on } =
+        poller.pullRequest(pull)?.details ??
+        (await known) ??
+        (await this.#at(id, poller, pull, known));
       return this.#sendOnPull(target, key, place, text, poller, on);
     }
-    const [read, at] = await Promise.all([
+    const [read, asked] = await Promise.all([
       this.#reviewRead(poller, target),
-      this.#at(poller, pull, known),
+      this.#at(id, poller, pull, known),
     ]);
     // As GitHub last said, which may be while the review was read.
-    const details = poller.pullRequest(pull)?.details ?? at;
+    const details = this.#heardAt(id, poller, pull) ?? asked;
     let review = yourReview(details.id, read ?? { kind: 'unknown', why: 'not read since' });
-    const head = details.headRefOid;
-    // A reply has no lines, so it goes from any revision.
-    const old = this.#options.drafts.get(login, pull, place)?.old ?? null;
-    const on =
-      place.kind === 'thread'
-        ? await this.#goesOn(id, place, old, { head, base: details.baseRefOid })
-        : head;
+    const { headRefOid: head, baseRefOid: base } = details;
+    /** The revision it goes on from where it is, and what its lines are numbered in there. */
+    const goes = async () => {
+      const old = this.#options.drafts.get(login, pull, place)?.old ?? null;
+      // A reply has no lines, so it goes from any revision.
+      if (place.kind !== 'thread') return { on: head, old };
+      return { on: await this.#goesOn(id, place, old, { head, base }), old };
+    };
+    let { on, old } = await goes();
+    if (on === undefined && (await this.#toItsLine(id, target, going))) {
+      ({ key, place } = going);
+      ({ on, old } = await goes());
+    }
     if (on === undefined) {
       let refusal: SendRefusal = { kind: 'notLatest', head };
       if (place.kind === 'thread' && place.commit === head) {
-        const now = { at: null, base: details.baseRefOid };
-        const gone = (await this.#numbered(id, place, old, now)) === 'gone';
+        const gone = (await this.#numbered(id, place, old, { at: null, base })) === 'gone';
         refusal = { kind: 'baseChanged', gone };
       }
       this.#settled(target, key, null);
@@ -1795,16 +1913,10 @@ export class Writer {
     if (now === null) this.#sending.delete(key);
     else this.#sending.set(key, now);
     this.#changed(target);
-    // Until Lo can tell whether it posted, it stays where it was sent from.
-    if (now !== 'unknown') this.#lookAgain(target);
-  }
-
-  /** The views that passed over a draft of `target`'s on its way look where it goes, now it isn't. */
-  #lookAgain({ login, pull }: Target): void {
-    // A copy: a look adds the view again where another draft is still on its way.
+    this.#rename(target.pull.key);
+    // The views that passed over it on its way look where it goes, now it isn't. A copy: a look adds
+    // the view again where another draft is still on its way.
     for (const id of [...this.#passed]) {
-      const at = this.#targetOf(id);
-      if (at && !(sameLogin(at.login, login) && at.pull.equals(pull))) continue;
       this.#passed.delete(id);
       this.#lookIn(id);
     }
@@ -1876,7 +1988,7 @@ export class Writer {
    * Tells every view of `target`'s account on its pull request what its drafts are now, and which of
    * them just `moved` to where their lines are.
    */
-  #changed(target: Target, moved?: DraftMove[]): void {
+  #changed(target: Target, moved?: readonly DraftMove[]): void {
     for (const id of this.#views) {
       const other = this.#targetOf(id);
       if (other && sameLogin(other.login, target.login) && other.pull.equals(target.pull)) {
@@ -1946,10 +2058,13 @@ export class Writer {
     }
   }
 
-  #publish(id: string, moved?: DraftMove[]): void {
+  #publish(id: string, moved: readonly Omit<AccountMove, 'account'>[] = []): void {
     if (this.#stopped) return;
     try {
-      this.#options.publish({ ...this.draftsOf(id), ...(moved ? { moved } : {}) });
+      this.#options.publish({
+        ...this.draftsOf(id),
+        ...(moved.length === 0 ? {} : { moved: [...moved] }),
+      });
     } catch (error) {
       this.#options.log(`sending the drafts: ${describe(error)}`);
     }

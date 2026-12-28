@@ -452,13 +452,19 @@ test.describe('when Lo quits right after the press', () => {
 
 /**
  * GitHub as `app_comments_write_others` has it, which takes an approval too, keeping the commit it
- * names. The recording has no timeline or details of the pull request: GitHub fails to give them.
+ * names. The recording has no timeline or details of the pull request, nor the first push's files:
+ * GitHub fails to give them. It has no overview, however often Lo asks.
  */
 class Approvals extends Reopened {
   readonly on: unknown[] = [];
 
   override answer(request: SeenRequest): Response {
-    if (new URL(request.url).pathname !== '/graphql') return super.answer(request);
+    const { pathname } = new URL(request.url);
+    if (pathname.endsWith(`/git/trees/${COMMENTS_PULL.firstHead}`)) {
+      return Response.json({ message: 'Bad gateway' }, { status: 502 });
+    }
+    if (pathname.includes('/git/matching-refs/lo/pr/')) return Response.json([]);
+    if (pathname !== '/graphql') return super.answer(request);
     const asked: unknown = JSON.parse(new TextDecoder().decode(request.body));
     const operation = Reflect.get(Object(asked), 'operationName');
     if (operation === 'Timeline' || operation === 'PullRequestSidebar') {
@@ -515,23 +521,26 @@ pushedSince.describe('a pull request pushed to since Lo last read it', () => {
           }
           database.close();
 
+          // GitHub takes its time over every answer, so Lo opens on what it saved.
+          const answers = Promise.withResolvers<void>();
+          const back = await serveBodies(
+            'app_comments_write_others',
+            new URL(github.urls.api).origin,
+            () => answers.promise,
+            { port: Number(new URL(front.origin).port) },
+          );
           const again = await launchOffline(front.origin, remote);
-          let back: BodiesServer | undefined;
           try {
             await expect
               .poll(() => read(again.page), { timeout: 20_000 })
-              .toMatchObject({ pull: { shown: firstHead } });
+              .toMatchObject({ pull: { shown: firstHead, newer: null } });
             await again.page.keyboard.press('Shift+A');
             const box = again.page.getByTestId('submit-review');
             // By its number, once Lo has read its revisions.
             const named = /Approves the changes at (r1|df679fa)\./;
             await expect(box).toContainText(named);
 
-            const behind = new URL(github.urls.api).origin;
-            back = await serveBodies('app_comments_write_others', behind, undefined, {
-              port: Number(new URL(front.origin).port),
-            });
-            await again.page.evaluate((tab) => window.lo.invoke('tab.retry', { id: tab }), id);
+            answers.resolve();
             await expect
               .poll(() => read(again.page), { timeout: 20_000 })
               .toMatchObject({ pull: { shown: firstHead, newer: head } });
@@ -541,8 +550,9 @@ pushedSince.describe('a pull request pushed to since Lo last read it', () => {
             await expect(yours(again.page)).toHaveText('You approved r1');
             await expect.poll(() => approvals.on).toEqual([firstHead]);
           } finally {
+            answers.resolve();
             await again.app.close();
-            await back?.close();
+            await back.close();
           }
         },
       );

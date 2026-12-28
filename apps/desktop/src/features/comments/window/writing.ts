@@ -316,7 +316,8 @@ export const CHECK_FIRST = 'Check again first';
  * Why a box's text, or a change to a thread, wasn't sent; or, as Lo finds while it's written, why it
  * can't be: `unchanged`, the revision doesn't change its file, so GitHub takes no comment there.
  */
-export type Refusal = SendRefusal | ActRefusal | { readonly kind: 'unchanged' };
+export type Refusal =
+  SendRefusal | ActRefusal | { readonly kind: 'unchanged' } | { readonly kind: 'elsewhere' };
 
 /** What was being done: a comment written, an edit saved, or a change to a thread. */
 export type Doing = 'comment' | 'edit' | 'resolve' | 'unresolve' | 'delete';

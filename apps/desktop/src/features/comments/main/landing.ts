@@ -71,16 +71,22 @@ export function lineAfter(hunks: readonly Hunk[], line: number): number | undefi
   return line + shift;
 }
 
+/** The base branch's commit GitHub has a head on, `base`, as a view last heard. */
+interface HeardBase {
+  readonly base: string;
+  /** Whether GitHub has had the head on no other since the view first heard of it. */
+  readonly only: boolean;
+  /**
+   * Whether the view's diff starts where GitHub's own does: its local copy may start where Lo saved
+   * that it did, or where another base branch had it start, until the reader takes the new start.
+   */
+  readonly shown: boolean;
+}
+
 export class Landing {
   readonly #options: LandingOptions;
-  /**
-   * The base branch's commit GitHub had each head on as each view first heard of it, by its ID and
-   * the head: `null` once GitHub has it on another, until the view's diff starts where that one's
-   * does.
-   */
-  readonly #bases = new Map<string, Map<string, string | null>>();
-  /** The heads of those that GitHub has had on more than one, as {@link #bases} names them. */
-  readonly #rebased = new Set<string>();
+  /** What each view last heard of the base branch's commit GitHub has each head on, by the head. */
+  readonly #bases = new Map<string, Map<string, HeardBase>>();
   /** The views of those that have closed since. */
   readonly #closed = new Set<string>();
 
@@ -92,22 +98,16 @@ export class Landing {
   heard(id: string): void {
     const info = this.#options.view(id);
     // One opened again shows GitHub's diff anew.
-    if (info && this.#closed.delete(id)) {
-      this.#bases.delete(id);
-      for (const each of this.#rebased) if (each.startsWith(`${id}|`)) this.#rebased.delete(each);
-    }
+    if (info && this.#closed.delete(id)) this.#bases.delete(id);
     if (info?.latest === undefined || info.base === undefined || info.provisional) return;
-    const heads = this.#bases.get(id) ?? new Map<string, string | null>();
+    const { local, base } = info;
+    const heads = this.#bases.get(id) ?? new Map<string, HeardBase>();
     const was = heads.get(info.latest);
-    const { local } = info;
-    const starts =
-      local.kind === 'ready' &&
-      local.head === info.latest &&
-      local.base === info.base &&
-      local.newStart === undefined;
-    heads.set(info.latest, starts || was === undefined || was === info.base ? info.base : null);
+    const only = was === undefined || (was.only && was.base === base);
+    const copy = local.kind === 'ready' && local.head === info.latest ? local : undefined;
+    const shown = copy ? copy.base === base && copy.newStart === undefined : only;
+    heads.set(info.latest, { base, only, shown });
     this.#bases.set(id, heads);
-    if (was !== undefined && was !== info.base) this.#rebased.add(`${id}|${info.latest}`);
   }
 
   /**
@@ -133,8 +133,8 @@ export class Landing {
       return same && now ? now : UNSURE;
     }
     if (on.start !== null) return now?.at === on.start ? now : { at: on.start, base: null };
-    const base = this.#bases.get(id)?.get(commit);
-    return base == null || this.#rebased.has(`${id}|${commit}`) ? UNSURE : { at: null, base };
+    const heard = this.#bases.get(id)?.get(commit);
+    return heard?.only ? { at: null, base: heard.base } : UNSURE;
   }
 
   /**
@@ -145,16 +145,17 @@ export class Landing {
   oldSide(id: string, commit: string): OldSide | undefined {
     const info = this.#options.view(id);
     if (!info) return undefined;
-    const base = this.#bases.get(id)?.get(commit);
+    const heard = this.#bases.get(id)?.get(commit);
+    const base = heard?.shown ? heard.base : null;
     const comparing = this.#options.comparing(id)?.new;
-    if (comparing?.head === commit) return { at: comparing.base, base: base ?? null };
+    if (comparing?.head === commit) return { at: comparing.base, base };
     if (info.shown !== commit) return undefined;
     const { local } = info;
     const drawn = local.kind === 'ready' && local.head === commit ? local : undefined;
     const layer = drawn?.from !== undefined && !drawn.from.missing;
     const at = layer ? null : (drawn?.mergeBase ?? null);
-    if (at === null && base === null) return UNSURE;
-    return { at, base: base ?? null };
+    if (at === null && heard && !heard.shown) return UNSURE;
+    return { at, base };
   }
 
   /**

@@ -495,6 +495,11 @@ export const pull = z.strictObject({
   newer: oid.nullable(),
   newStart: oid.optional(),
   /**
+   * While the diff on screen starts where Lo saved that it does, and GitHub has it start elsewhere:
+   * the window takes that (`takeStart`) once the reader isn't in the middle of something there.
+   */
+  moved: z.literal(true).optional(),
+  /**
    * When GitHub last confirmed what's shown, while what's shown may be out of date: offline, signed
    * out, the rate limit reached, or its last read failed. Nothing while it's live, or before GitHub
    * confirmed anything.
@@ -731,6 +736,8 @@ export const contract = defineContract('tab', {
      * where its diff starts now that its base branch changed.
      */
     reload: { input: byId, reply: reply<void>() },
+    /** Starts a pull request's tab's diff where GitHub has it start, where it has `moved`. */
+    takeStart: { input: byId, reply: reply<void>() },
     /** Tries again now what failed on a pull request's tab: reading it, and its local copy. */
     retry: { input: byId, reply: reply<void>() },
     /**

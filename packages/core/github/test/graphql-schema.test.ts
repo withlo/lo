@@ -83,6 +83,15 @@ test('graphql schema check catches what codegen misses', () => {
   expect(problems(wrongVariableType).join('\n')).toContain('$number');
 });
 
+// Lo merges only through `merge-async` (docs/design.md, "As it's sent"). `lo/no-older-merge` refuses
+// this mutation in TypeScript, which these files aren't.
+test('no query merges a pull request at once', () => {
+  const merging = queries.filter((file) =>
+    /\bmergePullRequest\s*\(/.test(readFileSync(join(dir, file), 'utf8')),
+  );
+  expect(merging).toEqual([]);
+});
+
 test('graphql schema has stacks', () => {
   const pullRequest = schema.getType('PullRequest');
   expect(pullRequest && 'getFields' in pullRequest && 'stackEntry' in pullRequest.getFields()).toBe(

@@ -1,0 +1,316 @@
+// Where a pull request sits, worked out with a stand-in poller: read once and kept, worked out again
+// when what it came from changes, asked again a while after GitHub wouldn't say, and what decides a
+// chain's bottom layer that moves onto the root first.
+
+import {
+  type Cached,
+  GithubError,
+  type GithubClient,
+  type MergeFacts,
+  noBranchRules,
+  PullRef,
+  type ReadKind,
+  STACK_LAYERS,
+} from '@lo/github';
+import { findStacks } from '@lo/stacks';
+import { expect, test } from 'vitest';
+
+import type { Forest } from '../../stacks/service.ts';
+import { Placing, type PlacingPoller } from './placing.ts';
+import { factsOf, HEAD } from './test/facts.ts';
+import { forestOf, LISTED_AT, opened } from './test/forest.ts';
+import { placementOf } from './together.ts';
+
+const PULL = new PullRef('rozed-dev', 'e2e', 138);
+const BRANCH = 'merge/5/base';
+
+/** #137 and #138, GitHub stack #90 on main, as Lo's list has them. */
+function stacked(): Forest {
+  const listed = forestOf('main');
+  const pulls = [
+    opened(137, 'merge/8/stack-1', 'main', { nativeStack: { stack: 90, position: 1 } }),
+    opened(138, 'merge/8/stack-2', 'merge/8/stack-1', {
+      headOid: HEAD,
+      nativeStack: { stack: 90, position: 2 },
+    }),
+  ];
+  return { ...listed, stacks: { ...findStacks(pulls, listed.trunks), gaps: [] } };
+}
+
+/** #138 in GitHub stack #90, as GitHub's merge facts have it. */
+const IN_STACK: MergeFacts = factsOf(
+  { base: 'merge/8/stack-1' },
+  {
+    stack: {
+      number: 90,
+      position: 2,
+      base: 'main',
+      baseRead: true,
+      queueRequired: false,
+      queueMethod: undefined,
+    },
+  },
+);
+
+/** GitHub stack #90, as its Stacks API answers. */
+const STACK = {
+  number: 90,
+  node_id: 'S_90',
+  base: { ref: 'main' },
+  open: true,
+  pull_requests: [137, 138].map((number) => ({
+    number,
+    state: 'open',
+    draft: false,
+    merged_at: null,
+    head: { ref: `merge/8/stack-${number - 136}`, sha: number === 138 ? HEAD : 'e'.repeat(40) },
+  })),
+};
+
+interface Setup {
+  forest: Forest | undefined;
+  /** What GitHub's Stacks API answers, or how reading it fails. */
+  stacks?: unknown[] | GithubError;
+  /** The merged pull requests from a branch looked up by itself. */
+  mergedFrom?: { number: number; headRefName: string; isCrossRepository: boolean }[];
+}
+
+function setup(options: Setup) {
+  const clock = { now: LISTED_AT };
+  let { forest, stacks } = options;
+  let layers: unknown;
+  /** What GitHub was asked. */
+  const asked: string[] = [];
+  const said: string[] = [];
+  let gate: Promise<void> | undefined;
+  const stand = {
+    get: async (_path: string, parse: (json: unknown) => unknown) => {
+      asked.push('stacks');
+      await gate;
+      if (stacks instanceof GithubError) throw stacks;
+      return parse(stacks ?? []);
+    },
+    send: () =>
+      Promise.resolve({
+        header: () => undefined,
+        json: (parse: (json: unknown) => unknown) => parse([]),
+      }),
+    graphqlWithErrors: async (_document: unknown, variables: Record<string, unknown>) => {
+      if (typeof variables['branch'] === 'string') {
+        asked.push(`rules of ${variables['branch']}`);
+        const ref = { name: variables['branch'], refUpdateRule: null, branchProtectionRule: null };
+        return { data: { repository: { ref, mergeQueue: null } }, errors: [] };
+      }
+      asked.push('merged pull requests');
+      await gate;
+      const lists = Array.from({ length: 10 }, (_, at) => [
+        `b${at}`,
+        { nodes: at === 0 ? (options.mergedFrom ?? []) : [] },
+      ]);
+      return { data: { repository: Object.fromEntries(lists) }, errors: [] };
+    },
+  };
+  const poller: PlacingPoller = {
+    login: 'rozed-bot',
+    listAgain: () => {
+      asked.push('list again');
+    },
+    openPullRequests: () => undefined,
+    readMergeFactsAgain: () => undefined,
+    cachedRead<T>(_pull: PullRef, kind: ReadKind<T>): Cached<T> | undefined {
+      if (kind.name !== STACK_LAYERS.name || layers === undefined) return undefined;
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what STACK_LAYERS reads.
+      return { value: layers as T, fetchedAt: clock.now };
+    },
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what the reads here use.
+    readOnce: (request) => request(stand as unknown as GithubClient),
+  };
+  const placing = new Placing({
+    forest: () => forest,
+    changed: (pull, login) => said.push(`${pull.number} as ${login}`),
+    log: () => undefined,
+    now: () => clock.now,
+    listWait: 1,
+  });
+  return {
+    placing,
+    poller,
+    clock,
+    asked,
+    said,
+    /** Where #138 sits, as its merge panel says it: worked out, once it is. */
+    place: async (facts: MergeFacts) => placementOf((await placing.of(poller, PULL, facts)).taking),
+    set: {
+      forest: (next: Forest | undefined) => {
+        forest = next;
+      },
+      stacks: (next: unknown[] | GithubError) => {
+        stacks = next;
+      },
+      /** Its stack's layers are read again. */
+      layers: (next: unknown) => {
+        layers = next;
+      },
+    },
+    /** Holds what's asked next until the answer is called. */
+    hold() {
+      const held = Promise.withResolvers<void>();
+      gate = held.promise;
+      return () => {
+        gate = undefined;
+        held.resolve();
+      };
+    },
+  };
+}
+
+test('says nothing until it’s worked out, then says so once, and keeps it while nothing it came from changes', async () => {
+  const run = setup({ forest: stacked(), stacks: [STACK] });
+  expect(run.placing.known(run.poller, PULL, IN_STACK)).toBeUndefined();
+  // Asked for meanwhile, it's the same one.
+  expect(await run.place(IN_STACK)).toEqual({ kind: 'stack', stack: 90, below: [137] });
+  expect(run.said).toEqual(['138 as rozed-bot']);
+  // Other facts say nothing of where it sits.
+  const later = { ...IN_STACK, pullRequest: { ...IN_STACK.pullRequest, mergeState: 'BLOCKED' } };
+  run.clock.now += 60 * 60_000;
+  expect(run.placing.known(run.poller, PULL, later)?.taking.kind).toBe('stack');
+  await run.place(later);
+  expect(run.asked).toEqual(['stacks']);
+});
+
+test('works it out again when the stacks, its stack’s layers or its base branch change, showing the last one meanwhile', async () => {
+  const run = setup({ forest: stacked(), stacks: [STACK] });
+  await run.place(IN_STACK);
+  const changes: [string, () => MergeFacts][] = [
+    [
+      'the stacks',
+      () => {
+        run.set.forest(stacked());
+        return IN_STACK;
+      },
+    ],
+    [
+      'its layers',
+      () => {
+        run.set.layers({ layers: [] });
+        return IN_STACK;
+      },
+    ],
+    [
+      'its place in the merge facts',
+      () => {
+        const alone = forestOf('main');
+        run.set.forest(alone);
+        return factsOf();
+      },
+    ],
+  ];
+  for (const [what, change] of changes) {
+    const facts = change();
+    run.said.length = 0;
+    const meanwhile = run.placing.known(run.poller, PULL, facts)?.taking.kind;
+    await run.placing.of(run.poller, PULL, facts);
+    expect({ what, meanwhile, said: run.said }).toEqual({
+      what,
+      meanwhile: 'stack',
+      said: ['138 as rozed-bot'],
+    });
+  }
+  // GitHub's stacks were read again for each but the last, which sits in none.
+  expect(run.asked).toEqual(['stacks', 'stacks', 'stacks']);
+  expect(await run.place(factsOf())).toEqual({ kind: 'alone' });
+});
+
+test('works it out again when a write found it elsewhere, or a press can’t take it as it is', async () => {
+  const run = setup({ forest: stacked(), stacks: [STACK] });
+  await run.place(IN_STACK);
+  run.placing.again(PULL);
+  await run.place(IN_STACK);
+  expect(run.asked).toHaveLength(2);
+  // What it takes is kept, and what it doesn't is asked again, once.
+  await run.placing.of(run.poller, PULL, IN_STACK, () => true);
+  expect(run.asked).toHaveLength(2);
+  await run.placing.of(run.poller, PULL, IN_STACK, () => false);
+  expect(run.asked).toHaveLength(3);
+});
+
+test('asked once for everyone who waits, and an answer from before a change isn’t kept', async () => {
+  const run = setup({ forest: stacked(), stacks: [STACK] });
+  const answer = run.hold();
+  const first = run.placing.of(run.poller, PULL, IN_STACK);
+  const second = run.placing.of(run.poller, PULL, IN_STACK, () => false);
+  await Promise.resolve();
+  expect(run.asked).toHaveLength(1);
+  // It's on its own by the time GitHub answers.
+  run.set.forest(forestOf('main'));
+  const now = run.placing.of(run.poller, PULL, factsOf());
+  answer();
+  await Promise.all([first, second, now]);
+  expect(run.placing.known(run.poller, PULL, factsOf())?.taking.kind).toBe('alone');
+});
+
+test('asks again a while after GitHub wouldn’t say', async () => {
+  const down = new GithubError({ kind: 'api', status: 502, message: 'Bad gateway', errors: [] });
+  const run = setup({ forest: stacked(), stacks: down });
+  expect(await run.place(IN_STACK)).toMatchObject({ kind: 'refused' });
+  run.set.stacks([STACK]);
+  run.clock.now += 9_999;
+  expect(run.placing.known(run.poller, PULL, IN_STACK)?.taking.kind).toBe('refused');
+  expect(run.asked).toHaveLength(1);
+  run.clock.now += 1;
+  run.placing.known(run.poller, PULL, IN_STACK);
+  expect(await run.place(IN_STACK)).toMatchObject({ kind: 'stack' });
+});
+
+test('before the open pull requests are listed there’s nothing to say, and nothing to ask', async () => {
+  const run = setup({ forest: undefined });
+  expect(await run.place(factsOf())).toEqual({ kind: 'refused', why: '', again: true });
+  expect(run.asked).toEqual([]);
+  run.set.forest(forestOf('main'));
+  expect(await run.place(factsOf())).toEqual({ kind: 'alone' });
+});
+
+test('looks its own base up by itself while the repository’s lookups of merged pull requests go on', async () => {
+  const listed = forestOf(BRANCH);
+  const forest = {
+    ...listed,
+    stacks: { ...listed.stacks, gaps: [{ kind: 'mergedPullRequests' as const }] },
+  };
+  const facts = factsOf({ base: BRANCH });
+  const from = (isCrossRepository: boolean) => [
+    { number: 120, headRefName: BRANCH, isCrossRepository },
+  ];
+  // A fork's branch of that name is another branch.
+  const alone = setup({ forest, mergedFrom: from(true) });
+  expect(await alone.place(facts)).toEqual({ kind: 'alone' });
+  expect(alone.asked).toEqual(['merged pull requests']);
+
+  // On a merged pull request's branch, merged into it would take that one's place: it waits for the
+  // lookups, which say where it sits.
+  const dead = setup({ forest, mergedFrom: from(false) });
+  expect(await dead.place(facts)).toMatchObject({ kind: 'refused', again: true });
+});
+
+test('a chain’s bottom layer that moves onto the root first is decided by the root’s rules', async () => {
+  const listed = forestOf('main');
+  const merged = opened(137, 'm137', 'main', {
+    state: { kind: 'merged', headInBase: true },
+    headOid: 'd'.repeat(40),
+  });
+  const pulls = [
+    merged,
+    opened(138, 'merge/5/squash', 'm137', {
+      baseTip: merged.headOid,
+      headOid: HEAD,
+      commits: [merged.headOid],
+    }),
+    opened(139, 'merge/5/chain-2', 'merge/5/squash'),
+  ];
+  const forest = { ...listed, stacks: { ...findStacks(pulls, listed.trunks), gaps: [] } };
+  const run = setup({ forest });
+  const facts = factsOf({ base: 'm137' }, { rules: noBranchRules('m137') });
+  const { onto } = await run.placing.of(run.poller, PULL, facts);
+  if (typeof onto !== 'function') throw new Error(onto.why);
+  expect(onto(facts).pullRequest.base).toBe('main');
+  expect(run.asked).toContain('rules of main');
+});

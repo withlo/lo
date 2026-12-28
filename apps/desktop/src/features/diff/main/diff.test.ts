@@ -12,7 +12,7 @@ import { createGit } from '../../../main/git.ts';
 import type { Comparing, Side, Since } from '../../revisions/service.ts';
 import type { LocalState } from '../../tab/contract.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
-import type { DiffState, FileText, FileVersions, TextsAsked } from '../contract.ts';
+import type { DiffState, FileVersions, Listed } from '../contract.ts';
 import { DiffTab, type DiffReads } from './diff.ts';
 
 function folder(prefix = 'lo-diff-'): string {
@@ -140,19 +140,10 @@ function diffTab(reads: Partial<DiffReads>) {
   return { diff, sent, drawn, settled };
 }
 
-/** The texts of `files` as the window asks for them, of the diff on screen but for what `of` says. */
-function texts(diff: DiffTab, of: Partial<TextsAsked>, files: number[]): Promise<FileText[]> {
-  const { start } = diff.state();
-  return diff.texts({
-    at: APP_PULL.head,
-    comparison: null,
-    compareFrom: null,
-    start,
-    since: null,
-    from: 'local',
-    files,
-    ...of,
-  });
+/** Which list of files `state` says, for their texts to be asked for by place in it. */
+function listOf({ at, comparison, compareFrom, start, since, from }: DiffState): Listed {
+  if (at === null || from === null) throw new Error('nothing is listed yet');
+  return { at, comparison, compareFrom, start, since, from };
 }
 
 /** A file of the list by its path, with its place. */
@@ -209,22 +200,24 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     const parser = find(state, 'src/parser.ts');
     const legacy = find(state, 'src/legacy.ts');
 
-    const [renamed, deleted] = await texts(diff, {}, [parser.place, legacy.place]);
+    const [renamed, deleted] = await diff.texts(listOf(state), [parser.place, legacy.place]);
     expect(renamed).toMatchObject({ kind: 'texts' });
     if (renamed?.kind !== 'texts') throw new Error('no texts');
     expect(renamed.old).toContain("input.split('\\n')");
     expect(renamed.new).toContain('Empty input has no lines.');
     expect(deleted).toMatchObject({ kind: 'texts', new: null });
 
-    await expect(texts(diff, { at: APP_PULL.firstHead }, [parser.place])).rejects.toMatchObject({
+    await expect(
+      diff.texts({ ...listOf(state), at: APP_PULL.firstHead }, [parser.place]),
+    ).rejects.toMatchObject({
       code: 'moved',
     });
-    await expect(texts(diff, { from: 'github' }, [parser.place])).rejects.toMatchObject({
+    await expect(
+      diff.texts({ ...listOf(state), from: 'github' }, [parser.place]),
+    ).rejects.toMatchObject({
       code: 'moved',
     });
-    await expect(texts(diff, {}, [999])).rejects.toMatchObject({
-      code: 'invalid',
-    });
+    await expect(diff.texts(listOf(state), [999])).rejects.toMatchObject({ code: 'invalid' });
   });
 
   it('refuses a file with a line over a mebibyte, which is as slow to lay out as it is large', async () => {
@@ -241,7 +234,7 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     diff.update(e2eInfo(READY));
     const state = await settled((each) => each.from === 'local');
 
-    const [text] = await texts(diff, {}, [find(state, 'src/parser.ts').place]);
+    const [text] = await diff.texts(listOf(state), [find(state, 'src/parser.ts').place]);
     expect(text).toEqual({
       kind: 'missing',
       why: 'It’s too large to show.',
@@ -271,20 +264,20 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     });
     const parser = find(github, 'src/parser.ts');
     expect(parser.file.old).toBe(null);
-    const [patch] = await texts(diff, { from: 'github' }, [parser.place]);
+    const [patch] = await diff.texts(listOf(github), [parser.place]);
     expect(patch).toMatchObject({
       kind: 'patch',
       patch: expect.stringContaining('@@ -4,9 +4,10 @@'),
     });
     const numbers = find(github, 'data/numbers.txt');
-    expect(await texts(diff, { from: 'github' }, [numbers.place])).toEqual([
+    expect(await diff.texts(listOf(github), [numbers.place])).toEqual([
       { kind: 'missing', why: expect.any(String), reason: 'GitHub’s diff doesn’t show this file.' },
     ]);
 
     diff.update(e2eInfo(READY));
     const local = await settled((each) => each.from === 'local');
     expect(local.files).toHaveLength(github.files?.length ?? 0);
-    await expect(texts(diff, { from: 'github' }, [parser.place])).rejects.toMatchObject({
+    await expect(diff.texts(listOf(github), [parser.place])).rejects.toMatchObject({
       code: 'moved',
     });
   });
@@ -298,6 +291,42 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     expect(sent.every((state) => state.files === null)).toBe(true);
   });
 
+  it('starts again where the head meets another base than it did', async () => {
+    const repo = await e2eClone();
+    const { diff, settled } = diffTab({ clone: () => Promise.resolve(repo) });
+    // The local copy as Lo last left it, on the base the first push was on.
+    diff.update(e2eInfo({ ...READY, mergeBase: APP_PULL.firstBase }));
+    const before = await settled((state) => state.files !== null);
+    expect(before.files?.map((file) => file.path.text)).toContain('README.md');
+
+    diff.update(e2eInfo(READY));
+    const after = await settled(
+      (state) => state.files?.every((file) => file.path.text !== 'README.md') === true,
+    );
+    expect(after.files).toHaveLength((before.files?.length ?? 0) - 1);
+    expect([before.start, after.start]).toEqual([APP_PULL.firstBase, APP_PULL.base]);
+
+    // A place in the files as they were listed before names none of these.
+    const { place } = find(before, 'src/parser.ts');
+    await expect(diff.texts(listOf(before), [place])).rejects.toMatchObject({ code: 'moved' });
+  });
+
+  it('reads a file whole in the base only once it knows where the files start', async () => {
+    const repo = await e2eClone();
+    const { diff, settled } = diffTab({ clone: () => Promise.resolve(repo) });
+    const inBase = () => diff.whole(APP_PULL.head, 'old', { text: 'src/parse.ts' }, false);
+    diff.update(e2eInfo({ ...READY, mergeBase: APP_PULL.firstBase }));
+    expect(await inBase()).toEqual({ kind: 'waiting' });
+    await settled((state) => state.start === APP_PULL.firstBase);
+    expect(await inBase()).toMatchObject({ kind: 'text' });
+
+    // Its start moves: the files are worked out again before the base is read at the new one.
+    diff.update(e2eInfo(READY));
+    expect(await inBase()).toEqual({ kind: 'waiting' });
+    await settled((state) => state.start === APP_PULL.base);
+    expect(await inBase()).toMatchObject({ kind: 'text' });
+  });
+
   it('waits for GitHub to say the head on screen is its own before asking it', async () => {
     let asked = 0;
     const { diff, sent } = diffTab({
@@ -307,6 +336,8 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
       },
     });
     diff.update({ ...e2eInfo(), provisional: true });
+    // Nor while where it starts is yet to be chosen for what GitHub said.
+    diff.update({ ...e2eInfo(), start: { kind: 'again', base: 'app/base', at: 1 } });
     await new Promise((resolve) => setTimeout(resolve, 100));
 
     expect(asked).toBe(0);
@@ -354,12 +385,12 @@ describe('a comparison of revisions', { timeout: 60_000 }, () => {
       ['src/parser.ts', 'modified', false],
     ]);
     // Its texts are the comparison's, asked for by its key.
-    const [text] = await texts(diff, { comparison: between.key }, [0]);
+    const [text] = await diff.texts(listOf(state), [0]);
     expect(text).toMatchObject({
       kind: 'texts',
       new: expect.stringContaining("if (input === '')"),
     });
-    await expect(texts(diff, {}, [0])).rejects.toMatchObject({
+    await expect(diff.texts({ ...listOf(state), comparison: null }, [0])).rejects.toMatchObject({
       code: 'moved',
     });
   });
@@ -699,14 +730,16 @@ describe('files a push changed since they were viewed', { timeout: 60_000 }, () 
       start: 'shown',
       since: { label: 'r1', why: 'viewed' },
     });
-    const [text] = await texts(diff, { since: 'since:1' }, [parser.place]);
+    const [text] = await diff.texts(listOf(state), [parser.place]);
     if (text?.kind !== 'texts') throw new Error('no texts');
     expect(text.old).toContain('Splits `input` into lines');
     expect(text.old).not.toContain('Empty input has no lines');
     expect(text.old).not.toContain("if (input === '')");
     expect(text.new).toContain("if (input === '')");
     // Asked for without the files since, the texts have moved on.
-    await expect(texts(diff, {}, [parser.place])).rejects.toMatchObject({ code: 'moved' });
+    await expect(
+      diff.texts({ ...listOf(state), since: null }, [parser.place]),
+    ).rejects.toMatchObject({ code: 'moved' });
 
     // Nothing changed in src/format.ts since r1 once the rebase is set aside: it says so.
     expect(find(state, 'src/format.ts').file).toMatchObject({
@@ -761,31 +794,6 @@ describe('files a push changed since they were viewed', { timeout: 60_000 }, () 
     diff.update(e2eInfo(READY), { kind: 'head', since: conflicted });
     const state = await settled((each) => each.from === 'local');
     expect(find(state, 'src/parser.ts').file).toMatchObject({ change: 'renamed', since: null });
-  });
-});
-
-describe('a diff that starts elsewhere once its base branch changed', { timeout: 60_000 }, () => {
-  it('starts again there, at the same head, and gives no texts of the files it had', async () => {
-    const repo = await e2eClone();
-    const { diff, sent, settled } = diffTab({ clone: () => Promise.resolve(repo) });
-    diff.update(e2eInfo(READY));
-    const was = await settled((each) => each.from === 'local');
-    // Offered, not asked for: nothing changes.
-    diff.update(e2eInfo({ ...READY, newStart: APP_PULL.firstBase }));
-    expect(sent.at(-1)).toBe(was);
-
-    diff.update(e2eInfo({ ...READY, mergeBase: APP_PULL.firstBase }));
-    expect(sent.at(-1)).toMatchObject({
-      at: APP_PULL.head,
-      start: APP_PULL.firstBase,
-      from: null,
-      files: null,
-    });
-    const now = await settled((each) => each.from === 'local');
-    expect(now.start).toBe(APP_PULL.firstBase);
-    expect(now.files).not.toEqual(was.files);
-    await expect(texts(diff, { start: was.start }, [0])).rejects.toMatchObject({ code: 'moved' });
-    expect(await texts(diff, {}, [0])).toHaveLength(1);
   });
 });
 
@@ -861,10 +869,10 @@ describe('a stack’s layer’s diff', { timeout: 60_000 }, () => {
     });
     expect(state.files?.map((file) => file.path.text)).toEqual(['e2/c.txt']);
     expect(asked).toEqual([`/repos/rozed-dev/e2e/compare/${B}...${C}`]);
-    const [patch] = await texts(diff, { at: C, compareFrom: B, from: 'github' }, [0]);
+    const [patch] = await diff.texts(listOf(state), [0]);
     expect(patch).toMatchObject({ kind: 'patch' });
     // Asked for with another start, it's moved on.
-    await expect(texts(diff, { at: C, from: 'github' }, [0])).rejects.toMatchObject({
+    await expect(diff.texts({ ...listOf(state), compareFrom: null }, [0])).rejects.toMatchObject({
       code: 'moved',
     });
   });

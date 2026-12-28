@@ -55,7 +55,8 @@ function snapshotOf(
           at: STATE.at ?? '',
           comparison: null,
           compareFrom: START,
-          restarts: 0,
+          start: null,
+          first: null,
           from,
           entries: [],
           partial: false,
@@ -66,7 +67,6 @@ function snapshotOf(
     held: undefined,
     progress: { done: 0, of: 0 },
     whitespace: true,
-    restarts: 0,
   };
 }
 

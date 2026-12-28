@@ -21,6 +21,7 @@ import { githubSettings } from '../../../main/environment.ts';
 import { defineFeature } from '../../../main/features.ts';
 import { netFetch } from '../../../main/fetch.ts';
 import { windowPartition } from '../../../main/policy.ts';
+import { quitLeft } from '../../../main/quitting.ts';
 import {
   serveImages,
   serveVideos,
@@ -63,12 +64,6 @@ const log = (line: string) => console.error(`comments: ${line}`);
 
 /** Why a video didn't play: a video error names a host at most, and anything else is Lo's mistake. */
 const whyNot = (error: unknown) => (error instanceof VideoError ? error.message : String(error));
-
-/**
- * How long Lo waits, as it quits, for the writes pressed before: a moment less than a feature may
- * take to stop, so it stops as it should.
- */
-const QUIT_WAIT = 4_500;
 
 let reads: ThreadReads | undefined;
 let writer: Writer | undefined;
@@ -135,6 +130,7 @@ export default defineFeature(contract, {
     },
     openAgain: ({ id, as }, { use }) => openAgain(use(tabs), started(writer).wrote(id, as)),
     commentable: ({ id, on, path, previous }) => started(commentable).read(id, on, path, previous),
+    numbered: ({ id, place, on }) => started(writer).numbered(id, place, on),
     send: ({ id, as, place, text, how, moves, on }, { use }) =>
       started(writer).keeping(
         id,
@@ -196,6 +192,7 @@ export default defineFeature(contract, {
       publishActs: (view) => publish('acts', view),
       publishJoined: (view) => publish('joined', view),
       landing,
+      takeStart: (id) => service.takeStart(id),
       log: (line) => log(`writing: ${line}`),
       ahead: async (login) => (await use(github).client(login)).githubAhead(),
     });
@@ -337,7 +334,7 @@ export default defineFeature(contract, {
   async stop({ use }) {
     // What was pressed goes, before anything it needs stops, and no poll holds it up.
     use(github).finishing();
-    await writer?.finish(QUIT_WAIT);
+    await writer?.finish(quitLeft());
     for (const stop of stops.splice(0)) stop();
     reads?.stop();
     reads = undefined;

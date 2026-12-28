@@ -10,6 +10,7 @@ import plugin, {
   loSubject,
   noInlineIcon,
   MESSAGE,
+  OLDER_MERGE_MESSAGE,
   SCROLL_MESSAGE,
   SUBJECT_MESSAGE,
   subjectEntry,
@@ -623,4 +624,49 @@ test('Icon, iconElement, the mark, what draws figures and the list of icons are 
   expect(icons("import { Check } from 'lucide';", ui('Icon.tsx'))).toHaveLength(1);
   // Outside the desktop app, nothing is checked.
   expect(icons(svg, join(ROOT, 'scripts/file.tsx'))).toEqual([]);
+});
+
+/** The source of each string `lo/no-older-merge` reports in `source`, a TypeScript file. */
+function olderMerges(source: string): string[] {
+  const found: string[] = [];
+  const rule = plugin.rules['no-older-merge'].create({
+    report: ({ node, message }) => {
+      expect(message).toBe(OLDER_MERGE_MESSAGE);
+      const start: unknown = Reflect.get(node, 'start');
+      const end: unknown = Reflect.get(node, 'end');
+      found.push(
+        typeof start === 'number' && typeof end === 'number' ? source.slice(start, end) : '',
+      );
+    },
+  });
+  const { program } = parseSync('file.ts', source);
+  new Visitor({
+    Literal: (node) => rule.Literal(node),
+    TemplateLiteral: (node) => rule.TemplateLiteral(node),
+  }).visit(program);
+  return found;
+}
+
+test('GitHub’s older merge endpoint and mutation are refused, and no other way to merge', () => {
+  const refused = `
+    client.write('PUT', \`\${pull.restPath()}/merge\`, body, read);
+    client.write('PUT', pull.restPath() + '/merge', body, read);
+    const whole = \`/repos/\${owner}/\${name}/pulls/\${number}/merge?x=1\`;
+    const mutation = \`mutation { mergePullRequest(input: { pullRequestId: "PR_1" }) { __typename } }\`;
+  `;
+  expect(olderMerges(refused)).toEqual([
+    '`${pull.restPath()}/merge`',
+    "'/merge'",
+    '`/repos/${owner}/${name}/pulls/${number}/merge?x=1`',
+    '`mutation { mergePullRequest(input: { pullRequestId: "PR_1" }) { __typename } }`',
+  ]);
+  const kept = `
+    client.write('PUT', \`\${pull.restPath()}/merge-async\`, body, read);
+    const groups = '/queue/merge-groups';
+    const ref = \`refs/pull/\${number}/merge\`;
+    const said = 'Merge';
+    const queue = 'mutation { enqueuePullRequest(input: { pullRequestId: "PR_1" }) { __typename } }';
+    const named = 'mergePullRequest';
+  `;
+  expect(olderMerges(kept)).toEqual([]);
 });

@@ -242,6 +242,18 @@ describe('a comment’s old lines on another base, under the same head', () => {
     expect(base()).toBe(TWO);
   });
 
+  test('a diff that starts where Lo saved isn’t GitHub’s, whose own files are, until it takes GitHub’s start', () => {
+    const { landing, said } = pull({});
+    const fromGithub = { commit: NOW, comparison: null, compareFrom: null, start: null };
+    const github = { at: null, base: TWO };
+    said({ ...pushed(true), local: ready(NOW, ONE) });
+    expect(landing.oldSide('t1', NOW)).toEqual({ at: ONE, base: null });
+    expect(landing.asWritten('t1', NOW, fromGithub)).toEqual(github);
+    said({ local: ready(NOW, TWO) });
+    expect(landing.oldSide('t1', NOW)).toEqual({ at: TWO, base: TWO });
+    expect(landing.asWritten('t1', NOW, fromGithub)).toEqual(github);
+  });
+
   test('a stack’s layer compared with the layer below keeps GitHub’s numbers, unless the copy lacks that one', () => {
     const { said, written } = pull({});
     const layer = (missing: boolean) => ({

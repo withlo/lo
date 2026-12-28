@@ -42,8 +42,8 @@ import type {
   DiffState,
   FileText,
   FileVersions,
+  Listed,
   Source,
-  TextsAsked,
   Version,
   WholeText,
 } from '../contract.ts';
@@ -111,6 +111,8 @@ interface At {
    * head meets what it's compared with. GitHub doesn't say, so none while the files are GitHub's.
    */
   start: Oid | undefined;
+  /** Where the local copy said the head meets what it's compared with, as it was asked. */
+  meets: Oid | undefined;
   files: FileVersions[] | undefined;
   /** GitHub's patches, by the files' places, while the files are GitHub's. */
   patches: (string | undefined)[];
@@ -123,8 +125,6 @@ interface At {
   problem: DiffProblem | undefined;
   /** What's been started for it, so nothing starts twice. */
   readonly started: Set<Source>;
-  /** Where the local copy's diff of the whole pull request starts, once it's read from there. */
-  localStart: Oid | undefined;
   /** The local copy's files as the comparison lists them, before any shows from where it left off. */
   listed: FileVersions[] | undefined;
   /** The files to show from where they left off, as the revisions feature last said. */
@@ -223,12 +223,11 @@ export class DiffTab {
 
   /**
    * Follows the tab as it is now, and what it compares: a new head on screen, another comparison
-   * of revisions, or another commit a stack's layer is compared with, starts the diff again, and so
-   * does another start for the same comparison, as once the reader asks for the one a changed base
-   * branch gives it. The whole pull request at the head on screen is read from the local copy once
-   * it's ready at that head, compared with that commit, and from GitHub's API until then, once
-   * GitHub has said the head is its own. Two revisions are compared in the local copy; until the
-   * revisions feature has both, if it says to wait, nothing is drawn.
+   * of revisions, or another commit a stack's layer is compared with, starts the diff again. The
+   * whole pull request at the head on screen is read from the local copy once it's ready at that
+   * head, compared with that commit, and from GitHub's API until then, once GitHub has said the
+   * head is its own and where it starts is known. Two revisions are compared in the local copy; until the revisions feature has
+   * both, if it says to wait, nothing is drawn.
    */
   update(info: PullTabInfo, screen: OnScreen = { kind: 'head' }): void {
     if (this.#closed) return;
@@ -285,19 +284,25 @@ export class DiffTab {
     if (copied) {
       // Until the copy has worked out where the head meets the commit it's compared with now, it
       // will soon: GitHub isn't asked meanwhile.
-      if (local.from?.commit !== compareFrom) return;
-      const mergeBase = local.mergeBase === null ? undefined : parseOid(local.mergeBase);
-      if (!at.started.has('local')) {
-        at.started.add('local');
-        at.localStart = mergeBase;
-        void this.#fromLocal(at, mergeBase);
-      } else if (at.localStart !== mergeBase && at.localStart && mergeBase) {
-        const again = this.#newAt(head, undefined, compareFrom, mergeBase);
-        again.wanted = screen.since;
-        again.started.add('local');
-        void this.#fromLocal(again, mergeBase);
+      if (local.from?.commit === compareFrom) {
+        const mergeBase = local.mergeBase === null ? undefined : parseOid(local.mergeBase);
+        if (!at.started.has('local')) {
+          at.started.add('local');
+          void this.#fromLocal(at, mergeBase);
+        } else if (at.meets !== mergeBase) {
+          // It starts elsewhere than it did, as after a move to another base branch since Lo saved it.
+          const moved = this.#newAt(head, undefined, compareFrom);
+          moved.wanted = screen.since;
+          moved.started.add('local');
+          void this.#fromLocal(moved, mergeBase);
+        }
       }
-    } else if (info.acting !== undefined && !info.provisional && !at.started.has('github')) {
+    } else if (
+      info.acting !== undefined &&
+      !info.provisional &&
+      info.start?.kind !== 'again' &&
+      !at.started.has('github')
+    ) {
       at.started.add('github');
       void this.#fromGithub(at, info.acting);
     }
@@ -305,28 +310,22 @@ export class DiffTab {
 
   /**
    * Starts the diff again at `head`, of `comparing`, if it's two revisions, or else compared with
-   * `compareFrom`, if it's a stack's layer's start; `start`, where the local copy's starts, where the
-   * one before was the same but for that.
+   * `compareFrom`, if it's a stack's layer's start.
    */
-  #newAt(
-    head: Oid,
-    comparing: Comparing | undefined,
-    compareFrom: Oid | undefined,
-    start?: Oid,
-  ): At {
+  #newAt(head: Oid, comparing: Comparing | undefined, compareFrom: Oid | undefined): At {
     const at: At = {
       head,
       comparing,
       compareFrom,
       from: undefined,
-      start,
+      start: undefined,
+      meets: undefined,
       files: undefined,
       patches: [],
       partial: false,
       uncompared: false,
       problem: undefined,
       started: new Set(),
-      localStart: start,
       listed: undefined,
       wanted: undefined,
       since: undefined,
@@ -419,37 +418,37 @@ export class DiffTab {
     this.#options.drawn(head);
   }
 
-  /** The texts of files of a diff, as the window asks for them: of the one on screen, or refused. */
-  async texts(asked: TextsAsked): Promise<FileText[]> {
+  /** The texts of the files at places `files` of the diff, while its files are still `listed`. */
+  async texts(listed: Listed, files: readonly number[]): Promise<FileText[]> {
     const at = this.#at;
-    const { from, files } = asked;
+    const { from } = listed;
     if (
       !at ||
-      at.head !== asked.at ||
-      (at.comparing?.key ?? null) !== asked.comparison ||
-      (at.compareFrom ?? null) !== asked.compareFrom ||
-      (at.start ?? null) !== asked.start ||
-      (at.since ?? null) !== asked.since ||
+      at.head !== listed.at ||
+      (at.comparing?.key ?? null) !== listed.comparison ||
+      (at.compareFrom ?? null) !== listed.compareFrom ||
+      (at.start ?? null) !== listed.start ||
+      (at.since ?? null) !== listed.since ||
       at.from !== from ||
       !at.files
     ) {
       throw new IpcError('moved', 'The diff is of another head, comparison, start or source now.');
     }
     const list = at.files;
-    const wanted = files.map((place) => {
+    const asked = files.map((place) => {
       const file = list[place];
       if (!file) throw new IpcError('invalid', `The diff has no file at place ${place}.`);
       return { place, file };
     });
     if (from === 'github') {
-      return wanted.map(({ place }): FileText => {
+      return asked.map(({ place }): FileText => {
         const patch = at.patches[place];
         return patch === undefined
           ? { kind: 'missing', why: GITHUB_LEAVES_OUT, reason: GITHUB_LEAVES_OUT }
           : { kind: 'patch', patch };
       });
     }
-    const bytes = wanted.reduce(
+    const bytes = asked.reduce(
       (sum, { file }) => sum + (file.old?.size ?? 0) + (file.new?.size ?? 0),
       0,
     );
@@ -457,7 +456,7 @@ export class DiffTab {
     const opening = this.#options.reads.clone();
     if (!opening) throw new IpcError('unavailable', 'The local copy isn’t open.');
     const repo = await opening;
-    const blobs = wanted.flatMap(({ file }) =>
+    const blobs = asked.flatMap(({ file }) =>
       [file.old?.blob, file.new?.blob].filter((blob) => blob !== undefined),
     );
     try {
@@ -467,7 +466,7 @@ export class DiffTab {
       this.#options.log(`downloading the files to show: ${describe(error)}`);
     }
     const texts: FileText[] = [];
-    for (const { file } of wanted) {
+    for (const { file } of asked) {
       try {
         texts.push({
           kind: 'texts',
@@ -508,6 +507,9 @@ export class DiffTab {
     if (version === 'new') {
       rev = at.head;
     } else {
+      // Until the local copy has listed the files, it's still working out what they start from.
+      const starts = local?.kind === 'ready' && local.mergeBase !== null;
+      if (!comparing && starts && at.start === undefined && !at.problem) return { kind: 'waiting' };
       // The base's files only as the comparison names them: a file it changes, where it was.
       const known = at.files?.some((file) => {
         const was = basePath(file);
@@ -524,7 +526,7 @@ export class DiffTab {
       } else if (local?.kind !== 'ready' || local.mergeBase === null) {
         return { kind: 'refused', why: 'unrelated' };
       } else {
-        rev = parseOid(local.mergeBase);
+        rev = at.start ?? parseOid(local.mergeBase);
       }
     }
     const opening = this.#options.reads.clone();
@@ -602,6 +604,7 @@ export class DiffTab {
   }
 
   async #fromLocal(at: At, mergeBase: Oid | undefined): Promise<void> {
+    at.meets = mergeBase;
     const opening = this.#options.reads.clone();
     if (!opening) return;
     // With no history in common, the copy can't say what the pull request changes.

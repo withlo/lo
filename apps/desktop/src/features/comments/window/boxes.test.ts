@@ -782,6 +782,40 @@ describe('opening a box', () => {
       expect(boxIn(drawn[1]!).state.place).toEqual(onOldLine(12));
     });
 
+    test('first drawn from GitHub’s files, then the local copy’s, the next takes a comment on its own lines, and an empty box goes to its line', async () => {
+      const fromGithub = { kind: 'diff', hunks: [{ old: 9, new: 9, kinds: ' -  ' }] };
+      const first = fakeDiff();
+      first.shown.start = null;
+      answers['comments.commentable'] = (input) => {
+        const start: unknown = Reflect.get(Object(Reflect.get(Object(input), 'on')), 'start');
+        return start === LAYER ? fromStart : fromGithub;
+      };
+      answers['comments.numbered'] = () => foundAt(onOldLine(14), LAYER);
+      hunksIn(fromGithub.hunks);
+      await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'old', line: 11 } }, 'review');
+      const box = boxIn(first.drawn[0]!);
+      // The local copy's files, in place of GitHub's, say where they start.
+      first.shown.start = START;
+      const next = fakeDiff();
+      next.shown.start = LAYER;
+      takenDown(box, first.drawn[0]!.composer);
+      restore(VIEW);
+      await vi.waitFor(() => expect(next.drawn).toHaveLength(1));
+      const on = { ...NUMBERED, start: null };
+      expect(asked('comments.numbered')).toEqual([{ id: VIEW, place: onOldLine(11), on }]);
+      expect(next.drawn[0]!.at).toEqual({ file: 'f0', side: 'old', line: 14 });
+      expect(box.state.place).toEqual(onOldLine(14));
+      hunksIn([{ old: 9, new: 9, kinds: '  -+ ' }]);
+      await comment(tab(), removed, 'review');
+      expect(boxIn(next.drawn[1]!).state.place).toEqual(onOldLine(12));
+      expect(asked('comments.commentable').at(-1)).toEqual({
+        id: VIEW,
+        on: { ...NUMBERED, start: LAYER },
+        path: 'src/backoff.ts',
+        previous: null,
+      });
+    });
+
     test('what main answers of the start before says nothing', async () => {
       const { drawn, shown } = fakeDiff();
       shown.start = LAYER;
@@ -1427,23 +1461,6 @@ describe('drafts', () => {
       expect(box).toMatchObject({ open: false, state: { place: onOldLine(5) } });
     });
 
-    test('one in a diff that’s being drawn anew stays as it is, and opens there in the new one', async () => {
-      const { drawn, first, box } = await onOldFive('Why?');
-      box.set({ refusal: { kind: 'baseChanged', gone: false } });
-      const { current } = diff;
-      diff.current = undefined;
-      says('Why?');
-      expect(first.composer.closed).toBeUndefined();
-      expect(box.state).toMatchObject({ place: onOldLine(7), refusal: undefined });
-      diff.current = current;
-      takenDown(box, first.composer);
-      restore(VIEW);
-      expect(drawn[1]).toMatchObject({
-        at: { file: 'f0', side: 'old', line: 7 },
-        composer: { text: 'Why?' },
-      });
-    });
-
     test('one whose line has the number it had says no more that it may be another', async () => {
       const { first, box } = await onOldFive('Why?');
       box.set({ refusal: { kind: 'baseChanged', gone: false } });
@@ -1457,8 +1474,8 @@ describe('drafts', () => {
       expect(first.composer.closed).toBeUndefined();
     });
 
-    test('sent just before, it isn’t, and goes from there at the next press', async () => {
-      const { first, box } = await onOldFive('Why?');
+    test('sent just before, it goes from there, and is one comment still', async () => {
+      const { drawn, first, box } = await onOldFive('Why?');
       first.composer.move = () => true;
       let answer!: (outcome: SendOutcome) => void;
       answers['comments.send'] = () => new Promise<SendOutcome>((done) => (answer = done));
@@ -1467,24 +1484,54 @@ describe('drafts', () => {
       takeDrafts({
         id: VIEW,
         login: 'rozed-bot',
-        drafts: [row(onOldLine(7), 'Why?')],
-        moved: [{ from: onOldLine(5), to: onOldLine(7) }],
+        drafts: [row(onOldLine(7), 'Why?', { sending: 'sending' })],
+        moved,
         moves: 3,
       });
-      answer({ kind: 'refused', refusal: { kind: 'elsewhere' } });
+      expect(box.state).toMatchObject({ place: onOldLine(7), busy: true });
+      // GitHub took it, as main says before it answers.
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [], moves: 3 });
+      answer({ kind: 'sent', pending: true, joined: false, thread: null, landedOn: null });
       await sent;
-      expect(box.state).toMatchObject({
-        place: onOldLine(7),
-        text: 'Why?',
-        busy: false,
-        refusal: { kind: 'elsewhere' },
+      expect(asked('comments.send')).toHaveLength(1);
+      expect([drawn.length, draftsIn(VIEW)]).toEqual([1, 0]);
+    });
+
+    test('one open as the diff is taken down is there as it was in the one drawn anew, beside lines too', async () => {
+      threadsShow.mode = 'beside';
+      onTestFinished(() => {
+        threadsShow.mode = 'between';
       });
-      void send(box, 'review');
-      await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(2));
-      expect(asked('comments.send')).toEqual([
-        expect.objectContaining({ place: onOldLine(5), moves: undefined }),
-        expect.objectContaining({ place: onOldLine(7), moves: 3 }),
+      const { first, box } = await onOldFive('Why?');
+      box.set({ refusal: { kind: 'baseChanged', gone: false } });
+      // The one it's in is on screen still, the next on its way: it stays there, on its new line.
+      diff.current = undefined;
+      says('Why?');
+      expect(box.composer).toBe(first.composer);
+      expect(box.state).toMatchObject({ place: onOldLine(7), refusal: undefined });
+      const { drawn } = fakeDiff();
+      takenDown(box, first.composer);
+      restore(VIEW);
+      expect(drawn).toMatchObject([
+        { at: { file: 'f0', side: 'old', line: 7 }, composer: { text: 'Why?' } },
       ]);
+      expect(boxIn(drawn[0]!)).toBe(box);
+    });
+
+    test('one that went after another, by the repository’s new name, leaves that one as it is', async () => {
+      const { first, box } = await onOldFive('Why?');
+      first.composer.move = () => true;
+      const after = { ...onOldLine(5), nth: 1 };
+      takeDrafts({
+        id: VIEW,
+        login: 'rozed-bot',
+        drafts: [row(onOldLine(5), 'Older'), row(after, 'Why')],
+        moved: [{ from: onOldLine(5), to: after }],
+      });
+      expect(box.state).toMatchObject({ place: after, text: 'Why?' });
+      // What was typed is saved where it went, and nothing is saved over the other.
+      expect(asked('comments.draft')).toMatchObject([{ place: after, text: 'Why?' }]);
+      expect(draftsIn(VIEW)).toBe(2);
     });
 
     test('where the reader has begun another there, that’s a comment of its own', async () => {
@@ -1500,6 +1547,32 @@ describe('drafts', () => {
         { place: onOldLine(7), text: 'Why?' },
         { place: second, text: 'And here?' },
       ]);
+    });
+  });
+
+  describe('with nothing typed in it, on a line of the older side', () => {
+    test.each([
+      ['a diff that started elsewhere', OLDER],
+      ['GitHub’s files, whose start nobody knew', null],
+    ])('it opens on its line where the diff drawn anew has that, from %s', async (_, start) => {
+      const { box, now } = await drawnAnew(onOldLine(7), start);
+      await vi.waitFor(() => expect(now.drawn).toHaveLength(1));
+      expect(now.drawn[0]!.at).toEqual({ file: 'f0', side: 'old', line: 7 });
+      expect(boxIn(now.drawn[0]!)).toBe(box);
+      expect(box).toMatchObject({ state: { place: onOldLine(7) }, numbered: { at: NEWER } });
+    });
+
+    test('main is asked once for each start, though it knows of a newer one by then', async () => {
+      const { now } = await drawnAnew(onOldLine(7), OLDER, LAYER);
+      await vi.waitFor(() => expect(now.drawn).toHaveLength(1));
+      expect(asked('comments.numbered')).toHaveLength(1);
+    });
+
+    test('it closes where its line is no longer there', async () => {
+      const { box, now } = await drawnAnew(null);
+      await vi.waitFor(() => expect(box.open).toBe(false));
+      expect(now.drawn).toEqual([]);
+      expect(keptAway.get(VIEW)).toEqual([]);
     });
   });
 
@@ -1614,6 +1687,63 @@ async function onOldFive(text: string) {
 /** Every tab closes, as main says it. */
 function close(): void {
   keepBoxesOf(new Set());
+}
+
+/**
+ * The box `c` on old line `line` of a block opens, `text` typed in it, and the block drawn anew
+ * from another start, where main says that line is `answer`.
+ */
+async function drawnAgain(line: number, text: string, answer: DraftPlaceRow | null) {
+  const was = fakeBlock(HEAD, 'x0', START);
+  const on = { from: line, to: line, side: 'old' } as const;
+  answers['comments.commentable'] = () => IN_DIFF;
+  await onBlock(was.writing, on, sameAtHead(on));
+  await relined();
+  const [first] = was.drawn;
+  const box = boxIn(first!);
+  if (text !== '') first!.composer.replace(0, 0, text);
+  const { place } = box.state;
+  answers['comments.numbered'] = () => foundAt(answer, LAYER);
+  const now = fakeBlock(HEAD, 'x0', LAYER);
+  takenDown(box, first!.composer);
+  restoreBlock(now.writing);
+  await Promise.resolve();
+  // Not on a line it may not be on, while main looks where its line is.
+  expect(now.drawn).toEqual([]);
+  await relined();
+  expect(asked('comments.numbered')).toEqual([{ id: VIEW, place: onOldLine(line), on: NUMBERED }]);
+  return { box, now, place };
+}
+
+/** What main says of a line now at `place`, or gone, in a diff that starts at `at`. */
+function foundAt(place: DraftPlaceRow | null, at: string) {
+  return place && { place, old: { at, base: null } };
+}
+
+/**
+ * The box on old line 5 of a diff that starts at `start`, or nobody knows where, as one that starts
+ * at `NEWER` is drawn, and main says that line is `answer` in one that starts at `at`.
+ */
+async function drawnAnew(
+  answer: DraftPlaceRow | null,
+  start: string | null = OLDER,
+  at: string = NEWER,
+) {
+  const was = fakeDiff();
+  was.shown.start = start;
+  await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'old', line: 5 } }, 'review');
+  const [first] = was.drawn;
+  const box = boxIn(first!);
+  answers['comments.numbered'] = () => foundAt(answer, at);
+  const now = fakeDiff();
+  now.shown.start = NEWER;
+  takenDown(box, first!.composer);
+  restore(VIEW);
+  // Not on a line it may not be on, while main looks where its line is.
+  expect(now.drawn).toEqual([]);
+  const on = { ...NUMBERED, start };
+  expect(asked('comments.numbered')).toEqual([{ id: VIEW, place: onOldLine(5), on }]);
+  return { box, now };
 }
 
 describe('its tab closing', () => {
@@ -2046,6 +2176,44 @@ describe('a box on a code block', () => {
         expect(boxIn(drawn[0]!).state.place).toEqual(onLines(null, 5));
       },
     );
+  });
+
+  describe('on the older side, as the pull request’s changes come to start elsewhere', () => {
+    test.each(['between', 'beside'] as const)(
+      'an empty box goes to its line, unfocused, with threads %s lines',
+      async (mode) => {
+        threadsShow.mode = mode;
+        onTestFinished(() => {
+          threadsShow.mode = 'between';
+        });
+        const { box, now } = await drawnAgain(5, '', onOldLine(7));
+        expect(now.drawn).toHaveLength(1);
+        expect(now.drawn[0]).toMatchObject({
+          at: { file: 'x0', side: 'old', line: 7 },
+          options: { focus: false },
+        });
+        expect(box.state.place).toEqual(onOldLine(7));
+        expect(asked('comments.draft')).toEqual([]);
+      },
+    );
+
+    test('an empty box whose line is gone closes', async () => {
+      const { box, now } = await drawnAgain(5, '', null);
+      expect(now.drawn).toEqual([]);
+      expect(box.open).toBe(false);
+    });
+
+    test('a draft on an unchanged line stays on it, its comment where it was going', async () => {
+      const { box, now, place } = await drawnAgain(4, 'Why?', onOldLine(6));
+      expect(place).toEqual(onLines(null, 4));
+      expect(now.drawn[0]!.at).toEqual({ file: 'x0', side: 'old', line: 6 });
+      expect(box.state).toMatchObject({ place, text: 'Why?' });
+      expect(asked('comments.draft').at(-1)).toMatchObject({
+        place,
+        text: 'Why?',
+        home: { at: { side: 'old', from: 6, to: 6 }, start: LAYER },
+      });
+    });
   });
 
   test.each<[string, Commentable, string, DraftPlaceRow]>([
@@ -3289,6 +3457,21 @@ describe('sending', () => {
     expect(box.state.refusal).toEqual({ kind: 'github', message: 'Validation failed' });
     expect(notice()).toBe(before);
     expect(heard.at(-1)).toBe('Couldn’t send the comment. Validation failed');
+  });
+
+  test('one GitHub took while the diff is drawn again shows in the one drawn anew until its card comes', async () => {
+    const { drawn, box } = await opened();
+    const { answer, done } = await sendLater(box);
+    diff.current = undefined;
+    takenDown(box, drawn[0]!.composer);
+    answer({ kind: 'sent', pending: false, joined: false, thread: 'T_9', landedOn: null });
+    await done;
+    const again = fakeDiff();
+    restore(VIEW);
+    expect(again.drawn).toMatchObject([{ composer: { text: 'Ship it?' } }]);
+    expect(box.state).toMatchObject({ landing: true });
+    threadsCome(threadRow('T_9', 5));
+    expect(again.drawn[0]!.composer.closed).toBeDefined();
   });
 
   test('a comment on its way goes with its file as the reader closes it, and a toast that it failed shows it under the file’s header', async () => {

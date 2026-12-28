@@ -19,9 +19,11 @@
 //   if that doesn't answer with it, from its lasting one. If that doesn't either, its post is read
 //   again for a new signed one.
 // - **What's served:** a PNG, JPEG, GIF or WebP image, by its first bytes alone, whose header gives
-//   a size no browser balks at: 16 MiB at most, fetched within 30 s, 6 at once. A bot's picture's
-//   address is found before its turn. A host that can't be reached, takes too long, or says it can't
-//   answer now, is asked again up to three times, after a wait each time. Anything else fails.
+//   a size no browser balks at; and in a post an SVG, as most badges are, which Lo draws anew
+//   (`svg/write.ts`), so the window never gets the file. Any is 16 MiB at most, fetched within 30 s,
+//   6 at once. A bot's picture's address is found before its turn. A host that can't be reached, takes
+//   too long, or says it can't answer now, is asked again up to three times, after a wait each time.
+//   Anything else fails.
 // - **What's kept:** the bytes served last, 64 MiB at most, each by the account it was fetched as
 //   and its address.
 
@@ -32,6 +34,7 @@ import { imageAddress } from '@lo/markdown';
 import type { ImageAsked, PostAsked } from '../../../ipc/images.ts';
 import { AnswerTooLarge } from '../../../main/fetch.ts';
 import type { Signatures } from './signatures.ts';
+import { isSvg, redraw, type Pixels } from './svg/write.ts';
 
 /** What a post's image or an avatar may be, and how much of them is kept. */
 export interface ImageLimits {
@@ -72,20 +75,21 @@ export const ATTACHMENT_STORE = 'github-production-user-asset-6210df.s3.amazonaw
 
 /** An image checked and ready to serve. */
 export interface LoadedImage {
-  readonly type: ImageType;
+  readonly type: ImageType | 'svg';
   readonly contentType: string;
   readonly bytes: Uint8Array<ArrayBuffer>;
 }
 
-const CONTENT_TYPES: Readonly<Record<ImageType, string>> = {
+const CONTENT_TYPES: Readonly<Record<LoadedImage['type'], string>> = {
   png: 'image/png',
   jpeg: 'image/jpeg',
   gif: 'image/gif',
   webp: 'image/webp',
+  svg: 'image/svg+xml',
 };
 
 /** What's asked for of an image host: only the types Lo serves. */
-const ACCEPT = 'image/png, image/jpeg, image/gif, image/webp';
+const ACCEPT = Object.values(CONTENT_TYPES).join(', ');
 
 const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
@@ -361,7 +365,7 @@ export class Images {
       }
       const bytes = await this.#body(address, response, deadline);
       try {
-        return this.#checked(address, bytes);
+        return this.#checked(asked, address, bytes);
       } catch (error) {
         this.#answeredWithout(asked, first);
         throw error;
@@ -489,28 +493,33 @@ export class Images {
     );
   }
 
-  /** `bytes` as an image Lo serves, by their header alone, or an error saying why not. */
-  #checked(address: URL, bytes: Uint8Array<ArrayBuffer>): LoadedImage {
+  /** `bytes` as an image Lo serves for `asked`, or an error saying why not. */
+  #checked(asked: ImageAsked, address: URL, bytes: Uint8Array<ArrayBuffer>): LoadedImage {
+    const refused = (why: string) => new ImageError('unsafe', `${address.host} served ${why}`);
+    // An avatar is always pixels.
+    if (asked.kind === 'post' && isSvg(bytes)) {
+      const made = redraw(bytes, (held) => this.#pixels(held));
+      if ('why' in made) throw refused(`an SVG that ${made.why}`);
+      const contentType = CONTENT_TYPES.svg;
+      return { type: 'svg', contentType, bytes: new Uint8Array(Buffer.from(made.svg)) };
+    }
+    const pixels = this.#pixels(bytes);
+    if (typeof pixels === 'string') throw refused(pixels);
+    return { type: pixels.type, contentType: pixels.contentType, bytes };
+  }
+
+  /** What `bytes` are by their header alone, or what stops Lo from serving them. */
+  #pixels(bytes: Uint8Array): (Pixels & { type: ImageType }) | string {
     const type = imageType(bytes);
-    if (type === undefined) {
-      throw new ImageError(
-        'unsafe',
-        `${address.host} served something other than a PNG, JPEG, GIF or WebP image`,
-      );
-    }
+    if (type === undefined) return 'something other than a PNG, JPEG, GIF, WebP or SVG image';
     const header = imageHeader(type, bytes, true);
-    if (header.kind !== 'size') {
-      throw new ImageError('unsafe', `${address.host} served an image whose header is damaged`);
-    }
+    if (header.kind !== 'size') return 'an image whose header is damaged';
     const { width, height } = header;
     const { side, pixels } = this.#limits;
     if (width > side || height > side || width * height > pixels) {
-      throw new ImageError(
-        'unsafe',
-        `${address.host} served an image of ${width} by ${height} pixels, past ${side} a side or ${pixels / 1_000_000} megapixels`,
-      );
+      return `an image of ${width} by ${height} pixels, past ${side} a side or ${pixels / 1_000_000} megapixels`;
     }
-    return { type, contentType: CONTENT_TYPES[type], bytes };
+    return { type, contentType: CONTENT_TYPES[type], count: width * height };
   }
 }
 

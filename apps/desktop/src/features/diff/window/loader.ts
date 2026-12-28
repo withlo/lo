@@ -17,8 +17,8 @@ import type {
   DiffState,
   FileText,
   FileVersions,
+  Listed,
   Source,
-  TextsAsked,
 } from '../contract.ts';
 import {
   HIGHLIGHTS_PER_JOB,
@@ -36,7 +36,7 @@ import { tooLargeReason } from './whole.ts';
 
 /** What the loader asks main and the background process for. */
 export interface LoaderWork {
-  texts(input: TextsAsked): Promise<FileText[]>;
+  texts(input: Listed & { files: number[] }): Promise<FileText[]>;
   /** The background process's jobs, each stopped once `signal` aborts. */
   files(
     input: { files: FileJob[]; whitespace: boolean; highlight: boolean; budget: number },
@@ -106,10 +106,15 @@ export interface Ready {
   /** The commit a stack's layer is compared with, when it's that. */
   readonly compareFrom: string | null;
   /**
-   * How many times the same comparison has started elsewhere, as its base branch changed and the
-   * reader asked for where it starts now.
+   * Where its files' changes start, whose lines their older side's are, once the local copy has
+   * said, as with those of its files that take the place of GitHub's: none for GitHub's.
    */
-  readonly restarts: number;
+  readonly start: string | null;
+  /**
+   * Where they started as the files were first ready to draw, which another start draws anew: none
+   * for GitHub's files, and so none for the local copy's that take their place.
+   */
+  readonly first: string | null;
   readonly from: Source;
   readonly entries: readonly Entry[];
   /** Whether GitHub listed only some of the files, as main said when they started loading. */
@@ -135,8 +140,6 @@ export interface Snapshot {
   readonly progress: { readonly done: number; readonly of: number };
   /** Whether changes to whitespace alone show. */
   readonly whitespace: boolean;
-  /** As {@link Ready.restarts}, of what main last said. */
-  readonly restarts: number;
 }
 
 /** The most text one batch asks for, as main's sizes say. */
@@ -164,22 +167,8 @@ export function keyOf(versions: FileVersions): string {
   return fileKey(versions.path);
 }
 
-/**
- * What a diff is of: one head, in one comparison, from one start, with one set of files shown from
- * where the reader left off, from one source.
- */
-interface Of {
-  readonly at: string;
-  readonly comparison: string | null;
-  readonly compareFrom: string | null;
-  /** The commit its files' changes start from, once the local copy has worked it out. */
-  readonly start: string | null;
-  readonly since: string | null;
-  readonly from: Source;
-}
-
-/** What's being loaded. */
-interface Run extends Of {
+/** What's being loaded: one list of files, as {@link Listed} names it. */
+interface Run extends Readonly<Listed> {
   readonly entries: readonly Entry[];
   readonly partial: boolean;
   readonly uncompared: boolean;
@@ -202,9 +191,9 @@ interface Run extends Of {
   moved: boolean;
 }
 
-/** A run of `entries`, the files of the diff of `of`, loading `shown`'s lines too, or only `only`'s. */
+/** A run of `entries`, the files of `listed`, loading `shown`'s lines too, or only `only`'s. */
 function runOf(
-  of: Of,
+  listed: Listed,
   entries: readonly Entry[],
   listing: Pick<Ready, 'partial' | 'uncompared'>,
   shown: ReadonlySet<string>,
@@ -212,7 +201,7 @@ function runOf(
 ): Run {
   const controller = new AbortController();
   return {
-    ...of,
+    ...listed,
     entries,
     partial: listing.partial,
     uncompared: listing.uncompared,
@@ -225,6 +214,27 @@ function runOf(
       return controller.signal.aborted;
     },
   };
+}
+
+/** The list of files main last said, if it has one. */
+function listedIn(state: DiffState): Listed | undefined {
+  const { at, comparison, compareFrom, start, since, from } = state;
+  if (at === null || from === null) return undefined;
+  return { at, comparison, compareFrom, start, since, from };
+}
+
+/**
+ * Whether `next` is of the same diff as `run`'s files, which its files then replace where they're
+ * drawn. The local copy's files are of the diff GitHub's stood in for, since GitHub doesn't say
+ * where they start; another start is another diff, as another head is.
+ */
+function followsOn(run: Run, next: Listed): boolean {
+  return (
+    run.at === next.at &&
+    run.comparison === next.comparison &&
+    run.compareFrom === next.compareFrom &&
+    (run.start === next.start || run.from === 'github')
+  );
 }
 
 /** What was ready before the loader started on what's next, and what it had worked out of it. */
@@ -246,7 +256,6 @@ export class Loader {
   /** Files whose lines couldn't be read, and why. */
   readonly #failed = new Map<string, ReadFailure>();
   #moves: readonly Moved[] = [];
-  #restarts = 0;
   #whitespace = true;
   /** Whether the view has said whether to show whitespace, which loading waits for. */
   #whitespaceKnown = false;
@@ -258,7 +267,6 @@ export class Loader {
     held: undefined,
     progress: { done: 0, of: 0 },
     whitespace: true,
-    restarts: 0,
   };
 
   constructor(work: LoaderWork, ids = new FileIds()) {
@@ -328,19 +336,10 @@ export class Loader {
   /** Takes what main says of the diff. */
   take(state: DiffState): void {
     this.#state = state;
-    const { at, comparison, compareFrom, start } = state;
-    const run = this.#run;
-    if (
-      at === null ||
-      run?.at !== at ||
-      run.comparison !== comparison ||
-      run.compareFrom !== compareFrom
-    ) {
-      this.#reset();
-    } else if (run.start !== null && start !== null && run.start !== start) {
-      this.#restarts += 1;
-      this.#reset();
-    }
+    // With no files listed yet, whatever was is another diff's: main starts a head's again when its
+    // changes start elsewhere than they did.
+    const listed = listedIn(state);
+    if (!listed || !this.#run || !followsOn(this.#run, listed)) this.#reset();
     this.#startIfDue();
     this.#changed();
   }
@@ -349,22 +348,18 @@ export class Loader {
   #startIfDue(): void {
     const state = this.#state;
     if (!state || !this.#whitespaceKnown) return;
-    const { at, comparison, compareFrom, start, since, from, files, partial, uncompared } = state;
-    if (at === null || from === null || files === null) return;
+    const { files, partial, uncompared } = state;
+    const listed = listedIn(state);
+    if (!listed || files === null) return;
     const run = this.#run;
-    if (
-      run?.from !== from ||
-      run.at !== at ||
-      run.comparison !== comparison ||
-      run.compareFrom !== compareFrom ||
-      run.since !== since
-    ) {
-      this.#start({ at, comparison, compareFrom, start, since, from }, files, {
-        partial,
-        // Main keeps saying GitHub couldn't compare it once the local copy's files replace GitHub's.
-        uncompared: uncompared && from === 'github',
-      });
+    if (run && run.from === listed.from && run.since === listed.since && followsOn(run, listed)) {
+      return;
     }
+    this.#start(listed, files, {
+      partial,
+      // Main keeps saying GitHub couldn't compare it once the local copy's files replace GitHub's.
+      uncompared: uncompared && listed.from === 'github',
+    });
   }
 
   /** Shows or hides changes to whitespace alone, diffing the files from the local copy again. */
@@ -458,18 +453,18 @@ export class Loader {
   }
 
   #start(
-    of: Of,
+    listed: Listed,
     files: readonly FileVersions[],
     listing: Pick<Ready, 'partial' | 'uncompared'>,
   ): void {
-    const { at, comparison, compareFrom, from } = of;
+    const { at, comparison, compareFrom, from } = listed;
     const previous = this.#run;
     previous?.controller.abort();
-    const listed = files.map((versions, place) => {
+    const all = files.map((versions, place) => {
       const key = keyOf(versions);
       return { place, versions, key, id: this.ids.of(key) };
     });
-    const entries = from === 'github' ? this.#bounded(listed) : listed;
+    const entries = from === 'github' ? this.#bounded(all) : all;
     const ready = this.#ready;
     // The view drawn from GitHub's files takes the local copy's in place when they're the same
     // files, however each starts out now: the view changes that where the reader isn't looking.
@@ -492,12 +487,11 @@ export class Loader {
       inPlace && previous?.done === true && previous.from === from && previous.at === at
         ? changedEntries(previous.entries, entries)
         : undefined;
-    const run = runOf(of, entries, listing, shown, only);
+    const run = runOf(listed, entries, listing, shown, only);
     this.#run = run;
     this.#failed.clear();
     if (inPlace) {
-      const restarts = this.#restarts;
-      this.#ready = { at, comparison, compareFrom, restarts, from, entries, ...listing };
+      this.#ready = { ...ready, start: listed.start, from, entries, ...listing };
       this.#before = undefined;
     }
     void this.#load(run).catch((error: unknown) => {
@@ -595,13 +589,6 @@ export class Loader {
     );
   }
 
-  /** Asks main for the texts of `run`'s files `entries`. */
-  #texts(run: Run, entries: readonly Entry[]): Promise<FileText[]> {
-    const { at, comparison, compareFrom, start, since, from } = run;
-    const files = entries.map((entry) => entry.place);
-    return this.#work.texts({ at, comparison, compareFrom, start, since, from, files });
-  }
-
   /** Asks for a batch's texts, then diffs and highlights them, and keeps and gives what came. */
   async #batch(
     run: Run,
@@ -649,6 +636,13 @@ export class Loader {
     }
     this.#readyIfDone(run);
     this.#changed();
+  }
+
+  /** The texts of `batch`, files of `run`, by their places in the list it's of. */
+  #texts(run: Run, batch: readonly Entry[]): Promise<FileText[]> {
+    const { at, comparison, compareFrom, start, since, from } = run;
+    const files = batch.map((entry) => entry.place);
+    return this.#work.texts({ at, comparison, compareFrom, start, since, from, files });
   }
 
   /** Keeps and gives what a job worked out of `jobs`' files, or says which it couldn't. */
@@ -710,7 +704,8 @@ export class Loader {
         at: run.at,
         comparison: run.comparison,
         compareFrom: run.compareFrom,
-        restarts: this.#restarts,
+        start: run.start,
+        first: run.start,
         from: run.from,
         entries: run.entries,
         partial: run.partial,
@@ -858,7 +853,6 @@ export class Loader {
       held: this.#before?.ready,
       progress: { done, of: counted.length },
       whitespace: this.#whitespace,
-      restarts: this.#restarts,
     };
     const before = this.#snapshot;
     if (

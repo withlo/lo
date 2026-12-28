@@ -596,15 +596,30 @@ export function draw(options: DrawOptions): Drawing {
     hints = next;
     view.setMarks([...explained, ...hints]);
   };
+  const drawnAs = loader.snapshot().ready;
+  let startsAt = drawnAs?.start ?? null;
+  /**
+   * The commit its older side's lines are of, once that's known: the local copy's files say, as they
+   * take the place of GitHub's. What the loader has ready next isn't this diff's, nor where it starts.
+   */
+  const startNow = (): string | null => {
+    const { ready } = loader.snapshot();
+    const same =
+      ready?.at === at &&
+      ready.comparison === comparison &&
+      ready.compareFrom === compareFrom &&
+      ready.first === drawnAs?.first;
+    if (same) startsAt = ready.start;
+    return startsAt;
+  };
   // The review threads under the lines, placed as the threader says for what each column shows, and
   // drawn by it, now and each time they change. The headers count what each file's hold.
   const threaded = (): DrawnDiff => {
-    const { state, ready } = loader.snapshot();
-    // The local copy's files, which say where their changes start, may be on their way to replace
-    // GitHub's, which are drawn until then: a file on screen longer than the others.
-    const all = [...shownAs.values()].every(({ from }) => from === state?.from);
-    const start = state && state.from === ready?.from && all ? state.start : null;
-    return { at, comparison, compareFrom, start, files: threadFiles(latest) };
+    const start = startNow();
+    // A file may show GitHub's lines still, longer than the others while it's on screen, though the
+    // local copy's have come: where those start isn't known.
+    const all = [...shownAs.values()].every(({ from }) => from === 'local');
+    return { at, comparison, compareFrom, start: all ? start : null, files: threadFiles(latest) };
   };
   const toggle = (thread: string) => view.openThread(thread, 'toggle');
   let rendering:
@@ -729,6 +744,7 @@ export function draw(options: DrawOptions): Drawing {
       parent.removeEventListener('scroll', scrolled, { capture: true });
       clearTimeout(still);
     },
+    loader.subscribe(startNow),
     keys.subscribe(() => view.setVimKeys(keys.vimKeys())),
     onExplained(tab.id, explain),
     onThreads(tab.id, () => showThreads()),

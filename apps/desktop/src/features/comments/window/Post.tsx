@@ -238,7 +238,7 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
             className="lo-prose lo-prose--comment read-comment"
           />
         ) : (
-          <p className="whitespace-pre-wrap">{shown}</p>
+          <p className="wrap-anywhere whitespace-pre-wrap">{shown}</p>
         )}
       </Swap>
     </div>

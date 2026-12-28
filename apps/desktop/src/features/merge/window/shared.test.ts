@@ -35,6 +35,7 @@ function state(change: Partial<MergeState> = {}): MergeState {
     stale: null,
     stall: null,
     off: null,
+    place: { kind: 'alone' },
     ...change,
   };
 }

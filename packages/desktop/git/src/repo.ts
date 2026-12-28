@@ -341,10 +341,15 @@ export class Repo {
   /**
    * Makes sure every head in `heads` is in the clone and pins each as one of pull request
    * `number`'s revisions. Those the clone lacks are fetched by ID in one fetch. Returns the ones
-   * GitHub no longer has, which are left out and remembered, so they're never asked for again.
+   * GitHub no longer has, which are left out and remembered, so they're never asked for again. With
+   * every one pinned already, it waits for nothing else on the clone.
    */
   async fetchCommits(number: number, heads: readonly Oid[]): Promise<Oid[]> {
     checkNumber(number);
+    if (!this.offline) {
+      const pinned = await this.#refs(pullRef(number, 'revs/'));
+      if (heads.every((head) => pinned.includes(head))) return [];
+    }
     return this.#locked(`fetching pull request #${number}’s revisions`, () =>
       this.#fetchPinned(number, heads, 'revisions'),
     );
@@ -357,9 +362,14 @@ export class Repo {
    */
   async fetchRevisionBases(number: number, tips: readonly Oid[]): Promise<Oid[]> {
     checkNumber(number);
+    const prefix = pullRef(number, 'revision-bases/');
+    if (!this.offline) {
+      const pinned = await this.#refs(prefix);
+      const kept = pinned.every((oid) => tips.includes(oid));
+      if (kept && tips.every((tip) => pinned.includes(tip))) return [];
+    }
     return this.#locked(`fetching the bases of pull request #${number}’s revisions`, async () => {
       const lost = await this.#fetchPinned(number, tips, 'revisionBases');
-      const prefix = pullRef(number, 'revision-bases/');
       const pinned = await this.#refs(prefix);
       const stale = pinned.filter((oid) => !tips.includes(oid));
       if (stale.length > 0) {
@@ -455,7 +465,8 @@ export class Repo {
    * Downloads the objects in `oids` the clone lacks, such as the files a diff shows, by ID:
    * {@link OBJECTS_PER_FETCH} at a time, one fetch each, each stopped once it brings more than
    * `maxBytes`, or once `signal` aborts. Each fetch tells `received` how many bytes it brought,
-   * stopped or not, as its byte cap counts them. Returns the ones still missing.
+   * stopped or not, as its byte cap counts them. Returns the ones still missing. With none missing,
+   * it waits for nothing else on the clone.
    */
   async download(
     oids: readonly Oid[],
@@ -467,10 +478,13 @@ export class Repo {
     } = {},
   ): Promise<Oid[]> {
     const { maxBytes, signal, received } = options;
+    const lacking = await this.missingObjects(unique(oids));
+    if (lacking.length === 0) return [];
     return this.#locked(
       `downloading ${what}`,
       async () => {
-        const missing = await this.missingObjects([...new Set(oids)]);
+        // Whatever held the lock may have brought some of them, or all.
+        const missing = await this.missingObjects(lacking);
         for (let at = 0; at < missing.length; at += OBJECTS_PER_FETCH) {
           const batch = missing.slice(at, at + OBJECTS_PER_FETCH);
           await this.#fetch(what, [], { objects: batch, maxBytes, signal, received });

@@ -83,7 +83,7 @@ export default defineFeature(contract, {
   uses: [tabs, github, settings, comparisons],
   handlers: {
     versions: ({ id }) => diffs.get(id)?.state(),
-    texts: ({ id, ...asked }) => diffOf(id).texts(asked),
+    texts: ({ id, files, ...listed }) => diffOf(id).texts(listed, files),
     whole: ({ id, at, version, path, large }) => diffOf(id).whole(at, version, path, large),
     drawn({ id, at, compareFrom }) {
       diffOf(id).drawn(at, compareFrom);

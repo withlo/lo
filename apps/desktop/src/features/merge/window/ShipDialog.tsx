@@ -10,11 +10,10 @@ import { Callout, Dialog, LogoMotion, Problem, Steps, type DialogState } from '@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
-import { usePull, useTabState, withoutBidi } from '../../tab/window/shared.ts';
+import { usePull, withoutBidi } from '../../tab/window/shared.ts';
 import type { ShipPlan } from '../contract.ts';
 import { withBranch } from './chips.tsx';
 import { askAgain, checking, jobsByKey, newerLabel, newerOf } from './merging.ts';
-import { shapes } from './placing.ts';
 import {
   checkApproval,
   confirmShip,
@@ -37,7 +36,7 @@ import {
   type End,
   type StepWords,
 } from './shipWords.ts';
-import { merging, shipping, statuses, type ShipDialog as Dialogue } from './store.ts';
+import { merging, placeIn, shipping, statuses, type ShipDialog as Dialogue } from './store.ts';
 import { confirmLabel, detailsOf, refusalText } from './words.ts';
 
 /** The dialog's main button, as it is now. */
@@ -395,20 +394,20 @@ const REPLAN_AFTER = 30_000;
 
 /**
  * While main is still finding out where the merge after approving in `dialog` would go, as while
- * it looks up a stack's branches, asks it again whenever view `id`'s stack changes, and after a
- * while if it doesn't.
+ * it looks up a stack's branches, asks it again whenever view `id`'s status says that anew, and
+ * after a while if it doesn't.
  */
 function useReplan(dialog: Dialogue | undefined, id: string): void {
   const waiting = stillFinding(dialog);
-  const shape = useTabState(shapes, id);
+  const place = useStore(statuses, (all) => placeIn(id, all));
   useEffect(() => {
     if (!waiting) return undefined;
     const timer = setTimeout(shipAgain, REPLAN_AFTER);
     return () => clearTimeout(timer);
   }, [waiting, dialog]);
-  const last = useRef(shape);
+  const last = useRef(place);
   useEffect(() => {
-    if (waiting && last.current !== shape) shipAgain();
-    last.current = shape;
-  }, [waiting, shape]);
+    if (waiting && last.current !== place) shipAgain();
+    last.current = place;
+  }, [waiting, place]);
 }
