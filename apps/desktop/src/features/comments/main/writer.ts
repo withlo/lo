@@ -605,8 +605,10 @@ export class Writer {
     const kept = at === place ? old : (drafts.get(login, pull, at)?.old ?? null);
     const block =
       home && kept && at !== place && at.kind === 'thread' ? homeOn(home, at, kept) : home;
+    const begun = text.trim() !== '' && drafts.get(login, pull, at) === undefined;
     if (drafts.save(login, pull, at, text, block, kept, waits)) this.#changed({ login, pull });
     this.#toItsLines(id, at, kept);
+    if (begun) this.#toLatest(id, at);
   }
 
   /**
@@ -626,6 +628,18 @@ export class Writer {
     if (!onOldSide(place) || !old || old.unsure) return;
     const now = this.#options.landing?.oldSide(id, place.commit);
     if (now && !sameOldSide(now, old)) this.#lookIn(id);
+  }
+
+  /**
+   * Has the draft just begun at `place` in view `id` go where those written there before it went, where
+   * it's on a revision the view shows no more: the window had that one on screen still, as while the
+   * push the reader loaded is on its way.
+   */
+  #toLatest(id: string, place: DraftPlaceRow): void {
+    const { landing } = this.#options;
+    if (place.kind !== 'thread' || !landing) return;
+    if (this.#options.view(id)?.shown === place.commit || landing.oldSide(id, place.commit)) return;
+    this.#lookIn(id);
   }
 
   /** Looks again where view `id`'s drafts go. */

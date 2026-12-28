@@ -139,8 +139,8 @@ export interface Snapshot {
   readonly state: DiffState | undefined;
   readonly ready: Ready | undefined;
   /**
-   * What was ready before the loader started on what's next, until that's ready: the view drawn of
-   * it stays, held, meanwhile, on {@link Loader.held}.
+   * What was ready before the loader started on what's next, until that's drawn: the view drawn of it
+   * stays, held, meanwhile, on {@link Loader.held}.
    */
   readonly held: Ready | undefined;
   /** How many of the files that show their lines have them, of how many. */
@@ -284,9 +284,9 @@ export class Loader {
 
   /**
    * What was ready before the loader started on what's next, as a loader of its own that loads
-   * nothing and has what was worked out of it: for its view, which stays on screen, held, while the
-   * next loads, and is drawn again of it as its tab comes back on screen meanwhile. Nothing once the
-   * next is ready.
+   * nothing and has what was worked out of it: for its view, which stays on screen, held, until the
+   * next takes its place, and is drawn again of it as its tab comes back on screen meanwhile. Nothing
+   * once the next is drawn, or is ready with no view drawn of what was.
    */
   held(): Loader | undefined {
     return this.#before?.copy;
@@ -368,6 +368,10 @@ export class Loader {
    */
   attach(sink: Sink): () => void {
     this.#sink = sink;
+    if (this.#before && this.#ready) {
+      this.#before = undefined;
+      this.#changed();
+    }
     return () => {
       if (this.#sink === sink) this.#sink = undefined;
     };
@@ -483,9 +487,11 @@ export class Loader {
   #reset(): void {
     this.#run?.controller.abort();
     this.#run = undefined;
-    // What was ready is kept until what's next is, for its view to stay; what was kept of an
+    // What was ready is kept until what's next is drawn, for its view to stay; what was kept of an
     // earlier one that never gave way stays.
-    if (this.#ready) this.#before = { ready: this.#ready, copy: this.#copyOf(this.#ready) };
+    if (this.#ready && !this.#before) {
+      this.#before = { ready: this.#ready, copy: this.#copyOf(this.#ready) };
+    }
     this.#ready = undefined;
     this.#shown.clear();
     this.#failed.clear();
@@ -541,7 +547,6 @@ export class Loader {
     this.#failed.clear();
     if (inPlace) {
       this.#ready = { ...ready, start: listed.start, from, entries, ...listing };
-      this.#before = undefined;
     }
     void this.#load(run).catch((error: unknown) => {
       if (!run.stopped) this.#work.log('Lo couldn’t load the diff:', error);
@@ -580,7 +585,8 @@ export class Loader {
         partial: run.partial,
         uncompared: run.uncompared,
       };
-      this.#before = undefined;
+      // The view on screen, drawn of what was, may stay a while yet, as for a comment written in it.
+      if (this.#before && !this.#sink && !this.#before.copy.#sink) this.#before = undefined;
       this.#findsMoves = left.length > 0;
       this.#changed();
       if (left.length === 0) return this.#highlight(run);

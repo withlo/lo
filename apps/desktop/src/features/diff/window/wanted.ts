@@ -31,6 +31,20 @@ export type Wanted =
 /** What each tab's diff waits to show, and what stops it waiting. */
 const wanted = new Map<string, { readonly wanted: Wanted; readonly stop: () => void }>();
 
+/** What hears of a tab's diff that has something to wait for. */
+const listeners = new Set<(tab: string) => void>();
+
+/**
+ * Calls `listener` with a tab's id as its diff is to wait to show something: the diff that has it may be
+ * ready, and wait to take the place of the one on screen. Returns a function that stops it.
+ */
+export function onWanted(listener: (tab: string) => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 /** Names a diff drawn of the head `at`, comparing what `comparison` names, or the whole pull request. */
 export function drawnName(
   at: string | null | undefined,
@@ -49,6 +63,7 @@ function want(tab: string, what: Wanted): void {
   wanted.set(tab, { wanted: what, stop });
   // Not the key or click that asked for it: the window has heard that already.
   for (const type of INPUT) window.addEventListener(type, stop, true);
+  for (const listener of listeners) listener(tab);
 }
 
 /**

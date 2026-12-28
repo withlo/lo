@@ -70,6 +70,8 @@ export interface Threader {
   threadsIn(tab: string, drawn: DrawnDiff): DiffThreads;
   /** The path of the file thread `thread` of tab `tab`'s diff is on, if it has the thread. */
   pathOf?(tab: string, thread: string): string | undefined;
+  /** Whether tab `tab`'s diff, as last drawn, has thread `thread`. */
+  has?(tab: string, thread: string): boolean;
   /** The path of the file whose lines a comment box asked for in tab `tab`'s diff waits for, if any. */
   sought?(tab: string): string | undefined;
   /**

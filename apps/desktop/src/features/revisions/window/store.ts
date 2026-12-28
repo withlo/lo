@@ -26,6 +26,14 @@ export interface Drawn {
  */
 export const drawn = tabState<Drawn | undefined>(() => undefined);
 
+/**
+ * What the comparisons of revisions each tab's diff last drew compare, by their keys, newest first: as
+ * main said it when each was first drawn, since it may be on another as one is shown again.
+ */
+export const compares = tabState<readonly { readonly key: string; readonly compared: Compared }[]>(
+  () => [],
+);
+
 /** The revision picker of a tab: closed, or open with the row the keyboard is on and the ends. */
 export type Picker =
   | { readonly open: false }

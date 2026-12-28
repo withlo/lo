@@ -10,11 +10,20 @@ import type * as RevisionsShared from '../../revisions/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { Changed, TreeState } from '../contract.ts';
-import { closeRow, markViewed, move, openRow, setAll, show, showable } from './actions.ts';
+import {
+  closeRow,
+  markable,
+  markViewed,
+  move,
+  openRow,
+  setAll,
+  show,
+  showable,
+} from './actions.ts';
 import { Files } from './Files.tsx';
 import feature from './index.ts';
 import { fileOrder, followFile, holdTree, onShowFile } from './shared.ts';
-import { choices, focus, onScreen, showState, shown, states } from './store.ts';
+import { choices, focus, onScreen, setOpen, showState, shown, states } from './store.ts';
 
 // The tab on screen, for the keys that act on it; the tab feature isn't loaded.
 const screen = vi.hoisted(() => ({ tab: undefined as unknown }));
@@ -189,20 +198,29 @@ describe('the files panel', () => {
     expect(row('src')?.textContent).toContain('4');
   });
 
-  it('holds the rows it drew, taking no input, while the diff holds its view, and changes with it', () => {
-    const { container, row } = render();
+  it('goes on with the files it listed while the diff holds its view, its keys and marks too, and changes with it', () => {
+    const { container, row, onRow } = render();
     const tree = () => container.querySelector('[role="tree"]');
     act(() => holdTree(TAB.id, true));
-    onTestFinished(() => holdTree(TAB.id, false));
+    onTestFinished(() => act(() => holdTree(TAB.id, false)));
     // The next comparison is still being worked out: main lists no changes yet.
     act(() => showState({ ...LOCAL, changes: null, compared: null }));
-    expect(tree()?.hasAttribute('inert')).toBe(true);
+    expect(tree()?.hasAttribute('inert')).toBe(false);
     expect(tree()?.getAttribute('aria-busy')).toBe('true');
     expect(row('src/parser.ts')?.textContent).toContain('R');
-    expect(row('src')?.getAttribute('aria-expanded')).toBe('true');
+    expect(fileOrder(TAB.id)).toContain('src/parser.ts');
+    // A folder closes, a row is clicked and `e` marks it, as with nothing on its way.
+    act(() => setOpen(TAB.id, 'src', false));
+    expect(row('src/parser.ts')).toBeNull();
+    act(() => setOpen(TAB.id, 'src', true));
+    act(() => {
+      row('src/parser.ts')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(onRow).toHaveBeenLastCalledWith(TAB.id, 'src/parser.ts', false);
+    expect(markable(TAB.id, 'src/parser.ts')).toBe(true);
     act(() => showState({ ...LOCAL, compared: [change('src/parser.ts', 'modified')] }));
+    expect(row('src/parser.ts')?.hasAttribute('data-hit')).toBe(false);
     act(() => holdTree(TAB.id, false));
-    expect(tree()?.hasAttribute('inert')).toBe(false);
     expect(tree()?.hasAttribute('aria-busy')).toBe(false);
     expect(row('src/parser.ts')?.getAttribute('data-hit')).not.toBeNull();
   });

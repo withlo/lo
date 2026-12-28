@@ -7,28 +7,44 @@
 // files, is a new view, which puts the cursor's line back where it was on the page, or else what
 // was at the top of the screen; a newer push's, on the lines they're on in it (`carried.ts`).
 // What's drawn stays while the next view's first files load, or while main waits for what they
-// need, marked as at work in the diff bar and taking no input, with the bar's line and the tree
-// held with it; a tab that comes back on screen meanwhile draws it again, from what the loader kept
-// of it. The next is drawn in a layer of its own over it, unseen until its editors have laid it
-// out, and then takes its place in one Swap, in the frame the bar's line and the tree change in: no
-// frame shows the box empty. A view is drawn before the frame it's first seen in, so a tab coming
-// back on screen shows its code at once.
+// need, marked as at work in the diff bar, with the bar's line and the tree held with it: it goes on
+// from what the loader kept of it, taking every key, click and scroll as it did, and a tab that comes
+// back on screen meanwhile draws it again. The next is drawn in a layer of its own over it, unseen
+// until its editors have laid it out, and then takes its place in one Swap, in the frame the bar's
+// line and the tree change in: no frame shows the box empty. It takes over all at once as it's drawn:
+// where the reader is by then, the comment boxes open, as they are, and focus, so a key acts once, on
+// one of the two, and an open box loses no letter. It waits for the lines of the files the reader is
+// at, and for a comment being written on lines it doesn't have, until that's sent or closed or the
+// reader asks for it, as `⌘R` does, or for something only it has, as a thread: the bar says so. A view is drawn before the frame it's first seen
+// in, so a tab coming back on screen shows its code at once.
 // What arrives after it's drawn goes into the view in place (`drawing.ts`). The tree follows the
 // file on screen, and asks the diff to show the files it picks. Under it, once every file it shows is
 // viewed, a line says so, with what's next (`AllViewed.tsx`).
 
 import {
+  Button,
   EmptyState,
   Glyphs,
   HintButton,
+  LOADING_DELAY_MS,
   Problem,
   Spinner,
   motionReduced,
   swapIn,
+  useControl,
   whenSettled,
 } from '@lo/ui';
 import type { Target } from '@lo/ui/commands';
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { flushSync } from 'react-dom';
 
 import { Slot } from '../../../window/slots.tsx';
@@ -42,42 +58,71 @@ import {
 import { useSetting } from '../../settings/window/shared.ts';
 import {
   MiddlePlaceholder,
+  onRefresh,
   tabState,
   useBeside,
   usePull,
   useSides,
   type PullTab,
 } from '../../tab/window/shared.ts';
-import { holdTree, orderIn, useOrderMode } from '../../tree/window/shared.ts';
-import type { DiffProblem } from '../contract.ts';
+import { holdTree, orderIn, type OrderMode, useOrderMode } from '../../tree/window/shared.ts';
+import type { DiffProblem, DiffState } from '../contract.ts';
 import { AllViewed } from './AllViewed.tsx';
 import { whitespace as whitespaceSetting } from '../settings.ts';
 import { carried } from './carried.ts';
-import { draw, type DrawOptions, type Drawing, type Place } from './drawing.ts';
+import { diffOf, draw, type DrawOptions, type Drawing, type Place } from './drawing.ts';
 import { drawsView, inOrder, keepsBox, keptOrder, type KeptOrder, viewKey } from './files.ts';
+import type { FileIds } from './ids.ts';
 import { type DiffPlace, places } from './kept.ts';
 import { shownLayout } from './layout.ts';
-import { type Entry, problemSays, type Ready, type Snapshot } from './loader.ts';
+import { type Entry, type Loader, problemSays, type Ready, type Snapshot } from './loader.ts';
 import { main } from './main.ts';
 import { usePage } from './page.ts';
 import { placesFor } from './places.ts';
 import { notes } from './shared.ts';
 import { drawnFor, loaderOf, onDrawn, revealWaiting, useSnapshot } from './tabs.ts';
 import { useSaysWaiting, useThreadsSettled } from './settled.ts';
-import { threader } from './threads.ts';
-import { wantedIn } from './wanted.ts';
+import { type DrawnDiff, onBoxes, threader } from './threads.ts';
+import { drawnName, onWanted, wantedIn } from './wanted.ts';
 import { DIFF_VIEW } from './whole.ts';
 
-/** The order each tab's diff is drawn in. */
-const orders = tabState<KeptOrder | undefined>(() => undefined);
+/** The orders each tab's diffs are drawn in, newest first: the next one's, and that on screen. */
+const orders = tabState<readonly KeptOrder[]>(() => []);
 
 /** What `ready` compares, as {@link DiffPlace.compares} has it. */
-function comparisonOf(ready: Compared): string {
+function comparisonOf(ready: Ready): string {
   return ready.comparison ?? `head:${ready.at}:${ready.first ?? ''}:${ready.compareFrom ?? ''}`;
 }
 
-/** What names the files drawn: the head, or the revisions compared, and where they start. */
-type Compared = Pick<Ready, 'at' | 'comparison' | 'compareFrom' | 'first'>;
+/** Files ready to draw, as a view of them draws them. */
+interface Listed {
+  readonly ready: Ready;
+  /** In the order they're drawn in. */
+  readonly entries: readonly Entry[];
+  /** What makes a view of them a new one. */
+  readonly key: string;
+  /** What they compare, as {@link DiffPlace.compares} has it. */
+  readonly compares: string;
+}
+
+/**
+ * The files `ready` of tab `tab` as they're drawn, in the panel's order in `mode`, worked out from the
+ * files themselves as the panel works it out from its own, which it has a while after. That stays
+ * until the reader orders the files another way.
+ */
+function listedIn(tab: string, ready: Ready, mode: OrderMode, ids: FileIds): Listed {
+  const compares = comparisonOf(ready);
+  const kept = orders.get(tab);
+  const was = kept.find((each) => each.at === compares);
+  const now = keptOrder(was, compares, ready.entries, mode, (changes) => orderIn(changes, mode));
+  if (now !== was) {
+    orders.set(tab, [now, ...kept.filter((each) => each.at !== compares)].slice(0, 2));
+  }
+  const entries = inOrder(ready.entries, now.order, (key) => ids.find(key));
+  const { at, comparison, compareFrom, first } = ready;
+  const files = `${at}|${comparison ?? ''}|${compareFrom ?? ''}|${first ?? ''}`;
+  return { ready, entries, key: viewKey(files, entries), compares };
+}
 
 /**
  * What `comparison`, as {@link comparisonOf} has it, compares the whole pull request with: its base
@@ -104,7 +149,8 @@ function fileAt(path: string | undefined, entries: readonly Entry[]): string | u
 /**
  * The files of `entries` the reader comes to in tab `tab`'s diff, the one at the top of the screen
  * first: that of a thread, a place or a comment box asked for, and, unless the view that shows them
- * is `drawn`, where they are, or were as it went from the screen.
+ * is `drawn`, where they are, or were as it went from the screen, and those of the comment boxes open
+ * in it, which open in the next as it's drawn.
  */
 function comesTo(tab: string, entries: readonly Entry[], drawn: boolean): string[] {
   const wanted = wantedIn(tab);
@@ -121,9 +167,43 @@ function comesTo(tab: string, entries: readonly Entry[], drawn: boolean): string
       ? { viewport: view.viewport(), cursor: view.keyState().target }
       : places.get(tab)?.place;
     files.push(fileOf(place?.viewport.at), fileOf(place?.cursor));
+    for (const path of threader()?.written?.(tab) ?? []) files.push(fileAt(path, entries));
   }
   return files.filter((file) => file !== undefined);
 }
+
+/**
+ * What tab `tab`'s next diff, whose files `next` are ready in `loader`, waits for before it takes the
+ * place of the one on screen: `lines`, those of a file the reader is at, on their way, or `comment`,
+ * one being written on lines it doesn't have, unless the reader asked for something only the next has,
+ * which would wait for the comment as that waits for them. With no `next`, there's none to draw, as
+ * where it can't be read, and the comment holds what says so.
+ */
+function waitsFor(
+  tab: string,
+  loader: Loader,
+  next: Listed | undefined,
+): 'lines' | 'comment' | undefined {
+  const drawn = next ? diffOf(next.ready, next.entries, loader) : NOTHING;
+  const comment = !(next && askedOfNext(tab, loader)) && threader()?.keeps?.(tab, drawn);
+  if (comment) return 'comment';
+  const at = next ? comesTo(tab, next.entries, false) : [];
+  return at.some((file) => loader.awaits(file)) ? 'lines' : undefined;
+}
+
+/**
+ * Whether the reader asked for something in tab `tab` that the diff on screen, as `loader` kept it,
+ * doesn't have: a thread, or a place in another comparison, which the next is to show.
+ */
+function askedOfNext(tab: string, loader: Loader): boolean {
+  const wanted = wantedIn(tab);
+  if (wanted?.kind === 'thread') return threader()?.has?.(tab, wanted.thread) !== true;
+  const { held } = loader.snapshot();
+  return held !== undefined && wanted?.left === drawnName(held.at, held.comparison);
+}
+
+/** A diff with no files. */
+const NOTHING: DrawnDiff = { at: '', comparison: null, compareFrom: null, start: null, files: [] };
 
 /**
  * A pull request's tab's diff. While another middle view is on screen it stays drawn, hidden, so
@@ -135,22 +215,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const { ready } = snapshot;
   const settled = useThreadsSettled(tab.id, ready !== undefined);
   const saysWaiting = useSaysWaiting(tab.id, settled);
-  // The panel's order, worked out from the diff's own files as the tree works it out from its
-  // own, so the first view is drawn in it: the tree has its files a while after. It stays until
-  // the reader orders the files another way.
   const mode = useOrderMode();
-  const order = useMemo(() => {
-    if (!ready) return undefined;
-    const kept = keptOrder(
-      orders.get(tab.id),
-      comparisonOf(ready),
-      ready.entries,
-      mode,
-      (changes) => orderIn(changes, mode),
-    );
-    orders.set(tab.id, kept);
-    return kept.order;
-  }, [ready, mode, tab.id]);
   // Code beside a reading view is inline, whatever Settings says: it's half the width. The layout
   // `gi` asks for shows at once, so what main says back as it saves it changes nothing.
   const beside = useBeside(tab.id);
@@ -178,136 +243,110 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // The tab's places in the diff and the whole-file view, for `⌃o` and `⌃i`.
   useEffect(() => placesFor(tab.id), [tab.id]);
 
-  const entries = useMemo(
-    () =>
-      ready && order ? inOrder(ready.entries, order, (key) => loader.ids.find(key)) : undefined,
-    [ready, order, loader],
+  const next = useMemo(
+    () => ready && listedIn(tab.id, ready, mode, loader.ids),
+    [ready, mode, tab.id, loader],
   );
-  const key = ready && entries ? keyOf(ready, entries) : undefined;
-  // What was drawn before the loader started on what's next, in the order it was drawn in, while
-  // that's on its way: a tab that comes back on screen meanwhile draws it again, held.
+  // What was drawn before the loader started on what's next, in the order it was drawn in, until
+  // that's drawn: a tab that comes back on screen meanwhile draws it again, held.
   const { held } = snapshot;
-  const again = useMemo(() => {
-    if (!held) return undefined;
-    const kept = keptOrder(orders.get(tab.id), comparisonOf(held), held.entries, mode, (changes) =>
-      orderIn(changes, mode),
-    );
-    const listed = inOrder(held.entries, kept.order, (found) => loader.ids.find(found));
-    return { ready: held, entries: listed, key: keyOf(held, listed) };
-  }, [held, mode, tab.id, loader]);
+  const again = useMemo(
+    () => held && listedIn(tab.id, held, mode, loader.ids),
+    [held, mode, tab.id, loader],
+  );
   // What a new view is drawn with, read as it's drawn: a change of layout alone needs no new view.
-  const compares = ready && comparisonOf(ready);
-  const compareFrom = ready?.compareFrom ?? null;
-  const revisions = ready?.comparison ?? null;
-  const latest = useRef({
-    entries,
-    layout,
-    packaged,
-    shown,
-    marks,
-    compares,
-    revisions,
-    compareFrom,
-    held: again,
-  });
-  latest.current = {
-    entries,
-    layout,
-    packaged,
-    shown,
-    marks,
-    compares,
-    revisions,
-    compareFrom,
-    held: again,
-  };
+  const latest = useRef({ next, again, layout, packaged, shown, marks });
+  latest.current = { next, again, layout, packaged, shown, marks };
 
-  // Where the view is as it goes, read while it's still on the page, before it's taken down: as
-  // the tab goes off screen, and as another view takes its place.
+  // Where the view is as the tab goes off screen, read while it's still on the page.
   useLayoutEffect(
     () => () => {
-      const made = view.current;
-      if (made) places.set(tab.id, { place: made.place(), compares: made.compares });
+      keepPlace(tab.id, coming.current?.made ?? view.current);
     },
-    [key, nonceValue, tab.id],
+    [tab.id],
   );
 
-  // Drawn before the frame it's first seen in. Until there's a view to draw, the one drawn stays,
-  // held: it hears nothing more of the loader, which has started on the next, and takes no input.
-  // A tab that comes back on screen meanwhile draws the one it had again, held, from what the
-  // loader kept of it. The next is drawn over it, unseen; once its editors have measured it, in the
-  // next frame, it fades in over it in one Swap, and the bar's line and the tree change with it.
-  const drawable = drawsView({ key, entries, nonce: nonceValue, settled });
-  const want = drawable ? key : undefined;
+  const drawable = drawsView({
+    key: next?.key,
+    entries: next?.entries,
+    nonce: nonceValue,
+    settled,
+  });
+  const want = drawable ? next?.key : undefined;
+  const pull = usePull(tab.id);
+  const revisionsOf = useRevisions(tab.id);
+  const said = waitingSays(snapshot, pull, revisionsOf);
+  /** What comes next, by its key: a view, or that there's none to draw, and why. */
+  const comes = want ?? (said && said.kind !== 'waiting' ? `none|${said.text}` : undefined);
   /** What the view on screen shows, held or not, by its key. */
   const [drawnKey, setDrawnKey] = useState<string>();
-  const restorable =
-    want === undefined && drawnKey === undefined && again !== undefined && nonceValue !== undefined;
-  const stale = restorable || (drawnKey !== undefined && drawnKey !== want);
+  /** The next view the reader asked for as it waited for their comment. */
+  const [asked, setAsked] = useState<string>();
+  const waits = useSyncExternalStore(
+    useCallback(
+      (listener: () => void) => {
+        const stops = [onBoxes(tab.id, listener), onWanted(listener)];
+        return () => {
+          for (const stop of stops) stop();
+        };
+      },
+      [tab.id],
+    ),
+    () =>
+      again && comes !== undefined && comes !== asked
+        ? waitsFor(tab.id, loader, want === undefined ? undefined : next)
+        : undefined,
+  );
+  // While the next isn't ready, or waits, the view on screen goes on, held.
+  const goes = waits === undefined ? want : undefined;
+  const holds = goes === undefined && again !== undefined && nonceValue !== undefined;
+  const shows = holds ? again.key : goes;
+  const stale = holds || (drawnKey !== undefined && drawnKey !== want);
+  // Drawn before the frame it's first seen in. Until there's a view to draw, the one drawn stays,
+  // held, on what the loader kept of it as it started on the next. A tab that comes back on screen
+  // meanwhile draws the one it had again. The next is drawn over it, unseen, and takes over at once
+  // where the reader is, the comment boxes open in it, and focus; once its editors have measured it,
+  // in the next frame, it fades in over it in one Swap, and the bar's line and the tree change with it.
   useLayoutEffect(() => {
     const parent = box.current;
+    /** The view the reader is in. */
+    const now = coming.current?.made ?? view.current;
+    const copy = loader.held();
+    if (now && copy) hold(now, copy);
     const drawing = latest.current;
-    dropComing(coming);
-    if (
-      !parent ||
-      nonceValue === undefined ||
-      !drawing.entries ||
-      drawing.compares === undefined ||
-      want === undefined
-    ) {
-      const last = view.current;
-      if (last) {
-        stop(last);
-        return;
-      }
-      // Nothing drawn, as the tab comes back on screen before what's next is ready: the view it
-      // had, again, held.
-      const copy = loader.heldCopy();
-      const kept = drawing.held;
-      if (!parent || !copy || !kept || nonceValue === undefined) return;
-      const made = drawIn(parent, {
-        tab,
-        loader: copy,
-        entries: kept.entries,
-        at: kept.ready.at,
-        comparison: kept.ready.comparison,
-        compareFrom: kept.ready.compareFrom,
-        compares: comparisonOf(kept.ready),
-        layout: drawing.layout,
-        nonce: nonceValue,
-        packaged: drawing.packaged,
-        shown: drawing.shown,
-        before: places.get(tab.id)?.place,
-        marks: drawing.marks,
-        held: true,
-      });
-      stop(made);
-      view.current = made;
-      setDrawnKey(kept.key);
-      return;
+    const listed = holds ? drawing.again : drawing.next;
+    const source = holds ? copy : loader;
+    if (!parent || nonceValue === undefined || shows === undefined || !listed || !source) return;
+    // One held has what's drawn now, but not the files the loader may have of the same since.
+    if (now?.key === shows && now.nonce === nonceValue && (holds || !now.held)) return;
+    if (now) {
+      keepPlace(tab.id, now);
+      threader()?.crosses?.(tab.id);
+      // First, so what's drawn next takes the focus that was in it.
+      now.layer.inert = true;
     }
-    const at = want.slice(0, want.indexOf('|'));
+    const { compares, entries, key } = listed;
     // Another comparison than the last view's: the cursor's file at the top, if this one has it. A
     // newer push of the whole pull request, or its base moved: where the reader was, at the lines
     // as it has them.
     const { place: was, compares: last }: Partial<DiffPlace> = places.get(tab.id) ?? {};
-    const another = last !== undefined && last !== drawing.compares;
-    const listed = drawing.entries;
+    const another = last !== undefined && last !== compares;
     const file = fileOf(was?.cursor);
     const against = another ? comparedWith(last) : undefined;
     const pushed =
       against !== undefined &&
-      against === comparedWith(drawing.compares) &&
-      listed.some((entry) => entry.id === file);
-    const before = pushed && was ? carried(was, (id, side) => loader.shown(id)?.lines[side]) : was;
+      against === comparedWith(compares) &&
+      entries.some((entry) => entry.id === file);
+    const before = pushed && was ? carried(was, (id, side) => source.shown(id)?.lines[side]) : was;
     const made = drawIn(parent, {
       tab,
-      loader,
-      entries: drawing.entries,
-      at,
-      comparison: drawing.revisions,
-      compareFrom: drawing.compareFrom,
-      compares: drawing.compares,
+      loader: source,
+      entries,
+      at: listed.ready.at,
+      comparison: listed.ready.comparison,
+      compareFrom: listed.ready.compareFrom,
+      compares,
+      key,
       layout: drawing.layout,
       nonce: nonceValue,
       packaged: drawing.packaged,
@@ -315,12 +354,17 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       before: another && !pushed ? undefined : before,
       onTop: another && !pushed ? file : undefined,
       marks: drawing.marks,
+      held: holds,
+      asked: now?.held ? now.asks() : undefined,
     });
+    if (now) stop(now);
+    // Another came before the last was seen, which goes with nothing drawn of it.
+    dropComing(coming);
     const under = view.current;
     if (!under) {
       // The first is just there.
       view.current = made;
-      setDrawnKey(want);
+      setDrawnKey(key);
       return;
     }
     // Over the view on screen, unseen, until the editors have measured it in the next frame; then
@@ -329,25 +373,31 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     const frame = requestAnimationFrame(() => {
       coming.current = undefined;
       view.current = made;
-      flushSync(() => setDrawnKey(want));
+      flushSync(() => setDrawnKey(key));
       made.layer.classList.remove(...UNSEEN);
       fadeOver(made, under, going.current);
     });
     coming.current = { made, frame };
     // A new view only for new files, or a new order of them; one held, as the tab comes back.
-  }, [want, nonceValue, restorable]);
+  }, [shows, holds, again, nonceValue]);
+
+  // `⌘R` again, as the bar's button, shows the next view though it waits for a comment.
+  const waiting = waits === 'comment' && shown ? comes : undefined;
+  useEffect(() => {
+    if (waiting === undefined) return undefined;
+    return onRefresh((id) => {
+      if (id !== tab.id) return false;
+      setAsked(waiting);
+      return true;
+    });
+  }, [tab.id, waiting]);
 
   // The box stays while a view is drawn in it, held or not, until there's nothing to draw and the
-  // loader has said why: a wait for what's next, such as the local copy, leaves the view held.
-  const pull = usePull(tab.id);
-  const revisionsOf = useRevisions(tab.id);
-  const said = waitingSays(snapshot, pull, revisionsOf);
-  const showsBox = keepsBox({
-    drawable,
-    held: stale,
-    said: said?.text,
-    waiting: snapshot.state?.waiting,
-  });
+  // loader has said why: a wait for what's next, such as the local copy, leaves the view held, and so
+  // does a comment being written in it.
+  const showsBox =
+    waits === 'comment' ||
+    keepsBox({ drawable, held: stale, said: said?.text, waiting: snapshot.state?.waiting });
   const holding = stale && showsBox;
   // The files the line under the diff counts: every one it shows, once they're all known.
   const files = useMemo(
@@ -356,9 +406,10 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   );
   useLayoutEffect(() => {
     if (showsBox) return;
+    keepPlace(tab.id, coming.current?.made ?? view.current);
     takeAllDown(view, coming, going.current);
     setDrawnKey(undefined);
-  }, [showsBox]);
+  }, [showsBox, tab.id]);
   // The tree holds the rows it drew while the diff holds its view, and changes with it.
   useLayoutEffect(() => {
     holdTree(tab.id, holding);
@@ -390,7 +441,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   }, [sides]);
 
   useEffect(() => {
-    live(view.current)?.setShown(shown);
+    (coming.current?.made ?? view.current)?.setShown(shown);
   }, [shown]);
 
   // While it's on screen, main reads its files first.
@@ -408,13 +459,14 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // Viewed marks change the headers' balls, and close the files marked viewed elsewhere, or that
   // GitHub said were viewed after the view was drawn, where the reader isn't looking.
   useEffect(() => {
-    live(view.current)?.setMarks(marks);
+    (coming.current?.made ?? view.current)?.setMarks(marks);
   }, [marks]);
 
   // The local copy's files, taken in place of GitHub's, say more of each, and may start out
-  // otherwise.
+  // otherwise. One held isn't of these.
   useEffect(() => {
-    if (ready) live(view.current)?.update(ready.entries);
+    const now = coming.current?.made ?? view.current;
+    if (ready && now && !now.held) now.update(ready.entries);
   }, [ready]);
 
   return (
@@ -426,7 +478,14 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
           held: holding,
           end: (
             <>
-              {holding && <Spinner />}
+              {holding && (
+                <Coming
+                  tab={tab.id}
+                  next={waits === 'comment' ? snapshot.state : undefined}
+                  drawn={again?.ready}
+                  onShow={() => setAsked(comes)}
+                />
+              )}
               <ChangeJumps tab={tab.id} />
             </>
           ),
@@ -434,7 +493,6 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       />
       {showsBox ? (
         // Each view is drawn in a layer of its own, the next over the last until it's in its place.
-        // The next, drawn, can take focus as it's drawn, unseen, so the box takes input again then.
         <div className="relative flex min-h-0 flex-1 flex-col">
           <div
             ref={box}
@@ -442,7 +500,6 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
             data-lo-diff={tab.id}
             data-lo-held={stale || undefined}
             aria-busy={stale || undefined}
-            inert={stale && want === undefined}
           />
           <FindIn
             tab={tab.id}
@@ -468,11 +525,19 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   );
 }
 
-/**
- * A view drawn, in its layer of the box, what it compares, as {@link DiffPlace.compares} has it, and
- * whether it has stopped hearing the loader while it stays, stale.
- */
-type Kept = Drawing & { layer: HTMLElement; compares: string; stopped?: boolean };
+/** A view drawn, in its layer of the box. */
+interface Kept extends Drawing {
+  readonly layer: HTMLElement;
+  /** What it compares, as {@link DiffPlace.compares} has it. */
+  readonly compares: string;
+  /** What it shows, by its key. */
+  readonly key: string;
+  readonly nonce: string;
+  /** Whether it goes on on what the loader kept of its files, which has started on the next. */
+  held: boolean;
+  /** Whether it has stopped, as the next took its place. */
+  stopped: boolean;
+}
 
 /** A view's layer: the whole box, over the page, so the one under it shows nowhere through it. */
 const LAYER = 'absolute inset-0 bg-bg';
@@ -486,13 +551,31 @@ const UNSEEN = ['opacity-0', 'pointer-events-none'];
  */
 function drawIn(
   parent: HTMLElement,
-  { compares, ...options }: Omit<DrawOptions, 'parent' | 'rested'> & { compares: string },
+  {
+    compares,
+    key,
+    ...options
+  }: Omit<DrawOptions, 'parent' | 'rested'> & { compares: string; key: string },
 ): Kept {
   const layer = document.createElement('div');
   layer.className = LAYER;
   parent.append(layer);
   const rested = (place: Place) => places.set(options.tab.id, { place, compares });
-  return Object.assign(draw({ ...options, parent: layer, rested }), { layer, compares });
+  const { nonce, held = false } = options;
+  const drawing = draw({ ...options, parent: layer, rested });
+  return Object.assign(drawing, { layer, compares, key, nonce, held, stopped: false });
+}
+
+/** Keeps where the reader is in tab `tab`'s view `made`, if there's one, for the next to come back to. */
+function keepPlace(tab: string, made: Kept | undefined): void {
+  if (made && !made.stopped) places.set(tab, { place: made.place(), compares: made.compares });
+}
+
+/** Has `made` go on on `copy`, what the loader kept of its files as it started on the next. */
+function hold(made: Kept, copy: Loader): void {
+  if (made.held) return;
+  made.held = true;
+  made.hold(copy);
 }
 
 /**
@@ -503,8 +586,6 @@ function drawIn(
 function fadeOver(made: Kept, under: Kept, going: Set<Kept>): void {
   for (const each of going) takeDown(each);
   going.clear();
-  stop(under);
-  under.layer.inert = true;
   under.layer.setAttribute('aria-hidden', 'true');
   if (motionReduced()) {
     takeDown(under);
@@ -517,15 +598,10 @@ function fadeOver(made: Kept, under: Kept, going: Set<Kept>): void {
   });
 }
 
-/** Stops a view hearing the loader, which has started on the next. */
+/** Stops a view hearing anything, as the next takes its place or it goes. */
 function stop(made: Kept): void {
   if (!made.stopped) made.stop();
   made.stopped = true;
-}
-
-/** The view drawn, unless it's stale: what comes now is the next one's, and isn't for it. */
-function live(made: Kept | undefined): Kept | undefined {
-  return made?.stopped ? undefined : made;
 }
 
 /** Takes a view off the page, stopping it first unless it has stopped already. */
@@ -558,10 +634,57 @@ function takeAllDown(
   if (last) takeDown(last);
 }
 
-/** What makes a view of `ready`'s files, in the order of `entries`, a new one. */
-function keyOf(ready: Compared, entries: Parameters<typeof viewKey>[1]): string {
-  const { at, comparison, compareFrom, first } = ready;
-  return viewKey(`${at}|${comparison ?? ''}|${compareFrom ?? ''}|${first ?? ''}`, entries);
+/**
+ * What the diff bar says while the view on screen is held: that the next is on its way, or, once
+ * it's ready and waits for a comment, that it does, with a button that shows it now, as `⌘R` does.
+ * The comment is kept as a draft then. It says so only once the wait is long enough to see.
+ */
+function Coming({
+  tab,
+  next,
+  drawn,
+  onShow,
+}: {
+  tab: string;
+  /** What the next view is of, while it waits for a comment. */
+  next: Pick<DiffState, 'at' | 'comparison'> | undefined;
+  drawn: Ready | undefined;
+  onShow: () => void;
+}) {
+  const waits = next !== undefined;
+  const [said, setSaid] = useState(false);
+  useEffect(() => {
+    if (!waits) return undefined;
+    const timer = setTimeout(() => setSaid(true), LOADING_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      setSaid(false);
+    };
+  }, [waits]);
+  const refresh = useControl('tab.refresh');
+  const revisions = useRevisions(tab);
+  if (!next || !said) return <Spinner />;
+  const range = rangeOf(next.comparison, revisions);
+  const pushed = range === undefined && next.at !== drawn?.at;
+  const name = range ?? (pushed ? revisionLabel(revisions, next.at ?? '') : undefined);
+  const subject = name ?? (pushed ? 'The newest push' : 'The new base');
+  return (
+    <span className="flex flex-none items-center gap-8">
+      <span role="status" data-gives="hint" data-heard className="whitespace-nowrap text-fg-muted">
+        <Glyphs text={`${subject} waits for your comment`} />
+      </span>
+      <Button
+        variant="secondary"
+        size="sm"
+        hintKeys={refresh?.off === undefined ? refresh?.keys : undefined}
+        // Focus stays in the comment until the next view is there.
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={onShow}
+      >
+        <Glyphs text={`Show ${name ?? 'latest'}`} />
+      </Button>
+    </span>
+  );
 }
 
 /**

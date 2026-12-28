@@ -20,7 +20,7 @@ import { compareFailed } from './failed.ts';
 import { afterHold as heldAfter, holdLimit as heldFor } from './hold.ts';
 import { main } from './main.ts';
 import { problemWords } from './model.ts';
-import { catchUp, drawn, marked, views } from './store.ts';
+import { catchUp, compares, drawn, marked, views } from './store.ts';
 import {
   countIn,
   failureIn,
@@ -247,17 +247,40 @@ export function comparisonNext(tab: string): string | undefined {
   return view && compared && comparisonName(view, compared);
 }
 
+/** What tab `tab`'s comparison `key`, drawn up to `head`, compares, as main said when it was first drawn. */
+function comparedBy(tab: string, key: string, head: string): Compared | undefined {
+  const kept = compares.get(tab);
+  const known = kept.find((each) => each.key === key)?.compared;
+  if (known) return known;
+  const now = comparedIn(views.get(tab));
+  if (now?.to !== head) return undefined;
+  // The one on screen, and the next.
+  compares.set(tab, [{ key, compared: now }, ...kept].slice(0, 2));
+  return now;
+}
+
 /**
- * Tab `tab`'s diff on screen shows the revision with head `head`, against its base as the `whole` pull
- * request or as main compares it, until the function it returns is called.
+ * Tab `tab`'s diff on screen shows the revision with head `head`, in the comparison of revisions with
+ * key `comparison`, or with none, against its base as the whole pull request, until the function it
+ * returns is called.
  */
-export function showsRevision(tab: string, head: string, whole: boolean): () => void {
-  const compared = whole ? { from: null, to: head } : comparedIn(views.get(tab));
-  const shows = { head, compared: compared?.to === head ? compared : undefined, whole };
+export function showsRevision(tab: string, head: string, comparison: string | null): () => void {
+  const whole = comparison === null;
+  const compared = whole ? { from: null, to: head } : comparedBy(tab, comparison, head);
+  const shows = { head, compared, whole };
   drawn.set(tab, shows);
   return () => {
     if (drawn.get(tab) === shows) drawn.set(tab, undefined);
   };
+}
+
+/**
+ * Whether tab `tab`'s diff on screen draws what main has it compare, as far as that's known: not once
+ * main is on what takes its place.
+ */
+export function drawsCompared(tab: string): boolean {
+  const next = comparedIn(views.get(tab));
+  return next === undefined || sameCompared(drawn.get(tab)?.compared, next);
 }
 
 /**

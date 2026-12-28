@@ -951,7 +951,7 @@ export function draw(options: DrawOptions): Drawing {
       return;
     }
     showing = [
-      showsRevision(tab.id, at, comparison === null),
+      showsRevision(tab.id, at, comparison),
       setDrawn(tab.id, {
         view,
         get loader() {
@@ -1167,6 +1167,19 @@ function threadFile({ id, key, versions }: Entry, since: boolean): ThreadedFile 
     old: versions.change === 'added' ? null : (versions.previous ?? versions.path).text,
     since,
   };
+}
+
+/**
+ * The diff a view of `entries`, the files `ready` in `loader`, would draw now, as threads and comment
+ * boxes are placed on it.
+ */
+export function diffOf(ready: Ready, entries: readonly Entry[], loader: Loader): DrawnDiff {
+  const files = entries.map((entry) => {
+    const { since } = drawnFrom(entry.versions, loader.shown(entry.id));
+    return threadFile(entry, since !== null);
+  });
+  const { at, comparison, compareFrom, start } = ready;
+  return { at, comparison, compareFrom, start, files };
 }
 
 /** Whether line `at` is in moved code `move`, at either end. */

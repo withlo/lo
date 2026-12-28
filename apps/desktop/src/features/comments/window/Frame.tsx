@@ -296,8 +296,17 @@ export function frameOf(box: Box): BoxFrame {
       const to = event.relatedTarget;
       if (!(to instanceof Node) || !frame?.contains(to)) box.blurred(to);
     };
+    // An input method's word half written keeps the editor where it is, until its letters are in.
+    const composing = () => {
+      box.composing = true;
+    };
+    const composed = () => {
+      setTimeout(() => box.composed());
+    };
     frame?.addEventListener('focusin', into);
     frame?.addEventListener('focusout', out);
+    frame?.addEventListener('compositionstart', composing);
+    frame?.addEventListener('compositionend', composed);
     if (frame?.contains(document.activeElement)) box.set({ focused: true });
     // An image's address pasted or dropped where the view takes no uploads goes in as an image.
     const stopAddresses = frame ? takeAddresses(frame, box) : undefined;
@@ -305,11 +314,14 @@ export function frameOf(box: Box): BoxFrame {
       destroy() {
         frame?.removeEventListener('focusin', into);
         frame?.removeEventListener('focusout', out);
+        frame?.removeEventListener('compositionstart', composing);
+        frame?.removeEventListener('compositionend', composed);
         stopAddresses?.();
         // Before focus is let go: a box the diff takes down as it's drawn again takes focus there
         // again if it had it.
         takenDown(box, composer);
-        box.set({ focused: false, previewing: false });
+        // Unless it's open in another already, drawn as this one went.
+        if (!box.composer) box.set({ focused: false, previewing: false });
         for (const root of made) root.remove();
       },
     };

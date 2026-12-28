@@ -2,9 +2,7 @@
 // chose, the row the keyboard is on and the file on screen. Each is kept with its tab and goes when
 // the tab closes.
 
-import type { FileTreeRow } from '@lo/ui';
-
-import { tabState } from '../../tab/window/shared.ts';
+import { tabState, useTabState } from '../../tab/window/shared.ts';
 import {
   type Changed,
   type Entry,
@@ -44,18 +42,10 @@ export interface Held {
 export const held = tabState<Held | undefined>(() => undefined);
 
 /**
- * Whether each tab's diff holds the view it drew while the next is on its way: the tree holds the
- * rows it drew too, and the next come in the frame the next view does.
+ * Whether each tab's diff holds the view it drew while the next is on its way: the tree goes on with
+ * the files it listed too, taking keys and clicks, and the next come in the frame the next view does.
  */
 export const diffHeld = tabState<boolean>(() => false);
-
-/**
- * The rows each tab's tree last drew while its diff held nothing, and whether they compared
- * revisions: what it holds while the diff does, though the tab went off screen and came back.
- */
-export const drawnRows = tabState<
-  { readonly rows: readonly FileTreeRow[]; readonly comparing: boolean } | undefined
->(() => undefined);
 
 /** The folders main sent of a tab's tree, by key, for the commit they're of. */
 export interface Folders {
@@ -66,6 +56,34 @@ export interface Folders {
 const NO_FOLDERS: Folders = { at: null, entries: new Map() };
 
 export const folders = tabState<Folders>(() => NO_FOLDERS);
+
+/** What a tab's tree is drawn from: what main sent of it, and the folders it sent since. */
+export interface Tree {
+  readonly state: TreeState;
+  readonly folders: Folders;
+}
+
+/**
+ * What each tab's tree was last drawn from while its diff held nothing: what it goes on with while
+ * the diff does, though the tab went off screen and came back.
+ */
+export const drawnTree = tabState<Tree | undefined>(() => undefined);
+
+/**
+ * What main sent of tab `tab`'s tree as it's on screen, which its keys act on: of what the diff
+ * holds, while it does, and otherwise the last.
+ */
+export function stateHere(tab: string): TreeState | undefined {
+  return (diffHeld.get(tab) ? drawnTree.get(tab)?.state : undefined) ?? states.get(tab);
+}
+
+/** {@link stateHere}, re-rendering when it changes. */
+export function useStateHere(tab: string): TreeState | undefined {
+  const last = useTabState(states, tab);
+  const holds = useTabState(diffHeld, tab);
+  const drawn = useTabState(drawnTree, tab, (tree) => (holds ? tree?.state : undefined));
+  return drawn ?? last;
+}
 
 /** What the reader chose for each tab's tree. */
 export const choices = tabState<Choices>(() => NO_CHOICES);
@@ -105,7 +123,7 @@ export function showState(state: TreeState): void {
 }
 
 /**
- * Keeps the folders main sent for the commit `at`, unless the tree has moved on. A folder asked for
+ * Keeps the folders main sent for the commit `at`, unless the tree on screen has moved on. A folder asked for
  * that main didn't send isn't in the commit, as a deleted file's folder may not be: it's kept empty,
  * so it isn't asked for again.
  */
@@ -115,13 +133,18 @@ export function addFolders(
   asked: readonly TreePath[],
   sent: readonly Folder[],
 ): void {
-  folders.update(id, (current) => {
+  const add = (current: Folders): Folders => {
     if (current.at !== at) return current;
     const entries = new Map(current.entries);
     for (const path of asked) if (!entries.has(keyOf(path))) entries.set(keyOf(path), []);
     for (const folder of sent) entries.set(keyOf(folder.path), folder.entries);
     return { at, entries };
-  });
+  };
+  folders.update(id, add);
+  // One opened in the tree while the diff holds the view it drew is of that commit still.
+  if (diffHeld.get(id)) {
+    drawnTree.update(id, (drawn) => drawn && { ...drawn, folders: add(drawn.folders) });
+  }
 }
 
 /** Folders asked for and not yet answered, by tab, so none is asked for twice. */

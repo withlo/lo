@@ -22,6 +22,7 @@ import type {
 import type { ReactNode } from 'react';
 
 import { defineSlot } from '../../../window/slots.tsx';
+import { drawsCompared } from '../../revisions/window/shared.ts';
 import { choiceOf } from '../../settings/window/shared.ts';
 import { showMiddle, viewsShown, type PullTab } from '../../tab/window/shared.ts';
 import type { DiffState } from '../contract.ts';
@@ -42,6 +43,7 @@ import {
 import { noMore as noMoreSaid } from './spent.ts';
 import { drawnFor, loaderOf, onDrawn, onLines, useSnapshot } from './tabs.ts';
 import {
+  boxesChanged as changedBoxes,
   changed as changedThreads,
   changedEverywhere,
   type DrawnDiff,
@@ -222,6 +224,14 @@ export function threadsChanged(tab: string): void {
   changedThreads(tab);
 }
 
+/**
+ * Says the comment boxes open in pull request's tab `tab`'s diff changed: another diff that waits for
+ * one before it takes the place of the one on screen looks again.
+ */
+export function boxesChanged(tab: string): void {
+  changedBoxes(tab);
+}
+
 /** Says how review threads show in code changed: every diff drawn shows them so. */
 export function threadsShowChanged(): void {
   changedEverywhere();
@@ -231,6 +241,8 @@ export function threadsShowChanged(): void {
 export interface WritingDiff {
   /** What it draws now, as its review threads are placed on it: its head and its files. */
   drawn(): DrawnDiff;
+  /** Whether another is on its way, or ready, to take its place: it stays as it is until then. */
+  readonly held: boolean;
   /** The text of a span's lines, as `yy` copies them. */
   lines(span: Span): readonly string[];
   /**
@@ -307,6 +319,7 @@ export function writingDiff(tab: string): WritingDiff | undefined {
   const { view } = drawn;
   return {
     drawn: threaded,
+    held: drawn.held,
     lines: (span) => view.lines(span),
     hunks(id) {
       const shown = drawn.shownAs?.(id);
@@ -339,11 +352,22 @@ export function writingDiff(tab: string): WritingDiff | undefined {
 }
 
 /**
- * Calls `listener` with a pull request's tab's id each time its diff is drawn, or shown again.
- * Returns a function that stops it.
+ * Calls `listener` with a pull request's tab's id each time its diff is drawn, or shown again, one that
+ * gives way to another on its way too. Returns a function that stops it.
+ */
+export function onDiffShown(listener: (tab: string) => void): () => void {
+  return onDrawn(listener);
+}
+
+/**
+ * Calls `listener` with a pull request's tab's id each time its diff is drawn, or shown again, of what
+ * the tab compares now: not one that gives way to another on its way, as {@link onDiffShown} tells of
+ * too. Returns a function that stops it.
  */
 export function onDiffDrawn(listener: (tab: string) => void): () => void {
-  return onDrawn(listener);
+  return onDrawn((tab) => {
+    if (!drawnFor(tab)?.held && drawsCompared(tab)) listener(tab);
+  });
 }
 
 /**
