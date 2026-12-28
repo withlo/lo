@@ -52,7 +52,9 @@ import { Slot } from '../../../window/slots.tsx';
 import { FindIn } from '../../find/window/shared.ts';
 import {
   comparedIn,
+  onShowNow,
   revisionLabel,
+  showsNow,
   useRevisions,
   useViewedMarks,
 } from '../../revisions/window/shared.ts';
@@ -176,9 +178,10 @@ function comesTo(tab: string, entries: readonly Entry[], drawn: boolean): string
 /**
  * What tab `tab`'s next diff, whose files `next` are ready in `loader`, waits for before it takes
  * the place of the one on screen: `lines`, those of a file the reader is at, on their way, or
- * `comment`, one being written on lines it doesn't have, unless the reader asked for something only
- * the next has, which would wait for the comment as that waits for them. With no `next`, there's
- * none to draw, as where it can't be read, and the comment holds what says so.
+ * `comment`, one being written on lines it doesn't have, unless the reader asked for its revision by
+ * name, or for something only the next has, which would wait for the comment as that waits for them.
+ * With no `next`, there's none to draw, as where it can't be read, and the comment holds what says
+ * so.
  */
 function waitsFor(
   tab: string,
@@ -186,10 +189,12 @@ function waitsFor(
   next: Listed | undefined,
 ): 'lines' | 'comment' | undefined {
   const drawn = next ? diffOf(next.ready, next.entries, loader) : NOTHING;
-  const comment = !(next && askedOfNext(tab, loader)) && threader()?.keeps?.(tab, drawn);
+  const at = loader.snapshot().state?.at;
+  const asked = (at && showsNow(tab, at)) || (next && askedOfNext(tab, loader));
+  const comment = !asked && threader()?.keeps?.(tab, drawn);
   if (comment) return 'comment';
-  const at = next ? comesTo(tab, next.entries, false) : [];
-  return at.some((file) => loader.awaits(file)) ? 'lines' : undefined;
+  const files = next ? comesTo(tab, next.entries, false) : [];
+  return files.some((file) => loader.awaits(file)) ? 'lines' : undefined;
 }
 
 /**
@@ -286,7 +291,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const waits = useSyncExternalStore(
     useCallback(
       (listener: () => void) => {
-        const hearing = [onBoxes(tab.id, listener), onWanted(listener)];
+        const hearing = [onBoxes(tab.id, listener), onWanted(listener), onShowNow(listener)];
         return () => {
           for (const unhear of hearing) unhear();
         };
@@ -334,7 +339,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     if (now?.key === shows && now.nonce === nonceValue && (holds || !now.held)) return;
     if (now) {
       keepPlace(tab.id, now);
-      threader()?.crosses?.(tab.id);
+      threader()?.crosses?.(tab.id, diffOf(listed.ready, listed.entries, source));
       // First, so what's drawn next takes the focus that was in it.
       now.layer.inert = true;
     }

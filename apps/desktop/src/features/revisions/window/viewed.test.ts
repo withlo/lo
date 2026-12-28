@@ -314,6 +314,12 @@ describe('what e refuses before anything is sent', () => {
     expect(toggleViewed(TAB, file('src/a.ts'))).toEqual({ kind: 'marking' });
   });
 
+  it('marking in two older revisions compared, with the newest loaded and nothing on its way', async () => {
+    showView({ ...comparing(null, OLDER), revisions: [] });
+    onTestFinished(showsRevision(TAB, OLDER, 'r1..r3'));
+    expect(await refused('src/a.ts')).toBe('Compare up to the latest revision first');
+  });
+
   it('either while GitHub has asked Lo to hold off, or can’t be reached', async () => {
     const until = Date.now() + 60_000;
     said.pull = pull({

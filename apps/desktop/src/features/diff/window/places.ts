@@ -23,6 +23,8 @@ import { besideNow, focusInView, showMiddle } from '../../tab/window/shared.ts';
 import { fileKey, type TreePath } from '../../tree/contract.ts';
 import { onShowFile, pathOf } from '../../tree/window/shared.ts';
 import type { Version } from '../contract.ts';
+import { type Excerpt, lineNow, type Nearby, nearbyIn } from './carried.ts';
+import { commitOf } from './code.ts';
 import { keyOf } from './loader.ts';
 import {
   type Drawn,
@@ -45,6 +47,14 @@ let asks = 0;
  * focus there, with nothing recorded, nothing said, and focus where it is.
  */
 export type ShowHow = 'go' | 'follow';
+
+/** What a place's line is a line of, where whoever asks for it knows. */
+export interface LineOf {
+  /** The commit whose tree has the file as it's numbered. */
+  readonly commit: string;
+  /** Its lines there, those around it at least, to find it by in another. */
+  readonly around?: Excerpt | undefined;
+}
 
 /** A follow asked for while a key repeats, which waits for the key to come up: only the last. */
 let afterRepeat: (() => void) | undefined;
@@ -105,6 +115,8 @@ export function openWhole(
     path: TreePath;
     version: Version;
     at?: Target | undefined;
+    /** What's around `at`'s line in the revision it's of, to find it by in the one the file opens at. */
+    near?: Nearby | undefined;
     marked?: { from: number; to: number } | undefined;
     focus: boolean;
   },
@@ -121,7 +133,7 @@ export function openWhole(
     path: file.path,
     version: versionOf(change, file.version),
     marked: file.marked,
-    ask: { at: file.at, focus: file.focus, count: asks },
+    ask: { at: file.at, near: file.near, focus: file.focus, count: asks },
   });
   showMiddle(tab, WHOLE_VIEW);
 }
@@ -233,6 +245,8 @@ const INPUT = [KEY_EVENT, 'pointerdown', 'wheel'] as const;
  * for up to `holdLimit()`. Past that it's dropped; once the reader does anything else, it's dropped
  * and the note goes with it. A later place asked for in the tab takes its place. To `follow` records
  * nothing and leaves focus where it is; it waits for no files, and for a key that repeats to come up.
+ * `of` says what the line is of: in the diff on screen, where that's what it shows, whatever comes
+ * next, and in another revision, where what's around it is now.
  */
 export function showPlace(
   tab: string,
@@ -241,18 +255,19 @@ export function showPlace(
   marked?: { from: number; to: number },
   side: Side = 'new',
   how: ShowHow = 'go',
+  of?: LineOf,
 ): void {
   if (how === 'follow') {
     whenRested(() => {
-      if (loaderOf(tab).snapshot().state?.files) place(tab, path, line, marked, side, how);
+      if (loaderOf(tab).snapshot().state?.files) place(tab, path, line, marked, side, how, of);
     });
     return;
   }
   leave();
   waiting.get(tab)?.();
   const loader = loaderOf(tab);
-  if (loader.snapshot().state?.files) {
-    place(tab, path, line, marked, side, how);
+  if (loader.snapshot().state?.files || onScreen(tab, side, of)) {
+    place(tab, path, line, marked, side, how, of);
     return;
   }
   refuse(WAITING);
@@ -271,25 +286,36 @@ export function showPlace(
     if (!loader.snapshot().state?.files) return;
     stop();
     withdraw(WAITING, '');
-    place(tab, path, line, marked, side, how);
+    place(tab, path, line, marked, side, how, of);
   });
   // Not the key or click that asked for the place: the window has heard it already.
   for (const type of INPUT) window.addEventListener(type, moved, true);
   waiting.set(tab, stop);
 }
 
+/** Whether a line of what `of` says is of what side `side` of tab `tab`'s diff on screen shows. */
+function onScreen(tab: string, side: Side, of: LineOf | undefined): boolean {
+  return of !== undefined && drawnFor(tab) !== undefined && commitOf(tab, side) === of.commit;
+}
+
 /** Shows the place {@link showPlace} asks for, once the diff's files are known. */
 function place(
   tab: string,
   path: string,
-  line: number | undefined,
+  asked: number | undefined,
   marked: { from: number; to: number } | undefined,
   side: Side,
   how: ShowHow,
+  of: LineOf | undefined,
 ): void {
-  const loader = loaderOf(tab);
+  const here = onScreen(tab, side, of);
+  const loader = here ? filesOn(tab) : loaderOf(tab);
   const change = changeAt(loader.snapshot().state?.files, path, side);
   const focus = how === 'go';
+  const near = here || asked === undefined ? undefined : nearbyIn(of?.around, asked);
+  // Its number in what's shown, as far as that's read: the same, of a commit that's shown.
+  const lines = change && near && loader.shown(loader.ids.of(keyOf(change)))?.lines[side];
+  const line = (lines && near && lineNow(near, lines)) ?? asked;
   if (change) {
     const file = loader.ids.of(keyOf(change));
     // A file the pull request deletes has no head's side, nor one it adds a base's.
@@ -299,7 +325,7 @@ function place(
         ? { kind: 'file', file }
         : { kind: 'line', at: { file, side, line } };
     const drawn = drawnFor(tab);
-    if (drawn && givesWay(tab)) {
+    if (drawn && givesWay(tab) && !here) {
       // It's a place in the next diff, whose lines may have other numbers than those on screen.
       wantPlace(tab, target, nameOf(drawn), focus);
       return;
@@ -327,6 +353,7 @@ function place(
       path: whole,
       version: 'new',
       at: line === undefined ? undefined : { kind: 'line', at: { file, side: 'new', line } },
+      near: asked === undefined ? undefined : nearbyIn(of?.around, asked),
       marked,
       focus,
     },

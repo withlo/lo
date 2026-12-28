@@ -54,7 +54,7 @@ export function onCodeRest(
 }
 
 /** The commit side `side` of tab `tab`'s diff shows, as it's drawn, if it's known yet. */
-function commitOf(tab: string, side: Side): string | undefined {
+export function commitOf(tab: string, side: Side): string | undefined {
   const { state } = filesOn(tab).snapshot();
   if (!state?.at) return undefined;
   if (side === 'new') return state.at;

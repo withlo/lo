@@ -86,6 +86,18 @@ export function lineNow(was: Nearby, lines: readonly string[]): number | undefin
   return within(was.line);
 }
 
+/** Lines of a file as a revision has them, from line `from`. */
+export interface Excerpt {
+  readonly from: number;
+  readonly lines: readonly string[];
+}
+
+/** Line `line` with what's around it, of the lines of its file that `excerpt` has. */
+export function nearbyIn(excerpt: Excerpt | undefined, line: number): Nearby | undefined {
+  const near = excerpt && nearby(excerpt.lines, line - excerpt.from + 1);
+  return near && { ...near, line };
+}
+
 /**
  * `place`, where the reader was in a diff, in the diff of a newer revision, whose files' lines
  * `linesOf` gives, for those it has: the cursor and what was at the top of the screen on the lines

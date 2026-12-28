@@ -655,9 +655,11 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   comment and approve, and everything goes by the revision you see. Then the next takes their place
   all at once, where you are by then. A comment box open goes on in it, with every letter you type.
   It waits for the lines of the file you're in, and for a comment you're writing on lines it doesn't
-  have, until you send or close it. The bar says so, "r5 waits for your comment", with "Show r5",
-  which `⌘R` does too: the comment is kept as a draft. Going to a thread or a place that only the
-  next one has shows it as well.
+  have, until you close it, or GitHub has it: one GitHub doesn't take is in its box again, on its
+  lines. The bar says so, "r5 waits for your comment", with "Show r5", which `⌘R` does too, as does
+  "Show r5" anywhere else: the comment is kept as a draft. Going to a thread or a place that only
+  the next one has shows it as well. A definition or a reference found in the code on screen opens
+  there, and the next goes on waiting; one found in another revision opens at the same code.
 - **Going to what's on its way.** A jump to the next change, thread or note stops at the header of a
   file still on its way, so it passes nothing you haven't seen. The same key there waits, and goes
   on to the file's first, or its last going back, once the file is in. A jump to a line or a thread

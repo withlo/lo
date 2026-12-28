@@ -2014,7 +2014,7 @@ function fakeShown(): DrawnDiff {
 }
 
 describe('as another diff takes the place of the one on screen', () => {
-  test('a box with focus or words waits for its lines, and one with neither, or being sent, for none', async () => {
+  test('a box with focus or words, or being sent, waits for its lines, and one with none of them for none', async () => {
     const { drawn, writing } = fakeDiff();
     await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
     const box = boxIn(drawn[0]!);
@@ -2049,10 +2049,34 @@ describe('as another diff takes the place of the one on screen', () => {
     expect(drawn[0]!.composer.closed).toBeUndefined();
     expect(box.state.place).toEqual(there);
     expect(keepsDiff(VIEW, pushed)).toBe(false);
-    answers['comments.send'] = () => new Promise<SendOutcome>(() => {});
-    void send(box, 'review');
+    // Being sent, it goes on keeping one without them, until it's in.
+    let taken!: (outcome: SendOutcome) => void;
+    answers['comments.send'] = () => new Promise<SendOutcome>((resolve) => (taken = resolve));
+    const sent = send(box, 'review');
     await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(1));
+    expect(keepsDiff(VIEW, pushed)).toBe(false);
+    expect(keepsDiff(VIEW, nextDiff({ at: OLDER }))).toBe(true);
+    taken({ kind: 'sent', thread: null, landedOn: null, joined: false, pending: true });
+    await sent;
     expect(keepsDiff(VIEW, nextDiff({ at: OLDER }))).toBe(false);
+  });
+
+  test('one with nothing typed goes to its line in a push that leaves its file as it was', async () => {
+    const { drawn, shown } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    const box = boxIn(drawn[0]!);
+    box.set({ focused: true });
+    const blobs = { old: 'c'.repeat(40), new: 'd'.repeat(40) };
+    const files = (change: Partial<typeof blobs>) =>
+      fakeShown().files.map((file) => ({ ...file, blobs: { ...blobs, ...change } }));
+    shown.files = files({});
+    expect(keepsDiff(VIEW, nextDiff({ at: NEWER, files: files({ new: OLDER }) }))).toBe(true);
+    const next = nextDiff({ at: NEWER, files: files({}) });
+    expect(keepsDiff(VIEW, next)).toBe(false);
+    crossBoxes(VIEW, next);
+    expect(box.state.place).toEqual({ ...onLines(null, 5), commit: NEWER });
+    // Main is told nothing: there's nothing in it to keep.
+    expect(asked('comments.draft')).toEqual([]);
   });
 
   test('one on the older side waits until main has said where its line is, as the changes start elsewhere', async () => {
@@ -2085,7 +2109,7 @@ describe('as another diff takes the place of the one on screen', () => {
     const { drawn, box } = await opened();
     drawn[0]!.composer.text = box.state.text;
     box.set({ focused: true });
-    crossBoxes(VIEW);
+    crossBoxes(VIEW, nextDiff({}));
     // Drawn in the same task, before anything more is typed.
     const now = fakeDiff();
     now.shown.at = HEAD;

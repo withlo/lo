@@ -296,12 +296,15 @@ export function frameOf(box: Box): BoxFrame {
       const to = event.relatedTarget;
       if (!(to instanceof Node) || !frame?.contains(to)) box.blurred(to);
     };
-    // An input method's word half written keeps the editor where it is, until its letters are in.
+    // An input method's word half written keeps the editor where it is, until its letters are in. The
+    // next can start in the keystroke that ended it.
+    let ended: ReturnType<typeof setTimeout> | undefined;
     const composing = () => {
+      clearTimeout(ended);
       box.composing = true;
     };
     const composed = () => {
-      setTimeout(() => box.composed());
+      ended = setTimeout(() => box.composed());
     };
     frame?.addEventListener('focusin', into);
     frame?.addEventListener('focusout', out);
@@ -316,6 +319,7 @@ export function frameOf(box: Box): BoxFrame {
         frame?.removeEventListener('focusout', out);
         frame?.removeEventListener('compositionstart', composing);
         frame?.removeEventListener('compositionend', composed);
+        clearTimeout(ended);
         stopAddresses?.();
         // Before focus is let go: a box the diff takes down as it's drawn again takes focus there
         // again if it had it.

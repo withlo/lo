@@ -1166,6 +1166,7 @@ function threadFile({ id, key, versions }: Entry, since: boolean): ThreadedFile 
     path: versions.change === 'deleted' ? null : versions.path.text,
     old: versions.change === 'added' ? null : (versions.previous ?? versions.path).text,
     since,
+    blobs: { old: versions.old?.blob, new: versions.new?.blob },
   };
 }
 

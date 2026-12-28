@@ -20,7 +20,7 @@ import { offlineLabel } from '../../../window/explain.ts';
 import { PATH_LIMIT, pathBytes, type TreePath } from '../../tree/contract.ts';
 import type { Marked } from '../contract.ts';
 import { main } from './main.ts';
-import { drawn, views } from './store.ts';
+import { drawn, drawsCompared, views } from './store.ts';
 
 /** A changed file's viewed mark: viewed, not yet, or changed since it was viewed. */
 export type Mark = 'viewed' | 'unviewed' | 'dismissed';
@@ -249,11 +249,12 @@ export function headOf(tab: string, pull: PullView | undefined): string | undefi
 
 /**
  * The head of the push loaded in `tab`, as its pull request `pull` has it, that's newer than the
- * one its diff on screen still draws: none while that's the newest loaded.
+ * one its diff on screen still draws: none while that's the newest loaded, or main has nothing
+ * else take its place, as with two older revisions compared.
  */
 export function loadedPast(tab: string, pull: PullView | undefined): string | undefined {
   const on = drawn.get(tab)?.head;
-  if (on === undefined) return undefined;
+  if (on === undefined || drawsCompared(tab)) return undefined;
   const view = views.get(tab);
   const heads = view?.revisions.map(({ head }) => head) ?? [];
   const at = heads.indexOf(on);

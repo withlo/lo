@@ -1110,13 +1110,15 @@ export function heard(submission: Submission): void {
 
 /**
  * Shows revision `head` of view `view`'s pull request, as "Show r3" does, or the newest where there's
- * been another push since. The dialog stays on its own until one is shown, then names that, and says
- * so if it can't be.
+ * been another push since. The dialog stays on its own until one is on screen, then names that, and
+ * says so if it can't be shown.
  */
 export function showRevision(view: string, head: string): void {
   changeDialog(view, { unshown: undefined });
   shows(view, head).then(
-    (on) => changeDialog(view, { on }),
+    (on) => {
+      if (on !== undefined) changeDialog(view, { on });
+    },
     (error: unknown) => changeDialog(view, { unshown: { head, details: messageOf(error) } }),
   );
 }

@@ -37,6 +37,7 @@ import {
   goToThread as goToThreadAt,
   showPlace as showCode,
   showThread as showThreadAt,
+  type LineOf,
   type ShowHow,
   type ShowWhen,
 } from './places.ts';
@@ -131,11 +132,13 @@ export function onDiffState(tab: string, listener: () => void): () => void {
  * otherwise the file whole, at the head the diff shows, with lines `marked` picked out. Without a
  * line, the file's top. The line and path are on side `side`: the head's, unless it's `old`, the
  * base's, as a definition the syntax index found there is, which shows on the diff's old side, or
- * for a file the comparison leaves alone, which is the same at both, the file whole at the head. A
- * caller with a place at another commit maps it there first. Where the tab was is recorded in its
- * history, so `⌃o` comes back, and focus goes to the code. With code beside a reading view, the
- * line Lands. To `follow`, as the code beside follows what has focus in the reading view, records
- * nothing and leaves focus where it is.
+ * for a file the comparison leaves alone, which is the same at both, the file whole at the head. The
+ * line is of what's on screen, or comes next, unless `of` says which commit it's of: where the diff
+ * on screen shows that one, though another is to take its place, it's shown there, and elsewhere the
+ * line is found again by what it says. Where the tab was is recorded in its history, so `⌃o` comes
+ * back, and focus goes to the code. With code beside a reading view, the line Lands. To `follow`, as
+ * the code beside follows what has focus in the reading view, records nothing and leaves focus where
+ * it is.
  */
 export function showPlace(
   tab: string,
@@ -144,11 +147,12 @@ export function showPlace(
   marked?: { from: number; to: number },
   side: 'old' | 'new' = 'new',
   how: ShowHow = 'go',
+  of?: LineOf,
 ): void {
-  showCode(tab, path, line, marked, side, how);
+  showCode(tab, path, line, marked, side, how, of);
 }
 
-export type { ShowHow };
+export type { LineOf, ShowHow };
 
 /**
  * Pull request's tab `tab`'s code views, the diff and the whole-file view, as code features reach

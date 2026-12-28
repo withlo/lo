@@ -5,6 +5,7 @@
 // holds it back.
 
 import { diffText } from '@lo/diff';
+import { KEY_EVENT } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
@@ -13,22 +14,30 @@ import { startCommands } from '../window/commands/index.ts';
 import { featureViews } from '../window/features.ts';
 import { Slots } from '../window/slots.tsx';
 import { installBridge } from '../window/test/bridge.ts';
-import type { DraftPlaceRow, ThreadRow } from './comments/contract.ts';
+import type { DraftPlaceRow, SendOutcome, ThreadRow, UploadOutcome } from './comments/contract.ts';
+import type { PrepareInput } from './comments/jobs.ts';
 import { reply } from './comments/window/acts.ts';
 import { comment, keptAway } from './comments/window/boxes.ts';
 import comments from './comments/window/index.ts';
+import type * as CommentsMain from './comments/window/main.ts';
 import { shownAt } from './comments/window/threads.ts';
 import { contract, type DiffState, type FileText, type FileVersions } from './diff/contract.ts';
 import type { FileJob, FileResult } from './diff/jobs.ts';
 import { Diff } from './diff/window/Diff.tsx';
 import diff from './diff/window/index.ts';
 import type * as DiffMain from './diff/window/main.ts';
-import { onDiffDrawn, onDiffShown, showThread, writingDiff } from './diff/window/shared.ts';
+import {
+  onDiffDrawn,
+  onDiffShown,
+  showPlace,
+  showThread,
+  writingDiff,
+} from './diff/window/shared.ts';
 import { drawnFor, onDrawn } from './diff/window/tabs.ts';
 import { drawnName, wantPlace } from './diff/window/wanted.ts';
 import { DIFF_VIEW } from './diff/window/whole.ts';
 import revisions from './revisions/window/index.ts';
-import { headOnScreen } from './revisions/window/shared.ts';
+import { headOnScreen, showRevision } from './revisions/window/shared.ts';
 import { refresh } from './tab/window/refresh.ts';
 import { type PullTab, setViewsShown } from './tab/window/shared.ts';
 import { showPull, showTabs } from './tab/window/store.ts';
@@ -36,6 +45,8 @@ import tree from './tree/window/index.ts';
 
 const R4 = 'a'.repeat(40);
 const R5 = 'b'.repeat(40);
+const R6 = '6'.repeat(40);
+const R7 = '7'.repeat(40);
 const R2 = '2'.repeat(40);
 const START = 'd'.repeat(40);
 const OTHER_START = 'f'.repeat(40);
@@ -49,6 +60,8 @@ const AT_R5 = ['one more', 'two more', 'three more', ...AT_R4];
 /** What the background process and main do, and what each waits for before it answers. */
 const work = vi.hoisted(() => ({
   texts: undefined as ((files: readonly number[]) => Promise<void>) | undefined,
+  /** Whether the push leaves `src/a.ts` as it was too. */
+  leaves: false,
 }));
 
 vi.mock('./diff/window/main.ts', async (original) => ({
@@ -71,6 +84,13 @@ vi.mock('./diff/window/main.ts', async (original) => ({
   }),
 }));
 
+vi.mock('./comments/window/main.ts', async (original) => {
+  const main = await original<typeof CommentsMain>();
+  const prepare = ({ name, bytes }: PrepareInput) =>
+    Promise.resolve({ kind: 'prepared', name, bytes, metadata: { kind: 'none' }, paidPlan: false });
+  return { ...main, commentsJobs: () => ({ ...main.commentsJobs(), prepare }) };
+});
+
 let number = 0;
 let turn = 0;
 let TAB: PullTab;
@@ -84,7 +104,7 @@ const answers: Record<string, (input: unknown) => unknown> = {
     const { at, files } = contract.requests.texts.input.parse(input);
     if (at === R5) await work.texts?.(files);
     return files.map((nth) => {
-      const lines = at === R5 && nth === 0 ? AT_R5 : AT_R4;
+      const lines = at !== R4 && nth === 0 && !work.leaves ? AT_R5 : AT_R4;
       return { kind: 'texts', old: OLD.join('\n'), new: lines.join('\n') };
     });
   },
@@ -94,6 +114,7 @@ const answers: Record<string, (input: unknown) => unknown> = {
   'comments.sizes': () => [],
   'comments.unsaid': () => [],
   'revisions.list': () => undefined,
+  'revisions.compare': () => undefined,
   'tree.current': () => undefined,
   'comments.attachable': () => ({ kind: 'open', login: 'rozed-bot' }),
   'comments.commentable': () => ({
@@ -169,6 +190,8 @@ function loadedAt(at: string): void {
     revisions: [
       { ...revision, head: R4, number: 4, rebased: false, available: true },
       { ...revision, head: R5, number: 5, rebased: false, available: true },
+      { ...revision, head: R6, number: 6, rebased: false, available: true },
+      { ...revision, head: R7, number: 7, rebased: false, available: true },
     ],
     base: { branch: 'main', commit: START },
     markers: { review: null, lastSeen: null },
@@ -242,6 +265,9 @@ function thread(id: string, line: number, on: string, written = on): ThreadRow {
 
 const FILES = [versions('src/a.ts'), versions('src/b.ts')];
 
+/** The first bytes of a PNG, by which it's told. */
+const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
 /** Lets what's under way end: React's effects, promises and frames. */
 async function settled(): Promise<void> {
   await act(async () => {
@@ -281,6 +307,7 @@ beforeEach(() => {
   number += 1;
   TAB = { kind: 'pull', id: `t${number}`, owner: 'rozed-dev', repo: 'e2e', number };
   work.texts = undefined;
+  work.leaves = false;
   bridge.calls.length = 0;
 });
 
@@ -326,13 +353,21 @@ function onScreen(host: HTMLElement) {
 
 /** Types `text`, which goes where focus is, unless that takes no input. */
 function type(text: string): void {
+  paste({ getData: () => text, types: ['text/plain'], files: [], items: [] });
+}
+
+/** Pastes `clipboardData` where focus is, unless that takes no input. */
+function paste(clipboardData: object): void {
   const focused = document.activeElement;
   expect(focused?.closest('[inert]')).toBeNull();
   const event = new Event('paste', { bubbles: true, cancelable: true });
-  Object.defineProperty(event, 'clipboardData', {
-    value: { getData: () => text, types: ['text/plain'], files: [], items: [] },
-  });
+  Object.defineProperty(event, 'clipboardData', { value: clipboardData });
   act(() => void focused?.dispatchEvent(event));
+}
+
+/** Presses `key` in `element`, which has focus. */
+function pressIn(element: Element | null, key: KeyboardEventInit): void {
+  act(() => void element?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, ...key })));
 }
 
 /** The id of the file at `place` in the diff on screen: `src/a.ts`, then `src/b.ts`. */
@@ -358,6 +393,13 @@ function goTo(line: number, place = 0): void {
 async function commentOn(place: number, line: number): Promise<void> {
   await act(() => comment(TAB, { kind: 'line', at: lineOn(line, place) }, 'review'));
   await settled();
+}
+
+/** Main says the settings are `values`, and the rest as Lo starts. */
+function settingsAre(values: Record<string, unknown>): void {
+  act(() =>
+    bridge.push('settings.state', { file: '~/.config/lo/settings.json', values, problems: [] }),
+  );
 }
 
 /** The comment boxes the reader can type in: their text, and whether they have focus. */
@@ -418,36 +460,41 @@ test('the diff on screen goes on while a push loads, and the push comes where th
   expect(host.querySelector('[data-lo-diff]')?.contains(document.activeElement)).toBe(true);
 });
 
+/** Main has moved the drafts of `texts` on lines of `path` to the push, which left it as it was. */
+function moves(texts: Readonly<Record<number, string>>, path = 'src/b.ts'): void {
+  const lines = Object.entries(texts);
+  act(() =>
+    bridge.push('comments.drafts', {
+      id: TAB.id,
+      login: 'rozed-bot',
+      drafts: lines.map(([line, text]) => ({
+        place: draftOn(path, R5, Number(line)),
+        text,
+        savedAt: 0,
+        restored: false,
+        sending: null,
+        sent: null,
+        sentAt: null,
+        base: null,
+        home: null,
+        old: null,
+      })),
+      moved: lines.map(([line]) => ({
+        from: draftOn(path, R4, Number(line)),
+        to: draftOn(path, R5, Number(line)),
+      })),
+      moves: 1,
+    }),
+  );
+}
+
 test('a comment typed as the push takes over loses no letter, on the line it was written on', async () => {
   const { host } = await opened();
   await commentOn(1, 20);
   type('Why ');
   const come = loads();
   type('does ');
-  // Main moves its draft to the push, which leaves the file as it was.
-  const [from, to] = [draftOn('src/b.ts', R4, 20), draftOn('src/b.ts', R5, 20)];
-  act(() =>
-    bridge.push('comments.drafts', {
-      id: TAB.id,
-      login: 'rozed-bot',
-      drafts: [
-        {
-          place: to,
-          text: 'Why ',
-          savedAt: 0,
-          restored: false,
-          sending: null,
-          sent: null,
-          sentAt: null,
-          base: null,
-          home: null,
-          old: null,
-        },
-      ],
-      moved: [{ from, to }],
-      moves: 1,
-    }),
-  );
+  moves({ 20: 'Why ' });
   type('this ');
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
   const taken = drawnUnseen();
@@ -481,11 +528,7 @@ test('a comment on lines the push doesn’t have holds it back, which the bar sa
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
   expect(boxes(host)).toMatchObject([{ text: 'Why? Go on.' }]);
   // Closed, there's nothing left to wait for.
-  act(() => {
-    const box = host.querySelector<HTMLElement>('[data-lo-scope="box"] .cm-content');
-    box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    box?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  });
+  pressIn(host.querySelector('[data-lo-scope="box"] .cm-content'), { key: 'Escape' });
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
 });
@@ -558,6 +601,153 @@ test('the push waits for the lines of the file the reader has gone to', async ()
   last.resolve();
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R5, line: 20 });
+});
+
+test('two comments between the lines go across as they were, with Vim keys on, each in its mode', async () => {
+  settingsAre({ 'editor.vim': true, 'comments.threads': 'between' });
+  onTestFinished(() => settingsAre({}));
+  work.leaves = true;
+  const { host } = await opened();
+  await commentOn(0, 20);
+  type('One.');
+  await commentOn(0, 22);
+  type('Two.');
+  pressIn(document.activeElement, { key: 'Escape' });
+  const come = loads();
+  moves({ 20: 'One.', 22: 'Two.' }, 'src/a.ts');
+  come();
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(boxes(host)).toEqual([
+    { text: 'One.', focused: false },
+    { text: 'Two.', focused: true },
+  ]);
+  // The second was left for normal mode, and the first is still typed in.
+  const normal = [...host.querySelectorAll('[data-lo-scope="box"]')].map(
+    (box) => box.querySelector('.cm-vimMode') !== null,
+  );
+  expect(normal).toEqual([false, true]);
+});
+
+test('a file on its way into a comment goes into it once the push has taken over', async () => {
+  let uploaded!: (outcome: UploadOutcome) => void;
+  answers['comments.upload'] = () => new Promise<UploadOutcome>((resolve) => (uploaded = resolve));
+  const { host } = await opened();
+  await commentOn(1, 20);
+  type('Look: ');
+  const file = new File([new Uint8Array(PNG)], 'shot.png', { type: 'image/png' });
+  paste({ getData: () => '', types: ['Files'], files: [file], items: [] });
+  await vi.waitFor(async () => {
+    await settled();
+    expect(bridge.calls.filter(([channel]) => channel === 'comments.upload')).toHaveLength(1);
+  });
+  const [{ text }] = boxes(host) as [{ text: string }];
+  const come = loads();
+  moves({ 20: text });
+  come();
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(boxes(host)).toEqual([{ text, focused: true }]);
+  uploaded({ kind: 'uploaded', markdown: '![shot](https://example.com/a.png)', viaGh: false });
+  await settled();
+  expect(boxes(host)).toMatchObject([
+    { text: expect.stringContaining('![shot](https://example.com/a.png)') },
+  ]);
+});
+
+test('push after push while a comment is being written, only the last comes, once it’s closed', async () => {
+  const { host } = await opened();
+  await commentOn(0, 20);
+  type('Why?');
+  for (const head of [R5, R6, R7]) {
+    act(() => mainAt(head, null));
+    act(() => mainAt(head, FILES));
+    await settled();
+    type(' And?');
+    expect(onScreen(host)).toMatchObject({ held: true, head: R4, line: 20 });
+  }
+  await vi.waitFor(async () => {
+    await settled();
+    expect(onScreen(host).bar).toBe('r7 waits for your comment');
+  });
+  expect(boxes(host)).toEqual([{ text: 'Why? And? And? And?', focused: true }]);
+  pressIn(document.activeElement, { key: 'Escape' });
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R7 });
+});
+
+test('a revision asked for by name comes though it waits for a comment, and is said to show once it does', async () => {
+  const { host } = await opened();
+  await commentOn(0, 20);
+  type('Why?');
+  const come = loads();
+  const first = vi.fn<(head: string | undefined) => void>();
+  act(() => void showRevision(TAB.id, R5).then(first));
+  await settled();
+  // The reader goes on with the comment, so it waits for that.
+  act(() => void document.activeElement?.dispatchEvent(new Event(KEY_EVENT, { bubbles: true })));
+  come();
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  const again = vi.fn<(head: string | undefined) => void>();
+  act(() => void showRevision(TAB.id, R5).then(again));
+  expect(again).not.toHaveBeenCalled();
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(again).toHaveBeenCalledWith(R5);
+  // Asked for again meanwhile, the first was given up.
+  expect(first).toHaveBeenCalledWith(undefined);
+  expect(keptAway.get(TAB.id)).toHaveLength(1);
+});
+
+test('a place of the revision on screen shows there, and the push goes on waiting', async () => {
+  const { host } = await opened();
+  await commentOn(0, 20);
+  type('Why?');
+  loads()();
+  await settled();
+  const goes = (path: string, line: number) => {
+    const around = { from: line - 1, lines: AT_R4.slice(line - 2, line + 2) };
+    act(() => showPlace(TAB.id, path, line, undefined, 'new', 'go', { commit: R4, around }));
+  };
+  goes('src/a.ts', 30);
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4, line: 30 });
+  await act(() => refresh());
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  // With the push on screen, it's the same code there, three lines down.
+  goes('src/a.ts', 25);
+  expect(onScreen(host)).toMatchObject({ head: R5, line: 28 });
+});
+
+test('a comment sent goes on holding the push back until GitHub answers, and one refused is in its box again', async () => {
+  let answer!: (outcome: SendOutcome) => void;
+  answers['comments.send'] = () => new Promise<SendOutcome>((resolve) => (answer = resolve));
+  const { host } = await opened();
+  await commentOn(0, 20);
+  type('Why?');
+  loads()();
+  await settled();
+  pressIn(document.activeElement, { key: 'Enter', ctrlKey: true });
+  await vi.waitFor(async () => {
+    await settled();
+    expect(bridge.calls.some(([channel]) => channel === 'comments.send')).toBe(true);
+  });
+  expect(boxes(host)).toEqual([]);
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  answer({ kind: 'refused', refusal: { kind: 'notLatest', head: R5 } });
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  expect(boxes(host)).toMatchObject([{ text: 'Why?' }]);
+  // Its button shows the push that waits for it.
+  const show = [...host.querySelectorAll('[data-lo-scope="box"] button')].find(
+    (button) => button.textContent === 'Show latest',
+  );
+  act(() => (show as HTMLElement).click());
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+  expect(keptAway.get(TAB.id)).toHaveLength(1);
 });
 
 test('a push that can’t be read says so once no comment is being written', async () => {

@@ -274,6 +274,28 @@ describe('a push that comes on screen behind the dialog', () => {
     expect(subjectOf('v0')?.on).toBe(PUSHED);
   });
 
+  test('isn’t until the diff draws it, though main has it, and never where the diff goes first', async () => {
+    answers['tab.reload'] = () => PUSHED;
+    answers['revisions.compare'] = () => undefined;
+    const before = showsRevision('v0', HEAD, null);
+    open('APPROVE');
+    view.now = { shown: PUSHED };
+    showRevision('v0', PUSHED);
+    await answered();
+    expect(subjectOf('v0')?.on).toBe(HEAD);
+    before();
+    await answered();
+    expect(subjectOf('v0')?.on).toBe(HEAD);
+    const again = showsRevision('v0', HEAD, null);
+    showRevision('v0', PUSHED);
+    await answered();
+    const next = showsRevision('v0', PUSHED, null);
+    again();
+    onTestFinished(next);
+    await answered();
+    expect(subjectOf('v0')?.on).toBe(PUSHED);
+  });
+
   test('is the one main shows, where there’s been another push since the reader asked', async () => {
     const newest = 'c'.repeat(40);
     answers['tab.reload'] = () => newest;

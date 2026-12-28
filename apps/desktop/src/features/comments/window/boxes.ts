@@ -106,7 +106,7 @@ import {
   type DrawnBlock,
   type WritingBlock,
 } from '../../overview/window/shared.ts';
-import { showRevision } from '../../revisions/window/shared.ts';
+import { showNow, showRevision } from '../../revisions/window/shared.ts';
 import {
   activeTab,
   insteadShown,
@@ -1564,8 +1564,8 @@ function placedOn(
   box: Box,
   drawn: DrawnDiff,
   placed: (thread: string) => boolean,
+  place = box.state.place,
 ): ReturnType<typeof boxAt> {
-  const { place } = box.state;
   const file =
     place.kind === 'thread'
       ? drawn.files.find((each) => githubPath(each) === place.path)
@@ -1574,11 +1574,10 @@ function placedOn(
 }
 
 /**
- * Where box `box`, on lines, goes in the diff `drawn` where that doesn't place it on them: under
- * their file's header, if it's of the revision they're at and has the file.
+ * Where a box at `place`, on lines, goes in the diff `drawn` where that doesn't place it on them:
+ * under their file's header, if it's of the revision they're at and has the file.
  */
-function headerAt(box: Box, drawn: DrawnDiff): ReturnType<typeof boxAt> {
-  const { place } = box.state;
+function headerAt(place: DraftPlaceRow, drawn: DrawnDiff): ReturnType<typeof boxAt> {
   if (place.kind !== 'thread' || place.commit.toLowerCase() !== drawn.at.toLowerCase()) {
     return undefined;
   }
@@ -1630,7 +1629,7 @@ function placeKept(
 ): 'diff' | 'waits' | 'block' | 'nowhere' | 'gone' {
   const sending = sendingNow(box.state);
   const line = inDiffAt(box, diff);
-  const header = sending ? undefined : headerAt(box, diff.drawn());
+  const header = sending ? undefined : headerAt(box.state.place, diff.drawn());
   const at = line ?? header;
   if (at) {
     if (showKept(box, kept, diff, at.at)) {
@@ -1897,8 +1896,8 @@ function seekLines(box: Box, drawn: DrawnDiff): void {
  * Whether `next`, the diff ready to take the place of view `view`'s on screen, has no place for a
  * box the reader is writing in there: one with focus, or with words in it, on lines `next` doesn't
  * have, or numbers otherwise until main has said where they are, or in a thread it doesn't show.
- * Nor while an input method is halfway through a word in it. One whose comment is on its way needs
- * none.
+ * Nor while an input method is halfway through a word in it. Nor for one whose comment is on its
+ * way from there, until it's known how that went: GitHub may not take it, and its box opens again.
  */
 export function keepsDiff(view: string, next: DrawnDiff): boolean {
   let threads: ReadonlySet<string> | undefined;
@@ -1906,11 +1905,37 @@ export function keepsDiff(view: string, next: DrawnDiff): boolean {
     threads ??= new Set(placeIn(view, next).threads.map(({ id }) => id));
     return threads.has(thread);
   };
+  const goesThere = (box: Box, place = box.state.place) =>
+    (placedOn(box, next, placed, place) ?? headerAt(place, next)) !== undefined;
+  if (sentFromDiff(view).some((box) => !goesThere(box))) return true;
   return inDiffNow(view).some((box) => {
     if (sendingNow(box.state) || !(box.state.focused || hasWords(box))) return false;
     if (box.composing || seeksLines(box, next) || numbersElse(box, next)) return true;
-    return !(placedOn(box, next, placed) ?? headerAt(box, next));
+    return !goesThere(box, samePlaceIn(box, next));
   });
+}
+
+/** View `view`'s boxes closed in its diff as their comments went, while nobody knows how that went. */
+function sentFromDiff(view: string): Box[] {
+  return [...(views.get(view)?.values() ?? [])].filter(
+    (box) => box.laid && box.drawnIn === 'diff' && sendingNow(box.state),
+  );
+}
+
+/**
+ * Where box `box` is in `next`, another revision's diff than the one on screen: with nothing typed
+ * in it, so that main has no draft of it to move, on the same lines of that revision, where it
+ * leaves the file as it was.
+ */
+function samePlaceIn(box: Box, next: DrawnDiff): DraftPlaceRow {
+  const { place, text } = box.state;
+  if (text.trim() !== '' || place.kind !== 'thread') return place;
+  const fileIn = (drawn: DrawnDiff | undefined) =>
+    drawn?.files.find((each) => !each.since && githubPath(each) === place.path)?.blobs;
+  const was = fileIn(writingDiff(box.view)?.drawn());
+  const now = fileIn(next);
+  const same = was?.new !== undefined && was.new === now?.new && was.old === now.old;
+  return same ? { ...place, commit: next.at } : place;
 }
 
 /**
@@ -1955,13 +1980,16 @@ function pathOf(view: string, place: DraftPlaceRow): string | undefined {
 }
 
 /**
- * View `view`'s diff on screen gives way to another, drawn right after this in the same task: each
+ * View `view`'s diff on screen gives way to `next`, drawn right after this in the same task: each
  * box open in it is kept as it is, and opens there, as {@link takenDown} has it. Nothing is typed
  * between.
  */
-export function crossBoxes(view: string): void {
-  for (const box of views.get(view)?.values() ?? []) {
-    if (box.composer && box.drawnIn === 'diff') takenDown(box, box.composer);
+export function crossBoxes(view: string, next: DrawnDiff): void {
+  for (const box of [...(views.get(view)?.values() ?? [])]) {
+    if (!box.composer || box.drawnIn !== 'diff') continue;
+    const place = samePlaceIn(box, next);
+    if (place !== box.state.place) putAt(box, place, numberingOf(next));
+    takenDown(box, box.composer);
   }
 }
 
@@ -4413,11 +4441,17 @@ export function act(box: Box, offer: Offer): void {
         .check({ id: view, place: box.state.place })
         .catch((error: unknown) => console.error("Lo couldn't check a comment:", error));
       return;
-    case 'loadNewer':
+    case 'loadNewer': {
+      const inputs = inputsSoFar();
       tabs()
         .reload({ id: view })
+        .then((head) => {
+          // Loaded already, it may be waiting for this comment, which the reader may have gone on with.
+          if (head !== undefined && inputsSoFar() === inputs) showNow(view, head);
+        })
         .catch((error: unknown) => console.error("Lo couldn't load the newer push:", error));
       return;
+    }
     case 'showLatest': {
       const { refusal } = box.state;
       const head = refusal?.kind === 'notLatest' ? refusal.head : undefined;

@@ -33,6 +33,8 @@ export interface ThreadedFile {
    * does, so its older column shows something other than the diff's.
    */
   readonly since: boolean;
+  /** What each column shows of it, by its git blob: none where it isn't there, or isn't known. */
+  readonly blobs?: { readonly old: string | undefined; readonly new: string | undefined };
 }
 
 /** What a diff draws, as its threads are placed on it. */
@@ -81,7 +83,8 @@ export interface Threader {
   written?(tab: string): readonly string[];
   /**
    * Whether `next`, the diff ready to take the place of tab `tab`'s on screen, has no place for a
-   * comment box the reader is writing there: it waits until that's sent or closed.
+   * comment the reader is writing there, or sent, until GitHub answers: it waits until that's sent
+   * or closed.
    */
   keeps?(tab: string, next: DrawnDiff): boolean;
   /**
@@ -90,10 +93,10 @@ export interface Threader {
    */
   seeks?(tab: string, next: DrawnDiff): void;
   /**
-   * Tab `tab`'s diff on screen gives way to another, drawn right after this: the comment boxes open
-   * in it open there as they are.
+   * Tab `tab`'s diff on screen gives way to `next`, drawn right after this: the comment boxes open in
+   * it open there as they are.
    */
-  crosses?(tab: string): void;
+  crosses?(tab: string, next: DrawnDiff): void;
   /**
    * Whether tab `tab`'s threads' first read has ended: with its threads, with why there are none,
    * or with none to read.
