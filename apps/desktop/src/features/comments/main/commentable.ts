@@ -95,7 +95,7 @@ export class CommentableReads {
       return same ? comparing.new.base : undefined;
     }
     if (on.start === null || on.commit !== shown || local.kind !== 'ready') return undefined;
-    if ((local.from?.commit ?? null) !== on.compareFrom) return undefined;
+
     return on.start === local.mergeBase ? on.start : undefined;
   }
 }

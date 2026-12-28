@@ -2203,6 +2203,32 @@ describe('a box on a code block', () => {
       expect(box.open).toBe(false);
     });
 
+    test('a draft main moved is on its line of the block by then, and main isn’t asked', async () => {
+      const was = fakeBlock(HEAD, 'x0', START);
+      const line = { from: 5, to: 5, side: 'old' } as const;
+      answers['comments.commentable'] = () => IN_DIFF;
+      await onBlock(was.writing, line, sameAtHead(line));
+      await relined();
+      const [first] = was.drawn;
+      const box = boxIn(first!);
+      first!.composer.replace(0, 0, 'Why?');
+      const home = { ...blockHome(7, 7, null, 'old'), commit: HEAD, start: LAYER };
+      takeDrafts({
+        id: VIEW,
+        login: 'rozed-bot',
+        drafts: [row(onOldLine(7), 'Why?', { home, old: { at: LAYER, base: null } })],
+        moved: [{ from: onOldLine(5), to: onOldLine(7) }],
+        moves: 1,
+      });
+      const now = fakeBlock(HEAD, 'x0', LAYER);
+      takenDown(box, first!.composer);
+      restoreBlock(now.writing);
+      await vi.waitFor(() => expect(now.drawn).toHaveLength(1));
+      expect(now.drawn[0]!.at).toEqual({ file: 'x0', side: 'old', line: 7 });
+      expect(box.state).toMatchObject({ place: onOldLine(7), text: 'Why?' });
+      expect(asked('comments.numbered')).toEqual([]);
+    });
+
     test('a draft on an unchanged line stays on it, its comment where it was going', async () => {
       const { box, now, place } = await drawnAgain(4, 'Why?', onOldLine(6));
       expect(place).toEqual(onLines(null, 4));

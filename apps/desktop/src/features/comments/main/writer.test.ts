@@ -1229,6 +1229,34 @@ describe('sending', () => {
       expect(last()).toEqual([]);
     });
 
+    test('looked for again while a look is under way, each goes to its line once', async () => {
+      const { drawn, made, last } = based(poller([]));
+      made.save('t1', 'rozed-bot', at(3), 'Three.');
+      made.save('t1', 'rozed-bot', at(5), 'Five.');
+      drawn.from = STARTS[1];
+      // Another, written before the diff came to start there, is saved as the first is looked at.
+      let typed = false;
+      Object.defineProperty(drawn, 'down', {
+        get() {
+          if (!typed) {
+            typed = true;
+            made.save('t1', 'rozed-bot', at(9), 'Nine.', null, on);
+          }
+          return 2;
+        },
+      });
+      await made.headShown('t1');
+      await vi.waitFor(() =>
+        expect(new Map(last().map(({ place, text }) => [text, place]))).toEqual(
+          new Map([
+            ['Three.', at(5)],
+            ['Five.', at(7)],
+            ['Nine.', at(11)],
+          ]),
+        ),
+      );
+    });
+
     test('a draft whose line is where another’s was is a comment of its own there', async () => {
       const { drawn, made, last } = based(poller([]));
       made.save('t1', 'rozed-bot', at(5), 'Five.');
