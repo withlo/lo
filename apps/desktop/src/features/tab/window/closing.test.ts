@@ -1,10 +1,12 @@
+// @vitest-environment jsdom
 // Closing a tab from the window: at once, as main has it, but where a view of it has something on
-// its way to main, which goes first.
+// its way to main, which goes first, as where the reader is in it does.
 
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type { Tab } from '../contract.ts';
 import { closeTab, onClosing } from './closing.ts';
+import { keepPlaces, keepSoon } from './places.ts';
 import { showTabs } from './store.ts';
 
 const seen = vi.hoisted(() => ({
@@ -34,6 +36,19 @@ it('closes the tab on screen as main has it, or the one named', async () => {
   // Asked at once, so two quick presses close two tabs.
   expect(seen.close.mock.calls).toEqual([[{}], [{}], [{ id: 'r' }]]);
   await closeTab();
+});
+
+it('hands main where the reader is in it first, for the tab to be opened again there', async () => {
+  showTabs({ tabs: [stack], active: 'a' });
+  const calls: string[] = [];
+  keepPlaces((id, part, place) => calls.push(`${part} of ${id}: ${place ?? 'none'}`));
+  seen.close.mockImplementationOnce(() => {
+    calls.push('close');
+    return Promise.resolve();
+  });
+  keepSoon('a:83', 'diff', () => 12);
+  await closeTab();
+  expect(calls).toEqual(['diff of a:83: 12', 'close']);
 });
 
 it('waits for what any view of the tab has on its way, then closes that tab', async () => {

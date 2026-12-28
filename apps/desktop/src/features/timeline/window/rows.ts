@@ -1043,6 +1043,14 @@ export function rowNamed(rows: readonly Row[], key: string | undefined): Row | u
   );
 }
 
+/**
+ * The row of `rows` the reader was on, by its key: a thread's line that isn't there, as after a
+ * restart until its review's threads are read, is the review's.
+ */
+export function rowFor(rows: readonly Row[], key: string | undefined): Row | undefined {
+  return rowNamed(rows, key) ?? rowNamed(rows, key && reviewOf(key));
+}
+
 /** Whether `row` says what `was`, the row in its place before, did. */
 function saysSame(was: Row, row: Row): boolean {
   if (was === row) return true;

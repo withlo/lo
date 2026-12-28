@@ -9,7 +9,7 @@
 import { scrollWithEnd } from '@lo/ui';
 
 import type { Changes } from './news.ts';
-import { keysIn } from './rows.ts';
+import { keysIn, type Row, rowNamed } from './rows.ts';
 
 /** A place in a timeline: what's kept in place, by its row's key or `box`, and how far down it is. */
 export interface ReadingPlace {
@@ -69,11 +69,12 @@ export function readingPlace(
 }
 
 /**
- * Scrolls `root` so what `place` names is as far down as it was, with the room that was under it.
- * Nothing when it's gone, as a row deleted is.
+ * Scrolls `root`, which draws `rows`, so what `place` names is as far down as it was, with the room
+ * that was under it: a row that's in one with others since is found by that one. Nothing when it's
+ * gone, as a row deleted is.
  */
-export function keepPlace(root: HTMLElement, place: ReadingPlace): void {
-  const element = elementOf(root, place.key);
+export function keepPlace(root: HTMLElement, place: ReadingPlace, rows: readonly Row[]): void {
+  const element = elementOf(root, rowNamed(rows, place.key)?.key ?? place.key);
   if (!element) return;
   const offset = element.getBoundingClientRect().top - root.getBoundingClientRect().top;
   const by = offset - place.offset;

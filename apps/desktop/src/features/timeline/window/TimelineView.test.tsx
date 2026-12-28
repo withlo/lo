@@ -22,7 +22,7 @@ import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import type { Item, Timeline, TimelineView } from '../contract.ts';
 import { READING } from './actions.ts';
 import feature from './index.ts';
-import { focusedRows, shownThreads, takeReviewThreads, takeTimeline } from './store.ts';
+import { focusedRows, places, shownThreads, takeReviewThreads, takeTimeline } from './store.ts';
 import { TimelineMiddle } from './TimelineView.tsx';
 
 const HEAD = 'a'.repeat(40);
@@ -311,6 +311,68 @@ test('`c` before the timeline is read opens its box at once, and its rows come a
   expect(field.value).toBe('Ship it');
 });
 
+test('it opens where the reader last was in it once its rows are there, and keeps where they rest', async () => {
+  layOut();
+  const rows = read('IC_1', 'IC_2', 'IC_3', 'IC_4');
+  const host = await drawTimeline();
+  act(() => takeTimeline(rows));
+  await settle();
+  const pane = host.querySelector('[data-lo-scope="timeline"]')!;
+  const keys = [...host.querySelectorAll<HTMLElement>('li[data-key]')].map(
+    (row) => row.dataset['key'] ?? '',
+  );
+  expect(pane.scrollTop).toBe(0);
+  expect(places.get(VIEW)).toBeUndefined();
+  pane.dispatchEvent(new Event('scrollend'));
+  expect(places.get(VIEW)).toEqual({ key: keys[0], offset: 0 });
+  unmount();
+
+  nextView();
+  const last = { key: keys[2]!, offset: 20 };
+  places.set(VIEW, last);
+  const back = await drawTimeline();
+  expect(places.get(VIEW)).toEqual(last);
+  act(() => takeTimeline({ ...rows, id: VIEW }));
+  await settle();
+  // The third row, 200 px down, goes 20 px under the top.
+  expect(back.querySelector('[data-lo-scope="timeline"]')!.scrollTop).toBe(180);
+});
+
+test('it opens on an event the reader was on, though that’s one with others by then, and the keyboard is on it', async () => {
+  layOut();
+  const event = { actor: { login: 'ravi-k', type: 'User' }, at: AT };
+  const pushed = ['c0', 'c1'].map((cursor) => ({
+    cursor,
+    item: { kind: 'forcePushed' as const, event, branch: 'head' as const },
+  }));
+  places.set(VIEW, { key: 'c1', offset: 20 });
+  focusedRows.set(VIEW, 'c1');
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([{ cursor: 'IC_1', item: comment('IC_1') }, ...pushed])));
+  await settle();
+  // The two are the third row, 200 px down, by the first's key.
+  expect(host.querySelectorAll('li[data-key]')).toHaveLength(3);
+  expect(host.querySelector('[data-lo-scope="timeline"]')!.scrollTop).toBe(180);
+  expect(focusedRows.get(VIEW)).toBe('c0');
+});
+
+test('it opens at the review whose thread the reader was last on, until its threads are read', async () => {
+  layOut();
+  focusedRows.set(VIEW, 'R2/T2');
+  places.set(VIEW, { key: 'R2/T2', offset: 20 });
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([review(3), review(3, 'R2')])));
+  await settle();
+  const pane = host.querySelector('[data-lo-scope="timeline"]')!;
+  const keys = [...host.querySelectorAll<HTMLElement>('li[data-key]')].map(
+    (row) => row.dataset['key'],
+  );
+  expect(host.querySelector('[aria-selected="true"]')?.getAttribute('data-key')).toBe('R2');
+  expect(pane.scrollTop).toBe(keys.indexOf('R2') * 100 - 20);
+  // The line has the keyboard once it's there.
+  expect(focusedRows.get(VIEW)).toBe('R2/T2');
+});
+
 test('a timeline that can’t be read leaves the box it was asked for with, under why', async () => {
   const host = await drawTimeline();
   await act(async () => {
@@ -522,14 +584,14 @@ test('its key shows what’s held, from the list, where the button shows the key
   expect(newsButton(host)).toBeUndefined();
 });
 
-/** The review `R1`, which left `comments` comments in threads and has no text of its own. */
-function review(comments: number): Timeline['items'][number] {
+/** The review `id`, which left `comments` comments in threads and has no text of its own. */
+function review(comments: number, id = 'R1'): Timeline['items'][number] {
   return {
-    cursor: 'c0',
+    cursor: `c${id}`,
     item: {
       kind: 'review',
       review: {
-        id: 'R1',
+        id,
         author: { login: 'mira-chen', type: 'User' },
         body: '',
         state: 'COMMENTED',
