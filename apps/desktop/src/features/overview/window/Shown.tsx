@@ -4,9 +4,9 @@
 // it's seen at once, and they fill in where they are. Else it's first seen once the code blocks and
 // figures near the screen have drawn, with the local copy if it's coming, within the bound for each
 // (`drawing.ts`); a figure still being read then says so, and fills in keeping what's on screen
-// where it is, as code does (`Held`). A code block whose height is known from when the tab last drew
-// it has its room already, and holds nothing back (`rooms.ts`). It opens where the reader last was in
-// it (`place.ts`).
+// where it is, as code does (`Held`). A code block whose height is known, from when the tab last drew
+// it, has its room already and holds nothing back (`rooms.ts`). The document opens where the reader
+// last was (`place.ts`).
 // Every block is keyed by the parsed tree's own objects, which stay the same for as long as the
 // overview's commit is on screen, so nothing is drawn again from scratch under the reader.
 

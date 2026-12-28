@@ -5,9 +5,7 @@
 // id for it, the diff's own, so a place in the tab's history names the same file in the diff and
 // here; a path is never a key, since one can be long enough to slow any map keyed by it.
 
-import { MAX_LINE_BYTES, MAX_SHOWN_BYTES, type TooLarge } from '@lo/review';
 import { splitLines } from '@lo/diff';
-import { bytes } from '@lo/ui';
 import type { Target } from '@lo/ui/commands';
 import type { FileView, FileViewport } from '@lo/ui/code';
 import { z } from 'zod';
@@ -314,19 +312,4 @@ export function wholeWork(tab: string): WholeWork {
     },
     log: (message, error) => console.error(message, error),
   };
-}
-
-/** Why a file is too large to show, as a sentence: which limit it's over. */
-export function tooLargeReason(why: TooLarge): string {
-  const limit = bytes(MAX_SHOWN_BYTES);
-  switch (why.kind) {
-    case 'size':
-      return why.size === null
-        ? `It’s over the ${limit} limit.`
-        : `It’s ${bytes(why.size, 'up')}, over the ${limit} limit.`;
-    case 'longLine':
-      return `It has a line over ${bytes(MAX_LINE_BYTES)} long.`;
-    default:
-      throw new Error(`A limit Lo doesn’t know: ${JSON.stringify(why satisfies never)}`);
-  }
 }

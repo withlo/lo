@@ -29,7 +29,8 @@ export function createTabPlaces(database: Database): TabPlaces {
   const kept = new Map<string, Map<number, ViewPlace>>();
   const take = (tab: string, layer: number, part: PlacePart, place: string | undefined) => {
     const layers = kept.get(tab) ?? new Map<number, ViewPlace>();
-    const { [part]: _was, ...next }: ViewPlace = layers.get(layer) ?? {};
+    const { [part]: _was, ...rest }: ViewPlace = layers.get(layer) ?? {};
+    const next: ViewPlace = rest;
     if (place !== undefined) next[part] = place;
     if (Object.keys(next).length > 0) layers.set(layer, next);
     else layers.delete(layer);
@@ -75,7 +76,7 @@ export function createTabPlaces(database: Database): TabPlaces {
     },
 
     only(open) {
-      for (const tab of [...kept.keys()]) {
+      for (const tab of kept.keys()) {
         if (open.has(tab)) continue;
         database.prepare('DELETE FROM tab_places WHERE tab = ?').run(tab);
         kept.delete(tab);

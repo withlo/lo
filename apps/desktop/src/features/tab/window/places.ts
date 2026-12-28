@@ -73,11 +73,12 @@ export function savePlaces(): void {
     for (const [part, make] of parts) {
       const place = make();
       const text = place === undefined ? undefined : JSON.stringify(place);
-      const { [part]: was, ...rest }: ViewPlace = known.get(id) ?? {};
+      const { [part]: was, ...others }: ViewPlace = known.get(id) ?? {};
       // One too long to keep leaves what was kept, which is where the reader was a moment before.
       if (text === was || (text !== undefined && text.length > PLACE_LIMIT)) continue;
-      if (text !== undefined) rest[part] = text;
-      known.set(id, rest);
+      const now: ViewPlace = others;
+      if (text !== undefined) now[part] = text;
+      known.set(id, now);
       keep?.(id, part, text ?? null);
     }
   }
