@@ -13,6 +13,9 @@ import {
   useFakeClock,
   wall,
 } from './support/polling.ts';
+import { GithubError } from '../src/errors.ts';
+import type { Neighbours } from '../src/neighbours.ts';
+import { PullRef } from '../src/refs.ts';
 import { noTrunkRules } from '../src/trunk-rules.ts';
 
 beforeEach(useFakeClock);
@@ -106,20 +109,97 @@ test('the stack on screen is found ahead of what nobody waits on, up to who hold
   expect(reads(t)).toHaveLength(1);
 });
 
-test('finding a repository’s stacks takes a tenth of an hour’s points at most', async () => {
-  const rooms: number[] = [];
+/** What a search says it found around the pull requests numbered `around`, without asking GitHub. */
+function found(around: number[], short: number[] = []): Neighbours {
+  const none = { pullRequests: [], leftOut: [], merged: [], lookups: [] };
+  const list = {
+    ...none,
+    around,
+    partial: false,
+    truncated: false,
+    commits: { reading: [], unread: [] },
+    defaultBranch: 'main',
+    mergedTruncated: false,
+  };
+  return { list, rules: noTrunkRules(), kept: undefined, short };
+}
+
+test('finding stacks takes so much of an hour’s points at most, a repository’s and an account’s', async () => {
+  const one = cassette('poll_playground').interactions.find(({ interaction }) =>
+    interaction.request.url.endsWith('/pulls/1'),
+  )?.interaction;
+  /** How many points each read of a repository could take, by its name. */
+  const rooms = new Map<string, number[]>();
   const t = await Polling.start('stack_points', recorded(), {
-    readNeighbours: (client, repo, ask) => {
-      rooms.push(ask.room);
-      ask.spend(Math.max(0, Math.min(200, ask.room)));
-      return readSeeds(client, repo, { ...ask, spend: () => {} });
+    // Every repository's #1 is the playground's.
+    there: (what) => (/^GET \/repos\/.*\/pulls\/1$/.test(what) ? one : undefined),
+    readNeighbours: (_client, repo, ask) => {
+      rooms.set(repo.name, [...(rooms.get(repo.name) ?? []), ask.room()]);
+      // It's about to take all there is, and takes two hundred of it.
+      const most = Math.max(0, ask.room());
+      ask.pay(most)(Math.min(200, most));
+      return Promise.resolve(found([1]));
     },
   });
   void t.poller.setOpen(pr(1));
   await t.runUntil(3599);
-  expect(rooms.slice(0, 5)).toEqual([500, 300, 100, 0, 0]);
-  expect(Math.max(...rooms.slice(3))).toBe(0);
+  const playground = rooms.get('playground') ?? [];
+  expect(playground.slice(0, 5)).toEqual([500, 300, 100, 0, 0]);
+  expect(Math.max(...playground.slice(3))).toBe(0);
   // What the first took was an hour ago.
   await t.runUntil(3601);
-  expect(rooms.at(-1)).toBe(200);
+  expect(playground.length).toBeLessThan(rooms.get('playground')?.length ?? 0);
+  expect(rooms.get('playground')?.at(-1)).toBe(200);
+
+  // Two more repositories share what's left for the account.
+  const others = ['one', 'two'].map((name) => new PullRef('rozed-dev', name, 1));
+  for (const other of others) void t.poller.watch(other);
+  await t.runUntil(3840);
+  const taken = [...rooms.values()].flatMap((each) => each.slice(-1));
+  expect(rooms.get('one')?.[0]).toBe(500);
+  expect(Math.min(...taken)).toBeLessThan(500);
+  // Closed and opened again, a repository has no more than it had.
+  const [first] = others;
+  if (!first) throw new Error('there are two');
+  const before = rooms.get('one')?.at(-1) ?? 0;
+  t.poller.unwatch(first);
+  void t.poller.watch(first);
+  await t.runUntil(3842);
+  expect(rooms.get('one')?.at(-1)).toBeLessThanOrEqual(before);
+});
+
+test('a read of the stacks that fails has taken its points', async () => {
+  const rooms: number[] = [];
+  const t = await Polling.start('stack_points_failed', recorded(), {
+    readNeighbours: (_client, _repo, ask) => {
+      rooms.push(ask.room());
+      ask.pay(100);
+      return Promise.reject(new GithubError({ kind: 'network', failure: 'lost', message: 'lost' }));
+    },
+  });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(100);
+  expect(rooms).toEqual([500, 400, 300]);
+});
+
+test('one there were no points to read whole is read as it’s opened, and not before', async () => {
+  const t = await Polling.start('stack_short', recorded(), {
+    readNeighbours: async (client, repo, ask) => {
+      await readSeeds(client, repo, ask);
+      const numbers = ask.seeds.map(({ number }) => number);
+      return found(
+        numbers,
+        numbers.filter((number) => number !== ask.front),
+      );
+    },
+  });
+  void t.poller.watch(pr(2));
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(60);
+  // Both are read as they come, and not again while nobody looks at #2.
+  const before = reads(t);
+  expect(Math.max(...before)).toBeLessThan(5);
+  void t.poller.setOpen(pr(2));
+  await t.runUntil(110);
+  expect(reads(t)).toEqual([60]);
 });

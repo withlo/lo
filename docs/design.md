@@ -407,10 +407,15 @@ panel that the merge may include other PRs' commits (section 11).
 
 As Lo polls, it asks GitHub for the repo's PRs that changed last and for its GitHub stacks, both
 free while nothing changed, and reads again only what did, as far as it's around its tabs. When more
-changed than that list holds, as while the computer slept, everything is read again. A push straight
-to a branch no PR comes from shows in neither, so Lo learns of one with the next read of a PR on it,
-or a refresh. Finding one repo's stacks takes a tenth of an hour's rate limit at most, the PR on
-screen first, and what that leaves out counts as not known.
+changed than that list holds, as while the computer slept, everything is read again. Neither shows a
+push straight to a branch no PR comes from, a branch that becomes protected without a ruleset, or a
+change GitHub lists over a minute late. So while Lo is on screen, the stack in front is also read
+whole every ten minutes: its nearest 50 layers, what's on their branches, and who holds the 100
+latest commits a merge would take. For another tab, that waits until it's in front.
+
+Finding stacks takes a tenth of an hour's rate limit for one repo at most, and a fifth for all of an
+account's. Past that, Lo still reads the PR on screen, its links and its commits, and what's nearest
+it is read before the rest. What the limit leaves out counts as not known, and never stops a merge.
 
 Everything the PR sits on and everything on it is read. The rest of the tree, the PRs on those same
 lower layers, is read further out up to 30 of them, and who holds the commits of all but the PR and
@@ -483,30 +488,31 @@ has its row, the one layer, and why there are no others.
 ### The stack tree
 
 The tree sits at the top of the left panel, above the files, whenever the PR on screen is in a
-stack, and only then. A PR alone shows its stack of one when it needs a rebase, to say why. A tree
-found once the files are drawn comes above them with the panel's scroll held, for a PR that merged
-or closed, so no file moves. So do the stack overview's row, and layers that landed, where they come
-late in a tree. Opening the stack overview, or stepping to another layer, brings its row into view
-where it isn't. While a GitHub stack's layers are read, rows hold their place, and while merged PRs
-are looked up, a ring in its head says so. Its head says how many layers there are and how they were
-found: "GitHub stack · 4 layers" when every layer is in one GitHub stack, "Branch stack · 4 layers"
-when none is, and "Stack · 4 layers" otherwise. Once layers have merged or closed it counts them: "2
-of 4 merged", "4 layers · 1 closed", or "4 merged". GitHub stacks can't branch, so a tree that
-branches can hold a GitHub stack along one path and other layers off it, with a note under the rows
-for each GitHub stack in it, naming its layers: "#4790, #4797 and #4803 are a GitHub stack." Each
-layer shows its title, number, author, review state, the state of its checks, its place in the merge
-queue, any "needs rebase" mark, whether it has an overview, how many of its files you've viewed (for
-the layer on screen, of the files its diff shows), and how many of its review threads are unresolved
-(for the layer on screen, as its threads panel counts them, and for the others, of the first 100
-threads GitHub lists, with a plus when there are more). One that merged or closed shows only its
-title, number, author, when it did, and whether it has an overview, and its title is set back while
-another layer is open. The tree scrolls when the stack is longer than its share of the panel, and
-keeps the layer on screen, or the one the keyboard moved to, in view as they change and as the space
-around the tree does, unless you've scrolled the tree yourself since: then it stays where you left
-it until another layer is shown. `]s` and `[s` walk the tree from top to bottom, finishing one
-branch before starting the next, and stop at either end. Showing a layer isn't a jump, so `⌃o`
-doesn't go back to the one before. A link to any layer opens the whole stack in one tab, at that
-layer, and each layer keeps its own place.
+stack, and only then. A PR alone shows its stack of one when it needs a rebase, to say why, and when
+Lo couldn't read all that's around it, to say that some PRs may not be shown. While a stack is read
+again, its tree stays as it was. A tree found once the files are drawn comes above them with the
+panel's scroll held, for a PR that merged or closed, so no file moves. So do the stack overview's
+row, and layers that landed, where they come late in a tree. Opening the stack overview, or stepping
+to another layer, brings its row into view where it isn't. While a GitHub stack's layers are read,
+rows hold their place, and while merged PRs are looked up, a ring in its head says so. Its head says
+how many layers there are and how they were found: "GitHub stack · 4 layers" when every layer is in
+one GitHub stack, "Branch stack · 4 layers" when none is, and "Stack · 4 layers" otherwise. Once
+layers have merged or closed it counts them: "2 of 4 merged", "4 layers · 1 closed", or "4 merged".
+GitHub stacks can't branch, so a tree that branches can hold a GitHub stack along one path and other
+layers off it, with a note under the rows for each GitHub stack in it, naming its layers: "#4790,
+#4797 and #4803 are a GitHub stack." Each layer shows its title, number, author, review state, the
+state of its checks, its place in the merge queue, any "needs rebase" mark, whether it has an
+overview, how many of its files you've viewed (for the layer on screen, of the files its diff
+shows), and how many of its review threads are unresolved (for the layer on screen, as its threads
+panel counts them, and for the others, of the first 100 threads GitHub lists, with a plus when there
+are more). One that merged or closed shows only its title, number, author, when it did, and whether
+it has an overview, and its title is set back while another layer is open. The tree scrolls when the
+stack is longer than its share of the panel, and keeps the layer on screen, or the one the keyboard
+moved to, in view as they change and as the space around the tree does, unless you've scrolled the
+tree yourself since: then it stays where you left it until another layer is shown. `]s` and `[s`
+walk the tree from top to bottom, finishing one branch before starting the next, and stop at either
+end. Showing a layer isn't a jump, so `⌃o` doesn't go back to the one before. A link to any layer
+opens the whole stack in one tab, at that layer, and each layer keeps its own place.
 
 When the stack has an overview, its row comes first in the tree, above the base branch. Showing it,
 from the row, with `g s`, or from the line on each layer's overview that says the layer is part of a
@@ -1703,7 +1709,8 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
 
 - **Busy stacks.** Lo reads up to 1,000 open PRs around the ones in its tabs. A note says some of
   the stack may not be shown when there are more, when its lower layers hold more PRs than Lo
-  follows, or when GitHub didn't say who else holds a layer's commits.
+  follows, when GitHub didn't say who else holds a layer's commits, or when finding stacks has taken
+  its share of the hour's rate limit.
 - **The layer below is gone.** When GitHub no longer has the commit a layer starts at, the layer is
   compared with its base branch, and its stack says why.
 - **Merged layers can't be looked up.** The stack keeps the layers it has, and says so with "Try

@@ -303,6 +303,61 @@ describe('the stacks tabs show', () => {
     expect(finder.state('t9')).toBeUndefined();
   });
 
+  it('stay as they were while who holds their commits is read again, unless there’s more', async () => {
+    const found = await recorded('stacks_e2e', E2E, LAYERS);
+    const poller = new FakePoller();
+    poller.set(E2E, { list: found.list, rules: found.rules });
+    const { finder, sent } = started(poller);
+    // #6 is on #4 by its commits alone, and #19 is in no stack.
+    finder.follow([tab(6, { onScreen: true }), tab(19)]);
+    await settle();
+    expect(rows(finder, 't6')).toEqual([2, 3, 4, 6, 5]);
+    expect(rows(finder, 't19')).toBe('none');
+    const told = sent.length;
+    // Read again, nothing links #6 until GitHub says whose commits it has.
+    const pullRequests = found.list.pullRequests.filter(
+      ({ number }) => number === 6 || number === 19,
+    );
+    const commits = { reading: [6, 19], unread: [] };
+    const part = { ...found.list, partial: true, around: [6, 19], pullRequests, commits };
+    poller.set(E2E, { list: part });
+    await settle();
+    // Nor is anything said of a tab the list isn't around yet.
+    poller.set(E2E, {
+      list: { ...part, around: [6], commits: { reading: [6], unread: [] } },
+    });
+    await settle();
+    expect(sent.slice(told)).toEqual([]);
+    // More of it shows at once.
+    const onto = (list: OpenPullRequestList) =>
+      changePull(list, 19, (pr) => ({ ...pr, baseRefName: 'e2/d' }));
+    poller.set(E2E, { list: { ...onto(found.list), partial: true, commits } });
+    await settle();
+    expect(rows(finder, 't19')).toEqual([2, 3, 4, 6, 19, 5]);
+    // Once GitHub said, it's as it is now.
+    poller.set(E2E, { list: { ...part, partial: false, commits: { reading: [], unread: [] } } });
+    await settle();
+    expect(rows(finder, 't19')).toBe('none');
+  });
+
+  it('stay as they were while who holds the commits of a layer below is read again', async () => {
+    const found = await recorded('stacks_e2e', E2E, LAYERS);
+    const poller = new FakePoller();
+    poller.set(E2E, { list: found.list, rules: found.rules });
+    const { finder, sent } = started(poller);
+    finder.follow([tab(4, { onScreen: true })]);
+    await settle();
+    const told = sent.length;
+    // #4 is on #3 by its branch, and what's under #3 is still to come.
+    const pullRequests = found.list.pullRequests.filter(({ number }) => [3, 4].includes(number));
+    const commits = { reading: [3], unread: [] };
+    poller.set(E2E, {
+      list: { ...found.list, partial: true, around: [4], pullRequests, commits },
+    });
+    await settle();
+    expect(sent.slice(told)).toEqual([]);
+  });
+
   it('are unknown for a tab that acts as nobody, or as an account without a poller', async () => {
     const { finder, sent, logged } = started(undefined);
     finder.follow([tab(4, { login: undefined }), tab(2, { id: 'other', login: 'someone' })]);

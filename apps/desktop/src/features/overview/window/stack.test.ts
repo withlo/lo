@@ -631,6 +631,9 @@ describe('a layer whose others can’t be found', () => {
     expect(looked).toEqual([]);
     followStackOf('own', { kind: 'none', lone: null });
     expect(looked).toEqual(['own']);
+    // That Lo couldn't read all around it says nothing of what GitHub keeps of it.
+    followStackOf('own', lone({ notes: [{ kind: 'busy', text: 'Some may not be shown' }] }));
+    expect(looked).toEqual(['own', 'own']);
     stop();
   });
 

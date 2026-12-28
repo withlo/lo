@@ -7,7 +7,7 @@
       "owner": "rozed-dev",
       "name": "e2e",
       "ids": [
-        "C_kwDOVleUfdoAKDM4MDAwMWM2MmM3OTc2MDFjNzQ4NmJiMDRkMmQwN2ExYjg3YzIzOTE"
+        "C_kwDOVleUfdoAKGRmOWQ3YzAzMWIyMzZlMGM3Y2Y0YWZhNDdhZDgwMGE3MjUzYmY0MWM"
       ],
       "after": null
     },
@@ -18,19 +18,19 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "3818",
-      "x-ratelimit-reset": "1798438928",
+      "x-ratelimit-remaining": "4657",
+      "x-ratelimit-reset": "1798446297",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "1182"
+      "x-ratelimit-used": "343"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 3818,
-          "used": 1182,
-          "resetAt": "2026-12-28T06:22:08Z"
+          "remaining": 4657,
+          "used": 343,
+          "resetAt": "2026-12-28T08:24:57Z"
         },
         "repository": {
           "id": "R_kgDOVleUfQ"
@@ -38,14 +38,29 @@
         "nodes": [
           {
             "__typename": "Commit",
-            "id": "C_kwDOVleUfdoAKDM4MDAwMWM2MmM3OTc2MDFjNzQ4NmJiMDRkMmQwN2ExYjg3YzIzOTE",
-            "oid": "380001c62c797601c7486bb04d2d07a1b87c2391",
+            "id": "C_kwDOVleUfdoAKGRmOWQ3YzAzMWIyMzZlMGM3Y2Y0YWZhNDdhZDgwMGE3MjUzYmY0MWM",
+            "oid": "df9d7c031b236e0c7cf4afa47ad800a7253bf41c",
             "associatedPullRequests": {
               "pageInfo": {
                 "hasNextPage": false,
-                "endCursor": "MQ"
+                "endCursor": "Mg"
               },
               "nodes": [
+                {
+                  "id": "PR_kwDOVleUfc8AAAABNYVF8w",
+                  "number": 7,
+                  "state": "OPEN",
+                  "headRefOid": "df9d7c031b236e0c7cf4afa47ad800a7253bf41c",
+                  "mergeCommit": null,
+                  "baseRefName": "main",
+                  "isCrossRepository": false,
+                  "headRef": {
+                    "name": "e2/s1"
+                  },
+                  "repository": {
+                    "id": "R_kgDOVleUfQ"
+                  }
+                },
                 {
                   "id": "PR_kwDOVleUfc8AAAABNYVJNg",
                   "number": 8,

@@ -208,13 +208,14 @@ export interface PollingOptions {
  * them.
  */
 export const readSeeds: ReadNeighbours = async (client, repo, ask) => {
-  const { seeds, rules, readRules, spend } = ask;
+  const { seeds, rules, readRules, pay } = ask;
   const ids = seeds.map(({ id }) => id);
+  const took = pay(1);
   const [step, read] = await Promise.all([
     stackNeighbours(client, repo, ids, []),
     readRules ? readTrunkRules(client, repo, rules) : undefined,
   ]);
-  spend(step.cost);
+  took(step.cost);
   const list = {
     around: seeds.map(({ number }) => number),
     partial: false,
@@ -227,7 +228,7 @@ export const readSeeds: ReadNeighbours = async (client, repo, ask) => {
     lookups: [],
     mergedTruncated: false,
   };
-  return { list, rules: read, kept: undefined };
+  return { list, rules: read, kept: undefined, short: [] };
 };
 
 /** One poller for rozed-bot, its accounts and its cache, and what it sends and says. */

@@ -7,8 +7,7 @@
       "owner": "rozed-dev",
       "name": "e2e",
       "ids": [
-        "C_kwDOVleUfdoAKDk0NjVhNDNlNTAyMmQ0N2Y1MWFhODkxYzBkNjQ5OGVmYWRkZjViYjQ",
-        "C_kwDOVleUfdoAKDM1NjE3ZGFlYjcwNWM1MzA2YzE5NGYxNDNlMDNmZmVlNjhiZDI4M2Y"
+        "C_kwDOVleUfdoAKDk0NjVhNDNlNTAyMmQ0N2Y1MWFhODkxYzBkNjQ5OGVmYWRkZjViYjQ"
       ],
       "after": null
     },
@@ -19,19 +18,19 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4440",
-      "x-ratelimit-reset": "1798438931",
+      "x-ratelimit-remaining": "4652",
+      "x-ratelimit-reset": "1798446297",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "560"
+      "x-ratelimit-used": "348"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 4440,
-          "used": 560,
-          "resetAt": "2026-12-28T06:22:11Z"
+          "remaining": 4652,
+          "used": 348,
+          "resetAt": "2026-12-28T08:24:57Z"
         },
         "repository": {
           "id": "R_kgDOVleUfQ"
@@ -64,34 +63,6 @@
                     "id": "R_kgDOVleUfQ"
                   }
                 },
-                {
-                  "id": "PR_kwDOVleUfc8AAAABav8Fng",
-                  "number": 403,
-                  "state": "OPEN",
-                  "headRefOid": "35617daeb705c5306c194f143e03ffee68bd283f",
-                  "mergeCommit": null,
-                  "baseRefName": "r4p/base",
-                  "isCrossRepository": false,
-                  "headRef": {
-                    "name": "r4p/high"
-                  },
-                  "repository": {
-                    "id": "R_kgDOVleUfQ"
-                  }
-                }
-              ]
-            }
-          },
-          {
-            "__typename": "Commit",
-            "id": "C_kwDOVleUfdoAKDM1NjE3ZGFlYjcwNWM1MzA2YzE5NGYxNDNlMDNmZmVlNjhiZDI4M2Y",
-            "oid": "35617daeb705c5306c194f143e03ffee68bd283f",
-            "associatedPullRequests": {
-              "pageInfo": {
-                "hasNextPage": false,
-                "endCursor": "MQ"
-              },
-              "nodes": [
                 {
                   "id": "PR_kwDOVleUfc8AAAABav8Fng",
                   "number": 403,

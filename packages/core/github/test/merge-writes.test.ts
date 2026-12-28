@@ -1118,7 +1118,7 @@ test('a merge isnt sent into a branch another pull request is open from, unless 
   /** What a merge into `base` asks and comes to, as Lo last had that branch, and as it is now. */
   const merging = async (
     known: Into['known'],
-    { from = [opened], covered = false, defaultBranch = 'main' } = {},
+    { from = [opened], covered = false, defaultBranch = 'main', says = 200 } = {},
   ) => {
     const now = asRecord(pullRead(47, base).response.body);
     const onto = asRecord(now['base']);
@@ -1133,7 +1133,7 @@ test('a merge isnt sent into a branch another pull request is open from, unless 
         200,
         from,
       ),
-      rest('GET', '/branches/feat/base', undefined, 200, { name: base, protected: covered }),
+      rest('GET', '/branches/feat/base', undefined, says, { name: base, protected: covered }),
       takenMerge(47),
     ]);
     const request = requested(directMerge(head(47), { branch: base, known }, 'SQUASH'));
@@ -1148,6 +1148,11 @@ test('a merge isnt sent into a branch another pull request is open from, unless 
   // rules cover no more may be anyone's branch.
   expect(await merging('protected', { covered: true })).toEqual({ came: 'went', asked: 2 });
   expect(await merging('protected')).toEqual({ came: onAnother, asked: 2 });
+  // Nor does one go in while GitHub doesn't say whether they do.
+  for (const says of [403, 404, 502]) {
+    const { came } = await merging('protected', { covered: true, says });
+    expect([says, came]).toEqual([says, expect.objectContaining({ refusal: 'unchecked' })]);
+  }
   // The default branch is known to be no pull request's, unless it's another by now.
   expect(await merging('default', { defaultBranch: base })).toEqual({ came: 'went', asked: 0 });
   expect(await merging('default')).toEqual({ came: onAnother, asked: 1 });

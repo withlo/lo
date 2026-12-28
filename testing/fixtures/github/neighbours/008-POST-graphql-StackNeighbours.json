@@ -8,7 +8,7 @@
       "name": "e2e",
       "ids": [],
       "first": 10,
-      "base0": "e2/e",
+      "base0": "e2/d",
       "head0": null,
       "after0": null,
       "ask0": true,
@@ -56,19 +56,19 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "3824",
-      "x-ratelimit-reset": "1798438928",
+      "x-ratelimit-remaining": "4661",
+      "x-ratelimit-reset": "1798446297",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "1176"
+      "x-ratelimit-used": "339"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 3824,
-          "used": 1176,
-          "resetAt": "2026-12-28T06:22:08Z"
+          "remaining": 4661,
+          "used": 339,
+          "resetAt": "2026-12-28T08:24:57Z"
         },
         "repository": {
           "id": "R_kgDOVleUfQ",

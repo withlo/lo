@@ -14,10 +14,16 @@
  * that nothing protects may hold hundreds.
  *
  * What was read is kept for the next read, which asks GitHub what changed in the repository since,
- * free while nothing did, and reads only that again.
+ * free while nothing did, and reads only that again. GitHub's lists don't say everything, so while
+ * someone can see the stack on screen, it's read whole again every ten minutes.
+ *
+ * A repository's stacks may take only so many of GitHub's points. Once they're gone, what the pull
+ * request on screen needs itself is still asked, and all else is said to be unknown.
  */
 
 import {
+  BRANCHES_A_STEP,
+  BRANCHES_A_REQUEST,
   branchesToCheck,
   checkTrunks,
   commitHolders,
@@ -28,11 +34,13 @@ import {
   MAX_BRANCHES_CHECKED,
   MAX_OPEN_PULL_REQUESTS,
   noTrunkRules,
+  PULL_COMMITS_A_STEP,
+  PULL_COMMITS_LISTED,
   pullCommits,
+  PULLS_A_STEP,
   readTrunkRules,
   repoChanges,
   stackNeighbours,
-  stepRequests,
   type BranchAsk,
   type ChangedPull,
   type ChangesMark,
@@ -65,36 +73,54 @@ const MAX_BESIDE = 30;
 const MAX_PAGED = 100;
 /** How many commits Lo knows the holders of before it asks only about those a merge may take. */
 const MAX_COMMITS = 200;
-/** How many of the points a read may take are left for the pull request on screen. */
+/** How many of the points a read may take are left for the stack on screen. */
 const FOR_THE_FRONT = 100;
+/**
+ * How old what's known of the stack on screen may get before it's read whole again, in milliseconds:
+ * asked about every two minutes, it's ten minutes old at most.
+ */
+const WHOLE_AFTER = 9 * 60_000;
+/** How many of its layers are read again then, the nearest, and how many of the commits a merge takes. */
+const WHOLE_LAYERS = 50;
+const WHOLE_COMMITS = 100;
 
-/** What the next step asks GitHub. */
-interface Asks {
-  readonly ids: Set<string>;
-  readonly branches: Map<string, BranchAsk>;
-  /** The pull requests it asks around. */
-  readonly around: Set<number>;
-}
+/** What to ask GitHub, each with the numbers of the pull requests it's asked for. */
+type Asks<T> = Map<string, { readonly what: T; readonly of: Set<number> }>;
 
 /** Commits to ask GitHub the holders of, from the page `after` ends. */
 interface CommitAsk extends PullCommit {
   readonly after: string | undefined;
 }
 
-/** What to ask beside the steps: who holds some commits, and every commit of some pull requests. */
-interface SlowAsks {
-  readonly holders: Map<string, CommitAsk>;
-  readonly commits: Map<string, OpenPullRequest>;
+/** A pull request to ask every commit of, at the head Lo knows. */
+type PullAt = Pick<OpenPullRequest, 'id' | 'number' | 'headRefOid'>;
+
+/** What one step asks: pull requests by node ID, and the first pages of branches and the next ones. */
+interface StepAsks {
+  readonly ids: Asks<string>;
+  readonly branches: Asks<BranchAsk>;
+  readonly pages: Asks<BranchAsk>;
 }
+
+/** All there is to ask: with the steps, who holds some commits, and every commit of some pull requests. */
+interface Todo extends StepAsks {
+  readonly holders: Asks<CommitAsk>;
+  readonly commits: Asks<PullAt>;
+}
+
+/** How many links the nearest of some pull requests is from the one on screen, which is 0. */
+type Near = (numbers: Iterable<number>) => number;
 
 /** What's known, and what to ask next, of the stack on screen before the rest: nothing once it's whole. */
 interface Next {
   readonly list: OpenPullRequestList;
-  readonly front: Asks;
-  readonly rest: Asks;
-  readonly slow: { readonly front: SlowAsks; readonly rest: SlowAsks };
-  /** The open pull requests of the stack on screen, by number. */
-  readonly inFront: ReadonlySet<number>;
+  readonly front: Todo;
+  readonly rest: Todo;
+  readonly near: Near;
+  /** Which pull requests are looked at for the sake of others that merged, these among them. */
+  readonly leading: (numbers: Iterable<number>) => Set<number>;
+  /** Whether any of some pull requests is in the stack on screen, or led to for one that is. */
+  readonly inFront: (numbers: Iterable<number>) => boolean;
   /** Whether some of what the stack on screen's merge takes is still being asked about. */
   readonly frontReading: boolean;
   /** The stack on screen as far as it's known, to tell when more of it is. */
@@ -114,6 +140,12 @@ interface Branches {
 interface Held {
   readonly holders: Map<string, CommitHolder>;
   readonly next: string | undefined;
+  readonly unread: boolean;
+}
+
+/** A side of a branch as far as it's read: what its next page comes after, and whether GitHub left one out. */
+interface Side {
+  readonly after: string | undefined;
   readonly unread: boolean;
 }
 
@@ -139,6 +171,13 @@ interface Found {
   readonly unread: ReadonlyMap<string, { readonly pull: Neighbour; readonly from: Set<number> }>;
   /** Those that led to one GitHub gave nothing of when asked about it. */
   readonly missing: ReadonlySet<number>;
+  /**
+   * The merged ones that may have been layers beside those that led to them: only commits GitHub
+   * hasn't listed of them yet say so.
+   */
+  readonly unsure: ReadonlyMap<string, { readonly pull: PullAt; readonly from: Set<number> }>;
+  /** Those that led to each merged one, open or merged. */
+  readonly leads: ReadonlyMap<number, ReadonlySet<number>>;
   /** The open ones linked straight to a seed that isn't open, by the seed's number. */
   readonly onSeeds: ReadonlyMap<number, ReadonlySet<number>>;
 }
@@ -153,50 +192,56 @@ export async function readNeighbours(
   ask: NeighboursAsk,
 ): Promise<Neighbours> {
   let rules = ask.rules ?? noTrunkRules();
-  let left = ask.room;
-  const spend = (points: number) => {
-    left -= points;
-    ask.spend(points);
+  /** Has `request` paid for, which takes about `points`. */
+  const paying = async <T extends { readonly cost: number }>(
+    points: number,
+    request: Promise<T>,
+  ): Promise<T> => {
+    const took = ask.pay(points);
+    const answer = await request;
+    took(answer.cost);
+    return answer;
   };
-  /** Whether something wasn't asked for want of points. */
-  let short = false;
-  const affords = (requests: number, front: boolean) => {
-    const fits = requests <= left - (front ? 0 : FOR_THE_FRONT);
-    if (!fits) short = true;
-    return fits;
+  /**
+   * What there are points for of a step's asks, or nothing. All but the stack on screen leaves it
+   * {@link FOR_THE_FRONT}.
+   */
+  const fitting = ({ ids, branches, pages }: StepAsks, next: Next) => {
+    const asks = {
+      ids: within(ids, ask.room(), PULLS_A_STEP, next),
+      branches: within(branches, ask.room(), BRANCHES_A_STEP, next),
+    };
+    const all = { ...asks, pages: within(pages, ask.room() - firstPoints(asks), 1, next) };
+    return isNothing(all) ? undefined : all;
   };
-  /** Runs a step's requests, or gives nothing when it asks nothing, or can't. */
-  const step = async (asks: Asks, front: boolean): Promise<NeighbourStep | undefined> => {
-    if (isNothing(asks) || !affords(pointsOf(asks), front)) return undefined;
-    const read = await stackNeighbours(client, repo, [...asks.ids], [...asks.branches.values()]);
-    spend(read.cost);
-    return read;
+  const step = (asks: StepAsks): Promise<NeighbourStep> => {
+    const branches = [...asks.branches.values(), ...asks.pages.values()].map(({ what }) => what);
+    const points = firstPoints(asks) + asks.pages.size;
+    return paying(points, stackNeighbours(client, repo, [...asks.ids.keys()], branches));
   };
 
   const kept = ask.kept instanceof Walk ? ask.kept : undefined;
   /** Whether the last read has the stack on screen, which stands until all of it is known again. */
   const stands = kept !== undefined && ask.front !== undefined && isAround(kept.list, ask.front);
   let walk = kept ? Walk.from(kept, ask) : new Walk(ask, ask.known);
-  const began = walk.next(rules).front;
+  if (kept && ask.seen && ask.room() > FOR_THE_FRONT) walk.readWhole(rules);
+  const start = walk.next(rules);
+  const began = fitting(start.front, start);
+  if (ask.readRules) ask.pay(1);
   const [changes, read, first] = await Promise.all([
     repoChanges(client, repo, kept?.mark, ask.now),
     ask.readRules ? readTrunkRules(client, repo, ask.rules) : undefined,
-    step(began, true),
+    began && step(began),
   ]);
-  if (read) {
-    spend(1);
-    rules = read;
-  }
+  if (read) rules = read;
   // More changed than GitHub's list says: it's read again as after a restart.
   if (kept && changes.pulls === undefined) walk = new Walk(ask, kept.list);
-  if (first) walk.take(began, first);
+  if (began && first) walk.take(began, first);
   const unchecked = walk.changed(changes, kept !== undefined && ask.afresh);
   if (unchecked.length > 0) {
-    const { pulls, cost } = await pullCommits(
-      client,
-      unchecked.map(({ id }) => id),
-    );
-    spend(cost);
+    const ids = unchecked.map(({ id }) => id);
+    const points = Math.ceil(ids.length / PULL_COMMITS_A_STEP);
+    const { pulls } = await paying(points, pullCommits(client, ids));
     walk.checked(unchecked, pulls);
   }
 
@@ -215,25 +260,30 @@ export async function readNeighbours(
       });
     pending.add(done);
   };
-  const askSlow = ({ holders, commits }: SlowAsks, front: boolean) => {
-    if (commits.size > 0 && affords(Math.ceil(commits.size / COMMITS_A_STEP), front)) {
+  /** Asks what there are points for of what goes beside the steps, as {@link fitting} does. */
+  const askBeside = (todo: Todo, next: Next) => {
+    const commits = within(todo.commits, ask.room(), PULL_COMMITS_A_STEP, next);
+    if (commits.size > 0) {
       walk.waitsFor(commits.keys());
+      const asked = [...commits.values()].map(({ what }) => what);
+      const points = Math.ceil(asked.length / PULL_COMMITS_A_STEP);
+      const ids = asked.map(({ id }) => id);
       beside(
-        pullCommits(client, [...commits.keys()]).then(({ pulls, cost }) => {
-          spend(cost);
-          walk.takeCommits([...commits.values()], pulls);
-        }),
+        paying(points, pullCommits(client, ids)).then(({ pulls }) =>
+          walk.takeCommits(asked, pulls),
+        ),
       );
     }
-    for (const [after, asks] of Map.groupBy(holders.values(), (each) => each.after)) {
-      if (!affords(Math.ceil(asks.length / COMMITS_A_STEP), front)) continue;
-      walk.waitsFor(asks.map(commitKey));
-      const ids = asks.map(({ id }) => id);
+    const holders = within(todo.holders, ask.room(), COMMITS_A_STEP, next);
+    walk.waitsFor(holders.keys());
+    const asks = [...holders.values()].map(({ what }) => what);
+    for (const [after, asked] of Map.groupBy(asks, (each) => each.after)) {
+      const points = Math.ceil(asked.length / COMMITS_A_STEP);
+      const ids = asked.map(({ id }) => id);
       beside(
-        commitHolders(client, repo, ids, after).then(({ pages, cost }) => {
-          spend(cost);
-          walk.takeHolders(asks, pages);
-        }),
+        paying(points, commitHolders(client, repo, ids, after)).then(({ pages }) =>
+          walk.takeHolders(asked, pages),
+        ),
       );
     }
   };
@@ -249,59 +299,58 @@ export async function readNeighbours(
     const next = walk.next(rules);
     const asOf = answered;
     const { list } = next;
-    askSlow(next.slow.front, true);
-    const more = await step(next.front, true);
-    if (more) {
-      walk.take(next.front, more);
+    const more = fitting(next.front, next);
+    const stepped = more && step(more);
+    askBeside(next.front, next);
+    if (more && stepped) {
+      walk.take(more, await stepped);
       continue;
     }
-    const rest =
-      isNothing(next.rest) || !affords(pointsOf(next.rest), false) ? undefined : next.rest;
+    const rest = fitting(next.rest, next);
     if (!list.mergedTruncated) {
       const { length } = list.merged;
       // Those under the stack on screen first, and the others' once it's known which branches no open
       // pull request comes from.
-      const inFront = ({ number }: OpenPullRequest) => next.inFront.has(number);
+      const inFront = ({ number }: OpenPullRequest) => next.inFront([number]);
       const under = rest ? { ...list, pullRequests: list.pullRequests.filter(inFront) } : list;
+      const took = ask.pay(1);
       const looked = await lookUpMerged(client, repo, under, walk.carried, rules, ask.now, lookups);
+      took(Math.ceil(looked / BRANCHES_A_REQUEST));
       lookups -= looked;
-      if (looked > 0) spend(Math.ceil(looked / 10));
       list.mergedTruncated = under.mergedTruncated;
       walk.lookedUp(list);
       // A merged layer leads further down, and to what else is on its branch.
       if (list.merged.length > length) continue;
     }
-    const branches =
-      rules.unavailable === undefined
-        ? []
-        : branchesToCheck(list).filter((branch) => !walk.checkedBranches.has(branch));
+    const branches = rules.unavailable === undefined ? [] : walk.unchecked(branchesToCheck(list));
     if (branches.length > 0 && checks > 0) {
-      const checked = branches.slice(0, checks);
-      checks -= checked.length;
-      const found = await checkTrunks(client, repo, rules, checked);
-      for (const branch of checked) walk.checkedBranches.add(branch);
+      const asked = branches.slice(0, checks);
+      checks -= asked.length;
+      const { rules: found, checked } = await checkTrunks(client, repo, rules, asked);
+      walk.checkedTrunks(checked, asked[checked.length]);
+      // One that failed is checked again by the next read.
+      if (checked.length < asked.length) checks = 0;
       if (found.rulesets.length > rules.rulesets.length) {
         rules = found;
         ruled = true;
         continue;
       }
     }
-    if (!next.frontReading && rest === undefined) askSlow(next.slow.rest, false);
+    if (!next.frontReading && rest === undefined) askBeside(next.rest, next);
     if (rest !== undefined || pending.size > 0) {
       // The stack on screen is as good as known, while the rest is still to come.
       if (next.shown !== undefined && next.shown !== told && !(stands && next.frontReading)) {
         told = next.shown;
         ask.part?.(walk.soFar(next), rules);
       }
-      const other = rest && (await step(rest, false));
-      if (rest && other) walk.take(rest, other);
+      if (rest) walk.take(rest, await step(rest));
       else await Promise.race(pending);
       continue;
     }
     // Some of it came in while the merged ones were looked up.
     if (answered !== asOf) continue;
-    walk.finish(next, short);
-    return { list, rules: ruled ? rules : undefined, kept: walk };
+    const short = walk.finish(next);
+    return { list, rules: ruled ? rules : undefined, kept: walk, short };
   }
 }
 
@@ -317,15 +366,27 @@ class Walk {
   #mark: ChangesMark | undefined;
   /** The pull requests read by their IDs, and how often GitHub gave nothing of one asked for. */
   readonly #pulls = new Map<string, NeighbourPull>();
+  /** Those of them this walk read. */
+  readonly #given = new Set<string>();
   readonly #missed = new Map<string, number>();
   /** Those that changed since they were read, to read again. */
   readonly #again = new Map<string, number>();
   /** Every open pull request found, by number, as last read. */
   readonly #open = new Map<number, OpenPullRequest>();
-  /** Each side of a branch asked about, by {@link sideKey}, with what its next page comes after. */
-  readonly #sides = new Map<string, string | undefined>();
+  /** Each side of a branch asked about, by {@link sideKey}. */
+  readonly #sides = new Map<string, Side>();
   /** Who holds each commit asked about, by SHA. */
   readonly #holders = new Map<string, Held>();
+  /** When each pull request found, and what's around it, was last read whole, by number. */
+  readonly #whole = new Map<number, number>();
+  /**
+   * What's read again though nothing says it changed: the commits whose holders are asked for, by SHA,
+   * and the numbers of those on each side of a branch, by node ID, that it may no longer have.
+   */
+  readonly #rereads = {
+    holders: new Set<string>(),
+    sides: new Map<string, Map<string, number>>(),
+  };
   /** Every commit of the pull requests with more than a step reads, by number. */
   readonly #commits = new Map<number, AllCommits>();
   /** What's being asked beside the steps: node IDs, and commits by {@link commitKey}. */
@@ -343,6 +404,8 @@ class Walk {
   readonly #beside = new Set<number>();
   /** The branches checked for a ruleset one by one, since the rulesets were last tried. */
   readonly checkedBranches = new Set<string>();
+  /** The branch whose check failed last, which is checked after the others. */
+  #failedBranch: string | undefined;
   /** The merged pull requests looked up by their branches, and what was looked up. */
   #merged: readonly MergedPullRequest[] = [];
   #lookups: OpenPullRequestList['lookups'] = [];
@@ -352,11 +415,13 @@ class Walk {
   /** What it found, once it's done. */
   #list: OpenPullRequestList = EMPTY;
   #told: string | undefined;
+  readonly #now: number;
 
   constructor(
-    { seeds, front, carry, rules }: NeighboursAsk,
+    { seeds, front, carry, rules, now }: NeighboursAsk,
     known: OpenPullRequestList | undefined,
   ) {
+    this.#now = now;
     this.#seeds = seeds;
     this.#front = seeds.find(({ number }) => number === front);
     this.#defaultBranch = known?.defaultBranch ?? seeds[0]?.defaultBranch;
@@ -381,14 +446,19 @@ class Walk {
     for (const [id, pull] of kept.#pulls) walk.#pulls.set(id, pull);
     for (const [id, number] of kept.#again) walk.#again.set(id, number);
     for (const [number, pr] of kept.#open) walk.#open.set(number, pr);
-    for (const [key, next] of kept.#sides) walk.#sides.set(key, next);
+    for (const [key, side] of kept.#sides) if (!side.unread) walk.#sides.set(key, side);
+    for (const [number, at] of kept.#whole) walk.#whole.set(number, at);
     for (const [oid, held] of kept.#holders) {
       if (!held.unread) walk.#holders.set(oid, { ...held, holders: new Map(held.holders) });
     }
-    for (const [number, all] of kept.#commits) if (all.whole) walk.#commits.set(number, all);
+    for (const [number, all] of kept.#commits) {
+      // GitHub gives no more of one with more than it lists.
+      if (all.whole || all.commits.length >= PULL_COMMITS_LISTED) walk.#commits.set(number, all);
+    }
     for (const [number, head] of kept.#heads) walk.#heads.set(number, head);
     for (const number of kept.#beside) walk.#beside.add(number);
     for (const branch of kept.checkedBranches) walk.checkedBranches.add(branch);
+    walk.#failedBranch = kept.#failedBranch;
     return walk;
   }
 
@@ -409,25 +479,89 @@ class Walk {
     return this.#told;
   }
 
+  /** Those of `branches` still to be checked for a ruleset, one whose check failed last. */
+  unchecked(branches: readonly string[]): string[] {
+    const left = branches.filter((branch) => !this.checkedBranches.has(branch));
+    const failed = (branch: string) => branch === this.#failedBranch;
+    return [...left.filter((branch) => !failed(branch)), ...left.filter(failed)];
+  }
+
+  /** Notes that `branches` were checked for a ruleset, and that checking `failed` failed. */
+  checkedTrunks(branches: readonly string[], failed: string | undefined): void {
+    for (const branch of branches) this.checkedBranches.add(branch);
+    this.#failedBranch = failed ?? this.#failedBranch;
+  }
+
+  /**
+   * Has the stack on screen read again though nothing says it changed, once that's {@link WHOLE_AFTER}
+   * ago: its layers, what's on their branches, and who holds the commits a merge takes. All of it
+   * stands as it was meanwhile.
+   */
+  readWhole(rules: TrunkRuleList): void {
+    const front = this.#front;
+    if (!front || this.#now - (this.#whole.get(front.number) ?? this.#now) < WHOLE_AFTER) return;
+    const stacks = stacksIn(this.#list, rules);
+    const { line, below } = placed(stacks, [front.number]);
+    const nearest = [...distances(stacks, front.number).keys()]
+      .filter((number) => line.has(number))
+      .slice(0, WHOLE_LAYERS)
+      .flatMap((number) => this.#open.get(number) ?? []);
+    this.#whole.set(front.number, this.#now);
+    this.#readAgain(front.id, front.number);
+    this.#forgetSides(front);
+    for (const pr of nearest) {
+      this.#whole.set(pr.number, this.#now);
+      this.#readAgain(pr.id, pr.number);
+      this.#forgetSides(branchesOf(pr));
+    }
+    const commits = [...below]
+      .flatMap((number) => this.#open.get(number) ?? [])
+      .flatMap((pr) => (this.#allCommits(pr)?.commits ?? commitsOf(pr)).toReversed());
+    for (const { oid } of commits.slice(0, WHOLE_COMMITS)) this.#rereads.holders.add(oid);
+  }
+
+  /** Has the pull requests onto a pull request's own branch, and from its base, asked for again. */
+  #forgetSides({ head, base }: Pick<Branches, 'head' | 'base'>): void {
+    for (const { side, branch } of sidesOf({ head, base })) {
+      const key = sideKey({ side, branch });
+      if (!this.#sides.delete(key)) continue;
+      const there = [...this.#open.values()].filter((pr) =>
+        side === 'onto' ? pr.baseRefName === branch : branchesOf(pr).head === branch,
+      );
+      this.#rereads.sides.set(key, new Map(there.map(({ id, number }) => [id, number])));
+    }
+  }
+
   /** Takes in what a step that asked `asks` read. */
-  take(asks: Asks, step: NeighbourStep): void {
+  take(asks: StepAsks, step: NeighbourStep): void {
     this.#defaultBranch = step.defaultBranch;
     const given = new Set(step.pulls.map(({ id }) => id));
-    for (const id of asks.ids) {
+    for (const id of asks.ids.keys()) {
       if (!given.has(id)) this.#missed.set(id, (this.#missed.get(id) ?? 0) + 1);
       if (given.has(id) || this.#isMissing(id)) this.#again.delete(id);
     }
     for (const read of step.pulls) {
       this.#pulls.set(read.id, read);
+      this.#given.add(read.id);
       if (read.pull.kind === 'open') this.#open.set(read.number, read.pull.pr);
       else this.#open.delete(read.number);
     }
-    for (const { ask, next, pullRequests } of step.branches) {
-      this.#sides.set(sideKey(ask), next);
+    for (const { ask, next, pullRequests, unread } of step.branches) {
+      const key = sideKey(ask);
+      this.#sides.set(key, {
+        after: next,
+        unread: unread || this.#sides.get(key)?.unread === true,
+      });
+      const before = this.#rereads.sides.get(key);
       for (const pr of pullRequests) {
         // Read by its ID, it's as it was then, open or not.
         if (!this.#pulls.has(pr.id)) this.#open.set(pr.number, pr);
+        before?.delete(pr.id);
       }
+      if (!before || next !== undefined) continue;
+      // Those that were there and aren't now went somewhere, though GitHub's list hasn't said so.
+      for (const [id, number] of before) if (!this.#given.has(id)) this.#readAgain(id, number);
+      this.#rereads.sides.delete(key);
     }
     const read = [
       ...step.pulls.flatMap(({ pull }) => (pull.kind === 'open' ? [pull.pr] : [])),
@@ -453,7 +587,10 @@ class Walk {
       this.#waiting.delete(commitKey(ask));
       const page = pages.get(ask.id);
       if (!page) continue;
-      const before = this.#holders.get(ask.oid);
+      const known = this.#holders.get(ask.oid);
+      // Asked again though nothing says it changed, it's as it was if GitHub doesn't answer now.
+      if (this.#rereads.holders.delete(ask.oid) && known && page.unread) continue;
+      const before = ask.after === undefined ? undefined : known;
       const holders = new Map(before?.holders);
       for (const holder of page.holders) holders.set(holder.id, holder);
       const unread = page.unread || before?.unread === true;
@@ -462,7 +599,7 @@ class Walk {
   }
 
   /** Takes in every commit of `asked`. */
-  takeCommits(asked: readonly OpenPullRequest[], pulls: ReadonlyMap<string, PullCommitList>): void {
+  takeCommits(asked: readonly PullAt[], pulls: ReadonlyMap<string, PullCommitList>): void {
     for (const { id, number, headRefOid } of asked) {
       this.#waiting.delete(id);
       const { commits = [], whole = false } = pulls.get(id) ?? {};
@@ -581,9 +718,14 @@ class Walk {
 
   /** What's around the seeds as far as it's read, and what to ask next: nothing once it's whole. */
   next(rules: TrunkRuleList): Next {
-    const { list, trunk, landed, merged, unread, missing, onSeeds } = this.#found(rules);
+    const { list, trunk, landed, merged, unread, unsure, missing, onSeeds, leads } =
+      this.#found(rules);
     const [front, rest] = [nothingAsked(), nothingAsked()];
-    const slow = { front: nothingSlow(), rest: nothingSlow() };
+    const leading = (numbers: Iterable<number>) => {
+      const found = new Set(numbers);
+      for (const number of found) for (const each of leads.get(number) ?? []) found.add(each);
+      return found;
+    };
     if (list.pullRequests.length > MAX_OPEN_PULL_REQUESTS) {
       const isSeed = (pr: OpenPullRequest) => list.around.includes(pr.number);
       const others = list.pullRequests.filter((pr) => !isSeed(pr));
@@ -591,19 +733,38 @@ class Walk {
         .slice(0, MAX_OPEN_PULL_REQUESTS)
         .toSorted(byCreation);
       list.truncated = true;
-      const [inFront, frontReading, shown] = [new Set<number>(), false, undefined];
-      return { list, front, rest, slow, inFront, frontReading, shown, landed };
+      list.commits.unread = [...list.around];
+      const [near, inFront, frontReading, shown] = [() => 0, () => false, false, undefined];
+      return { list, front, rest, near, leading, inFront, frontReading, shown, landed };
     }
-    const leftOut = new Set(missing);
+    const leftOut = leading(missing);
+    /** Those whose commits may be others' too, for what GitHub hasn't said yet, or doesn't say. */
+    const [reading, unknown] = [new Set<number>(), new Set<number>()];
     const stacks = stacksIn(list, rules);
     const { line, up, below } = placed(
       stacks,
       this.#seeds.flatMap(({ number }) => [number, ...(onSeeds.get(number) ?? [])]),
     );
     const own = this.#front?.number;
-    const shown = placed(stacks, own === undefined ? [] : [own, ...(onSeeds.get(own) ?? [])]);
-    const isShown = (number: number) => number === own || shown.line.has(number);
-    const asksOf = (number: number) => (isShown(number) ? front : rest);
+    const onOwn = own === undefined ? [] : [...(onSeeds.get(own) ?? [])];
+    const shown = placed(stacks, own === undefined ? [] : [own, ...onOwn]);
+    const inFront = (numbers: Iterable<number>) =>
+      [...leading(numbers)].some((number) => number === own || shown.line.has(number));
+    /** Where what's asked for these goes. */
+    const todoOf = (...numbers: number[]) => (inFront(numbers) ? front : rest);
+    const far = own === undefined ? new Map<number, number>() : distances(stacks, own, onOwn);
+    const near: Near = (numbers) => {
+      let nearest = Number.MAX_SAFE_INTEGER;
+      for (const number of numbers) {
+        const links = far.get(number);
+        if (links !== undefined) nearest = Math.min(nearest, links);
+        else
+          for (const each of leading([number])) {
+            nearest = Math.min(nearest, (far.get(each) ?? nearest) + 1);
+          }
+      }
+      return nearest;
+    };
 
     const found = new Set(
       [...list.pullRequests, ...[...unread.values()].map(({ pull }) => pull)].map(
@@ -612,16 +773,21 @@ class Walk {
     );
     for (const number of this.#beside) if (!found.has(number)) this.#beside.delete(number);
     for (const [id, number] of this.#again) this.#askFor(front, id, number);
-    for (const { id, number } of this.#seeds) this.#askFor(asksOf(number), id, number);
+    for (const { id, number } of this.#seeds) this.#askFor(todoOf(number), id, number);
     for (const pr of this.#expected) {
-      const asks = this.#expectedFront.has(pr.number) ? front : rest;
-      this.#askFor(asks, pr.id, pr.number);
-      this.#askBranches(asks, new Set(), branchesOf(pr), trunk, false);
+      const todo = this.#expectedFront.has(pr.number) ? front : rest;
+      this.#askFor(todo, pr.id, pr.number);
+      this.#askBranches(todo, branchesOf(pr), trunk, false);
     }
     const few = list.pullRequests.length < MAX_PAGED;
-    for (const branches of landed) {
-      this.#askBranches(asksOf(branches.number), leftOut, branches, trunk, few);
-    }
+    const askBranches = (branches: Branches, paged: boolean) => {
+      const { number } = branches;
+      const left = this.#askBranches(todoOf(number), branches, trunk, paged);
+      if (left.size > 0) leftOut.add(number);
+      // Whoever sits below it, a merge takes the commits of.
+      if (left.has('unread below')) unknown.add(number);
+    };
+    for (const branches of landed) askBranches(branches, few);
     const followed: OpenPullRequest[] = [];
     for (const pr of list.pullRequests) {
       const { number } = pr;
@@ -631,28 +797,33 @@ class Walk {
       }
       followed.push(pr);
       // Only its own answer names the other layers of its GitHub stack.
-      if (pr.stackEntry) this.#askFor(asksOf(number), pr.id, number);
-      this.#askBranches(asksOf(number), leftOut, branchesOf(pr), trunk, few || up.has(number));
+      if (pr.stackEntry) this.#askFor(todoOf(number), pr.id, number);
+      askBranches(branchesOf(pr), few || up.has(number));
     }
     for (const [id, { pull, from }] of unread) {
-      const near = [...from].some((number) => line.has(number) || !this.#open.has(number));
-      if (near || this.#mayFollow(pull.number, line)) {
-        const asks = [...from].some(isShown) ? front : rest;
-        asks.ids.add(id);
-        for (const number of from) asks.around.add(number);
+      const onLine = [...from].some((number) => line.has(number) || !this.#open.has(number));
+      if (onLine || this.#mayFollow(pull.number, line)) {
+        for (const number of from) want(todoOf(...from).ids, id, id, number);
       } else for (const number of from) leftOut.add(number);
     }
 
     const taken = new Set<string>();
-    for (const number of below) {
+    for (const number of new Set([...shown.below, ...below])) {
       const pr = this.#open.get(number);
       if (!pr) continue;
-      const state = this.#askTaken(slow[shown.below.has(number) ? 'front' : 'rest'], pr, taken);
-      if (state === 'reading') list.commits.reading.push(number);
-      if (state === 'unread' || missing.has(number)) list.commits.unread.push(number);
+      const state = this.#askTaken(shown.below.has(number) ? front : rest, pr, taken);
+      if (state === 'reading') reading.add(number);
+      if (state === 'unread') unknown.add(number);
     }
     this.#taken = taken;
-    let commits = this.#holders.size + slow.front.holders.size + slow.rest.holders.size;
+    for (const [id, { pull, from }] of unsure) {
+      const all = this.#allCommits(pull);
+      for (const number of from) {
+        (all ? unknown : reading).add(number);
+        if (!all && !this.#waiting.has(id)) want(todoOf(...from).commits, id, pull, number);
+      }
+    }
+    let commits = this.#holders.size + front.holders.size + rest.holders.size;
     const others = followed.filter(({ number }) => !below.has(number));
     const nearest = others.toSorted(
       (a, b) => Number(line.has(b.number)) - Number(line.has(a.number)),
@@ -661,34 +832,44 @@ class Walk {
       for (const commit of commitsOf(pr)) {
         const held = this.#holders.get(commit.oid);
         if (held?.next !== undefined || held?.unread === true) leftOut.add(pr.number);
-        if (held || slow.front.holders.has(commit.oid) || slow.rest.holders.has(commit.oid))
+        if (held) continue;
+        const ask = { ...commit, after: undefined };
+        const key = commitKey(ask);
+        const asked = [front.holders, rest.holders].find((asks) => asks.has(key));
+        if (asked) {
+          want(asked, key, ask, pr.number);
           continue;
+        }
         if (commits >= MAX_COMMITS) {
           leftOut.add(pr.number);
           break;
         }
         commits += 1;
-        const ask = { ...commit, after: undefined };
-        if (!this.#waiting.has(commitKey(ask))) slow.rest.holders.set(commit.oid, ask);
+        if (!this.#waiting.has(key)) want(rest.holders, key, ask, pr.number);
       }
     }
-    for (const number of list.commits.unread) leftOut.add(number);
-    list.leftOut = inOrder(leftOut);
-    const { reading, unread: unknown } = list.commits;
-    list.commits = { reading: inOrder(reading), unread: inOrder(unknown) };
+    // What's asked for one that merged says what's below those above it.
+    const unknownFor = leading([...unknown, ...missing]);
+    const readingFor = leading(reading);
+    const around = new Set(list.around);
+    const inTaken = (numbers: Iterable<number>) =>
+      [...numbers].filter((each) => below.has(each) || around.has(each));
+    list.commits = { reading: inOrder(inTaken(readingFor)), unread: inOrder(inTaken(unknownFor)) };
+    list.leftOut = inOrder([...leading(leftOut), ...unknownFor]);
     const ofFront = (numbers: readonly number[]) => numbers.filter((each) => shown.below.has(each));
-    const frontReading = ofFront(reading).length > 0;
+    const frontReading = ofFront(list.commits.reading).length > 0;
     return {
       list,
       front,
       rest,
-      slow,
-      inFront: shown.line,
+      near,
+      leading,
+      inFront,
       frontReading,
       shown:
         own === undefined
           ? undefined
-          : JSON.stringify([own, inOrder(shown.line), frontReading, inOrder(ofFront(unknown))]),
+          : JSON.stringify([own, inOrder(shown.line), frontReading, ofFront(list.commits.unread)]),
       landed,
     };
   }
@@ -697,38 +878,36 @@ class Walk {
    * What's known, as {@link Next} has it, while the rest is still being read: the list of the pull
    * requests whose stacks are found already.
    */
-  soFar({ list, rest }: Next): OpenPullRequestList {
+  soFar({ list, rest: { ids, branches, pages } }: Next): OpenPullRequestList {
+    const asked = numbersOf([ids, branches, pages]);
     const around = list.around.filter((number) => {
       const seed = this.#seeds.find((each) => each.number === number);
       if (!seed || !(this.#pulls.has(seed.id) || this.#isMissing(seed.id))) return false;
-      return number === this.#front?.number || !rest.around.has(number);
+      return number === this.#front?.number || !asked.has(number);
     });
     return { ...list, around, partial: true };
   }
 
   /**
    * Keeps what {@link Next} found as what the read did, for the next one, and nothing that isn't
-   * around the seeds: what changes there from now on goes unheard. `short` says that some of it
-   * couldn't be asked about.
+   * around the seeds: what changes there from now on goes unheard. What it still asks there were no
+   * points for, so it's unknown. Gives the numbers of the seeds, but for the one on screen, that it
+   * may be news to.
    */
-  finish({ list, shown, landed }: Next, short: boolean): void {
-    if (short) list.leftOut = inOrder([...list.leftOut, ...list.around]);
-    const { reading, unread } = list.commits;
-    list.commits = { reading: [], unread: inOrder([...unread, ...reading]) };
+  finish({ list, front, rest, leading, shown, landed }: Next): number[] {
+    const unasked = leading(numbersOf([front, rest].flatMap((todo) => Object.values(todo))));
+    list.leftOut = inOrder([...list.leftOut, ...unasked]);
+    list.commits = { reading: [], unread: inOrder([...list.commits.unread, ...unasked]) };
+    const seen = ({ id, number }: StackSeed) =>
+      this.#open.has(number) || this.#pulls.has(id) || this.#isMissing(id);
+    list.around = this.#seeds.filter(seen).map(({ number }) => number);
     this.#list = list;
     this.#told = shown;
     const numbers = new Set([...list.pullRequests, ...list.merged].map(({ number }) => number));
     for (const seed of this.#seeds) numbers.add(seed.number);
     for (const number of this.#open.keys()) if (!numbers.has(number)) this.#open.delete(number);
-    for (const [id, { number }] of this.#pulls) if (!numbers.has(number)) this.#pulls.delete(id);
-    for (const number of this.#commits.keys()) {
-      if (!numbers.has(number)) this.#commits.delete(number);
-    }
     const sides = new Set(
-      [...list.pullRequests.map(branchesOf), ...landed].flatMap(({ head, base }) => [
-        ...(head === undefined ? [] : [sideKey({ side: 'onto', branch: head })]),
-        ...(base === undefined ? [] : [sideKey({ side: 'from', branch: base })]),
-      ]),
+      [...list.pullRequests.map(branchesOf), ...landed].flatMap(sidesOf).map(sideKey),
     );
     for (const key of this.#sides.keys()) if (!sides.has(key)) this.#sides.delete(key);
     const oids = new Set(this.#taken);
@@ -736,44 +915,64 @@ class Walk {
       for (const node of pr.commits.nodes ?? []) if (node) oids.add(node.commit.oid);
     }
     for (const oid of this.#holders.keys()) if (!oids.has(oid)) this.#holders.delete(oid);
+    // One named for a commit though it's no layer is asked about once.
+    for (const { holders } of this.#holders.values()) {
+      for (const { number } of holders.values()) numbers.add(number);
+    }
+    for (const [id, { number }] of this.#pulls) if (!numbers.has(number)) this.#pulls.delete(id);
+    for (const number of this.#commits.keys()) {
+      if (!numbers.has(number)) this.#commits.delete(number);
+    }
+    for (const number of this.#whole.keys()) if (!numbers.has(number)) this.#whole.delete(number);
+    for (const number of numbers) {
+      if (!this.#whole.has(number)) this.#whole.set(number, this.#now);
+    }
+    const others = this.#seeds.filter(({ number }) => number !== this.#front?.number);
+    return unasked.size > 0 ? others.map(({ number }) => number) : [];
+  }
+
+  /** Every commit of `pull` at the head it has, once they were asked for. */
+  #allCommits({
+    number,
+    headRefOid,
+  }: Pick<PullAt, 'number' | 'headRefOid'>): AllCommits | undefined {
+    const all = this.#commits.get(number);
+    return all?.head === headRefOid ? all : undefined;
   }
 
   /**
    * Asks who holds each commit of `pr`, which a merge may take, in full, adding them to `taken`. Says
    * whether some of it is still to come, or GitHub gave no full answer.
    */
-  #askTaken(
-    asks: SlowAsks,
-    pr: OpenPullRequest,
-    taken: Set<string>,
-  ): 'read' | 'reading' | 'unread' {
-    const all = this.#commits.get(pr.number);
-    const known = all?.head === pr.headRefOid ? all : undefined;
+  #askTaken(todo: Todo, pr: OpenPullRequest, taken: Set<string>): 'read' | 'reading' | 'unread' {
+    const { number } = pr;
+    const known = this.#allCommits(pr);
     const few = commitsOf(pr);
     const whole = few.length >= pr.commits.totalCount;
     let state: 'read' | 'reading' | 'unread' = 'read';
     if (!whole && !known) {
       state = 'reading';
-      if (!this.#waiting.has(pr.id)) asks.commits.set(pr.id, pr);
+      if (!this.#waiting.has(pr.id)) want(todo.commits, pr.id, pr, number);
     }
     let unread = !whole && known?.whole === false;
     for (const commit of !whole && known && known.commits.length > 0 ? known.commits : few) {
       taken.add(commit.oid);
       const held = this.#holders.get(commit.oid);
+      const again = this.#rereads.holders.has(commit.oid);
       if (held?.unread) unread = true;
-      if (held && held.next === undefined) continue;
-      state = 'reading';
-      const ask = { ...commit, after: held?.next };
-      if (!this.#waiting.has(commitKey(ask))) asks.holders.set(commit.oid, ask);
+      if (held && held.next === undefined && !again) continue;
+      if (!held || !again) state = 'reading';
+      const ask = { ...commit, after: again ? undefined : held?.next };
+      const key = commitKey(ask);
+      if (!this.#waiting.has(key)) want(todo.holders, key, ask, number);
     }
     return state === 'reading' ? state : unread ? 'unread' : 'read';
   }
 
   /** Asks for the pull request whose node ID is `id`, unless it's read. */
-  #askFor(asks: Asks, id: string, number: number): void {
+  #askFor({ ids }: StepAsks, id: string, number: number): void {
     if (!this.#again.has(id) && (this.#pulls.has(id) || this.#isMissing(id))) return;
-    asks.ids.add(id);
-    asks.around.add(number);
+    want(ids, id, id, number);
   }
 
   /** Whether pull request `number`, beside the stacks, is one of the first few that are followed. */
@@ -787,33 +986,27 @@ class Walk {
 
   /**
    * Asks for the pull requests onto a pull request's own branch, and from its base, a page more of
-   * each while there's one, if `paged`; `leftOut` hears of one with more. No pull request is a layer
-   * on a trunk, or under one.
+   * each while there's one, if `paged`. Says what isn't known of them: that there are more, or that
+   * GitHub left one out, above or below. No pull request is a layer on a trunk, or under one.
    */
   #askBranches(
-    asks: Asks,
-    leftOut: Set<number>,
+    { branches, pages }: StepAsks,
     { number, head, base }: Branches,
     trunk: (branch: string) => boolean,
     paged: boolean,
-  ): void {
-    const sides: BranchAsk[] = [];
-    if (base !== undefined) sides.push({ side: 'from', branch: base });
-    if (head !== undefined) sides.push({ side: 'onto', branch: head });
-    for (const side of sides) {
+  ): ReadonlySet<'more' | 'unread above' | 'unread below'> {
+    const left = new Set<'more' | 'unread above' | 'unread below'>();
+    for (const side of sidesOf({ head, base })) {
       if (trunk(side.branch)) continue;
       const key = sideKey(side);
-      const after = this.#sides.get(key);
-      if (this.#sides.has(key)) {
-        if (after === undefined) continue;
-        if (!paged) {
-          leftOut.add(number);
-          continue;
-        }
-      }
-      asks.branches.set(key, { ...side, after });
-      asks.around.add(number);
+      const known = this.#sides.get(key);
+      if (known?.unread) left.add(side.side === 'from' ? 'unread below' : 'unread above');
+      if (!known) want(branches, key, side, number);
+      else if (known.after === undefined) continue;
+      else if (paged) want(pages, key, { ...side, after: known.after }, number);
+      else left.add('more');
     }
+    return left;
   }
 
   /** Follows every link from the seeds as far as it's read. */
@@ -840,6 +1033,8 @@ class Walk {
     const landed: Branches[] = [];
     const unread = new Map<string, { pull: Neighbour; from: Set<number> }>();
     const missing = new Set<number>();
+    const unsure = new Map<string, { pull: PullAt; from: Set<number> }>();
+    const leads = new Map<number, Set<number>>();
     const onSeeds = new Map<number, Set<number>>();
     /** What's left to follow links from. */
     const pending: (Branches & {
@@ -853,9 +1048,12 @@ class Walk {
       open.set(pr.number, this.#withAllCommits(pr));
       pending.push({ ...branchesOf(pr), id: pr.id, pr, seed: false });
     };
-    const visitMerged = (pr: MergedPullRequest, id?: string, seed = false) => {
+    /** Follows `pr`, read by its ID `id` if it was, which `from` led to unless it's a seed. */
+    const visitMerged = (pr: MergedPullRequest, id: string | undefined, from?: number) => {
+      const seed = from === undefined;
+      if (!seed) leads.set(pr.number, (leads.get(pr.number) ?? new Set()).add(from));
       if (merged.has(pr.number)) return;
-      merged.set(pr.number, pr);
+      merged.set(pr.number, this.#withAllCommits(pr));
       if (id !== undefined) mergedRead.push(pr);
       // What else sat on one that merged into a trunk is a stack of its own there.
       if (!seed && trunk(pr.baseRefName)) return;
@@ -868,9 +1066,10 @@ class Walk {
       const pull = this.#pulls.get(id)?.pull;
       const pr = this.#open.get(number);
       if (pr) visitOpen(pr);
-      else if (pull?.kind === 'merged') visitMerged(pull.pr, id, true);
+      else if (pull?.kind === 'merged') visitMerged(pull.pr, id);
       else {
-        // Closed, not read yet, or GitHub no longer shows it: what's on it still is.
+        if (this.#isMissing(id)) missing.add(number);
+        // Closed, not read yet, or GitHub doesn't show it: what's on it still is.
         landed.push({ number, head, base });
         pending.push({ head, base, number, id, pr: undefined, seed: true });
       }
@@ -882,7 +1081,8 @@ class Walk {
       if (base !== undefined && !trunk(base)) {
         near.push(...(from.get(base) ?? []));
         for (const each of this.#merged) {
-          if (each.headRefName === base && !each.isCrossRepository) visitMerged(each);
+          if (each.headRefName !== base || each.isCrossRepository) continue;
+          visitMerged(each, undefined, number);
         }
       }
       const { holders, mergedIn } = this.#holdersOf(number, pr);
@@ -895,12 +1095,21 @@ class Walk {
       const inStack = id === undefined ? [] : (this.#pulls.get(id)?.inStack ?? []);
       // It may have changed since Lo last had it.
       if (pr && id !== undefined && this.#isMissing(id)) missing.add(number);
-      for (const other of [...holders, ...inStack]) {
+      const named = [...holders, ...inStack.map((other) => ({ other, by: new Set<string>() }))];
+      for (const { other, by } of named) {
         const known = this.#pulls.get(other.id)?.pull;
         const listed = this.#open.get(other.number);
         if (listed) near.push(listed);
         else if (known?.kind === 'merged') {
-          if (isBeside(known.pr, pr)) visitMerged(known.pr, other.id);
+          const is = this.#isBeside(known, pr, by);
+          if (is) visitMerged(known.pr, other.id, number);
+          else if (is === undefined) {
+            const { headRefOid } = known.pr;
+            const pull = { id: other.id, number: other.number, headRefOid };
+            const found = unsure.get(other.id) ?? { pull, from: new Set() };
+            found.from.add(number);
+            unsure.set(other.id, found);
+          }
         } else if (known === undefined && this.#isMissing(other.id)) missing.add(number);
         else if (known === undefined) {
           const found = unread.get(other.id) ?? { pull: other, from: new Set() };
@@ -931,29 +1140,61 @@ class Walk {
       landed,
       merged: mergedRead,
       unread,
+      unsure,
       missing,
       onSeeds,
+      leads,
     };
   }
 
+  /**
+   * Whether `merged` was a layer beside `pr`: it merged into its branch, is in its GitHub stack, or
+   * holds a commit of `pr`'s that never landed as it was, one of those GitHub named it for, `by`. One
+   * merged as it was is history to those above it, as any commit of their base branch is. GitHub also
+   * names a merged pull request for the commits a rebase made of its own, so nothing is said while
+   * those may be among more commits of it than were read.
+   */
+  #isBeside(
+    { pr: merged, commits }: Extract<NeighbourPull['pull'], { kind: 'merged' }>,
+    pr: OpenPullRequest | MergedPullRequest | undefined,
+    by: ReadonlySet<string>,
+  ): boolean | undefined {
+    if (pr === undefined || merged.baseRefName === branchesOf(pr).head) return true;
+    const stack = merged.stackEntry?.stack?.number;
+    if (stack !== undefined && stack === pr.stackEntry?.stack?.number) return true;
+    if (headInBase(merged.headRefOid, merged.mergeCommit)) return false;
+    const all = this.#allCommits(merged);
+    const own = new Set([...commitsOf(merged), ...(all?.commits ?? [])].map(({ oid }) => oid));
+    if ([...by].some((oid) => own.has(oid))) return true;
+    return own.size >= commits ? false : undefined;
+  }
+
   /** `pr` with every commit it has, once they're read. */
-  #withAllCommits(pr: OpenPullRequest): OpenPullRequest {
-    const all = this.#commits.get(pr.number);
-    if (!all || all.head !== pr.headRefOid || all.commits.length === 0) return pr;
+  #withAllCommits<T extends OpenPullRequest | MergedPullRequest>(pr: T): T {
+    const all = this.#allCommits(pr);
+    if (!all || all.commits.length === 0) return pr;
     const nodes = all.commits.map((commit) => ({ commit }));
     return { ...pr, commits: { ...pr.commits, nodes } };
   }
 
   /**
-   * The other pull requests that hold one of the latest commits of `pr`, numbered `number`, as far as
-   * GitHub was asked: open or merged, but not one whose merge only brought in the commit; and the
-   * branches of those merged into its own that are still there.
+   * The other pull requests that hold one of the commits of `pr`, numbered `number`, as far as GitHub
+   * was asked, with the commits they hold: open or merged, but not one whose merge only brought in
+   * the commit; and the branches of those merged into its own that are still there.
    */
   #holdersOf(
     number: number,
     pr: OpenPullRequest | MergedPullRequest | undefined,
-  ): { holders: readonly Neighbour[]; mergedIn: ReadonlySet<string> } {
-    const holders = new Map<string, Neighbour>();
+  ): {
+    holders: readonly { readonly other: Neighbour; readonly by: ReadonlySet<string> }[];
+    mergedIn: ReadonlySet<string>;
+  } {
+    const holders = new Map<string, { other: Neighbour; by: Set<string> }>();
+    const holds = (other: Neighbour, oid: string) => {
+      const held = holders.get(other.id) ?? { other, by: new Set() };
+      held.by.add(oid);
+      holders.set(other.id, held);
+    };
     const mergedIn = new Set<string>();
     const own = pr && !pr.isCrossRepository ? pr.headRefName : undefined;
     const all = this.#commits.get(number)?.commits ?? [];
@@ -961,12 +1202,10 @@ class Walk {
     for (const oid of pr ? oids : []) {
       for (const holder of this.#holders.get(oid)?.holders.values() ?? []) {
         if (holder.number === number) continue;
-        if (holder.state === 'open') holders.set(holder.id, holder);
+        if (holder.state === 'open') holds(holder, oid);
         else if (own !== undefined && holder.base === own && !holder.fromFork) {
           if (holder.branch !== undefined) mergedIn.add(holder.branch);
-        } else if (![oid, holder.head].includes(holder.mergedAs ?? oid)) {
-          holders.set(holder.id, holder);
-        }
+        } else if (![oid, holder.head].includes(holder.mergedAs ?? oid)) holds(holder, oid);
       }
     }
     return { holders: [...holders.values()], mergedIn };
@@ -987,22 +1226,59 @@ const EMPTY: OpenPullRequestList = {
   mergedTruncated: false,
 };
 
-function nothingAsked(): Asks {
-  return { ids: new Set(), branches: new Map(), around: new Set() };
+function nothingAsked(): Todo {
+  return {
+    ids: new Map(),
+    branches: new Map(),
+    pages: new Map(),
+    holders: new Map(),
+    commits: new Map(),
+  };
 }
 
-function nothingSlow(): SlowAsks {
-  return { holders: new Map(), commits: new Map() };
+function isNothing({ ids, branches, pages }: StepAsks): boolean {
+  return ids.size === 0 && branches.size === 0 && pages.size === 0;
 }
 
-function isNothing({ ids, branches }: Asks): boolean {
-  return ids.size === 0 && branches.size === 0;
+/** Adds `what` to `asks` as `key`, for the pull request numbered `number`. */
+function want<T>(asks: Asks<T>, key: string, what: T, number: number): void {
+  const wanted = asks.get(key);
+  if (wanted) wanted.of.add(number);
+  else asks.set(key, { what, of: new Set([number]) });
 }
 
-/** How many points a step that asks `asks` takes, about: a request is one, and so is a longer page. */
-function pointsOf({ ids, branches }: Asks): number {
-  const further = [...branches.values()].filter(({ after }) => after !== undefined).length;
-  return stepRequests(ids.size, branches.size - further) + further;
+/** The pull requests all of `asks` are for. */
+function numbersOf(asks: readonly Asks<unknown>[]): Set<number> {
+  return new Set(asks.flatMap((each) => [...each.values()].flatMap(({ of }) => [...of])));
+}
+
+/**
+ * What `points` pay for of `asks`, `size` for each, those nearest the pull request on screen first:
+ * all of them for its stack, and all but {@link FOR_THE_FRONT} for the rest. What it needs itself is
+ * there whatever that takes: a point or two, but for one with many commits.
+ */
+function within<T>(
+  asks: Asks<T>,
+  points: number,
+  size: number,
+  { near, inFront }: Pick<Next, 'near' | 'inFront'>,
+): Asks<T> {
+  const most = Math.max(0, points) * size;
+  const others = Math.max(0, points - FOR_THE_FRONT) * size;
+  if (asks.size <= others) return asks;
+  const nearest = [...asks]
+    .map((entry) => ({ entry, links: near(entry[1].of) }))
+    .toSorted((a, b) => a.links - b.links)
+    .filter(
+      ({ entry: [, { of }], links }, index) =>
+        links === 0 || index < others || (index < most && inFront(of)),
+    );
+  return new Map(nearest.map(({ entry }) => entry));
+}
+
+/** How many points a step takes but for the pages after a first: a request is one. */
+function firstPoints({ ids, branches }: Pick<StepAsks, 'ids' | 'branches'>): number {
+  return Math.max(Math.ceil(ids.size / PULLS_A_STEP), Math.ceil(branches.size / BRANCHES_A_STEP));
 }
 
 /** `numbers`, each once, lowest first. */
@@ -1012,6 +1288,14 @@ function inOrder(numbers: Iterable<number>): number[] {
 
 function sideKey({ side, branch }: Pick<BranchAsk, 'side' | 'branch'>): string {
   return `${side} ${branch}`;
+}
+
+/** What links a pull request by its branches: those from its base, and those onto its own. */
+function sidesOf({ head, base }: Pick<Branches, 'head' | 'base'>): BranchAsk[] {
+  return [
+    ...(base === undefined ? [] : [{ side: 'from', branch: base } as const]),
+    ...(head === undefined ? [] : [{ side: 'onto', branch: head } as const]),
+  ];
 }
 
 function commitKey({ oid, after = '' }: Pick<CommitAsk, 'oid' | 'after'>): string {
@@ -1078,25 +1362,6 @@ function trunkIn(list: OpenPullRequestList, rules: TrunkRuleList): (branch: stri
   };
 }
 
-/**
- * Whether `merged` was a layer beside `pr`: it merged into its branch, is in its GitHub stack, or
- * holds a commit of `pr`'s that never landed as it was. One merged as it was is history to those
- * above it, as any commit of their base branch is. GitHub also names a merged pull request for the
- * commits a rebase made of its own.
- */
-function isBeside(
-  merged: MergedPullRequest,
-  pr: OpenPullRequest | MergedPullRequest | undefined,
-): boolean {
-  if (pr === undefined) return true;
-  if (merged.baseRefName === branchesOf(pr).head) return true;
-  const stack = merged.stackEntry?.stack?.number;
-  if (stack !== undefined && stack === pr.stackEntry?.stack?.number) return true;
-  if (headInBase(merged.headRefOid, merged.mergeCommit)) return false;
-  const own = new Set((merged.commits.nodes ?? []).map((node) => node?.commit.oid));
-  return (pr.commits.nodes ?? []).some((node) => own.has(node?.commit.oid));
-}
-
 /** The stacks among `list`'s pull requests. */
 function stacksIn(list: OpenPullRequestList, rules: TrunkRuleList): Stacks {
   const prs = stackPullRequests(list);
@@ -1126,6 +1391,28 @@ function placed(
     above.push(...(layers[number]?.children ?? []));
   }
   return { up, below, line: new Set([...up, ...below]) };
+}
+
+/**
+ * How many links each pull request of `stacks` is from the one numbered `from`, nearest first, those
+ * numbered `beside` being one from it whatever `stacks` says.
+ */
+function distances(
+  { layers }: Stacks,
+  from: number,
+  beside: readonly number[] = [],
+): Map<number, number> {
+  const found = new Map([[from, 0], ...beside.map((each) => [each, 1] as const)]);
+  // It goes on to those added meanwhile.
+  for (const [number, links] of found) {
+    const layer = layers[number];
+    if (!layer) continue;
+    const { parent, children } = layer;
+    for (const each of parent.kind === 'pr' ? [parent.number, ...children] : children) {
+      if (!found.has(each)) found.set(each, links + 1);
+    }
+  }
+  return found;
 }
 
 /** Every open pull request of the stacks `list` had `seeds` in. */
