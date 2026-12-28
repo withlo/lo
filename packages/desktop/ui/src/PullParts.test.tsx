@@ -75,6 +75,15 @@ describe('PRHeader', () => {
     expect(markup).toContain('Comparing');
   });
 
+  it('draws what a title has between backticks as code, and one backtick as itself', () => {
+    const titled = (title: string) =>
+      /<h1[^>]*>(.*)<\/h1>/.exec(renderToStaticMarkup(<PRHeader number={1} title={title} />))?.[1];
+    expect(titled('Read `a` and `b<c>`')).toBe(
+      'Read <code class="lo-mono">a</code> and <code class="lo-mono">b&lt;c&gt;</code>',
+    );
+    expect(titled('Read ` as it is')).toBe('Read ` as it is');
+  });
+
   it('says the author’s branch merged once it has, naming no one as merging it, and that the author wanted to once it closed', () => {
     const merged = headerOf('merged');
     expect(textOf(merged)).toBe('Merged #78 rozed-bot’s app/head merged into app/base');

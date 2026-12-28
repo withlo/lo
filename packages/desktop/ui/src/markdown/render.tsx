@@ -107,9 +107,9 @@ export interface Rendering<X extends Extension = Plain> {
    */
   readonly focusable?: boolean | undefined;
   /**
-   * Which way a paragraph reads. `auto` leaves it to the paragraph's own text, as GitHub does, so
+   * Which way a paragraph or a heading reads. `auto` leaves it to its own text, as GitHub does, so
    * a line of Hebrew in English docs reads from the right and the rest from the left. Without it
-   * a paragraph reads as the place it's in does.
+   * each reads as the place it's in does.
    */
   readonly dir?: 'auto' | undefined;
   /**
@@ -366,7 +366,7 @@ export function drawBlock<X extends Extension>(node: Block<X>, r: Rendering<X>):
     case 'table':
       return table(plain, r);
     case 'rule':
-      return <hr className="h-px max-w-read-measure border-0 bg-border" />;
+      return <hr className="mx-0 h-px max-w-read-measure border-0 bg-border" />;
     case 'details':
       return r.extension.details ? r.extension.details(plain) : <Fold node={plain} />;
     case 'suggestion': {
@@ -389,7 +389,11 @@ export function drawBlock<X extends Extension>(node: Block<X>, r: Rendering<X>):
 function heading<X extends Extension>(node: Heading<X>, r: Rendering<X>): ReactNode {
   // Headings take focus when a link moves to them, so the keyboard reads on from there. Where
   // nothing can be followed, nothing moves there, and a click on one has nothing to focus.
-  const props = { id: r.anchors.id(node.anchor), tabIndex: r.interactive ? -1 : undefined };
+  const props = {
+    id: r.anchors.id(node.anchor),
+    tabIndex: r.interactive ? -1 : undefined,
+    dir: r.dir,
+  };
   const content = drawInlines(node.children, r);
   switch (node.level) {
     case 1:
@@ -472,7 +476,7 @@ function alert<X extends Extension>(node: Alert<X>, r: Rendering<X>): ReactNode 
   return (
     <div
       role="note"
-      className={`comment-blocks measured space-y-6 rounded-md border px-12 py-8 ${tone.box}`}
+      className={`comment-blocks space-y-6 rounded-md border px-12 py-8 ${tone.box}`}
     >
       {/* GitHub's title: the icon, then the word, both in the alert's tone. */}
       <p className={`flex items-center gap-8 font-semibold ${tone.word}`}>
@@ -486,7 +490,10 @@ function alert<X extends Extension>(node: Alert<X>, r: Rendering<X>): ReactNode 
 
 function list<X extends Extension>(node: List<X>, r: Rendering<X>): ReactNode {
   const items = node.items.map((item, index) => {
-    const classes = [item.checked === undefined ? '' : 'list-none', node.tight ? '' : 'space-y-8'];
+    const classes = [
+      item.checked === undefined ? '' : 'relative list-none',
+      node.tight ? '' : 'space-y-8',
+    ];
     return (
       // A tight list's items hold their paragraph's text themselves, so they take its direction.
       <li
@@ -510,14 +517,19 @@ function list<X extends Extension>(node: List<X>, r: Rendering<X>): ReactNode {
   return <ol start={node.start === 1 ? undefined : node.start}>{items}</ol>;
 }
 
-/** A task's mark: a ring not yet done, a ball done. */
+/**
+ * A task's mark: a checkbox, empty or ticked, where a bullet would be. It's the writer's, so it's
+ * drawn as GitHub draws it, not as a ball, which says how something of Lo's stands.
+ */
 function TaskMark({ done }: { done: boolean }) {
   return (
     <span
       role="img"
       aria-label={done ? 'Done' : 'Not done'}
-      className={`me-6 inline-block ball align-middle ${done ? 'ball-viewed' : ''}`}
-    />
+      className={done ? 'task-box task-box-done' : 'task-box'}
+    >
+      {done && <Icon name="check" size={12} />}
+    </span>
   );
 }
 
