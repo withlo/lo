@@ -1131,35 +1131,38 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   has to ask, the box says once it knows. The box at the timeline's end opens under the first rows
   of the timeline's skeleton while its rows are read, and stays where it is as they come above it.
 - **Sending.** At the press the text is taken as it is, and focus goes back to where the box is: the
-  line, or the list. A comment is its card from the moment it's sent, where that card will be: the
-  box draws the text as it will read, formatted from its first frame, with "Sending…" where its time
-  will be (`SentPost`; "Saving…" for an edit), as tall as the card and no taller. A new thread's has
-  the head row its thread will have, keeping the room of the buttons that row will hold, so it gives
-  up what the thread's will, where the thread's will; and a reply is the next comment of its
-  thread's card, each over the row that offers a reply. A comment on the pull request itself is the
-  timeline's last row, drawn as its card, while the box at the end stays as it is, empty, its editor
+  line, or the list. A comment on lines or a file, or a reply, is its thread's comment from the
+  frame after the press: its box goes, and its card is drawn as every thread is, in its place and at
+  its size, in the lane, the threads panel and each count (`going` on `Thread`). Nothing says it's
+  on its way for the first 300 ms, then a small ring does, in the room its time takes. GitHub's
+  answer puts its time there and changes nothing else: the card is the same one, under the ID GitHub
+  gave (`was`). A comment on the pull request itself is the timeline's last row, drawn as its card
+  with "Sending…" where its time will be, while the box at the end stays as it is, empty, its editor
   on its ground with its hint, and Write | Preview and "Attach files…" dimmed with what an empty box
   dims, and on screen where its foot was as it sent: the frame that draws the row brings it back
-  whole (`reveal`, `nearest`); an edit there is the comment's card, saying "Saving…". Each stays
-  until the card from GitHub is drawn, and gives way to it in one frame with nothing moving: the
-  text never leaves the screen. A send that fails turns back into the open box with the text as it
-  was, under a note that says what wasn't sent and why, in the danger tone. The box's own action
-  sends it again: a note never offers a second button for what a button under it does. A screen
-  reader hears each step from the comments' one live region (`tell`): that it's sending, that it was
-  sent, or the note. A note takes focus back into its box only where the reader has done nothing
-  since the send: one who went on keeps their place.
+  whole (`reveal`, `nearest`). An edit is its comment's card, saying "Saving…" (`SentPost`). Those
+  two stay until the card from GitHub is drawn, and give way to it in one frame with nothing moving:
+  the text never leaves the screen. A send that fails takes the comment away and opens its box again
+  in its place, with the text as it was, under a note that says what wasn't sent and why, in the
+  danger tone; out of sight, or with another box open beside the lines, its draft's mark stays and a
+  toast says so. The box's own action sends it again: a note never offers a second button for what a
+  button under it does. A screen reader hears each step from the comments' one live region (`tell`):
+  that it's sending, that it was sent, or the note. A note takes focus back into its box only where
+  the reader has done nothing since the send: one who went on keeps their place.
 - **An edit's box is the comment.** From an edit opening to its card showing what was saved, the
   comment's text shows once, in the box: the thread's card draws without that comment and offers no
   reply meanwhile.
 - **Never a blind resend.** When GitHub's answer never came, nobody knows whether the comment
-  posted, and sending it again could post it twice. The box then says "Comment not confirmed" and
-  offers "Check again", which only looks. Its buttons are dimmed with "Check again first" until Lo
-  knows: found, the card takes the box's place; not found, the box's action sends it again. An edit
-  and a resolve follow the same rule: a card's "Resolve not confirmed" offers "Check again", and
-  "Try again" only once Lo knows it didn't go. A resolve, an unresolve or a delete shows as asked,
-  its control at work (a comment being deleted says "Deleting…" in place of its `⋯`), until the
-  thread itself shows it, so a card never flips back between GitHub's answer and the next read of
-  its threads. If they don't show it in ten seconds the control is its own again, and the card still
+  posted, and sending it again could post it twice. Its card says "Checking…" where its time will be
+  while Lo looks for it, and a thread that's only that comment says no state but "Pending", where
+  that's known. If Lo can't tell, its box opens again, saying "Comment not confirmed", and offers
+  "Check again", which only looks. Its buttons are dimmed with "Check again first" until Lo knows:
+  found, the card takes the box's place; not found, the box's action sends it again. An edit and a
+  resolve follow the same rule: a card's "Resolve not confirmed" offers "Check again", and "Try
+  again" only once Lo knows it didn't go. A resolve, an unresolve or a delete shows as asked, its
+  control at work (a comment being deleted says "Deleting…" in place of its `⋯`), until the thread
+  itself shows it, so a card never flips back between GitHub's answer and the next read of its
+  threads. If they don't show it in ten seconds the control is its own again, and the card still
   shows what was asked until they're read again. One change to a thread at a time: while one is at
   work, resolving it or deleting from it is dimmed, with what's at work as the reason
   ("Resolving…").
