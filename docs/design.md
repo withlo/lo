@@ -1197,13 +1197,14 @@ trust.
   metadata. While files are in a box, it warns that uploads stay reachable by link even if the
   comment is deleted. A comment you send meanwhile says "Uploading…" and goes once they're in, or is
   back in its box if one didn't attach; its Edit takes it back sooner. Submit review waits for it,
-  and if its tab closes first, it stays a draft. A placeholder whose upload didn't finish, as when
-  Lo quit, goes, and the box names the file. Images and GIFs can be up to 10 MB, and videos 10 MB on
-  free plans or 100 MB on paid ones. Uploading needs write access to the repo. Where you don't have
-  it, Attach is off, the box says so, and an image's web address pasted or dropped goes in as an
-  image. If GitHub won't take Lo's sign-in for uploads, Lo uses `gh`'s sign-in for that one upload,
-  read from gh each time and never kept, and without gh it takes web addresses only. An upload is
-  never sent again by itself. There's no built-in GIF search.
+  and if its tab closes or its repo's account is switched first, it stays a draft and a toast says
+  so. A placeholder whose upload didn't finish, as when Lo quit, goes, and the box names the file.
+  Images and GIFs can be up to 10 MB, and videos 10 MB on free plans or 100 MB on paid ones.
+  Uploading needs write access to the repo. Where you don't have it, Attach is off, the box says so,
+  and an image's web address pasted or dropped goes in as an image. If GitHub won't take Lo's
+  sign-in for uploads, Lo uses `gh`'s sign-in for that one upload, read from gh each time and never
+  kept, and without gh it takes web addresses only. An upload is never sent again by itself. There's
+  no built-in GIF search.
 
 ### Reviews
 

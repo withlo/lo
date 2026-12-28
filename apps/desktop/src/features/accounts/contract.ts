@@ -7,6 +7,9 @@ import { distrustWhy } from '../../ipc/git.ts';
 /** A GitHub login: letters, digits and hyphens, at most 39. */
 export const login = z.string().regex(/^[A-Za-z0-9-]{1,39}$/);
 
+/** Why nothing was sent: the tab acts as another account than the one it was asked as. */
+export const ACCOUNT_CHANGED = 'This tab’s account has changed.';
+
 /** Why an account is signed out: GitHub refused its token, or its token isn't kept any more. */
 export const signedOut = z.enum(['refused', 'tokenMissing']);
 

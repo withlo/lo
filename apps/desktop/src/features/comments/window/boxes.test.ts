@@ -42,6 +42,7 @@ import { notice, notices, withdraw } from '../../../window/commands/notices.tsx'
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { SAVE_AFTER, SAVE_WITHIN } from '../../../window/saving.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import { ACCOUNT_CHANGED } from '../../accounts/contract.ts';
 import type { DrawnDiff, WritingDiff } from '../../diff/window/shared.ts';
 import type * as OverviewShared from '../../overview/window/shared.ts';
 import {
@@ -1185,15 +1186,52 @@ describe('a switch of the repo’s account', () => {
     expect(drawn).toHaveLength(1);
   });
 
+  test('says of a comment that waits for its file that it didn’t go, and keeps it as a draft with the file', async () => {
+    const { sent, uploaded } = await sentUploading();
+    switched();
+    expect(notice()).toMatchObject({
+      title: 'Couldn’t send the comment on #94',
+      body: ACCOUNT_CHANGED,
+      tone: 'danger',
+    });
+    // Its draft isn't this account's to open.
+    expect(notice()?.action).toBeUndefined();
+    uploaded();
+    await sent;
+    expect(asked('comments.send')).toEqual([]);
+    await vi.waitFor(() => expect(saved().at(-1)).toEqual(['rozed-bot', `${SHOT}\nShip it?`]));
+  });
+
+  test.each<[string, SendOutcome, string]>([
+    [
+      'is refused',
+      { kind: 'refused', refusal: { kind: 'github', message: 'Validation failed' } },
+      'Couldn’t send the comment on #94',
+    ],
+    ['has its answer lost', { kind: 'lost' }, 'Comment not confirmed on #94'],
+  ])('a comment on its way that %s after it says so, with no button', async (_, outcome, title) => {
+    const { box } = await opened();
+    const { answer, done } = await sendLater(box);
+    const before = notice();
+    switched();
+    expect(notice()).toBe(before);
+    answer(outcome);
+    await done;
+    expect(notice()?.title).toBe(title);
+    expect(notice()?.action).toBeUndefined();
+  });
+
   test('leaves a comment whose answer was lost with the account that sent it, which has it once as it’s back', () => {
     const place = { kind: 'conversation' } as const;
     const lost = row(place, 'Ship it?', { sending: 'checking', sent: 'Ship it?' });
+    knowPull(tab());
     takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [lost] });
     expect(onPull.get(VIEW)).toMatchObject([{ text: 'Ship it?', state: 'checking' }]);
     const box = boxNamed(onPull.get(VIEW)[0]!.key)!;
     // It stays with the account that wrote it, as any draft does.
     expect(draftsIn(VIEW)).toBe(1);
     switched();
+    expect(notice()?.title).toBe('Comment not confirmed on #94');
     takeDrafts({ id: VIEW, login: 'elle-kzn', drafts: [] });
     expect(onPull.get(VIEW)).toEqual([]);
     expect(timelineBox(VIEW, place)!.state.text).toBe('');

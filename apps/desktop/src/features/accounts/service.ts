@@ -55,8 +55,7 @@ export type GithubEvent =
    */
   | { kind: 'seen'; login: string; pull: PullRef; heads: readonly string[]; at: number };
 
-/** Why nothing was sent: the tab acts as another account than the one it was asked as. */
-export const ACCOUNT_CHANGED = 'This tab’s account has changed.';
+export { ACCOUNT_CHANGED } from './contract.ts';
 
 /**
  * GitHub, as Lo is signed in to it: each account's client and poller, the account to open a
