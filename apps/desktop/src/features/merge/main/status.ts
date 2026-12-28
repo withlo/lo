@@ -39,6 +39,7 @@ import {
   afterPushOf,
   aloneOrBottom,
   autoActionOf,
+  couldntRead,
   overrideActionOf,
   shipActionOf,
 } from './auto.ts';
@@ -226,11 +227,9 @@ export const NO_OFFERS: Offers = {
   ship: { kind: 'status' },
 };
 
-/** Where it sits, as {@link placementOf} says it, or why the rules it would merge under aren't known. */
-function placedAs({ taking, onto }: Place): Placement {
-  return typeof onto === 'function'
-    ? placementOf(taking)
-    : { kind: 'refused', why: onto.why || 'GitHub returned an error.', again: false };
+/** Where it sits, as {@link placementOf} says it, or that the rules it would merge under aren't read. */
+function placedAs({ taking, onto, tries }: Place): Placement {
+  return placementOf(typeof onto === 'function' ? taking : { kind: 'unread', ...onto }, tries);
 }
 
 /** Where the pull request's merge stands, for the window to word. */
@@ -255,9 +254,10 @@ export function stateOf({
   const checks = snapshot.requiredChecks;
   const turnOn = autoActionOf(snapshot);
   const bypass = overrideActionOf(snapshot, aboveStackBottom(facts));
-  // Neither takes anything with it, so where it sits may say no.
+  // Neither takes anything with it, so where it sits may say no, once Lo knows it.
   const elsewhere = (override: boolean) => {
-    const why = place && aloneOrBottom(place.where, pull.number, override);
+    if (!place || couldntRead(place, true)) return undefined;
+    const why = aloneOrBottom(place.where, pull.number, override);
     return why === undefined || why === '' ? undefined : ({ kind: 'where', why } as const);
   };
   return {
