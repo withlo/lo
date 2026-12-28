@@ -58,6 +58,8 @@ declare global {
     loFrames?: number[];
     /** Where the diff was scrolled to at each frame while a test timed them. */
     loTops?: number[];
+    /** Whether the local copy's files have all gone in, as a frame a test timed saw. */
+    loCame?: boolean;
     /**
      * What moved on the page while a test watched it: the line at the top of the screen, or the one
      * in its middle, on a frame the reader gave no input.
@@ -1451,13 +1453,21 @@ interface Task {
   cpu: number;
 }
 
+/** A time the page's main thread laid the page out: when, on the page's clock, and how many boxes. */
+interface Layout {
+  start: number;
+  boxes: number;
+}
+
 /**
  * Traces the page's main thread: the tasks it runs from now until the returned function is called,
- * which gives them in order. Each task's CPU time leaves out time the machine gave other processes
- * while it ran.
+ * which gives them in order, and each time it lays the page out. Each task's CPU time leaves out
+ * time the machine gave other processes while it ran.
  */
-async function traceMainThread(page: Page): Promise<() => Promise<Task[]>> {
-  const stop = await startTrace(page, ['toplevel']);
+async function traceMainThread(
+  page: Page,
+): Promise<() => Promise<{ tasks: Task[]; layouts: Layout[] }>> {
+  const stop = await startTrace(page, ['toplevel', 'devtools.timeline']);
   return async () => {
     const { events, offset } = await stop();
     const ran = events
@@ -1481,7 +1491,12 @@ async function traceMainThread(page: Page): Promise<() => Promise<Task[]>> {
       });
     }
     if (tasks.length === 0) throw new Error('the trace has none of the page’s tasks');
-    return tasks;
+    const layouts = events.flatMap(({ name, ts, args }) =>
+      name === 'Layout' && ts !== undefined
+        ? [{ start: ts / 1000 - offset, boxes: args?.beginData?.dirtyObjects ?? 0 }]
+        : [],
+    );
+    return { tasks, layouts };
   };
 }
 
@@ -1542,7 +1557,8 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
 
     // The local copy comes, and swaps GitHub's diff out a file at a time, frames timed meanwhile,
     // the page's main thread traced, with where the row, the box and the scroll are, for a failure
-    // to show.
+    // to show. The page itself says when the swap is done, as Playwright's looking for words, again
+    // and again, would run in the frames being timed.
     const traced = await traceMainThread(page);
     await page.evaluate((key) => {
       const frames: number[] = [];
@@ -1569,6 +1585,13 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
         frames.push(performance.now());
         window.loTops?.push(document.querySelector('.lo-diffview')?.scrollTop ?? 0);
         sample('frame');
+        // The status bar says neither whose diff it is nor how far it is, and src/format.ts, off
+        // screen, came in.
+        const says = document.querySelector('footer')?.textContent ?? '';
+        const out = [...document.querySelectorAll('.lo-diffview .lo-filerow')];
+        window.loCame =
+          !/GitHub’s diff|Diffing files/.test(says) &&
+          !out.some((each) => each.textContent === 'Show 20 lines');
         setTimeout(() => sample('painted'), 0);
         if (window.loFrames === frames) requestAnimationFrame(tick);
       };
@@ -1578,17 +1601,9 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
     }, row);
     writeAppRemote(test.info().outputPath('remote'));
     await page.evaluate((tab) => window.lo.invoke('tab.retry', { id: tab }), id);
-    // Looked for in the status bar alone, so looking costs the page's frames little.
-    const status = page.locator('footer');
-    await expect(status.getByText('GitHub’s diff', { exact: true })).toHaveCount(0, {
-      timeout: 30_000,
-    });
-    await expect(status.getByText(/^Diffing files · \d+ of \d+$/)).toHaveCount(0, {
-      timeout: 20_000,
-    });
-    // src/format.ts, off screen, came in; src/parser.ts, on screen, keeps GitHub's lines.
-    await expect(formatNote).toHaveCount(0);
-    await expect(page.locator('.lo-diffview .lo-collapsed.is-missing').first()).toBeAttached();
+    await expect
+      .poll(() => page.evaluate(() => window.loCame), { timeout: 50_000, intervals: [500] })
+      .toBe(true);
     await page.waitForTimeout(500);
     const { frames, tops } = await page.evaluate(() => {
       const timed = { frames: window.loFrames ?? [], tops: window.loTops ?? [] };
@@ -1596,7 +1611,10 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
       window.loTops = undefined;
       return timed;
     });
-    const tasks = await traced();
+    const { tasks, layouts } = await traced();
+    // src/parser.ts, on screen, keeps GitHub's lines.
+    await expect(formatNote).toHaveCount(0);
+    await expect(page.locator('.lo-diffview .lo-collapsed.is-missing').first()).toBeAttached();
     // Each frame ends with the task that ran its animation callbacks, which lays out and paints
     // what changed since the frame before. So from one such task's end to the next's, a frame
     // holds the pacer's share, which runs once the frame before is painted, and its own layout.
@@ -1615,12 +1633,14 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
       return ran.start + ran.wall;
     });
     // Each frame with the CPU time of the page's tasks in it: its own work, without the time the
-    // machine gave other processes meanwhile.
+    // machine gave other processes meanwhile. And how many boxes it lays out, each time it does.
     const timed = ends.slice(1).map((end, index) => {
       const start = ends[index]!;
       const held = tasks.filter((task) => task.start >= start && task.start < end);
       if (held.length === 0) throw new Error(`the frame at ${start.toFixed(1)} ms holds no task`);
-      return { start, length: end - start, own: held.reduce((sum, task) => sum + task.cpu, 0) };
+      const own = held.reduce((sum, task) => sum + task.cpu, 0);
+      const laid = layouts.filter((layout) => layout.start >= start && layout.start < end);
+      return { start, length: end - start, own, laid: laid.map(({ boxes }) => boxes) };
     });
 
     // The same view, and the row that was at the top of the screen where it was on the page,
@@ -1641,16 +1661,32 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
     writeFileSync(test.info().outputPath('where.txt'), trace);
     if (Math.abs(after - (before ?? Number.NaN)) > 0.5) console.log(trace);
     expect(Math.abs(after - (before ?? Number.NaN))).toBeLessThanOrEqual(1);
-    // No frame runs long: none takes 50 ms of the page's main thread. The time from one frame to
-    // the next also counts the time the machine gave its other processes, which on a CI runner
-    // shared with another copy of Lo and other suites has stretched frames to two or three times
-    // the page's own work, past 80 ms. A frame that waits, as on a synchronous call or the GPU,
-    // takes no CPU time while it does, so none may take long however its time went.
-    expect(timed.length).toBeGreaterThan(0);
+    // No frame does much more than bring a file in. How long one takes says little: one CI runner
+    // takes three to five times as long over the same frame as a Mac does, and itself more one time
+    // than the next. How often a frame lays the page out, and how many boxes, is the same on each.
+    // A file coming in is 8 or 9 times, and 250 boxes. Every row laid out again is over 1,500, and
+    // the sides lined up from the start again are 12 times or more.
     const longest = timed.toSorted((a, b) => b.own - a.own).slice(0, 3);
-    // Whether it passes or not, so its log says how near the limit it usually comes.
-    console.log(`longest frames, ms: ${longest.map((frame) => frame.own.toFixed(1)).join(', ')}`);
-    expect(longest[0]?.own).toBeLessThan(50);
+    // Whether it passes or not, so its log says how near the limits it comes.
+    for (const { own, laid } of longest) {
+      console.log(`long frame: ${own.toFixed(1)} ms, boxes laid out ${laid.join(' + ') || 'none'}`);
+    }
+    for (const { start, laid } of timed) {
+      const frame = `the frame at ${start.toFixed(1)} ms, which laid out ${laid.join(' + ')}`;
+      expect(laid.length, `how often: ${frame}`).toBeLessThan(11);
+      expect(
+        laid.reduce((sum, boxes) => sum + boxes, 0),
+        `how many boxes: ${frame}`,
+      ).toBeLessThan(500);
+    }
+    // What that can't see is slow code that lays nothing out. It shows here only past what the
+    // slowest runner takes over the frame as it is: none takes 100 ms of the page's main thread.
+    // The time from one frame to the next also counts the time the machine gave its other
+    // processes, which on a CI runner shared with another copy of Lo and other suites has stretched
+    // frames to two or three times the page's own work, past 80 ms. A frame that waits, as on a
+    // synchronous call or the GPU, takes no CPU time while it does, so none may take long however
+    // its time went.
+    expect(longest[0]?.own).toBeLessThan(100);
     expect(Math.max(...timed.map((frame) => frame.length))).toBeLessThan(200);
     // One view from the tab's opening on: the panel's order came with the first, and the local
     // copy's files went into it. No frame went back to the top.

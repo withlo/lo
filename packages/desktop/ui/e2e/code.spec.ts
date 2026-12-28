@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs';
 import type { ElectronApplication, Page } from '@playwright/test';
 
 import type { DiffLayout } from '../src/code/index.ts';
-import { buildPage, expect, launch, test } from './electron.ts';
+import { buildPage, expect, launch, test, utilities } from './electron.ts';
 
 /** How tall the file's header pinned over the top of the diff is, as `--lo-file-header-h` has it. */
 const PINNED = 38;
@@ -863,12 +863,33 @@ test('a long first word starts on its line’s first row, beside its indent, and
     return window.harness.rowsOf([`    ${word}`, `\t\t${word}`, word, '    short']);
   }, long);
   expect(rows).toEqual([
-    { rows: expect.any(Number), from: 1 },
-    { rows: expect.any(Number), from: 1 },
-    { rows: expect.any(Number), from: 1 },
-    { rows: 1, from: 1 },
+    { rows: expect.any(Number), from: 1, inside: true },
+    { rows: expect.any(Number), from: 1, inside: true },
+    { rows: expect.any(Number), from: 1, inside: true },
+    { rows: 1, from: 1, inside: true },
   ]);
   for (const each of rows.slice(0, 3)) expect(each.rows).toBeGreaterThan(1);
+});
+
+test('a line indented past the view’s edge wraps inside it, and changes no other line', async () => {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  await page.addStyleTag({ content: CODE_STYLE });
+  const { without, within } = await page.evaluate(() => {
+    window.harness.narrow(350);
+    const lines = ['short', '    some(words, that, go, on, past, the, edge, of, a, narrow, view);'];
+    const deep = ' '.repeat(60);
+    const far = [`${deep}// a comment far in`, `${deep}${'word'.repeat(20)}`];
+    return {
+      without: window.harness.rowsOf(lines),
+      within: window.harness.rowsOf([...lines, ...far]),
+    };
+  });
+  expect(within.slice(0, 2)).toEqual(without);
+  expect(within.map(({ inside }) => inside)).toEqual([true, true, true, true]);
+  // Its words are read as words, not a letter a row.
+  for (const { rows } of within) expect(rows).toBeLessThan(10);
 });
 
 test('the whole file drawn again is back where it was, partway down a line, though its cursor is off the screen', async () => {
@@ -1210,6 +1231,36 @@ for (const layout of ['split', 'inline'] as const) {
     expect(await rows()).not.toEqual(bare);
   });
 }
+
+test('beside lines, a comment box fades in with its popover as the reader opens it, and one that was open elsewhere is there whole in the first frame', async () => {
+  const page = await open('split');
+  // The moves, as the window has them.
+  await page.addStyleTag({ content: await utilities() });
+  await page.evaluate(() => {
+    window.harness.threadsMode('beside');
+    window.harness.markedThreads([{ id: 't', line: 28 }]);
+  });
+  /** How opaque the popover is in its first frame, a box opening in it, or in thread `t`'s first. */
+  const first = (line: number, kept: boolean, thread = false) =>
+    page.evaluate(
+      async ([at, goesOn, pinned]) => {
+        window.harness.closePopover();
+        if (pinned) {
+          window.harness.pin('t');
+          // It has a style by then, as focus going in it needs.
+          document.querySelector('.lo-threadpop')!.getBoundingClientRect();
+        }
+        window.harness.compose(at, 'Its words', 'new', goesOn);
+        await window.waits.frames('the popover to come', 1);
+        return Number(getComputedStyle(document.querySelector('.lo-threadpop')!).opacity);
+      },
+      [line, kept, thread] as const,
+    );
+  expect(await first(24, false)).toBeLessThan(1);
+  expect(await first(32, true)).toBe(1);
+  // In a thread's, opened for it.
+  expect(await first(28, true, true)).toBe(1);
+});
 
 test('beside lines, a box being written in stays on screen as threads land over it, in a popover with room to grow and in one as tall as it gets', async () => {
   const page = await open('split');

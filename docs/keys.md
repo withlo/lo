@@ -118,8 +118,8 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 
 | Command                 | Keys                                                           | Where                                                                                                  | ID                         |
 | ----------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------- |
-| Comment                 | `c`                                                            | In `diff`; in code views, only in normal and visual mode                                               | `comments.comment`         |
-| Comment now             | `C`                                                            | In `diff`; in code views, only in normal and visual mode                                               | `comments.commentNow`      |
+| Comment                 | `c`                                                            | In `diff`, `thread` and `threads`; in code views, only in normal and visual mode                       | `comments.comment`         |
+| Comment now             | `C`                                                            | In `diff`, `thread` and `threads`; in code views, only in normal and visual mode                       | `comments.commentNow`      |
 | Suggest change          | `s`                                                            | In `diff`; in code views, only in normal and visual mode                                               | `comments.suggest`         |
 | Comment on file         | `c`                                                            | In `tree`                                                                                              | `comments.commentOnFile`   |
 | Comment on lines        | `c`                                                            | In `overview` and `file`; in code views, only in normal and visual mode                                | `comments.commentOnBlock`  |
@@ -129,10 +129,10 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Close thread            | `Esc`                                                          | In `thread`                                                                                            | `comments.closeThread`     |
 | Next comment            | `j`, `↓`                                                       | In `thread`                                                                                            | `comments.nextComment`     |
 | Previous comment        | `k`, `↑`                                                       | In `thread`                                                                                            | `comments.previousComment` |
-| Reply                   | `r`                                                            | In `diff` and `thread`; in code views, only in normal mode                                             | `comments.reply`           |
-| Resolve thread          | `x`                                                            | In `diff` and `thread`; in code views, only in normal mode                                             | `comments.resolve`         |
-| Edit comment            | `i`                                                            | In `diff` and `thread`; in code views, only in normal mode                                             | `comments.edit`            |
-| Delete comment…         | `d d`                                                          | In `diff` and `thread`; in code views, only in normal mode                                             | `comments.remove`          |
+| Reply                   | `r`                                                            | In `diff`, `thread` and `threads`; in code views, only in normal mode                                  | `comments.reply`           |
+| Resolve thread          | `x`                                                            | In `diff`, `thread` and `threads`; in code views, only in normal mode                                  | `comments.resolve`         |
+| Edit comment            | `i`                                                            | In `diff`, `thread` and `threads`; in code views, only in normal mode                                  | `comments.edit`            |
+| Delete comment…         | `d d`                                                          | In `diff`, `thread` and `threads`; in code views, only in normal mode                                  | `comments.remove`          |
 | Discard draft           | None: its control, its right-click menu or the command palette | In `box`                                                                                               | `comments.discard`         |
 | Undo discard            | None: its control or the command palette                       | Anywhere                                                                                               | `comments.undiscard`       |
 | Send again              | None: its control, its right-click menu or the command palette | In `box`                                                                                               | `comments.sendAnyway`      |
@@ -152,7 +152,6 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Next thread             | `j`, `↓`                                                       | In `threads`                                                                                           | `comments.nextThread`      |
 | Previous thread         | `k`, `↑`                                                       | In `threads`                                                                                           | `comments.previousThread`  |
 | Show in diff            | `⏎`                                                            | In `threads`                                                                                           | `comments.showThread`      |
-| Resolve thread          | `x`                                                            | In `threads`                                                                                           | `comments.resolveInPanel`  |
 | Next thread filter      | `f`                                                            | In `threads`                                                                                           | `comments.filterThreads`   |
 | Show all threads        | `⌘⌫`                                                           | In `threads`                                                                                           | `comments.clearFilter`     |
 | Collapse thread         | `z a`                                                          | In `diff`; in code views, only in normal mode; only on a thread's card                                 | `diff.toggleThread`        |
@@ -161,6 +160,7 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Delete comment…         | `d d`                                                          | In `timeline`                                                                                          | `timeline.deleteComment`   |
 | Show comment            | None: its right-click menu or the command palette              | In `timeline`                                                                                          | `timeline.showComment`     |
 | Show in diff            | `⏎`                                                            | In `timeline`                                                                                          | `timeline.showInDiff`      |
+| Reply                   | `r`                                                            | In `timeline`                                                                                          | `timeline.reply`           |
 | Resolve thread          | `x`                                                            | In `timeline`                                                                                          | `timeline.resolveThread`   |
 
 The comment box's editor runs these keys itself, so Lo's key engine never does: the command palette
@@ -318,6 +318,7 @@ the window, and a key that isn't its own does nothing.
 
 | Command                | Keys                                                            | Where                                                                                  | ID                      |
 | ---------------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------- |
+| Open on GitHub         | `g x`                                                           | In `thread` and `threads`                                                              | `comments.openOnGithub` |
 | Open pull request…     | `⌘L`, `⌘T` (macOS only), `⌘O` (macOS only)                      | Anywhere but `dialog` and `palette`                                                    | `open.box`              |
 | Paste link             | `⌘V`                                                            | In `recent`                                                                            | `open.paste`            |
 | Filter pull requests…  | `/`                                                             | In `recent`                                                                            | `open.filter`           |

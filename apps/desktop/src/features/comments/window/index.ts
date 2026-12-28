@@ -11,7 +11,13 @@
 // no box has taken since. What it keeps of a view goes as the view's tab closes.
 
 import { vimOn } from '@lo/ui/code';
-import { handlers, type HeaderTarget, type LineTarget, type Target } from '@lo/ui/commands';
+import {
+  handlers,
+  type HeaderTarget,
+  type LineTarget,
+  type Target,
+  type ThreadTarget,
+} from '@lo/ui/commands';
 import { createElement } from 'react';
 
 import { registry } from '../../../window/commands/registry.ts';
@@ -43,6 +49,7 @@ import { viewIds } from '../../tab/contract.ts';
 import {
   activeTab,
   dialogs,
+  floating,
   onClosing,
   onFront,
   onSwitch,
@@ -59,12 +66,14 @@ import { DiscardedToast } from './Discarded.tsx';
 import KeptRow from './KeptRow.tsx';
 import {
   atWork,
+  commentThere,
   edit,
   followFailures,
   keepActsOf,
   leaveActs,
   leaveAsking,
   markFailures,
+  pageOf,
   remove,
   reply,
   resolve,
@@ -76,7 +85,9 @@ import {
   whyNotOn,
 } from './acts.ts';
 import { threadsOnBlock } from './blocks.ts';
+import { BoxAhead } from './BoxAhead.tsx';
 import {
+  aheadBoxes,
   canWrite,
   catchUpDrafts,
   changingLines,
@@ -131,6 +142,7 @@ import {
   stoppedOn,
   moveRow,
   onThread,
+  pullOnScreen,
   putKeyboard,
   renameRows,
   rowsListed,
@@ -259,7 +271,8 @@ function threadsCame(view: string): void {
 }
 
 /** On lines selected, what Comment's row in their right-click menu says: "Comment on lines 35–38". */
-function commentOnNamed(target: LineTarget | HeaderTarget): string | undefined {
+function commentOnNamed(target: CommentTarget): string | undefined {
+  if (target.kind === 'thread') return undefined;
   const on = commentedOn(target);
   if (on.kind !== 'line' || !('from' in on.at) || on.at.from === on.at.to) return undefined;
   const tab = activeTab();
@@ -267,12 +280,22 @@ function commentOnNamed(target: LineTarget | HeaderTarget): string | undefined {
   return commentOnText(on.at, taken?.on(on.at));
 }
 
-/** Opens a box as `c`, `C` or `s` do. */
-function writing(how: 'review' | 'now', suggest = false) {
-  return (target: LineTarget | HeaderTarget): void => {
-    const tab = inDiff();
-    if (typeof tab !== 'string') void comment(tab, commentedOn(target), how, suggest);
+/** What `c` and `C` comment on: lines, a file by its header, or the lines a thread is on. */
+type CommentTarget = LineTarget | HeaderTarget | ThreadTarget;
+
+/** Opens a box as `c` or `C` do. */
+function writing(how: 'review' | 'now') {
+  return (target: CommentTarget): void => {
+    const tab = target.kind === 'thread' ? writable() : inDiff();
+    if (typeof tab === 'string') return;
+    if (target.kind === 'thread') commentThere(tab, target, how);
+    else void comment(tab, commentedOn(target), how);
   };
+}
+
+/** Whether `c` or `C` can open a box on `target`: a thread off the diff on screen shows there first. */
+function canComment(target: CommentTarget): true | string {
+  return enabled(target.kind === 'thread' ? writable : inDiff)();
 }
 
 /** Whether view `view`'s threads' first read has ended: asked of main once, if it's said nothing. */
@@ -286,15 +309,24 @@ function settled(view: string): boolean {
 function actOn(run: (tab: PullTab, target: ThreadKeyTarget) => unknown) {
   return (target: ThreadKeyTarget): void => {
     const tab = writable();
-    if (typeof tab !== 'string') void run(tab, target);
+    if (typeof tab === 'string') return;
+    // Where the keyboard came to a row by itself, as to the first, it's the reader's from here on.
+    if (target.kind === 'thread' && target.row) putKeyboard(tab.id, target.thread);
+    void run(tab, target);
   };
 }
 
 export default {
   commands: handlers(keys, {
-    comment: { run: writing('review'), enabled: enabled(inDiff), named: commentOnNamed },
-    commentNow: { run: writing('now'), enabled: enabled(inDiff) },
-    suggest: { run: writing('review', true), enabled: enabled(inDiff) },
+    comment: { run: writing('review'), enabled: canComment, named: commentOnNamed },
+    commentNow: { run: writing('now'), enabled: canComment },
+    suggest: {
+      run: (target) => {
+        const tab = inDiff();
+        if (typeof tab !== 'string') void comment(tab, commentedOn(target), 'review', true);
+      },
+      enabled: enabled(inDiff),
+    },
     commentOnBlock: {
       run: (target) => {
         const tab = onBlock(target);
@@ -377,6 +409,19 @@ export default {
       }),
       enabled: onComment('delete', free),
     },
+    openOnGithub: {
+      run: async (target) => {
+        const tab = pullOnScreen();
+        const page = typeof tab === 'string' ? undefined : pageOf(tab.id, target);
+        if (page && 'url' in page) await tabs().openExternal({ url: page.url });
+      },
+      enabled: (target) => {
+        const tab = pullOnScreen();
+        if (typeof tab === 'string') return tab;
+        const page = pageOf(tab.id, target);
+        return 'url' in page || page.why;
+      },
+    },
     discard: discarding,
     undiscard: undiscarding,
     sendAnyway: offering('sendAgain'),
@@ -410,21 +455,10 @@ export default {
     },
     nextThread: { run: () => moveRow(1), enabled: rowsListed },
     previousThread: { run: () => moveRow(-1), enabled: rowsListed },
-    showThread: { run: showTarget, enabled: onThread },
+    // In the menu of a thread's row, not of its card, which is in the code already.
+    showThread: { run: showTarget, enabled: onThread, listed: ({ row }) => row === true },
     filterThreads: { run: stepFilter, enabled: inPanel },
     clearFilter: { run: showAll, enabled: canShowAll },
-    resolveInPanel: {
-      // Where the keyboard came by itself, as the first row's, it's the reader's from here on.
-      run: actOn((tab, target) => {
-        if (target.kind === 'thread') putKeyboard(tab.id, target.thread);
-        resolve(tab, target);
-      }),
-      labelled: (target) => (onResolved(target) ? 'Unresolve thread' : undefined),
-      enabled: (target) => {
-        const on = onThread(target);
-        return on === true && target.kind === 'thread' ? free(target) : on;
-      },
-    },
   }),
   views: [
     // Settings › Keyboard, first.
@@ -438,6 +472,11 @@ export default {
       label: 'Threads',
       render: ({ tab }) => createElement(ThreadsPanel, { tab }),
       count: UnresolvedCount,
+    }),
+    defineView(floating, {
+      id: 'comments.ahead',
+      order: 10,
+      render: ({ tab }) => createElement(BoxAhead, { tab }),
     }),
     // After the other features' dialogs: one opens at a time.
     defineView(dialogs, {
@@ -565,6 +604,7 @@ export default {
       keeps: keepsDiff,
       seeks: seekForNext,
       crosses: crossBoxes,
+      enters: (view) => aheadBoxes.get(view) !== undefined,
       render(tab, toggle) {
         knowPull(tab);
         const draw = renderThreads(tab, toggle);

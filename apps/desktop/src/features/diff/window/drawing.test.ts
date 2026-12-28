@@ -897,10 +897,13 @@ describe('a thread asked for before the diff is drawn', () => {
     moved.length = 0;
     focused.length = 0;
     timeline.focus();
-    // As the threads panel asks: focus stays where it is.
-    wantThread(TAB.id, 'T2');
+    // As the threads panel asks: focus stays where it is. What's asked of the thread comes after.
+    wantThread(TAB.id, 'T2', false, { shown: () => moved.push('reply'), ours: () => false });
     await drawnGithub(work, ['src/a.ts']);
-    expect(moved).toContain('show T2');
+    expect(moved.filter((each) => ['show T2', 'reply'].includes(each))).toEqual([
+      'show T2',
+      'reply',
+    ]);
     expect(focused).toEqual([]);
   });
 });

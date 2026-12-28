@@ -1056,17 +1056,20 @@ export class Writer {
   /**
    * Starts an edit of your comment at `place` on view `id`, its draft's text, and what the edit is
    * from, `base`, GitHub's text as the window shows it: refused for a comment that, as Lo last read
-   * it, isn't yours or GitHub doesn't let you edit. A draft there already stays as it is.
+   * it, isn't yours or GitHub doesn't let you edit. A draft there already stays as it is. What the
+   * reader has typed in it meanwhile is its text.
    */
   async editing(id: string, place: EditPlaceRow, base: string): Promise<ActOutcome> {
     const target = this.#actTarget(id);
     if ('kind' in target) return target;
     const { login, pull } = target;
+    const { drafts } = this.#options;
+    const fresh = drafts.get(login, pull, place) === undefined;
     const poller = await this.#options.poller(login);
     const comment = heldComment(poller, pull, place.thread, place.comment);
     const refusal = comment && changeRefused(comment, login, 'edit');
     if (refusal) return { kind: 'refused', refusal };
-    if (this.#options.drafts.startEdit(login, pull, place, base)) this.#changed(target);
+    if (drafts.startEdit(login, pull, place, base, fresh)) this.#changed(target);
     return { kind: 'done' };
   }
 

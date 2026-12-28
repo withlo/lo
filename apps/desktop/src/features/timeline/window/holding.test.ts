@@ -109,6 +109,7 @@ afterEach(() => {
 /** The threads of review `R1`: those `threads` names, the first with `replies`. */
 function threadsWith(replies: number, ...threads: string[]): ReviewThreads {
   const line = {
+    comment: 'C1',
     path: 'src/a.ts',
     where: 'line 5',
     words: 'Nit.',

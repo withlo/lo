@@ -77,10 +77,10 @@ test('a thread’s line gives up who replied last, then words for marks, then it
   expect((await at(900)).gaveUp).toBe('');
 });
 
-test('of hundreds of threads’ lines, the last is fitted before the reader comes to it, and one again as it says less', async () => {
+test('of hundreds of threads’ lines, the last is fitted before the reader comes to it, the pane never scrolling sideways until then, and one again as it says less', async () => {
   const page = await open();
   await page.evaluate(() => window.rows.threads(300, 900));
-  await page.evaluate(() => window.rows.first(340));
+  expect(await page.evaluate(() => window.rows.spare(340))).toBe(0);
   // It's far off screen, so it's fitted as there's time.
   await expect.poll(() => page.evaluate(() => window.rows.last())).toBe('last replies tags where');
   expect(await page.evaluate(() => window.rows.firstSaysLess())).toBe('');

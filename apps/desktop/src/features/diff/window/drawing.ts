@@ -873,6 +873,8 @@ export function draw(options: DrawOptions): Drawing {
       view.showThread(wanted.thread);
       if (besideNow()) view.land({ kind: 'thread', thread: wanted.thread });
       if (wanted.focus) view.focus();
+      // Once the diff has its threads, and what draws a box over the code.
+      if (wanted.asked) queueMicrotask(wanted.asked.shown);
       return;
     }
     if (wanted.left === drawnName(at, comparison)) return;
@@ -1018,6 +1020,10 @@ export function draw(options: DrawOptions): Drawing {
           view.scrollTo({ at: header, offset: box.top - place });
         },
         hasFocus: () => parent.contains(document.activeElement),
+        seen: () =>
+          // Unseen by its opacity: its own layer's, or its middle view's.
+          typeof parent.checkVisibility !== 'function' ||
+          parent.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
       }),
       setMiddle({
         focus: () => view.focus(),

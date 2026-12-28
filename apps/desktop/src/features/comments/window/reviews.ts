@@ -18,6 +18,8 @@ import { catchUp, listed } from './threads.ts';
 export interface ReviewLine {
   /** The thread, by its ID. */
   readonly thread: string;
+  /** What the review said there first, the comment its words are of, by its ID. */
+  readonly comment: string;
   readonly path: string;
   /** Where it is in its file: "line 41", "lines 60–72", "line 9 · r2", "file". */
   readonly where: string;
@@ -105,6 +107,7 @@ export function reviewLines(
       const replies = answersTo(row, comment);
       const line: ReviewLine = {
         thread: row.id,
+        comment: comment.id,
         path: row.path,
         where: lineRefText(refOf(row, label), true),
         words: excerpt(comment.body),

@@ -31,6 +31,7 @@ import { accountChoice, blocked } from './banners.ts';
 import { Banners, LimitItem, LocalItem, run, TabFailed, useHeaderConnection } from './Notes.tsx';
 import { useOpensOn } from './OpenOn.tsx';
 import {
+  floating,
   focusNowhere,
   header,
   headerStatus,
@@ -370,6 +371,7 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
             {/* A pull request the tab can't show says why over the whole middle, and stays still
             as the views change under it. */}
             <TabFailed tab={tab} view={view} />
+            {!failed && <Slot slot={floating} props={{ tab }} />}
           </ViewsRow>
         </div>
         {threadsShown && (

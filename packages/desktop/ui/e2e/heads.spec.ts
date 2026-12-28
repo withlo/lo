@@ -6,7 +6,8 @@
 // whole, 8 px short of the band's end: inline and side by side, in the flow and pinned. Side by
 // side, its path has the room of the whole band, not of a side. And from 184 px, each step is given
 // up only where it's needed, and a pinned copy gives up what its header does, so nothing comes or
-// goes as it pins.
+// goes as it pins. From a diff's first frame, the header at its top is where it stays. And the line
+// of the edge between the sides, as it's dragged, runs under the headers.
 
 import { readFileSync } from 'node:fs';
 
@@ -180,6 +181,51 @@ test('side by side, a header’s pinned copy gives up what it does in the flow, 
     }
     await page.evaluate(() => window.heads.size(480));
   }
+});
+
+for (const layout of ['split', 'inline'] as const) {
+  test(`${layout === 'split' ? 'side by side' : 'inline'}, a diff draws the header at its top where it stays from its first frame, pinned only where it opens within a file`, async () => {
+    const page = await open(layout, 640);
+    const opening = (at?: { file: string; line: number }) =>
+      page.evaluate(([shown, line]) => window.heads.opening(shown, 640, 100, line), [
+        layout,
+        at,
+      ] as const);
+    for (const frame of await opening()) {
+      expect(frame.pinned).toBeUndefined();
+      expect(frame.path).toBeCloseTo(frame.code + 8, 0);
+    }
+    for (const frame of await opening({ file: 'renamed', line: 12 })) {
+      expect(frame.pinned).toBeDefined();
+      expect(frame.path).toBeCloseTo(frame.code + 8, 0);
+    }
+  });
+}
+
+test('the line drawn as the edge between the sides is dragged runs under the headers across it', async () => {
+  const page = await open('split', 640);
+  const { seam } = await page.evaluate(() => window.heads.sides());
+  /** What's painted across the edge, over the code and over the second file's header. */
+  const painted = async () => {
+    const head = (await page
+      .locator('.cm-editor .lo-diffhead--end[data-path$="widgets/pin.ts"]')
+      .boundingBox())!;
+    const at = (y: number, height: number) =>
+      page.screenshot({ clip: { x: seam - 8, y, width: 16, height } });
+    return { code: await at(head.y - 60, 40), head: await at(head.y + 1, head.height - 2) };
+  };
+  const rest = await painted();
+  await page.mouse.move(seam, 60);
+  await page.mouse.down();
+  await page.mouse.move(seam + 40, 60);
+  await page.mouse.move(seam, 60);
+  await frames(page);
+  // Its color tints in, once.
+  await page.waitForFunction(() => document.getAnimations().length === 0);
+  const dragged = await painted();
+  expect(dragged.code.equals(rest.code)).toBe(false);
+  expect(dragged.head.equals(rest.head)).toBe(true);
+  await page.mouse.up();
 });
 
 test('a path given up to its name shows whole in its tooltip', async () => {

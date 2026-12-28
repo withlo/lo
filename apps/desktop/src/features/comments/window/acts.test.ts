@@ -13,20 +13,26 @@ import type * as TabShared from '../../tab/window/shared.ts';
 import type * as Threads from './threads.ts';
 import {
   actKey,
+  type ActOutcome,
   type ActRow,
   type ReviewView,
   type ThreadCommentRow,
   type ThreadRow,
   type UnsaidAct,
 } from '../contract.ts';
+import type { Writing } from './fromrow.ts';
 import {
   actNote,
+  cancelDelete,
   closeAct,
+  commentThere,
   confirmDelete,
+  deleteAsking,
   edit,
   followFailures,
   leaveActs,
   markFailures,
+  pageOf,
   remove,
   reply,
   resolveThread,
@@ -48,6 +54,10 @@ const said = vi.hoisted(() => ({
   shown: [] as string[],
   /** Whether what says where a thread is has come. */
   placeable: true,
+  /** What main answers as an edit is started. */
+  editing: { kind: 'done' } as ActOutcome,
+  /** What's asked for on threads' rows, by the thread. */
+  fromRow: [] as { id: string; writing: Writing }[],
   resolves: 0,
   screen: 'v0' as string | undefined,
   resolve: (() => Promise.resolve({ kind: 'done' })) as () => Promise<unknown>,
@@ -57,6 +67,8 @@ const said = vi.hoisted(() => ({
    * and what's in them.
    */
   opened: [] as { place: unknown; diff: boolean; home: unknown; draft: unknown }[],
+  /** Where a new comment was asked for, and how it's sent. */
+  commented: [] as [unknown, string][],
   /** Whether the diff is drawn, whether it's on screen, and whether it shows T1. */
   drawn: true,
   diffShown: false,
@@ -108,6 +120,11 @@ vi.mock('./Said.tsx', () => ({ tell: (text: string) => said.told.push(text) }));
 vi.mock('./panel.ts', () => ({
   canEnter: () => said.placeable,
   enterThread: (tab: { id: string }, id: string) => said.shown.push(`${tab.id} ${id}`),
+  comparisonFor: ({ writtenOn }: ThreadRow) =>
+    writtenOn === null ? { why: 'Gone' } : { head: writtenOn, label: 'r1' },
+}));
+vi.mock('./fromrow.ts', () => ({
+  writeFromRow: (_tab: unknown, id: string, writing: Writing) => said.fromRow.push({ id, writing }),
 }));
 vi.mock('./main.ts', () => ({
   main: () => ({
@@ -116,7 +133,7 @@ vi.mock('./main.ts', () => ({
       return said.resolve();
     },
     remove: () => said.remove(),
-    editing: () => Promise.resolve({ kind: 'editing' }),
+    editing: () => Promise.resolve(said.editing),
     unsaidActs: () => Promise.resolve([...said.unsaid]),
     saidActs({ acts }: { acts: { pull: { number: number }; node: string }[] }) {
       const isSaid = ({ pull, act }: UnsaidAct) =>
@@ -135,13 +152,24 @@ vi.mock('../../../window/inputs.ts', () => ({ inputsSoFar: () => said.inputs }))
 vi.mock('./boxes.ts', () => ({
   canWrite: () => true,
   claimBriefly: () => {},
+  comment: (_tab: unknown, target: unknown, how: string) => said.commented.push([target, how]),
+  commentOnBlock: (_tab: unknown, target: unknown, how: string) =>
+    said.commented.push([target, `${how} on block`]),
   IN_DIFF: { kind: 'diff' },
+  placeBeside: (_view: string, { path, line }: ThreadRow, commit: string) => ({
+    path,
+    line,
+    commit,
+  }),
   dropStartedEdit: (_view: string, place: unknown, as: string) => {
     said.dropped.push(place);
     said.droppedAs.push(as);
   },
   hasBox: () => said.hadDraft,
-  homeInBlock: () => (said.writesInBlock ? { kind: 'block' } : undefined),
+  homeInBlock: () =>
+    said.writesInBlock
+      ? { kind: 'block', block: { at: { side: 'old', from: 7, to: 7 } } }
+      : undefined,
   knowPull: () => {},
   loginOf: () => said.login,
   noDiff: () => 'Go to the diff first',
@@ -176,7 +204,7 @@ vi.mock('../../diff/window/shared.ts', () => ({
 }));
 vi.mock('../../overview/window/shared.ts', () => ({
   writingBlockAsked: (_tab: string, _thread: string, elsewhere: boolean) =>
-    said.inBlock && !(elsewhere && said.diffFocused) ? {} : undefined,
+    said.inBlock && !(elsewhere && said.diffFocused) ? { block: { file: 'x0' } } : undefined,
 }));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
@@ -277,6 +305,9 @@ beforeEach(() => {
     told: [],
     shown: [],
     placeable: true,
+    editing: { kind: 'done' },
+    fromRow: [],
+    commented: [],
     resolves: 0,
     screen: VIEW,
     resolve: () => Promise.resolve({ kind: 'done' }),
@@ -614,6 +645,101 @@ describe('a reply or an edit asked for on a code block', () => {
     expect(said.refused).toEqual(['Go to the diff first']);
     expect(said.dropped).toEqual([{ kind: 'edit', thread: 'T1', comment: 'C1' }]);
   });
+});
+
+describe('an act on a thread’s row, in the threads panel or the timeline', () => {
+  const inList = { kind: 'thread', thread: 'T1', row: true } as const;
+
+  test('writes in the diff, whatever a block has pinned', async () => {
+    mainHas(row({ writtenOn: 'c1' }));
+    said.inBlock = true;
+    said.writesInBlock = true;
+    reply(TAB, inList);
+    await edit(TAB, inList);
+    commentThere(TAB, inList, 'now');
+    expect(said.opened).toEqual([]);
+    expect(said.fromRow.map(({ id, writing }) => [id, writing.place(), writing.how])).toEqual([
+      ['T1', { kind: 'reply', thread: 'T1' }, 'review'],
+      ['T1', { kind: 'edit', thread: 'T1', comment: 'C1' }, 'review'],
+      // On the revision whose diff will show the thread, until it does.
+      ['T1', { path: 'src/backoff.ts', line: 2, commit: 'c1' }, 'now'],
+    ]);
+    // An edit is from the comment as it is, once main has started its draft.
+    const { text, start } = said.fromRow[1]!.writing;
+    expect(text).toBe('Fixture C: Is doubling enough?');
+    expect(await start?.()).toBeUndefined();
+    said.editing = { kind: 'refused', refusal: { kind: 'gone' } };
+    expect(await start?.()).toBe('That comment was deleted elsewhere');
+    expect(said.refused).toHaveLength(1);
+  });
+
+  test('that can’t be made says why and goes nowhere', async () => {
+    mainHas(row({ viewerCanReply: false, comments: [comment({ author: 'mira-chen' })] }));
+    reply(TAB, inList);
+    await edit(TAB, inList);
+    remove(TAB, inList);
+    expect(said.refused).toHaveLength(3);
+    // On a commit GitHub no longer has, with none on screen.
+    commentThere(TAB, inList, 'review');
+    expect(said.refused.at(-1)).toBe('Go to the diff first');
+    expect(said.fromRow).toEqual([]);
+  });
+
+  test('asks about a delete where the reader is, of that thread, saying which comment goes', () => {
+    const theirs = comment({ id: 'C2', author: 'mira-chen', viewerCanDelete: false });
+    mainHas(row(), row({ id: 'T2', comments: [theirs, comment({ id: 'C3' })] }));
+    // The diff has its cursor on the first, whose card is on screen.
+    said.diffShown = true;
+    said.diffFocused = true;
+    said.placed = true;
+    remove(TAB, { ...inList, thread: 'T2' });
+    expect(deleteAsking()).toMatchObject({
+      thread: 'T2',
+      comment: 'C3',
+      which: 'It’s your reply in mira-chen’s thread on backoff.ts, line 2.',
+    });
+    expect(said.fromRow).toEqual([]);
+    // Its card shows which it is.
+    remove(TAB, { kind: 'thread', thread: 'T2' });
+    expect(deleteAsking()?.which).toBeUndefined();
+    cancelDelete();
+  });
+});
+
+test('another comment on a thread’s line goes where the thread is asked from', () => {
+  const thread = { kind: 'thread', thread: 'T1' } as const;
+  said.diffShown = true;
+  said.placed = true;
+  commentThere(TAB, thread, 'review');
+  // From its popover on a code block, that block's line.
+  said.inBlock = true;
+  said.writesInBlock = true;
+  commentThere(TAB, thread, 'review');
+  expect(said.commented).toEqual([
+    [{ kind: 'line', at: { file: 'a', side: 'new', line: 2 } }, 'review'],
+    [{ kind: 'line', at: { file: 'x0', side: 'old', line: 7 } }, 'review on block'],
+  ]);
+  said.inBlock = false;
+  said.placed = false;
+  commentThere(TAB, thread, 'review');
+  expect(said.refused).toEqual(['This thread isn’t in this diff']);
+});
+
+/** T1's page, with its comment `id` named, if one is. */
+function page(id?: string) {
+  return pageOf(VIEW, { kind: 'thread', thread: 'T1', comment: id });
+}
+
+test('a thread’s page is its first comment’s, or the one named, once GitHub has it', () => {
+  const second = comment({
+    id: 'C2',
+    url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_r2',
+  });
+  const going = comment({ id: sentId('s1'), sent: 's1', url: '' });
+  mainHas(row({ comments: [comment(), second, going] }));
+  expect(page()).toEqual({ url: comment().url });
+  expect(page('C2')).toEqual({ url: second.url });
+  expect(page(sentId('s1'))).toEqual({ why: 'Sending…' });
 });
 
 describe('a comment’s own menu', () => {

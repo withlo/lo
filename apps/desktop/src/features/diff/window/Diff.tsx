@@ -326,7 +326,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // meanwhile draws the one it had again. The next is drawn over it, unseen, and takes over at once
   // where the reader is, the comment boxes open in it, and focus; once its editors have measured
   // it, in the next frame, it fades in over it in one Swap, and the note and the tree change with
-  // it.
+  // it. Where a comment box written in ahead of it goes in it then, it's just there, as that is.
   useLayoutEffect(() => {
     const parent = box.current;
     /** The view the reader is in. */
@@ -398,7 +398,8 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       view.current = made;
       flushSync(() => setDrawnKey(key));
       made.layer.classList.remove(...UNSEEN);
-      fadeOver(made, under, going.current);
+      const cuts = motionReduced() || threader()?.enters?.(tab.id) === true;
+      takePlace(made, under, going.current, cuts);
     });
     coming.current = { made, frame };
     // A new view only for new files, or a new order of them; one held, as the tab comes back.
@@ -609,16 +610,16 @@ function hold(made: Kept, copy: Loader): void {
 
 /**
  * Brings `made` in over `under`, the view it takes the place of, which takes no more input: in a
- * Swap, after which `under` goes, or at once where moves are off. `going` holds the views a Swap
- * still runs over, which go at once as another starts.
+ * Swap, after which `under` goes, or at once where it `cuts`. `going` holds the views a Swap still
+ * runs over, which go at once as another starts.
  */
-function fadeOver(made: Kept, under: Kept, going: Set<Kept>): void {
+function takePlace(made: Kept, under: Kept, going: Set<Kept>, cuts: boolean): void {
   for (const each of going) takeDown(each);
   going.clear();
   under.layer.setAttribute('aria-hidden', 'true');
   // What it draws over its code, as a popover, is under the next too.
   under.layer.classList.add('isolate');
-  if (motionReduced()) {
+  if (cuts) {
     takeDown(under);
     return;
   }

@@ -507,6 +507,13 @@ export function useMiddle(tab: string): {
  */
 export const over = defineSlot<{ tab: PullTab }>('tab.over');
 
+/**
+ * Over the whole of a pull request's tab's middle, whichever of its views are on screen, and drawn
+ * on as they change: what's there for a moment, as a comment box is until the diff shows where it
+ * goes. A view here places itself, and draws nothing when it doesn't apply.
+ */
+export const floating = defineSlot<{ tab: PullTab }>('tab.floating');
+
 /** What the header's toggle for the right panel shows of a view in it, and what it's called. */
 export interface RightToggle {
   /**
