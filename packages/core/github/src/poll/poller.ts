@@ -115,6 +115,7 @@ import {
   type SendHooks,
 } from './review-writes.ts';
 import {
+  CHANGE_LANDS_WITHIN,
   changedBefore,
   MERGE_FACTS,
   PENDING_REVIEW,
@@ -124,6 +125,7 @@ import {
   sameJson,
   STACK_LAYERS,
   stamp,
+  stampDate,
   TIMELINE,
   type AnyReadKind,
   type ReadKind,
@@ -485,10 +487,12 @@ interface Kind {
   settled: (value: unknown, fetchedAt: number) => boolean;
   around: ((value: unknown, known: unknown, written: ReadonlySet<string>) => unknown) | undefined;
   agrees: ((value: unknown, check: PullRequestCheck) => boolean) | undefined;
+  early: boolean;
+  predates: ((value: unknown, check: PullRequestCheck) => boolean) | undefined;
 }
 
 function erase<T>(kind: ReadKind<T>): Kind {
-  const { complete, settled, around, agrees } = kind;
+  const { complete, settled, around, agrees, early = false, predates } = kind;
   return {
     name: kind.name,
     watched: kind.watched,
@@ -498,6 +502,8 @@ function erase<T>(kind: ReadKind<T>): Kind {
       around &&
       ((value, known, written) => around(unchecked<T>(value), unchecked<T>(known), written)),
     agrees: agrees && ((value, check) => agrees(unchecked<T>(value), check)),
+    early,
+    predates: predates && ((value, check) => predates(unchecked<T>(value), check)),
   };
 }
 
@@ -526,7 +532,7 @@ interface ReadState {
   value: unknown;
   /** The watched fields of the check the value was read at, or nothing when it must be read again whatever they are. */
   stamp: string | undefined;
-  /** How the value was read, if that was beside the pull request's first check rather than after one. */
+  /** How the value was read, if that was beside a check rather than after one. */
   beside: Beside | undefined;
   /** When the run that GitHub last confirmed the value to was sent; nothing while it has none. */
   fetchedAt: number | undefined;
@@ -569,6 +575,8 @@ interface ReadState {
   tried: number | undefined;
   /** When it's due again after a write it shows, whatever its stamp. */
   againAt: number | undefined;
+  /** When it's read again after a run that wasn't taken ({@link ReadKind.predates}). */
+  laterAt: number | undefined;
   /** Whether its next run is given nothing Lo has, so it reads everything again. A run that started since clears it. */
   afresh: boolean;
   /** Whether what the cache holds is still loading, which the read waits for. */
@@ -581,11 +589,15 @@ interface ReadState {
 }
 
 /**
- * A value read with no check to go by yet, which GitHub may have answered before or after the check
- * sent with it. It's shown as it comes, and held to the check once both are in
- * ({@link Poller.#holdTo}), and to those of {@link DATES_COME_WITHIN} after that one.
+ * A value read with no check to go by yet, or none since the pull request changed, which GitHub may
+ * have answered before or after the check sent with it. It's shown as it comes, and held to the check
+ * once both are in ({@link Poller.#holdTo}), and to those of {@link DATES_COME_WITHIN} after that one.
  */
 interface Beside {
+  /** Whether it's the first value read, which what puts it right adds no news to. */
+  readonly first: boolean;
+  /** What GitHub had dated the pull request's last change by then ({@link ReadJob.dated}). */
+  readonly dated: number | undefined;
   /** When its run was sent. */
   readonly sent: Moment;
   /** The same by GitHub's own clock, at the earliest, in milliseconds since the Unix epoch. */
@@ -597,6 +609,33 @@ interface Beside {
 /** Whether `read` was asked for again, or changed by a write, since the run that gave its value went. */
 function isSuperseded({ finished, generation, after, writes }: ReadState): boolean {
   return finished !== generation || after !== writes.length;
+}
+
+/** When GitHub says `state`'s pull request last changed, in milliseconds since the Unix epoch, as last heard. */
+function changedAt({ summary }: PullState): number | undefined {
+  return summary && Date.parse(summary.value.updated_at);
+}
+
+/**
+ * Whether GitHub has said that `state`'s pull request changed since `read` was, which goes for that
+ * at once ({@link ReadKind.early}). One that a write changed waits for the write's own poll.
+ */
+function hasNews(state: PullState, read: ReadState): boolean {
+  const { stamp: stamped, beside, kind, after, writes } = read;
+  if (!kind.early || after !== writes.length) return false;
+  const had = stampDate(stamped, kind.watched) ?? beside?.dated;
+  return had !== undefined && had < (changedAt(state) ?? had);
+}
+
+/**
+ * The check `read` goes by, of `state`'s pull request: the latest, but nothing for one that goes
+ * early while GitHub has said since that the pull request changed.
+ */
+function checkFor(state: PullState, { kind }: ReadState): PullRequestCheck | undefined {
+  const { latestCheck: check } = state;
+  if (!kind.early || check === undefined) return check;
+  const from = Date.parse(check.updatedAt);
+  return from < (changedAt(state) ?? from) ? undefined : check;
 }
 
 let readIds = 0;
@@ -735,8 +774,16 @@ interface ReadJob {
   name: string;
   run: ReadFn;
   known: unknown;
-  /** The watched fields of the check it's read at: nothing before the first check. */
+  /**
+   * The watched fields of the check it's read at: nothing before the first check, or before one that
+   * has the change a read goes early for ({@link ReadKind.early}).
+   */
   stamp: string | undefined;
+  /**
+   * When GitHub said the pull request last changed, as the run starts, in milliseconds since the Unix
+   * epoch: of a read that goes early.
+   */
+  dated: number | undefined;
   /** The read's generation, and its count of writes, when it started. */
   generation: number;
   written: number;
@@ -813,6 +860,7 @@ type Outcome =
       name: string;
       value: unknown;
       stamp: string | undefined;
+      dated: number | undefined;
       generation: number;
       written: number;
     };
@@ -1565,6 +1613,7 @@ export class Poller {
       landed: undefined,
       tried: undefined,
       againAt: undefined,
+      laterAt: undefined,
       afresh: false,
       loading: true,
       first,
@@ -3052,11 +3101,12 @@ export class Poller {
    * does, wherever the reader has gone since they pressed it.
    *
    * Before the first check is in, only what the reader waits longest for goes, beside it: the reads
-   * that can be held to that check afterwards ({@link Poller.#runsUnchecked}).
+   * that can be held to that check afterwards ({@link Poller.#runsUnchecked}). So does what's early,
+   * before one that has what GitHub said changed.
    */
   #pullJobs(state: PullState, now: number): Pick<Due, 'job' | 'at' | 'priority'>[] {
     const config = this.#config;
-    const { pull, latestCheck: check, detailsDue, detailsWritten: written } = state;
+    const { pull, detailsDue, detailsWritten: written } = state;
     if (interval('open', this.#presence, this.#status.rateLimit, config) === undefined) return [];
     const shown = () => this.#open?.equals(pull) === true;
     const jobs: Pick<Due, 'job' | 'at' | 'priority'>[] = [];
@@ -3074,6 +3124,7 @@ export class Poller {
     const first = this.#refreshes.get(pull.key)?.first ?? [];
     for (const [name, read] of state.reads) {
       if (read.loading || !(shown() || isWaitedOn(read))) continue;
+      const check = checkFor(state, read);
       if (check === undefined && !this.#runsUnchecked(pull, read)) continue;
       const at = this.#readDue(state, read, check, now);
       if (at === undefined) continue;
@@ -3088,6 +3139,7 @@ export class Poller {
             run,
             known,
             stamp: check && stamp(check, read.kind.watched),
+            dated: read.kind.early ? changedAt(state) : undefined,
             generation,
             written: writes.length,
           },
@@ -3120,7 +3172,8 @@ export class Poller {
 
   /**
    * When `read`, one of `state`'s pull request's, is due, if it is, as `check` has what it watches.
-   * With no check to say so, what it has gets old, or is asked for again.
+   * With no check to say so, what it has gets old, or is asked for again, or GitHub said that the pull
+   * request changed since.
    */
   #readDue(
     state: PullState,
@@ -3129,8 +3182,10 @@ export class Poller {
     now: number,
   ): number | undefined {
     let at: number | undefined;
-    if (read.value === undefined) {
+    if (read.value === undefined || hasNews(state, read)) {
       at = now;
+    } else if (read.laterAt !== undefined && !isSuperseded(read)) {
+      at = read.laterAt;
     } else if (check ? read.stamp !== stamp(check, read.kind.watched) : isSuperseded(read)) {
       // A check asked for at once is on its way, and may say something else changed too: a read that
       // has something to show waits for it, rather than run twice, but for no more than one.
@@ -3263,7 +3318,7 @@ export class Poller {
         done();
         throw new GithubError({ kind: 'rateLimited', message: HELD_OFF, secondary: false });
       };
-      const result = await settle(this.#answer(due.job, client.gated(gate, signal)));
+      const result = await settle(this.#answer(due.job, client.gated(gate, signal), sent));
       if (!signal.aborted) await this.#take(due, result, client, sent);
     } catch (error) {
       if (!signal.aborted) throw error;
@@ -3274,8 +3329,8 @@ export class Poller {
     }
   }
 
-  /** Asks GitHub what `job` polls, each request waiting at the client's gate. */
-  async #answer(job: Job, client: GithubClient): Promise<Outcome> {
+  /** Asks GitHub what `job` polls from `sent` on, each request waiting at the client's gate. */
+  async #answer(job: Job, client: GithubClient, sent: Moment): Promise<Outcome> {
     switch (job.kind) {
       case 'glance': {
         const { pull, written } = job;
@@ -3287,7 +3342,7 @@ export class Poller {
       case 'open': {
         const { owner, name } = job.pull.repo;
         this.#noteStale(job.pull);
-        const reading = settle(this.#openSummary(client, job.pull));
+        const reading = settle(this.#openSummary(client, job.pull, sent));
         const check = await settle(pullRequestCheck(client, owner, name, job.pull.number));
         const asked = await reading;
         if (!asked.ok) throw asked.error;
@@ -3323,9 +3378,9 @@ export class Poller {
         return { kind: 'repo', ...found, tried, around, short, behind: lagging, written };
       }
       case 'read': {
-        const { name, stamp: stamped, generation, written, run, known } = job.read;
+        const { run, known, name, stamp: stamped, dated, generation, written } = job.read;
         const value = await run(client, known);
-        return { kind: 'read', name, value, stamp: stamped, generation, written };
+        return { kind: 'read', name, value, stamp: stamped, dated, generation, written };
       }
       default:
         throw new Error(`a poll Lo doesn't know: ${JSON.stringify(job satisfies never)}`);
@@ -3360,16 +3415,24 @@ export class Poller {
   }
 
   /**
-   * What the open pull request's poll asks beside its check: what changed since the summary Lo has,
-   * or nothing when a glance just did, or the tab's own read of it as it opens, once that's in.
+   * What the open pull request's poll asks beside its check, from `sent` on: what changed since the
+   * summary Lo has, or nothing when a glance just did, or the tab's own read of it as it opens, once
+   * that's in. What it hears shows at once, without waiting for the check, and has what's early read.
    */
-  async #openSummary(client: GithubClient, pull: PullRef): Promise<PullAsked> {
+  async #openSummary(client: GithubClient, pull: PullRef, sent: Moment): Promise<PullAsked> {
     const state = this.#pulls.get(pull.key);
     if (state?.opening) await state.opening;
     const fresh =
       state?.readAt !== undefined && this.#config.now() - state.readAt < SUMMARY_FRESH_FOR;
     if (fresh) return { summary: { notModified: true }, seen: undefined };
-    return askPull(client, pull, state?.summary?.value);
+    const asked = await askPull(client, pull, state?.summary?.value);
+    const said = answerSays(asked.summary);
+    if (state && this.#pulls.get(pull.key) === state && !isBefore(state, said, sent.at)) {
+      this.#know(state, said);
+      const wall = this.#config.now();
+      await this.#write(this.#takeSummaryAlone(state, asked.summary, sent.wall, wall));
+    }
+    return asked;
   }
 
   /** Takes in a poll's answer, and makes the cache writes that come of it. */
@@ -3379,7 +3442,11 @@ export class Poller {
     client: GithubClient,
     sent: Moment,
   ): Promise<void> {
-    const writes = this.#finish(due, result, client, sent);
+    await this.#write(this.#finish(due, result, client, sent));
+  }
+
+  /** Makes `writes`, the cache writes that came of an answer. */
+  async #write(writes: readonly CacheWrite[]): Promise<void> {
     // What it brought may make others due.
     this.#wake();
     for (const write of writes) {
@@ -3654,7 +3721,10 @@ export class Poller {
         }
         const outdated = areDetailsOutdated(state, check);
         for (const read of state.stale) read.passed = true;
-        see(target, [summary?.head.sha, changedCheck?.headRefOid]);
+        // The summary's own is noted as that comes in, before the check that gives the same.
+        const known = state.summary?.value.head.sha;
+        const other = changedCheck?.headRefOid === known ? undefined : changedCheck?.headRefOid;
+        see(target, [summary?.head.sha, other]);
         // On screen, and unless the rate limit is very low, details older than `detailsMaxAge`, or
         // from right after a push, are fetched again whatever the check says.
         const old =
@@ -3816,14 +3886,27 @@ export class Poller {
           value = around(value, read.value, new Set(items));
         }
         value = layOver(since, value);
+        const { latestCheck: check } = state;
+        const predates =
+          check !== undefined &&
+          outcome.stamp === stamp(check, read.kind.watched) &&
+          read.kind.predates?.(value, check) === true;
+        // A first one is taken as it is, and one asked for again: someone may wait on it.
+        if (predates && read.laterAt === undefined && !isSuperseded(read)) {
+          read.laterAt = this.#config.monotonic() + CHANGE_LANDS_WITHIN;
+          return writes;
+        }
+        read.laterAt = undefined;
         const changed = read.value === undefined || !sameJson(read.value, value);
         // A value that isn't complete is kept without a stamp, so it's read again once its wait is
         // over. So is one whose read started before it was asked to read again, which it then does
         // at once.
         const complete = read.kind.complete(value);
         const current = generation === read.generation && !overtaken;
-        const { beside: first, stamp: had } = read;
-        const amends = first && !first.held && between(first.sent, sent) < DATES_COME_WITHIN;
+        const { beside, stamp: had } = read;
+        const first = read.value === undefined;
+        const amends =
+          beside?.first && !beside.held && between(beside.sent, sent) < DATES_COME_WITHIN;
         if (current) read.afresh = false;
         read.value = value;
         read.stamp = complete && current ? outcome.stamp : undefined;
@@ -3837,10 +3920,11 @@ export class Poller {
           read.landed = generation;
           if (complete) read.finished = generation;
         }
-        // Read with no check to go by, it's as of one only once that's in and says so.
+        // Read with no check to go by, or none that has what changed, it's as of one only once that's
+        // in and says so.
         const github = this.#byGithub(client, sent);
         if (outcome.stamp === undefined && complete && current && github !== undefined) {
-          read.beside = { sent, github, held: undefined };
+          read.beside = { first, dated: outcome.dated, sent, github, held: undefined };
           if (state.latestCheck) this.#holdTo(read, state.latestCheck, this.#moment());
         }
         const { stamp: stamped } = read;
@@ -3899,7 +3983,8 @@ export class Poller {
    * current as of this one, and stamped so, when nothing the check says is from after its run was
    * sent. The check gives a date for a change ({@link changedBefore}), or the value says the same of
    * it ({@link ReadKind.agrees}). Any other is read again, as one a check found out of date is, and
-   * so is one a write changed since, or that was asked for again.
+   * so is one a write changed since, or that was asked for again. A check from before the change it
+   * was read for says nothing of it.
    *
    * A date can come a few seconds after what it's of, so the next checks are looked at for one from
    * after the read too, for {@link DATES_COME_WITHIN}.
@@ -3907,6 +3992,7 @@ export class Poller {
   #holdTo(read: ReadState, check: PullRequestCheck, asked: Moment): void {
     const { beside, kind, value } = read;
     if (beside === undefined || isSuperseded(read)) return;
+    if (beside.dated !== undefined && Date.parse(check.updatedAt) < beside.dated) return;
     const before = changedBefore(check, beside.github);
     if (!beside.held) {
       if (!before || !kind.agrees?.(value, check)) return;

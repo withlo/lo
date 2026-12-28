@@ -219,10 +219,11 @@ test('a glance answered after a write ended, or after a poll sent later, shows n
     [4, 'GET /pulls/1 (since)'],
   ]);
   await posted;
-  await t.runUntil(6);
-  expect(titles(t)).toEqual([]);
-  await t.runUntil(8);
+  // The poll's own answer shows before its check is in.
+  await t.runUntil(5);
   expect(titles(t)).toEqual(['summary #1: Second']);
+  await t.runUntil(8);
+  expect(titles(t)).toEqual([]);
   // The one at 25 s is answered at 27.5 s, after the poll at 27 s.
   check = undefined;
   await t.runUntil(24);
