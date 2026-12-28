@@ -9,7 +9,7 @@ import type { Files, PullView } from '../../tab/window/shared.ts';
 import { PATH_LIMIT } from '../../tree/contract.ts';
 import type { ComparisonView } from '../contract.ts';
 import {
-  markedLast,
+  markedByKey,
   oneTooMany,
   passedOver,
   toggleViewed,
@@ -246,22 +246,36 @@ async function refused(path: string): Promise<string> {
   return toggled.why;
 }
 
-describe('e once more right after it marked the last file', () => {
+describe('e once more after a run of them marked the last file', () => {
+  /** `e` marks `path`, the `last` or not, at `ms`. */
+  const pressed = (path: string, ms: number, last = false) => {
+    vi.spyOn(performance, 'now').mockReturnValue(ms);
+    if (mark(path) !== 'viewed') toggleViewed(TAB, file(path));
+    markedByKey(TAB, { text: path }, last);
+  };
+  const tooMany = (path: string, ms: number) => {
+    vi.spyOn(performance, 'now').mockReturnValue(ms);
+    return oneTooMany(TAB, file(path));
+  };
+
   it('is one too many for a second, on that file alone, while it shows as viewed', () => {
-    const now = vi.spyOn(performance, 'now').mockReturnValue(5000);
-    onTestFinished(() => now.mockRestore());
-    expect(oneTooMany(TAB, file('src/b.ts'))).toBe(false);
+    onTestFinished(() => vi.restoreAllMocks());
+    pressed('src/b.ts', 5000);
+    pressed('src/a.ts', 5900, true);
+    expect(tooMany('src/a.ts', 6899)).toBe(true);
+    expect(tooMany('src/b.ts', 6899)).toBe(false);
+    expect(tooMany('src/a.ts', 6900)).toBe(false);
+    // GitHub didn't take the mark, or it was cleared: `e` marks it again.
     toggleViewed(TAB, file('src/a.ts'));
-    markedLast(TAB, { text: 'src/a.ts' });
-    now.mockReturnValue(5999);
-    expect(oneTooMany(TAB, file('src/a.ts'))).toBe(true);
-    expect(oneTooMany(TAB, file('src/b.ts'))).toBe(false);
-    // GitHub didn't take the mark: `e` marks it again.
-    toggleViewed(TAB, file('src/a.ts'));
-    expect(oneTooMany(TAB, file('src/a.ts'))).toBe(false);
-    toggleViewed(TAB, file('src/a.ts'));
-    now.mockReturnValue(6000);
-    expect(oneTooMany(TAB, file('src/a.ts'))).toBe(false);
+    expect(tooMany('src/a.ts', 6000)).toBe(false);
+  });
+
+  it('is never one too many where the last mark wasn’t one of a run, as of a pull request’s only file', () => {
+    onTestFinished(() => vi.restoreAllMocks());
+    pressed('src/a.ts', 5000, true);
+    expect(tooMany('src/a.ts', 5100)).toBe(false);
+    pressed('src/b.ts', 6000, true);
+    expect(tooMany('src/b.ts', 6100)).toBe(false);
   });
 });
 

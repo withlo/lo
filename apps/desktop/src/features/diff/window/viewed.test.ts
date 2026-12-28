@@ -5,7 +5,7 @@ import type * as RevisionsShared from '../../revisions/window/shared.ts';
 import type { Drawn } from './tabs.ts';
 import { markViewed, marksFrom, nextUnviewed } from './viewed.ts';
 
-// The viewed marks, as `e` reads and toggles them, by path, and the last one there was to give.
+// The viewed marks, as `e` reads and toggles them, by path, and the last one there was for it to give.
 const marks = vi.hoisted(() => new Set<string>());
 const last = vi.hoisted(() => ({ path: undefined as string | undefined }));
 vi.mock('../../revisions/window/shared.ts', async (original) => ({
@@ -16,8 +16,8 @@ vi.mock('../../revisions/window/shared.ts', async (original) => ({
     return { kind: 'marking' };
   },
   passedOver: (_marks: unknown, path: { text: string }) => marks.has(path.text),
-  markedLast: (_tab: string, path: { text: string }) => {
-    last.path = path.text;
+  markedByKey: (_tab: string, path: { text: string }, ends: boolean) => {
+    last.path = ends ? path.text : undefined;
   },
   oneTooMany: (_tab: string, { path }: { path: { text: string } }) => last.path === path.text,
 }));
@@ -94,17 +94,24 @@ describe('e in the diff', () => {
     expect(went.at(-1)).toEqual(['d1', false, undefined]);
   });
 
-  it('once too often after the last file does nothing, however the last was marked', () => {
+  it('once too often after the last file does nothing, and a click on its ball clears its mark', () => {
+    marks.clear();
+    last.path = undefined;
+    for (const id of ['d0', 'd2', 'd3']) marks.add(id);
+    const { drawn, went } = diffOf(order);
+    markViewed(drawn, line, undefined, true);
+    expect(went).toEqual([['d1', true, undefined]]);
+    markViewed(drawn, line, undefined, true);
+    expect(marks.size).toBe(order.length);
+    expect(went).toHaveLength(1);
+    markViewed(drawn, line);
+    expect(marks.has('d1')).toBe(false);
+    // Marked by a click, or by a count, it's nobody's run of presses.
     for (const count of [undefined, 1]) {
-      marks.clear();
       last.path = undefined;
-      for (const id of ['d0', 'd2', 'd3']) marks.add(id);
-      const { drawn, went } = diffOf(order);
-      markViewed(drawn, line, count);
-      expect(went).toEqual([['d1', true, undefined]]);
-      markViewed(drawn, line);
-      expect(marks.size).toBe(order.length);
-      expect(went).toHaveLength(1);
+      markViewed(drawn, line, count, count !== undefined);
+      markViewed(drawn, line, undefined, true);
+      expect(marks.has('d1')).toBe(false);
     }
   });
 });

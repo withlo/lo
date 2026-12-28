@@ -582,8 +582,6 @@ test('`e` goes on to the next file not viewed, its header staying put or coming 
     await expect.poll(() => cursorPath(page)).toBe(file.path);
     await page.keyboard.press('e');
   }
-  // One more, as someone going through them presses, takes no mark back.
-  await page.keyboard.press('e');
   await expect(all).toHaveCount(1);
   const last = order[at - 1];
   if (!last) throw new Error('src/format.ts is the first file');

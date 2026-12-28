@@ -69,7 +69,7 @@ vi.mock('./main.ts', async () => {
   return { main: () => connected };
 });
 
-// The viewed marks, as `e` reads and toggles them, by path, and the last one there was to give.
+// The viewed marks, as `e` reads and toggles them, by path, and the last one there was for it to give.
 const marks = vi.hoisted(() => new Set<string>());
 const last = vi.hoisted(() => ({ path: undefined as string | undefined }));
 vi.mock('../../revisions/window/shared.ts', async (original) => ({
@@ -80,8 +80,8 @@ vi.mock('../../revisions/window/shared.ts', async (original) => ({
     return { kind: 'marking' };
   },
   passedOver: (_marks: unknown, path: { text: string }) => marks.has(path.text),
-  markedLast: (_tab: string, path: { text: string }) => {
-    last.path = path.text;
+  markedByKey: (_tab: string, path: { text: string }, ends: boolean) => {
+    last.path = ends ? path.text : undefined;
   },
   oneTooMany: (_tab: string, { path }: { path: { text: string } }) => last.path === path.text,
 }));
@@ -369,11 +369,17 @@ describe('the tree’s keys', () => {
     for (const { path } of LOCAL.changes ?? []) marks.add(path.text);
     onTestFinished(() => marks.clear());
     marks.delete('src/format.ts');
-    act(() => markViewed(TAB.id, 'src/format.ts'));
-    act(() => markViewed(TAB.id, 'src/format.ts'));
+    screen.tab = TAB;
+    onTestFinished(() => {
+      screen.tab = undefined;
+    });
+    const press = (file: string) =>
+      act(() => registry().run('tree.markViewed', { kind: 'file', file }, undefined, true));
+    press('src/format.ts');
+    press('src/format.ts');
     expect(marks.has('src/format.ts')).toBe(true);
     // On another file it clears its mark, as ever.
-    act(() => markViewed(TAB.id, 'src/parser.ts'));
+    press('src/parser.ts');
     expect(marks.has('src/parser.ts')).toBe(false);
   });
 

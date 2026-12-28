@@ -27,14 +27,15 @@ import {
   markIn,
   markRefusal,
   type MarkFailure,
+  notePress,
   shownMarks,
   toggle,
+  tooMany,
   type Mark,
   type ShownMarks,
   type Toggled,
 } from './viewed.ts';
 
-export { markedLast, oneTooMany } from './viewed.ts';
 export type { Mark, MarkFailure, ShownMarks, Toggled } from './viewed.ts';
 export type { Compared, ComparisonView } from '../contract.ts';
 
@@ -121,6 +122,26 @@ export function toggleViewed(
   file: { readonly path: TreePath; readonly previous: TreePath | null },
 ): Toggled {
   return toggle(tab, file);
+}
+
+/**
+ * Notes that the key `e` marked the changed file at `path` of `tab`'s, not a click on its ball: the
+ * `last` one, with none left to mark after it. For {@link oneTooMany}.
+ */
+export function markedByKey(tab: string, path: TreePath, last: boolean): void {
+  notePress(tab, path, last);
+}
+
+/**
+ * Whether the key `e` on the changed file `file` of `tab`'s is one press too many: within a second of
+ * its marking that one, the last, where that mark came within a second of the one before. The
+ * keyboard is on it still, and a press meant to go on would take its mark back, so it does nothing.
+ */
+export function oneTooMany(
+  tab: string,
+  file: { readonly path: TreePath; readonly previous: TreePath | null },
+): boolean {
+  return tooMany(tab, file);
 }
 
 /**

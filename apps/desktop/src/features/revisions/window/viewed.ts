@@ -170,36 +170,35 @@ function textOf(path: TreePath): string | undefined {
     : undefined;
 }
 
-/**
- * How long after `e` marks the last file another on it is one more of the same presses, in
- * milliseconds, and not the reader taking the mark back.
- */
-const ONE_MORE = 1000;
+/** How soon after `e` marked a file another `e` is part of the same run of presses, in milliseconds. */
+const RUN_ON = 1000;
 
-/** The file `e` marked last in each tab with none left to mark after it, and when. */
-const lasts = tabState<{ readonly path: string; readonly at: number } | undefined>(() => undefined);
+/** The file `e` last marked in each tab, when, and whether a run of presses ended on it. */
+const presses = tabState<
+  { readonly path: string; readonly at: number; readonly ends: boolean } | undefined
+>(() => undefined);
 
-/**
- * Notes that `e` just marked the file at `path` of `tab`'s, with none left to mark after it, for
- * {@link oneTooMany}.
- */
-export function markedLast(tab: string, path: TreePath): void {
-  lasts.set(tab, { path: path.text, at: performance.now() });
+/** Notes that `e` marked the file at `path` of `tab`'s: the `last`, with none left to mark after it. */
+export function notePress(tab: string, path: TreePath, last: boolean): void {
+  const at = performance.now();
+  const before = presses.get(tab);
+  const ends = last && before !== undefined && at - before.at < RUN_ON;
+  presses.set(tab, { path: path.text, at, ends });
 }
 
 /**
  * Whether `e` on the changed file at `path` of `tab`'s, or `previous` for a rename, is one press too
- * many, right after it marked that one, the last: the keyboard is on it still, and a press meant to
- * go on would take its mark back. It then does nothing.
+ * many: right after a run of them marked that one, the last.
  */
-export function oneTooMany(
+export function tooMany(
   tab: string,
   { path, previous }: { readonly path: TreePath; readonly previous: TreePath | null },
 ): boolean {
-  const last = lasts.get(tab);
+  const press = presses.get(tab);
   return (
-    last?.path === path.text &&
-    performance.now() - last.at < ONE_MORE &&
+    press?.ends === true &&
+    press.path === path.text &&
+    performance.now() - press.at < RUN_ON &&
     markIn(shownMarks.get(tab), path, previous) === 'viewed'
   );
 }

@@ -675,8 +675,10 @@ says so. The same applies to a stacked layer when the layer below it gets a new 
   changed since your last review instead.
 - **Keys.** `e` marks a file viewed and moves to the next unviewed file. Pressing it again on a
   viewed file clears the mark. A count marks that many and clears none: `3e` marks three files
-  viewed, from this one on. After the last file there's nowhere to move on to, so `e` on it again
-  within a second does nothing, rather than taking back the mark it just made.
+  viewed, from this one on. After the last file there's nowhere to move on to, so one press too many
+  does nothing, rather than taking back the mark it just made: `e` within a second of that mark,
+  where the mark came within a second of the one before. A click on the file's viewed ball always
+  clears its mark, as does `e` after a mark that wasn't one of such a run, as in a PR of one file.
 - **Once they're all viewed,** a line under the diff says so, "All 7 files viewed", or "All 3 files
   in r3 → r5 viewed" where it compares revisions, with what's next as buttons: "Approve…", unless
   you've approved the revision on screen, "Submit review…" and "Merge panel". One you can't use, as
