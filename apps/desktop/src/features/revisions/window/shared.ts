@@ -4,12 +4,15 @@
 // marks a revision for the picker to show, as the overview marks the one it describes. And how long
 // a pull request's tab holds back what it shows first, which the overview and the diff both keep.
 // Each tab's revisions and what it compares, for another feature to read, and to compare another
-// pair, as the threads panel does to show a thread, and the diff's history to go back.
+// pair, as the threads panel does to show a thread, and the diff's history to go back; and to show one
+// revision, as "Show r5" does wherever a newer push stops what the reader is at.
 
 import type { ToastAction } from '@lo/ui';
 
 import { announce, withdraw } from '../../../window/commands/notices.tsx';
-import { useTabState } from '../../tab/window/shared.ts';
+import { client } from '../../../window/ipc.ts';
+import { contract as tabContract } from '../../tab/contract.ts';
+import { pullOf, useTabState } from '../../tab/window/shared.ts';
 import type { TreePath } from '../../tree/contract.ts';
 import type { Compared, ComparisonView } from '../contract.ts';
 import { compareFailed } from './failed.ts';
@@ -288,4 +291,39 @@ export function compareAgain(
   const compared = view && comparisonNamed(view, name);
   if (!compared) return { why: 'That comparison can’t be shown again' };
   return compareTo(tab, compared);
+}
+
+/** The head on screen in tab `tab`, as main takes it: what it compares up to, or the head it shows. */
+export function headOnScreen(tab: string): string | undefined {
+  return views.get(tab)?.comparison?.to ?? pullOf(tab)?.shown ?? undefined;
+}
+
+/** Whether revision `head` was pushed after the one tab `tab` shows, as one it doesn't know yet was. */
+function pushedSince(tab: string, head: string): boolean {
+  const heads = views.get(tab)?.revisions.map((each) => each.head) ?? [];
+  const at = heads.indexOf(head);
+  return at === -1 || at > heads.indexOf(pullOf(tab)?.shown ?? '');
+}
+
+/**
+ * Shows revision `head` of tab `tab`'s pull request, as "Show r5" does: a newer push by loading it, as
+ * the tab's own banner does, so it's the revision on screen for everything the reader does next, though
+ * the tab hasn't heard of it yet. What was compared up to the one before goes on up to it; any other
+ * comparison gives way to it, whole. With `from`, it's compared with that revision, to show what the
+ * push changed. One pushed again since gives way to the newest. Says which it shows.
+ */
+export async function showRevision(tab: string, head: string, from?: string): Promise<string> {
+  const pull = pullOf(tab);
+  const asks = head.toLowerCase();
+  const to = (comparisonComing(tab) ?? comparedIn(views.get(tab)))?.to;
+  let shows = asks;
+  if (pushedSince(tab, asks)) {
+    const newest = pull?.newer ?? asks;
+    // Main may have heard of yet another push by then.
+    shows = (await client(tabContract).reload({ id: tab, head: newest })) ?? newest;
+    const follows = to === undefined || to === pull?.shown || to === shows;
+    if (from === undefined && follows) return shows;
+  }
+  await main().compare({ id: tab, from: from ?? null, to: shows });
+  return shows;
 }

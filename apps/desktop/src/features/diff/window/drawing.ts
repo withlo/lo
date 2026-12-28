@@ -329,12 +329,17 @@ export function draw(options: DrawOptions): Drawing {
           : 'shown',
     ]),
   );
-  /** Each file's lines, as the view shows them. */
-  const texts = new Map(files.flatMap(({ id, lines }) => (lines ? [[id, lines] as const] : [])));
+  /** What each file is drawn from, as the view shows it: GitHub's patch still, for one held. */
+  const shownAs = new Map(
+    files.flatMap(({ id, lines }) => {
+      const shown = lines && loader.shown(id);
+      return shown ? [[id, shown] as const] : [];
+    }),
+  );
   /** What's around the line `spot` is on, as the view shows it. */
   const around = (spot: Spot): Nearby | undefined =>
     spot.kind === 'line'
-      ? nearby(texts.get(spot.at.file)?.[spot.at.side], spot.at.line)
+      ? nearby(shownAs.get(spot.at.file)?.lines[spot.at.side], spot.at.line)
       : undefined;
   /** Files to change once the reader isn't looking at them, and how. */
   const pending = new Map<string, { change: Change; start: Start }>();
@@ -392,7 +397,7 @@ export function draw(options: DrawOptions): Drawing {
   /** Gives a file its lines, and then its colors: in the next frame for a file `onScreen`. */
   const setLines = (id: string, shown: Shown, onScreen: boolean) => {
     steady(() => view.setLines(id, shown.lines, shown.diff));
-    texts.set(id, shown.lines);
+    shownAs.set(id, shown);
     // Its colors in a task of their own, so a frame takes a file's lines or its colors. Off
     // screen, they wait for the work before them, such as other files' lines.
     const color = () => setTokens(id, shown.tokens);
@@ -627,13 +632,13 @@ export function draw(options: DrawOptions): Drawing {
   };
   // The review threads under the lines, placed as the threader says for what each column shows, and
   // drawn by it, now and each time they change. The headers count what each file's hold.
-  const threaded = (): DrawnDiff => ({
-    at,
-    comparison,
-    compareFrom,
-    start: startNow(),
-    files: threadFiles(latest),
-  });
+  const threaded = (): DrawnDiff => {
+    const start = startNow();
+    // A file may show GitHub's lines still, longer than the others while it's on screen, though the
+    // local copy's have come: where those start isn't known.
+    const all = [...shownAs.values()].every(({ from }) => from === 'local');
+    return { at, comparison, compareFrom, start: all ? start : null, files: threadFiles(latest) };
+  };
   const toggle = (thread: string) => view.openThread(thread, 'toggle');
   let rendering:
     | {
@@ -725,7 +730,10 @@ export function draw(options: DrawOptions): Drawing {
     // A held file shows GitHub's lines still: what's worked out of the local copy's waits for it.
     diff: (id, diff) =>
       pacer.run(() => {
-        if (!held.has(id)) steady(() => view.setDiff(id, diff));
+        if (held.has(id)) return;
+        steady(() => view.setDiff(id, diff));
+        const shown = loader.shown(id);
+        if (shown?.diff === diff && shownAs.has(id)) shownAs.set(id, shown);
       }),
     failed: (id, failure) =>
       pacer.run(() => {
@@ -776,6 +784,7 @@ export function draw(options: DrawOptions): Drawing {
         pull: { owner: tab.owner, repo: tab.repo, number: tab.number },
         order: files.map((file) => file.id),
         threaded,
+        shownAs: (id) => shownAs.get(id),
         acted,
         enter,
         toTop,

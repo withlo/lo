@@ -1,5 +1,6 @@
 # Submits your pending review with an event and a summary, which may be empty when it holds a
 # comment.
+# `now` is what Lo's reads would say of it, as in add_pull_request_review.graphql.
 mutation SubmitPullRequestReview(
   $pullRequestReviewId: ID!
   $event: PullRequestReviewEvent!
@@ -11,6 +12,10 @@ mutation SubmitPullRequestReview(
     pullRequestReview {
       id
       state
+    }
+    now: pullRequestReview {
+      ...ReviewItem
+      ...ReviewReplies
     }
   }
 }

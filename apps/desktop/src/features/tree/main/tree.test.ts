@@ -597,6 +597,16 @@ const json = (body: unknown) =>
     }),
   );
 
+it('goes on marking what changed from where it did while another start is only offered', async () => {
+  const repo = await e2eClone();
+  const { tree, sent, settled } = treeTab({ clone: () => Promise.resolve(repo) });
+  tree.update(e2eInfo(READY));
+  const was = await settled((each) => each.changesFrom === 'local');
+  tree.update(e2eInfo({ ...READY, newStart: APP_PULL.firstBase }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(sent.at(-1)).toBe(was);
+});
+
 describe('a stack’s layer’s tree', () => {
   /** rozed-dev/e2e's e2/b and e2/c heads: #4, e2/c, holds e2/b's head. */
   const B = 'fd3d9a4102c1371a42100297822828c8cd12255c';
