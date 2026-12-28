@@ -254,7 +254,7 @@ describe('PictureFiles', () => {
     await rm(folder, { recursive: true });
     await symlink(mine, folder);
     pictures.keep(NOBODY, bytes(1));
-    await expect(pictures.clear()).rejects.toThrow("isn't a folder");
+    await expect(pictures.clear()).rejects.toThrow('is not a folder');
     expect(await readdir(mine)).toEqual([OCTOCAT.name]);
     expect(await readFile(theirs, 'utf8')).toBe('mine');
     expect(said).not.toEqual([]);
