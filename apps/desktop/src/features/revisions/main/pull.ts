@@ -199,7 +199,6 @@ export class RevisionsTab {
   #ready: Ready | undefined;
   /** The comparison being made ready. */
   #preparing: Compared | undefined;
-  #nothingNewSince: string | undefined;
   #replay: Replay | undefined;
   #conflicted = 0;
   #uncertain = false;
@@ -278,7 +277,6 @@ export class RevisionsTab {
           local?.kind === 'noGit' ||
           local?.kind === 'failed' ||
           local?.kind === 'retrying'),
-      nothingNewSince: this.#nothingNewSince ?? null,
       replay: this.#ready ? (this.#replay ?? null) : null,
       conflicted: this.#ready ? this.#conflicted : 0,
       uncertain: this.#ready ? this.#uncertain : false,
@@ -382,7 +380,6 @@ export class RevisionsTab {
     this.#release();
     this.#offered = undefined;
     this.#chosen = from === null && to === this.#info?.shown ? undefined : { from, to };
-    this.#nothingNewSince = undefined;
     this.#problem = undefined;
     this.#advance();
     this.#publish();
@@ -529,7 +526,6 @@ export class RevisionsTab {
     this.#history = this.#history && { ...this.#history, viewerLastReview: undefined };
     this.#defaulted = true;
     this.#offered = undefined;
-    this.#nothingNewSince = undefined;
     this.#records = undefined;
     this.#sinceFor = undefined;
     this.#sinceFiles.clear();
@@ -590,7 +586,6 @@ export class RevisionsTab {
     clearTimeout(this.#holdTimer);
     this.#ready = undefined;
     this.#preparing = undefined;
-    this.#nothingNewSince = undefined;
     this.#problem = undefined;
     this.#repo = undefined;
     this.#records = undefined;
@@ -641,7 +636,6 @@ export class RevisionsTab {
     this.#offered = undefined;
     this.#chosen = undefined;
     this.#preparing = undefined;
-    this.#nothingNewSince = undefined;
     const compared = this.#ready !== undefined;
     this.#ready = undefined;
     this.#replay = undefined;
@@ -1032,7 +1026,7 @@ export class RevisionsTab {
 
   /**
    * What the tab opens on, decided once: the more recent marker's revision against the head on
-   * screen, or the whole pull request, with "Nothing new since" when a marker is on the head.
+   * screen, or the whole pull request, as when that marker is on the head.
    */
   #decideDefault(revisions: Revisions, history: PushHistory): void {
     this.#defaulted = true;
@@ -1041,12 +1035,7 @@ export class RevisionsTab {
     // Only revisions up to the head on screen: a newer push waits for the reader to load it.
     const upTo = at === undefined ? revisions : new Revisions(revisions.list().slice(0, at + 1));
     const chosen = defaultComparison(upTo, lastReview(history), this.#lastSeen);
-    if (chosen.kind === 'full') {
-      this.#nothingNewSince = chosen.nothingNewSince;
-      this.#release();
-      return;
-    }
-    if (this.#picked) {
+    if (chosen.kind === 'full' || this.#picked) {
       this.#release();
       return;
     }
@@ -1063,7 +1052,6 @@ export class RevisionsTab {
 
   /** The head on screen moved, to a newer push the reader loaded: a comparison up to it follows. */
   #shownMoved(before: string, after: string): void {
-    this.#nothingNewSince = undefined;
     const offered = this.#offered;
     if (offered?.to === before) {
       this.#offered = offered.from === after ? undefined : { from: offered.from, to: after };

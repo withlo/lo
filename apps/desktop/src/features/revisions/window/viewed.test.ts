@@ -76,7 +76,6 @@ function comparing(from: string | null, to = HEAD): ComparisonView {
     offered: null,
     waitingFor: null,
     settled: true,
-    nothingNewSince: null,
     replay: null,
     conflicted: 0,
     uncertain: false,

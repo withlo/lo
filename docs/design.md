@@ -679,7 +679,8 @@ for the latest, where GitHub's own diff starts, so both number the old side's li
   (the commit your latest review was made on) and "last seen here" (the newest revision on screen
   when you last left the PR, saved on this computer only).
 - **Default.** Lo compares the more recent of those two markers with the latest revision. With
-  neither marker, or with nothing changed since it, it shows the full diff.
+  neither marker, or with nothing changed since it, it shows the full diff, and where the latest is
+  the one you reviewed, the header says "nothing new since your review".
 - **The note.** Over a diff of part of the PR, one line says what it compares and what to know of
   it: "r3 → r5 · since last opened", that it compares across a rebase, why a comparison failed, or
   one that came too late to be shown first. The full diff has none, since the PR's header says what

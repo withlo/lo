@@ -83,10 +83,16 @@ export function problemLine(view: ComparisonView, problem: RevisionsProblem): st
 
 /**
  * Why a comparison starts where it does, when a marker or the whole pull request says: "since your
- * review", "since last opened", "whole pull request".
+ * review", "since last opened", "whole pull request", or that the newest is the one you reviewed,
+ * "nothing new since your review".
  */
 export function reasonOf(view: ComparisonView, compared: Compared): string | undefined {
-  if (compared.from === null) return 'whole pull request';
+  if (compared.from === null) {
+    const newest = view.revisions.at(-1)?.head === compared.to;
+    return newest && compared.to === view.markers.review
+      ? 'nothing new since your review'
+      : 'whole pull request';
+  }
   if (compared.from === view.markers.review) return 'since your review';
   if (compared.from === view.markers.lastSeen) return 'since last opened';
   return undefined;

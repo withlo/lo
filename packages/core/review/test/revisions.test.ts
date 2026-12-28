@@ -204,7 +204,7 @@ test('a review on a commit since force pushed away', () => {
   // You approved r3; the author has force-pushed twice since.
   expect(defaultComparison(revisions, R3, undefined)).toEqual(between(R3, R5));
   // You've seen r5 here since, without reviewing it again.
-  expect(defaultComparison(revisions, R3, R5)).toEqual({ kind: 'full', nothingNewSince: R5 });
+  expect(defaultComparison(revisions, R3, R5)).toEqual({ kind: 'full' });
   // A file you marked viewed at r2 on this computer, and one marked viewed elsewhere.
   expect(viewedFileComparison(revisions, 'DISMISSED', R2, R3)).toEqual({
     kind: 'sinceViewed',

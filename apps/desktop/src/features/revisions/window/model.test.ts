@@ -8,6 +8,7 @@ import {
   moved,
   noteOf,
   overviewNote,
+  reasonOf,
   rowsOf,
   shortcutRows,
   shortcutsOf,
@@ -55,7 +56,6 @@ function view(change: Partial<ComparisonView> = {}): ComparisonView {
     offered: null,
     waitingFor: null,
     settled: true,
-    nothingNewSince: null,
     replay: null,
     conflicted: 0,
     uncertain: false,
@@ -168,6 +168,17 @@ describe('the revision picker', () => {
     expect(
       shortcutsOf(view({ markers: { review: head('1'), lastSeen: head('5') } })),
     ).toMatchObject({ review: undefined, seen: undefined });
+  });
+});
+
+describe('the header’s button', () => {
+  it('says nothing is new where the newest revision is the one you reviewed', () => {
+    const reviewed = view({ markers: { review: head('5'), lastSeen: null } });
+    expect(reasonOf(reviewed, { from: null, to: head('5') })).toBe('nothing new since your review');
+    expect(reasonOf(view(), { from: null, to: head('5') })).toBe('whole pull request');
+    // A newer push the tab doesn't show yet is new.
+    const pushed = view({ markers: { review: head('4'), lastSeen: null }, shown: head('4') });
+    expect(reasonOf(pushed, { from: null, to: head('4') })).toBe('whole pull request');
   });
 });
 
