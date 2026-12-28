@@ -7,19 +7,25 @@ import { stackPullRequests, stacksOf } from '@lo/stacks';
 import { describe, expect, it } from 'vitest';
 
 import { offer as offerSchema } from '../contract.ts';
-import { planStart, type StartForest, type StartView } from './starts.ts';
+import type { CommitsKnown } from '../service.ts';
+import { ownStart, planStart, type StartForest, type StartView } from './starts.ts';
 import { changePull, E2E, recorded } from './test/support.ts';
 
 /** #86's head: #87's base branch, stack/m, sits there. */
 const M = 'a5f519461fbac8b315f978b48deb5cf66ca22a22';
 
-/** The forest of `list`, confirmed at `listedAt`, as the finder keeps it. */
+/**
+ * The forest of `list`, confirmed at `listedAt`, as the finder keeps it, with whether GitHub said who
+ * holds the commits of the layer on screen.
+ */
 function forestOf(
   list: OpenPullRequestList,
   rules: Parameters<typeof stacksOf>[1],
   listedAt = 0,
+  commits: CommitsKnown = 'read',
 ): StartForest {
-  return { stacks: stacksOf(list, rules), prs: stackPullRequests(list), list, listedAt };
+  const stacks = stacksOf(list, rules);
+  return { stacks, prs: stackPullRequests(list), list, listedAt, commits };
 }
 
 /** The head `list` gives pull request `number`. */
@@ -49,7 +55,10 @@ function pastTheMerged(list: OpenPullRequestList): OpenPullRequestList {
       ...pr.baseRef,
       target: { __typename: 'Commit', oid: 'f'.repeat(40) },
     },
-    commits: { ...pr.commits, nodes: [{ commit: { oid: M } }, ...(pr.commits.nodes ?? [])] },
+    commits: {
+      ...pr.commits,
+      nodes: [{ commit: { id: 'M', oid: M } }, ...(pr.commits.nodes ?? [])],
+    },
   }));
 }
 
@@ -117,7 +126,7 @@ describe('where a layer’s diff starts', () => {
     const rebased = changePull(list, 84, (pr) => ({
       ...pr,
       headRefOid: own,
-      commits: { ...pr.commits, nodes: [{ commit: { oid: own } }] },
+      commits: { ...pr.commits, nodes: [{ commit: { id: 'own', oid: own } }] },
     }));
     const forest = forestOf(rebased, rules);
     const layer = view(rebased, 84, { compareFrom: below, drawn: true });
@@ -190,13 +199,60 @@ describe('where a layer’s diff starts', () => {
       }
     }
     // A list read since the push has it off #83: only then does it start at its base branch.
-    const own = { commit: { oid: 'd'.repeat(40) } };
+    const own = { commit: { id: 'D', oid: 'd'.repeat(40) } };
     const since = changePull(list, 84, (pr) => ({
       ...pr,
       headRefOid: own.commit.oid,
       commits: { ...pr.commits, nodes: [own] },
     }));
     expect(planStart(pushed, forestOf(since, rules), undefined)).toMatchObject({ set: null });
+  });
+
+  it('stays where it is while its stack is only part known, and a layer’s own where GitHub didn’t say', async () => {
+    const { list, rules } = await recorded('app_stack', E2E);
+    const below = headOf(list, 83);
+    // #83 isn't found yet, or may not have been.
+    const others = list.pullRequests.filter(({ number }) => number !== 83);
+    const without = { ...list, pullRequests: others };
+    for (const drawn of [false, true]) {
+      const layer = view(list, 84, { compareFrom: below, drawn });
+      for (const commits of ['reading', 'unread'] as const) {
+        const plan = planStart(layer, forestOf(without, rules, 0, commits), undefined);
+        expect(plan).toMatchObject({ set: undefined, offer: undefined });
+      }
+    }
+    const anew = view(list, 84, { compareFrom: below, start: again('stack/root') });
+    const unread = forestOf(without, rules, 10, 'unread');
+    expect(planStart(anew, unread, undefined)).toMatchObject({ set: below });
+    // What is known has one that starts at its base branch start with the layer below, but not before
+    // all of it is.
+    const first = view(list, 84);
+    for (const [commits, set] of [
+      ['reading', undefined],
+      ['unread', below],
+    ] as const) {
+      expect(planStart(first, forestOf(list, rules, 0, commits), undefined).set).toBe(set);
+    }
+  });
+
+  it('is where a layer’s own changes go on starting until it’s known that they don’t', async () => {
+    const { list, rules } = await recorded('app_stack', E2E);
+    const below = headOf(list, 83);
+    const layer = view(list, 84);
+    // Where its diff starts says nothing of it, and what's found is taken though it may not be all.
+    for (const commits of ['read', 'unread'] as const) {
+      expect(ownStart(layer, forestOf(list, rules, 0, commits), undefined)).toBe(below);
+    }
+    // Nothing below it is found: as its stack is read, where GitHub didn't say, or before a push.
+    const only = list.pullRequests.filter(({ number }) => number === 84);
+    const alone = { ...list, pullRequests: only, merged: [] };
+    const pushed = { ...layer, head: 'e'.repeat(40) };
+    expect(ownStart(layer, undefined, below)).toBe(below);
+    expect(ownStart(layer, forestOf(alone, rules, 0, 'reading'), below)).toBe(below);
+    expect(ownStart(layer, forestOf(alone, rules, 0, 'unread'), below)).toBe(below);
+    expect(ownStart(pushed, forestOf(alone, rules), below)).toBe(below);
+    // It's known that there's none: they start at its base branch.
+    expect(ownStart(layer, forestOf(alone, rules), below)).toBeUndefined();
   });
 
   it('says why when the local copy couldn’t get the commit', async () => {
@@ -274,38 +330,29 @@ describe('where a layer’s diff drawn from what Lo saved starts', () => {
     }
   });
 
-  it('waits for what came of the layer below, once the list no longer has it', async () => {
+  it('waits for who else holds its commits, which finds a layer that merged', async () => {
     const { list, rules } = await recorded('app_stack', E2E);
     const landed = list.merged.find(({ number }) => number === 86);
-    const below = landed?.headRefName;
     // GitHub moved #87 onto the branch #86 was squash-merged into, as it does once #86's is deleted.
     const base = landed?.baseRefName ?? '';
     const listed = changePull(pastTheMerged(list), 87, (pr) => ({ ...pr, baseRefName: base }));
-    // #86 merged long enough ago that it isn't one of the last few merged, which the list has.
-    const later = { ...listed, merged: listed.merged.filter(({ number }) => number !== 86) };
+    // Nothing but #87's commits still leads to #86.
+    const before = { ...listed, merged: listed.merged.filter(({ number }) => number !== 86) };
     const start = again(base);
-    // Saved at its own start, or on the branch below, drawn or not: it doesn't grow by #86's changes.
+    // Saved at its own start, or on #86's branch, drawn or not: it doesn't grow by #86's changes.
     for (const compareFrom of [M, undefined]) {
       for (const drawn of [false, true]) {
-        const layer = view(list, 87, { start, compareFrom, below, drawn });
-        const waits = planStart(layer, forestOf(later, rules), undefined);
-        expect(waits).toMatchObject({ set: undefined, offer: undefined, look: true });
-        // Looked up, it's as if the list had it.
-        const found = planStart({ ...layer, looked: true }, forestOf(listed, rules), undefined);
-        expect(found).toMatchObject({ start: { kind: 'needsRebase', merged: 86 }, set: M });
-        expect(found.look).toBeUndefined();
-        // Nothing merged from there: it starts at its base branch.
-        const gone = planStart({ ...layer, looked: true }, forestOf(later, rules), undefined);
-        expect(gone).toMatchObject({ set: null });
+        const layer = view(list, 87, { start, compareFrom, drawn });
+        const waits = planStart(layer, forestOf(before, rules, 0, 'reading'), undefined);
+        expect(waits).toMatchObject({ start: undefined, set: undefined, offer: undefined });
+        expect(planStart(layer, forestOf(listed, rules), undefined)).toMatchObject({
+          start: { kind: 'needsRebase', merged: 86 },
+          set: M,
+        });
+        // No other holds them: it starts at its base branch.
+        expect(planStart(layer, forestOf(before, rules), undefined)).toMatchObject({ set: null });
       }
     }
-    // Nor does a list read while the tab is open offer it the base branch before that.
-    const open = view(list, 87, { compareFrom: M, below, drawn: true });
-    expect(planStart(open, forestOf(later, rules), undefined)).toMatchObject({
-      set: undefined,
-      offer: undefined,
-      look: true,
-    });
   });
 
   it('is left as it was, on GitHub’s base, for one no list has', async () => {

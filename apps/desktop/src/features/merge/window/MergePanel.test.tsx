@@ -347,6 +347,7 @@ it('holds a press made while Lo is still reading, with all the panel said, and c
         head: HEAD,
         named: null,
         together: null,
+        commits: 'read',
       },
       title: 'Rate limits',
       message: '',

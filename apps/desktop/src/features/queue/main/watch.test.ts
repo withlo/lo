@@ -5,7 +5,6 @@
 
 import {
   GithubError,
-  type OpenPullRequestList,
   type QueueEntryFacts,
   type QueueRemoval,
   type QueueView,
@@ -49,23 +48,17 @@ function viewOf(branch: string, total: number): QueueView {
   };
 }
 
-/** An open pull request into `baseRefName`, of which only its base is read. */
-function openInto(baseRefName: string): OpenPullRequestList['pullRequests'][number] {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only its base is read.
-  return { baseRefName } as OpenPullRequestList['pullRequests'][number];
-}
-
 function waitingOf(branch: string): QueueWaiting {
   return { branch, pullRequests: [], total: 0, leftOut: [] };
 }
 
-/** A source that answers at once, counting what it's asked, and fails while `failing` is set. */
-function fakeSource(
-  options: { list?: OpenPullRequestList; rules?: TrunkRuleList; coming?: boolean } = {},
-) {
+/**
+ * A source that answers at once, counting what it's asked, and fails while `failing` is set. The
+ * repository's open pull requests go into `bases`.
+ */
+function fakeSource(options: { bases?: string[]; rules?: TrunkRuleList; coming?: boolean } = {}) {
   const asked: string[] = [];
   let repository: ReturnType<QueueSource['repository']> = {
-    list: options.list,
     rules: options.rules,
     coming: options.coming ?? false,
   };
@@ -75,6 +68,7 @@ function fakeSource(
     error: new Error('GitHub couldn’t be reached.'),
     total: 3,
     delay: 0,
+    stacks: new Map<number, number[]>(),
   };
   const source: QueueSource = {
     async view(branch) {
@@ -88,6 +82,12 @@ function fakeSource(
       if (state.delay > 0) await new Promise((resolve) => setTimeout(resolve, state.delay));
       if (state.failing) throw state.error;
       return waitingOf(branch);
+    },
+    async around(branch) {
+      asked.push(`around ${branch}`);
+      if (state.delay > 0) await new Promise((resolve) => setTimeout(resolve, state.delay));
+      if (state.failing) throw state.error;
+      return { stacks: state.stacks, bases: options.bases ?? [], defaultBranch: 'main' };
     },
     removal: (number) => Promise.reject(new Error(`#${number} never left the queue.`)),
     repository: () => ({ ...repository }),
@@ -106,21 +106,13 @@ function fakeSource(
 
 /** A repository whose open pull request into release/2.8 has a merge queue, as main does. */
 const WITH_RELEASE = {
-  list: {
-    pullRequests: [openInto('release/2.8')],
-    totalCount: 1,
-    truncated: false,
-    defaultBranch: 'main',
-    merged: [],
-    lookups: [],
-    mergedTruncated: false,
-  },
+  bases: ['release/2.8'],
   rules: {
     rulesets: [{ include: ['refs/heads/release/*'], exclude: [], gatesMerging: true, queue: true }],
     unavailable: undefined,
     leftOut: false,
   },
-} satisfies { list: OpenPullRequestList; rules: TrunkRuleList };
+} satisfies { bases: string[]; rules: TrunkRuleList };
 
 /** The branches `state` offers, and whether they're all known. */
 function offered(state: QueueState | undefined) {
@@ -153,7 +145,7 @@ describe('a merge queue’s tab', () => {
 
     watch.show();
     await vi.advanceTimersByTimeAsync(0);
-    expect(asked).toEqual(['view main', 'waiting main']);
+    expect(asked).toEqual(['view main', 'waiting main', 'around main']);
     expect(published.at(-1)).toMatchObject({
       read: { kind: 'queue', entries: [] },
       readAt: 1_060_000,
@@ -187,7 +179,7 @@ describe('a merge queue’s tab', () => {
 
     watch.show();
     await vi.advanceTimersByTimeAsync(0);
-    expect(asked).toEqual(['view main', 'waiting main']);
+    expect(asked).toEqual(['view main', 'waiting main', 'around main']);
     expect(watch.state().branches).toEqual([{ name: 'main', count: 7 }]);
 
     // Back again before the next read is due, it waits for it.
@@ -257,7 +249,7 @@ describe('a merge queue’s tab', () => {
     // The queue at 0, 20, 60, 140, 260, 380 and 500 s; the others at 0, 2 and 6 minutes.
     expect(times('view main')).toBe(7);
     expect(times('waiting main')).toBe(3);
-    expect(times('view release/2.8')).toBe(3);
+    expect(times('around main')).toBe(3);
 
     // Their waits double up to 10 minutes, and go back to 2 once a read succeeds.
     for (let read = 0; read < 3; read++) await vi.advanceTimersByTimeAsync(WAITING_MOST);
@@ -315,20 +307,20 @@ describe('a merge queue’s tab', () => {
   });
 
   it('says its branches are known once the poller has them, at once, and keeps them as it no longer does', async () => {
-    const { source, has, followed } = fakeSource({ coming: true });
+    const { source, has, followed } = fakeSource({ bases: ['release/2.8'], coming: true });
     const { watch, published } = watchOf(source);
     expect(offered(watch.state())).toEqual({ names: ['main'], known: false });
     watch.show();
     await vi.advanceTimersByTimeAsync(0);
     const before = published.length;
-    has({ list: undefined, rules: WITH_RELEASE.rules, coming: true });
-    has({ ...WITH_RELEASE, coming: true });
+    has({ rules: undefined, coming: true });
+    has({ rules: WITH_RELEASE.rules, coming: true });
     // Told with no read of its own, once for what changed.
     expect(published.slice(before).map(offered)).toEqual([
       { names: ['main', 'release/2.8'], known: true },
     ]);
     // The account was removed, or the pull request's tab they were read for closed.
-    has({ list: undefined, rules: undefined, coming: false });
+    has({ rules: undefined, coming: false });
     watch.hold('tess-okafor is signed out.');
     expect(offered(published.at(-1))).toEqual({ names: ['main', 'release/2.8'], known: true });
     watch.stop();
@@ -340,7 +332,7 @@ describe('a merge queue’s tab', () => {
     const { watch, published } = watchOf(source);
     expect(watch.state().branchesKnown).toBe(true);
     // As a pull request's tab of the repository opens.
-    has({ list: undefined, rules: undefined, coming: true });
+    has({ rules: undefined, coming: true });
     expect(published.at(-1)?.branchesKnown).toBe(false);
   });
 
@@ -349,7 +341,7 @@ describe('a merge queue’s tab', () => {
     const { watch } = watchOf(source);
     watch.show();
     await vi.advanceTimersByTimeAsync(0);
-    expect(asked).toEqual(['view main', 'waiting main', 'view release/2.8']);
+    expect(asked).toEqual(['view main', 'waiting main', 'around main', 'view release/2.8']);
     expect(watch.state().branches).toEqual([
       { name: 'main', count: 3 },
       { name: 'release/2.8', count: 1 },
@@ -363,10 +355,7 @@ describe('a merge queue’s tab', () => {
     let answer: ((view: QueueView) => void) | undefined;
     const { source, asked } = fakeSource({
       ...WITH_RELEASE,
-      list: {
-        ...WITH_RELEASE.list,
-        pullRequests: [openInto('release/2.8'), openInto('release/2.9')],
-      },
+      bases: ['release/2.8', 'release/2.9'],
     });
     // The count of release/2.8 answers only when the test says.
     const slow: QueueSource = {
@@ -385,7 +374,7 @@ describe('a merge queue’s tab', () => {
     watch.hide();
     answer?.(viewOf('release/2.8', 4));
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(asked).toEqual(['view main', 'waiting main', 'view release/2.8']);
+    expect(asked).toEqual(['view main', 'waiting main', 'around main', 'view release/2.8']);
     // What it was reading when it went still counts.
     expect(watch.state().branches).toContainEqual({ name: 'release/2.8', count: 4 });
 
@@ -393,7 +382,7 @@ describe('a merge queue’s tab', () => {
     asked.length = 0;
     watch.show();
     await vi.advanceTimersByTimeAsync(0);
-    expect(asked).toEqual(['view main', 'view release/2.9']);
+    expect(asked).toEqual(['view main', 'around main', 'view release/2.9']);
   });
 
   it('reads nothing while its account is away, saying why, and everything at once once it’s back', async () => {
@@ -416,7 +405,7 @@ describe('a merge queue’s tab', () => {
     watch.release();
     expect(watch.state().failure).toBeNull();
     await vi.advanceTimersByTimeAsync(0);
-    expect(asked).toEqual(['view main', 'waiting main', 'view release/2.8']);
+    expect(asked).toEqual(['view main', 'waiting main', 'around main', 'view release/2.8']);
   });
 
   it('reads nothing more once its tab closes', async () => {
@@ -501,10 +490,14 @@ function failedIn(number: number, at: string): QueueRemoval {
   };
 }
 
-/** A source whose queue reads answer `reads` in turn, the last again, and why each left `removals`. */
+/**
+ * A source whose queue reads answer `reads` in turn, the last again, why each left `removals`, and
+ * the open layers of the entries' GitHub stacks `stacks`.
+ */
 function leavingSource(
   reads: readonly QueueView[],
   removals: (number: number) => Promise<QueueRemoval>,
+  stacks: () => ReadonlyMap<number, number[]> = () => new Map(),
 ) {
   const asked: string[] = [];
   let at = 0;
@@ -519,11 +512,15 @@ function leavingSource(
     async waiting(branch) {
       return waitingOf(branch);
     },
+    async around(branch) {
+      asked.push(`around ${branch}`);
+      return { stacks: new Map(stacks()), bases: [], defaultBranch: 'main' };
+    },
     removal(number) {
       asked.push(`removal ${number}`);
       return removals(number);
     },
-    repository: () => ({ list: undefined, rules: undefined, coming: false }),
+    repository: () => ({ rules: undefined, coming: false }),
     follow: () => () => {},
   };
   return { source, asked };
@@ -535,6 +532,39 @@ function leftIn(state: QueueState | undefined): [number, string][] {
     ? state.read.left.map(({ number, why }) => [number, why.kind])
     : [];
 }
+
+describe('the GitHub stacks of a queue’s entries', () => {
+  it('are read with the queue, and again as soon as one it hadn’t asked about joins', async () => {
+    let stacks = new Map<number, number[]>([[1, []]]);
+    const { source, asked } = leavingSource(
+      [queueOf([1]), queueOf([1, 2, 3])],
+      () => Promise.reject(new Error('Nothing left the queue here.')),
+      () => stacks,
+    );
+    const { watch, published } = watchOf(source);
+    const named = () => {
+      const read = published.at(-1)?.read;
+      return read?.kind === 'queue' ? read.entries.map((entry) => entry.stack) : [];
+    };
+    const times = () => asked.filter((each) => each === 'around main').length;
+    watch.show();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(named()).toEqual([null]);
+    expect(times()).toBe(1);
+
+    stacks = new Map([...stacks, [2, [2, 3]]]);
+    await vi.advanceTimersByTimeAsync(QUEUE_EVERY);
+    // GitHub doesn't say of #3 yet: it isn't asked about at every read of the queue.
+    expect(named()).toEqual([null, { layers: 2, first: 2, last: 3 }, null]);
+    expect(times()).toBe(2);
+    await vi.advanceTimersByTimeAsync(QUEUE_EVERY * 3);
+    expect(times()).toBe(2);
+    stacks.set(3, [2, 3]);
+    await vi.advanceTimersByTimeAsync(WAITING_EVERY - QUEUE_EVERY * 4);
+    expect(named()[2]).toEqual({ layers: 2, first: 2, last: 3 });
+    expect(times()).toBe(3);
+  });
+});
 
 describe('those that left the queue', () => {
   it('are read once each, as a later read no longer lists them, and listed with why, the latest first', async () => {

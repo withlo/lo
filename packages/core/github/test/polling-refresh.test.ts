@@ -128,7 +128,7 @@ test('a refresh reads the repository’s open pull requests too once its reads a
       [5, 'GET /pulls/1 (since)'],
       [5, 'PullRequestCheck'],
       [5, 'PullRequest'],
-      [5, 'GET /pulls?state=open&per_page=100 (etag)'],
+      [5, 'StackNeighbours'],
     ),
   );
   expect(runs.count).toBe(2);
@@ -149,7 +149,7 @@ test('the list a refresh reads comes behind what the screen waits on', async () 
   // Then it's the next to go, ahead of what nobody waits on.
   last();
   await t.finish(refresh);
-  expect(t.requests()).toEqual(log([8, 'GET /pulls?state=open&per_page=100 (etag)']));
+  expect(t.requests()).toEqual(log([8, 'StackNeighbours']));
   release();
 });
 
@@ -161,7 +161,7 @@ test.for([
   const release = await hold(t.poller, 4);
   void ask(t);
   await t.run();
-  expect(t.requests()[0]).toEqual([5, expect.stringContaining('GET /pulls?state=open')]);
+  expect(t.requests()[0]).toEqual([5, 'StackNeighbours']);
   release();
 });
 
@@ -281,7 +281,7 @@ test('a refresh of a pull request that isn’t open asks nothing', async () => {
   const { t } = await opened();
   await t.poller.watch(pr(2));
   await t.run();
-  expect(t.requests()).toEqual(log([5, 'GET /pulls/2']));
+  expect(t.requests()).toEqual(log([5, 'GET /pulls/2'], [5, 'StackNeighbours']));
   const state = settling(t.poller.refresh(pr(2)));
   await t.run();
   expect(state.done).toBe(true);
