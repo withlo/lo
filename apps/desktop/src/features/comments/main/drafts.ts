@@ -466,7 +466,7 @@ export class DraftStore {
    * head now on screen, to where `@lo/review`'s `onOlderRevisions` says they go there, as
    * `moved` maps their places: a draft whose lines changed, or whose place there has one already,
    * stays where it was written. They move for view `view`, which writes them from here on, and its
-   * old side is numbered in `old` there. Says whether any moved.
+   * old side is numbered in `old` there. Returns where each that moved is now.
    */
   moveToLatest(
     account: string,
@@ -475,14 +475,14 @@ export class DraftStore {
     view: string,
     moved: (place: ThreadDraftPlace, nth: number | undefined) => DraftPlace | undefined,
     old: OldSide | null = null,
-  ): boolean {
+  ): DraftMove[] {
     // Only a new thread's draft is on a revision: a reply or an edit is wherever its thread is.
     const own = this.of(account, pull).flatMap(({ place, text }) =>
       place.kind === 'thread' ? [{ place, text }] : [],
     );
     const { owner, name } = pull.repo;
     const pullRequest = { owner, repo: name, number: pull.number };
-    let any = false;
+    const moves: DraftMove[] = [];
     // Those that share a place, each on its own.
     for (const nth of new Set(own.map((kept) => kept.place.nth))) {
       const drafts = Drafts.from(
@@ -504,10 +504,10 @@ export class DraftStore {
         // One sent with its answer lost stays where it was sent from until that's settled.
         if (!kept || kept.sent !== null) continue;
         this.#move(account, pull, kept, to, onOldSide(to) ? old : null, view);
-        any = true;
+        moves.push({ from, to });
       }
     }
-    return any;
+    return moves;
   }
 
   /** Forgets every draft of `account`, as it's removed. */

@@ -828,6 +828,23 @@ describe('sending', () => {
     expect(last()).toMatchObject([{ place: { ...old, commit: HEAD } }]);
   });
 
+  test('a newer push shown while it’s on its way, it moves there once GitHub has refused it', async () => {
+    const old = { ...onLine(), commit: OLDER };
+    const answer = Promise.withResolvers<Sent>();
+    const fake = poller([answer.promise]);
+    const views = new Map([['t1', info({ shown: OLDER })]]);
+    const { made, last } = writer(fake, views, fresh(), () => Promise.resolve(true));
+    const sent = made.send('t1', old, 'Here.', 'now');
+    await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
+    views.set('t1', info());
+    await made.headShown('t1');
+    expect(last()).toMatchObject([{ place: old, sending: 'sending' }]);
+    answer.reject(new GithubError({ kind: 'notFound', message: 'gone' }));
+    expect(await sent).toMatchObject({ kind: 'refused' });
+    const there = { ...old, commit: HEAD };
+    await vi.waitFor(() => expect(last()).toMatchObject([{ place: there, sending: null }]));
+  });
+
   test('with a newer push out that isn’t on screen, it goes on the revision it was written on', async () => {
     const fake = poller([{ review: 'PRR_1', comment: 'C_1' }]);
     const { made } = writer(fake, info({ shown: OLDER }), fresh(), () => Promise.resolve(true));
@@ -948,6 +965,58 @@ describe('sending', () => {
       });
       await made.headShown('t1');
       expect(last()).toMatchObject([{ place: removed, text: 'Why?' }]);
+    });
+
+    test('one on its way as the diff comes to start elsewhere goes to its line once its send has ended', async () => {
+      const fake = poller([{ review: 'PRR_1', comment: 'C_1' }, { comment: 'C_2' }]);
+      const { drawn, made, last } = based(fake);
+      await made.send('t1', removed, 'First.', 'now');
+      const review = Promise.withResolvers<undefined>();
+      fake.review.now = review.promise;
+      const sent = made.send('t1', removed, 'Why?', 'review');
+      await vi.waitFor(() => expect(fake.review.reads).toBe(1));
+      drawn.from = fake.shown.base = STARTS[1];
+      await made.headShown('t1');
+      expect(last()).toMatchObject([{ place: removed, sending: 'sending' }]);
+      review.resolve(undefined);
+      expect(await sent).toEqual(refused);
+      await vi.waitFor(() => expect(last()).toMatchObject([{ place: at(7), sending: null }]));
+      expect(await made.send('t1', at(7), 'Why?', 'review')).toMatchObject({ kind: 'sent' });
+      expect(fake.sent).toHaveLength(2);
+    });
+
+    test('nor does one whose answer was lost, until Lo finds it didn’t post, which it says there', async () => {
+      vi.useFakeTimers();
+      const fake = poller([lost()]);
+      const { drawn, made, last } = based(fake);
+      expect(await made.send('t1', removed, 'Why?', 'review')).toEqual({ kind: 'lost' });
+      drawn.from = fake.shown.base = STARTS[1];
+      await made.headShown('t1');
+      expect(last()).toMatchObject([{ place: removed, sending: 'checking' }]);
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(last()).toMatchObject([{ place: at(7), text: 'Why?', sending: 'notPosted' }]);
+    });
+
+    test('two drafts on one line go to its line together, each its own', async () => {
+      const fake = poller([{ review: 'PRR_1', comment: 'C_1' }, { comment: 'C_2' }]);
+      const { drawn, made, last } = based(fake);
+      const second = (number: number) => ({ ...at(number), nth: 1 });
+      made.save('t1', 'rozed-bot', removed, 'One.');
+      made.save('t1', 'rozed-bot', second(5), 'Two.');
+      drawn.from = fake.shown.base = STARTS[1];
+      await made.headShown('t1');
+      expect(new Map(last().map(({ place, text }) => [text, place]))).toEqual(
+        new Map([
+          ['One.', at(7)],
+          ['Two.', second(7)],
+        ]),
+      );
+      const sent = [
+        made.send('t1', at(7), 'One.', 'now'),
+        made.send('t1', second(7), 'Two.', 'now'),
+      ];
+      expect(await Promise.all(sent)).toMatchObject([{ kind: 'sent' }, { kind: 'sent' }]);
+      expect(last()).toEqual([]);
     });
 
     test('a draft whose line is where another’s was is a comment of its own there', async () => {

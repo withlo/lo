@@ -379,6 +379,8 @@ export class Writer {
   readonly #sending = new Map<string, Sending>();
   /** The head on screen each view's drafts were last moved to. */
   readonly #shown = new Map<string, string>();
+  /** The views whose drafts moved but for one on its way, which stays until its send has ended. */
+  readonly #passed = new Set<string>();
   /** The last write to each pull request, by its key, which the next one waits for. */
   readonly #lastWrite = new Map<string, Promise<unknown>>();
   /**
@@ -781,8 +783,8 @@ export class Writer {
    * the rest stay on the revision they were written on. Those written on that head while it was
    * drawn from another start, as before its base branch changed, go to their lines as it's drawn
    * now, where they still are. One Lo can't tell of yet is looked at again as the view changes, as
-   * once its local copy has the head. One on its way to GitHub stays too: its send is of the draft
-   * where it is.
+   * once its local copy has the head. One on its way to GitHub stays too, as its send is of the
+   * draft where it is, and is looked at again if that ends without posting it.
    */
   async headShown(id: string): Promise<void> {
     const head = this.#options.view(id)?.shown;
@@ -800,27 +802,39 @@ export class Writer {
     if (this.#shown.get(id) === shown) return;
     this.#shown.set(id, shown);
     const same = new Set<string>();
-    const renumbered: DraftMove[] = [];
+    const renumbered: (DraftMove & { readonly old: OldSide | null })[] = [];
     for (const { place, sent, old } of this.#options.drafts.of(login, pull)) {
       // A reply or an edit is wherever its thread is.
       if (place.kind !== 'thread') continue;
-      if (sent !== null || this.#onItsWay(target, place)) continue;
+      if (sent !== null || this.#onItsWay(target, place)) {
+        this.#passed.add(id);
+        continue;
+      }
       let moves: boolean | undefined;
       if (place.commit !== head) {
         moves = await this.#same(id, place, old, to);
         if (moves === true) same.add(placeJson(place));
       } else if (onOldSide(place) && now) {
         const found = now.unsure ? undefined : await this.#numbered(id, place, old, now);
-        if (typeof found === 'object') renumbered.push({ from: place, to: found });
+        if (typeof found === 'object') renumbered.push({ from: place, to: found, old });
         moves = found !== undefined;
       } else continue;
       if (moves === undefined && this.#shown.get(id) === shown) this.#shown.delete(id);
     }
     if (this.#stopped) return;
     if (now && renumbered.length > 0) {
-      // Sent while its file was looked at.
-      const still = renumbered.filter(({ from }) => !this.#onItsWay(target, from));
+      const still = renumbered.filter(({ from, old }) => {
+        // Sent while its file was looked at.
+        if (this.#onItsWay(target, from)) {
+          this.#passed.add(id);
+          return false;
+        }
+        // Moved by another look meanwhile, which may have put another draft where it was.
+        const there = this.#options.drafts.get(login, pull, from);
+        return JSON.stringify(there?.old ?? null) === JSON.stringify(old);
+      });
       const moved = this.#options.drafts.renumber(login, pull, still, now, id);
+      this.#goWith(target, moved);
       if (moved.length > 0) this.#changed(target, moved);
     }
     if (same.size === 0) return;
@@ -831,13 +845,28 @@ export class Writer {
       id,
       (place, nth) => {
         const row = rowPlace(place, nth);
+        if (!row) return undefined;
         // Sent while its file was looked at.
-        if (!row || this.#onItsWay(target, row)) return undefined;
+        if (this.#onItsWay(target, row)) {
+          this.#passed.add(id);
+          return undefined;
+        }
         return same.has(placeJson(row)) ? { ...place, commit: head } : undefined;
       },
       landing.oldSide(id, head),
     );
-    if (moved) this.#changed(target);
+    this.#goWith(target, moved);
+    if (moved.length > 0) this.#changed(target);
+  }
+
+  /** How sending each draft of `target`'s that moved, as `moved` says, stands goes with it. */
+  #goWith(target: Target, moved: readonly DraftMove[]): void {
+    const stands = moved.map(({ from, to }) => {
+      const was = this.#key(target, from);
+      return { was, now: this.#key(target, to), as: this.#sending.get(was) };
+    });
+    for (const { was } of stands) this.#sending.delete(was);
+    for (const { now, as } of stands) if (as) this.#sending.set(now, as);
   }
 
   /**
@@ -1720,6 +1749,21 @@ export class Writer {
     if (now === null) this.#sending.delete(key);
     else this.#sending.set(key, now);
     this.#changed(target);
+    // Until Lo can tell whether it posted, it stays where it was sent from.
+    if (now !== 'unknown') this.#lookAgain(target);
+  }
+
+  /** The views that passed over a draft of `target`'s on its way look where it goes, now it isn't. */
+  #lookAgain({ login, pull }: Target): void {
+    for (const id of this.#passed) {
+      const at = this.#targetOf(id);
+      if (at && !(sameLogin(at.login, login) && at.pull.equals(pull))) continue;
+      this.#passed.delete(id);
+      this.#shown.delete(id);
+      this.headShown(id).catch((error: unknown) => {
+        this.#options.log(`looking where a draft goes: ${describe(error)}`);
+      });
+    }
   }
 
   /** The account and pull request view `id` writes as and on, if it acts as an account. */
