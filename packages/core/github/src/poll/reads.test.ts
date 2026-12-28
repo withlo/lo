@@ -228,6 +228,7 @@ function agreeing(now: Json): Map<AnyReadKind, boolean | undefined> {
       draft: false,
       head: pull.headRefOid,
       base: pull.baseRefName,
+      baseTip: pull.baseRefOid,
       reviewDecision: 'REVIEW_REQUIRED',
       mergeState: pull.mergeStateStatus,
       queuePosition: 2,
@@ -269,9 +270,8 @@ function otherwise(pointer: string): Json {
 
 /**
  * The fields each kind watches that its first read can't be compared with. GitHub dates a change to
- * each, but for the merge facts' first two: the base's commit, which those don't have, and the
- * checks' combined state, which follows from their counts. A kind that watches one more has to
- * compare it, or say here what tells of it.
+ * each, but for the checks' combined state, which the merge facts don't have, and which follows from
+ * their counts. A kind that watches one more has to compare it, or say here what tells of it.
  */
 const NOT_COMPARED = new Map([
   [REVIEW_THREADS.name, ['/headRefOid', '/viewerPendingReview']],
@@ -279,12 +279,7 @@ const NOT_COMPARED = new Map([
   [PULL_REQUEST_SIDEBAR.name, ['/updatedAt', '/timelineEvents', '/submittedReviews/totalCount']],
   [
     MERGE_FACTS.name,
-    [
-      '/baseRefOid',
-      '/statusCheckRollup',
-      '/submittedReviews/totalCount',
-      '/timelineEvents/filteredCount',
-    ],
+    ['/statusCheckRollup', '/submittedReviews/totalCount', '/timelineEvents/filteredCount'],
   ],
 ]);
 

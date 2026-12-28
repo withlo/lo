@@ -263,8 +263,8 @@ export const PULL_REQUEST_SIDEBAR: ReadKind<PullRequestSidebar> = {
 /**
  * What decides whether a pull request can merge. It says itself nearly all the check watches for it.
  * What's left is dated, as a review submitted, one requested and auto-merge turned on are; or isn't in
- * it, as how far its queue entry has come; or is the base's commit, which the check can have long
- * after the base branch moved: where that matters to the merge, GitHub's own verdict says so.
+ * it, as how far its queue entry has come. The base's commit in the check can be from well before the
+ * base branch last moved, where this has the branch's tip, so a first read may go again for nothing.
  */
 export const MERGE_FACTS: ReadKind<MergeFacts> = {
   name: 'MergeFacts',
@@ -275,6 +275,7 @@ export const MERGE_FACTS: ReadKind<MergeFacts> = {
     pull.draft === check.isDraft &&
     pull.head === check.headRefOid &&
     pull.base === check.baseRefName &&
+    pull.baseTip === check.baseRefOid &&
     pull.reviewDecision === (check.reviewDecision ?? undefined) &&
     pull.mergeState === check.mergeStateStatus &&
     pull.queuePosition === check.mergeQueueEntry?.position &&
