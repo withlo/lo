@@ -676,11 +676,15 @@ test('`i` on a comment whose file came in just now, so it went, says it’s bein
   expect(refused).toEqual(['Sending…']);
 });
 
+/** Whether `value`, written out as JSON, is a row, which is how two of them are compared. */
+const isRow = (value: unknown): boolean =>
+  typeof value === 'object' && value !== null && 'kind' in value && 'key' in value;
+
 test('a scroll while something is held measures as few rows however long the timeline, once a frame, and compares none', async () => {
   onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
   const measured = layOut();
-  const compared = vi.spyOn(JSON, 'stringify');
-  onTestFinished(() => compared.mockRestore());
+  const written = vi.spyOn(JSON, 'stringify');
+  onTestFinished(() => written.mockRestore());
   /** How many rows ten scrolls in a frame measure, with a comment held over `count` more rows. */
   const scrolled = async (count: number): Promise<number> => {
     const host = await drawTimeline();
@@ -700,14 +704,15 @@ test('a scroll while something is held measures as few rows however long the tim
     await settle();
     expect(newsButton(host)?.textContent).toContain('1 new comment');
 
-    compared.mockClear();
+    written.mockClear();
     measured.rows = 0;
     const pane = host.querySelector('[data-lo-scope="timeline"]')!;
     for (let times = 0; times < 10; times++) pane.dispatchEvent(new Event('scroll'));
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve));
     });
-    expect(compared).not.toHaveBeenCalled();
+    // Rows alone: a box typed in before this writes out its text once typing has paused.
+    expect(written.mock.calls.filter(([value]) => isRow(value))).toEqual([]);
     const { rows } = measured;
     unmount();
     nextView();

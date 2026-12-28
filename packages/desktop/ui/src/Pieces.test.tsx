@@ -23,7 +23,7 @@ import { Skeleton } from './Spinner.tsx';
 import { StatusItem } from './StatusBar.tsx';
 import { Switch } from './Switch.tsx';
 import { TOAST_LONG_MS, TOAST_MAX, TOAST_MS, ToastStack, type StackedToast } from './Toast.tsx';
-import { TOOLTIP_DELAY, TooltipGroup } from './Tooltip.tsx';
+import { TOOLTIP_DELAY } from './Tooltip.tsx';
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
@@ -241,11 +241,9 @@ describe('a button that can’t be pressed now', () => {
     const run = vi.fn<() => void>();
     const host = render(
       <div className="lo-app">
-        <TooltipGroup>
-          <Button disabled hint="Sign in to comment" hintKeys={['c']} onClick={run}>
-            Comment
-          </Button>
-        </TooltipGroup>
+        <Button disabled hint="Sign in to comment" hintKeys={['c']} onClick={run}>
+          Comment
+        </Button>
       </div>,
     );
     const button = host.querySelector('button')!;
@@ -271,11 +269,9 @@ describe('a button that can’t be pressed now', () => {
     onTestFinished(catchFocus(window));
     const host = render(
       <div className="lo-app">
-        <TooltipGroup>
-          <Button hint="Done" hintKeys={['⏎']}>
-            Done
-          </Button>
-        </TooltipGroup>
+        <Button hint="Done" hintKeys={['⏎']}>
+          Done
+        </Button>
       </div>,
     );
     const button = host.querySelector('button')!;
@@ -306,11 +302,9 @@ describe('a button that can’t be pressed now', () => {
     const run = vi.fn<() => void>();
     const host = render(
       <div className="lo-app">
-        <TooltipGroup>
-          <Button disabled hint="" onClick={run}>
-            Back
-          </Button>
-        </TooltipGroup>
+        <Button disabled hint="" onClick={run}>
+          Back
+        </Button>
       </div>,
     );
     const button = host.querySelector('button')!;
