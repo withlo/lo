@@ -1712,7 +1712,7 @@ const seeking = new WeakSet<Box>();
  * Where the changes started that each box was last asked main of for, in the diff and on its code
  * block: once for each start, as main may know of a newer one than is drawn.
  */
-const sought = { diff: new WeakMap<Box, string>(), block: new WeakMap<Box, string>() };
+const askedFor = { diff: new WeakMap<Box, string>(), block: new WeakMap<Box, string>() };
 
 /** Where the changes start whose old side's lines are numbered as `on` says, if that's known. */
 function startOf(on: Numbered): string | null {
@@ -1747,9 +1747,9 @@ function seeksLines(box: Box, diff: WritingDiff): boolean {
   const { at, start } = diff.drawn();
   if (!was || !onOldSide(place) || text.trim() !== '') return false;
   if (place.commit.toLowerCase() !== at.toLowerCase()) return false;
-  if (start === null || startOf(was) === start || sought.diff.get(box) === start) return false;
+  if (start === null || startOf(was) === start || askedFor.diff.get(box) === start) return false;
   seeking.add(box);
-  sought.diff.set(box, start);
+  askedFor.diff.set(box, start);
   numberedNow(view, place, was)
     .then((now) => {
       seeking.delete(box);
@@ -1798,9 +1798,9 @@ function seeksOnBlock(box: Box, { block: { key, start } }: WritingBlock): boolea
   if (seeking.has(box)) return true;
   const { at, start: was } = home.block;
   if (at.side !== 'old' || was === undefined || start === null || was === start) return false;
-  if (sought.block.get(box) === start) return false;
+  if (askedFor.block.get(box) === start) return false;
   seeking.add(box);
-  sought.block.set(box, start);
+  askedFor.block.set(box, start);
   followOnBlock(box, was)
     .catch((error: unknown) => console.error("Lo couldn't move a comment box to its lines:", error))
     .finally(() => {
