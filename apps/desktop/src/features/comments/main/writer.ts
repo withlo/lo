@@ -86,7 +86,8 @@ import {
   pullCommentRow,
   readPullComment,
 } from './conversation.ts';
-import { type DraftStore, type Kept, placeJson, rowPlace } from './drafts.ts';
+import { type DraftMove, type DraftStore, type Kept, placeJson, rowPlace } from './drafts.ts';
+import { type Destination, type Landing, type OldSide, onOldSide } from './landing.ts';
 import { threadRows } from './threads.ts';
 
 /** What the writer uses of an account's poller. */
@@ -122,11 +123,8 @@ export interface WriterOptions {
    * pending review, as its answer would have said.
    */
   readonly publishJoined?: (view: JoinedView) => void;
-  /**
-   * Whether the file at `path` is the same at commits `from` and `to` in view `id`'s local copy,
-   * so a draft on its lines at the one can move to the other.
-   */
-  readonly unchanged?: (id: string, from: string, to: string, path: string) => Promise<boolean>;
+  /** Whether a new thread goes on the lines it was written on, as {@link Landing} tells. */
+  readonly landing?: Pick<Landing, 'oldSide' | 'same' | 'renumbered'>;
   readonly log: (line: string) => void;
   readonly now?: () => number;
   /** How long after sending a comment whose answer was lost Lo waits before it looks for it. */
@@ -457,7 +455,16 @@ export class Writer {
     // What's typed after it didn't post says nothing more of it. Whether one Lo can't tell of
     // posted still stands.
     if (this.#sending.get(key) === 'notPosted') this.#sending.delete(key);
-    if (this.#options.drafts.save(login, pull, place, text, home)) this.#changed({ login, pull });
+    const old = this.#oldSide(id, place);
+    if (this.#options.drafts.save(login, pull, place, text, home, old)) {
+      this.#changed({ login, pull });
+    }
+  }
+
+  /** What the lines of a comment at `place` on the old side are numbered in, as view `id` shows it. */
+  #oldSide(id: string, place: DraftPlaceRow): OldSide | null {
+    if (place.kind !== 'thread' || !onOldSide(place)) return null;
+    return this.#options.landing?.oldSide(id, place.commit) ?? null;
   }
 
   /**
@@ -520,7 +527,8 @@ export class Writer {
     // From here the drafts say it's on its way, then that it isn't, before any answer: the
     // window holds what comes after the answer. The refusals above come first (`refusedAtOnce`).
     this.#options.drafts.writes(target.login, target.pull, place, id);
-    this.#options.drafts.save(target.login, target.pull, place, text);
+    const old = this.#oldSide(id, place);
+    this.#options.drafts.save(target.login, target.pull, place, text, undefined, old);
     const pull = target.pull.key;
     this.#sending.set(key, this.#lastWrite.has(pull) ? 'waiting' : 'sending');
     this.#changed(target);
@@ -728,37 +736,87 @@ export class Writer {
 
   /**
    * View `id`'s head on screen may have changed, as when the reader loads a newer push: its new
-   * threads' drafts written on older revisions move to it where their file is the same there, and
-   * the rest stay on the revision they were written on. One on its way to GitHub stays too: its send
-   * is of the draft where it is.
+   * threads' drafts written on older revisions move to it where their lines are the same there, and
+   * the rest stay on the revision they were written on. Those written on that head while it was
+   * drawn from another start, as before its base branch changed, go to their lines as it's drawn
+   * now, where they still are. One Lo can't tell of yet is looked at again as the view changes, as
+   * once its local copy has the head. One on its way to GitHub stays too: its send is of the draft
+   * where it is.
    */
   async headShown(id: string): Promise<void> {
     const head = this.#options.view(id)?.shown;
     const target = this.#targetOf(id);
-    const unchanged = this.#options.unchanged;
-    if (head === undefined || !target || !unchanged) return;
+    const { landing } = this.#options;
+    if (head === undefined || !target || !landing) return;
     const { login, pull } = target;
+    const details = await this.#detailsOf(target);
+    // It's told of again once GitHub has said.
+    if (!details) return;
+    const to = { head, base: details.baseRefOid };
+    const now = landing.oldSide(id, head) ?? null;
     // Each account's drafts move, as once the view acts as another.
-    const shown = `${login.toLowerCase()}|${head}`;
+    const shown = [login.toLowerCase(), head, JSON.stringify(now)].join('|');
     if (this.#shown.get(id) === shown) return;
     this.#shown.set(id, shown);
     const same = new Set<string>();
-    for (const kept of this.#options.drafts.of(login, pull)) {
+    const renumbered: DraftMove[] = [];
+    for (const { place, sent, old } of this.#options.drafts.of(login, pull)) {
       // A reply or an edit is wherever its thread is.
-      if (kept.place.kind !== 'thread') continue;
-      const { commit, path } = kept.place;
-      if (commit === head || kept.sent !== null || this.#onItsWay(target, kept.place)) continue;
-      const moves = await unchanged(id, commit, head, path).catch(() => false);
-      if (moves) same.add(`${commit}|${path}`);
+      if (place.kind !== 'thread') continue;
+      if (sent !== null || this.#onItsWay(target, place)) continue;
+      let moves: boolean | undefined;
+      if (place.commit !== head) {
+        moves = await this.#same(id, place, old, to);
+        if (moves === true) same.add(placeJson(place));
+      } else if (onOldSide(place) && now) {
+        const found = await this.#numbered(id, place, old, now);
+        if (typeof found === 'object') renumbered.push({ from: place, to: found });
+        moves = found !== undefined;
+      } else continue;
+      if (moves === undefined && this.#shown.get(id) === shown) this.#shown.delete(id);
     }
-    if (same.size === 0 || this.#stopped) return;
-    const moved = this.#options.drafts.moveToLatest(login, pull, head, id, (place, nth) => {
-      const row = rowPlace(place, nth);
+    if (this.#stopped) return;
+    if (now && renumbered.length > 0) {
       // Sent while its file was looked at.
-      if (!row || this.#onItsWay(target, row)) return undefined;
-      return same.has(`${place.commit}|${place.path}`) ? { ...place, commit: head } : undefined;
-    });
+      const still = renumbered.filter(({ from }) => !this.#onItsWay(target, from));
+      const moved = this.#options.drafts.renumber(login, pull, still, now, id);
+      if (moved.length > 0) this.#changed(target, moved);
+    }
+    if (same.size === 0) return;
+    const moved = this.#options.drafts.moveToLatest(
+      login,
+      pull,
+      head,
+      id,
+      (place, nth) => {
+        const row = rowPlace(place, nth);
+        // Sent while its file was looked at.
+        if (!row || this.#onItsWay(target, row)) return undefined;
+        return same.has(placeJson(row)) ? { ...place, commit: head } : undefined;
+      },
+      landing.oldSide(id, head),
+    );
     if (moved) this.#changed(target);
+  }
+
+  /**
+   * Where the draft at `place`, numbered in `old`, is as view `id` numbers its revision now, in
+   * `now`: {@link Landing.renumbered}. One an earlier Lo kept, which doesn't say, is on the lines
+   * it's shown on.
+   */
+  async #numbered(
+    id: string,
+    place: ThreadPlaceRow,
+    old: OldSide | null,
+    now: OldSide,
+  ): Promise<ThreadPlaceRow | 'gone' | undefined> {
+    if (!old || (old.at === null && old.base === null)) return place;
+    try {
+      return await this.#options.landing?.renumbered(id, place, old, now);
+    } catch (error) {
+      this.#options.log(`looking where a draft's lines are now: ${describe(error)}`);
+      return undefined;
+    }
   }
 
   /** Whether the draft at `place` is being sent, or waits its turn to be. */
@@ -768,14 +826,38 @@ export class Writer {
   }
 
   /**
-   * The revision a new thread at `place`, written in view `id`, goes on: where it was written, or
-   * `head`, the pull request's latest, once the view shows that with its file the same there, as when
-   * the reader loads a newer push while the comment waits its turn.
+   * The revision a new thread at `place`, written in view `id` with its old side numbered in `old`,
+   * goes on: where it was written, or `latest`'s head, the pull request's, once the view shows that
+   * with its lines the same there, as when the reader loads a newer push while the comment waits its
+   * turn. Nothing where it could end up on other lines than the reader wrote it on, or Lo can't tell.
    */
-  async #goesOn(id: string, { commit, path }: ThreadPlaceRow, head: string): Promise<string> {
-    if (commit === head || this.#options.view(id)?.shown !== head) return commit;
-    const same = await this.#options.unchanged?.(id, commit, head, path).catch(() => false);
-    return same === true ? head : commit;
+  async #goesOn(
+    id: string,
+    place: ThreadPlaceRow,
+    old: OldSide | null,
+    latest: Destination,
+  ): Promise<string | undefined> {
+    const { commit } = place;
+    if (!this.#options.landing) return commit;
+    const { head, base } = latest;
+    const loaded = commit !== head && this.#options.view(id)?.shown === head;
+    if (loaded && (await this.#same(id, place, old, latest)) === true) return head;
+    return (await this.#same(id, place, old, { head: commit, base })) === true ? commit : undefined;
+  }
+
+  /** {@link Landing.same}: no, where it couldn't be looked at. */
+  async #same(
+    id: string,
+    place: ThreadPlaceRow,
+    old: OldSide | null,
+    to: Destination,
+  ): Promise<boolean | undefined> {
+    try {
+      return await this.#options.landing?.same(id, place, old, to);
+    } catch (error) {
+      this.#options.log(`looking whether a comment's lines moved: ${describe(error)}`);
+      return false;
+    }
   }
 
   /** Forgets every draft of `login`, as the account is removed. */
@@ -826,11 +908,12 @@ export class Writer {
     this.#sending.set(key, 'sending');
     this.#changed(target);
     const poller = await this.#options.poller(login);
+    const read = place.kind === 'conversation' ? undefined : await this.#reviewRead(poller, target);
+    // As GitHub last said, which may be while the review was read.
     const details = (await this.#detailsOf(target)) ?? (await known);
     if (place.kind === 'conversation') {
       return this.#sendOnPull(target, key, place, text, poller, details);
     }
-    const read = await this.#reviewRead(poller, target);
     if (!details) {
       this.#settled(target, key, null);
       const message = 'Reading pull request…';
@@ -840,7 +923,21 @@ export class Writer {
     const head = details.headRefOid;
     if (place.kind === 'edit') throw new Error('An edit is sent with `edit`.');
     // A reply has no lines, so it goes from any revision.
-    const on = place.kind === 'thread' ? await this.#goesOn(id, place, head) : head;
+    const old = this.#options.drafts.get(login, pull, place)?.old ?? null;
+    const on =
+      place.kind === 'thread'
+        ? await this.#goesOn(id, place, old, { head, base: details.baseRefOid })
+        : head;
+    if (on === undefined) {
+      let refusal: SendRefusal = { kind: 'notLatest', head };
+      if (place.kind === 'thread' && place.commit === head) {
+        const now = { at: null, base: details.baseRefOid };
+        const gone = (await this.#numbered(id, place, old, now)) === 'gone';
+        refusal = { kind: 'baseChanged', gone };
+      }
+      this.#settled(target, key, null);
+      return { kind: 'refused', refusal };
+    }
     if (
       place.kind === 'reply' &&
       threadsOf(poller, pull)?.get(place.thread)?.viewerCanReply === false
@@ -1513,12 +1610,13 @@ export class Writer {
   /**
    * View `id`'s pull request, and the account `as`, which wrote a draft on it, its tab open or
    * closed since: the one it acts as, or one it did, as before its repository's account was switched.
+   * Refused for good for any other, as one removed since, whose drafts went with it.
    */
   wrote(id: string, as: string): Written {
     const written = this.#options.written(id, as);
     if (written) return written;
-    this.#writing(id);
-    throw new IpcError('refused', `This tab never acted as ${as}.`);
+    if (this.#options.view(id)) this.#writing(id);
+    throw new IpcError('refused', `This tab doesn’t act as ${as}.`);
   }
 
   /**
@@ -1562,12 +1660,15 @@ export class Writer {
     };
   }
 
-  /** Tells every view of `target`'s account on its pull request what its drafts are now. */
-  #changed(target: Target): void {
+  /**
+   * Tells every view of `target`'s account on its pull request what its drafts are now, and which of
+   * them just `moved` to where their lines are.
+   */
+  #changed(target: Target, moved?: DraftMove[]): void {
     for (const id of this.#views) {
       const other = this.#targetOf(id);
       if (other && sameLogin(other.login, target.login) && other.pull.equals(target.pull)) {
-        this.#publish(id);
+        this.#publish(id, moved);
       }
     }
   }
@@ -1633,10 +1734,10 @@ export class Writer {
     }
   }
 
-  #publish(id: string): void {
+  #publish(id: string, moved?: DraftMove[]): void {
     if (this.#stopped) return;
     try {
-      this.#options.publish(this.draftsOf(id));
+      this.#options.publish({ ...this.draftsOf(id), ...(moved ? { moved } : {}) });
     } catch (error) {
       this.#options.log(`sending the drafts: ${describe(error)}`);
     }

@@ -48,7 +48,7 @@ function view(change: Partial<ComparisonView> = {}): ComparisonView {
       }),
       revision('5', 5, { pushedAt: { kind: 'exact', at: NOW - 40 * MINUTE } }),
     ],
-    base: { branch: 'main', tip: head('b') },
+    base: { branch: 'main', commit: head('b') },
     markers: { review: head('2'), lastSeen: head('4') },
     shown: head('5'),
     comparison: { from: head('4'), to: head('5') },

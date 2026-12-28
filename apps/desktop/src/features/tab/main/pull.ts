@@ -640,6 +640,8 @@ export class PullTab {
       stackSize: this.#stackSize,
       shown: this.#started ? this.#shown : undefined,
       latest: this.#latest,
+      // GitHub's, once it has said: one Lo saved may be another by now.
+      base: this.#usingSaved ? undefined : this.#base?.sha,
       provisional: this.#provisional,
       ...(this.#usingSaved ? { saved: true } : {}),
       local: this.#localState(),

@@ -28,7 +28,7 @@ function revisions(overrides: Partial<ComparisonView> = {}): ComparisonView {
     id: 'tab',
     status: 'ready',
     revisions: [revision(FIRST, 1), revision(SECOND, 2), revision(HEAD, 3)],
-    base: { branch: 'main', tip: null },
+    base: { branch: 'main', commit: null },
     markers: { review: null, lastSeen: null },
     shown: HEAD,
     comparison: null,

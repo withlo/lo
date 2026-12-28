@@ -259,7 +259,7 @@ export class RevisionsTab {
       status: this.#status,
       revisions: revisions ? this.#rows(revisions, history) : [],
       base: history
-        ? { branch: history.baseBranch, tip: local?.kind === 'ready' ? local.base : null }
+        ? { branch: history.baseBranch, commit: local?.kind === 'ready' ? local.base : null }
         : null,
       markers: {
         review: review !== undefined && revisions?.find(review) ? review : null,

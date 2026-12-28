@@ -371,17 +371,18 @@ export function useBeside(tab: string): boolean {
 /**
  * Shows the view pull request's tab `tab` opens on in place of the one Settings names, when that one
  * has nothing to show: the timeline, where the description is first, as Overview does for a pull
- * request with no overview. Says whether the tab has it. `asOpens` says the tab does so by itself
+ * request with no overview, unless `view` names another. Says whether the tab has it. `asOpens`
+ * says the tab does so by itself
  * as it opens, not for something the reader did: before its wait shows (`LOADING_DELAY_MS`), the
  * header's view switch then goes there at once, as if the tab had opened there, since the reader
  * has seen nothing to follow. Later, and for the reader, its thumb slides there.
  */
-export function showInstead(tab: string, asOpens = false): boolean {
-  if (!middleIds.ids.includes(INSTEAD)) return false;
-  if (asOpens && !viewsShown(tab).includes(INSTEAD) && (waitedFor(tab) ?? 0) < LOADING_DELAY_MS) {
-    wentAtOnce.set(tab, INSTEAD);
+export function showInstead(tab: string, asOpens = false, view = INSTEAD): boolean {
+  if (!middleIds.ids.includes(view)) return false;
+  if (asOpens && !viewsShown(tab).includes(view) && (waitedFor(tab) ?? 0) < LOADING_DELAY_MS) {
+    wentAtOnce.set(tab, view);
   }
-  return showMiddle(tab, INSTEAD);
+  return showMiddle(tab, view);
 }
 
 /** Whether the view {@link showInstead} shows, the timeline, is on screen in tab `tab`. */

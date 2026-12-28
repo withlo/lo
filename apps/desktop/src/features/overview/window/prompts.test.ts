@@ -210,7 +210,7 @@ describe('a prompt', () => {
   });
 
   it('isn’t offered for an overview Lo is reading, checking, can’t read, or reads in no format it knows', () => {
-    expect(promptFor(tab, { kind: 'reading' })).toBeUndefined();
+    expect(promptFor(tab, { kind: 'reading', coming: false })).toBeUndefined();
     const commit = commitOf(new Uint8Array());
     expect(promptFor(tab, { kind: 'checking', commit })).toBeUndefined();
     expect(promptFor(tab, { kind: 'newer', commit, format: 2 })).toBeUndefined();

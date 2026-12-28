@@ -48,6 +48,7 @@ test('a draft is saved as typed, comes back restored, and blank text removes it'
       sentAt: null,
       base: null,
       home: null,
+      old: null,
     },
   ]);
   const again = new DraftStore(db);
@@ -134,6 +135,34 @@ test('drafts on an older revision move to the newer one where their file is the 
       [placeJson(on(R2, 'same.ts')), 'On the file'],
     ].toSorted(([a], [b]) => (a! < b! ? -1 : 1)),
   );
+});
+
+test('a draft keeps what its old side was numbered in as it was started, through a restart', () => {
+  const db = database();
+  const store = new DraftStore(db);
+  const place: ThreadPlaceRow = {
+    kind: 'thread',
+    commit: R1,
+    path: 'a.ts',
+    lines: { start: null, end: { side: 'LEFT', number: 4 } },
+  };
+  const [then, now] = [
+    { at: 'c'.repeat(40), base: null },
+    { at: 'd'.repeat(40), base: 'e'.repeat(40) },
+  ];
+  store.save('rozed-bot', PULL, place, 'Why', null, then);
+  store.save('rozed-bot', PULL, place, 'Why?', null, now);
+  const kept = () => new DraftStore(db).get('rozed-bot', PULL, place)?.old;
+  expect(kept()).toEqual(then);
+  store.renumber('rozed-bot', PULL, [{ from: place, to: place }], now, 't1');
+  expect(kept()).toEqual(now);
+  expect(store.get('rozed-bot', PULL, place)?.text).toBe('Why?');
+  store.markSent('rozed-bot', PULL, place, 'T_1');
+  expect(store.renumber('rozed-bot', PULL, [{ from: place, to: place }], then, 't1')).toEqual([]);
+  expect(kept()).toEqual(now);
+  // One this version can't read is none.
+  db.prepare('UPDATE comments_drafts SET old_side = ?').run('{"at":4}');
+  expect(kept()).toBeNull();
 });
 
 test('comments at one place, each written while the last was sent, are drafts of their own', () => {
