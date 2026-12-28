@@ -61,6 +61,7 @@ function tabsOf(service: TabService): FinderTab[] {
           local.from?.commit === compareFrom &&
           local.from?.missing === true,
         start: info.start,
+        below: info.below,
         run: info.run !== undefined,
       },
     ];
@@ -178,7 +179,7 @@ export default defineFeature(contract, {
           if (finder === found) keepLayers(service, state);
         });
       },
-      compareFrom: (id, commit) => service.compareFrom(id, commit),
+      compareFrom: (id, commit, below) => service.compareFrom(id, commit, below),
       // Both of the tree's offers are the offer of GitHub stacks, which one setting turns off.
       offers: (notice, repo, numbers) =>
         on[notice === 'start' ? 'start' : 'convert'] === true && !kept.has(notice, repo, numbers),

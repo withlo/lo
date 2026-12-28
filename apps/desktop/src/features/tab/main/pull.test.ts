@@ -819,6 +819,50 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     tab.close();
   });
 
+  it.each([
+    ['the same head', APP_PULL.head],
+    ['a head pushed since', APP_PULL.firstHead],
+  ])(
+    'starts where it did though GitHub answers before anything Lo saved, with %s, and its stack last',
+    async (_what, head) => {
+      // As after an update of Lo, which keeps none of what GitHub said before.
+      const { git } = await saved(false);
+      const starts = startsKept({
+        head,
+        base: { branch: 'app/base', sha: APP_PULL.firstBase },
+        from: LAYER_BELOW,
+        below: 'app/below',
+      });
+      const { github } = replayGithub('app_e2e');
+      const opened = { github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e', starts };
+      const { tab, sent } = tabFor(opened);
+      takesStarts(tab, sent);
+      tab.show();
+      await expect
+        .poll(() => sent.local, { timeout: 40_000 })
+        .toMatchObject({ kind: 'ready', head: APP_PULL.head, mergeBase: LAYER_BELOW });
+      expect(tab.info()).toMatchObject({
+        base: APP_PULL.base,
+        compareFrom: LAYER_BELOW,
+        below: 'app/below',
+      });
+      tab.drawn(APP_PULL.head);
+
+      tab.compareFrom(LAYER_BELOW, 'app/below');
+      await expect.poll(() => tab.info().start, { timeout: 40_000 }).toBeUndefined();
+      expect(startsIn(sent)).toEqual([LAYER_BELOW]);
+      await expect
+        .poll(() => starts.last())
+        .toMatchObject({
+          head: APP_PULL.head,
+          base: { sha: APP_PULL.base },
+          from: LAYER_BELOW,
+          below: 'app/below',
+        });
+      tab.close();
+    },
+  );
+
   it('starts at its saved base where its account last had another head on screen', async () => {
     const starts = startsKept({
       head: APP_PULL.firstHead,

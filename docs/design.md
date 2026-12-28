@@ -436,7 +436,10 @@ has its row, the one layer, and why there are no others.
 - **A layer read before** starts where it did when you last had it on screen. Once GitHub has said
   which base it's on, where the layer starts is worked out again with that, as if nothing were
   drawn, and the diff changes once, for both. Until Lo knows the stack as GitHub has it now, reading
-  the repo's open PRs again if it must, the diff stays as it is.
+  the repo's open PRs again if it must, the diff stays as it is, whichever answers first. Where the
+  PRs listed no longer have the layer below, Lo looks up what merged from its branch before the diff
+  changes, so a layer never opens on the changes of one squash-merged a while ago. A newer push
+  starts where the head before it did until the stack says otherwise.
 - **Found late.** When Lo knows the stack before the diff is drawn, the diff starts at the right
   place. When it learns where a layer starts only after the diff is on screen, the diff stays as it
   is, and a banner offers the change: "#4821's diff includes #4819's changes" with "Show only

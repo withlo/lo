@@ -28,6 +28,10 @@ export interface StartView {
   readonly state?: PullState | undefined;
   /** How its diff's start stands while it's where Lo saved it was. */
   readonly start?: PullTabInfo['start'];
+  /** The head branch of the layer below it, as far as where its diff starts says. */
+  readonly below?: string | undefined;
+  /** Whether the pull requests merged from that branch have been looked up. */
+  readonly looked?: boolean | undefined;
 }
 
 /** A repository's stacks, and what they were found among. */
@@ -56,16 +60,18 @@ export interface StartPlan {
   readonly note: Note | undefined;
   /** Whether where it starts waits for the open pull requests to be listed again. */
   readonly stale?: boolean | undefined;
+  /** Whether where it starts waits for the pull requests merged from its `below` to be looked up. */
+  readonly look?: boolean | undefined;
 }
 
 /**
  * Where the diff of `view` starts, from `forest`, its repository's stacks: `@lo/stacks`' `layerStart`
  * for its head, when that's the head on screen, so the start is never another head's. While the
- * diff isn't drawn the start is set; once it's drawn a different one is offered. A start that
- * isn't known for the head on screen, as when the open pull requests were listed before a push, is
- * taken back while nothing is drawn, and else left. `kept` is the start set last, which names the
- * layer it was set for. A diff that starts where Lo saved it did goes on doing so, drawn or not,
- * until it starts anew.
+ * diff isn't drawn the start is set; once it's drawn a different one is offered. While that isn't
+ * known for the head on screen, as when the open pull requests were listed before a push, the diff
+ * starts where it did, drawn or not: not knowing the stack is no reason to move it. `kept` is the
+ * start set last, which names the layer it was set for. A diff that starts where Lo saved it did
+ * goes on doing so, drawn or not, until it starts anew.
  */
 export function planStart(
   view: StartView,
@@ -79,13 +85,12 @@ export function planStart(
     return view.drawn || view.compareFrom !== undefined ? none : { ...none, set: known };
   }
   if (view.start) return { ...none, ...startAnew(view, view.start, start, forest) };
-  if (!forest || !start) {
-    return !view.drawn && view.compareFrom !== undefined ? { ...none, set: null } : none;
-  }
+  if (!forest || !start) return none;
   const commit = start.kind === 'baseBranch' ? undefined : start.commit;
   if (startsThere(view, start)) {
     return view.missing ? { ...none, note: missingNote(start) } : none;
   }
+  if (lostBelow(view, start, forest)) return { ...none, look: true };
   if (!view.drawn) return { ...none, set: commit ?? null };
   return { ...none, offer: offerOf(view, start, kept, forest.prs) };
 }
@@ -100,22 +105,51 @@ function startsThere({ compareFrom }: StartView, start: LayerStart): boolean {
 }
 
 /**
+ * Whether the stack has `view` start at its base branch only because nothing says what came of the
+ * layer below it: the pull requests listed hold none from its branch, as only the last few merged
+ * are, and those merged from it haven't been looked up. A squash-merged one's changes would show as
+ * the layer's own.
+ */
+function lostBelow(
+  { below, looked, compareFrom }: StartView,
+  start: LayerStart | undefined,
+  { prs }: StartForest,
+): boolean {
+  if (below === undefined || looked) return false;
+  if (start && start.kind !== 'baseBranch') return false;
+  // On that branch itself, or at the commit its diff starts from, it starts where it did.
+  if (start && (start.branch === below || start.tip === compareFrom)) return false;
+  return !prs.some(({ headRef }) => headRef === below);
+}
+
+/** The head branch of the layer below that `start` leaves the changes of out, as `prs` name it. */
+export function branchBelow(
+  start: LayerStart | undefined,
+  prs: readonly PullRequest[],
+): string | undefined {
+  if (!start || start.kind === 'baseBranch') return undefined;
+  const number = start.kind === 'sharedCommits' ? start.below : start.merged;
+  return prs.find((pr) => pr.number === number)?.headRef;
+}
+
+/**
  * Where a diff drawn from what Lo saved starts anew, now GitHub has said at `at` that `view`'s head
  * is on `base`: where its stack has it `start`, whatever is drawn, once the stack is known with it
- * there. Until then it goes on starting where it did.
+ * there, and what came of the layer it sat on. Until then it goes on starting where it did.
  */
 function startAnew(
   view: StartView,
   { base, at }: { readonly base: string; readonly at: number },
   start: LayerStart | undefined,
   forest: StartForest | undefined,
-): Pick<StartPlan, 'set' | 'stale'> {
+): Pick<StartPlan, 'set' | 'stale' | 'look'> {
   const left: Pick<StartPlan, 'set'> = { set: view.compareFrom ?? null };
   // One that merged or closed is in no list, and its layers below have nothing more to say.
   if (view.state === 'merged' || view.state === 'closed') return left;
   if (!forest) return { set: undefined };
   const listed = openPullRequest(forest.list, view.number);
   if (listed?.headRefOid === view.head && listed?.baseRefName === base) {
+    if (lostBelow(view, start, forest)) return { set: undefined, look: true };
     if (start && startsThere(view, start)) return left;
     return { set: start === undefined || start.kind === 'baseBranch' ? null : start.commit };
   }

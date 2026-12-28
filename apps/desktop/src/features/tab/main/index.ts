@@ -200,8 +200,8 @@ export default defineFeature(contract, {
         };
       },
       // Checked too: the commit comes from GitHub.
-      compareFrom: (id, commit) =>
-        watcher?.compareFrom(id, commit === undefined ? undefined : oid.parse(commit)),
+      compareFrom: (id, commit, below) =>
+        watcher?.compareFrom(id, commit === undefined ? undefined : oid.parse(commit), below),
       clone: (id) => watcher?.clone(id),
       drawn: (id, head) => watcher?.drawn(id, head),
       stay: (id, head) => watcher?.stay(id, head),
