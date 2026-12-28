@@ -198,8 +198,8 @@ mark isn't an icon.
 - A control whose face doesn't say what it is, such as an icon button, names itself and its key in a
   tooltip: `hint` and `hintKeys` on `Button`, or `Tooltip` around anything else. A tooltip shows
   after 500 ms, or at once when another was just showing (one `TooltipGroup` goes around the window,
-  in `Window.tsx`). It never carries an error, a state or anything that's the only place to learn
-  something, but where a link goes (see [Comments](#comments)) and exactly when "3 d ago" was
+  in `window/root.tsx`). It never carries an error, a state or anything that's the only place to
+  learn something, but where a link goes (see [Comments](#comments)) and exactly when "3 d ago" was
   (`Time`). Focus shows one only where a key moved it there, as `Tab` does: a control that Lo gave
   focus, as a trigger has it when its popover closes, shows its hint under the pointer alone.
 - **A tooltip says more than its control.** A control whose words are all its tooltip would say,
@@ -752,10 +752,12 @@ that floats.
   `<CopyStatus said={said} />` is the live region beside it.
 - **`CopyRoute`** gives everything inside it the window's way to copy. The window is refused every
   permission, so it can't use the browser's clipboard: it copies through main's `tab.copy`, and one
-  `CopyRoute` around the window (`Window.tsx`) says so. `Problem`'s Copy goes through it, and a
-  feature's `CopyButton` does too, with `const copy = useCopy()` and
+  `CopyRoute` around the window (`Shared`, in `window/root.tsx`) says so. `Problem`'s Copy goes
+  through it, and a feature's `CopyButton` does too, with `const copy = useCopy()` and
   `<CopyButton onCopy={() => copy(text)} />`. Without a `CopyRoute`, as in a test that draws a piece
-  alone, copying rejects and the button reads "Couldn’t copy".
+  alone, copying rejects and the button reads "Couldn’t copy". One React root shares nothing with
+  another, so a feature that draws in an element of a code view's makes its root with `rootIn`,
+  which puts the same around it.
 - **`Banner`** is a full-width message under the PR header about the whole tab. A banner reports a
   change to this pull request. Offers, set-up and standing states go on the control they belong to.
   It's one line: a `title`, an `action` and Dismiss. The tab shows one at a time, the most urgent
@@ -1224,6 +1226,21 @@ to GitHub's octicons: Note (`info`) in `lo-info`, Tip (`lightbulb`) in `lo-succe
 (`message-square-exclamation-point`) in `lo-important`, Warning (`triangle-exclamation-point`) in
 `lo-warning`, and Caution (`octagon-exclamation-point`) in `lo-danger`. The Markdown renderer draws
 them.
+
+**Code in a comment is colored as GitHub colors it,** in the `lo-syn-*` tokens. Only GitHub's
+rendering says the colors, so the code comes first, at its final size, and never waits for them:
+they come in place, and move nothing. A `diff` block's changed lines have the diff's tints, across
+the block, on the code's own ground, and what Git writes about them is in `lo-fg-muted`. Past 4,000
+lines of diffs in one comment, the rest are plain. Copy shows at a block's corner under the pointer
+and for focus in it, over the code, which keeps its room. Copy takes the code as it's written, so a
+character nobody sees shows in it as a mark, as in a name (`ShownText`). A permalink to code shows
+the code, as GitHub does: under a head with a link by its file's name, then its lines and commit,
+"lines 12–14 · 0123abc", and with its lines' numbers beside it. Where the name doesn't fit, its
+folders are cut, never the file's own, and the link's tooltip has the whole path. Where the diff has
+those lines, at the commit it's at, the link goes there, and its tooltip says so: "Shows lines 12–14
+of src/wrap.ts in the diff". Any other goes to GitHub. The head says only what the link's address
+does: no commit or line it doesn't name. The Markdown renderer draws them all (`Fence`), with the
+link an extension's `source` gives.
 
 **An image has its box from the first frame,** and the box doesn't change while it's on screen. It's
 the size the text gives, or else the one the image turned out the last time it was shown, which Lo

@@ -123,7 +123,49 @@ export interface Code {
   /** The language the writer named, when it's a plain name. Lo highlights it, or not. */
   language?: string;
   text: string;
+  /**
+   * What stretches of `text` are, as GitHub's highlighter says in its rendering of a post: three
+   * numbers for each, where it starts, where it ends and which of {@link CODE_TOKENS} it is, in
+   * order, none over another. What's between them is plain.
+   */
+  tokens?: number[];
+  /** Where it's from, when GitHub shows it in place of a link to it. */
+  from?: CodeSource;
 }
+
+/** The lines of a file that code in a post is, as a permalink to them says. */
+export interface CodeSource {
+  /** The file, as GitHub names it: its repository's name, then its path. */
+  file: string;
+  /** Their page on GitHub, always `http:` or `https:`, unless it's one Lo won't open. */
+  url?: string;
+  /** The first line's number, unless the page's address says another. */
+  line?: number;
+  /** The commit they're at, by its short ID, where the page's address says it too. */
+  commit?: string;
+}
+
+/** What a stretch of code can be, by the names of Lo's syntax tokens. */
+export const CODE_TOKENS = [
+  'attribute',
+  'comment',
+  'constant',
+  'emphasis',
+  'emphasis-strong',
+  'function',
+  'keyword',
+  'operator',
+  'punctuation',
+  'punctuation-list_marker',
+  'string',
+  'string-escape',
+  'string-regex',
+  'tag',
+  'title',
+  'type',
+] as const;
+
+export type CodeToken = (typeof CODE_TOKENS)[number];
 
 export interface Table<X extends Extension = Plain> {
   kind: 'table';
