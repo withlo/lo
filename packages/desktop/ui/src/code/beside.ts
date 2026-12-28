@@ -1482,7 +1482,7 @@ export class Beside {
     const { key, place, from, target } = where;
     const at: PopPlace = { ...place, key: this.#popKey(place) };
     const was = popBox.place;
-    this.#cursorStays = !this.#cursorOn(popBox.at);
+    const stays = !this.#cursorOn(popBox.at);
     const moved: PopBox = {
       ...popBox,
       key,
@@ -1494,12 +1494,16 @@ export class Beside {
       seen: this.#threadsAt(at),
     };
     this.#box = moved;
-    box.retarget(target);
-    // Its new last line stays shown while it's open, as its first did.
-    host.showLine(place);
-    host.keep(was.file);
-    pop.move(at);
-    this.#cursorStays = false;
+    this.#cursorStays = stays;
+    try {
+      box.retarget(target);
+      // Its new last line stays shown while it's open, as its first did.
+      host.showLine(place);
+      host.keep(was.file);
+      pop.move(at);
+    } finally {
+      this.#cursorStays = false;
+    }
     this.placeBox();
     host.marksChanged(new Set([was.file, place.file]), []);
     host.relight();
