@@ -1,7 +1,7 @@
 // The whole-file view in the app: Lo started on the replay server, as rozed-bot, opens
 // rozed-dev/e2e#80, and shows a file whole in the middle of the tab, in place of the diff: from the
 // diff with `gf`, at the cursor's line and in the version on its side; a file the pull request
-// leaves alone, from the tree; and any file from the file finder's `⌘⏎`. `⌃o` goes back to where it
+// leaves alone, from the tree; and any file from the file finder's `⌥⏎`. `⌃o` goes back to where it
 // was opened from, and `` ` `` steps between the diff and it. Nothing it draws breaks the window's
 // content security policy.
 
@@ -267,7 +267,7 @@ test('a file the pull request leaves alone opens whole from the tree, and Back r
   expect(refused).toEqual([]);
 });
 
-test('the finder’s ⌘⏎ opens any file whole, and ~ and ` step only through the views the header lists', async ({
+test('the finder’s ⌥⏎ opens any file whole, and ~ and ` step only through the views the header lists', async ({
   page,
 }) => {
   const refused = refusals(page);
@@ -278,7 +278,7 @@ test('the finder’s ⌘⏎ opens any file whole, and ~ and ` step only through 
   await expect(finder.getByRole('option').first()).toBeVisible();
   await page.keyboard.type('wrap');
   await expect(finder.getByRole('option').first()).toContainText('wrap.ts');
-  await page.keyboard.press(`${held}+Enter`);
+  await page.keyboard.press('Alt+Enter');
   await expect(finder).toBeHidden();
   await expect(code(page)).toContainText('export function wrap(text: string, width: number)');
   await expect(code(page).locator('.cm-content')).toBeFocused();

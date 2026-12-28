@@ -490,6 +490,7 @@ export default {
       id: DIFF_VIEW,
       order: 20,
       label: 'Diff',
+      command: 'diff.show',
       kind: 'code',
       render: ({ tab, shown }) => createElement(Diff, { tab, shown }),
     }),

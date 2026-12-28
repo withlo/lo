@@ -1,14 +1,14 @@
-// What changing the queue does in the window: `x` and `J` open the queue's dialog on the row the
-// keyboard is on, naming the change and the entry from the start, and ask main for a plan to
-// confirm; the dialog confirms its key, then shows the change at work, why it didn't go, or that
+// What changing the queue does in the window: `dd` and `J` open the queue's dialog on the row the
+// keyboard is on, or `dd` on the pull request whose merge panel is open, naming the change and the
+// entry from the start, and ask main for a plan to confirm; the dialog confirms its key, then shows the change at work, why it didn't go, or that
 // GitHub's answer was lost, with "Check again", which only looks. It closes once the change went,
 // and a toast says so. The window never sends a change itself. A question that no longer stands
 // says why in the dialog, or is asked again where the change can be planned afresh, as main reads
 // the queue. `a` turns auto-merge off at once for a pull request waiting to join, its row's button
 // at work meanwhile; for one that left the queue, it opens its tab, and asks there, through the
 // merge panel's own confirmation. What didn't go once the dialog was closed, and auto-merge that
-// didn't go off, shows under its row, with what can be done about it. What didn't go as Lo last quit,
-// a toast says as it starts again.
+// didn't go off, shows under its row, with what can be done about it; with no row left to show it, or
+// for what didn't go as Lo last quit, as it starts again, a toast says it.
 
 import { runControl, type NoTarget, type RowTarget } from '@lo/ui/commands';
 import { createStore } from 'zustand/vanilla';
@@ -16,9 +16,9 @@ import { createStore } from 'zustand/vanilla';
 import { announce, notify, withdraw } from '../../../window/commands/notices.tsx';
 import { explain } from '../../../window/explain.ts';
 import { signInAgain } from '../../accounts/window/shared.ts';
-import { askAutoMerge } from '../../merge/window/shared.ts';
+import { askAutoMerge, closePanel, queuedPull } from '../../merge/window/shared.ts';
 import type { QueueTab } from '../../tab/contract.ts';
-import { withoutBidi } from '../../tab/window/shared.ts';
+import { activeTab, withoutBidi } from '../../tab/window/shared.ts';
 import type {
   Acted,
   ActKind,
@@ -39,8 +39,11 @@ import { queueOf, queuesStore } from './store.ts';
  * asked for, the entry and where it stood, in which tab's queue, and as whom.
  */
 export interface Sketch {
-  /** The merge queue's tab. */
+  /** The merge queue's tab, or the pull request's own, asked from its merge panel. */
   readonly id: string;
+  /** Its repository's owner and name. */
+  readonly owner: string;
+  readonly repo: string;
   readonly branch: string;
   readonly login: string;
   readonly kind: ActKind;
@@ -162,6 +165,15 @@ function setProblem(problem: RowProblem): void {
   }));
 }
 
+/**
+ * Shows `problem`, with a change to pull request `on`, under its row; or, where its merge queue's tab
+ * has closed, or it was asked from the pull request's own, says it in a toast.
+ */
+function sayProblem(on: Pick<Sketch, 'owner' | 'repo'>, problem: RowProblem): void {
+  if (queueOf(problem.id) !== undefined) setProblem(problem);
+  else toast({ ...problem, ...on, unknown: problem.unknown === true }, problem.title);
+}
+
 function clearProblem(id: string, number: number): void {
   const key = problemKey(id, number);
   if (!acting.getState().problems.has(key)) return;
@@ -212,7 +224,7 @@ export function numbers(prs: readonly number[]): string {
   return named.length === 0 ? last : `${named.join(', ')} and ${last}`;
 }
 
-/** What `x` or `J` asks, as the dialog's title: "Remove #264 from merge queue?". */
+/** What `dd` or `J` asks, as the dialog's title: "Remove #264 from merge queue?". */
 export function confirmTitle(plan: Pick<ActPlan, 'kind' | 'number'>): string {
   switch (plan.kind) {
     case 'remove':
@@ -402,7 +414,7 @@ function rowAt(target: RowTarget):
   return { id: tab.id, tab, branch: tab.branch, login: tab.login, row, read };
 }
 
-/** Why `x` or `J`, as `asked`, can't act on `row` of a queue Lo read as `read`, or `true`. */
+/** Why `dd` or `J`, as `asked`, can't act on `row` of a queue Lo read as `read`, or `true`. */
 export function actOn(asked: ActKind, row: Row, read: QueueRead | undefined): true | string {
   if (row.kind === 'waiting') return `#${row.number} is waiting to join`;
   if (row.kind === 'left') return `#${row.number} left the queue`;
@@ -423,13 +435,24 @@ export function atFront(read: QueueRead | undefined, number: number): boolean {
 }
 
 /** What's at work on pull request `number` of `tab`'s queue, as a dimmed control's reason, if anything. */
-function atWork(tab: QueueTab, number: number): string | undefined {
+function atWork(tab: Pick<QueueTab, 'owner' | 'repo'>, number: number): string | undefined {
   const working = acting.getState().working.get(workKey(tab.owner, tab.repo, number));
   return working === undefined ? undefined : workingWord(working);
 }
 
-/** Why `x` or `J` can't act on the row `target` names, as `asked`, or `true`. */
-export function canAct(asked: ActKind, target: RowTarget): true | string {
+/** Why `dd` can't take the pull request on screen out of its merge queue, or `true`. */
+function canLeave(): true | string {
+  if (activeTab()?.kind === 'queue') return 'No pull request to remove';
+  const pull = queuedPull();
+  return typeof pull === 'string' ? pull : (atWork(pull.tab, pull.tab.number) ?? true);
+}
+
+/**
+ * Why `dd` or `J` can't act on the row `target` names, as `asked`, or, with none, `dd` on the pull
+ * request on screen, or `true`.
+ */
+export function canAct(asked: ActKind, target: RowTarget | NoTarget): true | string {
+  if (target.kind === 'none') return canLeave();
   const at = rowAt(target);
   if (typeof at === 'string') return at;
   return atWork(at.tab, at.row.number) ?? actOn(asked, at.row, at.read);
@@ -451,11 +474,13 @@ export function offersJump(target: RowTarget | NoTarget): boolean {
 
 /** The dialog's sketch of `asked` on the row `at` names. */
 function sketchOf(at: Exclude<ReturnType<typeof rowAt>, string>, asked: ActKind): Sketch {
-  const { id, branch, login, row, read } = at;
+  const { id, tab, branch, login, row, read } = at;
   const entry =
     read?.kind === 'queue' ? read.entries.find((each) => each.number === row.number) : undefined;
   return {
     id,
+    owner: tab.owner,
+    repo: tab.repo,
     branch,
     login,
     kind: asked,
@@ -466,9 +491,27 @@ function sketchOf(at: Exclude<ReturnType<typeof rowAt>, string>, asked: ActKind)
   };
 }
 
-/** `x` and `J`: opens the dialog on the row `target` names, and asks main for a plan to confirm. */
-export function act(asked: ActKind, target: RowTarget): void {
+/** `dd` in the merge panel: opens the dialog on the pull request on screen, in the panel's place. */
+function leaveQueue(): void {
+  const pull = queuedPull();
+  if (typeof pull === 'string') return;
+  const { tab, title, branch, login, position } = pull;
+  const { id, owner, repo, number } = tab;
+  closePanel(id);
+  const sketch = { id, owner, repo, branch, login, number, title, position };
+  planChange({ ...sketch, kind: 'remove', enqueuedAt: null }, undefined, undefined);
+}
+
+/**
+ * `dd` and `J`: opens the dialog on the row `target` names, or, with none, `dd` on the pull request on
+ * screen, and asks main for a plan to confirm.
+ */
+export function act(asked: ActKind, target: RowTarget | NoTarget): void {
   if (acting.getState().dialog !== undefined || canAct(asked, target) !== true) return;
+  if (target.kind === 'none') {
+    leaveQueue();
+    return;
+  }
   const at = rowAt(target);
   if (typeof at === 'string') return;
   clearProblem(at.id, at.row.number);
@@ -491,8 +534,10 @@ function sameEffect(one: ActPlan, other: ActPlan): boolean {
 function planChange(sketch: Sketch, again: ActPlan | undefined, note: string | undefined): void {
   const planning: QueueDialog = { sketch, step: { kind: 'planning', again, note } };
   setDialog(planning);
+  const { id, number, kind, branch } = sketch;
   main()
-    .plan({ id: sketch.id, number: sketch.number, kind: sketch.kind })
+    // A merge queue's tab has its branch; a pull request's own is told which queue it's asked about.
+    .plan({ id, number, kind, ...(queueOf(id) === undefined && { branch }) })
     .then((planned) => {
       if (acting.getState().dialog !== planning) {
         // Cancelled while it was planned.
@@ -623,9 +668,9 @@ function answered(sketch: Sketch, plan: ActPlan, acted: Acted): void {
         ended(sketch, plan, acted);
         return;
       }
-      if (acted.next === 'gone' || acted.next === 'ask') return;
+      if (acted.next === 'gone') return;
       const title = failedTitle(sketch.kind, sketch.number, acted.checking === true);
-      setProblem({ ...acted, title, id: sketch.id, number: plan.number, asked: plan.kind });
+      sayProblem(sketch, { ...acted, title, id: sketch.id, number: plan.number, asked: plan.kind });
       return;
     }
     case 'unknown': {
@@ -634,7 +679,7 @@ function answered(sketch: Sketch, plan: ActPlan, acted: Acted): void {
         setDialog({ sketch, step: { kind: 'unknown', plan, failure, looking: false } });
         return;
       }
-      setProblem({
+      sayProblem(sketch, {
         ...failure,
         id: sketch.id,
         number: plan.number,
@@ -846,6 +891,8 @@ function lookAgain(problem: RowProblem): void {
 function sketchOfProblem(problem: RowProblem, plan: ActPlan): Sketch {
   return {
     id: problem.id,
+    owner: plan.owner,
+    repo: plan.repo,
     branch: plan.branch,
     login: plan.login,
     kind: plan.kind,
@@ -1027,27 +1074,29 @@ function unsaidTitle({ kind, number, unknown }: Unsaid): string {
   return unknown ? unknownTitle(kind) : failedTitle(kind, number);
 }
 
+/** Says `title` in a toast, of a change that didn't go or may not have, with a way to its pull request. */
+function toast(change: Omit<Unsaid, 'kind'>, title: string): void {
+  const { owner, repo, number, unknown, details } = change;
+  const why = reasonOf(change) ?? '';
+  const onClick = () => {
+    withdraw(title, why);
+    tabs()
+      .open({ kind: 'pull', owner, repo, number })
+      .catch((error: unknown) => console.error(`Lo couldn’t open #${number}:`, error));
+  };
+  notify(title, why, {
+    tone: unknown ? 'warning' : 'danger',
+    details,
+    action: { label: `Open #${number}`, onClick },
+  });
+}
+
 /** Says what was pressed that didn't go, or isn't known to have, and no window heard, as Lo last quit. */
 export function sayUnsaid(): void {
   main()
     .unsaid({})
     .then((changes) => {
-      for (const change of changes) {
-        const { owner, repo, number, unknown, details } = change;
-        const title = unsaidTitle(change);
-        const why = reasonOf(change) ?? '';
-        const onClick = () => {
-          withdraw(title, why);
-          tabs()
-            .open({ kind: 'pull', owner, repo, number })
-            .catch((error: unknown) => console.error(`Lo couldn’t open #${number}:`, error));
-        };
-        notify(title, why, {
-          tone: unknown ? 'warning' : 'danger',
-          details,
-          action: { label: `Open #${number}`, onClick },
-        });
-      }
+      for (const change of changes) toast(change, unsaidTitle(change));
     })
     .catch((error: unknown) =>
       console.error('Lo couldn’t ask how the queue’s changes went:', error),

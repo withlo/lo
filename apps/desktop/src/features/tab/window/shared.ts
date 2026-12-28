@@ -167,6 +167,8 @@ export const left = defineSlot<{ tab: PullTab }>('tab.left');
 export interface MiddleSwitch {
   /** Its name in the switch, a word or two: "Diff". */
   readonly label?: string | undefined;
+  /** The command that shows it, whose key is in its segment's tooltip. */
+  readonly command?: string | undefined;
   /**
    * Which of two views side by side it is, with the code beside: a view to read, on the left, or
    * code, on the right. A view with neither isn't drawn beside another.

@@ -1,12 +1,16 @@
-// Changing a merge queue from its tab, in main: `x` takes an entry out, and `J` moves one to the
-// front, which GitHub lets only the repository's admins do. Each is planned from a read of the
-// queue no older than 40 s, read again first when the last one failed or is older, and kept under
-// a key for the reader to confirm; the window confirms the key and never sends the change itself.
+// Changing a merge queue from its tab, in main: `dd` takes an entry out, and `J` moves one to the
+// front, which GitHub lets only the repository's admins do. `dd` in a queued pull request's merge
+// panel takes that one out too (`./pulls.ts`). Each is planned from a read of the queue no older
+// than 40 s, read again first when the last one failed or is older, and from its entries' GitHub
+// stacks as the tab has them, so it's asked at once; and kept under a key for the reader to confirm.
+// The window confirms the key and never sends the change itself.
 // A plan runs once. As it's confirmed, main checks it again: the tab is still open on the same
 // branch, its account is there, GitHub can be reached and isn't holding writes, the entry is still
 // in the queue at the head the question named, the layers of its GitHub stack that leave with it
 // are still those named, no conversion to a GitHub stack runs on it, and no other merge write to
 // any of them is under way. When what the question named changed, it asks again; else it refuses.
+// The write reads the entry's stack itself, and is refused where it isn't the one the question named:
+// it's asked again then, from the stack as GitHub has it.
 //
 // Each change takes the turns of the pull requests it changes among merge writes, app-wide, which
 // the merge feature hands out (`merge.writes`), so it never races a merge, an auto-merge change or
@@ -39,7 +43,6 @@ import {
   type AutoMergeState,
   type Dequeued,
   type GithubClient,
-  type GithubStack,
   type Jumped,
   type MergeRefusal,
   type PollStatus,
@@ -91,11 +94,14 @@ export interface ActPoller {
 }
 
 /** What changing the queue uses of a merge queue's tab's reads. */
-export type ActWatch = Pick<QueueWatch, 'branch' | 'away' | 'fresh' | 'freshWaiting'>;
+export type ActWatch = Pick<QueueWatch, 'branch' | 'away' | 'fresh' | 'freshWaiting' | 'layers'>;
+
+/** What a change needs of the tab it's asked from: a merge queue's, or a queued pull request's own. */
+export type ActTab = Pick<QueueTab, 'id' | 'owner' | 'repo' | 'login'>;
 
 export interface QueueActsOptions {
-  /** Merge queue tab `id`, while it's open, with its reads. */
-  readonly tab: (id: string) => { readonly tab: QueueTab; readonly watch: ActWatch } | undefined;
+  /** Tab `id`, while it's open, with the reads of its merge queue. */
+  readonly tab: (id: string) => { readonly tab: ActTab; readonly watch: ActWatch } | undefined;
   /** An account's poller. Throws for an account Lo doesn't have. */
   readonly poller: (login: string) => Promise<ActPoller>;
   /** The turns of merge writes to pull requests, app-wide. */
@@ -197,6 +203,13 @@ function unread(text: string, checking = false): ActWhy {
   return { why: '', details: text, ...(checking && { checking }) };
 }
 
+/** Why the write refuses a change whose entry's GitHub stack isn't the one it was asked with. */
+const RESTACKED: ReadonlySet<MergeRefusal['refusal']> = new Set([
+  'stacked',
+  'stackChanged',
+  'unnamedAbove',
+]);
+
 /** Why a change no longer stands, with nothing said: the reader can't see the question any more. */
 const UNSEEN: ActWhy = { why: '', next: 'gone' };
 
@@ -268,6 +281,11 @@ export class QueueActs {
   readonly #checking = new Map<string, AbortController>();
   /** When the last change from each tab ended, by its id: what it acts on next is read after then. */
   readonly #ended = new Map<string, number>();
+  /**
+   * When GitHub last had another stack for an entry than the one a change was asked with, by the tab's
+   * id: the stacks a change is planned with are read after then.
+   */
+  readonly #restacked = new Map<string, number>();
   readonly #unsettled = new Set<Unsettled>();
   /** The changes pressed that haven't ended, by key. */
   readonly #pressing = new Set<string>();
@@ -377,12 +395,7 @@ export class QueueActs {
   }
 
   /** Turns off auto-merge as {@link QueueActs.autoMergeOff} says, once `going` says it's going. */
-  async #turnOff(
-    tab: QueueTab,
-    watch: ActWatch,
-    number: number,
-    going: () => void,
-  ): Promise<Acted> {
+  async #turnOff(tab: ActTab, watch: ActWatch, number: number, going: () => void): Promise<Acted> {
     const { id } = tab;
     const branch = watch.branch;
     if (watch.away !== undefined) return refused(signedOut(tab.login));
@@ -588,6 +601,10 @@ export class QueueActs {
     }
     const off = offWhy(poller, tab.login);
     if (off !== undefined) return off;
+    const repo = new RepoRef(tab.owner, tab.repo);
+    // Read beside the queue where it's read at all; what it failed with is said below.
+    const stacked = this.#layersOf(watch, poller, repo, number, this.#restacked.get(id));
+    stacked.catch(() => undefined);
     const view = await watch.fresh(ACT_WITHIN, this.#ended.get(id));
     if (typeof view === 'string') return unread(view, true);
     const entry = entryIn(view, number);
@@ -597,19 +614,12 @@ export class QueueActs {
     if (kind === 'jump' && entry.position <= 1) return atFront(number);
     // Its head as GitHub listed it, cut short: it's checked as it's read again.
     if (!isFullSha(pull.head)) return { why: '', checking: true };
-    const repo = new RepoRef(tab.owner, tab.repo);
-    // Its GitHub stack as GitHub has it now, which decides what leaves with it.
-    let holding: GithubStack[] | undefined;
+    let layers: readonly number[];
     try {
-      holding = await poller.readOnce((client) => stacksHolding(client, repo, number));
+      layers = await stacked;
     } catch (error) {
       return { ...causeOf(error, tab.login, tab.owner), checking: true };
     }
-    const stack = holding?.find((each) =>
-      openLayers(each).some((layer) => layer.number === number),
-    );
-    const layers = stack ? openLayers(stack).map((layer) => layer.number) : [number];
-    const others = layers.filter((layer) => layer !== number);
     let above: number[] = [];
     if (kind === 'remove') {
       const [bottom] = layers;
@@ -618,7 +628,7 @@ export class QueueActs {
         return { why: `Remove the bottom layer, #${bottom}, instead`, next: 'none' };
       }
       above = aboveIn(view, layers.slice(1));
-    } else if (stack && others.length > 0) {
+    } else if (layers.length > 1) {
       return { why: 'GitHub queues a stack’s layers in order', next: 'none' };
     }
     const [busy] = this.#options.writes.busy(repo, [number, ...above]);
@@ -640,12 +650,32 @@ export class QueueActs {
         title: pull.title,
         position: entry.position,
         head: pull.head,
-        stack: stack && others.length > 0 ? stack.number : null,
         above,
       },
       pullRequestId: pull.id,
       layers,
     };
+  }
+
+  /**
+   * The open layers of the GitHub stack queued pull request `number` of `repo` is in, bottom up, or
+   * itself alone, which decide what leaves with it: as its queue's tab last read them, after `since`
+   * when it's given, else read now with `poller`. The write checks them again as it goes.
+   */
+  async #layersOf(
+    watch: ActWatch,
+    poller: ActPoller,
+    repo: RepoRef,
+    number: number,
+    since: number | undefined,
+  ): Promise<readonly number[]> {
+    const known = watch.layers(number, since);
+    const stacks = known
+      ? [known]
+      : ((await poller.readOnce((client) => stacksHolding(client, repo, number))) ?? []).map(
+          (stack) => openLayers(stack).map((layer) => layer.number),
+        );
+    return stacks.find((layers) => layers.includes(number)) ?? [number];
   }
 
   /** Keeps `kept`, in place of its tab's last plan. */
@@ -747,14 +777,16 @@ export class QueueActs {
       this.#refresh(plan.id, endedAt);
       return acted;
     };
-    if (isRefusal(answer)) return done(refused(refusalOf(answer, plan.login)));
+    const refusal = (by: MergeRefusal): Acted => {
+      if (RESTACKED.has(by.refusal)) this.#restacked.set(plan.id, endedAt);
+      return done(refused(refusalOf(by, plan.login)));
+    };
+    if (isRefusal(answer)) return refusal(answer);
     switch (answer.kind) {
       case 'dequeued':
-        return done(
-          isRefusal(answer.answer)
-            ? refused(refusalOf(answer.answer, plan.login))
-            : { kind: 'removed', numbers: [plan.number, ...plan.above] },
-        );
+        return isRefusal(answer.answer)
+          ? refusal(answer.answer)
+          : done({ kind: 'removed', numbers: [plan.number, ...plan.above] });
       case 'moved':
         return done({ kind: 'moved', position: answer.entry.position });
       case 'notBack': {

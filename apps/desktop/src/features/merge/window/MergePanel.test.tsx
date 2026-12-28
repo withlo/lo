@@ -11,15 +11,16 @@
 // the newest. Auto-merge is the main button while waits are all that's in the way, and `a`
 // turns it on with the panel left open. Where your approval is missing, its own button, or `⌘⇧⏎`, has
 // the main button give that first. A merge past the rules goes only with the number typed under the list
-// on screen. The commit's text as the reader typed it is kept.
+// on screen. The commit's text as the reader typed it is kept. `gx` opens the page of the reason the
+// keyboard is on, or, where it has none, the pull request's.
 
-import { commandsOf, holdRegistry } from '@lo/ui/commands';
+import { commandsOf, holdRegistry, NO_TARGET } from '@lo/ui/commands';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { notices, withdraw } from '../../../window/commands/notices.tsx';
-import { createRegistry } from '../../../window/commands/registry.ts';
+import { createRegistry, registry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type * as CommentsShared from '../../comments/window/shared.ts';
 import type * as RevisionsShared from '../../revisions/window/shared.ts';
@@ -87,6 +88,9 @@ vi.mock('../../comments/window/shared.ts', async (original) => ({
 /** The panel as a tab has it before it's opened. */
 const unopened = panels.get(TAB.id);
 
+/** How many times the pull request's own page was opened, as `gx` opens it from its tab. */
+let ownPage = 0;
+
 /** How main answers a press: sent, unless a test says. */
 let confirming: () => Confirmed | Promise<Confirmed> = () => ({ kind: 'sent' });
 
@@ -120,12 +124,17 @@ const bridge = installBridge({
   'merge.askAgain': () => false,
   'merge.moveLayers': () => ({ kind: 'sent' }),
   'merge.dismiss': () => undefined,
+  'merge.open': () => undefined,
 });
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
-  // `⌘R` is the tab's, which the panel shows on "Show r5".
-  holdRegistry(createRegistry([...feature.commands, ...commandsOf(tabKeys)], 'mac'));
+  // `⌘R` is the tab's, which the panel shows on "Show r5", and so is the pull request's own page.
+  const run = () => void (ownPage += 1);
+  const ofTab = commandsOf(tabKeys).map((command) =>
+    command.name === 'openOnGithub' ? { ...command, handler: { run } } : command,
+  );
+  holdRegistry(createRegistry([...feature.commands, ...ofTab], 'mac'));
   feature.start?.();
 });
 
@@ -1118,4 +1127,25 @@ it('draws GitHub’s text without the characters that turn it around', async () 
   await opened(stateOf({ base: 'main‮evil' }));
   expect(panel()?.textContent).toContain('mainevil');
   expect(panel()?.textContent).not.toMatch(/[‪-‮⁦-⁩]/);
+});
+
+it('opens the page of the reason the keyboard is on with `gx`, or the pull request’s where it has none', async () => {
+  const url = 'https://github.com/rozed-dev/e2e/actions/runs/1';
+  await opened(
+    waitingOf({
+      blockers: [
+        { kind: 'check', check: { name: 'ci', state: 'running', url } },
+        { kind: 'conversations', unresolved: 1, cutShort: false },
+      ],
+    }),
+  );
+  const run = (id: string) => act(() => expect(registry().run(id, NO_TARGET)).toBe(true));
+  ownPage = 0;
+  run('merge.open');
+  expect(asked('merge.open')).toEqual([{ id: TAB.id, url }]);
+  expect(ownPage).toBe(0);
+  run('merge.down');
+  run('merge.open');
+  expect(asked('merge.open')).toHaveLength(1);
+  expect(ownPage).toBe(1);
 });

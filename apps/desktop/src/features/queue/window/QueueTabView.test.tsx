@@ -774,6 +774,8 @@ describe('a queue whose repo is switched to another account', () => {
         dialog: {
           sketch: {
             id: TAB.id,
+            owner: TAB.owner,
+            repo: TAB.repo,
             branch: TAB.branch,
             login: TAB.login,
             kind: 'remove',

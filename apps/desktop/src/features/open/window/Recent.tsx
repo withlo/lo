@@ -1,15 +1,17 @@
 // Recent pull requests, the tab that stands in for an empty strip: the pull requests opened lately,
-// across every account, newest first, with a filter; or, before any, how to open one.
+// across every account, newest first, with a filter; or, before any, how to open one. A right-click
+// on one, and its keys, act on that one.
 
 import { Button, EmptyState, Icon, Input, Key, Swap } from '@lo/ui';
-import { keyLabels, NO_TARGET } from '@lo/ui/commands';
+import { keyLabels, NO_TARGET, setScopeSource } from '@lo/ui/commands';
 import { useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 
+import { useMenuTarget } from '../../../window/commands/menus.tsx';
 import { registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
 import type { RecentPull } from '../contract.ts';
-import { loadRecent, openRow, setFilterField } from './actions.ts';
+import { chosenTarget, loadRecent, openRow, setFilterField } from './actions.ts';
 import {
   acrossAccounts,
   chosenRow,
@@ -43,8 +45,9 @@ function Row({ row, chosen, now }: { row: RecentPull; chosen: boolean; now: numb
     <div
       id={rowId(row)}
       role="option"
+      data-key={rowKey(row)}
       aria-selected={chosen}
-      onClick={() => void openRow(row)}
+      onClick={() => void openRow({ kind: 'row', row: rowKey(row) })}
       className={`list-columns min-h-list-row-h cursor-default rounded-sm px-12 text-fg text-ui hover:bg-hover ${chosen ? 'bg-current-strong' : ''}`}
     >
       {/* A pull request's icon, in no state's color: Lo keeps no state for the list. */}
@@ -105,6 +108,20 @@ export function RecentTab() {
     });
   }, []);
 
+  useEffect(
+    () => (list.current ? setScopeSource(list.current, { target: chosenTarget }) : undefined),
+    [],
+  );
+
+  // A right-click on a row: its menu, the keys moving to it.
+  const menu = useMenuTarget((event) => {
+    const option = event.target instanceof Element ? event.target.closest('[data-key]') : null;
+    const key = option instanceof HTMLElement ? option.dataset['key'] : undefined;
+    if (key === undefined) return undefined;
+    recentStore.setState({ chosen: key });
+    return { kind: 'row', row: key };
+  });
+
   const any = rows !== undefined && rows.length > 0;
   useEffect(() => {
     setFilterField(any ? filter.current : null);
@@ -160,6 +177,7 @@ export function RecentTab() {
       </header>
       <main className="relative min-h-0 flex-1 overflow-auto sheet">
         <div
+          {...menu}
           ref={list}
           // Focusable by the keyboard, as a listbox is, so focus that leaves for a dialog or a menu
           // comes back to the list itself, not to a button in it.

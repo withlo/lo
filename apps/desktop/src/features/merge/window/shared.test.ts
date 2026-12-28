@@ -1,13 +1,39 @@
 // Asking to turn on auto-merge from outside the merge panel, as the merge queue's `a` does for a pull
 // request that left the queue: it waits for the first read, then opens the panel, whose main button
-// turns it on, or says why nothing would. And whose it is to say how an approval went.
+// turns it on, or says why nothing would. The pull request on screen in its merge queue, for the queue's
+// `dd` in its merge panel. And whose it is to say how an approval went.
 
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { MergeState } from '../contract.ts';
-import { autoMergeAsked, saysApproval } from './shared.ts';
-import { merging, pullKey } from './store.ts';
+import type * as TabShared from '../../tab/window/shared.ts';
+import type { PullTab } from '../../tab/window/shared.ts';
+import type { MergeState, MergeView } from '../contract.ts';
+import { forgetQueued, takeQueued } from './queued.ts';
+import { autoMergeAsked, queuedPull, saysApproval } from './shared.ts';
+import { merging, pullKey, statuses } from './store.ts';
 import { HEAD, jobOf, KEYS, waitingOf } from './test/states.ts';
+
+const TAB: PullTab = {
+  id: 't1',
+  kind: 'pull',
+  owner: 'rozed-dev',
+  repo: 'e2e',
+  number: 138,
+  title: 't',
+  state: 'open',
+};
+
+/** The tab on screen, and what its header has of its pull request. */
+const on = vi.hoisted(() => ({
+  tab: undefined as PullTab | undefined,
+  pull: { acting: { kind: 'account', login: 'rozed-bot' }, header: { title: 'Rate limit' } },
+}));
+
+vi.mock('../../tab/window/shared.ts', async (original) => ({
+  ...(await original<typeof TabShared>()),
+  activeTab: () => on.tab,
+  pullOf: () => on.pull,
+}));
 
 /** A pull request into a branch with a merge queue, waiting on its checks, with `change`. */
 function state(change: Partial<MergeState> = {}): MergeState {
@@ -36,6 +62,55 @@ describe('asking to turn on auto-merge from outside the panel', () => {
       why: 'Sign in to merge',
       panel: false,
     });
+  });
+});
+
+/** Main says #138's merge status is `view`. */
+function reads(view: MergeView): void {
+  statuses.setState({ views: new Map([[TAB.id, view]]) });
+}
+
+describe('the pull request on screen in its merge queue', () => {
+  beforeEach(() => {
+    on.tab = TAB;
+    forgetQueued(TAB.id);
+    merging.setState({ jobs: new Map(), seen: new Set() });
+  });
+
+  const queued = state({ verdict: 'queued', position: 3 });
+
+  it('is named with its queue, who it acts as and its place, as the queue last had it', () => {
+    reads({ kind: 'known', state: queued });
+    const pull = {
+      tab: TAB,
+      title: 'Rate limit',
+      branch: 'e4/queued',
+      login: 'rozed-bot',
+      position: 3,
+    };
+    expect(queuedPull()).toEqual(pull);
+    const place = {
+      kind: 'listed',
+      position: 2,
+      state: 'AWAITING_CHECKS',
+      timeToMerge: null,
+      failed: [],
+      partial: false,
+    } as const;
+    takeQueued({ id: TAB.id, queue: { place, left: null } });
+    expect(queuedPull()).toEqual({ ...pull, position: 2 });
+  });
+
+  it('is none while Lo reads it, joins it, or where it isn’t in one, saying which', () => {
+    reads({ kind: 'loading' });
+    expect(queuedPull()).toBe('Checking…');
+    reads({ kind: 'known', state: state() });
+    expect(queuedPull()).toBe('#138 isn’t in the merge queue');
+    const job = jobOf({ kind: 'sending' }, { kind: 'enqueue' });
+    merging.setState({ jobs: new Map([[pullKey('rozed-dev', 'e2e', 138), job]]) });
+    expect(queuedPull()).toBe('Checking…');
+    on.tab = undefined;
+    expect(queuedPull()).toBe('Open a pull request first');
   });
 });
 

@@ -202,6 +202,8 @@ export class QueueWatch {
   readonly #before: string[] = [];
   /** The stacks of the queue's entries, and the branches that may have a queue, as last read. */
   #around: QueueAround | undefined;
+  /** When the read that gave {@link #around} was asked for. */
+  #aroundFrom: number | undefined;
   /** The read of {@link #around} under way, while one is. */
   #aroundRun: Promise<boolean> | undefined;
   /** The entries {@link #around} was read again for, so one it doesn't have is asked about once. */
@@ -381,6 +383,16 @@ export class QueueWatch {
       }
     }
     return this.#waiting ?? 'Those waiting to join aren’t read yet.';
+  }
+
+  /**
+   * The open layers of the GitHub stack pull request `number` of the queue is in, bottom up, as last
+   * read, after `since` when it's given: none for one in no stack, and nothing while that isn't read.
+   */
+  layers(number: number, since?: number): readonly number[] | undefined {
+    const from = this.#aroundFrom;
+    if (from === undefined || (since !== undefined && from <= since)) return undefined;
+    return this.#around?.stacks.get(number);
   }
 
   /**
@@ -626,10 +638,12 @@ export class QueueWatch {
 
   async #runAroundRead(): Promise<boolean> {
     const branch = this.#branch;
+    const from = this.#now();
     try {
       const around = await this.#options.source.around(branch, this.#abort.signal);
       // What it says of the branches holds, whichever the tab shows now.
       this.#around = branch === this.#branch ? around : { ...around, stacks: new Map() };
+      this.#aroundFrom = from;
       return true;
     } catch {
       return false;

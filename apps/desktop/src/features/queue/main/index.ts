@@ -2,8 +2,9 @@
 // the account a pull request's tab acts as, and reads the queue of the branch each such tab shows
 // while that tab is on screen, and why each entry it saw leave left, telling the window what it
 // read. And it changes the queue as the reader confirms (`./acts.ts`), each change in its pull
-// requests' turns among merge writes, which the merge feature hands out. One pressed right before Lo
-// quits is waited for, and one that no window heard the end of is kept for the next that loads.
+// requests' turns among merge writes, which the merge feature hands out; a queued pull request's own
+// tab can take it out too (`./pulls.ts`). One pressed right before Lo quits is waited for, and one that
+// no window heard the end of is kept for the next that loads.
 
 import { queueView, queueWaiting, RepoRef } from '@lo/github';
 import { app, BrowserWindow } from 'electron';
@@ -17,12 +18,14 @@ import { writes } from '../../merge/service.ts';
 import { forest } from '../../stacks/service.ts';
 import { tabs } from '../../tab/service.ts';
 import { contract } from '../contract.ts';
-import { QueueActs } from './acts.ts';
+import { QueueActs, type ActOn } from './acts.ts';
 import { PressedStore } from './pressed.ts';
+import { PullQueues } from './pulls.ts';
 import { Queues } from './queues.ts';
 import { sourceFor } from './source.ts';
 
 let queues: Queues | undefined;
+let pulls: PullQueues | undefined;
 let acts: QueueActs | undefined;
 const stops: (() => void)[] = [];
 
@@ -44,13 +47,16 @@ export default defineFeature(contract, {
     show: ({ id, branch }) => started().show(id, branch),
     state: ({ id }) => queues?.state(id),
     open: ({ id, number }) => started().open(id, number),
-    plan: ({ id, number, kind }) => acting().plan(id, number, kind),
+    plan({ id, number, kind, branch }) {
+      if (branch !== undefined) pulls?.ask(id, branch);
+      return acting().plan(id, number, kind);
+    },
     confirm: ({ key }) => acting().confirm(key),
     cancel({ key }) {
       acts?.cancel(key);
     },
     autoMergeOff: ({ id, as, number }) => acting().autoMergeOff(id, as, number),
-    look: ({ id }) => started().look(id),
+    look: ({ id }) => (pulls?.found(id) ? pulls.look(id) : started().look(id)),
     unsaid: () => acts?.unsaid() ?? [],
   },
   start(context) {
@@ -68,6 +74,12 @@ export default defineFeature(contract, {
       every: pollEvery({ packaged: app.isPackaged, env: process.env }),
     });
     queues = shown;
+    const viewOf = async (on: ActOn, branch: string) =>
+      (await access.poller(on.login)).readOnce((client) =>
+        queueView(client, new RepoRef(on.owner, on.repo), branch),
+      );
+    const asked = new PullQueues({ pull: (id) => context.use(tabs).pull(id), view: viewOf });
+    pulls = asked;
     const pressed = new PressedStore(context.database);
     stops.push(
       // The reader's refresh of a merge queue's tab reads it as "Check again" does, which says why a
@@ -76,19 +88,25 @@ export default defineFeature(contract, {
       access.onEvent((event) => {
         if (event.kind === 'removed') pressed.forget(event.login);
       }),
+      context.use(tabs).onPull((id) => {
+        if (context.use(tabs).pull(id) === undefined && asked.forget(id)) acts?.drop(id);
+      }),
     );
     acts = new QueueActs({
-      tab: (id) => shown.found(id),
+      tab: (id) => shown.found(id) ?? asked.found(id),
       poller: (login) => access.poller(login),
       writes: context.use(writes),
       begin: (login, repo) => access.sends.begin(login, repo),
       converting: (repo) => stacks.converting(repo),
       readBranch: async (on, branch, kind) => {
-        const repo = new RepoRef(on.owner, on.repo);
+        if (kind === 'queue') {
+          await viewOf(on, branch);
+          return;
+        }
         const poller = await access.poller(on.login);
-        await (kind === 'queue'
-          ? poller.readOnce((client) => queueView(client, repo, branch))
-          : poller.readOnce((client) => queueWaiting(client, repo, branch)));
+        await poller.readOnce((client) =>
+          queueWaiting(client, new RepoRef(on.owner, on.repo), branch),
+        );
       },
       pressed,
       listening: () => BrowserWindow.getAllWindows().length > 0,
@@ -106,5 +124,6 @@ export default defineFeature(contract, {
     acts = undefined;
     queues?.stop();
     queues = undefined;
+    pulls = undefined;
   },
 });

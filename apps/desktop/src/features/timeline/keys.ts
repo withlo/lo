@@ -15,14 +15,15 @@ export default defineCommands(
   'timeline',
   {
     /**
-     * Shows the timeline in the middle of the pull request's tab on screen: one of the three views
+     * Shows the timeline in the middle of the pull request's tab on screen: the last of the three views
      * the header's switch lists, so the app menu has it beside the other two, checked while it shows.
      */
     show: {
       label: 'Timeline',
       control: 'Timeline in the pull request’s header',
       group: 'View',
-      keys: [],
+      keys: ['g 3'],
+      when: { except: ['menu', 'dialog', 'palette', 'box'], mode: 'normal' },
       bar: { menu: 'View', section: 'views', order: 30 },
       toggle: 'choice',
     },

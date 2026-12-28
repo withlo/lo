@@ -145,7 +145,7 @@ test('`⌘⏎` in the panel merges with the title typed, once though it’s held
   await panelOf(page, number);
   await expect(panel(page)).toContainText('r1 into merge/5/base as rozed-bot');
   await roundTo(page, 'Squash');
-  await page.keyboard.press('e');
+  await page.keyboard.press('i');
   await page.keyboard.type('Squash two commits, from Lo');
   await page.keyboard.press('Escape');
 

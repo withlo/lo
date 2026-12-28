@@ -10,14 +10,10 @@ import { defineCommands, type When } from '@lo/ui/commands';
 const outside: When = { except: ['dialog', 'palette'] };
 
 /**
- * Where the keys that size what has focus work, and the one that chooses an account: in a pull
- * request's tab, but not in a menu, a dialog, a palette or a comment box, and in code views in
- * normal mode, over Vim's own, as `` ` `` does.
+ * Where a pull request's tab's own keys work: anywhere in it but a menu, a dialog, a palette or a
+ * comment box, and in code views in normal mode, over Vim's own.
  */
-const sizing: When = { except: ['menu', 'dialog', 'palette', 'box'], mode: 'normal' };
-
-/** Where `o` puts the code beside: as the keys that size what has focus, but not in the merge panel. */
-const besideWhen: When = { except: ['menu', 'dialog', 'palette', 'box', 'merge'], mode: 'normal' };
+const inTab: When = { except: ['menu', 'dialog', 'palette', 'box'], mode: 'normal' };
 
 /** The command that shows the tab at `position` in the strip, by `⌘` and its number. */
 const place = (position: number) => ({
@@ -135,7 +131,7 @@ export default defineCommands('tab', {
     group: 'View',
     keys: ['o'],
     overVim: true,
-    when: besideWhen,
+    when: inTab,
     bar: { menu: 'View', section: 'panels', order: 30 },
     toggle: 'switch',
   },
@@ -147,7 +143,7 @@ export default defineCommands('tab', {
     label: 'Go to other view',
     group: 'Go',
     keys: ['\\'],
-    when: sizing,
+    when: inTab,
     control: 'a click in the other view',
     bar: { menu: 'Go', section: 'history', order: 30 },
   },
@@ -163,7 +159,7 @@ export default defineCommands('tab', {
     keys: ['>'],
     overVim: true,
     repeat: true,
-    when: sizing,
+    when: inTab,
     control: 'the edge beside what has focus, dragged',
     bar: { menu: 'View', section: 'layout', order: 10 },
   },
@@ -174,7 +170,7 @@ export default defineCommands('tab', {
     keys: ['<'],
     overVim: true,
     repeat: true,
-    when: sizing,
+    when: inTab,
     control: 'the edge beside what has focus, dragged',
     bar: { menu: 'View', section: 'layout', order: 20 },
   },
@@ -185,7 +181,7 @@ export default defineCommands('tab', {
     group: 'View',
     keys: ['='],
     overVim: true,
-    when: sizing,
+    when: inTab,
     control: 'a double-click on the edge beside what has focus',
     bar: { menu: 'View', section: 'layout', order: 30 },
   },
@@ -210,7 +206,7 @@ export default defineCommands('tab', {
     group: 'View',
     keys: ['`'],
     overVim: true,
-    when: { except: ['menu', 'dialog', 'palette', 'box'], mode: 'normal' },
+    when: inTab,
     control: 'Overview, Diff and Timeline in the pull request’s header',
   },
   previousView: {
@@ -218,18 +214,19 @@ export default defineCommands('tab', {
     group: 'View',
     keys: ['~'],
     overVim: true,
-    when: { except: ['menu', 'dialog', 'palette', 'box'], mode: 'normal' },
+    when: inTab,
     control: 'Overview, Diff and Timeline in the pull request’s header',
   },
   /**
-   * Opens the pull request on screen on GitHub, in the browser: its page, from anywhere in its tab,
-   * as the File menu has it.
+   * Opens the pull request on screen on GitHub, in the browser: its page, from anywhere in its tab
+   * where `gx` has nothing smaller to open, such as the diff's line or the timeline's event.
    */
   openOnGithub: {
     label: 'Open on GitHub',
     description: 'The pull request’s page.',
     group: 'Tabs',
-    keys: [],
+    keys: ['g x'],
+    when: inTab,
     bar: { menu: 'File', section: 'pull', order: 10 },
   },
   /** Copies the link to the pull request on screen, from anywhere in its tab. */
@@ -283,7 +280,7 @@ export default defineCommands('tab', {
     group: 'Tabs',
     keys: ['g a'],
     targets: ['row', 'none'],
-    when: sizing,
+    when: inTab,
     bar: { menu: 'File', section: 'open', order: 20 },
   },
   /**

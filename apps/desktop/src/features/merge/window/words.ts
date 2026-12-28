@@ -864,7 +864,7 @@ export function rowsOf(state: MergeState, now: number = Date.now(), who: Who = S
   return rows;
 }
 
-/** The page a row opens with `o`: its own link, else its first check's run. */
+/** The page a row opens with `gx`: its own link, else its first check's run. */
 export function rowPage(row: Row): string | undefined {
   return row.link?.url ?? row.subs.find((sub) => sub.link !== undefined)?.link?.url;
 }

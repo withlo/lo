@@ -1,9 +1,9 @@
-// Changing a merge queue from its tab: `x` and `J` are planned from a read of the queue no older than
-// 40 s, and checked again as they're confirmed, each in the turns of the pull requests it changes,
-// sent once; a stack's layer goes out from its bottom and doesn't move alone; `J` is an admin's; and
-// `a` turns auto-merge off at once for one waiting to join. An answer that may be lost holds the
-// turns until a read after it, and nothing is sent again. Quitting waits for what was pressed, and what
-// didn't go with no window to hear it is kept, to be said once.
+// Changing a merge queue from its tab: `dd` and `J` are planned from a read of the queue no older than
+// 40 s and the stacks the tab has, and checked again as they're confirmed, each in the turns of the
+// pull requests it changes, sent once; a stack's layer goes out from its bottom and doesn't move alone;
+// `J` is an admin's; and `a` turns auto-merge off at once for one waiting to join. An answer that may
+// be lost holds the turns until a read after it, and nothing is sent again. Quitting waits for what was
+// pressed, and what didn't go with no window to hear it is kept, to be said once.
 
 import {
   GithubError,
@@ -162,6 +162,10 @@ class FakeWatch implements ActWatch {
   away: string | undefined;
   view: QueueView | string = viewOf([entry(1, 259), entry(2, 260)]);
   waiting: QueueWaiting | string = waitingOf([{ number: 258 }]);
+  /** The open layers of its entries' GitHub stacks, by entry: none are read, unless set. */
+  readonly stacks = new Map<number, readonly number[]>();
+  /** When those were read. */
+  stacksFrom = 0;
   readonly asked: { kind: 'queue' | 'waiting'; within: number; since: number | undefined }[] = [];
   /** Runs as the queue is read, before it answers. */
   onFresh: (() => void) | undefined;
@@ -178,6 +182,10 @@ class FakeWatch implements ActWatch {
     this.asked.push({ kind: 'waiting', within, since });
     this.onWaiting?.();
     return Promise.resolve(this.waiting);
+  }
+
+  layers(number: number, since?: number): readonly number[] | undefined {
+    return since === undefined || this.stacksFrom > since ? this.stacks.get(number) : undefined;
   }
 }
 
@@ -401,7 +409,6 @@ describe('planning a change to the queue', () => {
         title: 'Fixture M9: 260',
         position: 2,
         head: HEAD,
-        stack: null,
         above: [],
       },
     });
@@ -500,10 +507,34 @@ describe('planning a change to the queue', () => {
       next: 'none',
     });
     // #253, open but not in the queue, stays.
-    expect(await planned(acts, 251)).toMatchObject({ stack: 263, above: [252] });
+    expect(await planned(acts, 251)).toMatchObject({ above: [252] });
     // A read that may not list every entry may leave out one that's queued.
     watch.view = viewOf([entry(1, 251), entry(2, 252)], { total: 120 });
     expect(await planned(acts, 251)).toMatchObject({ above: [252, 253] });
+  });
+
+  it('takes the stack as the tab last read it, asking GitHub only where the tab has none', async () => {
+    const { acts, watch, poller } = setup();
+    let reads = 0;
+    poller.onRead = () => {
+      reads += 1;
+    };
+    watch.view = viewOf([entry(1, 251), entry(2, 252), entry(3, 260)]);
+    watch.stacks.set(251, [251, 252]).set(252, [251, 252]).set(260, []);
+    expect(await planned(acts, 251)).toMatchObject({ above: [252] });
+    expect(await planned(acts, 260)).toMatchObject({ above: [] });
+    expect((await planned(acts, 260, 'jump')).kind).toBe('jump');
+    expect(await acts.plan(TAB.id, 252, 'jump')).toMatchObject({
+      why: 'GitHub queues a stack’s layers in order',
+    });
+    expect(reads).toBe(0);
+    // It joined since the tab read them.
+    watch.stacks.delete(252);
+    poller.stacks = [stackOf(263, [251, 252])];
+    expect(await acts.plan(TAB.id, 252, 'remove')).toMatchObject({
+      why: 'Remove the bottom layer, #251, instead',
+    });
+    expect(reads).toBe(1);
   });
 
   it('moves no layer of a GitHub stack with other open layers to the front', async () => {
@@ -516,7 +547,7 @@ describe('planning a change to the queue', () => {
     });
     // A stack with no other open layer holds nothing back.
     poller.stacks = [stackOf(263, [260])];
-    expect(await planned(acts, 260, 'jump')).toMatchObject({ stack: null });
+    expect((await planned(acts, 260, 'jump')).kind).toBe('jump');
   });
 
   it('asks nothing of an entry whose head Lo hasn’t read whole, or of a tab that moved on as it read', async () => {
@@ -730,6 +761,31 @@ describe('confirming a change to the queue', () => {
     if (answer.kind !== 'again') throw new Error('expected to ask again');
     expect(await acts.confirm(answer.plan.key)).toEqual({ kind: 'removed', numbers: [251, 252] });
     expect(poller.sent).toEqual([['dequeue', 251, 'PR_251', 'e4/queued', [252]]]);
+  });
+
+  it('asks again, from the stack GitHub has, where the write finds another than the tab had', async () => {
+    const { acts, watch, poller } = setup();
+    watch.view = viewOf([entry(1, 251), entry(2, 252)]);
+    watch.stacks.set(251, []).set(252, []);
+    const plan = await planned(acts, 251);
+    expect(plan.above).toEqual([]);
+    // #252 was stacked on it since. The write reads the stack itself, and sends nothing.
+    poller.stacks = [stackOf(263, [251, 252])];
+    poller.dequeued = { refusal: 'unnamedAbove', above: [252] };
+    expect(await acts.confirm(plan.key)).toMatchObject({
+      kind: 'refused',
+      why: 'The queue has changed.',
+      next: 'ask',
+    });
+    const again = await planned(acts, 251);
+    expect(again.above).toEqual([252]);
+    poller.dequeued = { entry: undefined };
+    expect(await acts.confirm(again.key)).toEqual({ kind: 'removed', numbers: [251, 252] });
+    // Read by the tab since, they're the tab's again.
+    watch.stacksFrom = Date.now() + 1;
+    watch.stacks.set(251, [251, 252]);
+    poller.stacks = new Error('GitHub isn’t asked.');
+    expect(await planned(acts, 251)).toMatchObject({ above: [252] });
   });
 
   it('sends nothing while a conversion to a GitHub stack runs on it, or another merge write does', async () => {

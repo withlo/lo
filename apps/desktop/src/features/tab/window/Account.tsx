@@ -3,7 +3,7 @@
 // couldn't open, or a switch came to nothing.
 
 import { AccountButton, Avatar, ContextMenu, Popover, Problem, useControl } from '@lo/ui';
-import { findScope, takeKeys } from '@lo/ui/commands';
+import { findScope, scopesOver, takeKeys } from '@lo/ui/commands';
 import { useCallback, useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
 
@@ -138,6 +138,12 @@ function AccountsMenu({ id, owner, repo, asked }: Omit<AccountProps, 'account'>)
 /** The scopes `Esc` closes something of its own in. */
 const OWN_ESCAPE: ReadonlySet<string> = new Set(['menu', 'dialog', 'palette', 'box']);
 
+/** Whether `Esc` closes something of its own where focus is: in one of those, or a scope inside one. */
+function hasOwnEscape(): boolean {
+  const scope = findScope(document.activeElement);
+  return [scope.name, ...scopesOver(scope)].some((name) => OWN_ESCAPE.has(name));
+}
+
 /**
  * Why the last switch came to nothing, or the menu didn't open, under the button, which keeps the
  * account it had.
@@ -159,7 +165,7 @@ function Refused({
     if (!open) return undefined;
     return takeKeys((event) => {
       if (event.key !== 'Escape' || event.isComposing) return false;
-      if (OWN_ESCAPE.has(findScope(document.activeElement).name)) return false;
+      if (hasOwnEscape()) return false;
       refusals.set(id, undefined);
       return true;
     });

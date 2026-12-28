@@ -171,6 +171,15 @@ describe('keyboard shortcuts', () => {
     expect(hereOf('diff', [], { kind: 'file', file: 'a.ts' })).toContain('diff.markViewed');
   });
 
+  it('leaves out one kept out of a scope around where focus is, as its key is, in the palette too', () => {
+    const inside = (within: readonly string[]) => [
+      idsOf(helpHere(registry(), 'diff', NO_TARGET, vim, within)).includes('diff.escape'),
+      paletteItems(registry(), 'diff', NO_TARGET, within).some(({ id }) => id === 'diff.escape'),
+    ];
+    expect(inside([])).toEqual([true, true]);
+    expect(inside(['window', 'menu'])).toEqual([false, false]);
+  });
+
   it('gives each area a tab of the keys that work there, in the areas’ order', () => {
     const areas = helpAreas(registry(), vim);
     expect(areas.map(({ scope, name }) => [scope, name])).toEqual([

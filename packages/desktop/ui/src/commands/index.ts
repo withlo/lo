@@ -154,6 +154,7 @@ export {
   SCOPE_ATTRIBUTE,
   TAB_ATTRIBUTE,
   scopeTarget,
+  scopesOver,
   setScopeSource,
   textKind,
   type FoundScope,

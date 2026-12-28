@@ -140,6 +140,9 @@ const REFRESH = 'tab.refresh';
 /** The queue feature's `gq`, which shows the merge queue of the branch on screen. */
 const QUEUE = 'queue.show';
 
+/** The queue feature's `dd`, which takes the pull request on screen out of its merge queue. */
+const UNQUEUE = 'queue.remove';
+
 /** The stacks feature's `gS`, which makes the chain on screen a GitHub stack. */
 const CONVERT = `${stacks.feature}.${'convert' satisfies keyof typeof stacks.commands}`;
 
@@ -674,8 +677,8 @@ function turnsAuto({ auto, autoMerge }: MergeState, asked: Asked): boolean {
 }
 
 /**
- * What else the panel does, as quiet buttons: your approval first, auto-merge, the queue, and a merge
- * past the rules.
+ * What else the panel does, as quiet buttons: your approval first, auto-merge, leaving the queue and
+ * seeing it, and a merge past the rules.
  */
 function Others({
   tab,
@@ -709,6 +712,7 @@ function Others({
           {state.autoMerge === null ? 'Turn on auto-merge' : 'Turn off auto-merge'}
         </HintButton>
       )}
+      {state.verdict === 'queued' && <HintButton command={UNQUEUE} />}
       {queue && <SeeQueue id={tab.id} />}
       {bypass && (
         <Button
