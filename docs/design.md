@@ -302,16 +302,20 @@ and the whole-file view.
 - **Polling.** The open PR is checked every 10 seconds while Lo is in front, and every 20 while it's
   on screen behind another window, as beside a browser, or in front of nobody, once the computer
   goes untouched for 2 minutes; its merge queue every 20 seconds. Each poll asks first whether
-  anything changed, and only then fetches the details. REST calls use ETags, so unchanged answers
-  don't count against the rate limit. Between its checks Lo asks only that, by the ETag GitHub gave
-  the PR last: every 3 seconds in front, and every 10 behind. A comment, a push, a new title, a
-  merge or a close moves that, and has the PR checked at once, so it shows within seconds of GitHub
-  having it. One it doesn't answer within 10 seconds is dropped, and the next check asks the same.
-  What moves nothing GitHub says of the PR, as an edited line comment does, waits for the next
-  check. A PR in another tab is asked about every 30 seconds. A repo's stacks are checked every 2
-  minutes while one of its PRs is on screen and for 10 minutes after, and otherwise once one is
-  shown again. Everything slows to every 5 minutes while Lo is off screen: minimized, hidden or
-  behind a locked screen.
+  anything changed, and reads again only what that changed: a comment or a CI job that ends reads
+  none of the details, which are its title, branches and state, and its files with your viewed
+  marks. REST calls use ETags, so unchanged answers don't count against the rate limit. Between its
+  checks Lo asks only that, by the ETag GitHub gave the PR last: every 3 seconds in front, and every
+  10 behind. A comment, a push, a new title, a merge or a close moves that, and has the PR checked
+  at once, so it shows within seconds of GitHub having it. One it doesn't answer within 10 seconds
+  is dropped, and the next check asks the same. What moves nothing GitHub says of the PR, as an
+  edited line comment does, waits for the next check. A file marked viewed on github.com moves
+  nothing at all, so the details are read again as Lo comes back in front after a minute or more
+  away, and every 5 minutes. Nor does GitHub say when it has gone over your marks for a push, so
+  they're read once more about 20 seconds after one. A PR in another tab is asked about every 30
+  seconds. A repo's stacks are checked every 2 minutes while one of its PRs is on screen and for 10
+  minutes after, and otherwise once one is shown again. Everything slows to every 5 minutes while Lo
+  is off screen: minimized, hidden or behind a locked screen.
 - **Rate limit.** Lo tracks how much of the limit is left, slows polling when it runs low and tells
   you when it does.
 - **Refresh.** `⌘R`, or `F5`, reads the tab on screen again at once, whatever the interval: a PR's
@@ -665,7 +669,10 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   the one the file tree marks: the cursor's while its line is on screen, and otherwise the one at
   the top. One on a line, as `c`, `s` or `yy`, or on a thread, as `r` or `x`, brings it back first,
   and the next press acts. In sight means some of it can be seen: not under the header pinned at the
-  top, nor behind anything over it. A popover over the line closes, keeping what's written in it.
+  top, nor behind anything over it. A popover over the line closes, keeping what's written in it. A
+  key on a row of a list, in the stack's tree, the file tree, the threads panel, the timeline, the
+  merge queue, a glossary or Recent, brings the row back the same way, and one that moves goes on
+  from it wherever it is.
 - **Whitespace.** Whitespace changes are shown, and a key hides them.
 - **Renames.** A renamed file shows as a rename, with any changes to its contents.
 - **Generated files.** Files the repo's `.gitattributes` marks `linguist-generated`, and common
@@ -1399,9 +1406,8 @@ show it, before what it reads in the background, and keeps it current from then 
 its newest events while the older ones are read. `j` and `k` move between its events, `⇥` goes
 through the links and buttons of the one you're on, `Esc` goes back to the list, and `gx` opens it
 on GitHub. What an event's buttons do is also in its menu, from a right-click or the `⋯` that shows
-on the event under the pointer or the keyboard. As in the diff, no key acts on an event scrolled out
-of sight: it comes back first, and the next press acts. A tab acting as nobody asks you to sign in
-to see it, and a run of a stack's layers has none of its own.
+on the event under the pointer or the keyboard. A tab acting as nobody asks you to sign in to see
+it, and a run of a stack's layers has none of its own.
 
 What changes on GitHub while you read the timeline shows as it comes where that moves nothing on
 screen. Anything else, such as a comment above the comment box you're looking at, is held, and a
@@ -1805,6 +1811,10 @@ opens, goes to or picks something, and never sends.
 Copying is always `y` plus a letter; there's no single-key `y`. `⌃o` returns from anywhere a key
 took you: from the code back to the overview block, from a definition or the other end of moved code
 back to the diff.
+
+The command palette lists the commands for what you're in first, the ones you've run from it most at
+the top, then the five others you've run most, then the rest by group. Once you type, the best match
+is first.
 
 `gh` turns inline type hints on for the whole window only when the code on screen gets some back;
 otherwise it says why, as on a repo Lo runs no language server for, and leaves them off. Once

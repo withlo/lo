@@ -36,6 +36,7 @@ import { Fragment, useState, useSyncExternalStore } from 'react';
 import { focusedTarget } from './bar.ts';
 import { keymapProblem, keymapState, subscribeKeymap } from './keymap.ts';
 import { registry, useKeys } from './registry.ts';
+import { countUse, paletteUses } from './uses.ts';
 
 /** What had focus as an overlay opened, whose keys "Here" lists and the palette's commands run on. */
 interface From {
@@ -278,18 +279,20 @@ function CommandPalette({
   container: HTMLElement | null;
 }) {
   const [query, setQuery] = useState('');
-  const items = open ? paletteItems(registry(), open.scope, open.target, open.within) : [];
+  const items = open
+    ? paletteItems(registry(), open.scope, open.target, open.within, paletteUses())
+    : [];
   const matches = filterPalette(items, query);
   const typed = query.trim() !== '';
   const showKey = keyOf('keys.showKey');
-  // Grouped as keyboard shortcuts is while nothing's typed; the best match first once something is.
+  // Under their headings while nothing's typed; the best match first once something is.
   const groups: PaletteGroup<PaletteMatch>[] = typed
     ? matches.length > 0
       ? [{ items: matches }]
       : []
-    : [...new Set(matches.map((match) => match.item.group))].map((group) => ({
-        label: group,
-        items: matches.filter((match) => match.item.group === group),
+    : [...new Set(matches.map((match) => match.item.heading))].map((heading) => ({
+        label: heading,
+        items: matches.filter((match) => match.item.heading === heading),
       }));
   return (
     <Palette<PaletteMatch>
@@ -318,6 +321,7 @@ function CommandPalette({
       }}
       onRun={(match) => {
         const target = open?.target ?? { kind: 'none' };
+        countUse(match.item.id);
         // As its key would run it, there, so a motion goes from a header as from a line: once React
         // is done closing the palette, as for a menu's.
         closeOverlay(() => {

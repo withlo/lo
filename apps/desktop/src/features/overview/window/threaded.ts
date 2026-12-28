@@ -25,7 +25,7 @@ import type {
 import type { Target } from '@lo/ui/commands';
 import { BLOCK_ATTRIBUTE, blockNumber } from '@lo/ui/overview';
 
-import type { PullTab } from '../../tab/window/shared.ts';
+import { waitLeft, type PullTab } from '../../tab/window/shared.ts';
 import { blockId } from './blocks.ts';
 
 /** A code block as drawn, as its threads are placed on it and comments are written on it. */
@@ -131,8 +131,11 @@ export interface BlockPopover {
   closePopover(): boolean;
 }
 
-/** How long a block, the first time its code is ready, waits for its threads' first read. */
-export const WAIT_FOR_THREADS = 1_000;
+/**
+ * How long, in milliseconds, a view's threads' first read has, from the view's first coming on
+ * screen, before a block whose code is ready is drawn without them.
+ */
+const WAIT_FOR_THREADS = 1_000;
 
 let current: BlockThreads | undefined;
 
@@ -194,10 +197,10 @@ export function threadsBetween(block: DrawnBlock): string {
 }
 
 /**
- * Resolves once tab `tab`'s threads' first read has ended, or after `wait` milliseconds, or at
- * once with nothing to place them.
+ * Resolves once tab `tab`'s threads' first read has ended, or has had {@link WAIT_FOR_THREADS}
+ * ({@link waitLeft}), or at once with nothing to place them.
  */
-export function threadsSettled(tab: string, wait = WAIT_FOR_THREADS): Promise<void> {
+export function threadsSettled(tab: string): Promise<void> {
   return new Promise((resolve) => {
     if (current?.settled(tab) !== false) {
       resolve();
@@ -208,7 +211,7 @@ export function threadsSettled(tab: string, wait = WAIT_FOR_THREADS): Promise<vo
       stop();
       resolve();
     };
-    const timer = setTimeout(done, wait);
+    const timer = setTimeout(done, waitLeft(tab, WAIT_FOR_THREADS));
     const stop = onBlockThreads(tab, () => {
       if (current?.settled(tab) !== false) done();
     });

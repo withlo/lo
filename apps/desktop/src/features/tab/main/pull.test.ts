@@ -1660,7 +1660,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     });
   });
 
-  it('says what reading it ran into, and an organization’s link to fix it', async () => {
+  it('says what reading it ran into, and an organization’s link to fix it, until it can be read', async () => {
     const replay = replayGithub('app_e2e');
     const git = await testGit();
     const { tab, sent } = tabFor({ github: replay.github, git });
@@ -1690,6 +1690,9 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
           },
         ],
       });
+    // Nothing about it changed meanwhile, so nothing else says so.
+    replay.pollEvent('rozed-bot', { kind: 'recovered', target: tab.pull });
+    await expect.poll(() => sent.pull?.problem).toBeNull();
     tab.close();
   });
 });

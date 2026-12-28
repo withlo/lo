@@ -292,6 +292,8 @@ export interface PaletteItem {
   /** Its one line under the label, if it has one. */
   readonly description: string | undefined;
   readonly group: Group;
+  /** What it's listed under with nothing typed: where focus was, "Most used", or its group. */
+  readonly heading: string;
   /** Its first key now, as labels in this system's form, if it has one. */
   readonly keys: readonly string[] | undefined;
   /** That key as `aria-keyshortcuts` says it, if it's one key or a chord. */
@@ -311,17 +313,22 @@ export interface PaletteItem {
 /** The palette's own command, which it doesn't list. */
 const PALETTE = 'keys.palette';
 
+/** How many of the commands run most the palette lists apart. */
+const MOST_USED = 5;
+
 /**
  * The palette's commands, for what had focus before it opened: `scope`, inside the scopes `within`,
  * and `target`. Every command on this system that applies there and can run on the target now, as its
- * key would, in the groups' order, but Vim's own keys and an editor's, which nothing here runs, and
- * the palette's own.
+ * key would, but Vim's own keys and an editor's, which nothing here runs, and the palette's own.
+ * First come those for `scope` alone, and scopes like it, the ones run most from the palette first,
+ * as `uses` counts them by id; then the few others run most; then the rest, in the groups' order.
  */
 export function paletteItems(
   registry: Registry,
   scope: string,
   target: Target,
   within: readonly string[] = [],
+  uses: ReadonlyMap<string, number> = new Map(),
 ): PaletteItem[] {
   const commands = registry
     .commands()
@@ -333,23 +340,37 @@ export function paletteItems(
         appliesIn(command, scope, within) &&
         registry.enabled(command.id, target, true) === true,
     );
-  return groups.flatMap((group) =>
-    commands
-      .filter((command) => command.group === group)
-      .map((command) => {
-        const named = registry.labelled(command.id, target);
-        return {
-          id: command.id,
-          label: withDetail(named ?? command.label, registry.detail(command.id, target)),
-          description: registry.described(command.id, target) ?? command.description,
-          group,
-          keys: liveKeys(registry, command)[0],
-          shortcut: liveShortcut(registry, command),
-          checked: registry.checked(command.id, target),
-          declared: named === undefined || named === command.label ? undefined : command.label,
-        };
-      }),
-  );
+  const usesOf = (command: Command) => uses.get(command.id) ?? 0;
+  const byUse = (one: Command, other: Command) => usesOf(other) - usesOf(one);
+  const inGroups = groups.flatMap((group) => commands.filter((each) => each.group === group));
+  const area = areas.find(([each]) => each === scope)?.[1];
+  const own = inGroups
+    .filter((command) => area !== undefined && listOf(command.when?.scope).includes(scope))
+    .toSorted(byUse);
+  const others = inGroups.filter((command) => !own.includes(command));
+  const most = others
+    .filter((command) => usesOf(command) > 0)
+    .toSorted(byUse)
+    .slice(0, MOST_USED);
+  const itemOf = (command: Command, heading: string): PaletteItem => {
+    const named = registry.labelled(command.id, target);
+    return {
+      id: command.id,
+      label: withDetail(named ?? command.label, registry.detail(command.id, target)),
+      description: registry.described(command.id, target) ?? command.description,
+      group: command.group,
+      heading,
+      keys: liveKeys(registry, command)[0],
+      shortcut: liveShortcut(registry, command),
+      checked: registry.checked(command.id, target),
+      declared: named === undefined || named === command.label ? undefined : command.label,
+    };
+  };
+  return [
+    ...own.map((command) => itemOf(command, area ?? command.group)),
+    ...most.map((command) => itemOf(command, 'Most used')),
+    ...others.flatMap((command) => (most.includes(command) ? [] : itemOf(command, command.group))),
+  ];
 }
 
 /** A command's label with what its handler says of it now, if anything: "Submit review · 3 pending". */
