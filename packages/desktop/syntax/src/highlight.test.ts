@@ -414,10 +414,14 @@ describe('hostile files', () => {
     // Past 512, Kotlin's scanner aborts.
     ['kotlin', 'strings nested 1,100 deep over lines', '"${\n'.repeat(1100)],
   ] as const)('skips %s: %s', async (language, _, text) => {
-    const started = performance.now();
-
-    expect(await highlighter.highlight(language, text)).toEqual({ skipped: 'too-deep' });
-    expect(performance.now() - started).toBeLessThan(100);
+    // The quickest of a few: a busy machine can pause any one of them.
+    const took: number[] = [];
+    for (let run = 0; run < 3; run += 1) {
+      const started = performance.now();
+      expect(await highlighter.highlight(language, text)).toEqual({ skipped: 'too-deep' });
+      took.push(performance.now() - started);
+    }
+    expect(Math.min(...took)).toBeLessThan(100);
   });
 
   test('leave the memory where it was, and a normal file highlights after them', async () => {

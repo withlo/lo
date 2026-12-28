@@ -1,0 +1,26 @@
+# Up to 100 review threads and comments by their IDs, as GitHub has them now, for settling writes to
+# them (`docs/design.md`, "Comments"): what one point tells, however many threads the pull request
+# has. A thread comes without its comments.
+query WrittenNow($owner: String!, $name: String!, $number: Int!, $ids: [ID!]!) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  # Null, with an error, where the account can no longer see it: it's told the same of everything there.
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      id
+    }
+  }
+  # Null, with an error, for one that's gone.
+  nodes(ids: $ids) {
+    __typename
+    id
+    ... on PullRequestReviewThread {
+      ...ThreadFields
+    }
+  }
+}

@@ -757,6 +757,8 @@ says so. The same applies to a stacked layer when the layer below it gets a new 
 - **At the newest revision only.** GitHub marks a file as of the PR's newest push, so Lo marks one
   only while that's on screen. In a PR that has just opened on what Lo saved, it asks GitHub which
   push is the newest before it marks, and takes the mark back, saying why, if there's a newer one.
+- **A mark that doesn't go** is taken back, and the file's header says why until you mark the file
+  again. When GitHub's answer was lost, that goes as soon as GitHub's own marks show the mark went.
 - **Changed since viewed.** When a push changes a viewed file, GitHub resets it to "changed since
   viewed." Lo remembers, on this computer, the revision at which you marked each file viewed, and
   opens the file to what changed since then. For a file marked viewed elsewhere, it shows what
@@ -1271,15 +1273,19 @@ trust.
   be sent again. Lo never sends it again by itself. The same goes for a lost answer to an edit, a
   resolve or a delete: Lo reads the comment or the thread again after a while to see whether it
   went, and if it can't tell, says so and offers to check again. Meanwhile an edit or a resolve says
-  "Checking…", and a comment you deleted stays gone, with nothing said. A comment on lines is sent
-  only where they're the lines it was written on. When you load a newer push, or the base branch
-  changes under the same commits, Lo looks at the file on each side the comment is on, and where
-  that differs or Lo can't tell, it sends nothing, keeps the text and says why. Its "Show latest"
-  starts the diff from the new base, where a draft on the old side is on its lines, and one whose
-  lines are gone says so and offers the file. The window says which diff each of those lines was
-  chosen in, so a draft first saved after the diff came to start elsewhere is on its lines too. A
-  comment that GitHub puts on a later revision than the one it was written on, as it does with one
-  on a whole file that joins your pending review, is labeled with that revision: "On r5".
+  "Checking…", and a comment you deleted stays gone, with nothing said. When someone pushes as a
+  comment on lines goes into your pending review, GitHub puts it on the new push, so Lo deletes it
+  again and keeps your text. If the delete's answer is lost, the text stays until Lo reads that the
+  comment is still there. A comment on lines is sent only where they're the lines it was written on.
+  When you load a newer push, or the base branch changes under the same commits, Lo looks at the
+  file on each side the comment is on, and where that differs or Lo can't tell, it sends nothing,
+  keeps the text and says why. Its "Show latest" starts the diff from the new base, where a draft on
+  the old side is on its lines, and one whose lines are gone says so and offers the file. The window
+  says which diff each of those lines was chosen in, so a draft first saved after the diff came to
+  start elsewhere is on its lines too. A comment that GitHub puts on a later revision than the one
+  it was written on, as it does with one on a whole file that joins your pending review, is labeled
+  with that revision: "On r5". One on a removed line, sent as the base branch changed, is labeled
+  "May be on another line", unless it's the same line in the new base.
 - **Suggestions.** `s` opens the comment box with the selected lines in a `suggestion` block, ready
   to edit. It works on the new side only, because GitHub can only apply suggestions there. Applying
   them happens on GitHub. A thread shows a suggested change as the diff shows a change: the lines it
@@ -1985,14 +1991,16 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   found: nothing is asked of GitHub first, and the tab fills in as GitHub answers, or says why it
   can't be read. Until then it shows the title and state its row had, here and in the list of recent
   PRs. They may be old, so GitHub's take their place, and only GitHub's say what you can do with it.
-- **What the box lists stays.** What Lo knows is drawn in the box's first frame. For as long as the
-  text is the same, a row never goes, moves or opens something else, and what comes later goes under
-  those there: what GitHub finds, the rest of the stack, or the clipboard's PR where it took more
-  than a frame. A PR that can't be opened keeps its row, which says why, and `⏎` on it only says so
-  again: what helps, such as "Add account…" or "Open on GitHub", has rows of its own under it. One
-  that two accounts can see opens as the one its repo's open tabs act as, or else the one that
-  opened it last, with a row for the other account under it, whose choice Lo remembers. With more
-  than one account signed in, each row names the one it opens as, where Lo can tell.
+- **What the box lists stays.** The clipboard's PR is first from the box's first frame, or isn't
+  there: the box has focus from the press, and shows once the clipboard has been read, 100 ms later
+  at most. So `⏎` opens what was highlighted as the box came, even pressed before it did. For as
+  long as the text is the same, a row never goes, moves or opens something else, and what comes
+  later goes under those there: what GitHub finds, or the rest of the stack. A PR that can't be
+  opened keeps its row, which says why, and `⏎` on it only says so again: what helps, such as "Add
+  account…" or "Open on GitHub", has rows of its own under it. One that two accounts can see opens
+  as the one its repo's open tabs act as, or else the one that opened it last, with a row for the
+  other account under it, whose choice Lo remembers. With more than one account signed in, each row
+  names the one it opens as, where Lo can tell.
 - **What GitHub hears.** Words you type go to its search as you pause, as each account you're signed
   in to. Words you paste don't: they filter what Lo knows, and a last row, "Search GitHub for
   “retry”", sends them. A PR you type or paste by its link or its repo's name is looked up as you
@@ -2025,6 +2033,14 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   last checked. You can still write comments: they're kept on this computer as drafts, and you post
   them yourself once you're back online. Nothing posts by itself. Reviewing, merging and changing
   the repo's terms are off until then.
+- **Checks that keep failing.** When GitHub has answered every check of a PR with an error for a
+  minute, the header says so where it would say "Offline": "GitHub error", with why, when the data
+  was last checked, and "Try again". What's on screen stays, and works as before. It goes with the
+  first check that comes in.
+- **A write that gets no answer.** Lo says it didn't go only where its connection never opened, or
+  Lo held it back. Once it has started on an open connection, GitHub may have done it, whatever
+  broke then, as when the network changes under it. So Lo looks before it says how it went, as it
+  does when GitHub answers with an error that doesn't refuse it.
 - **A proxy that asks Lo to sign in.** Behind a proxy that signs you in with Kerberos, reads work.
   Writes, such as comments, reviews and merges, stop before anything is sent. They say the proxy
   asked Lo to sign in. Writes go over Node's HTTP stack, which can't sign in to a proxy. Lo can't

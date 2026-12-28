@@ -1894,10 +1894,11 @@ test('threads and a comment box on screen stay level with their lines as the sid
 
 test('a box on a side narrower than a box may be takes both sides, and one on a wide side keeps to it', async () => {
   const page = await open('split');
-  await page.evaluate(() => {
-    window.harness.sides(0.25);
-    window.harness.compose(22, '', 'old');
-  });
+  await page.evaluate(() => window.harness.sides(0.25));
+  // Until the sides are drawn anew, the first line under the pinned header is held where it is, so a
+  // box opened above it would come partly under that header.
+  await frames(page);
+  await page.evaluate(() => window.harness.compose(22, '', 'old'));
   await frames(page);
   const [spanned] = await boxesOn(page);
   expect(spanned!.width).toBeGreaterThan(700);

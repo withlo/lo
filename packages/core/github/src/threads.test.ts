@@ -3,13 +3,17 @@ import { readFileSync } from 'node:fs';
 import { Kind, parse, print } from 'graphql';
 import { expect, test } from 'vitest';
 
+import { GithubClient } from './client.ts';
+import { GithubError } from './errors.ts';
 import { unchecked } from './json.ts';
+import { PullRef } from './refs.ts';
 import {
   withComment,
   withFields,
   withReply,
   withSubmitted,
   withThread,
+  writtenNow,
   type ReviewThread,
   type ReviewThreadComment,
   type ReviewThreadList,
@@ -86,4 +90,70 @@ test('what a write made, changed or deleted is in the threads once, and nothing 
   expect(withComment(replied, 'C4', gone).nodes[0]).toEqual(thread('T1', comment('C1')));
   expect(withComment(list, 'C1', gone).nodes.map(({ id }) => id)).toEqual(['T2']);
   expect(withComment(list, 'C9', gone)).toBe(list);
+});
+
+/** A client whose GraphQL requests get `answer` of what each asks by ID, and the IDs of each. */
+function answering(answer: (ids: string[]) => object): { client: GithubClient; asked: string[][] } {
+  const asked: string[][] = [];
+  const client = new GithubClient({
+    fetch: async (input, init) => {
+      const { variables } = unchecked<{ variables: { ids: string[] } }>(
+        await new Request(input, init).json(),
+      );
+      asked.push(variables.ids);
+      return new Response(JSON.stringify(answer(variables.ids)));
+    },
+  });
+  return { client, asked };
+}
+
+const PULL = new PullRef('o', 'r', 1);
+const repository = { pullRequest: { id: 'PR_1' } };
+
+test('threads and comments asked for by ID are there, gone, or not said', async () => {
+  const resolved = { __typename: 'PullRequestReviewThread', id: 'T1', isResolved: true };
+  const { client } = answering(() => ({
+    data: {
+      repository,
+      nodes: [resolved, { __typename: 'IssueComment', id: 'C1' }, null, null],
+    },
+    errors: [
+      { type: 'NOT_FOUND', path: ['nodes', 2], message: 'Could not resolve to a node' },
+      { path: ['nodes', 3], message: 'Something went wrong' },
+    ],
+  }));
+
+  const now = await writtenNow(client, PULL, ['T1', 'C1', 'C2', 'C3']);
+
+  expect([...now]).toEqual([
+    ['T1', { kind: 'thread', fields: resolved }],
+    ['C1', { kind: 'comment' }],
+    ['C2', { kind: 'gone' }],
+  ]);
+});
+
+test('nothing is gone where it’s the pull request the account can’t see', async () => {
+  const { client } = answering(() => ({
+    data: { repository: { pullRequest: null }, nodes: [null] },
+    errors: [
+      { type: 'NOT_FOUND', path: ['repository', 'pullRequest'], message: 'Could not resolve' },
+      { type: 'NOT_FOUND', path: ['nodes', 0], message: 'Could not resolve to a node' },
+    ],
+  }));
+
+  const error: unknown = await writtenNow(client, PULL, ['C1']).catch((failed: unknown) => failed);
+
+  expect(error instanceof GithubError && error.detail.kind).toBe('notFound');
+});
+
+test('more threads and comments than one request names are asked for a hundred at a time', async () => {
+  const { client, asked } = answering((ids) => ({
+    data: { repository, nodes: ids.map((id) => ({ __typename: 'IssueComment', id })) },
+  }));
+  const ids = Array.from({ length: 101 }, (_, at) => `C${at}`);
+
+  const now = await writtenNow(client, PULL, ids);
+
+  expect(asked.map((some) => some.length)).toEqual([100, 1]);
+  expect([...now.keys()]).toEqual(ids);
 });

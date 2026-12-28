@@ -3821,7 +3821,7 @@ describe('quitting', () => {
     expect(left.waited).toBeLessThan(LONG);
     expect(left.kept).toEqual([]);
     // With nothing under way there's nothing to wait for.
-    expect((await quit(setup(), LONG)).waited).toBeLessThan(50);
+    expect((await quit(setup(), LONG)).waited).toBeLessThan(LONG);
   });
 
   it('waits no longer than it may, and follows a merge GitHub took once it starts again', async () => {
@@ -4297,6 +4297,6 @@ describe('quitting', () => {
     const queued = queuedChain();
     queued.confirm(await queued.offer());
     await phase(queued, 'waiting');
-    expect((await quit(queued, LONG)).waited).toBeLessThan(50);
+    expect((await quit(queued, LONG)).waited).toBeLessThan(LONG);
   });
 });

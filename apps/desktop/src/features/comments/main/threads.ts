@@ -103,12 +103,13 @@ function sameLogin(a: string | undefined, b: string | undefined): boolean {
   return a?.toLowerCase() === b?.toLowerCase();
 }
 
-/** Which sends made which of the comments in `threads`. */
+/** Which sends made which of the comments in `threads`, and which threads may be on other lines. */
 function namesIn(threads: readonly ThreadRow[]): string {
   return threads
-    .flatMap(({ comments }) =>
-      comments.flatMap(({ id, sent }) => (sent === undefined ? [] : `${id} ${sent}`)),
-    )
+    .flatMap(({ id: thread, baseMoved, comments }) => [
+      ...(baseMoved ? [thread] : []),
+      ...comments.flatMap(({ id, sent }) => (sent === undefined ? [] : `${id} ${sent}`)),
+    ])
     .join('\n');
 }
 

@@ -117,6 +117,9 @@ test('a write may have been done when its answer was lost', () => {
   // As when Lo stops before the write's answer.
   expect(classifyNetworkError(new Error('Lo stopped before the write finished'))).toBe('unknown');
   expect(network('unknown').mayHavePosted()).toBe(true);
+  // Its connection went away under it, and the system says what it says of one that never opened.
+  const gone = Object.assign(new Error('read ENETDOWN'), { name: 'AnswerLost' });
+  expect(classifyNetworkError(gone)).toBe('lost');
   // Never sent: no network, or a connection that never opened.
   expect(network('offline').mayHavePosted()).toBe(false);
   expect(network('refused').mayHavePosted()).toBe(false);
@@ -133,6 +136,18 @@ test('a write may have been done when its answer was lost', () => {
   expect(graphql('Resource not accessible by integration', 'FORBIDDEN').mayHavePosted()).toBe(
     false,
   );
+  // An error that doesn't refuse it says nothing of whether it was done.
+  expect(graphql('Resource limits exceeded', 'RESOURCE_LIMITS_EXCEEDED').mayHavePosted()).toBe(
+    true,
+  );
+  expect(graphql('Odd').mayHavePosted()).toBe(true);
+  // One about the mutation itself comes before GitHub runs it.
+  const invalid = {
+    message: "Field 'x' doesn't exist on type 'Mutation'",
+    path: ['mutation', 'x'],
+    extensions: { code: 'undefinedField' },
+  };
+  expect(new GithubError({ kind: 'graphql', errors: [invalid] }).mayHavePosted()).toBe(false);
   // Refused, or never run.
   expect(
     new GithubError({ kind: 'rateLimited', message: 'x', secondary: true }).mayHavePosted(),

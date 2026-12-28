@@ -1,3 +1,4 @@
+import { quickest } from '@lo/testing';
 import { expect, test } from 'vitest';
 
 import { plainBlocks } from './assemble.ts';
@@ -13,11 +14,13 @@ test('the cut counts characters and never splits a pair', () => {
   expect(cut('\ud800\ud800x', 2)).toEqual({ text: '\ud800\ud800', cut: true });
 });
 
-test('the cut reads no further than it keeps', () => {
+test('the cut reads no further than it keeps', async () => {
   const huge = 'a'.repeat(50_000_000);
-  const started = performance.now();
-  expect(cut(huge, 10).text).toBe('a'.repeat(10));
-  expect(performance.now() - started).toBeLessThan(50);
+  // Read once first: a repeated string is only put together as it's read, which takes far longer.
+  expect(huge.at(-1)).toBe('a');
+  const { made, elapsed } = await quickest(() => cut(huge, 10));
+  expect(made.text).toBe('a'.repeat(10));
+  expect(elapsed).toBeLessThan(10);
 });
 
 test('a limit is a whole number up to its ceiling, or its default', () => {
@@ -39,11 +42,10 @@ test('a limit is a whole number up to its ceiling, or its default', () => {
   expect(resolveLimits(JSON.parse('{"nodes": "9"}')).nodes).toBe(DEFAULT_LIMITS.nodes);
 });
 
-test("a stand-in's newlines come off its ends in time linear in its length", () => {
-  const started = performance.now();
-  const blocks = plainBlocks(`\n\na${'\n'.repeat(100_000)}b\n\n`);
-  expect(performance.now() - started).toBeLessThan(100);
-  expect(blocks).toEqual([
+test("a stand-in's newlines come off its ends in time linear in its length", async () => {
+  const { made, elapsed } = await quickest(() => plainBlocks(`\n\na${'\n'.repeat(100_000)}b\n\n`));
+  expect(elapsed).toBeLessThan(100);
+  expect(made).toEqual([
     { kind: 'paragraph', children: [{ kind: 'text', value: `a${'\n'.repeat(100_000)}b` }] },
   ]);
 });

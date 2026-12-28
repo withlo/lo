@@ -1917,6 +1917,17 @@ test('a write github took answers as done though what hears of it throws', async
   expect(t.logs).toContain('following what changed: Error: no such view');
 });
 
+test('a write github took answers as done though who sent it throws on hearing so', async () => {
+  const { t } = await reviewing(
+    'sender_throws',
+    [withReplyAnswered(at(recorded(), 1))],
+    reviewThreads(1),
+  );
+  expect(await t.finish(t.poller.sendReview(pr(1), REPLY, { made: noView }))).toMatchObject({
+    comment: 'PRRC_9',
+  });
+});
+
 test.for<[string, number, string, boolean]>([
   ['is gone with its last comment', 0, '', false],
   ['stays with another comment', 1, '', true],
@@ -2055,26 +2066,14 @@ test('a thread github put on a newer head reads the threads and your pending rev
     { id: 'PRRC_5' },
     { data: { deletePullRequestReviewComment: { pullRequestReview: { id: 'PRR_1' } } } },
   );
-  // Answered without saying it was deleted, and still there when Lo reads it.
+  // Answered without saying it was deleted.
   const notDeleted = mutation(
     at(r, 1),
     'DeletePullRequestReviewComment',
     { id: 'PRRC_6' },
     { data: { deletePullRequestReviewComment: null } },
   );
-  const stillThere = mutation(
-    at(r, 1),
-    'ReviewComment',
-    { comment: 'PRRC_6', thread: 'PRRT_6' },
-    { data: { comment: { __typename: 'PullRequestReviewComment', id: 'PRRC_6' }, thread: null } },
-  );
-  const answers = [
-    onNewerHead(5, 'PRRC_5'),
-    deleted,
-    onNewerHead(6, 'PRRC_6'),
-    notDeleted,
-    stillThere,
-  ];
+  const answers = [onNewerHead(5, 'PRRC_5'), deleted, onNewerHead(6, 'PRRC_6'), notDeleted];
   const { t, runs } = await reviewing('thread_on_newer_head', answers, reviewThreads(1));
   t.requests();
   /** Every thread there was to show, whenever anything was said. */
@@ -2094,11 +2093,14 @@ test('a thread github put on a newer head reads the threads and your pending rev
   await t.runUntil(20);
   expect(await t.finish(sent)).toEqual({ refusal: 'headMoved', head: pushed });
   expect([runs.threads, runs.pending]).toEqual([2, 2]);
-  // Left on the newer head when it couldn't be taken back: read again, so the UI shows it there.
+  // One that may be left on the newer head: read again, so the UI shows it there if it is.
   sent = t.poller.sendReview(pr(1), addThread(6), { made });
   await t.run();
   await t.runUntil(30);
-  expect(await t.finish(sent)).toMatchObject({ comment: 'PRRC_6', landedOn: { head: pushed } });
+  expect(await t.finish(sent)).toMatchObject({
+    comment: 'PRRC_6',
+    landedOn: { head: pushed, unsure: true },
+  });
   expect([runs.threads, runs.pending]).toEqual([3, 3]);
   // Neither showed where it wasn't meant to go, for a second or less.
   expect([...shown]).toEqual(['PRRT_0']);
@@ -2109,7 +2111,6 @@ test('a thread github put on a newer head reads the threads and your pending rev
     'DeletePullRequestReviewComment',
     'AddPullRequestReviewThread',
     'DeletePullRequestReviewComment',
-    'ReviewComment',
   ]);
 });
 

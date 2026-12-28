@@ -339,11 +339,14 @@ test('names the sends that made the comments it reads, and those your pending re
   const github = fakePoller(list('T1', 'T2'), { kind: 'read', review: undefined });
   /** The send that made each comment, by its ID. */
   const made = new Map<string, string>();
+  /** The threads that may be on another line than they were written on. */
+  const moved = new Set<string>();
   const { reading, threads, reviews } = reads(github.poller, {
     sends: {
       named: (login, pull, rows) =>
         rows.map((row) => ({
           ...row,
+          ...(moved.has(row.id) ? { baseMoved: true } : {}),
           comments: row.comments.map((comment) => {
             const sent = made.get(`${login} ${pull.key} ${comment.id}`);
             return sent === undefined ? comment : { ...comment, sent };
@@ -372,6 +375,9 @@ test('names the sends that made the comments it reads, and those your pending re
   const told = [threads.length, reviews.length];
   reading.renamed('rozed-bot', PULL);
   expect([threads.length, reviews.length]).toEqual(told);
+  moved.add('T1');
+  reading.renamed('rozed-bot', PULL);
+  expect(threads.at(-1)?.threads.map(({ baseMoved }) => baseMoved)).toEqual([true, undefined]);
   // Your pending review, read since, counts it.
   github.held.review = {
     kind: 'read',

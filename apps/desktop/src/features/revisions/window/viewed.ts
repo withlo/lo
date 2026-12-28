@@ -39,7 +39,10 @@ export interface MarkFailure {
 export interface ShownMarks {
   /** Each file's mark, by the path GitHub lists it at: only paths short enough to key a map by. */
   readonly byPath: ReadonlyMap<string, Mark>;
-  /** Each file whose last mark or clear GitHub didn't take, by the same path, until the next. */
+  /**
+   * Each file whose last mark or clear GitHub didn't take, by the same path, until the next, or until
+   * GitHub's own marks show that it did.
+   */
   readonly failed?: ReadonlyMap<string, MarkFailure> | undefined;
   /** How many files show as viewed, of how many the pull request changes, once GitHub has said. */
   readonly count: { readonly viewed: number; readonly total: number } | undefined;
@@ -53,11 +56,11 @@ const GITHUB = { viewed: 'VIEWED', unviewed: 'UNVIEWED', dismissed: 'DISMISSED' 
 /** What each tab's marks show, re-rendering what reads them as they change. */
 export const shownMarks = tabState<ShownMarks>(() => NONE);
 
-/** A tab's marks, the files GitHub last listed, and the writes GitHub didn't take. */
+/** A tab's marks, the files GitHub last listed, and the writes GitHub didn't take: a `mark`, or a clear. */
 interface Model {
   marks: ViewedMarks;
   files: Files | undefined;
-  readonly failed: Map<string, MarkFailure>;
+  readonly failed: Map<string, { readonly mark: boolean; readonly failure: MarkFailure }>;
 }
 
 const models = tabState<Model | undefined>(() => undefined);
@@ -103,9 +106,15 @@ function show(tab: string, model: Model): void {
     if (mark === 'viewed') viewed += 1;
   }
   const total = model.files?.total;
+  const failed = new Map<string, MarkFailure>();
+  for (const [path, { mark, failure }] of model.failed) {
+    // One GitHub shows as asked went after all, as one can whose answer was lost.
+    if ((model.marks.githubState(path) === 'VIEWED') === mark) model.failed.delete(path);
+    else failed.set(path, failure);
+  }
   shownMarks.set(tab, {
     byPath,
-    failed: new Map(model.failed),
+    failed,
     count: total === undefined ? undefined : { viewed, total },
   });
 }
@@ -231,6 +240,7 @@ function connectionRefusal(pull: PullView): string | undefined {
     case 'rateLimited':
       return `GitHub’s rate limit resets at ${timeOf(connection.until)}`;
     case 'live':
+    case 'failing':
     case 'limitLow':
       return sendsOff(pull);
     default:
@@ -365,7 +375,7 @@ async function write(
   }
   model.marks.finish(made, failure === undefined, Date.now());
   if (failure === undefined) model.failed.delete(made.path);
-  else model.failed.set(made.path, failure);
+  else model.failed.set(made.path, { mark: made.mark, failure });
   // Unless the tab closed meanwhile.
   const now = models.get(tab);
   if (now?.marks === model.marks) show(tab, now);
