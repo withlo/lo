@@ -1980,6 +1980,15 @@ async function openPicking(layout: DiffLayout, unknown = false): Promise<Page> {
   return page;
 }
 
+/** The text of the line the caret is on. */
+function cursorText(page: Page): Promise<string | null | undefined> {
+  return page.evaluate(() => {
+    const node = document.getSelection()?.anchorNode;
+    const element = node instanceof Element ? node : node?.parentElement;
+    return element?.closest('.cm-line')?.textContent;
+  });
+}
+
 /** The middle of the row `text` is drawn on in `editor` ("Before", "After" or "Changes"). */
 async function rowOf(page: Page, editor: string, text: string): Promise<{ x: number; y: number }> {
   const row = await page.evaluate(
@@ -2806,14 +2815,28 @@ for (const mode of ['beside', 'between'] as const) {
     expect((await boxBy(page, 'After', 'a 9')).focused).toBe(true);
     await page.evaluate(() => window.harness.freezeLines());
     expect(await page.evaluate(() => window.harness.focused())).toBe('After');
-    const line = await page.evaluate(() => {
-      const node = document.getSelection()?.anchorNode;
-      const element = node instanceof Element ? node : node?.parentElement;
-      return element?.closest('.cm-line')?.textContent;
-    });
-    expect(line).toBe('a 9');
+    expect(await cursorText(page)).toBe('a 9');
   });
 }
+
+test('beside lines, the popover of a comment on its way stays as the cursor moves above it, and goes as it comes to a line under it', async () => {
+  const page = await openPicking('split');
+  await page.evaluate(() => window.harness.composeLines(5, 7, 'beside', 'Kept text'));
+  await frames(page);
+  await page.locator('.lo-diffcomposer .cm-content').focus();
+  await page.evaluate(() => window.harness.freezeLines());
+  const composer = page.locator('.lo-diffcomposer');
+  for (const [keys, line, shown] of [
+    ['kkkk', 'a 3', true],
+    ['jjjj', 'a 7', true],
+    ['j', 'a 8', false],
+  ] as const) {
+    await page.keyboard.type(keys);
+    await frames(page);
+    expect(await cursorText(page)).toBe(line);
+    expect(await composer.isVisible()).toBe(shown);
+  }
+});
 
 test('let go over the end of a box’s bracket it dragged, that end shows no tip over the box until the pointer leaves it', async () => {
   const page = await openPicking('split');

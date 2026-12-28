@@ -6391,8 +6391,9 @@ class View implements DiffView {
 
   /**
    * Puts the line `#hold` holds, `top`, where it goes before the frame is drawn, as after a change
-   * of layout, or from far away: the editors measure what they now draw, the sides line up, and the scroll takes
-   * what the line moved, again as what comes on screen is measured. The hold keeps it there after.
+   * of layout, or from far away: the editors measure what they now draw, the sides line up, and the
+   * scroll takes what the line moved, again as what comes on screen is measured. The hold keeps it
+   * there after.
    */
   #putBack(top: Viewport): void {
     const found = this.#atOf(top.at);
