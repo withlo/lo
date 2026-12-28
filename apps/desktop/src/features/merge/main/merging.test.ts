@@ -208,7 +208,7 @@ function setup(options: Setup = {}) {
   /** What a wait holds back, once a test holds it: the poller, the reads, or GitHub's answer. */
   const gates = { poller: false, reads: false, place: false };
   let pollerGiven: (() => void) | undefined;
-  let placeGiven: (() => void) | undefined;
+  let heldPlaces: (() => void)[] = [];
   /** How many times the open pull requests were asked to be listed again. */
   let listedAgain = 0;
   /** Reads of the merge facts the poller doesn't keep, held back until they're let go. */
@@ -237,7 +237,7 @@ function setup(options: Setup = {}) {
   const onto: string[] = [];
   /** Waits while a test holds what says where the pull request sits. */
   const placeHeld = () =>
-    gates.place ? new Promise<void>((resolve) => (placeGiven = resolve)) : undefined;
+    gates.place ? new Promise<void>((resolve) => heldPlaces.push(resolve)) : undefined;
   const stand = {
     // No read waits here for another to answer it.
     readAnew: () => undefined,
@@ -591,7 +591,8 @@ function setup(options: Setup = {}) {
       gates.poller = false;
       gates.place = false;
       pollerGiven?.();
-      placeGiven?.();
+      for (const go of heldPlaces) go();
+      heldPlaces = [];
       if (gates.reads) {
         gates.reads = false;
         if (afresh) cached = { value: options.reread ?? cached.value, fetchedAt: NOW };
@@ -3409,7 +3410,9 @@ describe('quitting', () => {
       expect(next.merging.moveLayers(plan.key, 'rozed-bot')).toMatchObject({ kind: 'refused' });
       expect(next.turns.busy(PULL.repo, [139])).toEqual([139]);
       // A Lo that quits by now says which are left.
-      expect(next.pressed.list()).toMatchObject([{ plan, unsent: false }]);
+      expect(next.pressed.list()).toMatchObject([
+        { plan: { key, number: 138, head }, unsent: false },
+      ]);
       await phase(next, 'done');
       expect(next.pressed.list()).toEqual([]);
       expect(next.moves.map((move) => move.pr)).toEqual([139]);

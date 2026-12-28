@@ -125,8 +125,8 @@ class Pressed extends Submitter {
     this.#all = all;
   }
 
-  override submit(...[id, on, event, body, shown]: PressedReview) {
-    return super.submit(id, on, event, body, shown ?? this.#all);
+  override submit(...[id, on, event, body, shown, going]: PressedReview) {
+    return super.submit(id, on, event, body, shown ?? this.#all, going);
   }
 
   override approve(id: string, head: string, shown?: ShownComments, going?: () => void) {
@@ -134,8 +134,13 @@ class Pressed extends Submitter {
   }
 }
 
+/** A clock that says no right before a write goes. */
+function tooLate(): never {
+  throw new GithubError({ kind: 'notSent', message: 'Too late.' });
+}
+
 type Press = Parameters<Submitter['submit']>;
-type PressedReview = [Press[0], Press[1], Press[2], Press[3], ShownComments?];
+type PressedReview = [Press[0], Press[1], Press[2], Press[3], ShownComments?, Press[5]?];
 
 function setup({
   author = 'mira-chen',
@@ -937,10 +942,7 @@ describe('approving, as approve and ship does', () => {
 
   test('one told right before it goes that it may not approves nothing, and says why', async () => {
     const { made, sent } = setup({ answers: [{ review: 'PRR_3' }] });
-    const going = () => {
-      throw new GithubError({ kind: 'notSent', message: 'Too late.' });
-    };
-    await expect(made.approve('t1', HEAD, undefined, going)).resolves.toEqual({
+    await expect(made.approve('t1', HEAD, undefined, tooLate)).resolves.toEqual({
       kind: 'refused',
       why: 'Too late.',
     });
