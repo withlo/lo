@@ -345,7 +345,7 @@ function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const timeline = view?.timeline ?? undefined;
   const status = view?.status;
   const made = view?.timeline ? rowsIn(view) : undefined;
-  const { rows, landed, saving } = useSent(tab.id, timeline, made ?? NO_ROWS, author);
+  const { rows, landed } = useSent(tab.id, timeline, made ?? NO_ROWS, author);
   const threads = useTabState(shownThreads, tab.id);
   const expanded = useTabState(expandedRows, tab.id);
   const front = useTabState(fronts, tab.id);
@@ -396,14 +396,7 @@ function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
       <MiddlePlaceholder tab={tab} status={READING} skeleton={<TimelineSkeleton />} />
     );
   return (
-    <Rows
-      tab={tab}
-      shown={shown}
-      rows={lined}
-      lead={made ? undefined : lead}
-      landed={landed}
-      saving={saving}
-    />
+    <Rows tab={tab} shown={shown} rows={lined} lead={made ? undefined : lead} landed={landed} />
   );
 }
 
@@ -412,11 +405,9 @@ interface WithSent {
   readonly rows: readonly Row[];
   /** The row of GitHub's copy that took each sent comment's place, by the sent row's key. */
   readonly landed: ReadonlyMap<string, string>;
-  /** What each comment whose edit is on its way says in its time's place: "Saving…". */
-  readonly saving: ReadonlyMap<string, string>;
 }
 
-const NONE: ReadonlyMap<string, string> = new Map();
+const NONE_LANDED: WithSent['landed'] = new Map();
 
 /**
  * `made`, tab `tab`'s rows from the timeline on screen, `timeline`, with the reader's comments sent
@@ -443,18 +434,17 @@ function useSent(
     if (added) settleSent(tab, added.shown);
   }, [tab, added]);
   return useMemo(() => {
-    if (!added) return { rows: made, landed: NONE, saving: NONE };
+    if (!added) return { rows: made, landed: NONE_LANDED };
     const { edits } = added;
-    const saving = new Map<string, string>();
-    for (const [comment, edit] of edits) if (edit.saving) saving.set(comment, edit.saving);
     const rows =
       edits.size === 0
         ? made
         : made.map((row) => {
             const edited = row.kind === 'comment' ? edits.get(row.id) : undefined;
-            return edited === undefined ? row : { ...row, body: edited.text };
+            if (edited === undefined) return row;
+            return { ...row, body: edited.text, going: edited.going, ahead: true };
           });
-    return { rows: [...rows, ...added.rows], landed: added.landed, saving };
+    return { rows: [...rows, ...added.rows], landed: added.landed };
   }, [made, added]);
 }
 
@@ -592,15 +582,16 @@ const FOCUS = ['focusin', 'focusout'] as const;
  * As tab `tab`'s rows become `rows`, the keyboard stays on its row, or on the one that stands for it
  * with others since, or, once that's gone, as after your `dd` or a delete that came while you
  * looked, moves to its neighbour, with nothing scrolled: never back to the first row. A comment just
- * sent from the box at the end takes the keyboard as it comes while focus is in the list, as the box
- * gives it there, and GitHub's copy of it, which takes its row's place (`landed`), takes the
- * keyboard from it. `put` holds the row it was put on as its own went, which the reader didn't go to.
+ * sent from the box at the end takes the keyboard as it comes, while focus is in the timeline,
+ * `root`, as in that box: `Esc` there goes to it. GitHub's copy of it, which takes its row's place
+ * (`landed`), takes the keyboard from it. `put` holds the row it was put on as its own went, which
+ * the reader didn't go to.
  */
 function useKeptRow(
   tab: string,
   rows: readonly Row[],
   landed: ReadonlyMap<string, string>,
-  list: RefObject<HTMLOListElement | null>,
+  root: RefObject<HTMLElement | null>,
   put: RefObject<string | undefined>,
 ): void {
   const before = useRef(rows);
@@ -611,7 +602,7 @@ function useKeptRow(
     const sent = rows.find(
       (row) => row.kind === 'sent' && !was.some((each) => each.key === row.key),
     );
-    if (sent && list.current !== null && list.current === document.activeElement) {
+    if (sent && root.current?.contains(document.activeElement) === true) {
       focusedRows.set(tab, sent.key);
       return;
     }
@@ -622,7 +613,7 @@ function useKeptRow(
     const kept = there ?? keptRow(was, rows, key);
     if (there === undefined) put.current = kept;
     focusedRows.set(tab, kept);
-  }, [tab, rows, landed, list, put]);
+  }, [tab, rows, landed, root, put]);
 }
 
 /**
@@ -698,7 +689,6 @@ function Rows({
   rows,
   lead,
   landed,
-  saving,
 }: {
   tab: PullTab;
   shown: boolean;
@@ -707,8 +697,6 @@ function Rows({
   lead: ReactNode;
   /** The row of GitHub's copy that took each sent comment's place, by the sent row's key. */
   landed: ReadonlyMap<string, string>;
-  /** What each comment whose edit is on its way says in its time's place: "Saving…". */
-  saving: ReadonlyMap<string, string>;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
@@ -737,7 +725,7 @@ function Rows({
   useLastPlace(tab.id, root, rows, !waiting, ahead);
   const findSpot = useHolding(tab.id, shown, root, rows, end);
   const put = useRef<string | undefined>(undefined);
-  useKeptRow(tab.id, rows, landed, list, put);
+  useKeptRow(tab.id, rows, landed, root, put);
   useRowsCome(waiting, ahead, list, end);
   const { owner, repo, number } = tab;
   const pull = useMemo<PostPull>(() => ({ owner, repo, number }), [owner, repo, number]);
@@ -865,7 +853,6 @@ function Rows({
             open={isExpanded(tab.id, row)}
             trying={trying && isUnread(row)}
             editing={row.kind === 'comment' && edits.has(row.id)}
-            saving={row.kind === 'comment' ? saving.get(row.id) : undefined}
             acts={acts}
           />
         ))}
@@ -1048,7 +1035,6 @@ const RowOf = memo(function RowOf({
   open,
   trying,
   editing,
-  saving,
   acts,
 }: {
   tab: PullTab;
@@ -1069,8 +1055,6 @@ const RowOf = memo(function RowOf({
   trying: boolean;
   /** It's your comment, and its edit's box is open. */
   editing: boolean;
-  /** It's your comment, and its edit is being saved: what its card says meanwhile, "Saving…". */
-  saving: string | undefined;
   acts: RowActs;
 }) {
   const tab = pullTab.id;
@@ -1138,7 +1122,7 @@ const RowOf = memo(function RowOf({
           hidden={hidden}
           mine={yours?.mine}
           editing={yours?.editing}
-          sending={saving}
+          going={row.going}
           menu
           body={
             <>
@@ -1147,6 +1131,7 @@ const RowOf = memo(function RowOf({
                 view={tab}
                 post={{ kind: 'post', id: row.id }}
                 markdown={row.body}
+                ahead={row.ahead}
                 pull={pull}
               />
             </>
@@ -1276,18 +1261,17 @@ const RowOf = memo(function RowOf({
       );
     case 'sent':
       // Drawn as GitHub's copy will be, which takes its place with nothing moving, from the text
-      // sent and the tree its card will start from: its `⋯` too, once GitHub has it.
+      // sent and the tree its card will start from.
       return (
         <TimelineComment
           {...attributes}
           data-sent=""
           {...authorOf(row.author)}
-          // Only once GitHub has it: until then, its card says it's on its way instead.
-          when={when(row.at ?? '', now)}
+          when={when(row.at ?? new Date(now).toISOString(), now)}
           at={row.at ?? ''}
           mine
           byAuthor={row.byAuthor}
-          sending={row.sending}
+          going={row.going}
           menu
           body={<Preview view={tab} text={row.body} pull={pull} flush sent />}
         />

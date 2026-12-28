@@ -18,7 +18,14 @@ import {
   useUploads as uploadsOf,
 } from './Attached.tsx';
 import type { BoxUploads } from './Attached.tsx';
-import { aheadOfRows, boxFocused, boxOpen, leavingFrom as leaving, takeOffer } from './boxes.ts';
+import {
+  aheadOfRows,
+  boxFocused,
+  boxOpen,
+  leavingFrom as leaving,
+  takeBack as takeBackBox,
+  takeOffer,
+} from './boxes.ts';
 import { boxKeys as keysOf, type BoxKey } from './boxkeys.ts';
 import {
   editOnPull,
@@ -47,19 +54,18 @@ import {
   attachFiles as attach,
   draggingOver as dragging,
   endUploads as end,
+  isUploading as filesComing,
   leaveUploads as leave,
   takeUploads as take,
   pickFiles as pick,
   takeAddresses as addresses,
-  uploadsHold as hold,
   uploadsIn as placeholdersIn,
   type Attachable,
-  type UploadsHold,
 } from './uploads.ts';
 import { chooseVimKeys as chooseVim } from './vim.ts';
-import { onPull, readBeforeWith, settleOnPull, type OnPull, type SentBefore } from './onpull.ts';
+import { onPull, type OnPull, type OnScreen, readOnScreenWith, settleOnPull } from './onpull.ts';
 import type { ReviewView, ThreadRow } from '../contract.ts';
-import { isReviewNamed } from './outbox.ts';
+import { isReviewNamed, outbox, reviewWaits } from './outbox.ts';
 import { readyPosts as ready } from './store.ts';
 import { held, onReview, pendingOf, threadOfReview } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
@@ -69,7 +75,7 @@ export type { BoxKey } from './boxkeys.ts';
 export type { PullComment } from './conversation.ts';
 export type { PostProps, PostPull } from './Post.tsx';
 export type { PreviewProps } from './Preview.tsx';
-export type { Attachable, Saved, UploadsHold } from './uploads.ts';
+export type { Attachable, Saved } from './uploads.ts';
 export type { BoxUploads } from './Attached.tsx';
 export type { PullBoxProps, PullEditProps, PullNoteProps } from './TimelineBox.tsx';
 export type { PullWrite } from './written.ts';
@@ -251,12 +257,9 @@ export function draggingOver(box: Attachable, count: number): void {
   dragging(box, count);
 }
 
-/**
- * Why what comment box `box` is in isn't sent yet for its files, if it isn't: a file is still on its
- * way in.
- */
-export function uploadsHold(box: Attachable): UploadsHold | undefined {
-  return hold(box);
+/** Whether a file is still on its way into comment box `box`, which what it's in waits for. */
+export function isUploading(box: Attachable): boolean {
+  return filesComing(box);
 }
 
 /** Whether `text` holds a file's placeholder, which goes as the file is in, or didn't attach. */
@@ -347,6 +350,24 @@ export function whyNotChange(
   return pullChangeRefusal(comment, login, change);
 }
 
+/**
+ * Takes back your comment `id`, as view `view`'s timeline draws it, or your edit of it, that waits
+ * for a file to upload: nothing of it has gone, and its box is open again. Says whether there was one.
+ */
+export function takeBack(view: string, id: string): boolean {
+  return takeBackBox(view, id);
+}
+
+/** Whether a comment sent into view `view`'s pending review waits for a file in it to upload. */
+export function reviewUploading(view: string): boolean {
+  return reviewWaits(outbox.get(view));
+}
+
+/** {@link reviewUploading}, again as it changes. */
+export function useReviewUploading(view: string): boolean {
+  return useTabState(outbox, view, reviewWaits);
+}
+
 /** Opens a box with your comment's text, in its card, to edit it, as `i` does. */
 export function editPullComment(tab: PullTab, comment: PullComment): Promise<void> {
   return editOnPull(tab, comment);
@@ -393,12 +414,11 @@ export function settleSent(view: string, keys: ReadonlySet<string>): void {
 }
 
 /**
- * Has `read` say what view `view`'s timeline on screen holds of the reader's comments with the
- * text `text`, as one is sent from the box at its end, which tells GitHub's copy of it: nothing
- * while it has none.
+ * Has `read` say what each view's timeline on screen holds as the reader sends a comment from the box
+ * at its end, or edits one there, which tells what GitHub shows of that from what it did before.
  */
-export function readSentBefore(read: (view: string, text: string) => SentBefore | undefined): void {
-  readBeforeWith(read);
+export function readTimelineOnScreen(read: OnScreen): void {
+  readOnScreenWith(read);
 }
 
 /**

@@ -49,6 +49,7 @@ test('a draft is saved as typed, comes back restored, and blank text removes it'
       base: null,
       home: null,
       old: null,
+      waits: null,
     },
   ]);
   const again = new DraftStore(db);
@@ -83,6 +84,29 @@ test('a draft keeps the code block it was written from through a restart, until 
   expect(new DraftStore(db).of('rozed-bot', PULL)).toMatchObject([{ home: null }]);
   db.prepare('UPDATE comments_drafts SET home = ?').run('{"commit":"nope"}');
   expect(new DraftStore(db).of('rozed-bot', PULL)).toMatchObject([{ home: null }]);
+});
+
+test('a draft pressed to go that waits for a file says so once, through a restart, until it’s saved without, and which go in the review', () => {
+  const db = database();
+  const store = new DraftStore(db);
+  const [waits, sent, alone] = [on(R1, 'a.ts', 4), on(R1, 'b.ts', 4), on(R1, 'c.ts', 4)];
+  store.save('rozed-bot', PULL, alone, 'Typed');
+  for (const place of [waits, sent]) {
+    store.save('rozed-bot', PULL, place, 'With a file');
+    expect(store.save('rozed-bot', PULL, place, 'With a file', null, null, 'review')).toBe(true);
+  }
+  expect(store.reviewWaits('rozed-bot', PULL)).toBe(true);
+  expect(store.reviewWaits('elle-kzn', PULL)).toBe(false);
+  // Sent, as its file came in.
+  expect(store.save('rozed-bot', PULL, sent, 'With a file')).toBe(true);
+  expect(store.save('rozed-bot', PULL, waits, 'With a file', null, null, 'alone')).toBe(true);
+  expect(store.reviewWaits('rozed-bot', PULL)).toBe(false);
+  const again = new DraftStore(db);
+  expect(again.takeWaiting()).toEqual([{ account: 'rozed-bot', pull: PULL, place: waits }]);
+  expect(again.takeWaiting()).toEqual([]);
+  expect(new DraftStore(db).takeWaiting()).toEqual([]);
+  // It's a draft like any other from then on.
+  expect(again.get('rozed-bot', PULL, waits)).toMatchObject({ text: 'With a file' });
 });
 
 test('a place of a kind Lo doesn’t know is kept in the database and never opened', () => {

@@ -451,9 +451,10 @@ describe('a box’s notes', () => {
     for (const sending of ['waiting', 'sending', 'checking'] as const) {
       expect(sendingNote(sending)).toBeUndefined();
     }
-    expect(sentLabel('sending', false)).toBe('Sending…');
-    expect(sentLabel('waiting', true)).toBe('Saving…');
-    expect(sentLabel('checking', false)).toBe('Checking…');
+    expect(sentLabel({ sending: 'sending', uploading: false }, false)).toBe('Sending…');
+    expect(sentLabel({ sending: 'waiting', uploading: false }, true)).toBe('Saving…');
+    expect(sentLabel({ sending: 'checking', uploading: false }, false)).toBe('Checking…');
+    expect(sentLabel({ sending: null, uploading: true }, false)).toBe('Uploading…');
   });
 
   test('known not to have posted, it offers to send it again; not known, only to check again', () => {

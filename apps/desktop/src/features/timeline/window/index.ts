@@ -5,6 +5,7 @@
 import { handlers, type RowTarget } from '@lo/ui/commands';
 import { createElement } from 'react';
 
+import { refuse } from '../../../window/commands/notices.tsx';
 import type { WindowFeature } from '../../../window/features.ts';
 import { defineView } from '../../../window/slots.tsx';
 import {
@@ -12,7 +13,8 @@ import {
   editPullComment,
   focusCommentBox,
   onCommentWritten,
-  readSentBefore,
+  readTimelineOnScreen,
+  takeBack,
 } from '../../comments/window/shared.ts';
 import { middle, showingMiddle, type PullTab } from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
@@ -39,6 +41,7 @@ import {
   whyNotExpand,
   whyNotResolve,
 } from './actions.ts';
+import { pullComment } from './holding.ts';
 import { main, revisions } from './main.ts';
 import type { Row } from './rows.ts';
 import { beforeOf } from './sent.ts';
@@ -76,6 +79,11 @@ function newsNow(): true | string {
 /** `i` or `dd` on `row` of tab `tab`'s timeline: your comment it is, or why it can't be changed. */
 function yourCommentIn(tab: PullTab, row: Row, change: 'edit' | 'delete') {
   return changeTarget(row, stillHidden(tab.id, row), loginOf(tab.id), change);
+}
+
+/** Whether `row` is a comment of yours, or has an edit, that goes once a file in it has uploaded. */
+function awaitsFile(row: Row): boolean {
+  return (row.kind === 'sent' || row.kind === 'comment') && row.going?.uploading === true;
 }
 
 /** Why `change` can't be made to `row` of tab `tab`'s timeline: nothing when it can. */
@@ -121,10 +129,14 @@ export default {
       enabled: timelineShown,
     },
     editComment: onRow(
-      (row, { tab }) => whyNot(tab, row, 'edit'),
+      (row, { tab }) => (awaitsFile(row) ? undefined : whyNot(tab, row, 'edit')),
       async (row, { tab }) => {
+        // Nothing of it has gone yet: it's back in its box.
+        if (takeBack(tab.id, row.kind === 'comment' ? row.id : row.key)) return;
         const comment = yourCommentIn(tab, row, 'edit');
-        if (typeof comment !== 'string') await editPullComment(tab, comment);
+        // It went as its file came in, just now: it says so, as a thread's comment does.
+        if (typeof comment === 'string') refuse(comment);
+        else await editPullComment(tab, comment);
       },
     ),
     deleteComment: onRow(
@@ -181,11 +193,18 @@ export default {
     main().subscribe('timeline', takeTimeline);
     // What the reader's own write changed shows at once, as it comes.
     onCommentWritten(claim);
-    // What the timeline on screen holds as a comment is sent from its box tells GitHub's copy of it.
-    readSentBefore((view, text) => {
-      const shown = shownTimelines.get(view)?.timeline;
-      const login = loginOf(view);
-      return shown && login !== undefined ? beforeOf(shown, text, login) : undefined;
+    // What the timeline on screen holds as a comment is sent from its box, or edited there, tells
+    // what GitHub shows of that from what it did before.
+    readTimelineOnScreen({
+      before(view, text) {
+        const shown = shownTimelines.get(view)?.timeline;
+        const login = loginOf(view);
+        return shown && login !== undefined ? beforeOf(shown, text, login) : undefined;
+      },
+      text(view, comment) {
+        const shown = shownTimelines.get(view)?.timeline;
+        return shown ? pullComment(shown, comment)?.body : undefined;
+      },
     });
     main().subscribe('sidebar', takeSidebar);
     revisions().subscribe('comparison', takeRevisions);
