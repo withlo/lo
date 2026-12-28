@@ -392,7 +392,7 @@ function writer(
 }
 
 /** Has a look end at once, with what it `found`. */
-function atOnce<T>(found: T): Promise<T> {
+function foundAtOnce<T>(found: T): Promise<T> {
   return Promise.resolve(found);
 }
 
@@ -415,10 +415,10 @@ function based(
     oldSide?: OldSide;
   } = {},
 ) {
-  const drawn: { from: string; down: number | undefined; look: typeof atOnce } = {
+  const drawn: { from: string; down: number | undefined; look: typeof foundAtOnce } = {
     from: STARTS[0],
     down: 2,
-    look: atOnce,
+    look: foundAtOnce,
   };
   const { even = false } = options;
   const now = () => options.oldSide ?? { at: drawn.from, base: null };
@@ -1309,7 +1309,7 @@ describe('sending', () => {
           looks.push(made.headShown('t1'));
           await vi.waitFor(() => expect(ends).toHaveLength(looks.length));
         }
-        drawn.look = atOnce;
+        drawn.look = foundAtOnce;
         ends[0]!();
         await looks[0];
         expect(rows()).toMatchObject([{ place: at(first!), old: { at: STARTS[1] } }]);
