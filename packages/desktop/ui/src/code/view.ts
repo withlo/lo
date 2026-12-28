@@ -1575,6 +1575,7 @@ class View implements DiffView {
         this.#refresh(file);
       }
     });
+    this.#drawnForInput = true;
     this.#markKeyed();
     this.#relight();
   }
@@ -1876,6 +1877,12 @@ class View implements DiffView {
    */
   #taking: { hosts: Set<ThreadHost>; kept: At | undefined; fresh: Set<ThreadHost> } | undefined;
   #takeFrame = 0;
+  /**
+   * Whether threads first drawn since the reader's last input come of it: shown another way, laid
+   * out again, or waiting for it. What the caller draws in one a moment after it's asked comes of
+   * it too, and leaves what they read where it is.
+   */
+  #drawnForInput = false;
 
   /**
    * The threads `#resized` left for this frame take their content's height. The room of a box sent
@@ -1906,6 +1913,7 @@ class View implements DiffView {
       this.#aligner.schedule();
     };
     if (taking.kept) this.#keepLine(taking.kept, change);
+    else if (this.#drawnForInput && taking.fresh.size > 0) this.#keepReading(null, change);
     else this.#keepTop(change);
   };
 
@@ -2341,6 +2349,7 @@ class View implements DiffView {
    * diff too short to scroll or near its ends, which would never leave it.
    */
   readonly #afterInput = (event: Event): void => {
+    this.#drawnForInput = false;
     if (this.#settling !== undefined) return;
     const notes = this.#notes.some((note) => note.next !== undefined);
     const waiting = this.#held.size + this.#waiting.size + this.#rooms.size > 0;
@@ -2363,6 +2372,7 @@ class View implements DiffView {
       this.#letThreadsGo('all', false);
       this.#letHintsGo();
     });
+    this.#drawnForInput = true;
     this.#markKeyed();
   }
 
@@ -5668,6 +5678,7 @@ class View implements DiffView {
     // all.
     this.#letThreadsGo('all', false);
     this.#letHintsGo();
+    this.#drawnForInput = true;
     // What was at the top inline is noted afresh once it's shown, and a jump's line, or one held,
     // is no longer where the screen is: it goes to the cursor.
     this.#inlineTop = undefined;

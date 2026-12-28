@@ -77,6 +77,8 @@ const textOf = (lines: readonly string[]): string => `${lines.join('\n')}\n`;
 
 /** How tall each thread's card is drawn, by its id. */
 const heights = new Map<string, number>();
+/** The threads whose card is drawn two frames after it's asked for, as a component may be. */
+const lateCards = new Set<string>();
 const cards = new Map<string, HTMLElement>();
 
 const render: RenderThread = (host, thread) => {
@@ -84,7 +86,9 @@ const render: RenderThread = (host, thread) => {
   card.className = 'card';
   card.textContent = thread.id;
   card.style.height = `${heights.get(thread.id) ?? 60}px`;
-  host.append(card);
+  if (lateCards.has(thread.id)) {
+    requestAnimationFrame(() => requestAnimationFrame(() => host.append(card)));
+  } else host.append(card);
   cards.set(thread.id, card);
   return {
     update() {},
@@ -649,14 +653,18 @@ const harness = {
     return found ? found.getBoundingClientRect().top - screen().top : undefined;
   },
   /**
-   * Gives the threads, each under a line, of the new side unless said, `height` tall; `now`, as for
-   * a view not yet seen.
+   * Gives the threads, each under a line, of the new side unless said, `height` tall, its card
+   * drawn two frames late with `late`; `now`, as for a view not yet seen.
    */
   threads(
-    threads: { id: string; line: number; height: number; side?: 'old' | 'new' }[],
+    threads: { id: string; line: number; height: number; side?: 'old' | 'new'; late?: boolean }[],
     now = false,
   ): void {
-    for (const { id, height } of threads) heights.set(id, height);
+    lateCards.clear();
+    for (const { id, height, late } of threads) {
+      heights.set(id, height);
+      if (late) lateCards.add(id);
+    }
     view().setThreads(
       threads.map(({ id, line, side = 'new' }) => ({
         id,

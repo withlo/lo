@@ -1134,17 +1134,24 @@ test('beside lines, a box being written in stays on screen as threads land over 
 });
 
 for (const layout of ['split', 'inline'] as const) {
-  test(`${layout}, threads going beside lines and back between them keep the cursor's row where it is, though what was at the top of the screen was being held there`, async () => {
+  test(`${layout}, threads going beside lines and back between them keep the cursor's row where it is, though what was at the top of the screen was being held there, and a thread’s card is drawn a moment late`, async () => {
     const page = await open(layout);
-    // A tall thread under line 22, between line 20 at the top of the screen and the cursor's line.
+    // Two threads between line 20 at the top of the screen and the cursor's line: a tall one, and
+    // one whose card comes two frames after it's asked for.
     await page.evaluate(() => {
       window.harness.threadsMode('between');
-      window.harness.threads([{ id: 'tall', line: 22, height: 156 }], true);
+      window.harness.threads(
+        [
+          { id: 'tall', line: 22, height: 156 },
+          { id: 'late', line: 23, height: 48, late: true },
+        ],
+        true,
+      );
       window.harness.cursor(30);
     });
-    await frames(page);
+    await page.evaluate(() => window.waits.frames('the late card and what it moves', 10));
     const row = await lineTop(page, 30);
-    expect(row).toBeGreaterThan(156);
+    expect(row).toBeGreaterThan(156 + 48);
     for (const mode of ['beside', 'between'] as const) {
       // Line 20 held at the top, as when a file's lines land from the local copy, as threads go.
       const held = await page.evaluate((next) => {
