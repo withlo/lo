@@ -181,8 +181,8 @@ describe('the merge panel’s main button', () => {
     expect(placing?.now).toEqual({ kind: 'busy', working: 'Checking…' });
     expect(placing?.press).toMatchObject({ asked: 'ship', shown: { approval: APPROVAL } });
     expect(placing?.press?.key).toBeUndefined();
-    const unread = { ...owedOf().offers, ship: { kind: 'reading', what: null } as const };
-    expect(lit(owedOf({ offers: unread }), first)).toMatchObject({
+    const offers = { ...owedOf().offers, ship: { kind: 'reading', what: null } as const };
+    expect(lit(owedOf({ offers }), first)).toMatchObject({
       label: 'Approve and merge',
       now: { kind: 'busy', why: 'What you’d approve is still being checked' },
       press: undefined,

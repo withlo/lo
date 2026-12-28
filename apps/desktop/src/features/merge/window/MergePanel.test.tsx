@@ -491,8 +491,7 @@ it('says once why a held press stopped, where that’s where the pull request si
   const why = 'Merge #137 first';
   says(stateOf({ place: { kind: 'refused', why, again: false } }));
   goes(heldJob({ kind: 'notSent', why }));
-  await until(() => problems().length > 0);
-  expect(titled()).toBe('Not merged');
+  await until(() => titled() === 'Not merged');
   expect(problems()).toEqual([why]);
   expect(button('Open on GitHub')).toBeDefined();
 });
@@ -525,7 +524,7 @@ it('says once that it couldn’t read what the merge takes, and `⌘⏎` reads i
   expect(problems()).toEqual([]);
   expect(asked('merge.tryAgain')).toEqual([{ id: TAB.id }]);
   // What the press before it came to has been seen.
-  expect(header(page)).toBe('Ready to merge');
+  expect(header(page)).toBe('Ready to merge · Squash into main');
   send();
   await later();
   expect(asked('merge.tryAgain')).toHaveLength(1);
