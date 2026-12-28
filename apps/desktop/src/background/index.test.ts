@@ -6,9 +6,11 @@ function load(cap: string | undefined) {
   vi.stubEnv('LO_BACKGROUND_MEMORY_CAP_MB', cap);
   vi.stubEnv('LO_TEST_JOBS', '');
   const on = vi.fn<(event: string, listener: () => void) => void>();
+  const told: unknown[] = [];
+  const parentPort = { on, postMessage: (message: unknown) => told.push(message) };
   // Only Electron's utility processes have a parent port.
-  Object.defineProperty(process, 'parentPort', { value: { on }, configurable: true });
-  return { on, loaded: import('./index.ts') };
+  Object.defineProperty(process, 'parentPort', { value: parentPort, configurable: true });
+  return { on, told, loaded: import('./index.ts') };
 }
 
 beforeEach(() => {
@@ -48,8 +50,8 @@ describe('the background process’s entry', () => {
     },
   );
 
-  it('refuses the window the jobs only main may send, which main’s own port runs', async () => {
-    const { on, loaded } = load('2048');
+  it('refuses the window the jobs only main may send, which main’s own port runs, telling main while it’s at it', async () => {
+    const { on, told, loaded } = load('2048');
     await loaded;
     const connect = on.mock.calls.find(([event]) => event === 'message')?.[1];
     const replies: unknown[] = [];
@@ -65,7 +67,9 @@ describe('the background process’s entry', () => {
     };
     Reflect.apply(connect ?? (() => undefined), undefined, [{ data: 'connect', ports: [port] }]);
     for (const hear of heard) hear({ data: { id: 1, job: 'code.symbols', input: { files: [] } } });
-    await vi.waitFor(() => expect(replies).toHaveLength(1));
+    expect(told).toEqual(['busy']);
+    await vi.waitFor(() => expect(told).toEqual(['busy', 'idle']));
+    expect(replies).toHaveLength(1);
     expect(replies[0]).toMatchObject({ id: 1, ok: false, error: { code: 'unavailable' } });
   });
 });

@@ -1,10 +1,10 @@
-// The timeline's keys, in its own view, the `timeline` scope: moving between its rows, opening the
-// row the keyboard is on on GitHub, and going through its links and buttons with `Tab`, `Esc` going
-// back to the list. `c` puts focus in the box at the timeline's end, which comments on the pull
-// request itself; on one of your comments, `i` edits it and `dd` deletes it, after asking; on a
-// review or a thread under it, `⏎` shows it in the diff, and `x` resolves the thread. What a row's
-// buttons do is also on the row's right-click menu, and in the palette for the row the keyboard is
-// on, without a key of its own where it has none.
+// The timeline's keys, in its own view, the `timeline` scope: moving between its rows, and to what's
+// come since they were read, opening the row the keyboard is on on GitHub, and going through its
+// links and buttons with `Tab`, `Esc` going back to the list. `c` puts focus in the box at the
+// timeline's end, which comments on the pull request itself; on one of your comments, `i` edits it
+// and `dd` deletes it, after asking; on a review or a thread under it, `⏎` shows it in the diff, and
+// `x` resolves the thread. What a row's buttons do is also on the row's right-click menu, and in the
+// palette for the row the keyboard is on, without a key of its own where it has none.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
@@ -41,6 +41,17 @@ export default defineCommands(
       when: timeline,
       repeat: true,
       control: 'a click on the event',
+    },
+    /**
+     * The first event that came and hasn't been on screen, shown if it's held, which the button at
+     * the events' end says and goes to.
+     */
+    nextNew: {
+      label: 'Next new event',
+      group: 'Go',
+      keys: ['] n'],
+      when: timeline,
+      control: 'the button at the timeline’s end that says what’s new',
     },
     /**
      * In the row the keyboard is on, its next link or button, round through the list itself: it

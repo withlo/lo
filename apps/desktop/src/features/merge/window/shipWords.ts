@@ -538,9 +538,20 @@ function sendingOf(
   };
   switch (state?.kind) {
     case undefined:
+    case 'checking':
     case 'sending':
     case 'pending':
       return working;
+    case 'notSent':
+      return {
+        steps: [approval, { ...going, state: 'stopped' }],
+        end: {
+          kind: 'failed',
+          title: unmerged(plan),
+          reason: state.why || undefined,
+          again: approved ? { kind: 'panel' } : { kind: 'try' },
+        },
+      };
     case 'refused': {
       // GitHub can merge it now: Lo reads it again and merges it instead, and the step says so.
       if (state.refusal.kind === 'canMergeNow') {
@@ -612,6 +623,8 @@ export function shipDoneLine(
       case 'autoMergeOn':
         return `Approved #${view.number} and turned on auto-merge`;
       case 'autoMergeOff':
+      case 'checking':
+      case 'notSent':
       case 'sending':
       case 'pending':
       case 'refused':

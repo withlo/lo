@@ -420,7 +420,13 @@ export type AddCommentMutationVariables = Exact<{
 }>;
 
 
-export type AddCommentMutation = { addComment: { commentEdge: { node: { id: string } | null } | null } | null };
+export type AddCommentMutation = { addComment: { commentEdge: { node: { id: string } | null } | null, now: { node: { id: string, body: string, createdAt: string, lastEditedAt: string | null, url: string, isMinimized: boolean, minimizedReason: string | null, viewerCanUpdate: boolean, viewerCanDelete: boolean, author:
+          | { __typename: 'Bot', login: string }
+          | { __typename: 'EnterpriseUserAccount', login: string }
+          | { __typename: 'Mannequin', login: string }
+          | { __typename: 'Organization', login: string }
+          | { __typename: 'User', login: string }
+         | null } | null } | null } | null };
 
 export type AddPullRequestReviewMutationVariables = Exact<{
   pullRequestId: string;
@@ -431,7 +437,19 @@ export type AddPullRequestReviewMutationVariables = Exact<{
 }>;
 
 
-export type AddPullRequestReviewMutation = { addPullRequestReview: { pullRequestReview: { id: string, state: PullRequestReviewState, comments: { nodes: Array<{ id: string } | null> | null } } | null } | null };
+export type AddPullRequestReviewMutation = { addPullRequestReview: { pullRequestReview: { id: string, state: PullRequestReviewState, comments: { nodes: Array<{ id: string } | null> | null } } | null, now: { id: string, body: string, state: PullRequestReviewState, createdAt: string, submittedAt: string | null, lastEditedAt: string | null, url: string, isMinimized: boolean, pullRequest: { reviewThreads: { nodes: Array<{ id: string, path: string, subjectType: PullRequestReviewThreadSubjectType, diffSide: DiffSide, startDiffSide: DiffSide | null, line: number | null, startLine: number | null, originalLine: number | null, originalStartLine: number | null, isOutdated: boolean, isResolved: boolean, viewerCanReply: boolean, viewerCanResolve: boolean, viewerCanUnresolve: boolean, comments: { totalCount: number, pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, body: string, state: PullRequestReviewCommentState, createdAt: string, url: string, isMinimized: boolean, minimizedReason: string | null, viewerCanUpdate: boolean, viewerCanDelete: boolean, author:
+                  | { __typename: 'Bot', login: string }
+                  | { __typename: 'EnterpriseUserAccount', login: string }
+                  | { __typename: 'Mannequin', login: string }
+                  | { __typename: 'Organization', login: string }
+                  | { __typename: 'User', login: string }
+                 | null, commit: { oid: string } | null, originalCommit: { oid: string } | null, pullRequestReview: { id: string } | null } | null> | null } } | null> | null } }, author:
+        | { __typename: 'Bot', login: string }
+        | { __typename: 'EnterpriseUserAccount', login: string }
+        | { __typename: 'Mannequin', login: string }
+        | { __typename: 'Organization', login: string }
+        | { __typename: 'User', login: string }
+       | null, commit: { oid: string } | null, comments: { totalCount: number } } | null } | null };
 
 export type AddPullRequestReviewThreadMutationVariables = Exact<{
   pullRequestReviewId: string;
@@ -445,7 +463,19 @@ export type AddPullRequestReviewThreadMutationVariables = Exact<{
 }>;
 
 
-export type AddPullRequestReviewThreadMutation = { addPullRequestReviewThread: { thread: { id: string, comments: { nodes: Array<{ id: string, commit: { oid: string } | null, pullRequestReview: { id: string } | null } | null> | null } } | null } | null };
+export type AddPullRequestReviewThreadMutation = { addPullRequestReviewThread: { thread: { id: string, comments: { nodes: Array<{ id: string, commit: { oid: string } | null, pullRequestReview: { id: string } | null } | null> | null } } | null, now: { id: string, path: string, subjectType: PullRequestReviewThreadSubjectType, diffSide: DiffSide, startDiffSide: DiffSide | null, line: number | null, startLine: number | null, originalLine: number | null, originalStartLine: number | null, isOutdated: boolean, isResolved: boolean, viewerCanReply: boolean, viewerCanResolve: boolean, viewerCanUnresolve: boolean, comments: { totalCount: number, pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, body: string, state: PullRequestReviewCommentState, createdAt: string, url: string, isMinimized: boolean, minimizedReason: string | null, viewerCanUpdate: boolean, viewerCanDelete: boolean, review: { id: string, body: string, state: PullRequestReviewState, createdAt: string, submittedAt: string | null, lastEditedAt: string | null, url: string, isMinimized: boolean, author:
+              | { __typename: 'Bot', login: string }
+              | { __typename: 'EnterpriseUserAccount', login: string }
+              | { __typename: 'Mannequin', login: string }
+              | { __typename: 'Organization', login: string }
+              | { __typename: 'User', login: string }
+             | null, commit: { oid: string } | null, comments: { totalCount: number } } | null, author:
+            | { __typename: 'Bot', login: string }
+            | { __typename: 'EnterpriseUserAccount', login: string }
+            | { __typename: 'Mannequin', login: string }
+            | { __typename: 'Organization', login: string }
+            | { __typename: 'User', login: string }
+           | null, commit: { oid: string } | null, originalCommit: { oid: string } | null, pullRequestReview: { id: string } | null } | null> | null } } | null } | null };
 
 export type AddPullRequestReviewThreadReplyMutationVariables = Exact<{
   pullRequestReviewThreadId: string;
@@ -454,7 +484,19 @@ export type AddPullRequestReviewThreadReplyMutationVariables = Exact<{
 }>;
 
 
-export type AddPullRequestReviewThreadReplyMutation = { addPullRequestReviewThreadReply: { comment: { id: string, state: PullRequestReviewCommentState, pullRequestReview: { id: string, state: PullRequestReviewState } | null } | null } | null };
+export type AddPullRequestReviewThreadReplyMutation = { addPullRequestReviewThreadReply: { comment: { id: string, state: PullRequestReviewCommentState, pullRequestReview: { id: string, state: PullRequestReviewState } | null } | null, now: { id: string, body: string, state: PullRequestReviewCommentState, createdAt: string, url: string, isMinimized: boolean, minimizedReason: string | null, viewerCanUpdate: boolean, viewerCanDelete: boolean, review: { id: string, body: string, state: PullRequestReviewState, createdAt: string, submittedAt: string | null, lastEditedAt: string | null, url: string, isMinimized: boolean, author:
+          | { __typename: 'Bot', login: string }
+          | { __typename: 'EnterpriseUserAccount', login: string }
+          | { __typename: 'Mannequin', login: string }
+          | { __typename: 'Organization', login: string }
+          | { __typename: 'User', login: string }
+         | null, commit: { oid: string } | null, comments: { totalCount: number } } | null, author:
+        | { __typename: 'Bot', login: string }
+        | { __typename: 'EnterpriseUserAccount', login: string }
+        | { __typename: 'Mannequin', login: string }
+        | { __typename: 'Organization', login: string }
+        | { __typename: 'User', login: string }
+       | null, commit: { oid: string } | null, originalCommit: { oid: string } | null, pullRequestReview: { id: string } | null } | null } | null };
 
 export type BranchProtectionQueryVariables = Exact<{
   owner: string;
@@ -487,7 +529,13 @@ export type DeletePullRequestReviewCommentMutationVariables = Exact<{
 }>;
 
 
-export type DeletePullRequestReviewCommentMutation = { deletePullRequestReviewComment: { pullRequestReview: { id: string } | null } | null };
+export type DeletePullRequestReviewCommentMutation = { deletePullRequestReviewComment: { pullRequestReview: { id: string } | null, now: { id: string, body: string, state: PullRequestReviewState, createdAt: string, submittedAt: string | null, lastEditedAt: string | null, url: string, isMinimized: boolean, author:
+        | { __typename: 'Bot', login: string }
+        | { __typename: 'EnterpriseUserAccount', login: string }
+        | { __typename: 'Mannequin', login: string }
+        | { __typename: 'Organization', login: string }
+        | { __typename: 'User', login: string }
+       | null, commit: { oid: string } | null, comments: { totalCount: number }, replies: { nodes: Array<{ replyTo: { id: string } | null } | null> | null } } | null } | null };
 
 export type DequeuePullRequestMutationVariables = Exact<{
   id: string;
@@ -1679,7 +1727,7 @@ export type ResolveReviewThreadMutationVariables = Exact<{
 }>;
 
 
-export type ResolveReviewThreadMutation = { resolveReviewThread: { thread: { id: string, isResolved: boolean } | null } | null };
+export type ResolveReviewThreadMutation = { resolveReviewThread: { thread: { id: string, isResolved: boolean } | null, now: { id: string, path: string, subjectType: PullRequestReviewThreadSubjectType, diffSide: DiffSide, startDiffSide: DiffSide | null, line: number | null, startLine: number | null, originalLine: number | null, originalStartLine: number | null, isOutdated: boolean, isResolved: boolean, viewerCanReply: boolean, viewerCanResolve: boolean, viewerCanUnresolve: boolean } | null } | null };
 
 export type ReviewCommentQueryVariables = Exact<{
   comment: string;
@@ -2907,6 +2955,26 @@ export type ReviewThreadsQuery = { rateLimit: { cost: number, limit: number, rem
                 | { __typename: 'Organization', login: string }
                 | { __typename: 'User', login: string }
                | null, commit: { oid: string } | null, originalCommit: { oid: string } | null, pullRequestReview: { id: string } | null } | null> | null } } | null> | null } } | null } | null };
+
+export type ThreadFieldsFragment = { id: string, path: string, subjectType: PullRequestReviewThreadSubjectType, diffSide: DiffSide, startDiffSide: DiffSide | null, line: number | null, startLine: number | null, originalLine: number | null, originalStartLine: number | null, isOutdated: boolean, isResolved: boolean, viewerCanReply: boolean, viewerCanResolve: boolean, viewerCanUnresolve: boolean };
+
+export type CommentItemFragment = { id: string, body: string, createdAt: string, lastEditedAt: string | null, url: string, isMinimized: boolean, minimizedReason: string | null, viewerCanUpdate: boolean, viewerCanDelete: boolean, author:
+    | { __typename: 'Bot', login: string }
+    | { __typename: 'EnterpriseUserAccount', login: string }
+    | { __typename: 'Mannequin', login: string }
+    | { __typename: 'Organization', login: string }
+    | { __typename: 'User', login: string }
+   | null };
+
+export type ReviewItemFragment = { id: string, body: string, state: PullRequestReviewState, createdAt: string, submittedAt: string | null, lastEditedAt: string | null, url: string, isMinimized: boolean, author:
+    | { __typename: 'Bot', login: string }
+    | { __typename: 'EnterpriseUserAccount', login: string }
+    | { __typename: 'Mannequin', login: string }
+    | { __typename: 'Organization', login: string }
+    | { __typename: 'User', login: string }
+   | null, commit: { oid: string } | null, comments: { totalCount: number } };
+
+export type ReviewRepliesFragment = { replies: { nodes: Array<{ replyTo: { id: string } | null } | null> | null } };
 
 export type StackLayersQueryVariables = Exact<{
   ids: Array<string> | string;
@@ -4591,7 +4659,13 @@ export type SubmitPullRequestReviewMutationVariables = Exact<{
 }>;
 
 
-export type SubmitPullRequestReviewMutation = { submitPullRequestReview: { pullRequestReview: { id: string, state: PullRequestReviewState } | null } | null };
+export type SubmitPullRequestReviewMutation = { submitPullRequestReview: { pullRequestReview: { id: string, state: PullRequestReviewState } | null, now: { id: string, body: string, state: PullRequestReviewState, createdAt: string, submittedAt: string | null, lastEditedAt: string | null, url: string, isMinimized: boolean, author:
+        | { __typename: 'Bot', login: string }
+        | { __typename: 'EnterpriseUserAccount', login: string }
+        | { __typename: 'Mannequin', login: string }
+        | { __typename: 'Organization', login: string }
+        | { __typename: 'User', login: string }
+       | null, commit: { oid: string } | null, comments: { totalCount: number }, replies: { nodes: Array<{ replyTo: { id: string } | null } | null> | null } } | null } | null };
 
 export type TermsAccessQueryVariables = Exact<{
   owner: string;
@@ -4940,7 +5014,7 @@ export type UnresolveReviewThreadMutationVariables = Exact<{
 }>;
 
 
-export type UnresolveReviewThreadMutation = { unresolveReviewThread: { thread: { id: string, isResolved: boolean } | null } | null };
+export type UnresolveReviewThreadMutation = { unresolveReviewThread: { thread: { id: string, isResolved: boolean } | null, now: { id: string, path: string, subjectType: PullRequestReviewThreadSubjectType, diffSide: DiffSide, startDiffSide: DiffSide | null, line: number | null, startLine: number | null, originalLine: number | null, originalStartLine: number | null, isOutdated: boolean, isResolved: boolean, viewerCanReply: boolean, viewerCanResolve: boolean, viewerCanUnresolve: boolean } | null } | null };
 
 export type UpdateIssueCommentMutationVariables = Exact<{
   id: string;
@@ -4948,7 +5022,13 @@ export type UpdateIssueCommentMutationVariables = Exact<{
 }>;
 
 
-export type UpdateIssueCommentMutation = { updateIssueComment: { issueComment: { id: string } | null } | null };
+export type UpdateIssueCommentMutation = { updateIssueComment: { issueComment: { id: string } | null, now: { id: string, body: string, createdAt: string, lastEditedAt: string | null, url: string, isMinimized: boolean, minimizedReason: string | null, viewerCanUpdate: boolean, viewerCanDelete: boolean, author:
+        | { __typename: 'Bot', login: string }
+        | { __typename: 'EnterpriseUserAccount', login: string }
+        | { __typename: 'Mannequin', login: string }
+        | { __typename: 'Organization', login: string }
+        | { __typename: 'User', login: string }
+       | null } | null } | null };
 
 export type UpdatePullRequestReviewCommentMutationVariables = Exact<{
   id: string;
@@ -4956,7 +5036,13 @@ export type UpdatePullRequestReviewCommentMutationVariables = Exact<{
 }>;
 
 
-export type UpdatePullRequestReviewCommentMutation = { updatePullRequestReviewComment: { pullRequestReviewComment: { id: string } | null } | null };
+export type UpdatePullRequestReviewCommentMutation = { updatePullRequestReviewComment: { pullRequestReviewComment: { id: string } | null, now: { id: string, body: string, state: PullRequestReviewCommentState, createdAt: string, url: string, isMinimized: boolean, minimizedReason: string | null, viewerCanUpdate: boolean, viewerCanDelete: boolean, author:
+        | { __typename: 'Bot', login: string }
+        | { __typename: 'EnterpriseUserAccount', login: string }
+        | { __typename: 'Mannequin', login: string }
+        | { __typename: 'Organization', login: string }
+        | { __typename: 'User', login: string }
+       | null, commit: { oid: string } | null, originalCommit: { oid: string } | null, pullRequestReview: { id: string } | null } | null } | null };
 
 export type ViewerQueryVariables = Exact<{ [key: string]: never; }>;
 
@@ -5126,6 +5212,74 @@ export const ReviewCommentFragmentDoc = new TypedDocumentString(`
   }
 }
     `, {"fragmentName":"ReviewComment"}) as unknown as TypedDocumentString<ReviewCommentFragment, unknown>;
+export const ThreadFieldsFragmentDoc = new TypedDocumentString(`
+    fragment ThreadFields on PullRequestReviewThread {
+  id
+  path
+  subjectType
+  diffSide
+  startDiffSide
+  line
+  startLine
+  originalLine
+  originalStartLine
+  isOutdated
+  isResolved
+  viewerCanReply
+  viewerCanResolve
+  viewerCanUnresolve
+}
+    `, {"fragmentName":"ThreadFields"}) as unknown as TypedDocumentString<ThreadFieldsFragment, unknown>;
+export const CommentItemFragmentDoc = new TypedDocumentString(`
+    fragment CommentItem on IssueComment {
+  id
+  author {
+    __typename
+    login
+  }
+  body
+  createdAt
+  lastEditedAt
+  url
+  isMinimized
+  minimizedReason
+  viewerCanUpdate
+  viewerCanDelete
+}
+    `, {"fragmentName":"CommentItem"}) as unknown as TypedDocumentString<CommentItemFragment, unknown>;
+export const ReviewItemFragmentDoc = new TypedDocumentString(`
+    fragment ReviewItem on PullRequestReview {
+  id
+  author {
+    __typename
+    login
+  }
+  body
+  state
+  createdAt
+  submittedAt
+  lastEditedAt
+  url
+  isMinimized
+  commit {
+    oid
+  }
+  comments {
+    totalCount
+  }
+}
+    `, {"fragmentName":"ReviewItem"}) as unknown as TypedDocumentString<ReviewItemFragment, unknown>;
+export const ReviewRepliesFragmentDoc = new TypedDocumentString(`
+    fragment ReviewReplies on PullRequestReview {
+  replies: comments(first: 100) {
+    nodes {
+      replyTo {
+        id
+      }
+    }
+  }
+}
+    `, {"fragmentName":"ReviewReplies"}) as unknown as TypedDocumentString<ReviewRepliesFragment, unknown>;
 export const RecordedPullRequestFragmentDoc = new TypedDocumentString(`
     fragment RecordedPullRequest on PullRequest {
   id
@@ -5218,9 +5372,28 @@ export const AddCommentDocument = new TypedDocumentString(`
         id
       }
     }
+    now: commentEdge {
+      node {
+        ...CommentItem
+      }
+    }
   }
 }
-    `) as unknown as TypedDocumentString<AddCommentMutation, AddCommentMutationVariables>;
+    fragment CommentItem on IssueComment {
+  id
+  author {
+    __typename
+    login
+  }
+  body
+  createdAt
+  lastEditedAt
+  url
+  isMinimized
+  minimizedReason
+  viewerCanUpdate
+  viewerCanDelete
+}`) as unknown as TypedDocumentString<AddCommentMutation, AddCommentMutationVariables>;
 export const AddPullRequestReviewDocument = new TypedDocumentString(`
     mutation AddPullRequestReview($pullRequestId: ID!, $commitOID: GitObjectID!, $event: PullRequestReviewEvent, $body: String, $threads: [DraftPullRequestReviewThread!]) {
   addPullRequestReview(
@@ -5235,9 +5408,88 @@ export const AddPullRequestReviewDocument = new TypedDocumentString(`
         }
       }
     }
+    now: pullRequestReview {
+      ...ReviewItem
+      pullRequest {
+        reviewThreads(last: 3) {
+          nodes {
+            ...ThreadFields
+            comments(first: 1) {
+              totalCount
+              pageInfo {
+                hasNextPage
+                endCursor
+              }
+              nodes {
+                ...ReviewComment
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }
-    `) as unknown as TypedDocumentString<AddPullRequestReviewMutation, AddPullRequestReviewMutationVariables>;
+    fragment ReviewComment on PullRequestReviewComment {
+  id
+  author {
+    __typename
+    login
+  }
+  body
+  state
+  createdAt
+  url
+  isMinimized
+  minimizedReason
+  viewerCanUpdate
+  viewerCanDelete
+  commit {
+    oid
+  }
+  originalCommit {
+    oid
+  }
+  pullRequestReview {
+    id
+  }
+}
+fragment ThreadFields on PullRequestReviewThread {
+  id
+  path
+  subjectType
+  diffSide
+  startDiffSide
+  line
+  startLine
+  originalLine
+  originalStartLine
+  isOutdated
+  isResolved
+  viewerCanReply
+  viewerCanResolve
+  viewerCanUnresolve
+}
+fragment ReviewItem on PullRequestReview {
+  id
+  author {
+    __typename
+    login
+  }
+  body
+  state
+  createdAt
+  submittedAt
+  lastEditedAt
+  url
+  isMinimized
+  commit {
+    oid
+  }
+  comments {
+    totalCount
+  }
+}`) as unknown as TypedDocumentString<AddPullRequestReviewMutation, AddPullRequestReviewMutationVariables>;
 export const AddPullRequestReviewThreadDocument = new TypedDocumentString(`
     mutation AddPullRequestReviewThread($pullRequestReviewId: ID!, $path: String!, $body: String!, $subjectType: PullRequestReviewThreadSubjectType!, $line: Int, $side: DiffSide, $startLine: Int, $startSide: DiffSide) {
   addPullRequestReviewThread(
@@ -5257,9 +5509,84 @@ export const AddPullRequestReviewThreadDocument = new TypedDocumentString(`
         }
       }
     }
+    now: thread {
+      ...ThreadFields
+      comments(first: 1) {
+        totalCount
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          ...ReviewComment
+          review: pullRequestReview {
+            ...ReviewItem
+          }
+        }
+      }
+    }
   }
 }
-    `) as unknown as TypedDocumentString<AddPullRequestReviewThreadMutation, AddPullRequestReviewThreadMutationVariables>;
+    fragment ReviewComment on PullRequestReviewComment {
+  id
+  author {
+    __typename
+    login
+  }
+  body
+  state
+  createdAt
+  url
+  isMinimized
+  minimizedReason
+  viewerCanUpdate
+  viewerCanDelete
+  commit {
+    oid
+  }
+  originalCommit {
+    oid
+  }
+  pullRequestReview {
+    id
+  }
+}
+fragment ThreadFields on PullRequestReviewThread {
+  id
+  path
+  subjectType
+  diffSide
+  startDiffSide
+  line
+  startLine
+  originalLine
+  originalStartLine
+  isOutdated
+  isResolved
+  viewerCanReply
+  viewerCanResolve
+  viewerCanUnresolve
+}
+fragment ReviewItem on PullRequestReview {
+  id
+  author {
+    __typename
+    login
+  }
+  body
+  state
+  createdAt
+  submittedAt
+  lastEditedAt
+  url
+  isMinimized
+  commit {
+    oid
+  }
+  comments {
+    totalCount
+  }
+}`) as unknown as TypedDocumentString<AddPullRequestReviewThreadMutation, AddPullRequestReviewThreadMutationVariables>;
 export const AddPullRequestReviewThreadReplyDocument = new TypedDocumentString(`
     mutation AddPullRequestReviewThreadReply($pullRequestReviewThreadId: ID!, $body: String!, $pullRequestReviewId: ID) {
   addPullRequestReviewThreadReply(
@@ -5273,9 +5600,58 @@ export const AddPullRequestReviewThreadReplyDocument = new TypedDocumentString(`
         state
       }
     }
+    now: comment {
+      ...ReviewComment
+      review: pullRequestReview {
+        ...ReviewItem
+      }
+    }
   }
 }
-    `) as unknown as TypedDocumentString<AddPullRequestReviewThreadReplyMutation, AddPullRequestReviewThreadReplyMutationVariables>;
+    fragment ReviewComment on PullRequestReviewComment {
+  id
+  author {
+    __typename
+    login
+  }
+  body
+  state
+  createdAt
+  url
+  isMinimized
+  minimizedReason
+  viewerCanUpdate
+  viewerCanDelete
+  commit {
+    oid
+  }
+  originalCommit {
+    oid
+  }
+  pullRequestReview {
+    id
+  }
+}
+fragment ReviewItem on PullRequestReview {
+  id
+  author {
+    __typename
+    login
+  }
+  body
+  state
+  createdAt
+  submittedAt
+  lastEditedAt
+  url
+  isMinimized
+  commit {
+    oid
+  }
+  comments {
+    totalCount
+  }
+}`) as unknown as TypedDocumentString<AddPullRequestReviewThreadReplyMutation, AddPullRequestReviewThreadReplyMutationVariables>;
 export const BranchProtectionDocument = new TypedDocumentString(`
     query BranchProtection($owner: String!, $name: String!, $qualified: String!, $branch: String!) {
   rateLimit {
@@ -5350,9 +5726,41 @@ export const DeletePullRequestReviewCommentDocument = new TypedDocumentString(`
     pullRequestReview {
       id
     }
+    now: pullRequestReview {
+      ...ReviewItem
+      ...ReviewReplies
+    }
   }
 }
-    `) as unknown as TypedDocumentString<DeletePullRequestReviewCommentMutation, DeletePullRequestReviewCommentMutationVariables>;
+    fragment ReviewItem on PullRequestReview {
+  id
+  author {
+    __typename
+    login
+  }
+  body
+  state
+  createdAt
+  submittedAt
+  lastEditedAt
+  url
+  isMinimized
+  commit {
+    oid
+  }
+  comments {
+    totalCount
+  }
+}
+fragment ReviewReplies on PullRequestReview {
+  replies: comments(first: 100) {
+    nodes {
+      replyTo {
+        id
+      }
+    }
+  }
+}`) as unknown as TypedDocumentString<DeletePullRequestReviewCommentMutation, DeletePullRequestReviewCommentMutationVariables>;
 export const DequeuePullRequestDocument = new TypedDocumentString(`
     mutation DequeuePullRequest($id: ID!) {
   dequeuePullRequest(input: {id: $id}) {
@@ -6701,9 +7109,27 @@ export const ResolveReviewThreadDocument = new TypedDocumentString(`
       id
       isResolved
     }
+    now: thread {
+      ...ThreadFields
+    }
   }
 }
-    `) as unknown as TypedDocumentString<ResolveReviewThreadMutation, ResolveReviewThreadMutationVariables>;
+    fragment ThreadFields on PullRequestReviewThread {
+  id
+  path
+  subjectType
+  diffSide
+  startDiffSide
+  line
+  startLine
+  originalLine
+  originalStartLine
+  isOutdated
+  isResolved
+  viewerCanReply
+  viewerCanResolve
+  viewerCanUnresolve
+}`) as unknown as TypedDocumentString<ResolveReviewThreadMutation, ResolveReviewThreadMutationVariables>;
 export const ReviewCommentDocument = new TypedDocumentString(`
     query ReviewComment($comment: ID!, $thread: ID!) {
   rateLimit {
@@ -7326,9 +7752,41 @@ export const SubmitPullRequestReviewDocument = new TypedDocumentString(`
       id
       state
     }
+    now: pullRequestReview {
+      ...ReviewItem
+      ...ReviewReplies
+    }
   }
 }
-    `) as unknown as TypedDocumentString<SubmitPullRequestReviewMutation, SubmitPullRequestReviewMutationVariables>;
+    fragment ReviewItem on PullRequestReview {
+  id
+  author {
+    __typename
+    login
+  }
+  body
+  state
+  createdAt
+  submittedAt
+  lastEditedAt
+  url
+  isMinimized
+  commit {
+    oid
+  }
+  comments {
+    totalCount
+  }
+}
+fragment ReviewReplies on PullRequestReview {
+  replies: comments(first: 100) {
+    nodes {
+      replyTo {
+        id
+      }
+    }
+  }
+}`) as unknown as TypedDocumentString<SubmitPullRequestReviewMutation, SubmitPullRequestReviewMutationVariables>;
 export const TermsAccessDocument = new TypedDocumentString(`
     query TermsAccess($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
@@ -7819,18 +8277,53 @@ export const UnresolveReviewThreadDocument = new TypedDocumentString(`
       id
       isResolved
     }
+    now: thread {
+      ...ThreadFields
+    }
   }
 }
-    `) as unknown as TypedDocumentString<UnresolveReviewThreadMutation, UnresolveReviewThreadMutationVariables>;
+    fragment ThreadFields on PullRequestReviewThread {
+  id
+  path
+  subjectType
+  diffSide
+  startDiffSide
+  line
+  startLine
+  originalLine
+  originalStartLine
+  isOutdated
+  isResolved
+  viewerCanReply
+  viewerCanResolve
+  viewerCanUnresolve
+}`) as unknown as TypedDocumentString<UnresolveReviewThreadMutation, UnresolveReviewThreadMutationVariables>;
 export const UpdateIssueCommentDocument = new TypedDocumentString(`
     mutation UpdateIssueComment($id: ID!, $body: String!) {
   updateIssueComment(input: {id: $id, body: $body}) {
     issueComment {
       id
     }
+    now: issueComment {
+      ...CommentItem
+    }
   }
 }
-    `) as unknown as TypedDocumentString<UpdateIssueCommentMutation, UpdateIssueCommentMutationVariables>;
+    fragment CommentItem on IssueComment {
+  id
+  author {
+    __typename
+    login
+  }
+  body
+  createdAt
+  lastEditedAt
+  url
+  isMinimized
+  minimizedReason
+  viewerCanUpdate
+  viewerCanDelete
+}`) as unknown as TypedDocumentString<UpdateIssueCommentMutation, UpdateIssueCommentMutationVariables>;
 export const UpdatePullRequestReviewCommentDocument = new TypedDocumentString(`
     mutation UpdatePullRequestReviewComment($id: ID!, $body: String!) {
   updatePullRequestReviewComment(
@@ -7839,9 +8332,35 @@ export const UpdatePullRequestReviewCommentDocument = new TypedDocumentString(`
     pullRequestReviewComment {
       id
     }
+    now: pullRequestReviewComment {
+      ...ReviewComment
+    }
   }
 }
-    `) as unknown as TypedDocumentString<UpdatePullRequestReviewCommentMutation, UpdatePullRequestReviewCommentMutationVariables>;
+    fragment ReviewComment on PullRequestReviewComment {
+  id
+  author {
+    __typename
+    login
+  }
+  body
+  state
+  createdAt
+  url
+  isMinimized
+  minimizedReason
+  viewerCanUpdate
+  viewerCanDelete
+  commit {
+    oid
+  }
+  originalCommit {
+    oid
+  }
+  pullRequestReview {
+    id
+  }
+}`) as unknown as TypedDocumentString<UpdatePullRequestReviewCommentMutation, UpdatePullRequestReviewCommentMutationVariables>;
 export const ViewerDocument = new TypedDocumentString(`
     query Viewer {
   viewer {

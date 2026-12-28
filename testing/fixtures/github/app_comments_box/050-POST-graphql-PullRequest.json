@@ -17,10 +17,10 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4933",
-      "x-ratelimit-reset": "1794633504",
+      "x-ratelimit-remaining": "4937",
+      "x-ratelimit-reset": "1798431219",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "67"
+      "x-ratelimit-used": "63"
     },
     "body": {
       "data": {
@@ -32,7 +32,7 @@
             "url": "https://github.com/rozed-dev/e2e/pull/94",
             "state": "OPEN",
             "isDraft": false,
-            "updatedAt": "2026-11-14T04:26:02Z",
+            "updatedAt": "2026-12-28T03:19:35Z",
             "author": {
               "__typename": "User",
               "login": "rozed-bot",

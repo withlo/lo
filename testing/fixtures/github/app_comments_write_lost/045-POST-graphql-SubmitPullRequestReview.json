@@ -1,0 +1,22 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "SubmitPullRequestReview",
+    "variables": {
+      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABhPP2rw",
+      "event": "COMMENT",
+      "body": "One question inline."
+    },
+    "query_sha256": "82a9e65015654967a140585747da11fdb44074cef0c35d492dc757848f0045a2"
+  },
+  "response": {
+    "status": 502,
+    "headers": {
+      "content-type": "application/json; charset=utf-8"
+    },
+    "body": {
+      "message": "Server Error"
+    }
+  }
+}

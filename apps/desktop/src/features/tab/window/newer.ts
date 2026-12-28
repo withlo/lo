@@ -7,7 +7,7 @@ import { useEffect, useRef } from 'react';
 import { type Pushed, pushedIn } from './banners.ts';
 import { tabState, useTabState } from './shared.ts';
 
-/** The newer push each tab's reader dismissed, so its banner stays away until a newer one. */
+/** What each tab's reader dismissed, of `newestOf`, so its banner stays away until another. */
 export const dismissedNewer = tabState<string | null>(() => null);
 
 /**
@@ -20,9 +20,9 @@ export const NAME_WAIT = 3_000;
 const unnamed = tabState<string | null>(() => null);
 
 /**
- * Whether tab `tab` says there's a newer push, `newer`, yet: once `revisions` name it and who pushed
- * it, or once it has waited {@link NAME_WAIT} for that; at once when they aren't `coming`, or after
- * another it already said, so what's said changes in place.
+ * Whether tab `tab` says there's something newer, `newer`, yet: once `revisions` name it and who
+ * pushed it, or once it has waited {@link NAME_WAIT} for that; at once when nothing it waits for is
+ * `coming`, or after another it already said, so what's said changes in place.
  */
 export function useSaysNewer(
   tab: string,

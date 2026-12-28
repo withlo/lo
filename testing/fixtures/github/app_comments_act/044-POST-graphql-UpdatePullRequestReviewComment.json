@@ -1,0 +1,56 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "UpdatePullRequestReviewComment",
+    "variables": {
+      "id": "PRRC_kwDOVleUfc8AAAABLjJxNA",
+      "body": "Three tries at most. Then it gives up."
+    },
+    "query_sha256": "3da3f14c412a2814feff8c3469930440d7dcb01264a54201984a9720542306b6"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4955",
+      "x-ratelimit-reset": "1798431219",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "45"
+    },
+    "body": {
+      "data": {
+        "updatePullRequestReviewComment": {
+          "pullRequestReviewComment": {
+            "id": "PRRC_kwDOVleUfc8AAAABLjJxNA"
+          },
+          "now": {
+            "id": "PRRC_kwDOVleUfc8AAAABLjJxNA",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "body": "Three tries at most. Then it gives up.",
+            "state": "SUBMITTED",
+            "createdAt": "2026-12-28T03:17:56Z",
+            "url": "https://github.com/rozed-dev/e2e/pull/94#discussion_r5070025012",
+            "isMinimized": false,
+            "minimizedReason": null,
+            "viewerCanUpdate": true,
+            "viewerCanDelete": true,
+            "commit": {
+              "oid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c"
+            },
+            "originalCommit": {
+              "oid": "df679fae278ca2498e20e066e4bbd5456aa9748b"
+            },
+            "pullRequestReview": {
+              "id": "PRR_kwDOVleUfc8AAAABhPQpOw"
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,8 +1,8 @@
-// What the timeline's keys do on the timeline on screen: move between its rows and through the
-// links and buttons of the row the keyboard is on, and what a row's buttons do, which its menu and
-// the palette offer too, for the row right-clicked or the one the keyboard is on. A review and each
-// thread under it show in the diff, and with code beside, the diff follows the one the keyboard is
-// on.
+// What the timeline's keys do on the timeline on screen: move between its rows, to what's new among
+// them, and through the links and buttons of the row the keyboard is on, and what a row's buttons
+// do, which its menu and the palette offer too, for the row right-clicked or the one the keyboard is
+// on. A review and each thread under it show in the diff, and with code beside, the diff follows the
+// one the keyboard is on.
 
 import { reveal } from '@lo/ui';
 import type { RowTarget, Target } from '@lo/ui/commands';
@@ -17,8 +17,8 @@ import {
 } from '../../comments/window/shared.ts';
 import { goToThread as followThread, showDiff, type ShowHow } from '../../diff/window/shared.ts';
 import { activeTab, type PullTab } from '../../tab/window/shared.ts';
-import { rowNamed, type Row, type RevisionMark } from './rows.ts';
-import { expandedRows, focusedRows, shownHidden } from './store.ts';
+import { keysIn, rowNamed, type Row, type RevisionMark } from './rows.ts';
+import { expandedRows, focusedRows, newsIn, showHeld, shownHidden } from './store.ts';
 import { revisions, tabs } from './main.ts';
 
 /** The timeline drawn on screen: its tab, its rows, and its list. */
@@ -146,17 +146,45 @@ export function focusRow(timeline: DrawnTimeline, key: string): void {
 }
 
 /**
- * `j` and `k`: the next or previous row, staying put at the ends, as the app's other lists do. The
- * list takes focus back from a link or button in the row it leaves.
+ * `j` and `k`: the next or previous row, staying put at the ends, as the app's other lists do, but
+ * for `j` on the last row while something new is held, there or after it, which it shows and goes to.
+ * The list takes focus back from a link or button in the row it leaves.
  */
 export function move(by: 1 | -1): void {
   const timeline = onScreen();
   if (typeof timeline === 'string') return;
   const at = indexOfFocused(timeline);
   const next = timeline.rows[Math.min(Math.max(at + by, 0), timeline.rows.length - 1)];
-  if (next) focusRow(timeline, next.key);
+  const first = newsIn(timeline.tab.id)?.first;
+  const drawn = timeline.rows.findIndex((row) => row.key === first);
+  const held = first !== undefined && (drawn < 0 || drawn === at);
+  if (by === 1 && held && at === timeline.rows.length - 1) nextNew();
+  else if (next) focusRow(timeline, next.key);
   const list = timeline.list();
   if (list && document.activeElement !== list) list.focus({ preventScroll: true });
+}
+
+/** The box at the timeline's end, which comments on the pull request itself. */
+const BOX = '[data-lo-timeline="box"]';
+
+/**
+ * The next event the reader hasn't seen: what's held goes on screen, with the keyboard on the first
+ * of it at the top of the pane. While they write in the box at the timeline's end, focus stays there,
+ * and the pane scrolls only as far as shows it.
+ */
+export function nextNew(): void {
+  const timeline = onScreen();
+  if (typeof timeline === 'string') return;
+  const { id } = timeline.tab;
+  const first = newsIn(id)?.first;
+  showHeld(id);
+  if (first === undefined) return;
+  focusedRows.set(id, first);
+  const writing = document.activeElement?.closest(BOX) != null;
+  requestAnimationFrame(() => {
+    const row = rowElement(timeline.list(), first);
+    if (row) reveal(row, { block: writing ? 'nearest' : 'start', land: true });
+  });
 }
 
 /** What `Tab` stops at in a row: its links and buttons, as drawn now. */
@@ -336,15 +364,10 @@ export function canExpand(row: Row): boolean {
   return row.kind === 'moreThreads' || (row.kind === 'forcePush' && row.pushes.length > 1);
 }
 
-/** The keys `row` is expanded by: its own, and those of the events it stands for. */
-function expandKeys(row: Row): string[] {
-  return [row.key, ...('also' in row ? row.also : [])];
-}
-
 /** Whether `row` of tab `tab`'s timeline is expanded, by any of the events it stands for. */
 export function isExpanded(tab: string, row: Row): boolean {
   const expanded = expandedRows.get(tab);
-  return canExpand(row) && expandKeys(row).some((key) => expanded.has(key));
+  return canExpand(row) && keysIn(row).some((key) => expanded.has(key));
 }
 
 /**
@@ -353,7 +376,7 @@ export function isExpanded(tab: string, row: Row): boolean {
  */
 export function toggleRow({ tab, list }: DrawnTimeline, row: Row): void {
   if (!canExpand(row)) return;
-  const keys = expandKeys(row);
+  const keys = keysIn(row);
   const isOpen = isExpanded(tab.id, row);
   if (isOpen && stopWithFocus()?.closest('ol')?.matches('li ol')) {
     list()?.focus({ preventScroll: true });

@@ -74,14 +74,11 @@ export class PressedStore {
     this.#database.prepare('UPDATE merge_pressed SET uuid = ? WHERE key = ?').run(uuid, key);
   }
 
-  /**
-   * Keeps why the merge named `key` didn't go, for a Lo started again to say. The plan it may offer
-   * in its place is gone by then.
-   */
+  /** Keeps why the merge named `key` didn't go, for a Lo started again to say. */
   refused(key: string, why: Refusal): void {
     this.#database
       .prepare('UPDATE merge_pressed SET refusal = ? WHERE key = ?')
-      .run(JSON.stringify({ ...why, offer: undefined }), key);
+      .run(JSON.stringify(why), key);
   }
 
   /** The layers that go with the merge named `key` stand as `now` says. */

@@ -64,7 +64,7 @@ function rows(items: Item[]): Row[] {
       ? [
           {
             kind: 'comment',
-            key: `c-${item.comment.id}`,
+            key: item.comment.id,
             id: item.comment.id,
             author: item.comment.author,
             at: item.comment.createdAt,
@@ -148,7 +148,7 @@ describe('sentRows', () => {
     const landed = drawn(now, taken);
     expect(landed.rows).toEqual([]);
     expect([...landed.shown]).toEqual(['box-1']);
-    expect(landed.landed.get(sentKey(taken))).toBe('c-IC_2');
+    expect(landed.landed.get(sentKey(taken))).toBe('IC_2');
   });
 
   test('GitHub’s copy, as its answer named it, takes its row’s place, from an overview’s block the first time too', () => {
@@ -162,7 +162,7 @@ describe('sentRows', () => {
     const landed = drawn([mineSince, copy], answered);
     expect(landed.rows).toEqual([]);
     expect([...landed.shown]).toEqual(['box-1']);
-    expect(landed.landed.get(sentKey(answered))).toBe('c-IC_7');
+    expect(landed.landed.get(sentKey(answered))).toBe('IC_7');
   });
 
   test('while its answer is still to come, with nothing from before, nothing is taken for its copy', () => {
@@ -182,7 +182,7 @@ describe('sentRows', () => {
       const landed = drawn([older, copy], lost);
       expect(landed.rows).toEqual([]);
       expect([...landed.shown]).toEqual(['box-1']);
-      expect(landed.landed.get(sentKey(lost))).toBe('c-IC_2');
+      expect(landed.landed.get(sentKey(lost))).toBe('IC_2');
       // Until main says when it went, nothing is taken for its copy.
       const unknown = drawn([older, copy], sent({ state: 'checking', sentAt: undefined }));
       expect(unknown.rows.map((row) => row.kind)).toEqual(['sent']);
@@ -198,7 +198,7 @@ describe('sentRows', () => {
     expect(drawn([theirs], lost).rows.map((row) => row.kind)).toEqual(['sent']);
     // GitHub's copy, before theirs, takes the keyboard, not theirs after it.
     const copy = said('IC_2', 'Ship it.', { createdAt: since(500) });
-    expect(drawn([copy, theirs], sent({ before })).landed.get(sentKey(sent()))).toBe('c-IC_2');
+    expect(drawn([copy, theirs], sent({ before })).landed.get(sentKey(sent()))).toBe('IC_2');
   });
 
   test('an edit shows its new text in its comment’s card until the timeline has it', () => {

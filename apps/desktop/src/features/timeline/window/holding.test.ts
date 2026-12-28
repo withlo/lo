@@ -1,16 +1,23 @@
 // @vitest-environment jsdom
-// What the timeline on screen shows of what main sends: nothing moves while the reader looks until
-// their next key, a key Lo takes included, click or scroll, but what their own write changed shows
-// as it comes, for a minute at most; and what `i` and `dd` act on, refusing in Lo's words what Lo
-// doesn't change.
+// What the timeline on screen shows of what main sends: what would move something there is held, and
+// said, until the reader asks for it, but what their own write changed shows as it comes, for a
+// minute at most; and what `i` and `dd` act on, refusing in Lo's words what Lo doesn't change.
 
-import { defineCommands, handlers, KEY_EVENT, listen, Registry } from '@lo/ui/commands';
 import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import type { Item, Timeline, TimelineView } from '../contract.ts';
 import { atOnce, CLAIM_FOR, holding, shows, stillToCome, type Claim } from './holding.ts';
 import type { Row } from './rows.ts';
-import { claim, setLooked, showHeldOnInput, shownTimelines, takeTimeline } from './store.ts';
+import {
+  claim,
+  look,
+  lookAgain,
+  newsIn,
+  type OnScreen,
+  showHeld,
+  shownTimelines,
+  takeTimeline,
+} from './store.ts';
 import { changeTarget, commentIn, isYours } from './yours.ts';
 
 const AT = '2026-11-13T12:00:00Z';
@@ -47,9 +54,9 @@ function timeline(items: Item[]): Timeline {
   };
 }
 
-/** Presses `key` with nothing focused, as the system would. */
-function press(key: string): void {
-  document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+/** A timeline on screen where whatever comes would move something, and nothing has been seen. */
+function place(changes: Partial<OnScreen> = {}): OnScreen {
+  return { take() {}, still: () => false, seen: () => [], ...changes };
 }
 
 let VIEW = 'h0';
@@ -91,7 +98,6 @@ function row(changes: Partial<Extract<Row, { kind: 'comment' }>> = {}): Row {
 }
 
 afterEach(() => {
-  setLooked(VIEW, false);
   VIEW = `h${Number(VIEW.slice(1)) + 1}`;
   vi.useRealTimers();
 });
@@ -156,64 +162,83 @@ describe('holding', () => {
     expect(stillToCome([posted(0, 1_000)], timeline([said('IC_3', 'Ship it.')]), 500)).toEqual([]);
   });
 
-  test('the store holds what comes while the timeline is on screen until the reader’s input', () => {
-    onTestFinished(showHeldOnInput(VIEW));
+  test('the store holds what would move what’s on screen, and says it, until the reader asks for it', () => {
     const first = view([said('IC_1', 'One.')]);
     takeTimeline(first);
-    setLooked(VIEW, true);
+    const take = vi.fn<() => void>();
+    let seen = false;
+    onTestFinished(look(VIEW, place({ take, seen: (keys) => (seen ? [...keys] : []) })));
     const next = view([said('IC_1', 'One.'), said('IC_2', 'Two.', 'ravi-k')]);
     takeTimeline(next);
+    lookAgain(VIEW);
     expect(shownTimelines.get(VIEW)).toBe(first);
-    document.body.dispatchEvent(new Event(KEY_EVENT, { bubbles: true }));
+    expect(newsIn(VIEW)?.says).toBe('1 new comment');
+    expect(take).not.toHaveBeenCalled();
+    showHeld(VIEW);
     expect(shownTimelines.get(VIEW)).toBe(next);
-    // Off screen, it comes at once.
-    setLooked(VIEW, false);
-    const third = view([said('IC_1', 'One.')]);
+    expect(take).toHaveBeenCalledTimes(1);
+    // It's said until it's been on screen.
+    lookAgain(VIEW);
+    expect(newsIn(VIEW)?.says).toBe('1 new comment');
+    seen = true;
+    lookAgain(VIEW);
+    expect(newsIn(VIEW)).toBeUndefined();
+  });
+
+  test('the store shows at once what moves nothing on screen, and what’s held once it would move nothing', () => {
+    takeTimeline(view([said('IC_1', 'One.')]));
+    let still = true;
+    onTestFinished(look(VIEW, place({ still: () => still })));
+    const next = view([said('IC_1', 'One.'), said('IC_2', 'Two.', 'ravi-k')]);
+    takeTimeline(next);
+    expect(shownTimelines.get(VIEW)).toBe(next);
+    // Out of sight, so it's said.
+    expect(newsIn(VIEW)?.says).toBe('1 new comment');
+    still = false;
+    const third = view([
+      said('IC_1', 'One.'),
+      said('IC_2', 'Two.', 'ravi-k'),
+      said('IC_3', 'Three.', 'ravi-k'),
+    ]);
     takeTimeline(third);
+    expect(shownTimelines.get(VIEW)).toBe(next);
+    expect(newsIn(VIEW)?.says).toBe('2 new comments');
+    // The reader scrolled away from where it goes.
+    still = true;
+    lookAgain(VIEW);
     expect(shownTimelines.get(VIEW)).toBe(third);
   });
 
-  test('what came shows at a key Lo takes, such as `j`, and at a sequence’s once it ends, as `dd`’s', () => {
-    const declarations = defineCommands('timeline', {
-      down: { label: 'Next event in the timeline', group: 'Go', keys: ['j'] },
-      remove: { label: 'Delete your comment…', group: 'Review', keys: ['d d'] },
-    });
-    const ran: string[] = [];
-    const commands = handlers(declarations, {
-      down: {
-        run() {
-          ran.push('j');
-        },
-      },
-      remove: {
-        run() {
-          ran.push('dd');
-        },
-      },
-    });
-    onTestFinished(listen(window, new Registry({ system: 'mac', commands })));
-    onTestFinished(showHeldOnInput(VIEW));
-    takeTimeline(view([said('IC_1', 'One.')]));
-    setLooked(VIEW, true);
-    const next = view([said('IC_1', 'One.'), said('IC_2', 'Two.', 'ravi-k')]);
-    takeTimeline(next);
-    press('j');
-    expect(ran).toEqual(['j']);
-    expect(shownTimelines.get(VIEW)).toBe(next);
-    const third = view([said('IC_1', 'One.'), said('IC_3', 'Three.', 'ravi-k')]);
-    takeTimeline(third);
-    // `d` waits for the rest of `dd`: nothing comes between its keys for it to act on.
-    press('d');
-    expect(shownTimelines.get(VIEW)).toBe(next);
-    press('d');
-    expect(ran).toEqual(['j', 'dd']);
-    expect(shownTimelines.get(VIEW)).toBe(third);
+  test('what comes while the timeline isn’t on screen goes there, and what’s held as it leaves, still said', () => {
+    // The rest of a timeline whose newest page is drawn isn't new.
+    takeTimeline({ ...view([said('IC_2', 'Two.', 'ravi-k')]), status: 'loading' });
+    takeTimeline(view([said('IC_1', 'One.'), said('IC_2', 'Two.', 'ravi-k')]));
+    expect(newsIn(VIEW)).toBeUndefined();
+    const stop = look(VIEW, place());
+    const held = view([
+      said('IC_1', 'One.'),
+      said('IC_2', 'Two.', 'ravi-k'),
+      said('IC_3', 'Three.', 'ravi-k'),
+    ]);
+    takeTimeline(held);
+    expect(shownTimelines.get(VIEW)).not.toBe(held);
+    stop();
+    expect(shownTimelines.get(VIEW)).toBe(held);
+    // IC_3 is deleted, and another comes.
+    const away = view([
+      said('IC_1', 'One.'),
+      said('IC_2', 'Two.', 'ravi-k'),
+      said('IC_4', 'Four.', 'ravi-k'),
+    ]);
+    takeTimeline(away);
+    expect(shownTimelines.get(VIEW)).toBe(away);
+    expect(newsIn(VIEW)?.says).toBe('1 new comment');
   });
 
   test('the reader’s own post shows as it comes, and the claim goes once it has', () => {
     vi.useFakeTimers();
     takeTimeline(view([said('IC_1', 'One.')]));
-    setLooked(VIEW, true);
+    const stop = look(VIEW, place());
     claim(VIEW, { kind: 'posted', text: 'Ship it.' });
     const items = [said('IC_1', 'One.'), said('IC_2', 'Two.', 'ravi-k')];
     const before = view(items);
@@ -228,9 +253,9 @@ describe('holding', () => {
     expect(shownTimelines.get(VIEW)).toBe(mine);
     // A post made while the newest page is drawn waits for itself, not an older comment with its
     // text the rest of the timeline brings.
-    setLooked(VIEW, false);
+    stop();
     takeTimeline({ ...view([said('IC_5', 'Five.')]), status: 'loading' });
-    setLooked(VIEW, true);
+    onTestFinished(look(VIEW, place()));
     claim(VIEW, { kind: 'posted', text: 'Ship it.' });
     const whole = view([said('IC_3', 'Ship it.'), said('IC_5', 'Five.')]);
     takeTimeline(whole);

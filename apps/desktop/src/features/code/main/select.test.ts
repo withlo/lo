@@ -5,7 +5,7 @@
 import { parseOid, type TreeEntry } from '@lo/git';
 import { describe, expect, it } from 'vitest';
 
-import { candidates, changedPaths, distances, nearestFirst } from './select.ts';
+import { candidates, distances, nearestFirst } from './select.ts';
 
 const OID = parseOid('a'.repeat(40));
 
@@ -24,7 +24,7 @@ async function between(work: Promise<unknown>): Promise<boolean> {
 }
 
 describe('which files the index reads', () => {
-  it('reads files in a language with tags, but no lockfile, link, long path or file past 1 MB', async () => {
+  it('reads files in a language with tags, but no lockfile, link or long path', async () => {
     const found = await candidates([
       entry('src/parse.ts'),
       entry('src/view.tsx', { mode: 'executable' }),
@@ -32,13 +32,12 @@ describe('which files the index reads', () => {
       entry('Cargo.lock'),
       entry('src/link.ts', { mode: 'symlink' }),
       entry('vendor', { mode: 'submodule' }),
-      entry('src/big.ts', { size: 1024 * 1024 + 1 }),
       entry(`${'deep/'.repeat(250)}far.ts`),
       { path: Buffer.from([0x73, 0xff, 0x2e, 0x74, 0x73]), oid: OID, mode: 'regular' },
     ]);
-    expect(found.map(({ path, language }) => ({ path, language }))).toEqual([
-      { path: 'src/parse.ts', language: 'typescript' },
-      { path: 'src/view.tsx', language: 'tsx' },
+    expect(found).toEqual([
+      { path: 'src/parse.ts', oid: OID, language: 'typescript' },
+      { path: 'src/view.tsx', oid: OID, language: 'tsx' },
     ]);
   });
 
@@ -56,7 +55,6 @@ describe('which files the index reads', () => {
         path,
         oid: OID,
         language: 'typescript',
-        size: undefined,
       })),
       ['app/web/form.ts'],
       3,
@@ -69,21 +67,8 @@ describe('which files the index reads', () => {
     expect(more).toBe(true);
   });
 
-  it('finds the paths two trees differ in', async () => {
-    const other = parseOid('b'.repeat(40));
-    expect(
-      await changedPaths(
-        [entry('same.ts'), entry('edited.ts', { oid: other }), entry('added.ts')],
-        [entry('same.ts'), entry('edited.ts'), entry('removed.ts')],
-      ),
-    ).toEqual(new Set(['edited.ts', 'added.ts', 'removed.ts']));
-    expect(await changedPaths([entry('a.ts')], undefined)).toEqual(new Set(['a.ts']));
-  });
-
   it('lets main do other work while it goes through a large tree', async () => {
     const ours = Array.from({ length: 20_000 }, (_, index) => entry(`src/${index}.ts`));
-    const theirs = ours.slice(1);
-    expect(await between(changedPaths(ours, theirs))).toBe(true);
     const found = await candidates(ours);
     expect(await between(candidates(ours))).toBe(true);
     expect(await between(nearestFirst(found, ['src/0.ts']))).toBe(true);
