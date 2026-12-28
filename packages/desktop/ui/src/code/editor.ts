@@ -2,16 +2,17 @@
 // (`plain.ts`), or, with Vim keys on, Vim, with the rules `keys.ts` gives it, saying its mode for the
 // status bar; a caret that doesn't blink, and the cursor line's number marked, so where the cursor
 // is shows in every frame, with Vim keys off too; read-only text split into lines at `\n` alone, as
-// the diff splits it; long lines wrapped, each continuing past its own indent (`hang.ts`); their
-// style elements carrying the window's nonce, which its content security policy lets in; the
-// scroll Lo's screen keys leave alone (`screen.ts`); and the cursor's row of text said to be shown
-// each time the cursor moves (`askToShow`), so a block around the editor that cut it off shows it
-// whole.
+// the diff splits it; long lines wrapped, each continuing past its own indent (`hang.ts`); the
+// matches of a search highlighted (`find.ts`); their style elements carrying the window's nonce,
+// which its content security policy lets in; the scroll Lo's screen keys leave alone (`screen.ts`);
+// and the cursor's row of text said to be shown each time the cursor moves (`askToShow`), so a block
+// around the editor that cut it off shows it whole.
 
 import { EditorState, type Extension } from '@codemirror/state';
 import { drawSelection, EditorView, highlightActiveLineGutter } from '@codemirror/view';
 
 import { askToShow } from '../reveal.ts';
+import { matchMarks } from './find.ts';
 import { hang } from './hang.ts';
 import { handlingKey, readOnly, switchVim } from './keys.ts';
 import { landings } from './landing.ts';
@@ -33,6 +34,7 @@ export function codeEditor(nonce: string, moved: () => void): Extension {
     EditorView.lineWrapping,
     hang(),
     landings(),
+    matchMarks,
     EditorView.cspNonce.of(nonce),
     leaveOnScreen,
     EditorView.updateListener.of((update) => {

@@ -9,7 +9,6 @@ import { holdRegistry } from './commands/control.ts';
 import { Registry } from './commands/registry.ts';
 import type { LineTarget } from './commands/targets.ts';
 import { EmptyState } from './EmptyState.tsx';
-import { TooltipGroup } from './Tooltip.tsx';
 
 const LINE: LineTarget = { kind: 'line', at: { file: 'a.ts', side: 'new', line: 3 } };
 
@@ -24,7 +23,7 @@ function draw(node: ReactNode): HTMLElement {
   host.className = 'lo-app';
   document.body.append(host);
   const root = createRoot(host);
-  act(() => root.render(<TooltipGroup>{node}</TooltipGroup>));
+  act(() => root.render(node));
   onTestFinished(() => {
     act(() => root.unmount());
     host.remove();

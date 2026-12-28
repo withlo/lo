@@ -147,8 +147,8 @@ async function closeHidden(app: ElectronApplication): Promise<void> {
 
 /**
  * Mounts a diff's code view and a file's on their own, presses keys that bring in the styles of
- * their own of Vim's cursor and prompt, `vim`, or of the plain search's field, and checks that
- * every style was the page's, with its nonce, and none refused.
+ * their own, Vim's cursor and prompt with `vim`, and checks that every style was the page's, with
+ * its nonce, and none refused.
  */
 async function codeViewsStyled(page: Page, vim: boolean): Promise<void> {
   const messages: string[] = [];
@@ -180,13 +180,7 @@ async function codeViewsStyled(page: Page, vim: boolean): Promise<void> {
           .evaluate((element) => getComputedStyle(element).animationName),
       ).toBe('none');
     } else {
-      // Keys that move, and open the search, whose field is a panel with styles of its own.
-      for (const key of ['j', 'Shift+G', '/']) await page.keyboard.press(key);
-      const field = page.locator('.lo-codesearch__field').first();
-      await expect(field).toBeFocused();
-      expect(await field.evaluate((element) => getComputedStyle(element).fontFamily)).not.toBe('');
-      await page.keyboard.press('Escape');
-      await expect(field).toHaveCount(0);
+      for (const key of ['j', 'Shift+G']) await page.keyboard.press(key);
     }
   }
   // The file view's jump went to its caller.
@@ -676,7 +670,7 @@ test('the window is locked down: sandboxed and isolated, under its content secur
 });
 
 test.describe('with Vim keys on', () => {
-  // Vim's cursor layer and prompt bring styles of their own, as the plain search's field does.
+  // Vim's cursor layer and prompt bring styles of their own.
   test.use({ settings: VIM_KEYS });
 
   test('code views style themselves with the nonce, with no inline style refused', ({ page }) =>

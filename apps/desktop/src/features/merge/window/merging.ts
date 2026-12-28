@@ -16,7 +16,7 @@ import {
   withdraw,
 } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
-import { pendingIn } from '../../comments/window/shared.ts';
+import { pendingIn, reviewUploading } from '../../comments/window/shared.ts';
 import { SUBMIT_THERE } from '../../review/contract.ts';
 import {
   headOnScreen,
@@ -104,6 +104,7 @@ function nowIn(tab: PullTab, state: MergeState): PanelNow {
     sent,
     checking: sent !== undefined && checking(sent.job.key),
     off: sendsOff(pull),
+    uploading: reviewUploading(tab.id),
     old: oldWhy(tab, state),
   };
 }

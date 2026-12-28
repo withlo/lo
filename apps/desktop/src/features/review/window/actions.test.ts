@@ -6,7 +6,7 @@
 // after its answer, and changes nothing then. The dialog opens with what the window has, and the
 // summary main keeps takes its place, or goes before what was typed by then.
 
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { NOTICE_TIME, notices } from '../../../window/commands/notices.tsx';
 import { inputsSoFar } from '../../../window/inputs.ts';
@@ -78,6 +78,8 @@ const written = vi.hoisted(() => ({
   /** The boxes whose files went on as their tab closed, and those that took files. */
   moved: [] as unknown[],
   leaving: undefined as Promise<unknown> | undefined,
+  /** A comment sent waits for a file in it to upload. */
+  uploading: false,
   threads: [] as unknown[],
 }));
 vi.mock('../../comments/window/shared.ts', async (original) => ({
@@ -87,6 +89,7 @@ vi.mock('../../comments/window/shared.ts', async (original) => ({
   leaveUploads: (box: unknown) => written.moved.push({ left: box }),
   takeUploads: (box: unknown) => written.moved.push({ taken: box }),
   leavingFrom: () => written.leaving,
+  reviewUploading: () => written.uploading,
 }));
 
 /** The approvals a merge follows that the merge status says: what of, by repository, number and head. */
@@ -106,6 +109,7 @@ const NOTHING: KeptReview = {
   submitting: null,
   review: null,
   refusal: null,
+  untold: false,
   pausedUntil: null,
 };
 
@@ -143,7 +147,7 @@ const answered = () => vi.advanceTimersByTimeAsync(0);
 /** What main says of submitting from view `v0`: `state`, with nothing submitted. */
 function standing(state: Submission['state']): Submission {
   const pull = { id: 'v0', repo: 'rozed-dev/e2e', number: 94 };
-  return { ...pull, state, review: null, refusal: null, submitted: null };
+  return { ...pull, state, review: null, refusal: null, untold: false, submitted: null };
 }
 
 /** What main says as it answers a review submitted with `event`: on its way, then done. */
@@ -547,6 +551,38 @@ describe('a review pressed in a window that has closed', () => {
     expect(bridge.calls).toContainEqual(['tab.openExternal', { url }]);
   });
 
+  test('is said not to be confirmed where Lo can’t tell whether it went', async () => {
+    const pull = { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 7 };
+    const left = [{ pull, as: 'elle-kzn', review, refusal: null }];
+    answers['review.unsaid'] = () => left.shift() ?? null;
+    sayUnsaid();
+    await answered();
+    expect(notices()).toMatchObject([
+      {
+        title: 'Approval of rozed-dev/e2e#7 not confirmed',
+        body: 'GitHub didn’t respond.',
+        tone: 'warning',
+        action: { label: 'Open review' },
+      },
+    ]);
+  });
+
+  test('is said once not to be confirmed, though its tab is open behind another, or closes while Lo looks', async () => {
+    const pull = { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 };
+    const left = [{ pull, as: 'rozed-bot', review, refusal: null }];
+    answers['review.unsaid'] = () => left.shift() ?? null;
+    tabs.active = { id: 'v7', kind: 'recent' };
+    heard({ ...standing('checking'), review, untold: true });
+    heard({ ...standing('unknown'), review, untold: true });
+    // Main tells the window to ask as it says so.
+    sayUnsaid();
+    await answered();
+    expect(toasts()).toEqual(['Approval of rozed-dev/e2e#94 not confirmed']);
+    heard({ ...standing('checking'), review, untold: true });
+    leaveSummary('v0');
+    expect(toasts()).toHaveLength(1);
+  });
+
   test('has a toast of its own, beside two others at most, and the next waits until one goes', async () => {
     const left = ['e2e', 'docs', 'site', 'tools'].map((repo) => {
       const pull = { kind: 'pull', owner: 'rozed-dev', repo, number: 7 };
@@ -720,6 +756,22 @@ test('nothing is submitted until the tab is read as the account its repo was swi
   expect(sent()).toEqual([]);
   view.now = {};
   expect(stepNow()?.off).toBeUndefined();
+});
+
+test('while a comment sent waits for its file, nothing goes, and once it’s in the review does', async () => {
+  written.uploading = true;
+  onTestFinished(() => {
+    written.uploading = false;
+  });
+  open('COMMENT');
+  submit();
+  expect(sent()).toEqual([]);
+  expect(stepNow()?.off).toBe('A file is still uploading');
+  written.uploading = false;
+  submit();
+  await answered();
+  expect(sent()).toHaveLength(1);
+  said('COMMENT');
 });
 
 test('while GitHub asks Lo to hold off nothing goes, and once it’s over the review does', async () => {

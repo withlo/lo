@@ -63,6 +63,7 @@ const areas: readonly (readonly [scope: string, name: string])[] = [
   ['peek', 'Definitions'],
   ['references', 'References'],
   ['box', 'Comment box'],
+  ['find', 'Find'],
   ['threads', 'Threads panel'],
   ['tree', 'Files'],
   ['stack', 'Stack'],
@@ -77,6 +78,7 @@ const areas: readonly (readonly [scope: string, name: string])[] = [
   ['noMatch', 'Settings'],
   ['welcome', 'Welcome'],
   ['palette', 'Command palette'],
+  ['finder', 'Go to file'],
   ['dialog', 'Sign-in'],
 ];
 
@@ -204,26 +206,32 @@ export function helpAreas(registry: Registry, options: HelpOptions): HelpArea[] 
   });
 }
 
-/** Whether `command`'s `when` lets it run from `scope`, ignoring Vim's mode. */
-function appliesIn(command: Command, scope: string): boolean {
+/**
+ * Whether `command`'s `when` lets it run from `scope`, inside the scopes `within`, ignoring Vim's
+ * mode: one kept out of any of them is out, as its key is.
+ */
+function appliesIn(command: Command, scope: string, within: readonly string[]): boolean {
   const { when } = command;
   if (when?.scope !== undefined && !listOf(when.scope).includes(scope)) return false;
-  return !when?.except?.includes(scope);
+  return !when?.except?.some((each) => each === scope || within.includes(each));
 }
 
 /**
  * The keys that work in what had focus, keyboard shortcuts' first tab, "Here": every command whose
- * keys apply in `scope` and can run on `target` now, as its key would, by group. One that the
- * registry never runs, one of Vim's or an editor's own, is there wherever it applies. A series is
- * there whole while any of it can run, as one row stands for it all.
+ * keys apply in `scope`, inside the scopes `within`, and can run on `target` now, as its key would,
+ * by group. One that the registry never runs, one of Vim's or an editor's own, is there wherever it
+ * applies. A series is there whole while any of it can run, as one row stands for it all.
  */
 export function helpHere(
   registry: Registry,
   scope: string,
   target: Target,
   options: HelpOptions,
+  within: readonly string[] = [],
 ): HelpGroup[] {
-  const applying = listedCommands(registry, options).filter((command) => appliesIn(command, scope));
+  const applying = listedCommands(registry, options).filter((command) =>
+    appliesIn(command, scope, within),
+  );
   const runs = (command: Command) =>
     isOwned(command) || registry.enabled(command.id, target, true) === true;
   const series = new Set(applying.filter(runs).map((command) => command.series));
@@ -309,16 +317,17 @@ const PALETTE = 'keys.palette';
 const MOST_USED = 5;
 
 /**
- * The palette's commands, for what had focus before it opened: `scope` and `target`. Every command
- * on this system that applies there and can run on the target now, as its key would, but Vim's own
- * keys and an editor's, which nothing here runs, and the palette's own. First come those for `scope`
- * alone, and scopes like it, the ones run most from the palette first, as `uses` counts them by id;
- * then the few others run most; then the rest, in the groups' order.
+ * The palette's commands, for what had focus before it opened: `scope`, inside the scopes `within`,
+ * and `target`. Every command on this system that applies there and can run on the target now, as its
+ * key would, but Vim's own keys and an editor's, which nothing here runs, and the palette's own.
+ * First come those for `scope` alone, and scopes like it, the ones run most from the palette first,
+ * as `uses` counts them by id; then the few others run most; then the rest, in the groups' order.
  */
 export function paletteItems(
   registry: Registry,
   scope: string,
   target: Target,
+  within: readonly string[] = [],
   uses: ReadonlyMap<string, number> = new Map(),
 ): PaletteItem[] {
   const commands = registry
@@ -328,7 +337,7 @@ export function paletteItems(
         !isOwned(command) &&
         command.id !== PALETTE &&
         onSystem(registry, command) &&
-        appliesIn(command, scope) &&
+        appliesIn(command, scope, within) &&
         registry.enabled(command.id, target, true) === true,
     );
   const usesOf = (command: Command) => uses.get(command.id) ?? 0;

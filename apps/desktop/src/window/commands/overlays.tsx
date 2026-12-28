@@ -11,6 +11,7 @@ import {
   keyLabels,
   paletteItems,
   parseKeys,
+  scopesOver,
   systemStrokes,
   NO_TARGET,
   type Command,
@@ -37,27 +38,24 @@ import { keymapProblem, keymapState, subscribeKeymap } from './keymap.ts';
 import { registry, useKeys } from './registry.ts';
 import { countUse, paletteUses } from './uses.ts';
 
+/** What had focus as an overlay opened, whose keys "Here" lists and the palette's commands run on. */
+interface From {
+  readonly scope: string;
+  /** The scopes that one is in, the nearest first. */
+  readonly within: readonly string[];
+  readonly target: Target;
+  /** The element, where focus goes back to before a command runs. */
+  readonly from: Element | null;
+}
+
 /** What's open over the window. */
 export type Overlay =
-  | {
-      readonly kind: 'help';
-      readonly show?: string | undefined;
-      /** The scope and target that had focus as it opened, whose keys its "Here" lists. */
-      readonly scope: string;
-      readonly target: Target;
-      /** What had focus as it opened. */
-      readonly from: Element | null;
-    }
-  | {
+  | (From & { readonly kind: 'help'; readonly show?: string | undefined })
+  | (From & {
       readonly kind: 'palette';
-      /** The scope and target that had focus before it opened, which its commands run on. */
-      readonly scope: string;
-      readonly target: Target;
-      /** What had focus before it opened, where focus goes back to before a command runs. */
-      readonly from: Element | null;
       /** Why the last `⌥⏎` did nothing, until what's typed changes. */
       readonly notice?: string | undefined;
-    }
+    })
   | undefined;
 
 let current: Overlay;
@@ -92,25 +90,21 @@ export function askedFrom(): Element | null {
   return current ? current.from : document.activeElement;
 }
 
+/** What has focus now. */
+function focusedNow(): From {
+  const from = document.activeElement;
+  const scope = findScope(from);
+  return { scope: scope.name, within: scopesOver(scope), target: focusedTarget(), from };
+}
+
 /** Opens keyboard shortcuts, for what has focus now, showing the command `show` if given. */
 export function openHelp(show?: string): void {
-  set({
-    kind: 'help',
-    show,
-    scope: findScope(document.activeElement).name,
-    target: focusedTarget(),
-    from: document.activeElement,
-  });
+  set({ kind: 'help', show, ...focusedNow() });
 }
 
 /** Opens the command palette, for what has focus now. */
 export function openPalette(): void {
-  set({
-    kind: 'palette',
-    scope: findScope(document.activeElement).name,
-    target: focusedTarget(),
-    from: document.activeElement,
-  });
+  set({ kind: 'palette', ...focusedNow() });
 }
 
 /**
@@ -183,7 +177,7 @@ function vimOnly(command: Command): boolean {
 /** Keyboard shortcuts' lists, for what had focus as it opened. */
 function helpOf(open: Extract<Overlay, { kind: 'help' }> | undefined, vim: boolean) {
   const options: HelpOptions = { vim, vimOnly, all: true };
-  const here = open ? helpHere(registry(), open.scope, open.target, options) : [];
+  const here = open ? helpHere(registry(), open.scope, open.target, options, open.within) : [];
   const show = open?.show;
   // A command shown is shown in "Here" if it's there, or else in the first area it works in.
   const shownHere = here.some(({ rows }) => rows.some((row) => row.ids.includes(show ?? '')));
@@ -285,7 +279,9 @@ function CommandPalette({
   container: HTMLElement | null;
 }) {
   const [query, setQuery] = useState('');
-  const items = open ? paletteItems(registry(), open.scope, open.target, paletteUses()) : [];
+  const items = open
+    ? paletteItems(registry(), open.scope, open.target, open.within, paletteUses())
+    : [];
   const matches = filterPalette(items, query);
   const typed = query.trim() !== '';
   const showKey = keyOf('keys.showKey');

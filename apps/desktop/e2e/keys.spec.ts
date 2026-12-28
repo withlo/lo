@@ -53,9 +53,11 @@ test('Electron’s menu is gone: Linux’s opens from a button, and macOS’s re
     ]) {
       expect(contents).not.toContain(missing);
     }
-    expect(
-      contents?.filter((each) => /^key:(?:CommandOrControl|CmdOrCtrl|Command)\+R$/i.test(each)),
-    ).toEqual([]);
+    // `⌘R` is Refresh's, which reads the tab again: an item lists its key, then its id.
+    const reloads = contents?.flatMap((each, at) =>
+      /^key:(?:CommandOrControl|CmdOrCtrl|Command)\+R$/i.test(each) ? [contents[at + 1]] : [],
+    );
+    expect(reloads?.filter((id) => id !== 'id:tab.refresh')).toEqual([]);
     // The window lists Lo's commands, with their keys.
     await expect
       .poll(() => menuContents(app))

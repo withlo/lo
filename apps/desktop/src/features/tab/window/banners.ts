@@ -111,6 +111,18 @@ export function failureOf(
   const problem = view?.problem;
   switch (problem?.kind) {
     case 'notFound': {
+      if (problem.issue === true) {
+        const issue = `https://github.com/${repository}/issues/${shown.number}`;
+        return {
+          id: 'issue',
+          tone: 'info',
+          title: `#${shown.number} is an issue`,
+          actions: [
+            { label: 'Open on GitHub', do: { kind: 'link', url: issue } },
+            { label: 'Close tab', do: { kind: 'close' } },
+          ],
+        };
+      }
       // Missing, or hidden from whoever asked: signing in may show it, and GitHub's page says
       // which; or the tab can go.
       const remedy = remedyOf(problem.cause);
@@ -215,7 +227,7 @@ export const NO_PICTURES: BannerSpec = {
 /** The account a tab acts as, where it can't show its pull request since GitHub hides it from it. */
 export function hiddenFrom(view: PullView | undefined): string | undefined {
   const problem = view?.problem;
-  return problem?.kind === 'notFound' && problem.cause.kind === 'hidden'
+  return problem?.kind === 'notFound' && problem.issue !== true && problem.cause.kind === 'hidden'
     ? problem.cause.login
     : undefined;
 }

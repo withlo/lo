@@ -6,9 +6,11 @@
 // until its tree says. It shows its Markdown all the same when the window sent or saved its text,
 // or when no rendering is coming. Once it shows a tree, as when it's edited, that stays until the
 // next can take its place, drawn into the same elements. Its HTML is asked for as it comes near the
-// screen, and main says at once what it kept of it. The background process makes the tree, tried
-// again when the process restarts, is busy or doesn't answer; its images and videos load through
-// main, as the view's account, and links open through main.
+// screen, but not for text GitHub hasn't shown yet, as the reader's own on its way: what came would
+// be of the text GitHub still had. That shows from its Markdown from its first frame. Main says at
+// once what it kept of it. The background process makes the tree, tried again when the process
+// restarts, is busy or doesn't answer; its images and videos load through main, as the view's
+// account, and links open through main.
 
 import { mayHoldHtml, type Plain } from '@lo/markdown';
 import { Skeleton, Swap } from '@lo/ui';
@@ -53,6 +55,8 @@ export interface PostProps {
   readonly was?: string | undefined;
   /** Its Markdown, as GitHub gave it with what was read about it. */
   readonly markdown: string;
+  /** That's the reader's own edit of it instead, which what was read doesn't show yet. */
+  readonly ahead?: boolean | undefined;
   /** The pull request it's on, which its references and relative links are read against. */
   readonly pull: PostPull;
   /**
@@ -143,7 +147,14 @@ export function Post(props: PostProps) {
   return <Text key={`${props.view} ${props.was ?? id}`} {...props} id={id} />;
 }
 
-function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id: string }) {
+function Text({
+  view,
+  id,
+  markdown,
+  ahead = false,
+  pull,
+  replaced,
+}: PostProps & { readonly id: string }) {
   const element = useRef<HTMLDivElement>(null);
   // A post is the same post however its object was made.
   const post = useMemo<PostRef>(
@@ -151,6 +162,8 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
     [id],
   );
   const text = markdown.slice(0, MARKDOWN_LIMIT);
+  // GitHub may not have this text: a comment on its way, or an edit of one.
+  const early = ahead || isGoing(id);
   const { held, missing } = useHeld(view, post, text);
   const html = held !== undefined && held.html.length <= HTML_LIMIT ? held.html : null;
   const { owner, repo, number } = pull;
@@ -231,16 +244,20 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
   // which showed until its card came, or no tree from that is coming: GitHub gave none, the read
   // failed, it's longer than Lo reads, or its tree couldn't be made.
   const wrote = useMemo(() => wroteHere(view, text), [view, text]);
-  const coming = !missing && !htmlFailed && (held === undefined || html !== null);
+  const coming = !early && !missing && !htmlFailed && (held === undefined || html !== null);
   const awaited = raw && coming && !wrote;
   // What it showed last stays until the next can take its place, as when it's edited: a tree, or
   // its text as it's written, which any newer tree or text takes the place of. That's what shows
-  // while there's no tree at all, and when one can't be made.
-  const [last, setLast] = useState<Rendered | string>();
-  const written = markdownFailed || typeof last !== 'object' ? text : undefined;
+  // while there's no tree at all, and when one can't be made. What it showed of GitHub's gives way
+  // to the reader's own at once.
+  const [last, setLast] = useState<{ readonly as: Rendered | string; readonly early: boolean }>();
+  const stays = early && last?.early === false ? undefined : last?.as;
+  const written = markdownFailed || typeof stays !== 'object' ? text : undefined;
   const next = awaited ? undefined : (now?.rendered ?? written);
-  if (next !== undefined && next !== last) setLast(next);
-  const shown = next ?? last;
+  if (next !== undefined && (next !== last?.as || early !== last?.early)) {
+    setLast({ as: next, early });
+  }
+  const shown = next ?? stays;
 
   // Whether it's on screen or near it, which asks for its HTML.
   useEffect(() => {
@@ -248,9 +265,8 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
     return own ? watchNear(own, setNear) : undefined;
   }, []);
   useEffect(() => {
-    // GitHub has no rendering of one it hasn't got yet.
-    if (near && !isGoing(id)) bodies.want(view, post, text);
-  }, [near, view, post, id, text]);
+    if (near && !early) bodies.want(view, post, text);
+  }, [near, view, post, early, text]);
 
   return (
     <div ref={element} data-lo-post={id} aria-busy={shown === undefined ? true : undefined}>

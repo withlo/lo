@@ -4,18 +4,19 @@
 // diffed once for every block on it (`files.ts`). A block near the screen draws its code once it's
 // in, and those near it as the overview is first laid out draw before it's seen (`drawing.ts`);
 // one far from it draws once too, in turn with the others, for its height, and lets its code go,
-// keeping its room. A block whose height is known from when the tab last drew it has that room from
-// the start (`rooms.ts`). The window keeps no code but what's drawn, and what's read for it a little
-// while.
+// keeping its room, or keeps it while the overview is searched. A block whose height is known from
+// when the tab last drew it has that room from the start (`rooms.ts`). The window keeps no code but
+// what's drawn, and what's read for it a little while.
 
 import type { CodeRange, Excerpt, Walkthrough as WalkthroughNode } from '@lo/artifact';
-import { Button, Key } from '@lo/ui';
+import { Button, Key, unsearched } from '@lo/ui';
 import {
   codeTypeface,
   createExcerptView,
   createFileView,
   type ExcerptEvents,
   type ExcerptView,
+  type FileEvents,
   type FileView,
   type RenderPopover,
   type RenderThread,
@@ -47,6 +48,7 @@ import {
 
 import { openMenu } from '../../../window/commands/menus.tsx';
 import { registry } from '../../../window/commands/registry.ts';
+import { findKey, useSearching } from '../../find/window/shared.ts';
 import { useLocalCopy, usePull, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import { findFile, showFile } from '../../tree/window/shared.ts';
 import { onStep, setStep, stepOf } from './blocks.ts';
@@ -54,7 +56,7 @@ import type { CodeRead } from './checking.ts';
 import { drawnLines } from './copying.ts';
 import { useFirstDraw, type FirstDraw } from './drawing.ts';
 import { holdFile, type FileCode, type FileHold } from './files.ts';
-import { keyOf } from './labels.ts';
+import { keyOf, OVERVIEW_VIEW } from './labels.ts';
 import { blockChange, linesIn, type BlockChange } from './mapping.ts';
 import { CompareButton } from './OutOfDate.tsx';
 import { usePage } from './page.ts';
@@ -136,15 +138,19 @@ const QUIET = {
 
 /**
  * The events of a code block's excerpt: a right-click on a thread, its mark or one of its comments,
- * and the `⋯` on its card or on your comment, open the thread's menu, as in the diff. Nothing else
- * acts yet.
+ * and the `⋯` on its card or on your comment, open the thread's menu, as in the diff, and its own
+ * keys that search do so in the overview. Nothing else acts yet.
  */
 const EXCERPT: ExcerptEvents = {
   ...QUIET,
   menu(target, x, y) {
     if (target.kind === 'thread') openMenu(target, { x, y });
   },
+  find: findKey,
 };
+
+/** The events of a walkthrough's code: its keys that search do so in the overview. */
+const STEP: FileEvents = { ...QUIET, find: findKey };
 
 /** No lines changed since. */
 const UNCHANGED: readonly number[] = [];
@@ -298,7 +304,7 @@ const measuring = new WeakMap<object, Promise<void>>();
 /** Where blocks outside an overview's first frame, as in tests, take turns. */
 const ALONE = {};
 
-/** A far block's turn to draw for its height: `ready` once it's its turn, `done` to end it. */
+/** A far block's turn to draw: `ready` once it's its turn, `done` to end it. */
 function turn(first: FirstDraw | undefined): { ready: Promise<void>; done: () => void } {
   let done!: () => void;
   const finished = new Promise<void>((resolve) => (done = resolve));
@@ -313,13 +319,13 @@ function turn(first: FirstDraw | undefined): { ready: Promise<void>; done: () =>
 
 /**
  * A code block's code: drawn once it's in, near the screen; far from it, drawn once in turn for its
- * height, and let go, keeping its room, which `measure` is told it has. Near the screen as the
- * overview is first laid out, it draws before the overview is seen. When `head`, the head on
- * screen, isn't the overview's commit, it's drawn once what changed in its file by the head is in
- * too, its changed lines marked, and says which to `changed` as it's drawn, for its flag. The
- * review threads on its lines at the overview's commit show as they do in the diff, beside its
- * lines or between them, waiting a moment for their first read before it's drawn, and comments are
- * written under its lines.
+ * height, and let go, keeping its room, which `measure` is told it has, or kept while the overview
+ * is searched. Near the screen as the overview is first laid out, it draws before the overview is
+ * seen. When `head`, the head on screen, isn't the overview's commit, it's drawn once what changed
+ * in its file by the head is in too, its changed lines marked, and says which to `changed` as it's
+ * drawn, for its flag. The review threads on its lines at the overview's commit show as they do in
+ * the diff, beside its lines or between them, waiting a moment for their first read before it's
+ * drawn, and comments are written under its lines.
  */
 function ExcerptCode({
   tab,
@@ -350,6 +356,8 @@ function ExcerptCode({
   const box = useRef<HTMLDivElement>(null);
   const nearness = useNearness(box);
   const near = nearness === 'near';
+  // A search of the overview finds what's drawn, so its code is, however far: a block at a time.
+  const searching = useSearching(tab, OVERVIEW_VIEW);
   const page = usePage();
   const first = useFirstDraw();
   const id = `overview-code${useId()}`;
@@ -361,7 +369,9 @@ function ExcerptCode({
   // Gone, as while the local copy is read again, so has its room.
   useLayoutEffect(() => () => measure(false), [measure]);
   const drawnView = useRef<ExcerptView>(undefined);
-  const want = near || (nearness === 'far' && !measured);
+  const want = near || searching || (nearness === 'far' && !measured);
+  // Ends its turn to draw, far from the screen, once it has.
+  const drew = useRef<(() => void) | undefined>(undefined);
   const own = useStartOf(tab, commit);
   const stacked = stack !== undefined;
   const { layer, at } = stack ? { ...NO_START, at: stack.from ?? '' } : own;
@@ -400,6 +410,7 @@ function ExcerptCode({
     }
     let live = true;
     const wait = near ? undefined : turn(first);
+    drew.current = wait?.done;
     let hold: FileHold | undefined;
     void (async () => {
       await wait?.ready;
@@ -427,6 +438,8 @@ function ExcerptCode({
       tell.current(head === undefined || !change ? undefined : { head, change });
       setCodeStart({ layer, at });
       setCode(found);
+      // Drawn already, as one the reader went past while the overview is searched is, it's done.
+      if (drawnView.current) wait?.done();
     })();
     return () => {
       live = false;
@@ -472,6 +485,7 @@ function ExcerptCode({
         frame = requestAnimationFrame(() => {
           measure(true);
           drawn.current?.();
+          drew.current?.();
         });
       });
       const stop = keys.subscribe(() => view.setVimKeys(keys.vimKeys()));
@@ -522,6 +536,7 @@ function ExcerptCode({
       frame = requestAnimationFrame(() => {
         measure(true);
         drawn.current?.();
+        drew.current?.();
       });
     });
     const stop = keys.subscribe(() => view.setVimKeys(keys.vimKeys()));
@@ -573,6 +588,7 @@ function ExcerptCode({
       ref={box}
       data-lo-code={code ? 'drawn' : measured ? 'measured' : 'waiting'}
       data-lo-excerpt=""
+      {...(code ? {} : unsearched('code'))}
     />
   );
 }
@@ -679,6 +695,11 @@ function StepCode({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const near = useNear(box);
+  // As a code block's is, for a search of the overview to find.
+  const searching = useSearching(tab, OVERVIEW_VIEW);
+  const want = near || searching;
+  const isNear = useRef(near);
+  isNear.current = near;
   const page = usePage();
   const first = useFirstDraw();
   const id = `overview-step${useId()}`;
@@ -692,10 +713,15 @@ function StepCode({
 
   useEffect(() => {
     setFile(undefined);
-    if (!near) return undefined;
+    if (!want) return undefined;
     let live = true;
-    const hold = holdFile(tab, commit, path, first?.onScreen() ?? true, from, stacked);
-    void hold.code.then((found) => {
+    const wait = isNear.current ? undefined : turn(first);
+    let hold: FileHold | undefined;
+    void (async () => {
+      await wait?.ready;
+      if (!live) return;
+      hold = holdFile(tab, commit, path, first?.onScreen() ?? true, from, stacked);
+      const found = await hold.code;
       if (!live) return;
       setFile(
         found.kind === 'unread'
@@ -706,12 +732,15 @@ function StepCode({
               tokens: found.highlighted().then((tokens) => tokens.new),
             },
       );
-    });
+      // The next far one's, in a frame of its own.
+      requestAnimationFrame(() => wait?.done());
+    })();
     return () => {
       live = false;
-      hold.release();
+      wait?.done();
+      hold?.release();
     };
-  }, [near, first, tab, commit, path, from, stacked]);
+  }, [want, first, tab, commit, path, from, stacked]);
 
   const lines = file && 'lines' in file ? file : undefined;
   useLayoutEffect(() => {
@@ -727,7 +756,7 @@ function StepCode({
         vimKeys: keys.vimKeys(),
         nonce: page.nonce,
       },
-      QUIET,
+      STEP,
     );
     view.current = made;
     // `yy` copies from it.
@@ -761,7 +790,14 @@ function StepCode({
       </CodeNote>
     );
   }
-  return <div ref={box} className="h-full" data-lo-code={lines ? 'drawn' : 'waiting'} />;
+  return (
+    <div
+      ref={box}
+      className="h-full"
+      data-lo-code={lines ? 'drawn' : 'waiting'}
+      {...(lines ? {} : unsearched('code'))}
+    />
+  );
 }
 
 /** Words, with paths set as code. */

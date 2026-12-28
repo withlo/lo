@@ -123,6 +123,7 @@ test('the picker lists the revisions and compares two, across the rebase', async
   await page.keyboard.press('v');
   await expect(picker(page)).toBeFocused();
   await expect(option(page, APP_PULL.head)).toContainText('r2');
+  await expect(option(page, APP_PULL.head)).toContainText('Read empty input as no lines');
   await expect(option(page, APP_PULL.head)).toContainText('Force-pushed · rebased onto app/base');
   await expect(option(page, APP_PULL.head)).toContainText('Latest');
   await expect(option(page, APP_PULL.firstHead)).toContainText('r1');

@@ -15,14 +15,15 @@ const codeNormal: When = { scope: ['diff', 'file'], mode: 'normal' };
 
 export default defineCommands('diff', {
   /**
-   * Shows the diff in the middle of the pull request's tab on screen: one of the three views
+   * Shows the diff in the middle of the pull request's tab on screen: the second of the three views
    * the header's switch lists, so the app menu has it beside the other two, checked while it shows.
    */
   show: {
     label: 'Diff',
     control: 'Diff in the pull request’s header',
     group: 'View',
-    keys: [],
+    keys: ['g 2'],
+    when: { except: ['menu', 'dialog', 'palette', 'box'], mode: 'normal' },
     bar: { menu: 'View', section: 'views', order: 20 },
     toggle: 'choice',
   },
@@ -362,22 +363,8 @@ export default defineCommands('diff', {
   down: { label: 'Next line', group: 'Go', keys: ['j'], vim: 'own', when: code },
   up: { label: 'Previous line', group: 'Go', keys: ['k'], vim: 'own', when: code },
   select: { label: 'Select lines', group: 'Go', keys: ['v'], vim: 'own', when: code },
+  /** Vim's own search, or with Vim keys off, the find bar (`features/find`). */
   search: { label: 'Find…', group: 'Go', keys: ['/'], vim: 'own', when: code },
-  /**
-   * Opens the search in the code on screen, a file whole's or the diff's, as `/` does there, with
-   * focus in it: the app menu's Find…, which works wherever focus is. On Linux, Ctrl+F is Vim's
-   * page down, so it's Ctrl+Shift+F there, as in a terminal, whose program keeps Ctrl+F.
-   */
-  find: {
-    label: 'Find…',
-    group: 'Go',
-    keys: [
-      { keys: 'cmd+f', on: 'mac' },
-      { keys: 'cmd+shift+f', on: 'linux' },
-    ],
-    when: code,
-    bar: { menu: 'Edit', section: 'find', order: 10 },
-  },
   nextMatch: { label: 'Next match', group: 'Go', keys: ['n'], vim: 'own', when: code },
   previousMatch: { label: 'Previous match', group: 'Go', keys: ['N'], vim: 'own', when: code },
 });

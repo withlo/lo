@@ -90,6 +90,29 @@ describe('a pull request’s tab that can’t show it', () => {
     });
   });
 
+  it('says an issue’s number is one, and opens it on GitHub', () => {
+    const problem = {
+      kind: 'notFound',
+      cause: MISSING,
+      details: 'Not Found',
+      issue: true,
+    } as const;
+    expect(failureOf(view({ problem }), E2E)).toEqual({
+      id: 'issue',
+      tone: 'info',
+      title: '#9 is an issue',
+      actions: [
+        {
+          label: 'Open on GitHub',
+          do: { kind: 'link', url: 'https://github.com/rozed-dev/e2e/issues/9' },
+        },
+        { label: 'Close tab', do: { kind: 'close' } },
+      ],
+    });
+    // No other account sees it as a pull request.
+    expect(hiddenFrom(view({ problem }))).toBeUndefined();
+  });
+
   it("offers a layer that can't be opened a way back to the pull request its tab opened on", () => {
     // As for a tab that comes back at a layer whose pull request was deleted since.
     const failed = failureOf(view({ problem: { kind: 'notFound', cause: MISSING } }), E2E, 84);

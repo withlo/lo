@@ -6,8 +6,9 @@
 import { reveal } from '@lo/ui';
 import type { NoTarget, RowTarget, Target } from '@lo/ui/commands';
 
+import { mergesInto } from '../../merge/window/shared.ts';
 import type { QueueTab } from '../../tab/contract.ts';
-import { activeTab, pullOf } from '../../tab/window/shared.ts';
+import { activeTab, pullOf, withoutBidi } from '../../tab/window/shared.ts';
 import { main, tabs } from './main.ts';
 import { focusedRow, rowsOf, stepRow, type Row } from './rows.ts';
 import { focusedRows, queueOf } from './store.ts';
@@ -24,8 +25,9 @@ function failed(what: string): (error: unknown) => void {
 const CHECKING = 'Checking…';
 
 /**
- * The base branch of the pull request on screen, and its tab's view, for `gq`, or why there's no
- * queue to show: no pull request on screen, not read yet, or a tab that acts as nobody.
+ * The branch the pull request on screen merges into, and its tab's view, for `gq`, or why there's no
+ * queue to show: no pull request on screen, not read yet, a tab that acts as nobody, or a branch
+ * with none. Until Lo has read whether it has one, the queue's tab opens at once and says so.
  */
 function queueFromPull(): { id: string; branch: string } | string {
   const tab = activeTab();
@@ -36,16 +38,18 @@ function queueFromPull(): { id: string; branch: string } | string {
   const acting = view?.acting;
   if (acting === null || acting === undefined) return CHECKING;
   if (acting.kind !== 'account') return 'Sign in to open the merge queue';
-  return { id: tab.id, branch };
+  const into = mergesInto(tab.id);
+  if (into && !into.queue) return `\`${withoutBidi(into.branch)}\` has no merge queue`;
+  return { id: tab.id, branch: into?.branch ?? branch };
 }
 
-/** `gq`: whether the merge queue for the pull request on screen's base can be shown. */
+/** `gq`: whether the merge queue of the branch the pull request on screen merges into can be shown. */
 export function canShowQueue(): true | string {
   const found = queueFromPull();
   return typeof found === 'string' ? found : true;
 }
 
-/** `gq`: shows the merge queue for the pull request on screen's base, in its tab. */
+/** `gq`: shows the merge queue of the branch the pull request on screen merges into, in its tab. */
 export async function showQueueTab(): Promise<void> {
   const found = queueFromPull();
   if (typeof found === 'string') return;

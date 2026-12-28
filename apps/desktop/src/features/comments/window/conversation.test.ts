@@ -26,7 +26,7 @@ import {
   timelineEvents,
 } from './boxes.ts';
 import { editOnPull, type PullComment, pullChangeRefusal, removeOnPull } from './conversation.ts';
-import { onPull, readBeforeWith, settleOnPull } from './onpull.ts';
+import { onPull, readOnScreenWith, settleOnPull } from './onpull.ts';
 import { ON_PULL } from './writing.ts';
 
 let VIEW = 'p0';
@@ -246,13 +246,13 @@ describe('the box at the end of the timeline', () => {
     expect(onPull.get(VIEW)).toEqual([
       expect.objectContaining({ key: box.id, state: 'sent', copy: 'IC_9' }),
     ]);
-    // What main sends after its answer is taken as ever.
+    // What main sends after its answer is taken as ever: with nothing in the box there, it's shown.
     takeDrafts({
       id: VIEW,
       login: 'rozed-bot',
       drafts: [draft({ restored: false, text: 'One more thing.' })],
     });
-    expect(composer.text).toBe('One more thing.');
+    expect(ownBox().state.text).toBe('One more thing.');
   });
 
   test('a draft whose text changed since it was sent comes back after GitHub’s answer', async () => {
@@ -282,8 +282,7 @@ describe('the box at the end of the timeline', () => {
       login: 'rozed-bot',
       drafts: [draft({ restored: false, text: 'Ship it, then.' })],
     });
-    expect(composer.text).toBe('Ship it, then.');
-    expect(next.state).toMatchObject({ text: 'Ship it, then.', sending: null });
+    expect(ownBox().state).toMatchObject({ text: 'Ship it, then.', sending: null });
   });
 
   test('refused before main’s drafts said it was on its way, the timeline lets the comment go once', async () => {
@@ -335,8 +334,11 @@ describe('the box at the end of the timeline', () => {
 
 describe('what the timeline draws of a comment sent', () => {
   test('a comment sent says when it went, and what the timeline on screen held then', async () => {
-    readBeforeWith((view, text) => (view === VIEW ? { had: 2, after: `c-${text}` } : undefined));
-    onTestFinished(() => readBeforeWith(() => undefined));
+    readOnScreenWith({
+      before: (view, text) => (view === VIEW ? { had: 2, after: `c-${text}` } : undefined),
+      text: () => undefined,
+    });
+    onTestFinished(() => readOnScreenWith(undefined));
     let answer!: (outcome: unknown) => void;
     answers['comments.send'] = () =>
       new Promise((resolve) => {
@@ -402,6 +404,24 @@ describe('what the timeline draws of a comment sent', () => {
     expect(onPull.get(VIEW)).toMatchObject([{ state: 'sent', copy: 'IC_9' }]);
   });
 
+  test('an edit says what GitHub may still show of its comment: what the timeline held, and the edits since', async () => {
+    readOnScreenWith({ before: () => undefined, text: (_, id) => `${id} as it was` });
+    onTestFinished(() => readOnScreenWith(undefined));
+    answers['comments.editing'] = () => ({ kind: 'done' });
+    answers['comments.edit'] = () => ({ kind: 'done', editedAt: 9_000 });
+    for (const text of ['First.', 'Second.']) {
+      await editOnPull(tab(), comment());
+      const box = timelineBoxes.get(VIEW).edits.get('IC_1');
+      if (!box) throw new Error('The edit’s box didn’t open.');
+      box.set({ text });
+      await send(box, 'review');
+    }
+    expect(onPull.get(VIEW)).toMatchObject([
+      { text: 'First.', over: ['IC_1 as it was'] },
+      { text: 'Second.', over: ['IC_1 as it was', 'First.'] },
+    ]);
+  });
+
   test('an edit says when GitHub answered it, by GitHub’s clock', async () => {
     answers['comments.editing'] = () => ({ kind: 'done' });
     answers['comments.edit'] = () => ({ kind: 'done', editedAt: 9_000 });
@@ -409,10 +429,29 @@ describe('what the timeline draws of a comment sent', () => {
     const box = timelineBoxes.get(VIEW).edits.get('IC_1');
     if (!box) throw new Error('The edit’s box didn’t open.');
     box.set({ text: 'Looks right to me.' });
-    await send(box, 'review');
+    const saving = send(box, 'review');
+    // Its comment's card has the text from the press, in its box's place.
+    await vi.waitFor(() => expect(timelineBoxes.get(VIEW).edits.size).toBe(0));
+    expect(onPull.get(VIEW)).toMatchObject([{ comment: 'IC_1', text: 'Looks right to me.' }]);
+    await saving;
     expect(onPull.get(VIEW)).toMatchObject([
       { comment: 'IC_1', text: 'Looks right to me.', state: 'sent', editedAt: 9_000 },
     ]);
+  });
+
+  test('an edit that wasn’t saved is back in its box, in its comment’s card', async () => {
+    answers['comments.editing'] = () => ({ kind: 'done' });
+    answers['comments.edit'] = () => ({
+      kind: 'refused',
+      refusal: { kind: 'github', message: 'Validation failed' },
+    });
+    await editOnPull(tab(), comment());
+    const box = timelineBoxes.get(VIEW).edits.get('IC_1')!;
+    box.set({ text: 'Looks right to me.' });
+    await send(box, 'review');
+    expect(onPull.get(VIEW)).toEqual([]);
+    expect(timelineBoxes.get(VIEW).edits.get('IC_1')).toBe(box);
+    expect(box.state).toMatchObject({ text: 'Looks right to me.', refusal: { kind: 'github' } });
   });
 
   test('one found on its way as Lo starts went when main says, with nothing from before', () => {

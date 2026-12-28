@@ -3,7 +3,16 @@ import { StateEffect } from '@codemirror/state';
 import { BlockInfo, EditorView } from '@codemirror/view';
 import { diffPullRequest, diffText } from '@lo/diff';
 import { getCM, Vim } from '@replit/codemirror-vim';
-import { afterEach, beforeAll, describe, expect, type Mock, test, vi } from 'vitest';
+import {
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  type Mock,
+  onTestFinished,
+  test,
+  vi,
+} from 'vitest';
 
 import { testCommands, type Ran } from '../../test/commands.ts';
 import { drawnLane } from '../../test/lanes.ts';
@@ -16,6 +25,7 @@ import {
   KEY_EVENT,
   Registry,
 } from '../commands/index.ts';
+import { Finder, type Found } from '../find.ts';
 import { iconElement } from '../iconElement.ts';
 import { menuOpener } from '../opener.ts';
 import type {
@@ -1411,7 +1421,6 @@ describe('comment boxes', () => {
     expect(frame).toHaveBeenCalledWith(expect.anything(), box);
     const drawn = parent!.querySelector('.lo-diffcomposer')!;
     expect([...drawn.children].map((part) => part.className)).toEqual([
-      'lo-diffcomposer__sent',
       'lo-diffcomposer__head',
       'lo-diffcomposer__note',
       'lo-diffcomposer__body',
@@ -1840,17 +1849,16 @@ describe('threads', () => {
     expect(card.style.height).toBe('120px');
   });
 
-  test('what comes under a comment box’s line, open or closed after it was sent, comes at once', () => {
+  test('what comes under a comment box’s line once it’s closed, as its comment is sent, comes at once', () => {
     const shown = open();
     const { render } = plain();
     const first = shown.compose(at('a', 'new', 4), 'Mine', composerEvents());
     // New line 22 says `added two`.
     onScreen(['line 4', 'line 6', 'added two']);
-    // As the reader sends it, the box open.
+    first.close();
     shown.setThreads([thread('mine', at('a', 'new', 4))], render);
     expect(drawnThreads()).toEqual(['mine']);
-    first.close();
-    // Closed as after it was sent, and then what they sent comes.
+    // On another line, with one there already.
     shown.compose(at('a', 'new', 22), 'Another', composerEvents()).close();
     const mine = thread('mine', at('a', 'new', 4));
     shown.setThreads([mine, thread('sent', at('a', 'new', 22))], render);
@@ -1875,7 +1883,7 @@ describe('threads', () => {
     expect(drawnThreads()).toEqual(['mine', 'sent']);
   });
 
-  test('a reply under a box on a thread on screen grows in full, at once', async () => {
+  test('a reply sent from a box on a thread on screen grows it in full, at once', async () => {
     const sizes = observers();
     const shown = open();
     const { render } = plain();
@@ -1885,8 +1893,8 @@ describe('threads', () => {
     const content = card.querySelector('.lo-diffthread__host')!;
     sizes.resize(content, 40);
     const box = shown.compose({ thread: 'one' }, 'A reply', composerEvents());
-    shown.setThreads([thread('one', at('a', 'new', 4), true, 2)], render);
     box.close();
+    shown.setThreads([thread('one', at('a', 'new', 4), true, 2)], render);
     sizes.resize(content, 90);
     await nextFrame();
     expect(card.style.height).toBe('90px');
@@ -2142,13 +2150,10 @@ describe('threads', () => {
       if (this.classList.contains('lo-diffview')) return new DOMRect(0, 0, 800, 600);
       return boxOrThread(this) ? new DOMRect(0, 100, 400, 80) : new DOMRect();
     });
-    box.hold(true);
+    box.freeze(true);
     const drawn = parent!.querySelector<HTMLElement>('.lo-diffcomposer')!;
-    // Held, it's as tall as the card it shows, with no room kept from the editor it was.
-    expect(drawn.style.minHeight).toBe('');
     box.close();
     expect(parent!.querySelector('.lo-diffcomposer')).toBe(drawn);
-    expect(drawn.classList).toContain('is-sent');
     // Its thread comes under its line at once, taking no room until it's measured and a frame on.
     shown.setThreads([thread('sent', at('a', 'new', 4))], render);
     expect(drawnThreads()).toEqual(['sent']);
@@ -2176,7 +2181,7 @@ describe('threads', () => {
       if (this.classList.contains('lo-diffview')) return new DOMRect(0, 0, 800, 600);
       return boxOrThread(this) ? new DOMRect(0, 100, 400, 80) : new DOMRect();
     });
-    box.hold(true);
+    box.freeze(true);
     box.close();
     expect(parent!.querySelector('.lo-diffcomposer')).not.toBeNull();
     press(scroller(), 'j');
@@ -2198,7 +2203,7 @@ describe('threads', () => {
       if (this.classList.contains('lo-diffview')) return new DOMRect(0, 0, 800, 600);
       return boxOrThread(this) ? new DOMRect(0, 100, 400, 80) : new DOMRect();
     });
-    box.hold(true);
+    box.freeze(true);
     box.close(true);
     // A card that's still to be measured has a frame to take the box's place in.
     expect(parent!.querySelector('.lo-diffcomposer')).not.toBeNull();
@@ -2207,74 +2212,24 @@ describe('threads', () => {
     expect(parent!.querySelector('.lo-diffcomposer')).toBeNull();
   });
 
-  test('`Esc` in a box held, as while it’s sent, leaves the box and gives its line focus', () => {
-    const shown = open();
-    const on = composerEvents();
-    const box = shown.compose(at('a', 'new', 4), 'Sent', on);
-    box.focus();
-    box.hold(true);
-    const drawn = parent!.querySelector<HTMLElement>('.lo-diffcomposer')!;
-    press(drawn.querySelector<HTMLElement>('.lo-diffcomposer__sent')!, 'Escape');
-    expect(parent!.querySelector('.lo-diffcomposer')).toBe(drawn);
-    expect(drawn.contains(document.activeElement)).toBe(false);
-    expect(on.close).not.toHaveBeenCalled();
-  });
-
-  test('a box held, as while it’s sent, takes no change to its text until it’s let go', () => {
-    const shown = open();
-    const box = shown.compose(at('a', 'new', 4), 'Sent as it is', composerEvents());
-    const comment = vimIn('Comment');
-    expect(comment.mode).toBe('insert');
-    box.hold(true);
-    expect(comment.mode).toBe('normal');
-    comment.keys('d', 'd', 'x', 'p');
-    box.replace(0, 4, '');
-    expect(box.text).toBe('Sent as it is');
-    box.hold(false);
-    comment.keys('0', 'x');
-    expect(box.text).toBe('ent as it is');
-  });
-
-  test('held, the box shows only its sent part, focus on its line, and is the open box again once let go', () => {
-    const shown = open();
-    const box = shown.compose(at('a', 'new', 4), 'Sent as it is', composerEvents());
-    box.focus();
-    const drawn = parent!.querySelector<HTMLElement>('.lo-diffcomposer')!;
-    const sent = drawn.querySelector<HTMLElement>('.lo-diffcomposer__sent')!;
-    expect(sent.hidden).toBe(true);
-    box.hold(true);
-    expect(sent.hidden).toBe(false);
-    expect(drawn.classList.contains('is-sent')).toBe(true);
-    expect(drawn.contains(document.activeElement)).toBe(false);
-    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 4));
-    // A send that failed: the editor is back, with its text, and focus only once it's given.
-    box.hold(false);
-    expect(sent.hidden).toBe(true);
-    expect(drawn.classList.contains('is-sent')).toBe(false);
-    expect(drawn.contains(document.activeElement)).toBe(false);
-    box.focus();
-    expect(drawn.contains(document.activeElement)).toBe(true);
-    expect(document.activeElement).not.toBe(sent);
-    expect(box.text).toBe('Sent as it is');
-  });
-
   test('frozen, as its text is taken to be sent, the box draws as it was, takes no key, and focus is on its line', () => {
     const shown = open();
     const box = shown.compose(at('a', 'new', 4), 'Sent as it is', composerEvents());
     const comment = vimIn('Comment');
     const drawn = parent!.querySelector<HTMLElement>('.lo-diffcomposer')!;
-    // Its caller says it isn't held yet each time it hears of the box, as when focus goes.
-    drawn.addEventListener('focusout', () => box.hold(false));
+    // Its caller says it isn't sent yet each time it hears of the box, as when focus goes.
+    drawn.addEventListener('focusout', () => box.freeze(false));
     box.focus();
-    box.freeze();
-    expect(drawn.querySelector<HTMLElement>('.lo-diffcomposer__sent')!.hidden).toBe(true);
+    expect(comment.mode).toBe('insert');
+    box.freeze(true);
+    expect(comment.mode).toBe('normal');
     expect(drawn.contains(document.activeElement)).toBe(false);
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 4));
     comment.keys('d', 'd');
     box.replace(0, 4, '');
     expect(box.text).toBe('Sent as it is');
     // It couldn't go after all: it's written in again.
-    box.hold(false);
+    box.freeze(false);
     comment.keys('0', 'x');
     expect(box.text).toBe('ent as it is');
   });
@@ -2513,12 +2468,11 @@ describe('threads', () => {
     sizes.resize(content, 40);
     const box = shown.compose({ thread: 'one' }, 'A reply', composerEvents());
     shown.focus();
-    box.hold(true);
+    box.freeze(true);
     // Closed as the reply came in the thread's rows: the box stays, the reply on it.
     shown.setThreads([thread('one', at('a', 'new', 4), true, 2)], render);
     box.close();
     const drawn = parent!.querySelector<HTMLElement>('.lo-diffcomposer')!;
-    expect(drawn.classList).toContain('is-sent');
     // The thread grows a frame after it's measured, and the box goes in the same step.
     sizes.resize(content, 90);
     expect(card.style.height).toBe('40px');
@@ -4712,7 +4666,7 @@ describe('writing beside lines', () => {
       popover: render,
     });
     const composer = shown.compose(at('a', 'new', 8), 'A comment', composerEvents());
-    composer.hold(true);
+    composer.freeze(true);
     expect(document.activeElement?.getAttribute('aria-label')).toBe('After');
     shown.reveal(onLine('a', 'new', 3));
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 3));
@@ -4861,7 +4815,7 @@ describe('writing beside lines', () => {
     const shown = open(events(), { threads: 'beside' });
     shown.setThreads([], plain().render, { popover: slotted().render });
     const box = shown.compose(at('a', 'new', 7), 'Sent', composerEvents());
-    box.hold(true);
+    box.freeze(true);
     box.close();
     // Focus goes to its line; the popover stays pinned with what was sent in it.
     expect(document.activeElement?.getAttribute('aria-label')).toBe('After');
@@ -4872,20 +4826,6 @@ describe('writing beside lines', () => {
     });
     expect(layer().querySelector('.lo-diffcomposer')).toBeNull();
     expect(layer().querySelector('[data-thread-id="made"]')).not.toBeNull();
-    expect(shown.pinned()).toEqual(['made']);
-  });
-
-  test('a sent box whose thread came while it was on its way goes as it closes', () => {
-    const shown = open(events(), { threads: 'beside' });
-    shown.setThreads([], plain().render, { popover: slotted().render });
-    const box = shown.compose(at('a', 'new', 7), 'Sent', composerEvents());
-    box.hold(true);
-    shown.setThreads([ranged('made', at('a', 'new', 7), undefined)], plain().render, {
-      popover: slotted().render,
-    });
-    expect(layer().querySelector('.lo-diffcomposer')).not.toBeNull();
-    box.close();
-    expect(layer().querySelector('.lo-diffcomposer')).toBeNull();
     expect(shown.pinned()).toEqual(['made']);
   });
 
@@ -4902,7 +4842,7 @@ describe('writing beside lines', () => {
       const added = vi.spyOn(document, 'addEventListener');
       const removed = vi.spyOn(document, 'removeEventListener');
       try {
-        box.hold(true);
+        box.freeze(true);
         box.close();
         const listening = added.mock.calls.filter(([, , capture]) => capture === true);
         expect(listening.map(([each]) => each)).toEqual([KEY_EVENT, 'pointerdown', 'wheel']);
@@ -4930,7 +4870,7 @@ describe('writing beside lines', () => {
     const removed = vi.spyOn(document, 'removeEventListener');
     const pinned = vi.spyOn(ThreadPop.prototype, 'pin');
     try {
-      box.hold(true);
+      box.freeze(true);
       box.close();
       const listening = added.mock.calls.filter(([, , capture]) => capture === true);
       expect(listening).toHaveLength(3);
@@ -5502,6 +5442,144 @@ function poppedNotes(): string[] {
   const heads = layer().querySelectorAll('.test-note__head');
   return [...heads].map((head) => head.textContent ?? '');
 }
+
+/** What the search for `text` in `shown` says it found, once it has gone to the first. */
+function foundFor(shown: DiffView, text: string) {
+  shown.finder.find(text);
+  return shown.finder.found;
+}
+
+/** What a search says of the files above, whose fourth is too large to be drawn unasked. */
+function counts(count: number, on: number, more = 0): Found {
+  return { count, at: on, more, looking: false, missed: [{ what: 'large', count: 1 }] };
+}
+
+/** The matches drawn on the side labelled `label`, the one the reader is at in brackets. */
+function matched(label: string): string[] {
+  return [...parent!.querySelectorAll(`.cm-content[aria-label="${label}"] .lo-match`)].map(
+    (each) =>
+      each.classList.contains('is-current')
+        ? `[${each.textContent ?? ''}]`
+        : (each.textContent ?? ''),
+  );
+}
+
+describe('finding text', () => {
+  test('both sides are searched, an unchanged line once, and collapsed lines are counted apart', () => {
+    const shown = open();
+    expect(foundFor(shown, 'LINE 5')).toEqual(counts(2, 1));
+    // The change's old line first, then the new one.
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'old', 5) });
+    expect([matched('Before'), matched('After')]).toEqual([['[line 5]'], ['line 5']]);
+    shown.finder.step(1);
+    expect(shown.finder.found?.at).toBe(2);
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'new', 5) });
+    expect([matched('Before'), matched('After')]).toEqual([['line 5'], ['[line 5]']]);
+    // Lines 1, 18 and 19 show, and 10 to 17 are collapsed. It goes on from where the step went.
+    expect(foundFor(shown, 'line 1')).toEqual(counts(3, 2, 8));
+  });
+
+  test('collapsed lines with a match in them show, with a few around each', () => {
+    const shown = open();
+    foundFor(shown, 'line 13');
+    expect(shown.finder.found).toEqual(counts(0, 0, 1));
+    shown.finder.showMore();
+    expect(shown.finder.found).toEqual(counts(1, 1));
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: { line: 13 } });
+  });
+
+  test('it finds the same in either layout, the reader staying on their match', async () => {
+    const shown = open();
+    foundFor(shown, 'line 5');
+    shown.finder.step(1);
+    shown.setLayout('inline');
+    await vi.waitFor(() => expect(matched('Changes')).toEqual(['line 5', '[line 5]']));
+    expect(shown.finder.found).toEqual(counts(2, 2));
+  });
+
+  test('a closed file’s matches count as collapsed, and showing them opens it', async () => {
+    const shown = open(events(), { layout: 'inline' });
+    expect(foundFor(shown, 'b 7')).toEqual(counts(1, 1));
+    shown.setCollapsed('b', true);
+    await vi.waitFor(() => expect(shown.finder.found).toEqual(counts(0, 0, 1)));
+    shown.finder.showMore();
+    expect(shown.finder.found).toEqual(counts(1, 1));
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('b', 'new', 7) });
+    expect(matched('Changes')).toEqual(['[b 7]']);
+  });
+
+  test('it says what it couldn’t look in, and goes to a match as the file it’s in comes', async () => {
+    const gaps = (['old', 'new'] as const).map((side) => ({ side, from: 12, to: 14 }));
+    const logo: DiffFile = { ...files[3]!, id: 'e', path: 'logo.png', skip: 'binary' };
+    const shown = open(events(), { files: [{ ...files[0]!, gaps }, files[1]!, files[3]!, logo] });
+    const lines = { old: [], new: numbered(12, 'b') };
+    // Its diff is of fewer lines, so it waits for the new one.
+    shown.setLines([{ id: 'b', lines }]);
+    expect(foundFor(shown, 'b 12')).toEqual({
+      ...counts(0, 0),
+      missed: [
+        { what: 'reading', count: 1 },
+        { what: 'large', count: 1 },
+        { what: 'unchanged', count: 1 },
+      ],
+    });
+    shown.setDiff('b', diffOf(lines));
+    await vi.waitFor(() => expect(shown.finder.found).toMatchObject({ count: 1, at: 1 }));
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('b', 'new', 12) });
+  });
+
+  test('files on their way are searched together as they come, and the first match in them is gone to', async () => {
+    const [a, b, c] = [files[0]!, files[1]!, files[2]!];
+    const shown = open(events(), { files: [b, onItsWay(a), { ...onItsWay(c), collapsed: true }] });
+    // One that starts closed is still to come, too.
+    expect(foundFor(shown, 'added two')).toEqual({
+      ...counts(0, 0),
+      missed: [{ what: 'reading', count: 2 }],
+    });
+    const again = vi.spyOn(Finder.prototype, 'changed');
+    onTestFinished(() => again.mockRestore());
+    shown.setLines([brought(a), brought(c)]);
+    await Promise.resolve();
+    expect(again).toHaveBeenCalledOnce();
+    expect(shown.finder.found).toEqual({ ...counts(1, 1), missed: [] });
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'new', 22) });
+  });
+
+  test('with only some of its files listed, it says more are to come until they all are', async () => {
+    const shown = open();
+    shown.setPartial(true);
+    const [large] = counts(0, 0).missed;
+    expect(foundFor(shown, 'nowhere')).toEqual({
+      ...counts(0, 0),
+      missed: [{ what: 'leftOut', count: 1 }, large],
+    });
+    shown.setPartial(false);
+    await Promise.resolve();
+    expect(shown.finder.found).toEqual(counts(0, 0));
+  });
+
+  test('one that comes above the reader’s match leaves them on it, its number going up', async () => {
+    const above = { ...files[1]!, id: 'd', lines: { old: [], new: numbered(10) } };
+    const shown = open(events(), { files: [onItsWay(above), files[0]!] });
+    shown.reveal(onLine('a', 'new', 1));
+    foundFor(shown, 'line 5');
+    shown.finder.step(1);
+    expect(shown.finder.found).toMatchObject({ count: 2, at: 2 });
+    shown.setLines([brought(above)]);
+    await Promise.resolve();
+    expect(shown.finder.found).toMatchObject({ count: 3, at: 3 });
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'new', 5) });
+  });
+
+  test('it ends with nothing marked, and the reader where it took them', () => {
+    const shown = open();
+    foundFor(shown, 'line 5');
+    shown.finder.end();
+    expect(matched('Before')).toEqual([]);
+    expect(shown.finder.found).toBeUndefined();
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'old', 5) });
+  });
+});
 
 describe('overview notes beside lines', () => {
   test('the notes that end on a line open together in the popover, and nothing moves', () => {
