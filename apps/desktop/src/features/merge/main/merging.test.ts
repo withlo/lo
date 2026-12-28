@@ -131,7 +131,7 @@ interface Setup {
   rules?: MergeFacts;
   /** The base branch's tip the local copy says the head on screen holds: it can't tell of any. */
   holds?: string;
-  /** What happens while a write past the rules reads them, right before it goes. */
+  /** What happens while a write reads what it checks in its own turn, right before it goes. */
   meanwhile?: () => void;
   /** The base branch each layer has on GitHub, by its number, which its row's plan says otherwise. */
   bases?: Record<number, string>;
@@ -201,6 +201,10 @@ function setup(options: Setup = {}) {
   let status: PollStatus = { rateLimit: { kind: 'normal' }, offline: undefined, signedOut: false };
   let held: number | undefined;
   let marks = 0;
+  /** Whether the read the poller keeps was asked for afresh while the reads are held back. */
+  let afresh = false;
+  /** The time, by the clock. */
+  let clock = NOW;
   /** What a wait holds back, once a test holds it: the poller, the reads, or GitHub's answer. */
   const gates = { poller: false, reads: false, place: false };
   let pollerGiven: (() => void) | undefined;
@@ -303,7 +307,9 @@ function setup(options: Setup = {}) {
     readAfresh: () => {
       if (!readKept) return undefined;
       marks += 1;
-      if (!gates.reads) {
+      if (gates.reads) {
+        afresh = true;
+      } else {
         cached = { value: options.reread ?? cached.value, fetchedAt: NOW };
         queueMicrotask(() => emit({ kind: 'read', pull: PULL, name: MERGE_FACTS.name }));
       }
@@ -318,6 +324,7 @@ function setup(options: Setup = {}) {
     readMergeFactsAgain: () => {
       factsReadAgain += 1;
     },
+    // The poller keeps nothing of it: what it had stays as it was.
     async mergeFactsOnce(_pull, _known, signal) {
       once += 1;
       if (gates.reads) await new Promise<void>((resolve) => heldReads.push(resolve));
@@ -343,20 +350,22 @@ function setup(options: Setup = {}) {
         value: listOf(options.titles),
         fetchedAt: NOW,
       },
-    runConversionStep: (_repo, step) => {
+    async runConversionStep(_repo, step, _signal, going) {
       if (step.kind !== 'retarget') throw new Error('a chain only moves base branches');
+      options.meanwhile?.();
+      going?.();
       moves.push(step.retarget);
       return (
-        options.moved?.(step.retarget) ??
-        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the run reads only its kind.
-        Promise.resolve({ kind: 'retargeted', pull: {} as unknown as PullSummary })
+        (await options.moved?.(step.retarget)) ??
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the run reads only its kind.
+          { kind: 'retargeted', pull: {} as unknown as PullSummary }
       );
     },
     readOnce: (request) => request(client),
     mergeAsync(_pull, request, how) {
       if (options.queued) return givenUp(how, () => (gaveUp += 1));
       const rules = options.rules ?? cached.value;
-      if (request.bypassRules) options.meanwhile?.();
+      options.meanwhile?.();
       if (request.bypassRules && how?.bypass?.names(rules) !== true) {
         // The poller keeps the rules as the write read them.
         cached = { ...cached, value: rules };
@@ -384,11 +393,12 @@ function setup(options: Setup = {}) {
             offlineAge: undefined,
           } as unknown as PullRequestAnswer)
         : undefined,
-    enableAutoMerge(_pull, id, request, how) {
-      if (options.queued) return givenUp(how, () => (gaveUp += 1));
+    async enableAutoMerge(_pull, id, request, how) {
+      if (options.queued) return await givenUp(how, () => (gaveUp += 1));
+      options.meanwhile?.();
       how?.going?.();
       auto.push(['on', id, request]);
-      return options.autoOn?.() ?? Promise.resolve(autoState(request.method));
+      return (await options.autoOn?.()) ?? autoState(request.method);
     },
     disableAutoMerge(_pull, id, how) {
       if (options.queued) return givenUp(how, () => (gaveUp += 1));
@@ -457,7 +467,15 @@ function setup(options: Setup = {}) {
     method: () => options.method,
     remember: (repo: RepoRef, method) => remembered.push([repo.toString(), method]),
     forest,
-    placing,
+    placing: {
+      known: (...asking) => placing.known(...asking),
+      again: (pull) => placing.again(pull),
+      // Not said while a test holds it, whatever it takes to say.
+      of: async (...asking) => {
+        await placeHeld();
+        return placing.of(...asking);
+      },
+    },
     offered: () => {
       offeredAgain += 1;
     },
@@ -467,9 +485,15 @@ function setup(options: Setup = {}) {
     undo: begin('undo'),
     approvals: {
       summary: () => options.summary ?? 'none',
-      approve(...asking) {
-        approved.push(asking);
-        return options.approve?.() ?? Promise.resolve({ kind: 'approved' });
+      async approve(id, head, shown, going) {
+        options.meanwhile?.();
+        try {
+          going?.();
+        } catch (error) {
+          return { kind: 'refused', why: error instanceof Error ? error.message : String(error) };
+        }
+        approved.push([id, head, shown]);
+        return (await options.approve?.()) ?? { kind: 'approved' };
       },
       settled: () => new Promise((resolve) => settling.push(resolve)),
       look() {
@@ -487,7 +511,7 @@ function setup(options: Setup = {}) {
     publish: (job) => published.push(job),
     listening: () => window,
     log: () => undefined,
-    now: () => NOW,
+    now: () => clock,
     ...(options.holdFor === undefined ? {} : { holdFor: options.holdFor }),
     chainEvery: options.chainEvery ?? 1,
   });
@@ -562,7 +586,7 @@ function setup(options: Setup = {}) {
         gates.place = true;
       },
     },
-    /** Lets every held wait go on. */
+    /** Lets every held wait go on. What the poller keeps changes only where it was read afresh. */
     release() {
       gates.poller = false;
       gates.place = false;
@@ -570,10 +594,11 @@ function setup(options: Setup = {}) {
       placeGiven?.();
       if (gates.reads) {
         gates.reads = false;
-        cached = { value: options.reread ?? cached.value, fetchedAt: NOW };
+        if (afresh) cached = { value: options.reread ?? cached.value, fetchedAt: NOW };
         for (const go of heldReads) go();
         heldReads = [];
-        emit({ kind: 'read', pull: PULL, name: MERGE_FACTS.name });
+        if (afresh) emit({ kind: 'read', pull: PULL, name: MERGE_FACTS.name });
+        afresh = false;
       }
     },
     set: {
@@ -584,6 +609,10 @@ function setup(options: Setup = {}) {
       },
       closed: () => {
         closed = true;
+      },
+      /** The computer slept, say: the clock moves on by `ms`, and no timer does. */
+      slept: (ms: number) => {
+        clock += ms;
       },
       /** Its window opens, or closes. */
       window: (open: boolean) => {
@@ -934,6 +963,8 @@ describe('at the press', () => {
   });
 });
 
+const HOUR = 60 * 60_000;
+
 /** What the panel says of #138's merge while Lo is still reading what it takes, with `change`. */
 function shownOf(change: Partial<Shown> = {}): Shown {
   return {
@@ -959,6 +990,18 @@ function reading(options: Setup = {}, facts = factsOf()): Run {
 /** Presses the main button of `run`'s panel, which says what `change` has of it. */
 function press(run: Run, change: Partial<Shown> = {}, typed = { title: '', message: '' }) {
   return run.merging.hold(ID, shownOf(change), typed);
+}
+
+/** What `make` sets up, with the computer asleep as a write, its first or its `nth`, reads what it checks. */
+function asleep(make: (options: Setup) => Run, nth = 1): Run {
+  let writes = 0;
+  const run: Run = make({
+    meanwhile: () => {
+      writes += 1;
+      if (writes === nth) run.set.slept(HOUR);
+    },
+  });
+  return run;
 }
 
 describe('a press while Lo is still reading what it takes', () => {
@@ -1079,6 +1122,81 @@ describe('a press while Lo is still reading what it takes', () => {
     expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
   });
 
+  it('never goes after the computer slept past that, though its timer stood still', async () => {
+    const run = reading();
+    await press(run);
+    run.set.slept(HOUR);
+    run.release();
+    expect((await run.ended('notSent')).state).toMatchObject({ why: 'Couldn’t check it in time.' });
+    await moment();
+    expect(run.sent).toEqual([]);
+    expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+  });
+
+  it('never goes once the computer slept in its write’s own turn, which reads first', async () => {
+    const waits = factsOf(WAITING);
+    const { named } = await setup({ facts: waits }).offer('autoMerge');
+    const { together } = await onMerged().offer();
+    const presses: [Run, Partial<Shown>][] = [
+      [asleep(setup), {}],
+      [asleep((options) => setup({ facts: waits, ...options })), { kind: 'autoMerge', named }],
+      // A chain's bottom layer, before it moves.
+      [asleep(onMerged), { together }],
+    ];
+    for (const [run, change] of presses) {
+      expect(await press(run, change)).toMatchObject({ kind: 'held' });
+      expect(await run.ended('notSent')).toMatchObject({
+        state: { why: 'Couldn’t check it in time.' },
+        together: null,
+      });
+      await moment();
+      expect([...run.sent, ...run.auto, ...run.moves]).toEqual([]);
+      expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
+    }
+  });
+
+  it('merges nothing where it slept once a chain’s bottom layer had moved, and says where that is', async () => {
+    const { together } = await onMerged().offer();
+    const run = asleep(onMerged, 2);
+    await press(run, { together });
+    expect(await run.ended('notSent')).toMatchObject({
+      state: { why: 'Couldn’t check it in time.' },
+      together: { phase: 'stopped', text: '#138’s base branch is now main.' },
+    });
+    await moment();
+    expect(run.sent).toEqual([]);
+    expect(run.moves.map((move) => move.pr)).toEqual([138]);
+    expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
+  });
+
+  it('never goes once its account is signed out, or removed', async () => {
+    const gone: ['refused' | 'notSent', (run: Run) => void, Record<string, unknown>][] = [
+      ['refused', (run) => run.set.signedOut(), { refusal: { kind: 'signedOut' } }],
+      // Its tab acts as nobody by then, or as another account.
+      [
+        'refused',
+        (run) => run.set.acting({ kind: 'anonymous' }),
+        { refusal: { kind: 'account', text: ACCOUNT_CHANGED } },
+      ],
+      // GitHub says so first.
+      [
+        'notSent',
+        (run) => run.set.refuses(new GithubError({ kind: 'unauthorized', message: '' })),
+        { why: 'rozed-bot is signed out.' },
+      ],
+    ];
+    for (const [kind, change, state] of gone) {
+      const run = reading();
+      await press(run);
+      change(run);
+      run.release();
+      expect((await run.ended(kind)).state).toMatchObject(state);
+      await moment();
+      expect(run.sent).toEqual([]);
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+    }
+  });
+
   it('is taken back until it goes, and not after', async () => {
     const run = reading({ submitted: silent });
     await press(run);
@@ -1088,12 +1206,37 @@ describe('a press while Lo is still reading what it takes', () => {
     run.release();
     await moment();
     expect(run.sent).toEqual([]);
-    // Pressed again, it goes.
+    // Pressed again once it's read, it goes.
+    run.set.facts(factsOf());
     const again = await run.offer();
     expect(run.confirm(again)).toEqual({ kind: 'sent' });
     run.merging.letGo(again.key);
     expect(run.published.at(-1)?.state).toEqual({ kind: 'sending' });
     expect(run.sent).toHaveLength(1);
+  });
+
+  it('has a key of its own each time it’s made, under the same offer, so none is taken for one seen', async () => {
+    const run = setup();
+    const offer = await run.offer();
+    run.set.facts(factsOf({}, { leftOut: ['pullRequest.reviews'] }));
+    run.hold.reads();
+    const pressed = () => {
+      const kept = run.confirm(offer);
+      if (kept.kind !== 'held') throw new Error(`not held: ${JSON.stringify(kept)}`);
+      return kept.key;
+    };
+    const first = pressed();
+    run.merging.letGo(first);
+    const second = pressed();
+    expect(new Set([offer.key, first, second]).size).toBe(3);
+    // It fails under the second's, which the reader hasn't seen.
+    run.set.offline();
+    run.release();
+    expect(await run.ended('refused')).toMatchObject({
+      key: second,
+      state: { refusal: { kind: 'offline' } },
+    });
+    expect(run.sent).toEqual([]);
   });
 
   it('is one a pull request', async () => {
@@ -1891,6 +2034,26 @@ describe('approve and ship', () => {
     run.release();
     expect(await run.ended('merged')).toMatchObject({ approval: 'done' });
     expect([run.approved.length, run.sent.length]).toEqual([1, 1]);
+  });
+
+  it('held, approves nothing once the computer slept past its 15 seconds, and merges nothing after an approval it slept through', async () => {
+    // In the approval's own turn, then in the merge's.
+    for (const [sleeps, approval] of [
+      [1, 'waits'],
+      [2, 'done'],
+    ] as const) {
+      const run = asleep((options) => setup({ facts: reviewing(), ...options }), sleeps);
+      run.hold.place();
+      await press(run, aloneIn(run));
+      run.release();
+      expect(await run.ended('notSent')).toMatchObject({
+        approval,
+        state: { why: 'Couldn’t check it in time.' },
+      });
+      await moment();
+      expect([run.approved.length, run.sent.length]).toEqual([sleeps - 1, 0]);
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+    }
   });
 
   it('pressed before it’s all read, approves nothing where that isn’t all there is to it', async () => {
@@ -3207,9 +3370,9 @@ describe('quitting', () => {
       const plan = await run.offer();
       run.confirm(plan);
       await phase(run, 'waiting');
-      const { key, number, head } = plan;
+      const { key, head } = plan;
       expect((await quit(run, LONG)).kept).toMatchObject([
-        { plan: { key, number, head }, unsent: false },
+        { plan: { key, number: 138, head }, unsent: false },
       ]);
 
       const next = chained({

@@ -2326,8 +2326,12 @@ export class Poller {
   }
 
   /** Sends `write`, which `@lo/review`'s pending review planned for `pull`, reading back what the check can't see ({@link sendReview}). */
-  sendReview(pull: PullRef, write: ReviewWrite): Promise<Sent | ReviewWriteRefusal> {
-    return sendReview(this, pull, write);
+  sendReview(
+    pull: PullRef,
+    write: ReviewWrite,
+    going?: () => void,
+  ): Promise<Sent | ReviewWriteRefusal> {
+    return sendReview(this, pull, write, going);
   }
 
   /** Resolves or unresolves a review thread on `pull` ({@link resolveThreadOn}). */
@@ -2469,8 +2473,9 @@ export class Poller {
     repo: RepoRef,
     step: ConversionStep,
     signal?: AbortSignal,
+    going?: () => void,
   ): Promise<StepDone | MergeRefusal> {
-    return runConversionStepIn(this, repo, step, signal);
+    return runConversionStepIn(this, repo, step, signal, going);
   }
 
   /**

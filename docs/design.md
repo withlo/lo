@@ -1306,7 +1306,8 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   auto-merge waits for. So a merge is `m ⌘⏎`, or two clicks in one place. The button stays where it
   is as facts come in, and the panel only grows downward. It's busy only while Lo is reading
   something, and dimmed it says why, and what to do about it: "Showing r3. r5 is newest", with "Show
-  r5". A press closes the panel once the merge is on its way, and the header says how it goes.
+  r5", which loads it as the tab's banner does, and the button then merges it. A press closes the
+  panel once the merge is on its way, and the header says how it goes.
 - **Method.** Only the methods the repo allows are offered, and `⇥` and `⇧⇥` step through them. Lo
   remembers the last one GitHub took in each repo. A squash commit's title and message start from
   what GitHub would write, and `e` edits them. Lo sends only text you typed, so an empty field
@@ -1339,10 +1340,11 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   says "Checking… then merges into main". Once Lo has read the rest, the merge goes if that's all
   there is to it. If there's more, such as a layer that would move, or another account, branch,
   revision or method, nothing goes: the header says "Not merged" and why, and the panel waits for
-  another press. Nothing goes later than 15 seconds after the press. `Esc` in the panel, or its
-  Cancel, takes the press back until it's sent; closing the panel by a click elsewhere, or switching
-  tabs, doesn't, and the panel opened again still can. A PR has one press held at a time, and a
-  merge past the rules is never held.
+  another press. Nothing goes later than 15 seconds after the press, by the clock, so a merge
+  pressed before the computer slept doesn't go as it wakes. `Esc` in the panel, or its Cancel, takes
+  the press back until it's sent; closing the panel by a click elsewhere, or switching tabs,
+  doesn't, and the panel opened again still can. A PR has one press held at a time, and a merge past
+  the rules is never held.
 - **Before it's sent.** As you press, Lo checks what it has read, and waits for no other read: you
   still act as the account, and it's signed in, what it read of the PR is whole and at the head on
   screen, nothing else is merging it, no conversion to a GitHub stack is running on its path, and Lo
@@ -1646,8 +1648,8 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
 - **Reviews** are recorded against the commit you were looking at, so GitHub shows exactly what you
   approved.
 - **Merges** also carry the commit you were looking at. If someone pushed after it, GitHub refuses
-  the merge, and Lo shows the new revision with the changes since the one you saw ("See r5 → r6").
-  GitHub doesn't check the branch, so Lo does, right before it sends the merge.
+  the merge, and "Show r6" loads the new revision, as the tab's banner does, ready to merge. GitHub
+  doesn't check the branch, so Lo does, right before it sends the merge.
 - **Approve and merge** approves the commit you were looking at, and merges that one or nothing.
 
 ### GitHub

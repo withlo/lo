@@ -428,7 +428,8 @@ export class Submitter {
    * `event` and the summary `body`, in its turn among the writes to it, though the view's tab closes
    * before then. Refused where it would submit pending comments the dialog hadn't `shown`, unless you
    * wrote them here since. Never while one is sent, while Lo looks whether one whose answer was lost
-   * was submitted, or once Lo can't tell: only a look that finds it wasn't lets it go.
+   * was submitted, or once Lo can't tell: only a look that finds it wasn't lets it go. `going` is
+   * called right before it goes: nothing's sent where that throws.
    */
   async submit(
     id: string,
@@ -436,6 +437,7 @@ export class Submitter {
     event: ReviewEvent,
     body: string,
     shown: ShownComments,
+    going?: () => void,
   ): Promise<SubmitOutcome> {
     const info = this.#options.view(id);
     if (!info) throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
@@ -476,7 +478,7 @@ export class Submitter {
         this.#press(target, { event, on: at, pending: review.pending?.id });
         let sent;
         try {
-          sent = await turn.send(planned);
+          sent = await turn.send(planned, going);
         } catch (error) {
           if (!(error instanceof GithubError) || !error.mayHavePosted()) throw error;
           this.#lost(target, body, sentAt);
@@ -540,9 +542,14 @@ export class Submitter {
    * dialog submits, with the summary kept, and no pending comment that was neither `shown` nor written
    * here since. Nor once Lo knows of a newer push, which the merge after it would refuse. A summary
    * holding a file that may still be on its way in isn't sent from here. When GitHub's answer is lost,
-   * it resolves once a read of your reviews says how it went.
+   * it resolves once a read of your reviews says how it went. `going` is called right before it goes.
    */
-  async approve(id: string, head: string, shown: ShownComments): Promise<Approved> {
+  async approve(
+    id: string,
+    head: string,
+    shown: ShownComments,
+    going?: () => void,
+  ): Promise<Approved> {
     const target = this.#targetOf(id);
     const kept = target && this.#options.drafts.summary(target.login, target.pull)?.text;
     if (keptAs(kept) === 'uploading') {
@@ -553,7 +560,7 @@ export class Submitter {
       if (target && (await this.#pullOf(target)).head.toLowerCase() !== head.toLowerCase()) {
         return notApproved('A newer revision is on GitHub.');
       }
-      outcome = await this.submit(id, head, 'APPROVE', kept ?? '', shown);
+      outcome = await this.submit(id, head, 'APPROVE', kept ?? '', shown, going);
     } catch (error) {
       return notApproved(describe(error));
     }

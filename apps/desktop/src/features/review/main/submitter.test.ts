@@ -129,8 +129,8 @@ class Pressed extends Submitter {
     return super.submit(id, on, event, body, shown ?? this.#all);
   }
 
-  override approve(id: string, head: string, shown?: ShownComments) {
-    return super.approve(id, head, shown ?? this.#all);
+  override approve(id: string, head: string, shown?: ShownComments, going?: () => void) {
+    return super.approve(id, head, shown ?? this.#all, going);
   }
 }
 
@@ -199,7 +199,8 @@ function setup({
         pull: PULL,
         review: pending,
         added: new Set(added),
-        send(each) {
+        async send(each, going) {
+          going?.();
           sent.push(each);
           const answer = answers.shift();
           if (answer === undefined) return Promise.reject(new Error('No answer left.'));
@@ -932,6 +933,18 @@ describe('approving, as approve and ship does', () => {
         variables: { pullRequestReviewId: 'PRR_1', event: 'APPROVE', body: undefined },
       },
     ]);
+  });
+
+  test('one told right before it goes that it may not approves nothing, and says why', async () => {
+    const { made, sent } = setup({ answers: [{ review: 'PRR_3' }] });
+    const going = () => {
+      throw new GithubError({ kind: 'notSent', message: 'Too late.' });
+    };
+    await expect(made.approve('t1', HEAD, undefined, going)).resolves.toEqual({
+      kind: 'refused',
+      why: 'Too late.',
+    });
+    expect(sent).toEqual([]);
   });
 
   test('a push GitHub has that the reader didn’t see approves nothing', async () => {

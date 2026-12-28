@@ -39,7 +39,7 @@ export default defineFeature(contract, {
         summaryHeard.add(heard);
         return () => summaryHeard.delete(heard);
       },
-      approve: (id, head, shown) => started().approve(id, head, shown),
+      approve: (...asking) => started().approve(...asking),
       settled: (login, pull) => started().settled(login, pull),
       look: (login, pull) => submitter?.look(login, pull) ?? false,
     }),

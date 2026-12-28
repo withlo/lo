@@ -21,7 +21,7 @@ import {
 } from '../../tab/window/shared.ts';
 import type { Watched } from '../contract.ts';
 import { openPanel } from './actions.ts';
-import { newerLabel, seeNewer, turnOffAutoMerge, turningOff } from './merging.ts';
+import { newerLabel, seeChanges, turnOffAutoMerge, turningOff } from './merging.ts';
 import { merging, pullKey, statuses, watches } from './store.ts';
 import { dismissWatched, labelsOf } from './watched.ts';
 import { watchedWords, type WatchedWords } from './watchedWords.ts';
@@ -62,7 +62,7 @@ export function WatchedBanner({ tab }: { tab: PullTab }) {
   const key = pullKey(tab.owner, tab.repo, tab.number);
   const newer = { from: watched.approved, to: watched.head };
   const actions: Record<typeof words.action, BannerAction> = {
-    show: { label: newerLabel(tab.id, newer), onClick: () => seeNewer(tab.id, newer) },
+    show: { label: newerLabel(tab.id, newer), onClick: () => seeChanges(tab.id, newer) },
     turnOff: {
       label: 'Turn off auto-merge',
       busy: turningOff(tab),

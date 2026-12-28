@@ -713,9 +713,9 @@ export class Writer {
         poller,
         review,
         added: this.#added,
-        send: async (each) => {
+        send: async (each, going) => {
           try {
-            return await poller.sendReview(pull, each);
+            return await poller.sendReview(pull, each, going);
           } finally {
             this.#written.add(key);
           }

@@ -183,6 +183,11 @@ describe('the header’s line for a merge Lo sent', () => {
       verdict: 'Couldn’t merge',
       detail: 'Approved. Required status check ci is expected.',
     });
+    const never = { kind: 'notSent', why: 'Couldn’t check it in time.' } as const;
+    expect(line(owedOf(), jobOf(never, { approval: 'done' }))).toMatchObject({
+      verdict: 'Not merged',
+      detail: 'Approved. Couldn’t check it in time.',
+    });
     const lost = { why: 'approval', text: '', askAgain: true, shows: null } as const;
     const unknown = jobOf({ kind: 'unknown', ...lost }, { approval: 'unknown' });
     expect(line(owedOf(), unknown)?.verdict).toBe('Approval not confirmed');

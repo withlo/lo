@@ -207,7 +207,8 @@ export function standingLine(
   if (sent?.needs) {
     const { job } = sent;
     // What did go is said before why the rest didn't.
-    const approved = job.state.kind === 'refused' && job.approval === 'done' ? 'Approved. ' : '';
+    const short = job.state.kind === 'refused' || job.state.kind === 'notSent';
+    const approved = short && job.approval === 'done' ? 'Approved. ' : '';
     const detail = `${approved}${why}`.trimEnd();
     return {
       kind: job.state.kind === 'refused' ? 'blocked' : 'waiting',

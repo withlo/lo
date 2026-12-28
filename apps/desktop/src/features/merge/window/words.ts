@@ -1652,14 +1652,7 @@ export function outcomeTitle(job: JobView): string | undefined {
   const auto = job.kind === 'autoMerge' || job.kind === 'whenReady';
   switch (job.state.kind) {
     case 'refused':
-      if (job.approval === 'done') {
-        const rest = auto
-          ? 'turn on auto-merge'
-          : job.kind === 'enqueue'
-            ? 'add it to the merge queue'
-            : 'merge it';
-        return `Approved #${number}, but couldn’t ${rest}`;
-      }
+      if (job.approval === 'done') return approvedOnly(job);
       if (auto) return 'Couldn’t turn on auto-merge';
       if (job.kind === 'autoMergeOff') return 'Couldn’t turn off auto-merge';
       return job.kind === 'enqueue'
@@ -1671,7 +1664,8 @@ export function outcomeTitle(job: JobView): string | undefined {
         : 'Merge not confirmed';
     case 'notSent':
       // Taken back, it's what the reader asked for.
-      return job.state.why === '' ? undefined : notSentTitle(job);
+      if (job.state.why === '') return undefined;
+      return job.approval === 'done' ? approvedOnly(job) : notSentTitle(job);
     case 'checking':
     case 'sending':
     case 'pending':
@@ -1684,6 +1678,13 @@ export function outcomeTitle(job: JobView): string | undefined {
       job.state satisfies never;
       return undefined;
   }
+}
+
+/** What's said of a press whose approval GitHub took, and what follows it didn't go: "Approved #138, but couldn’t merge it". */
+function approvedOnly({ kind, number }: Pick<JobView, 'kind' | 'number'>): string {
+  const auto = kind === 'autoMerge' || kind === 'whenReady';
+  const rest = kind === 'enqueue' ? 'add it to the merge queue' : 'merge it';
+  return `Approved #${number}, but couldn’t ${auto ? 'turn on auto-merge' : rest}`;
 }
 
 /** What a press that never went didn't do: "#138 not merged", or first of all "#138 not approved". */

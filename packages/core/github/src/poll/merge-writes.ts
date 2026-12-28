@@ -365,18 +365,20 @@ export function retargetIn(
 /**
  * Runs one step of "Make this a GitHub stack", or a base branch change of its rollback, each checked
  * as {@link retargetIn}, {@link createStackIn} and {@link addToStackIn} say. Given up on through
- * `signal`, it's never sent. Never sent again by itself.
+ * `signal`, or where `going`, called right before it goes, throws, it's never sent. Never sent again
+ * by itself.
  */
 export function runConversionStepIn(
   writer: MergeWriter,
   repo: RepoRef,
   step: ConversionStep,
   signal?: AbortSignal,
+  going?: () => void,
 ): Promise<StepDone | MergeRefusal> {
   const prs = step.kind === 'retarget' ? [step.retarget.pr] : step.prs;
   return writer.writeChanging(
     stackTargets(repo, prs),
-    (client) => runConversionStep(client, repo, step),
+    (client) => runConversionStep(client, repo, step, going),
     { changes: ALL, signal },
   );
 }

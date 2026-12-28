@@ -1130,6 +1130,7 @@ test('your approval that went first is said with how what followed it ended', ()
   const never = { kind: 'notSent', why: 'Couldn’t check it in time.' } as const;
   expect(outcomeTitle(job(never, { approval: 'waits' }))).toBe('#138 not approved');
   expect(outcomeTitle(done(refused))).toBe('Approved #138, but couldn’t merge it');
+  expect(outcomeTitle(done(never))).toBe('Approved #138, but couldn’t merge it');
   expect(outcomeTitle(done(refused, { kind: 'whenReady' }))).toBe(
     'Approved #138, but couldn’t turn on auto-merge',
   );

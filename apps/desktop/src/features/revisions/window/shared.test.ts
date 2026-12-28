@@ -1,10 +1,13 @@
 // How another feature reads what a pull request's tab compares and what's coming, compares
 // another pair, the last asked for winning, and how a place in the tab's history names a
-// comparison, to compare it again on going back.
+// comparison, to compare it again on going back. And how "Show r5" puts one revision on screen: a newer
+// push is loaded, not only compared, so all the reader does next is on it.
 
 import { describe, expect, it, vi } from 'vitest';
 
 import { notice } from '../../../window/commands/notices.tsx';
+import type * as Ipc from '../../../window/ipc.ts';
+import type * as TabShared from '../../tab/window/shared.ts';
 import type { ComparisonView } from '../contract.ts';
 import {
   comparedIn,
@@ -13,6 +16,7 @@ import {
   comparisonNamed,
   compareTo,
   sameCompared,
+  showRevision,
 } from './shared.ts';
 import { views } from './store.ts';
 
@@ -22,16 +26,37 @@ const answers: (() => void)[] = [];
 const refusals: ((error: Error) => void)[] = [];
 vi.mock('./main.ts', () => ({
   main: () => ({
-    compare: () =>
-      new Promise<void>((resolve, reject) => {
+    compare: (input: unknown) => {
+      asks.push(['compare', input]);
+      return new Promise<void>((resolve, reject) => {
         answers.push(resolve);
         refusals.push(reject);
-      }),
+      });
+    },
   }),
 }));
 
 const FIRST = 'f'.repeat(40);
 const HEAD = 'h'.repeat(40);
+const NEWER = 'n'.repeat(40);
+
+/** What main was asked for, in order: to compare, or to load the newest push. */
+const asks: [string, unknown][] = [];
+vi.mock('../../../window/ipc.ts', async (original) => ({
+  ...(await original<typeof Ipc>()),
+  client: () => ({
+    reload: (input: unknown) => {
+      asks.push(['reload', input]);
+      return Promise.resolve();
+    },
+  }),
+}));
+
+/** The pull request in the tab, with a push newer than the one it shows. */
+vi.mock('../../tab/window/shared.ts', async (original) => ({
+  ...(await original<typeof TabShared>()),
+  pullOf: () => ({ shown: HEAD, newer: NEWER }),
+}));
 
 function view(overrides: Partial<ComparisonView> = {}): ComparisonView {
   return {
@@ -132,5 +157,48 @@ describe('comparing another pair', () => {
     expect(compareTo('unread', first)).toEqual({
       why: 'The revisions aren’t read yet',
     });
+  });
+});
+
+describe('showing one revision', () => {
+  /** What main is asked for to show `head`, with `comparison` on screen. */
+  const shows = (comparison: ComparisonView['comparison'], head: string, from?: string) => {
+    asks.length = 0;
+    views.set('tab', view({ comparison }));
+    return showRevision('tab', head, from);
+  };
+
+  it('loads a newer push, and what’s compared up to the last one goes on up to it', async () => {
+    for (const from of [null, FIRST]) {
+      await shows({ from, to: HEAD }, NEWER);
+      expect(asks).toEqual([['reload', { id: 'tab' }]]);
+    }
+  });
+
+  it('puts it on screen in place of a comparison that ends elsewhere', async () => {
+    void shows({ from: null, to: FIRST }, NEWER);
+    await vi.waitFor(() =>
+      expect(asks).toEqual([
+        ['reload', { id: 'tab' }],
+        ['compare', { id: 'tab', from: null, to: NEWER }],
+      ]),
+    );
+  });
+
+  it('loads it to show what it changed, too', async () => {
+    void shows(null, NEWER, FIRST);
+    await vi.waitFor(() =>
+      expect(asks).toEqual([
+        ['reload', { id: 'tab' }],
+        ['compare', { id: 'tab', from: FIRST, to: NEWER }],
+      ]),
+    );
+  });
+
+  it('shows any other whole', async () => {
+    void shows({ from: FIRST, to: HEAD }, FIRST);
+    await vi.waitFor(() =>
+      expect(asks).toEqual([['compare', { id: 'tab', from: null, to: FIRST }]]),
+    );
   });
 });

@@ -43,9 +43,10 @@ export interface Submissions {
    * though the view closes before then, and only while `head` is GitHub's head as Lo last read it, and
    * your pending review holds only comments the reader was `shown`, or wrote here since. Resolves once
    * Lo knows how it went: when GitHub's answer is lost, once a read of your reviews says, or that Lo
-   * can't tell.
+   * can't tell. `going` is called right before it goes, and it's refused, with nothing sent, where
+   * that throws: with its message as why.
    */
-  approve(id: string, head: string, shown: ShownComments): Promise<Approved>;
+  approve(id: string, head: string, shown: ShownComments, going?: () => void): Promise<Approved>;
   /** How the review `login` sent to `pull`, whose answer was lost, settles as an approval, once it does. */
   settled(login: string, pull: PullRef): Promise<Approved>;
   /**
