@@ -277,7 +277,7 @@ test('a write asked for while a thread is added waits until its taken back', asy
   await t.runUntil(0.5);
   const submitting = t.poller.sendReview(pr(1), submit);
   expect(await t.finish(sent)).toEqual({ refusal: 'headMoved', head: PUSHED });
-  expect(await t.finish(submitting)).toEqual({ review: 'PRR_1' });
+  expect(await t.finish(submitting)).toMatchObject({ review: 'PRR_1' });
   expect(t.requests()).toEqual(
     log(
       [0, 'AddPullRequestReviewThread'],

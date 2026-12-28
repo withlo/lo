@@ -65,9 +65,25 @@ test("a layer on a squash-merged one's branch starts at its base branch, which h
   ];
   const stacks = expectForest(prs, ['main', '  #2 base-branch needs-rebase(#1 a.2)']);
   expect(layerStart(stacks, prs, 2)).toEqual({ kind: 'baseBranch', branch: 'a', tip: 'a.2' });
-  // Nor does it start there when it lists that head too.
+  // Pushed before that head was, it lists it, and GitHub's diff shows its changes: it starts there.
   const listing = [prs[0]!, pr(2, 'a', 'b').withCommits(['a.1', 'a.2', 'b.1']).baseAt('a.2')];
-  expect(layerStart(stacks, listing, 2)).toEqual({ kind: 'baseBranch', branch: 'a', tip: 'a.2' });
+  expect(layerStart(stacks, listing, 2)).toEqual({
+    kind: 'needsRebase',
+    merged: 1,
+    commit: 'a.2',
+  });
+});
+
+test("a layer pushed before the one whose branch it's on starts at that one's head", () => {
+  // GitHub compares #2 with the commit `a` had then, so it lists a.2, which #1 has had since.
+  const lower = pr(1, 'main', 'a').withCommits(['a.1', 'a.2']);
+  const upper = pr(2, 'a', 'b').withCommits(['a.2', 'b.1']).baseAt('a.2');
+  const start = { kind: 'sharedCommits', below: 1, commit: 'a.2' };
+  const plain = expectForest([lower, upper], ['main', '  #1', '    #2 base-branch']);
+  expect(layerStart(plain, [lower, upper], 2)).toEqual(start);
+  const native = [lower.native(9, 1), upper.native(9, 2)];
+  const stacks = expectForest(native, ['main', '  #1', '    #2 native-stack']);
+  expect(layerStart(stacks, native, 2)).toEqual(start);
 });
 
 test('a layer rebased since the forest was built starts at its base branch, not the merged one', () => {
