@@ -250,6 +250,8 @@ function started(
   const starts: [string, string | undefined][] = [];
   /** The branch of the layer below each start, in the same order. */
   const belows: (string | undefined)[] = [];
+  /** Where each tab's layer's own changes start, as last said. */
+  const owns: [string, string | undefined][] = [];
   const finder = new StackFinder({
     poller: (login) =>
       poller && login === LOGIN
@@ -260,12 +262,13 @@ function started(
       starts.push([id, commit]);
       belows.push(below);
     },
+    ownStart: (id, commit) => owns.push([id, commit]),
     log: (line) => logged.push(line),
     now,
     overviews,
     offers,
   });
-  return { finder, sent, logged, starts, belows };
+  return { finder, sent, logged, starts, belows, owns };
 }
 
 /** The tab of pull request `number` in rozed-dev/e2e, acting as rozed-bot. */
@@ -673,12 +676,37 @@ describe('the stacks tabs show', () => {
 const headIn = (list: OpenPullRequestList, number: number) =>
   openPullRequest(list, number)?.headRefOid ?? '';
 
+/**
+ * `list` once GitHub moved #87 onto the branch #86 merged into, still holding #86's commits, with #86
+ * merged too long ago to be listed; with #86, its branch, its head, and the branch it merged into.
+ */
+function movedOff(list: OpenPullRequestList) {
+  const merged = list.merged.filter(({ number }) => number === 86);
+  const branch = merged[0]?.headRefName ?? '';
+  const from = merged[0]?.headRefOid ?? '';
+  const base = merged[0]?.baseRefName ?? '';
+  const later = changePull(
+    { ...list, merged: list.merged.filter(({ number }) => number !== 86) },
+    87,
+    (pr) => ({
+      ...pr,
+      baseRefName: base,
+      baseRef: pr.baseRef && {
+        ...pr.baseRef,
+        target: { __typename: 'Commit', oid: 'f'.repeat(40) },
+      },
+      commits: { ...pr.commits, nodes: [{ commit: { oid: from } }, ...(pr.commits.nodes ?? [])] },
+    }),
+  );
+  return { merged, branch, from, base, later };
+}
+
 describe('where the layer on screen starts', () => {
   it('is set before its diff is drawn, offered after, and set on the banner’s button', async () => {
     const found = await recorded('app_stack', E2E);
     const { list, rules } = found;
     const poller = new FakePoller();
-    const { finder, starts, belows } = started(poller);
+    const { finder, starts, belows, owns } = started(poller);
     const c = { onScreen: true, head: headIn(list, 84) };
     // #84's diff was drawn before its stack was known.
     finder.follow([tab(84, { ...c, drawn: true })]);
@@ -692,6 +720,8 @@ describe('where the layer on screen starts', () => {
       action: 'Hide #83’s changes',
       commit: b,
     });
+    // Its own changes start there, wherever its diff does.
+    expect(owns).toEqual([['t84', b]]);
     // Only what's offered is taken.
     expect(finder.useStart('t84', null)).toBe(false);
     expect(finder.useStart('t84', b)).toBe(true);
@@ -750,24 +780,7 @@ describe('where the layer on screen starts', () => {
 
   it('is looked up once below a layer that merged too long ago to be listed, and set with that', async () => {
     const { list, rules } = await recorded('app_stack', E2E);
-    const merged = list.merged.filter(({ number }) => number === 86);
-    const branch = merged[0]?.headRefName ?? '';
-    const from = merged[0]?.headRefOid ?? '';
-    const base = merged[0]?.baseRefName ?? '';
-    // GitHub moved #87 onto the branch #86 merged into, and it still holds #86's commits.
-    const later = changePull(
-      { ...list, merged: list.merged.filter(({ number }) => number !== 86) },
-      87,
-      (pr) => ({
-        ...pr,
-        baseRefName: base,
-        baseRef: pr.baseRef && {
-          ...pr.baseRef,
-          target: { __typename: 'Commit', oid: 'f'.repeat(40) },
-        },
-        commits: { ...pr.commits, nodes: [{ commit: { oid: from } }, ...(pr.commits.nodes ?? [])] },
-      }),
-    );
+    const { merged, branch, from, base, later } = movedOff(list);
     const poller = new FakePoller();
     poller.set(E2E, { list: later, rules });
     const { finder, starts, belows } = started(poller);
@@ -792,6 +805,32 @@ describe('where the layer on screen starts', () => {
     // As any of its tab's reads, it goes with the tab.
     finder.follow([]);
     expect(poller.forgottenReads).toContainEqual(['rozed-dev/e2e#87', MERGED_BELOW.name]);
+  });
+
+  it('has a layer’s own changes start where they did while what came of the layer below is looked up', async () => {
+    const { list, rules } = await recorded('app_stack', E2E);
+    const { branch, from, later } = movedOff(list);
+    const poller = new FakePoller();
+    poller.set(E2E, { list: { ...later, merged: list.merged }, rules });
+    const { finder, owns } = started(poller);
+    const head = headIn(list, 87);
+    const layer = tab(87, { onScreen: true, head, drawn: true, compareFrom: from, below: branch });
+    finder.follow([layer]);
+    await settle();
+    expect(owns).toEqual([['t87', from]]);
+    // A list read since no longer has the layer that merged.
+    poller.set(E2E, { list: later, rules });
+    await settle();
+    expect(poller.belowAsked).toEqual(['rozed-dev/e2e#87']);
+    expect(owns).toEqual([['t87', from]]);
+    // Nothing merged from its branch: they start at the layer's base branch.
+    poller.below.set(layer.pull.key, { value: { branch, merged: [] }, fetchedAt: 1 });
+    poller.changed();
+    await settle();
+    expect(owns).toEqual([
+      ['t87', from],
+      ['t87', undefined],
+    ]);
   });
 
   it("says when the local copy couldn't get the commit, under the stack's notes", async () => {

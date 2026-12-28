@@ -4,7 +4,7 @@
     "url": "https://api.github.com/graphql",
     "operation": "AddPullRequestReviewThread",
     "variables": {
-      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABaqBRJA",
+      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABhOGbhg",
       "path": "e11/review.txt",
       "body": "Fixture E11: a range from the base's line 10 to the head's line 11.",
       "subjectType": "LINE",
@@ -13,32 +13,101 @@
       "startLine": 10,
       "startSide": "LEFT"
     },
-    "query_sha256": "cad095a47d6d7fc9aedbba66f1a1ae73f20581c24d2ac314ac0fba5bd142ace0"
+    "query_sha256": "2b32730e7018f2660c88944cdbec624028941169f776969b3f753ef218a9312e"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4986",
-      "x-ratelimit-reset": "1795760687",
+      "x-ratelimit-remaining": "4945",
+      "x-ratelimit-reset": "1798416780",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "14"
+      "x-ratelimit-used": "55"
     },
     "body": {
       "data": {
         "addPullRequestReviewThread": {
           "thread": {
-            "id": "PRRT_kwDOVleUfc68p_Nf",
+            "id": "PRRT_kwDOVleUfc7JZ0g-",
             "comments": {
               "nodes": [
                 {
-                  "id": "PRRC_kwDOVleUfc8AAAABGRgv3w",
+                  "id": "PRRC_kwDOVleUfc8AAAABLiLH_w",
                   "commit": {
                     "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
                   },
                   "pullRequestReview": {
-                    "id": "PRR_kwDOVleUfc8AAAABaqBRJA"
+                    "id": "PRR_kwDOVleUfc8AAAABhOGbhg"
+                  }
+                }
+              ]
+            }
+          },
+          "now": {
+            "id": "PRRT_kwDOVleUfc7JZ0g-",
+            "path": "e11/review.txt",
+            "subjectType": "LINE",
+            "diffSide": "RIGHT",
+            "startDiffSide": "LEFT",
+            "line": 11,
+            "startLine": 10,
+            "originalLine": 11,
+            "originalStartLine": 10,
+            "isOutdated": false,
+            "isResolved": false,
+            "viewerCanReply": true,
+            "viewerCanResolve": false,
+            "viewerCanUnresolve": false,
+            "comments": {
+              "totalCount": 1,
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yN1QyMzoxNTozOVrPAAAAAS4ix_8="
+              },
+              "nodes": [
+                {
+                  "id": "PRRC_kwDOVleUfc8AAAABLiLH_w",
+                  "author": {
+                    "__typename": "User",
+                    "login": "rozed-bot"
+                  },
+                  "body": "Fixture E11: a range from the base's line 10 to the head's line 11.",
+                  "state": "PENDING",
+                  "createdAt": "2026-12-27T23:15:39Z",
+                  "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5068998655",
+                  "isMinimized": false,
+                  "minimizedReason": null,
+                  "viewerCanUpdate": true,
+                  "viewerCanDelete": true,
+                  "commit": {
+                    "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                  },
+                  "originalCommit": {
+                    "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                  },
+                  "pullRequestReview": {
+                    "id": "PRR_kwDOVleUfc8AAAABhOGbhg"
+                  },
+                  "review": {
+                    "id": "PRR_kwDOVleUfc8AAAABhOGbhg",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "",
+                    "state": "PENDING",
+                    "createdAt": "2026-12-27T23:15:36Z",
+                    "submittedAt": null,
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524345222",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 2
+                    }
                   }
                 }
               ]

@@ -17,15 +17,16 @@ export type LayerStart =
    */
   | { readonly kind: 'needsRebase'; readonly merged: number; readonly commit: string }
   /**
-   * The head of `below`, the open pull request below, which the layer's head holds: a layer linked
-   * by shared commits still has its lower layers' changes over its base branch.
+   * The head of `below`, the open pull request below, which the layer lists among its own commits:
+   * one linked by shared commits, or one on its branch pushed before it, as GitHub compares a pull
+   * request with the commit its base branch had as its head last moved.
    */
   | { readonly kind: 'sharedCommits'; readonly below: number; readonly commit: string }
   /**
    * Its base branch, where GitHub's own diff of the pull request already starts: for a stack's
-   * bottom layer, a layer linked by its base branch or by a GitHub stack, and one whose link was
-   * dropped. `tip` is the branch's tip now, as the pull requests passed say, or nothing once it's
-   * deleted.
+   * bottom layer, a layer linked by its base branch or by a GitHub stack that lists none of the
+   * commits of the one below, and one whose link was dropped. `tip` is the branch's tip now, as the
+   * pull requests passed say, or nothing once it's deleted.
    */
   | { readonly kind: 'baseBranch'; readonly branch: string; readonly tip: string | undefined };
 
@@ -34,11 +35,9 @@ export type LayerStart =
  * when `number` isn't a layer.
  *
  * A layer that needs a rebase starts at the merged layer's last commit it lists, while it still
- * lists it. One linked by shared commits starts at the head of the open pull request below, while
- * its own commits hold that head. Any other starts at its base branch, and so does a layer whose
- * pull requests in `prs` don't say what its link does, such as ones read after the forest was
- * built, and one whose start would be its base branch's tip, where GitHub's own diff already
- * starts.
+ * lists it. Any other starts at the head of the open pull request below, while its own commits hold
+ * that head, or else at its base branch, and so does a layer whose pull requests in `prs` don't say
+ * what its link does, such as ones read after the forest was built.
  */
 export function layerStart(
   stacks: Stacks,
@@ -49,9 +48,8 @@ export function layerStart(
   if (!layer) return undefined;
   const own = openPr(prs, number);
   const base: LayerStart = { kind: 'baseBranch', branch: layer.baseRef, tip: own?.baseTip };
-  // A start at the base branch's tip is where GitHub's own diff already starts.
-  const holds = (commit: string) =>
-    own?.commits.includes(commit) === true && own.baseTip !== commit;
+  // GitHub lists the commits its own diff of a pull request shows the changes of.
+  const holds = (commit: string) => own?.commits.includes(commit) === true;
   if (layer.needsRebase) {
     const { merged, compareAgainst } = layer.needsRebase;
     // Rebased since the forest was built, the layer no longer holds the merged layer's commit, and
@@ -60,7 +58,7 @@ export function layerStart(
     return base;
   }
   const { parent } = layer;
-  if (layer.rule === 'sharedCommits' && parent.kind === 'pr') {
+  if (parent.kind === 'pr') {
     const below = openPr(prs, parent.number);
     if (below && holds(below.headOid)) {
       return { kind: 'sharedCommits', below: below.number, commit: below.headOid };
