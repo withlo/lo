@@ -352,7 +352,7 @@ test('a first read has a change github dates to well before it was sent', () => 
 
 test('a stamp says when the pull request last changed, where it has that', () => {
   const pull = { headRefOid: 'abc', updatedAt: '2026-11-07T12:00:00Z' };
-  const said = (watched: string[], check: Json = pull) => stampDate(stamp(check, watched), watched);
+  const said = (watched: string[], of: Json = pull) => stampDate(stamp(of, watched), watched);
   expect(said(['/headRefOid', '/updatedAt'])).toBe(Date.parse('2026-11-07T12:00:00Z'));
   expect(said(['/headRefOid'])).toBeUndefined();
   expect(said(['/updatedAt'], {})).toBeUndefined();

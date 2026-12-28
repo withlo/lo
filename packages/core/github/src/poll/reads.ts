@@ -86,9 +86,9 @@ export function stampDate(
   stamped: string | undefined,
   watched: readonly string[],
 ): number | undefined {
-  const date = stamped?.split('\n')[watched.indexOf('/updatedAt')];
-  const at = date === undefined ? NaN : Date.parse(date.replaceAll('"', ''));
-  return Number.isNaN(at) ? undefined : at;
+  const said = stamped?.split('\n')[watched.indexOf('/updatedAt')];
+  const date = said === undefined ? NaN : Date.parse(said.replaceAll('"', ''));
+  return Number.isNaN(date) ? undefined : date;
 }
 
 /**
