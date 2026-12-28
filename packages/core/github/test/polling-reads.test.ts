@@ -29,6 +29,7 @@ import {
 import type { GithubClient } from '../src/client.ts';
 import { GithubError } from '../src/errors.ts';
 import { MAX_PAGES } from '../src/files.ts';
+import type { ReadPriority } from '../src/poll/queue.ts';
 import { PUSH_HISTORY_WATCHED } from '../src/push-history.ts';
 import { readPullSummary } from '../src/pulls.ts';
 import {
@@ -1174,6 +1175,39 @@ test('a read that waits for its place goes at once when someone comes to wait on
   release();
 });
 
+test('a first read nobody waits on goes at once when someone comes to, and never for a tab that was left', async () => {
+  const t = await Polling.start('waited_on_first', recorded());
+  const ran: string[] = [];
+  let waited = false;
+  const read = (name: string, first: () => ReadPriority) =>
+    void t.poller.readCached(
+      pr(1),
+      { name, watched: [] },
+      () => Promise.resolve(ran.push(name)),
+      first,
+    );
+  void t.poller.setOpen(pr(1));
+  // Enough is under way that nothing nobody waits on has a place.
+  const release = await hold(t.poller, 3);
+  read('Soon', () => (waited ? 'foreground' : 'background'));
+  read('Later', () => 'background');
+  await t.runUntil(1);
+  expect(ran).toEqual([]);
+  waited = true;
+  t.poller.look();
+  await t.run();
+  expect(ran).toEqual(['Soon']);
+
+  // The reader goes to another tab before there's a place for the other: it isn't asked for.
+  void t.poller.setOpen(undefined);
+  release();
+  await t.runUntil(20);
+  expect(ran).toEqual(['Soon']);
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(21);
+  expect(ran).toEqual(['Soon', 'Later']);
+});
+
 test('what a press waits on goes as soon, and once, though its tab is hidden', async () => {
   const r = recorded();
   const pull = { head: 'one', title: 'Title' };
@@ -1255,4 +1289,27 @@ test('a read waiting out a backoff goes once another read gets an answer', async
   await t.finish(t.poller.readOnce((github) => github.get(pr(1).restPath(), readPullSummary)));
   await t.runUntil(27);
   expect(finished).toHaveLength(1);
+});
+
+test('many threads, as the check counts them, are asked for several pages at once', async () => {
+  const r = recorded();
+  const check = withBody(at(r, 1), (body) => {
+    object(body, 'data', 'repository', 'pullRequest', 'reviewThreads')['totalCount'] = 60;
+  });
+  const threads = withBody(at(r, 1), (body) => {
+    const pageInfo = { hasNextPage: false, endCursor: null };
+    const reviewThreads = { totalCount: 60, pageInfo, nodes: [], edges: [] };
+    object(body, 'data')['repository'] = { pullRequest: { reviewThreads } };
+  });
+  const t = await Polling.start('many_threads', r.toSpliced(1, 1, check), {
+    there: (what) => (what.startsWith('ReviewThread') ? threads : undefined),
+  });
+  void t.poller.setOpen(pr(1));
+  void t.poller.reviewThreads(pr(1));
+  await t.run();
+  const asked = t.requests().map(([, what]) => what);
+  expect(asked.filter((what) => what.startsWith('ReviewThread')).toSorted()).toEqual([
+    'ReviewThreadCursors',
+    'ReviewThreads',
+  ]);
 });

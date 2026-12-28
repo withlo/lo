@@ -700,52 +700,9 @@ interface HeldWrite {
   hold(): Promise<void>;
 }
 
-/** When GitHub's answers below were made. */
-const AT = '2026-11-01T00:00:00Z';
-
 /**
- * What GitHub answers for a pull request's timeline and what goes beside it, which the cassette
- * hasn't, by the query's name: nothing on either.
- */
-const EMPTY: Readonly<Record<string, unknown>> = {
-  Timeline: {
-    author: { __typename: 'User', login: 'rozed-bot' },
-    body: '',
-    createdAt: AT,
-    lastEditedAt: null,
-    timelineEvents: { updatedAt: AT },
-    timelineItems: {
-      filteredCount: 0,
-      pageInfo: { hasPreviousPage: false, startCursor: null },
-      edges: [],
-    },
-  },
-  PullRequestSidebar: {
-    isDraft: false,
-    labels: { nodes: [] },
-    reviewRequests: { nodes: [] },
-    latestReviews: { nodes: [] },
-    assignees: { nodes: [] },
-  },
-};
-
-/** GitHub's answer for `query`, if it's one of {@link EMPTY}'s. */
-function emptyFor(query: string): Response | undefined {
-  const name = /\bquery (\w+)/.exec(query)?.[1];
-  const pullRequest = name === undefined ? undefined : EMPTY[name];
-  if (pullRequest === undefined) return undefined;
-  return Response.json({
-    data: {
-      rateLimit: { cost: 1, limit: 5000, remaining: 4999, used: 1, resetAt: AT },
-      repository: { pullRequest },
-    },
-  });
-}
-
-/**
- * `onStacks`, with GitHub answering for a pull request's timeline, which the cassette hasn't, with
- * an empty one: the timeline, once visited, draws its box. Each write is held on its way until the
- * test drops it.
+ * `onStacks`, whose cassette has no timeline, so each is an empty one: once visited, it draws its box.
+ * Each write is held on its way until the test drops it.
  */
 const withTimeline = onStacks.extend<{ write: HeldWrite }>({
   // oxlint-disable-next-line no-empty-pattern
@@ -768,8 +725,6 @@ const withTimeline = onStacks.extend<{ write: HeldWrite }>({
     const front = await frontOf(origin, (url, body) => {
       // The timeline's mark of the reader, larger than the cassette has it.
       if (url.includes('rozed-bot?s=64')) return fetch(`${origin}${url.replace('s=64', 's=40')}`);
-      const empty = emptyFor(body);
-      if (empty) return Promise.resolve(empty);
       return /\bmutation \w+/.test(body) ? write.hold() : undefined;
     });
     await use(front.origin);

@@ -12,16 +12,17 @@ import type { OnFile, Place, Span } from '@lo/ui/code';
 
 import type { DrawnDiff, ThreadedFile } from '../../diff/window/shared.ts';
 import type { CommentOnHead, FileWhy } from '../../overview/window/shared.ts';
-import type {
-  ActRefusal,
-  Commentable,
-  CommentLinesRow,
-  ConversationPlaceRow,
-  DraftPlaceRow,
-  HunkRow,
-  SendRefusal,
-  Sending,
-  ThreadPlaceRow,
+import {
+  type ActRefusal,
+  type Commentable,
+  type CommentLinesRow,
+  type ConversationPlaceRow,
+  type DraftPlaceRow,
+  type HunkRow,
+  QUIT,
+  type SendRefusal,
+  type Sending,
+  type ThreadPlaceRow,
 } from '../contract.ts';
 
 /**
@@ -382,8 +383,13 @@ export function actText(refusal: ActRefusal, doing: Doing, login = ACCOUNT): str
       return AT_WORK[doing];
     case 'noBase':
       return NO_BASE.slice(0, -1);
+    case 'quit':
+      return QUIT;
     case 'paused':
-      return `GitHub’s rate limit resets at ${clock(refusal.until)}`;
+      // Said later than it was refused, as after a restart, it may have been reset since.
+      return refusal.until > Date.now()
+        ? `GitHub’s rate limit resets at ${clock(refusal.until)}`
+        : 'GitHub’s rate limit was reached';
     case 'signIn':
       return SIGN_IN;
     case 'run':
@@ -397,11 +403,12 @@ export function actText(refusal: ActRefusal, doing: Doing, login = ACCOUNT): str
 }
 
 /**
- * The same, as the line under what wasn't done, on a card or in a toast: a sentence, with its full
- * stop.
+ * The same, as the line under what wasn't done, on a card or in a toast that says it of `count`: a
+ * sentence, with its full stop.
  */
-export function actReason(refusal: ActRefusal, doing: Doing, login?: string): string {
+export function actReason(refusal: ActRefusal, doing: Doing, login?: string, count = 1): string {
   if (refusal.kind === 'busy') return 'Another change to it is on its way.';
+  if (refusal.kind === 'quit' && count > 1) return 'They weren’t sent before Lo quit.';
   const why = actText(refusal, doing, login);
   return /[.…!?]$/u.test(why) ? why : `${why}.`;
 }
@@ -471,6 +478,7 @@ export function refusalNote(
     case 'notAllowed':
     case 'cantResolve':
     case 'busy':
+    case 'quit':
       return note(actText(refusal, doing, login));
     default:
       refusal satisfies never;

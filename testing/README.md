@@ -73,6 +73,16 @@ recorded together are answered out of that. An answer a cassette did record alwa
 `neighbours` cassette holds GitHub's own answers to every step, asked one at a time, so their order
 doesn't turn on how long GitHub took over each.
 
+### A timeline nobody looks at
+
+Lo reads a pull request's timeline, and what goes beside its description (`Timeline` and
+`PullRequestSidebar`), as its tab comes on screen, whatever view the tab opens on. Most cassettes
+were recorded when it read them only once the timeline was shown. For a pull request a cassette
+recorded none of, the replay answers as for one nothing has happened to since it was opened, with no
+description (`src/timelines.ts`), so a test of the diff or the overview needs nothing of it. Record
+a cassette's own for a test that looks at one. Once it has an answer to either about a pull request,
+only that answers it.
+
 ### When a query changes
 
 Each recorded GraphQL request keeps `query_sha256`, a hash of its query normalized: parsed and
