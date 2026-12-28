@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 // A view's diff waits for its threads' first read only the first time it's drawn, and no longer
-// than WAIT_FOR_THREADS; drawn anew as its tab comes back on screen, it never waits. The middle
-// says it waits only once the wait outlasts SAY_WAITING_AFTER.
+// than that has had WAIT_FOR_THREADS since the view came on screen; drawn anew as its tab comes back on screen, it never waits. The middle
+// says it waits only once the wait outlasts LOADING_DELAY_MS.
 
+import { LOADING_DELAY_MS } from '@lo/ui';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, expect, onTestFinished, test, vi } from 'vitest';
 
-import { SAY_WAITING_AFTER, useSaysWaiting, useThreadsSettled } from './settled.ts';
+import { showTabs } from '../../tab/window/store.ts';
+import { useSaysWaiting, useThreadsSettled } from './settled.ts';
 import { setThreader, threadsChanged } from './shared.ts';
 import { NO_THREADS, WAIT_FOR_THREADS } from './threads.ts';
 
@@ -90,6 +92,27 @@ test('it waits no longer than WAIT_FOR_THREADS, and never again for the view', (
   expect(asking('slow').said()).toBe(true);
 });
 
+test('it counts what the threads have had since the view came on screen', () => {
+  vi.useFakeTimers();
+  threading();
+  const large = { id: 'large', kind: 'pull', owner: 'o', repo: 'r', number: 1 } as const;
+  showTabs({ tabs: [large], active: 'large' });
+  onTestFinished(() => showTabs({ tabs: [{ id: 'recent', kind: 'recent' }], active: 'recent' }));
+  // Its files took nearly as long as its threads are given.
+  vi.advanceTimersByTime(WAIT_FOR_THREADS - 50);
+  const view = asking('large');
+  act(() => {
+    vi.advanceTimersByTime(LOADING_DELAY_MS - 1);
+  });
+  expect(view.said()).toBe(false);
+  act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(view.said()).toBe(true);
+  // It went before the middle had to say what it waits for.
+  expect(view.heard.some((heard) => heard.saysWaiting)).toBe(false);
+});
+
 test('drawn anew while it waits, it waits only what’s left', () => {
   vi.useFakeTimers();
   threading();
@@ -116,12 +139,12 @@ test('a view whose files aren’t ready yet doesn’t start waiting', () => {
   expect(view.said()).toBe(false);
 });
 
-test('the middle says it waits for the threads only once the wait outlasts SAY_WAITING_AFTER', () => {
+test('the middle says it waits for the threads only once the wait outlasts LOADING_DELAY_MS', () => {
   vi.useFakeTimers();
   threading();
   const view = asking('told');
   act(() => {
-    vi.advanceTimersByTime(SAY_WAITING_AFTER - 1);
+    vi.advanceTimersByTime(LOADING_DELAY_MS - 1);
   });
   expect(view.saysWaiting()).toBe(false);
   act(() => {
@@ -138,7 +161,7 @@ test('a first read that ends sooner never has the middle say it waits', () => {
   threading();
   const view = asking('quick');
   act(() => {
-    vi.advanceTimersByTime(SAY_WAITING_AFTER / 2);
+    vi.advanceTimersByTime(LOADING_DELAY_MS / 2);
   });
   read.add('quick');
   act(() => threadsChanged('quick'));

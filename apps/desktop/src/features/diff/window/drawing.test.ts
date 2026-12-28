@@ -1080,6 +1080,27 @@ describe('review threads', () => {
     }
   });
 
+  it('that come once it’s drawn wait there for their lines, as the view decides', async () => {
+    let placed: ThreadView[] = [];
+    const stop = setThreader({
+      threadsIn: () => ({ threads: placed, counts: new Map() }),
+      render: () => () => ({ update: () => undefined, destroy: () => undefined }),
+      settled: () => placed.length > 0,
+    });
+    try {
+      await drawnGithub(work, ['src/a.ts']);
+      expect(threadsTold).toEqual([' now']);
+      placed = [{ id: 'T1', at: { file: 'd0', side: 'new', line: 2 }, open: true, version: 1 }];
+      threadsChanged(TAB.id);
+      // Not `now`, which moves the lines on screen.
+      expect(threadsTold.slice(1)).toEqual(['T1 d0 new 2']);
+    } finally {
+      stop();
+      threadsTold.length = 0;
+      counted.length = 0;
+    }
+  });
+
   it('are placed as the threader says, those of a new view at once, and counted on headers', async () => {
     const asked: DrawnDiff[] = [];
     let placed: ThreadView[] = [
