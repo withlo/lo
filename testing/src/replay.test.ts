@@ -276,6 +276,21 @@ test('a poll the recording ended before gets a 304 for the state it left, by its
   }
 });
 
+test('the etag of the state given last gets a 304 however it was recorded, until the next is given', async () => {
+  const fetch = replayFetch(changed('time'));
+  const glance = async (etag: string) => {
+    const response = await fetch(RESOURCE, { headers: { 'If-None-Match': etag } });
+    return [response.status, response.headers.get('etag')];
+  };
+  await get(fetch, RESOURCE);
+  expect(await glance('"a"')).toEqual([304, '"a"']);
+  await get(fetch, RESOURCE, { 'If-Modified-Since': FIRST });
+  expect(await glance('"a"')).toEqual([304, '"a"']);
+  await get(fetch, RESOURCE, { 'If-Modified-Since': FIRST });
+  expect(await glance('"b"')).toEqual([304, '"b"']);
+  await expect(glance('"a"')).rejects.toThrow('has no response for');
+});
+
 test('that 304 has the headers of one from GitHub', async () => {
   const response = await replayFetch(changed('time'))(RESOURCE, {
     headers: { 'If-Modified-Since': LATER },

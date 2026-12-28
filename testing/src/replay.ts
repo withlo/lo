@@ -40,7 +40,7 @@ export class ReplayError extends Error {
  * once only one is left it's repeated, the steady state of a poll. A conditional read the recording
  * has no answer for, but that polls a resource the recording polled the same way, with the
  * validator of the last state it recorded, gets a `304`, as GitHub answers a poll of a state that
- * hasn't changed. What Lo asks about the pull requests around one is answered from the whole lists
+ * hasn't changed. So does one with the ETag of the state the replay gave last. What Lo asks about the pull requests around one is answered from the whole lists
  * of them the recording has ({@link RecordedLists}). A request with no response, or a GraphQL query
  * that changed since it was recorded, throws a {@link ReplayError}.
  */
@@ -54,6 +54,8 @@ export class Replay {
   readonly #byKey = new Map<string, Interaction[]>();
   /** Every answer recorded for a resource, whatever conditions the request sent, as recorded. */
   readonly #byResource = new Map<string, Interaction[]>();
+  /** The answer each resource was given last, `304` or not. */
+  readonly #given = new Map<string, RecordedResponse>();
   readonly #lists: RecordedLists;
 
   constructor(name: string, interactions: Iterable<Interaction>) {
@@ -131,6 +133,7 @@ export class Replay {
     }
     const interaction = queue.length > 1 ? queue.shift()! : queue[0]!;
     this.#lists.answered(interaction);
+    this.#given.set(recordedResource(interaction.request), interaction.response);
 
     const recorded = interaction.request.query_sha256;
     if (graphql && recorded !== undefined) {
@@ -152,7 +155,9 @@ export class Replay {
   }
 
   /**
-   * The `304` for a poll the recording ended before. How many times an app polls depends on how
+   * The `304` for a poll no recorded request matches. One that sends the ETag of the answer the
+   * resource was given last gets it, since nothing changed until the next answer recorded. So does
+   * one the recording ended before. How many times an app polls depends on how
    * long it runs, so a poll may come after the last one recorded, carrying the ETag or time of the
    * last answer it got, which no recorded request sent back. It's answered when the recording
    * polled the resource with the same kind of condition, an ETag or a time, and the validator is
@@ -165,7 +170,10 @@ export class Replay {
     if (request.method !== 'GET' || (ifNoneMatch === null && ifModifiedSince === null)) {
       return undefined;
     }
-    const answers = this.#byResource.get(requestKey(request.method, request.url, request.body));
+    const resource = requestKey(request.method, request.url, request.body);
+    const given = this.#given.get(resource);
+    if (given && shares(etags(given.headers.etag), etags(ifNoneMatch))) return notModified(given);
+    const answers = this.#byResource.get(resource);
     const latest = answers?.findLast(({ response }) => response.status === 200);
     if (!answers || !latest) return undefined;
     // Like GitHub, the ETags decide when the request has any, and the time only when it hasn't.
@@ -179,11 +187,8 @@ export class Replay {
       current = since === Date.parse(latest.response.headers['last-modified'] ?? '');
     }
     if (!current) return undefined;
-    // What GitHub says of a state that hasn't changed: its validators and limits, and no content.
-    const headers = Object.fromEntries(
-      Object.entries(latest.response.headers).filter(([name]) => NOT_MODIFIED_HEADERS.test(name)),
-    );
-    return toResponse({ status: 304, headers });
+    this.#given.set(resource, latest.response);
+    return notModified(latest.response);
   }
 
   /** Why `request`, whose key is `key`, has no response: the nearest recorded request, and its body. */
@@ -205,6 +210,12 @@ export class Replay {
 
 /** The headers of a `304` GitHub sends: the validators, and the API's version and limits. */
 const NOT_MODIFIED_HEADERS = /^(etag|last-modified|x-poll-interval|x-github-.*|x-ratelimit-.*)$/;
+
+/** What GitHub says of a state that hasn't changed: its validators and limits, and no content. */
+function notModified({ headers }: RecordedResponse): Response {
+  const kept = Object.entries(headers).filter(([name]) => NOT_MODIFIED_HEADERS.test(name));
+  return toResponse({ status: 304, headers: Object.fromEntries(kept) });
+}
 
 /** The ETags in an `If-None-Match` or `ETag` header, weak or strong alike: without any `W/`. */
 function etags(header: string | null | undefined): Set<string> {
