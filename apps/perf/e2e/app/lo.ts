@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { gitProgram } from '@lo/testing/git';
+import { onItsOwnTurn } from '@lo/testing/turns';
 import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
 import electronPackage from 'electron';
 
@@ -106,13 +107,15 @@ export interface Lo {
 
 /** Starts Lo, and waits for its window to have loaded and its account to be there. */
 export async function startLo(setup: Setup, switches: readonly string[] = []): Promise<Lo> {
-  const app = await electron.launch({
-    executablePath: electronBinary,
-    args: [...SWITCHES, ...switches, appFolder],
-    env: environment(setup),
-    chromiumSandbox: true,
-    timeout: 60_000,
-  });
+  const app = onItsOwnTurn(
+    await electron.launch({
+      executablePath: electronBinary,
+      args: [...SWITCHES, ...switches, appFolder],
+      env: environment(setup),
+      chromiumSandbox: true,
+      timeout: 60_000,
+    }),
+  );
   const page = await app.firstWindow();
   await page.waitForLoadState('load');
   // Its account is there once GitHub has said whose the token is.
