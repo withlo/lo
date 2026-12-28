@@ -338,6 +338,11 @@ describe('a box’s notes', () => {
       offers: ['showLatest'],
     });
     expect(refusalNote({ kind: 'headMoved', head: null }).offers).toEqual(['loadNewer']);
+    expect(refusalNote({ kind: 'baseChanged' })).toMatchObject({
+      title: 'Couldn’t send the comment',
+      text: 'The base branch changed, so this may be another line.',
+      offers: ['sendAgain'],
+    });
     // Lines that take no comment: one line, one button, and no title.
     const outside = refusalNote({ kind: 'notInDiff' });
     expect(outside).toMatchObject({

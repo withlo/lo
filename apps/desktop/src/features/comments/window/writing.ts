@@ -376,6 +376,12 @@ export function refusalNote(
       return note('This revision is out of date.', ['showLatest'], COULDNT[doing]);
     case 'headMoved':
       return note('This revision is out of date.', ['loadNewer'], COULDNT[doing]);
+    case 'baseChanged':
+      return note(
+        'The base branch changed, so this may be another line.',
+        ['sendAgain'],
+        COULDNT[doing],
+      );
     case 'notInDiff':
       return note('Those lines aren’t in the diff.', ['onFile']);
     case 'paused':

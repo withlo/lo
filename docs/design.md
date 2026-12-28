@@ -1052,8 +1052,12 @@ trust.
   until it knows, the comment can't be sent again. Lo never sends it again by itself. The same goes
   for a lost answer to an edit, a resolve or a delete: Lo reads the comment or the thread again
   after a while to see whether it went, says it's checking meanwhile, and if it can't tell, says so
-  and offers to try again. A comment that GitHub puts on a later revision than the one it was
-  written on is labeled with that revision: "On r5".
+  and offers to try again. A comment on lines is sent only where they're the lines it was written
+  on. When you load a newer push, or the base branch changes under the same commits, Lo looks at the
+  file on each side the comment is on, and where that differs or Lo can't tell, it sends nothing,
+  keeps the text and says why. A comment that GitHub puts on a later revision than the one it was
+  written on, as it does with one on a whole file that joins your pending review, is labeled with
+  that revision: "On r5".
 - **Suggestions.** `s` opens the comment box with the selected lines in a `suggestion` block, ready
   to edit. It works on the new side only, because GitHub can only apply suggestions there. Applying
   them happens on GitHub. A thread shows a suggested change as the diff shows a change: the lines it

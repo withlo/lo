@@ -343,6 +343,8 @@ export type Commentable =
  * - `notLatest`: a new line comment would join your pending review, whose threads GitHub puts on
  *   the latest head, `head`, while an older revision is on screen;
  * - `headMoved`: someone pushed since, and GitHub put it on the newer push, so Lo took it back;
+ * - `baseChanged`: the pull request has another base since it was written, and GitHub numbers its
+ *   lines on the old side otherwise, or Lo can't tell;
  * - `notInDiff`: GitHub takes no comment on those lines;
  * - `paused`: GitHub asked Lo to hold off writing until `until`;
  * - `pendingUnknown`: Lo couldn't tell whether you have a pending review;
@@ -355,6 +357,7 @@ export type Commentable =
 export type SendRefusal =
   | { kind: 'notLatest'; head: string }
   | { kind: 'headMoved'; head: string | null }
+  | { kind: 'baseChanged' }
   | { kind: 'notInDiff' }
   | { kind: 'paused'; until: number }
   | { kind: 'pendingUnknown' }
@@ -492,6 +495,7 @@ export function refusedAtOnce(refusal: SendRefusal | ActRefusal): boolean {
       return true;
     case 'notLatest':
     case 'headMoved':
+    case 'baseChanged':
     case 'notInDiff':
     case 'paused':
     case 'pendingUnknown':

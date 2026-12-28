@@ -171,7 +171,7 @@ export default defineFeature(contract, {
       publish: (view) => publish('drafts', view),
       publishActs: (view) => publish('acts', view),
       publishJoined: (view) => publish('joined', view),
-      same: (id, place, to) => landing.same(id, place, to),
+      landing,
       log: (line) => log(`writing: ${line}`),
       ahead: async (login) => (await use(github).client(login)).githubAhead(),
     });
@@ -209,7 +209,7 @@ export default defineFeature(contract, {
     });
     reads = threads;
     const followWriting = (id: string) => {
-      landing.shown(id);
+      landing.heard(id);
       writing.follow(id);
       void writing.headShown(id);
     };
@@ -227,7 +227,6 @@ export default defineFeature(contract, {
         if (active !== undefined) threads.follow(active);
       }),
       use(comparisons).onChange((id) => {
-        landing.shown(id);
         threads.compared(id);
       }),
     );

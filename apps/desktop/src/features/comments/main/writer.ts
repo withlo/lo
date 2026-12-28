@@ -87,6 +87,7 @@ import {
   readPullComment,
 } from './conversation.ts';
 import { type DraftStore, type Kept, placeJson, rowPlace } from './drafts.ts';
+import { type Destination, type Landing, type OldSide, onOldSide } from './landing.ts';
 import { threadRows } from './threads.ts';
 
 /** What the writer uses of an account's poller. */
@@ -122,11 +123,8 @@ export interface WriterOptions {
    * pending review, as its answer would have said.
    */
   readonly publishJoined?: (view: JoinedView) => void;
-  /**
-   * Whether a new thread's comment written at `place` in view `id` is on the same lines on revision
-   * `to`, so it can go there: nothing while Lo can't tell.
-   */
-  readonly same?: (id: string, place: ThreadPlaceRow, to: string) => Promise<boolean | undefined>;
+  /** Whether a new thread goes on the lines it was written on, as {@link Landing} tells. */
+  readonly landing?: Pick<Landing, 'oldSide' | 'same'>;
   readonly log: (line: string) => void;
   readonly now?: () => number;
   /** How long after sending a comment whose answer was lost Lo waits before it looks for it. */
@@ -453,7 +451,16 @@ export class Writer {
     // What's typed after it didn't post says nothing more of it. Whether one Lo can't tell of
     // posted still stands.
     if (this.#sending.get(key) === 'notPosted') this.#sending.delete(key);
-    if (this.#options.drafts.save(login, pull, place, text, home)) this.#changed({ login, pull });
+    const old = this.#oldSide(id, place);
+    if (this.#options.drafts.save(login, pull, place, text, home, old)) {
+      this.#changed({ login, pull });
+    }
+  }
+
+  /** What the lines of a comment at `place` on the old side are numbered in, as view `id` shows it. */
+  #oldSide(id: string, place: DraftPlaceRow): OldSide | null {
+    if (place.kind !== 'thread' || !onOldSide(place)) return null;
+    return this.#options.landing?.oldSide(id, place.commit) ?? null;
   }
 
   /**
@@ -516,7 +523,8 @@ export class Writer {
     // From here the drafts say it's on its way, then that it isn't, before any answer: the
     // window holds what comes after the answer. The refusals above come first (`refusedAtOnce`).
     this.#options.drafts.writes(target.login, target.pull, place, id);
-    this.#options.drafts.save(target.login, target.pull, place, text);
+    const old = this.#oldSide(id, place);
+    this.#options.drafts.save(target.login, target.pull, place, text, undefined, old);
     const pull = target.pull.key;
     this.#sending.set(key, this.#lastWrite.has(pull) ? 'waiting' : 'sending');
     this.#changed(target);
@@ -731,28 +739,40 @@ export class Writer {
   async headShown(id: string): Promise<void> {
     const head = this.#options.view(id)?.shown;
     const target = this.#targetOf(id);
-    if (head === undefined || !target || !this.#options.same) return;
+    const { landing } = this.#options;
+    if (head === undefined || !target || !landing) return;
     const { login, pull } = target;
+    const details = await this.#detailsOf(target);
+    // It's told of again once GitHub has said.
+    if (!details) return;
+    const to = { head, base: details.baseRefOid };
     // Each account's drafts move, as once the view acts as another.
     const shown = `${login.toLowerCase()}|${head}`;
     if (this.#shown.get(id) === shown) return;
     this.#shown.set(id, shown);
     const same = new Set<string>();
-    for (const { place, sent } of this.#options.drafts.of(login, pull)) {
+    for (const { place, sent, old } of this.#options.drafts.of(login, pull)) {
       // A reply or an edit is wherever its thread is.
       if (place.kind !== 'thread' || place.commit === head) continue;
       if (sent !== null || this.#onItsWay(target, place)) continue;
-      const moves = await this.#same(id, place, head);
+      const moves = await this.#same(id, place, old, to);
       if (moves === true) same.add(placeJson(place));
       else if (moves === undefined && this.#shown.get(id) === shown) this.#shown.delete(id);
     }
     if (same.size === 0 || this.#stopped) return;
-    const moved = this.#options.drafts.moveToLatest(login, pull, head, id, (place) => {
-      const row = rowPlace(place);
-      // Sent while its file was looked at.
-      if (!row || this.#onItsWay(target, row)) return undefined;
-      return same.has(placeJson(row)) ? { ...place, commit: head } : undefined;
-    });
+    const moved = this.#options.drafts.moveToLatest(
+      login,
+      pull,
+      head,
+      id,
+      (place) => {
+        const row = rowPlace(place);
+        // Sent while its file was looked at.
+        if (!row || this.#onItsWay(target, row)) return undefined;
+        return same.has(placeJson(row)) ? { ...place, commit: head } : undefined;
+      },
+      landing.oldSide(id, head),
+    );
     if (moved) this.#changed(target);
   }
 
@@ -763,25 +783,34 @@ export class Writer {
   }
 
   /**
-   * The revision a new thread at `place`, written in view `id`, goes on: where it was written, or
-   * `head`, the pull request's latest, once the view shows that with its lines the same there, as
-   * when the reader loads a newer push while the comment waits its turn. Nothing where it could end
-   * up on other lines than the reader wrote it on: where GitHub numbers them otherwise by now, or
-   * the view has gone on to the head and Lo can't tell.
+   * The revision a new thread at `place`, written in view `id` with its old side numbered in `old`,
+   * goes on: where it was written, or `latest`'s head, the pull request's, once the view shows that
+   * with its lines the same there, as when the reader loads a newer push while the comment waits its
+   * turn. Nothing where it could end up on other lines than the reader wrote it on, or Lo can't tell.
    */
-  async #goesOn(id: string, place: ThreadPlaceRow, head: string): Promise<string | undefined> {
+  async #goesOn(
+    id: string,
+    place: ThreadPlaceRow,
+    old: OldSide | null,
+    latest: Destination,
+  ): Promise<string | undefined> {
     const { commit } = place;
-    if (commit === head) return commit;
-    const loaded = this.#options.view(id)?.shown === head;
-    if (loaded && (await this.#same(id, place, head)) === true) return head;
-    const same = await this.#same(id, place, commit);
-    return same === false || (same === undefined && loaded) ? undefined : commit;
+    if (!this.#options.landing) return commit;
+    const { head, base } = latest;
+    const loaded = commit !== head && this.#options.view(id)?.shown === head;
+    if (loaded && (await this.#same(id, place, old, latest)) === true) return head;
+    return (await this.#same(id, place, old, { head: commit, base })) === true ? commit : undefined;
   }
 
-  /** {@link WriterOptions.same}: no, where it couldn't be looked at. */
-  async #same(id: string, place: ThreadPlaceRow, to: string): Promise<boolean | undefined> {
+  /** {@link Landing.same}: no, where it couldn't be looked at. */
+  async #same(
+    id: string,
+    place: ThreadPlaceRow,
+    old: OldSide | null,
+    to: Destination,
+  ): Promise<boolean | undefined> {
     try {
-      return await this.#options.same?.(id, place, to);
+      return await this.#options.landing?.same(id, place, old, to);
     } catch (error) {
       this.#options.log(`looking whether a comment's lines moved: ${describe(error)}`);
       return false;
@@ -819,11 +848,12 @@ export class Writer {
     this.#sending.set(key, 'sending');
     this.#changed(target);
     const poller = await this.#options.poller(login);
+    const read = place.kind === 'conversation' ? undefined : await this.#reviewRead(poller, target);
+    // As GitHub last said, which may be while the review was read.
     const details = (await this.#detailsOf(target)) ?? (await known);
     if (place.kind === 'conversation') {
       return this.#sendOnPull(target, key, place, text, poller, details);
     }
-    const read = await this.#reviewRead(poller, target);
     if (!details) {
       this.#settled(target, key, null);
       const message = 'Reading pull request…';
@@ -833,10 +863,20 @@ export class Writer {
     const head = details.headRefOid;
     if (place.kind === 'edit') throw new Error('An edit is sent with `edit`.');
     // A reply has no lines, so it goes from any revision.
-    const on = place.kind === 'thread' ? await this.#goesOn(id, place, head) : head;
+    const old = this.#options.drafts.get(login, pull, place)?.old ?? null;
+    const on =
+      place.kind === 'thread'
+        ? await this.#goesOn(id, place, old, { head, base: details.baseRefOid })
+        : head;
     if (on === undefined) {
       this.#settled(target, key, null);
-      return { kind: 'refused', refusal: { kind: 'notLatest', head } };
+      if (place.kind !== 'thread' || place.commit !== head) {
+        return { kind: 'refused', refusal: { kind: 'notLatest', head } };
+      }
+      // Its box shows it on the lines the view numbers so now: sent again, it's for those.
+      const shown = this.#oldSide(id, place);
+      if (shown) this.#options.drafts.renumber(login, pull, place, shown);
+      return { kind: 'refused', refusal: { kind: 'baseChanged' } };
     }
     if (
       place.kind === 'reply' &&
