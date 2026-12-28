@@ -103,7 +103,7 @@ function checks(state: 'passed' | 'running'): Row {
 
 /** Whether `next` moves nothing with `drawn` on screen, from `top` down. */
 function still(top: number, drawn: readonly Row[], next: readonly Row[]): boolean {
-  const tops = Object.fromEntries(drawn.map((row, at) => [row.key, top + at * 100]));
+  const tops = Object.fromEntries(drawn.map((row, index) => [row.key, top + index * 100]));
   const { root } = timeline(tops, top + drawn.length * 100);
   return movesNothing(root, drawn, next, 'rozed-bot');
 }
