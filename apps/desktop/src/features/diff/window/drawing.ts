@@ -592,7 +592,7 @@ export function draw(options: DrawOptions): Drawing {
     view.setMarks([...explained, ...hints]);
   };
   const drawnAs = loader.snapshot().ready;
-  let start = drawnAs?.start ?? null;
+  let startsAt = drawnAs?.start ?? null;
   /**
    * The commit its older side's lines are of, once that's known: the local copy's files say, as they
    * take the place of GitHub's. What the loader has ready next isn't this diff's, nor where it starts.
@@ -604,8 +604,8 @@ export function draw(options: DrawOptions): Drawing {
       ready.comparison === comparison &&
       ready.compareFrom === compareFrom &&
       ready.first === drawnAs?.first;
-    if (same) ({ start } = ready);
-    return start;
+    if (same) startsAt = ready.start;
+    return startsAt;
   };
   // The review threads under the lines, placed as the threader says for what each column shows, and
   // drawn by it, now and each time they change. The headers count what each file's hold.

@@ -1596,6 +1596,32 @@ function close(): void {
   keepBoxesOf(new Set());
 }
 
+/**
+ * The box `c` on old line `line` of a block opens, `text` typed in it, and the block drawn anew
+ * from another start, where main says that line is `answer`.
+ */
+async function drawnAgain(line: number, text: string, answer: DraftPlaceRow | null) {
+  const was = fakeBlock(HEAD, 'x0', START);
+  const on = { from: line, to: line, side: 'old' } as const;
+  answers['comments.commentable'] = () => IN_DIFF;
+  await onBlock(was.writing, on, sameAtHead(on));
+  await relined();
+  const [first] = was.drawn;
+  const box = boxIn(first!);
+  if (text !== '') first!.composer.replace(0, 0, text);
+  const { place } = box.state;
+  answers['comments.numbered'] = () => answer;
+  const now = fakeBlock(HEAD, 'x0', LAYER);
+  takenDown(box, first!.composer);
+  restoreBlock(now.writing);
+  await Promise.resolve();
+  // Not on a line it may not be on, while main looks where its line is.
+  expect(now.drawn).toEqual([]);
+  await relined();
+  expect(asked('comments.numbered')).toEqual([{ id: VIEW, place: onOldLine(line), start: START }]);
+  return { box, now, place };
+}
+
 /** The box on old line 5 of a diff that starts at `OLDER`, as one that starts at `NEWER` is drawn. */
 async function drawnAnew(answer: DraftPlaceRow | null) {
   const was = fakeDiff();
@@ -1978,34 +2004,6 @@ describe('a box on a code block', () => {
   });
 
   describe('on the older side, as the pull request’s changes come to start elsewhere', () => {
-    /**
-     * The box `c` on old line `line` of a block opens, `text` typed in it, and the block drawn anew
-     * from another start, where main says that line is `answer`.
-     */
-    async function drawnAgain(line: number, text: string, answer: DraftPlaceRow | null) {
-      const was = fakeBlock(HEAD, 'x0', START);
-      const on = { from: line, to: line, side: 'old' } as const;
-      answers['comments.commentable'] = () => IN_DIFF;
-      await onBlock(was.writing, on, sameAtHead(on));
-      await relined();
-      const [first] = was.drawn;
-      const box = boxIn(first!);
-      if (text !== '') first!.composer.replace(0, 0, text);
-      const { place } = box.state;
-      answers['comments.numbered'] = () => answer;
-      const now = fakeBlock(HEAD, 'x0', LAYER);
-      takenDown(box, first!.composer);
-      restoreBlock(now.writing);
-      await Promise.resolve();
-      // Not on a line it may not be on, while main looks where its line is.
-      expect(now.drawn).toEqual([]);
-      await relined();
-      expect(asked('comments.numbered')).toEqual([
-        { id: VIEW, place: onOldLine(line), start: START },
-      ]);
-      return { box, now, place };
-    }
-
     test.each(['between', 'beside'] as const)(
       'an empty box goes to its line, unfocused, with threads %s lines',
       async (mode) => {
