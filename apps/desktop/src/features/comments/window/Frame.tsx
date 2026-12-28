@@ -1,8 +1,8 @@
 // A comment box's frame, the same wherever a comment is written, drawn in the parts the code view
 // makes around its editor: the head, which says what the comment is on, with Write and Preview and
 // the control that closes the box; the notes, of a refusal with what to do about it, or how sending
-// stands; the preview, the text as GitHub would render it; the comment as a card, in the box's place
-// from the moment it's sent until GitHub answers; the files attached to it
+// stands; the preview, the text as GitHub would render it; an edit as a card, in the box's place
+// from the moment it's saved until GitHub answers; the files attached to it
 // (`./Attached.tsx`); and the foot, with "Attach files…", "Discard draft" and the buttons that
 // send, each dimmed with its reason as its tooltip while it can't. Each part is a React root of its
 // own, drawn from the box's state, and drawn at once as the box is made, so it's as tall as it'll
@@ -20,7 +20,6 @@ import {
   type CommentBoxHead,
   type CommentBoxNote,
 } from '@lo/ui';
-import { onLines } from '@lo/review';
 import type { BoxFrame, Composer, Mode } from '@lo/ui/code';
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
@@ -45,7 +44,6 @@ import {
 import { boxKeys } from './boxkeys.ts';
 import { Preview as Rendering } from './Preview.tsx';
 import { Dropzone, UploadRows, useUploads } from './Attached.tsx';
-import { threadsMode } from './mode.ts';
 import { holdText, takeAddresses, UPLOADING } from './uploads.ts';
 import { wroteText } from './store.ts';
 import { held } from './threads.ts';
@@ -102,7 +100,8 @@ function footOf(
   why: string | undefined,
   pending: boolean,
 ): CommentBoxFoot {
-  const waiting = sendingNow(state);
+  // One closed as its comment took its place stays as it was, for the frame it's still drawn.
+  const waiting = sendingNow(state) && !box.laid;
   const blank = state.text.trim() === '';
   // Sent before, with no word of whether it posted: nothing sends it again until that's known.
   const unconfirmed = state.sending === 'unknown' ? CHECK_FIRST : undefined;
@@ -252,13 +251,11 @@ function Preview({ box }: { box: Box }): ReactNode {
 }
 
 /**
- * The comment as its card will draw it, from the moment it's sent until GitHub answers: the text
- * rendered, under who sent it, with "Sending…" where its time will be, under its thread's head row
- * for a new thread's and over the row that offers a reply for a new thread's and a reply. The box
- * shows only this meanwhile (`Composer.hold`), and is the open box again, with its text, if the send
- * fails. An edit in the timeline is its text alone, in the comment's card, whose head says it's
- * being saved. The pull request's own box gives its comment to the timeline's last row meanwhile,
- * which draws it with the same text and tree.
+ * An edit as its comment's card will draw it, from the moment it's saved until GitHub answers: the
+ * text rendered, under who wrote it, with "Saving…" where its time will be. The box shows only this
+ * meanwhile (`Composer.hold`), and is the open box again, with its text, if it isn't saved. In the
+ * timeline it's its text alone, in the comment's card, whose head says it's being saved. A comment
+ * is drawn as itself once it's sent, in its thread or as the timeline's last row, and never here.
  */
 function Sent({ box }: { box: Box }): ReactNode {
   const state = useBox(box);
@@ -274,16 +271,7 @@ function Sent({ box }: { box: Box }): ReactNode {
   const image = login === undefined ? undefined : loginImage(login, 'sm');
   // Drawn from its first frame once it's sent, as it's who is writing. The timeline draws its own.
   useReadyPicture(box.drawnIn === 'timeline' ? undefined : image);
-  if (!sendingNow(state)) return null;
-  const { place } = state;
-  const { kind } = place;
-  // A new thread's head row says what it's on as its card's will: in a popover always, and on a
-  // card between lines where it's on more than one line. In the box's words, which it showed.
-  const beside = threadsMode() === 'beside';
-  const lines =
-    place.kind === 'thread' && (beside || onLines({ lines: place.lines }))
-      ? (state.where?.head ?? whereText(place))
-      : undefined;
+  if (sent === undefined || state.place.kind !== 'edit') return null;
   const body = pull ? (
     <Rendering
       view={box.view}
@@ -296,23 +284,13 @@ function Sent({ box }: { box: Box }): ReactNode {
   ) : (
     <p className="whitespace-pre-wrap">{state.text}</p>
   );
-  if (box.drawnIn === 'timeline') {
-    return kind === 'edit' ? <SentPost bare body={body} /> : null;
-  }
+  if (box.drawnIn === 'timeline') return <SentPost bare body={body} />;
   return (
     <SentPost
-      // A new thread's comment draws under the head row its thread will have, and a reply under
-      // the thread's comments, each over the row that offers a reply: nothing moves as the thread
-      // takes the card's place.
-      state={kind === 'thread' ? (box.lastHow === 'review' ? 'Pending' : 'Unresolved') : undefined}
-      lines={lines}
-      // Beside lines, its thread's head is a popover's, on one line.
-      popover={beside}
-      reply={kind === 'thread' || kind === 'reply'}
       author={login}
       byAuthor={login !== undefined && login.toLowerCase() === opener?.toLowerCase()}
       image={image}
-      label={sentLabel(state.sending, kind === 'edit')}
+      label={sentLabel(state.sending, true)}
       body={body}
     />
   );

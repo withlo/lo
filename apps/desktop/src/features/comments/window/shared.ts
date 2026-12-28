@@ -27,7 +27,8 @@ import {
   pullChangeRefusal,
   removeOnPull,
 } from './conversation.ts';
-import { Post as PostText, type PostProps } from './Post.tsx';
+import type { PostRef } from './bodies.ts';
+import { Post as PostText, type PostProps, type PostPull } from './Post.tsx';
 import { Preview as PreviewText, type PreviewProps } from './Preview.tsx';
 import {
   PullBox,
@@ -53,8 +54,10 @@ import {
 } from './uploads.ts';
 import { chooseVimKeys as chooseVim } from './vim.ts';
 import { onPull, readBeforeWith, settleOnPull, type OnPull, type SentBefore } from './onpull.ts';
-import type { ThreadRow } from '../contract.ts';
-import { held, threadOfReview } from './threads.ts';
+import type { ReviewView, ThreadRow } from '../contract.ts';
+import { isReviewNamed } from './outbox.ts';
+import { readyPosts as ready } from './store.ts';
+import { held, onReview, threadOfReview } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
 
 export type { PostRef } from './bodies.ts';
@@ -62,7 +65,7 @@ export type { BoxKey } from './boxkeys.ts';
 export type { PullComment } from './conversation.ts';
 export type { PostProps, PostPull } from './Post.tsx';
 export type { PreviewProps } from './Preview.tsx';
-export type { Attachable, UploadsHold } from './uploads.ts';
+export type { Attachable, Saved, UploadsHold } from './uploads.ts';
 export type { BoxUploads } from './Attached.tsx';
 export type { PullBoxProps, PullEditProps, PullNoteProps } from './TimelineBox.tsx';
 export type { PullWrite } from './written.ts';
@@ -77,17 +80,36 @@ export function firstThreadOf(tab: string, review: string): string | undefined {
   return threadOfReview(held.get(tab).threads?.threads ?? [], review);
 }
 
-/** View `view`'s review threads as main last sent them, again as they change: none before. */
+/**
+ * View `view`'s review threads as main last sent them, with the comments sent from here that main's
+ * don't hold yet, again as they change: none before.
+ */
 export function useThreads(view: string): readonly ThreadRow[] {
   return useTabState(held, view, (now) => now.threads?.threads) ?? NO_THREADS;
 }
 
-/** View `view`'s threads now, as main last sent them. */
+/** View `view`'s threads now, as {@link useThreads} has them. */
 export function threadsOf(view: string): readonly ThreadRow[] {
   return held.get(view).threads?.threads ?? NO_THREADS;
 }
 
 const NO_THREADS: readonly ThreadRow[] = [];
+
+/**
+ * Tells `listener` of your pending review on each view as it changes, until the returned function:
+ * as main last read it, with the comments you sent into it from here counted from the press.
+ */
+export function onPendingReview(listener: (review: ReviewView) => void): () => void {
+  return onReview(listener);
+}
+
+/**
+ * Whether the pending review main sent as `view` is the one counted under `id` until GitHub named
+ * it, while the comment that started it was on its way.
+ */
+export function isPendingNamed(view: ReviewView, id: string): boolean {
+  return isReviewNamed(view, id);
+}
 
 /**
  * What handing main a comment just sent from view `view` waits for, or nothing, as it mostly is: a
@@ -114,12 +136,24 @@ export function typingIn(view: string): boolean {
  * A post's text, drawn as GitHub draws it, from its HTML, which the post asks main for as it comes
  * on screen or near it, as the view's account, and from its Markdown until then. A post whose
  * Markdown holds an HTML tag shows three skeleton lines until then instead, unless the window sent
- * or saved its text, or no HTML is coming. The HTML stays in the window's memory only, until the
- * view's tab closes, and is read again while the post's images are on screen, before their
- * addresses lapse. Links open through main.
+ * or saved its text, or no HTML is coming. Main keeps the HTML it reads, for the next time. Links
+ * open through main.
  */
 export function Post(props: PostProps): ReactNode {
   return createElement(PostText, props);
+}
+
+/**
+ * Makes ready the `posts` view `view` opens on, on pull request `pull`, so each draws in its first
+ * frame as it will stay: those main kept GitHub's rendering of, and those that need none. It settles
+ * within a tenth of a second, whatever isn't ready.
+ */
+export function readyPosts(
+  view: string,
+  pull: PostPull,
+  posts: readonly { readonly post: PostRef; readonly markdown: string }[],
+): Promise<void> {
+  return ready(view, pull, posts);
 }
 
 /**

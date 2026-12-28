@@ -229,6 +229,12 @@ export interface OnFile {
  */
 export interface ThreadView {
   id: string;
+  /**
+   * The id it was given with until now, if it had another, as before the reader's own is given
+   * GitHub's: drawn with that one, it stays the thread it was, and nothing of it is drawn anew but
+   * what its `version` says changed.
+   */
+  was?: string | undefined;
   /** The line it's under, or the file whose header it's under. */
   at: Place | OnFile;
   /**
@@ -1375,6 +1381,15 @@ export interface FileInit {
 }
 
 /**
+ * What's at the top of what a whole-file view shows: the line there, and how far above the top its
+ * own top is, in pixels.
+ */
+export interface FileViewport {
+  line: number;
+  offset: number;
+}
+
+/**
  * A whole file, read-only: an unchanged file, a file `gf` opens, a definition's file. Its places
  * are on its file and side, and its cursor is on a line, or on its header when it has no lines.
  */
@@ -1405,6 +1420,13 @@ export interface FileView extends KeySource {
    * jump.
    */
   showLine(line: number): void;
+  /** What's at the top of what it shows. */
+  viewport(): FileViewport;
+  /**
+   * Scrolls the view's own box so the line of `viewport` is where it says, as far as the file goes,
+   * for a file the reader comes back to. Moves neither the cursor nor focus, and isn't a jump.
+   */
+  scrollTo(viewport: FileViewport): void;
   /**
    * Shows `peek` under the line at `at`, as the diff view does (`DiffView.peek`), or with `peek`
    * undefined closes it: the line stays where it is on screen, and all above it, or while it's off

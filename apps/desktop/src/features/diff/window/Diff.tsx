@@ -12,7 +12,8 @@
 // change in: no frame shows the box empty. A view is drawn before the frame it's first seen in, so
 // a tab coming back on screen shows its code at once.
 // What arrives after it's drawn goes into the view in place (`drawing.ts`). The tree follows the
-// file on screen, and asks the diff to show the files it picks.
+// file on screen, and asks the diff to show the files it picks. Under it, once every file it shows is
+// viewed, a line says so, with what's next (`AllViewed.tsx`).
 
 import {
   EmptyState,
@@ -45,10 +46,12 @@ import {
 } from '../../tab/window/shared.ts';
 import { holdTree, orderIn, useOrderMode } from '../../tree/window/shared.ts';
 import type { DiffProblem } from '../contract.ts';
+import { AllViewed } from './AllViewed.tsx';
 import { whitespace as whitespaceSetting } from '../settings.ts';
 import { carried } from './carried.ts';
 import { draw, type DrawOptions, type Drawing, type Place } from './drawing.ts';
 import { drawsView, inOrder, keepsBox, keptOrder, type KeptOrder, viewKey } from './files.ts';
+import { type DiffPlace, places } from './kept.ts';
 import { shownLayout } from './layout.ts';
 import { problemSays, type Ready, type Snapshot } from './loader.ts';
 import { main } from './main.ts';
@@ -58,20 +61,10 @@ import { notes } from './shared.ts';
 import { loaderOf, onDrawn, useSnapshot } from './tabs.ts';
 import { useSaysWaiting, useThreadsSettled } from './settled.ts';
 
-/** Where each tab's view was when it last went, to come back to. */
-const places = tabState<Place | undefined>(() => undefined);
-
 /** The order each tab's diff is drawn in. */
 const orders = tabState<KeptOrder | undefined>(() => undefined);
 
-/**
- * What each tab's last view compared: two revisions by their comparison's key, or the whole pull
- * request at a head, from where it starts. Another comparison is the reader's own doing, and draws
- * with the cursor's file at the top, but a newer push of the same draws where they were.
- */
-const compared = tabState<string | undefined>(() => undefined);
-
-/** What `ready` compares, as {@link compared} keeps it. */
+/** What `ready` compares, as {@link DiffPlace.compares} has it. */
 function comparisonOf(ready: Compared): string {
   return ready.comparison ?? `head:${ready.at}:${ready.first ?? ''}:${ready.compareFrom ?? ''}`;
 }
@@ -161,7 +154,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     return { ready: held, entries: listed, key: keyOf(held, listed) };
   }, [held, mode, tab.id, loader]);
   // What a new view is drawn with, read as it's drawn: a change of layout alone needs no new view.
-  const comparison = ready && comparisonOf(ready);
+  const compares = ready && comparisonOf(ready);
   const compareFrom = ready?.compareFrom ?? null;
   const revisions = ready?.comparison ?? null;
   const latest = useRef({
@@ -170,7 +163,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     packaged,
     shown,
     marks,
-    comparison,
+    compares,
     revisions,
     compareFrom,
     held: again,
@@ -181,7 +174,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     packaged,
     shown,
     marks,
-    comparison,
+    compares,
     revisions,
     compareFrom,
     held: again,
@@ -192,7 +185,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   useLayoutEffect(
     () => () => {
       const made = view.current;
-      if (made) places.set(tab.id, made.place());
+      if (made) places.set(tab.id, { place: made.place(), compares: made.compares });
     },
     [key, nonceValue, tab.id],
   );
@@ -213,7 +206,13 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     const parent = box.current;
     const drawing = latest.current;
     dropComing(coming);
-    if (!parent || nonceValue === undefined || !drawing.entries || want === undefined) {
+    if (
+      !parent ||
+      nonceValue === undefined ||
+      !drawing.entries ||
+      drawing.compares === undefined ||
+      want === undefined
+    ) {
       const last = view.current;
       if (last) {
         stop(last);
@@ -231,11 +230,12 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
         at: kept.ready.at,
         comparison: kept.ready.comparison,
         compareFrom: kept.ready.compareFrom,
+        compares: comparisonOf(kept.ready),
         layout: drawing.layout,
         nonce: nonceValue,
         packaged: drawing.packaged,
         shown: drawing.shown,
-        before: places.get(tab.id),
+        before: places.get(tab.id)?.place,
         marks: drawing.marks,
         held: true,
       });
@@ -248,19 +248,16 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     // Another comparison than the last view's: the cursor's file at the top, if this one has it. A
     // newer push of the whole pull request, or its base moved: where the reader was, at the lines
     // as it has them.
-    const was = places.get(tab.id);
-    const last = compared.get(tab.id);
-    const another = last !== undefined && last !== drawing.comparison;
+    const { place: was, compares: last }: Partial<DiffPlace> = places.get(tab.id) ?? {};
+    const another = last !== undefined && last !== drawing.compares;
     const listed = drawing.entries;
     const file = cursorFile(was);
     const against = another ? comparedWith(last) : undefined;
     const pushed =
       against !== undefined &&
-      drawing.comparison !== undefined &&
-      against === comparedWith(drawing.comparison) &&
+      against === comparedWith(drawing.compares) &&
       listed.some((entry) => entry.id === file);
     const before = pushed && was ? carried(was, (id, side) => loader.shown(id)?.lines[side]) : was;
-    compared.set(tab.id, drawing.comparison);
     const made = drawIn(parent, {
       tab,
       loader,
@@ -268,6 +265,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       at,
       comparison: drawing.revisions,
       compareFrom: drawing.compareFrom,
+      compares: drawing.compares,
       layout: drawing.layout,
       nonce: nonceValue,
       packaged: drawing.packaged,
@@ -309,6 +307,11 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     waiting: snapshot.state?.waiting,
   });
   const holding = stale && showsBox;
+  // The files the line under the diff counts: every one it shows, once they're all known.
+  const files = useMemo(
+    () => (ready && !ready.partial ? ready.entries.map(({ versions }) => versions) : undefined),
+    [ready],
+  );
   useLayoutEffect(() => {
     if (showsBox) return;
     takeAllDown(view, coming, going.current);
@@ -401,15 +404,23 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       ) : (
         <Waiting tab={tab} said={said} threads={saysWaiting} />
       )}
+      {showsBox && (
+        <AllViewed
+          tab={tab}
+          files={files}
+          range={ready && rangeOf(ready.comparison, revisionsOf)}
+          held={holding}
+        />
+      )}
     </div>
   );
 }
 
 /**
- * A view drawn, in its layer of the box, and whether it has stopped hearing the loader while it
- * stays, stale.
+ * A view drawn, in its layer of the box, what it compares, as {@link DiffPlace.compares} has it, and
+ * whether it has stopped hearing the loader while it stays, stale.
  */
-type Kept = Drawing & { layer: HTMLElement; stopped?: boolean };
+type Kept = Drawing & { layer: HTMLElement; compares: string; stopped?: boolean };
 
 /** A view's layer: the whole box, over the page, so the one under it shows nowhere through it. */
 const LAYER = 'absolute inset-0 bg-bg';
@@ -417,12 +428,19 @@ const LAYER = 'absolute inset-0 bg-bg';
 /** A layer drawn but not yet seen, over the view on screen. */
 const UNSEEN = ['opacity-0', 'pointer-events-none'];
 
-/** Draws a view in a new layer of `parent`, over whatever's there. */
-function drawIn(parent: HTMLElement, options: Omit<DrawOptions, 'parent'>): Kept {
+/**
+ * Draws a view in a new layer of `parent`, over whatever's there, and keeps where the reader rests in
+ * it.
+ */
+function drawIn(
+  parent: HTMLElement,
+  { compares, ...options }: Omit<DrawOptions, 'parent' | 'rested'> & { compares: string },
+): Kept {
   const layer = document.createElement('div');
   layer.className = LAYER;
   parent.append(layer);
-  return Object.assign(draw({ ...options, parent: layer }), { layer });
+  const rested = (place: Place) => places.set(options.tab.id, { place, compares });
+  return Object.assign(draw({ ...options, parent: layer, rested }), { layer, compares });
 }
 
 /**
@@ -525,6 +543,20 @@ type Said =
   | { readonly kind: 'failed'; readonly text: string; readonly problem: DiffProblem };
 
 /**
+ * What a diff of `comparison` compares, where that's two of the pull request's `revisions` and not the
+ * whole of it: "r1 → r3".
+ */
+function rangeOf(
+  comparison: string | null,
+  revisions: ReturnType<typeof useRevisions>,
+): string | undefined {
+  const ends = comparison === null ? undefined : comparedIn(revisions);
+  const from = ends && (ends.from === null ? 'base' : revisionLabel(revisions, ends.from));
+  const to = ends && revisionLabel(revisions, ends.to);
+  return from && to ? `${from} → ${to}` : undefined;
+}
+
+/**
  * What the middle says in place of the diff, when there's something to say: why there's nothing to
  * draw. Nothing while the diff is on its way, or while the tab hasn't opened, since the tab says
  * why it can't in place of its view.
@@ -538,11 +570,8 @@ function waitingSays(
   if (!pull?.shown) return undefined;
   if (state?.waiting) return { kind: 'waiting', text: state.waiting };
   if (state?.files?.length === 0) {
-    const ends = state.comparison === null ? undefined : comparedIn(revisions);
-    const from = ends && (ends.from === null ? 'base' : revisionLabel(revisions, ends.from));
-    const to = ends && revisionLabel(revisions, ends.to);
-    const text = from && to ? `No files changed in ${from} → ${to}` : 'No files changed';
-    return { kind: 'none', text };
+    const range = rangeOf(state.comparison, revisions);
+    return { kind: 'none', text: range ? `No files changed in ${range}` : 'No files changed' };
   }
   if (state?.problem && state.files === null) {
     return { kind: 'failed', text: problemSays(state.problem), problem: state.problem };

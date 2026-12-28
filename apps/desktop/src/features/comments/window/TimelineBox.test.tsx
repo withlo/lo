@@ -38,6 +38,7 @@ interface Drawn {
 
 const editors = vi.hoisted(() => ({ drawn: [] as Drawn[] }));
 vi.mock('@lo/ui/code', () => ({
+  plainKeys: {},
   createComposer: (parent: HTMLElement, init: ComposerInit, on: ComposerEvents) => {
     const field = document.createElement('textarea');
     field.value = init.draft;
@@ -73,7 +74,7 @@ vi.mock('@lo/ui/code', () => ({
 vi.mock('./main.ts', async (original) => ({
   ...(await original<typeof Main>()),
   commentsJobs: () => ({
-    render: (): Promise<Rendered> =>
+    written: (): Promise<Rendered> =>
       Promise.resolve({ tree: { blocks: [], notes: [], diagnostics: [] } }),
   }),
 }));
@@ -201,6 +202,7 @@ function drawBlock(): { writing: WritingBlock; texts: string[]; marks: DraftMark
     },
     lines: () => [],
     openDraft: () => false,
+    pinned: () => [],
   };
   overview.blocks.set(KEY, writing);
   return { writing, texts, marks };

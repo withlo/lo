@@ -62,12 +62,12 @@ export interface LookOptions {
 }
 
 /**
- * The account the reader chose for a pull request among those that can see it, and whether it's
- * remembered for the owner or for the repository alone.
+ * The account of the row the reader chose, and where that was a choice among the accounts that can
+ * see the pull request, whether it's remembered for the owner or for the repository alone.
  */
 export interface Chosen {
   readonly login: string;
-  readonly remember: 'owner' | 'repo';
+  readonly remember?: 'owner' | 'repo' | undefined;
 }
 
 /** What some text is, as a link. */
@@ -120,9 +120,12 @@ function readPull(text: string): PullLink | undefined {
   }
 }
 
-/** `text` as a web address, if it is one: `http` or `https`, or github.com without its scheme. */
+/** A host, with a path after it: a web address without its scheme. */
+const HOST = /^(?:[a-z\d-]+\.)+[a-z]{2,}(?::\d+)?\//i;
+
+/** `text` as a web address, if it is one: `http` or `https`, or without its scheme. */
 function webUrl(text: string): URL | undefined {
-  const written = /^(?:www\.)?github\.com\//i.test(text) ? `https://${text}` : text;
+  const written = HOST.test(text) ? `https://${text}` : text;
   const url = URL.parse(written);
   if (!url || (url.protocol !== 'https:' && url.protocol !== 'http:') || url.hostname === '') {
     return undefined;
@@ -169,7 +172,7 @@ export function pullLinkIn(text: string): string | null {
 /** Whom a pull request opens as, as far as Lo could find out before opening it. */
 type Choice =
   | { kind: 'open'; acting: Acting; found: RepoAccount | undefined }
-  | { kind: 'ask'; logins: string[]; found: RepoAccount }
+  | { kind: 'ask'; logins: string[]; first: string | undefined; found: RepoAccount }
   | { kind: 'refuse'; refusal: AccountRefusal; found: RepoAccount };
 
 /**
@@ -192,8 +195,12 @@ async function choose(pull: PullRef, { github, tabs }: LookOptions): Promise<Cho
   switch (decision.kind) {
     case 'open':
       return { kind: 'open', acting: decision.acting, found };
-    case 'ask':
-      return { kind: 'ask', logins: decision.logins, found };
+    case 'ask': {
+      const { logins } = decision;
+      const opens = accountToOpen(tabs.acting(pull.repo), await keptAccounts(github, pull));
+      const first = opens && logins.find((login) => sameLogin(login, opens));
+      return { kind: 'ask', logins, first, found };
+    }
     case 'refuse':
       return { kind: 'refuse', refusal: decision.refusal, found };
     default:
@@ -252,7 +259,7 @@ export async function link(text: string, options: LinkOptions, chose?: Chosen): 
     log(`reading the accounts for ${pull.toString()}: ${describe(error)}`);
   }
   const login = () => accountToOpen(tabs.acting(pull.repo), kept, chose?.login);
-  if (chose !== undefined) await remember(options, pull.repo, chose, login());
+  await remember(options, pull.repo, chose, login());
   // Read again as it opens, with nothing between: its repository's account may have been switched.
   const as = login();
   const id = tabs.open(
@@ -269,10 +276,10 @@ export async function link(text: string, options: LinkOptions, chose?: Chosen): 
 async function remember(
   { github, log }: LinkOptions,
   repo: RepoRef,
-  chose: Chosen,
+  chose: Chosen | undefined,
   as: string | undefined,
 ): Promise<void> {
-  if (as === undefined || !sameLogin(chose.login, as)) return;
+  if (chose?.remember === undefined || as === undefined || !sameLogin(chose.login, as)) return;
   try {
     if (chose.remember === 'owner') await github.rememberAccountForOwner(repo.owner, as);
     else await github.rememberAccountForRepo(repo, as);
@@ -345,11 +352,12 @@ async function lookAtPull(named: PullLink, options: LookOptions): Promise<Previe
       return { kind: 'pull', owner, repo, number, as: acting, ...read.shown };
     }
     case 'ask': {
-      const [first] = choice.logins;
+      const { logins, first } = choice;
+      const reader = first ?? logins[0];
       const read =
-        first === undefined
+        reader === undefined
           ? { kind: 'unknown' as const, shown: { title: null, state: null } }
-          : await readSummary(await github.client(first), pull);
+          : await readSummary(await github.client(reader), pull);
       const shown = read.kind === 'missing' ? { title: null, state: null } : read.shown;
       return {
         kind: 'pull',
@@ -358,7 +366,8 @@ async function lookAtPull(named: PullLink, options: LookOptions): Promise<Previe
         number,
         as: {
           kind: 'ask',
-          logins: choice.logins,
+          logins,
+          first: first ?? null,
           // An account chosen for the owner that can't see this repository keeps the owner's.
           remember: choice.found.remembered.owner === undefined ? 'owner' : 'repo',
         },

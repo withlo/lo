@@ -142,6 +142,7 @@ function viewedTab(fetch: typeof globalThis.fetch, tabInfo = info()) {
     github: { poller: () => Promise.resolve(poller) },
     clone: () => undefined,
     marks,
+    kept: { get: () => undefined, set: () => undefined },
     publish: () => undefined,
     changed: () => undefined,
     log: (line) => logged.push(line),

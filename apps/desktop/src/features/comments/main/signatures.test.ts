@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { READ_WAIT, SIGNED_FOR, SIGNED_KEPT, Signatures } from './signatures.ts';
+import { holdsSigned, READ_WAIT, SIGNED_FOR, SIGNED_KEPT, Signatures } from './signatures.ts';
 
 const UUID = '08c730b3-f0b0-4c7d-93a2-95f8d167d0d9';
 const LASTING = `https://github.com/user-attachments/assets/${UUID}`;
@@ -32,6 +32,28 @@ function signatures() {
   const take = (login: string, html: string) => kept.take(login, html, gone);
   return { kept, take, pass: (ms: number) => (now += ms) };
 }
+
+describe('holdsSigned', () => {
+  it('finds an address GitHub signed wherever a post’s HTML has one, and no other address', () => {
+    const signed = signedAt('a.b.c');
+    const signing = [
+      shown(signed),
+      `<p>From ${signed}, copied</p>`,
+      `<img alt="${signed}" src="${LASTING}">`,
+      `<a title='${signed.replace('?', '?x=1&amp;')}'>x</a>`,
+      '<img src="https://raw.githubusercontent.com/rozed-dev/e2e/main/a.png?token=ABC">',
+      '<p>https://github-production-user-asset-6210df.s3.amazonaws.com/1/a.png?X-Amz-Date=1&amp;X-Amz-Signature=ab</p>',
+    ];
+    expect(signing.filter((html) => !holdsSigned(html))).toEqual([]);
+    const others = [
+      shown(LASTING),
+      '<p>Pass <code>?token=abc</code> to https://github.com/rozed-dev/e2e</p>',
+      '<a href="https://example.com/?token=abc">example</a>',
+      '<a href="https://github.com/rozed-dev/e2e?tab=token">e2e</a>',
+    ];
+    expect(others.filter((html) => holdsSigned(html))).toEqual([]);
+  });
+});
 
 describe('Signatures', () => {
   it('puts each attachment’s lasting address in a post’s HTML, and keeps the signed one', () => {

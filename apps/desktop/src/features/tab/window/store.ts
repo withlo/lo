@@ -14,6 +14,7 @@ import {
   type Tab,
   type Tabs,
 } from '../contract.ts';
+import { takePlaces } from './places.ts';
 import { forgetClosed, switching } from './switched.ts';
 
 export interface TabsState {
@@ -21,13 +22,16 @@ export interface TabsState {
   readonly tabs: readonly Tab[];
   /** The tab on screen: undefined only until main first says. */
   readonly active: string | undefined;
+  /** There's a closed tab to reopen. */
+  readonly closed?: true | undefined;
 }
 
 export const tabsStore = createStore<TabsState>()(() => ({ tabs: [], active: undefined }));
 
-/** Shows the tabs main sent. */
-export function showTabs({ tabs, active }: Tabs): void {
-  tabsStore.setState({ tabs, active }, true);
+/** Shows the tabs main sent, each view new to the window from where main has the reader in it. */
+export function showTabs({ tabs, active, closed, places = {} }: Tabs): void {
+  takePlaces(tabs, places);
+  tabsStore.setState(closed === undefined ? { tabs, active } : { tabs, active, closed }, true);
 }
 
 /** The tab on screen in `state`, as main sent it. */

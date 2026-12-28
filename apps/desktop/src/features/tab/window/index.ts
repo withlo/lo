@@ -58,9 +58,10 @@ import {
   toggleRight,
   viewsOf,
 } from './panels.ts';
+import { keepPlaces } from './places.ts';
 import { PullRequestTab } from './PullRequestTab.tsx';
 import { refresh, refreshable, refreshingStore } from './refresh.ts';
-import { activeTab, kinds, middleShown, viewsShown } from './shared.ts';
+import { activeTab, kinds, middleShown, openOnGithub, viewsShown } from './shared.ts';
 import { pullsStore, showFiles, showLocal, showPull, showTabs, tabsStore } from './store.ts';
 
 declare global {
@@ -223,15 +224,9 @@ async function copyLink(): Promise<void> {
 }
 
 /** Opens the pull request on screen on GitHub, and says so if that failed. */
-async function openOnGithub(): Promise<void> {
+async function openThere(): Promise<void> {
   const url = linkOnScreen();
-  if (url === '') return;
-  try {
-    await main().openExternal({ url });
-  } catch (error) {
-    console.error("Lo couldn't open the pull request on GitHub:", error);
-    fail('Couldn’t open GitHub’s page', saidBy(error));
-  }
+  if (url !== '') await openOnGithub(url);
 }
 
 /** The banner row's button `kind`, "+1" or Dismiss, on the banner the tab on screen shows. */
@@ -352,7 +347,7 @@ export default {
     },
     nextView: { run: () => stepMiddle(1), enabled: middleSteps },
     previousView: { run: () => stepMiddle(-1), enabled: middleSteps },
-    openOnGithub: { run: openOnGithub, enabled: linkable },
+    openOnGithub: { run: openThere, enabled: linkable },
     copyLink: { run: copyLink, enabled: linkable },
     refresh: { run: refresh, enabled: refreshable },
     showLocalCopy: { run: showLocalCopy, enabled: localShowable },
@@ -381,6 +376,10 @@ export default {
       enabled: closable,
       listed: notRecent,
     },
+    reopen: {
+      run: () => main().reopen(),
+      enabled: () => tabsStore.getState().closed ?? 'No closed tabs',
+    },
   }),
   views: [
     defineView(kinds, {
@@ -408,13 +407,22 @@ export default {
     const laidOut = loadLayout()
       .catch((error: unknown) => console.error("Lo couldn't read the window's layout:", error))
       .finally(keepLayout);
-    // Subscribed first, so no change between the two is missed.
-    tabs.subscribe('tabs', (value) => void laidOut.then(() => showTabs(value)));
+    // Subscribed first, so no change is missed between main giving the tabs and the window having
+    // them. One before that is in what main gives, which alone says where the reader was in each.
+    let given = false;
+    tabs.subscribe('tabs', (value) => {
+      if (given) void laidOut.then(() => showTabs(value));
+    });
     tabs.subscribe('pull', showPull);
     tabs.subscribe('accounts', takeAccounts);
     tabs.subscribe('files', showFiles);
     tabs.subscribe('local', showLocal);
     tabsStore.subscribe(catchUp);
+    keepPlaces((id, part, place) => {
+      tabs
+        .keepPlace({ id, part, place })
+        .catch((error: unknown) => console.error("Lo couldn't keep a tab's place:", error));
+    });
     keepPanelFocus();
     // The app menu's checks, and what it dims, follow the tabs and their panels however they move:
     // as the layout changes, and as the row's width puts a panel away or brings it back, but not at
@@ -441,10 +449,14 @@ export default {
     tabs
       .list()
       .then(async (value) => {
+        given = true;
         await laidOut;
         showTabs(value);
       })
-      .catch((error: unknown) => console.error("Lo couldn't list its tabs:", error));
+      .catch((error: unknown) => {
+        given = true;
+        console.error("Lo couldn't list its tabs:", error);
+      });
     // The smoke test records places of its own in the history, to walk them by key.
     client(app)
       .info()

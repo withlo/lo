@@ -495,6 +495,35 @@ test('a status says where an open pull request sits once Lo knows, and again as 
   expect(said()).toBeNull();
 });
 
+test('where a pull request sits is worked out only while its view is on screen', async () => {
+  let front = 't1';
+  const seen: (boolean | undefined)[] = [];
+  const known: Placing['known'] = (_poller, _pull, _facts, on) => {
+    seen.push(on);
+    return undefined;
+  };
+  const tab = reads({
+    known,
+    get onScreen() {
+      return front;
+    },
+  });
+  tab.followed.follow('t1');
+  await settled();
+  expect(new Set(seen)).toEqual(new Set([true]));
+  // Another tab is shown. This one is pushed to, and GitHub can't be reached for a while.
+  front = 't2';
+  seen.length = 0;
+  tab.setView(info({ latest: 'f'.repeat(40) }));
+  tab.followed.follow('t1');
+  tab.fake.offline('getaddrinfo ENOTFOUND api.github.com');
+  tab.fake.offline(undefined);
+  expect(seen).toEqual([false, false, false]);
+  front = 't1';
+  tab.followed.shown('t1');
+  expect(seen.at(-1)).toBe(true);
+});
+
 /** `facts` under the rules of main, which has a merge queue. */
 function ontoQueue(facts: MergeFacts): MergeFacts {
   return {
