@@ -821,6 +821,22 @@ function boxesOf(view: string): Map<string, Box> {
   return own;
 }
 
+/**
+ * The commit the older side's lines at `place` are of where the reader has box `box`, on code block
+ * `home` or in the diff, as main keeps its draft by: nothing on the newer side, or while it isn't
+ * known.
+ */
+function writtenFrom(
+  box: Box,
+  place: DraftPlaceRow,
+  home: DraftHomeRow | null,
+): { start?: string } {
+  if (!onOldLines(place)) return {};
+  const onBlock = home?.commit === place.commit ? home.start : undefined;
+  const start = onBlock ?? box.numberedFrom?.() ?? undefined;
+  return start === undefined ? {} : { start };
+}
+
 /** Has main keep `text` as `box`'s draft at `place`, of the account it's written as. */
 function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow | null): void {
   const { view, login } = box;
@@ -828,7 +844,7 @@ function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow |
   // What leaves a place its box moved from says nothing of its text.
   const settle = placeKey(place) === box.key ? box.asksSave() : undefined;
   const saved = main()
-    .draft({ id: view, as: login, place, text, home })
+    .draft({ id: view, as: login, place, text, home, ...writtenFrom(box, place, home) })
     .then(
       () => {
         settle?.(true);
@@ -863,6 +879,8 @@ function isGone(box: Box): boolean {
 interface Unsaved extends Discarded {
   /** The account that wrote it. */
   readonly login: string;
+  /** What its lines on the older side are of, as {@link writtenFrom} has it. */
+  readonly start?: string;
 }
 
 /**
@@ -886,7 +904,8 @@ function keepUnsaved(box: Box, login: string): void {
   const own = unsaved.get(pullKey(pull)) ?? new Map<string, Unsaved>();
   unsaved.set(pullKey(pull), own);
   const key = `${login.toLowerCase()} ${placeKey(place)}`;
-  own.set(key, { view, login, place, home, primary, text, where });
+  const from = writtenFrom(box, place, homeRow(home));
+  own.set(key, { view, login, place, home, primary, text, where, ...from });
   // Switched back, or open again, already.
   for (const open of views.keys()) {
     if (!takeUnsaved(open)) continue;
@@ -927,9 +946,9 @@ function saveAgainSoon(): void {
 function saveUnsaved(): void {
   for (const [pull, own] of unsaved) {
     for (const [key, each] of own) {
-      const { view, login, place, text, home } = each;
+      const { view, login, place, text, home, start } = each;
       main()
-        .draft({ id: view, as: login, place, text, home: homeRow(home) })
+        .draft({ id: view, as: login, place, text, home: homeRow(home), start })
         .then(
           () => {
             if (own.get(key) === each) own.delete(key);
@@ -1997,6 +2016,8 @@ function takeMoved(
   box.key = key;
   own.set(key, box);
   box.set({ place: to, ...(home ? { where: whereOf(view, home, to) } : {}) });
+  // Its lines are as main numbers them now, whichever the diff it's in shows.
+  box.numberedFrom = undefined;
   // What the other had asked main to save there would be over it.
   if (typed || there?.unsaved) save(box, to, text, home);
   if (there) {
@@ -2014,6 +2035,7 @@ function takeMoved(
   // The one it's in stays on screen, taking no input, until the one drawn anew takes its place.
   if (!diff) return again;
   const at = boxAt(diff.drawn(), screenFor(view, diff, false), to)?.at;
+  box.numberedFrom = () => diff.drawn().start;
   if (at && 'side' in at && composer.move(at)) return again;
   box.composer = undefined;
   box.drawnIn = undefined;

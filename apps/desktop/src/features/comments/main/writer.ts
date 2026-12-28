@@ -491,7 +491,8 @@ export class Writer {
   /**
    * Keeps `text` as the draft at `place` on view `id` of the account that wrote it, `as`, as typed:
    * blank removes it. `home`, when it's given, is the overview's code block its box was written on,
-   * or none. Refused where another view has written it since this one closed: what's there is newer.
+   * or none, and `start` the commit its lines on the older side are of, as they were on screen.
+   * Refused where another view has written it since this one closed: what's there is newer.
    */
   save(
     id: string,
@@ -499,16 +500,23 @@ export class Writer {
     place: DraftPlaceRow,
     text: string,
     home?: DraftHomeRow | null,
+    start?: string,
   ): void {
     const { login, pull } = this.#writes(id, as, place);
     const key = this.#key({ login, pull }, place);
     // What's typed after it didn't post says nothing more of it. Whether one Lo can't tell of
     // posted still stands.
     if (this.#sending.get(key) === 'notPosted') this.#sending.delete(key);
-    const old = this.#oldSide(id, place);
+    const now = this.#oldSide(id, place);
+    // Written as the diff was before it came to start elsewhere: it goes to its line in this one.
+    const before = now?.at != null && start !== undefined && start !== now.at;
+    const old = before ? { at: start, base: null } : now;
     if (this.#options.drafts.save(login, pull, place, text, home, old)) {
       this.#changed({ login, pull });
     }
+    if (!before) return;
+    this.#shown.delete(id);
+    void this.headShown(id);
   }
 
   /** What the lines of a comment at `place` on the old side are numbered in, as view `id` shows it. */

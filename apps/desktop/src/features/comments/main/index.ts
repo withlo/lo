@@ -122,8 +122,8 @@ export default defineFeature(contract, {
     reread({ id }) {
       reads?.reread(id);
     },
-    draft({ id, as, place, text, home }) {
-      started(writer).save(id, as, place, text, home);
+    draft({ id, as, place, text, home, start }) {
+      started(writer).save(id, as, place, text, home, start);
     },
     discard({ id, as, place }) {
       started(writer).discard(id, as, place);

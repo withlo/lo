@@ -863,6 +863,19 @@ describe('sending', () => {
       expect(last()).toEqual([]);
     });
 
+    test('first saved once the diff has come to start elsewhere, it goes from the line it was written on', async () => {
+      const fake = poller([{ review: 'PRR_1', comment: 'C_1' }]);
+      fake.shown.base = STARTS[1];
+      const { drawn, made, last } = based(fake);
+      drawn.from = STARTS[1];
+      await made.headShown('t1');
+      made.save('t1', 'rozed-bot', removed, 'Why?', null, STARTS[0]);
+      await vi.waitFor(() => expect(last()).toMatchObject([{ place: at(7), text: 'Why?' }]));
+      made.save('t1', 'rozed-bot', removed, 'And why?', null, STARTS[0]);
+      expect(await made.send('t1', removed, 'And why?', 'review')).toMatchObject({ kind: 'sent' });
+      expect(fake.sent).toMatchObject([{ variables: { threads: [{ line: 7, side: 'LEFT' }] } }]);
+    });
+
     test('it goes by the base branch’s commit the view last heard, which the details may be behind', async () => {
       const fake = poller([{ review: 'PRR_1', comment: 'C_1' }]);
       const { drawn, made } = based(fake, fresh(), { view: { base: STARTS[1] } });

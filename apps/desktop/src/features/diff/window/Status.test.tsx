@@ -56,6 +56,7 @@ function snapshotOf(
           comparison: null,
           compareFrom: START,
           start: null,
+          first: null,
           from,
           entries: [],
           partial: false,

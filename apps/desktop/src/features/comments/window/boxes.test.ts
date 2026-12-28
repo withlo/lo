@@ -1420,6 +1420,20 @@ describe('drafts', () => {
       expect(boxIn(drawn[0]!)).toBe(box);
     });
 
+    test('one saved says which start its line is of, as the diff it was typed in has it', async () => {
+      const { first, box } = await onOldFive('Why?');
+      box.saveNow();
+      expect(asked('comments.draft')).toMatchObject([{ place: onOldLine(5), start: START }]);
+      // Main has it on its line in the next diff, which isn't drawn yet.
+      diff.current = undefined;
+      says('Why?');
+      first.composer.replace(0, 4, 'Why was it?');
+      box.saveNow();
+      const last = asked('comments.draft').at(-1);
+      expect(last).toMatchObject({ place: onOldLine(7), text: 'Why was it?' });
+      expect(last).not.toHaveProperty('start');
+    });
+
     test('one that went after another, by the repository’s new name, leaves that one as it is', async () => {
       const { first, box } = await onOldFive('Why?');
       first.composer.move = () => true;

@@ -641,9 +641,11 @@ export const contract = defineContract('comments', {
      * Keeps `text` as the draft of the comment box at `place` on view `id`'s pull request, for the
      * account that wrote it, `as`, which the view acts as, or did: blank text removes it. `home`,
      * when it's given, is the code block the box was written on, or none; otherwise the draft keeps
-     * the one it has. A view whose tab has closed keeps it too: what was typed last can come as the
-     * tab goes, unless another view has written it since. Fails as `missing` for no such view, and as
-     * `refused` for that, or for an account it never acted as.
+     * the one it has. `start` is the commit its lines on the older side are of, as the reader had
+     * them on screen: the diff may have come to start elsewhere since. A view whose tab has closed
+     * keeps it too: what was typed last can come as the tab goes, unless another view has written it
+     * since. Fails as `missing` for no such view, and as `refused` for that, or for an account it
+     * never acted as.
      */
     draft: {
       input: z.strictObject({
@@ -652,6 +654,7 @@ export const contract = defineContract('comments', {
         place: draftPlace,
         text: z.string().max(BODY_LIMIT),
         home: draftHome.nullable().optional(),
+        start: oid.optional(),
       }),
       reply: reply<void>(),
     },
