@@ -833,6 +833,39 @@ describe('at the press', () => {
     }
   });
 
+  it('waits for its stack as read since the press, or read at all when it wasn’t known', async () => {
+    vi.useFakeTimers();
+    try {
+      const reads: [change: Partial<Forest>, sent: number][][] = [
+        [
+          [{ listedAt: NOW - 600_000 }, 0],
+          // Sent before the press, it says nothing of what changed since.
+          [{ listedAt: NOW - 1 }, 0],
+          [{ listedAt: NOW }, 1],
+        ],
+        [
+          [{ covers: () => false }, 0],
+          [{ listedAt: NOW - 1 }, 1],
+        ],
+      ];
+      for (const steps of reads) {
+        const run = setup({ listWait: 60_000 });
+        const { forest } = run;
+        const plan = planOf(await run.merging.plan(ID, SQUASH));
+        let confirming: Promise<unknown> | undefined;
+        for (const [change, sent] of steps) {
+          run.set.forest({ ...forest, ...change });
+          confirming ??= run.merging.confirm(plan.key);
+          await vi.advanceTimersByTimeAsync(1000);
+          expect(run.sent).toHaveLength(sent);
+        }
+        expect(await confirming).toEqual({ kind: 'sent' });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('refuses until Lo knows where the pull request sits, and above a chain’s bottom layer', async () => {
     const unread = setup({ forest: undefined });
     expect(await unread.merging.plan(ID, SQUASH)).toEqual({
