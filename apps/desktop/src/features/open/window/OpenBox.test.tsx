@@ -11,6 +11,7 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
   type MockInstance,
 } from 'vitest';
@@ -76,12 +77,13 @@ async function settle(): Promise<void> {
   });
 }
 
-/** The box, open on `text`, as the window draws it. */
+/** The box, open on `text`, as the window draws it, until the test ends. */
 async function render(text: string): Promise<HTMLInputElement> {
   const page = document.createElement('div');
   page.id = 'root';
   document.body.append(page);
   const root = createRoot(page);
+  onTestFinished(() => act(() => root.unmount()));
   act(() => root.render(<OpenBox />));
   act(() => openBox(text));
   await settle();
@@ -186,7 +188,7 @@ describe('the open box’s rows', () => {
     const lacks = { kind: 'blocked', owner: 'rozed-dev', repo: 'e2e', number: 8 } as const;
     answers['open.look'] = (): Preview => ({ ...lacks, why: { kind: 'missing' } });
     await render('e2e#8');
-    expect(rows()).toEqual(['e2e #8e2e has no #8']);
+    expect(rows()).toEqual(['e2e has no #8']);
     expect(document.querySelector('[role="alert"]')).toBeNull();
   });
 

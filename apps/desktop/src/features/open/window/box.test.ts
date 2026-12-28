@@ -120,8 +120,8 @@ function frame(): void {
 }
 
 /** Has #80 opened lately, unless a test says others were. */
-function lately(...rows: RecentPull[]): void {
-  recentStore.setState({ rows, query: '', chosen: undefined });
+function lately(...pulls: RecentPull[]): void {
+  recentStore.setState({ rows: pulls, query: '', chosen: undefined });
 }
 
 beforeEach(() => {
@@ -156,7 +156,7 @@ async function pauseAfter(text: string): Promise<void> {
 }
 
 /** Changes the text to `text` as an input's own event of `inputType` says it was. */
-function input(text: string, inputType: string, data: string | null = null): void {
+function changeTo(text: string, inputType: string, data: string | null = null): void {
   typeText(text, new InputEvent('input', { inputType, data }));
 }
 
@@ -445,12 +445,18 @@ describe('the open box', () => {
   });
 
   it('looks a link up again on ⏎ when its account’s sign-in couldn’t be read', async () => {
-    const unreadable = refused({
-      kind: 'refused',
-      cause: { kind: 'unreadable', login: 'rozed-bot' },
-      links: [],
-      openAnyway: false,
-    });
+    const unreadable: Preview = {
+      kind: 'blocked',
+      owner: 'rozed-dev',
+      repo: 'e2e',
+      number: 78,
+      why: {
+        kind: 'refused',
+        cause: { kind: 'unreadable', login: 'rozed-bot' },
+        links: [],
+        openAnyway: false,
+      },
+    };
     const looks: Preview[] = [unreadable, pull];
     answering({ 'open.look': () => looks.shift() });
     openBox(E2E);
@@ -502,7 +508,7 @@ describe('text pasted in the open box', () => {
     lately(recent(80, 'Retry'));
     openBox();
     await settle();
-    input('retry', 'insertFromPaste');
+    changeTo('retry', 'insertFromPaste');
     vi.advanceTimersByTime(LOOK_AFTER);
     await settle();
     expect(asked('open.search')).toEqual([]);
@@ -526,21 +532,21 @@ describe('text pasted in the open box', () => {
       await settle();
       return asked('open.search');
     };
-    input('hunter2', 'insertFromPaste');
-    input('hunter2 s', 'insertText', 's');
-    input('hunter2', 'deleteContentBackward');
+    changeTo('hunter2', 'insertFromPaste');
+    changeTo('hunter2 s', 'insertText', 's');
+    changeTo('hunter2', 'deleteContentBackward');
     expect(await pause()).toEqual([]);
-    input('hunter', 'historyUndo');
+    changeTo('hunter', 'historyUndo');
     expect(await pause()).toEqual([]);
-    input('dropped words', 'insertFromDrop');
+    changeTo('dropped words', 'insertFromDrop');
     expect(await pause()).toEqual([]);
     // Emptied, or typed over, there's nothing left of it.
-    input('', 'deleteContentBackward');
-    input('ret', 'insertText', 'ret');
+    changeTo('', 'deleteContentBackward');
+    changeTo('ret', 'insertText', 'ret');
     expect(await pause()).toEqual([{ text: 'ret' }]);
-    input('hunter2', 'insertFromPaste');
-    input('r', 'insertText', 'r');
-    input('re', 'insertText', 'e');
+    changeTo('hunter2', 'insertFromPaste');
+    changeTo('r', 'insertText', 'r');
+    changeTo('re', 'insertText', 'e');
     expect(await pause()).toEqual([{ text: 'ret' }, { text: 're' }]);
   });
 

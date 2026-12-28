@@ -252,7 +252,8 @@ function RowView({
   return (
     <>
       <StateIcon state={pull.state} />
-      {name}
+      {/* What says a repository has no such number names both. */}
+      {blocked?.why.kind !== 'missing' && name}
       {blocked ? (
         <span className="min-w-0 truncate text-fg-muted">
           {blockedLine(blocked.why, repo, pull.number)}

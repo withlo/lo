@@ -6,6 +6,7 @@ import { MemoryPollCache } from '@lo/testing';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { AccountState, OpenedPull } from '../../accounts/service.ts';
+import type { Tabs } from '../../tab/contract.ts';
 import type { RecentPull } from '../contract.ts';
 import {
   CHANGES_WITHIN,
@@ -71,6 +72,33 @@ describe('the pull requests opened lately', () => {
   });
 });
 
+/** The window's tabs, as they're said to have changed. */
+const OPEN: Tabs = { tabs: [{ id: 'recent', kind: 'recent' }], active: 'recent' };
+
+/** Follows `lately`, each of whose changes a test says by what changed. */
+function following(lately: OpenedPull[], acting: Record<string, readonly string[]> = {}) {
+  const { github, tabs } = listing(lately, acting);
+  const sent: RecentPull[][] = [];
+  const stopped: string[] = [];
+  const heard = new Map<string, () => void>();
+  const hear = (what: string) => (listener: () => void) => {
+    heard.set(what, listener);
+    return () => void stopped.push(what);
+  };
+  const stop = followRecent({
+    github: { ...github, onRecent: hear('recent'), onChange: hear('accounts') },
+    tabs: { ...tabs, onTabs: (listener) => hear('tabs')(() => listener(OPEN)) },
+    send: (pulls) => sent.push(pulls),
+    log,
+  });
+  /** Says each of `what` changed, and lets the wait for more pass. */
+  const change = async (...what: string[]): Promise<void> => {
+    for (const each of what) heard.get(each)?.();
+    await vi.advanceTimersByTimeAsync(CHANGES_WITHIN);
+  };
+  return { sent, stopped, stop, change };
+}
+
 describe('following the pull requests opened lately', () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -78,30 +106,6 @@ describe('following the pull requests opened lately', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
-
-  /** Follows `lately`, each of whose changes a test says by what changed. */
-  function following(lately: OpenedPull[], acting: Record<string, readonly string[]> = {}) {
-    const { github, tabs } = listing(lately, acting);
-    const sent: RecentPull[][] = [];
-    const stopped: string[] = [];
-    const heard = new Map<string, () => void>();
-    const hear = (what: string) => (listener: () => void) => {
-      heard.set(what, listener);
-      return () => void stopped.push(what);
-    };
-    const stop = followRecent({
-      github: { ...github, onRecent: hear('recent'), onChange: hear('accounts') },
-      tabs: { ...tabs, onTabs: hear('tabs') },
-      send: (pulls) => sent.push(pulls),
-      log,
-    });
-    /** Says each of `what` changed, and lets the wait for more pass. */
-    const change = async (...what: string[]): Promise<void> => {
-      for (const each of what) heard.get(each)?.();
-      await vi.advanceTimersByTimeAsync(CHANGES_WITHIN);
-    };
-    return { sent, stopped, stop, change };
-  }
 
   it('sends them once for what changes together, and nothing for what changes none', async () => {
     const lately = [opened('e2e', 3)];
@@ -172,10 +176,12 @@ function githubOf(accounts: Readonly<Record<string, () => Response>>, lately: Op
       });
       onTestFinished(() => poller.stop());
       const readOnce = poller.readOnce.bind(poller);
-      vi.spyOn(poller, 'readOnce').mockImplementation((request, signal, priority) => {
-        queued.push(`${login} ${priority ?? 'foreground'}`);
-        return readOnce(request, signal, priority);
-      });
+      vi.spyOn(poller, 'readOnce').mockImplementation(
+        (request, signal, priority = 'foreground') => {
+          queued.push(`${login} ${typeof priority === 'function' ? priority() : priority}`);
+          return readOnce(request, signal, priority);
+        },
+      );
       return [login, poller] as const;
     }),
   );
