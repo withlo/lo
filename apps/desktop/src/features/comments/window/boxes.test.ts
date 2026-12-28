@@ -734,6 +734,21 @@ describe('opening a box', () => {
     expect(box.state.text).toBe('Mine');
   });
 
+  test('`c` on a removed line of a stack’s layer is on that line once the diff shows the layers below it too', async () => {
+    const { drawn, shown } = fakeDiff();
+    // Line 12 is removed since the pull request's start, and unchanged since the layer below.
+    answers['comments.commentable'] = () => ({
+      kind: 'diff',
+      hunks: [{ old: 9, new: 9, kinds: shown.compareFrom === null ? '  -+ ' : ' +  ' }],
+    });
+    shown.compareFrom = OLDER;
+    await comment(tab(), atLine(13), 'review');
+    shut(drawn[0]!, false);
+    shown.compareFrom = null;
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'old', line: 12 } }, 'review');
+    expect(boxIn(drawn.at(-1)!).state.place).toEqual(onOldLine(12));
+  });
+
   test('`v` then `c` opens it under the range’s last line; `c` on a header, on the file', async () => {
     const { drawn } = fakeDiff();
     await comment(
