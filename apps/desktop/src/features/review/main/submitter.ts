@@ -436,8 +436,9 @@ export class Submitter {
    * Submits your review of view `id`'s pull request at `on`, the revision that was on screen, with
    * `event` and the summary `body`, in its turn among the writes to it, though the view's tab closes
    * before then. Refused where it would submit pending comments the dialog hadn't `shown`, unless you
-   * wrote them here since, or replace a summary kept that it hadn't got yet (`known`). Never while one is sent, while Lo looks whether one whose answer was lost
-   * was submitted, or once Lo can't tell: only a look that finds it wasn't lets it go.
+   * wrote them here since, or replace a summary kept that it hadn't got yet (`known`). Never while
+   * one is sent, while Lo looks whether one whose answer was lost was submitted, or once Lo can't
+   * tell: only a look that finds it wasn't lets it go.
    */
   async submit(
     id: string,
@@ -468,12 +469,12 @@ export class Submitter {
     this.#press(target, { event, on: at, pending: undefined });
     this.#settled(target, 'sending', null);
     // Its tab may close before its turn comes, and the poller lets go of the pull request then.
-    const known = this.#pullOf(target);
+    const identity = this.#pullOf(target);
     // Said once its turn comes.
-    known.catch(() => undefined);
+    identity.catch(() => undefined);
     try {
       return await this.#options.reviews.inTurn(id, async (turn) => {
-        const { id: node, head, author } = await this.#pullOf(target, known);
+        const { id: node, head, author } = await this.#pullOf(target, identity);
         const own = sameLogin(author, login);
         const review = yourReview(node, turn.review ?? { kind: 'unknown', why: 'not read' });
         const planned = review.submit(event, body, own, at, head);
