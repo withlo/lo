@@ -111,6 +111,11 @@ describe('a layer whose others can’t be found', () => {
     expect(stepFrom(loneWith(failed), 90, -1)).toEqual({ why: text });
   });
 
+  it('says some may not be shown where Lo couldn’t read all around it, whatever names a stack', () => {
+    const text = 'Some pull requests in this stack may not be shown';
+    expect(stepFrom(loneWith([{ kind: 'busy', text }]), 90, 1)).toEqual({ why: text });
+  });
+
   it('says they weren’t found where the search stopped short', () => {
     const limited = loneWith([{ kind: 'limited', searched: 300 }]);
     expect(stepFrom(limited, 90, 1, true)).toEqual({ why: 'The other layers weren’t found' });

@@ -115,10 +115,10 @@ export function pressShown(
   const method = shownMethod(state, chosen, asked) ?? null;
   const offer = offerIn(state.offers[asked]);
   if (offer) {
-    const { login, kind, base, named, together } = offer;
-    return { login, kind, method, base, head: offer.head, named, together };
+    const { login, kind, base, named, together, commits } = offer;
+    return { login, kind, method, base, head: offer.head, named, together, commits };
   }
-  const { blockers, unchecked, partial, afterPush, queue } = state;
+  const { blockers, unchecked, partial, afterPush, queue, commits } = state;
   return {
     login: who.login,
     kind: kindOf(state, asked),
@@ -127,6 +127,7 @@ export function pressShown(
     head,
     named: asked === 'merge' ? null : { blockers, unchecked, partial, afterPush, queue },
     together: null,
+    commits,
   };
 }
 

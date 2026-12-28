@@ -1,5 +1,5 @@
 // The stacks feature in main: for each pull request's tab, the stack its pull request is in, found
-// among its repository's open pull requests as its account's poller lists them, and sent to the
+// among the open pull requests around it as its account's poller lists them, and sent to the
 // window each time it changes, and kept with the tab, so a link to any of its layers shows that tab;
 // and where the layer on screen's diff starts: with the layer below it, set before the diff is
 // drawn, or offered once it is. Only the tab on screen reads its layers' state. A run of layers the
@@ -61,7 +61,6 @@ function tabsOf(service: TabService): FinderTab[] {
           local.from?.commit === compareFrom &&
           local.from?.missing === true,
         start: info.start,
-        below: info.below,
         run: info.run !== undefined,
       },
     ];
@@ -179,7 +178,7 @@ export default defineFeature(contract, {
           if (finder === found) keepLayers(service, state);
         });
       },
-      compareFrom: (id, commit, below) => service.compareFrom(id, commit, below),
+      compareFrom: (id, commit) => service.compareFrom(id, commit),
       ownStart: (id, commit) => service.ownStart(id, commit),
       // Both of the tree's offers are the offer of GitHub stacks, which one setting turns off.
       offers: (notice, repo, numbers) =>
