@@ -3812,6 +3812,16 @@ export type ReviewCommentFragment = { id: string, body: string, state: PullReque
     | { __typename: 'User', login: string }
    | null, commit: { oid: string } | null, originalCommit: { oid: string } | null, pullRequestReview: { id: string } | null };
 
+export type ReviewThreadCursorsQueryVariables = Exact<{
+  owner: string;
+  name: string;
+  number: number;
+  after: string | null | undefined;
+}>;
+
+
+export type ReviewThreadCursorsQuery = { rateLimit: { cost: number, limit: number, remaining: number, used: number, resetAt: string } | null, repository: { pullRequest: { reviewThreads: { totalCount: number, pageInfo: { hasNextPage: boolean, endCursor: string | null }, edges: Array<{ cursor: string } | null> | null } } | null } | null };
+
 export type ReviewThreadsQueryVariables = Exact<{
   owner: string;
   name: string;
@@ -8757,6 +8767,31 @@ export const ReviewThreadCommentsDocument = new TypedDocumentString(`
     id
   }
 }`) as unknown as TypedDocumentString<ReviewThreadCommentsQuery, ReviewThreadCommentsQueryVariables>;
+export const ReviewThreadCursorsDocument = new TypedDocumentString(`
+    query ReviewThreadCursors($owner: String!, $name: String!, $number: Int!, $after: String) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $after) {
+        totalCount
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        edges {
+          cursor
+        }
+      }
+    }
+  }
+}
+    `) as unknown as TypedDocumentString<ReviewThreadCursorsQuery, ReviewThreadCursorsQueryVariables>;
 export const ReviewThreadsDocument = new TypedDocumentString(`
     query ReviewThreads($owner: String!, $name: String!, $number: Int!, $first: Int!, $after: String) {
   rateLimit {
