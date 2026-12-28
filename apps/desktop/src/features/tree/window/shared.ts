@@ -22,7 +22,8 @@ import {
   picked,
   reveal,
   shown,
-  states,
+  stateHere,
+  useStateHere,
   type Held,
 } from './store.ts';
 
@@ -47,12 +48,12 @@ function orderOf(tab: string, state: TreeState | undefined, mode: Mode): readonl
  * bytes in hex.
  */
 export function fileOrder(tab: string): readonly string[] {
-  return orderOf(tab, states.get(tab), settingNow(modeSetting));
+  return orderOf(tab, stateHere(tab), settingNow(modeSetting));
 }
 
 /** {@link fileOrder}, re-rendering when it changes. */
 export function useFileOrder(tab: string): readonly string[] {
-  const state = useTabState(states, tab);
+  const state = useStateHere(tab);
   const mode = useSetting(modeSetting);
   return orderOf(tab, state, mode);
 }
@@ -62,7 +63,7 @@ export function useFileOrder(tab: string): readonly string[] {
  * re-rendering when they are.
  */
 export function useFilesListed(tab: string): boolean {
-  return useTabState(states, tab, (state) => (state?.changes ?? null) !== null);
+  return (useStateHere(tab)?.changes ?? null) !== null;
 }
 
 /** How the panel orders the changed files: the tree's order, or review order. */
@@ -143,7 +144,7 @@ export function pathOf(tab: string, key: string): TreePath {
   if (!key.startsWith('\0#') && !key.startsWith('\0~')) return pathOfKey(key);
   const row = shown.get(tab)?.rows.find((each) => each.key === key);
   if (row !== undefined && row.kind !== 'group') return row.path;
-  const change = states.get(tab)?.changes?.find((each) => keyOf(each.path) === key);
+  const change = stateHere(tab)?.changes?.find((each) => keyOf(each.path) === key);
   return change?.path ?? picked.get(tab).get(key) ?? pathOfKey(key);
 }
 
@@ -162,8 +163,8 @@ export function followFile(tab: string, file: string | undefined): void {
 }
 
 /**
- * Says whether `tab`'s diff holds the view it drew, while the next is on its way: the tree holds
- * the rows it drew, taking no input, until the diff draws the next, and shows its own then.
+ * Says whether `tab`'s diff holds the view it drew, while the next is on its way: the tree goes on
+ * with the files it listed, until the diff draws the next, and lists its own then.
  */
 export function holdTree(tab: string, holding: boolean): void {
   if (diffHeld.get(tab) !== holding) diffHeld.set(tab, holding);

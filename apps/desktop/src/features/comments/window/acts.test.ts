@@ -162,6 +162,7 @@ vi.mock('./boxes.ts', () => ({
   waitsForFile: () => false,
 }));
 vi.mock('../../diff/window/shared.ts', () => ({
+  boxesChanged: () => {},
   writingDiff: () =>
     said.drawn
       ? { claimThread: () => () => {}, openThread: () => true, hasFocus: () => said.diffFocused }

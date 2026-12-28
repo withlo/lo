@@ -978,7 +978,7 @@ function Sentence({ parts }: { parts: readonly Part[] }) {
           case 'label':
             return (
               // With room between two lines of them, where a row that adds many wraps.
-              <span key={at} className="inline-flex py-2 align-middle">
+              <span key={at} className="inline-flex max-w-full py-2 align-middle">
                 <Label color={part.color ?? ''}>{withoutBidi(part.name)}</Label>
               </span>
             );

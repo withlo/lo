@@ -21,6 +21,7 @@ import { registry } from '../../../window/commands/registry.ts';
 import { explain } from '../../../window/explain.ts';
 import { signInAsk, type SignedIn } from '../../accounts/window/shared.ts';
 import {
+  diffDrawn,
   diffStateOf,
   goToThread as goInDiff,
   noMore,
@@ -44,7 +45,7 @@ import { focusedIn, nextFilter, rowKeys, stepRow, threadGroups } from './list.ts
 import { isGoing, threadNamed } from './outbox.ts';
 import { screenOf, threadOf } from './placing.ts';
 import { tell } from './Said.tsx';
-import { held, listed, shownAt } from './threads.ts';
+import { comparedBy, held, listed, shownAt } from './threads.ts';
 
 /** What the panel lists, the same in every tab: the unresolved threads until the reader asks. */
 export const filterStore = createStore<{ readonly filter: PanelFilter }>()(() => ({
@@ -692,12 +693,14 @@ export function canEnter(view: string, id: string): boolean {
  * its lines there. Nothing before it's drawn.
  */
 function onScreenNow(view: string, row: ThreadRow): boolean | undefined {
+  // Drawn in it now, while another is on its way.
+  if (diffDrawn(view) && shownAt(view, row.id) !== undefined) return true;
   const state = diffStateOf(view);
   if (state?.at === null || state?.at === undefined) return undefined;
   const { comparison, compareFrom, start } = state;
   const screen = screenOf(
     { at: state.at, comparison, compareFrom, start, files: [] },
-    held.get(view).threads?.compared ?? null,
+    comparedBy(view, state),
   );
   // A comparison lists only the files that differ in it.
   const inFiles = state.files?.some(

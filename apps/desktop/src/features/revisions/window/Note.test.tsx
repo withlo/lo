@@ -2,12 +2,12 @@
 // The bar over the diff, narrowed: it gives up its key chips, then Compare revisions, then the
 // note's facts after the first, last first, each whole and still heard, so what it compares,
 // "r1 → r2", is never cut. jsdom lays nothing out, so the bar's width is worked out from what it
-// still draws.
+// still draws. It's there for what the next view waits for too, and keeps that however narrow.
 
 import { holdRegistry } from '@lo/ui/commands';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, beforeAll, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { createRegistry } from '../../../window/commands/registry.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
@@ -17,6 +17,7 @@ import { Note } from './Note.tsx';
 import type * as Store from './store.ts';
 
 const NOTE = 'r1 → r2 · across a rebase · the author’s changes only';
+const seen = vi.hoisted(() => ({ note: undefined as string | undefined }));
 
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
@@ -29,7 +30,7 @@ vi.mock('./store.ts', async (original) => ({
 }));
 vi.mock('./model.ts', async (original) => ({
   ...(await original<typeof Model>()),
-  noteOf: () => ({ tone: 'plain', text: NOTE }),
+  noteOf: () => seen.note && { tone: 'plain', text: seen.note },
 }));
 
 const TAB = { id: 't1', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 } as const;
@@ -49,8 +50,22 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+beforeEach(() => {
+  seen.note = NOTE;
+});
+
+/** Draws the bar, which says what the next view `waits` for: what's drawn. */
+function draws(waits?: ReactNode): HTMLElement {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(root);
+  act(() => root.render(<Note tab={TAB} waits={waits} />));
+  return host;
+}
+
 /** The bar, as wide as `room`: what it gave up. */
-function barAt(room: number): HTMLElement {
+function barAt(room: number, waits?: ReactNode): HTMLElement {
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
     configurable: true,
     get(this: HTMLElement) {
@@ -69,12 +84,7 @@ function barAt(room: number): HTMLElement {
     delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
     delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;
   });
-  const host = document.createElement('div');
-  document.body.append(host);
-  const root = createRoot(host);
-  roots.push(root);
-  act(() => root.render(<Note tab={TAB} />));
-  return host.querySelector<HTMLElement>('.give-up')!;
+  return draws(waits).querySelector<HTMLElement>('.give-up')!;
 }
 
 /**
@@ -112,4 +122,14 @@ it('gives up its key chips, then Compare revisions, then the facts after the fir
   expect(note?.firstElementChild?.textContent).toBe('r1 → r2');
   expect(note?.firstElementChild?.hasAttribute('data-gives')).toBe(false);
   expect(barAt(60).getAttribute('data-gave-up')).toBe('keys hint drop1 drop2');
+});
+
+it('says what the next view waits for, though it has nothing else to say, and never gives that up', () => {
+  const waits = <span role="status">r2 waits for your comment</span>;
+  const bar = barAt(60, waits);
+  expect(bar.getAttribute('data-gave-up')).toBe('keys hint drop1 drop2');
+  expect(bar.querySelector('[role="status"]')?.closest('[data-gives]')).toBeNull();
+  seen.note = undefined;
+  expect(draws(waits).textContent).toBe('r2 waits for your comment');
+  expect(draws().childElementCount).toBe(0);
 });

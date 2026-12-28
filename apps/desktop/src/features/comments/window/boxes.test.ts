@@ -74,11 +74,14 @@ import {
   canWrite,
   comment,
   commentOnBlock,
+  crossBoxes,
+  filesWritten,
   focusAgainIn,
   frameWith,
   hasBox,
   homeInBlock,
   keepBoxesOf,
+  keepsDiff,
   keptAway,
   keptCount,
   knowPull,
@@ -104,6 +107,7 @@ import {
   SAVE_AGAIN,
   saveAll,
   sayUnsaid,
+  seekForNext,
   send,
   sendingNow,
   showKeptDrafts,
@@ -245,10 +249,11 @@ const diff = vi.hoisted(() => ({
   listeners: new Set<(view: string) => void>(),
 }));
 vi.mock('../../diff/window/shared.ts', () => ({
+  boxesChanged: () => {},
   writingDiff: () => diff.current,
   diffOnScreen: () => diff.current !== undefined,
   showDiff: (view: string) => diff.shown.push(view),
-  onDiffDrawn(listener: (view: string) => void) {
+  onDiffShown(listener: (view: string) => void) {
     diff.listeners.add(listener);
     return () => diff.listeners.delete(listener);
   },
@@ -384,6 +389,7 @@ function fakeDiff(missing: (at: unknown) => boolean = () => false, since = false
   };
   const writing: WritingDiff = {
     drawn: () => shown,
+    held: false,
     hunks: () => hunks.current,
     awaits: (id) => missing({ file: id }),
     lines: (span) =>
@@ -1991,6 +1997,134 @@ async function drawnAnew(
   expect(asked('comments.numbered')).toEqual([{ id: VIEW, place: onOldLine(5), on }]);
   return { box, now };
 }
+
+/**
+ * What the next diff, ready to take the place of the one on screen, draws: a fake one's, changed.
+ */
+function nextDiff(change: Partial<DrawnDiff>): DrawnDiff {
+  return { ...fakeShown(), ...change };
+}
+
+/** What a fake diff draws, with the one on screen left as it is. */
+function fakeShown(): DrawnDiff {
+  const kept = diff.current;
+  const { shown } = fakeDiff();
+  diff.current = kept;
+  return shown;
+}
+
+describe('as another diff takes the place of the one on screen', () => {
+  test('a box with focus or words, or being sent, waits for its lines, and one with none of them for none', async () => {
+    const { drawn, writing } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    const box = boxIn(drawn[0]!);
+    const same = nextDiff({});
+    const pushed = nextDiff({ at: NEWER });
+    expect(keepsDiff(VIEW, pushed)).toBe(false);
+    box.set({ focused: true });
+    expect(keepsDiff(VIEW, same)).toBe(false);
+    expect(keepsDiff(VIEW, pushed)).toBe(true);
+    expect(filesWritten(VIEW)).toEqual([PATH]);
+    // Read elsewhere, with words in it, it's written still.
+    box.set({ focused: false });
+    drawn[0]!.composer.replace(0, 0, 'Why?');
+    expect(keepsDiff(VIEW, pushed)).toBe(true);
+    // An input method's word half written keeps it, whatever the next has.
+    box.composing = true;
+    expect(keepsDiff(VIEW, same)).toBe(true);
+    box.composed();
+    expect(keepsDiff(VIEW, same)).toBe(false);
+    // Main moves its draft to the push, where its file is the same: it stays in its box, on the
+    // lines it was written on, until the diff of that is drawn.
+    Object.assign(writing, { held: true });
+    const there = { ...onLines(null, 5), commit: NEWER };
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [row(there, 'Why?')],
+      moved: [{ from: onLines(null, 5), to: there }],
+      moves: 1,
+    });
+    expect(box.composer).toBe(drawn[0]!.composer);
+    expect(drawn[0]!.composer.closed).toBeUndefined();
+    expect(box.state.place).toEqual(there);
+    expect(keepsDiff(VIEW, pushed)).toBe(false);
+    // Being sent, it goes on keeping one without them, until it's in.
+    let taken!: (outcome: SendOutcome) => void;
+    answers['comments.send'] = () => new Promise<SendOutcome>((resolve) => (taken = resolve));
+    const sent = send(box, 'review');
+    await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(1));
+    expect(keepsDiff(VIEW, pushed)).toBe(false);
+    expect(keepsDiff(VIEW, nextDiff({ at: OLDER }))).toBe(true);
+    taken({ kind: 'sent', thread: null, landedOn: null, joined: false, pending: true });
+    await sent;
+    expect(keepsDiff(VIEW, nextDiff({ at: OLDER }))).toBe(false);
+  });
+
+  test('one with nothing typed goes to its line in a push that leaves its file as it was', async () => {
+    const { drawn, shown } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
+    const box = boxIn(drawn[0]!);
+    box.set({ focused: true });
+    const blobs = { old: 'c'.repeat(40), new: 'd'.repeat(40) };
+    const files = (change: Partial<typeof blobs>) =>
+      fakeShown().files.map((file) => ({ ...file, blobs: { ...blobs, ...change } }));
+    shown.files = files({});
+    expect(keepsDiff(VIEW, nextDiff({ at: NEWER, files: files({ new: OLDER }) }))).toBe(true);
+    const next = nextDiff({ at: NEWER, files: files({}) });
+    expect(keepsDiff(VIEW, next)).toBe(false);
+    crossBoxes(VIEW, next);
+    expect(box.state.place).toEqual({ ...onLines(null, 5), commit: NEWER });
+    // Main is told nothing: there's nothing in it to keep.
+    expect(asked('comments.draft')).toEqual([]);
+  });
+
+  test('one on the older side waits until main has said where its line is, as the changes start elsewhere', async () => {
+    const { drawn } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'old', line: 5 } }, 'review');
+    const box = boxIn(drawn[0]!);
+    box.set({ focused: true });
+    const next = nextDiff({ start: LAYER });
+    // With nothing typed, main is asked, once, and not by whoever only looks.
+    let say!: (answer: unknown) => void;
+    answers['comments.numbered'] = () => new Promise((resolve) => (say = resolve));
+    expect(keepsDiff(VIEW, next)).toBe(true);
+    expect(asked('comments.numbered')).toEqual([]);
+    seekForNext(VIEW, next);
+    seekForNext(VIEW, next);
+    expect(keepsDiff(VIEW, next)).toBe(true);
+    expect(asked('comments.numbered')).toHaveLength(1);
+    say({ place: onOldLine(7), old: { at: LAYER, base: null } });
+    await vi.waitFor(() => expect(keepsDiff(VIEW, next)).toBe(false));
+    expect(box).toMatchObject({ composer: drawn[0]!.composer, state: { place: onOldLine(7) } });
+    // With words, main moves its draft: until it has, or where the line is gone, it's on that one.
+    drawn[0]!.composer.replace(0, 0, 'Why?');
+    const again = nextDiff({ start: OLDER });
+    seekForNext(VIEW, again);
+    expect(keepsDiff(VIEW, again)).toBe(true);
+    expect(asked('comments.numbered')).toHaveLength(1);
+  });
+
+  test('each box open crosses to it as it was, focused with what’s typed next', async () => {
+    const { drawn, box } = await opened();
+    drawn[0]!.composer.text = box.state.text;
+    box.set({ focused: true });
+    crossBoxes(VIEW, nextDiff({}));
+    // Drawn in the same task, before anything more is typed.
+    const now = fakeDiff();
+    now.shown.at = HEAD;
+    await vi.waitFor(() => expect(now.drawn).toHaveLength(1));
+    expect(now.drawn[0]).toMatchObject({
+      at: { file: 'f0', side: 'new', line: 5 },
+      options: { focus: true, kept: { text: 'Ship it?', editor: 'as it was' } },
+    });
+    expect(box.composer).toBe(now.drawn[0]!.composer);
+    expect(keptAway.get(VIEW)).toEqual([]);
+    // The last one goes a moment later, and takes nothing with it.
+    takenDown(box, drawn[0]!.composer);
+    expect(box.composer).toBe(now.drawn[0]!.composer);
+  });
+});
 
 describe('its tab closing', () => {
   // What the tests before closed has said so, and goes.
@@ -6380,6 +6514,16 @@ describe('acting on a thread', () => {
     // Main's draft of it, until main says it's gone, brings no box back.
     takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [lost] });
     expect(hasBox(VIEW, place)).toBe(false);
+  });
+
+  test('a reply waits for a diff that shows its thread', () => {
+    const { drawn } = withThreads(threadRow('T5', 5));
+    acts.reply(tab(), ON_FIVE);
+    boxIn(drawn[0]!).set({ focused: true });
+    expect(filesWritten(VIEW)).toEqual([PATH]);
+    expect(keepsDiff(VIEW, nextDiff({}))).toBe(false);
+    // Without the file its thread is on, there's nowhere to write it.
+    expect(keepsDiff(VIEW, nextDiff({ files: [] }))).toBe(true);
   });
 
   test('a reply and an edit the diff drawn again has nowhere to open are drafts kept, which say what they are and where their threads are', async () => {

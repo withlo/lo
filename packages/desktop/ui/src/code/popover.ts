@@ -42,6 +42,9 @@ export const AGAIN = 300;
  */
 export const CROSS = 120;
 
+/** The move a popover comes and goes with. */
+const POP = 'move-pop';
+
 /** The gap between a popover and its lines. */
 const GAP = 4;
 
@@ -287,8 +290,11 @@ export interface Popover<At extends PopAt> {
   hover(at: At | undefined): void;
   /** A click on `at`'s mark: pinned there, or closed if it was. Says whether it's pinned now. */
   clicked(at: At): boolean;
-  /** Pins it at `at`, the pane scrolled the least that shows it whole unless not `scroll`ed. */
-  pin(at: At, scroll?: boolean): void;
+  /**
+   * Pins it at `at`, the pane scrolled the least that shows it whole unless not `scroll`ed: just
+   * there where it's `still`, and otherwise with its Pop.
+   */
+  pin(at: At, scroll?: boolean, still?: boolean): void;
   /** Focus into it: on its first comment with `ring`, else on the popover itself. */
   focus(ring?: boolean): void;
   /** Closes it, the comment box in it first; focus in it goes to its line unless not `focus`. */
@@ -354,7 +360,7 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
   constructor(host: PopHost<At>) {
     this.#host = host;
     this.dom = document.createElement('div');
-    this.dom.className = 'lo-threadpop move-pop';
+    this.dom.className = `lo-threadpop ${POP}`;
     this.dom.hidden = true;
     this.dom.tabIndex = -1;
     this.dom.setAttribute(SCOPE_ATTRIBUTE, 'thread');
@@ -511,12 +517,13 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
   /**
    * Pins it at `at`, as a key opens it, unless it's pinned there already: the pane scrolls the
    * least that shows it whole. Not `scroll`ed, as for what opens with no input of the reader's, it
-   * goes where it has room on screen, as a preview does, and nothing on screen moves.
+   * goes where it has room on screen, as a preview does, and nothing on screen moves. `still`, it's
+   * just there, as one that goes on from another view is.
    */
-  pin(at: At, scroll = true): void {
+  pin(at: At, scroll = true, still = false): void {
     if (this.#at?.key === at.key && this.#state === 'pinned') return;
     clearTimeout(this.#rest);
-    this.#open(at, 'pinned', scroll);
+    this.#open(at, 'pinned', scroll, still);
   }
 
   /**
@@ -722,10 +729,10 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
 
   /**
    * Opens it at `at`: placed, and whole, in the frame it's first seen in. Pinned, it's placed as a
-   * key opens it, with the least scroll, unless not `scroll`ed. One open on another line, holding
-   * a comment box, lets the box go first.
+   * key opens it, with the least scroll, unless not `scroll`ed. It comes with its Pop, unless
+   * it's `still`. One open on another line, holding a comment box, lets the box go first.
    */
-  #open(at: At, state: 'preview' | 'pinned', scroll = true): void {
+  #open(at: At, state: 'preview' | 'pinned', scroll = true, still = false): void {
     const lines = this.#host.lines(at);
     if (!lines || !this.#host.render(at)) return;
     if (this.#state !== 'closed' && this.#at && this.#at.key !== at.key) {
@@ -766,7 +773,13 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
       // its first shown. Moved, it comes anew where it's going, with no fade from where it was.
       this.dom.hidden = true;
       void getComputedStyle(this.dom).display;
+      this.dom.classList.toggle(POP, !still);
       this.dom.hidden = false;
+      if (still) {
+        // Its first style is the one it stays in: with its Pop back, for as it closes, none runs.
+        void getComputedStyle(this.dom).opacity;
+        this.dom.classList.add(POP);
+      }
     }
     this.dom.style.visibility = '';
     this.#host.shown(at);
@@ -1024,8 +1037,8 @@ class SharedHandle<At extends PopAt> implements Popover<At> {
     return this.#shared.pop.clicked(this.#own(at));
   }
 
-  pin(at: At, scroll = true): void {
-    this.#shared.pop.pin(this.#own(at), scroll);
+  pin(at: At, scroll = true, still = false): void {
+    this.#shared.pop.pin(this.#own(at), scroll, still);
   }
 
   focus(ring = true): void {

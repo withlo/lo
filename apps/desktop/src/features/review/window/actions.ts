@@ -40,7 +40,7 @@ import {
   uploadsIn,
 } from '../../comments/window/shared.ts';
 import { saysApproval, yourVerdict } from '../../merge/window/shared.ts';
-import { showRevision as shows } from '../../revisions/window/shared.ts';
+import { headDrawn, showRevision as shows } from '../../revisions/window/shared.ts';
 import {
   activeTab,
   namedIn,
@@ -103,6 +103,7 @@ import {
   setSubmitting,
   submitting,
   takeStanding,
+  type Dialog,
   type Sent,
   type Wrote,
 } from './store.ts';
@@ -397,9 +398,10 @@ function takeKept(view: string, kept: KeptReview): void {
   else if (reviewStore.getState().dialog?.view === view) changeDialog(view, { text });
 }
 
-/** The revision on screen in view `view`, once it's known. */
+/** The revision on screen in view `view`, the one its diff there draws, once it's known. */
 function shownOn(view: string): string | undefined {
-  return (headOnScreen(revisions.get(view)) ?? pullOf(view)?.shown ?? undefined)?.toLowerCase();
+  const said = headOnScreen(revisions.get(view)) ?? pullOf(view)?.shown ?? undefined;
+  return (headDrawn(view) ?? said)?.toLowerCase();
 }
 
 /**
@@ -1109,13 +1111,19 @@ export function heard(submission: Submission): void {
 
 /**
  * Shows revision `head` of view `view`'s pull request, as "Show r3" does, or the newest where there's
- * been another push since. The dialog stays on its own until one is shown, then names that, and says
- * so if it can't be.
+ * been another push since. The dialog stays on its own until one is on screen, then names that, and
+ * says so if it can't be shown. One opened again meanwhile didn't ask, and goes on as it is.
  */
 export function showRevision(view: string, head: string): void {
   changeDialog(view, { unshown: undefined });
+  const asked = reviewStore.getState().dialog?.round;
+  const answer = (change: Partial<Dialog>) => {
+    if (reviewStore.getState().dialog?.round === asked) changeDialog(view, change);
+  };
   shows(view, head).then(
-    (on) => changeDialog(view, { on }),
-    (error: unknown) => changeDialog(view, { unshown: { head, details: messageOf(error) } }),
+    (on) => {
+      if (on !== undefined) answer({ on });
+    },
+    (error: unknown) => answer({ unshown: { head, details: messageOf(error) } }),
   );
 }
