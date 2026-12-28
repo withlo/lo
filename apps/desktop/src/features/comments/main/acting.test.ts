@@ -818,7 +818,7 @@ function follows(made: Writer, ...ids: string[]): GoesWith[] {
 
 describe('what a review pressed goes with, of the changes asked before it', () => {
   const asked = { body: 'Start higher?', pending: true, onlyComment: true };
-  const held = { left: 1, checking: 0, unsent: 0, unconfirmed: 0 };
+  const held = { left: 1, checking: 0, unsent: 0, unconfirmed: 0, deleted: 0, changed: 0 };
   const checked = { ...held, checking: 1 };
   const answered = { ...held, left: 0 };
 
@@ -888,6 +888,16 @@ describe('what a review pressed goes with, of the changes asked before it', () =
     expect(follows(made, MINE)).toEqual([answered]);
   });
 
+  test('is told of a delete of one it shows, asked since, and of no other', async () => {
+    const fake = poller([]);
+    fake.comments.set(MINE, { body: 'Start higher?', state: 'PENDING' });
+    const { made } = writer(fake);
+    const [shows, doesnt] = [follows(made, MINE), follows(made, 'PRRC_9')];
+    await made.remove('t1', THREAD, MINE, asked, page());
+    expect(shows).toEqual([answered, { ...answered, deleted: 1 }]);
+    expect(doesnt).toEqual([answered]);
+  });
+
   test('is a delete an earlier run sent, which Lo looks for as it starts', async () => {
     vi.useFakeTimers();
     const fake = poller([]);
@@ -919,6 +929,16 @@ test('a comment Lo looks for as it’s deleted is back on its card from the firs
     await vi.advanceTimersByTimeAsync(30_000);
     expect(stands()).toEqual([]);
   }
+});
+
+test('a resolve Lo looks for has no comment to have back', async () => {
+  vi.useFakeTimers();
+  const fake = poller([lost()]);
+  fake.threads.now = threadIs(false);
+  const { made, stands } = writer(fake);
+  await made.resolve('t1', THREAD, true, page());
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(stands()).toMatchObject([{ stands: 'checking', back: undefined }]);
 });
 
 test('a delete nobody could tell of has its comment on its card as it’s looked for again, and a resolve has none', async () => {

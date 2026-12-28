@@ -976,17 +976,15 @@ describe('a review that waits for a comment in it', () => {
   });
 
   test.each([
-    ['comes back in its dialog where the comment wasn’t sent', () => undefined, 'APPROVE'],
-    [
-      'stays closed then for a reader who has gone on to something else',
-      () => window.dispatchEvent(new Event('pointerdown')),
-      undefined,
-    ],
-  ])('%s', async (_, does, event) => {
-    const refusal = { kind: 'comments', why: 'unsent', count: 1 } as const;
+    ['comes back in its dialog where the comment wasn’t sent', 'unsent', false, 'APPROVE'],
+    ['stays closed then for a reader who has gone on', 'unsent', true, undefined],
+    ['stays closed where the reader deleted the comment', 'deleted', false, undefined],
+    ['stays closed where they changed it', 'changed', false, undefined],
+  ] as const)('%s', async (_, why, goneOn, event) => {
+    const refusal = { kind: 'comments', why, count: 1 } as const;
     inputsSoFar();
     waits();
-    does();
+    if (goneOn) window.dispatchEvent(new Event('pointerdown'));
     heard(standing(null));
     // Nor is it said to have gone meanwhile.
     expect(submitting.get('v0')).toBe('waiting');
@@ -1355,6 +1353,8 @@ test('a refusal that comes before what main said of the review on its way stays,
   await answered();
   expect(stepNow()).toMatchObject(refused);
   heard(standing('sending'));
+  expect(stepNow()).toMatchObject(refused);
+  heard(standing('waiting'));
   expect(stepNow()).toMatchObject(refused);
   heard(standing(null));
   expect(stepNow()).toMatchObject(refused);

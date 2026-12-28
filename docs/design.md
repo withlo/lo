@@ -1370,9 +1370,10 @@ trust.
   go either, and the dialog comes back with why: "1 comment wasn't sent." The delete of a pending
   comment holds a review the same way, so one you deleted is never published unseen. `Esc` in the
   dialog, opened again meanwhile, or its Cancel, takes the press back; a click outside leaves it
-  waiting. What you write meanwhile goes after it. It has 30 seconds from the answer it waited for,
-  and two minutes in all. Quitting takes it back too, and Lo says so when it next starts. Approve
-  and merge doesn't wait: it approves nothing, and says why.
+  waiting. Deleting or editing a comment in it takes it back too: that goes at once, and the header
+  says "1 comment was deleted." What you write meanwhile goes after it. It has 30 seconds from the
+  answer it waited for, and two minutes in all. Quitting takes it back too, and Lo says so when it
+  next starts. Approve and merge doesn't wait: it approves nothing, and says why.
 - **Shown everywhere.** From the press the review's comments are posted, nothing counts them as
   pending, and the review is in the timeline, with a ring where its time goes while GitHub takes
   more than a moment. What goes with it is what was pending at the press: a comment sent since is on

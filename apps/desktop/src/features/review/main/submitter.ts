@@ -679,9 +679,10 @@ export class Submitter {
    * kept that it hadn't got yet and this view didn't write, or go without a comment pressed to go in
    * it that waits for a file, or one it showed that wasn't sent. While Lo looks for one of those whose
    * answer was lost, it's `waiting`, until {@link Submitter.takeBack}, then has {@link GOES_IN} from
-   * that answer, and {@link WAITS_IN} in all; for a feature that asked for it, it's refused. Never
-   * while one is sent, while Lo looks whether one whose answer was lost was submitted, or once Lo can't
-   * tell: only a look that finds it wasn't lets it go.
+   * that answer, and {@link WAITS_IN} in all; for a feature that asked for it, it's refused. One that
+   * has waited is refused once you delete or edit a comment it showed, which goes then. Never while one
+   * is sent, while Lo looks whether one whose answer was lost was submitted, or once Lo can't tell: only
+   * a look that finds it wasn't lets it go.
    */
   async submit(
     id: string,
@@ -759,14 +760,21 @@ export class Submitter {
       lapsing = this.#after(Math.max(0, end - this.#now()), () => never({ kind: 'late' }));
     };
     goesBy(press.at + GOES_IN);
-    const heard = ({ left, checking, unsent, unconfirmed }: GoesWith): void => {
+    let waited = false;
+    const heard = (now: GoesWith): void => {
+      const { left, checking, unsent, unconfirmed, deleted, changed } = now;
       const missing = unsent > 0 ? 'unsent' : 'unconfirmed';
       if (unsent + unconfirmed > 0) {
         never({ kind: 'comments', why: missing, count: unsent || unconfirmed });
       } else if (checking > 0 && press.asker) {
         never({ kind: 'comments', why: 'checking', count: checking });
+      } else if ((waited || checking > 0) && deleted + changed > 0) {
+        // What's asked of it goes now, not once the review has published it as it was.
+        const why = deleted > 0 ? 'deleted' : 'changed';
+        never({ kind: 'comments', why, count: deleted || changed });
       } else if (checking > 0 && this.#stopped) never(QUITTING);
       else if (checking > 0 && !this.#waiting.has(key)) {
+        waited = true;
         this.#waiting.set(key, never);
         goesBy(press.at + WAITS_IN);
         this.#settled(target, 'waiting', null);

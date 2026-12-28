@@ -158,7 +158,7 @@ interface Setup {
 
 /** How what goes with a review stands once GitHub has answered for all of it, or as `but` says. */
 function answered(but: Partial<GoesWith> = {}): GoesWith {
-  return { left: 0, checking: 0, unsent: 0, unconfirmed: 0, ...but };
+  return { left: 0, checking: 0, unsent: 0, unconfirmed: 0, deleted: 0, changed: 0, ...but };
 }
 
 /** One comment of a review whose answer was lost, and that Lo looks for. */
@@ -1276,6 +1276,11 @@ describe('a review of a comment whose answer was lost', () => {
     ['wasn’t sent', { unsent: 1 }, { why: 'unsent', count: 1 }],
     ['can’t be told of', { unconfirmed: 2 }, { why: 'unconfirmed', count: 2 }],
     ['wasn’t sent, though another is looked for', { ...ONE_CHECKED, unsent: 1 }, { why: 'unsent' }],
+    [
+      'wasn’t sent, though others can’t be told of',
+      { unsent: 1, unconfirmed: 2 },
+      { why: 'unsent', count: 1 },
+    ],
   ] as const)('never goes where one %s, then or later', async (_, now, why) => {
     const { made, press, sent, state, stands, summary, pressed, followed } = waiting();
     stands(now);
@@ -1293,6 +1298,36 @@ describe('a review of a comment whose answer was lost', () => {
     });
     await vi.advanceTimersByTimeAsync(130_000);
     expect(sent).toEqual([]);
+  });
+
+  test.each([
+    ['deleted', 'while it waits', { ...ONE_CHECKED, deleted: 1 }, 1],
+    ['changed', 'while it waits', { ...ONE_CHECKED, changed: 2 }, 2],
+    ['deleted', 'once the comment is found, before it has left', { deleted: 1 }, 1],
+  ] as const)('never goes with one the reader %s %s, and says so', async (why, _, now, count) => {
+    const { press, sent, stands, summary } = waiting();
+    if (!('left' in now)) stands();
+    stands(now);
+    await expect(press).resolves.toEqual({
+      kind: 'refused',
+      refusal: { kind: 'comments', why, count },
+    });
+    expect(summary()).toMatchObject({ text: 'Ship it.', sent: null });
+    stands();
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(sent).toEqual([]);
+  });
+
+  test('that never had to wait goes before what’s asked of one it has, but doesn’t come to wait for it', async () => {
+    const answers = [{ review: 'PRR_1' }];
+    for (const waits of [false, true]) {
+      const { press, stands } = waiting({ goesWith: { left: 1 }, answers });
+      stands({ left: 1, deleted: 1 });
+      stands({ ...(waits ? ONE_CHECKED : {}), deleted: 1 });
+      await expect(press).resolves.toMatchObject(
+        waits ? { refusal: { why: 'deleted', count: 1 } } : { kind: 'submitted' },
+      );
+    }
   });
 
   test('is taken back, and never goes, its summary kept', async () => {
@@ -1367,7 +1402,7 @@ describe('a review of a comment whose answer was lost', () => {
     for (const goesWith of [ONE_CHECKED, { left: 1 }]) {
       const { made, press, sent, stands, pressed } = waiting({ goesWith });
       made.stop();
-      stands(ONE_CHECKED);
+      if (!('checking' in goesWith)) stands(ONE_CHECKED);
       await expect(press).resolves.toEqual({ kind: 'refused', refusal: { kind: 'quit' } });
       stands();
       await vi.advanceTimersByTimeAsync(130_000);

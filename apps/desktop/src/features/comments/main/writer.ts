@@ -264,6 +264,9 @@ interface ReviewPressed {
   readonly left: Set<string>;
   unsent: number;
   unconfirmed: number;
+  /** The comments it shows, by their IDs, and what was asked of any since it was pressed. */
+  readonly shown: ReadonlySet<string>;
+  readonly since: Map<string, 'deleted' | 'changed'>;
   readonly heard: (now: GoesWith) => void;
 }
 
@@ -1085,6 +1088,7 @@ export class Writer {
     this.#options.drafts.save(login, pull, place, text);
     this.#sending.set(key, this.#lastWrite.has(pull.key) ? 'waiting' : 'sending');
     this.#changed(target);
+    this.#askedSince(place.comment, 'changed');
     return this.#inTurn(pull.key, () =>
       this.#edit(target, key, place, text, base).catch((error: unknown): ActOutcome => {
         this.#options.log(`editing a comment: ${describe(error)}`);
@@ -1247,8 +1251,9 @@ export class Writer {
   /**
    * Follows what a review of `target`'s pressed now goes with, of what GitHub hasn't answered for: the
    * pending comments shown by `ids` that are on their way, the edits of any, and the deletes of others.
-   * `heard` hears each time that changes, until `stop`; `now` is how it stands as this returns. One
-   * that's shown on its way and isn't any more, as where GitHub refused it just then, wasn't sent.
+   * `heard` hears each time that changes, or one of those shown is deleted or edited, until `stop`;
+   * `now` is how it stands as this returns. One that's shown on its way and isn't any more, as where
+   * GitHub refused it just then, wasn't sent.
    */
   goesWith(
     { login, pull }: Target,
@@ -1257,8 +1262,15 @@ export class Writer {
   ): { readonly now: GoesWith; readonly stop: () => void } {
     const target = { login, pull };
     const shown = new Set(ids);
-    const review: ReviewPressed = { left: new Set(), unsent: 0, unconfirmed: 0, heard };
-    const { left } = review;
+    const left = new Set<string>();
+    const review: ReviewPressed = {
+      left,
+      unsent: 0,
+      unconfirmed: 0,
+      shown,
+      since: new Map(),
+      heard,
+    };
     const sends = new Map([...this.#sends].map(([key, send]) => [sentId(send), key]));
     const made = new Set([...this.#made.values()].map(sentId));
     for (const id of shown) {
@@ -1291,10 +1303,28 @@ export class Writer {
   }
 
   /** How what a review pressed goes with stands now. */
-  #standsFor({ left, unsent, unconfirmed }: ReviewPressed): GoesWith {
+  #standsFor({ left, unsent, unconfirmed, since }: ReviewPressed): GoesWith {
     const looked = (key: string) =>
       (this.#sending.get(key) ?? this.#acts.get(key)?.row.stands) === 'checking';
-    return { left: left.size, checking: [...left].filter(looked).length, unsent, unconfirmed };
+    const deleted = [...since.values()].filter((asked) => asked === 'deleted').length;
+    return {
+      left: left.size,
+      checking: [...left].filter(looked).length,
+      unsent,
+      unconfirmed,
+      deleted,
+      changed: since.size - deleted,
+    };
+  }
+
+  /** Tells the reviews pressed that show `comment`, or its send, that it's to be `asked` now. */
+  #askedSince(comment: string, asked: 'deleted' | 'changed'): void {
+    const sent = sentId(this.#made.get(comment) ?? '');
+    for (const review of this.#reviews) {
+      if (!review.shown.has(comment) && !review.shown.has(sent)) continue;
+      review.since.set(comment, asked);
+      review.heard(this.#standsFor(review));
+    }
   }
 
   /** Tells the reviews pressed that go with what's at `key` how it stands now, or that it's `over`. */
@@ -1996,6 +2026,7 @@ export class Writer {
       key,
       this.#lastWrite.has(pull.key) ? { ...asked, stands: 'waiting' } : act,
     );
+    if (asked.comment !== null) this.#askedSince(asked.comment, 'deleted');
     const isKept = this.#keepsActs((pressed) => pressed.keep({ login, pull, act, sentAt: null }));
     const isForgotten = () => !this.#acts.has(key);
     const run = async (): Promise<ActOutcome> => {

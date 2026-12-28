@@ -510,7 +510,7 @@ function follows(made: Writer, ids: readonly string[]) {
 
 /** How what a review goes with stands, all of it answered for but what `but` says. */
 function goes(but: Partial<GoesWith> = {}): GoesWith {
-  return { left: 0, checking: 0, unsent: 0, unconfirmed: 0, ...but };
+  return { left: 0, checking: 0, unsent: 0, unconfirmed: 0, deleted: 0, changed: 0, ...but };
 }
 
 const SEND = '00000000-0000-4000-8000-000000000001';
@@ -611,7 +611,7 @@ describe('what a review pressed goes with', () => {
     expect(last()).toMatchObject([{ sending: 'unknown' }]);
   });
 
-  test('is followed as its draft moves with a push', async () => {
+  test('is followed though a push comes on screen while it’s on its way', async () => {
     vi.useFakeTimers();
     const old = 'e'.repeat(40);
     const answer = Promise.withResolvers<Sent>();
@@ -1223,6 +1223,21 @@ describe('sending', () => {
       });
       expect(fake.sent).toHaveLength(2);
       expect(last()).toEqual([]);
+    });
+
+    test('gone to its new line as it’s sent, a review that shows it still goes with it', async () => {
+      const answer = Promise.withResolvers<Sent>();
+      const fake = poller([answer.promise]);
+      const { drawn, made } = based(fake);
+      made.save('t1', 'rozed-bot', removed, 'Why?', null, on);
+      drawn.from = fake.shown.base = STARTS[1];
+      const sent = made.send('t1', removed, 'Why?', 'review', { on, send: SEND });
+      const { heard } = follows(made, [sentId(SEND)]);
+      await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
+      expect(fake.sent).toMatchObject([{ variables: { threads: [{ line: 7 }] } }]);
+      answer.resolve({ review: 'PRR_1', comment: 'C_1' });
+      await sent;
+      expect(heard).toEqual([goes({ left: 1 }), goes()]);
     });
 
     test('written once GitHub had it on another base, with nothing to say which its diff was from, it never goes by itself', async () => {

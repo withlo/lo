@@ -76,6 +76,9 @@ export interface GoesWith {
   readonly unsent: number;
   /** How many nobody can say went. */
   readonly unconfirmed: number;
+  /** How many of the comments it shows you've deleted since, and how many you've edited. */
+  readonly deleted: number;
+  readonly changed: number;
 }
 
 /** Each view's threads and your pending review, and the writes to its pull request. */
@@ -96,7 +99,8 @@ export interface ReviewsService {
   /**
    * Follows what a review of `pull` that `login` presses now goes with, of what GitHub hasn't answered
    * for yet: the pending comments it shows by `ids` that are on their way, the edits of any, and the
-   * deletes of others. `heard` hears each time that changes, until `stop`, and `now` is how it stands.
+   * deletes of others. `heard` hears each time that changes, or `login` deletes or edits one it shows,
+   * until `stop`, and `now` is how it stands.
    */
   goesWith(
     login: string,

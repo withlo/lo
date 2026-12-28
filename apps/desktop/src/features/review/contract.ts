@@ -77,7 +77,7 @@ export const submitRefusal = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('uploading') }),
   z.strictObject({
     kind: z.literal('comments'),
-    why: z.enum(['checking', 'unsent', 'unconfirmed']),
+    why: z.enum(['checking', 'unsent', 'unconfirmed', 'deleted', 'changed']),
     count: z.number().int().positive(),
   }),
   z.strictObject({ kind: z.literal('ownPullRequest') }),
@@ -153,11 +153,16 @@ export const UPLOADING = 'A file is still uploading';
 
 /**
  * What's so of `count` comments, or edits or deletes, that a review listed: they weren't sent; whether
- * they were isn't known (`unconfirmed`); or it isn't known yet, while Lo looks (`checking`).
+ * they were isn't known (`unconfirmed`); it isn't known yet, while Lo looks (`checking`); or the reader
+ * `deleted` or `changed` them as the review waited.
  */
-export function howComments(why: 'checking' | 'unsent' | 'unconfirmed', count: number): string {
+export function howComments(
+  why: Extract<SubmitRefusal, { kind: 'comments' }>['why'],
+  count: number,
+): string {
   const one = count === 1;
   const comments = one ? '1 comment' : `${count} comments`;
+  if (why === 'deleted' || why === 'changed') return `${comments} ${one ? 'was' : 'were'} ${why}`;
   if (why === 'unsent') return `${comments} ${one ? 'wasn’t' : 'weren’t'} sent`;
   return `${comments} ${one ? 'isn’t' : 'aren’t'} confirmed${why === 'checking' ? ' yet' : ''}`;
 }

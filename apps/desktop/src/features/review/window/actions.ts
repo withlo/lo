@@ -906,14 +906,15 @@ async function sayNext(): Promise<boolean> {
 
 /**
  * Whether a review didn't go for what its dialog hadn't got yet: more comments of your pending
- * review, that Lo can't list them all, or that one it listed isn't in it, a summary kept, or that
- * there was nothing to send.
+ * review, that Lo can't list them all, or that one it listed isn't in it, unless that's the reader's
+ * own doing, a summary kept, or that there was nothing to send.
  */
-function unread({ kind }: SubmitRefusal): boolean {
+function unread(refusal: SubmitRefusal): boolean {
+  const { kind } = refusal;
   return (
     kind === 'pendingUnseen' ||
     kind === 'pendingUnread' ||
-    kind === 'comments' ||
+    (kind === 'comments' && refusal.why !== 'deleted' && refusal.why !== 'changed') ||
     kind === 'summaryUnseen' ||
     kind === 'nothingToSubmit'
   );

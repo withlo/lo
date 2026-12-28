@@ -1,6 +1,6 @@
 // A review whose comments GitHub hadn't all answered for as it was pressed, as main has the comments
 // and the review feature joined: what GitHub is sent, and in what order, is never a review with fewer
-// comments than its dialog counted, nor one with more.
+// comments than its dialog counted, nor one with more, nor one with a comment the reader then deletes.
 
 import {
   GithubError,
@@ -72,6 +72,7 @@ interface Held {
   readonly body: string;
   readonly line: number;
   readonly createdAt: string;
+  readonly state?: 'SUBMITTED';
 }
 
 /** GitHub's #94, by rozed-bot's pending review, and the poller of it. */
@@ -80,6 +81,8 @@ class Github {
   readonly pending = new Map<string, Held>([
     [FIRST, { body: 'First.', line: 2, createdAt: '2026-11-13T11:00:00Z' }],
   ]);
+  /** The comments reviews published, by ID. */
+  readonly #public = new Map<string, Held>();
   /** Each write it was sent, in order. */
   readonly writes: string[] = [];
   /** What comes of the next writes: they're taken once these run out. */
@@ -114,6 +117,12 @@ class Github {
         this.#answer(`delete ${this.pending.get(id)?.body ?? id}`, () => {
           this.pending.delete(id);
         }),
+      editComment: (_pull: PullRef, { id }: { id: string }, body: string) => {
+        const held = this.pending.get(id);
+        return this.#answer(`edit ${held?.body ?? id}`, () => {
+          if (held) this.pending.set(id, { ...held, body });
+        });
+      },
       readOnce: (request: (client: unknown) => Promise<unknown>) => request(this.#client),
       readAfresh: () => undefined,
       readSince: () => ({ kind: 'stale' }),
@@ -153,6 +162,7 @@ class Github {
     const submits = (): Sent => {
       const comments = [...this.pending.values()].map(({ body }) => body);
       this.published.push({ event, comments });
+      for (const [id, held] of this.pending) this.#public.set(id, { ...held, state: 'SUBMITTED' });
       this.pending.clear();
       return { review: 'PRR_1' };
     };
@@ -190,7 +200,7 @@ class Github {
   readonly #client = {
     githubAhead: () => 0,
     graphql: (_document: unknown, { comment }: { comment: string }) => {
-      const held = this.pending.get(comment);
+      const held = this.pending.get(comment) ?? this.#public.get(comment);
       if (!this.up) return Promise.reject(down());
       if (!held) return Promise.reject(new GithubError({ kind: 'notFound', message: 'gone' }));
       return Promise.resolve({
@@ -199,14 +209,17 @@ class Github {
           id: comment,
           author: { __typename: 'User', login: LOGIN },
           body: held.body,
-          state: 'PENDING',
+          state: held.state ?? 'PENDING',
           lastEditedAt: null,
           editor: null,
           viewerDidAuthor: true,
           viewerCanUpdate: true,
           viewerCanDelete: true,
           viewerCannotUpdateReasons: [],
-          pullRequestReview: { state: 'PENDING', comments: { totalCount: this.pending.size } },
+          pullRequestReview: {
+            state: held.state ?? 'PENDING',
+            comments: { totalCount: this.pending.size },
+          },
         },
         thread: {
           __typename: 'PullRequestReviewThread',
@@ -362,6 +375,12 @@ function main() {
     /** Deletes the pending comment `id`, which says `body`. */
     remove: (id: string, body = 'First.') =>
       writer.remove(VIEW.id, `T_${id}`, id, { body, pending: true, onlyComment: true }, page),
+    /** Has the pending comment `id`, which says `body`, say `text`. */
+    edit: async (id: string, text: string, body = 'First.') => {
+      const place = { kind: 'edit', thread: `T_${id}`, comment: id } as const;
+      await writer.editing(VIEW.id, place, body);
+      return writer.edit(VIEW.id, place, text);
+    },
     /** Approves, from a dialog that lists `ids`. */
     approve: (ids: readonly string[]) => {
       const shown = { count: ids.length, ids: [...ids] };
@@ -513,4 +532,63 @@ describe('the delete of a comment, its answer lost', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(acts()).toEqual([]);
   });
+});
+
+describe('a review that waits for a comment, once another in it is deleted or edited', () => {
+  /** A review of `First.` and `Second.`, which waits for the second. */
+  const waiting = () => {
+    const made = main();
+    made.github.comes.push('lost, taken');
+    const second = made.add('Second.');
+    return { ...made, review: made.approve([FIRST, second]) };
+  };
+
+  test.each([
+    ['deleted', 'delete First.'],
+    ['changed', 'edit First.'],
+  ] as const)('never goes, and what’s asked goes at once (%s)', async (why, asked) => {
+    const { github, remove, edit, review } = waiting();
+    await vi.advanceTimersByTimeAsync(5_000);
+    void (why === 'deleted' ? remove(FIRST) : edit(FIRST, 'First, again.'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(github.writes).toEqual(['add Second.', asked]);
+    await expect(review).resolves.toEqual({
+      kind: 'refused',
+      refusal: { kind: 'comments', why, count: 1 },
+    });
+    await vi.advanceTimersByTimeAsync(200_000);
+    expect(github.published).toEqual([]);
+  });
+
+  test.each([
+    ['another in it', FIRST, 'First.'],
+    ['the one it waited for', 'C_2', 'Second.'],
+  ])(
+    'whenever %s is deleted, as the lost answer is found, only one of the two goes',
+    async (_, id, body) => {
+      const ends = new Set<string>();
+      // The delete is pressed ever later, by the steps main takes in the moment the answer is found.
+      for (let steps = 0; steps < 60; steps += 1) {
+        const { github, remove, review, drafts } = waiting();
+        await vi.advanceTimersByTimeAsync(9_999);
+        vi.advanceTimersByTime(1);
+        for (let step = 0; step < steps; step += 1) await Promise.resolve();
+        // The one looked for can be deleted once it's found.
+        if (id !== FIRST && drafts().length > 0) continue;
+        const deleted = remove(id, body);
+        await vi.advanceTimersByTimeAsync(5_000);
+        const [, ...since] = github.writes;
+        const went = await review;
+        const why = went.kind === 'refused' && 'why' in went.refusal ? went.refusal.why : went.kind;
+        ends.add([...since, why, (await deleted).kind].join(', '));
+      }
+      expect(ends).toEqual(
+        new Set([
+          `delete ${body}, deleted, done`,
+          // Published by then, it's not the pending comment the reader asked to delete.
+          'submit APPROVE, submitted, refused',
+        ]),
+      );
+    },
+  );
 });
