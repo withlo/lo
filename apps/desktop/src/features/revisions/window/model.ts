@@ -290,37 +290,15 @@ export interface Note {
 }
 
 /**
- * The note over the diff of a run of a stack's layers, bottom first: its ends, as the note names
- * what a diff compares ("base → r5 · whole pull request", "#83 → #84 · every change"). A run that GitHub
- * couldn't compare (`uncompared`) shows the top layer's pull request, which is what the note says
- * then.
+ * The note over the diff: what it compares, and anything to know about how. None while the diff is
+ * the whole pull request, up to the head the tab shows, with nothing to say of it, which the header's
+ * button says already. A comparison offered, which came too late to be drawn first, is named; the
+ * key that opens the picker at it is the chip beside the note.
  */
-export function runNoteOf(layers: readonly number[], uncompared: boolean): Note {
-  const [bottom] = layers;
-  const top = layers.at(-1);
-  if (uncompared || bottom === undefined || top === undefined) {
-    return { tone: 'plain', text: 'Whole pull request' };
-  }
-  return { tone: 'plain', text: `#${bottom} → #${top} · every change` };
-}
-
-/**
- * The note over the diff: what it compares, and anything to know about how. A comparison offered,
- * which came too late to be drawn first, is named; the key that opens the picker at it is the
- * chip beside the note.
- */
-export function noteOf(view: ComparisonView | undefined): Note {
-  if (!view || view.comparison === null) {
-    const pending = view?.pending;
-    if (view && pending) {
-      return {
-        tone: 'plain',
-        text: `Comparing ${comparisonLabel(view, pending)}…`,
-      };
-    }
-    return { tone: 'plain', text: 'Whole pull request' };
-  }
+export function noteOf(view: ComparisonView | undefined): Note | undefined {
+  if (!view || view.comparison === null) return undefined;
   const { comparison } = view;
+  const whole = comparison.from === null && comparison.to === view.shown;
   const label = comparisonLabel(view, comparison);
   const reason = reasonOf(view, comparison);
   const parts: string[] = [reason ? `${label} · ${reason}` : label];
@@ -352,9 +330,6 @@ export function noteOf(view: ComparisonView | undefined): Note {
     parts.push(`${comparisonLabel(view, view.offered)}${why ? ` ${why}` : ''}`);
     return { tone: 'info', text: parts.join(' · ') };
   }
-  if (tone === 'plain' && view.nothingNewSince !== null && comparison.from === null) {
-    parts.push(`no change since ${labelOf(view, view.nothingNewSince)}`);
-    tone = 'info';
-  }
+  if (whole && parts.length === 1) return undefined;
   return { tone, text: parts.join(' · ') };
 }

@@ -481,6 +481,19 @@ describe('jumps', () => {
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 4));
   });
 
+  test('from a file’s header, a change is the next in that file, or the one before it, and the cursor’s in the file it’s in', () => {
+    const shown = open();
+    shown.reveal(onLine('a', 'new', 21));
+    shown.jump('change', 1, 'b');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 1));
+    shown.reveal(onLine('a', 'new', 5));
+    shown.jump('change', 1, 'a');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 21));
+    shown.reveal(onLine('a', 'new', 5));
+    shown.jump('change', -1, 'c');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 1));
+  });
+
   test('side by side, a thread under the other column’s line is a stop beside it, and acts there', () => {
     const shown = open();
     shown.setThreads(

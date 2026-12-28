@@ -34,6 +34,7 @@ const keptLayout = z.object({
   beside: z.boolean().optional(),
   reading: z.number().finite().optional(),
   sides: z.number().finite().optional(),
+  tight: z.boolean().optional(),
 });
 
 /** A share of a width, kept, within it. */
@@ -155,7 +156,7 @@ export function createWindowStore(database: Database, limits: PanelLimits): Wind
         read('SELECT layout AS value FROM tab_window WHERE id = 1'),
       );
       if (!kept.success) return FIRST_LAYOUT;
-      const { reading, sides } = kept.data;
+      const { reading, sides, tight } = kept.data;
       return {
         left: within(kept.data.left, limits.left),
         threads: within(kept.data.threads, limits.threads),
@@ -163,6 +164,7 @@ export function createWindowStore(database: Database, limits: PanelLimits): Wind
         // Shares of the two views' room, and of a diff's width, each within it.
         ...(reading === undefined ? {} : { reading: share(reading) }),
         ...(sides === undefined ? {} : { sides: share(sides) }),
+        ...(tight === true ? { tight } : {}),
       };
     },
     keepLayout(layout) {

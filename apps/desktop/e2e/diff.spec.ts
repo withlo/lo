@@ -371,12 +371,19 @@ test('answers its keys: files, changes, sides, layout, whitespace and folds, Esc
     await press(page, 'Tab');
     await expect.poll(async () => (await cursor(page))?.pane).toBe('new');
 
-    // The diff bar's Previous change and Next change jump as `[c` and `]c` do, and leave focus in
-    // the diff.
+    // The arrows in the file's header, or the one pinned for it, jump as `[c` and `]c` do, and leave
+    // focus in the diff.
     const landed = await cursor(page);
-    await page.getByRole('button', { name: 'Previous change' }).click();
+    const arrow = (name: string) =>
+      page
+        .locator(
+          `.lo-diffview .lo-diffhead[data-path="src/parser.ts"] button[aria-label="${name}"]`,
+        )
+        .filter({ visible: true })
+        .first();
+    await arrow('Previous change').click();
     await expect.poll(() => cursor(page)).not.toEqual(landed);
-    await page.getByRole('button', { name: 'Next change' }).click();
+    await arrow('Next change').click();
     await expect.poll(() => cursor(page)).toEqual(landed);
 
     // `zR` opens the file's unchanged lines: src/parser.ts is the sixth file.
@@ -1070,7 +1077,7 @@ test.describe('when the tree has the changed files after the diff does', () => {
     app,
     page,
   }) => {
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1100, 440));
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1200, 440));
     // Where the diff is scrolled to at each frame, from before the tab opens.
     await page.evaluate(() => {
       const tops: number[] = [];
@@ -1196,7 +1203,7 @@ test.describe('while the local copy takes GitHub’s place', () => {
       page,
     }) => {
       await app.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows()[0]?.setSize(1100, 440),
+        BrowserWindow.getAllWindows()[0]?.setSize(1200, 440),
       );
       const id = await drawn(page, 'github', { moves: false });
       const view = page.locator('.lo-diffview');
@@ -1351,7 +1358,7 @@ test.describe('when the local copy comes after GitHub’s diff', () => {
     page,
   }) => {
     // A short window, so the pull request's few files scroll.
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1100, 440));
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1200, 440));
     // Without src/format.ts's patch, there's no move to find.
     const id = await drawn(page, 'github', { moves: false });
     // GitHub's list has no patch of src/format.ts, so GitHub's diff keeps it out.
@@ -1518,7 +1525,7 @@ test.describe('when the local copy comes after GitHub’s diff, on a file the re
   test.use({ cassette: 'app_e2e_late', lateRemote: true });
 
   test('leaves the file as it was until it’s scrolled away', async ({ app, page }) => {
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1100, 440));
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1200, 440));
     const id = await drawn(page, 'github', { moves: false });
     // src/format.ts's row under its header, whose words the left column draws.
     const keptOut = page
@@ -1574,7 +1581,7 @@ test.describe('when the local copy comes after GitHub’s diff, on a file the re
 
 /** Opens #80 in a short window, GitHub's diff with a banner's row over it. */
 async function underBanner(app: ElectronApplication, page: Page): Promise<void> {
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1100, 440));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1200, 440));
   await drawn(page, 'github', { moves: false });
   await rowOver(page);
 }

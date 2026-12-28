@@ -272,7 +272,7 @@ test.describe('between lines', () => {
     await expect(bubble('Unresolved thread · file')).toHaveAttribute('aria-expanded', 'true');
 
     // A file's header and its row in the tree count its threads, and how many are unresolved.
-    // The file's own header, whose right column has the count: the copy pinned under the diff bar
+    // The file's own header, whose right column has the count: the copy pinned over the diff
     // is hidden from screen readers.
     const header = page
       .locator('[data-lo-diff] .cm-editor .lo-diffhead--end[data-path="src/backoff.ts"]')

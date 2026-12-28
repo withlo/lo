@@ -1,18 +1,18 @@
 // The note over a pull request's tab's diff: what it compares, "r3 → r5 · since last opened",
-// and what to know about how, such as that it compares across a rebase. One line, the same height
-// from the first frame, so the diff below never moves. It ends with the bar's controls: Compare
-// revisions, then what the diff puts there. Narrow, the bar gives up its controls' key chips, then
-// Compare revisions, then the note's facts after the first, last first: what it compares is never
-// cut. While the diff holds the view it drew, the note says what that view compares, and changes
-// with it.
+// and what to know about how, such as that it compares across a rebase. It's there only while it has
+// something the header doesn't say (`noteOf`), so the whole pull request has its height, and it
+// comes and goes in an Open, the diff keeping its lines where they are. One line, which ends with
+// Compare revisions, and a ring while the diff waits for its next view. Narrow, it gives up the key
+// chips, then Compare revisions, then the note's facts after the first, last first: what it compares
+// is never cut. While the diff holds the view it drew, the note says what that view compares, and
+// changes with it.
 
-import { Glyphs, HintButton, HintRow, Tooltip } from '@lo/ui';
-import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { Collapse, Glyphs, HintButton, HintRow, Spinner, Tooltip } from '@lo/ui';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { useKeys } from '../../../window/commands/registry.ts';
-import { useDiffFiles } from '../../diff/window/shared.ts';
 import { usePull, useTabState, type PullTab } from '../../tab/window/shared.ts';
-import { noteOf, runNoteOf } from './model.ts';
+import { noteOf, type Note as Said } from './model.ts';
 import { catchUp, views } from './store.ts';
 
 const tones = {
@@ -21,32 +21,31 @@ const tones = {
   warn: 'bg-warning-bg text-fg',
 } as const;
 
-export function Note({
-  tab,
-  end,
-  held = false,
-}: {
-  tab: PullTab;
-  end?: ReactNode;
-  held?: boolean;
-}) {
-  useKeys();
+export function Note({ tab, held = false }: { tab: PullTab; held?: boolean }) {
   const view = useTabState(views, tab.id);
   const pull = usePull(tab.id);
-  const files = useDiffFiles(tab.id);
   useEffect(() => {
     // A run of layers compares no revisions, so it has no comparison to ask for.
     if (tab.run === undefined && views.get(tab.id) === undefined) catchUp(tab.id);
   }, [tab.id, tab.run]);
-  const now = tab.run
-    ? runNoteOf(tab.run.layers, files?.uncompared === true)
-    : noteOf(pull?.acting?.kind === 'anonymous' ? undefined : view);
+  // The bar over a run says what it is, and a tab acting as nobody compares no revisions.
+  const now = tab.run || pull?.acting?.kind === 'anonymous' ? undefined : noteOf(view);
   // What the view on screen compares, while the diff holds it.
   const drawn = useRef(now);
   useLayoutEffect(() => {
     if (!held) drawn.current = now;
   });
   const note = held ? drawn.current : now;
+  return (
+    <Collapse open={note !== undefined} className="flex-none">
+      {note && <Bar note={note} held={held} />}
+    </Collapse>
+  );
+}
+
+/** The note `note`, with a ring at its end while the diff is `held`. */
+function Bar({ note, held }: { note: Said; held: boolean }) {
+  useKeys();
   const [first = '', ...rest] = note.text.split(FACTS);
   const count = rest.length;
   // What the bar gives up after its key chips: Compare revisions, then the note's facts after its
@@ -88,12 +87,10 @@ export function Note({
           </span>
         </Tooltip>
       </div>
-      {!tab.run && pull?.acting?.kind !== 'anonymous' && (
-        <span data-gives="hint" className="flex flex-none">
-          <HintButton command="revisions.picker">Compare revisions</HintButton>
-        </span>
-      )}
-      {end}
+      <span data-gives="hint" className="flex flex-none">
+        <HintButton command="revisions.picker">Compare revisions</HintButton>
+      </span>
+      {held && <Spinner />}
     </HintRow>
   );
 }

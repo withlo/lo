@@ -29,22 +29,22 @@ export default defineCommands('diff', {
   nextChange: {
     label: 'Next change',
     group: 'Go',
-    control: 'Previous change and Next change in the diff bar',
+    control: 'the arrows in a file’s header',
     bar: { menu: 'Go', section: 'steps', order: 10 },
     keys: ['] c'],
-    // From the line, as a key; from anywhere, as its button.
-    targets: ['line', 'none'],
+    // From the line, as a key, and from a file's header, as its arrow; from anywhere, as a menu row.
+    targets: ['line', 'header', 'none'],
     vim: 'motion',
     when: diff,
   },
   previousChange: {
     label: 'Previous change',
     group: 'Go',
-    control: 'Previous change and Next change in the diff bar',
+    control: 'the arrows in a file’s header',
     bar: { menu: 'Go', section: 'steps', order: 20 },
     keys: ['[ c'],
-    // From the line, as a key; from anywhere, as its button.
-    targets: ['line', 'none'],
+    // As Next change.
+    targets: ['line', 'header', 'none'],
     vim: 'motion',
     when: diff,
   },

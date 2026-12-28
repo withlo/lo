@@ -52,7 +52,7 @@ import { cutShort } from '../cut.ts';
 import { dragEdge, limitOf, resizing } from '../drag.ts';
 import { EDIT_SLOT_EVENT } from '../edits.ts';
 import { keepEnd } from '../ends.ts';
-import { fitSides, shareOf, SIDE_MIN } from '../fit.ts';
+import { fitSides, shareOf, sideRoom, type SideRoom } from '../fit.ts';
 import { openingFrom } from '../opener.ts';
 import { boxDraftKey, handleEnd, HandleTips, handleTip } from './handles.ts';
 import { type Tip, TIPPED, tips } from './tip.ts';
@@ -651,13 +651,11 @@ class View implements DiffView {
   /** The sizes of the threads each side's editor draws. */
   readonly #sizes: Record<Side, ThreadSizes>;
   #pane: DiffLayout = 'split';
-  /** The layout asked for, which is drawn while the box is wide enough for it. */
+  /** The layout asked for where the box has room for two sides, and where they're tight. */
   #chosen: DiffLayout = 'split';
-  /**
-   * Whether the box is too narrow to draw side by side, under twice the narrowest a side is drawn,
-   * as last measured: a side-by-side diff draws inline meanwhile.
-   */
-  #narrow = false;
+  #tight: DiffLayout = 'split';
+  /** The box's room for two sides, as last measured: with none, the diff is inline. */
+  #room: SideRoom = 'full';
   /** The editor that last had focus, or the cursor was last revealed in. */
   #lastPane: Pane = 'new';
   /** The side that last had the cursor, which a header in the inline layout, on both, keeps. */
@@ -706,7 +704,7 @@ class View implements DiffView {
   #askedLines: number | undefined;
   /** The file whose header's band takes the keyboard's ring: every header reads it as drawn. */
   readonly #ring: HeaderRing = { file: undefined };
-  /** The header of the file at the top of the scroll, pinned under the diff bar. */
+  /** The header of the file at the top of the scroll, pinned over it. */
   readonly #pin = new Pin();
   /** The row under the pointer that reads as one across both sides, by its key. */
   #hovered: string | undefined;
@@ -990,7 +988,8 @@ class View implements DiffView {
     // Drawn inline from the start, as asked or with too little room, it takes no focus: only a
     // reader's change of layout does.
     this.#chosen = init.layout;
-    this.#narrow = this.#tooNarrow() ?? false;
+    this.#tight = init.tight ?? init.layout;
+    this.#room = this.#roomNow() ?? 'full';
     if (this.#fitted() === 'inline') this.#toggleLayout(false);
     this.#watchFile();
 
@@ -1348,41 +1347,44 @@ class View implements DiffView {
     this.#watchFile();
   }
 
-  setLayout(layout: DiffLayout, options: { readonly focus?: boolean } = {}): void {
+  setLayout(
+    layout: DiffLayout,
+    options: { readonly focus?: boolean; readonly tight?: DiffLayout | undefined } = {},
+  ): void {
     this.#chosen = layout;
+    this.#tight = options.tight ?? layout;
     if (this.#fitted() !== this.#pane) this.#toggleLayout(options.focus ?? true);
   }
 
-  get narrow(): boolean {
-    return this.#narrow;
+  get room(): SideRoom {
+    return this.#room;
   }
 
-  /** The layout to draw: the one asked for, or inline while the box is too narrow for two sides. */
+  /** The layout to draw: the one asked for in the room the box has, inline with room for none. */
   #fitted(): DiffLayout {
-    return this.#narrow ? 'inline' : this.#chosen;
+    if (this.#room === 'none') return 'inline';
+    return this.#room === 'tight' ? this.#tight : this.#chosen;
   }
 
   /**
-   * Whether the box is too narrow to draw side by side: under twice the narrowest a side is drawn.
-   * Its whole width counts, a scrollbar's too, so one coming or going as the layout changes can't
-   * change it back. Nothing while it's out of sight.
+   * The box's room for two sides. Its whole width counts, a scrollbar's too, so one coming or going
+   * as the layout changes can't change it back. Nothing while it's out of sight.
    */
-  #tooNarrow(): boolean | undefined {
+  #roomNow(): SideRoom | undefined {
     const width = this.dom.offsetWidth;
-    return width > 0 ? width < 2 * SIDE_MIN : undefined;
+    return width > 0 ? sideRoom(width) : undefined;
   }
 
   /**
-   * As the box changes width: a diff asked for side by side draws inline while the box is too
-   * narrow for two sides, and side by side again once it's wide enough, which `narrowed` tells the
-   * caller. The layout asked for stays as it was.
+   * As the box changes width: the diff is drawn as asked for in the room it has now, which `roomed`
+   * tells the caller. What was asked for in the others stays.
    */
   #fitLayout(): void {
-    const narrow = this.#tooNarrow();
-    if (narrow === undefined || narrow === this.#narrow) return;
-    this.#narrow = narrow;
+    const room = this.#roomNow();
+    if (room === undefined || room === this.#room) return;
+    this.#room = room;
     if (this.#fitted() !== this.#pane) this.#refitLayout();
-    this.#on.narrowed?.(narrow);
+    this.#on.roomed?.(room);
   }
 
   setSides(given: number | undefined): void {
@@ -3771,17 +3773,29 @@ class View implements DiffView {
     return true;
   }
 
-  jump(to: JumpTo, count: number): void {
+  jump(to: JumpTo, count: number, file?: string): void {
     if (count === 0) return;
     const pane = this.#activePane();
     const view = this.#viewOf(pane);
     const cursor = (): number => view.state.doc.lineAt(view.state.selection.main.head).number;
-    const line = this.#jump(pane, to, count > 0, cursor(), Math.abs(count));
+    const from = this.#jumpsFrom(pane, cursor(), file);
+    const line = this.#jump(pane, to, count > 0, from, Math.abs(count));
     if (line === undefined) return;
     this.#measured();
     // Read again: a file that opened on the way can have moved it.
     this.#moveTo(pane, line, cursor());
     this.#bring(pane, line, landing(to));
+  }
+
+  /**
+   * The document line of `pane` a jump from the header of the file the caller calls `id` goes on
+   * from: `cursor`, the cursor's, in that file or with no `id`.
+   */
+  #jumpsFrom(pane: Pane, cursor: number, id: string | undefined): number {
+    const file = id === undefined ? undefined : this.#index.get(id);
+    if (file === undefined || file === this.#fileAt(pane, cursor)) return cursor;
+    const top = this.#fileDown(0) === file ? this.#atOf(this.#topSpot())?.place : undefined;
+    return this.#docLine(pane, top ?? this.#headerOf(file));
   }
 
   otherSide(): void {

@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 // What the status bar says of the diff on screen when GitHub couldn't compare a layer, or a run of
-// them, with where it starts: read from the files drawn, as the bar over a run reads them.
+// them, with where it starts: read from the files drawn, as the bar over a run reads them; and
+// while the next diff is read, with the last still drawn.
 
+import { LOADING_DELAY_MS } from '@lo/ui';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -80,13 +82,14 @@ const RUN: PullTab = {
 };
 const LAYER: PullTab = { id: 't1:84', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 84 };
 
-/** The status's items, as their text. */
-function itemsOf(tab: PullTab, snapshot: Snapshot): { text: string }[] {
+/** The status's items, as their text, `after` milliseconds. */
+function itemsOf(tab: PullTab, snapshot: Snapshot, after = 0): { text: string }[] {
   loader.snapshot = snapshot;
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
   act(() => root.render(<DiffStatus tab={tab} />));
+  if (after > 0) act(() => vi.advanceTimersByTime(after));
   onTestFinished(() => {
     act(() => root.unmount());
     host.remove();
@@ -112,5 +115,23 @@ describe('the status bar over a run GitHub couldn’t compare', () => {
   it('says a layer’s diff includes the layers below, for a layer rather than a run', () => {
     const items = itemsOf(LAYER, snapshotOf('github'));
     expect(items.map((item) => item.text)).toEqual(['GitHub’s diff', 'Layers below included']);
+  });
+});
+
+describe('the status bar while the next diff is read', () => {
+  /** The last diff still drawn, none of the next one's files in. */
+  const holding = (state: Partial<DiffState> = {}): Snapshot => ({
+    ...snapshotOf('local', state, false),
+    held: snapshotOf('local').ready,
+  });
+
+  it('says so once it takes a moment, and leaves a wait for the local copy to its own item', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const texts = (snapshot: Snapshot, after: number) =>
+      itemsOf(LAYER, snapshot, after).map((item) => item.text);
+    expect(texts(holding(), LOADING_DELAY_MS - 1)).toEqual([]);
+    expect(texts(holding(), LOADING_DELAY_MS)).toEqual(['Reading changed files']);
+    expect(texts(holding({ waiting: 'Fetching local copy…' }), LOADING_DELAY_MS)).toEqual([]);
   });
 });

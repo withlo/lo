@@ -1292,7 +1292,7 @@ test('the sides shared anew leave the first line under the pinned header where i
   expect(await seam(page)).toBeUndefined();
 });
 
-/** The layout drawn, whether the view says it's too narrow for two sides, and what it said so. */
+/** The layout drawn, the room for two sides the view says it has, and each room it said it came to. */
 function drawnLayout(page: Page) {
   return page.evaluate(() => window.harness.drawn());
 }
@@ -1322,7 +1322,30 @@ test('a side-by-side diff narrower than 480 px draws inline, and side by side ag
     } else expect(await seam(page)).toBeUndefined();
   }
   // It said so each time the box crossed 480 px, and never changed what it was asked for.
-  expect((await drawnLayout(page)).said).toEqual([true, false, true, false]);
+  expect((await drawnLayout(page)).said).toEqual(['none', 'tight', 'none', 'tight']);
+});
+
+test('a diff asked for inline where two sides are tight is inline under 900 px and side by side from there, the line at the top of the screen staying where it is, and asked for side by side there too, it is', async () => {
+  const page = await open('split', { below: 10 });
+  await page.evaluate(() => window.harness.layout('split', 'inline'));
+  await frames(page);
+  const top = await lineTop(page, 20);
+  for (const [width, layout] of [
+    [899, 'inline'],
+    [900, 'split'],
+    [600, 'inline'],
+  ] as const) {
+    await page.evaluate((wide) => window.harness.narrow(wide), width);
+    await frames(page);
+    expect((await drawnLayout(page)).layout).toBe(layout);
+    near([await lineTop(page, 20)], [top]);
+  }
+  await page.evaluate(() => window.harness.layout('split', 'split'));
+  await frames(page);
+  expect(await drawnLayout(page)).toMatchObject({ layout: 'split', room: 'tight' });
+  await page.evaluate(() => window.harness.narrow(400));
+  await frames(page);
+  expect(await drawnLayout(page)).toMatchObject({ layout: 'inline', room: 'none' });
 });
 
 // A key pressed in the code that opens or closes a panel beside it, as `⌘⇧\` does, takes the box
@@ -1527,13 +1550,13 @@ test('a diff asked for side by side while too narrow stays inline until it’s 4
   const page = await open('inline', { below: 10 });
   await page.evaluate(() => window.harness.narrow(400));
   await frames(page);
-  expect(await drawnLayout(page)).toMatchObject({ layout: 'inline', narrow: true });
+  expect(await drawnLayout(page)).toMatchObject({ layout: 'inline', room: 'none' });
   await page.evaluate(() => window.harness.layout('split'));
   await frames(page);
   expect((await drawnLayout(page)).layout).toBe('inline');
   await page.evaluate(() => window.harness.narrow(600));
   await frames(page);
-  expect(await drawnLayout(page)).toMatchObject({ layout: 'split', narrow: false });
+  expect(await drawnLayout(page)).toMatchObject({ layout: 'split', room: 'tight' });
   await page.evaluate(() => {
     window.harness.layout('inline');
     window.harness.narrow(400);

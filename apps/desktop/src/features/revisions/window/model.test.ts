@@ -9,7 +9,6 @@ import {
   noteOf,
   overviewNote,
   rowsOf,
-  runNoteOf,
   shortcutRows,
   shortcutsOf,
   withEnd,
@@ -173,40 +172,31 @@ describe('the revision picker', () => {
 });
 
 describe('the note over the diff', () => {
-  it('names the layers of a run, or the pull request when GitHub couldn’t compare it as one diff', () => {
-    expect(runNoteOf([83, 84], false)).toEqual({
-      tone: 'plain',
-      text: '#83 → #84 · every change',
-    });
-    expect(runNoteOf([82, 83, 84], false).text).toBe('#82 → #84 · every change');
-    // The diff shows only the top layer's pull request then, which is what the note says.
-    expect(runNoteOf([83, 84], true).text).toBe('Whole pull request');
-  });
-
   it('says what’s compared, and why it starts where it does', () => {
     expect(noteOf(view())).toEqual({ tone: 'plain', text: 'r4 → r5 · since last opened' });
-    expect(noteOf(view({ comparison: { from: head('2'), to: head('5') } })).text).toBe(
+    expect(noteOf(view({ comparison: { from: head('2'), to: head('5') } }))?.text).toBe(
       'r2 → r5 · since your review',
     );
-    expect(noteOf(view({ comparison: { from: head('3'), to: head('5') } })).text).toBe('r3 → r5');
-    expect(noteOf(view({ comparison: { from: null, to: head('5') } })).text).toBe(
-      'base → r5 · whole pull request',
-    );
-    expect(noteOf(undefined).text).toBe('Whole pull request');
+    expect(noteOf(view({ comparison: { from: head('3'), to: head('5') } }))?.text).toBe('r3 → r5');
   });
 
-  it('says when nothing is new, and what a comparison across a rebase shows', () => {
-    expect(
-      noteOf(view({ comparison: { from: null, to: head('5') }, nothingNewSince: head('5') })),
-    ).toEqual({ tone: 'info', text: 'base → r5 · whole pull request · no change since r5' });
-    expect(noteOf(view({ replay: 'clean' })).text).toBe(
+  it('says nothing of the whole pull request, but for an earlier revision of it', () => {
+    expect(noteOf(view({ comparison: { from: null, to: head('5') } }))).toBeUndefined();
+    expect(noteOf(undefined)).toBeUndefined();
+    expect(noteOf(view({ comparison: { from: null, to: head('4') } }))?.text).toBe(
+      'base → r4 · whole pull request',
+    );
+  });
+
+  it('says what a comparison across a rebase shows', () => {
+    expect(noteOf(view({ replay: 'clean' }))?.text).toBe(
       'r4 → r5 · since last opened · across a rebase · the author’s changes only',
     );
     expect(noteOf(view({ replay: 'conflicted', conflicted: 2 }))).toEqual({
       tone: 'warn',
       text: 'r4 → r5 · since last opened · 2 files conflicted in the rebase · includes the base branch’s changes',
     });
-    expect(noteOf(view({ replay: 'retargeted' })).tone).toBe('warn');
+    expect(noteOf(view({ replay: 'retargeted' }))?.tone).toBe('warn');
     const gone = { kind: 'gone', head: head('2') } as const;
     const compare = { kind: 'compare', from: head('2'), to: head('5'), why: gone } as const;
     expect(noteOf(view({ problem: compare }))).toEqual({
@@ -233,21 +223,21 @@ describe('the note over the diff', () => {
           comparison: { from: null, to: head('5') },
           offered: { from: head('2'), to: head('5') },
         }),
-      ).text,
+      )?.text,
     ).toBe('base → r5 · whole pull request · r2 → r5 since your review');
   });
 
-  it('says what it waits for', () => {
+  it('says what it waits for, once something is drawn', () => {
     expect(
-      noteOf(view({ comparison: null, pending: { from: head('4'), to: head('5') } })).text,
-    ).toBe('Comparing r4 → r5…');
+      noteOf(view({ comparison: null, pending: { from: head('4'), to: head('5') } })),
+    ).toBeUndefined();
     expect(
       noteOf(
         view({
           comparison: { from: null, to: head('5') },
           pending: { from: head('2'), to: head('5') },
         }),
-      ).text,
+      )?.text,
     ).toBe('base → r5 · whole pull request · comparing r2 → r5…');
   });
 });

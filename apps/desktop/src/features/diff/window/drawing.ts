@@ -260,6 +260,8 @@ export interface DrawOptions {
   /** The commit a stack's layer is compared with, when it's that. */
   compareFrom: string | null;
   layout: 'split' | 'inline';
+  /** How it's laid out where two sides are tight. */
+  tight: 'split' | 'inline';
   nonce: string;
   packaged: boolean;
   /** Whether it's the middle view on screen as it's drawn. */
@@ -521,6 +523,7 @@ export function draw(options: DrawOptions): Drawing {
     {
       files,
       layout: options.layout,
+      tight: options.tight,
       vimKeys: keys.vimKeys(),
       nonce: options.nonce,
       // Drawn behind another middle view, its place is held once it's first shown.
@@ -554,8 +557,8 @@ export function draw(options: DrawOptions): Drawing {
       },
       // The edge between the sides, let go somewhere new or put back: for every side-by-side diff.
       sides: keepSides,
-      // Too narrow for side by side, or wide enough again: the menu's Side by side says so.
-      narrowed: menuStale,
+      // Another room for two sides: the menu checks the layout it's in now, or dims both.
+      roomed: menuStale,
       arrived() {
         threader()?.arrived?.(tab.id);
       },

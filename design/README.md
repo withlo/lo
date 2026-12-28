@@ -277,16 +277,17 @@ where the action's target is.
   status's detail, then the account's "as", then cuts its title, then gives up the status's words,
   which leave its ball with the verdict and the reasons as its tooltip, and your review's, which
   leave its mark, then the account's name, which leaves its picture with the name as its tooltip, so
-  nothing overlaps them. The diff bar is the revisions note, then Compare revisions and the view's
-  own controls, 16 px apart, one `HintRow`: narrow, it drops the hint's chips, then the hint, then
-  the note's facts after its first `·`, last first, so "base → r2" never cuts and no two groups
-  touch. A diff's file header gives up what follows its name (the counts, where a rename was, the
-  tags), then cuts its folders, then drops them, leaving the name with the whole path as its
-  tooltip, and only then cuts the name at its end; its end, from the threads to the `⋯`, is never
-  cut. A thread's head is one line on its card and in a popover: as soon as its tags, lines and
-  count don't fit, lines or none, the card's gives up its count, then Resolve's words for its icon,
-  and the popover's Resolve's words, then its count, before either cuts its lines. With nothing left
-  to give up, it cuts its words at their end: never under its buttons.
+  nothing overlaps them. The diff's note, there only while it says something the PR header doesn't,
+  is what's compared, then Compare revisions, 16 px apart, one `HintRow`: narrow, it drops the
+  hint's chips, then the hint, then the note's facts after its first `·`, last first, so "r1 → r2"
+  never cuts and no two groups touch. A diff's file header gives up what follows its name (the
+  counts, where a rename was, the tags), then cuts its folders, then drops them, leaving the name
+  with the whole path as its tooltip, and only then cuts the name at its end; its end, from the
+  threads to the `⋯`, is never cut. A thread's head is one line on its card and in a popover: as
+  soon as its tags, lines and count don't fit, lines or none, the card's gives up its count, then
+  Resolve's words for its icon, and the popover's Resolve's words, then its count, before either
+  cuts its lines. With nothing left to give up, it cuts its words at their end: never under its
+  buttons.
 - **A choice of two to four is one `SegmentedControl`,** never buttons or pills drawn by hand: the
   header's view switch, the Files panel's Tree and Review order, the threads' filter, a comment
   box's Write and Preview, and Settings' choices are all one. Its thumb slides to the segment
@@ -882,13 +883,15 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
   on the seam (a header, the `+`, a marker, a fold, a thread, a box), which keeps the pointer and
   every press, even one that arrived under a pointer at rest. It shares the diff's width: each side
   keeps `lo-side-min-w` or a quarter of the diff, whichever is wider, and at twice `lo-side-min-w`
-  the sides split evenly with no handle. A diff narrower than that draws inline, without writing the
-  layout asked for (`diff.layout`), and side by side again as soon as it's that wide, the line at
-  the top of the screen staying where it is. Meanwhile Side by side and Inline refuse, "Widen the
-  window first": the menu dims them and the palette leaves them out, while Settings' Diff layout,
-  the preference, still changes it. As the seam moves, the first row under the pinned header keeps
-  its place and the rows stay level in every frame. Sides let go at even keep no share, as the
-  default.
+  the sides split evenly with no handle. A diff narrower than that is always inline: Side by side
+  and Inline refuse, "Widen the window first", and the menu dims them and the palette leaves them
+  out, while Settings' Diff layout, the preference, still changes it. From there to twice
+  `lo-side-w`, what a side needs for about 45 characters of code, a diff is inline unless its reader
+  asked for side by side at such a width, which the window's layout keeps and Reset layout forgets,
+  without writing the layout asked for (`diff.layout`). As a diff goes from one layout to the other
+  with its width, the line at the top of the screen stays where it is. As the seam moves, the first
+  row under the pinned header keeps its place and the rows stay level in every frame. Sides let go
+  at even keep no share, as the default.
 - Widths never animate: a width re-wraps code. A change lands in one frame, and what arrives fades
   in with Swap. Nothing draws under its minimum: `fit` puts away the threads panel, then the left
   panel, then the view without focus, never what was asked for last, and brings each back when
@@ -1038,12 +1041,14 @@ by its address: the empty disc, then the Swap, once.
   them. The way is a button under the file's header that says what a click shows, "Expand file" or
   "Show 18,000 lines", and runs what `za` runs there. Its tooltip gives the key.
 - Code is set as written: no ligatures. Every rule that sets the mono face turns them off with it.
-- A file's header reads once across both sides. The file you're in stays pinned under the diff bar,
-  on an opaque band: the next file's header pushes it up as it comes under it, in step with the
-  scroll, and the row is that file's once its header reaches the top. A jump to another file swaps
-  the row's content in one Swap. What belongs to the file and not to a line (the button that shows
-  its lines, a wait, a `Problem` such as a refused "Mark viewed") is under its header, never a
-  toast.
+- A file's header reads once across both sides. Its arrows go to the change before and the next,
+  from the cursor, or from what's on screen of a file the cursor isn't in. They're shy, as its `⋯`
+  is, but in the pinned header, where they always show. The file you're in stays pinned at the top
+  of the diff, on an opaque band: the next file's header pushes it up as it comes under it, in step
+  with the scroll, and the row is that file's once its header reaches the top. A jump to another
+  file swaps the row's content in one Swap. What belongs to the file and not to a line (the button
+  that shows its lines, a wait, a `Problem` such as a refused "Mark viewed") is under its header,
+  never a toast.
 - **The viewed ball is a checkbox drawn as the ball.** It has a checkbox's semantics
   (`role="checkbox"`, `aria-checked`, named "Viewed") and is never drawn as a box. A click marks or
   unmarks the file, as `e` does. Its tooltip is what a click does, with the key: "Mark viewed" or

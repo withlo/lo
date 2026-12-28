@@ -173,6 +173,20 @@ export function useWaited(since?: number): boolean {
   return waited;
 }
 
+/** Whether `busy` has held for {@link LOADING_DELAY_MS}: a wait shorter than that isn't shown. */
+export function useSlow(busy: boolean): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!busy) return undefined;
+    const timer = setTimeout(() => setSlow(true), LOADING_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [busy]);
+  return busy && slow;
+}
+
 export interface SkeletonsProps {
   /** The wait, as a progress label, which a screen reader hears: "Reading timeline…". */
   status: string;

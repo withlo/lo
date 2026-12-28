@@ -1,7 +1,17 @@
 import tokens from '@lo/design/tokens.json' with { type: 'json' };
 import { describe, expect, it } from 'vitest';
 
-import { fit, fitSides, fitWidths, readSizes, shareOf, SIDE_MIN, type Layout } from './fit.ts';
+import {
+  fit,
+  fitSides,
+  fitWidths,
+  readSizes,
+  shareOf,
+  SIDE_MIN,
+  SIDE_ROOM,
+  sideRoom,
+  type Layout,
+} from './fit.ts';
 
 /** The sizes as the window reads them from the tokens' variables. */
 const sizes = readSizes({
@@ -199,8 +209,19 @@ describe('fitWidths', () => {
 
 describe('fitSides', () => {
   it('is the narrowest a side is drawn as the tokens have it', () => {
-    const token = tokens.size.tokens.find((each) => each.name === 'lo-side-min-w');
-    expect(token?.value).toBe(`${SIDE_MIN}px`);
+    const valueOf = (name: string) => tokens.size.tokens.find((each) => each.name === name)?.value;
+    expect(valueOf('lo-side-min-w')).toBe(`${SIDE_MIN}px`);
+    expect(valueOf('lo-side-w')).toBe(`${SIDE_ROOM}px`);
+  });
+
+  it('has room for two sides from 900 px, and none under 480', () => {
+    expect([1200, 900, 899, 480, 479].map(sideRoom)).toEqual([
+      'full',
+      'full',
+      'tight',
+      'tight',
+      'none',
+    ]);
   });
 
   it('gives the old side its share, half by default, each side keeping a quarter or 240', () => {

@@ -224,6 +224,7 @@ export {
   LOADING_SLOW_MS,
   loadingIn,
   Skeletons,
+  useSlow,
   type LoadingProps,
   type SkeletonsProps,
 } from './Loading.tsx';
