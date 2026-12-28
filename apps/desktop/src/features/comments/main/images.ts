@@ -19,10 +19,11 @@
 //   if that doesn't answer with it, from its lasting one. If that doesn't either, its post is read
 //   again for a new signed one.
 // - **What's served:** a PNG, JPEG, GIF or WebP image, by its first bytes alone, whose header gives
-//   a size no browser balks at; and in a post an SVG, as most badges are, that's small and quick to
-//   draw (`svg.ts`). Any is 16 MiB at most, fetched within 30 s, 6 at once. A bot's picture's
-//   address is found before its turn. A host that can't be reached, takes too long, or says it can't
-//   answer now, is asked again up to three times, after a wait each time. Anything else fails.
+//   a size no browser balks at; and in a post an SVG, as most badges are, which Lo draws anew
+//   (`svg/write.ts`), so the window never gets the file. Any is 16 MiB at most, fetched within 30 s,
+//   6 at once. A bot's picture's address is found before its turn. A host that can't be reached, takes
+//   too long, or says it can't answer now, is asked again up to three times, after a wait each time.
+//   Anything else fails.
 // - **What's kept:** the bytes served last, 64 MiB at most, each by the account it was fetched as
 //   and its address.
 
@@ -33,7 +34,7 @@ import { imageAddress } from '@lo/markdown';
 import type { ImageAsked } from '../../../ipc/images.ts';
 import { AnswerTooLarge } from '../../../main/fetch.ts';
 import type { Signatures } from './signatures.ts';
-import { isSvg, whyNotSvg } from './svg.ts';
+import { isSvg, redraw, type Pixels } from './svg/write.ts';
 
 /** What a post's image or an avatar may be, and how much of them is kept. */
 export interface ImageLimits {
@@ -483,29 +484,31 @@ export class Images {
 
   /** `bytes` as an image Lo serves for `asked`, or an error saying why not. */
   #checked(asked: ImageAsked, address: URL, bytes: Uint8Array<ArrayBuffer>): LoadedImage {
+    const refused = (why: string) => new ImageError('unsafe', `${address.host} served ${why}`);
     // An avatar is always pixels.
-    const isDrawing = asked.kind === 'post' && isSvg(bytes);
-    const type = isDrawing ? 'svg' : imageType(bytes);
-    const why = isDrawing ? whyNotSvg(bytes, (held) => this.#whyNot(held)) : this.#whyNot(bytes);
-    if (type === undefined || why !== undefined) {
-      throw new ImageError(
-        'unsafe',
-        `${address.host} served ${isDrawing ? 'an SVG that ' : ''}${why}`,
-      );
+    if (asked.kind === 'post' && isSvg(bytes)) {
+      const made = redraw(bytes, (held) => this.#pixels(held));
+      if ('why' in made) throw refused(`an SVG that ${made.why}`);
+      const contentType = CONTENT_TYPES.svg;
+      return { type: 'svg', contentType, bytes: new Uint8Array(Buffer.from(made.svg)) };
     }
-    return { type, contentType: CONTENT_TYPES[type], bytes };
+    const pixels = this.#pixels(bytes);
+    if (typeof pixels === 'string') throw refused(pixels);
+    return { type: pixels.type, contentType: pixels.contentType, bytes };
   }
 
-  /** What `bytes` are, when they aren't an image of pixels Lo serves, by their header alone. */
-  #whyNot(bytes: Uint8Array): string | undefined {
+  /** What `bytes` are by their header alone, or what stops Lo from serving them. */
+  #pixels(bytes: Uint8Array): (Pixels & { type: ImageType }) | string {
     const type = imageType(bytes);
     if (type === undefined) return 'something other than a PNG, JPEG, GIF, WebP or SVG image';
     const header = imageHeader(type, bytes, true);
     if (header.kind !== 'size') return 'an image whose header is damaged';
     const { width, height } = header;
     const { side, pixels } = this.#limits;
-    if (width <= side && height <= side && width * height <= pixels) return undefined;
-    return `an image of ${width} by ${height} pixels, past ${side} a side or ${pixels / 1_000_000} megapixels`;
+    if (width > side || height > side || width * height > pixels) {
+      return `an image of ${width} by ${height} pixels, past ${side} a side or ${pixels / 1_000_000} megapixels`;
+    }
+    return { type, contentType: CONTENT_TYPES[type], count: width * height };
   }
 }
 

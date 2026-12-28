@@ -573,16 +573,17 @@ describe('Images', () => {
     });
   });
 
-  it('serves a post’s SVG that costs little to draw, and no avatar’s', async () => {
+  it('serves a post’s SVG drawn anew, and no avatar’s', async () => {
     const { loader } = images((url) => {
       if (url.endsWith('/html')) return drawing('<foreignObject><p>x</p></foreignObject>');
       if (url.endsWith('/large')) return drawing(`<image href="${dataOf(png(16_385, 1))}"/>`);
-      return drawing(`<image href="${dataOf(png())}"/>`);
+      return drawing(`<script>x</script><image href="${dataOf(png())}"/>`);
     });
-    expect(await loader.load(post(`${CAMO}/badge`))).toMatchObject({
-      type: 'svg',
-      contentType: 'image/svg+xml',
-    });
+    const { bytes, ...badge } = await loader.load(post(`${CAMO}/badge`));
+    expect(badge).toEqual({ type: 'svg', contentType: 'image/svg+xml' });
+    expect(Buffer.from(bytes).toString()).toBe(
+      `<svg xmlns="http://www.w3.org/2000/svg"><image href="${dataOf(png())}"/></svg>`,
+    );
     const refused = async (asked: ImageAsked) => (await refusal(loader.load(asked))).message;
     expect(await refused(post(`${CAMO}/html`))).toBe(
       'camo.githubusercontent.com served an SVG that holds HTML',

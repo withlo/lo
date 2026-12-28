@@ -668,7 +668,7 @@ const postImage = (view: string, address: string) =>
 
 /**
  * SVG files a post's images may lead to, on GitHub's image host. Each says it's 20 by 10; the first
- * would say otherwise if its script ran, and draw more if it loaded anything.
+ * would say otherwise if its script ran, and ask for more if anything it names were loaded.
  */
 const SVGS = {
   hostile: `<script>document.documentElement.setAttribute('width', '40')</script>

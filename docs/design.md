@@ -137,9 +137,10 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
 - **Markdown** is sanitized before it's shown, and so is an overview's SVG figure, which is drawn in
   the page.
 - **An SVG among a post's images,** as most badges are, is shown only as an image, where it runs no
-  script, loads nothing and takes no click. Main reads it first and counts what it draws, since a
-  file of a few hundred bytes can hang a window for good: one that would take too long, or can't be
-  counted, isn't shown, nor is one that holds HTML.
+  script, loads nothing and takes no click. A file of a few hundred bytes can still hang a window
+  for good, so the window never gets the file: main reads it, and writes a new one from the shapes,
+  colors and words it knows, each within limits. A file that would take too long to read or draw
+  isn't shown, nor is one that holds HTML, moves, or needs what Lo doesn't know.
 - **Images** load only through the main process, and only from GitHub's image hosts. Main adds the
   account's token only for an attachment's address on github.com, which needs it in private repos;
   the signed and proxied addresses GitHub renders need none. An address GitHub signed never leaves
