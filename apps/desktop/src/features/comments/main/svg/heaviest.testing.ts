@@ -13,7 +13,7 @@ const zigzag = (count: number): string =>
 
 export const HEAVIEST: Readonly<Record<string, string>> = {
   'a long line': svg(
-    `<path fill="none" stroke="#1769ff" stroke-width="900" stroke-dasharray="0 .0126" stroke-linecap="round" stroke-linejoin="round" d="${zigzag(1)}"/>`,
+    `<path fill="none" stroke="#1769ff" stroke-width="900" stroke-dasharray="0 .0005" stroke-linecap="round" stroke-linejoin="round" d="${zigzag(1)}"/>`,
   ),
   'shapes over all of it': svg(
     '<rect width="100" height="100" fill="#4b0" fill-opacity=".5"/>'.repeat(22),
