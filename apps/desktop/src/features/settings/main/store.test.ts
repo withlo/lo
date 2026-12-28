@@ -123,6 +123,7 @@ describe('reading', () => {
     settings.declare(theme);
     settings.declare(layout);
     expect(await settings.state()).toEqual({
+      version: expect.any(Number),
       file: '~/.config/lo/settings.json',
       values: { theme: 'light', 'diff.layout': 'split' },
       inFile: ['theme'],
@@ -134,6 +135,7 @@ describe('reading', () => {
     const { settings, changes } = open();
     settings.declare(theme);
     expect(await settings.state()).toEqual({
+      version: expect.any(Number),
       file: '~/.config/lo/settings.json',
       values: { theme: 'system' },
       inFile: [],
@@ -161,6 +163,7 @@ describe('reading', () => {
     for (const setting of [theme, layout]) settings.declare(setting);
     settings.declare(cap);
     expect(await settings.state()).toEqual({
+      version: expect.any(Number),
       file: '~/.config/lo/settings.json',
       values: { theme: 'system', 'diff.layout': 'inline', 'cache.cap': 10 },
       inFile: ['theme', 'diff.layout', 'cache.cap'],
@@ -208,6 +211,7 @@ describe('reading', () => {
     write('{ "theme": "dark" }');
     await settle(settings);
     expect(await settings.state()).toEqual({
+      version: expect.any(Number),
       file: '~/.config/lo/settings.json',
       values: { theme: 'dark' },
       inFile: ['theme'],
@@ -332,6 +336,9 @@ describe('watching', () => {
     write('{ "theme": "light" }');
     await settle(settings);
     expect(changes.map((state) => state.values.theme)).toEqual(['dark', 'light']);
+    // The newer is told by its version, and what the window asks for is the last one published.
+    expect(changes.map((state) => state.version)).toEqual([1, 2]);
+    expect(await settings.state()).toEqual(changes.at(-1));
   });
 
   it('notices a file saved by renaming a new one over it, and one that is removed', async () => {

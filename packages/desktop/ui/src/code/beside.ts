@@ -396,6 +396,8 @@ export interface BesideHost {
   putCursor(pane: Pane, line: number): void;
   /** Gives focus to line `at`, the cursor on it, bringing nothing on screen. */
   focusLine(at: At): void;
+  /** Whether the cursor's line is on screen behind something over it, as the popover. */
+  cursorCovered(): boolean;
   /** Files' marks changed: those of `files` in the lanes, and of `headers` in their headers. */
   marksChanged(files: Iterable<number>, headers: Iterable<number>): void;
   /** What lights the view's ranges may have changed, as the popover opened, moved or closed. */
@@ -785,15 +787,21 @@ export class Beside {
 
   /**
    * Pins the popover at `at`, unless not `scroll`ed with the least scroll that shows it whole, and
-   * hands it back. The scroll of the key before comes first, as of a `j` that brings the cursor on
-   * screen, which its editor makes as it next measures: made after, it would undo this one.
+   * hands it back.
    */
   #pin(at: PopPlace, scroll = true): Popover<PopPlace> {
-    const host = this.#host;
-    if (scroll) for (const pane of host.panes()) host.viewOf(pane).lineBlockAtHeight(0);
+    if (scroll) this.#settleScroll();
     const pop = this.#popover();
     pop.pin(at, scroll);
     return pop;
+  }
+
+  /**
+   * Has the scroll of the key before come first, as of a `j` that brings the cursor on screen, which
+   * its editor makes as it next measures: made after the popover's own, it would undo that.
+   */
+  #settleScroll(): void {
+    for (const pane of this.#host.panes()) this.#host.viewOf(pane).lineBlockAtHeight(0);
   }
 
   pinned(): readonly string[] {
@@ -803,6 +811,19 @@ export class Beside {
 
   popoverPinned(): boolean {
     return this.#pop?.pinned ?? false;
+  }
+
+  /** Whether thread `id` can be seen in the popover pinned with it; nothing while none is. */
+  threadInSight(id: string): boolean | undefined {
+    return this.pinned().includes(id) ? this.#pop?.shows(id) : undefined;
+  }
+
+  /** Brings thread `id` back in sight in the popover pinned with it. Says whether one is. */
+  bringThread(id: string): boolean {
+    if (!this.pinned().includes(id)) return false;
+    this.#settleScroll();
+    this.#pop?.bring(id);
+    return true;
   }
 
   closePopover(): boolean {
@@ -1107,14 +1128,16 @@ export class Beside {
 
   /**
    * The cursor came to document line `line` of `pane`, at `at`: a pinned popover whose lines it
-   * left closes, and the popover of the line it's on is drawn ahead, to open whole.
+   * left closes, and the popover of the line it's on is drawn ahead, to open whole. One with a
+   * comment on its way stays until it's in, unless it's over the line the cursor came to.
    */
   cursorMoved(pane: Pane, line: number, at: At): void {
     const open = this.#pop?.at;
     // One holding a comment box being written stays: only the box closing closes it.
     const holds = open !== undefined && this.#box?.at.key === open.key && !this.#box.sent;
-    if (open && this.#pop?.pinned && !holds && !this.#onPopLines(open, pane, line)) {
-      this.#pop.close();
+    if (open && this.#pop?.pinned && !this.#onPopLines(open, pane, line)) {
+      if (!holds || (this.#box?.box.taken === true && this.#host.cursorCovered()))
+        this.#pop.close();
     }
     const key = at.line === 0 ? 'new:0' : `${at.side}:${at.line}`;
     const ending = this.#host.threadsIn(at.file)?.get(key);

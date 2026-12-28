@@ -110,15 +110,17 @@ function leave(view: EditorView): boolean {
 }
 
 /**
- * Moves the caret `by` lines of the document, at the column it's at where the line is that long,
- * as Vim's `j` and `k` do: a line that wraps is one line, and so is a file's header. The arrows
- * move by the rows on screen, as they do in text anywhere.
+ * Moves the caret a line down or up, at the column it's at where the line is that long, as Vim's
+ * `j` and `k` do: a line that wraps is one line, and so are a file's header and collapsed lines,
+ * which `k` comes to at the last of them. The arrows move by the rows on screen, as they do in text
+ * anywhere.
  */
-function lineBy(view: EditorView, by: number): boolean {
+function lineBy(view: EditorView, down: boolean): boolean {
   const { doc, selection } = view.state;
   const { head } = selection.main;
   const from = doc.lineAt(head);
-  const to = doc.line(Math.min(doc.lines, Math.max(1, from.number + by)));
+  const drawn = view.lineBlockAt(head);
+  const to = doc.lineAt(down ? Math.min(doc.length, drawn.to + 1) : Math.max(0, drawn.from - 1));
   if (to.number !== from.number || !selection.main.empty) {
     view.dispatch({
       selection: { anchor: Math.min(to.to, to.from + (head - from.from)) },
@@ -169,8 +171,8 @@ export function plainCode(): Extension {
   return [
     search({ createPanel: searchPanel }),
     keymap.of([
-      { key: plainKeys.down, run: (view) => lineBy(view, 1) },
-      { key: plainKeys.up, run: (view) => lineBy(view, -1) },
+      { key: plainKeys.down, run: (view) => lineBy(view, true) },
+      { key: plainKeys.up, run: (view) => lineBy(view, false) },
       { key: plainKeys.search, run: openSearch },
       { key: 'Mod-f', run: openSearch, preventDefault: true },
       { key: plainKeys.nextMatch, run: nextMatch },

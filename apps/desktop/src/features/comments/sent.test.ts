@@ -56,10 +56,13 @@ const PLACE: ThreadPlaceRow = {
   lines: { start: null, end: { side: 'RIGHT', number: 5 } },
 };
 
-/** The thread GitHub makes of it, `made` by its clock, in rozed-bot's pending review. */
-function threadMade(made: string): ReviewThread {
+/**
+ * The thread GitHub makes of it, `made` by its clock, in rozed-bot's pending review: or another like
+ * it, with a number of its own, as one written on github.com.
+ */
+function threadMade(made: string, number = 1, body = TEXT): ReviewThread {
   return {
-    id: 'T_1',
+    id: `T_${number}`,
     path: 'src/backoff.ts',
     subjectType: 'LINE',
     diffSide: 'RIGHT',
@@ -78,12 +81,12 @@ function threadMade(made: string): ReviewThread {
       pageInfo: { hasNextPage: false, endCursor: null },
       nodes: [
         {
-          id: 'C_1',
+          id: `C_${number}`,
           author: { __typename: 'User', login: 'rozed-bot' },
-          body: TEXT,
+          body,
           state: 'PENDING',
           createdAt: made,
-          url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_r1',
+          url: `https://github.com/rozed-dev/e2e/pull/94#discussion_r${number}`,
           isMinimized: false,
           minimizedReason: null,
           viewerCanUpdate: true,
@@ -103,15 +106,16 @@ interface Reads {
   review: PendingReviewRead;
 }
 
-/** GitHub, once it has made `threads` of what was sent. */
-function holding(...threads: ReviewThread[]): Reads {
+/** GitHub with `threads`, each a pending comment, those named in `out` left out of what it gives. */
+function holding(threads: readonly ReviewThread[], out: readonly string[] = []): Reads {
   const review = {
     id: 'PRR_1',
     commit: { oid: HEAD },
     comments: { totalCount: threads.length },
   };
+  const nodes = threads.filter(({ id }) => !out.includes(id));
   return {
-    threads: { nodes: threads, missing: 0 },
+    threads: { nodes, missing: threads.length - nodes.length },
     review: { kind: 'read', review: threads.length === 0 ? undefined : review },
   };
 }
@@ -119,13 +123,34 @@ function holding(...threads: ReviewThread[]): Reads {
 /** What happens between the press and its end: GitHub's answer comes, or is lost, or Lo reads. */
 type Step = 'answered' | 'lost' | 'threads' | 'review';
 
+/** Each of `orders`, by what happens in it. */
+function named(orders: readonly (readonly Step[])[]) {
+  return orders.map((order) => [order.join(', then '), order] as const);
+}
+
+/** Another comment of the pending review, there before. */
+function another(): ReviewThread {
+  return threadMade(new Date().toISOString(), 2, 'Another.');
+}
+
+/** What GitHub has beside the comment sent. */
+interface Beside {
+  /** What your pending review held before. */
+  readonly had?: readonly ReviewThread[];
+  /** One like it, written on github.com meanwhile, which GitHub gives alone until it answers. */
+  readonly alike?: ReviewThread;
+  /** The threads GitHub leaves out of what it gives, by ID. */
+  readonly out?: readonly string[];
+}
+
 /** Sends the comment, which GitHub makes at once and hasn't answered for: what's drawn from then. */
-async function pressed(view: string) {
+async function pressed(view: string, { had = [], alike, out = [] }: Beside = {}) {
   const listeners = new Set<(event: PollEvent) => void>();
   const answer = Promise.withResolvers<Sent>();
-  let github = holding();
+  let posts = 0;
+  let github = holding(had, out);
   /** What the poller last read of it, or was told by an answer. */
-  const read = holding();
+  const read = holding(had, out);
   const has = (name: string) => (name === REVIEW_THREADS.name ? read.threads : read.review);
   /** The poller holds what GitHub has of the read `name`, and says so where that's new. */
   const reads = (name: string) => {
@@ -149,9 +174,17 @@ async function pressed(view: string) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    async sendReview(_pull: PullRef, _write: unknown, made?: (sent: Sent) => void) {
-      github = holding(threadMade(new Date().toISOString()));
+    async sendReview(
+      _pull: PullRef,
+      _write: unknown,
+      _going?: () => void,
+      made?: (sent: Sent) => void,
+    ) {
+      posts += 1;
+      const one = threadMade(new Date().toISOString());
+      github = holding([...had, alike ?? one], out);
       const sent = await answer.promise;
+      if (alike) github = holding([...had, alike, one], out);
       made?.(sent);
       // The answer says what the reads hold by then, and nobody is told where they did already.
       reads(REVIEW_THREADS.name);
@@ -183,7 +216,7 @@ async function pressed(view: string) {
   const now = () => {
     const { threads, review } = held.get(view);
     const pending = review?.review.kind === 'pending' ? review.review.comments : 0;
-    return `${threads?.threads.length ?? 0} on the line, ${pending} pending`;
+    return `${threads?.threads.length ?? 0} shown, ${pending} pending`;
   };
   const going = {
     send: SEND,
@@ -241,11 +274,12 @@ async function pressed(view: string) {
   });
   reading.follow(view);
   writer.follow(view);
-  await vi.waitFor(() => expect(held.get(view).review?.review).toEqual({ kind: 'none' }));
+  const before = had.length === 0 ? 'none' : 'pending';
+  await vi.waitFor(() => expect(held.get(view).review?.review.kind).toBe(before));
   drawn.clear();
   layComment(view, { ...going, state: 'sending' });
   void writer.send(view, PLACE, TEXT, 'review', { send: SEND });
-  await vi.waitFor(() => expect(github.threads.nodes).toHaveLength(1));
+  await vi.waitFor(() => expect(posts).toBe(1));
 
   const steps: Record<Step, () => void> = {
     answered: () => answer.resolve({ review: 'PRR_1', comment: 'C_1', thread: 'T_1' }),
@@ -259,12 +293,21 @@ async function pressed(view: string) {
     steps[step]();
     await new Promise((resolve) => setTimeout(resolve, 5));
   };
-  return { take, drawn, now, ids: () => held.get(view).threads?.threads.map(({ id }) => id) };
+  const inWindow = () => held.get(view).threads?.threads ?? [];
+  return {
+    take,
+    drawn,
+    now,
+    ids: () => inWindow().map(({ id }) => id),
+    /** The comments drawn as the one sent. */
+    mine: () => inWindow().flatMap(({ comments }) => comments.filter(({ sent }) => sent === SEND)),
+  };
 }
 
 describe('a comment GitHub has, on its way as far as Lo knows', () => {
   const orders: readonly (readonly Step[])[] = [
     ['answered', 'threads', 'review'],
+    ['answered', 'review', 'threads'],
     ['threads', 'review', 'answered'],
     ['review', 'threads', 'answered'],
     ['threads', 'answered', 'review'],
@@ -277,15 +320,73 @@ describe('a comment GitHub has, on its way as far as Lo knows', () => {
     ['review', 'lost', 'threads'],
   ];
 
-  test.for(orders.map((order) => [order.join(', then '), order] as const))(
-    'is one comment, counted once, throughout: %s',
+  test.for(named(orders))('is one comment, counted once, throughout: %s', async ([name, order]) => {
+    const view = `sent-${name}`;
+    const { take, drawn, now, ids } = await pressed(view);
+    for (const step of order) await take(step);
+    expect([...drawn, now()]).toEqual(['1 shown, 1 pending', '1 shown, 1 pending']);
+    expect(ids()).toEqual(['T_1']);
+    // Nothing is waited for any more.
+    expect(outbox.get(view)).toEqual([]);
+  });
+
+  test.for(named(orders))(
+    'is one more in a review that has a comment, throughout: %s',
     async ([name, order]) => {
-      const view = `sent-${name}`;
-      const { take, drawn, now, ids } = await pressed(view);
+      const view = `second-${name}`;
+      const { take, drawn, now, ids } = await pressed(view, { had: [another()] });
       for (const step of order) await take(step);
-      expect([...drawn, now()]).toEqual(['1 on the line, 1 pending', '1 on the line, 1 pending']);
-      expect(ids()).toEqual(['T_1']);
-      // Nothing is waited for any more.
+      expect([...drawn, now()]).toEqual(['2 shown, 2 pending', '2 shown, 2 pending']);
+      expect(ids()).toEqual(['T_2', 'T_1']);
+      expect(outbox.get(view)).toEqual([]);
+    },
+  );
+
+  // While GitHub leaves a thread out, the count can be one out until the comment is named.
+  test.for(named(orders))(
+    'is one comment while GitHub leaves another’s thread out, and counted once in the end: %s',
+    async ([name, order]) => {
+      const view = `short-${name}`;
+      const { take, drawn, now } = await pressed(view, { had: [another()], out: ['T_2'] });
+      for (const step of order) await take(step);
+      expect([...drawn].filter((each) => !each.startsWith('1 shown'))).toEqual([]);
+      expect(now()).toBe('1 shown, 2 pending');
+      expect(outbox.get(view)).toEqual([]);
+    },
+  );
+
+  test.for(named(orders.filter((order) => order.includes('answered'))))(
+    'stays on screen while GitHub leaves its own thread out, and counted once in the end: %s',
+    async ([name, order]) => {
+      const view = `out-${name}`;
+      const { take, drawn, now, mine } = await pressed(view, { out: ['T_1'] });
+      for (const step of order) await take(step);
+      expect([...drawn].filter((each) => !each.startsWith('1 shown'))).toEqual([]);
+      expect(now()).toBe('1 shown, 1 pending');
+      expect(mine()).toMatchObject([{ body: TEXT }]);
+    },
+  );
+
+  // One alike, read first, is taken for it, since nothing tells them apart by then.
+  test.for(
+    named([
+      ['threads', 'review', 'answered'],
+      ['review', 'threads', 'answered'],
+    ]),
+  )(
+    'is GitHub’s own once its answer says so, where one alike was taken for it: %s',
+    async ([name, order]) => {
+      const view = `alike-${name}`;
+      const alike = threadMade(new Date().toISOString(), 2);
+      const { take, drawn, now, ids, mine } = await pressed(view, { alike });
+      for (const step of order.slice(0, -1)) await take(step);
+      expect([...drawn, now()]).toEqual(['1 shown, 1 pending', '1 shown, 1 pending']);
+      expect(mine()).toMatchObject([{ id: 'C_2' }]);
+      await take('answered');
+      expect([...drawn].slice(1)).toEqual(['2 shown, 2 pending']);
+      expect(now()).toBe('2 shown, 2 pending');
+      expect(ids()).toEqual(['T_2', 'T_1']);
+      expect(mine()).toMatchObject([{ id: 'C_1' }]);
       expect(outbox.get(view)).toEqual([]);
     },
   );

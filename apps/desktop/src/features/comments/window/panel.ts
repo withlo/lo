@@ -4,10 +4,13 @@
 // at the top of the screen, as a jump. A thread the diff on screen doesn't show, as an outdated
 // one, shows in the whole diff of the revision it's on, which Lo compares first, saying so. The
 // last thread asked for is the one shown: a comparison an earlier one asked for that hasn't come
-// yet is called off. A file's own thread shows its file's header.
+// yet is called off. A file's own thread shows its file's header. `]t` in the diff goes to the same
+// threads: those the diff shows, and then the rest, each shown as the panel shows it, going on from
+// the last it went to for as long as the reader stays there to read.
 
-import { DEFAULT_PANEL_FILTER, place, type PanelFilter } from '@lo/review';
+import { DEFAULT_PANEL_FILTER, panelShows, place, type PanelFilter } from '@lo/review';
 import type { ThreadListGroup } from '@lo/ui';
+import type { Strayed } from '@lo/ui/code';
 import { keyLabels, runControl, type Target } from '@lo/ui/commands';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
@@ -16,7 +19,7 @@ import { refuse, withdraw } from '../../../window/commands/notices.tsx';
 import { registry } from '../../../window/commands/registry.ts';
 import { explain } from '../../../window/explain.ts';
 import { signInAsk, type SignedIn } from '../../accounts/window/shared.ts';
-import { diffStateOf, showThread as showInDiff, type ShowWhen } from '../../diff/window/shared.ts';
+import { diffStateOf, noMore, showThread as showInDiff } from '../../diff/window/shared.ts';
 import {
   comparedIn,
   comparisonComing,
@@ -28,13 +31,14 @@ import {
   type ComparisonView,
 } from '../../revisions/window/shared.ts';
 import { activeTab, pullOf, tabState, type PullTab } from '../../tab/window/shared.ts';
-import { fileOrder, showFile } from '../../tree/window/shared.ts';
+import { fileOrder } from '../../tree/window/shared.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
 import { excerptOf } from './excerpts.ts';
 import { focusedIn, nextFilter, rowKeys, stepRow, threadGroups } from './list.ts';
 import { isGoing, threadNamed } from './outbox.ts';
 import { screenOf, threadOf } from './placing.ts';
-import { held, listed } from './threads.ts';
+import { tell } from './Said.tsx';
+import { held, listed, shownAt } from './threads.ts';
 
 /** What the panel lists, the same in every tab: the unresolved threads until the reader asks. */
 export const filterStore = createStore<{ readonly filter: PanelFilter }>()(() => ({
@@ -64,15 +68,19 @@ export const shownRows = tabState<string | undefined>(() => undefined);
 
 /**
  * View `view`'s threads are `rows` now: a thread the reader's comment started, that the panel's
- * keyboard was on or that it last showed while the comment was on its way, goes by the ID GitHub
- * gave it.
+ * keyboard was on, that it last showed or that `]t` went to while the comment was on its way, goes
+ * by the ID GitHub gave it.
  */
 export function renameRows(view: string, rows: readonly ThreadRow[]): void {
-  for (const state of [focusedRows, shownRows]) {
-    const id = state.get(view);
-    const now = id !== undefined && isGoing(id) ? threadNamed(rows, id)?.id : undefined;
-    if (now !== undefined && now !== id) state.set(view, now);
+  const named = (id: string | undefined) =>
+    id !== undefined && isGoing(id) ? threadNamed(rows, id)?.id : undefined;
+  for (const state of [focusedRows, shownRows, stoppedRows]) {
+    const now = named(state.get(view));
+    if (now !== undefined) state.set(view, now);
   }
+  const last = lastStops.get(view);
+  const thread = named(last?.thread);
+  if (last && thread !== undefined) lastStops.set(view, { ...last, thread });
 }
 
 /**
@@ -248,6 +256,203 @@ export function panelTarget(view: string): Target {
   return on === undefined ? { kind: 'none' } : { kind: 'thread', thread: on };
 }
 
+/** A thread each filter lists, as the status bar counts it, and one and more as a note says them. */
+const COUNTED: Readonly<Record<PanelFilter, { at: string; one: string; more: string }>> = {
+  unresolved: { at: 'Unresolved thread', one: 'unresolved thread', more: 'unresolved threads' },
+  all: { at: 'Thread', one: 'thread', more: 'threads' },
+  yours: { at: 'Your thread', one: 'thread of yours', more: 'threads of yours' },
+};
+
+/** The thread `]t` took each view's cursor to, while the cursor is there. */
+export const stoppedRows = tabState<string | undefined>(() => undefined);
+
+/**
+ * The thread `]t` last took each view's cursor to in its diff, which it goes on from, and what was
+ * compared there: moving about to read it doesn't lose the place, and going elsewhere by another way
+ * does (`strayed`).
+ */
+const lastStops = tabState<{ thread: string; compared: Compared | undefined } | undefined>(
+  () => undefined,
+);
+
+/** The thread `]t` goes on from in view `view`, in the comparison it went to it in. */
+export function lastStop(view: string): string | undefined {
+  const last = lastStops.get(view);
+  return last && sameCompared(last.compared, comparedIn(revisionsOf(view)))
+    ? last.thread
+    : undefined;
+}
+
+/**
+ * Which thread `id` is of those view `view`'s panel lists as `filter` says, for the status bar:
+ * "Unresolved thread 4 of 31". Nothing for one it doesn't list, as one resolved since.
+ */
+export function stopSays(view: string, id: string, filter: PanelFilter): string | undefined {
+  const keys = rowKeys(groupsIn(view, filter));
+  const at = keys.indexOf(id);
+  return at < 0 ? undefined : `${COUNTED[filter].at} ${at + 1} of ${keys.length}`;
+}
+
+/**
+ * Where `]t` is once it's past the diff it walked, on the threads the panel lists that the diff
+ * doesn't show, as outdated ones. It takes those in the panel's order, each in the diff the panel
+ * shows it in, and `[t` from the first goes back to the diff it left.
+ */
+interface Beyond {
+  /** The thread it last went to, there or still loading. */
+  readonly on: string;
+  /** Whether it has yet to show it: its diff was still to come as it was asked for. */
+  readonly waits: boolean;
+  /**
+   * What's compared where the reader is: with that thread, and until it's there, as it was asked
+   * for. Any other comparison was the reader's own.
+   */
+  readonly at: readonly (Compared | undefined)[];
+  /** The threads the diff it left doesn't show. */
+  readonly ids: readonly string[];
+  /** What the diff it left compares, and the thread `]t` was on there. */
+  readonly compared: Compared | undefined;
+  readonly from: string | undefined;
+  /** How many of the panel's threads were out of reach there, in files that show no lines. */
+  readonly out: number;
+}
+
+const beyond = tabState<Beyond | undefined>(() => undefined);
+
+/** Where `]t` is beyond the diff it walked in view `view`, while the reader is where it took them. */
+function beyondNow(view: string): Beyond | undefined {
+  const walk = beyond.get(view);
+  const now = comparedNext(view);
+  return walk?.at.some((each) => sameCompared(each, now)) ? walk : undefined;
+}
+
+/** What view `view` compares, or will once the comparison that's coming is there. */
+function comparedNext(view: string): Compared | undefined {
+  return comparisonComing(view) ?? comparedIn(revisionsOf(view));
+}
+
+/**
+ * Whether `]t` stops at thread `id` of view `view`'s diff: as the panel's filter lists it, on screen
+ * or not. Beyond the diff it walked, it goes by the panel's list instead, and stops at none.
+ */
+export function stopsAt(view: string, id: string): boolean {
+  if (beyondNow(view)) return false;
+  const row = held.get(view).threads?.threads.find((each) => each.id === id);
+  // One main hasn't sent yet, as a comment just sent, is there to be stopped at.
+  return !row || panelShows(filterStore.getState().filter, threadOf(row), viewerOf(view) ?? '');
+}
+
+/**
+ * `]t` took view `view`'s cursor to thread `id`: it's the panel's thread on screen, and the one the
+ * keyboard is on there, and the status bar and a screen reader hear which it is. Or, with none, the
+ * cursor left the one it was on.
+ */
+export function stoppedOn(view: string, id: string | undefined): void {
+  stoppedRows.set(view, id);
+  // As it's drawn anew: in another comparison than it took them to, that's where they went instead.
+  if (!beyondNow(view)) beyond.set(view, undefined);
+  if (id === undefined) return;
+  lastStops.set(view, { thread: id, compared: comparedIn(revisionsOf(view)) });
+  const walk = beyond.get(view);
+  // Shown by another way than `]t`, it's where the reader went instead.
+  if (walk) {
+    const there = { ...walk, waits: false, at: [comparedNext(view)] };
+    beyond.set(view, walk.on === id ? there : undefined);
+  }
+  focusedRows.set(view, id);
+  shownRows.set(view, id);
+  const said = stopSays(view, id, filterStore.getState().filter);
+  if (said !== undefined) tell(said);
+}
+
+/**
+ * The reader went elsewhere in view `view`'s diff than `]t` took them: it goes on from the cursor.
+ * Beyond the diff it walked, it goes by the panel's list, where moving the cursor by hand keeps its
+ * place, so those still to come do; a jump loses it.
+ */
+export function strayed(view: string, by: Strayed): void {
+  lastStops.set(view, undefined);
+  if (by === 'jump') beyond.set(view, undefined);
+}
+
+/** Whether the panel would show thread `id` of view `view`: in the diff on screen, or in another. */
+function canShow(view: string, id: string): boolean {
+  if (shownAt(view, id) !== undefined) return true;
+  const row = threadIn(held.get(view).threads, id);
+  // One the diff on screen would show, but for its file, which isn't in it.
+  if (typeof row === 'string' || onScreenNow(view, row) !== false) return false;
+  return planShow(row, false, revisionsOf(view), comparisonComing(view)).kind !== 'why';
+}
+
+/**
+ * `]t`, going `forward`, or `[t` has no more threads to stop at in view `view`'s diff, `out` of them
+ * in files that show none of their lines. It goes on to those the panel lists that the diff doesn't
+ * show, as a click on them there does. One the reader moved away from before its diff came was never
+ * shown, so it's the next. With none that way, it says so, or how many the panel lists that it can't
+ * get to.
+ */
+export function threadsSpent(view: string, forward: boolean, out: number): void {
+  const tab = pullOnScreen();
+  if (typeof tab === 'string' || tab.id !== view) return;
+  const { filter } = filterStore.getState();
+  const keys = rowKeys(groupsIn(view, filter));
+  const now = beyondNow(view);
+  if (
+    now?.waits === true &&
+    comparisonComing(view) === undefined &&
+    keys.includes(now.on) &&
+    shownAt(view, now.on) !== undefined
+  ) {
+    beyond.set(view, { ...now, waits: false });
+    goToThread(tab, now.on);
+    return;
+  }
+  const last = lastStop(view);
+  const walk = now ?? {
+    ids: keys.filter((id) => shownAt(view, id) === undefined),
+    compared: comparedIn(revisionsOf(view)),
+    from: last !== undefined && shownAt(view, last) ? last : undefined,
+    out,
+  };
+  const at = now ? now.ids.indexOf(now.on) : -1;
+  const ahead = forward ? walk.ids.slice(at + 1) : walk.ids.slice(0, Math.max(0, at)).toReversed();
+  const next = ahead.find((id) => keys.includes(id) && canShow(view, id));
+  if (next !== undefined) {
+    const from = comparedIn(revisionsOf(view));
+    goToThread(tab, next);
+    const waits = comparisonComing(view) !== undefined;
+    beyond.set(view, { ...walk, on: next, waits, at: [from, comparedNext(view)] });
+    return;
+  }
+  if (now && !forward) {
+    goBack(tab, now);
+    return;
+  }
+  const { one, more } = COUNTED[filter];
+  const left = walk.out + walk.ids.filter((id) => keys.includes(id) && !canShow(view, id)).length;
+  refuse(left > 0 ? `${left} more ${left === 1 ? one : more} in the panel` : noMore(more, forward));
+}
+
+/** `[t` from the first thread beyond the diff it walked: back to that diff, and the thread it left. */
+function goBack(tab: PullTab, { compared, from }: Beyond): void {
+  beyond.set(tab.id, undefined);
+  lastStops.set(tab.id, from === undefined ? undefined : { thread: from, compared });
+  // The first is still loading: that diff is on screen, and what's coming is called off.
+  if (from !== undefined && sameCompared(comparedIn(revisionsOf(tab.id)), compared)) {
+    goToThread(tab, from);
+    return;
+  }
+  const row = from === undefined ? undefined : threadIn(held.get(tab.id).threads, from);
+  if (row !== undefined && typeof row !== 'string') {
+    focusedRows.set(tab.id, row.id);
+    shownRows.set(tab.id, row.id);
+    // The place it leaves goes in the history first, with what's compared now.
+    showInDiff(tab.id, row.id, 'drawn');
+  }
+  const asked = compared && compareTo(tab.id, compared);
+  if (typeof asked === 'object') refuse(asked.why);
+}
+
 /** Whether `target` is a thread of the view on screen, or why a command can't act on it. */
 export function onThread(target: Target): true | string {
   const tab = pullOnScreen();
@@ -281,11 +486,17 @@ function keysOf(id: string): string[] | undefined {
   return first && keyLabels(first, registry().system);
 }
 
+/** Shows thread `id` of `tab`'s in the diff, as the panel does: a jump, which `]t` goes on from. */
+export function showThread(tab: PullTab, id: string): void {
+  strayed(tab.id, 'jump');
+  goToThread(tab, id);
+}
+
 /**
  * Shows thread `id` of `tab`'s in the diff, and makes it the panel's thread on screen and the one
  * the keyboard is on, as {@link planShow} decides.
  */
-export function showThread(tab: PullTab, id: string): void {
+function goToThread(tab: PullTab, id: string): void {
   const row = threadIn(held.get(tab.id).threads, id);
   if (typeof row === 'string') {
     refuse(row);
@@ -299,18 +510,18 @@ export function showThread(tab: PullTab, id: string): void {
     here === undefined ? HERE : planShow(row, here, revisionsOf(tab.id), comparisonComing(tab.id));
   switch (plan.kind) {
     case 'here':
-      show(tab.id, row, 'now');
+      showInDiff(tab.id, row.id, 'now');
       return;
     case 'callOff':
       compareTo(tab.id, plan.compared);
-      show(tab.id, row, 'both');
+      showInDiff(tab.id, row.id, 'both');
       return;
     case 'coming':
-      show(tab.id, row, 'drawn');
+      showInDiff(tab.id, row.id, 'drawn');
       return;
     case 'compare': {
       // The place it leaves goes in the history first, with what's compared now.
-      show(tab.id, row, 'drawn');
+      showInDiff(tab.id, row.id, 'drawn');
       // Said as it's asked for, with the way back, and taken back if a later move calls it off,
       // or once its way back is taken, so its Back never stands for a step further back.
       const title = `Showing ${plan.label} for this thread`;
@@ -335,12 +546,6 @@ export function showThread(tab: PullTab, id: string): void {
     default:
       plan satisfies never;
   }
-}
-
-/** Shows `row` in view `view`'s diff as `when` says, its file's header for a file's own. */
-function show(view: string, row: ThreadRow, when: ShowWhen): boolean {
-  if (row.subject === 'FILE') return showFile('diff', view, row.path);
-  return showInDiff(view, row.id, when);
 }
 
 /**

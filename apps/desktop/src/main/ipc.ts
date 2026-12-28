@@ -17,11 +17,13 @@ export function serveFeatures(
   services: readonly Service<unknown>[],
   database: Database,
   git: LocalGit,
+  cacheFolder: string,
   dev?: URL,
 ): () => Promise<void> {
   const router = createRouter(features, {
     database,
     git,
+    cacheFolder,
     services,
     isAllowedSender: (address) => isAppPage(address, dev),
     send(channel, value) {

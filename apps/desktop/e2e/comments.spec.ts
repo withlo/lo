@@ -292,9 +292,23 @@ test.describe('between lines', () => {
     await page.keyboard.press(']');
     await page.keyboard.press('t');
     await expect.poll(() => cursor(page)).toBe('src/backoff.ts new 2');
+    // The threads panel lists the unresolved ones, so it goes past the resolved one on line 5, until
+    // the panel lists them all.
     await page.keyboard.press(']');
     await page.keyboard.press('t');
+    await expect.poll(() => cursor(page)).toBe('src/backoff.ts new 8');
+    await expect(page.locator('footer')).toContainText('Unresolved thread 3 of 10');
+    await page.keyboard.press(PANEL);
+    await expect.poll(() => inPanel(page)).toBe(true);
+    await page.keyboard.press('f');
+    await expect(filter(page, 'All 11')).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press(PANEL);
+    await expect(panel(page)).toHaveCount(0);
+    await settled(page);
+    await page.keyboard.press('[');
+    await page.keyboard.press('t');
     await expect.poll(() => cursor(page)).toBe('src/backoff.ts new 5');
+    await expect(page.locator('footer')).toContainText('Thread 3 of 11');
 
     // The resolved thread there opens, and collapses again.
     await page.keyboard.press('z');
@@ -409,11 +423,12 @@ test.describe('beside lines', () => {
     await expect.poll(() => cursor(page)).toBe('src/backoff.ts new 2');
     await settled(page);
 
-    // `]t` pins the next thread's, focus staying in the code; `⏎` moves into it.
+    // `]t` pins the next thread's, past the resolved one on line 5, which the threads panel doesn't
+    // list, focus staying in the code; `⏎` moves into it.
     await page.keyboard.press(']');
     await page.keyboard.press('t');
-    await expect.poll(() => cursor(page)).toBe('src/backoff.ts new 5');
-    const next = page.getByRole('dialog', { name: 'Resolved thread · line 5' });
+    await expect.poll(() => cursor(page)).toBe('src/backoff.ts new 8');
+    const next = page.getByRole('dialog', { name: 'Unresolved thread · line 8' });
     await expect(next).toBeVisible();
     await settled(page);
     await page.keyboard.press('Enter');

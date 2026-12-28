@@ -6,7 +6,7 @@ import { afterEach, beforeAll, describe, expect, it, onTestFinished } from 'vite
 import { notice, notices } from '../../../window/commands/notices.tsx';
 import { Slots, useViews } from '../../../window/slots.tsx';
 import { IpcError } from '../../../ipc/contract.ts';
-import { defineSetting, type SettingsState } from '../contract.ts';
+import { contract, defineSetting, type SettingsState } from '../contract.ts';
 import { z } from 'zod';
 import {
   changeSetting,
@@ -44,13 +44,24 @@ const layout = defineSetting(
   },
 );
 
+/** How many states main has said, each newer than the last. */
+let version = 0;
+
 const state = (values: SettingsState['values'], problems: SettingsState['problems'] = []) =>
   ({
+    version: (version += 1),
     file: '~/.config/lo/settings.json',
     values,
     inFile: Object.keys(values),
     problems,
   }) satisfies SettingsState;
+
+/** Main as it changes a setting, by `set`, with the settings as the window has them to read. */
+const changingMain = (set: () => unknown) =>
+  installBridge({
+    'settings.set': set,
+    'settings.read': () => settingsStore.getState().settings,
+  });
 
 afterEach(() => {
   // Back to before main said anything.
@@ -131,43 +142,35 @@ describe('useProblems and useSettingsFile', () => {
 
 describe('changeSetting', () => {
   it('asks main to change the setting, with the value the schema made of it', async () => {
-    const bridge = installBridge({ 'settings.set': () => undefined });
+    const bridge = changingMain(() => undefined);
     expect(await changeSetting(layout, 'inline')).toBe(true);
-    expect(bridge.calls).toEqual([['settings.set', { key: 'diff.layout', value: 'inline' }]]);
+    expect(bridge.calls[0]).toEqual(['settings.set', { key: 'diff.layout', value: 'inline' }]);
     expect(notice()).toBeUndefined();
   });
 
   it('says why nothing happened in a toast when main refuses, and resolves false', async () => {
-    installBridge({
-      'settings.set': () => {
-        // No reason of main's, only what failed, on the line after it.
-        throw new IpcError('settingsFile', '\nsomething');
-      },
+    changingMain(() => {
+      // No reason of main's, only what failed, on the line after it.
+      throw new IpcError('settingsFile', '\nsomething');
     });
     expect(await changeSetting(layout, 'inline')).toBe(false);
     expect(notice()).toEqual({ title: 'settings.json has an error', body: '' });
-    installBridge({
-      'settings.set': () => {
-        throw new IpcError('unsaved', '\nEIO');
-      },
+    changingMain(() => {
+      throw new IpcError('unsaved', '\nEIO');
     });
     expect(await changeSetting(layout, 'split')).toBe(false);
     expect(notice()).toEqual({ title: 'settings.json couldn’t be saved', body: '' });
     // Main's reason, when it gives one, in plain words.
-    installBridge({
-      'settings.set': () => {
-        throw new IpcError('settingsFile', '`settings.json` isn’t valid JSON.\nValueExpected');
-      },
+    changingMain(() => {
+      throw new IpcError('settingsFile', '`settings.json` isn’t valid JSON.\nValueExpected');
     });
     expect(await changeSetting(layout, 'split')).toBe(false);
     expect(notice()).toEqual({ title: 'settings.json isn’t valid JSON', body: '' });
   });
 
   it('says what couldn’t change when something else went wrong', async () => {
-    installBridge({
-      'settings.set': () => {
-        throw new IpcError('internal', 'settings.set failed.');
-      },
+    changingMain(() => {
+      throw new IpcError('internal', 'settings.set failed.');
     });
     expect(await changeSetting(layout, 'inline')).toBe(false);
     expect(notice()).toEqual({ title: 'Couldn’t change the diff layout', body: '' });
@@ -257,12 +260,12 @@ describe('shownAtOnce', () => {
     showSettings(state({ 'diff.layout': 'split' }));
     // Main's answers, held until the test lets them go.
     const answers: (() => void)[] = [];
-    installBridge({ 'settings.set': () => new Promise<void>((answer) => answers.push(answer)) });
+    changingMain(() => new Promise<void>((answer) => answers.push(answer)));
     const view = viewOf(shownAtOnce(layout));
     const saved: Promise<boolean>[] = [];
     act(() => void saved.push(view.press('inline')));
     act(() => void saved.push(view.press('split')));
-    // Main saves each in turn, and says it back before it answers.
+    // Main saves each in turn, and says it back before the window hears its answers.
     act(() => showSettings(state({ 'diff.layout': 'inline' })));
     act(() => showSettings(state({ 'diff.layout': 'split' })));
     await act(async () => {
@@ -275,15 +278,33 @@ describe('shownAtOnce', () => {
     expect(view.changes).toEqual(['split', 'inline', 'split', 'inline']);
   });
 
+  it('stays as asked when main’s answer comes before what main said of the change', async () => {
+    showSettings(state({ 'diff.layout': 'split' }));
+    // What main says of each change on its way, which the window hears after both answers.
+    const late: SettingsState[] = [];
+    installBridge({
+      'settings.set': (input) => {
+        late.push(state({ 'diff.layout': contract.requests.set.input.parse(input).value }));
+      },
+      'settings.read': () => late.at(-1),
+    });
+    const view = viewOf(shownAtOnce(layout));
+    await act(async () => void (await view.press('inline')));
+    await act(async () => void (await view.press('split')));
+    expect(view.changes).toEqual(['split', 'inline', 'split']);
+    for (const each of late) act(() => showSettings(each));
+    expect(view.changes).toEqual(['split', 'inline', 'split']);
+  });
+
   it('goes back to main’s value when main refuses the change, and a toast says why', async () => {
     showSettings(state({ 'diff.layout': 'split' }));
     let refuse: (() => void) | undefined;
-    installBridge({
-      'settings.set': () =>
+    changingMain(
+      () =>
         new Promise<void>((_, reject) => {
           refuse = () => reject(new IpcError('unsaved', '\nEIO'));
         }),
-    });
+    );
     const shown = shownAtOnce(layout);
     const view = viewOf(shown);
     let changed: Promise<boolean> | undefined;
@@ -382,15 +403,13 @@ describe('choiceOf and useChoice', () => {
   });
 
   it('write a change, and say why the file refused one, with no toast, until the file changes', async () => {
-    const bridge = installBridge({
-      'settings.set': () => {
-        throw new IpcError('settingsFile', '`settings.json` isn’t valid JSON.\nValueExpected');
-      },
+    const bridge = changingMain(() => {
+      throw new IpcError('settingsFile', '`settings.json` isn’t valid JSON.\nValueExpected');
     });
     const shown = render(<Offered />);
     const toasts = notices().length;
     await act(() => changing?.('inline'));
-    expect(bridge.calls).toEqual([['settings.set', { key: 'diff.layout', value: 'inline' }]]);
+    expect(bridge.calls[0]).toEqual(['settings.set', { key: 'diff.layout', value: 'inline' }]);
     expect(shown.text()).toContain('Couldn’t change the diff layout');
     expect(shown.text()).toContain('settings.json isn’t valid JSON.');
     expect(shown.text()).toContain('Open settings.json');

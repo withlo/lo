@@ -58,6 +58,9 @@ function SizeLimit({ value, change, note, noteId }: ControlProps<number>) {
 /** How many times, a second apart, Settings asks again while Lo is still opening the cache. */
 const OPENING_TRIES = 30;
 
+/** The room Lo's images take, which the limit doesn't count. */
+const imagesTake = (images: number) => `${bytes(images)} of images`;
+
 /** How full the cache is, under its row: a meter and its numbers, or why there's none. */
 function Usage({
   usage,
@@ -84,9 +87,14 @@ function Usage({
   if (usage.status === 'unavailable') {
     // In the place the list of local copies would have, boxed as Settings' lists are.
     return (
-      <div className="rounded-md border border-border-subtle">
-        <EmptyState fit="list" icon="hard-drive" title="No local copies" />
-      </div>
+      <>
+        <div className="rounded-md border border-border-subtle">
+          <EmptyState fit="list" icon="hard-drive" title="No local copies" />
+        </div>
+        {usage.images > 0 && (
+          <span className="text-fg-muted tabular-nums text-small">{imagesTake(usage.images)}</span>
+        )}
+      </>
     );
   }
   const limit = cap * GB;
@@ -97,6 +105,7 @@ function Usage({
       </div>
       <span className="flex-none text-fg-muted tabular-nums text-small">
         {bytes(usage.used)} of {bytes(limit)}
+        {usage.images > 0 && ` · ${imagesTake(usage.images)}`}
       </span>
     </div>
   );
