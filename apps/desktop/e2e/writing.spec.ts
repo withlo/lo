@@ -364,6 +364,11 @@ test.describe('with GitHub 800 ms away', () => {
   });
 });
 
+/** Whether it's the write of a comment into a review that's pending already. */
+function joins({ body }: SeenRequest): boolean {
+  return new TextDecoder().decode(body).includes('mutation AddPullRequestReviewThread(');
+}
+
 test.describe('two comments sent one after the other, with GitHub 800 ms away', () => {
   test.use({ cassette: 'app_comments_two' });
 
@@ -383,9 +388,7 @@ test.describe('two comments sent one after the other, with GitHub 800 ms away', 
     await page.keyboard.type('And the last one?');
     await page.keyboard.press(`${cmd}+Enter`);
     // What's read once GitHub has the second comes after the test is over.
-    const second = ({ body }: SeenRequest) =>
-      new TextDecoder().decode(body).includes('mutation AddPullRequestReviewThread(');
-    await expect.poll(() => github.replay.seen.some(second), { timeout: 10_000 }).toBe(true);
+    await expect.poll(() => github.replay.seen.some(joins), { timeout: 10_000 }).toBe(true);
     github.delay = 15_000;
     await expect(
       page.getByRole('button', { name: '2 pending comments', exact: true }),
