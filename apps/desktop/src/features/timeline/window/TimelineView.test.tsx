@@ -188,6 +188,13 @@ function layOut(): { rows: number } {
   return measured;
 }
 
+/** Another view on screen, which nothing has read. */
+function nextView(): void {
+  VIEW = `t${Number(VIEW.slice(1)) + 1}`;
+  said.pull = pull();
+  said.tab = tab();
+}
+
 /** The button that says what's new, if there's one. */
 function newsButton(host: HTMLElement): HTMLButtonElement | undefined {
   return [...host.querySelectorAll('button')].find((each) => / new /.test(each.textContent));
@@ -209,9 +216,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
-  VIEW = `t${Number(VIEW.slice(1)) + 1}`;
-  said.pull = pull();
-  said.tab = tab();
+  nextView();
   editors.drawn.length = 0;
 });
 
@@ -287,21 +292,22 @@ test('a comment that comes while the reader types is said, and a press shows it 
   expect(field.value).toBe('Ship it');
 });
 
-test(
-  'a scroll while something is held measures a few rows of a long timeline, once a frame, and compares none',
-  { timeout: 20_000 },
-  async () => {
-    onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
-    const measured = layOut();
+test('a scroll while something is held measures as few rows however long the timeline, once a frame, and compares none', async () => {
+  onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
+  const measured = layOut();
+  const compared = vi.spyOn(JSON, 'stringify');
+  onTestFinished(() => compared.mockRestore());
+  /** How many rows ten scrolls in a frame measure, with a comment held over `count` more rows. */
+  const scrolled = async (count: number): Promise<number> => {
     const host = await drawTimeline();
-    const long = read('IC_1');
-    const { timeline } = long;
+    const first = read('IC_1');
+    const { timeline } = first;
     if (!timeline) throw new Error('No timeline.');
-    /** As it is with `more` events between its comment and the rest, 500 of them one line each. */
+    const lines = Array.from({ length: count }, (_, at) => ({ cursor: `L_${at}`, item: CLOSED }));
+    /** The timeline with `more` between its comment and the rest, a line each. */
     const withFirst = (...more: Item[]): TimelineView => {
-      const lines = Array.from({ length: 500 }, (_, at) => ({ cursor: `L_${at}`, item: CLOSED }));
       const came = more.map((item, at) => ({ cursor: `N_${at}`, item }));
-      return { ...long, timeline: { ...timeline, items: [...timeline.items, ...came, ...lines] } };
+      return { ...first, timeline: { ...timeline, items: [...timeline.items, ...came, ...lines] } };
     };
     act(() => takeTimeline(withFirst()));
     await settle();
@@ -310,19 +316,24 @@ test(
     await settle();
     expect(newsButton(host)?.textContent).toContain('1 new comment');
 
-    const compared = vi.spyOn(JSON, 'stringify');
-    onTestFinished(() => compared.mockRestore());
+    compared.mockClear();
     measured.rows = 0;
     const pane = host.querySelector('[data-lo-scope="timeline"]')!;
-    for (let count = 0; count < 10; count++) pane.dispatchEvent(new Event('scroll'));
+    for (let times = 0; times < 10; times++) pane.dispatchEvent(new Event('scroll'));
     await act(async () => {
       await new Promise((resolve) => requestAnimationFrame(resolve));
     });
-    expect(measured.rows).toBeGreaterThan(0);
-    expect(measured.rows).toBeLessThanOrEqual(3);
     expect(compared).not.toHaveBeenCalled();
-  },
-);
+    const { rows } = measured;
+    unmount();
+    nextView();
+    return rows;
+  };
+  const few = await scrolled(50);
+  expect(few).toBeGreaterThan(0);
+  expect(few).toBeLessThanOrEqual(3);
+  expect(await scrolled(100)).toBe(few);
+});
 
 test('its key shows what’s held, from the list, where the button shows the key', async () => {
   onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
