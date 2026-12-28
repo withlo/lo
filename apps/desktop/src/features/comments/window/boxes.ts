@@ -3972,8 +3972,8 @@ function openSought(view: string): void {
  * opens, each once there's room for it.
  */
 export async function sayUnsaid(): Promise<void> {
-  const unsent = Map.groupBy(await main().unsaid(), ({ pull }) => pullKey(pull));
-  for (const [first, ...others] of unsent.values()) {
+  const waited = Map.groupBy(await main().unsaid(), ({ pull }) => pullKey(pull));
+  for (const [first, ...others] of waited.values()) {
     if (!first) continue;
     await roomForNote();
     const { pull, as, place } = first;
@@ -4588,13 +4588,13 @@ export function leaveBoxes(view: string): void {
   if (discarded?.view === view) setDiscarded(undefined);
   aheadOfRows.set(view, false);
   replyingChanged(view);
-  const unsent = boxes.filter((box) => handing.has(box));
-  for (const box of unsent) stopWaiting(box);
-  const [first] = unsent;
+  const unasked = boxes.filter((box) => handing.has(box));
+  for (const box of unasked) stopWaiting(box);
+  const [first] = unasked;
   const note = { key: 'switched', tone: 'danger', text: ACCOUNT_CHANGED } as const;
-  if (first) toastAway(first, note, unsent.length);
+  if (first) toastAway(first, note, unasked.length);
   const lost = boxes.filter(
-    (box) => !unsent.includes(box) && !box.state.busy && box.state.sending === 'checking',
+    (box) => !unasked.includes(box) && !box.state.busy && box.state.sending === 'checking',
   );
   const [one] = lost;
   if (one) toastAway(one, unconfirmed(doingAt(one.state.place), lost.length));
