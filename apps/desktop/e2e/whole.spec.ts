@@ -12,7 +12,16 @@ import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import type { Target } from '@lo/ui/code';
 import type { Page } from '@playwright/test';
 
-import { appFolder, DIFF_FIRST, expect, KEYCHAIN, test as base } from './app.ts';
+import {
+  appFolder,
+  dataFolder,
+  DIFF_FIRST,
+  drawnWindow,
+  expect,
+  KEYCHAIN,
+  startLo,
+  test as base,
+} from './app.ts';
 
 declare global {
   interface Window {
@@ -119,6 +128,15 @@ function diffCursor(page: Page) {
   });
 }
 
+/** The line at the top of the diff's screen, 0 for a file's header, and how far above it it starts. */
+function diffTop(page: Page) {
+  return page.evaluate(() => {
+    const top = window.loDiff?.viewport();
+    if (!top) return undefined;
+    return { line: top.at.kind === 'line' ? top.at.at.line : 0, offset: Math.round(top.offset) };
+  });
+}
+
 /** The file the whole-file view has open, and the line its cursor is on. */
 function wholeAt(page: Page) {
   return page.evaluate(() => {
@@ -210,6 +228,50 @@ test('gf opens the file at the cursor whole, at its line and in its side’s ver
   await expect(whole(page)).toContainText('Before changes');
   await expect(code(page)).toContainText("input.split('\\n')");
   expect(refused).toEqual([]);
+});
+
+test('after a restart, offline, its tab is back on it, and on the diff beside it, each at the line it was on', async ({
+  app,
+  page,
+  github,
+  launch,
+  settings,
+  motion,
+  holdLimit,
+}) => {
+  test.setTimeout(90_000);
+  await drawn(page);
+  await page.locator('.lo-diffview .cm-editor').nth(1).locator('.cm-content').focus();
+  await press(page, 'g', 'g', ']', 'f', ']', 'f', ']', 'f', ']', 'f', ']', 'f', ']', 'c');
+  await expect.poll(() => diffCursor(page)).toMatchObject({ path: 'src/parser.ts', pane: 'new' });
+  const { path, pane, line: inDiff } = (await diffCursor(page))!;
+  const top = await diffTop(page);
+  await press(page, 'g', 'f');
+  await expect(code(page).locator('.cm-content')).toBeFocused();
+  const line = inDiff + 2;
+  await press(page, 'j', 'j');
+  const file = { path: 'src/parser.ts', version: 'new', line };
+  await expect.poll(() => wholeAt(page)).toEqual(file);
+  // Kept once the reader rests there.
+  const kept = () => page.evaluate(async () => JSON.stringify(await window.lo.invoke('tab.list')));
+  await expect.poll(kept).toContain(String.raw`\"cursor\":${line},`);
+  await app.close();
+  await github.close();
+
+  const start = { launch, settings, motion, holdLimit, keymap: undefined, readEvery: undefined };
+  const again = await startLo(start, dataFolder());
+  try {
+    const back = await drawnWindow(again);
+    await expect(code(back)).toBeVisible({ timeout: 20_000 });
+    await expect.poll(() => wholeAt(back)).toEqual(file);
+    await back.getByRole('tab', { name: 'Diff', exact: true }).click();
+    await expect
+      .poll(() => diffCursor(back), { timeout: 20_000 })
+      .toMatchObject({ path, line: inDiff, pane });
+    await expect.poll(() => diffTop(back)).toEqual(top);
+  } finally {
+    await again.close();
+  }
 });
 
 test('a file the pull request leaves alone opens whole from the tree, and Back returns to the diff, or to the overview it was opened from', async ({

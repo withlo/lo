@@ -643,7 +643,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
         head: APP_PULL.head,
         base: APP_PULL.base,
         mergeBase: APP_PULL.base,
-        offline: true,
+        // It has the head and base GitHub named last, so there's nothing it couldn't fetch.
+        offline: false,
         folder: CLONE,
       });
     expect(after.sent.pull?.header?.title).toBe(TITLE);
@@ -757,13 +758,11 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     const { tab, sent, answer } = await savedOnItsFirstBase();
     takesStarts(tab, sent);
     tab.drawn(APP_PULL.head);
-    const fetches = vi.spyOn(await tab.clone()!, 'fetchPull');
+    const looks = vi.spyOn(await tab.clone()!, 'hasPull');
     answer();
     // GitHub has it on another commit of its base branch, and which layers it sits on isn't known
     // yet: what's drawn stays.
-    await expect
-      .poll(() => fetches.mock.settledResults[0]?.type, { timeout: 40_000 })
-      .toBe('fulfilled');
+    await expect.poll(() => looks.mock.settledResults[0]?.value, { timeout: 40_000 }).toBe(true);
     expect(tab.info().base).toBe(APP_PULL.base);
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(startsIn(sent)).toEqual([APP_PULL.firstBase]);

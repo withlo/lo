@@ -3,12 +3,13 @@
 // the box that comments on the pull request itself. Main reads it the first time it's shown, and
 // keeps it current; a long one draws its newest page while the older events are read. `c` before
 // it's read opens the box under the first of its skeleton's rows, and the rows come above it. What
-// comes while it's on screen waits for the reader's next key, click or scroll, and the row they're
-// reading stays where it is as it comes. The keyboard moves between its rows (`j`, `k`), the list
-// being one focusable element with the row the keyboard is on as its active descendant. Posts draw
-// through the comments' `Post`, from GitHub's rendering of them; your own comments have Edit and
-// Delete, and an edit's box is drawn in the comment's card. With code beside, the diff follows the
-// review the keyboard is on to its first comment.
+// comes while it's on screen and would move something there is held, and a button says what's new
+// until the reader has seen it, which shows it; the row they're reading stays where it is as it
+// comes. The keyboard moves between its rows (`j`, `k`), the list being one focusable element with
+// the row the keyboard is on as its active descendant. Posts draw through the comments' `Post`, from
+// GitHub's rendering of them; your own comments have Edit and Delete, and an edit's box is drawn in
+// the comment's card. With code beside, the diff follows the review the keyboard is on to its first
+// comment.
 
 import {
   Countdown,
@@ -24,6 +25,7 @@ import {
   TimelineEvent,
   TimelineForcePush,
   TimelineName,
+  TimelineNews,
   TimelineOlder,
   TimelinePush,
   TimelineEnd,
@@ -36,6 +38,7 @@ import {
 } from '@lo/ui';
 import { keyLabels, NO_TARGET, setScopeSource, type Entry } from '@lo/ui/commands';
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -69,6 +72,7 @@ import {
   focusNowhereFor,
   MiddlePlaceholder,
   showMiddle,
+  tabState,
   useLogin,
   usePull,
   useRunLayers,
@@ -93,20 +97,32 @@ import {
   type DrawnTimeline,
 } from './actions.ts';
 import { main, tabs } from './main.ts';
-import { keepPlace, readingPlace, type ReadingPlace } from './place.ts';
-import { rowsOf, type Part, type Person, type Row } from './rows.ts';
+import type { News } from './news.ts';
+import {
+  endsAbove,
+  keepPlace,
+  movesNothing,
+  readingPlace,
+  type ReadingPlace,
+  seenIn,
+} from './place.ts';
+import type { Part, Person, Row } from './rows.ts';
 import { sentRows } from './sent.ts';
 import {
-  beforeShowing,
   comparisons,
   focusedRows,
+  look,
+  lookAgain,
+  newsIn,
+  NO_ROWS,
   places,
-  setLooked,
-  showHeldOnInput,
+  rowsIn,
   shownHidden,
   shownTimelines,
   showTimeline,
   sidebars,
+  timelines,
+  unseen,
 } from './store.ts';
 import { when } from './words.ts';
 import { commentIn, isYours } from './yours.ts';
@@ -269,18 +285,13 @@ function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
     if (shown) showTimeline(tab.id);
   }, [tab.id, shown]);
   const view = useTabState(shownTimelines, tab.id);
-  const sidebar = useTabState(sidebars, tab.id);
-  const revisions = useTabState(comparisons, tab.id);
+  // What its rows are made from beside it (`rowsIn`).
+  useTabState(sidebars, tab.id);
+  useTabState(comparisons, tab.id);
   const author = usePull(tab.id)?.header?.author ?? undefined;
   const timeline = view?.timeline ?? undefined;
   const status = view?.status;
-  // A timeline that's still loading is its newest page, while the older events are read.
-  const reading = status === 'loading';
-  const repository = `${tab.owner}/${tab.repo}`;
-  const made = useMemo(
-    () => timeline && rowsOf(timeline, repository, { sidebar, revisions, author, reading }),
-    [timeline, repository, sidebar, revisions, author, reading],
-  );
+  const made = view?.timeline ? rowsIn(view) : undefined;
   const { rows, landed, saving } = useSent(tab.id, timeline, made ?? NO_ROWS, author);
   // The box at its end was asked for before the timeline was read.
   const ahead = useBoxAhead(tab.id);
@@ -335,9 +346,6 @@ function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
   );
 }
 
-/** The rows of a timeline that isn't read yet. */
-const NO_ROWS: readonly Row[] = [];
-
 /** The rows of tab `tab`'s timeline, with what the reader's writes on the pull request add. */
 interface WithSent {
   readonly rows: readonly Row[];
@@ -389,37 +397,131 @@ function useSent(
   }, [made, added]);
 }
 
+/** Where the button that says what's new is, and what it shows. */
+interface NewsSpot {
+  /** The end of the events is out of sight above the pane, as under a box taller than it. */
+  readonly above: boolean;
+  /** The box at the end has focus, where the button's key is typed. */
+  readonly writing: boolean;
+}
+
+/** Each tab's, at first with the end of the events in sight or under the pane, and focus in the list. */
+const spots = tabState<NewsSpot>(() => ({ above: false, writing: false }));
+
 /**
- * While `shown`, what main sends of tab `tab`'s timeline waits for the reader's next key, click or
- * scroll; and as it goes on screen, what the reader looks at in `root` stays where it is, `rows`
- * being what's drawn.
+ * What's new in tab `tab`'s timeline that the reader hasn't seen, while it's `shown`, and where the
+ * button that says it is: for what draws that alone, so a long timeline's rows aren't drawn again
+ * each time something is held or seen.
+ */
+function useNews(tab: string, shown: boolean): NewsSpot & { readonly news: News | undefined } {
+  // What's said changes with what main sent, what's drawn of it and what's been seen.
+  useTabState(timelines, tab);
+  useTabState(shownTimelines, tab);
+  useTabState(unseen, tab);
+  const spot = useTabState(spots, tab);
+  return { news: shown ? newsIn(tab) : undefined, ...spot };
+}
+
+/** The button that says what's new in tab `tab`'s timeline, where `find` finds that it goes. */
+function NewsButton({ tab, shown, find }: { tab: string; shown: boolean; find: () => void }) {
+  const { news, above, writing } = useNews(tab, shown);
+  const says = news?.says;
+  useLayoutEffect(find, [find, says]);
+  return <TimelineNews command={NEXT_NEW} says={says} above={above} chip={!writing} />;
+}
+
+/** The box at the end of tab `tab`'s timeline, by its `marker`, where what's new may be said too. */
+function BoxAtEnd({
+  tab,
+  shown,
+  marker,
+  leave,
+}: {
+  tab: PullTab;
+  shown: boolean;
+  marker: { readonly login: string; readonly image: string | undefined };
+  leave: () => void;
+}) {
+  const { news, above } = useNews(tab.id, shown);
+  return (
+    <TimelineEnd
+      marker={marker}
+      news={news && above ? { command: NEXT_NEW, says: news.says } : undefined}
+    >
+      <PullCommentBox tab={tab} leave={leave} keys={keysOf('timeline.comment')} />
+    </TimelineEnd>
+  );
+}
+
+/**
+ * While `shown`, what main sends of tab `tab`'s timeline is held where it would move what's on
+ * screen in `root`; and as it goes on screen, what the reader looks at stays where it is, `rows`
+ * being what's drawn. `end` holds the box at its end. Returns what finds where the button that says
+ * what's new goes.
  */
 function useHolding(
   tab: string,
   shown: boolean,
   root: RefObject<HTMLDivElement | null>,
   rows: readonly Row[],
-): void {
+  end: RefObject<HTMLDivElement | null>,
+): () => void {
   const place = useRef<ReadingPlace | undefined>(undefined);
-  useEffect(() => {
-    setLooked(tab, shown);
-    if (!shown) return undefined;
-    const listening = showHeldOnInput(tab);
-    const stop = beforeShowing(tab, () => {
-      place.current = root.current ? readingPlace(root.current, focusedRows.get(tab)) : undefined;
+  const findSpot = useCallback(() => {
+    if (!root.current || newsIn(tab) === undefined) return;
+    const above = endsAbove(root.current);
+    const writing = end.current?.contains(document.activeElement) ?? false;
+    const was = spots.get(tab);
+    if (was.above !== above || was.writing !== writing) spots.set(tab, { above, writing });
+  }, [tab, root, end]);
+  // Before it's painted, so what's on screen as it comes back is never said to be new.
+  useLayoutEffect(() => {
+    const own = root.current;
+    if (!shown || !own) return undefined;
+    const stop = look(tab, {
+      take: () => {
+        place.current = readingPlace(own, focusedRows.get(tab));
+      },
+      still: (changes) => movesNothing(own, changes),
+      seen: (keys) => seenIn(own, keys),
     });
-    return () => {
-      stop();
-      listening();
-      setLooked(tab, false);
+    const moved = () => {
+      lookAgain(tab);
+      findSpot();
     };
-  }, [tab, shown, root]);
+    moved();
+    /** The frame that looks again after a scroll, however many there are in it. */
+    let frame: number | undefined;
+    const scrolled = () => {
+      frame ??= requestAnimationFrame(() => {
+        frame = undefined;
+        moved();
+      });
+    };
+    own.addEventListener('scroll', scrolled, { passive: true });
+    for (const type of FOCUS) own.addEventListener(type, findSpot);
+    const sized = new ResizeObserver(moved);
+    sized.observe(own);
+    return () => {
+      own.removeEventListener('scroll', scrolled);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      for (const type of FOCUS) own.removeEventListener(type, findSpot);
+      sized.disconnect();
+      stop();
+    };
+  }, [tab, shown, root, findSpot]);
   useLayoutEffect(() => {
     const kept = place.current;
     place.current = undefined;
     if (kept && root.current) keepPlace(root.current, kept);
-  }, [rows, root]);
+    if (shown) lookAgain(tab);
+  }, [tab, shown, rows, root]);
+  useLayoutEffect(findSpot, [findSpot, rows]);
+  return findSpot;
 }
+
+/** What says focus came into the timeline, or left it. */
+const FOCUS = ['focusin', 'focusout'] as const;
 
 /**
  * As tab `tab`'s rows become `rows`, the keyboard stays on its row, or, once that's gone, as after
@@ -478,6 +580,9 @@ function useLastPlace(
     // Only as they come: `ahead` says how the box was then.
   }, [tab, root, there]);
 }
+
+/** The command that shows what's new and goes to it. */
+const NEXT_NEW = 'timeline.nextNew';
 
 /** The first keys command `id` has now, as this system shows them, if it has any. */
 function keysOf(id: string): string[] | undefined {
@@ -549,14 +654,15 @@ function Rows({
   const marker = login === undefined || !ends ? undefined : loginImage(login, 'xl');
   useReadyPicture(marker);
   const edits = useEditsOnPull(tab.id);
-  useHolding(tab.id, shown, root, rows);
-  useKeptRow(tab.id, rows, landed, list);
-  useRowsCome(waiting, ahead, list, end);
   // What its end loses on screen, as the box there shrinks, sends or closes, stays as room there,
   // which goes as the reader scrolls it off screen, and so does what was under the box as rows come
   // above it: not for a skeleton alone, which its rows may be shorter than.
   useLayoutEffect(() => (root.current && ends ? keepEnd(root.current) : undefined), [ends]);
+  // Before what's on screen is looked at, for what the reader has seen of what's new.
   useLastPlace(tab.id, root, !waiting, ahead);
+  const findSpot = useHolding(tab.id, shown, root, rows, end);
+  useKeptRow(tab.id, rows, landed, list);
+  useRowsCome(waiting, ahead, list, end);
   const { owner, repo, number } = tab;
   const pull = useMemo<PostPull>(() => ({ owner, repo, number }), [owner, repo, number]);
   const drawn = useMemo(() => ({ tab, rows, list: () => list.current }), [tab, rows]);
@@ -627,13 +733,12 @@ function Rows({
         aria-label="Timeline"
         aria-busy={waiting || undefined}
         lead={lead}
+        news={!waiting && <NewsButton tab={tab.id} shown={shown} find={findSpot} />}
         end={
           login !== undefined &&
           ends && (
             <div ref={end}>
-              <TimelineEnd marker={{ login, image: marker }}>
-                <PullCommentBox tab={tab} leave={leave} keys={keysOf('timeline.comment')} />
-              </TimelineEnd>
+              <BoxAtEnd tab={tab} shown={shown} marker={{ login, image: marker }} leave={leave} />
             </div>
           )
         }

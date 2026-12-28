@@ -299,8 +299,9 @@ and the whole-file view.
 ### The local copy
 
 - **What it fetches.** Each repo gets a bare partial clone. Lo fetches PR heads
-  (`refs/pull/<n>/head`, including PRs from forks) and base branches as it needs them. It keeps
-  every revision it has fetched under its own refs, so force-pushed commits survive.
+  (`refs/pull/<n>/head`, including PRs from forks) and base branches as it needs them, and nothing
+  when the clone has the head and base GitHub names. It keeps every revision it has fetched under
+  its own refs, so force-pushed commits survive.
 - **Overviews don't come through it.** Lo reads each PR's artifact ref (`refs/lo/pr/<n>`) through
   GitHub's REST API, with or without git: it watches the ref with ETags, then reads the tree of the
   commit it holds, by the commit's ID, the artifact's files by their IDs, and the commit, for who
@@ -1268,9 +1269,14 @@ on GitHub. What an event's buttons do is also in its menu, from a right-click or
 on the event under the pointer or the keyboard. A tab acting as nobody asks you to sign in to see
 it, and a run of a stack's layers has none of its own.
 
-What changes on GitHub while you read the timeline waits for your next key, click or scroll, and
-when it comes, what you were reading stays where it is. What your own comment, edit or delete
-changes shows as it comes.
+What changes on GitHub while you read the timeline shows as it comes where that moves nothing on
+screen. Anything else, such as a comment above the comment box you're looking at, is held, and a
+button at the end of the events, or at the foot of the view while that end is further down, says so:
+"1 new comment". Pressing it, or `]n`, shows it and goes there, and so does `j` on the last event;
+in the comment box, your focus and text stay as they are. An event that came out of sight is said
+the same way until it's been on screen. An edit or a deletion held is "1 changed event". What you
+did yourself, in Lo or on GitHub, is never said to be new, and shows as it comes. Whatever comes,
+what you were reading stays where it is.
 
 - **The comment box.** A comment box at the bottom, beside your avatar, comments on the PR itself.
   `c` puts focus in it, before the timeline is read too: the box opens at once, and the events come
@@ -1513,7 +1519,7 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | Files           | `-` go to the file tree at the file on screen, and `-` again up to the stack tree. In the tree: `t` tree or review order, `f` changed files only, `l`/`h` (or `→`/`←`) open and close a folder, `zR`/`zM` open and close all, `⏎` show the file, `e` mark viewed, `Esc` back                                                           |
 | Overview        | `]b`/`[b` next and previous block, `⏎` follow a block to its code, `c` comment on a block's lines, `⇥` next part of a figure, `←`/`→` walkthrough step or tab, `ya` copy a prompt for an agent                                                                                                                                         |
 | Terms           | `i` edit a term, or add one to the glossary, `D` define the text selected in an overview, `a`/`x` accept and dismiss a suggestion, `dd` delete. In the glossary's tab, `I` new term                                                                                                                                                    |
-| Timeline        | `j`/`k` move between events, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's comments in the diff, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment                                                                                        |
+| Timeline        | `j`/`k` move between events, `]n` the next new one, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's comments in the diff, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment                                                                 |
 | Panels          | `⌘\` left panel, `⌘⇧\` threads panel. In the threads panel: `j`/`k` move, `⏎` show the thread in the diff, `x` resolve or unresolve, `f` unresolved, all or yours. In the stack tree: `j`/`k` move, `⏎` show the layer, `gx` open it on GitHub, `Esc` back, `v` choose a run of layers, `j`/`k` to grow it, `⏎` to view it as one diff |
 | Diff view       | `gi` inline or side by side, `gw` hide or show whitespace, `zo`/`zc` expand and collapse unchanged code, `zR` the whole file, `za` open or close a collapsed file, or between lines the thread at the cursor                                                                                                                           |
 | Comment box     | `⌘⏎` send as the filled button says (Add to review after `c`, Send now after `C`, Send in the timeline), `⌥⏎` send the other way, `⇥`/`⇧⇥` or `⌘]`/`⌘[` indent and outdent, `⌘⇧V` write or preview, `⌘⇧A` attach files, `Esc` leave insert mode, `Esc Esc` close and keep the draft                                                    |
@@ -1564,7 +1570,11 @@ closing the tab. Every action that has a key is also in a right-click menu where
 
 One window, with a tab per PR. A whole stack lives in one tab. Opening a link to a PR that's already
 open switches to its tab, at that layer. Drag a tab along the strip to move it, or move the tab on
-screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`; the tabs come back in that order after a restart.
+screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`. The tabs come back in that order after a restart, each PR
+where you left it, layer by layer: the view on screen; the line at the top of the diff, or of a file
+shown whole, and your cursor's; your place in the overview and on the timeline; the sections you
+folded; and the revisions you compared. An overview you haven't read opens at its top, and a push
+you haven't seen shows what changed since you last looked. A run of layers isn't kept.
 
 - **Header.** The PR's title, number and author, the account you're acting as, whose menu changes
   it, the merge status and the revision picker.
