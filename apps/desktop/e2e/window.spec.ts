@@ -13,7 +13,7 @@ import {
   test,
 } from './app.ts';
 
-test('the window opens on a fresh data folder, on Recent pull requests alone, in both of its fonts, with the strip’s row clear of the window’s controls and as designed, and a second launch hands over to it', async ({
+test('the window opens on a fresh data folder, on Recent pull requests alone, in both of its fonts, with the strip’s row clear of the window’s controls and as designed, a second launch hands over to it, and it goes on once nothing reads its log', async ({
   app,
   page,
 }) => {
@@ -184,5 +184,19 @@ test('the window opens on a fresh data folder, on Recent pull requests alone, in
 
     expect(await handedOver.evaluate(({ promise }) => promise)).toBe(true);
     expect(app.windows()).toEqual([page]);
+  });
+
+  await test.step('it goes on when what reads its log goes away', async () => {
+    // Only the one: Playwright waits for the app's last words on the other.
+    app.process().stdout?.destroy();
+    // As a worker thread's log goes, which nothing but Lo's own listener hears an error of.
+    await app.evaluate(() => {
+      process.stdout.write('to nobody\n');
+    });
+    // An error of writing it comes once this is over.
+    await app.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    expect(await page.evaluate(() => window.lo.invoke('accounts.list'))).toMatchObject({
+      ok: true,
+    });
   });
 });
