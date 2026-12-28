@@ -272,7 +272,8 @@ export interface Reread {
 /**
  * What a write changes of what Lo keeps of a pull request: its details, each read by its kind, or,
  * as a merge may, all of it. Of a read that's a list, it can say which of what's there it changes,
- * `items`, by their IDs: it adds to the rest at most.
+ * `items`, by their IDs: it adds to the rest at most. Details that are named are fetched again after
+ * the write, as a viewed mark changes them and nothing else Lo asks of the pull request.
  */
 export type Changes =
   'all' | readonly ('details' | AnyReadKind | { of: AnyReadKind; items: readonly string[] })[];
@@ -396,6 +397,11 @@ const STACK_POINTS = { repository: 500, account: 1000 };
 /** How long a repository's stacks are still kept current once no tab of it is on screen. */
 const STACKS_KEPT_FOR = 10 * 60_000;
 const HOUR = 60 * 60_000;
+/**
+ * How long Lo was behind another window, or off screen, when its coming back in front has it look
+ * for what someone may have done on github.com meanwhile: a minute.
+ */
+const ELSEWHERE_FOR = 60_000;
 /** How long a repository's rulesets are kept before they're read again. */
 const TRUNK_RULES_MAX_AGE = 30 * 60_000;
 /**
@@ -560,8 +566,8 @@ interface PullState {
   schedule: Schedule;
   summary: Cached<PullSummary> | undefined;
   /**
-   * The check the details were last fetched in full at, and when. A different check means they're
-   * stale, and none means they must be fetched again whatever the check says.
+   * The check the details were last fetched in full at, and when. None means they must be fetched
+   * again whatever the check says.
    */
   check: Cached<PullRequestCheck> | undefined;
   /** The latest check, as {@link Poller.check} returns it and `check` events send it. */
@@ -869,7 +875,7 @@ async function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
  * seconds between; other watched pull requests every 30 s; the stacks of a repository with a tab on
  * screen, or lately, every 2 minutes; and everything every 5 minutes while Lo isn't on screen. Each
  * poll asks first whether anything changed, with requests that are free when nothing did, and
- * fetches details only when something did. Every poll that's due starts, and its
+ * fetches details only when what they say did. Every poll that's due starts, and its
  * requests wait for their places in the account's {@link RequestQueue}: those of the pull request on
  * screen before the rest, slowed or paused by the rate limit and backed off while offline.
  *
@@ -891,6 +897,8 @@ export class Poller {
   readonly #guard: WriteGuard | undefined;
   readonly #log: (message: string) => void;
   #presence: Presence = 'front';
+  /** When it last left the front, by the wall clock. */
+  #leftAt: number | undefined;
   #open: PullRef | undefined;
   /** When the open pull request was opened. */
   #openedAt: number | undefined;
@@ -1045,12 +1053,18 @@ export class Poller {
    * Says where Lo is for the person at the computer, which sets how often each poll is due. Coming
    * back on screen polls the open pull request at once, whatever the backoff, which a failure
    * before Lo's own next try leaves as it was; coming to the front from behind another window only
-   * makes it due sooner.
+   * makes it due sooner, unless Lo was behind it for a minute or more. Files may have been marked
+   * viewed on github.com by then, which nothing a poll asks says: it's polled at once, and each pull
+   * request's details are fetched again with its next poll.
    */
   setPresence(presence: Presence): void {
     if (this.#presence === presence) return;
-    const back = !isOnScreen(this.#presence) && isOnScreen(presence);
+    const wall = this.#config.now();
+    if (this.#presence === 'front') this.#leftAt = wall;
+    const elsewhere = presence === 'front' && wall - (this.#leftAt ?? wall) >= ELSEWHERE_FOR;
+    const back = elsewhere || (!isOnScreen(this.#presence) && isOnScreen(presence));
     this.#presence = presence;
+    if (elsewhere) for (const state of this.#pulls.values()) state.check = undefined;
     if (back && this.#open) this.#pulls.get(this.#open.key)?.schedule.force();
     this.#wake();
     this.#changed();
@@ -1718,8 +1732,9 @@ export class Poller {
    * Makes `pull`'s read of its stack's layers start from another watched pull request's of the same
    * repository, when that one read every layer of `ids` after `pull`'s own read: a stack's tab moves
    * from layer to layer, and the layers' state is the same whichever is open. It counts as read at
-   * `pull`'s check, so that only a change to `pull` since reads the layers again, when that check is
-   * the latest and was seen no later than the read; otherwise the read runs once the check comes.
+   * `pull`'s latest check, so that only a change to `pull` since reads the layers again, when a check
+   * seen no later than the read had what the layers' read watches the same; otherwise the read runs
+   * once the check comes.
    */
   #adoptStackLayers(pull: PullRef, ids: ReadonlySet<string>): Cached<StackLayerList> | undefined {
     const state = this.#pulls.get(pull.key);
@@ -1738,15 +1753,15 @@ export class Poller {
         best = { value: read.value, fetchedAt: read.fetchedAt };
     }
     if (!best) return undefined;
-    const check = state.check;
+    const { check, latestCheck } = state;
+    const latest = latestCheck && stamp(latestCheck, STACK_LAYERS.watched);
     const seen =
       check !== undefined &&
       check.fetchedAt <= best.fetchedAt &&
-      sameJson(state.latestCheck, check.value);
+      stamp(check.value, STACK_LAYERS.watched) === latest;
     own.value = best.value;
     own.fetchedAt = best.fetchedAt;
-    own.stamp =
-      seen && state.latestCheck ? stamp(state.latestCheck, STACK_LAYERS.watched) : undefined;
+    own.stamp = seen ? latest : undefined;
     return this.cachedRead(pull, STACK_LAYERS);
   }
 
@@ -2106,7 +2121,7 @@ export class Poller {
         for (const { name, afresh } of rereads) this.#readAgain(target, name, afresh, true);
       }
     }
-    await Promise.all(targets.map((target) => this.#invalidate(target)));
+    await Promise.all(targets.map((target) => this.#invalidate(target, changes)));
     return result;
   }
 
@@ -2260,7 +2275,7 @@ export class Poller {
   async changed(target: Target): Promise<void> {
     this.#wrote(target, 'all');
     this.#latest?.readAnew();
-    await this.#invalidate(target);
+    await this.#invalidate(target, 'all');
   }
 
   /**
@@ -2600,12 +2615,17 @@ export class Poller {
     return left > 0 ? { until: wall + left, reason: pause.reason } : undefined;
   }
 
-  /** Forgets what makes `target` look current, so it's fetched again, at once if it's watched. */
-  async #invalidate(target: Target): Promise<void> {
+  /**
+   * Has `target` polled again, at once if it's watched, since `changes` of it changed. Its details are
+   * fetched again whatever that says only when they're named: of everything else that may change them,
+   * the poll says so ({@link areDetailsOutdated}).
+   */
+  async #invalidate(target: Target, changes: Changes): Promise<void> {
+    const details = changes !== 'all' && changedOf(changes, DETAILS) !== undefined;
     if (target instanceof PullRef) {
       const state = this.#pulls.get(target.key);
       if (state) {
-        state.check = undefined;
+        if (details) state.check = undefined;
         state.readAt = undefined;
         state.schedule.force();
       }
@@ -2619,7 +2639,7 @@ export class Poller {
     }
     this.#wake();
     this.#changed();
-    if (target instanceof RepoRef) return;
+    if (!details || target instanceof RepoRef) return;
     try {
       await this.#cache.remove(this.#login, target.key, CHECK);
     } catch (error) {
@@ -3491,6 +3511,7 @@ export class Poller {
         const summary = takeSummary(state, asked, sent.wall);
         const changedCheck = sameJson(state.latestCheck, check) ? undefined : check;
         if (changedCheck) state.latestCheck = check;
+        const outdated = areDetailsOutdated(state, check);
         for (const read of state.stale) read.passed = true;
         see(target, [summary?.head.sha, changedCheck?.headRefOid]);
         // On screen, and unless the rate limit is very low, details older than `detailsMaxAge` are
@@ -3498,15 +3519,14 @@ export class Poller {
         const old =
           state.check === undefined ||
           (this.#refreshesDetails() && wall - state.check.fetchedAt >= this.#config.detailsMaxAge);
-        if (state.details && !summary && !old && sameJson(state.check?.value, check)) {
-          // Nothing changed: the details are current as of then.
+        if (state.details && !outdated && !old) {
+          // Nothing they say changed: the details are current as of then.
           state.details.fetchedAt = Math.max(state.details.fetchedAt, sent.wall);
           touch(DETAILS, state.details.fetchedAt);
           state.detailsDue = undefined;
         } else if (
           !overtaken ||
-          summary !== undefined ||
-          changedCheck !== undefined ||
+          outdated ||
           state.details === undefined ||
           this.#refreshes.has(target.key)
         ) {
@@ -3706,13 +3726,10 @@ export class Poller {
     if (summary === undefined) return [];
     const { pull } = state;
     const [login, cache, seen] = [this.#login, this.#cache, this.#seen];
-    // The details are fetched again with the next check, even if it doesn't show what changed.
-    state.check = undefined;
     this.#emit({ kind: 'summary', pull, summary });
     const entry = { value: summary, fetchedAt: asked };
     return [
       ...(seen ? [() => seen(login, pull, [summary.head.sha], wall)] : []),
-      () => cache.remove(login, pull.key, CHECK),
       () => cache.put(login, pull.key, [{ name: SUMMARY, entry }]),
     ];
   }
@@ -3817,6 +3834,30 @@ function isBefore({ head, merged }: PullState, said: readonly Said[], asked: num
     (each) =>
       (newer !== undefined && each.head !== newer) ||
       (merged !== undefined && asked < merged && !each.merged),
+  );
+}
+
+/**
+ * Whether the details Lo has of `state`'s pull request are out of date, as `check`, just in, and its
+ * summary have what they say: its title, branches and commits, and whether it's open, a draft or
+ * merged. Their files are of its head and base, which GitHub may work out a little after a push, so
+ * how many there are says that too. Nothing says which of them were marked viewed elsewhere.
+ */
+function areDetailsOutdated(
+  { details, check: readAt, summary }: PullState,
+  check: PullRequestCheck,
+): boolean {
+  if (details === undefined) return false;
+  const { value: had } = details;
+  const now = summary?.value;
+  return (
+    had.headRefOid !== check.headRefOid ||
+    had.baseRefOid !== check.baseRefOid ||
+    had.baseRefName !== check.baseRefName ||
+    had.state !== check.state ||
+    had.isDraft !== check.isDraft ||
+    (readAt !== undefined && readAt.value.changedFiles !== check.changedFiles) ||
+    (now !== undefined && (had.title !== now.title || had.headRefName !== now.head.ref))
   );
 }
 
