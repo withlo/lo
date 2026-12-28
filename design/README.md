@@ -1094,8 +1094,9 @@ by its address: the empty disc, then the Swap, once.
   with the cursor on it, the row offers `First 20`, `Last 20` and `All`, the one a click runs picked
   out. A short fold opens whole and offers none, and one at the top or the foot of a file opens from
   the end its changes are at.
-- Long lines wrap. Wrapped lines continue four columns past the line's own indent (`--ind`). No line
-  breaks between its indent and a word too long for the row, which would leave its first row empty:
+- Long lines wrap. Wrapped lines continue four columns past the line's own indent (`--ind`), and at
+  most a third of the way across the view, so a line indented far in changes no other line. No line
+  breaks between its indent and a word too long for any row, which would leave its first row empty:
   the word breaks inside.
 - Whitespace changes show by default; a re-indented line highlights only its new leading spaces.
 - Generated files, lockfiles and very large files start collapsed with a reason and a way to open
