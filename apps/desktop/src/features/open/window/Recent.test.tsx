@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// Recent as drawn: its keys act on the row chosen, and a right-click on a row chooses it and lists
-// what they do, opening it in Lo or on GitHub.
+// Recent as drawn: its keys act on the row chosen, once it's in sight, and a right-click on a row
+// chooses it and lists what they do, opening it in Lo or on GitHub.
 
 import { findScope, menuSections, scopeTarget } from '@lo/ui/commands';
 import { act } from 'react';
@@ -10,6 +10,7 @@ import { beforeAll, beforeEach, expect, it, onTestFinished } from 'vitest';
 import { closeMenu, currentMenu } from '../../../window/commands/menus.tsx';
 import { createRegistry, registry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import { scrollPast } from '../../../window/test/scrolled.ts';
 import type { RecentPull } from '../contract.ts';
 import open from './index.ts';
 import { RecentTab } from './Recent.tsx';
@@ -70,7 +71,7 @@ const asked = (channel: string) =>
 
 /** Runs `id` as its key in `list` would. */
 const run = (id: string, list: HTMLElement) =>
-  act(() => void registry().run(id, scopeTarget(findScope(list))));
+  act(() => void registry().run(id, scopeTarget(findScope(list)), undefined, true));
 
 it('opens the row the keys are on, in Lo or on GitHub', async () => {
   const list = await drawn();
@@ -82,6 +83,20 @@ it('opens the row the keys are on, in Lo or on GitHub', async () => {
   expect(asked('open.open')).toEqual([
     { text: 'https://github.com/rozed-dev/e2e/pull/81', chose: { login: 'rozed-bot' } },
   ]);
+});
+
+it('brings the row the keys are on in sight as they go to it, and before one acts on it', async () => {
+  const list = await drawn();
+  const pane = list.closest('main')!;
+  scrollPast(pane, list.querySelectorAll<HTMLElement>('[role="option"]')[1]!);
+  run('open.nextRecent', list);
+  expect(pane.scrollTop).toBe(100);
+  pane.scrollTop = 300;
+  run('open.openOnGithub', list);
+  expect(pane.scrollTop).toBe(100);
+  expect(asked('tab.openExternal')).toEqual([]);
+  run('open.openOnGithub', list);
+  expect(asked('tab.openExternal')).toHaveLength(1);
 });
 
 it('lists the same for the row right-clicked, which the keys go to', async () => {

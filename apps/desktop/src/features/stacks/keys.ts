@@ -173,6 +173,7 @@ export default defineCommands(
       group: 'Review',
       keys: ['g S'],
       targets: ['layer', 'none'],
+      acts: 'none',
       when: anywhere,
       menu: { on: 'layer', order: 40 },
     },
