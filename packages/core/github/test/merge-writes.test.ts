@@ -824,8 +824,10 @@ test('a merge that would take layers below with it must name them', async () => 
   ];
   for (const [request, via] of unnamed) {
     const { client, fetch } = replaying([stackLookup(47, three), pullRead(47, 'e9b/46')]);
-    const stopped = await attempt(mergeAsync(client, top, request));
+    let went = false;
+    const stopped = await attempt(mergeAsync(client, top, request, () => (went = true)));
     expect(refusal(stopped)).toEqual({ refusal: 'unnamedLayers', below: [45, 46], via });
+    expect(went).toBe(false);
     // Nothing was sent after what's read first.
     expect(requests(fetch)).toEqual(checkedFirst(47));
   }
@@ -854,8 +856,12 @@ test('a merge that would take layers below with it must name them', async () => 
     pullRead(47, 'e9b/46'),
     takenMerge(47),
   ]);
-  const sent = await attempt(mergeAsync(client, top, named));
+  // It's said to go once what's read first is in, right before it does.
+  let before: string[] = [];
+  const going = () => (before = requests(fetch));
+  const sent = await attempt(mergeAsync(client, top, named, going));
   expect(submittedOf(sent).kind).toBe('accepted');
+  expect(before).toEqual(checkedFirst(47));
   expect(requests(fetch)).toEqual([...checkedFirst(47), 'PUT /pulls/47/merge-async']);
   // The bottom layer has nothing below it to name.
   const bottom = new PullRef('rozed-dev', 'e2e', 45);
