@@ -937,22 +937,23 @@ export class StackFinder {
       recorded.poller = poller;
       const { repo, number } = tab.pull;
       const key = forestKey(poller, repo);
+      // The first request has a GitHub stack's every layer. The rest follow branches, and can be many.
+      let following = false;
       poller
         .readCached(
           tab.pull,
           STACK_RECORD,
-          (client, _known, aside) =>
-            readStackRecord(
-              client,
-              repo,
-              number,
-              this.#forests.get(key)?.decides ?? NO_TRUNKS,
-              // The rest can be many requests: the polls due go between them.
-              () => aside('background'),
-            ),
+          (client) => {
+            following = false;
+            const trunks = this.#forests.get(key)?.decides ?? NO_TRUNKS;
+            return readStackRecord(client, repo, number, trunks, () => (following = true));
+          },
           // The section holds its place, or an overview names the stack. One that isn't known to be
           // in a stack waits for what its tab shows.
-          () => (followed.tab.stackSize !== undefined || recorded.looked ? 'foreground' : 'next'),
+          () => {
+            if (following) return 'background';
+            return followed.tab.stackSize !== undefined || recorded.looked ? 'foreground' : 'next';
+          },
         )
         .catch((error: unknown) => {
           this.#options.log(`reading ${tab.pull.toString()}'s stack: ${String(error)}`);

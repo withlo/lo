@@ -1,0 +1,54 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "PullRequestCheck",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "number": 9999
+    },
+    "query_sha256": "ca008209e496ac84a5c7317d266f8c0073cbcf8760c30f5896796e361b06bad0"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4764",
+      "x-ratelimit-reset": "1798413179",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "236"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 1,
+          "limit": 5000,
+          "remaining": 4764,
+          "used": 236,
+          "resetAt": "2026-12-27T23:12:59Z"
+        },
+        "repository": {
+          "pullRequest": null
+        }
+      },
+      "errors": [
+        {
+          "type": "NOT_FOUND",
+          "path": [
+            "repository",
+            "pullRequest"
+          ],
+          "locations": [
+            {
+              "line": 17,
+              "column": 5
+            }
+          ],
+          "message": "Could not resolve to a PullRequest with the number of 9999."
+        }
+      ]
+    }
+  }
+}

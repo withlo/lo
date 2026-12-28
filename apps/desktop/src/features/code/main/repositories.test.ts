@@ -1,7 +1,7 @@
 // Reading which repositories a view's pull request joins: in its account's queue, at the priority
 // asked, and given up on through the signal it's handed.
 
-import type { GithubClient, Poller, ReadPriority } from '@lo/github';
+import type { GithubClient, Poller, ReadPriorityNow } from '@lo/github';
 import { describe, expect, it, vi } from 'vitest';
 
 import { readRepositories, type RepositoryReading } from './repositories.ts';
@@ -9,7 +9,7 @@ import { readRepositories, type RepositoryReading } from './repositories.ts';
 /** A view of rozed-dev/e2e#80 acting as rozed-bot, its account's `readOnce` a stand-in. */
 function reading() {
   /** The signal and priority of each read made. */
-  const made: [AbortSignal | undefined, ReadPriority | undefined][] = [];
+  const made: [AbortSignal | undefined, ReadPriorityNow | undefined][] = [];
   const reads: Pick<Poller, 'readOnce'> = {
     readOnce(_request, signal, priority) {
       made.push([signal, priority]);

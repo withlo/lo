@@ -430,6 +430,8 @@ export class RevisionsTab {
           return { kind: 'done' };
         },
         {
+          // The files' marks come with the details.
+          changes: ['details'],
           whilePaused: (until): Marked => ({
             kind: 'paused',
             until: Math.max(0, Math.round(until)),

@@ -424,7 +424,7 @@ describe('polling', () => {
     const { github } = start({ fetch: seeing });
     await github.add(user(), { token: new Token(TOKEN) }, 'deviceFlow');
     const poller = await github.poller(LOGIN);
-    const gate = vi.spyOn(poller.queue, 'gate');
+    const gate = vi.spyOn(poller, 'gate');
     const found = await github.accountForRepo(new RepoRef('Rozed-Dev', 'Playground'));
     expect(found).toMatchObject({ choice: { kind: 'account', login: LOGIN }, visible: [LOGIN] });
     expect(found.repo.toString()).toBe('rozed-dev/playground');

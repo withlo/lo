@@ -10,6 +10,7 @@ import plugin, {
   loSubject,
   noInlineIcon,
   MESSAGE,
+  OLDER_MERGE_MESSAGE,
   SCROLL_MESSAGE,
   SUBJECT_MESSAGE,
   subjectEntry,
@@ -623,4 +624,45 @@ test('Icon, iconElement, the mark, what draws figures and the list of icons are 
   expect(icons("import { Check } from 'lucide';", ui('Icon.tsx'))).toHaveLength(1);
   // Outside the desktop app, nothing is checked.
   expect(icons(svg, join(ROOT, 'scripts/file.tsx'))).toEqual([]);
+});
+
+/** The source of each path `lo/no-older-merge` reports in `source`, a TypeScript file. */
+function olderMerges(source: string): string[] {
+  const found: string[] = [];
+  const rule = plugin.rules['no-older-merge'].create({
+    report: ({ node, message }) => {
+      expect(message).toBe(OLDER_MERGE_MESSAGE);
+      const start: unknown = Reflect.get(node, 'start');
+      const end: unknown = Reflect.get(node, 'end');
+      found.push(
+        typeof start === 'number' && typeof end === 'number' ? source.slice(start, end) : '',
+      );
+    },
+  });
+  const { program } = parseSync('file.ts', source);
+  new Visitor({
+    Literal: (node) => rule.Literal(node),
+    TemplateLiteral: (node) => rule.TemplateLiteral(node),
+  }).visit(program);
+  return found;
+}
+
+test('the path of GitHub’s older merge endpoint is refused, and no other path that merges', () => {
+  const refused = `
+    client.write('PUT', \`\${pull.restPath()}/merge\`, body, read);
+    client.write('PUT', pull.restPath() + '/merge', body, read);
+    const whole = \`/repos/\${owner}/\${name}/pulls/\${number}/merge?x=1\`;
+  `;
+  expect(olderMerges(refused)).toEqual([
+    '`${pull.restPath()}/merge`',
+    "'/merge'",
+    '`/repos/${owner}/${name}/pulls/${number}/merge?x=1`',
+  ]);
+  const kept = `
+    client.write('PUT', \`\${pull.restPath()}/merge-async\`, body, read);
+    const queue = '/queue/merge-groups';
+    const ref = \`refs/pull/\${number}/merge\`;
+    const said = 'Merge';
+  `;
+  expect(olderMerges(kept)).toEqual([]);
 });

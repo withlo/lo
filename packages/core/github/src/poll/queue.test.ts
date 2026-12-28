@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
-import { RequestQueue } from './queue.ts';
+import { RequestQueue, type ReadPriorityNow } from './queue.ts';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -22,88 +22,67 @@ function request(name: string, takes: number, log: Log, start: number): () => Pr
   };
 }
 
-/** Runs what's ready without moving the clock. */
-async function settle(): Promise<void> {
-  await vi.advanceTimersByTimeAsync(0);
-}
-
 /** Moves the clock to `millis` after `start`, 100 ms at a time. */
 async function advanceTo(start: number, millis: number): Promise<void> {
   while (performance.now() - start < millis) await vi.advanceTimersByTimeAsync(100);
 }
 
-test('requests run one at a time', async () => {
-  const queue = new RequestQueue(1000);
-  const log: Log = [];
-  const start = performance.now();
-  for (const name of ['a', 'b', 'c']) {
-    void queue.read(request(name, 300, log, start));
-    await settle();
+/** Reads through `queue`'s gate as `priority`, one request that `made` answers. */
+async function read(
+  queue: RequestQueue,
+  made: () => Promise<void>,
+  priority: ReadPriorityNow = 'foreground',
+  { signal, graphql = false }: { signal?: AbortSignal; graphql?: boolean } = {},
+): Promise<void> {
+  const done = await queue.gate(priority, signal)(graphql);
+  try {
+    await made();
+  } finally {
+    done();
   }
+}
+
+/** What started, and when, by name, in the order they started. */
+function starts(log: Log): Record<string, number> {
+  return Object.fromEntries(
+    log.toSorted((a, b) => a[1] - b[1]).map(([name, began]) => [name, began]),
+  );
+}
+
+test('what the screen waits on goes at once, seven reads and a write together', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  for (let made = 1; made <= 8; made++) {
+    void read(queue, request(`read ${made}`, 300, log, start));
+  }
+  void queue.write(request('write', 300, log, start));
   await advanceTo(start, 1000);
-  expect(log).toEqual([
-    ['a', 0, 300],
-    ['b', 300, 600],
-    ['c', 600, 900],
-  ]);
+  expect(starts(log)).toEqual({
+    ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((made) => [`read ${made}`, 0])),
+    write: 0,
+    'read 8': 300,
+  });
 });
 
-test('writes start a second after the previous write', async () => {
+test('writes go one at a time, a second after the one before, and wait for no read', async () => {
   const queue = new RequestQueue(1000);
   const log: Log = [];
   const start = performance.now();
-  const send = async (name: string, write: boolean, takes: number) => {
-    const made = request(name, takes, log, start);
-    void (write ? queue.write(made) : queue.read(made));
-    await settle();
-  };
-  await send('write a', true, 500);
-  await send('read', false, 200);
-  await advanceTo(start, 700);
-  await send('write b', true, 100);
-  await send('write c', true, 100);
-  await advanceTo(start, 4000);
-  expect(log).toEqual([
-    ['write a', 0, 500],
-    // A read doesn't wait for the spacing.
-    ['read', 500, 700],
-    // A second after "write a" finished.
-    ['write b', 1500, 1600],
-    ['write c', 2600, 2700],
-  ]);
-});
-
-test('reads go on while a write waits out the spacing, and it goes next once that ends', async () => {
-  const queue = new RequestQueue(1000);
-  const log: Log = [];
-  const start = performance.now();
-  void queue.write(request('write a', 100, log, start));
+  void read(queue, request('read a', 5000, log, start));
+  void queue.write(request('write a', 500, log, start));
   void queue.write(request('write b', 100, log, start));
-  void queue.read(request('poll c', 400, log, start));
-  void queue.read(request('poll d', 400, log, start));
-  void queue.read(request('poll e', 400, log, start));
-  await advanceTo(start, 3000);
-  expect(log).toEqual([
-    ['write a', 0, 100],
-    ['poll c', 100, 500],
-    ['poll d', 500, 900],
-    // Under way as the spacing ends at 1,100, it finishes first.
-    ['poll e', 900, 1300],
-    ['write b', 1300, 1400],
-  ]);
-
-  // With no read about, it goes as the spacing ends, and a read that comes before then goes at once.
-  void queue.write(request('write f', 100, log, start));
-  await advanceTo(start, 3200);
-  void queue.write(request('write g', 100, log, start));
-  await advanceTo(start, 3500);
-  void queue.read(request('poll h', 100, log, start));
-  await advanceTo(start, 5000);
-  expect(log.slice(5)).toEqual([
-    ['write f', 3000, 3100],
-    ['poll h', 3500, 3600],
-    ['write g', 4100, 4200],
-  ]);
+  await advanceTo(start, 700);
+  void queue.write(request('write c', 100, log, start));
+  void read(queue, request('read b', 100, log, start));
+  await advanceTo(start, 6000);
+  expect(starts(log)).toEqual({
+    'read a': 0,
+    'write a': 0,
+    'read b': 700,
+    'write b': 1500,
+    'write c': 2600,
+  });
 });
 
 test('a write given up on through the spacing is never made, and the next one still waits it out', async () => {
@@ -128,242 +107,288 @@ test('a write given up on through the spacing is never made, and the next one st
   ]);
 });
 
-test('a request is made only once it holds the queue', async () => {
+test('what nobody waits on yet leaves places for what the screen waits on', async () => {
   const queue = new RequestQueue(1000);
   const log: Log = [];
   const start = performance.now();
-  const made: string[] = [];
-  for (const [name, write] of [
-    ['write', true],
-    ['read', false],
-  ] as const) {
-    const sent = request(name, 500, log, start);
-    const make = () => {
-      made.push(name);
-      return sent();
-    };
-    void (write ? queue.write(make) : queue.read(make));
-    await settle();
+  for (let made = 1; made <= 6; made++) {
+    void read(queue, request(`next ${made}`, 1000, log, start), 'next');
   }
-  // The read waits for the write without having been made: a promise would already be running.
-  expect(made).toEqual(['write']);
-  await advanceTo(start, 1000);
-  expect(made).toEqual(['write', 'read']);
-  expect(log).toEqual([
-    ['write', 0, 500],
-    ['read', 500, 1000],
-  ]);
+  void read(queue, request('behind a', 1000, log, start), 'background');
+  void read(queue, request('behind b', 1000, log, start), 'background');
+  await advanceTo(start, 500);
+  void read(queue, request('front a', 1000, log, start));
+  void read(queue, request('front b', 1000, log, start));
+  void read(queue, request('front c', 1000, log, start));
+  await advanceTo(start, 5000);
+  expect(starts(log)).toEqual({
+    'next 1': 0,
+    'next 2': 0,
+    'next 3': 0,
+    'next 4': 0,
+    // Three places are free all along, and go to what the screen waits on.
+    'front a': 500,
+    'front b': 500,
+    'front c': 500,
+    'next 5': 1000,
+    'next 6': 1500,
+    // Nothing else waits, and one at a time.
+    'behind a': 1500,
+    'behind b': 2500,
+  });
 });
 
-test('waiting requests run in order writes first', async () => {
-  const queue = new RequestQueue(0);
+test('a read of many pages waits for its place at each, so what comes meanwhile goes between them', async () => {
+  const queue = new RequestQueue(1000);
   const log: Log = [];
   const start = performance.now();
-  for (const [name, write] of [
-    ['read a', false],
-    ['read b', false],
-    ['read c', false],
-    ['write d', true],
-    ['read e', false],
-    ['write f', true],
-  ] as const) {
-    const made = request(name, 100, log, start);
-    void (write ? queue.write(made) : queue.read(made));
-    await settle();
-  }
-  await advanceTo(start, 1000);
-  expect(log.map(([name]) => name)).toEqual([
-    'read a',
-    'write d',
-    'write f',
-    'read b',
-    'read c',
-    'read e',
-  ]);
+  const list = async () => {
+    for (let page = 1; page <= 3; page++) {
+      await read(queue, request(`page ${page}`, 1000, log, start), 'background');
+    }
+  };
+  void list();
+  await advanceTo(start, 500);
+  void read(queue, request('other', 1000, log, start), 'background');
+  await advanceTo(start, 5000);
+  expect(starts(log)).toEqual({ 'page 1': 0, other: 1000, 'page 2': 2000, 'page 3': 3000 });
 });
 
-test('foreground reads go ahead of waiting background reads, behind writes', async () => {
-  const queue = new RequestQueue(0);
+test('a read goes as its priority stands when a place is free, and counts as it stands too', async () => {
+  const queue = new RequestQueue(1000);
   const log: Log = [];
   const start = performance.now();
-  for (const [name, kind] of [
-    ['poll a', 'background'],
-    ['poll b', 'background'],
-    ['open c', 'foreground'],
-    ['write d', 'write'],
-    ['poll e', 'background'],
-    ['open f', 'foreground'],
-  ] as const) {
-    const made = request(name, 100, log, start);
-    void (kind === 'write' ? queue.write(made) : queue.read(made, undefined, kind));
-    await settle();
-  }
-  await advanceTo(start, 1000);
-  // The poll under way finishes first: nothing cuts a request short.
-  expect(log.map(([name]) => name)).toEqual([
-    'poll a',
-    'write d',
-    'open c',
-    'open f',
-    'poll b',
-    'poll e',
-  ]);
+  let shown = 'a';
+  const tab = (id: string) => () =>
+    shown === id ? ('foreground' as const) : ('background' as const);
+  void read(queue, request('first', 1000, log, start), 'background');
+  void read(queue, request('b 1', 1000, log, start), tab('b'));
+  void read(queue, request('b 2', 1000, log, start), tab('b'));
+  await advanceTo(start, 500);
+  expect(starts(log)).toEqual({});
+  // Its tab comes on screen, and the next request there's a place for finds that.
+  shown = 'b';
+  void read(queue, request('b 3', 1000, log, start), tab('b'));
+  await advanceTo(start, 3000);
+  expect(starts(log)).toEqual({ first: 0, 'b 1': 500, 'b 2': 500, 'b 3': 500 });
 });
 
-test('a foreground read given up on while waiting leaves the queue', async () => {
-  const queue = new RequestQueue(0);
+test('a request given up on while it waits leaves the queue, and what waited behind it goes', async () => {
+  const queue = new RequestQueue(1000);
   const log: Log = [];
   const start = performance.now();
-  void queue.read(request('poll a', 100, log, start));
-  await settle();
+  for (let made = 1; made <= 5; made++) void read(queue, request(`a ${made}`, 1000, log, start));
   const giveUp = new AbortController();
-  const refused = queue.read(request('open b', 100, log, start), giveUp.signal, 'foreground').then(
+  const { signal } = giveUp;
+  const waiting = read(queue, request('next', 1000, log, start), 'next', { signal });
+  const refused = waiting.then(
     () => 'made',
-    () => 'refused',
+    (error: unknown) => error,
   );
-  void queue.read(request('poll c', 100, log, start));
-  await settle();
-  giveUp.abort();
   await advanceTo(start, 500);
-  expect(await refused).toBe('refused');
-  expect(log.map(([name]) => name)).toEqual(['poll a', 'poll c']);
+  giveUp.abort(new Error('its tab closed'));
+  expect(await refused).toEqual(new Error('its tab closed'));
+  await advanceTo(start, 3000);
+  expect(Object.keys(starts(log))).not.toContain('next');
+  expect(vi.getTimerCount()).toBe(0);
+  // One given up on before it's asked for is never made either.
+  await expect(read(queue, request('late', 1, log, start), 'next', { signal })).rejects.toThrow(
+    'its tab closed',
+  );
 });
 
-test('a read is taken as its priority stands when the queue comes free, else in the order it came', async () => {
-  const queue = new RequestQueue(0);
+test('reads nobody waits on hold off once GraphQL took much of the last minute', async () => {
+  const queue = new RequestQueue(1000);
   const log: Log = [];
   const start = performance.now();
-  void queue.read(request('poll a', 100, log, start));
-  await settle();
-  // Two tabs opening, the first hidden while it waits: the one on screen goes first, and the
-  // hidden one waits with the polls, in the order it came.
-  let shown = true;
-  void queue.read(request('hidden b', 100, log, start), undefined, () =>
-    shown ? 'foreground' : 'background',
-  );
-  void queue.read(request('open c', 100, log, start), undefined, 'foreground');
-  void queue.read(request('poll d', 100, log, start));
-  shown = false;
-  await advanceTo(start, 500);
-  expect(log.map(([name]) => name)).toEqual(['poll a', 'open c', 'hidden b', 'poll d']);
-
-  // A tab hidden as its read came, shown again before the queue comes free: it goes ahead of the
-  // poll that came before it.
-  void queue.read(request('poll e', 100, log, start));
-  await settle();
-  let again = false;
-  void queue.read(request('poll f', 100, log, start));
-  void queue.read(request('shown g', 100, log, start), undefined, () =>
-    again ? 'foreground' : 'background',
-  );
-  again = true;
-  await advanceTo(start, 900);
-  expect(log.map(([name]) => name).slice(4)).toEqual(['poll e', 'shown g', 'poll f']);
-});
-
-test('a request given up on while waiting doesnt hold up the rest', async () => {
-  const queue = new RequestQueue(0);
-  const log: Log = [];
-  const start = performance.now();
-  const first = queue.read(request('first', 100, log, start));
-  await settle();
-  const giveUp = new AbortController();
-  const abandoned = queue.read(request('abandoned', 100, log, start), giveUp.signal);
-  const refused = abandoned.then(
-    () => 'made',
-    () => 'refused',
-  );
-  await settle();
-  const last = queue.read(request('last', 100, log, start));
-  await settle();
-  giveUp.abort();
-  await advanceTo(start, 500);
-  await Promise.all([first, last]);
-  expect(await refused).toBe('refused');
-  expect(log).toEqual([
-    ['first', 0, 100],
-    ['last', 100, 200],
-  ]);
-});
-
-test('background reads give way while a foreground read is under way or next, but the poller’s own', async () => {
-  const queue = new RequestQueue(0);
-  const log: Log = [];
-  const start = performance.now();
-  let ahead = true;
-  queue.giveWayWhile(() => ahead);
-  // The queue is free between two of the poller's foreground requests: a tab's read waits.
-  void queue.read(request('tree a', 100, log, start));
-  await settle();
-  expect(log).toEqual([]);
-  void queue.read(request('page b', 100, log, start), undefined, 'foreground', false);
-  void queue.read(request('page c', 100, log, start), undefined, 'foreground', false);
-  // A write, and the poller's own poll, go as ever.
-  void queue.write(request('write d', 100, log, start));
-  void queue.read(request('poll e', 100, log, start), undefined, 'background', false);
-  await advanceTo(start, 500);
-  expect(log.map(([name]) => name)).toEqual(['page b', 'write d', 'page c', 'poll e']);
-  // Once nothing is, the read that gave way goes, before one that came after it.
-  ahead = false;
-  void queue.read(request('files f', 100, log, start));
-  await settle();
-  await advanceTo(start, 800);
-  expect(log.map(([name]) => name).slice(4)).toEqual(['tree a', 'files f']);
-});
-
-test('a next read goes ahead of waiting background reads, polls too, behind foreground ones, and gives way as they do', async () => {
-  const queue = new RequestQueue(0);
-  const log: Log = [];
-  const start = performance.now();
-  let ahead = false;
-  queue.giveWayWhile(() => ahead);
-  for (const [name, priority, givesWay] of [
-    ['poll a', 'background', false],
-    ['poll b', 'background', false],
-    ['tree c', 'background', true],
-    ['files d', 'next', true],
-    ['threads e', 'foreground', true],
-  ] as const) {
-    void queue.read(request(name, 100, log, start), undefined, priority, givesWay);
-    await settle();
+  const graphql = { graphql: true };
+  // Four at once for 10 s: 40 s of it.
+  for (let made = 1; made <= 4; made++) {
+    void read(queue, request(`slow ${made}`, 10_000, log, start), 'foreground', graphql);
   }
-  await advanceTo(start, 600);
-  expect(log.map(([name]) => name)).toEqual(['poll a', 'threads e', 'files d', 'poll b', 'tree c']);
-
-  // While a foreground read is under way or next, it gives way, as a background read does.
-  ahead = true;
-  void queue.read(request('files f', 100, log, start), undefined, 'next');
-  void queue.read(request('poll g', 100, log, start), undefined, 'background', false);
-  await advanceTo(start, 900);
-  expect(log.map(([name]) => name).slice(5)).toEqual(['poll g']);
-  ahead = false;
-  queue.recheck();
-  await advanceTo(start, 1100);
-  expect(log.map(([name]) => name).slice(5)).toEqual(['poll g', 'files f']);
+  await advanceTo(start, 45_000);
+  void read(queue, request('behind', 100, log, start), 'background', graphql);
+  void read(queue, request('next', 100, log, start), 'next', graphql);
+  void read(queue, request('front', 25_000, log, start));
+  await advanceTo(start, 75_000);
+  const at = starts(log);
+  expect(at['front']).toBe(45_000);
+  // Once the first four have begun to leave the last minute.
+  expect(at['next']).toBeGreaterThan(60_000);
+  expect(at['next']).toBeLessThanOrEqual(61_000);
+  // And once no more than 20 s is left.
+  expect(at['behind']).toBeGreaterThan(65_000);
+  expect(at['behind']).toBeLessThanOrEqual(66_000);
 });
 
-test('a read held behind another waits while it says so, whatever its priority, and goes once it doesnt', async () => {
-  const queue = new RequestQueue(0);
+test('a write, which may be several requests, counts whole', async () => {
+  const queue = new RequestQueue(1000);
   const log: Log = [];
   const start = performance.now();
-  let held = true;
-  /** A request that takes its turn through `gate`, as a client's do. */
-  const gated = (name: string, gate: ReturnType<RequestQueue['gate']>) =>
-    void gate().then(async (release) => {
-      await request(name, 100, log, start)();
-      release();
-    });
-  gated(
-    'older page',
-    queue.gate('next', undefined, false, () => held),
-  );
-  await settle();
-  void queue.read(request('poll', 100, log, start), undefined, 'background', false);
-  await advanceTo(start, 300);
-  // Held, it lets even a poll go ahead of it, and the queue stays free once that's done.
-  expect(log.map(([name]) => name)).toEqual(['poll']);
-  held = false;
-  queue.recheck();
-  await advanceTo(start, 500);
-  expect(log.map(([name]) => name)).toEqual(['poll', 'older page']);
+  const graphql = { graphql: true };
+  void queue.write(request('write', 60_000, log, start));
+  await advanceTo(start, 60_000);
+  void read(queue, request('a', 1000, log, start), 'foreground', graphql);
+  void read(queue, request('b', 1000, log, start), 'foreground', graphql);
+  await advanceTo(start, 65_000);
+  expect(starts(log)).toMatchObject({ a: 60_000, b: 61_000 });
+});
+
+test('a request GitHub never answers counts no more of GraphQL’s time than one can take', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  const graphql = { graphql: true };
+  // Five given up on after 15 s each: 50 s of GraphQL's time at most, not 75.
+  for (let made = 1; made <= 5; made++) {
+    void read(queue, request(`lost ${made}`, 15_000, log, start), 'foreground', graphql);
+  }
+  await advanceTo(start, 20_000);
+  void read(queue, request('a', 1000, log, start), 'foreground', graphql);
+  void read(queue, request('b', 1000, log, start), 'foreground', graphql);
+  await advanceTo(start, 25_000);
+  expect(starts(log)).toMatchObject({ a: 20_000, b: 20_000 });
+});
+
+/** Keeps `queue` full of reads the screen waits on, each taking 3 s, until `millis` after `start`. */
+function busy(queue: RequestQueue, start: number, millis: number): void {
+  const keep = async () => {
+    while (performance.now() - start < millis) await read(queue, request('front', 3000, [], start));
+  };
+  for (let made = 1; made <= 12; made++) void keep();
+}
+
+test('a read nobody waits on goes within a minute, however busy the screen is', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  for (let made = 1; made <= 8; made++) {
+    void read(queue, request(`behind ${made}`, 3000, log, start), 'background', { graphql: true });
+  }
+  busy(queue, start, 70_000);
+  await advanceTo(start, 70_000);
+  const { 'behind 1': first, ...rest } = starts(log);
+  // The first came before anything else did.
+  expect(first).toBe(0);
+  const after = Object.values(rest);
+  expect(after).toHaveLength(7);
+  expect(Math.min(...after)).toBeGreaterThanOrEqual(30_000);
+  expect(Math.max(...after)).toBeLessThan(60_000);
+});
+
+test('one that waited long goes every other time while requests go one at a time', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  queue.slow(start + 600_000);
+  for (let made = 1; made <= 3; made++) {
+    void read(queue, request(`behind ${made}`, 3000, log, start), 'background');
+  }
+  busy(queue, start, 70_000);
+  await advanceTo(start, 70_000);
+  // One at a time, 3 s each: with one of the screen's between them.
+  expect(starts(log)).toEqual({ 'behind 1': 0, 'behind 2': 30_000, 'behind 3': 36_000 });
+});
+
+test('what waited long leaves places for what the screen waits on', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  // One at a time, of 20 s each, until the rest have waited long at 30 s.
+  for (let made = 1; made <= 9; made++) {
+    void read(queue, request(`behind ${made}`, 20_000, log, start), 'background');
+  }
+  await advanceTo(start, 31_000);
+  for (const name of ['a', 'b', 'c']) void read(queue, request(name, 100, log, start));
+  await advanceTo(start, 80_000);
+  expect(starts(log)).toMatchObject({ 'behind 2': 20_000, a: 31_000, b: 31_000, c: 31_000 });
+  const together = Object.entries(starts(log)).filter(([, began]) => began === 30_000);
+  expect(together).toHaveLength(3);
+});
+
+test('what nobody waits on never takes GraphQL’s minute from what the screen waits on', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  const graphql = { graphql: true };
+  // Four at once for 10 s: 40 s of it.
+  for (let made = 1; made <= 4; made++) {
+    void read(queue, request(`slow ${made}`, 10_000, log, start), 'foreground', graphql);
+  }
+  await advanceTo(start, 10_000);
+  void read(queue, request('behind', 100, log, start), 'background', graphql);
+  void read(queue, request('next', 100, log, start), 'next', graphql);
+  await advanceTo(start, 59_000);
+  void read(queue, request('front', 5000, log, start), 'foreground', graphql);
+  await advanceTo(start, 70_000);
+  const at = starts(log);
+  // Both have waited long since 40 s, and wait on until the first four begin to leave the minute.
+  expect(at['next']).toBeGreaterThan(60_000);
+  expect(at['next']).toBeLessThanOrEqual(61_000);
+  // The one under way counts for the 10 s it may take, not for the few it has.
+  expect(at['behind']).toBeGreaterThan(62_000);
+  expect(at['behind']).toBeLessThanOrEqual(63_500);
+});
+
+test('a list of many pages waits long for each, so it leaves the rest of GraphQL’s time alone', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  const graphql = { graphql: true };
+  for (let made = 1; made <= 3; made++) {
+    void read(queue, request(`slow ${made}`, 10_000, log, start), 'foreground', graphql);
+  }
+  await advanceTo(start, 10_000);
+  const gate = queue.gate('background');
+  const list = async () => {
+    for (let page = 1; page <= 3; page++) {
+      const done = await gate(true);
+      await request(`page ${page}`, 10_000, log, start)();
+      done();
+    }
+  };
+  void list();
+  await advanceTo(start, 130_000);
+  const at = starts(log);
+  // The first once it has waited long, and each after it once GraphQL took less than 20 s of the
+  // last minute.
+  expect(at['page 1']).toBe(40_000);
+  expect(at['page 2']).toBeGreaterThan(60_000);
+  expect(at['page 2']).toBeLessThanOrEqual(71_000);
+  expect(at['page 3']).toBeGreaterThan(80_000);
+});
+
+test('GraphQL’s reads go one at a time once it took all of the last minute, and nothing else waits for them', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  const graphql = { graphql: true };
+  for (let made = 1; made <= 6; made++) {
+    void read(queue, request(`slow ${made}`, 10_000, log, start), 'foreground', graphql);
+  }
+  await advanceTo(start, 10_000);
+  void read(queue, request('a', 3000, log, start), 'foreground', graphql);
+  void read(queue, request('b', 3000, log, start), 'foreground', graphql);
+  await advanceTo(start, 11_000);
+  void read(queue, request('rest', 100, log, start), 'background');
+  void queue.write(request('write', 100, log, start));
+  await advanceTo(start, 16_000);
+  expect(starts(log)).toMatchObject({ a: 10_000, b: 13_000, rest: 11_000, write: 11_000 });
+});
+
+test('everything goes one at a time for as long as asked', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  queue.slow(start + 5000);
+  for (const name of ['a', 'b', 'c']) void read(queue, request(name, 3000, log, start));
+  await advanceTo(start, 1000);
+  void queue.write(request('write', 100, log, start));
+  await advanceTo(start, 15_000);
+  // The last finds that it's over.
+  expect(starts(log)).toEqual({ a: 0, write: 3000, b: 3100, c: 6100 });
+  log.length = 0;
+  for (const name of ['d', 'e']) void read(queue, request(name, 100, log, start));
+  await advanceTo(start, 16_000);
+  expect(starts(log)).toEqual({ d: 15_000, e: 15_000 });
 });
