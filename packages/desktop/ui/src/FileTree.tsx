@@ -211,8 +211,8 @@ export const ROW_HEIGHT = 24;
 export function isRowOnScreen(tree: HTMLElement, index: number): boolean {
   if (tree.clientHeight === 0) return true;
   const top = index * ROW_HEIGHT - tree.scrollTop;
-  const row = { top, bottom: top + ROW_HEIGHT };
-  return onScreen(row, { top: 0, bottom: tree.clientHeight }, ROW_HEIGHT);
+  const box = { top, bottom: top + ROW_HEIGHT };
+  return onScreen(box, { top: 0, bottom: tree.clientHeight }, ROW_HEIGHT);
 }
 
 /** Rows drawn beyond each end of what's in view, so scrolling never shows a gap. */
