@@ -126,6 +126,8 @@ interface Setup {
   windows?: ReadonlySet<number>;
   /** The view on screen: its own, unless it says. */
   front?: string | undefined;
+  /** Whether a comment pressed to go in your pending review waits for a file to upload. */
+  uploading?: boolean;
   /** How long GitHub takes, in milliseconds, to say which comments your pending review holds. */
   reading?: number;
   /** How long a review waits its turn in the account's queue, and GitHub then takes to answer it. */
@@ -204,6 +206,7 @@ function setup({
   writes = () => true,
   windows = new Set([WINDOW]),
   front = view.id,
+  uploading = false,
   reading = 0,
   waits = 0,
   takes = 0,
@@ -260,6 +263,7 @@ function setup({
   };
   const reviews: ReviewsService = {
     current: () => ({ threads: undefined, review: undefined }),
+    uploading: () => uploading,
     inTurn: async (_id, write) => {
       if (turn === 'held') await new Promise((resolve) => setTimeout(resolve, 0));
       if (turn === 'never') await new Promise(() => undefined);
@@ -712,6 +716,7 @@ describe('submitting', () => {
       { given: setup({ view: info({ run: [82, 83] }) }), body: 'Hm' },
       { given: setup({ view: info({ acting: { kind: 'anonymous' } }) }), body: 'Hm' },
       { given: busy, body: 'Hm' },
+      { given: setup({ uploading: true }), body: 'Hm' },
     ];
     for (const { given, event = 'COMMENT', body } of asked) {
       const before = given.published.length;
@@ -1317,12 +1322,19 @@ describe('approving, as approve and ship does', () => {
     }
   });
 
-  test('a summary holding a file that may still be on its way in isn’t sent from here', async () => {
-    const { made, sent } = setup();
-    made.draft('t1', 'rozed-bot', 'See ![shot](lo-upload:0123456789abcdef)');
-    expect(made.summaryOf('t1')).toBe('uploading');
-    await expect(made.approve('t1', HEAD)).resolves.toMatchObject({ kind: 'refused' });
-    expect(sent).toEqual([]);
+  test('a summary holding a file that may still be on its way in isn’t sent from here, nor is a review a comment that waits for one goes in', async () => {
+    const own = setup();
+    own.made.draft('t1', 'rozed-bot', 'See ![shot](lo-upload:0123456789abcdef)');
+    expect(own.made.summaryOf('t1')).toBe('uploading');
+    const waiting = setup({ pending: pendingOn(HEAD, 1), uploading: true });
+    for (const [{ made, sent }, why] of [
+      [own, 'A file in your summary is still uploading.'],
+      [waiting, 'A file is still uploading.'],
+    ] as const) {
+      expect(made.uploading('t1')).toBe(why);
+      await expect(made.approve('t1', HEAD)).resolves.toEqual({ kind: 'refused', why });
+      expect(sent).toEqual([]);
+    }
   });
 
   test('a lost answer resolves once a read of your reviews finds the approval, and nothing goes meanwhile', async () => {

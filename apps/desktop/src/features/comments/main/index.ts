@@ -13,9 +13,6 @@
 // as, whose token goes only to GitHub's address for an attachment. And the files attached to
 // comments, uploaded as the window hands them over (`./uploads.ts`).
 
-import { join } from 'node:path';
-
-import { IMAGES_FOLDER } from '@lo/git';
 import { attachmentTarget, PullRef } from '@lo/github';
 import { app, net, session } from 'electron';
 
@@ -111,6 +108,7 @@ export default defineFeature(contract, {
     provides(reviews, {
       current: (id) => reads?.current(id) ?? { threads: undefined, review: undefined },
       inTurn: (id, write) => started(writer).inTurn(id, write),
+      uploading: (login, pull) => started(store).reviewWaits(login, pull),
     }),
     provides(
       drafts,

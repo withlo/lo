@@ -17,6 +17,8 @@ import {
   draftPlace,
   type DraftHomeRow,
   type DraftPlaceRow,
+  draftWaits,
+  type DraftWaits,
   oldSide,
   type OldSide,
   onOldSide,
@@ -56,8 +58,11 @@ export interface Kept<P extends StoredPlace = DraftPlaceRow> {
   readonly home: DraftHomeRow | null;
   /** What its lines were numbered in as it was written, for a comment on the diff's old side. */
   readonly old: OldSide | null;
-  /** Whether it was pressed to go, and its window has it wait for a file in it to upload. */
-  readonly waits: boolean;
+  /**
+   * What it goes in, once it was pressed to go and its window has it wait for a file in it to
+   * upload: nothing for one that doesn't wait.
+   */
+  readonly waits: DraftWaits | null;
 }
 
 /** A new thread's draft that goes from a place to another. */
@@ -274,7 +279,7 @@ export class DraftStore {
         base: row.base === null ? null : String(row.base),
         home: readHome(row.home),
         old: readOldSide(row.old_side),
-        waits: integer(row.waits) === 1,
+        waits: draftWaits.safeParse(row.waits).data ?? null,
       });
     }
   }
@@ -318,13 +323,18 @@ export class DraftStore {
   takeWaiting(): { account: string; pull: PullRef; place: DraftPlaceRow }[] {
     const waiting = [...this.#kept].flatMap(([key, own]) => {
       const named = this.#named.get(key);
-      const kept = [...own.values()].filter(isBoxDraft).filter(({ waits }) => waits);
+      const kept = [...own.values()].filter(isBoxDraft).filter(({ waits }) => waits !== null);
       return named ? kept.map((each) => ({ ...named, kept: each })) : [];
     });
     return waiting.map(({ account, pull, kept }) => {
-      this.#put(account, pull, placeJson(kept.place), { ...kept, waits: false });
+      this.#put(account, pull, placeJson(kept.place), { ...kept, waits: null });
       return { account, pull, place: kept.place };
     });
+  }
+
+  /** Whether one of `account`'s comments that goes in their pending review of `pull` waits so. */
+  reviewWaits(account: string, pull: PullRef): boolean {
+    return this.of(account, pull).some(({ waits }) => waits === 'review');
   }
 
   /** The draft at `place`, if there is one. */
@@ -424,8 +434,8 @@ export class DraftStore {
    * started from until it's sent or discarded. `home`, when it's given, is the code block its box
    * was written on, or none; otherwise it keeps the one it has. `old` is what the old side's lines
    * are numbered in where it's written, for a comment there: a draft keeps what it had where that
-   * says nothing. `waits` says it was pressed to go, and waits for a file in it to upload. Says
-   * whether anything changed.
+   * says nothing. `waits` says what it goes in, for one pressed to go that waits for a file in it
+   * to upload. Says whether anything changed.
    */
   save(
     account: string,
@@ -434,7 +444,7 @@ export class DraftStore {
     text: string,
     home?: DraftHomeRow | null,
     old: OldSide | null = null,
-    waits = false,
+    waits: DraftWaits | null = null,
   ): boolean {
     const json = placeJson(place);
     const was = this.#kept.get(keyOf(account, pull))?.get(json);
@@ -556,7 +566,7 @@ export class DraftStore {
       base,
       home: null,
       old: null,
-      waits: false,
+      waits: null,
     });
     return true;
   }
@@ -588,7 +598,7 @@ export class DraftStore {
             base: null,
             home: null,
             old: null,
-            waits: false,
+            waits: null,
           }
         : undefined);
     if (!was || (was.sent === null && sent === null)) return;
@@ -710,7 +720,7 @@ export class DraftStore {
         kept.base,
         kept.home === null ? null : JSON.stringify(kept.home),
         kept.old === null ? null : JSON.stringify(kept.old),
-        kept.waits ? 1 : 0,
+        kept.waits,
       );
   }
 }

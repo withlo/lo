@@ -905,7 +905,8 @@ function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow |
   const settle = placeKey(place) === box.key ? box.asksSave() : undefined;
   // What main couldn't save of it before is older: it never goes over this.
   const again = settle && isGone(box) ? forgetUnsaved(box, login) : undefined;
-  const waits = settle && box.state.uploading ? true : undefined;
+  const waits =
+    settle && box.state.uploading ? (goesInReview(box) ? 'review' : 'alone') : undefined;
   const on = numbersOf(place, box.numbered);
   const saved = main()
     .draft({ id: view, as: login, place, text, home, on, waits })
@@ -3527,12 +3528,9 @@ function awaitingAs(view: string, id: string): Box | undefined {
   });
 }
 
-/** Whether a comment sent into view `view`'s pending review waits for a file to upload. */
-export function reviewAwaitsFile(view: string): boolean {
-  return [...awaiting.keys()].some(({ view: on, joins, state: { place } }) => {
-    const { kind } = place;
-    return on === view && joins && (kind === 'thread' || kind === 'reply');
-  });
+/** Whether box `box`'s comment, as it was pressed last, goes in the reader's pending review. */
+function goesInReview({ joins, state: { place } }: Box): boolean {
+  return joins && (place.kind === 'thread' || place.kind === 'reply');
 }
 
 /** Whether comment `id`, as view `view` draws it, or an edit of it, waits for a file to upload. */

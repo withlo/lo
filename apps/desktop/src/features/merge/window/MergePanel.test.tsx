@@ -76,9 +76,13 @@ vi.mock('../../revisions/window/shared.ts', async (original) => ({
   headOnScreen: () => on.compared ?? on.shown,
 }));
 
+/** Whether a comment that goes in your pending review waits for a file to upload. */
+const written = vi.hoisted(() => ({ uploading: false }));
+
 vi.mock('../../comments/window/shared.ts', async (original) => ({
   ...(await original<typeof CommentsShared>()),
   pendingIn: (view: string, login: string) => [`PRRC_1 of ${login} in ${view}`],
+  reviewUploading: () => written.uploading,
 }));
 
 /** The panel as a tab has it before it's opened. */
@@ -126,6 +130,7 @@ beforeEach(() => {
   confirming = () => ({ kind: 'sent' });
   holding = () => ({ kind: 'held', key: HELD });
   kept = undefined;
+  written.uploading = false;
   on.shown = HEAD;
   on.newer = null;
   on.compared = undefined;
@@ -886,6 +891,22 @@ it('stays on approving first where what it named has changed, and closes back to
   act(() => openPanel());
   await until(() => panel() !== null);
   expect(primary()?.textContent).toContain('Turn on auto-merge');
+});
+
+it('approves nothing while a comment that goes with it waits for a file, and says so', async () => {
+  written.uploading = true;
+  await opened(owedOf());
+  act(() => ship());
+  expect(primary()?.getAttribute('aria-disabled')).toBe('true');
+  expect(panel()?.textContent).toContain('A file is still uploading.');
+  await later();
+  send();
+  await later();
+  expect(asked('merge.confirm')).toEqual([]);
+  written.uploading = false;
+  says(owedOf());
+  send();
+  await until(() => asked('merge.confirm').length === 1);
 });
 
 it('says at once why it can’t approve from there, and merges where there’s nothing to approve', async () => {

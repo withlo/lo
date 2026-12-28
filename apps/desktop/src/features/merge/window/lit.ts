@@ -6,6 +6,7 @@
 // and says why. A press names all the panel said, so one made while Lo is reading goes only for that.
 // Nothing here draws or reads a store.
 
+import { UPLOADING } from '../../review/contract.ts';
 import type { Asked, MergeState, Method, Offering, PlanKind, Shown } from '../contract.ts';
 import { listOf, typedUnder } from './bypass.ts';
 import { approving, merges, type Sent } from './standing.ts';
@@ -74,6 +75,8 @@ export interface PanelNow {
   readonly checking: boolean;
   /** Why nothing is sent from the view now, whatever its status says. */
   readonly off: string | undefined;
+  /** Whether a comment that goes with your approval waits for a file in it to upload. */
+  readonly uploading: boolean;
   /** Why this revision can't merge: "Showing r3. r5 is newest". */
   readonly old: string | undefined;
 }
@@ -158,7 +161,10 @@ function cantHold(offering: Offering, asked: Asked): string | undefined {
 }
 
 /** Whether what's `asked` can go now, or is still being read, or why not. */
-export function goesNow({ state, number, who, off, old, panel }: PanelNow, asked: Asked): LitNow {
+export function goesNow(
+  { state, number, who, off, uploading, old, panel }: PanelNow,
+  asked: Asked,
+): LitNow {
   const cant = {
     merge: cantMerge,
     autoMerge: cantAutoMerge,
@@ -167,6 +173,7 @@ export function goesNow({ state, number, who, off, old, panel }: PanelNow, asked
   }[asked];
   const why = cant(state, number, who) ?? off ?? old;
   if (why !== undefined) return { kind: 'off', why };
+  if (asked === 'ship' && uploading) return { kind: 'off', why: UPLOADING };
   const offering = state.offers[asked];
   switch (offering.kind) {
     case 'goes': {

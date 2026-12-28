@@ -686,6 +686,13 @@ export const deleteAsked = z.strictObject({
 export type DeleteAsked = z.output<typeof deleteAsked>;
 
 /**
+ * What a comment that was pressed to go, and waits for a file in it to upload, goes in: your pending
+ * review, which waits for it too, or nothing (`alone`), as an edit does.
+ */
+export const draftWaits = z.enum(['review', 'alone']);
+export type DraftWaits = z.output<typeof draftWaits>;
+
+/**
  * A comment, or an edit, that didn't go, as its window went while it waited for a file in it to
  * upload: whose draft it is (`as`), on which pull request, and where.
  */
@@ -746,7 +753,7 @@ export const contract = defineContract('comments', {
         text: z.string().max(BODY_LIMIT),
         home: draftHome.nullable().optional(),
         on: numbered.optional(),
-        waits: z.boolean().optional(),
+        waits: draftWaits.optional(),
       }),
       reply: reply<void>(),
     },

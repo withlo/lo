@@ -244,7 +244,7 @@ export interface MergingOptions {
   /** Approving, through the review feature, for approve and ship's first step. */
   readonly approvals: Pick<
     Submissions,
-    'summary' | 'given' | 'took' | 'unsure' | 'approve' | 'settled' | 'look'
+    'summary' | 'uploading' | 'given' | 'took' | 'unsure' | 'approve' | 'settled' | 'look'
   >;
   /**
    * Keeps auto-merge about to be turned on for a head you approved for the watch, and returns what
@@ -1619,9 +1619,8 @@ export class Merging {
     const { plan, pull } = kept;
     const pullRequestId = poller.pullRequest(pull)?.details.id;
     if (pullRequestId === undefined && isAuto(plan.kind)) return refused(own('unread', UNREAD));
-    if (this.#options.approvals.summary(plan.id) === 'uploading') {
-      return refused(own('uploading', 'A file in your summary is still uploading.'));
-    }
+    const uploading = this.#options.approvals.uploading(plan.id);
+    if (uploading !== undefined) return refused(own('uploading', uploading));
     const running = this.#options.jobs.job(pull);
     if (running && running.state.kind !== 'done') return refused(busyWith(plan.number));
     const turn = this.#options.turns.take(pull.repo, namesOf(plan.number, plan.together));

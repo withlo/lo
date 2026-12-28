@@ -447,6 +447,7 @@ async function realWatch() {
     undo: (login, repo) => sends.begin(login, repo, { offScreen: true }),
     approvals: {
       summary: () => 'none',
+      uploading: () => undefined,
       given: () => false,
       took: () => undefined,
       unsure: () => false,

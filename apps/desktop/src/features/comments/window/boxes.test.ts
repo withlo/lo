@@ -99,7 +99,6 @@ import {
   openInBlock,
   restore,
   restoreBlock,
-  reviewAwaitsFile,
   SAVE_AGAIN,
   saveAll,
   sayUnsaid,
@@ -130,7 +129,7 @@ import {
 } from './boxes.ts';
 import { landed } from './landed.ts';
 import { onPull } from './onpull.ts';
-import { outbox, sentId } from './outbox.ts';
+import { outbox, reviewWaits, sentId } from './outbox.ts';
 import type * as Main from './main.ts';
 import type * as SaidModule from './Said.tsx';
 import * as threads from './threads.ts';
@@ -1190,10 +1189,10 @@ describe('a switch of the repo’s account', () => {
 
   test('says of a comment that waits for its file that it didn’t go, and keeps it as a draft with the file', async () => {
     const { sent, uploaded } = await sentUploading();
-    expect(reviewAwaitsFile(VIEW)).toBe(true);
+    expect(reviewWaits(outbox.get(VIEW))).toBe(true);
     switched();
     // The new account's review waits for nothing of the old one's.
-    expect(reviewAwaitsFile(VIEW)).toBe(false);
+    expect(reviewWaits(outbox.get(VIEW))).toBe(false);
     expect(notice()).toMatchObject({
       title: 'Couldn’t send the comment on #94',
       body: ACCOUNT_CHANGED,
@@ -3646,12 +3645,12 @@ describe('sending', () => {
       const place = onLines(null, 5);
       const { box, draft, uploaded } = await sentUploading();
       const kept = { id: VIEW, place, text: draft, home: null };
-      expect(last()).toEqual({ ...kept, waits: true });
+      expect(last()).toEqual({ ...kept, waits: 'review' });
       takeBack(VIEW, sentId(box.send!));
       expect(last()).toEqual(kept);
-      // Its tab closes: a toast has said it didn't go.
-      const again = send(box, 'review');
-      expect(last()).toEqual({ ...kept, waits: true });
+      // Sent alone, your review goes without it. And its tab closes: a toast has said it didn't go.
+      const again = send(box, 'now');
+      expect(last()).toEqual({ ...kept, waits: 'alone' });
       close();
       expect(last()).toEqual(kept);
       uploaded();

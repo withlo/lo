@@ -23,7 +23,6 @@ import {
   boxFocused,
   boxOpen,
   leavingFrom as leaving,
-  reviewAwaitsFile,
   takeBack as takeBackBox,
   takeOffer,
 } from './boxes.ts';
@@ -62,7 +61,7 @@ import {
 import { chooseVimKeys as chooseVim } from './vim.ts';
 import { onPull, type OnPull, type OnScreen, readOnScreenWith, settleOnPull } from './onpull.ts';
 import type { ReviewView, ThreadRow } from '../contract.ts';
-import { isReviewNamed } from './outbox.ts';
+import { isReviewNamed, outbox, reviewWaits } from './outbox.ts';
 import { readyPosts as ready } from './store.ts';
 import { held, onReview, pendingOf, threadOfReview } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
@@ -308,7 +307,12 @@ export function takeBack(view: string, id: string): boolean {
 
 /** Whether a comment sent into view `view`'s pending review waits for a file in it to upload. */
 export function reviewUploading(view: string): boolean {
-  return reviewAwaitsFile(view);
+  return reviewWaits(outbox.get(view));
+}
+
+/** {@link reviewUploading}, again as it changes. */
+export function useReviewUploading(view: string): boolean {
+  return useTabState(outbox, view, reviewWaits);
 }
 
 /** Opens a box with your comment's text, in its card, to edit it, as `i` does. */

@@ -60,6 +60,7 @@ import {
   refusedAtOnce,
   SIGN_IN,
   SUBMIT_THERE,
+  UPLOADING,
   type KeptReview,
   type ReviewEventRow,
   type ShownComments,
@@ -105,9 +106,6 @@ import {
 
 /** What the dialog is titled: its command's name. */
 export const TITLE = 'Submit review';
-
-/** Why the dialog's main button is off while a file attached to the summary uploads. */
-export const UPLOADING = 'A file is still uploading';
 
 /** A pull request, as a tab names it. */
 type Named = NonNullable<ReturnType<typeof namedIn>>;

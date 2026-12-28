@@ -41,6 +41,7 @@ export default defineFeature(contract, {
   provide: () => [
     provides(submissions, {
       summary: (id) => submitter?.summaryOf(id) ?? 'none',
+      uploading: (id) => submitter?.uploading(id),
       onChange(heard) {
         changeHeard.add(heard);
         return () => changeHeard.delete(heard);

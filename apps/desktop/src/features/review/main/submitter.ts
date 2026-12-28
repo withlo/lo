@@ -66,6 +66,7 @@ import {
   QUIT,
   SIGN_IN,
   SUMMARY_UNSEEN,
+  UPLOADING,
   type KeptReview,
   type ShownComments,
   type Submission,
@@ -329,6 +330,8 @@ export function approvalRefusal(refusal: SubmitRefusal): string {
       return `${CANT_READ}.`;
     case 'summaryUnseen':
       return `${SUMMARY_UNSEEN}.`;
+    case 'uploading':
+      return `${UPLOADING}.`;
     case 'ownPullRequest':
       return 'Authors can’t approve their own pull request.';
     case 'approved':
@@ -637,9 +640,9 @@ export class Submitter {
    * `event` and the summary `body`, in its turn among the writes to it, though the view's tab closes
    * before then, but not once it's {@link GOES_IN} since its `press`. Refused where it would submit
    * pending comments the dialog hadn't shown, unless you wrote them here since, or replace a summary
-   * kept that it hadn't got yet and this view didn't write. Never while one is sent, while Lo looks
-   * whether one whose answer was lost was submitted, or once Lo can't tell: only a look that finds it
-   * wasn't lets it go.
+   * kept that it hadn't got yet and this view didn't write, or go without a comment pressed to go in
+   * it that waits for a file. Never while one is sent, while Lo looks whether one whose answer was
+   * lost was submitted, or once Lo can't tell: only a look that finds it wasn't lets it go.
    */
   async submit(
     id: string,
@@ -659,6 +662,9 @@ export class Submitter {
     const stands = this.#standing(key, kept?.sent ?? null);
     if (stands === 'sending' || stands === 'checking' || stands === 'unknown') {
       return { kind: 'refused', refusal: { kind: 'busy', why: stands } };
+    }
+    if (this.#options.reviews.uploading(login, pull)) {
+      return { kind: 'refused', refusal: { kind: 'uploading' } };
     }
     this.#options.drafts.writesSummary(login, pull, id);
     const at = on.toLowerCase();
@@ -854,6 +860,15 @@ export class Submitter {
     return keptAs(target && this.#options.drafts.summary(target.login, target.pull)?.text);
   }
 
+  /** {@link Submissions.uploading}. */
+  uploading(id: string): string | undefined {
+    const target = this.#targetOf(id);
+    if (!target) return undefined;
+    if (this.summaryOf(id) === 'uploading') return 'A file in your summary is still uploading.';
+    const { login, pull } = target;
+    return this.#options.reviews.uploading(login, pull) ? `${UPLOADING}.` : undefined;
+  }
+
   /** Runs `change` to the summary on `target`, and says so where another then goes with an approval. */
   #summaryChanges({ login, pull }: Target, change: () => void): void {
     const kept = () => keptAs(this.#options.drafts.summary(login, pull)?.text);
@@ -866,17 +881,16 @@ export class Submitter {
    * Approves `head`, the revision on screen in view `id`, as approve and ship does: submitted as the
    * dialog submits, with the summary kept, and no pending comment that was neither `shown` nor written
    * here since. Nor once Lo knows of a newer push, which the merge after it would refuse, nor right
-   * after GitHub took one of `head` ({@link Submitter.given}). A summary holding a file that may still
-   * be on its way in isn't sent from here. When GitHub's answer is lost, it resolves once a read of your
-   * reviews says how it went. It was pressed at `at`, and `going` is called right before it goes. Who
-   * asks says what comes of it, so nothing here does.
+   * after GitHub took one of `head` ({@link Submitter.given}), nor while a file that goes with it may
+   * still be on its way in ({@link Submitter.uploading}). When GitHub's answer is lost, it resolves
+   * once a read of your reviews says how it went. It was pressed at `at`, and `going` is called right
+   * before it goes. Who asks says what comes of it, so nothing here does.
    */
   async approve(id: string, head: string, { at, shown, going }: Approving): Promise<Approved> {
     const target = this.#targetOf(id);
     const kept = target && this.#options.drafts.summary(target.login, target.pull)?.text;
-    if (keptAs(kept) === 'uploading') {
-      return notApproved('A file in your summary is still uploading.');
-    }
+    const uploading = this.uploading(id);
+    if (uploading !== undefined) return notApproved(uploading);
     let outcome: SubmitOutcome;
     try {
       if (target && (await this.#pullOf(target)).head.toLowerCase() !== head.toLowerCase()) {

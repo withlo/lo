@@ -23,6 +23,7 @@ import {
   isSaving,
   note,
   outbox,
+  reviewWaits,
   reviewWith,
   sentId,
   threadNamed,
@@ -230,6 +231,8 @@ describe('a pending review with what’s on its way', () => {
 
   it('counts one that waits for its file in each review main sends, as none can have it', () => {
     const sent = [going('one', { pending: true, state: 'uploading' })];
+    expect(reviewWaits(sent)).toBe(true);
+    expect(reviewWaits([going('one', { state: 'uploading' })])).toBe(false);
     const missing = read([pendingThread('T1', ['C1'])], 1);
     expect(reviewWith(pending(2), sent, missing).review).toMatchObject({ comments: 3 });
     const behind = read([pendingThread('T1', ['C1'])]);

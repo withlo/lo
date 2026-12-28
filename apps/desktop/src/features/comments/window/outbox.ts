@@ -344,6 +344,11 @@ export function note(view: string, sent: Outgoing, before?: ReviewView): void {
   );
 }
 
+/** Whether one of `going` that goes in the reader's pending review waits for a file to upload. */
+export function reviewWaits(going: readonly Going[]): boolean {
+  return going.some(({ state, pending }) => state === 'uploading' && pending);
+}
+
 /** Forgets the comment of send `send` from view `view`: it didn't go, or was waited for enough. */
 export function forget(view: string, send: string): void {
   keep(

@@ -24,6 +24,7 @@ function lit(state: MergeState, change: Partial<PanelNow> = {}): Lit | undefined
     sent: undefined,
     checking: false,
     off: undefined,
+    uploading: false,
     old: undefined,
     ...change,
   });
@@ -154,6 +155,15 @@ describe('the merge panel’s main button', () => {
       kind: 'off',
       why: 'Your pending review is on another revision',
     });
+  });
+
+  it('approves nothing while a comment that goes with your approval waits for a file, and merges as ever', () => {
+    const uploading = { uploading: true };
+    expect(nowOf(owedOf(), { ...held({ ship: true }), ...uploading })).toEqual({
+      kind: 'off',
+      why: 'A file is still uploading',
+    });
+    expect(nowOf(stateOf(), uploading)).toEqual(READY);
   });
 
   it('keeps a press to approve first only once the panel has said what it approves', () => {
