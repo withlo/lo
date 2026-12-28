@@ -1231,12 +1231,13 @@ trust.
   with your summary, to list that one too. Where GitHub leaves one out of what it gives, so Lo can't
   list it, the dialog says so, with "Submit it on GitHub", and so does Approve and ship's. Ones you
   wrote in Lo since go. A review that hasn't left within 30 seconds of the press, sleep included,
-  never goes: one that landed hours later would be a surprise. A pull request's tabs share one
-  summary. If it fails, the header says so and opens the dialog again, your summary in it, with why,
-  until GitHub shows that verdict as yours, as when you give it on github.com. Away from that
-  header, or once its tab closes or its repo's account is switched with GitHub's answer lost, a
-  toast says how it went. If the window closes while a review is on its way, the next one shows it
-  so, and says if it didn't go: in the header, or in a toast where that isn't on screen.
+  never goes, and that's said then: one that landed hours later would be a surprise. A pull
+  request's tabs share one summary. If it fails, the header says so and opens the dialog again, your
+  summary in it, with why, until GitHub shows that verdict as yours, as when you give it on
+  github.com. Away from that header, or once its tab closes or its repo's account is switched with
+  GitHub's answer lost, a toast says how it went. If the window closes while a review is on its way,
+  the next one shows it so, and says if it didn't go, or if Lo can't tell: in the header, or in a
+  toast where that isn't on screen.
 - **Quitting.** What you pressed goes: the window closes at once, Lo stops polling, and it waits up
   to 5 seconds for the comments, reviews and merges under way. A review that still didn't go is said
   when Lo next starts, in its pull request's header, "Couldn't approve r5", with your summary in the

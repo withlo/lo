@@ -496,7 +496,7 @@ export function leaveAccount(view: string): void {
   const box = summaries.get(view);
   if (!box?.lost || !box.pull) return;
   // With no button to open it again: the dialog here is the next account's from now on.
-  notify(notConfirmedOn(box.lost.event, box.pull.number), NO_ANSWER, { tone: 'warning' });
+  notify(notConfirmedOn(box.lost.event, `#${box.pull.number}`), NO_ANSWER, { tone: 'warning' });
   // Said once, for every tab of its pull request.
   box.lost = undefined;
 }
@@ -814,12 +814,12 @@ function failed(pressed: Pressed, refusal: SubmitRefusal): void {
   tell(leftIn(pressed), sent.event, couldntSubmit(sent.event, `#${pull.number}`), why, more);
 }
 
-/** Settles once every review that didn't go, as last asked, is said. */
+/** Settles once every review that didn't go, or Lo can't tell of, as last asked, is said. */
 let saying = Promise.resolve();
 
 /**
- * Says each review that didn't go that no window has said, in a toast: as this one opens, and as
- * main says one didn't once the window that pressed it had closed.
+ * Says each review that didn't go, or that Lo can't tell of, that no window has said, in a toast: as
+ * this one opens, and as main says there's one once the window that pressed it had closed.
  */
 export function sayUnsaid(): void {
   saying = saying.then(sayNext).catch((error: unknown) => {
@@ -833,13 +833,19 @@ async function sayNext(): Promise<void> {
   const next = await main().unsaid();
   if (next === null) return;
   const { pull, as, review, refusal } = next;
+  const { event } = review;
   const { number } = pull;
   const repo = `${pull.owner}/${pull.repo}`;
-  const at = { repo, number };
-  const { why, more } = toastOn(refusal, (head) => revisionLabel(undefined, head), at);
-  const open = () => main().openAgain({ pull, as });
   // Its tab may never have been open here, so its repo is said too.
-  tell({ as, open }, review.event, couldntSubmit(review.event, `${repo}#${number}`), why, more);
+  const named = `${repo}#${number}`;
+  const away: Away = { as, open: () => main().openAgain({ pull, as }) };
+  if (refusal === null) {
+    tell(away, event, notConfirmedOn(event, named), NO_ANSWER, { tone: 'warning' });
+  } else {
+    const at = { repo, number };
+    const { why, more } = toastOn(refusal, (head) => revisionLabel(undefined, head), at);
+    tell(away, event, couldntSubmit(event, named), why, more);
+  }
   await sayNext();
 }
 
@@ -865,7 +871,7 @@ function toldAway(
   const { number } = review.pull;
   const away = leftIn(review);
   if (state === 'unknown') {
-    tell(away, event, notConfirmedOn(event, number), NO_ANSWER, { tone: 'warning' });
+    tell(away, event, notConfirmedOn(event, `#${number}`), NO_ANSWER, { tone: 'warning' });
   } else {
     tell(away, event, couldntSubmit(event, `#${number}`), NO_ANSWER);
   }

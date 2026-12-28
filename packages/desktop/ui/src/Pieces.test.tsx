@@ -846,6 +846,29 @@ describe('ToastStack', () => {
     expect(host.querySelector('[role="status"]')?.textContent).toBe('');
   });
 
+  it('counts no toast’s time while the reader is in another window, one that comes then too', () => {
+    vi.useFakeTimers();
+    const dismiss = vi.fn<(id: string) => void>();
+    const first = toast('1');
+    const host = render(<ToastStack toasts={[first]} onDismiss={dismiss} />);
+    later(TOAST_MS - 1000);
+    // Focus that goes into a frame in the window leaves the reader there.
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    act(() => void window.dispatchEvent(new Event('blur')));
+    later(500);
+    focused.mockReturnValue(false);
+    act(() => void window.dispatchEvent(new Event('blur')));
+    rerender(host, <ToastStack toasts={[first, toast('2')]} onDismiss={dismiss} />);
+    later(TOAST_LONG_MS);
+    expect(dismiss).not.toHaveBeenCalled();
+    act(() => void window.dispatchEvent(new Event('focus')));
+    later(500);
+    expect(dismiss.mock.calls).toEqual([['1']]);
+    later(TOAST_MS - 500);
+    expect(dismiss.mock.calls).toEqual([['1'], ['2']]);
+    focused.mockRestore();
+  });
+
   it('starts a toast’s four seconds again when it’s shown again, and not when it’s drawn again', () => {
     vi.useFakeTimers();
     const dismiss = vi.fn<(id: string) => void>();

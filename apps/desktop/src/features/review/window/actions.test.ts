@@ -537,6 +537,22 @@ describe('a review pressed in a window that has closed', () => {
     expect(bridge.calls).toContainEqual(['tab.openExternal', { url }]);
   });
 
+  test('is said not to be confirmed where Lo can’t tell whether it went', async () => {
+    const pull = { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 7 };
+    const left = [{ pull, as: 'elle-kzn', review, refusal: null }];
+    answers['review.unsaid'] = () => left.shift() ?? null;
+    sayUnsaid();
+    await answered();
+    expect(notices()).toMatchObject([
+      {
+        title: 'Approval of rozed-dev/e2e#7 not confirmed',
+        body: 'GitHub didn’t respond.',
+        tone: 'warning',
+        action: { label: 'Open review' },
+      },
+    ]);
+  });
+
   test('has a toast of its own, beside two others at most, and the next waits until one goes', async () => {
     const left = ['e2e', 'docs', 'site', 'tools'].map((repo) => {
       const pull = { kind: 'pull', owner: 'rozed-dev', repo, number: 7 };

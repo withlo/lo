@@ -6,7 +6,8 @@
 // comment your pending review holds, so right before, Lo reads which it holds now: with one that was
 // neither listed as it was pressed nor written here, nothing goes, and the reader sees it first, or,
 // where GitHub leaves it out of what it gives Lo, is told to submit the review there. One that hasn't
-// left within 30 seconds of its press never goes: by then it would be a surprise.
+// left within 30 seconds of its press never goes, and is refused then, its turn come or not: by then
+// it would be a surprise.
 // The summary is kept until GitHub takes it, and is marked with the text sent, and when, while it's
 // sent. When GitHub's answer is lost, the mark stays, a restart included, and once a while has
 // passed since it was sent, Lo reads your latest reviews afresh and looks among them for it, by
@@ -115,7 +116,10 @@ export interface SubmitterOptions {
   readonly publish: (submission: Submission) => void;
   /** Whether `window` is still open, as Electron numbers windows, or, for nothing, any window. */
   readonly listening: (window: number | undefined) => boolean;
-  /** A review didn't go, and nobody was told: the windows ask which ({@link Submitter.unsaid}). */
+  /**
+   * A review didn't go, or Lo can't tell, and nobody was told: the windows ask which
+   * ({@link Submitter.unsaid}).
+   */
   readonly refused: () => void;
   /** The view on screen. */
   readonly front: () => string;
@@ -389,6 +393,8 @@ export class Submitter {
   readonly #wroteOver = new Map<string, string>();
   /** Why one that no window was told of didn't go, by account and pull request, while it stands. */
   readonly #refusals = new Map<string, SubmitRefusal>();
+  /** The reviews Lo can't tell of that no window was told so, by account and pull request. */
+  readonly #untold = new Set<string>();
   /** The waits before a read of GitHub: for a review whose answer was lost, or the merge status. */
   readonly #looking = new Set<ReturnType<typeof setTimeout>>();
   /** Who waits to hear how an approval whose answer was lost settles, by account and pull request. */
@@ -442,23 +448,24 @@ export class Submitter {
   }
 
   /**
-   * The next review that didn't go that no window has said, for the one that asks to say, once: but
-   * for one of the view on screen, whose header says it, as the header of any other will. The rest
-   * are kept until they're asked for.
+   * The next review that didn't go, or that Lo can't tell of, that no window has said, for the one
+   * that asks to say, once: but for one of the view on screen, whose header says it, as the header of
+   * any other will. The rest are kept until they're asked for.
    */
   unsaid(): UnsaidReview | null {
     const front = this.#targetOf(this.#options.front());
     for (const { login, pull, event, on, refusal } of this.#options.pressed.list()) {
-      if (!refusal) continue;
-      this.#options.pressed.drop(login, pull);
-      if (front && keyOf(front) === keyOf({ login, pull })) continue;
+      const key = keyOf({ login, pull });
+      if (refusal) this.#options.pressed.drop(login, pull);
+      else if (!this.#untold.delete(key)) continue;
+      if (front && keyOf(front) === key) continue;
       const { owner, name: repo } = pull.repo;
       const { number } = pull;
       return {
         pull: { kind: 'pull', owner, repo, number },
         as: login,
         review: { event, on },
-        refusal,
+        refusal: refusal ?? null,
       };
     }
     return null;
@@ -588,46 +595,73 @@ export class Submitter {
     const identity = this.#pullOf(target);
     // Said once its turn comes.
     identity.catch(() => undefined);
+    // Too late for it to leave, that's said at once, though its turn is still to come.
+    let over = false;
+    const { promise: lapsed, resolve: lapse } = Promise.withResolvers<SubmitOutcome>();
+    const leaves = setTimeout(
+      () => {
+        over = true;
+        this.#options.log(`submitting a review: ${LATE}.`);
+        this.#unsent(target, { kind: 'late' });
+        lapse({ kind: 'refused', refusal: { kind: 'late' } });
+      },
+      Math.max(0, press.at + GOES_IN - this.#now()),
+    );
+    const going = () => {
+      if (over) throw new TooLate();
+      this.#goesInTime(press.at);
+      clearTimeout(leaves);
+    };
+    const goes = async (): Promise<SubmitOutcome> => {
+      try {
+        return await this.#options.reviews.inTurn(id, async (turn) => {
+          const { id: node, head, author } = await this.#pullOf(target, identity);
+          const own = sameLogin(author, login);
+          const review = yourReview(node, turn.review ?? { kind: 'unknown', why: 'not read' });
+          const planned = review.submit(event, body, own, at, head);
+          const refuse = (refusal: SubmitRefusal): SubmitOutcome => {
+            if (!over) this.#refused(target, refusal);
+            return { kind: 'refused', refusal };
+          };
+          if ('refusal' in planned) return refuse(planRefusal(planned));
+          const stops = await this.#unseen(target, turn, review.pending, press.shown);
+          if (stops) return refuse(stops);
+          if (over) throw new TooLate();
+          // From here it may be on GitHub, until GitHub says otherwise: a restart keeps that.
+          const sentAt = this.#now();
+          this.#options.drafts.markSummarySent(login, pull, body, sentAt);
+          this.#press(target, { event, on: at, pending: review.pending?.id }, press.window);
+          let sent;
+          try {
+            sent = await turn.send(planned, going);
+          } catch (error) {
+            if (!(error instanceof GithubError) || !error.mayHavePosted()) throw error;
+            this.#lost(target, body, sentAt);
+            return { kind: 'lost' };
+          }
+          if ('refusal' in sent) {
+            const refused = writeRefusal(sent);
+            this.#unsent(target, refused);
+            return { kind: 'refused', refusal: refused };
+          }
+          this.#submitted(target, body, { event, on: at });
+          return { kind: 'submitted', event };
+        });
+      } catch (error) {
+        // Said already, and another may have been pressed since.
+        if (over) return { kind: 'refused', refusal: { kind: 'late' } };
+        // It didn't go: anything that may have came back as lost.
+        this.#options.log(`submitting a review: ${describe(error)}`);
+        const refusal = this.#failure(error);
+        this.#unsent(target, refusal);
+        if (error instanceof IpcError) throw error;
+        return { kind: 'refused', refusal };
+      }
+    };
     try {
-      return await this.#options.reviews.inTurn(id, async (turn) => {
-        const { id: node, head, author } = await this.#pullOf(target, identity);
-        const own = sameLogin(author, login);
-        const review = yourReview(node, turn.review ?? { kind: 'unknown', why: 'not read' });
-        const planned = review.submit(event, body, own, at, head);
-        const refuse = (refusal: SubmitRefusal): SubmitOutcome => {
-          this.#refused(target, refusal);
-          return { kind: 'refused', refusal };
-        };
-        if ('refusal' in planned) return refuse(planRefusal(planned));
-        const stops = await this.#unseen(target, turn, review.pending, press.shown);
-        if (stops) return refuse(stops);
-        // From here it may be on GitHub, until GitHub says otherwise: a restart keeps that.
-        const sentAt = this.#now();
-        this.#options.drafts.markSummarySent(login, pull, body, sentAt);
-        this.#press(target, { event, on: at, pending: review.pending?.id }, press.window);
-        let sent;
-        try {
-          sent = await turn.send(planned, () => this.#goesInTime(press.at));
-        } catch (error) {
-          if (!(error instanceof GithubError) || !error.mayHavePosted()) throw error;
-          this.#lost(target, body, sentAt);
-          return { kind: 'lost' };
-        }
-        if ('refusal' in sent) {
-          const refused = writeRefusal(sent);
-          this.#unsent(target, refused);
-          return { kind: 'refused', refusal: refused };
-        }
-        this.#submitted(target, body, { event, on: at });
-        return { kind: 'submitted', event };
-      });
-    } catch (error) {
-      // It didn't go: anything that may have came back as lost.
-      this.#options.log(`submitting a review: ${describe(error)}`);
-      const refusal = this.#failure(error);
-      this.#unsent(target, refusal);
-      if (error instanceof IpcError) throw error;
-      return { kind: 'refused', refusal };
+      return await Promise.race([goes(), lapsed]);
+    } finally {
+      clearTimeout(leaves);
     }
   }
 
@@ -879,6 +913,15 @@ export class Submitter {
     return this.#askers.has(key) && this.#options.listening(this.#askers.get(key));
   }
 
+  /** Lo can't tell whether the review sent on `target` was submitted, which some window says. */
+  #unknown(target: Target): void {
+    const hears = this.#hears(target);
+    this.#settled(target, 'unknown', null);
+    if (hears) return;
+    this.#untold.add(keyOf(target));
+    this.#options.refused();
+  }
+
   /** Keeps why the review pressed on `target` didn't go until a window has been told. */
   #keep(target: Target, why: SubmitRefusal): void {
     this.#options.pressed.refused(target.login, target.pull, why);
@@ -938,7 +981,7 @@ export class Submitter {
           return;
         }
         this.#options.log(`looking whether a review was submitted: ${describe(error)}`);
-        this.#settled(target, 'unknown', null);
+        this.#unknown(target);
         return;
       }
       if (!still()) return;
@@ -958,7 +1001,7 @@ export class Submitter {
       this.#later(wait, () =>
         look().catch((error: unknown) => {
           this.#options.log(`looking whether a review was submitted: ${describe(error)}`);
-          if (still()) this.#settled(target, 'unknown', null);
+          if (still()) this.#unknown(target);
         }),
       );
     later(Math.max(0, sentAt + settleAfter - this.#now()));
@@ -987,6 +1030,7 @@ export class Submitter {
     const key = keyOf(target);
     if (now === null) this.#submitting.delete(key);
     else this.#submitting.set(key, now);
+    this.#untold.delete(key);
     // Settled, it's nothing for a Lo started again. One no window was told of is once it's told.
     if (now === null || (now === 'notSubmitted' && !this.#refusals.has(key))) {
       this.#options.pressed.drop(target.login, target.pull);

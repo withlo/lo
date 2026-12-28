@@ -882,6 +882,29 @@ describe('a review 30 seconds after its press', () => {
     expect(summary()).toMatchObject({ text: 'Ship it.', sent: null });
   });
 
+  test('is said not to go as they pass, its turn still to come, and is never sent, nor is what was pressed since undone', async () => {
+    vi.useFakeTimers();
+    const { made, sent, state, summary, pressed } = setup({
+      waits: 40_000,
+      answers: [{ review: 'PRR_1' }],
+    });
+    const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(state()).toBe('sending');
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(went).resolves.toEqual({ kind: 'refused', refusal: { kind: 'late' } });
+    expect(state()).toBeNull();
+    expect(summary()).toMatchObject({ text: 'Ship it.', sent: null });
+    // Pressed again, that one stands as the first's turn comes.
+    const again = made.submit('t1', HEAD, 'COMMENT', 'Ship it.');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(state()).toBe('sending');
+    expect(pressed.list()).toMatchObject([{ event: 'COMMENT', refusal: undefined }]);
+    expect(sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    await expect(again).resolves.toMatchObject({ refusal: { kind: 'late' } });
+  });
+
   test('counts from the press, whenever main has it', async () => {
     const { made, sent } = setup({ answers: [{ review: 'PRR_1' }] });
     const at = Date.now() - 30_000;
@@ -1096,6 +1119,30 @@ describe('a review pressed as Lo quits', () => {
     const shown = await refusedUnheard();
     expect(shown.made.unsaid()).toBeNull();
     expect(shown.pressed.list()).toEqual([]);
+  });
+
+  test('whose answer was lost, and that Lo can’t tell of, is said once by the next window, and looked for again by a later Lo', async () => {
+    vi.useFakeTimers();
+    const windows = new Set([WINDOW]);
+    const { made, state, told, pressed } = setup({
+      windows,
+      front: 't7',
+      answers: [lost()],
+      reads: [new Error('Offline.')],
+    });
+    await made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    windows.clear();
+    await vi.advanceTimersByTimeAsync(10_000 + 2 * 30_000);
+    expect(state()).toBe('unknown');
+    expect(told.times).toBe(1);
+    expect(made.unsaid()).toEqual({
+      pull: { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 },
+      as: 'rozed-bot',
+      review: { event: 'APPROVE', on: HEAD },
+      refusal: null,
+    });
+    expect(made.unsaid()).toBeNull();
+    expect(pressed.list()).toMatchObject([{ event: 'APPROVE', refusal: undefined }]);
   });
 
   test('is handed out alone, and those after it are kept until they’re asked for', async () => {

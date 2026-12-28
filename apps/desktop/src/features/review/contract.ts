@@ -202,14 +202,15 @@ export function refusedAtOnce(refusal: SubmitRefusal): boolean {
 }
 
 /**
- * A review that didn't go, as `refusal` says, once the window that pressed it had closed, or Lo had
- * quit: whose it was (`as`), of which pull request, and what it was.
+ * A review that didn't go, as `refusal` says, or, with none, that Lo can't tell of, once the window
+ * that pressed it had closed, or Lo had quit: whose it was (`as`), of which pull request, and what it
+ * was.
  */
 export interface UnsaidReview {
   pull: PullOpening;
   as: string;
   review: PressedReviewRow;
-  refusal: SubmitRefusal;
+  refusal: SubmitRefusal | null;
 }
 
 /**
@@ -290,10 +291,10 @@ export const contract = defineContract('review', {
      */
     check: { input: z.strictObject({ id: tabId }), reply: reply<boolean>() },
     /**
-     * The next review that didn't go that no window has said yet, or `null` with none left: a window
-     * asks as it opens, and as it hears that one didn't (`refused`). It says each in a toast, once,
-     * and asks for the next only when there's room for it. None is of the pull request on screen,
-     * where the header says it.
+     * The next review that didn't go, or that Lo can't tell of, that no window has said yet, or `null`
+     * with none left: a window asks as it opens, and as it hears of one (`refused`). It says each in a
+     * toast, once, and asks for the next only when there's room for it. None is of the pull request on
+     * screen, where the header says it.
      */
     unsaid: { input: z.undefined(), reply: reply<UnsaidReview | null>() },
     /**
@@ -309,7 +310,7 @@ export const contract = defineContract('review', {
   topics: {
     /** How submitting from a view stands, and each review submitted, as it changes. */
     submitted: submission,
-    /** A review didn't go, and the window that pressed it has closed: `unsaid` says which. */
+    /** A review didn't go, or Lo can't tell, and the window that pressed it has closed: see `unsaid`. */
     refused: z.strictObject({}),
   },
 });
