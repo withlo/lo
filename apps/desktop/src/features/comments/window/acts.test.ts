@@ -11,7 +11,14 @@ import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } fro
 import type * as Notices from '../../../window/commands/notices.tsx';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type * as Threads from './threads.ts';
-import type { ActRow, ReviewView, ThreadCommentRow, ThreadRow, UnsaidAct } from '../contract.ts';
+import {
+  actKey,
+  type ActRow,
+  type ReviewView,
+  type ThreadCommentRow,
+  type ThreadRow,
+  type UnsaidAct,
+} from '../contract.ts';
 import {
   actNote,
   closeAct,
@@ -111,10 +118,9 @@ vi.mock('./main.ts', () => ({
     remove: () => said.remove(),
     editing: () => Promise.resolve({ kind: 'editing' }),
     unsaidActs: () => Promise.resolve([...said.unsaid]),
-    saidActs({ acts }: { acts: { pull: unknown; node: string }[] }) {
+    saidActs({ acts }: { acts: { pull: { number: number }; node: string }[] }) {
       const isSaid = ({ pull, act }: UnsaidAct) =>
-        acts.some((each) => each.pull === pull && each.node === act.thread) ||
-        acts.some((each) => each.pull === pull && each.node === act.comment);
+        acts.some(({ node, pull: { number } }) => number === pull.number && node === actKey(act));
       said.unsaid = said.unsaid.filter((each) => !isSaid(each));
       return Promise.resolve();
     },
@@ -1125,8 +1131,8 @@ describe('changes that ended with no window to hear them', () => {
     expect(toasts()).toEqual([
       '2 resolves not confirmed on rozed-dev/playground#7: The threads aren’t resolved now.',
       'Unresolve not confirmed on rozed-dev/playground#7: The thread is resolved now.',
-      'Couldn’t delete the comment on rozed-dev/playground#8: Lo quit before GitHub answered.',
-      'Resolve not confirmed on rozed-dev/playground#9: Lo quit before GitHub answered.',
+      'Couldn’t delete the comment on rozed-dev/playground#8: GitHub hadn’t answered before Lo quit.',
+      'Resolve not confirmed on rozed-dev/playground#9: GitHub hadn’t answered before Lo quit.',
     ]);
     const note = (act: Partial<ActRow>) => actNote(left(act).act, row(), false);
     expect(note(taken)).toEqual({
@@ -1137,9 +1143,23 @@ describe('changes that ended with no window to hear them', () => {
     expect(note({ ...earlier, stands: 'unknown' })?.again).toBe('check');
   });
 
+  test('are said in no toast once their note on the card is closed', async () => {
+    const [here, there] = [left(quit, { view: VIEW, repo: 'e2e', number: 94 }), left(quit)];
+    said.unsaid = [here, there];
+    mainSays({ ...resolving('notDone'), ...quit });
+    closeAct(VIEW, here.act);
+    await saysLeft(...said.unsaid);
+    expect(toasts()).toEqual([
+      'Couldn’t resolve the thread on rozed-dev/playground#7: It wasn’t sent before Lo quit.',
+    ]);
+  });
+
   test('refused until a time that’s past say the limit was reached, and name no time', async () => {
-    const paused = (until: number) => ({ refusal: { kind: 'paused', until } }) as const;
-    await saysLeft(left(paused(Date.now() - 1)), left(paused(Date.now() + 60_000), { number: 8 }));
+    const [past, later] = [Date.now() - 1, Date.now() + 60_000];
+    await saysLeft(
+      left({ refusal: { kind: 'paused', until: past } }),
+      left({ refusal: { kind: 'paused', until: later } }, { number: 8 }),
+    );
     expect(said.toasts[0]?.body).toBe('GitHub’s rate limit was reached.');
     expect(said.toasts[1]?.body).toMatch(/^GitHub’s rate limit resets at /);
   });

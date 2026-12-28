@@ -329,9 +329,17 @@ export function takeActs(view: ActsView): void {
   }
 }
 
-/** Closes the note of `row`, a change of view `view`'s that didn't go, or may not have. */
+/**
+ * Closes the note of `row`, a change of view `view`'s that didn't go, or may not have. It's been
+ * read, so no toast says it any more ({@link sayUnsaidActs}).
+ */
 export function closeAct(view: string, row: ActRow): void {
   closedActs.update(view, (was) => new Set([...was, noteKey(row)]));
+  const [named, as] = [namedIn(view), loginOf(view)];
+  if (!named || as === undefined) return;
+  main()
+    .saidActs({ acts: [{ pull: { kind: 'pull', ...named }, as, node: actKey(row) }] })
+    .catch((error: unknown) => console.error("Lo couldn't note that a card was read:", error));
 }
 
 /** What a card says of a change asked of it that didn't go, or may not have. */
@@ -409,7 +417,7 @@ function whyOf({ refusal, change, stands, as, earlier }: Told, count = 1): strin
   if (stands === 'notShown') {
     return count === 1 ? 'The thread isn’t resolved now.' : 'The threads aren’t resolved now.';
   }
-  return earlier === true ? 'Lo quit before GitHub answered.' : 'GitHub didn’t respond.';
+  return earlier === true ? 'GitHub hadn’t answered before Lo quit.' : 'GitHub didn’t respond.';
 }
 
 /**

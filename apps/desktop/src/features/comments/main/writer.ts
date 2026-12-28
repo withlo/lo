@@ -266,7 +266,7 @@ type ActAsked = Pick<ActRow, 'thread' | 'comment' | 'change'>;
 const QUITTING: ActRefusal = { kind: 'quit' };
 
 /** Why a change didn't go, where Lo couldn't note first that it was about to. */
-const NOT_NOTED: ActRefusal = { kind: 'github', message: 'Lo couldn’t write to its database.' };
+const NOT_NOTED: ActRefusal = { kind: 'github', message: 'The database couldn’t be written to.' };
 
 /** Why a change didn't go whose account was removed while it waited. */
 const REMOVED: ActRefusal = { kind: 'github', message: 'The account was removed.' };
@@ -1901,7 +1901,7 @@ export class Writer {
     const poller = await this.#options.poller(login);
     const signal = AbortSignal.timeout(FIRST_LOOK);
     const list = acts.some(({ comment }) => comment === null)
-      ? poller.readOnce((client) => reviewThreads(client, pull), signal)
+      ? poller.readOnce((client) => reviewThreads(client, pull), signal, 'next')
       : undefined;
     const isDone = async (act: ActRow): Promise<boolean> => {
       const { thread, comment } = act;
@@ -1909,6 +1909,7 @@ export class Writer {
       const now = await poller.readOnce(
         (client) => readYours(client, pull, thread, comment, login),
         signal,
+        'next',
       );
       return now === undefined;
     };

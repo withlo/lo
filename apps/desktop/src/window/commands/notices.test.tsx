@@ -54,6 +54,13 @@ const said = () => document.querySelector('footer')?.textContent;
 /** The file a file place is in. */
 const fileOf = (at: { kind: string; file?: string }) => (at.kind === 'file' ? at.file : '');
 const region = () => document.querySelector('.toast-floating');
+/** The titles of what's said, the oldest first. */
+const titles = () => notices().map((each) => each.title);
+
+/** Lets what waits its turn have it. */
+async function settled(): Promise<void> {
+  await act(() => vi.advanceTimersByTimeAsync(0));
+}
 
 /** Draws the window with a tab whose status bar says why a press did nothing, or with none. */
 function draw(bar: boolean): void {
@@ -145,8 +152,6 @@ describe('notices', () => {
   });
 
   it('have room for one more until there are three: those that wait come one at a time, as each goes', async () => {
-    const settled = () => act(() => vi.advanceTimersByTimeAsync(0));
-    const titles = () => notices().map((each) => each.title);
     act(() => {
       announce('One');
       announce('Two');

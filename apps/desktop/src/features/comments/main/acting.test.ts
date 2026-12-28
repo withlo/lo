@@ -806,6 +806,7 @@ describe('a change whose window has gone', () => {
   test('that hadn’t gone, and GitHub shows done by now, is said nowhere; and where it can’t be read, at once', async () => {
     const offline = new GithubError({ kind: 'network', failure: 'offline', message: 'offline' });
     // One GitHub left out comes as nothing in its place.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- GitHub's own.
     const partly: ReviewThreadList = { nodes: [null as never], missing: 1 };
     const reads: [ReviewThreadList | Error, boolean][] = [
       [threadIs(true), false],
@@ -850,15 +851,42 @@ describe('a change whose window has gone', () => {
     }
   });
 
+  test('is said once GitHub hasn’t answered in 10 seconds, its reads behind those for the screen', async () => {
+    const limit = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+    onTestFinished(() => timeout.mockRestore());
+    const database = keptBy({});
+    const { act } = left({ comment: MINE, change: 'delete', stands: 'sending' });
+    new PressedStore(database).keep({ login: 'rozed-bot', pull: PULL, act, sentAt: null });
+    const next = poller([]);
+    const read = vi.spyOn(next.poller, 'readOnce').mockImplementation(
+      (_, signal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new Error('given up')));
+        }),
+    );
+    const { undone } = writer(next, info(), database);
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    expect(read.mock.calls.map(([, signal, priority]) => [signal, priority])).toEqual([
+      [limit.signal, 'next'],
+    ]);
+    expect(timeout).toHaveBeenCalledExactlyOnceWith(10_000);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(undone.times).toBe(0);
+    limit.abort();
+    await vi.waitFor(() => expect(undone.times).toBe(1));
+  });
+
   test('is one asked again, or forgotten with its account, while GitHub’s read first', async () => {
     for (const how of ['again', 'forgotten'] as const) {
       const read = Promise.withResolvers<ReviewThreadList>();
       const database = keptBy({});
       const next = poller([undefined]);
       const { made, undone } = writer(next, info(), database);
-      next.poller.readOnce = () => read.promise as Promise<never>;
-      if (how === 'again') expect(await made.resolve('t1', THREAD, true)).toEqual({ kind: 'done' });
+      vi.spyOn(next.poller, 'readOnce').mockReturnValue(read.promise);
+      if (how === 'again') await made.resolve('t1', THREAD, true);
       else made.forget('rozed-bot');
+      expect(next.sent).toHaveLength(how === 'again' ? 1 : 0);
       read.resolve(threadIs(false));
       await new Promise((resolve) => setTimeout(resolve));
       expect([undone.times, made.unsaidActs()]).toEqual([0, []]);
@@ -938,22 +966,18 @@ describe('a change whose window has gone', () => {
     const { made, database } = writer(fake);
     const poll = fake.poller.cachedRead.bind(fake.poller);
     // The disk is full from right after the press.
-    let works = () => {};
+    const works: (() => void)[] = [];
     vi.spyOn(fake.poller, 'cachedRead').mockImplementationOnce((pull, kind) => {
-      const [keeps, drops] = [failing('keep'), failing('drop')];
-      works = () => {
-        keeps();
-        drops();
-      };
+      works.push(failing('keep'), failing('drop'));
       return poll(pull, kind);
     });
-    const refusal = { kind: 'github', message: 'Lo couldn’t write to its database.' };
+    const refusal = { kind: 'github', message: 'The database couldn’t be written to.' };
     expect(await made.resolve('t1', THREAD, true, page())).toEqual({ kind: 'refused', refusal });
     expect(fake.sent).toEqual([]);
     // With nothing to note it by, it goes all the same.
     expect(await made.resolve('t1', THREAD, true, page())).toEqual({ kind: 'done' });
     expect(fake.sent).toHaveLength(1);
-    works();
+    for (const work of works) work();
     // The first is kept as never sent still.
     expect(new PressedStore(database).list()).toMatchObject([{ sentAt: null }]);
     const next = poller([]);
@@ -1092,7 +1116,7 @@ describe('a change whose window has gone', () => {
     vi.useFakeTimers();
     const paused = { refusal: 'paused', until: 1234 } as const;
     for (const answer of [paused, lost()]) {
-      const going = Promise.withResolvers<undefined>();
+      const going = Promise.withResolvers<ReviewWriteRefusal>();
       const fake = poller([going.promise]);
       const { made, database, undone } = writer(fake);
       const pressed = page();
@@ -1102,7 +1126,7 @@ describe('a change whose window has gone', () => {
       pressed.goes();
       made.forget('rozed-bot');
       if (answer instanceof Error) going.reject(answer);
-      else going.resolve(answer as never);
+      else going.resolve(answer);
       await first;
       const refusal = { kind: 'github', message: 'The account was removed.' };
       expect(await waiting).toEqual({ kind: 'refused', refusal });
