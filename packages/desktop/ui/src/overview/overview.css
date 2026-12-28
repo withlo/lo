@@ -933,6 +933,14 @@
   padding: 0 var(--lo-sp-2);
 }
 
+/* A video that has focus draws its own ring, and its controls say its keys. */
+.lo-block.is-focused:has(.video-player:focus-within) {
+  box-shadow: none;
+  .lo-block__hints {
+    display: none;
+  }
+}
+
 /* The outline's foot holds buttons, whose own padding lines their words up with the sections'. */
 .lo-toc__foot {
   padding-inline: 0;

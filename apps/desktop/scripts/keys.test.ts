@@ -69,6 +69,13 @@ const comments = defineCommands('comments', {
     editor: true,
     when: { scope: 'box', mode: 'normal' },
   },
+  playVideo: {
+    label: 'Play or pause video',
+    group: 'View',
+    keys: ['space'],
+    editor: 'first',
+    when: { scope: 'dialog' },
+  },
 });
 const doc = keysDoc([diff, keys, tree, comments]);
 
@@ -155,6 +162,12 @@ describe('docs/keys.md', () => {
       'it posts the comment; in a box that edits one of your comments it saves',
     );
     expect(note).toContain("In the box's preview, or on its frame, `Esc` closes it at once");
+    // A video's player has its own, which a command the file binds can share.
+    expect(section('## View')).toContain(
+      "| Play or pause video | `Space` | In `dialog`; the player's own key, which the keymap file can't change | `comments.playVideo` |",
+    );
+    expect(section('## View').join('\n')).toContain('can give the same keys to other commands');
+    expect(note).not.toContain('player');
     expect(section('## Where keys apply')).not.toContain('comments.add');
     expect(doc).toContain("names one of Vim's own keys or one of the comment box's");
     expect(doc).toContain("A `vim` line can't take them either");

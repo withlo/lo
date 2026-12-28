@@ -134,8 +134,11 @@ export interface Declaration {
    * help and the docs list them and the clash and Vim checks cover them, but the registry never
    * runs or swallows them, the palette and menus don't offer them, nothing handles them, and the
    * keymap file can't change them.
+   *
+   * `first` says it has them before the registry does, as a video's player has: a command for
+   * anywhere, or one the keymap file binds, never takes them from it, so the two can share a key.
    */
-  readonly editor?: true;
+  readonly editor?: true | 'first';
   /**
    * It edits the field that has focus itself, so its keys run there even where they're keys that
    * edit text (`textEditingKeys`: `⌘⌫`, `⌥←`, `⌘A` and the like), which an editable field otherwise
@@ -241,7 +244,9 @@ export type TargetFor<D extends Declaration> = D extends {
  */
 export type HandlersFor<D extends Record<string, Declaration>> = {
   [
-    K in keyof D as D[K] extends { readonly vim: 'own' } | { readonly editor: true } ? never : K
+    K in keyof D as D[K] extends { readonly vim: 'own' } | { readonly editor: true | 'first' }
+      ? never
+      : K
   ]: Handler<TargetFor<D[K]>>;
 };
 
@@ -250,7 +255,7 @@ export type HandlersFor<D extends Record<string, Declaration>> = {
  * scope handles itself. Its keys are listed and checked, but a key press is never Lo's for it.
  */
 export function isOwned(command: Pick<Declaration, 'vim' | 'editor'>): boolean {
-  return command.vim === 'own' || command.editor === true;
+  return command.vim === 'own' || command.editor !== undefined;
 }
 
 /** A command as the registry has it: its declaration, its id, and its handler. */
@@ -290,7 +295,7 @@ export function defineCommands<const D extends Record<string, Declaration>>(
   for (const [name, declaration] of Object.entries(commands)) {
     if (!NAME.test(name)) throw new Error(`"${feature}.${name}" isn’t a command id.`);
     for (const spec of declaration.keys) parseKeys(typeof spec === 'string' ? spec : spec.keys);
-    if (declaration.editor === true) {
+    if (declaration.editor !== undefined) {
       const id = `${feature}.${name}`;
       if (listOf(declaration.when?.scope).length === 0) {
         throw new Error(
@@ -354,7 +359,7 @@ export function handlers<const D extends Record<string, Declaration>>(
         `${feature}.${name} is one of Vim’s own keys, which nothing runs, so it has no handler.`,
       );
     }
-    if (declaration.editor === true) {
+    if (declaration.editor !== undefined) {
       throw new Error(
         `${feature}.${name} is handled by its scope’s editor, which nothing here runs, so it has no handler.`,
       );

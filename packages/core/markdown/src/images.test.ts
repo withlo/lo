@@ -1,6 +1,13 @@
 import { expect, test } from 'vitest';
 
-import { imageAddress, imageSize, imageSources, isImageAddress, MAX_IMAGE_SIZE } from './images.ts';
+import {
+  imageAddress,
+  imageSize,
+  imageSources,
+  isImageAddress,
+  MAX_IMAGE_SIZE,
+  videoAddress,
+} from './images.ts';
 
 test("images load only from GitHub's image hosts", () => {
   const kept = [
@@ -83,6 +90,36 @@ test('an attachment goes by the one address it keeps, whichever of its addresses
     expect(imageAddress(`${strange}?jwt=x#y`)).toBe(strange);
     expect(imageAddress(strange)).toBe(strange);
   }
+});
+
+test('a video loads only from an address of an attachment that may be one', () => {
+  const uuid = '10f5a79c-9ad3-477f-8012-74f2521d8193';
+  const lasting = `https://github.com/user-attachments/assets/${uuid}`;
+  const old = `https://user-images.githubusercontent.com/1/2-${uuid}`;
+  expect(videoAddress(lasting)).toBe(lasting);
+  expect(videoAddress(`https://github.com/o/r/assets/1/${uuid}`)).toBe(lasting);
+  expect(
+    videoAddress(`https://private-user-images.githubusercontent.com/1/761278237-${uuid}.mp4?jwt=x`),
+  ).toBe(lasting);
+  for (const end of ['.mp4', '.MOV', '.webm']) expect(videoAddress(old + end)).toBe(old + end);
+  // One Lo can't tell the lasting address of goes without its signature.
+  const strange = 'https://private-user-images.githubusercontent.com/new/a.mp4';
+  expect(videoAddress(`${strange}?jwt=x`)).toBe(strange);
+  const refused = [
+    `${old}.png`,
+    `${lasting}/more`,
+    `${lasting}?x=1`,
+    `${lasting}#t=5`,
+    'https://github.com/user-attachments/assets/a',
+    'https://camo.githubusercontent.com/a.mp4',
+    'https://private-user-images.githubusercontent.com/1/2-a.png?jwt=x',
+    // GitHub's name for it, signed, says it's an image.
+    `https://private-user-images.githubusercontent.com/1/761278237-${uuid}.png?jwt=x`,
+    `http://github.com/user-attachments/assets/${uuid}`,
+    'https://example.com/a.mp4',
+    'data:video/mp4;base64,AAAA',
+  ];
+  expect(refused.filter((src) => videoAddress(src) !== undefined)).toEqual([]);
 });
 
 test('the host list is fixed', () => {

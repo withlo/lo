@@ -39,6 +39,15 @@ export function TooltipGroup({ children, container }: TooltipGroupProps) {
   );
 }
 
+/**
+ * Puts the tooltips of the controls inside it in `container`: an element in the top layer, as a
+ * video shown large is, which nothing outside it draws over. Without one, they go where they did.
+ */
+export function TooltipsIn({ children, container }: TooltipGroupProps) {
+  const outer = useContext(Container);
+  return <Container value={container ?? outer}>{children}</Container>;
+}
+
 export interface TooltipProps {
   /**
    * What the control is or does, in a few words: "Next unread file". With `null` there's nothing

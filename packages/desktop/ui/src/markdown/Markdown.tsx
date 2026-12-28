@@ -1,7 +1,7 @@
 import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
-import { DEFAULT_LIMITS, type Extension, type Image, type Plain, type Tree } from '@lo/markdown';
+import { DEFAULT_LIMITS, type Block, type Extension, type Plain, type Tree } from '@lo/markdown';
 
 import { NodeKeys } from './keys.ts';
 import {
@@ -31,6 +31,12 @@ export interface MarkdownProps<X extends Extension = Plain> {
    */
   images?: ((url: string) => string | undefined) | undefined;
   /**
+   * Where to play a video from, by the address it's attached at: an address on Lo's media scheme,
+   * which main serves, or nothing to show it as a link. The videos among those first images play;
+   * without this, none do.
+   */
+  videos?: ((url: string) => string | undefined) | undefined;
+  /**
    * The lines a suggested change in it replaces, where the tree doesn't say, as a tree made from
    * Markdown alone doesn't: those the comment is on, as the diff shows them.
    */
@@ -38,10 +44,29 @@ export interface MarkdownProps<X extends Extension = Plain> {
   className?: string | undefined;
 }
 
-/** The most images a text shows: as many as `@lo/markdown` keeps in a post. */
+/** The most images and videos a text shows: as many as `@lo/markdown` keeps in a post. */
 export const MAX_IMAGES = DEFAULT_LIMITS.images;
 
 const NONE: MarkdownExtension<Extension> = {};
+
+/**
+ * Where a document of `blocks` loads its images and videos from, for its `Rendering`: the first
+ * {@link MAX_IMAGES} of them from where `images` and `videos` say, and the rest from nowhere.
+ */
+export function useServed<X extends Extension>(
+  blocks: readonly Block<X>[],
+  images: MarkdownProps['images'],
+  videos: MarkdownProps['videos'],
+): Pick<Rendering<X>, 'image' | 'video'> {
+  return useMemo(() => {
+    if (!images && !videos) return {};
+    const first = firstImages(blocks, MAX_IMAGES);
+    return {
+      image: (node, url) => (first.has(node) ? images?.(url) : undefined),
+      video: (node) => (first.has(node) ? videos?.(node.url) : undefined),
+    };
+  }, [blocks, images, videos]);
+}
 
 /**
  * Text from anyone, such as a comment, drawn as Lo's own elements, with its anchors scoped to it. A
@@ -53,6 +78,7 @@ export function Markdown<X extends Extension = Plain>({
   onFollow,
   extension,
   images,
+  videos,
   replaced,
   className,
 }: MarkdownProps<X>) {
@@ -64,11 +90,7 @@ export function Markdown<X extends Extension = Plain>({
   }
   const prefix = scopePrefix(useId());
   const anchors = useMemo(() => new Anchors(prefix, tree.blocks), [prefix, tree.blocks]);
-  const image = useMemo(() => {
-    if (!images) return undefined;
-    const first = firstImages(tree.blocks, MAX_IMAGES);
-    return (node: Image, url: string) => (first.has(node) ? images(url) : undefined);
-  }, [images, tree.blocks]);
+  const served = useServed(tree.blocks, images, videos);
   const root = useRef<HTMLDivElement | null>(null);
   const follow = useCallback(
     (target: Followed<X>, from: Element) => {
@@ -85,11 +107,11 @@ export function Markdown<X extends Extension = Plain>({
       follow,
       extension: extension ?? NONE,
       interactive: true,
-      image,
+      ...served,
       replaced,
       keys,
     }),
-    [anchors, follow, extension, image, replaced, keys],
+    [anchors, follow, extension, served, replaced, keys],
   );
   return (
     <MarkdownProvider rendering={rendering}>

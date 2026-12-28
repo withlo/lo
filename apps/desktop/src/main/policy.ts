@@ -1,10 +1,12 @@
-// What the window may load and where it may go. Lo's window shows untrusted content (code,
-// Markdown, images from pull requests), so it loads only Lo's own files, from Lo's own scheme, and
-// images main serves, from the image scheme, and never leaves its page.
+// What the window may load, where it may go and what it may ask for. Lo's window shows untrusted
+// content (code, Markdown, images and videos from pull requests), so it loads only Lo's own files,
+// from Lo's own scheme, and the images and videos main serves, each kind from a scheme of its own,
+// and never leaves its page.
 
 import { randomBytes } from 'node:crypto';
 
 import { imageScheme, readImageAddress } from '../ipc/images.ts';
+import { mediaScheme, readVideoAddress } from '../ipc/media.ts';
 
 /** The scheme the window's files are served from. Never `file:`. */
 export const appScheme = 'lo-app';
@@ -25,14 +27,17 @@ export const windowPartition = 'persist:window';
  * The content security policy, sent as a header with every file the window loads. Scripts, styles,
  * fonts and requests come from Lo's own files only, with no inline code but the style elements
  * that carry the page's nonce, which its code views make. Images come from Lo's own files too, and
- * from the image scheme, which main serves from GitHub's image hosts. Anything a directive doesn't
- * name falls back to `default-src 'none'`: no frames, workers from elsewhere, media or manifests.
+ * from the image scheme, which main serves from GitHub's image hosts, and videos from the media
+ * scheme alone, which main serves from GitHub's attachments, since a video attached to a pull
+ * request plays in Lo. Anything a directive doesn't name falls back to `default-src 'none'`: no
+ * frames, workers from elsewhere or manifests.
  */
 const directives = {
   'default-src': ["'none'"],
   'script-src': ["'self'"],
   'style-src': ["'self'"],
   'img-src': ["'self'", `${imageScheme}:`],
+  'media-src': [`${mediaScheme}:`],
   'font-src': ["'self'"],
   'connect-src': ["'self'"],
   'object-src': ["'none'"],
@@ -69,8 +74,9 @@ export function newNonce(): string {
 
 /**
  * Whether the window's session may make a request: for Lo's own files; for an image, of `kind`
- * `image`, at an address the image scheme serves (`readImageAddress`); and for the dev server and
- * its WebSocket under `electron-vite dev`. Everything else is cancelled before it leaves.
+ * `image`, at an address the image scheme serves (`readImageAddress`); for a video, of `kind`
+ * `media`, at one the media scheme serves (`readVideoAddress`); and for the dev server and its
+ * WebSocket under `electron-vite dev`. Everything else is cancelled before it leaves.
  */
 export function isAllowedRequest(address: string, dev?: URL, kind?: string): boolean {
   const url = URL.parse(address);
@@ -78,6 +84,9 @@ export function isAllowedRequest(address: string, dev?: URL, kind?: string): boo
   if (url.protocol === `${appScheme}:`) return url.host === appHost;
   if (url.protocol === `${imageScheme}:`) {
     return kind === 'image' && readImageAddress(address) !== undefined;
+  }
+  if (url.protocol === `${mediaScheme}:`) {
+    return kind === 'media' && readVideoAddress(address) !== undefined;
   }
   return dev !== undefined && ['http:', 'ws:'].includes(url.protocol) && url.host === dev.host;
 }
@@ -104,6 +113,21 @@ export function isAppPage(address: string, dev?: URL): boolean {
   if (!url) return false;
   if (url.protocol === `${appScheme}:`) return url.host === appHost;
   return dev !== undefined && url.origin === dev.origin;
+}
+
+/**
+ * Whether the window is given `permission`, asked for by a frame at `address`, the page itself or
+ * one in it. It gets one alone, and only Lo's own page does: to fill the screen, which a video does
+ * as the reader asks (Chromium grants that only on their own press). `automatic-fullscreen`, which
+ * fills it unasked, is another, and is refused as all others are.
+ */
+export function isAllowedPermission(
+  permission: string,
+  address: string,
+  isMainFrame: boolean,
+  dev?: URL,
+): boolean {
+  return permission === 'fullscreen' && isMainFrame && isAppPage(address, dev);
 }
 
 /**
