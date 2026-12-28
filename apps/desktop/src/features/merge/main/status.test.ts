@@ -302,6 +302,12 @@ test('a merge past the rules names each one Lo can’t tell is met', () => {
   expect(kinds(undefined).past.toSorted()).toEqual(['approvals', 'outOfDate']);
   expect(kinds(undefined).merge).toEqual(['approvals']);
 
+  // Blocked for no reason Lo sees: being out of date explains it only where Lo knows it is.
+  const unexplained = factsOf({ ...owed, reviewDecision: 'APPROVED' }, { rules: facts.rules });
+  expect(kinds(true, unexplained).past).toEqual(['unexplained']);
+  expect(kinds(false, unexplained).past).toEqual(['outOfDate']);
+  expect(kinds(undefined, unexplained).past.toSorted()).toEqual(['outOfDate', 'unexplained']);
+
   // A merge queue brings the head up to date itself, so only a merge straight past it names that.
   const queued = factsOf({ ...owed, queueRequired: true }, { rules: facts.rules });
   const into = kinds(undefined, queued);

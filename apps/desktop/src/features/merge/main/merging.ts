@@ -1657,18 +1657,24 @@ export class Merging {
   /**
    * What `kept`'s merge past the rules checks in its own turn, right before it goes: that the rules it
    * would bypass by then, of the head on screen and with its method, are the ones it named. All it goes
-   * by is as new as the base branch it merges into: what Lo knew of an older tip says nothing of it.
+   * by is as new as the base branch it merges into: what Lo knew of an older tip says nothing of it, and
+   * what it knew of the same one, as it was confirmed, holds though its tab has closed since.
    */
   #bypassOf({ plan, pull }: Kept, poller: MergingPoller): Bypass {
     const { id, head, login, method, named, owner, repo, number } = plan;
+    const known = poller.cachedRead(pull, MERGE_FACTS)?.value;
+    const held = known && this.#options.headContainsBase(id, known);
+    const same = ({ pullRequest }: MergeFacts) =>
+      pullRequest.head === known?.pullRequest.head &&
+      pullRequest.baseTip === known.pullRequest.baseTip;
     return {
       login,
-      known: poller.cachedRead(pull, MERGE_FACTS)?.value,
+      known,
       names: (now) => {
         const snapshot = mergeSnapshot(now, {
           headOnScreen: head,
           preferredMethod: method ?? undefined,
-          headContainsBase: this.#options.headContainsBase(id, now),
+          headContainsBase: same(now) ? held : this.#options.headContainsBase(id, now),
         });
         return (
           overrideActionOf(snapshot, aboveStackBottom(now)).kind === 'override' &&

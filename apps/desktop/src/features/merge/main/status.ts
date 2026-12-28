@@ -158,7 +158,8 @@ export function namedOf(
 /**
  * What a merge past the rules names, as {@link namedOf} has it: each rule it skips. What Lo can't tell
  * counts as one: a head that may not hold the base branch's tip, as right after someone merged into the
- * base, is out of date. So does what a merge queue would have seen to, since it goes straight past it.
+ * base, is out of date, beside whatever else GitHub blocks it for, a block it doesn't explain among it.
+ * So does what a merge queue would have seen to, since it goes straight past it.
  */
 export function bypassedOf(
   snapshot: MergeSnapshot,
@@ -166,10 +167,13 @@ export function bypassedOf(
   pull: StatusInput['pull'],
 ): Named {
   const { queue } = snapshot;
-  const outOfDate = snapshot.outOfDate === 'unknown' ? 'yes' : snapshot.outOfDate;
-  const straight = { ...snapshot, outOfDate, queue: { ...queue, required: false } };
+  const named = namedOf({ ...snapshot, queue: { ...queue, required: false } }, facts, pull);
+  const outOfDate: Blocker = { kind: 'outOfDate' };
+  const unknown =
+    snapshot.outOfDate === 'unknown' && !named.blockers.some(({ kind }) => kind === outOfDate.kind);
   return {
-    ...namedOf(straight, facts, pull),
+    ...named,
+    blockers: unknown ? [outOfDate, ...named.blockers] : named.blockers,
     queue: { required: queue.required, method: queue.method ?? null },
   };
 }

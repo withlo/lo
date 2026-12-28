@@ -125,6 +125,8 @@ interface Setup {
   rules?: MergeFacts;
   /** The base branch's tip the local copy says the head on screen holds: it can't tell of any. */
   holds?: string;
+  /** What happens while a write past the rules reads them, right before it goes. */
+  meanwhile?: () => void;
   /** The base branch each layer has on GitHub, by its number, which its row's plan says otherwise. */
   bases?: Record<number, string>;
   /** The database, one an earlier Lo kept its merges in, say: a new one. */
@@ -336,6 +338,7 @@ function setup(options: Setup = {}) {
     mergeAsync(_pull, request, how) {
       if (options.queued) return givenUp(how, () => (gaveUp += 1));
       const rules = options.rules ?? cached.value;
+      if (request.bypassRules) options.meanwhile?.();
       if (request.bypassRules && how?.bypass?.names(rules) !== true) {
         // The poller keeps the rules as the write read them.
         cached = { ...cached, value: rules };
@@ -429,7 +432,9 @@ function setup(options: Setup = {}) {
     view: (id) => (id === ID && !closed ? view : undefined),
     headOnScreen: () => HEAD,
     headContainsBase: (_id, { pullRequest }) =>
-      options.holds !== undefined && pullRequest.baseTip === options.holds ? true : undefined,
+      !closed && options.holds !== undefined && pullRequest.baseTip === options.holds
+        ? true
+        : undefined,
     method: () => options.method,
     remember: (repo: RepoRef, method) => remembered.push([repo.toString(), method]),
     forest,
@@ -1429,26 +1434,43 @@ describe('a merge past the rules', () => {
     expect(run.sent).toHaveLength(1);
   });
 
+  /** A base branch whose rules want the head up to date with it, and its check to pass. */
+  const strict: Partial<MergeFacts> = {
+    rules: {
+      ...noBranchRules('main'),
+      rules: [
+        {
+          kind: 'requiredStatusChecks',
+          rule: { strict: true, checks: [{ name: 'ci', app: undefined }] },
+        },
+      ],
+    },
+  };
+
+  /** #138 waiting on a review, its check passed. */
+  const owed: Partial<MergeFacts['pullRequest']> = {
+    ...REVIEW_OWED,
+    checks: [
+      { kind: 'checkRun', name: 'ci', status: 'COMPLETED', conclusion: 'SUCCESS', url: undefined },
+    ],
+  };
+
+  it('goes from an up-to-date head though its tab closes while the write reads the rules', async () => {
+    let close: (() => void) | undefined;
+    const run = setup({
+      facts: factsOf(owed, strict),
+      holds: BASE_TIP,
+      meanwhile: () => close?.(),
+    });
+    close = run.set.closed;
+    const offer = await run.offer('override');
+    expect(offer.named?.blockers.map((blocker) => blocker.kind)).toEqual(['approvals']);
+    expect(run.confirm(offer, SQUASH, '138')).toEqual({ kind: 'sent' });
+    await run.ended('merged');
+    expect(run.sent).toHaveLength(1);
+  });
+
   it('asks again, sending nothing, when someone merged into a base the head has to hold', async () => {
-    const strict: Partial<MergeFacts> = {
-      rules: {
-        ...noBranchRules('main'),
-        rules: [
-          {
-            kind: 'requiredStatusChecks',
-            rule: { strict: true, checks: [{ name: 'ci', app: undefined }] },
-          },
-        ],
-      },
-    };
-    const passed = {
-      kind: 'checkRun',
-      name: 'ci',
-      status: 'COMPLETED',
-      conclusion: 'SUCCESS',
-      url: undefined,
-    } as const;
-    const owed = { ...REVIEW_OWED, checks: [passed] };
     // GitHub says `BLOCKED` before and after: only the base branch's tip is another.
     const now = factsOf({ ...owed, baseTip: 'f'.repeat(40) }, strict);
     const run = setup({ facts: factsOf(owed, strict), rules: now, holds: BASE_TIP });

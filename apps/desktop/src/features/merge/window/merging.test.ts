@@ -301,6 +301,33 @@ test('a merge that ends with another tab on screen says so in a toast, once', ()
   expect(notices()).toMatchObject([{ title: 'Merged #225', done: true }]);
 });
 
+test('a merge refused once its tab is closed says why in a toast, with a way back to it', () => {
+  shown({ ...TAB, kind: 'pull' });
+  const key = '00000000-0000-4000-8000-000000000016';
+  heardJob(job(key, 'override', { kind: 'sending' }));
+  shown(RECENT);
+  heardJob(
+    job(key, 'override', {
+      kind: 'refused',
+      refusal: {
+        kind: 'bypassChanged',
+        text: 'The rules it bypasses have changed.',
+        rules: [],
+        until: null,
+        newer: null,
+      },
+    }),
+  );
+  expect(notices()).toMatchObject([
+    {
+      title: 'Couldn’t merge #225',
+      body: 'The rules it bypasses have changed.',
+      tone: 'danger',
+      action: { label: 'Open #225' },
+    },
+  ]);
+});
+
 test('offers the newer push a refusal names, or one Lo read since a refusal that names none', () => {
   const refusal: Omit<Refusal, 'newer'> = {
     kind: 'failed',
