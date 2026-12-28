@@ -366,6 +366,11 @@ describe('threads with a comment the reader sent', () => {
   });
 });
 
+/** Whether each thread the window shows of view `id` is resolved, by its ID. */
+function resolvedIn(id: string): (readonly [string, boolean])[] | undefined {
+  return held.get(id).threads?.threads.map((each) => [each.id, each.resolved] as const);
+}
+
 describe('threads with a change the reader asked', () => {
   const RESOLVE: Act = {
     thread: 'T1',
@@ -374,8 +379,6 @@ describe('threads with a change the reader asked', () => {
     stands: 'sending',
     since: 0,
   };
-  const resolvedIn = (id: string) =>
-    held.get(id).threads?.threads.map((each) => [each.id, each.resolved]);
 
   it('show it from the press, drawn at once, and are main’s own once those do', () => {
     const drawn: string[] = [];
