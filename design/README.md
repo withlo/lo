@@ -1197,8 +1197,9 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   Several on one pull request for one reason are one toast, "Couldn’t resolve 3 threads", which
   shows the first. From another tab the toast names the pull request, "Couldn’t send the comment on
   #41", a change's with its repo where another's is on screen, and once its own tab has closed, its
-  "Open draft" opens that again on the draft. Its thread's mark has the dot while the card or box
-  says it. Nothing is sent again from the toast.
+  "Open draft" opens that again on the draft. A resolve or a delete that ended with no window to say
+  it, as Lo quit, is said by the next to open, and its "Show thread" opens the pull request at it.
+  Its thread's mark has the dot while the card or box says it. Nothing is sent again from the toast.
 - **Attached files.** A file goes in at the cursor as a placeholder while it uploads. If the upload
   fails or is refused, Lo takes the placeholder out itself and the file's row says what happened. A
   comment sent meanwhile is its card from the press, as any is, saying "Uploading…" where its time

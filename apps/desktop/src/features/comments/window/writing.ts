@@ -12,16 +12,17 @@ import type { OnFile, Place, Span } from '@lo/ui/code';
 
 import type { DrawnDiff, ThreadedFile } from '../../diff/window/shared.ts';
 import type { CommentOnHead, FileWhy } from '../../overview/window/shared.ts';
-import type {
-  ActRefusal,
-  Commentable,
-  CommentLinesRow,
-  ConversationPlaceRow,
-  DraftPlaceRow,
-  HunkRow,
-  SendRefusal,
-  Sending,
-  ThreadPlaceRow,
+import {
+  type ActRefusal,
+  type Commentable,
+  type CommentLinesRow,
+  type ConversationPlaceRow,
+  type DraftPlaceRow,
+  type HunkRow,
+  QUIT,
+  type SendRefusal,
+  type Sending,
+  type ThreadPlaceRow,
 } from '../contract.ts';
 
 /**
@@ -382,6 +383,8 @@ export function actText(refusal: ActRefusal, doing: Doing, login = ACCOUNT): str
       return AT_WORK[doing];
     case 'noBase':
       return NO_BASE.slice(0, -1);
+    case 'quit':
+      return QUIT;
     case 'paused':
       return `GitHub’s rate limit resets at ${clock(refusal.until)}`;
     case 'signIn':
@@ -471,6 +474,7 @@ export function refusalNote(
     case 'notAllowed':
     case 'cantResolve':
     case 'busy':
+    case 'quit':
       return note(actText(refusal, doing, login));
     default:
       refusal satisfies never;

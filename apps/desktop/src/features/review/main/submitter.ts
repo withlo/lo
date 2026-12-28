@@ -56,6 +56,7 @@ import {
 
 import { IpcError } from '../../../ipc/contract.ts';
 import type { Page } from '../../../main/pages.ts';
+import { QUIT } from '../../comments/contract.ts';
 import type { DraftsService, ReviewsService, WriteTurn } from '../../comments/service.ts';
 import type { PullTabInfo, Written } from '../../tab/service.ts';
 import {
@@ -65,7 +66,6 @@ import {
   holdsUnseen,
   IN_A_LAYER,
   LATE,
-  QUIT,
   SIGN_IN,
   SUMMARY_UNSEEN,
   UPLOADING,

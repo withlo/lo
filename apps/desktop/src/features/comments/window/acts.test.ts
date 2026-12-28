@@ -3,7 +3,7 @@
 // on screen, as beside lines once its popover has closed: the dot on its thread's mark, its name
 // saying what failed, while the card says it; and one toast for all those alike, whose "Show thread"
 // shows the card and asks nothing of GitHub again. Wherever its card is on screen, in a popover or
-// the flow, the card says it alone.
+// the flow, the card says it alone. One that ended with no window to hear it, the next to open says.
 
 import type { ThreadView } from '@lo/ui/code';
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } fro
 import type * as Notices from '../../../window/commands/notices.tsx';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type * as Threads from './threads.ts';
-import type { ActRow, ReviewView, ThreadCommentRow, ThreadRow } from '../contract.ts';
+import type { ActRow, ReviewView, ThreadCommentRow, ThreadRow, UnsaidAct } from '../contract.ts';
 import {
   actNote,
   closeAct,
@@ -23,6 +23,7 @@ import {
   remove,
   reply,
   resolveThread,
+  sayUnsaidActs,
   takeActs,
   takeEarlyActs,
   threadFor,
@@ -73,6 +74,12 @@ const said = vi.hoisted(() => ({
   login: 'rozed-bot',
   /** What's on screen's repo. */
   repo: 'e2e',
+  /** The changes no window heard the end of, as main gives them, once. */
+  unsaid: [] as UnsaidAct[],
+  /** What was asked to open again, which opens as view `v9`. */
+  again: [] as unknown[],
+  /** Who hears that another tab comes on screen. */
+  fronts: new Set<() => void>(),
 }));
 
 vi.mock('../../../window/commands/notices.tsx', async (original) => ({
@@ -99,6 +106,11 @@ vi.mock('./main.ts', () => ({
     },
     remove: () => said.remove(),
     editing: () => Promise.resolve({ kind: 'editing' }),
+    unsaidActs: () => Promise.resolve(said.unsaid.splice(0)),
+    openAgain(asked: unknown) {
+      said.again.push(asked);
+      return Promise.resolve('v9');
+    },
   }),
   commentsJobs: () => ({ excerpts: ({ bodies }: { bodies: string[] }) => Promise.resolve(bodies) }),
 }));
@@ -155,6 +167,11 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
       : { kind: 'pull', id: said.screen, owner: 'rozed-dev', repo: said.repo, number: 94 },
   namedIn: () => ({ owner: 'rozed-dev', repo: 'e2e', number: 94 }),
   showTabOf: () => Promise.resolve(),
+  tabHolding: (id: string) => (id === 'v0' ? { kind: 'pull' } : undefined),
+  onActiveTab(listener: () => void) {
+    said.fronts.add(listener);
+    return () => said.fronts.delete(listener);
+  },
 }));
 
 const VIEW = 'v0';
@@ -260,7 +277,10 @@ beforeEach(() => {
     droppedAs: [],
     login: 'rozed-bot',
     repo: 'e2e',
+    unsaid: [],
+    again: [],
   });
+  said.fronts.clear();
   leaveActs(VIEW);
 });
 
@@ -1014,6 +1034,105 @@ describe('a change GitHub refused', () => {
     said.resolve = () => Promise.resolve({ kind: 'refused', refusal });
     await resolveThread(TAB, row());
     expect(actNote(acting.get(VIEW).get('T1'), row(), false)?.again).toBeUndefined();
+  });
+});
+
+/** `act`, a change no window heard the end of, on `number` of `repo`, with the `view` that shows it. */
+function left(
+  act: Partial<ActRow>,
+  { view = null, repo = 'playground', number = 7 }: Partial<Left> = {},
+): UnsaidAct {
+  return {
+    pull: { kind: 'pull', owner: 'rozed-dev', repo, number },
+    as: 'rozed-bot',
+    view,
+    act: { thread: 'T1', comment: null, change: 'resolve', stands: 'notDone', ...act },
+  };
+}
+
+/** Where a change no window heard the end of was asked. */
+interface Left {
+  view: string | null;
+  repo: string;
+  number: number;
+}
+
+/** Has the window ask for what's `unsaid`, and say it. */
+async function saysLeft(...unsaid: UnsaidAct[]): Promise<void> {
+  said.unsaid = unsaid;
+  sayUnsaidActs();
+  await new Promise((resolve) => setTimeout(resolve));
+}
+
+describe('changes that ended with no window to hear them', () => {
+  const quit = { refusal: { kind: 'quit' } } as const;
+
+  test('are each said once, those alike in one toast, with why and which pull request', async () => {
+    await saysLeft(
+      left(quit),
+      left({ ...quit, thread: 'T2' }),
+      left({ ...quit, thread: 'T3' }, { number: 8 }),
+      left({ thread: null, comment: 'IC_1', change: 'delete', stands: 'unknown' }),
+    );
+    expect(toasts()).toEqual([
+      'Couldn’t resolve 2 threads on rozed-dev/playground#7: It wasn’t sent before Lo quit.',
+      'Couldn’t resolve the thread on rozed-dev/playground#8: It wasn’t sent before Lo quit.',
+      'Delete not confirmed on rozed-dev/playground#7: GitHub didn’t respond.',
+    ]);
+    expect(said.toasts.map(({ more }) => [more?.tone, more?.action?.label])).toEqual([
+      ['danger', 'Show thread'],
+      ['danger', 'Show thread'],
+      ['warning', 'Open #7'],
+    ]);
+    said.toasts = [];
+    await saysLeft();
+    expect(toasts()).toEqual([]);
+  });
+
+  test('show their thread once its pull request is open again, unless the reader has moved on', async () => {
+    for (const moves of [false, true]) {
+      await saysLeft(left(quit));
+      said.toasts[0]!.more?.action?.onClick();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(said.again).toEqual([
+        {
+          pull: { kind: 'pull', owner: 'rozed-dev', repo: 'playground', number: 7 },
+          as: 'rozed-bot',
+        },
+      ]);
+      expect(said.shown).toEqual([]);
+      if (moves) said.inputs += 1;
+      said.screen = 'v9';
+      for (const front of said.fronts) front();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(said.shown).toEqual(moves ? [] : ['v9 T1']);
+      expect(said.fronts.size).toBe(0);
+      Object.assign(said, { toasts: [], again: [], shown: [], screen: VIEW });
+    }
+  });
+
+  test('on a pull request that’s open, are said on the card, and in a toast only where nothing says it yet', async () => {
+    const here = { view: VIEW, repo: 'e2e', number: 94 };
+    mainSays({ ...resolving('notDone'), ...quit });
+    expect(actNote(acting.get(VIEW).get('T1'), row(), false)).toEqual({
+      title: 'Couldn’t resolve the thread',
+      text: 'It wasn’t sent before Lo quit.',
+      again: 'try',
+    });
+    await saysLeft(left(quit, here));
+    expect(toasts()).toEqual(['Couldn’t resolve the thread: It wasn’t sent before Lo quit.']);
+    said.toasts[0]!.more?.action?.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect([said.shown, said.again]).toEqual([[`${VIEW} T1`], []]);
+    // Its toast shows still, or its card is on screen.
+    await saysLeft(left(quit, here));
+    expect(toasts()).toEqual(['Couldn’t resolve the thread: It wasn’t sent before Lo quit.']);
+    said.toasts = [];
+    card();
+    await saysLeft(left(quit, here));
+    expect(toasts()).toEqual([]);
   });
 });
 

@@ -21,7 +21,10 @@
 // answer is lost is settled the same way as a comment, and never sent again by itself. A comment on
 // the pull request itself, in its conversation, takes its turn the same way and posts at once,
 // joining no review; one whose answer was lost is looked for in the timeline read afresh, only its
-// newest page where Lo keeps it. Nothing here calls Electron.
+// newest page where Lo keeps it. What's asked of a thread, or to delete, is kept from the press until
+// whoever pressed it hears how it ended (`./pressed.ts`): a page that has gone, as Lo quits, hears
+// nothing, so the next to open is told, and a Lo started again looks for one that may have gone.
+// Nothing here calls Electron.
 
 import {
   type Cached,
@@ -64,9 +67,12 @@ import {
 } from '@lo/review';
 
 import { IpcError } from '../../../ipc/contract.ts';
+import type { Page } from '../../../main/pages.ts';
 import type { PullTabInfo, Written } from '../../tab/service.ts';
 import {
+  actKey,
   type ActOutcome,
+  type ActRefusal,
   type ActRow,
   type ActsView,
   type Change,
@@ -87,6 +93,7 @@ import {
   type ThreadCommentRow,
   type ThreadPlaceRow,
   type ThreadRow,
+  type UnsaidAct,
 } from '../contract.ts';
 import { actRefusal, asAsked, changeRefused, inThread, readComment } from './acting.ts';
 import {
@@ -107,6 +114,7 @@ import {
   rowPlace,
 } from './drafts.ts';
 import { type Destination, type Landing, sameOldSide } from './landing.ts';
+import type { PressedStore } from './pressed.ts';
 import { threadRows } from './threads.ts';
 
 /** What the writer uses of an account's poller. */
@@ -135,9 +143,13 @@ export interface WriterOptions {
   /** What a draft typed as `login` in a view, open or closed since, is kept by. */
   readonly written: (id: string, login: string) => Written | undefined;
   readonly drafts: DraftStore;
+  /** What Lo keeps of each change to a thread, or delete, until a window has heard how it ended. */
+  readonly pressed: PressedStore;
   readonly publish: (view: DraftsView) => void;
   /** Tells a view how the changes asked of its pull request stand. */
   readonly publishActs?: (view: ActsView) => void;
+  /** Says a change ended with nobody there to hear how, for a window to ask ({@link Writer.unsaidActs}). */
+  readonly undone?: () => void;
   /**
    * Tells a view that a comment sent to post at once, whose answer was lost, was found in your
    * pending review, as its answer would have said.
@@ -246,6 +258,12 @@ interface Looked {
   readonly from: ThreadPlaceRow;
   readonly old: OldSide | null;
 }
+
+/** A resolve, an unresolve or a delete, as it's asked. */
+type ActAsked = Pick<ActRow, 'thread' | 'comment' | 'change'>;
+
+/** Why a change pressed right before Lo quit didn't go. */
+const QUITTING: ActRefusal = { kind: 'quit' };
 
 /** What an account's writes to a pull request are known by. */
 function keyOf({ login, pull }: Target): string {
@@ -489,6 +507,8 @@ export class Writer {
    * one a thread at a time: kept until it's done, or another is asked of the thread.
    */
   readonly #acts = new Map<string, { target: Target; row: ActRow }>();
+  /** Those of them that ended with nobody there to hear how, until a window has asked. */
+  readonly #unsaidActs = new Set<string>();
   /**
    * How far GitHub's clock is ahead of this computer's for each account, by login, as its client
    * last heard it: what tells the window when a draft was sent by GitHub's clock.
@@ -500,7 +520,8 @@ export class Writer {
 
   /**
    * A writer of the drafts in `options.drafts`: one marked sent before Lo started, whose answer
-   * was lost, is looked for once the wait after it was sent has passed, whatever's on screen.
+   * was lost, is looked for once the wait after it was sent has passed, whatever's on screen. So is
+   * a change to a thread, or a delete, sent then; one that never was didn't go, for a window to say.
    */
   constructor(options: WriterOptions) {
     this.#options = options;
@@ -509,6 +530,20 @@ export class Writer {
       if (kept.sent === null) continue;
       const target = { login: account, pull };
       this.#lost(target, this.#key(target, kept.place), kept.place, kept.sent, kept.sentAt);
+    }
+    for (const { login, pull, act, sentAt } of options.pressed.list()) {
+      const { thread, comment, change, stands } = act;
+      const target = { login, pull };
+      const key = this.#actKey(target, actKey(act));
+      const asked = { thread, comment, change };
+      const ended = stands === 'notDone' || stands === 'unknown';
+      if (!ended && sentAt !== null) {
+        this.#actLost(target, asked, sentAt);
+        continue;
+      }
+      const row = ended ? act : { ...asked, stands: 'notDone' as const, refusal: QUITTING };
+      this.#acts.set(key, { target, row });
+      this.#unsaidActs.add(key);
     }
   }
 
@@ -901,11 +936,11 @@ export class Writer {
   /**
    * Resolves the thread `thread` on view `id`, or with `resolved` false unresolves it, once the
    * last write to its pull request has its answer: nothing is sent for a thread Lo last read as it
-   * is already, and one GitHub doesn't let you change is refused.
+   * is already, and one GitHub doesn't let you change is refused. `page` is where it was pressed.
    */
-  resolve(id: string, thread: string, resolved: boolean): Promise<ActOutcome> {
+  resolve(id: string, thread: string, resolved: boolean, page?: Page): Promise<ActOutcome> {
     const change: Change = resolved ? 'resolve' : 'unresolve';
-    return this.#act(id, { thread, comment: null, change }, async (target, poller) => {
+    return this.#act(id, { thread, comment: null, change }, page, async (target, poller) => {
       const row = threadsOf(poller, target.pull)?.get(thread);
       if (row?.resolved === resolved) return { kind: 'done' };
       if (row && !(resolved ? row.viewerCanResolve : row.viewerCanUnresolve)) {
@@ -919,14 +954,16 @@ export class Writer {
    * Deletes your comment `comment` in the thread `thread` on view `id`, or, with no thread, on its
    * pull request itself, once the last write to its pull request has its answer, and only if a read
    * of it made then finds it as the question showed it, `asked`. One that's gone already is done.
+   * `page` is where it was pressed.
    */
   remove(
     id: string,
     thread: string | null,
     comment: string,
     asked: DeleteAsked,
+    page?: Page,
   ): Promise<ActOutcome> {
-    return this.#act(id, { thread, comment, change: 'delete' }, async (target, poller) => {
+    return this.#act(id, { thread, comment, change: 'delete' }, page, async (target, poller) => {
       const { login, pull } = target;
       const held = heldComment(poller, pull, thread, comment);
       const refused = held && changeRefused(held, login, 'delete');
@@ -979,6 +1016,28 @@ export class Writer {
       .filter(({ target: of }) => sameLogin(of.login, target.login) && of.pull.equals(target.pull))
       .map(({ row }) => row);
     return { id, login: target.login, acts };
+  }
+
+  /**
+   * The changes that didn't go, or that Lo can't tell of, with nobody there to hear it: each given
+   * once, to the page that asks, which hears first how each view's changes stand.
+   */
+  unsaidActs(): UnsaidAct[] {
+    for (const id of this.#views) this.#publishActs(id);
+    const ended = [...this.#unsaidActs].flatMap((key) => this.#acts.get(key) ?? []);
+    this.#unsaidActs.clear();
+    return ended.map(({ target, row }): UnsaidAct => {
+      const { login, pull } = target;
+      this.#keepsActs((pressed) => pressed.drop(login, pull, actKey(row)));
+      const { owner, name: repo } = pull.repo;
+      const [view = null] = this.#viewsOf(target);
+      return {
+        pull: { kind: 'pull', owner, repo, number: pull.number },
+        as: login,
+        view,
+        act: row,
+      };
+    });
   }
 
   /**
@@ -1187,9 +1246,15 @@ export class Writer {
     }
   }
 
-  /** Forgets every draft of `login`, as the account is removed. */
+  /** Forgets every draft of `login`, and every change it pressed, as the account is removed. */
   forget(login: string): void {
     this.#options.drafts.forget(login);
+    this.#keepsActs((pressed) => pressed.forget(login));
+    for (const [key, { target }] of this.#acts) {
+      if (!sameLogin(target.login, login)) continue;
+      this.#acts.delete(key);
+      this.#unsaidActs.delete(key);
+    }
     for (const id of this.#views) this.#publish(id);
   }
 
@@ -1629,14 +1694,15 @@ export class Writer {
   }
 
   /**
-   * Does `asked` to a thread on view `id`, once the last write to its pull request has its answer,
-   * one change a thread at a time: `step` checks what Lo read and settles it, or gives the write to
-   * send. A write whose answer is lost is `checking` until `look` reads whether it went (`true`),
-   * or a while after.
+   * Does `asked`, pressed on `page`, to a thread on view `id`, once the last write to its pull
+   * request has its answer, one change a thread at a time: `step` checks what Lo read and settles
+   * it, or gives the write to send. A write whose answer is lost is `checking` until a read says
+   * whether it went. It's kept from here until that page has heard how it ended.
    */
   #act(
     id: string,
-    asked: Omit<ActRow, 'stands'>,
+    asked: ActAsked,
+    page: Page | undefined,
     step: (
       target: Target,
       poller: WriterPoller,
@@ -1644,57 +1710,102 @@ export class Writer {
   ): Promise<ActOutcome> {
     const target = this.#actTarget(id);
     if ('kind' in target) return Promise.resolve(target);
-    const { pull } = target;
+    const { login, pull } = target;
     // One change a thread at a time, and one to a comment on the pull request itself.
-    const key = this.#actKey(target, asked.thread ?? asked.comment ?? '');
+    const key = this.#actKey(target, actKey(asked));
     const stands = this.#acts.get(key)?.row.stands;
     if (stands === 'waiting' || stands === 'sending' || stands === 'checking') {
       return Promise.resolve({ kind: 'refused', refusal: { kind: 'busy' } });
     }
     // From here `acts` says it's on its way, then that it isn't, before any answer; the refusals
     // above come first (`refusedAtOnce`).
-    this.#setAct(target, key, {
-      ...asked,
-      stands: this.#lastWrite.has(pull.key) ? 'waiting' : 'sending',
-    });
+    this.#unsaidActs.delete(key);
+    const act: ActRow = { ...asked, stands: 'sending' };
+    this.#setAct(
+      target,
+      key,
+      this.#lastWrite.has(pull.key) ? { ...asked, stands: 'waiting' } : act,
+    );
+    this.#keepsActs((pressed) => pressed.keep({ login, pull, act, sentAt: null }));
     const run = async (): Promise<ActOutcome> => {
-      this.#setAct(target, key, { ...asked, stands: 'sending' });
-      const poller = await this.#options.poller(target.login);
+      // Its turn came too late: nothing goes once Lo stopped.
+      if (this.#stopped) return { kind: 'refused', refusal: QUITTING };
+      this.#setAct(target, key, act);
+      const poller = await this.#options.poller(login);
       const next = await step(target, poller);
-      if (typeof next !== 'function') {
-        this.#setAct(target, key, undefined);
-        return next;
-      }
+      if (typeof next !== 'function') return next;
       const sentAt = this.#now();
+      this.#keepsActs((pressed) => pressed.keep({ login, pull, act, sentAt }));
       let answer;
       try {
         answer = await next();
       } catch (error) {
         if (!(error instanceof GithubError) || !error.mayHavePosted()) throw error;
-        this.#actLost(target, key, asked, sentAt);
+        this.#actLost(target, asked, sentAt, page);
         return { kind: 'lost' };
       }
-      this.#setAct(target, key, undefined);
       return answer === undefined
         ? { kind: 'done' }
         : { kind: 'refused', refusal: actRefusal(answer) };
     };
-    return this.#inTurn(pull.key, () =>
-      run().catch((error: unknown): ActOutcome => {
+    return this.#inTurn(pull.key, async () => {
+      const outcome = await run().catch((error: unknown): ActOutcome => {
         this.#options.log(`changing a thread: ${describe(error)}`);
-        this.#setAct(target, key, undefined);
-        return { kind: 'refused', refusal: { kind: 'github', message: describe(error) } };
-      }),
-    );
+        // Nothing went. As Lo stops, that's what cut it short.
+        const github: ActRefusal = { kind: 'github', message: describe(error) };
+        return { kind: 'refused', refusal: this.#stopped ? QUITTING : github };
+      });
+      if (outcome.kind === 'done') this.#actDone(target, asked);
+      if (outcome.kind === 'refused') {
+        const { refusal } = outcome;
+        // Its page says so from the answer.
+        if (this.#hears(page)) this.#actDone(target, asked);
+        else this.#actLeft(target, { ...asked, stands: 'notDone', refusal });
+      }
+      return outcome;
+    });
+  }
+
+  /** Whether `page`, where a change was pressed, is there to say how it ended. */
+  #hears(page: Page | undefined): boolean {
+    return !this.#stopped && page?.listening() === true;
+  }
+
+  /** Nothing's left of `asked`: it's done, or whoever pressed it says why it was refused. */
+  #actDone(target: Target, asked: ActAsked): void {
+    const node = actKey(asked);
+    this.#setAct(target, this.#actKey(target, node), undefined);
+    this.#keepsActs((pressed) => pressed.drop(target.login, target.pull, node));
+  }
+
+  /**
+   * A change ended as `act` says, with nobody there to hear it: it stays for its card to say, and is
+   * kept until a window has asked how it went ({@link Writer.unsaidActs}).
+   */
+  #actLeft(target: Target, act: ActRow): void {
+    const key = this.#actKey(target, actKey(act));
+    this.#setAct(target, key, act);
+    this.#keepsActs((pressed) => pressed.keep({ ...target, act, sentAt: null }));
+    this.#unsaidActs.add(key);
+    if (!this.#stopped) this.#options.undone?.();
+  }
+
+  /** Does `write` to what Lo keeps of the changes pressed, which go on without it where it can't. */
+  #keepsActs(write: (pressed: PressedStore) => void): void {
+    try {
+      write(this.#options.pressed);
+    } catch (error) {
+      this.#options.log(`keeping a change to a thread: ${describe(error)}`);
+    }
   }
 
   /**
    * Looks again, when the reader asks, whether the change to the thread, or the comment on the pull
    * request itself, `node` on view `id` went: one whose answer was lost, and that Lo couldn't tell
    * of when it looked by itself (`unknown`). It's `checking` until a read says, as after it was
-   * sent. Nothing is sent.
+   * sent. Nothing is sent. `page` is where that was pressed.
    */
-  checkAct(id: string, node: string): void {
+  checkAct(id: string, node: string, page?: Page): void {
     const target = this.#targetOf(id);
     if (!target) return;
     const key = this.#actKey(target, node);
@@ -1702,21 +1813,31 @@ export class Writer {
     if (row?.stands !== 'unknown') return;
     const { thread, comment, change } = row;
     // Sent long enough ago that a read made now says.
-    this.#actLost(target, key, { thread, comment, change }, 0);
+    this.#actLost(target, { thread, comment, change }, 0, page);
   }
 
   /**
    * GitHub's answer to `asked`, sent at `sentAt`, was lost: it's `checking` until a read shows it
    * went, or one made a while after it was sent says whether it did. Done, the threads have it
    * before it's said to be, since what's asked next goes by them, and are read again; otherwise it's
-   * `notDone`, or `unknown` when GitHub refuses the read. Nothing's sent again.
+   * `notDone`, or `unknown` when GitHub refuses the read, which a view of it on `page`, where it was
+   * pressed, hears as it comes. Nothing's sent again.
    */
-  #actLost(target: Target, key: string, asked: Omit<ActRow, 'stands'>, sentAt: number): void {
+  #actLost(target: Target, asked: ActAsked, sentAt: number, page?: Page): void {
     const { login, pull } = target;
+    const key = this.#actKey(target, actKey(asked));
     const checking: ActRow = { ...asked, stands: 'checking' };
     this.#setAct(target, key, checking);
     // Asked again meanwhile: what's found says nothing of it.
     const still = () => !this.#stopped && this.#acts.get(key)?.row === checking;
+    const ended = (stands: 'notDone' | 'unknown'): void => {
+      if (!this.#hears(page) || this.#viewsOf(target).length === 0) {
+        this.#actLeft(target, { ...asked, stands });
+        return;
+      }
+      this.#setAct(target, key, { ...asked, stands });
+      this.#keepsActs((pressed) => pressed.drop(login, pull, actKey(asked)));
+    };
     const { thread, comment } = asked;
     const look = async (poller: WriterPoller): Promise<'again' | undefined> => {
       let done: boolean | 'again';
@@ -1742,22 +1863,20 @@ export class Writer {
       if (!still() || done === 'again') return done === 'again' ? 'again' : undefined;
       if (done) {
         poller.took(pull, tookOf(went));
-        this.#setAct(target, key, undefined);
+        this.#actDone(target, asked);
         readAgain(poller, pull, thread);
-      } else {
-        this.#setAct(target, key, { ...asked, stands: 'notDone' });
-      }
+      } else ended('notDone');
       return undefined;
     };
     const held = (poller: WriterPoller): void => {
       // The threads say what a thread is now, and a deleted comment only by leaving it out.
       const row = threadsOf(poller, pull)?.get(thread ?? '');
       const done = comment === null && row?.resolved === (asked.change === 'resolve');
-      if (done) this.#setAct(target, key, undefined);
+      if (done) this.#actDone(target, asked);
     };
     this.#lookAfter(target, sentAt, still, { held, look }, (error) => {
       this.#options.log(`looking whether a change to a thread went: ${describe(error)}`);
-      this.#setAct(target, key, { ...asked, stands: 'unknown' });
+      ended('unknown');
     });
   }
 
@@ -1765,12 +1884,7 @@ export class Writer {
   #setAct(target: Target, key: string, row: ActRow | undefined): void {
     if (row) this.#acts.set(key, { target, row });
     else if (!this.#acts.delete(key)) return;
-    for (const id of this.#views) {
-      const other = this.#targetOf(id);
-      if (other && sameLogin(other.login, target.login) && other.pull.equals(target.pull)) {
-        this.#publishActs(id);
-      }
-    }
+    for (const id of this.#viewsOf(target)) this.#publishActs(id);
   }
 
   #actKey({ login, pull }: Target, node: string): string {
@@ -1789,11 +1903,7 @@ export class Writer {
   #joined(target: Target, place: DraftPlaceRow): void {
     const publish = this.#options.publishJoined;
     if (this.#stopped || !publish) return;
-    for (const id of this.#views) {
-      const other = this.#targetOf(id);
-      if (!other || !sameLogin(other.login, target.login) || !other.pull.equals(target.pull)) {
-        continue;
-      }
+    for (const id of this.#viewsOf(target)) {
       try {
         publish({ id, place });
       } catch (error) {
@@ -2244,12 +2354,15 @@ export class Writer {
    * them just `moved` to where their lines are.
    */
   #changed(target: Target, moved?: readonly DraftMove[]): void {
-    for (const id of this.#views) {
+    for (const id of this.#viewsOf(target)) this.#publish(id, moved);
+  }
+
+  /** The views open that show `target`'s pull request as its account. */
+  #viewsOf({ login, pull }: Target): string[] {
+    return [...this.#views].filter((id) => {
       const other = this.#targetOf(id);
-      if (other && sameLogin(other.login, target.login) && other.pull.equals(target.pull)) {
-        this.#publish(id, moved);
-      }
-    }
+      return other !== undefined && sameLogin(other.login, login) && other.pull.equals(pull);
+    });
   }
 
   /**

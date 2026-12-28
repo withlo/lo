@@ -1315,7 +1315,10 @@ trust.
   to 5 seconds for the comments, reviews and merges under way. A review that still didn't go is said
   when Lo next starts, in its pull request's header, "Couldn't approve r5", with your summary in the
   dialog and why, and in a toast where that isn't on screen. A comment that didn't is there as its
-  draft.
+  draft. A resolve or a delete that didn't go, or may not have, is said in a toast, "Couldn't
+  resolve the thread on rozed-dev/e2e#94", with why. Its "Show thread" opens the pull request at the
+  thread, whose card says so too and offers to try again. If only the window closed, the next one
+  says it.
 - **Once merged or closed.** A merged or closed PR takes everything an open one does, as GitHub
   does, whether or not its branch is still there: comments, replies, resolves, viewed marks, a
   pending review, and a review of each kind, Approve and Request changes from anyone but its author.

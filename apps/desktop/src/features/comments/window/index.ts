@@ -67,6 +67,7 @@ import {
   remove,
   reply,
   resolve,
+  sayUnsaidActs,
   takeActs,
   takeEarlyActs,
   threadFor,
@@ -534,6 +535,9 @@ export default {
     drawThreadsWith(changed);
     main().subscribe('review', takeReview);
     main().subscribe('acts', takeActs);
+    // What was asked of a thread and didn't go, or may not have, with no window there to hear it.
+    main().subscribe('undone', sayUnsaidActs);
+    sayUnsaidActs();
     // A thread's mark has the dot while its card says a change asked of it failed.
     followFailures(changed);
     setThreader({

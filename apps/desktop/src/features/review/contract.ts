@@ -140,9 +140,6 @@ export const UPLOADING = 'A file is still uploading';
 /** Why another approval doesn't go, right after one of the same revision. */
 export const APPROVED = 'You already approved this revision';
 
-/** Why a review pressed before Lo last quit didn't go. */
-export const QUIT = 'It wasn’t sent before Lo quit';
-
 /** Why a review pressed too long ago didn't go. */
 export const LATE = 'It took too long to send';
 
