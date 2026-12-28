@@ -101,11 +101,10 @@ export function groupsOf(listing: Listing): PaletteGroup<Row>[] {
     }
     case 'pull':
     case 'link': {
-      if (preview?.kind === 'blocked') return [];
       if (preview?.kind === 'pull' && preview.as.kind === 'ask') {
         return group(undefined, accountRows(preview, preview.as));
       }
-      const row = named(typed, preview, listing);
+      const row = preview?.kind === 'blocked' ? undefined : named(typed, preview, listing);
       const bare = typed.kind === 'pull' && typed.bare;
       return [
         ...group(undefined, row ? [row] : []),

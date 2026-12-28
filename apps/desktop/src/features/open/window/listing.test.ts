@@ -112,13 +112,17 @@ describe('the open box with a pull request named', () => {
     ]);
   });
 
-  it('asks which account opens it, and lists nothing for one that can’t be opened', () => {
+  it('asks which account opens it, and leaves out one that can’t be opened', () => {
     const ask: Opener = { kind: 'ask', logins: ['a', 'b'], remember: 'owner' };
     expect(groups(listing('e2e#9', { preview: { ...preview, as: ask } }))).toEqual([
       [undefined, ['as a', 'as b']],
     ]);
     const blocked: Preview = { kind: 'blocked', ...REPO, number: 9, why: { kind: 'missing' } };
-    expect(groups(listing('9', { preview: blocked, lately: pulls(90) }))).toEqual([]);
+    expect(groups(listing('e2e#9', { preview: blocked, lately: pulls(90) }))).toEqual([]);
+    // Its number may still be another's, or a word.
+    expect(groups(listing('9', { preview: blocked, lately: pulls(90) }))).toEqual([
+      ['Recent', ['90']],
+    ]);
   });
 
   it('lists nothing for a link that isn’t known to be a pull request’s', () => {
