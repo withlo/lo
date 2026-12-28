@@ -120,6 +120,7 @@ const bridge = installBridge({
   'merge.askAgain': () => false,
   'merge.moveLayers': () => ({ kind: 'sent' }),
   'merge.dismiss': () => undefined,
+  'tab.openExternal': () => undefined,
 });
 
 beforeAll(() => {
@@ -1033,6 +1034,22 @@ it('says an approval that didn’t go, and checks one it can’t tell of, approv
   send();
   await until(() => asked('merge.askAgain').length === 1);
   expect(asked('merge.confirm')).toEqual([]);
+});
+
+it('an approval that can only go from GitHub is submitted there, from the panel', async () => {
+  const page = draw(<MergeHeader tab={TAB} />);
+  says(owedOf());
+  const text = 'Couldn’t read every comment in your pending review.';
+  const refusal = { kind: 'pendingUnread', text, rules: [], until: null, newer: null };
+  goes(jobOf({ kind: 'refused', refusal }, { key: KEYS.ship, approval: 'failed' }));
+  expect(header(page)).toContain('Couldn’t approve');
+  act(() => page.querySelector('button')?.click());
+  await until(() => panel() !== null);
+  expect(panel()?.querySelector('[role="alert"]')?.textContent).toContain(text);
+  act(() => button('Submit it on GitHub')?.click());
+  expect(asked('tab.openExternal')).toEqual([
+    { url: `https://github.com/${TAB.owner}/${TAB.repo}/pull/138` },
+  ]);
 });
 
 it('merges past the rules only with the number typed, asked afresh each time', async () => {

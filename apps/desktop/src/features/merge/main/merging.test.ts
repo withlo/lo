@@ -2666,15 +2666,21 @@ describe('approve and ship', () => {
 
   it('stops at an approval that isn’t taken, saying why, and sends nothing', async () => {
     const why = 'Authors can’t approve their own pull request.';
+    let onGithub: { onGithub?: true } = {};
     const run = setup({
       facts: reviewing(),
-      approve: () => Promise.resolve({ kind: 'refused', why }),
+      approve: () => Promise.resolve({ kind: 'refused', why, ...onGithub }),
     });
     run.confirm(await run.offer('ship'));
     expect(await run.ended('refused')).toMatchObject({
       approval: 'failed',
       state: { refusal: { kind: 'notApproved', text: why } },
     });
+    // Where only github.com can take it, that's said too.
+    onGithub = { onGithub: true };
+    run.confirm(await run.offer('ship'));
+    const there = { state: { refusal: { kind: 'pendingUnread', text: why } } };
+    await vi.waitFor(() => expect(run.published.at(-1)).toMatchObject(there));
     expect(run.sent).toEqual([]);
     expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
     // Nothing was approved, so it can be pressed again.
@@ -2884,9 +2890,9 @@ describe('approve and ship', () => {
     const never = { state: { why: 'It wasn’t sent before Lo quit.' } };
     expect(await next.ended('notSent')).toMatchObject({ ...never, approval: 'waits' });
     // Its answer lost by then, only the review feature says whether GitHub took the approval.
-    const lost = setup({ facts: reviewing(), kept, unsure: true });
-    lost.merging.resume();
-    const said = await lost.ended('notSent');
+    const unsure = setup({ facts: reviewing(), kept, unsure: true });
+    unsure.merging.resume();
+    const said = await unsure.ended('notSent');
     expect(said).toMatchObject(never);
     expect(said.approval).toBeUndefined();
     // Taken as Lo quit, with nothing sent after it any more, that's said too.

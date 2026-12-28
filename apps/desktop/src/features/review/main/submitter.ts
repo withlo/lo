@@ -4,8 +4,9 @@
 // your pending review as read after the last one, on the revision that was on screen as it was
 // pressed. Pressed, it goes, though its tab closes before its turn comes. Submitting publishes every
 // comment your pending review holds, so right before, Lo reads which it holds now: with one that was
-// neither shown as it was pressed nor written here, nothing goes, and the reader sees it first. One
-// that hasn't left within 30 seconds of its press never goes: by then it would be a surprise.
+// neither listed as it was pressed nor written here, nothing goes, and the reader sees it first, or,
+// where GitHub leaves it out of what it gives Lo, is told to submit the review there. One that hasn't
+// left within 30 seconds of its press never goes: by then it would be a surprise.
 // The summary is kept until GitHub takes it, and is marked with the text sent, and when, while it's
 // sent. When GitHub's answer is lost, the mark stays, a restart included, and once a while has
 // passed since it was sent, Lo reads your latest reviews afresh and looks among them for it, by
@@ -37,8 +38,10 @@ import {
   type Cached,
   type GithubClient,
   type MergeFacts,
+  type PendingComments,
   type Poller,
   type PullIdentity,
+  type ReviewThreadList,
   type ReviewWriteRefusal,
 } from '@lo/github';
 import {
@@ -55,8 +58,9 @@ import type { DraftsService, ReviewsService, WriteTurn } from '../../comments/se
 import type { PullTabInfo, Written } from '../../tab/service.ts';
 import {
   APPROVED,
+  CANT_READ,
   CATCHES_UP,
-  holdsNow,
+  holdsUnseen,
   IN_A_LAYER,
   LATE,
   QUIT,
@@ -76,7 +80,7 @@ import type { PressedReview, PressedStore } from './pressed.ts';
 /** What submitting uses of an account's poller. */
 export type SubmitPoller = Pick<
   Poller,
-  'pullRequest' | 'readOnce' | 'readAfresh' | 'pendingReview' | 'writesHeldUntil' | 'cachedRead'
+  'pullRequest' | 'cachedRead' | 'readOnce' | 'readAfresh' | 'pendingReview' | 'writesHeldUntil'
 >;
 
 /** One of your reviews, as `YourReviews` reads it. */
@@ -320,7 +324,9 @@ export function approvalRefusal(refusal: SubmitRefusal): string {
     case 'pendingUnknown':
       return NO_ANSWER;
     case 'pendingUnseen':
-      return `${holdsNow(refusal.review.comments)}.`;
+      return `${holdsUnseen(refusal.unseen)}.`;
+    case 'pendingUnread':
+      return `${CANT_READ}.`;
     case 'summaryUnseen':
       return `${SUMMARY_UNSEEN}.`;
     case 'ownPullRequest':
@@ -351,6 +357,14 @@ export function approvalRefusal(refusal: SubmitRefusal): string {
   }
 }
 
+/** An approval that `refusal` stopped. */
+function stoppedBy(refusal: SubmitRefusal): Approved {
+  const why = approvalRefusal(refusal);
+  return refusal.kind === 'pendingUnread'
+    ? { kind: 'refused', why, onGithub: true }
+    : notApproved(why);
+}
+
 /** `@lo/review`'s refusal to plan a review, as the dialog says it. */
 export function planRefusal(refusal: ReviewRefusal): SubmitRefusal {
   switch (refusal.refusal) {
@@ -373,20 +387,40 @@ export function planRefusal(refusal: ReviewRefusal): SubmitRefusal {
 }
 
 /**
- * How many comments `held`, those of a pending review, has that nobody was `shown`, nor `added` here
- * since. A comment that was counted on screen but not listed, its thread not read yet, stands for
- * one of them.
+ * How many comments `held`, those of a pending review, has that the reader didn't see: neither
+ * `added` here nor listed as they were `shown`, whatever was counted, or more than were counted.
  */
-export function unshown(
+export function unseen(
   held: readonly string[],
   shown: ShownComments,
   added: ReadonlySet<string>,
 ): number {
   const listed = new Set(shown.ids);
-  const others = held.filter((id) => !listed.has(id));
-  const written = others.filter((id) => added.has(id)).length;
-  const counted = Math.max(0, shown.count - listed.size - written);
-  return Math.max(0, others.length - written - counted);
+  const others = held.filter((id) => !added.has(id));
+  const unlisted = others.filter((id) => !listed.has(id));
+  return Math.max(unlisted.length, others.length - shown.count);
+}
+
+/** The comments of your pending review among `threads`, as the poller has them: GitHub shows no others. */
+function pendingAmong(threads: ReviewThreadList | undefined): string[] {
+  return (threads?.nodes ?? []).flatMap(({ comments }) =>
+    (comments.nodes ?? []).flatMap((each) => (each?.state === 'PENDING' ? [each.id] : [])),
+  );
+}
+
+/**
+ * Whether GitHub left out of `threads`, as Lo last read them, one of the comments `held` by a pending
+ * review that the reader didn't see, as {@link unseen} counts them: they can't be shown it.
+ */
+function isLeftOut(
+  held: readonly string[],
+  shown: ShownComments,
+  added: ReadonlySet<string>,
+  threads: ReviewThreadList | undefined,
+): boolean {
+  if (!threads || threads.missing === 0) return false;
+  const known = new Set([...shown.ids, ...added, ...pendingAmong(threads)]);
+  return held.some((id) => !known.has(id));
 }
 
 /** GitHub's refusal of a review, or Lo's while GitHub asked it to hold off, in the core's words. */
@@ -628,11 +662,11 @@ export class Submitter {
     }
     this.#options.drafts.writesSummary(login, pull, id);
     const at = on.toLowerCase();
-    const unseen = press.known ? '' : (this.#wroteOver.get(id) ?? kept?.text ?? '');
-    if (unseen.trim() !== '') {
+    const notShown = press.known ? '' : (this.#wroteOver.get(id) ?? kept?.text ?? '');
+    if (notShown.trim() !== '') {
       // A second press before the dialog has heard finds what the first kept.
-      const has = body.trim() === '' || unseen.endsWith(`\n\n${body}`);
-      const both = has ? unseen : `${unseen}\n\n${body}`;
+      const has = body.trim() === '' || notShown.endsWith(`\n\n${body}`);
+      const both = has ? notShown : `${notShown}\n\n${body}`;
       this.#summaryChanges(target, () => this.#options.drafts.saveSummary(login, pull, both));
       const refusal: SubmitRefusal = { kind: 'summaryUnseen' };
       if (!this.#options.listening(press.window)) {
@@ -659,8 +693,8 @@ export class Submitter {
           return { kind: 'refused', refusal };
         };
         if ('refusal' in planned) return refuse(planRefusal(planned));
-        const more = await this.#unseen(target, turn, review.pending, press.shown);
-        if (more) return refuse(more);
+        const stops = await this.#unseen(target, turn, review.pending, press.shown);
+        if (stops) return refuse(stops);
         // Nothing in it is news.
         const says = body.trim() !== '' || review.pending !== undefined;
         if (event === 'APPROVE' && !says && (await this.#gave(target, at))) {
@@ -860,7 +894,7 @@ export class Submitter {
       case 'submitted':
         return { kind: 'approved' };
       case 'refused':
-        return notApproved(approvalRefusal(outcome.refusal));
+        return stoppedBy(outcome.refusal);
       case 'lost':
         return target
           ? this.settled(target.login, target.pull)
@@ -933,8 +967,9 @@ export class Submitter {
 
   /**
    * Why submitting `pending` can't go in `turn`, if it can't: it holds a comment now that was
-   * neither `shown` nor written here since, so your pending review and the threads are read again
-   * for the reader to see it; or Lo couldn't read which it holds.
+   * neither listed as it was `shown` nor written here since, so your pending review and the threads
+   * are read again for the reader to see it; or Lo couldn't read which it holds, or can't show one
+   * that GitHub left out.
    */
   async #unseen(
     { login, pull }: Target,
@@ -944,7 +979,7 @@ export class Submitter {
   ): Promise<SubmitRefusal | undefined> {
     if (!pending) return undefined;
     const poller = await this.#options.poller(login);
-    let held: readonly string[];
+    let held: PendingComments;
     try {
       const read = (client: GithubClient) => pendingComments(client, pending.id);
       held = await poller.readOnce(read, undefined, 'foreground');
@@ -952,14 +987,17 @@ export class Submitter {
       this.#options.log(`reading what your pending review holds: ${describe(error)}`);
       return this.#stopped ? QUITTING : { kind: 'pendingUnknown' };
     }
-    if (unshown(held, shown, added) === 0) return undefined;
+    const { ids, missing } = held;
+    const missed = unseen(ids, shown, added);
+    if (missed === 0 && missing === 0) return undefined;
+    const threads = poller.cachedRead(pull, REVIEW_THREADS)?.value;
     poller.readAfresh(pull, PENDING_REVIEW);
     poller.readAfresh(pull, REVIEW_THREADS);
     const { id, commit } = pending;
-    return {
-      kind: 'pendingUnseen',
-      review: { id, commit: commit ?? null, comments: held.length },
-    };
+    const review = { id, commit: commit ?? null, comments: ids.length + missing };
+    return missing > 0 || isLeftOut(ids, shown, added, threads)
+      ? { kind: 'pendingUnread', review }
+      : { kind: 'pendingUnseen', review, unseen: missed };
   }
 
   /**

@@ -86,9 +86,15 @@ const diffSide = z.enum(['LEFT', 'RIGHT']);
 export const BODY_LIMIT = 262_144;
 
 /**
+ * One send of a comment, as the window that sent it names it, or main, for one it found on its way
+ * as Lo started: what tells the comment GitHub made of it from any other.
+ */
+const sendId = z.uuid();
+
+/**
  * A comment in a review thread, as `@lo/review`'s `ThreadComment` has it, with `null` for what
  * GitHub didn't give, and its author's kind of account (`__typename`), which says whether it has an
- * avatar of its own.
+ * avatar of its own. One sent from Lo since it started says which send made it, as `sent`.
  */
 export const threadComment = z.strictObject({
   id: nodeId,
@@ -102,6 +108,7 @@ export const threadComment = z.strictObject({
   viewerCanUpdate: z.boolean(),
   viewerCanDelete: z.boolean(),
   review: nodeId.nullable(),
+  sent: sendId.optional(),
 });
 export type ThreadCommentRow = z.output<typeof threadComment>;
 
@@ -181,8 +188,15 @@ export const pendingReview = z.discriminatedUnion('kind', [
 ]);
 export type PendingReviewRow = z.output<typeof pendingReview>;
 
-/** Your pending review on a view's pull request, sent each time it changes. */
-export const reviewView = z.strictObject({ id: tabId, review: pendingReview });
+/**
+ * Your pending review on a view's pull request, sent each time it changes, with the sends it was
+ * read after, newest last: it counts what they added.
+ */
+export const reviewView = z.strictObject({
+  id: tabId,
+  review: pendingReview,
+  sent: z.array(sendId).optional(),
+});
 export type ReviewView = z.output<typeof reviewView>;
 
 /**
@@ -348,10 +362,10 @@ export type Sending = z.output<typeof sending>;
 /**
  * A comment box's draft: where it is, its text, when it was last saved, whether it was saved before
  * Lo started, and how sending it stands, with the text sent while it may be on GitHub, and when, by
- * GitHub's clock, once Lo knows how far it is from this computer's. An
- * edit's has `base`, the comment's text on GitHub when the edit started. One written on an
- * overview's code block has `home`, the block. One on the diff's old side has `old`, what its lines
- * are numbered in.
+ * GitHub's clock, once Lo knows how far it is from this computer's. A comment's on its way, or
+ * looked for, has `send`, which names that send. An edit's has `base`, the comment's text on GitHub
+ * when the edit started. One written on an overview's code block has `home`, the block. One on the
+ * diff's old side has `old`, what its lines are numbered in.
  */
 export const draftRow = z.strictObject({
   place: draftPlace,
@@ -361,6 +375,7 @@ export const draftRow = z.strictObject({
   sending: sending.nullable(),
   sent: z.string().max(BODY_LIMIT).nullable(),
   sentAt: z.number().int().nonnegative().nullable(),
+  send: sendId.optional(),
   base: z.string().max(BODY_LIMIT).nullable(),
   home: draftHome.nullable(),
   old: oldSide.optional(),
@@ -372,8 +387,9 @@ const moves = z.number().int().nonnegative().optional();
 
 /**
  * The drafts of a view's account on its pull request, sent each time they change, with those that
- * just moved, `from` a place `to` another: where their lines are now that the diff starts elsewhere,
- * or after the draft another name of the repository has at `from`. A box open on one goes with it.
+ * just moved, `from` a place `to` another: to a newer push, where their lines are now that the diff
+ * starts elsewhere, or after the draft another name of the repository has at `from`. Its box goes
+ * with it, open or not, with all it holds.
  * `moves` counts the drafts that had gone to another place by then, since Lo started, for a send to
  * say what the window had heard of.
  */
@@ -747,8 +763,9 @@ export const contract = defineContract('comments', {
      * as the draft until GitHub takes it. One write to a pull request goes at a time: this one waits
      * for the last one's answer. Never sent again by itself. `moves` is what the view's drafts last
      * said: one whose draft has gone from `place` since is sent from where it is. `on` is what numbers
-     * its lines on the old side, as `draft` has it. This and the other writes below are refused as
-     * `account`, and nothing is sent, once the view acts as another account than `as`.
+     * its lines on the old side, as `draft` has it. `send` names this send, for the comment GitHub
+     * makes of it to be told by. This and the other writes below are refused as `account`, and nothing
+     * is sent, once the view acts as another account than `as`.
      */
     send: {
       input: z.strictObject({
@@ -759,6 +776,7 @@ export const contract = defineContract('comments', {
         how: z.enum(['review', 'now']),
         moves,
         on: numbered.optional(),
+        send: sendId,
       }),
       reply: reply<SendOutcome>(),
     },

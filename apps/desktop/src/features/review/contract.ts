@@ -27,6 +27,13 @@ export type ReviewEventRow = z.output<typeof reviewEvent>;
 export const submitting = z.enum(['sending', 'checking', 'notSubmitted', 'unknown']);
 export type Submitting = z.output<typeof submitting>;
 
+/** Your pending review as GitHub has it now, for the dialog that comes back to show. */
+const heldReview = z.strictObject({
+  id: z.string().min(1).max(256),
+  commit: oid.nullable(),
+  comments: z.number().int().nonnegative(),
+});
+
 /**
  * Why a review wasn't submitted:
  *
@@ -34,8 +41,10 @@ export type Submitting = z.output<typeof submitting>;
  *   longer has it), so it can only go as a comment from the one on screen;
  * - `nothingToSubmit`: a comment or a request for changes with no summary and no pending comment;
  * - `pendingUnknown`: Lo couldn't tell whether you have a pending review, or what it holds;
- * - `pendingUnseen`: your pending review, as GitHub has it, `review`, holds comments the dialog
- *   hadn't shown and that weren't written here since, as ones written on github.com;
+ * - `pendingUnseen`: your pending review, as GitHub has it, `review`, holds `unseen` comments the
+ *   dialog hadn't listed and that weren't written here since, as ones written on github.com;
+ * - `pendingUnread`: `review` holds a comment GitHub leaves out of what it gives Lo, so Lo can't
+ *   list all that would go: until it gives them all, only github.com can submit it;
  * - `summaryUnseen`: Lo keeps a summary the dialog hadn't got yet as it was pressed;
  * - `ownPullRequest`: you opened it, and GitHub takes only comments from its author;
  * - `approved`: it would approve again, saying nothing more, what GitHub just took your approval of;
@@ -56,12 +65,10 @@ export const submitRefusal = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('pendingUnknown') }),
   z.strictObject({
     kind: z.literal('pendingUnseen'),
-    review: z.strictObject({
-      id: z.string().min(1).max(256),
-      commit: oid.nullable(),
-      comments: z.number().int().nonnegative(),
-    }),
+    review: heldReview,
+    unseen: z.number().int().positive(),
   }),
+  z.strictObject({ kind: z.literal('pendingUnread'), review: heldReview }),
   z.strictObject({ kind: z.literal('summaryUnseen') }),
   z.strictObject({ kind: z.literal('ownPullRequest') }),
   z.strictObject({ kind: z.literal('approved') }),
@@ -107,8 +114,9 @@ export const submission = z.strictObject({
 export type Submission = z.output<typeof submission>;
 
 /**
- * The comments of your pending review a dialog showed as going with a review: how many, and the
- * node IDs of those it listed, fewer than it counted while the threads aren't all read.
+ * The comments of your pending review the reader was shown as going with a review: how many, and the
+ * node IDs of those listed, fewer than were counted while the threads aren't all read. One counted
+ * and not listed isn't seen.
  */
 export const shownComments = z.strictObject({
   count: z.number().int().nonnegative(),
@@ -140,10 +148,17 @@ export const CATCHES_UP = 30_000;
 /** Why a review waits for another press: Lo keeps a summary the dialog hadn't got yet. */
 export const SUMMARY_UNSEEN = 'You have a draft summary you haven’t seen';
 
-/** Why a review waits for another press: your pending review holds more than was on screen. */
-export function holdsNow(comments: number): string {
-  return `Your pending review has ${comments} ${comments === 1 ? 'comment' : 'comments'} now`;
+/** Why a review waits for another press: your pending review holds `unseen` that weren't listed. */
+export function holdsUnseen(unseen: number): string {
+  const comments = unseen === 1 ? 'comment' : 'comments';
+  return `Your pending review has ${unseen} ${comments} you haven’t seen`;
 }
+
+/** Why a review can't go from here: GitHub leaves out a comment that would go with it. */
+export const CANT_READ = 'Couldn’t read every comment in your pending review';
+
+/** What the button says that opens the pull request on github.com, where that review can go. */
+export const SUBMIT_THERE = 'Submit it on GitHub';
 
 /**
  * What main keeps for the submit dialog on a view: the account it's from (`login`); the `summary`
@@ -177,6 +192,7 @@ export function refusedAtOnce(refusal: SubmitRefusal): boolean {
     case 'nothingToSubmit':
     case 'pendingUnknown':
     case 'pendingUnseen':
+    case 'pendingUnread':
     case 'ownPullRequest':
     case 'approved':
     case 'paused':

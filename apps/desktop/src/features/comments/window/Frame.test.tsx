@@ -21,13 +21,12 @@ const said = vi.hoisted(() => ({
   accounts: 1,
   login: 'tess-okafor',
   pending: false,
-  threads: 'between' as 'beside' | 'between',
   newStart: undefined as string | undefined,
 }));
 vi.mock('../../accounts/window/shared.ts', () => ({
   useAccounts: () => Array.from({ length: said.accounts }, (_, at) => ({ login: `account-${at}` })),
 }));
-vi.mock('./mode.ts', () => ({ threadsMode: () => said.threads }));
+vi.mock('./mode.ts', () => ({ threadsMode: () => 'between' }));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   pullOf: () => ({ acting: { kind: 'account', login: said.login }, connection: { kind: 'live' } }),
@@ -80,7 +79,6 @@ afterEach(() => {
   said.accounts = 1;
   said.login = 'tess-okafor';
   said.pending = false;
-  said.threads = 'between';
   said.newStart = undefined;
 });
 
@@ -165,11 +163,8 @@ const ON_LINE: DraftPlaceRow = {
   lines: { start: null, end: { side: 'RIGHT', number: 5 } },
 };
 
-/**
- * What the head row of the card the comment of a box at `place` is drawn as while it's sent says:
- * its words, before the room its card's buttons will take. Beside lines, it's a popover's head.
- */
-async function sentHead(place: DraftPlaceRow): Promise<string | undefined> {
+/** What a box at `place` draws in its own place while its text, "On its way", is sent. */
+function sentAs(place: DraftPlaceRow): string {
   const box = new Box('v10', place, 'now', 'On its way');
   const parts = {
     head: part(),
@@ -182,28 +177,17 @@ async function sentHead(place: DraftPlaceRow): Promise<string | undefined> {
   };
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the frame reads none of it here.
   const frame = frameOf(box)(parts, {} as Composer);
-  box.set({ busy: true });
-  await vi.waitFor(() => expect(parts.sent.textContent).toContain('1 comment'));
-  const head = parts.sent.querySelector('.border-b');
-  expect(head?.hasAttribute('data-pop-head')).toBe(said.threads === 'beside');
-  const row = head?.firstElementChild?.textContent;
+  flushSync(() => box.set({ busy: true }));
+  const text = parts.sent.textContent;
   frame.destroy();
-  return row;
+  return text;
 }
 
-test('a new thread’s sent comment says what it’s on in its head row, where its card will', async () => {
-  const lines: DraftPlaceRow = {
-    kind: 'thread',
-    commit: 'a'.repeat(40),
-    path: 'src/backoff.ts',
-    lines: { start: { side: 'RIGHT', number: 3 }, end: { side: 'RIGHT', number: 5 } },
-  };
-  // Between lines, a card says its lines where it's on more than one.
-  expect(await sentHead(lines)).toBe('UnresolvedLines 3–51 comment');
-  expect(await sentHead(ON_LINE)).toBe('Unresolved1 comment');
-  // Beside them, its popover's head always says them.
-  said.threads = 'beside';
-  expect(await sentHead(ON_LINE)).toBe('UnresolvedLine 51 comment');
+test('an edit is its comment’s card while it’s saved, and a comment is drawn in its thread, not here', () => {
+  const edit = sentAs({ kind: 'edit', thread: 'T1', comment: 'C1' });
+  expect(edit).toBe('tess-okafor (you)Saving…On its way');
+  expect(sentAs(ON_LINE)).toBe('');
+  expect(sentAs({ kind: 'reply', thread: 'T1' })).toBe('');
 });
 
 /**

@@ -60,7 +60,7 @@ import {
 } from './panels.ts';
 import { PullRequestTab } from './PullRequestTab.tsx';
 import { refresh, refreshable, refreshingStore } from './refresh.ts';
-import { activeTab, kinds, middleShown, viewsShown } from './shared.ts';
+import { activeTab, kinds, middleShown, openOnGithub, viewsShown } from './shared.ts';
 import { pullsStore, showFiles, showLocal, showPull, showTabs, tabsStore } from './store.ts';
 
 declare global {
@@ -223,15 +223,9 @@ async function copyLink(): Promise<void> {
 }
 
 /** Opens the pull request on screen on GitHub, and says so if that failed. */
-async function openOnGithub(): Promise<void> {
+async function openThere(): Promise<void> {
   const url = linkOnScreen();
-  if (url === '') return;
-  try {
-    await main().openExternal({ url });
-  } catch (error) {
-    console.error("Lo couldn't open the pull request on GitHub:", error);
-    fail('Couldn’t open GitHub’s page', saidBy(error));
-  }
+  if (url !== '') await openOnGithub(url);
 }
 
 /** The banner row's button `kind`, "+1" or Dismiss, on the banner the tab on screen shows. */
@@ -352,7 +346,7 @@ export default {
     },
     nextView: { run: () => stepMiddle(1), enabled: middleSteps },
     previousView: { run: () => stepMiddle(-1), enabled: middleSteps },
-    openOnGithub: { run: openOnGithub, enabled: linkable },
+    openOnGithub: { run: openThere, enabled: linkable },
     copyLink: { run: copyLink, enabled: linkable },
     refresh: { run: refresh, enabled: refreshable },
     showLocalCopy: { run: showLocalCopy, enabled: localShowable },
@@ -380,6 +374,10 @@ export default {
       run: (target) => closeTab(target.kind === 'tab' ? target.tab : undefined),
       enabled: closable,
       listed: notRecent,
+    },
+    reopen: {
+      run: () => main().reopen(),
+      enabled: () => tabsStore.getState().closed ?? 'No closed tabs',
     },
   }),
   views: [

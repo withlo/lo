@@ -1694,7 +1694,9 @@ export class Merging {
         const moved = head !== undefined && head !== plan.head;
         sent.own = {
           kind: 'refused',
-          refusal: moved ? newerPush(plan.head, head) : own('notApproved', answer.why),
+          refusal: moved
+            ? newerPush(plan.head, head)
+            : own(answer.onGithub ? 'pendingUnread' : 'notApproved', answer.why),
         };
         break;
       }
