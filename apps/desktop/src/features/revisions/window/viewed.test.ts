@@ -261,7 +261,7 @@ function tooMany(path: string, ms: number): boolean {
 
 describe('e once more after a run of them marked the last file', () => {
   it('is one too many for a second, on that file alone, while it shows as viewed', () => {
-    onTestFinished(() => vi.restoreAllMocks());
+    onTestFinished(() => void vi.restoreAllMocks());
     pressed('src/b.ts', 5000);
     pressed('src/a.ts', 5900, true);
     expect(tooMany('src/a.ts', 6899)).toBe(true);
@@ -273,7 +273,7 @@ describe('e once more after a run of them marked the last file', () => {
   });
 
   it('is never one too many where the last mark wasn’t one of a run, as of a pull request’s only file', () => {
-    onTestFinished(() => vi.restoreAllMocks());
+    onTestFinished(() => void vi.restoreAllMocks());
     pressed('src/a.ts', 5000, true);
     expect(tooMany('src/a.ts', 5100)).toBe(false);
     pressed('src/b.ts', 6000, true);
