@@ -31,7 +31,7 @@ import { plainTarget, type Entry as HistoryEntry } from '@lo/ui/commands';
 
 import { menuStale } from '../../../window/commands/bar.ts';
 import { openMenu } from '../../../window/commands/menus.tsx';
-import { refuse } from '../../../window/commands/notices.tsx';
+import { announce, refuse } from '../../../window/commands/notices.tsx';
 import { focusAgain, inCodeOf, registry, setMiddle } from '../../../window/commands/registry.ts';
 import { findKey } from '../../find/window/shared.ts';
 import {
@@ -53,6 +53,7 @@ import { followFile } from '../../tree/window/shared.ts';
 import type { Start } from '../contract.ts';
 import { type Nearby, nearby } from './carried.ts';
 import { hintsShown, restedIn } from './code.ts';
+import { copiedWithout, NOT_LOADED } from './copied.ts';
 import { explainer, marksOf, onExplained, sameMarks } from './explained.ts';
 import { diffFileOf, drawnFrom, headerOf, skipOf, startWith } from './files.ts';
 import type { Entry, Loader, Moved, Ready, Shown, Sink } from './loader.ts';
@@ -719,6 +720,10 @@ export function draw(options: DrawOptions): Drawing {
         asked.add(id);
         // Held, the next view loads it.
         if (!heldNow) loader.load(id);
+      },
+      copied: (without, none) => {
+        if (none) refuse(NOT_LOADED);
+        else announce(copiedWithout(without));
       },
       menu: (target, x, y) => {
         openMenu(target, { x, y });

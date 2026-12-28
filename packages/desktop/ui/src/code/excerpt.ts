@@ -85,7 +85,6 @@ import { type FileTokens, highlighting, lineStarts, tokensChanged } from './high
 import {
   addCodeEditor,
   clearVim,
-  endSelection,
   handlingKey,
   installVim,
   onVimMode,
@@ -1201,8 +1200,6 @@ class Excerpt implements ExcerptView {
             );
       this.#boxSpans.set(box, { from: Math.min(span?.from ?? line, line), to: line });
     }
-    // The lines `v` selected are the box's now.
-    if (focus) endSelection(this.#view);
     this.#drawBlocks();
     this.#show(line, box.dom);
     if (focus) box.focus();

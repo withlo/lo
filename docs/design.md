@@ -688,6 +688,14 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   Collapsed code opens only when you ask: a line at the top of the screen that a new push or the
   local copy's diff would collapse stays drawn, that line alone. Selecting from or to collapsed code
   takes all its lines.
+- **Selecting and copying.** One selection shows at a time, in the code or the comment box used
+  last, so it's clear what `⌘C` takes: it ends as you go to the diff's other side, another code
+  block or a comment box, or select text in a thread. Find, the command palette and menus leave it.
+  Only code is selected and copied, collapsed lines too, never what's between it, as a file's header
+  or a thread. Where some of the lines aren't loaded, as those GitHub's diff leaves out or a large
+  file's, the copy goes without them and the status bar says how many: "Copied without 20 lines that
+  aren't loaded". `yy` does the same. With nothing selected, `⌘C` copies the cursor's line, or on a
+  file's header its path.
 - **On a file's header.** The cursor there is a dot at the header's left end, and a ring around the
   header too once a key has moved it there.
 - **Jumps.** A jump lands where what it goes to can be read. A file's header goes to the top of the

@@ -8,7 +8,7 @@ import type { HeaderTarget, LineTarget, NoteTarget, Place, Span, Target } from '
 import { handlers } from '@lo/ui/commands';
 import { createElement } from 'react';
 
-import { announce, fail } from '../../../window/commands/notices.tsx';
+import { announce, fail, refuse } from '../../../window/commands/notices.tsx';
 import type { WindowFeature } from '../../../window/features.ts';
 import { client } from '../../../window/ipc.ts';
 import { registry } from '../../../window/commands/registry.ts';
@@ -32,6 +32,7 @@ import keys from '../keys.ts';
 import { layout, whitespace } from '../settings.ts';
 import { Diff } from './Diff.tsx';
 import { nearby } from './carried.ts';
+import { copiedWithout, NOT_LOADED } from './copied.ts';
 import { spotOf } from './drawing.ts';
 import { drawnElsewhere, linesElsewhere } from './elsewhere.ts';
 import { followLayout, setLayout, shownLayout } from './layout.ts';
@@ -315,12 +316,15 @@ const copyCode = inCode<LineTarget>(
     await copy(lines.join('\n'), LINES);
   },
   async ({ view }, target, count) => {
-    await copy(
-      spansOf(target, count)
-        .flatMap((span) => view.lines(span))
-        .join('\n'),
-      LINES,
-    );
+    const { lines, without } = view.loaded(spansOf(target, count));
+    const files = target.unloaded ?? 0;
+    const some = without + files > 0;
+    if (lines.length === 0 && some) {
+      refuse(NOT_LOADED);
+      return;
+    }
+    const done = some ? copiedWithout({ lines: without, files }) : LINES.done;
+    await copy(lines.join('\n'), { ...LINES, done });
   },
 );
 

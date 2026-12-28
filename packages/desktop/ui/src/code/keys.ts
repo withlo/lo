@@ -16,7 +16,13 @@
 // - A search that finds nothing waits for a diff's files still on their way (`search.ts`).
 // - Each editor says its mode while it has focus, for the status bar (`mode.ts`).
 
-import { Annotation, Compartment, EditorState, type Extension } from '@codemirror/state';
+import {
+  Annotation,
+  Compartment,
+  EditorState,
+  type Extension,
+  findClusterBreak,
+} from '@codemirror/state';
 import { EditorView, ViewPlugin } from '@codemirror/view';
 import { CodeMirror, type CodeMirrorV, getCM, vim, Vim } from '@replit/codemirror-vim';
 
@@ -547,18 +553,24 @@ export function idle(view: EditorView): boolean {
 }
 
 /**
- * Ends the selection of lines in `view`, where there's one: Vim's visual mode, as `Esc` there
- * does, or, with Vim keys off, a selection over more than one line, which the caret takes the end
- * of.
+ * Ends the selection in `view`, where there's one, wherever focus is, and scrolls nothing. The caret
+ * goes to its end, on the last line it covers. In Vim's visual mode it goes where `Esc` puts it, and
+ * Vim, which follows the caret, is in normal mode again.
  */
 export function endSelection(view: EditorView): void {
-  if (vimMode(view) !== 'visual') return;
-  if (vimOn()) {
-    passToVim(view, ['<Esc>']);
+  const { selection, doc } = view.state;
+  const state = vimOf(view);
+  if (state?.visualMode) {
+    clearVim(view);
+    // By whole lines the selection goes past the column Vim keeps.
+    const { from, text } = doc.lineAt(selection.main.head);
+    const last = findClusterBreak(text, text.length, false);
+    view.dispatch({ selection: { anchor: from + Math.min(state.sel.head.ch, last) } });
     return;
   }
-  const line = view.state.doc.line(selectedLines(view).head);
-  const { head } = view.state.selection.main;
+  if (selection.ranges.every(({ empty }) => empty)) return;
+  const line = doc.line(selectedLines(view).head);
+  const { head } = selection.main;
   view.dispatch({ selection: { anchor: Math.max(line.from, Math.min(head, line.to)) } });
 }
 

@@ -1073,8 +1073,10 @@ export interface DiffView extends KeySource {
    * file or one waited on.
    */
   foldOf(id: string): FileFold | undefined;
-  /** The text of a span's lines, as `yy` copies them. */
+  /** The text of a span's lines, blank where GitHub's diff leaves one out. */
   lines(span: Span): readonly string[];
+  /** The text of `spans`' lines, as `yy` copies them, and how many that's without (`Unloaded`). */
+  loaded(spans: readonly Span[]): { readonly lines: readonly string[]; readonly without: number };
   /**
    * Opens a comment box with `draft` in it, under a line, the last line of a span, or a file's
    * header, for a comment on the file, or in a thread, right after it, with `frame` drawn around
@@ -1154,6 +1156,14 @@ export interface DiffView extends KeySource {
   readonly probe: Probe;
 }
 
+/** How much of the lines selected in a diff isn't loaded, so a copy of them is without it. */
+export interface Unloaded {
+  /** Lines GitHub's diff leaves out, in files that have the rest of theirs. */
+  readonly lines: number;
+  /** Files that have none of theirs. */
+  readonly files: number;
+}
+
 /** What a diff view tells its caller. */
 export interface DiffEvents {
   /** The cursor moved, in a side or inline: for the status bar. */
@@ -1194,6 +1204,11 @@ export interface DiffEvents {
   jumped(from: Spot, to: Spot): void;
   /** `za` on a file kept out: load its lines, then `setLines`, or `loadFailed`. */
   load(file: string): void;
+  /**
+   * `⌘C` took lines selected in the code, without those that aren't loaded: how much that is. Where
+   * `none` of them is, it took nothing, and what was copied before stays.
+   */
+  copied?(without: Unloaded, none: boolean): void;
   /** A right-click: the registry's menu for what was clicked. */
   menu(target: Target, x: number, y: number): void;
   /** A key that searches, pressed in the code with Vim keys off. */

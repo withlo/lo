@@ -81,6 +81,7 @@ export type {
   ThreadContent,
   ThreadMark,
   ThreadView,
+  Unloaded,
   ThreadsMode,
   Viewport,
   VimKey,

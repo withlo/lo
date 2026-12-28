@@ -44,7 +44,6 @@ import type {
 import { bubbleOf, rangeTone, Tones } from './bubbles.ts';
 import { CommentBox } from './comments.ts';
 import type { HeaderThreads } from './decorations.ts';
-import { endSelection } from './keys.ts';
 import { besideMarker, type LaneBubble } from './lanes.ts';
 import type { Popover, PopHost, PopLines, PopRoom } from './popover.ts';
 import {
@@ -1460,8 +1459,6 @@ export class Beside {
       sent: false,
     };
     this.#box = popBox;
-    // The lines `v` selected are the box's now, where the reader opened it.
-    if (focus && !kept) endSelection(host.viewOf(host.activePane()));
     // Its line stays shown while the box is open, as a thread's does: one that's folded away, as
     // a draft's can be, comes out of its fold, the line staying where it is.
     host.showLine(place);
