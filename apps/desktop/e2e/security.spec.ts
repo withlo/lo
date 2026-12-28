@@ -958,7 +958,7 @@ onGithub(
           addresses.map((address) => postImage('nobody', address)),
         ),
       );
-      // Far more than it takes, which a computer without a graphics card can't say: it only goes on.
+      // Far more than it takes: this catches a file that hangs the window, and measures none.
       expect.soft(took, `${name}: how long going through it took, in ms`).toBeLessThan(5_000);
     }
   },
