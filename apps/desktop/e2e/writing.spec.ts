@@ -461,7 +461,7 @@ test.describe('a comment GitHub has made, its answer yet to come', () => {
     const tab = await open(page);
     const drafts = async () =>
       JSON.stringify(
-        await page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab),
+        await page.evaluate((id) => window.lo.invoke('comments.currentDrafts', { id }), tab),
       );
     await onLineTwo(page);
     await page.keyboard.press('c');
@@ -655,7 +655,7 @@ test.describe('when the connection drops once a comment has gone', () => {
       .poll(
         async () =>
           JSON.stringify(
-            await page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab),
+            await page.evaluate((id) => window.lo.invoke('comments.currentDrafts', { id }), tab),
           ),
         { timeout: 20_000 },
       )
@@ -958,7 +958,7 @@ test.describe('between lines', () => {
     await expect
       .poll(async () =>
         JSON.stringify(
-          await page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab),
+          await page.evaluate((id) => window.lo.invoke('comments.currentDrafts', { id }), tab),
         ),
       )
       .toContain('Kept for later.');
@@ -986,7 +986,10 @@ test.describe('between lines', () => {
       await expect
         .poll(async () =>
           JSON.stringify(
-            await again.page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab),
+            await again.page.evaluate(
+              (id) => window.lo.invoke('comments.currentDrafts', { id }),
+              tab,
+            ),
           ),
         )
         .toMatch(/"text":"Kept for later\.".*"sending":null/);
