@@ -119,7 +119,8 @@ syntax-aware diff. A small bridge turns tree-sitter's output into CodeMirror hig
   the syntax index's store. It starts git and language servers as child processes and speaks the
   protocol with the servers itself.
 - **Window.** It draws the interface in a sandbox with no access to Node or the file system. It asks
-  the main process for data through a small, typed set of messages, and it never sees a token.
+  the main process for data through a small, typed set of messages, and it never sees a token. When
+  it crashes, the main process loads it again ("A window that stops", section 13).
 - **Background process.** Parsing and highlighting, the syntax index, diffs and moved-code
   detection, and Markdown and artifact parsing run in one background process, each job with a time
   limit. The main process measures its memory while it works, and restarts it when that passes a
@@ -317,10 +318,11 @@ and the whole-file view.
   details and checks, then what its view on screen shows, then the rest of what the tab shows, its
   stack included; a merge queue's tab reads its queue, and a glossary's tab its repo's definitions.
   A push it finds goes on screen at the reader's file and line, unless a comment box is open or
-  they've done anything since: then it waits in its banner. A base branch that changed so the diff
-  starts elsewhere is offered the same way: "The base branch changed", with "Show latest". Its
-  requests wait for the rate limit as polls do, and the tab's mark in the strip turns until they're
-  in, and for 400 ms at least, so a quick answer still shows it.
+  they've done anything since: then it waits in its banner. With the merge panel open on a revision
+  that isn't the newest, it shows the newest, as the panel's "Show r5" does. A base branch that
+  changed so the diff starts elsewhere is offered the same way: "The base branch changed", with
+  "Show latest". Its requests wait for the rate limit as polls do, and the tab's mark in the strip
+  turns until they're in, and for 400 ms at least, so a quick answer still shows it.
 
 ### The local copy
 
@@ -1490,8 +1492,16 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   auto-merge waits for. So a merge is `m ⌘⏎`, or two clicks in one place. The button stays where it
   is as facts come in, and the panel only grows downward. It's busy only while Lo is reading
   something, and dimmed it says why, and what to do about it: "Showing r3. r5 is newest", with "Show
-  r5", which loads it as the tab's banner does, and the button then merges it. A press closes the
-  panel once the merge is on its way, and the header says how it goes.
+  r5", or `⌘R`, which loads it as the tab's banner does, and the button then merges it. A press
+  closes the panel once the merge is on its way, and the header says how it goes.
+- **Said once.** The panel's title and its button never disagree. While the button checks, or does
+  what was pressed, the title says that and not "Ready to merge", from the same moment. Once a press
+  didn't go, the title is how it ended, "Not merged" or "Couldn't merge", and one box under it says
+  why.
+- **What Lo couldn't read.** Where Lo couldn't find out what else the merge would take, the title is
+  "Couldn't check the stack", one box says why, with "Open on GitHub", and the button is "Try
+  again", so `⌘⏎` reads it again. That sends nothing: once it's read, the merge waits for a press of
+  its own.
 - **Method.** Only the methods the repo allows are offered, and `⇥` and `⇧⇥` step through them. Lo
   remembers the last one GitHub took in each repo. A squash commit's title and message start from
   what GitHub would write, and `e` edits them. Lo sends only text you typed, so an empty field
@@ -1509,11 +1519,10 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   for, and warns when a push before then would merge too, as when the base branch keeps approvals
   through a push. Once you've approved the revision on screen, Lo watches for that push (see "The
   watch" under "Approve and merge"), and the panel says so. It goes only for a PR alone or a GitHub
-  stack's bottom layer: for a stack's upper layers, whose merge would take the layers below, for any
-  layer of a chain, and where Lo doesn't know where the PR sits, Lo refuses and says why. `a` in the
-  panel turns it on too, or off when it's on, and leaves the panel open. If nothing blocks the merge
-  by the time it's sent, GitHub refuses auto-merge, and the panel offers the merge itself in its
-  place.
+  stack's bottom layer: for a stack's upper layers, whose merge would take the layers below, and for
+  any layer of a chain, Lo refuses and says why. `a` in the panel turns it on too, or off when it's
+  on, and leaves the panel open. If nothing blocks the merge by the time it's sent, GitHub refuses
+  auto-merge, and the panel offers the merge itself in its place.
 - **Admin override.** "Bypass rules…" merges past the base branch's rules. It's offered only to an
   account GitHub lets bypass them, for a PR that rules block rather than a draft or conflicts, that
   isn't queued, and that sits alone or as a GitHub stack's bottom layer, as for auto-merge. It has
@@ -1523,13 +1532,14 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   is there, `a` turns nothing on.
 - **Pressed while Lo is still reading.** `⌘⏎`, or a click on the button, is for what the panel shows
   as you make it. Made too early, it's held, with all the panel said, and never lost: the header
-  says "Checking… then merges into main". Once Lo has read the rest, the merge goes if that's all
-  there is to it. If there's more, such as a layer that would move, or another account, branch,
-  revision or method, nothing goes: the header says "Not merged" and why, and the panel waits for
-  another press. After 15 seconds nothing goes either: "Couldn't check it in time." `Esc` in the
-  panel, or its Cancel, takes the press back until it's sent; closing the panel by a click
-  elsewhere, or switching tabs, doesn't, and the panel opened again still can. A PR has one press
-  held at a time, and a merge past the rules is never held.
+  says "Checking… then merges into main". What it waits for is then read ahead of everything nobody
+  waits on. Once Lo has read the rest, the merge goes if that's all there is to it. If there's more,
+  such as a layer that would move, or another account, branch, revision or method, nothing goes: the
+  header says "Not merged" and why, and the panel waits for another press. After 15 seconds nothing
+  goes either: "Couldn't check it in time." `Esc` in the panel, or its Cancel, takes the press back
+  until it's sent; closing the panel by a click elsewhere, or switching tabs, doesn't, and the panel
+  opened again still can. A PR has one press held at a time, and a merge past the rules is never
+  held.
 - **Whose commits it takes.** GitHub can take seconds to say which other PRs hold a commit, so the
   panel and its button don't wait for that, and only the press does, held the same way. What Lo knew
   before a push, to the PR or to a layer below that merges with it, says nothing of the new commits,
@@ -1940,6 +1950,25 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   it.
 - **PR state changes.** When a PR is closed, merged or reopened while it's open in Lo, the tab
   updates and the actions change to match.
+
+### A window that stops
+
+Your tabs, your place in each, your drafts and everything you sent are the main process's, so they
+outlive the window.
+
+- **It crashes.** It's back by itself, with the same tabs, view and line, and every draft in its
+  box. A line says so: "Lo’s window crashed and reloaded". What you sent before it went, such as a
+  comment or a merge, goes to GitHub all the same, once. A review or merge that then doesn't go is
+  said once in the window that's back.
+- **It hangs.** Lo asks whether to reload it, in the system's own dialog, and takes the question
+  back if it answers. It never reloads it by itself, since it may only be slow.
+- **It stops again on the same PR within a minute.** That PR comes back without its posts' pictures
+  and videos, each a link instead, and a banner says so, with "Show pictures". After a third time,
+  the tab says why it isn't drawn, with "Try again". Other tabs are as they were.
+- **It keeps crashing.** From the fourth time in a row, Lo asks before it loads the window again.
+
+What's lost is what the window alone had: the last second of typing, a term being edited, and a
+merge message being written.
 
 ### The local copy
 

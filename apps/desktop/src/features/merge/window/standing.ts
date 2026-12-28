@@ -89,8 +89,8 @@ export function shownState(state: MergeState, sent: Sent | undefined): MergeStat
   return sent?.going ? asAsked(state, sent.job) : state;
 }
 
-/** The verdict of a merge write that needs the reader, which the header has room for. */
-function needsVerdict(job: JobView): string {
+/** The verdict of a merge write that needs the reader, for the header and the merge panel's title. */
+export function needsVerdict(job: JobView): string {
   if (job.state.kind === 'notSent') {
     if (job.approval === 'waits') return 'Not approved';
     if (merges(job)) return 'Not merged';

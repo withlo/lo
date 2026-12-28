@@ -16,6 +16,7 @@ import { frontView, type FrontView } from '../contract.ts';
 import { newestOf } from './banners.ts';
 import { main } from './main.ts';
 import { dismissedNewer } from './newer.ts';
+import { refreshTaken } from './refreshes.ts';
 import { viewsShown } from './shared.ts';
 import { activeOf, pullsStore, tabsStore } from './store.ts';
 
@@ -119,13 +120,15 @@ function takesPush(view: string): () => void {
 /**
  * Reads the tab on screen again from GitHub, its mark turning in the strip until that's in, and
  * for `MARKED_MS` at least. A pull request's newest revision takes the place of the one on screen,
- * where the reader is in it, unless they've moved on or are writing (`takesPush`).
+ * where the reader is in it, unless they've moved on or are writing (`takesPush`). Where what's open
+ * over it takes the refresh, as the merge panel may, that's all it does.
  */
 export async function refresh(): Promise<void> {
   const state = tabsStore.getState();
   const tab = activeOf(state);
   const { active } = state;
   if (!tab || active === undefined || refreshable() !== true) return;
+  if (tab.kind === 'pull' && refreshTaken(tab.id)) return;
   if (refreshingStore.getState().ids.has(active)) {
     // Asked again: they're still here.
     if (asked.has(tab.id)) asked.set(tab.id, inputsSoFar());
