@@ -1179,6 +1179,10 @@ to GitHub's octicons: Note (`info`) in `lo-info`, Tip (`lightbulb`) in `lo-succe
 `lo-warning`, and Caution (`octagon-exclamation-point`) in `lo-danger`. The Markdown renderer draws
 them.
 
+**An image that can't be shown** leaves its words in its place, or `image-off` when it has none. In
+a link, as a badge is, they're part of that link; elsewhere, they're one to the image itself. It's
+tried again once the network is back.
+
 **A video plays in its place,** wherever Markdown is drawn, with Lo's own player (`Video`).
 
 - **Its box never changes size:** 16 by 9 over a 32 px bar, as wide as the text up to 853 px, from

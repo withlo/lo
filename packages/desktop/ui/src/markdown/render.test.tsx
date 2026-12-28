@@ -588,6 +588,31 @@ describe('images', () => {
     expect(onFollow).toHaveBeenCalledWith({ kind: 'web', url }, link);
   });
 
+  it('is part of the link it’s in once it fails, by its words or a mark', () => {
+    const onFollow = vi.fn<(target: Followed, from: Element) => void>();
+    const url = 'https://camo.githubusercontent.com/a';
+    const badge = (alt: string) =>
+      paragraph({
+        kind: 'link',
+        target: { kind: 'web', url: 'https://example.com/' },
+        children: [picture(url, alt)],
+      });
+    const page = render(
+      <Markdown tree={tree([badge(''), badge('build')])} images={served} onFollow={onFollow} />,
+    );
+    for (const image of page.querySelectorAll('img')) {
+      act(() => void image.dispatchEvent(new Event('error')));
+    }
+    const links = [...page.querySelectorAll('a')];
+    expect(links.map((link) => link.textContent)).toEqual(['Image', 'build']);
+    expect(links.map((link) => link.querySelector('svg') !== null)).toEqual([true, false]);
+    click(links[0]!);
+    expect(onFollow).toHaveBeenCalledExactlyOnceWith(
+      { kind: 'web', url: 'https://example.com/' },
+      links[0],
+    );
+  });
+
   it('tries one that failed again once the network is back', () => {
     const page = render(
       <Markdown

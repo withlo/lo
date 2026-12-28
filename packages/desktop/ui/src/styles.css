@@ -218,6 +218,11 @@
   background-color: var(--lo-current);
 }
 
+/* As tall as an image of pixels may be. An SVG says how tall it is, and can say anything. */
+@utility max-h-picture {
+  max-height: 16384px;
+}
+
 /* Two lines of text tall at least, or three, in the text's own line height, so what fills it moves
    nothing. */
 @utility min-h-2lh {

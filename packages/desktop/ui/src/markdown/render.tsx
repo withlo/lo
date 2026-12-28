@@ -106,6 +106,8 @@ export interface Rendering<X extends Extension = Plain> {
    * link takes a click, which leaves focus where it was, and the keyboard never reaches it.
    */
   readonly focusable?: boolean | undefined;
+  /** Whether what's drawn is in a link, whose words a link of its own would be part of. */
+  readonly linked?: boolean | undefined;
   /**
    * Which way a paragraph reads. `auto` leaves it to the paragraph's own text, as GitHub does, so
    * a line of Hebrew in English docs reads from the right and the rest from the left. Without it
@@ -733,21 +735,23 @@ function drawInline<X extends Extension>(node: Inline<X>, r: Rendering<X>): Reac
       return <del>{drawInlines(plain.children, r)}</del>;
     case 'inlineCode':
       return <code>{plain.value}</code>;
-    case 'link':
-      return drawLink(plain.target, drawInlines(plain.children, r), r);
+    case 'link': {
+      const inside = drawInlines(plain.children, { ...r, linked: true });
+      const link = drawLink(plain.target, inside, r);
+      // One that can't be followed is only what's in it, whose links are their own.
+      return link === inside ? drawInlines(plain.children, r) : link;
+    }
     case 'image': {
-      // As a link to the image, unless main serves it, and as that link again if it fails.
-      const link = drawLink(
-        { kind: 'web', url: plain.url },
-        plain.alt === '' ? 'Image' : plain.alt,
-        r,
-      );
+      // As a link to the image, unless main serves it, and as that link again if it fails. In a link,
+      // as part of that one.
+      const link = (words: ReactNode) =>
+        r.linked === true ? words : drawLink({ kind: 'web', url: plain.url }, words, r);
       const served = (url: string | undefined) => {
         const src = url === undefined ? undefined : r.image?.(plain, url);
         return src?.startsWith(IMAGE_SCHEME) ? src : undefined;
       };
       const src = served(plain.url);
-      if (src === undefined) return link;
+      if (src === undefined) return link(plain.alt === '' ? 'Image' : plain.alt);
       return (
         <Picture
           key={src}
@@ -757,7 +761,7 @@ function drawInline<X extends Extension>(node: Inline<X>, r: Rendering<X>): Reac
           alt={plain.alt}
           width={size(plain.width)}
           height={size(plain.height)}
-          failed={link}
+          failed={link(plain.alt === '' ? <NoPicture /> : plain.alt)}
         />
       );
     }
@@ -856,7 +860,7 @@ function Picture({ src, dark, light, alt, width, height, failed }: PictureProps)
       height={height}
       loading="lazy"
       decoding="async"
-      className={`inline-block max-w-full align-bottom ${height !== undefined && width === undefined ? '' : 'h-auto'}`.trim()}
+      className={`inline-block max-h-picture max-w-full align-bottom ${height !== undefined && width === undefined ? '' : 'h-auto'}`.trim()}
       onError={() => setBroken(true)}
     />
   );
@@ -867,6 +871,16 @@ function Picture({ src, dark, light, alt, width, height, failed }: PictureProps)
       {light !== undefined && <source media={LIGHT} srcSet={light} />}
       {image}
     </picture>
+  );
+}
+
+/** What stands for an image that failed and has no words of its own. */
+function NoPicture() {
+  return (
+    <>
+      <Icon name="image-off" size={16} className="inline-block align-text-bottom" />
+      <span className="sr-only">Image</span>
+    </>
   );
 }
 
