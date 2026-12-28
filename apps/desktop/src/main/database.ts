@@ -56,7 +56,6 @@ export interface Database {
  * Opens (creating it if needed) the database at `path`, or `:memory:` for one that lives only as
  * long as it's open. It runs in WAL mode, with foreign keys enforced, and defensive, so SQL can't
  * corrupt the file on purpose (no writable schema, no `PRAGMA journal_mode=OFF` and the like).
- * What's deleted is written over, so nothing of an account's stays in the file once it's removed.
  */
 export function openDatabase(path: string): Database {
   const sqlite: typeof NodeSqlite | undefined = process.getBuiltinModule('node:sqlite');
@@ -75,8 +74,6 @@ export function openDatabase(path: string): Database {
   });
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA synchronous = NORMAL');
-  // Off, a deleted row's bytes would stay in the file until another took their room.
-  db.exec('PRAGMA secure_delete = ON');
 
   const statements = new Map<string, StatementSync>();
   const statement = (sql: string): StatementSync => {

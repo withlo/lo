@@ -71,24 +71,16 @@ export class PictureTable implements KeptPictures {
   }
 
   forget(start: string): void {
-    this.#tried('let go of', () => this.#drop(start));
+    this.#tried('let go of', () =>
+      this.#database
+        .prepare('DELETE FROM comments_pictures WHERE substr(name, 1, length(?1)) = ?1')
+        .run(start),
+    );
   }
 
   /** Keeps none, as clearing the cache does. */
   clear(): void {
-    this.#drop('');
-  }
-
-  /**
-   * Lets go of each whose name starts with `start`, one at a time. A picture is written over as it's
-   * deleted, and for all at once that would take as much room again, which a full disk hasn't got.
-   */
-  #drop(start: string): void {
-    const names = this.#database
-      .prepare('SELECT name FROM comments_pictures WHERE substr(name, 1, length(?1)) = ?1')
-      .all(start);
-    const drop = this.#database.prepare('DELETE FROM comments_pictures WHERE name = ?');
-    for (const { name = null } of names) drop.run(name);
+    this.#database.prepare('DELETE FROM comments_pictures').run();
   }
 
   /** Lets go of those used least recently until the rest fit under the cap. */

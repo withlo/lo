@@ -164,7 +164,7 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
 
 - **Database.** A SQLite file holds cached PR data, avatars, images attached to comments and how big
   comments' images are, "last seen" revisions, the account to use per owner, recent PRs, unsent
-  comment text and the repos Lo has offered to trust once. What's deleted from it is written over.
+  comment text and the repos Lo has offered to trust once.
 - **Settings file.** `settings.json` in `~/.config/lo/` holds the settings, among them which repos
   and PRs you trust to run language servers. The window shows that list but can't write it: only the
   main process does. It adds an entry only once its own dialog says "Trust", and the window can ask
