@@ -1547,6 +1547,24 @@ function nextAt(view: string, place: DraftPlaceRow): DraftPlaceRow {
   return next;
 }
 
+/**
+ * Which comment at `place` box `box`, on its way there, is: the first that no other box is, but the
+ * timeline's own while it's empty and out of use.
+ */
+function freeAt(box: Box, place: DraftPlaceRow): DraftPlaceRow {
+  if (place.kind === 'edit') return place;
+  const own = boxesOf(box.view);
+  const taken = (at: DraftPlaceRow) => {
+    const other = own.get(placeKey(at));
+    if (!other || other === box) return false;
+    if (other.state.text.trim() !== '' || other.state.focused || going(other)) return true;
+    return other.composer !== undefined && other.drawnIn !== 'timeline';
+  };
+  let next: DraftPlaceRow = place;
+  for (let nth = 1; taken(next); nth++) next = { ...place, nth };
+  return next;
+}
+
 /** What's said when a comment sent to post at once went into your pending review instead. */
 const JOINED = 'Added to pending review';
 
@@ -2306,6 +2324,11 @@ interface Placing {
   readonly settled: DraftHomeRow;
   /** What its head said there. */
   readonly where: BoxWhere | undefined;
+  /**
+   * Whether it's only opened, on lines Lo takes to be its own until it knows. Its comment was never
+   * anywhere to go back to, so where there's a draft already, it's another comment there.
+   */
+  readonly opened: boolean;
   done: Promise<void>;
 }
 
@@ -2356,27 +2379,24 @@ function placeLater(relining: BlockRelining, at: BlockSpan): void {
   const before = placings.get(box);
   const settled = before?.settled ?? relining.home;
   const where = before ? before.where : box.state.where;
+  const opened = before?.opened ?? false;
   const lines: DraftHomeRow = { ...relining.home, at };
   if (!composer.move(blockAt(writing, lines))) return;
   box.home = { kind: 'block', block: lines };
   box.set({ where: blockLinesWhere(lines) });
-  settleLater({ ...relining, home: lines }, settled, where);
+  settleLater({ ...relining, home: lines }, { settled, where, opened });
 }
 
 /**
  * Places the comment of the box in `relining`, on its block's lines already, once Lo knows where it
- * goes on them, as {@link placeLater} says: `settled` is the home it goes back to if it can't go
- * there, and `where` what its head said there.
+ * goes on them, as {@link placeLater} says, with `from` where it was.
  */
-function settleLater(
-  relining: BlockRelining,
-  settled: DraftHomeRow,
-  where: BoxWhere | undefined,
-): void {
+function settleLater(relining: BlockRelining, from: Omit<Placing, 'done'>): void {
   const { box, home: lines } = relining;
   const { view } = box;
   const { at } = lines;
-  const placing: Placing = { settled, where, done: Promise.resolve() };
+  const { settled, opened } = from;
+  const placing: Placing = { ...from, done: Promise.resolve() };
   placings.set(box, placing);
   markDrafts(view);
   placing.done = blockGoesLater(relining, at)
@@ -2391,7 +2411,11 @@ function settleLater(
       placings.delete(box);
       // Where it is already, it's the same one of the comments there.
       const { place } = box.state;
-      const goes = found && samePlace(found.place, place) ? { ...found, place } : found;
+      const same = found && samePlace(found.place, place);
+      const goes = found && {
+        ...found,
+        place: same ? place : opened ? freeAt(box, found.place) : found.place,
+      };
       // Gone meanwhile, discarded or moved to its file: nothing of it comes back.
       if (boxesOf(view).get(box.key) !== box) return;
       const here = box.home.kind === 'block' && box.home.block === lines;
@@ -2401,7 +2425,7 @@ function settleLater(
       const why =
         goes === undefined
           ? notFollowed(linesOfBlock(at), headName(view))
-          : (holds ?? clashOf(relining, goes));
+          : (holds ?? (opened ? undefined : clashOf(relining, goes)));
       // Its comment goes there, whether or not the box is still open.
       if (goes && why === undefined) {
         landOnBlock(box, goes);
@@ -2458,8 +2482,10 @@ function landOnBlock(box: Box, { place, home }: BlockGoes): void {
   if (old === key && JSON.stringify(homeRow(box.home)) === JSON.stringify(home)) return;
   const own = boxesOf(view);
   if (old !== key) {
-    // An empty box closed there, which nothing shows, gives way.
-    own.get(key)?.dropSave();
+    // An empty box there gives way: closed, which nothing shows, or the timeline's own.
+    const empty = own.get(key);
+    empty?.dropSave();
+    if (empty) takeAway(empty, 'dismiss');
     own.delete(old);
     box.key = key;
     own.set(key, box);
@@ -3868,7 +3894,11 @@ function timelineChanged(view: string): void {
 export function timelineBox(view: string, place: DraftPlaceRow): Box | undefined {
   const own = boxesOf(view);
   const key = placeKey(place);
-  let box = own.get(key);
+  // The one it's showing, whichever of the comments there that is.
+  const shown = [...own.values()].find(
+    (each) => samePlace(each.state.place, place) && !going(each) && isPullsOwn(each),
+  );
+  let box = shown ?? own.get(key);
   if (box && !isPullsOwn(box)) return undefined;
   if (!box) {
     box = new Box(view, place, 'now', '');
@@ -3884,12 +3914,13 @@ export function timelineBox(view: string, place: DraftPlaceRow): Box | undefined
  * `c` in view `view`'s timeline while the pull request's draft opens under the code block it was
  * written on, or waits for Lo to tell whether it does: the draft comes to the timeline's box, its
  * text as it is, and keeps no block, as `c` on a block takes it there. Says whether there was one to
- * bring.
+ * bring: none while the timeline's box has a draft of its own.
  */
 export function bringToTimeline(view: string): boolean {
-  const box = [...boxesOf(view).values()].find(
-    (each) => each.state.place.kind === 'conversation' && !going(each) && !isPullsOwn(each),
+  const written = [...boxesOf(view).values()].filter(
+    (each) => each.state.place.kind === 'conversation' && !going(each),
   );
+  const box = written.some(isPullsOwn) ? undefined : written[0];
   if (!box) return false;
   const { composer } = box;
   box.composer = undefined;
@@ -4383,7 +4414,11 @@ export async function commentOnBlock(tab: PullTab, target: Target, how: Send): P
   const box = openAt(view, undefined, home, place, how, '', where, writing);
   if (known || !box?.composer || box.home.kind !== 'block' || placings.has(box)) return;
   const shown = writing.lines(lines.side);
-  settleLater({ kind: 'block', box, writing, home: box.home.block, shown }, box.home.block, where);
+  const { block: settled } = box.home;
+  settleLater(
+    { kind: 'block', box, writing, home: settled, shown },
+    { settled, where, opened: true },
+  );
 }
 
 /** What GitHub would say of a file that takes a comment on the lines `onHead` has, and on itself. */

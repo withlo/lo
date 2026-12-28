@@ -106,6 +106,7 @@ import {
   takeEarlyDrafts,
   takeJoined,
   takenDown,
+  bringToTimeline,
   drawnInTimeline,
   linesChange,
   changingLines,
@@ -1688,6 +1689,140 @@ describe('a box on a code block', () => {
       expect(asked('comments.send')).toMatchObject([{ place, text: 'Look here' }]);
     },
   );
+
+  describe('with another comment there before main says where the first goes', () => {
+    /** `c` on line 5 of the block, `text` typed in its box, main's answer held until it's given. */
+    async function unplaced(text = 'Look here') {
+      const says: ((answer: Commentable) => void)[] = [];
+      answers['comments.commentable'] = () =>
+        new Promise<Commentable>((resolve) => {
+          says.push(resolve);
+        });
+      answers['comments.send'] = () => new Promise<SendOutcome>(() => {});
+      const { drawn, writing } = fakeBlock();
+      const open = async (what: string) => {
+        await onBlock(writing, { from: 5, to: 5 }, sameAtHead({ side: 'new', from: 5, to: 5 }));
+        const last = drawn.at(-1)!;
+        last.composer.replace(0, last.composer.text.length, what);
+        return boxIn(last);
+      };
+      const say = (answer: Commentable) => {
+        for (const each of says.splice(0)) each(answer);
+      };
+      return { box: await open(text), drawn, open, say };
+    }
+    const lines: Commentable = { kind: 'diff', hunks: [{ old: 1, new: 1, kinds: '+++++++++' }] };
+    const none: Commentable = { kind: 'diff', hunks: [{ old: 0, new: 0, kinds: '+++' }] };
+
+    test('a second on its line, opened as the first is sent, holds up neither', async () => {
+      const { box, open, say } = await unplaced();
+      const before = notice();
+      void send(box, 'review');
+      await marked();
+      const second = await open('And here');
+      say(lines);
+      await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(1));
+      expect(asked('comments.send')).toMatchObject([
+        { place: onLines(null, 5), text: 'Look here' },
+      ]);
+      expect(second.state).toMatchObject({
+        place: { ...onLines(null, 5), nth: 1 },
+        text: 'And here',
+      });
+      expect(notice()).toBe(before);
+    });
+
+    test('where both turn out to be on the file, each is a comment there', async () => {
+      const { box, open, say } = await unplaced();
+      void send(box, 'review');
+      await marked();
+      const second = await open('And here');
+      say(none);
+      await vi.waitFor(() => expect(box.state.refusal).toEqual({ kind: 'elsewhere' }));
+      expect(asked('comments.send')).toEqual([]);
+      await vi.waitFor(() =>
+        expect(second.state).toMatchObject({
+          place: { ...onTheFile(), nth: 1 },
+          text: 'And here',
+        }),
+      );
+      // Pressed again, it goes, whatever's open beside it.
+      expect(box.state).toMatchObject({ place: onTheFile(), text: 'Look here' });
+      void send(box, 'review');
+      await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(1));
+      expect(asked('comments.send')).toMatchObject([{ place: onTheFile(), text: 'Look here' }]);
+    });
+
+    test('where it turns out to be on the pull request, whose own box has a draft, it’s another there', async () => {
+      const pulls = timelineBox(VIEW, { kind: 'conversation' })!;
+      drawnInTimeline(pulls, composerOf('', noEvents()), () => undefined);
+      pulls.set({ text: 'Ship it?' });
+      const { box, say } = await unplaced();
+      void send(box, 'review');
+      await marked();
+      say({ kind: 'notInDiff' });
+      await vi.waitFor(() => expect(box.state.refusal).toEqual({ kind: 'elsewhere' }));
+      const place = { kind: 'conversation', nth: 1 };
+      expect(box.state).toMatchObject({ place, where: { head: 'Pull request' } });
+      // Each stays in its own box: the timeline's isn't taken there.
+      expect(bringToTimeline(VIEW)).toBe(false);
+      expect(timelineBox(VIEW, { kind: 'conversation' })).toBe(pulls);
+      expect(pulls.state.text).toBe('Ship it?');
+      void send(box, 'review');
+      await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(1));
+      expect(asked('comments.send')).toMatchObject([{ place, text: 'Look here' }]);
+    });
+
+    test.each([
+      ['gives way to it, and then says it’s on the block', false, undefined],
+      ['stays while focus is in it', true, 1],
+    ])('the timeline’s box, empty, %s', async (_, focused, nth) => {
+      const pulls = timelineBox(VIEW, { kind: 'conversation' })!;
+      const composer = composerOf('', noEvents());
+      drawnInTimeline(pulls, composer, () => undefined);
+      const { box, say } = await unplaced();
+      pulls.set({ focused });
+      say({ kind: 'notInDiff' });
+      await vi.waitFor(() => expect(box.state.place).toEqual({ kind: 'conversation', nth }));
+      expect(composer.closed).toBe(focused ? undefined : 'dismiss');
+      expect(timelineBoxes.get(VIEW).own).toBe(focused ? pulls : undefined);
+      expect(timelineBoxes.get(VIEW).away).toBe('block');
+    });
+  });
+
+  test('a second comment on the pull request comes to the timeline’s box once the first has posted', async () => {
+    answers['comments.commentable'] = () => ({ kind: 'notInDiff' });
+    const { drawn, writing } = fakeBlock();
+    const open = () =>
+      onBlock(writing, { from: 5, to: 5 }, sameAtHead({ side: 'new', from: 5, to: 5 }));
+    await open();
+    const first = boxIn(drawn[0]!);
+    await vi.waitFor(() => expect(first.state.place).toEqual({ kind: 'conversation' }));
+    drawn[0]!.composer.replace(0, 0, 'Look here');
+    let answer!: (outcome: SendOutcome) => void;
+    answers['comments.send'] = () =>
+      new Promise<SendOutcome>((resolve) => {
+        answer = resolve;
+      });
+    const sending = send(first, 'review');
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    await open();
+    const second = boxIn(drawn.at(-1)!);
+    expect(second).not.toBe(first);
+    drawn.at(-1)!.composer.replace(0, 0, 'And here');
+    answer({
+      kind: 'sent',
+      pending: false,
+      joined: false,
+      thread: null,
+      landedOn: null,
+      comment: 'IC_9',
+    });
+    await sending;
+    expect(bringToTimeline(VIEW)).toBe(true);
+    expect(timelineBox(VIEW, { kind: 'conversation' })).toBe(second);
+    expect(second.state.text).toBe('And here');
+  });
 
   test('a comment sent from a block before main says which lines take one goes on its lines once main says they do', async () => {
     const { drawn, writing } = fakeBlock();
