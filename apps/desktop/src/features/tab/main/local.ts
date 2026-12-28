@@ -171,6 +171,7 @@ export type Clone = Pick<
   | 'hasCommit'
   | 'mergeBase'
   | 'isAncestor'
+  | 'compareRevisions'
   | 'offline'
   | 'folder'
   | 'close'
@@ -265,6 +266,8 @@ export class LocalCopy<R extends Clone = Repo> {
   #ready: Ready | undefined;
   /** The head on screen as GitHub has it, while its changes are held where Lo saved they start. */
   #next: Ready | undefined;
+  /** Whether what its changes from there need is in the clone, so they come at once. */
+  #nextIn = false;
   #fetching: Fetching = { kind: 'idle' };
   /** How many fetches in a row have failed: while any have, what's ready is an earlier fetch's. */
   #failures = 0;
@@ -313,9 +316,12 @@ export class LocalCopy<R extends Clone = Repo> {
     return this.#ready?.folder;
   }
 
-  /** Whether GitHub has the changes start elsewhere than they do here, until they're taken. */
+  /**
+   * Whether GitHub has the changes start elsewhere than they do here, until they're taken: once
+   * what they need from there is in the clone.
+   */
   get moved(): boolean {
-    return this.#next !== undefined;
+    return this.#next !== undefined && this.#nextIn;
   }
 
   /** The changes start where GitHub has them start, where they're held elsewhere. */
@@ -324,6 +330,21 @@ export class LocalCopy<R extends Clone = Repo> {
     if (this.#closed || next === undefined) return;
     this.#ready = next;
     this.#next = undefined;
+    this.#changed();
+  }
+
+  /** Fetches into `opened` what the changes from `next`'s start need, and says they've moved. */
+  async #fetchNext(opened: R, next: Ready): Promise<void> {
+    const { head, mergeBase: base } = next;
+    if (base !== undefined) {
+      await opened
+        .compareRevisions({ base, head: base }, { base, head })
+        .catch((error: unknown) => {
+          this.#options.log(`comparing ${head} with ${base}: ${failureOf(error).message}`);
+        });
+    }
+    if (this.#next?.head !== head || this.#next.mergeBase !== base) return;
+    this.#nextIn = true;
     this.#changed();
   }
 
@@ -603,9 +624,14 @@ export class LocalCopy<R extends Clone = Repo> {
       const again =
         drawn?.head === head && drawn.from?.commit === from && drawn.mergeBase !== undefined;
       const moves = again && !drawn.said && drawn.mergeBase !== mergeBase;
+      const waits = this.#next;
       this.#next = undefined;
       if (moves && this.#options.held?.() === true) {
         this.#next = found;
+        if (!waits || waits.mergeBase !== mergeBase) {
+          this.#nextIn = false;
+          void this.#fetchNext(opened, found);
+        }
       } else if (again && !moves) {
         // Its diff is drawn from where GitHub first said it starts, and stays as it is while its
         // base branch changes under it: that's where it starts for everything that reads it, until

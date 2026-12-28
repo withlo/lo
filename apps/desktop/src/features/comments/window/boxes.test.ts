@@ -1298,6 +1298,26 @@ describe('drafts', () => {
       expect(box).toMatchObject({ open: false, state: { place: onOldLine(5) } });
     });
 
+    test('one open as the diff is taken down is there as it was in the one drawn anew, beside lines too', async () => {
+      threadsShow.mode = 'beside';
+      onTestFinished(() => {
+        threadsShow.mode = 'between';
+      });
+      const { first, box } = await onOldFive('Why?');
+      // The one it's in is on screen still, the next on its way: it stays there, on its new line.
+      diff.current = undefined;
+      says('Why?');
+      expect(box.composer).toBe(first.composer);
+      expect(box.state.place).toEqual(onOldLine(7));
+      const { drawn } = fakeDiff();
+      takenDown(box, first.composer);
+      restore(VIEW);
+      expect(drawn).toMatchObject([
+        { at: { file: 'f0', side: 'old', line: 7 }, composer: { text: 'Why?' } },
+      ]);
+      expect(boxIn(drawn[0]!)).toBe(box);
+    });
+
     test('where the reader has begun another there, that’s a comment of its own', async () => {
       const { drawn, writing, first } = await onOldFive('Why?');
       openAt(VIEW, writing, { kind: 'diff' }, onOldLine(7), 'review');
@@ -2987,6 +3007,21 @@ describe('sending', () => {
     expect(box.state.refusal).toEqual({ kind: 'github', message: 'Validation failed' });
     expect(notice()).toBe(before);
     expect(heard.at(-1)).toBe('Couldn’t send the comment. Validation failed');
+  });
+
+  test('one GitHub took while the diff is drawn again shows in the one drawn anew until its card comes', async () => {
+    const { drawn, box } = await opened();
+    const { answer, done } = await sendLater(box);
+    diff.current = undefined;
+    takenDown(box, drawn[0]!.composer);
+    answer({ kind: 'sent', pending: false, joined: false, thread: 'T_9', landedOn: null });
+    await done;
+    const again = fakeDiff();
+    restore(VIEW);
+    expect(again.drawn).toMatchObject([{ composer: { text: 'Ship it?' } }]);
+    expect(box.state).toMatchObject({ landing: true });
+    threadsCome(threadRow('T_9', 5));
+    expect(again.drawn[0]!.composer.closed).toBeDefined();
   });
 
   test('a comment on its way goes with its file as the reader closes it, and a toast that it failed shows it under the file’s header', async () => {

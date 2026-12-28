@@ -186,6 +186,10 @@ function poller(
   /** A client that answers the threads' query from `threads.now`, and your pending review's. */
   const client = {
     githubAhead: () => threads.ahead,
+    get() {
+      asked.times += 1;
+      return Promise.resolve({ head: { sha: HEAD }, base: { sha: asked.base } });
+    },
     async graphqlWithErrors(_query: unknown, variables: Record<string, unknown>) {
       // Only your pending review's names whose it is.
       if ('login' in variables) {
@@ -207,6 +211,8 @@ function poller(
       });
     },
   };
+  /** The base branch's commit GitHub has the pull request on as it's asked, and how often it was. */
+  const asked = { base: STARTS[0], times: 0 };
   /** Whether a tab shows the pull request, without which the poller has nothing of it. */
   const shown = { now: true, base: STARTS[0] };
   const fake = {
@@ -261,6 +267,7 @@ function poller(
     afresh,
     threads,
     review,
+    asked,
     shown,
     readAt,
     timeline,
@@ -346,13 +353,19 @@ function writer(
  * A writer whose view draws its diff from `drawn.from`, where GitHub has the pull request on
  * `fake.shown.base`: the old side's lines are the same only while they're one. From one to the
  * other, a line is `drawn.down` lines further down, or gone where that's nothing. With `starts`,
- * its diff is held where Lo saved that it starts, and it starts there once that's taken.
+ * its diff is held where Lo saved that it starts, and it starts there once that's taken. With
+ * `even`, its files are the same at both.
  */
-function based(fake: ReturnType<typeof poller>, database = fresh(), starts?: string) {
+function based(
+  fake: ReturnType<typeof poller>,
+  database = fresh(),
+  options: { starts?: string; view?: Partial<PullTabInfo>; even?: boolean } = {},
+) {
   const drawn: { from: string; down: number | undefined } = { from: STARTS[0], down: 2 };
+  const { even = false } = options;
   const landing: WriterOptions['landing'] = {
     oldSide: () => ({ at: drawn.from, base: null }),
-    same: (_id, _place, old, to) => Promise.resolve(old ? old.at === to.base : undefined),
+    same: (_id, _place, old, to) => Promise.resolve(old ? even || old.at === to.base : undefined),
     renumbered(_id, place, old, now) {
       const { lines } = place;
       if (!lines || old.at === (now.at ?? now.base)) return Promise.resolve(place);
@@ -364,12 +377,12 @@ function based(fake: ReturnType<typeof poller>, database = fresh(), starts?: str
   let taken = 0;
   const takeStart = () => {
     taken += 1;
-    if (starts !== undefined) drawn.from = starts;
+    if (options.starts !== undefined) drawn.from = options.starts;
   };
   return {
     drawn,
     taken: () => taken,
-    ...writer(fake, info(), database, landing, takeStart),
+    ...writer(fake, info(options.view), database, landing, takeStart),
   };
 }
 
@@ -817,12 +830,30 @@ describe('sending', () => {
     test('pressed where the diff is held at the start Lo saved, it goes on its line as GitHub has it', async () => {
       const fake = poller([{ review: 'PRR_1', comment: 'C_1' }]);
       fake.shown.base = STARTS[1];
-      const { made, last, published, taken } = based(fake, fresh(), STARTS[1]);
+      const { made, last, published, taken } = based(fake, fresh(), { starts: STARTS[1] });
       expect(await made.send('t1', removed, 'Why?', 'review')).toMatchObject({ kind: 'sent' });
       expect(taken()).toBe(1);
       expect(fake.sent).toMatchObject([{ variables: { threads: [{ line: 7, side: 'LEFT' }] } }]);
       expect(published.flatMap(({ moved = [] }) => moved)).toEqual([{ from: at(5), to: at(7) }]);
       expect(last()).toEqual([]);
+    });
+
+    test('it goes by the base branch’s commit the view last heard, which the details may be behind', async () => {
+      const fake = poller([{ review: 'PRR_1', comment: 'C_1' }]);
+      const { drawn, made } = based(fake, fresh(), { view: { base: STARTS[1] } });
+      drawn.from = STARTS[1];
+      expect(await made.send('t1', removed, 'Why?', 'now')).toMatchObject({ kind: 'sent' });
+      expect(fake.asked.times).toBe(0);
+    });
+
+    test('while the view goes by what Lo saved, GitHub is asked first', async () => {
+      const fake = poller([{ review: 'PRR_1', comment: 'C_1' }]);
+      const { made } = based(fake, fresh(), { view: { saved: true } });
+      fake.asked.base = STARTS[1];
+      expect(await made.send('t1', removed, 'Why?', 'now')).toEqual(refused);
+      expect(fake.sent).toEqual([]);
+      fake.asked.base = STARTS[0];
+      expect(await made.send('t1', removed, 'Why?', 'now')).toMatchObject({ kind: 'sent' });
     });
 
     test('refused as the diff comes to start elsewhere, it’s on its line there after', async () => {
@@ -867,13 +898,22 @@ describe('sending', () => {
 
     test('moved to a newer push, it’s numbered as that shows it', async () => {
       const old = { ...removed, commit: OLDER };
-      const { drawn, made, last, drafts } = based(poller([]));
+      const { drawn, made, last, drafts } = based(poller([]), fresh(), { even: true });
       made.save('t1', 'rozed-bot', old, 'Why?');
       expect(drafts.get('rozed-bot', PULL, old)?.old).toEqual({ at: STARTS[0], base: null });
       drawn.from = STARTS[1];
       await made.headShown('t1');
       expect(last()).toMatchObject([{ place: { ...removed, commit: HEAD } }]);
       expect(drafts.get('rozed-bot', PULL, removed)?.old).toEqual({ at: STARTS[1], base: null });
+    });
+
+    test('nor does it move to one drawn from where its lines are others, whatever GitHub’s start', async () => {
+      const old = { ...removed, commit: OLDER };
+      const { drawn, made, last } = based(poller([]));
+      made.save('t1', 'rozed-bot', old, 'Why?');
+      drawn.from = STARTS[1];
+      await made.headShown('t1');
+      expect(last()).toMatchObject([{ place: old }]);
     });
   });
 

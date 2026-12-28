@@ -34,6 +34,7 @@ import {
   type PullRequestTimeline,
   type ReadKind,
   type ReadMark,
+  readPullSummary,
   REVIEW_THREADS,
   type ReviewThreadList,
   type ReviewWrite,
@@ -820,8 +821,9 @@ export class Writer {
     const details = await this.#detailsOf(target);
     // It's told of again once GitHub has said.
     if (!details) return;
-    const to = { head, base: details.baseRefOid };
     const now = landing.oldSide(id, head) ?? null;
+    // Its old side as the view numbers it, which it's kept as numbered in.
+    const to = { head, base: now?.at ?? details.baseRefOid };
     // Each account's drafts move, as once the view acts as another.
     const shown = [login.toLowerCase(), head, JSON.stringify(now)].join('|');
     if (this.#shown.get(id) === shown) return;
@@ -913,6 +915,29 @@ export class Writer {
     return (await this.#same(id, place, old, { head: commit, base })) === true ? commit : undefined;
   }
 
+  /**
+   * The head GitHub has the pull request at, and the commit of its base branch it has that on: as
+   * view `id` last heard, which `details` may be behind, or, where the view goes by what Lo saved
+   * until GitHub answers, asked now.
+   */
+  async #latest(
+    id: string,
+    poller: WriterPoller,
+    pull: PullRef,
+    details: PullRequest,
+  ): Promise<Destination> {
+    const info = this.#options.view(id);
+    if (info?.saved || info?.provisional) {
+      const read = (client: GithubClient) => client.get(pull.restPath(), readPullSummary);
+      const { head, base } = await poller.readOnce(read, undefined, 'foreground');
+      return { head: head.sha, base: base.sha };
+    }
+    if (info?.latest !== undefined && info.base !== undefined) {
+      return { head: info.latest, base: info.base };
+    }
+    return { head: details.headRefOid, base: details.baseRefOid };
+  }
+
   /** {@link Landing.same}: no, where it couldn't be looked at. */
   async #same(
     id: string,
@@ -988,18 +1013,16 @@ export class Writer {
       return { kind: 'refused', refusal: { kind: 'github', message } };
     }
     const review = yourReview(details.id, read ?? { kind: 'unknown', why: 'not read since' });
-    const head = details.headRefOid;
+    const latest = await this.#latest(id, poller, pull, details);
+    const { head } = latest;
     if (place.kind === 'edit') throw new Error('An edit is sent with `edit`.');
     // A reply has no lines, so it goes from any revision.
     const old = this.#options.drafts.get(login, pull, place)?.old ?? null;
-    const on =
-      place.kind === 'thread'
-        ? await this.#goesOn(id, place, old, { head, base: details.baseRefOid })
-        : head;
+    const on = place.kind === 'thread' ? await this.#goesOn(id, place, old, latest) : head;
     if (on === undefined) {
       let refusal: SendRefusal = { kind: 'notLatest', head };
       if (place.kind === 'thread' && place.commit === head) {
-        const now = { at: null, base: details.baseRefOid };
+        const now = { at: null, base: latest.base };
         const gone = (await this.#numbered(id, place, old, now)) === 'gone';
         refusal = { kind: 'baseChanged', gone };
       }

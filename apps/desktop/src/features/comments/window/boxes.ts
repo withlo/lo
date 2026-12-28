@@ -1816,10 +1816,13 @@ function takeMoved(view: string, from: DraftPlaceRow, to: DraftPlaceRow): boolea
   if (keptAway.get(view).some((each) => each.box === box.id)) say(view, [box]);
   if (!composer || box.drawnIn !== 'diff') return again;
   const diff = writingDiff(view);
-  const at = diff && boxAt(diff.drawn(), screenFor(view, diff, false), to)?.at;
+  // The one it's in stays on screen, taking no input, until the one drawn anew takes its place.
+  if (!diff) return again;
+  const at = boxAt(diff.drawn(), screenFor(view, diff, false), to)?.at;
   if (at && 'side' in at && composer.move(at)) return again;
   box.composer = undefined;
   box.drawnIn = undefined;
+  keepFrom(box, composer);
   composer.dismiss();
   return again;
 }
@@ -3465,14 +3468,16 @@ const sentBoxes = new WeakSet<Box>();
 /**
  * GitHub took what `box` sent, making thread `thread` if it said so: the box closes as its
  * comment's card is drawn, and shows the comment until then, so its text is on screen in every
- * frame from the send to the card. A comment no thread draws, or a box that isn't drawn, closes
- * now, and so does one whose card hasn't come in `LAND_WAIT`. Told again of a box that waits, as
+ * frame from the send to the card. A comment no thread draws, or a box that isn't drawn, nor kept
+ * to be drawn again, closes now, and so does one whose card hasn't come in `LAND_WAIT`. Told again of a box that waits, as
  * when main's answer names the thread after its drafts said the comment was taken, it waits on,
  * no longer, for what it's now known to be.
  */
 function closeOnceLanded(box: Box, thread: string | null): void {
   if (sentBoxes.has(box)) return;
-  const shows = box.composer && box.drawnIn !== 'timeline' ? landedIn(box, thread) : undefined;
+  // Drawn, or about to be again, as the diff is.
+  const drawn = box.composer ? box.drawnIn !== 'timeline' : box.kept !== undefined;
+  const shows = drawn ? landedIn(box, thread) : undefined;
   if (!shows) {
     closeSent(box);
     return;
@@ -4379,12 +4384,17 @@ export function takenDown(box: Box, composer: Composer): void {
   // the status bar counts it, unless it's on its way. The diff drawn anew may be drawn already, as
   // one drawn over the last is before the last goes: it places the box now.
   else if (box.drawnIn === 'diff' && box.open) {
-    box.retries = 0;
-    box.kept = { box: composer.keep(), focused: box.state.focused, inputs: inputsSoFar() };
+    keepFrom(box, composer);
     if (!keptOnScreen(box)) return;
     if (!sendingNow(box.state)) say(box.view, [box]);
     restoreSoon(box.view);
   }
+}
+
+/** Keeps box `box` as `composer` has it, to open again as it was once the diff is drawn anew. */
+function keepFrom(box: Box, composer: Composer): void {
+  box.retries = 0;
+  box.kept = { box: composer.keep(), focused: box.state.focused, inputs: inputsSoFar() };
 }
 
 /**

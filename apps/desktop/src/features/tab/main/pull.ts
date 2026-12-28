@@ -424,7 +424,7 @@ export class PullTab {
 
   /** The diff starts where GitHub has it start, where it was held where Lo saved it did. */
   takeStart(): void {
-    if (this.#closed || !this.#moved()) return;
+    if (this.#closed) return;
     if (this.#local?.state.kind === 'ready') this.#dropBefore();
     this.#local?.take();
     this.#publish();

@@ -81,6 +81,7 @@ function fakeGit() {
     hasCommit: () => Promise.resolve(true),
     mergeBase: () => branched.promise,
     isAncestor: () => Promise.resolve(false),
+    compareRevisions: () => Promise.reject(new Error('It compares nothing.')),
     close: () => undefined,
   };
   const localGit: CopyGit<Clone> = {
@@ -711,7 +712,12 @@ describe("a stack's layer's local copy", { timeout: 60_000 }, () => {
     free.local.close();
 
     const { local, last } = await reopened(() => true);
+    const compares = vi.spyOn(await local.clone!, 'compareRevisions');
     await expect.poll(() => local.moved).toBe(true);
+    // What its changes from there need is in the clone by then.
+    const [from, to] = [STACK_PULLS.a.head, STACK_PULLS.c.head];
+    expect(compares).toHaveBeenCalledWith({ base: from, head: from }, { base: from, head: to });
+    expect(compares.mock.settledResults).toMatchObject([{ type: 'fulfilled' }]);
     expect(last()).toMatchObject({ base: STACK_PULLS.root, mergeBase: STACK_PULLS.root });
     local.take();
     expect(local.moved).toBe(false);
