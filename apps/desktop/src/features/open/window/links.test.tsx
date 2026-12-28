@@ -136,8 +136,13 @@ test('the menu key on a link with focus opens the link’s menu', () => {
 
 test('a right-click on selected text over a link is the text’s', () => {
   const link = linkTo('https://github.com/rozed-dev/e2e');
-  document.getSelection()!.selectAllChildren(link.parentElement!);
-  onTestFinished(() => document.getSelection()!.removeAllRanges());
+  const selected = document.getSelection()!;
+  onTestFinished(() => selected.removeAllRanges());
+  selected.selectAllChildren(link.parentElement!);
   rightClick(link);
   expect(currentMenu()).toBeUndefined();
+  // On macOS, the right-click selected the word it's on.
+  selected.selectAllChildren(link);
+  rightClick(link);
+  expect(currentMenu()?.target.kind).toBe('link');
 });

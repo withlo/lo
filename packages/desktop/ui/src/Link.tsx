@@ -2,7 +2,7 @@ import { createContext, useContext, type KeyboardEvent, type ReactNode } from 'r
 
 import type { CopySaid } from './CopyButton.tsx';
 import { UNFOCUSABLE } from './focus.ts';
-import { isSelected } from './selection.ts';
+import { isSelectedPast } from './selection.ts';
 import { useLinkTip } from './Tips.tsx';
 
 /** Whether a modifier is held too, so the key isn't only itself. */
@@ -84,8 +84,7 @@ export function Link({
         press(event.currentTarget, onFollow(event.currentTarget));
       }}
       onContextMenu={(event) => {
-        // On text selected, it's the text's.
-        if (!page || event.defaultPrevented || isSelected(event.currentTarget)) return;
+        if (!page || event.defaultPrevented || isSelectedPast(event.currentTarget)) return;
         if (!openMenu(page, { x: event.clientX, y: event.clientY })) return;
         event.preventDefault();
         // Its tooltip would lie over the menu.
