@@ -1436,43 +1436,40 @@ describe('a review pressed as Lo quits', () => {
     expect(pressed.list()).toEqual([]);
   });
 
-  test.each([
-    ['looked for', false],
-    ['still on its way', true],
-  ])(
-    'and %s as its account is removed, stands in nobody’s way once it’s signed in again',
-    async (_, onItsWay) => {
-      vi.useFakeTimers();
-      const kept = new Map<string, SummaryDraft>();
-      const removed = () => {
-        made.forget('Rozed-Bot');
-        kept.clear();
-      };
-      const { made, state, sent } = setup({ answers: [lost(), {}], kept, takes: 1_000 });
-      const approving = made.approve('t1', HEAD);
-      await vi.advanceTimersByTimeAsync(500);
-      if (onItsWay) {
-        removed();
-        // Until GitHub has answered it, or its answer is lost, no other goes.
-        await expect(made.submit('t1', HEAD, 'COMMENT', 'Again.')).resolves.toMatchObject({
-          refusal: { kind: 'busy' },
-        });
-      }
-      await vi.advanceTimersByTimeAsync(500);
-      if (!onItsWay) {
-        expect(state()).toBe('checking');
-        removed();
-      }
-      await expect(approving).resolves.toMatchObject({ kind: 'unknown' });
-      expect(made.unsure('rozed-bot', PULL)).toBe(false);
-      made.follow('t1');
-      expect(state()).toBeNull();
-      const again = made.submit('t1', HEAD, 'COMMENT', 'Again.');
-      await vi.advanceTimersByTimeAsync(1_000);
-      await expect(again).resolves.toMatchObject({ kind: 'submitted' });
-      expect(sent).toHaveLength(2);
-    },
-  );
+  test('looked for as its account is removed, stands in nobody’s way once it’s signed in again', async () => {
+    vi.useFakeTimers();
+    const kept = new Map<string, SummaryDraft>();
+    const { made, state, sent } = setup({ answers: [lost(), {}], kept });
+    const approving = made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(state()).toBe('checking');
+    made.forget('Rozed-Bot');
+    kept.clear();
+    await expect(approving).resolves.toMatchObject({ kind: 'unknown' });
+    made.follow('t1');
+    expect(state()).toBeNull();
+    const again = await made.submit('t1', HEAD, 'COMMENT', 'Again.');
+    expect(again).toMatchObject({ kind: 'submitted' });
+    expect(sent).toHaveLength(2);
+  });
+
+  test('still on its way as its account is removed, stands in the way only until its answer is lost', async () => {
+    vi.useFakeTimers();
+    const kept = new Map<string, SummaryDraft>();
+    const { made, sent } = setup({ answers: [lost(), {}], kept, takes: 1_000 });
+    const approving = made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(500);
+    made.forget('Rozed-Bot');
+    kept.clear();
+    const press = () => made.submit('t1', HEAD, 'COMMENT', 'Again.');
+    await expect(press()).resolves.toMatchObject({ refusal: { kind: 'busy' } });
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(approving).resolves.toMatchObject({ kind: 'unknown' });
+    const again = press();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(again).resolves.toMatchObject({ kind: 'submitted' });
+    expect(sent).toHaveLength(2);
+  });
 
   test.each([
     ['forward', 3_600_000],

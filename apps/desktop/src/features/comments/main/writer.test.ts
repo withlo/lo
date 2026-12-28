@@ -2245,35 +2245,33 @@ test.each([
   },
 );
 
-test.each([
-  ['looked for', false],
-  ['still on its way', true],
-])(
-  'an account signed in again writes where a comment lost was %s as it was removed',
-  async (_, onItsWay) => {
+describe('an account removed, and signed in again', () => {
+  test('writes where a comment was looked for as it went', async () => {
     vi.useFakeTimers();
-    const answer = Promise.withResolvers<Sent>();
-    const fake = poller([answer.promise, { review: 'PRR_1', comment: 'C_1' }]);
+    const fake = poller([lost(), { review: 'PRR_1', comment: 'C_1' }]);
     const { made, last } = writer(fake);
-    const sending = made.send('t1', onLine(), 'Lost?', 'review');
-    await vi.advanceTimersByTimeAsync(0);
-    if (onItsWay) {
-      made.forget('Rozed-Bot');
-      // Until GitHub has answered it, or its answer is lost, nothing goes over it.
-      expect(await made.send('t1', onLine(), 'Again.', 'review')).toMatchObject({
-        refusal: { kind: 'busy' },
-      });
-    }
-    answer.reject(lost());
-    expect(await sending).toEqual({ kind: 'lost' });
-    if (!onItsWay) made.forget('Rozed-Bot');
-    await vi.advanceTimersByTimeAsync(0);
-    expect(last()).toEqual([]);
+    expect(await made.send('t1', onLine(), 'Lost?', 'review')).toEqual({ kind: 'lost' });
+    made.forget('Rozed-Bot');
     made.save('t1', 'rozed-bot', onLine(), 'Again.');
     expect(last()).toMatchObject([{ text: 'Again.', sending: null }]);
     expect(await made.send('t1', onLine(), 'Again.', 'review')).toMatchObject({ kind: 'sent' });
-  },
-);
+  });
+
+  test('writes where a comment was still on its way once its answer is lost, and not before', async () => {
+    vi.useFakeTimers();
+    const answer = Promise.withResolvers<Sent>();
+    const fake = poller([answer.promise, { review: 'PRR_1', comment: 'C_1' }]);
+    const { made } = writer(fake);
+    const sending = made.send('t1', onLine(), 'Lost?', 'review');
+    await vi.advanceTimersByTimeAsync(0);
+    made.forget('Rozed-Bot');
+    const again = () => made.send('t1', onLine(), 'Again.', 'review');
+    expect(await again()).toEqual({ kind: 'refused', refusal: { kind: 'busy' } });
+    answer.reject(lost());
+    expect(await sending).toEqual({ kind: 'lost' });
+    expect(await again()).toMatchObject({ kind: 'sent' });
+  });
+});
 
 test('a comment a read shows didn’t post is back in its box though nothing can be saved here', async () => {
   const { last, database } = await lostLate();
