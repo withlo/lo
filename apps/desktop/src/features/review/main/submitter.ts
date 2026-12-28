@@ -341,6 +341,9 @@ function clock(at: number): string {
 /** Why a review isn't confirmed, or didn't go, when GitHub's answer never came. */
 const NO_ANSWER = 'GitHub didn’t respond.';
 
+/** Why an approval for approve and ship didn't go whose account was removed before its turn came. */
+const REMOVED = 'The account was removed.';
+
 /** Why an approval isn't settled yet, or didn't go, once a read of your reviews was made. */
 const NOT_SHOWN = 'GitHub doesn’t show your approval yet.';
 
@@ -1047,12 +1050,12 @@ export class Submitter {
 
   /**
    * Approves `head`, the revision on screen in view `id`, as approve and ship does: submitted as the
-   * dialog submits, with the summary kept, and no pending comment that was neither `shown` nor written
-   * here since. Nor once Lo knows of a newer push, which the merge after it would refuse, nor right
-   * after GitHub took one of `head` ({@link Submitter.given}), nor while a file that goes with it may
-   * still be on its way in ({@link Submitter.uploading}). When GitHub's answer is lost, it resolves
-   * once a read of your reviews says how it went. It was pressed at `at`, and `going` is called right
-   * before it goes. Who asks says what comes of it, so nothing here does.
+   * dialog submits, with the summary kept, and no pending comment that wasn't `shown`. Nor once Lo
+   * knows of a newer push, which the merge after it would refuse, nor right after GitHub took one of
+   * `head` ({@link Submitter.given}), nor while a file that goes with it may still be on its way in
+   * ({@link Submitter.uploading}). When GitHub's answer is lost, it resolves once a read of your
+   * reviews says how it went. It was pressed at `at`, and `going` is called right before it goes. Who
+   * asks says what comes of it, so nothing here does.
    */
   async approve(id: string, head: string, { at, shown, going }: Approving): Promise<Approved> {
     const target = this.#targetOf(id);
@@ -1078,8 +1081,8 @@ export class Submitter {
       case 'refused':
         return stoppedBy(outcome.refusal);
       case 'takenBack':
-        // Only one that waits is, and this never does.
-        return notApproved(NO_ANSWER);
+        // It never waits, for the reader to take it back.
+        return notApproved(REMOVED);
       case 'lost':
         // Nothing looks for it once its account was removed.
         return target && this.unsure(target.login, target.pull)

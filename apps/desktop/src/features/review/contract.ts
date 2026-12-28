@@ -44,7 +44,7 @@ const heldReview = z.strictObject({
  * - `nothingToSubmit`: a comment or a request for changes with no summary and no pending comment;
  * - `pendingUnknown`: Lo couldn't tell whether you have a pending review, or what it holds;
  * - `pendingUnseen`: your pending review, as GitHub has it, `review`, holds `unseen` comments the
- *   dialog hadn't listed and that weren't written here since, as ones written on github.com;
+ *   dialog hadn't listed, as ones written on github.com;
  * - `pendingUnread`: `review` holds a comment GitHub leaves out of what it gives Lo, so Lo can't
  *   list all that would go: until it gives them all, only github.com can submit it;
  * - `summaryUnseen`: Lo keeps a summary the dialog hadn't got yet as it was pressed;

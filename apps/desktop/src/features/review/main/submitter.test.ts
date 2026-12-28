@@ -1733,6 +1733,19 @@ describe('a review pressed as Lo quits', () => {
     expect(pressed.list()).toEqual([]);
   });
 
+  test('that approve and ship asked for, still in the queue as its account is removed, says so', async () => {
+    vi.useFakeTimers();
+    const { made, sent } = setup({ turn: 'never' });
+    const approving = made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(0);
+    made.forget('Rozed-Bot');
+    await expect(approving).resolves.toEqual({
+      kind: 'refused',
+      why: 'The account was removed.',
+    });
+    expect(sent).toEqual([]);
+  });
+
   test('looked for as its account is removed, stands in nobody’s way once it’s signed in again', async () => {
     vi.useFakeTimers();
     const kept = new Map<string, SummaryDraft>();
