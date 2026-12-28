@@ -1036,6 +1036,13 @@ test('a review’s threads are lines under it, which `x` resolves', async () => 
   ]);
 });
 
+/** Runs command `id` on row `on`, as its key does there. */
+function pressOn(on: HTMLElement, id: string): Promise<void> {
+  return act(async () => {
+    await command(id).run({ kind: 'row', row: on.dataset['key']! });
+  });
+}
+
 test('a thread’s line takes `r`, and `i` and `dd` where its comment is yours', async () => {
   const mine = thread('T1', 41);
   Object.assign(mine.comments[0]!, {
@@ -1048,13 +1055,11 @@ test('a thread’s line takes `r`, and `i` and `dd` where its comment is yours',
   act(() => takeTimeline(readWith([review(2)])));
   await settle();
   const [card, own, theirs] = [...host.querySelectorAll<HTMLElement>('[role="option"]')].slice(1);
-  const press = (id: string, on: HTMLElement) =>
-    act(async () => command(id).run({ kind: 'row', row: on.dataset['key']! }));
-  await press('timeline.reply', theirs!);
+  await pressOn(theirs!, 'timeline.reply');
   expect(inThread.replyInThread.mock.lastCall?.[1]).toBe('T2');
-  await press('timeline.editComment', own!);
+  await pressOn(own!, 'timeline.editComment');
   expect(inThread.editInThread.mock.lastCall?.slice(1)).toEqual(['T1', 'CT1']);
-  await press('timeline.deleteComment', own!);
+  await pressOn(own!, 'timeline.deleteComment');
   expect(inThread.deleteInThread.mock.lastCall?.slice(1)).toEqual(['T1', 'CT1']);
   expect(why('timeline.reply', card!)).toBe('This event isn’t a thread');
   expect(why('timeline.editComment', theirs!)).toMatch(/\byours\b/);

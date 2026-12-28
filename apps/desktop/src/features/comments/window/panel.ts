@@ -663,13 +663,13 @@ function goToThread(tab: PullTab, id: string, asked?: AskedThere): ShowPlan['kin
 /**
  * What becomes of thread `id` of view `view`, which {@link showThread} has the diff show once it
  * can: `compare`, where only another comparison than the one on its way has it, as the diff's files
- * turn out once they're read; or `why` it won't show: it's gone, or the diff couldn't be read, or, as
- * `drawn` says it's just been drawn, it doesn't have it. Nothing while it may.
+ * turn out once they're read; or `why` it won't show: it's gone, or the diff couldn't be read, or it
+ * doesn't have it, where it was drawn `justNow`. Nothing while it may.
  */
 export function neverShows(
   view: string,
   id: string,
-  drawn: boolean,
+  justNow: boolean,
 ): Extract<ShowPlan, { kind: 'compare' | 'why' }> | undefined {
   const row = threadIn(held.get(view).threads, id);
   if (typeof row === 'string') return { kind: 'why', why: row };
@@ -681,7 +681,7 @@ export function neverShows(
   if (onScreenNow(view, row) !== false) return undefined;
   const plan = planShow(row, false, revisionsOf(view), comparisonComing(view));
   // The revisions say what's compared before the diff has it.
-  return plan.kind === 'compare' || (plan.kind === 'why' && drawn) ? plan : undefined;
+  return plan.kind === 'compare' || (plan.kind === 'why' && justNow) ? plan : undefined;
 }
 
 /**

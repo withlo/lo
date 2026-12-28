@@ -82,6 +82,7 @@ const kept: string[] = [];
 function openBox(): Box {
   document.body.append(editor);
   editor.focus();
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only this of it is used.
   return { composer: { insert: (words: string) => inserted.push(words) } } as unknown as Box;
 }
 
