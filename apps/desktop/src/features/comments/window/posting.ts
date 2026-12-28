@@ -127,11 +127,22 @@ export function goesUnsaid(
 
 /**
  * Whether the review last submitted from view `view` says what became of comment `id`, or of its edit
- * or delete, as it didn't go for that.
+ * or delete, as it didn't go for that. It says how that stood then, and nothing of it once it's
+ * {@link askedAgain}.
  */
 export function saysReview(view: string, id: string | null): boolean {
   const now = posting.get(view);
   return id !== null && now?.stands === 'left' && now.without.includes(id);
+}
+
+/**
+ * Comment `id` of view `view`'s is sent again, or its edit or its delete is, or Lo looks for it again:
+ * how that goes is for it to say, whatever the review said of it before.
+ */
+export function askedAgain(view: string, id: string | null): void {
+  const now = posting.get(view);
+  if (!now || !saysReview(view, id)) return;
+  posting.set(view, { ...now, without: now.without.filter((each) => each !== id) });
 }
 
 /**

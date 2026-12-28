@@ -1016,6 +1016,43 @@ describe('a delete Lo looks for', () => {
   });
 });
 
+/** Main says how the delete of T1's comment stands. */
+function deleteStands(stands: ActRow['stands']): void {
+  mainSays({ thread: 'T1', comment: 'C1', change: 'delete', stands });
+}
+
+describe('a delete that a review didn’t go for, said by the review', () => {
+  beforeEach(async () => {
+    said.remove = () => Promise.resolve({ kind: 'lost' });
+    await deleteIn('T1', 'C1');
+    deleteStands('checking');
+    layPosting(VIEW, { id: 'R1', stands: 'left', without: ['C1'] });
+    return () => layPosting(VIEW, undefined);
+  });
+
+  test('says it itself once it’s asked again, and refused again, with its card off screen', async () => {
+    const drawn = clocked();
+    deleteStands('notDone');
+    drawn();
+    expect(toasts()).toEqual([]);
+    said.remove = () => Promise.resolve(REFUSED);
+    await deleteIn('T1', 'C1');
+    drawn();
+    expect(toasts()).toEqual(['Couldn’t delete the comment: GitHub refused it.']);
+  });
+
+  test('says it itself once Lo looks again', () => {
+    const drawn = clocked();
+    deleteStands('unknown');
+    drawn();
+    expect(toasts()).toEqual([]);
+    deleteStands('checking');
+    deleteStands('unknown');
+    drawn();
+    expect(toasts()).toHaveLength(1);
+  });
+});
+
 describe('what main’s acts said of a change before its answer, coming after it', () => {
   test('a resolve refused before they said it was on its way shows nothing of it', async () => {
     const main = answerLater();

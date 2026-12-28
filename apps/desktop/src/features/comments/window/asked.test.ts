@@ -118,6 +118,9 @@ describe('a pending review with a comment of it deleted', () => {
     };
     const without = [thread('T1', comment('C1', 'PENDING'))];
     expect(count(asOf, rows)).toBe(1);
+    // Nor while it's back on its card, for Lo to look whether GitHub deleted it.
+    const back = by(asked('delete', 'C2', { stands: 'checking', back: true }));
+    expect(reviewWithout(asOf, asOf, back, rows).review).toMatchObject({ comments: 1 });
     // The threads without it, the review yet to come, and then both.
     expect(count(asOf, without)).toBe(1);
     expect(count(later, without)).toBe(1);

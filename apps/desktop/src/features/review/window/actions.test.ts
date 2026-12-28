@@ -1057,6 +1057,7 @@ describe('a review that waits for a comment in it', () => {
     expect(summaryBox('v0').state.text).toBe('');
   });
 
+  const UNSENT: SubmitRefusal = { kind: 'comments', why: 'unsent', comments: ['PRRC_1'] };
   const toast = ['Couldn’t approve #94'];
   test.each([
     ['comes back in its dialog where the comment wasn’t sent', 'unsent', 'APPROVE', []],
@@ -1091,6 +1092,31 @@ describe('a review that waits for a comment in it', () => {
     notices()[0]?.action?.onClick();
     expect(written.shown).toEqual(says.length > 0 ? ['PRRC_1'] : []);
     expect(toasts()).toEqual([]);
+  });
+
+  test('says so in the dialog alone, where the reader has opened that again', async () => {
+    written.unsent = ['PRRC_1'];
+    waits();
+    window.dispatchEvent(new Event('pointerdown'));
+    openDialog(TAB, 'COMMENT');
+    heard(standing(null));
+    answer.resolve({ kind: 'refused', refusal: UNSENT });
+    await answered();
+    expect(stepNow()).toMatchObject({ takes: true, problem: { missing: ['PRRC_1'] } });
+    expect(toasts()).toEqual([]);
+  });
+
+  test('its toast opens the review again once the comment was sent, or discarded', async () => {
+    waits();
+    window.dispatchEvent(new Event('pointerdown'));
+    heard(standing(null));
+    answer.resolve({ kind: 'refused', refusal: UNSENT });
+    await answered();
+    expect(notices()[0]?.action?.label).toBe('Show comment');
+    notices()[0]?.action?.onClick();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(toasts()).toEqual([]);
+    expect(dialog()).toMatchObject({ view: 'v0', event: 'APPROVE' });
   });
 
   test('that came back shows the comment in its dialog’s place, while there’s one left to show', () => {

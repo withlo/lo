@@ -86,7 +86,7 @@ import { main } from './main.ts';
 import { commentNamed, isGoing, isSaving, threadNamed } from './outbox.ts';
 import { canEnter, comparisonFor, enterThread } from './panel.ts';
 import { threadOf } from './placing.ts';
-import { saysReview } from './posting.ts';
+import { askedAgain, saysReview } from './posting.ts';
 import { tell } from './Said.tsx';
 import { held, layActs, reviewSaid, rowsSaid, shownAt } from './threads.ts';
 import { wrotePull } from './written.ts';
@@ -153,6 +153,7 @@ function begin(view: string, asked: Omit<ActRow, 'stands'>, countedIn?: ReviewVi
   const key = actKey(asked);
   const at = asked.thread === null ? undefined : shownAt(view, asked.thread);
   put(view, key, { ...asked, stands: 'sending', since: Date.now(), open: true, at, countedIn });
+  askedAgain(view, asked.comment);
   // Its own note is still to come, whichever before it was closed.
   const closed = [...closedActs.get(view)];
   const others = closed.filter((each) => !each.startsWith(`${key}|`));
@@ -332,6 +333,7 @@ export function takeActs(view: ActsView): void {
     if (isBack(after)) tell(LOOKED_FOR);
     else if (isBack(before) && (!after || after.done === true)) tell(DID.delete);
     if (!after) continue;
+    if (underWay(after) && !underWay(before)) askedAgain(view.id, after.comment);
     if (underWay(before)) sayBack(view.id, after);
     else if (saysSo(view.id, after)) hear(noteOf(after, false, false));
   }

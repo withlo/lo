@@ -157,7 +157,7 @@ import {
   textsOnPull,
 } from './onpull.ts';
 import { asKept, editsOver, hasText, type Outgoing, sentId, textIn } from './outbox.ts';
-import { goesUnsaid, posting, waitsSince } from './posting.ts';
+import { askedAgain, goesUnsaid, posting, waitsSince } from './posting.ts';
 import type { LeftOut } from './reviewing.ts';
 import { drawWritten, TreeAhead, wroteText } from './store.ts';
 import {
@@ -527,6 +527,7 @@ function told(box: Box, was: BoxState): void {
   const heldBefore = sendingNow(was);
   if (heldNow) {
     if (now.landing) return;
+    if (!heldBefore) askedAgain(box.view, drawnBy(box));
     const label = sentLabel(now, edit);
     if (heldBefore && label === sentLabel(was, edit)) return;
     const after = waitsSince(posting.get(box.view)) !== undefined;
@@ -541,8 +542,8 @@ function told(box: Box, was: BoxState): void {
   const asked = heldBefore || handing.has(box);
   if (!asked && before?.title === first.title && before?.text === first.text) return;
   // The review it was to go with says it, as it didn't go for it.
-  const edited = now.place.kind === 'edit' ? now.place.comment : undefined;
-  if (asked && goesUnsaid(box.view, { send: box.send, comment: edited })) return;
+  const edited = edit ? drawnBy(box) : undefined;
+  if (heldBefore && goesUnsaid(box.view, { send: box.send, comment: edited })) return;
   // Where the reader doesn't see it, a toast says it, to a screen reader too.
   if (asked && !inSight(box)) {
     toastAway(box, first);
@@ -3948,11 +3949,15 @@ function leftChanged(view: string): void {
  * review showed them by, and isn't sent.
  */
 export function unsentAmong(view: string, ids: readonly string[]): Box | undefined {
-  return [...(views.get(view)?.values() ?? [])].find((box) => {
-    const { place } = box.state;
-    const id = place.kind === 'edit' ? place.comment : sentId(box.send ?? '');
-    return ids.includes(id) && missingAs(box) !== undefined;
-  });
+  return [...(views.get(view)?.values() ?? [])].find(
+    (box) => ids.includes(drawnBy(box)) && missingAs(box) !== undefined,
+  );
+}
+
+/** The ID box `box`'s comment is drawn by, as it was sent last, or an edit's comment's own. */
+function drawnBy(box: Box): string {
+  const { place } = box.state;
+  return place.kind === 'edit' ? place.comment : sentId(box.send ?? '');
 }
 
 /** Whether comment `id`, as view `view` draws it, or an edit of it, waits for a file to upload. */

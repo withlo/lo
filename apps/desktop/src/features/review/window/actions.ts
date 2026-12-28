@@ -882,7 +882,8 @@ export function submitThere(): void {
  * The review `pressed` didn't go, for `refusal`: its header says so, or a toast, away from it. Where
  * that's what the dialog couldn't show yet ({@link unread}), the dialog comes back with it, for
  * another press, unless the reader has gone on to something else since. A toast says it of a comment
- * in it then too, with the way to that, as the comment says nothing itself.
+ * in it then too, with the way to that, as the comment says nothing itself, but not over the dialog
+ * opened again meanwhile, which says it.
  */
 function failed(pressed: Pressed, refusal: SubmitRefusal): void {
   const { view, pull, sent, label, asked } = pressed;
@@ -892,6 +893,7 @@ function failed(pressed: Pressed, refusal: SubmitRefusal): void {
   const still = tabHolding(view) !== undefined;
   const missing = still ? missingIn(refusal) : undefined;
   if (still && onScreen(pull)) {
+    if (reviewStore.getState().dialog?.view === view) return;
     const tab = pullOnScreen();
     const there = typeof tab !== 'string' && tab.id === view && unread(refusal);
     if (there && inputsSoFar() === asked && !typingIn(view)) {
@@ -902,12 +904,15 @@ function failed(pressed: Pressed, refusal: SubmitRefusal): void {
   }
   const title = couldntSubmit(sent.event, `#${pull.number}`);
   const { why, more } = toastOn(refusal, label, pull);
+  const away = leftIn(pressed);
   const onClick = () => {
     withdraw(title, why);
-    showing(view, missing ?? [])?.();
+    // Sent again since, or discarded, it keeps the review no longer.
+    const show = showing(view, missing ?? []) ?? (() => openReview(away, sent.event));
+    show();
   };
   const action = missing ? { label: SHOW_COMMENT, onClick } : more.action;
-  tell(leftIn(pressed), sent.event, title, why, { ...more, action });
+  tell(away, sent.event, title, why, { ...more, action });
 }
 
 /**

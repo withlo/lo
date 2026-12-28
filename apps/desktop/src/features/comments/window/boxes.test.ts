@@ -5785,6 +5785,17 @@ describe('beside lines', () => {
       expect(leftOut.get(VIEW)).toEqual({ unsent: 0, unconfirmed: 0 });
     });
 
+    test('it says so itself once Lo looks for it again, whatever the review said', async () => {
+      const { id } = await reviewed();
+      threads.layPosting(VIEW, { id: 'R1', stands: 'left', without: [id] });
+      const before = notice();
+      standsAs('unknown');
+      expect(notice()).toBe(before);
+      standsAs('checking');
+      standsAs('unknown');
+      expect(notice()).not.toBe(before);
+    });
+
     test('one sent after it says that it goes after', async () => {
       threads.layPosting(VIEW, { id: 'R1', stands: 'waiting' });
       onTestFinished(() => threads.layPosting(VIEW, undefined));
@@ -6688,6 +6699,27 @@ describe('acting on a thread', () => {
     answer({ kind: 'refused', refusal: { kind: 'github', message: 'Validation failed' } });
     await done;
     expect(heard.length - before).toBe(says);
+  });
+
+  test('an edit that a review didn’t go for says it itself once it’s sent again, and refused again, out of sight', async () => {
+    const refused = {
+      kind: 'refused',
+      refusal: { kind: 'github', message: 'Validation failed' },
+    } as const;
+    const { box, done, answer } = await editLater();
+    threads.layPosting(VIEW, { id: 'R1', stands: 'left', without: ['C_mine'] });
+    onTestFinished(() => threads.layPosting(VIEW, undefined));
+    drawnInSight = false;
+    const before = notice();
+    answer(refused);
+    await done;
+    expect(notice()).toBe(before);
+    answers['comments.edit'] = () => refused;
+    await send(box, 'review');
+    expect(notice()).toMatchObject({
+      title: 'Couldn’t save the comment',
+      body: 'Validation failed',
+    });
   });
 
   test('an edit that waited for its file is its comment’s text through GitHub’s answer, until the threads have it', async () => {
