@@ -1,0 +1,52 @@
+# The pull requests that hold each of some commits, whose node IDs are $ids: how finding stacks
+# (`docs/design.md`, "Finding stacks") learns of one that shares commits with those it has found, and
+# nothing else, such as a lower layer whose branch nothing targets. GitHub lists a merged one too: the
+# one a commit came in with, and any that still lists it.
+#
+# GitHub names them oldest first, twenty here, and says when there are more, which come after $after.
+# A commit may take it a third of a second, and ten seconds is all it gives a request, so this is asked
+# only of the pull requests that need it, ten commits a request, for 1 point.
+query CommitHolders($owner: String!, $name: String!, $ids: [ID!]!, $after: String) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  repository(owner: $owner, name: $name) {
+    id
+  }
+  nodes(ids: $ids) {
+    __typename
+    ... on Commit {
+      id
+      oid
+      associatedPullRequests(first: 20, after: $after) {
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          id
+          number
+          state
+          headRefOid
+          mergeCommit {
+            oid
+          }
+          baseRefName
+          isCrossRepository
+          # Null once the branch is deleted.
+          headRef {
+            name
+          }
+          # A fork's pull requests hold its commits too.
+          repository {
+            id
+          }
+        }
+      }
+    }
+  }
+}

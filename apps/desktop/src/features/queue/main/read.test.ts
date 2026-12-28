@@ -11,7 +11,6 @@ import {
   queueWaiting,
   RepoRef,
   Token,
-  type OpenPullRequestList,
   type QueueView,
   type QueueWaiting,
   type TrunkRuleList,
@@ -200,53 +199,31 @@ describe('what a merge queue’s tab shows', () => {
   });
 });
 
-/** An open pull request's place among the stacks, at `position` in GitHub stack `stack`, if any. */
-function layer(number: number, stack?: number, position = 1) {
-  return { number, nativeStack: stack === undefined ? undefined : { stack, position } };
-}
-
 describe('a GitHub stack’s layer in the queue', () => {
   it('is marked with how many open layers the stack has, and its first and last', async () => {
     const views = await recordedViews();
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only the layers are read.
-    const stacks = {
-      layers: {
-        131: layer(131, 140, 2),
-        132: layer(132),
-        133: layer(133, 140, 1),
-        134: layer(134, 141),
-      },
-    } as unknown as Parameters<typeof stacksOf>[0];
-    const read = readOf(views.at(-1), undefined, false, 'rozed-bot', stacksOf(stacks));
+    const stacks = new Map([
+      [131, [133, 131]],
+      [132, []],
+      [133, [133, 131]],
+      [134, [134]],
+    ]);
+    const read = readOf(views.at(-1), undefined, false, 'rozed-bot', stacksOf({ stacks }));
     if (read.kind !== 'queue') throw new Error(`expected a queue, got ${read.kind}`);
     expect(read.entries.map(({ number, stack }) => [number, stack])).toEqual([
       [132, null],
       [133, { layers: 2, first: 133, last: 131 }],
       [131, { layers: 2, first: 133, last: 131 }],
-      // A stack Lo sees one layer of is no stack it can name.
+      // The rest of its stack is no longer open.
       [134, null],
     ]);
     expect(stacksOf(undefined)(131)).toBeNull();
   });
 });
 
-/** An open pull request into `baseRefName`, of which only its base is read. */
-function openInto(baseRefName: string): OpenPullRequestList['pullRequests'][number] {
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only its base is read.
-  return { baseRefName } as OpenPullRequestList['pullRequests'][number];
-}
-
 /** Open pull requests into `bases`, in a repository whose default branch is `main`. */
-function listOf(bases: readonly string[]): OpenPullRequestList {
-  return {
-    pullRequests: bases.map(openInto),
-    totalCount: bases.length,
-    truncated: false,
-    defaultBranch: 'main',
-    merged: [],
-    lookups: [],
-    mergedTruncated: false,
-  };
+function openInto(bases: string[]): Parameters<typeof queuedIn>[0] {
+  return { bases, defaultBranch: 'main' };
 }
 
 /** A ruleset that requires a merge queue on the branches `include` matches. */
@@ -260,9 +237,9 @@ function queueRules(include: string[]): TrunkRuleList {
 
 describe('the branches a merge queue’s tab switches between', () => {
   it('are the one shown, those shown before, and the open pull requests’ bases with a queue', () => {
-    const list = listOf(['main', 'release/2.8', 'feature/x', 'release/2.9']);
+    const around = openInto(['main', 'release/2.8', 'feature/x', 'release/2.9']);
     const rules = queueRules(['~DEFAULT_BRANCH', 'refs/heads/release/*']);
-    expect(switchBranches('topic', ['feature/x'], queuedIn(list, rules))).toEqual([
+    expect(switchBranches('topic', ['feature/x'], queuedIn(around, rules))).toEqual([
       'main',
       'feature/x',
       'release/2.8',
@@ -271,12 +248,12 @@ describe('the branches a merge queue’s tab switches between', () => {
     ]);
   });
 
-  it('are the one shown and those before while the rulesets or the list haven’t been read', () => {
+  it('are the one shown and those before while the rulesets or those bases haven’t been read', () => {
     expect(switchBranches('e4/queued', ['merge/4/base'], queuedIn(undefined, undefined))).toEqual([
       'e4/queued',
       'merge/4/base',
     ]);
-    expect(switchBranches('main', [], queuedIn(listOf(['main', 'dev']), undefined))).toEqual([
+    expect(switchBranches('main', [], queuedIn(openInto(['main', 'dev']), undefined))).toEqual([
       'main',
     ]);
   });

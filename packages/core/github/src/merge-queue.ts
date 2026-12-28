@@ -1,7 +1,8 @@
 /**
  * What the merge queue view reads (`docs/design.md`, "The merge queue"): a base branch's queue with
  * the checks each entry runs ({@link queueView}), the pull requests waiting to join it with
- * auto-merge on ({@link queueWaiting}), and why a pull request last left its queue
+ * auto-merge on ({@link queueWaiting}), the stacks of its entries and the branches that may have a
+ * queue too ({@link queueAround}), and why a pull request last left its queue
  * ({@link queueRemoval}). Each is read only while it's shown, outside the poller's cache, which keys
  * reads by pull request or repository and not by branch.
  *
@@ -14,6 +15,7 @@
 
 import type { GithubClient } from './client.ts';
 import {
+  QueueAroundDocument,
   QueueRemovalDocument,
   QueueViewDocument,
   QueueWaitingDocument,
@@ -294,6 +296,48 @@ export function queueLeftOut(view: QueueView): boolean {
 export function queueViewCutShort(view: QueueView): boolean {
   const queue = view.queue;
   return queueLeftOut(view) || (queue !== undefined && queue.total > queue.entries.length);
+}
+
+/** What the queue view shows besides a branch's queue, as `QueueAround` reads it. */
+export interface QueueAround {
+  /**
+   * The open layers of the GitHub stack each pull request in the queue is in, by its number, bottom
+   * up: none for one in no stack.
+   */
+  stacks: Map<number, number[]>;
+  /** The branches the repository's 100 newest open pull requests go into, each once. */
+  bases: string[];
+  /** The repository's default branch, or nothing for an empty repository. */
+  defaultBranch: string | undefined;
+}
+
+/**
+ * The GitHub stacks of the pull requests in `repo`'s merge queue for `branch`, and the branches its
+ * open pull requests go into. What GitHub left out with an error is missing.
+ */
+export async function queueAround(
+  client: GithubClient,
+  repo: RepoRef,
+  branch: string,
+): Promise<QueueAround> {
+  const { data, errors } = await client.graphqlWithErrors(
+    QueueAroundDocument,
+    { owner: repo.owner, name: repo.name, branch },
+    2,
+  );
+  const repository = present(data.repository, errors, `repository ${repo.toString()}`);
+  const stacks = given(repository.mergeQueue?.entries?.nodes).flatMap(({ pullRequest: pull }) => {
+    if (!pull) return [];
+    const layers = given(pull.stackEntry?.stack?.entries.nodes).flatMap(({ pullRequest }) =>
+      pullRequest?.state === 'OPEN' ? [pullRequest.number] : [],
+    );
+    return [[pull.number, layers] as const];
+  });
+  return {
+    stacks: new Map(stacks),
+    bases: [...new Set(given(repository.pullRequests.nodes).map((pull) => pull.baseRefName))],
+    defaultBranch: repository.defaultBranchRef?.name,
+  };
 }
 
 /** Why a pull request last left its merge queue, as `QueueRemoval` reads it. */
