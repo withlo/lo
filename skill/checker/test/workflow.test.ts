@@ -1,8 +1,8 @@
 /**
  * The overview workflow the installer writes, and the commands it runs: when it runs, what its
- * token may do, that it never checks out or runs a pull request's code, and that nothing a pull
- * request says reaches a shell; then `keep` and `fold` on the command line, GitHub's answers, and
- * the log the runner reads.
+ * token may do, that it never checks out or runs a pull request's code, and that nothing an event
+ * says reaches a shell; then `catch-up` on the command line, GitHub's answers, and the log the
+ * runner reads.
  */
 
 import { readFileSync } from 'node:fs';
@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
 
 import { actionsContext, actionsLog, ContextError } from '../src/actions.ts';
-import { gitHubApi, GitHubError, isRepositoryName } from '../src/github.ts';
+import { BUDGET } from '../src/catchup.ts';
+import { gitHubApi, GitHubError, isRepositoryName, PAGE } from '../src/github.ts';
 import { main } from '../src/main.ts';
 import { tokenHeader } from '../src/remote.ts';
 import { WORKFLOW_PATH, WORKFLOW_TEXT } from '../src/workflow.ts';
@@ -28,41 +29,37 @@ describe('the workflow', () => {
     expect(WORKFLOW_TEXT).not.toContain('{version}');
     const runs = [...WORKFLOW_TEXT.matchAll(/^ +npx .*$/gm)].map(([line]) => line.trim());
     expect(runs).toEqual([
-      `npx --prefix "$tools" --yes ${MANIFEST.name}@${MANIFEST.version} keep --pr "$PR"`,
-      `npx --prefix "$tools" --yes ${MANIFEST.name}@${MANIFEST.version} fold --pr "$PR"`,
+      `npx --prefix "$tools" --yes ${MANIFEST.name}@${MANIFEST.version} catch-up \${PR:+--pr "$PR"}`,
     ]);
     expect(WORKFLOW_TEXT).toBe(
       SOURCE.replaceAll(`${MANIFEST.name}@{version}`, `${MANIFEST.name}@${MANIFEST.version}`),
     );
   });
 
-  test('runs on a pull request’s events from the base branch, and by hand for one', () => {
+  test('runs as something lands on the default branch, whatever its name, and by hand', () => {
     expect(SOURCE).toMatch(
-      /^on:\n {2}pull_request_target:\n {4}types: \[opened, synchronize, reopened, closed\]\n {2}workflow_dispatch:\n/m,
+      /^on:\n {2}push:\n {4}branches: \['\*\*'\]\n {2}workflow_dispatch:\n {4}inputs:\n {6}pr:\n/m,
     );
-    expect(SOURCE).not.toMatch(/^\s+pull_request:/m);
-  });
-
-  test('runs for a pull request of the repository’s own only as it closes, merged or not', () => {
+    // Not for a pull request, whose events GitHub may not run it for in a public repository.
+    expect(SOURCE).not.toMatch(/^\s+(?:pull_request|pull_request_target|schedule):/m);
     const job = /^ {4}if: >-\n((?: {6}.*\n)+)/m.exec(SOURCE)![1]!.replace(/\s+/g, ' ').trim();
     expect(job).toBe(
-      "github.event_name == 'workflow_dispatch' || github.event.action == 'closed' || github.event.pull_request.head.repo.full_name != github.repository",
+      "github.event_name == 'workflow_dispatch' || github.ref_name == github.event.repository.default_branch",
     );
   });
 
-  test('leaves a fork no way to take the time the definitions need', () => {
-    const [job] = /^ {4}timeout-minutes: (\d+)$/m.exec(SOURCE)!.slice(1).map(Number);
-    const [keep, fold] = SOURCE.split(/^ {6}- name: /m).slice(1);
-    const [step] = /^ {8}timeout-minutes: (\d+)$/m.exec(keep!)!.slice(1).map(Number);
-    expect(keep).toContain(' keep --pr ');
-    expect(job! - step!).toBeGreaterThanOrEqual(5);
-    // A step past its time fails, and the job isn't cancelled, so the next one runs.
-    expect(fold).toContain(' fold --pr ');
-    expect(fold).toContain('if:\n          ${{ !cancelled() && (');
+  test('runs once at a time, and a run ends by itself before the job’s time is up', () => {
+    expect(SOURCE).toMatch(
+      /^concurrency:\n {2}group: lo-overview-\$\{\{ .+ \}\}\n {2}cancel-in-progress: false\n/m,
+    );
+    const [minutes] = /^ {4}timeout-minutes: (\d+)$/m.exec(SOURCE)!.slice(1).map(Number);
+    expect(minutes! * 60_000 - BUDGET).toBeGreaterThanOrEqual(4 * 60_000);
   });
 
-  test('gives its token only what it needs: refs, and reading pull requests', () => {
-    expect(SOURCE).toMatch(/^permissions:\n {2}contents: write\n {2}pull-requests: read\n\n/m);
+  test('gives its token only what it needs: refs, and reading pull requests and its own runs', () => {
+    expect(SOURCE).toMatch(
+      /^permissions:\n {2}actions: read\n {2}contents: write\n {2}pull-requests: read\n\n/m,
+    );
     expect(SOURCE.match(/permissions:/g)).toHaveLength(1);
   });
 
@@ -73,18 +70,14 @@ describe('the workflow', () => {
 
   test('never puts what the event says inside a script, only in the environment', () => {
     const scripts = [...SOURCE.matchAll(/run: \|\n((?: {10}.*\n)+)/g)].map(([, body]) => body!);
-    expect(scripts).toHaveLength(2);
+    expect(scripts).toHaveLength(1);
     for (const script of scripts) expect(script).not.toContain('${{');
-    // The pull request's number is the only value taken from the event.
+    // The number it's run by hand for is the only value a script is given but the token.
     const values = [...SOURCE.matchAll(/\$\{\{([^}]*)\}\}/g)].map(([, inner]) =>
       inner!.replace(/\s+/g, ' ').trim(),
     );
     expect(new Set(values)).toEqual(
-      new Set([
-        'github.event.pull_request.number || inputs.pr',
-        'github.token',
-        "!cancelled() && (github.event_name == 'workflow_dispatch' || github.event.action == 'closed')",
-      ]),
+      new Set(['inputs.pr || github.ref', 'inputs.pr', 'github.token']),
     );
   });
 });
@@ -101,34 +94,31 @@ async function ran(args: string[], env: NodeJS.ProcessEnv = {}) {
   return { status, out: out.join(''), err: err.join('') };
 }
 
-describe('keep and fold on the command line', () => {
-  test('take a pull request’s number, and nothing else', async () => {
-    for (const command of ['keep', 'fold']) {
-      expect(await ran([command])).toMatchObject({ status: 2 });
-      expect((await ran([command])).err).toContain(`${command} needs --pr`);
-      expect((await ran([command, '--pr', 'x'])).err).toContain(
-        "--pr takes a pull request's number",
-      );
-      expect((await ran([command, '--pr', '5', '--stack', '3'])).err).toContain(
-        `${command} takes only --pr`,
-      );
-      expect((await ran([command, '--pr', '5', 'folder'])).err).toContain(
-        `${command} takes only --pr`,
-      );
+describe('catch-up on the command line', () => {
+  test('takes a pull request’s number, or nothing', async () => {
+    expect(await ran(['catch-up', '--pr', 'x'])).toMatchObject({
+      status: 2,
+      err: expect.stringContaining("--pr takes a pull request's number"),
+    });
+    for (const more of [['--stack', '3'], ['--json'], ['folder']]) {
+      expect(await ran(['catch-up', ...more])).toMatchObject({
+        status: 2,
+        err: expect.stringContaining('catch-up takes only --pr'),
+      });
     }
   });
 
-  test('say, as the runner shows an error, that they run in the workflow', async () => {
-    const keeping = await ran(['keep', '--pr', '5'], { GITHUB_TOKEN: 'x' });
-    expect(keeping).toMatchObject({ status: 2, err: '' });
-    expect(commandsOf(keeping.out)).toEqual([
-      '::error::GITHUB_REPOSITORY names no repository. keep and fold run in the repository’s workflow.',
+  test('says, as the runner shows an error, that it runs in the workflow', async () => {
+    const all = await ran(['catch-up'], { GITHUB_TOKEN: 'x' });
+    expect(all).toMatchObject({ status: 2, err: '' });
+    expect(commandsOf(all.out)).toEqual([
+      '::error::GITHUB_REPOSITORY names no repository. catch-up runs in the repository’s workflow.',
     ]);
-    const folding = await ran(['fold', '--pr', '5'], {
+    const one = await ran(['catch-up', '--pr', '5'], {
       GITHUB_REPOSITORY: 'us/repo',
       PATH: process.env.PATH,
     });
-    expect(commandsOf(folding.out)).toEqual([
+    expect(commandsOf(one.out)).toEqual([
       '::error::GITHUB_TOKEN is empty. The workflow passes it the token.',
     ]);
   });
@@ -143,6 +133,7 @@ describe('the workflow’s environment', () => {
       server: 'https://github.com',
       api: 'https://api.github.com',
       token: 'ghs_x',
+      workflow: undefined,
     });
     expect(
       actionsContext({
@@ -151,6 +142,15 @@ describe('the workflow’s environment', () => {
         GITHUB_API_URL: 'https://ghe.example.com/api/v3/',
       }),
     ).toMatchObject({ server: 'https://ghe.example.com', api: 'https://ghe.example.com/api/v3' });
+  });
+
+  test('names the workflow’s file and the branch it’s from', () => {
+    const from = (ref: string) => actionsContext({ ...env, GITHUB_WORKFLOW_REF: ref }).workflow;
+    const file = 'us/repo/.github/workflows/lo-overview.yml';
+    expect(from(`${file}@refs/heads/main`)).toEqual({ file: 'lo-overview.yml', branch: 'main' });
+    expect(from(`${file}@refs/heads/release/2.x`)?.branch).toBe('release/2.x');
+    // Run by hand from a tag, it has no branch.
+    expect(from(`${file}@refs/tags/v1`)).toBeUndefined();
   });
 
   test('refuses anything but HTTPS addresses and a repository’s name', () => {
@@ -170,8 +170,11 @@ describe('the workflow’s environment', () => {
   test('takes only names GitHub gives repositories', () => {
     expect(isRepositoryName('withlo/lo')).toBe(true);
     expect(isRepositoryName('a-b/c.d_e')).toBe(true);
+    // A managed user's.
+    expect(isRepositoryName('mona_corp/lo')).toBe(true);
     for (const name of [
       '-a/b',
+      '_a/b',
       'a/..',
       'a/.',
       'a/b.git',
@@ -273,12 +276,37 @@ function fetcher(answer: (url: string) => { status: number; body: unknown }) {
 /** Waits for nothing. */
 const pause = async (): Promise<void> => {};
 
+/** What `updated` gives of `pages`, at most `most`, and which pages it asked for. */
+async function updatedOf(pages: unknown[], most = 1_000) {
+  const { asked, fetch } = fetcher((url) => ({
+    status: 200,
+    body: pages[Number(new URL(url).searchParams.get('page')) - 1] ?? [],
+  }));
+  const github = gitHubApi('https://api.github.com', 't', fetch);
+  const pulls = await github.updated('us/repo', new Date('2026-12-01T00:00:00Z'), most);
+  return { pulls, asked: asked.map(({ url }) => new URL(url)) };
+}
+
+/** A time of 28 December, `seconds` before noon. */
+function before(seconds: number): string {
+  return new Date(Date.UTC(2026, 11, 28, 12) - seconds * 1000).toISOString();
+}
+
+/** What `lastRun` gives of GitHub's answer `body`, and the address it asked. */
+async function lastOf(body: unknown) {
+  const { asked, fetch } = fetcher(() => ({ status: 200, body }));
+  const github = gitHubApi('https://api.github.com', 't', fetch);
+  const at = await github.lastRun('us/repo', 'lo-overview.yml', 'release/2.x');
+  return { at, url: new URL(asked[0]!.url) };
+}
+
 describe('what GitHub says', () => {
   const PULL = {
     number: 5,
     state: 'closed',
     merged: true,
     merged_at: '2026-11-28T08:00:00Z',
+    closed_at: '2026-11-28T08:00:01Z',
     user: { login: 'forker' },
     base: { repo: { id: 1, full_name: 'us/repo' } },
     head: { repo: { id: 2, full_name: 'them/repo' } },
@@ -299,6 +327,7 @@ describe('what GitHub says', () => {
       head: { id: 2, name: 'them/repo' },
       state: 'merged',
       mergedAt: '2026-11-28T08:00:00Z',
+      closedAt: '2026-11-28T08:00:01Z',
       author: 'forker',
     });
     expect(asked[0]!.url).toBe('https://api.github.com/repos/us/repo/pulls/5');
@@ -395,5 +424,60 @@ describe('what GitHub says', () => {
     expect(
       await gitHubApi('https://api.github.com', 't', odd.fetch).commitLogin('us/repo', id),
     ).toBe(undefined);
+  });
+
+  /** #`number` as a list of pull requests has it, updated at `at`: it doesn't say `merged`. */
+  function listed(number: number, at: string, more: Record<string, unknown> = {}) {
+    return { ...PULL, merged: undefined, number, updated_at: at, ...more };
+  }
+
+  test('lists the pull requests updated since a time, page by page, each once', async () => {
+    const first = Array.from({ length: PAGE }, (_, at) => listed(500 - at, before(at)));
+    // The last of the first page again, as one updated meanwhile moved it down; then an older one.
+    const second = [
+      listed(500 - PAGE + 1, before(PAGE - 1)),
+      listed(7, before(PAGE), { state: 'open', merged_at: null, closed_at: null }),
+      listed(6, '2026-11-30T23:59:59Z'),
+      listed(5, '2026-11-30T23:59:58Z'),
+    ];
+    const { pulls, asked } = await updatedOf([first, second]);
+    expect(pulls).toHaveLength(PAGE + 1);
+    expect(pulls[0]).toMatchObject({ number: 500, state: 'merged' });
+    expect(pulls.at(-1)).toMatchObject({ number: 7, state: 'open', closedAt: undefined });
+    expect(asked.map(({ searchParams }) => searchParams.get('page'))).toEqual(['1', '2']);
+    expect(asked[0]!.pathname).toBe('/repos/us/repo/pulls');
+    expect(asked[0]!.search).toBe('?state=all&sort=updated&direction=desc&per_page=100&page=1');
+  });
+
+  test('lists no more than it’s asked for, and refuses a list of anything else', async () => {
+    const many = Array.from({ length: PAGE }, (_, at) => listed(500 - at, before(at)));
+    const { pulls, asked } = await updatedOf([many, many], 3);
+    expect(pulls.map(({ number }) => number)).toEqual([500, 499, 498]);
+    expect(asked).toHaveLength(1);
+    for (const page of [
+      { message: 'no list' },
+      [{ number: 5 }],
+      [listed(5, 'today')],
+      // Not said whether it merged.
+      [listed(5, before(0), { merged_at: undefined })],
+    ]) {
+      await expect(updatedOf([page])).rejects.toThrow(GitHubError);
+    }
+  });
+
+  test('says when the workflow last went through as something landed on a branch', async () => {
+    const { at, url } = await lastOf({ workflow_runs: [{ created_at: before(60) }] });
+    expect(at).toEqual(new Date(before(60)));
+    expect(url.pathname).toBe('/repos/us/repo/actions/workflows/lo-overview.yml/runs');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      event: 'push',
+      status: 'success',
+      per_page: '1',
+      branch: 'release/2.x',
+    });
+    expect((await lastOf({ workflow_runs: [] })).at).toBeUndefined();
+    for (const body of [{}, { workflow_runs: [{}] }, { workflow_runs: [{ created_at: 'now' }] }]) {
+      await expect(lastOf(body)).rejects.toThrow(GitHubError);
+    }
   });
 });

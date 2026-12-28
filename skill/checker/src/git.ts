@@ -97,13 +97,27 @@ export function gitIn(cwd: string = process.cwd(), env: NodeJS.ProcessEnv = proc
   return { program, cwd, env: gitEnvironment(env) };
 }
 
-/** Starts git with `args`, which hold neither a commit nor a path. */
-function start(git: Git, args: readonly string[]): ChildProcess {
+/**
+ * Starts git with `args`, which hold neither a commit nor a path: `alone` in a process group of its
+ * own, so what it starts can be stopped with it.
+ */
+function start(git: Git, args: readonly string[], alone = false): ChildProcess {
   return spawn(git.program, args, {
     cwd: git.cwd,
     env: git.env,
     stdio: ['pipe', 'pipe', 'pipe'],
+    detached: alone,
   });
+}
+
+/** Stops `child`, which runs in a process group of its own, and what it started. */
+function stopGroup(child: ChildProcess): void {
+  try {
+    process.kill(-child.pid!, 'SIGKILL');
+  } catch {
+    // It ended already, or never started.
+    child.kill('SIGKILL');
+  }
 }
 
 /** Why git didn't start, in words. */
@@ -116,7 +130,7 @@ function startFailure(error: unknown): GitError {
  * words when it fails.
  */
 export async function run(git: Git, args: readonly string[], input?: Uint8Array): Promise<Buffer> {
-  const ran = await exec(git, args, input);
+  const ran = await exec(git, args, { input });
   if (ran.status === 0) return ran.out;
   throw new GitError(ran.err || `git ${args[0] ?? ''} failed without saying why.`);
 }
@@ -130,15 +144,28 @@ export interface Ran {
 
 /**
  * Runs git with `args`, giving it `input`, and returns what it did, whether it failed or not.
- * Rejects only when git doesn't start, or writes more than Lo reads.
+ * Rejects only when git doesn't start, writes more than Lo reads, or, given a `limit` in
+ * milliseconds, takes longer, which stops it.
  */
-export function exec(git: Git, args: readonly string[], input?: Uint8Array): Promise<Ran> {
+export function exec(
+  git: Git,
+  args: readonly string[],
+  { input, limit }: { input?: Uint8Array | undefined; limit?: number | undefined } = {},
+): Promise<Ran> {
   return new Promise((resolve, reject) => {
-    const child = start(git, args);
+    const child = start(git, args, limit !== undefined);
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     let length = 0;
     let said = 0;
+    let late = false;
+    const timer =
+      limit === undefined
+        ? undefined
+        : setTimeout(() => {
+            late = true;
+            stopGroup(child);
+          }, limit);
     child.stdout?.on('data', (chunk: Buffer) => {
       length += chunk.length;
       if (length > OUTPUT_LIMIT) child.kill();
@@ -149,8 +176,19 @@ export function exec(git: Git, args: readonly string[], input?: Uint8Array): Pro
       said += chunk.length;
       if (said <= OUTPUT_LIMIT) err.push(chunk);
     });
-    child.on('error', (error) => reject(startFailure(error)));
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      reject(startFailure(error));
+    });
     child.on('close', (status) => {
+      clearTimeout(timer);
+      if (late) {
+        const seconds = Math.round((limit ?? 0) / 1000);
+        reject(
+          new GitError(`git ${args[0] ?? ''} took more than ${seconds} s, so it was stopped.`),
+        );
+        return;
+      }
       if (length > OUTPUT_LIMIT) {
         reject(new GitError(`git ${args[0] ?? ''} wrote more than Lo reads.`));
         return;

@@ -151,12 +151,16 @@ export function fromFork(number: number, more: Partial<PullRequest> = {}): PullR
     head: { id: FORK_ID, name: 'them/repo' },
     state: 'open',
     mergedAt: undefined,
+    closedAt: undefined,
     author: 'writer',
     ...more,
   };
 }
 
-/** A GitHub that has `pulls`, and maps the commits in `logins` to those accounts. */
+/**
+ * A GitHub that has `pulls`, all of them updated since any time it's asked about, and maps the
+ * commits in `logins` to those accounts. No run of the workflow has gone through on it.
+ */
 export function fakeGitHub(
   pulls: readonly PullRequest[],
   logins: Readonly<Record<string, string>> = {},
@@ -167,6 +171,14 @@ export function fakeGitHub(
     pull: async (repo, number) => {
       asked.push(`pull ${repo} ${number}`);
       return pulls.find((each) => each.number === number);
+    },
+    updated: async (repo, since, most) => {
+      asked.push(`updated ${repo} ${since.toISOString()}`);
+      return pulls.slice(0, most);
+    },
+    lastRun: async (repo, file, branch) => {
+      asked.push(`run ${repo} ${file} ${branch}`);
+      return undefined;
     },
     commitLogin: async (repo, id) => {
       asked.push(`commit ${repo} ${id}`);

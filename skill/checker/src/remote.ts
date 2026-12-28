@@ -1,6 +1,6 @@
 /**
- * The workflow's git: an empty bare repository of its own, in a new folder, that `keep` and `fold`
- * fetch git data into, as data, and push from. Nothing is ever checked out, so no file a fork holds
+ * The workflow's git: an empty bare repository of its own, in a new folder, that `catch-up` fetches
+ * git data into, as data, and pushes from. Nothing is ever checked out, so no file a fork holds
  * is written anywhere, and nothing a fork sends is run: git reads no config but what's set here, so
  * no hook, helper or other program a config could name runs, and every object fetched is checked as
  * it arrives. Only HTTPS reaches the network (a local folder, in tests), and only the base
@@ -33,6 +33,8 @@ export interface Remote {
   url: string;
   /** The `Authorization` header to send it, or undefined to send none. */
   authorization?: string | undefined;
+  /** How long it has for each answer, in milliseconds, or undefined for as long as it takes. */
+  limit?: number | undefined;
 }
 
 /** What pushing a commit to a ref did. */
@@ -172,7 +174,9 @@ export class Workspace {
    * at. Throws with git's words when it can't be asked.
    */
   async list(remote: Remote, refs: readonly string[]): Promise<Map<string, string>> {
-    const ran = await exec(this.reaching(remote), ['ls-remote', '--', remote.url, ...refs]);
+    const ran = await exec(this.reaching(remote), ['ls-remote', '--', remote.url, ...refs], {
+      limit: remote.limit,
+    });
     if (ran.status !== 0) throw new GitError(failure('ls-remote', ran.err));
     const found = new Map<string, string>();
     for (const line of ran.out.toString('utf8').split('\n')) {
@@ -195,18 +199,22 @@ export class Workspace {
     refs: readonly { from: string; to: string }[],
   ): Promise<Map<string, string>> {
     const specs = refs.map(({ from, to }) => `+${from}:${local(to)}`);
-    const ran = await exec(this.reaching(remote), [
-      'fetch',
-      '--quiet',
-      '--no-tags',
-      '--no-write-fetch-head',
-      '--no-recurse-submodules',
-      '--no-auto-gc',
-      '--no-auto-maintenance',
-      '--',
-      remote.url,
-      ...specs,
-    ]);
+    const ran = await exec(
+      this.reaching(remote),
+      [
+        'fetch',
+        '--quiet',
+        '--no-tags',
+        '--no-write-fetch-head',
+        '--no-recurse-submodules',
+        '--no-auto-gc',
+        '--no-auto-maintenance',
+        '--',
+        remote.url,
+        ...specs,
+      ],
+      { limit: remote.limit },
+    );
     if (ran.status !== 0) throw new GitError(failure('fetch', ran.err));
     const ids = new Map<string, string>();
     for (const { from, to } of refs) {

@@ -1,80 +1,65 @@
 # Lo's overview workflow, written by `npx @withlo/overview install --repo`, which updates it with
 # the skill. Lo (https://github.com/withlo/lo) shows a pull request's overview, at refs/lo/pr/<n>,
-# beside its diff. This workflow does two things a writer's agent can't:
+# beside its diff. Each time something lands on the default branch, this workflow does what a
+# writer's agent can't, for every pull request there's something to do for since it last ran:
 #
-# - keep: when a pull request comes from a fork, copies the fork's overview, and the stack overview
-#   it names, to refs/lo/kept/pr/<n> and refs/lo/kept/stack/<id> here, so it outlives the fork.
-#   A copy only moves forward.
-# - fold: when a pull request merges, adds the terms people added in Lo to wait for it to this
+# - It adds the terms people added in Lo to wait for a pull request that has merged to this
 #   repository's definitions, refs/lo/terms, which Lo shows in every overview, and suggests there
-#   the changes its overview's glossary marks (changed). When it closes without merging, drops the
-#   terms that waited for it.
+#   the changes its overview's glossary marks (changed). When one closed without merging, it drops
+#   the terms that waited for it.
+# - It copies the overview of a pull request from a fork, and the stack overview it names, to
+#   refs/lo/kept/pr/<n> and refs/lo/kept/stack/<id> here, so it outlives the fork. A copy only
+#   moves forward.
 #
-# It runs on pull_request_target, so it runs for pull requests from forks with a token that can
-# write to this repository. It never checks out the pull request or runs its code: it fetches git
+# Its token can write to this repository, and this file is always the default branch's, never a
+# pull request's or a fork's. It never checks out a pull request or runs its code: it fetches git
 # data alone, as data, into an empty repository of its own, checks everything it fetched as Lo
 # checks an overview, and pushes only overviews' commits and the definitions. The token can write
-# contents, which refs need, and read pull requests, to find a pull request's fork.
+# contents, which refs need, and read pull requests, and Actions, to find when it last ran.
 #
-# Run it by hand with a pull request's number to catch one up: Actions › lo-overview › Run
-# workflow.
+# Run it by hand to catch up now, or with a pull request's number to catch up that one, however old:
+# Actions › lo-overview › Run workflow.
 name: lo-overview
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, closed]
+  push:
+    branches: ['**']
   workflow_dispatch:
     inputs:
       pr:
-        description: The pull request's number
-        required: true
+        description: A pull request's number, to catch up that one alone
+        required: false
         type: number
 
 permissions:
+  actions: read
   contents: write
   pull-requests: read
 
-# One run at a time for each pull request. Each run looks at the pull request as it is now, so a
-# run waiting behind another replaces any that waited before it.
+# One run at a time for each branch. A run looks at everything since the last that went through, so
+# one waiting behind another replaces any that waited before it.
 concurrency:
-  group: lo-overview-${{ github.event.pull_request.number || inputs.pr }}
+  group: lo-overview-${{ inputs.pr || github.ref }}
   cancel-in-progress: false
 
 jobs:
   overview:
     name: overview
-    # A pull request from this repository has no fork to copy, so its runs skip until it closes.
+    # A push to any other branch skips it. The branch's name isn't written here, so the workflow goes
+    # on once the default branch is renamed.
     if: >-
-      github.event_name == 'workflow_dispatch' || github.event.action == 'closed' ||
-      github.event.pull_request.head.repo.full_name != github.repository
+      github.event_name == 'workflow_dispatch' || github.ref_name ==
+      github.event.repository.default_branch
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      PR: ${{ github.event.pull_request.number || inputs.pr }}
     steps:
-      - name: Keep a copy of the fork's overview
-        if:
-          github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name
-          != github.repository
-        # A slow fork never takes the time the next step needs: what that adds first isn't the fork's.
-        timeout-minutes: 3
+      - name: Catch up
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
         shell: bash
         # The checker runs from a new, empty folder, pinned to the skill's version.
         run: |
           tools=$(mktemp -d)
           cd "$tools"
-          npx --prefix "$tools" --yes @withlo/overview@{version} keep --pr "$PR"
-
-      - name: Update the repository's definitions
-        if:
-          ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || github.event.action ==
-          'closed') }}
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          tools=$(mktemp -d)
-          cd "$tools"
-          npx --prefix "$tools" --yes @withlo/overview@{version} fold --pr "$PR"
+          npx --prefix "$tools" --yes @withlo/overview@{version} catch-up ${PR:+--pr "$PR"}

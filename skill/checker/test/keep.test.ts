@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
 import { git, testGitEnvironment } from '@lo/testing/git';
 
-import { HISTORY, keep, type WorkflowOptions } from '../src/keep.ts';
+import { HISTORY, keep, pullOf, type WorkflowOptions } from '../src/keep.ts';
 import type { PullRequest } from '../src/github.ts';
 import { Workspace } from '../src/remote.ts';
 import {
@@ -58,7 +58,7 @@ function setUp() {
       workspace,
     };
     try {
-      await keep(options);
+      await keep(options, await pullOf(options));
     } finally {
       workspace.close();
     }
@@ -129,32 +129,50 @@ describe('copying a fork’s overview', () => {
     expect(repos.ref(base, KEPT)).toBeUndefined();
   });
 
-  test('copies nothing, and says why, when the fork can’t be read', async () => {
-    const { base } = setUp();
-    const log = keptLog();
-    const workspace = await openWorkspace();
-    try {
-      await keep({
+  test('copies nothing, and says why, when the fork can’t be read, or takes too long', async () => {
+    const { base, fork } = setUp();
+    repos.push(fork, repos.commit({ 'artifact.md': overviewText(PR) }), `refs/lo/pr/${PR}`);
+    for (const [remote, why] of [
+      [{ url: join(root.dir, 'no-such-fork.git') }, /isn't copied\./],
+      [{ url: fork, limit: 0 }, /isn't copied\. git ls-remote took more than 0 s/],
+    ] as const) {
+      const log = keptLog();
+      const workspace = await openWorkspace();
+      const options: WorkflowOptions = {
         pr: PR,
         base: { name: 'us/repo', remote: { url: base } },
-        fork: () => ({ url: join(root.dir, 'no-such-fork.git') }),
-        github: fakeGitHub([fromFork(PR)]),
+        fork: () => remote,
+        github: fakeGitHub([]),
         log,
         workspace,
-      });
-    } finally {
-      workspace.close();
+      };
+      try {
+        await keep(options, fromFork(PR));
+      } finally {
+        workspace.close();
+      }
+      expect(log.lines.at(-1)).toMatch(
+        /^warning: them\/repo couldn't be read, so its refs\/lo\/pr\/5/,
+      );
+      expect(log.lines.at(-1)).toMatch(why);
+      expect(repos.ref(base, KEPT)).toBeUndefined();
     }
-    expect(log.lines.at(-1)).toMatch(
-      /^warning: them\/repo couldn't be read, so its refs\/lo\/pr\/5 isn't copied\./,
-    );
-    expect(repos.ref(base, KEPT)).toBeUndefined();
   });
 
   test('copies nothing when the fork has no overview', async () => {
     const { base, run } = setUp();
     expect((await run()).at(-1)).toBe(
       "info: them/repo has no refs/lo/pr/5, so there's nothing to copy.",
+    );
+    expect(repos.ref(base, KEPT)).toBeUndefined();
+  });
+
+  test('says so, and goes on, when the base repository refuses the copy', async () => {
+    const { base, fork, run } = setUp();
+    repos.push(fork, repos.commit({ 'artifact.md': overviewText(PR) }), `refs/lo/pr/${PR}`);
+    git(base, 'config', 'receive.hideRefs', 'refs/lo/kept');
+    expect((await run()).at(-1)).toMatch(
+      /^warning: us\/repo refused the copy to refs\/lo\/kept\/pr\/5, so it isn't made: .*hidden ref/,
     );
     expect(repos.ref(base, KEPT)).toBeUndefined();
   });

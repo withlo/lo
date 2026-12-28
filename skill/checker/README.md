@@ -124,20 +124,41 @@ it's to write the overview again for. `lo-overview --help` lists every command a
 
 ## The repository's workflow
 
-A repository's `.github/workflows/lo-overview.yml` runs two more commands, on GitHub, for its pull
-requests:
+A repository's `.github/workflows/lo-overview.yml` runs one more command, `catch-up`, on GitHub,
+each time something lands on the default branch. For the pull requests there's something to do for
+since it last ran, it:
 
-- `keep` copies the overview of a pull request from a fork, and the stack overview it names, to
+- updates the repository's definitions, at `refs/lo/terms`. When a pull request has merged, the
+  terms people added in Lo to wait for it are added, and each change its overview marks `(changed)`
+  is suggested, for a person to accept or dismiss in Lo. When one closed without merging, the terms
+  that waited for it are dropped. Nothing an overview holds is added or changed by itself;
+- copies the overview of a pull request from a fork, and the stack overview it names, to
   `refs/lo/kept/pr/<n>` and `refs/lo/kept/stack/<id>` in the repository, so it outlives the fork.
-- `fold` updates the repository's definitions, at `refs/lo/terms`, as a pull request closes. When it
-  merges, the terms people added in Lo to wait for it are added, and each change its overview marks
-  `(changed)` is suggested, for a person to accept or dismiss in Lo. When it closes without merging,
-  the terms that waited for it are dropped. Nothing an overview holds is added or changed by itself.
 
-The workflow runs on `pull_request_target` with a token that can write the repository's contents and
-read its pull requests. It never checks out a pull request or runs its code: it fetches git data
-alone, into an empty repository of its own, and checks what it fetched as Lo checks an overview
-before it pushes anything.
+What a run misses, the next one catches up: waiting terms however old, and the rest from the last
+run that went through, up to 90 days back. Two things to know:
+
+- What merges into another branch, is merged by a workflow with its own token, or lands with
+  `[skip ci]` in its commit's message waits for the next push to the default branch, or for you to
+  run the workflow by hand.
+- When a fork is deleted after its pull request closed without merging, and before the next push to
+  the default branch, what wasn't copied of its overview yet is lost.
+
+The workflow's token can write the repository's contents, and read its pull requests and when the
+workflow last ran. The workflow's file is always the default branch's. It never checks out a pull
+request or runs its code: it fetches git data alone, into an empty repository of its own, and checks
+what it fetched as Lo checks an overview before it pushes anything.
+
+### If your repository has the workflow from 0.1.19 or before
+
+Update it: run `npx @withlo/overview install --repo` in a clone again, and merge what it changes.
+The first run catches up what the old one missed.
+
+The old workflow runs on `pull_request_target`, which since December 2026 GitHub doesn't run in
+public repositories
+[unless a policy allows it](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target).
+There, each of its runs fails as it starts, so no waiting term is added, and no fork's overview is
+copied. In a private repository it still runs.
 
 ## Needs
 

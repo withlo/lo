@@ -9,15 +9,15 @@
  * can add a term.
  *
  * Then a merged pull request's overview is read from the base repository's `refs/lo/pr/<n>`, else
- * its fork's, else the base repository's copy of the fork's, and checked as Lo checks one. Each term
- * its glossary marks `(changed)` gets a suggestion, if the store has the term, with another
- * definition. Each is written by an agent, by the account the overview's commit maps to, from the
- * pull request, when it merged. A fork's commit may give anyone's address, so for an overview read
- * from the fork or its copy, the account counts only when it's the one that opened the pull request.
- * Otherwise, as when GitHub maps the commit to no account, it's by the commit's git name, which
- * isn't verified. A fork may change its overview at any time, between the merge and this too, and
- * all it can do so is suggest. Unmarked entries do nothing, and neither does a stack's overview,
- * which isn't read: only people add a term to the definitions, or change one.
+ * from its copy of the fork's, which `keep` made, and checked as Lo checks one: a fork is never
+ * asked. Each term its glossary marks `(changed)` gets a suggestion, if the store has the term, with
+ * another definition. Each is written by an agent, by the account the overview's commit maps to,
+ * from the pull request, when it merged. A fork's commit may give anyone's address, so for an
+ * overview read from the copy, the account counts only when it's the one that opened the pull
+ * request. Otherwise, as when GitHub maps the commit to no account, it's by the commit's git name,
+ * which isn't verified. A fork may change its overview at any time, between the merge and the copy
+ * too, and all it can do so is suggest. Unmarked entries do nothing, and neither does a stack's
+ * overview, which isn't read: only people add a term to the definitions, or change one.
  *
  * The store is pushed fast-forward only. When it moved meanwhile, it's read again and the change
  * made again to what it holds. A repository without one gets none. A pull request's overview is
@@ -54,7 +54,6 @@ import { plain, type PullRequest } from './github.ts';
 import { judgeOverview } from './judge.ts';
 import { HISTORY, pullOf, WorkflowError, type WorkflowOptions } from './keep.ts';
 import type { CommitHeader } from './listing.ts';
-import type { Remote } from './remote.ts';
 
 /** How many times the store is read and pushed before `fold` gives up on it moving. */
 export const ATTEMPTS = 5;
@@ -76,30 +75,53 @@ export type Suggested =
   | { kind: 'suggested' | 'same' | 'folded' | 'missing'; name: string }
   | { kind: 'refused'; name: string; why: string };
 
-/** Makes the changes to the store that the pull request `options` names, as it is now, makes. */
-export async function fold(options: FoldOptions): Promise<void> {
-  const { pr, base, log, workspace } = options;
-  const pull = await pullOf(options);
+/** Makes the changes to the store that `pull`, the pull request `options` name, makes as it is. */
+export async function fold(options: FoldOptions, pull: PullRequest): Promise<void> {
+  const { pr, base, log } = options;
   if (pull.state === 'open') {
     log.info(`#${pr} is open, so it changes nothing in the repository's definitions.`);
     return;
   }
-  if (!(await workspace.list(base.remote, [STORE_REF])).has(STORE_REF)) {
+  if ((await waitingIn(options)) === undefined) {
     log.info(`${base.name} has no definitions, at ${STORE_REF}, so #${pr} changes nothing there.`);
     return;
   }
+  // First, and by itself: what a fork's overview holds never keeps the repository's own from it.
+  await foldWaiting(options, pull);
+  if (pull.state === 'merged') await suggestChanges(options, pull);
+}
+
+/**
+ * The pull requests the store has terms waiting for, or undefined when the base repository has no
+ * store. Throws when it's one Lo can't read.
+ */
+export async function waitingIn({
+  base,
+  workspace,
+}: Pick<FoldOptions, 'base' | 'workspace'>): Promise<number[] | undefined> {
+  if (!(await workspace.list(base.remote, [STORE_REF])).has(STORE_REF)) return undefined;
+  const refs = await workspace.fetch(base.remote, [{ from: STORE_REF, to: 'terms' }]);
+  const store = await storeAt(workspace.git, refs.get(STORE_REF)!);
+  return [...store.waiting.keys()];
+}
+
+/**
+ * Adds the terms that wait for `pull`, the pull request `options` name, once it merged, or drops
+ * them once it closed without merging. They wait on while it's open.
+ */
+export async function foldWaiting(options: FoldOptions, pull: PullRequest): Promise<void> {
   switch (pull.state) {
+    case 'open':
+      return;
     case 'closed':
       await dropWaiting(options);
       return;
     case 'merged':
-      // First, and by itself: what a fork's overview holds never keeps the repository's own from it.
       await mergeWaiting(options);
-      await suggestChanges(options, pull);
       return;
     default:
       pull.state satisfies never;
-      throw new WorkflowError(`#${pr} is ${JSON.stringify(pull.state)}.`);
+      throw new WorkflowError(`#${options.pr} is ${JSON.stringify(pull.state)}.`);
   }
 }
 
@@ -135,26 +157,29 @@ async function mergeWaiting(options: FoldOptions): Promise<void> {
   });
 }
 
-/** Suggests the definitions the overview of `pull`, which merged, marks as changed. */
-async function suggestChanges(options: FoldOptions, pull: PullRequest): Promise<void> {
-  const { pr, log, workspace } = options;
+/**
+ * Suggests the definitions the overview of `pull`, the pull request `options` name, which merged,
+ * marks as changed.
+ */
+export async function suggestChanges(options: FoldOptions, pull: PullRequest): Promise<void> {
+  const { pr, base, log, workspace } = options;
   const now = options.now ?? (() => new Date());
-  const source = await overviewOf(options, pull);
-  if (!source) {
+  const [own, kept] = [refOf({ pr }), keptRefOf({ pr })];
+  const listed = await workspace.list(base.remote, [own, kept]);
+  const ref = [own, kept].find((each) => listed.has(each));
+  if (ref === undefined) {
     log.info(`#${pr} has no overview, so it suggests no definitions.`);
     return;
   }
-  const id = (await workspace.fetch(source.remote, [{ from: source.ref, to: 'overview' }])).get(
-    source.ref,
-  )!;
+  const id = (await workspace.fetch(base.remote, [{ from: ref, to: 'overview' }])).get(ref)!;
   const judged = await judgeOverview(workspace.git, id, { pr });
   if (!judged.ok) {
     log.warning(
-      `#${pr}'s overview, ${source.ref} in ${source.name} at ${id}, isn't one Lo shows, so it suggests no definitions. ${judged.why}`,
+      `#${pr}'s overview, ${ref} at ${id}, isn't one Lo shows, so it suggests no definitions. ${judged.why}`,
     );
     return;
   }
-  log.info(`Read #${pr}'s overview from ${source.ref} in ${source.name}, at ${id}.`);
+  log.info(`Read #${pr}'s overview from ${ref}, at ${id}.`);
   const marked: GlossaryEntry[] = [];
   for (const entry of judged.parsed.glossary) {
     if (entry.mark === undefined) continue;
@@ -171,7 +196,7 @@ async function suggestChanges(options: FoldOptions, pull: PullRequest): Promise<
     return;
   }
 
-  const by = await authorOf(options, pull, judged.commit, source.forked);
+  const by = await authorOf(options, pull, judged.commit, ref === kept);
   const at = pull.mergedAt ?? timeOf(now());
   await change(options, foldSubject(pr), async (store, tip) => {
     const earlier = await foldedIn(workspace.git, tip, pr);
@@ -254,40 +279,14 @@ async function change(
     }
   }
   throw new WorkflowError(
-    `${STORE_REF} moved each of the ${ATTEMPTS} times #${pr}'s change was made, so it isn't. Run the workflow again for #${pr}.`,
+    `${STORE_REF} moved each of the ${ATTEMPTS} times #${pr}'s change was made, so it isn't. The workflow's next run makes it.`,
   );
 }
 
 /**
- * Where the overview of `pull` is: the base repository's, else its fork's, else the copy, and
- * whether it came from the fork, as the copy did.
- */
-async function overviewOf(
-  { pr, base, fork, log, workspace }: WorkflowOptions,
-  pull: PullRequest,
-): Promise<{ name: string; remote: Remote; ref: string; forked: boolean } | undefined> {
-  const own = refOf({ pr });
-  const kept = keptRefOf({ pr });
-  const listed = await workspace.list(base.remote, [own, kept]);
-  if (listed.has(own)) return { name: base.name, remote: base.remote, ref: own, forked: false };
-  if (pull.head && pull.head.id !== pull.base.id) {
-    const theirs = { name: pull.head.name, remote: fork(pull.head.name), ref: own, forked: true };
-    try {
-      if ((await workspace.list(theirs.remote, [own])).has(own)) return theirs;
-    } catch (error) {
-      log.warning(
-        `${pull.head.name}, #${pr}'s fork, couldn't be read, so its copy is read if there's one. ${messageOf(error)}`,
-      );
-    }
-  }
-  if (listed.has(kept)) return { name: base.name, remote: base.remote, ref: kept, forked: true };
-  return undefined;
-}
-
-/**
- * Who wrote the overview's commit: the account GitHub maps its author to, in the base repository
- * or else the fork, or its git name, which isn't verified. A fork's commit, `forked`, may give
- * anyone's address, so its account counts only when it's the one that opened the pull request.
+ * Who wrote the overview's commit: the account GitHub maps its author to, or its git name, which
+ * isn't verified. A fork's commit, `forked`, may give anyone's address, so its account counts only
+ * when it's the one that opened the pull request.
  */
 async function authorOf(
   { pr, base, github, log }: WorkflowOptions,
@@ -296,10 +295,7 @@ async function authorOf(
   forked: boolean,
 ): Promise<Account> {
   const name = { name: gitName(commit.author.name) };
-  let login = await github.commitLogin(base.name, commit.id);
-  if (login === undefined && pull.head && pull.head.id !== pull.base.id) {
-    login = await github.commitLogin(pull.head.name, commit.id).catch(() => undefined);
-  }
+  const login = await github.commitLogin(base.name, commit.id);
   if (login === undefined) return name;
   if (forked && login.toLowerCase() !== pull.author?.toLowerCase()) {
     log.info(
@@ -448,7 +444,7 @@ function saidOfAdded(added: Added, pr: number): Line {
     case 'waits':
       return {
         kind: 'warning',
-        text: `The definitions have ${as(added)}, with suggestions to settle before the definition that waited for #${pr} can be one, so it waits on. Accept or dismiss some in Lo, then run the workflow again for #${pr}.`,
+        text: `The definitions have ${as(added)}, with suggestions to settle before the definition that waited for #${pr} can be one, so it waits on. Accept or dismiss some in Lo, and the workflow's next run makes it one.`,
       };
     default:
       added satisfies never;
@@ -536,8 +532,4 @@ async function objectId(git: Git, args: readonly string[], input: Uint8Array): P
     throw new WorkflowError(`git ${args[0] ?? ''} answered ${JSON.stringify(plain(id))}.`);
   }
   return id;
-}
-
-function messageOf(error: unknown): string {
-  return plain(error instanceof Error ? error.message : String(error));
 }

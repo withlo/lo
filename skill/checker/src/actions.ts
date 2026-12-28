@@ -26,6 +26,8 @@ export interface ActionsContext {
   api: string;
   /** The workflow's token, `GITHUB_TOKEN`. */
   token: string;
+  /** The workflow's file, and the branch it's from, or undefined where Actions doesn't say. */
+  workflow: { file: string; branch: string } | undefined;
 }
 
 /**
@@ -36,7 +38,7 @@ export function actionsContext(env: NodeJS.ProcessEnv): ActionsContext {
   const repository = env['GITHUB_REPOSITORY'];
   if (repository === undefined || !isRepositoryName(repository)) {
     throw new ContextError(
-      'GITHUB_REPOSITORY names no repository. keep and fold run in the repository’s workflow.',
+      'GITHUB_REPOSITORY names no repository. catch-up runs in the repository’s workflow.',
     );
   }
   const server = address(env['GITHUB_SERVER_URL'] ?? 'https://github.com', 'GITHUB_SERVER_URL');
@@ -50,7 +52,17 @@ export function actionsContext(env: NodeJS.ProcessEnv): ActionsContext {
   if (token === undefined || token === '' || /\s/.test(token)) {
     throw new ContextError('GITHUB_TOKEN is empty. The workflow passes it the token.');
   }
-  return { repository, server: server.replace(/\/$/, ''), api: api.replace(/\/$/, ''), token };
+  // As `owner/repo/.github/workflows/lo-overview.yml@refs/heads/main`.
+  const [, file, branch] =
+    /\/\.github\/workflows\/([^/@]+)@refs\/heads\/(.+)$/.exec(env['GITHUB_WORKFLOW_REF'] ?? '') ??
+    [];
+  return {
+    repository,
+    server: server.replace(/\/$/, ''),
+    api: api.replace(/\/$/, ''),
+    token,
+    workflow: file === undefined || branch === undefined ? undefined : { file, branch },
+  };
 }
 
 /** `given`, `name`'s value, when it's an HTTPS address with no name, password, query or hash. */

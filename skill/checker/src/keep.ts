@@ -30,13 +30,13 @@ export class WorkflowError extends Error {
   override name = 'WorkflowError';
 }
 
-/** What `keep` and `fold` work with. */
+/** What `keep` and `fold` work with, for one pull request. */
 export interface WorkflowOptions {
   /** The pull request. */
   pr: number;
   /** The base repository, the one the workflow runs in: its name, `owner/repo`, and its remote. */
   base: { name: string; remote: Remote };
-  /** The remote for the repository named `name`, `owner/repo`, a fork. */
+  /** The remote for the repository named `name`, `owner/repo`, a fork, which has only so long. */
   fork: (name: string) => Remote;
   github: GitHub;
   log: Log;
@@ -50,10 +50,13 @@ export async function pullOf({ pr, base, github }: WorkflowOptions): Promise<Pul
   return pull;
 }
 
-/** Copies the overview of the pull request `options` name, and its stack's, from its fork. */
-export async function keep(options: WorkflowOptions): Promise<void> {
+/**
+ * Copies the overview of `pull`, the pull request `options` name, and its stack's, from its fork.
+ * What goes wrong with the fork, one that's gone, fails or takes too long, is a warning: only the
+ * base repository or GitHub failing throws.
+ */
+export async function keep(options: WorkflowOptions, pull: PullRequest): Promise<void> {
   const { pr, base, log, github } = options;
-  const pull = await pullOf(options);
   if (!pull.head) {
     log.info(`#${pr}'s fork was deleted, so there's no overview of it to copy.`);
     return;
@@ -80,65 +83,62 @@ export async function keep(options: WorkflowOptions): Promise<void> {
   await copy(options, fork, { stack });
 }
 
+/** A fork's overview of a pull request, or of a stack, as it was read and checked. */
+interface Read {
+  tip: string;
+  judged: Judged;
+  /** Whether the copy moves forward to `tip`: every commit it adds may be copied. */
+  forward: boolean;
+}
+
 /**
- * Copies the fork's overview of `owner` to the base repository's copy of it, when it's one Lo
- * shows, and the copy moves forward to it. Returns how the fork's overview was judged, if it has
- * one.
+ * Reads the fork's overview of `owner`, at `from`, and checks it, and what it adds to `kept`, the
+ * copy at `to`, if there's one. Says why it isn't copied when it can't be, or needn't. Nothing when
+ * the fork has none, or can't be read.
  */
-async function copy(
-  { base, log, workspace }: WorkflowOptions,
+async function theirsOf(
+  { log, workspace }: WorkflowOptions,
   fork: { name: string; remote: Remote },
   owner: Owner,
-): Promise<Judged | undefined> {
-  const from = refOf(owner);
-  const to = keptRefOf(owner);
-  const copies = await workspace.list(base.remote, [to]);
-  let listed: Map<string, string>;
-  try {
-    listed = await workspace.list(fork.remote, [from]);
-  } catch (error) {
-    // A private fork, say, which the workflow's token can't read.
-    if (!(error instanceof GitError)) throw error;
-    log.warning(`${fork.name} couldn't be read, so its ${from} isn't copied. ${error.message}`);
-    return undefined;
-  }
-  if (!listed.has(from)) {
+  { from, to, kept }: { from: string; to: string; kept: string | undefined },
+): Promise<Read | undefined> {
+  if (!(await workspace.list(fork.remote, [from])).has(from)) {
     log.info(`${fork.name} has no ${from}, so there's nothing to copy.`);
     return undefined;
   }
-  // The copy first, so the fork sends only what's new to it.
-  const kept = copies.has(to)
-    ? (await workspace.fetch(base.remote, [{ from: to, to: 'copy' }])).get(to)
-    : undefined;
-  const tip = (await workspace.fetch(fork.remote, [{ from, to: 'fork' }])).get(from)!;
-  const on: OnRef = owner.stack === undefined ? { pr: owner.pr } : { stack: owner.stack };
+  const [name, on]: [string, OnRef] =
+    owner.stack === undefined
+      ? [`fork/pr/${owner.pr}`, { pr: owner.pr }]
+      : [`fork/stack/${owner.stack}`, { stack: owner.stack }];
+  const tip = (await workspace.fetch(fork.remote, [{ from, to: name }])).get(from)!;
   const judged = await judgeOverview(workspace.git, tip, on);
   const theirs = `${fork.name}'s ${from}, at ${tip},`;
+  const stays = { tip, judged, forward: false };
   if (!judged.ok) {
     log.warning(`${theirs} isn't an overview Lo shows, so it isn't copied. ${judged.why}`);
-    return judged;
+    return stays;
   }
   if (kept === tip) {
     log.info(`${to} has ${fork.name}'s ${from} already, at ${tip}.`);
-    return judged;
+    return stays;
   }
   if (kept !== undefined && !(await workspace.descends(tip, kept))) {
     log.warning(
       `${theirs} doesn't descend from the copy at ${to}, ${kept}, so the copy stays as it is.`,
     );
-    return judged;
+    return stays;
   }
   const walked = await workspace.walk(tip, kept, HISTORY);
   if (!walked) {
     log.warning(
       `${theirs} adds more than ${HISTORY.toLocaleString('en-US')} commits to the copy, so it isn't copied.`,
     );
-    return judged;
+    return stays;
   }
   for (const { id, parents } of walked) {
     if (parents.length > 1) {
       log.warning(`${theirs} has a merge under it, ${id}, so it isn't copied.`);
-      return judged;
+      return stays;
     }
     if (id === tip) continue;
     const shaped = await judgeShape(workspace.git, id);
@@ -146,9 +146,40 @@ async function copy(
       log.warning(
         `${theirs} has a commit under it, ${id}, that isn't an overview's, so it isn't copied. ${shaped.why}`,
       );
-      return judged;
+      return stays;
     }
   }
+  return { tip, judged, forward: true };
+}
+
+/**
+ * Copies the fork's overview of `owner` to the base repository's copy of it, when it's one Lo
+ * shows, and the copy moves forward to it. Returns how the fork's overview was judged, if it has
+ * one.
+ */
+async function copy(
+  options: WorkflowOptions,
+  fork: { name: string; remote: Remote },
+  owner: Owner,
+): Promise<Judged | undefined> {
+  const { base, log, workspace } = options;
+  const from = refOf(owner);
+  const to = keptRefOf(owner);
+  // The copy first, so the fork sends only what's new to it.
+  const kept = (await workspace.list(base.remote, [to])).has(to)
+    ? (await workspace.fetch(base.remote, [{ from: to, to: 'copy' }])).get(to)
+    : undefined;
+  let read: Read | undefined;
+  try {
+    read = await theirsOf(options, fork, owner, { from, to, kept });
+  } catch (error) {
+    // One that's gone, is private, sends what git refuses, or takes too long.
+    if (!(error instanceof GitError)) throw error;
+    log.warning(`${fork.name} couldn't be read, so its ${from} isn't copied. ${error.message}`);
+    return undefined;
+  }
+  if (!read?.forward) return read?.judged;
+  const { tip, judged } = read;
   const pushed = await workspace.push(base.remote, tip, to);
   switch (pushed.kind) {
     case 'pushed':
@@ -164,7 +195,9 @@ async function copy(
       );
       return judged;
     case 'refused':
-      throw new WorkflowError(`${base.name} refused the copy to ${to}: ${pushed.said}`);
+      // For what the overview holds, such as something GitHub takes for a secret.
+      log.warning(`${base.name} refused the copy to ${to}, so it isn't made: ${pushed.said}`);
+      return judged;
     default:
       pushed satisfies never;
       throw new WorkflowError(`Pushing to ${to} gave ${JSON.stringify(pushed)}.`);

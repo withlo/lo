@@ -969,25 +969,31 @@ the same parser Lo uses, so an artifact that passes will render. It checks that:
 ### The workflow
 
 A repository with the skill installed has a workflow, `.github/workflows/lo-overview.yml`, unless
-each install passed `--no-workflow`. It runs the checker on GitHub for each pull request, by the
-skill's version. It runs on `pull_request_target`, so it runs for pull requests from forks, and it
-never checks out or runs a pull request's code: it fetches git data alone, into an empty repository,
-as data.
+each install passed `--no-workflow`. It runs the checker's `catch-up` on GitHub each time something
+lands on the default branch, by the skill's version, for every PR there's something to do for. Its
+file is always the default branch's, so its token, which can write, is never within a fork's reach,
+and it never checks out or runs a PR's code: it fetches git data alone, into an empty repository, as
+data. It doesn't run on `pull_request_target`, which GitHub blocks in public repos.
 
-- **`keep`:** for a PR from a fork, copies the fork's overview, and the stack overview it names, to
-  `refs/lo/kept/pr/<number>` and `refs/lo/kept/stack/<id>` in the base repo, when it's one Lo shows.
-  A copy only moves forward. Lo reads it when the base repo and the fork have none.
-- **`fold`:** updates the repo's definitions, `refs/lo/terms`, as a PR closes. They're people's: no
-  overview adds a term to them, or changes one.
-  - When a PR merges, the terms people added to wait for it join them. One they have by then, with
+- **What it looks at.** First each PR that a term waits for, however long ago it ended. Then those
+  updated since the last run that went through, less an hour, and 90 days back at most, as the first
+  run looks. A run that fails doesn't count, so the next one looks as far back. A fork that's gone,
+  fails or is slow is said in the log, and fails nothing. What merges into another branch waits for
+  the next push to the default one.
+- **Forks' overviews.** For a PR from a fork, it copies the fork's overview, and the stack overview
+  it names, to `refs/lo/kept/pr/<number>` and `refs/lo/kept/stack/<id>` in the base repo, when it's
+  one Lo shows. A copy only moves forward. Lo reads it when the base repo and the fork have none.
+- **Definitions.** It updates the repo's definitions, `refs/lo/terms`, for PRs that ended. They're
+  people's: no overview adds a term to them, or changes one.
+  - When a PR merged, the terms people added to wait for it join them. One they have by then, with
     another definition, becomes a suggestion on it; with the same one, nothing changes. When a PR
-    closes without merging, its waiting terms are dropped. They wait in `terms.json`, by the PR's
+    closed without merging, its waiting terms are dropped. They wait in `terms.json`, by the PR's
     number, in the base repo whatever repo the PR comes from.
   - Then each term a merged PR's overview marks changed gets a suggestion, for someone to accept or
     dismiss, once per PR. It's by the account GitHub maps the overview's commit to. A fork's commit
     can give anyone's address, so for an overview from a fork, that account counts only when it
     opened the PR; otherwise the suggestion is by the commit's git name, marked not verified. A fork
-    can change its overview until the workflow reads it, and can still only suggest. A stack's
+    can change its overview until the workflow copies it, and can still only suggest. A stack's
     overview suggests nothing.
 
 ### Customization
