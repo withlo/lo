@@ -286,8 +286,8 @@ function SignIn() {
 
 function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
   useEffect(() => {
-    if (shown) showTimeline(tab.id);
-  }, [tab.id, shown]);
+    if (shown) showTimeline(tab);
+  }, [tab, shown]);
   const view = useTabState(shownTimelines, tab.id);
   // What its rows are made from beside it (`rowsIn`).
   useTabState(sidebars, tab.id);

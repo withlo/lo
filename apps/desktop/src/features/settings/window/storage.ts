@@ -21,7 +21,7 @@ export function measureCache(): void {
       (error: unknown) => {
         console.error("Lo couldn't measure the cache:", error);
         // Better to say there are no copies to show than to go on saying it's measuring them.
-        cacheStore.setState({ usage: { status: 'unavailable', images: 0 } });
+        cacheStore.setState({ usage: { status: 'unavailable', comments: 0 } });
       },
     );
 }

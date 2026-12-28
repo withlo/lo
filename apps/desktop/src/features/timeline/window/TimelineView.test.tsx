@@ -12,6 +12,7 @@ import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } fr
 
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import type * as Comments from '../../comments/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import type { Item, Timeline, TimelineView } from '../contract.ts';
@@ -22,6 +23,12 @@ import { TimelineMiddle } from './TimelineView.tsx';
 
 const HEAD = 'a'.repeat(40);
 let VIEW = 't0';
+
+// Its first rows wait for their posts to be ready to draw, which `store.test.ts` tests: here they are.
+vi.mock('../../comments/window/shared.ts', async (original) => ({
+  ...(await original<typeof Comments>()),
+  readyPosts: () => Promise.resolve(),
+}));
 
 /** The editors drawn, each a text field. */
 const editors = vi.hoisted(() => ({ drawn: [] as HTMLTextAreaElement[] }));
