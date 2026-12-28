@@ -4,5 +4,9 @@
   "repo": "rozed-dev/e2e",
   "rerecorded": {
     "ReviewThreads": "2026-11-27T05:15:26Z"
+  },
+  "added": {
+    "GET https://api.github.com/repos/rozed-dev/e2e/pulls?head=rozed-dev%3Ae4%2Fqueued&state=open&per_page=100": "2026-12-28T06:32:47Z",
+    "GET https://api.github.com/repos/rozed-dev/e2e/branches/e4/queued": "2026-12-28T06:32:51Z"
   }
 }

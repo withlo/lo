@@ -14,6 +14,7 @@ import {
   NOTICE_TIME,
   Notices,
   refuse,
+  roomForNote,
   withdraw,
 } from './notices.tsx';
 import { createRegistry, registry, setMiddle } from './registry.ts';
@@ -114,6 +115,23 @@ describe('notices', () => {
       for (const each of ['One', 'Two', 'Three', 'Four']) announce(each);
     });
     expect(toasts().map((each) => each.title)).toEqual(['Two', 'Three', 'Four']);
+  });
+
+  it('have room for one more until there are three, and again as one goes', async () => {
+    const room = vi.fn<() => void>();
+    act(() => {
+      announce('One');
+      announce('Two');
+    });
+    await roomForNote();
+    act(() => announce('Three'));
+    const waits = roomForNote().then(room);
+    act(() => announce('Four'));
+    await Promise.resolve();
+    expect(room).not.toHaveBeenCalled();
+    act(() => withdraw('Two', ''));
+    await waits;
+    expect(room).toHaveBeenCalledTimes(1);
   });
 
   it('say a note once, however often it’s asked for while it shows', () => {

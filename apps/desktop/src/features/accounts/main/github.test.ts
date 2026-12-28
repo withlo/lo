@@ -361,7 +361,9 @@ describe('polling', () => {
     expect(await poller.setOpen(pr(1))).toBeUndefined();
     await run();
 
-    expect(polled).toEqual(['summary', 'check', 'details', 'trunkRules', 'openPullRequests']);
+    // The open pull requests are given as more of what's around it is known, and once it all is.
+    const kinds = polled.filter((kind, at) => kind !== polled[at - 1]);
+    expect(kinds).toEqual(['summary', 'check', 'details', 'trunkRules', 'openPullRequests']);
     expect(poller.pullRequest(pr(1))?.details.title).toBe('feat: stack layer A');
     // Every request carried the account's token, and only to GitHub's API.
     expect(
@@ -370,8 +372,7 @@ describe('polling', () => {
     expect(
       rows(database, 'SELECT login, target, name FROM accounts_answers ORDER BY target, name'),
     ).toEqual([
-      { login: LOGIN, target: 'rozed-dev/playground', name: 'ListedPulls' },
-      { login: LOGIN, target: 'rozed-dev/playground', name: 'OpenPullRequests' },
+      { login: LOGIN, target: 'rozed-dev/playground', name: 'StackNeighbours' },
       { login: LOGIN, target: 'rozed-dev/playground', name: 'TrunkRules' },
       { login: LOGIN, target: 'rozed-dev/playground#1', name: 'PullRequest' },
       { login: LOGIN, target: 'rozed-dev/playground#1', name: 'PullRequestCheck' },
@@ -479,7 +480,7 @@ describe('polling', () => {
     expect((await github.poller('other')).presence).toBe('shown');
   });
 
-  it("looks up the merged pull requests a watched repository's stacks link through", async () => {
+  it('reads the pull requests around the one shown, and what its stack links through', async () => {
     const { github, logged } = start({ fetch: replaying('app_stack') });
     await github.add(user(), { token: new Token(TOKEN) }, 'deviceFlow');
     const poller = await github.poller(LOGIN);
@@ -487,12 +488,9 @@ describe('polling', () => {
     await run();
 
     const list = poller.openPullRequests(new RepoRef('rozed-dev', 'e2e'))?.value;
-    // The branches open pull requests go into that none comes from, such as `stack/root`, which
-    // #84 and the layers below it go into, and `stack/mroot`, which #86 went into, under #87.
-    expect(list?.lookups.map((lookup) => lookup.branch)).toEqual(
-      expect.arrayContaining(['stack/root', 'stack/mroot', 'app/base']),
-    );
-    expect(list?.merged.some((merged) => merged.number === 86)).toBe(true);
+    expect(list?.pullRequests.map(({ number }) => number)).toEqual([85, 84, 83, 82]);
+    // The branch they go into that none comes from, which may be a merged one's.
+    expect(list?.lookups.map((lookup) => lookup.branch)).toEqual(['stack/root']);
     expect(list?.mergedTruncated).toBe(false);
     expect(logged).toEqual([]);
   });

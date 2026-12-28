@@ -4,8 +4,7 @@
 import { PullRef } from '@lo/github';
 import { expect, test, vi } from 'vitest';
 
-import type { TabService } from '../../tab/service.ts';
-import { openAgain } from './again.ts';
+import { openAgain, type TabService } from './service.ts';
 
 const PULL = new PullRef('rozed-dev', 'e2e', 94);
 

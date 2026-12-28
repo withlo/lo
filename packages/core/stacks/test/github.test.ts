@@ -14,15 +14,11 @@ import {
   BRANCHES_A_REQUEST,
   GithubClient,
   MAX_BRANCH_LOOKUPS,
-  MERGED_PER_BRANCH,
   movedFrom,
   noTrunkRules,
   openPullRequest,
-  openPullRequestsPaged,
-  PAGE_SIZE,
   readStackLayers,
   readTrunkRules,
-  RECENTLY_UPDATED_MERGED,
   RepoRef,
   stackLayer,
   Token,
@@ -34,8 +30,8 @@ import {
 } from '@lo/github';
 import {
   cassette,
+  everyOpen,
   isObject,
-  Replay,
   replayFetch,
   type Interaction,
   type Json,
@@ -43,16 +39,25 @@ import {
 } from '@lo/testing';
 import { expect, test } from 'vitest';
 
-import {
-  fromMerged,
-  lookUpMerged,
-  readOpenPullRequests,
-  stackPullRequests,
-  stacksOf,
-  trunksOf,
-} from '../src/github.ts';
+import { fromMerged, stackPullRequests, stacksOf, trunksOf } from '../src/github.ts';
+import { readNeighbours } from '../src/neighbours.ts';
 import { layerOf, stackOf, type Parent, type Rule, type Stacks } from '../src/stacks.ts';
 import { isTrunk, queueBranches, trunksAmong } from '../src/trunks.ts';
+import {
+  answer,
+  askAround,
+  lookedUp,
+  mergedPr,
+  object,
+  oid,
+  openPage,
+  openPr,
+  protectedBy,
+  replay,
+  REPO,
+  text,
+} from './made.ts';
+import { readAll } from './support.ts';
 
 const NOW = Date.now();
 const HOUR = 60 * 60 * 1000;
@@ -70,9 +75,21 @@ async function readRecorded(
   repo: RepoRef,
 ): Promise<{ list: OpenPullRequestList; rules: TrunkRuleList; github: GithubClient }> {
   const github = client(replayFetch(name));
-  const rules = await readTrunkRules(github, repo, undefined, []);
-  const list = await readOpenPullRequests(github, repo, rules, NOW);
+  const rules = await readTrunkRules(github, repo, undefined);
+  const recorded = cassette(name).interactions.map(({ interaction }) => interaction);
+  const list = await readAll(github, repo, recorded, { rules, now: NOW });
   return { list, rules, github };
+}
+
+/** The branches each request sent through `fetch` looked up the merged pull requests of, in order. */
+function lookupsIn(fetch: ReplayFetch): string[][] {
+  return fetch.seen.flatMap(({ method, body }) => {
+    if (method === 'GET') return [];
+    const sent: Json = JSON.parse(new TextDecoder().decode(body));
+    if (!isObject(sent) || sent['operationName'] !== 'MergedPullRequests') return [];
+    const branches = Object.entries(object(sent['variables'])).filter(([key]) => /^b\d$/.test(key));
+    return [[...new Set(branches.map(([, branch]) => text(branch)))]];
+  });
 }
 
 /** The node IDs of `numbers`, in that order. */
@@ -176,20 +193,17 @@ function expectE3NeedsRebase(stacks: Stacks): void {
 test('e2s tree and github stack and e3s rebase', async () => {
   const e2e = new RepoRef('rozed-dev', 'e2e');
   const { list, rules, github } = await readRecorded('stacks_e2e', e2e);
-  // x is among the merged pull requests updated most recently. All three were squashed.
-  expect(list.merged.map((pr) => [pr.number, headInBase(pr)])).toEqual([
-    [15, false],
-    [12, false],
-    [10, false],
-  ]);
+  // x, which was squashed, is the one merged pull request the stacks link through.
+  expect(list.merged.map((pr) => [pr.number, headInBase(pr)])).toEqual([[10, false]]);
   const x = list.merged.find((pr) => pr.number === 10);
   expect([x?.headRefName, x?.headRefOid]).toEqual(['e3/x', X_HEAD]);
   expect(x && fromMerged(x).commits.at(-1)).toBe(X_HEAD);
-  // The bases of the later pull requests have no pull request of their own: one request looks them
-  // all up, and finds nothing.
+  // The bases of the later pull requests have no pull request of their own: they're looked up with
+  // x's branch, the one on screen's first, and only x is found.
   expect(list.lookups.map((lookup) => [lookup.branch, lookup.found.length])).toEqual([
-    ['e10/base', 0],
     ['e12/base', 0],
+    ['e10/base', 0],
+    ['e3/x', 1],
     ['e6/base', 0],
     ['e8/base', 0],
     ['e9/base', 0],
@@ -259,16 +273,18 @@ test('e3s merged layer is looked up by its branch', async () => {
   const e2e = new RepoRef('rozed-dev', 'e2e');
   const fetch = replayFetch('stacks_e2e_looked_up');
   const github = client(fetch);
-  const list = await openPullRequestsPaged(github, e2e, PAGE_SIZE, 0);
-  await lookUpMerged(github, e2e, list, undefined, noTrunkRules(), NOW);
-  // Without the merged pull requests updated most recently, `e3/x`, which y targets, is looked up
-  // with the later pull requests' bases, in one request.
-  expect(fetch.seen).toHaveLength(2);
-  const request = JSON.parse(new TextDecoder().decode(fetch.seen[1]?.body)) as unknown;
-  expect(request).toMatchObject({
-    operationName: 'MergedPullRequests',
-    variables: { b2: 'e3/x' },
-  });
+  const recorded = cassette('stacks_e2e_looked_up').interactions;
+  const list = await readAll(
+    github,
+    e2e,
+    recorded.map(({ interaction }) => interaction),
+    { rules: noTrunkRules(), now: NOW },
+  );
+  // `e3/x`, which y targets, is looked up with the other later pull requests' bases, in one request,
+  // after the base of the one on screen.
+  const lookups = lookupsIn(fetch);
+  expect(lookups).toHaveLength(2);
+  expect(lookups.map((branches) => branches.includes('e3/x'))).toEqual([false, true]);
   expect(list.merged.map((pr) => pr.number)).toEqual([10]);
   expectE3NeedsRebase(stacksOf(list, noTrunkRules()));
 });
@@ -299,9 +315,6 @@ test('policy rulesets for every branch name no trunks', async () => {
   expect(heads.filter((head) => isTrunk(trunks, head))).toEqual([]);
   const links = list.pullRequests.map((pr) => link(stacks, pr.number));
   expect(links).toEqual(list.pullRequests.map(() => [onBranch('main'), undefined]));
-  // Merged pull requests keep their place in a GitHub stack.
-  const merged = list.merged.find((pr) => pr.number === 579);
-  expect(merged && fromMerged(merged).nativeStack).toEqual({ stack: 580, position: 2 });
 
   const every = list.pullRequests.map((pr) => pr.id);
   const layers = await readStackLayers(github, ghStack, every, undefined, NOW);
@@ -376,7 +389,7 @@ test('a ruleset whose rules github left out may require a queue', async () => {
     const queued = nodes[1];
     if (isObject(queued)) queued['rules'] = null;
   });
-  const rules = await readTrunkRules(client(replay(answers)), e2e, undefined, []);
+  const rules = await readTrunkRules(client(replay(answers)), e2e, undefined);
   expect(rules.leftOut).toBe(false);
   expect(rules.rulesets.map((ruleset) => [ruleset.include, ruleset.queue])).toEqual([
     [['refs/heads/e4/gated'], false],
@@ -394,7 +407,7 @@ test('a ruleset github left out may give any branch a queue, and names no trunk'
   const answers = rulesetEdited(['enforcement'], (nodes) => {
     nodes[1] = null;
   });
-  const rules = await readTrunkRules(client(replay(answers)), e2e, undefined, []);
+  const rules = await readTrunkRules(client(replay(answers)), e2e, undefined);
   expect(rules.leftOut).toBe(true);
   expect(rules.rulesets.map((ruleset) => ruleset.include)).toEqual([['refs/heads/e4/gated']]);
   expect(queueBranches(rules, ['main', 'e4/gated', 'e4/queued'], 'main')).toEqual({
@@ -433,128 +446,6 @@ test('a reader sees branch protection through pull requests', async () => {
 });
 
 // Answers made up about `o/r`, whose default branch is `main`.
-
-type JsonObject = { [key: string]: Json };
-
-function object(value: Json | undefined): JsonObject {
-  if (!isObject(value)) throw new Error(`expected an object, got ${JSON.stringify(value)}`);
-  return value;
-}
-
-const REPO = new RepoRef('o', 'r');
-
-/** A GraphQL answer to `operation` asked with `variables`. */
-function answer(operation: string, variables: Json, data: Json): Interaction {
-  return {
-    request: { method: 'POST', url: 'https://api.github.com/graphql', operation, variables },
-    response: { status: 200, headers: {}, body: { data } },
-  };
-}
-
-function replay(answers: Interaction[]): ReplayFetch {
-  return replayFetch(new Replay('made_up', answers));
-}
-
-/** A commit's SHA, made from a name. */
-function oid(name: string): string {
-  return name.padStart(40, '0');
-}
-
-function commits(names: readonly string[]): Json {
-  return { nodes: names.map((name) => ({ commit: { oid: oid(name) } })) };
-}
-
-/**
- * An open pull request `head` → `base` holding the commits `names`, oldest first. Its base branch's
- * tip is `base`'s, and neither branch is protected.
- */
-function openPr(number: number, base: string, head: string, names: readonly string[]): JsonObject {
-  return {
-    id: `PR_${number}`,
-    number,
-    title: 't',
-    isDraft: false,
-    createdAt: `2026-11-06T08:${String(number).padStart(2, '0')}:00Z`,
-    updatedAt: '2026-11-06T09:00:00Z',
-    author: null,
-    baseRefName: base,
-    baseRefOid: oid(base),
-    baseRef: { target: { __typename: 'Commit', oid: oid(base) }, refUpdateRule: null },
-    headRefName: head,
-    headRefOid: oid(names.at(-1) ?? ''),
-    headRef: { refUpdateRule: null },
-    isCrossRepository: false,
-    headRepositoryOwner: null,
-    commits: commits(names),
-    stackEntry: null,
-  };
-}
-
-/** `pr`, its base or head branch (`end`, `baseRef` or `headRef`) protected by the rule `pattern`. */
-function protectedBy(pr: JsonObject, end: 'baseRef' | 'headRef', pattern: string): JsonObject {
-  const copy = structuredClone(pr);
-  object(copy[end])['refUpdateRule'] = { pattern };
-  return copy;
-}
-
-/**
- * A merged pull request `head` → `base` holding the commits `names`, merged by `merge`: `squash`, a
- * commit with only the base for a parent, or `merge`, a merge commit of the base and head.
- */
-function mergedPr(
-  number: number,
-  base: string,
-  head: string,
-  names: readonly string[],
-  merge: 'squash' | 'merge',
-): JsonObject {
-  const headOid = oid(names.at(-1) ?? '');
-  const parents =
-    merge === 'squash' ? [{ oid: oid(base) }] : [{ oid: oid(base) }, { oid: headOid }];
-  return {
-    number,
-    createdAt: `2026-11-06T07:${String(number).padStart(2, '0')}:00Z`,
-    baseRefName: base,
-    baseRef: { target: { __typename: 'Commit', oid: oid(base) }, refUpdateRule: null },
-    headRefName: head,
-    headRefOid: headOid,
-    isCrossRepository: false,
-    commits: commits(names),
-    mergeCommit: { oid: oid(`${merge}${number}`), parents: { nodes: parents } },
-    stackEntry: null,
-  };
-}
-
-/** The one page of open pull requests `open`, with `merged`, `recently` of which were asked for. */
-function openPage(open: Json[], merged: Json[], recently: number): Interaction {
-  return answer(
-    'OpenPullRequests',
-    { owner: 'o', name: 'r', first: 100, after: null, merged: recently },
-    {
-      rateLimit: null,
-      repository: {
-        defaultBranchRef: { name: 'main' },
-        pullRequests: {
-          totalCount: open.length,
-          pageInfo: { hasNextPage: false, endCursor: null },
-          nodes: open,
-        },
-        mergedPullRequests: { nodes: merged },
-      },
-    },
-  );
-}
-
-/** The merged pull requests found looking up `branches`, at most ten: `found` from each in turn. */
-function lookedUp(branches: readonly string[], found: Json[][]): Interaction {
-  const variables: JsonObject = { owner: 'o', name: 'r', first: MERGED_PER_BRANCH };
-  const repository: JsonObject = {};
-  for (let index = 0; index < BRANCHES_A_REQUEST; index++) {
-    variables[`b${index}`] = branches[index] ?? branches[0] ?? '';
-    repository[`b${index}`] = { nodes: found[index] ?? [] };
-  }
-  return answer('MergedPullRequests', variables, { rateLimit: null, repository });
-}
 
 /** A layer as `StackLayers` reads it, moved by GitHub from `from` if it was. */
 function layerNode(number: number, from: string | undefined): Json {
@@ -603,8 +494,8 @@ function trunkRules(rulesets: Json): Interaction {
 
 /** The open pull requests `open` and what the merged ones `answers` say, read as the poller reads them. */
 async function read(open: Json[], answers: Interaction[]): Promise<OpenPullRequestList> {
-  const github = client(replay([openPage(open, [], RECENTLY_UPDATED_MERGED), ...answers]));
-  return readOpenPullRequests(github, REPO, noTrunkRules(), NOW);
+  const all = [openPage(open), ...answers];
+  return readAll(client(replay(all)), REPO, all, { rules: noTrunkRules(), now: NOW });
 }
 
 test('a release pull request from a protected branch holds no layers', async () => {
@@ -660,33 +551,30 @@ test('merged layers are looked up down to a trunk', async () => {
 
 test('lookups are carried over while their branch stays put', async () => {
   const pr = openPr(2, 'gone', 'y', ['y1']);
-  const fetch = replay([openPage([pr], [], RECENTLY_UPDATED_MERGED), lookedUp(['gone'], [[]])]);
+  const all = [openPage([pr]), lookedUp(['gone'], [[]])];
+  const fetch = replay(all);
   const github = client(fetch);
-  const known = await readOpenPullRequests(github, REPO, noTrunkRules(), NOW);
-  expect(fetch.seen).toHaveLength(2);
+  const rules = noTrunkRules();
+  const known = await readAll(github, REPO, all, { rules, now: NOW });
+  expect(lookupsIn(fetch)).toEqual([['gone']]);
   expect(known.lookups[0]?.tip).toBe(oid('gone'));
 
   // Read again with nothing moved: no lookup.
-  const again = await openPullRequestsPaged(github, REPO, PAGE_SIZE, RECENTLY_UPDATED_MERGED);
-  await lookUpMerged(github, REPO, again, known, noTrunkRules(), NOW);
-  expect(fetch.seen).toHaveLength(3);
+  const again = await readAll(github, REPO, all, { rules, known, now: NOW });
+  expect(lookupsIn(fetch)).toHaveLength(1);
   expect(again.lookups).toEqual(known.lookups);
 
   // `gone` moved: it's looked up again.
   const moved = structuredClone(pr);
   object(object(moved['baseRef'])['target'])['oid'] = oid('moved');
-  const movedFetch = replay([
-    openPage([moved], [], RECENTLY_UPDATED_MERGED),
-    lookedUp(['gone'], [[]]),
-  ]);
-  const movedGithub = client(movedFetch);
-  const later = await openPullRequestsPaged(movedGithub, REPO, PAGE_SIZE, RECENTLY_UPDATED_MERGED);
-  await lookUpMerged(movedGithub, REPO, later, known, noTrunkRules(), NOW);
-  expect(movedFetch.seen).toHaveLength(2);
+  const allMoved = [openPage([moved]), lookedUp(['gone'], [[]])];
+  const movedFetch = replay(allMoved);
+  const later = await readAll(client(movedFetch), REPO, allMoved, { rules, known, now: NOW });
+  expect(lookupsIn(movedFetch)).toEqual([['gone']]);
   expect(later.lookups[0]?.tip).toBe(oid('moved'));
 });
 
-test('the branches most pull requests target are looked up first', async () => {
+test('the branches most pull requests target are looked up first, after the one on screen’s', async () => {
   // More branches than the lookups allow, one pull request on each, and three on `busy`.
   const names = Array.from(
     { length: MAX_BRANCH_LOOKUPS + 5 },
@@ -694,8 +582,9 @@ test('the branches most pull requests target are looked up first', async () => {
   );
   const open: Json[] = names.map((name, index) => openPr(index + 10, name, `pr-${index}`, ['x']));
   for (const number of [1, 2, 3]) open.push(openPr(number, 'busy', `busy-${number}`, ['x']));
-  const ranked = ['busy', ...names].slice(0, MAX_BRANCH_LOOKUPS);
-  const answers: Interaction[] = [];
+  const [own = '', ...others] = names;
+  const ranked = ['busy', ...others].slice(0, MAX_BRANCH_LOOKUPS - 1);
+  const answers: Interaction[] = [lookedUp([own], [])];
   for (let start = 0; start < ranked.length; start += BRANCHES_A_REQUEST) {
     answers.push(lookedUp(ranked.slice(start, start + BRANCHES_A_REQUEST), []));
   }
@@ -703,7 +592,7 @@ test('the branches most pull requests target are looked up first', async () => {
 
   expect(list.mergedTruncated).toBe(true);
   expect(list.lookups).toHaveLength(MAX_BRANCH_LOOKUPS);
-  expect(list.lookups[0]?.branch).toBe('busy');
+  expect(list.lookups.slice(0, 3).map(({ branch }) => branch)).toEqual([own, 'busy', others[0]]);
 });
 
 test('a failed lookup keeps the list', async () => {
@@ -716,37 +605,25 @@ test('a failed lookup keeps the list', async () => {
   expect(list.lookups).toEqual([]);
 });
 
-test('the merged pull requests updated most recently mark a moved layer', async () => {
+test('a merged pull request marks a moved layer that still holds its commits', async () => {
   // A was squash-merged and its branch deleted, so GitHub moved B onto `main`. Only A's commits,
   // which B still holds, link B to it.
   const a = mergedPr(1, 'main', 'a', ['a1', 'a2'], 'squash');
   const b = openPr(2, 'main', 'b', ['a1', 'a2', 'b1']);
-  const stacksWith = async (recently: number, merged: Json[]) => {
-    const github = client(replay([openPage([b], merged, recently)]));
-    const list = await openPullRequestsPaged(github, REPO, PAGE_SIZE, recently);
-    await lookUpMerged(github, REPO, list, undefined, noTrunkRules(), NOW);
-    return stacksOf(list, noTrunkRules());
-  };
-
-  const within = await stacksWith(RECENTLY_UPDATED_MERGED, [a]);
-  expect(layerOf(within, 2)?.needsRebase).toEqual({ merged: 1, compareAgainst: oid('a2') });
-  // Out of the window, nothing marks it.
-  const outside = await stacksWith(0, []);
-  expect(layerOf(outside, 2)?.needsRebase).toBeUndefined();
+  const all = [openPage([b], [a])];
+  const list = await readAll(client(replay(all)), REPO, all, { rules: noTrunkRules(), now: NOW });
+  const stacks = stacksOf(list, noTrunkRules());
+  expect(layerOf(stacks, 2)?.needsRebase).toEqual({ merged: 1, compareAgainst: oid('a2') });
 });
 
 test('a layer github moved finds the merged layer it sat on', async () => {
-  // A was squash-merged and its branch `a` deleted. GitHub moved B onto `main`, and A is outside
-  // the window of merged pull requests updated most recently.
+  // A was squash-merged and its branch `a` deleted. GitHub moved B onto `main`, and doesn't name A
+  // among those that hold B's commits.
   const a = mergedPr(1, 'main', 'a', ['a1', 'a2'], 'squash');
   const b = openPr(2, 'main', 'b', ['a1', 'a2', 'b1']);
-  const fetch = replay([
-    openPage([b], [], RECENTLY_UPDATED_MERGED),
-    layersAnswer(['PR_2'], [layerNode(2, 'a')]),
-    lookedUp(['a'], [[a]]),
-  ]);
+  const list = await read([b], []);
+  const fetch = replay([layersAnswer(['PR_2'], [layerNode(2, 'a')]), lookedUp(['a'], [[a]])]);
   const github = client(fetch);
-  const list = await readOpenPullRequests(github, REPO, noTrunkRules(), NOW);
   expect(layerOf(stacksOf(list, noTrunkRules()), 2)?.needsRebase).toBeUndefined();
 
   const layers = await readStackLayers(github, REPO, ['PR_2'], undefined, NOW);
@@ -756,12 +633,12 @@ test('a layer github moved finds the merged layer it sat on', async () => {
   const stacks = stacksOf(list, noTrunkRules(), layers.merged);
   expect(layerOf(stacks, 2)?.parent).toEqual(onBranch('main'));
   expect(layerOf(stacks, 2)?.needsRebase?.merged).toBe(1);
-  expect(fetch.seen).toHaveLength(3);
+  expect(fetch.seen).toHaveLength(2);
 
   // Read again, the deleted branch's lookup is carried over.
   const again = await readStackLayers(github, REPO, ['PR_2'], layers, NOW);
   expect(again.merged).toEqual(layers.merged);
-  expect(fetch.seen).toHaveLength(4);
+  expect(fetch.seen).toHaveLength(3);
 });
 
 test('rulesets name trunks only when active and gating merges', async () => {
@@ -790,8 +667,7 @@ test('rulesets name trunks only when active and gating merges', async () => {
       ),
     ],
   };
-  const github = client(replay([trunkRules(rulesets), openPage([], [], RECENTLY_UPDATED_MERGED)]));
-  const rules = await readTrunkRules(github, REPO, undefined, []);
+  const rules = await readTrunkRules(client(replay([trunkRules(rulesets)])), REPO, undefined);
   // All but the one being tried out.
   expect(rules.rulesets.map((found) => found.gatesMerging)).toEqual([
     true,
@@ -800,7 +676,7 @@ test('rulesets name trunks only when active and gating merges', async () => {
     true,
     false,
   ]);
-  const list = await readOpenPullRequests(github, REPO, noTrunkRules(), NOW);
+  const { list } = await readRecorded('stacks_playground', new RepoRef('rozed-dev', 'playground'));
   const trunks = trunksOf(list, rules);
   expect(isTrunk(trunks, 'release/2.0')).toBe(true);
   expect(isTrunk(trunks, 'develop')).toBe(true);
@@ -826,7 +702,7 @@ function refusedRules(message: string): Interaction {
 
 test('rulesets that cant be read leave the trunks to the rest', async () => {
   const github = client(replay([refusedRules('Resource not accessible by personal access token')]));
-  const rules = await readTrunkRules(github, REPO, undefined, []);
+  const rules = await readTrunkRules(github, REPO, undefined);
   expect(rules.rulesets).toEqual([]);
   expect(rules.unavailable).toContain('Resource not accessible');
   // What was read before is kept.
@@ -835,7 +711,7 @@ test('rulesets that cant be read leave the trunks to the rest', async () => {
     unavailable: undefined,
     leftOut: false,
   };
-  const again = await readTrunkRules(github, REPO, known, []);
+  const again = await readTrunkRules(github, REPO, known);
   expect(again.rulesets).toEqual(known.rulesets);
   expect(again.unavailable).toBeDefined();
 });
@@ -844,15 +720,15 @@ test('ruleset trunks are never looked up as layers', async () => {
   // `develop` is protected by a ruleset alone, which pull requests' own branches don't show.
   const release = openPr(1, 'main', 'develop', ['d1']);
   const feature = openPr(2, 'develop', 'feat', ['f1']);
-  const fetch = replay([
+  const all = [
     trunkRules({ nodes: [rulesetOf('ACTIVE', ['refs/heads/develop'], [], ['DELETION'])] }),
-    openPage([release, feature], [], RECENTLY_UPDATED_MERGED),
-  ]);
+    openPage([release, feature]),
+  ];
+  const fetch = replay(all);
   const github = client(fetch);
-  const rules = await readTrunkRules(github, REPO, undefined, []);
-  const list = await readOpenPullRequests(github, REPO, rules, NOW);
-  // No lookup of `develop`: the replay would have no answer for it.
-  expect(fetch.seen).toHaveLength(2);
+  const rules = await readTrunkRules(github, REPO, undefined);
+  const list = await readAll(github, REPO, all, { rules, now: NOW });
+  expect(lookupsIn(fetch)).toEqual([]);
   expect(list.lookups).toEqual([]);
   expect(link(stacksOf(list, rules), 2)).toEqual([onBranch('develop'), undefined]);
 });
@@ -886,17 +762,18 @@ test('branches are checked one by one when the rulesets cant be read', async () 
     openPr(3, 'main', 'a', ['a1']),
     openPr(4, 'a', 'b', ['b1']),
   ];
-  const github = client(
-    replay([
-      openPage(open, [], RECENTLY_UPDATED_MERGED),
-      refusedRules('No'),
-      rulesOf('a', ['copilot_code_review']),
-      rulesOf('develop', ['deletion', 'pull_request', 'merge_queue']),
-    ]),
+  const all = [
+    openPage(open),
+    refusedRules('No'),
+    rulesOf('a', ['copilot_code_review']),
+    rulesOf('develop', ['deletion', 'pull_request', 'merge_queue']),
+  ];
+  const { list, rules = noTrunkRules() } = await readNeighbours(
+    client(replay(all)),
+    REPO,
+    askAround(everyOpen(all), { rules: undefined, readRules: true, now: NOW }),
   );
-  const list = await openPullRequestsPaged(github, REPO, PAGE_SIZE, RECENTLY_UPDATED_MERGED);
   expect(branchesToCheck(list)).toEqual(['a', 'develop']);
-  const rules = await readTrunkRules(github, REPO, undefined, branchesToCheck(list));
   expect(rules.unavailable).toBeDefined();
   // develop's merge_queue rule gives it a queue.
   expect(rules.rulesets).toEqual([
@@ -913,22 +790,17 @@ test('branches are checked one by one when the rulesets cant be read', async () 
 });
 
 test('a lookup that found nothing is read again after a day', async () => {
-  const fetch = replay([
-    openPage([openPr(2, 'gone', 'y', ['y1'])], [], RECENTLY_UPDATED_MERGED),
-    lookedUp(['gone'], [[]]),
-  ]);
+  const all = [openPage([openPr(2, 'gone', 'y', ['y1'])]), lookedUp(['gone'], [[]])];
+  const fetch = replay(all);
   const github = client(fetch);
-  const known = await readOpenPullRequests(github, REPO, noTrunkRules(), NOW);
-  expect(fetch.seen).toHaveLength(2);
-  const again = async (at: number) => {
-    const list = await openPullRequestsPaged(github, REPO, PAGE_SIZE, RECENTLY_UPDATED_MERGED);
-    await lookUpMerged(github, REPO, list, known, noTrunkRules(), at);
-  };
+  const rules = noTrunkRules();
+  const known = await readAll(github, REPO, all, { rules, now: NOW });
+  expect(lookupsIn(fetch)).toHaveLength(1);
 
   // Carried over within a day.
-  await again(NOW + 23 * HOUR);
-  expect(fetch.seen).toHaveLength(3);
+  await readAll(github, REPO, all, { rules, known, now: NOW + 23 * HOUR });
+  expect(lookupsIn(fetch)).toHaveLength(1);
   // Looked up again after one.
-  await again(NOW + 25 * HOUR);
-  expect(fetch.seen).toHaveLength(5);
+  await readAll(github, REPO, all, { rules, known, now: NOW + 25 * HOUR });
+  expect(lookupsIn(fetch)).toHaveLength(2);
 });

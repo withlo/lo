@@ -227,9 +227,9 @@ export class Watcher {
    * Compares view `id` with `commit`, a stack's layer's start, or with its base branch. A run of
    * layers starts where its tab says.
    */
-  compareFrom(id: string, commit: string | undefined, below?: string): void {
+  compareFrom(id: string, commit: string | undefined): void {
     const pull = this.#tabs.get(id);
-    if (pull?.info().run === undefined) pull?.compareFrom(commit, below);
+    if (pull?.info().run === undefined) pull?.compareFrom(commit);
   }
 
   /** Where the own changes of view `id`'s stack's layer start: `commit`, or at its base branch. */

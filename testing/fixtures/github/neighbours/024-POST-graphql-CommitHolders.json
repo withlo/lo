@@ -1,0 +1,88 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "CommitHolders",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "ids": [
+        "C_kwDOVleUfdoAKDk0NjVhNDNlNTAyMmQ0N2Y1MWFhODkxYzBkNjQ5OGVmYWRkZjViYjQ"
+      ],
+      "after": null
+    },
+    "query_sha256": "17c504361e523ad5d55031cfc06b53186697e0fd3b90b8fc685271721a800561"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4652",
+      "x-ratelimit-reset": "1798446297",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "348"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 1,
+          "limit": 5000,
+          "remaining": 4652,
+          "used": 348,
+          "resetAt": "2026-12-28T08:24:57Z"
+        },
+        "repository": {
+          "id": "R_kgDOVleUfQ"
+        },
+        "nodes": [
+          {
+            "__typename": "Commit",
+            "id": "C_kwDOVleUfdoAKDk0NjVhNDNlNTAyMmQ0N2Y1MWFhODkxYzBkNjQ5OGVmYWRkZjViYjQ",
+            "oid": "9465a43e5022d47f51aa891c0d6498efaddf5bb4",
+            "associatedPullRequests": {
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "Mg"
+              },
+              "nodes": [
+                {
+                  "id": "PR_kwDOVleUfc8AAAABav8DTA",
+                  "number": 402,
+                  "state": "MERGED",
+                  "headRefOid": "9465a43e5022d47f51aa891c0d6498efaddf5bb4",
+                  "mergeCommit": {
+                    "oid": "90865faf6cfd96a1fa4c9a65bb211ac5fa1f66e3"
+                  },
+                  "baseRefName": "r4p/base",
+                  "isCrossRepository": false,
+                  "headRef": {
+                    "name": "r4p/low"
+                  },
+                  "repository": {
+                    "id": "R_kgDOVleUfQ"
+                  }
+                },
+                {
+                  "id": "PR_kwDOVleUfc8AAAABav8Fng",
+                  "number": 403,
+                  "state": "OPEN",
+                  "headRefOid": "35617daeb705c5306c194f143e03ffee68bd283f",
+                  "mergeCommit": null,
+                  "baseRefName": "r4p/base",
+                  "isCrossRepository": false,
+                  "headRef": {
+                    "name": "r4p/high"
+                  },
+                  "repository": {
+                    "id": "R_kgDOVleUfQ"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

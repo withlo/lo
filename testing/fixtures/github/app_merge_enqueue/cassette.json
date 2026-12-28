@@ -4,7 +4,9 @@
   "repo": "rozed-dev/e2e",
   "added": {
     "QueueView": "2026-11-17T03:31:08Z",
-    "GET https://avatars.githubusercontent.com/rozed-bot?s=40": "2026-11-30T07:17:21Z"
+    "GET https://avatars.githubusercontent.com/rozed-bot?s=40": "2026-11-30T07:17:21Z",
+    "GET https://api.github.com/repos/rozed-dev/e2e/pulls?head=rozed-dev%3Ae4%2Fqueued&state=open&per_page=100": "2026-12-28T06:32:47Z",
+    "GET https://api.github.com/repos/rozed-dev/e2e/branches/e4/queued": "2026-12-28T06:32:51Z"
   },
   "rerecorded": {
     "ReviewThreads": "2026-11-27T05:15:24Z"
