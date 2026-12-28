@@ -196,16 +196,19 @@ test('one GitHub says changed every time is polled once for each glance, and gla
 const titles = (t: Polling): string[] =>
   t.events().filter((event) => event.startsWith('summary') || event.startsWith('failed'));
 
-/** A glance takes 2.5 s, and nothing else any time. */
-const slowGlances = (what: string): number | undefined =>
-  what === 'GET /pulls/1 (etag)' ? 2500 : undefined;
-
 test('a glance answered after a write ended, or after a poll sent later, shows nothing from before', async () => {
-  const { t, github, asked } = await opened({ delay: slowGlances });
-  // The glance at 3 s is answered at 5.5 s, with what it saw as it was sent.
+  /** How long a poll's check takes: no time at first. */
+  let check: number | undefined;
+  const { t, github, asked } = await opened({
+    // A glance takes 2.5 s.
+    delay: (what) => ({ 'GET /pulls/1 (etag)': 2500, PullRequestCheck: check })[what],
+  });
+  // The glance at 3 s is answered at 5.5 s, with what it saw as it was sent, and the poll the write
+  // asks for at 4 s only at 7 s.
   github.change({ title: 'First', updated_at: '2026-11-06T12:00:01Z' });
   await t.runUntil(4);
   github.change({ title: 'Second', updated_at: '2026-11-06T12:00:02Z' });
+  check = 3000;
   const posted = postComment(t.poller);
   await t.runUntil(5);
   expect(asked().slice(0, 2)).toEqual([
@@ -214,18 +217,21 @@ test('a glance answered after a write ended, or after a poll sent later, shows n
   ]);
   await posted;
   await t.runUntil(6);
+  expect(titles(t)).toEqual([]);
+  await t.runUntil(8);
   expect(titles(t)).toEqual(['summary #1: Second']);
-  // The one at 22 s is answered at 24.5 s, after the poll at 24 s.
-  await t.runUntil(21);
+  // The one at 25 s is answered at 27.5 s, after the poll at 27 s.
+  check = undefined;
+  await t.runUntil(24);
   github.change({ title: 'Third', updated_at: '2026-11-06T12:00:03Z' });
-  await t.runUntil(23);
+  await t.runUntil(26);
   github.change({ title: 'Fourth', updated_at: '2026-11-06T12:00:04Z' });
-  await t.runUntil(25);
+  await t.runUntil(28);
   expect(
     asked()
       .slice(-3)
       .map(([when]) => when),
-  ).toEqual([24, 24, 24]);
+  ).toEqual([27, 27, 27]);
   expect(titles(t)).toEqual(['summary #1: Fourth']);
 });
 

@@ -1597,8 +1597,10 @@ Lo merges a PR only once it knows where it sits, from the stack list (section 4)
 stack, GitHub's own answer. It works that out with the merge status, and again as the stacks, the
 stack's layers or the PR's base branch change, so the panel says it as it opens. Where it sits is as
 old as that list: a minute past the time between two, as in a tab nobody looked at for a while, or
-while GitHub can't be reached, Lo reads the list again before a merge goes by it. While Lo is still
-finding out, the main button says "Checking…". Where it can't tell, the panel says why.
+while GitHub can't be reached, Lo reads the list again before a merge goes by it. It does so once
+the PR is on screen, and tries again after 10 seconds, and later each time, when GitHub won't give
+it. With the rate limit nearly used up, it does so only as you press. While Lo is still finding out,
+the main button says "Checking…". Where it can't tell, the panel says why.
 
 ### The merge queue
 

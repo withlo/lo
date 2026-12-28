@@ -398,6 +398,7 @@ export class StackFinder {
     const found = this.#forest(poller, repo);
     if (!listed || !found) return undefined;
     const { list, stacks, trunks } = found;
+    const { every: listEvery, listing } = poller.listSchedule();
     // Named as GitHub names it now, as the tabs in it have it.
     const repository =
       [...this.#followed.values()].find(
@@ -408,7 +409,8 @@ export class StackFinder {
       trunks,
       defaultBranch: list.defaultBranch,
       listedAt: listed.fetchedAt,
-      listEvery: poller.listSchedule().every,
+      listEvery,
+      listing,
       whole: !list.truncated,
       covers: (number) => isAround(list, number),
       commits: (pull, below = []) =>

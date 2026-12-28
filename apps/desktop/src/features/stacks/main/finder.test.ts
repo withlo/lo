@@ -1115,6 +1115,7 @@ describe("a repository's stacks, for the features that merge", () => {
     expect(forest).toMatchObject({
       listedAt: poller.lists.get(E2E.key)?.fetchedAt,
       listEvery: 240_000,
+      listing: true,
       whole: true,
     });
     expect(forest?.trunks[0]).toBe('main');

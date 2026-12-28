@@ -5,9 +5,11 @@
 // layer moves onto first. What was worked out stands until something it came from changes: the
 // pull request's place in its merge facts, the repository's stacks, or its stack's layers; and for as
 // long as the list the stacks came from is recent, so a tab that comes back after an hour is read
-// again first. Whose commits its merge takes is known only for the heads that merge, so not from a
-// push until the stacks have it. What changes on GitHub meanwhile, the merge's own turn checks
-// (`mergeAsync`), which sends nothing then. Nothing here calls Electron.
+// again first. That list is due by its age while the pull request is on screen (`Poller`), so only a
+// press asks for it, and nothing is asked for a tab nobody looks at. What Lo couldn't work out is
+// tried again while someone looks at it. Whose commits its merge takes is known only for the heads
+// that merge, so not from a push until the stacks have it. What changes on GitHub meanwhile, the
+// merge's own turn checks (`mergeAsync`), which sends nothing then. Nothing here calls Electron.
 
 import {
   factsOnto,
@@ -31,6 +33,7 @@ import {
 
 import type { CommitsKnown, Forest, LayerAt } from '../../stacks/service.ts';
 import { explained, rawOf } from './causes.ts';
+import { backoff } from './merging.ts';
 import { layerState, needsStacks, takingOf, type Taking } from './together.ts';
 import { leftToLookUp, mergedIn, placedBy, where, type Where } from './where.ts';
 
@@ -77,15 +80,16 @@ export interface Place extends Worked {
 export interface PlacingOptions {
   /** `repo`'s stacks as `login`'s poller lists them, once they're known. */
   readonly forest: (repo: RepoRef, login: string) => Forest | undefined;
-  /** Where `pull` sits, as `login` has it, was worked out again. */
+  /**
+   * Where `pull` sits, as `login` has it, was worked out again, or can be: what shows it on screen
+   * asks for it again ({@link Placing.known}).
+   */
   readonly changed: (pull: PullRef, login: string) => void;
   readonly log: (line: string) => void;
   /** The time, in milliseconds since the Unix epoch. */
   readonly now?: () => number;
   /** How long Lo waits for the open pull requests to be listed again, in milliseconds: 15 s. */
   readonly listWait?: number;
-  /** How long after a place Lo couldn't work out it's worked out again, in milliseconds: 10 s. */
-  readonly retryAfter?: number;
   /** How long GitHub gets to say whose commits a merge takes, in milliseconds: 10 s. */
   readonly commitsWait?: number;
 }
@@ -103,8 +107,14 @@ interface Kept {
   from: From;
   place: WorkedFrom | undefined;
   under: Promise<WorkedFrom> | undefined;
+  /** Whether a press that waits for it has had its old list read again. */
+  pressed: boolean;
+  /** How many times in a row Lo couldn't work it out, but for those a list didn't come in time. */
+  tries: number;
   /** When to work it out again though nothing it came from changed, as after a read that failed. */
   again: number | undefined;
+  /** Says it can be worked out again, for whoever looks at it. */
+  timer: NodeJS.Timeout | undefined;
 }
 
 function describe(error: unknown): string {
@@ -128,6 +138,16 @@ interface Wait {
   over: boolean;
 }
 
+/** Where `facts` put their pull request, as text, for {@link From.placed}. */
+function placedAt(facts: MergeFacts): string {
+  return JSON.stringify(placedBy(facts));
+}
+
+/** Whether `place` isn't known since the list to find it in is too old, and none came in time. */
+function isStale({ where: found }: Worked): boolean {
+  return found.kind === 'unknown' && found.why.kind === 'stale';
+}
+
 /** Whether Lo couldn't work `place` out, which working it out again may. */
 function unsettled({ taking, onto }: Worked): boolean {
   if (typeof onto !== 'function') return true;
@@ -148,16 +168,19 @@ export class Placing {
   /**
    * Where `pull` sits, as `poller`'s account last had it worked out: nothing until it was, nor once
    * GitHub puts it elsewhere or the list it came from is too old to go by. Works it out again where
-   * that, `facts` or anything else it came from changed, and says so once it has.
+   * that, `facts` or anything else it came from changed, and says so once it has: only while it's
+   * `seen`, since that may have its repository's stacks read ahead of what's on screen.
    */
-  known(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Place | undefined {
-    const { place } = this.#keep(poller, pull, facts);
+  known(poller: PlacingPoller, pull: PullRef, facts: MergeFacts, seen = true): Place | undefined {
+    const kept = seen ? this.#keep(poller, pull, facts) : this.#recent(poller, pull);
+    const place = kept?.from.placed === placedAt(facts) ? kept.place : undefined;
     return place && this.#asOfNow(poller, pull, facts, place);
   }
 
   /**
-   * Where `pull` sits now: as it was worked out, while nothing it came from changed and `takes`
-   * takes it, else once it's worked out again.
+   * Where `pull` sits now, for a merge someone pressed, on screen or not: as it was worked out, while
+   * nothing it came from changed and `takes` takes it, else once it's worked out again. A list too
+   * old to go by is read again at once for it.
    */
   async of(
     poller: PlacingPoller,
@@ -166,11 +189,17 @@ export class Placing {
     takes: (place: Place) => boolean = () => true,
   ): Promise<Place> {
     const as = (worked: WorkedFrom) => this.#asOfNow(poller, pull, facts, worked);
-    const { place, under } = this.#keep(poller, pull, facts);
-    if (under) return as(await under);
-    const known = place && as(place);
-    if (known && takes(known)) return known;
-    return as((await this.#keep(poller, pull, facts, true).under) ?? unread(poller, pull));
+    let kept = this.#keep(poller, pull, facts);
+    if (!kept.under) {
+      const known = kept.place && as(kept.place);
+      if (known && takes(known)) return known;
+      kept = this.#keep(poller, pull, facts, true);
+    }
+    if (!kept.pressed && this.#isOld(poller, pull)) {
+      kept.pressed = true;
+      poller.listAgain(pull.repo, { pressed: true });
+    }
+    return as((await kept.under) ?? unread(poller, pull));
   }
 
   /** Has `pull`'s place worked out again the next time it's asked for: it's elsewhere on GitHub. */
@@ -183,6 +212,7 @@ export class Placing {
   /** Works nothing more out. */
   stop(): void {
     this.#stopped = true;
+    for (const { timer } of this.#kept.values()) clearTimeout(timer);
     this.#kept.clear();
     for (const { timer } of this.#waits.values()) clearTimeout(timer);
     this.#waits.clear();
@@ -236,32 +266,52 @@ export class Placing {
     return 'unread';
   }
 
+  /** Whether the list `pull`'s place comes from is too old to go by. */
+  #isOld(poller: PlacingPoller, pull: PullRef): boolean {
+    const forest = this.#options.forest(pull.repo, poller.login);
+    return forest !== undefined && isListOld(forest, this.#now());
+  }
+
+  /** What's kept of `pull`'s place, without one that's from too old a list to go by. */
+  #recent(poller: PlacingPoller, pull: PullRef): Kept | undefined {
+    const kept = this.#kept.get(keyOf(poller, pull));
+    // As old as its list, it goes with it: only that Lo can't tell stands meanwhile.
+    if (kept && kept.place?.where.kind !== 'unknown' && this.#isOld(poller, pull)) {
+      kept.place = undefined;
+    }
+    return kept;
+  }
+
   /** What's kept of `pull`'s place, being worked out where it has to be. */
   #keep(poller: PlacingPoller, pull: PullRef, facts: MergeFacts, afresh = false): Kept {
-    const key = keyOf(poller, pull);
-    const forest = this.#options.forest(pull.repo, poller.login);
     const from: From = {
-      placed: JSON.stringify(placedBy(facts)),
-      stacks: forest?.stacks,
+      placed: placedAt(facts),
+      stacks: this.#options.forest(pull.repo, poller.login)?.stacks,
       layers: poller.cachedRead(pull, STACK_LAYERS)?.value,
     };
-    const was = this.#kept.get(key);
+    const was = this.#recent(poller, pull);
     const same =
       was !== undefined &&
       was.from.placed === from.placed &&
       was.from.stacks === from.stacks &&
       was.from.layers === from.layers;
-    const old = forest !== undefined && isListOld(forest, this.#now());
-    const { where: found } = was?.place ?? {};
-    // As old as its list, it goes with it: only that Lo can't tell stands meanwhile.
-    if (was && old && found?.kind !== 'unknown') was.place = undefined;
-    const relisted = !old && found?.kind === 'unknown' && found.why.kind === 'stale';
+    const relisted = was?.place && isStale(was.place) && !this.#isOld(poller, pull);
     const due = relisted || (was?.again !== undefined && this.#now() >= was.again);
     if (was && same && (was.under !== undefined || (was.place !== undefined && !afresh && !due)))
       return was;
     // Worked out again where GitHub still puts it there, it stands meanwhile.
     const stands = was?.from.placed === from.placed ? was.place : undefined;
-    const kept: Kept = { from, place: stands, under: undefined, again: undefined };
+    const kept: Kept = {
+      from,
+      place: stands,
+      under: undefined,
+      pressed: false,
+      tries: was?.tries ?? 0,
+      again: undefined,
+      timer: undefined,
+    };
+    const key = keyOf(poller, pull);
+    clearTimeout(was?.timer);
     this.#kept.set(key, kept);
     kept.under = this.#workOut(poller, pull, facts)
       .catch((error: unknown): WorkedFrom => {
@@ -271,13 +321,32 @@ export class Placing {
       .then((place) => {
         kept.under = undefined;
         kept.place = place;
-        if (unsettled(place)) kept.again = this.#now() + (this.#options.retryAfter ?? 10_000);
-        if (!this.#stopped && this.#kept.get(key) === kept) {
-          this.#options.changed(pull, poller.login);
-        }
+        if (this.#stopped || this.#kept.get(key) !== kept) return place;
+        const changed = () => this.#options.changed(pull, poller.login);
+        if (unsettled(place)) this.#tryAgain(kept, isStale(place), changed);
+        else kept.tries = 0;
+        changed();
         return place;
       });
     return kept;
+  }
+
+  /**
+   * Has `kept`, which Lo couldn't work out, worked out again a while from now: when it's next asked
+   * for, which `say` has whoever looks at it do, each time later. One that's `stale` only waits for its
+   * list, which asks GitHub nothing, so it goes on as soon each time: nothing says when a list was
+   * confirmed as it was.
+   */
+  #tryAgain(kept: Kept, stale: boolean, say: () => void): void {
+    if (!stale) kept.tries += 1;
+    kept.again = this.#now() + backoff(1);
+    kept.timer = setTimeout(
+      () => {
+        kept.again = 0;
+        say();
+      },
+      backoff(stale ? 1 : kept.tries),
+    );
   }
 
   async #workOut(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Promise<WorkedFrom> {
@@ -297,7 +366,8 @@ export class Placing {
    * Where `pull` sits, as the account's stacks have it, and whether a merged pull request came from
    * its root branch, where the list's lookups haven't got to it. When the list doesn't hold it where
    * GitHub says, Lo reads the open pull requests around it again, once, and waits for that, as it
-   * does for their first listing. With it comes the list it was found in.
+   * does for their first listing, and for the next one when the last is too old to go by. With it
+   * comes the list it was found in.
    */
   async #where(
     poller: PlacingPoller,
@@ -338,16 +408,19 @@ export class Placing {
         }
         continue;
       }
-      // Its first listing is under way.
-      const listing = why.kind === 'unread';
-      if (!(found.listAgain || listing) || listed || this.#stopped) {
+      // Its first listing is under way, or the next one, due by the last one's age.
+      const coming = why.kind === 'unread' || why.kind === 'stale';
+      if (!(found.listAgain || coming) || listed || this.#stopped) {
+        // While nothing reads the list again, a press does: it's still to be read.
+        if (why.kind === 'stale' && forest?.listing === false) return { found, list };
         // Nothing more is read of it now, and nothing says why it isn't known.
         const said = found.text === '' ? { ...found, text: UNREAD, listAgain: true } : found;
         return { found: said, list };
       }
       listed = true;
-      if (listing) {
-        await this.#listed(pull.repo, poller.login, (now) => now.covers(pull.number));
+      if (coming) {
+        const will = (now: Forest) => now.covers(pull.number) && !isListOld(now, this.#now());
+        await this.#listed(pull.repo, poller.login, will);
       } else {
         const asked = this.#now();
         poller.listAgain(pull.repo);

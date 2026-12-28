@@ -110,6 +110,29 @@ test('a very low rate limit says repositories arent listed', async () => {
   expect(t.poller.listSchedule()).toEqual({ every, listing: false });
 });
 
+test('a very low rate limit reads a list only for a merge someone pressed, once', async () => {
+  const low = withHeaders(at(recorded(), 6), rateLimit('core', 100, 3600));
+  const t = await Polling.start('open_only_pressed', withSecondAnswer(low));
+  /** The seconds at which it read a list since last asked. */
+  const lists = () =>
+    t.requests().flatMap(([secs, what]) => (what === 'StackNeighbours' ? [secs] : []));
+  void t.poller.watch(pr(2));
+  await t.run();
+  void t.poller.setOpen(pr(1));
+  await t.run();
+  await t.runUntil(20);
+  lists();
+  // By now it's too old to go by. Asked for by anything else, it waits for the reset.
+  await t.runUntil(300);
+  t.poller.listAgain(pr(1).repo);
+  await t.runUntil(310);
+  expect(lists()).toEqual([]);
+  t.poller.listAgain(pr(1).repo, { pressed: true });
+  await t.runUntil(1000);
+  expect(t.status().rateLimit.kind).toBe('openOnly');
+  expect(lists()).toEqual([310]);
+});
+
 test('a used up rate limit pauses polling until the reset', async () => {
   const r = recorded();
   const usedUp = withHeaders(at(r, 6), rateLimit('core', 0, 600));

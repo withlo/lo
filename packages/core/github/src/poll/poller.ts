@@ -207,7 +207,8 @@ export interface ListSchedule {
   every: number;
   /**
    * Whether Lo lists them now. It doesn't while the account is signed out, or while the rate limit
-   * is very low or used up; a list asked for then waits until it does.
+   * is very low or used up; a list asked for then waits until it does, but for one that a merge
+   * someone pressed waits on while the limit is only very low.
    */
   listing: boolean;
 }
@@ -626,6 +627,8 @@ interface RepoState {
    * a change to a stack does.
    */
   needed: number;
+  /** The same, by a merge someone pressed: it's read then while the rate limit is very low too. */
+  pressed: number;
   /**
    * The pull requests the last poll that was answered read around, by {@link seedKey}: one that's
    * watched since, has moved or was pushed to has it polled at once.
@@ -1092,6 +1095,7 @@ export class Poller {
         repo: pull.repo,
         schedule: new Schedule(),
         needed: 0,
+        pressed: 0,
         around: new Set(),
         short: new Set(),
         behind: undefined,
@@ -1789,13 +1793,15 @@ export class Poller {
   /**
    * Lists a watched repository's open pull requests again at once, for a merge that waits on them, as
    * when a pull request opened after the list was read, and goes on with the lookups of merged ones
-   * where they stopped short. While Lo doesn't list them, it lists them as soon as it does again.
+   * where they stopped short. While Lo doesn't list them, it lists them as soon as it does again, or
+   * at once, this one time, for a merge someone `pressed` while the rate limit is very low.
    */
-  listAgain(repo: RepoRef): void {
+  listAgain(repo: RepoRef, { pressed = false }: { readonly pressed?: boolean } = {}): void {
     const state = this.#repos.get(repo.key);
     if (!state) return;
     state.schedule.force();
     state.needed = state.schedule.forced;
+    if (pressed) state.pressed = state.schedule.forced;
     this.#wake();
     this.#changed();
   }
@@ -2676,7 +2682,7 @@ export class Poller {
     };
     /**
      * Notes `job`, polled as `schedule` and `tier` say, or at `owed` if it's owed sooner, unless its
-     * tier isn't polled at all.
+     * tier isn't polled at all under `limit`.
      */
     const poll = (
       schedule: Schedule,
@@ -2684,8 +2690,9 @@ export class Poller {
       job: Job,
       priority: () => ReadPriority,
       owed?: number,
+      limit: RateLimitState = rateLimit,
     ) => {
-      const every = interval(tier, this.#presence, rateLimit, config);
+      const every = interval(tier, this.#presence, limit, config);
       if (every === undefined) return;
       const forced = schedule.isForced();
       const last = schedule.lastPolled;
@@ -2731,21 +2738,26 @@ export class Poller {
       const job = this.#readNeighbours && this.#repoJob(state, now);
       if (job === undefined) continue;
       const priority = () => this.#listPriority(state);
-      const { seeds, front } = job.ask;
+      const { seeds, front, known } = job.ask;
+      const old = state.list !== undefined && this.#isOld(state.list);
       const owed = seeds.flatMap((seed) => {
         const key = seedKey(seed);
-        const own = seed.number === front;
-        if (!state.around.has(key) || (own && state.short.has(key))) {
-          return [Math.max(now, state.retryAt ?? now)];
-        }
-        return own && state.behind?.key === key ? [state.behind.at] : [];
+        const soon = [Math.max(now, state.retryAt ?? now)];
+        if (!state.around.has(key)) return soon;
+        if (seed.number !== front) return [];
+        if (old || state.short.has(key)) return soon;
+        if (state.behind?.key === key) return [state.behind.at];
+        // GitHub gave it as it was before a push while another tab was on screen.
+        return known && isBehind(known, seed) ? soon : [];
       });
       const at = owed.length > 0 ? Math.min(...owed) : undefined;
       // Nobody has looked at it for a while: it's read once a tab of it is shown, or moves.
       if (at === undefined && !state.schedule.isForced() && !this.#shownLately(state, now)) {
         continue;
       }
-      poll(state.schedule, 'stacks', job, priority, at);
+      const { schedule, pressed } = state;
+      const limit: RateLimitState = pressed > schedule.served ? { kind: 'normal' } : rateLimit;
+      poll(schedule, 'stacks', job, priority, at, limit);
     }
     return due;
   }
