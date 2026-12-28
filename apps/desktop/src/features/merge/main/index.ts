@@ -196,7 +196,7 @@ export default defineFeature(contract, {
       log,
     });
     reads = followed;
-    const following = new MergeJobs();
+    const following = new MergeJobs({ log });
     jobs = following;
     const pressed = new PressedStore(database);
     const made = new Merging({

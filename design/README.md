@@ -280,14 +280,16 @@ where the action's target is.
   nothing overlaps them. The diff's note, there only while it says something the PR header doesn't,
   is what's compared, then Compare revisions, 16 px apart, one `HintRow`: narrow, it drops the
   hint's chips, then the hint, then the note's facts after its first `·`, last first, so "r1 → r2"
-  never cuts and no two groups touch. A diff's file header gives up what follows its name (the
-  counts, where a rename was, the tags), then cuts its folders, then drops them, leaving the name
-  with the whole path as its tooltip, and only then cuts the name at its end; its end, from the
-  threads to the `⋯`, is never cut. A thread's head is one line on its card and in a popover: as
-  soon as its tags, lines and count don't fit, lines or none, the card's gives up its count, then
-  Resolve's words for its icon, and the popover's Resolve's words, then its count, before either
-  cuts its lines. With nothing left to give up, it cuts its words at their end: never under its
-  buttons.
+  never cuts and no two groups touch. The line under a diff whose files are all viewed is one
+  `HintRow` as tall as the note, its words and then its buttons, 16 px apart: narrow, it drops the
+  chips, then the buttons from the last, and keeps the first. A diff's file header gives up what
+  follows its name (the counts, where a rename was, the tags), then cuts its folders, then drops
+  them, leaving the name with the whole path as its tooltip, and only then cuts the name at its end;
+  its end, from the threads to the `⋯`, is never cut. A thread's head is one line on its card and in
+  a popover: as soon as its tags, lines and count don't fit, lines or none, the card's gives up its
+  count, then Resolve's words for its icon, and the popover's Resolve's words, then its count,
+  before either cuts its lines. With nothing left to give up, it cuts its words at their end: never
+  under its buttons.
 - **A choice of two to four is one `SegmentedControl`,** never buttons or pills drawn by hand: the
   header's view switch, the Files panel's Tree and Review order, the threads' filter, a comment
   box's Write and Preview, and Settings' choices are all one. Its thumb slides to the segment
@@ -769,11 +771,12 @@ that floats.
   does. A banner that offers takes `dismissChoices`, and its Dismiss asks where (see
   [Offers](#offers)).
 - **`TimelineNews`** says what came to the timeline that the reader hasn't seen, "1 new comment", on
-  a button that shows it and goes there. It sits over the foot of the last event, at the pane's foot
-  while that's under it, and, while a comment box taller than the pane has pushed that out of sight
-  above, as an arrow under the avatar beside the box (`TimelineEnd`'s `news`). It takes no room and
-  is never over the box, so nothing moves as it comes and goes, and pressing it leaves focus and
-  what's typed in the box. A screen reader hears it as it comes, not each time its count changes.
+  a floating button that shows it and goes there, outlined as any button is, so it's told apart from
+  a card under it in both themes. It sits over the foot of the last event, at the pane's foot while
+  that's under it, and, while a comment box taller than the pane has pushed that out of sight above,
+  as an arrow under the avatar beside the box (`TimelineEnd`'s `news`). It takes no room and is
+  never over the box, so nothing moves as it comes and goes, and pressing it leaves focus and what's
+  typed in the box. A screen reader hears it as it comes, not each time its count changes.
 
 Base UI's popup parts (dialog, menu, popover, tooltip, toast and the like) are imported only by
 these pieces. `ui:lint` runs `scripts/check-popups.ts`, which fails on an import anywhere else, so a

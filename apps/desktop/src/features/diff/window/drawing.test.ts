@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { diffText, type FileDiff } from '@lo/diff';
 import type { DiffEvents, DiffView, Probe, ThreadView, Viewport } from '@lo/ui/code';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { DiffState, FileVersions, Source, Start } from '../contract.ts';
@@ -831,6 +831,16 @@ describe('viewed files', () => {
     tops.set('d0', 100);
     drawnFor(TAB.id)?.viewedHere('d0', true, undefined);
     expect(moved).toEqual(['reveal d0', 'scroll d0 -100']);
+  });
+
+  it('e on the last file leaves its header clear of the line that comes under the diff', async () => {
+    const root = document.documentElement;
+    root.style.setProperty('--lo-diffnote-h', '40px');
+    onTestFinished(() => void root.style.removeProperty('--lo-diffnote-h'));
+    await drawTwo();
+    tops.set('d1', 800 - HEADER);
+    drawnFor(TAB.id)?.viewedHere('d1', true, undefined);
+    expect(moved).toEqual(['reveal d1', `scroll d1 -${800 - 40 - HEADER}`]);
   });
 
   it('a failed write takes the mark back, but not the closing, the cursor or the scroll', async () => {

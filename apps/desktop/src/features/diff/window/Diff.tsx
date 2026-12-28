@@ -12,7 +12,8 @@
 // in one Swap, in the frame the note and the tree change in: no frame shows the box empty. A view is
 // drawn before the frame it's first seen in, so a tab coming back on screen shows its code at once.
 // What arrives after it's drawn goes into the view in place (`drawing.ts`). The tree follows the
-// file on screen, and asks the diff to show the files it picks.
+// file on screen, and asks the diff to show the files it picks. Under it, once every file it shows is
+// viewed, a line says so, with what's next (`AllViewed.tsx`).
 
 import { EmptyState, Glyphs, Problem, motionReduced, swapIn, whenSettled } from '@lo/ui';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -37,6 +38,7 @@ import {
 } from '../../tab/window/shared.ts';
 import { holdTree, orderIn, useOrderMode } from '../../tree/window/shared.ts';
 import type { DiffProblem } from '../contract.ts';
+import { AllViewed } from './AllViewed.tsx';
 import { whitespace as whitespaceSetting } from '../settings.ts';
 import { carried } from './carried.ts';
 import { draw, type DrawOptions, type Drawing, type Place } from './drawing.ts';
@@ -307,6 +309,11 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     waiting: snapshot.state?.waiting,
   });
   const holding = stale && showsBox;
+  // The files the line under the diff counts: every one it shows, once they're all known.
+  const files = useMemo(
+    () => (ready && !ready.partial ? ready.entries.map(({ versions }) => versions) : undefined),
+    [ready],
+  );
   useLayoutEffect(() => {
     if (showsBox) return;
     takeAllDown(view, coming, going.current);
@@ -386,6 +393,14 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
         />
       ) : (
         <Waiting tab={tab} said={said} threads={saysWaiting} />
+      )}
+      {showsBox && (
+        <AllViewed
+          tab={tab}
+          files={files}
+          range={ready && rangeOf(ready.comparison, revisionsOf)}
+          held={holding}
+        />
       )}
     </div>
   );
@@ -490,6 +505,20 @@ type Said =
   | { readonly kind: 'failed'; readonly text: string; readonly problem: DiffProblem };
 
 /**
+ * What a diff of `comparison` compares, where that's two of the pull request's `revisions` and not the
+ * whole of it: "r1 → r3".
+ */
+function rangeOf(
+  comparison: string | null,
+  revisions: ReturnType<typeof useRevisions>,
+): string | undefined {
+  const ends = comparison === null ? undefined : comparedIn(revisions);
+  const from = ends && (ends.from === null ? 'base' : revisionLabel(revisions, ends.from));
+  const to = ends && revisionLabel(revisions, ends.to);
+  return from && to ? `${from} → ${to}` : undefined;
+}
+
+/**
  * What the middle says in place of the diff, when there's something to say: why there's nothing to
  * draw. Nothing while the diff is on its way, or while the tab hasn't opened, since the tab says
  * why it can't in place of its view.
@@ -503,11 +532,8 @@ function waitingSays(
   if (!pull?.shown) return undefined;
   if (state?.waiting) return { kind: 'waiting', text: state.waiting };
   if (state?.files?.length === 0) {
-    const ends = state.comparison === null ? undefined : comparedIn(revisions);
-    const from = ends && (ends.from === null ? 'base' : revisionLabel(revisions, ends.from));
-    const to = ends && revisionLabel(revisions, ends.to);
-    const text = from && to ? `No files changed in ${from} → ${to}` : 'No files changed';
-    return { kind: 'none', text };
+    const range = rangeOf(state.comparison, revisions);
+    return { kind: 'none', text: range ? `No files changed in ${range}` : 'No files changed' };
   }
   if (state?.problem && state.files === null) {
     return { kind: 'failed', text: problemSays(state.problem), problem: state.problem };
