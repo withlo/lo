@@ -127,11 +127,11 @@ describe('a search', () => {
   it('goes round the end, and says where the reader is among the matches', () => {
     const { finder, view, at } = openOne('a-a-a', 3);
     finder.find('a');
-    expect([at(), finder.found.at]).toEqual([4, 3]);
+    expect([at(), finder.found?.at]).toEqual([4, 3]);
     finder.step(1);
-    expect([at(), finder.found.at]).toEqual([0, 1]);
+    expect([at(), finder.found?.at]).toEqual([0, 1]);
     finder.step(-1);
-    expect([at(), finder.found.at]).toEqual([4, 3]);
+    expect([at(), finder.found?.at]).toEqual([4, 3]);
     // From where they've gone, not from the match.
     view.here = { part: 0, at: 1 };
     finder.step(1);
