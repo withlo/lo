@@ -1096,10 +1096,12 @@ test('beside lines, a box being written in stays on screen as threads land over 
   // How far the box's foot is under the feet of its popover and of the diff, whichever is more.
   const under = () =>
     page.evaluate(() => {
-      const foot = (within: string) =>
-        document.querySelector(within)!.getBoundingClientRect().bottom;
-      const box = foot('.lo-threadpop .lo-diffcomposer');
-      return box - Math.min(foot('.lo-threadpop'), foot('.lo-diffview'));
+      const [box, pop, diff] = [
+        '.lo-threadpop .lo-diffcomposer',
+        '.lo-threadpop',
+        '.lo-diffview',
+      ].map((within) => document.querySelector(within)!.getBoundingClientRect().bottom);
+      return box! - Math.min(pop!, diff!);
     });
   await land(1);
   await page.evaluate(() => window.harness.compose(50, 'The next one'));

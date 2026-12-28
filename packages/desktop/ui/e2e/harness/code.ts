@@ -126,7 +126,9 @@ const popover: RenderPopover = (host, shown) => {
       return card;
     });
     const all = [...drawn, ...(now.box && now.box.thread === undefined ? [slot] : [])];
-    for (const each of [...list.children]) if (!all.some((one) => one === each)) each.remove();
+    for (const each of list.querySelectorAll(':scope > *')) {
+      if (!all.some((one) => one === each)) each.remove();
+    }
     all.forEach((each, at) => {
       if (list.children[at] !== each) list.insertBefore(each, list.children[at] ?? null);
     });
