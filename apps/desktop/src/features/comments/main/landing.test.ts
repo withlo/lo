@@ -5,8 +5,8 @@ import { describe, expect, test } from 'vitest';
 import type { Side } from '../../revisions/service.ts';
 import type { LocalState } from '../../tab/contract.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
-import type { ThreadPlaceRow } from '../contract.ts';
-import { Landing, lineAfter, type OldSide } from './landing.ts';
+import type { Numbering, OldSide, ThreadPlaceRow } from '../contract.ts';
+import { Landing, lineAfter, sameOldSide } from './landing.ts';
 
 const oid = (digit: string): Oid => parseOid(digit.repeat(40));
 /** The head a comment is written at, and the one a push brings. */
@@ -26,7 +26,11 @@ const RIGHT = place({ start: null, end: on('RIGHT') });
 const ACROSS = place({ start: on('LEFT'), end: on('RIGHT', 6) });
 const FILE = place(null);
 
-function ready(head: Oid, mergeBase: Oid, base = mergeBase): LocalState {
+function ready(
+  head: Oid,
+  mergeBase: Oid,
+  base = mergeBase,
+): Extract<LocalState, { kind: 'ready' }> {
   return { kind: 'ready', head, base, mergeBase, offline: false, folder: '/cache/e2e.git' };
 }
 
@@ -48,9 +52,9 @@ function pull(files: Partial<Record<Oid, string>>, patch = '') {
     latest: WAS,
     base: ONE,
     provisional: false,
-    local: ready(WAS, ONE),
+    local: ready(WAS, ONE) as LocalState,
   };
-  const comparing: { now?: Side } = {};
+  const comparing: { now?: { key: string; new: Side } } = {};
   const landing = new Landing({
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are read.
     view: (id) => (id === view.id ? (view as unknown as PullTabInfo) : undefined),
@@ -183,7 +187,7 @@ describe('a comment’s old lines on another base, under the same head', () => {
     expect(await same(LEFT, old, NOW, ONE)).toBeUndefined();
     // GitHub's own diff may be from either, once it has said both.
     said({ base: TWO });
-    expect(written()).toEqual({ at: null, base: null });
+    expect(written()).toEqual({ at: null, base: null, unsure: true });
     // Fetched since, the copy says.
     said({ local: ready(WAS, TWO) });
     expect(await same(LEFT, old, WAS, TWO)).toBe(true);
@@ -193,11 +197,11 @@ describe('a comment’s old lines on another base, under the same head', () => {
     const { landing, view, said, written, same } = pull({});
     const waiting = { local: { kind: 'waiting' } as const };
     said({ ...waiting, base: TWO });
-    expect(written()).toEqual({ at: null, base: null });
+    expect(written()).toEqual({ at: null, base: null, unsure: true });
     // Closed, it's of no view; opened again, GitHub's diff is read from where it is now.
     const shown = view.id;
     view.id = 'closed';
-    landing.forgetClosed();
+    landing.closed();
     view.id = shown;
     said(waiting);
     expect(written()).toEqual({ at: null, base: TWO });
@@ -227,6 +231,39 @@ describe('a comment’s old lines on another base, under the same head', () => {
     said({ local: ready(NOW, TWO, ONE) });
     const old = landing.oldSide('t1', NOW)!;
     expect(await same(place(LEFT.lines, NOW), old, NOW, TWO)).toBe(true);
+  });
+
+  test('once its base branch changed, a diff that starts there is GitHub’s own again', async () => {
+    const { landing, said } = pull({ [ONE]: '4', [TWO]: '5' });
+    const base = () => landing.oldSide('t1', WAS)?.base;
+    said({ base: TWO, local: { ...ready(WAS, ONE, TWO), newStart: TWO } });
+    expect(base()).toBeNull();
+    said({ local: ready(WAS, TWO) });
+    expect(base()).toBe(TWO);
+  });
+
+  test('a diff that starts where Lo saved isn’t GitHub’s, whose own files are, until it takes GitHub’s start', () => {
+    const { landing, said } = pull({});
+    const fromGithub = { commit: NOW, comparison: null, compareFrom: null, start: null };
+    const github = { at: null, base: TWO };
+    said({ ...pushed(true), local: ready(NOW, ONE) });
+    expect(landing.oldSide('t1', NOW)).toEqual({ at: ONE, base: null });
+    expect(landing.asWritten('t1', NOW, fromGithub)).toEqual(github);
+    said({ local: ready(NOW, TWO) });
+    expect(landing.oldSide('t1', NOW)).toEqual({ at: TWO, base: TWO });
+    expect(landing.asWritten('t1', NOW, fromGithub)).toEqual(github);
+  });
+
+  test('a stack’s layer compared with the layer below keeps GitHub’s numbers, unless the copy lacks that one', () => {
+    const { said, written } = pull({});
+    const layer = (missing: boolean) => ({
+      ...ready(WAS, TWO, ONE),
+      from: { commit: TWO, missing },
+    });
+    said({ local: layer(false) });
+    expect(written()).toEqual({ at: null, base: ONE });
+    said({ local: layer(true) });
+    expect(written()).toEqual({ at: TWO, base: ONE });
   });
 
   test('one an earlier Lo kept is numbered from the base branch as it is, once a push is out, and can’t be told of before', async () => {
@@ -317,12 +354,71 @@ describe('where a draft’s old lines are once the diff starts elsewhere', () =>
   });
 });
 
+/** What the window says numbered lines it drew at `WAS`, its changes starting at `start`. */
+function drawn(start: Oid | null, more: Partial<Numbering> = {}): Numbering {
+  return { commit: WAS, comparison: null, compareFrom: null, start, ...more };
+}
+
+describe('what a comment’s old lines are numbered in, by what the window drew them from', () => {
+  const UNSURE = { at: null, base: null, unsure: true };
+
+  test('is where that started, wherever the view does by now', () => {
+    const { landing, said } = pull({});
+    expect(landing.asWritten('t1', WAS, drawn(ONE))).toEqual({ at: ONE, base: ONE });
+    said({ base: TWO, local: ready(WAS, TWO) });
+    expect(landing.asWritten('t1', WAS, drawn(ONE))).toEqual({ at: ONE, base: null });
+    expect(landing.asWritten('t1', WAS, drawn(TWO))).toEqual({ at: TWO, base: TWO });
+    // Once the tab has closed too.
+    expect(landing.asWritten('t2', WAS, drawn(ONE))).toEqual({ at: ONE, base: null });
+  });
+
+  test('from GitHub’s files, is where GitHub had it then, which nobody can say once it has it elsewhere', () => {
+    const { landing, view, said } = pull({});
+    said({ local: { kind: 'waiting' } });
+    expect(landing.asWritten('t1', WAS, drawn(null))).toEqual({ at: null, base: ONE });
+    view.id = 'closed';
+    landing.closed();
+    expect(landing.asWritten('t1', WAS, drawn(null))).toEqual({ at: null, base: ONE });
+    view.id = 't1';
+    said({ base: TWO });
+    expect(landing.asWritten('t1', WAS, drawn(null))).toEqual({ at: null, base: TWO });
+    said({ base: THREE });
+    expect(landing.asWritten('t1', WAS, drawn(null))).toEqual(UNSURE);
+    // Nor once the copy is in, which starts where GitHub has it now.
+    said({ local: ready(WAS, THREE) });
+    expect(landing.asWritten('t1', WAS, drawn(null))).toEqual(UNSURE);
+  });
+
+  test('is what main last said of its draft, and unsure where the window says nothing', () => {
+    const { landing, comparing } = pull({});
+    const old = { at: THREE, base: null };
+    expect(landing.asWritten('t1', WAS, old)).toBe(old);
+    expect(landing.asWritten('t1', WAS, undefined)).toEqual(UNSURE);
+    // Two revisions start where they're compared from, while they are.
+    const compared = drawn(null, { commit: NOW, comparison: 'r1..r2' });
+    expect(landing.asWritten('t1', NOW, compared)).toEqual(UNSURE);
+    comparing.now = { key: 'r1..r2', new: { head: NOW, base: TWO } };
+    expect(landing.asWritten('t1', NOW, compared)).toEqual({ at: TWO, base: null });
+    comparing.now = { key: 'r0..r2', new: { head: NOW, base: THREE } };
+    expect(landing.asWritten('t1', NOW, compared)).toEqual(UNSURE);
+  });
+
+  test('two are the same from one start, or from one commit of the base branch where a start isn’t known', () => {
+    expect(sameOldSide({ at: ONE, base: TWO }, { at: ONE, base: null })).toBe(true);
+    expect(sameOldSide({ at: ONE, base: TWO }, { at: TWO, base: TWO })).toBe(false);
+    expect(sameOldSide({ at: ONE, base: TWO }, { at: null, base: TWO })).toBe(true);
+    expect(sameOldSide({ at: ONE, base: null }, { at: null, base: ONE })).toBe(false);
+    expect(sameOldSide({ at: null, base: null }, { at: null, base: null })).toBe(false);
+    expect(sameOldSide(null, null)).toBe(false);
+  });
+});
+
 test('what the old side is numbered in is where the revision on screen branched off', () => {
   const { landing, comparing, said } = pull({});
   expect(landing.oldSide('t1', WAS)).toEqual({ at: ONE, base: ONE });
   // Not a revision that isn't shown, but one that's compared.
   expect(landing.oldSide('t1', NOW)).toBeUndefined();
-  comparing.now = { head: NOW, base: TWO };
+  comparing.now = { key: 'r1..r2', new: { head: NOW, base: TWO } };
   expect(landing.oldSide('t1', NOW)).toEqual({ at: TWO, base: null });
   // The copy still on the head before says nothing of the one on screen.
   const behind = pull({});

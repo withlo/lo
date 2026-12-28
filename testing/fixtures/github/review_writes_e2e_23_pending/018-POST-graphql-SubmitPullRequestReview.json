@@ -4,28 +4,71 @@
     "url": "https://api.github.com/graphql",
     "operation": "SubmitPullRequestReview",
     "variables": {
-      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABaqBRJA",
+      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABhOGbhg",
       "event": "COMMENT",
       "body": "Fixture E11: the pending review's summary, submitted as a comment."
     },
-    "query_sha256": "09f05c43d9311123257a52ce71ebc91b5c94f41710b34da878f74f504c576acb"
+    "query_sha256": "82a9e65015654967a140585747da11fdb44074cef0c35d492dc757848f0045a2"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4976",
-      "x-ratelimit-reset": "1795760687",
+      "x-ratelimit-remaining": "4937",
+      "x-ratelimit-reset": "1798416780",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "24"
+      "x-ratelimit-used": "63"
     },
     "body": {
       "data": {
         "submitPullRequestReview": {
           "pullRequestReview": {
-            "id": "PRR_kwDOVleUfc8AAAABaqBRJA",
+            "id": "PRR_kwDOVleUfc8AAAABhOGbhg",
             "state": "COMMENTED"
+          },
+          "now": {
+            "id": "PRR_kwDOVleUfc8AAAABhOGbhg",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "body": "Fixture E11: the pending review's summary, submitted as a comment.",
+            "state": "COMMENTED",
+            "createdAt": "2026-12-27T23:15:36Z",
+            "submittedAt": "2026-12-27T23:15:49Z",
+            "lastEditedAt": null,
+            "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524345222",
+            "isMinimized": false,
+            "commit": {
+              "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+            },
+            "comments": {
+              "totalCount": 5
+            },
+            "replies": {
+              "nodes": [
+                {
+                  "replyTo": null
+                },
+                {
+                  "replyTo": null
+                },
+                {
+                  "replyTo": null
+                },
+                {
+                  "replyTo": {
+                    "id": "PRRC_kwDOVleUfc8AAAABLiLHSA"
+                  }
+                },
+                {
+                  "replyTo": {
+                    "id": "PRRC_kwDOVleUfc8AAAABLiLHSA"
+                  }
+                }
+              ]
+            }
           }
         }
       }

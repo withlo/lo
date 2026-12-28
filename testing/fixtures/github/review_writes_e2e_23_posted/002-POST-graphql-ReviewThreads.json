@@ -17,19 +17,19 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4975",
-      "x-ratelimit-reset": "1795760687",
+      "x-ratelimit-remaining": "4934",
+      "x-ratelimit-reset": "1798416622",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "25"
+      "x-ratelimit-used": "66"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 4975,
-          "used": 25,
-          "resetAt": "2026-11-27T06:24:47Z"
+          "remaining": 4934,
+          "used": 66,
+          "resetAt": "2026-12-28T00:10:22Z"
         },
         "repository": {
           "pullRequest": {
@@ -37,7 +37,7 @@
               "totalCount": 6,
               "pageInfo": {
                 "hasNextPage": false,
-                "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0yN1QwNToyNzoxM1rOvKfzjQ=="
+                "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yN1QyMzoxNTo0MFrOyWdIWA=="
               },
               "nodes": [
                 {
@@ -188,7 +188,7 @@
                   }
                 },
                 {
-                  "id": "PRRT_kwDOVleUfc68p_KR",
+                  "id": "PRRT_kwDOVleUfc7JZ0fa",
                   "path": "e11/review.txt",
                   "subjectType": "LINE",
                   "diffSide": "RIGHT",
@@ -206,19 +206,19 @@
                     "totalCount": 3,
                     "pageInfo": {
                       "hasNextPage": false,
-                      "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0yN1QwNToyNzoyMlrPAAAAARkYM1c="
+                      "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yN1QyMzoxNTo0OVrPAAAAAS4iypM="
                     },
                     "nodes": [
                       {
-                        "id": "PRRC_kwDOVleUfc8AAAABGRgunQ",
+                        "id": "PRRC_kwDOVleUfc8AAAABLiLHSA",
                         "author": {
                           "__typename": "User",
                           "login": "rozed-bot"
                         },
                         "body": "Fixture E11: a line thread, the first comment of a pending review.",
                         "state": "SUBMITTED",
-                        "createdAt": "2026-11-27T05:27:09Z",
-                        "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r4715982493",
+                        "createdAt": "2026-12-27T23:15:36Z",
+                        "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5068998472",
                         "isMinimized": false,
                         "minimizedReason": null,
                         "viewerCanUpdate": true,
@@ -230,19 +230,19 @@
                           "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
                         },
                         "pullRequestReview": {
-                          "id": "PRR_kwDOVleUfc8AAAABaqBRJA"
+                          "id": "PRR_kwDOVleUfc8AAAABhOGbhg"
                         }
                       },
                       {
-                        "id": "PRRC_kwDOVleUfc8AAAABGRgxmw",
+                        "id": "PRRC_kwDOVleUfc8AAAABLiLJMw",
                         "author": {
                           "__typename": "User",
                           "login": "rozed-bot"
                         },
                         "body": "Fixture E11: a reply in the pending review.",
                         "state": "SUBMITTED",
-                        "createdAt": "2026-11-27T05:27:18Z",
-                        "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r4715983259",
+                        "createdAt": "2026-12-27T23:15:44Z",
+                        "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5068998963",
                         "isMinimized": false,
                         "minimizedReason": null,
                         "viewerCanUpdate": true,
@@ -254,19 +254,19 @@
                           "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
                         },
                         "pullRequestReview": {
-                          "id": "PRR_kwDOVleUfc8AAAABaqBRJA"
+                          "id": "PRR_kwDOVleUfc8AAAABhOGbhg"
                         }
                       },
                       {
-                        "id": "PRRC_kwDOVleUfc8AAAABGRgzVw",
+                        "id": "PRRC_kwDOVleUfc8AAAABLiLKkw",
                         "author": {
                           "__typename": "User",
                           "login": "rozed-bot"
                         },
                         "body": "Fixture E11: a reply sent to be posted at once, which joined the pending review.",
                         "state": "SUBMITTED",
-                        "createdAt": "2026-11-27T05:27:22Z",
-                        "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r4715983703",
+                        "createdAt": "2026-12-27T23:15:49Z",
+                        "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5068999315",
                         "isMinimized": false,
                         "minimizedReason": null,
                         "viewerCanUpdate": true,
@@ -278,14 +278,14 @@
                           "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
                         },
                         "pullRequestReview": {
-                          "id": "PRR_kwDOVleUfc8AAAABaqBRJA"
+                          "id": "PRR_kwDOVleUfc8AAAABhOGbhg"
                         }
                       }
                     ]
                   }
                 },
                 {
-                  "id": "PRRT_kwDOVleUfc68p_Nf",
+                  "id": "PRRT_kwDOVleUfc7JZ0g-",
                   "path": "e11/review.txt",
                   "subjectType": "LINE",
                   "diffSide": "RIGHT",
@@ -303,19 +303,19 @@
                     "totalCount": 1,
                     "pageInfo": {
                       "hasNextPage": false,
-                      "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0yN1QwNToyNzoxMlrPAAAAARkYL98="
+                      "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yN1QyMzoxNTozOVrPAAAAAS4ix_8="
                     },
                     "nodes": [
                       {
-                        "id": "PRRC_kwDOVleUfc8AAAABGRgv3w",
+                        "id": "PRRC_kwDOVleUfc8AAAABLiLH_w",
                         "author": {
                           "__typename": "User",
                           "login": "rozed-bot"
                         },
                         "body": "Fixture E11: a range from the base's line 10 to the head's line 11.",
                         "state": "SUBMITTED",
-                        "createdAt": "2026-11-27T05:27:12Z",
-                        "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r4715982815",
+                        "createdAt": "2026-12-27T23:15:39Z",
+                        "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5068998655",
                         "isMinimized": false,
                         "minimizedReason": null,
                         "viewerCanUpdate": true,
@@ -327,14 +327,14 @@
                           "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
                         },
                         "pullRequestReview": {
-                          "id": "PRR_kwDOVleUfc8AAAABaqBRJA"
+                          "id": "PRR_kwDOVleUfc8AAAABhOGbhg"
                         }
                       }
                     ]
                   }
                 },
                 {
-                  "id": "PRRT_kwDOVleUfc68p_ON",
+                  "id": "PRRT_kwDOVleUfc7JZ0hY",
                   "path": "e11/notes.md",
                   "subjectType": "FILE",
                   "diffSide": "RIGHT",
@@ -352,19 +352,19 @@
                     "totalCount": 1,
                     "pageInfo": {
                       "hasNextPage": false,
-                      "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0yN1QwNToyNzoxM1rPAAAAARkYMCs="
+                      "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yN1QyMzoxNTo0MFrPAAAAAS4iyC8="
                     },
                     "nodes": [
                       {
-                        "id": "PRRC_kwDOVleUfc8AAAABGRgwKw",
+                        "id": "PRRC_kwDOVleUfc8AAAABLiLILw",
                         "author": {
                           "__typename": "User",
                           "login": "rozed-bot"
                         },
                         "body": "Fixture E11: a file-level thread.",
                         "state": "SUBMITTED",
-                        "createdAt": "2026-11-27T05:27:13Z",
-                        "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r4715982891",
+                        "createdAt": "2026-12-27T23:15:40Z",
+                        "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5068998703",
                         "isMinimized": false,
                         "minimizedReason": null,
                         "viewerCanUpdate": true,
@@ -376,7 +376,7 @@
                           "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
                         },
                         "pullRequestReview": {
-                          "id": "PRR_kwDOVleUfc8AAAABaqBRJA"
+                          "id": "PRR_kwDOVleUfc8AAAABhOGbhg"
                         }
                       }
                     ]

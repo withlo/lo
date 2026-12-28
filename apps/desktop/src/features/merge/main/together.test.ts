@@ -164,6 +164,7 @@ describe('a GitHub stack’s layer', () => {
     ).toEqual({
       kind: 'refused',
       why: 'The stack’s base branch is now main.',
+      reading: true,
       again: true,
       readAgain: true,
     });
@@ -307,7 +308,12 @@ describe('what a merge names', () => {
     expect(togetherChanged(stack, { ...stack, above: [] })).toBe(
       'The layers above it have changed.',
     );
-    expect(togetherChanged(null, stack)).toBe('The layers that merge have changed.');
+    // Named as merging alone, while Lo was still reading what it takes.
+    expect(togetherChanged(null, stack)).toBe('#10 and #11 would merge with it.');
+    expect(togetherChanged(null, chain)).toBe('#6 would move with it.');
+    expect(togetherChanged(null, { ...chain, after: [], needsRebase: [7] })).toBe(
+      '#7 would need a rebase.',
+    );
     expect(togetherChanged(chain, { ...chain, needsRebase: [6] })).toBe(
       'The layers that move have changed.',
     );

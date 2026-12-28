@@ -1,0 +1,47 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "AddPullRequestReview",
+    "variables": {
+      "pullRequestId": "PR_kwDOVleUfc8AAAABO_mnJQ",
+      "commitOID": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c",
+      "event": "COMMENT",
+      "threads": [
+        {
+          "path": "src/backoff.ts",
+          "body": "Is two the right start?",
+          "line": 2,
+          "side": "RIGHT"
+        }
+      ]
+    },
+    "query_sha256": "34b02eccbd82b962fe9338f3e3993b4fee9def1b41bc556477d15d3fde87f6eb"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4995",
+      "x-ratelimit-reset": "1798431219",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "5"
+    },
+    "body": {
+      "data": {
+        "addPullRequestReview": null
+      },
+      "errors": [
+        {
+          "type": "UNPROCESSABLE",
+          "path": [
+            "addPullRequestReview"
+          ],
+          "locations": [],
+          "message": "was submitted too quickly"
+        }
+      ]
+    }
+  }
+}

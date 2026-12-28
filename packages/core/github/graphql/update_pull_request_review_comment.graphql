@@ -1,8 +1,12 @@
 # Changes the text of a comment in a review thread, pending or posted.
+# `now` is what Lo's reads would say of it, as in add_pull_request_review.graphql.
 mutation UpdatePullRequestReviewComment($id: ID!, $body: String!) {
   updatePullRequestReviewComment(input: { pullRequestReviewCommentId: $id, body: $body }) {
     pullRequestReviewComment {
       id
+    }
+    now: pullRequestReviewComment {
+      ...ReviewComment
     }
   }
 }

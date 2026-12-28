@@ -523,9 +523,11 @@ export type Problem = z.output<typeof problem>;
 /**
  * A pull request's tab as main has it, sent each time it changes: who it acts as, its header, how
  * it stands with GitHub, why it can't be shown, the head on screen, a newer push on GitHub, once
- * there is one, and when GitHub last confirmed what's shown, while that may be out of date. The head on screen is the one GitHub had when the tab opened, and stays until
- * the newer push is loaded, so nothing moves under the reader. `loading` while Lo is still finding
- * out what to show, with nothing to show yet.
+ * there is one, and when GitHub last confirmed what's shown, while that may be out of date. The head
+ * on screen is the one GitHub had when the tab opened, and stays until the newer push is loaded, so
+ * nothing moves under the reader; so does where its diff starts, once its base branch changes:
+ * `newStart` is where it would start now. `loading` while Lo is still finding out what to show, with
+ * nothing to show yet.
  */
 export const pull = z.strictObject({
   id: tabId,
@@ -538,6 +540,7 @@ export const pull = z.strictObject({
   problem: problem.nullable(),
   shown: oid.nullable(),
   newer: oid.nullable(),
+  newStart: oid.optional(),
   /**
    * While the diff on screen starts where Lo saved that it does, and GitHub has it start elsewhere:
    * the window takes that (`takeStart`) once the reader isn't in the middle of something there.
@@ -655,7 +658,8 @@ export type Compared = z.output<typeof compared>;
  *   can't get that, the branch's tip it was fetched with), and where the pull request's changes
  *   start: where the two branched, or, for a stack's layer the stacks feature compares with another
  *   commit, `from`, where the head and that commit meet. It stays there while the head is on
- *   screen, as its diff does, though the base branch may change;
+ *   screen, as its diff does, though the base branch may change: `newStart` is where they'd start
+ *   then, if elsewhere, until the reader asks for it;
  *   `offline` when GitHub couldn't be reached, so it's what was fetched before; and `folder`,
  *   where the clone is on this computer, as a person writes it, `~` for the home folder;
  * - `retrying` after a failure Lo tries again after by itself, at `retryAt`;
@@ -676,6 +680,7 @@ export const localState = z.discriminatedUnion('kind', [
     head: oid,
     base: oid,
     mergeBase: oid.nullable(),
+    newStart: oid.optional(),
     from: compared.optional(),
     offline: z.boolean(),
     folder: z.string().min(1).max(4096),
@@ -773,8 +778,13 @@ export const contract = defineContract('tab', {
       input: byId,
       reply: reply<{ pull: PullView; files: Files | undefined; local: Local } | undefined>(),
     },
-    /** Shows the newer push on a pull request's tab, and the local copy at it. */
-    reload: { input: byId, reply: reply<void>() },
+    /**
+     * Shows a pull request's tab's newer push, with the local copy at it, or, for the same push,
+     * where its diff starts now that its base branch changed. With `head`, a push something else may
+     * have heard of before the tab has, it shows only that or a later one, read first where the tab
+     * hasn't heard of it. Answers the head on screen after it, or nothing once the tab has closed.
+     */
+    reload: { input: byId.extend({ head: oid.optional() }), reply: reply<string | undefined>() },
     /** Starts a pull request's tab's diff where GitHub has it start, where it has `moved`. */
     takeStart: { input: byId, reply: reply<void>() },
     /** Tries again now what failed on a pull request's tab: reading it, and its local copy. */

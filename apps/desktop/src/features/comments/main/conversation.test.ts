@@ -8,7 +8,8 @@ import {
   type CommentId,
   GithubError,
   type PendingReviewRead,
-  type PullRef,
+  type PollEvent,
+  PullRef,
   type PullRequestTimeline,
   type ReviewWriteRefusal,
 } from '@lo/github';
@@ -145,7 +146,7 @@ function poller(answers: Answer[]) {
   };
   /** How far GitHub's clock is ahead of this computer's, as the client last heard it. */
   const clock: { ahead: number | undefined } = { ahead: undefined };
-  const listeners = new Set<(event: { kind: string }) => void>();
+  const listeners = new Set<(event: PollEvent) => void>();
   const client = {
     githubAhead: () => clock.ahead,
     graphqlWithErrors() {
@@ -191,7 +192,7 @@ function poller(answers: Answer[]) {
     },
     readSince: () => ({ kind: 'stale' }),
     readOnce: <T>(request: (made: typeof client) => Promise<T>): Promise<T> => request(client),
-    onEvent(listener: (event: { kind: string }) => void) {
+    onEvent(listener: (event: PollEvent) => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
@@ -205,7 +206,9 @@ function poller(answers: Answer[]) {
     clock,
     /** The poller read something, as it tells its listeners. */
     read() {
-      for (const listener of listeners) listener({ kind: 'read' });
+      for (const listener of listeners) {
+        listener({ kind: 'read', pull: new PullRef('rozed-dev', 'e2e', 94), name: 'PushHistory' });
+      }
     },
   };
 }
