@@ -29,8 +29,9 @@ import {
   wall,
   withBody,
   type Logged,
+  type PullThere,
 } from './support/polling.ts';
-import { readPullSummary, type PullSummary } from '../src/pulls.ts';
+import { pullMerged, readPullSummary, type PullSummary } from '../src/pulls.ts';
 import { unresolvedThreads } from '../src/queries.ts';
 
 beforeEach(useFakeClock);
@@ -782,13 +783,17 @@ test("a repository's open pull requests are stamped when their read starts", asy
   expect(t.poller.trunkRules(PLAYGROUND)?.fetchedAt).toBe(wall(7));
 });
 
-/** Every head the poller gave of #1 as it went to `until`, each time it changed: its check's, summary's and details'. */
+/**
+ * Every head the poller gave of #1 as it went to `until`, `merged` where it said so, each time that
+ * changed: its check's, summary's and details'.
+ */
 async function headsUntil(t: Polling, until: number): Promise<string[]> {
   const heads: string[] = [];
+  const add = (head: string, merged: boolean) => heads.push(merged ? `${head}, merged` : head);
   const stop = t.poller.onEvent((event) => {
-    if (event.kind === 'summary') heads.push(event.summary.head.sha);
-    if (event.kind === 'check') heads.push(event.check.headRefOid);
-    if (event.kind === 'details') heads.push(event.details.headRefOid);
+    if (event.kind === 'summary') add(event.summary.head.sha, pullMerged(event.summary));
+    if (event.kind === 'check') add(event.check.headRefOid, event.check.state === 'MERGED');
+    if (event.kind === 'details') add(event.details.headRefOid, event.details.state === 'MERGED');
   });
   await t.runUntil(until);
   stop();
@@ -826,7 +831,13 @@ test('the poll of the pr on screen goes ahead of the rest of its tab', async () 
   release();
 });
 
-test('details asked for before a push don’t take the head back', async () => {
+/** What someone else does to #1 that nothing undoes, and how {@link headsUntil} says it. */
+const FOR_GOOD = [
+  { what: 'a push', done: { head: 'two' }, says: 'two' },
+  { what: 'a merge', done: { merged: true }, says: 'one, merged' },
+];
+
+test.for(FOR_GOOD)('details asked for before $what don’t undo it', async ({ done, says }) => {
   const pull = { head: 'one', title: 'Title' };
   const t = await Polling.start('push_over_details', recorded(), {
     delay: (what) => (what === 'PullRequest' ? 4000 : 500),
@@ -834,40 +845,68 @@ test('details asked for before a push don’t take the head back', async () => {
   });
   void t.poller.setOpen(pr(1));
   await t.runUntil(5);
-  // Its details are asked for at 5.5 s, before the push at 6, and come at 9.5.
+  // Its details are asked for at 5.5 s, before it's done at 6, and come at 9.5.
   pull.title = 'Another';
   void t.poller.refresh(pr(1));
   await t.runUntil(6);
-  pull.head = 'two';
+  Object.assign(pull, done);
   const comes = headsUntil(t, 20);
   t.poller.setPresence('away');
   t.poller.setPresence('front');
-  expect(await comes).toEqual(['two']);
+  expect(await comes).toEqual([says]);
+  expect(t.poller.pullRequest(pr(1))?.details.title).toBe('Another');
+});
+
+/** #1 as a tab's own read of it finds it while GitHub has it as `pull`. */
+function readAs(r: readonly Interaction[], pull: PullThere): PullSummary {
+  return readPullSummary(living(r, pull)('GET /pulls/1')?.response.body);
+}
+
+/** The same, at `head`. */
+const readAt = (r: readonly Interaction[], head: string) => readAs(r, { head, title: 'Title' });
+
+test('details from before a push the tab’s read brought are asked for again at once', async () => {
+  const r = recorded();
+  const pull = { head: 'one', title: 'Title' };
+  let checked = 500;
+  const t = await Polling.start('push_over_first_details', r, {
+    delay: (what) => (what === 'PullRequest' ? 4000 : what === 'PullRequestCheck' ? checked : 500),
+    there: living(r, pull),
+  });
+  // Its details are asked for at 0.5 s, and come at 4.5.
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(1);
+  // Left and opened again after a push, which the tab's own read has at once, and the check, slow by
+  // now, only at 11 s.
+  pull.head = 'two';
+  checked = 10_000;
+  void t.poller.setOpen(undefined);
+  void t.poller.setOpen(pr(1), Promise.resolve(readAt(r, 'two')));
+  t.requests();
+  await t.runUntil(10);
+  expect(t.requests().filter(([, what]) => what === 'PullRequest')).toEqual([[4, 'PullRequest']]);
   expect(t.poller.pullRequest(pr(1))?.details.headRefOid).toBe('two');
 });
 
-/** #1 as a tab's own read of it finds it once its head is `head`. */
-function readAt(r: readonly Interaction[], head: string): PullSummary {
-  const summary = readPullSummary(object(at(r, 0).response.body));
-  return { ...summary, head: { ...summary.head, sha: head } };
-}
-
-test('a check asked for before a push the tab’s read brought doesn’t take the head back', async () => {
-  const r = recorded();
-  const pull = { head: 'one', title: 'Title' };
-  const t = await Polling.start('push_over_check', r, {
-    delay: (what) => (what === 'PullRequestCheck' ? 3000 : 500),
-    there: living(r, pull),
-  });
-  const reading = new Promise<PullSummary>((resolve) =>
-    setTimeout(() => resolve(readAt(r, 'two')), 1000),
-  );
-  void t.poller.setOpen(pr(1), reading);
-  await t.run();
-  pull.head = 'two';
-  expect(await headsUntil(t, 20)).toEqual(['two']);
-  expect(t.poller.check(pr(1))?.headRefOid).toBe('two');
-});
+test.for(FOR_GOOD)(
+  'a check asked for before $what the tab’s read brought doesn’t undo it',
+  async (each) => {
+    const r = recorded();
+    const pull = { head: 'one', title: 'Title' };
+    const t = await Polling.start('push_over_check', r, {
+      delay: (what) => (what === 'PullRequestCheck' ? 3000 : 500),
+      there: living(r, pull),
+    });
+    const reading = new Promise<PullSummary>((resolve) =>
+      setTimeout(() => resolve(readAs(r, pull)), 1000),
+    );
+    void t.poller.setOpen(pr(1), reading);
+    await t.run();
+    Object.assign(pull, each.done);
+    expect(await headsUntil(t, 20)).toEqual([each.says]);
+    expect(t.poller.check(pr(1))?.headRefOid).toBe(pull.head);
+  },
+);
 
 test('a tab’s read from before a push a poll brought is put right, as the tab took it', async () => {
   const r = recorded();
@@ -892,20 +931,30 @@ test('a tab’s read from before a push a poll brought is put right, as the tab 
   expect(t.poller.summary(pr(1))?.head.sha).toBe('two');
 });
 
-test('a poll of a pr behind from before a push its tab showed doesn’t take the head back', async () => {
-  const r = recorded();
-  const pull = { head: 'one', title: 'Title' };
-  const t = await Polling.start('push_over_watched', r, {
-    delay: (what) => (what === 'GET /pulls/1' ? 5000 : 500),
-    there: living(r, pull),
-  });
-  void t.poller.watch(pr(1));
-  await t.runUntil(1);
-  // Opened and left again while that's under way, its own read had the push.
-  pull.head = 'two';
-  void t.poller.setOpen(pr(1), Promise.resolve(readAt(r, 'two')));
-  await t.runUntil(3);
-  void t.poller.setOpen(undefined);
-  expect(await headsUntil(t, 20)).not.toContain('one');
-  expect(t.poller.summary(pr(1))?.head.sha).toBe('two');
-});
+test.for(FOR_GOOD)(
+  'a poll of a pr behind from before $what its tab showed doesn’t undo it',
+  async (each) => {
+    const r = recorded();
+    const pull = { head: 'one', title: 'Title' };
+    const t = await Polling.start('push_over_watched', r, {
+      delay: (what) => (what === 'GET /pulls/1' ? 5000 : 500),
+      there: living(r, pull),
+    });
+    void t.poller.watch(pr(1));
+    await t.runUntil(1);
+    // Opened and left again while that's under way, its own read had it.
+    Object.assign(pull, each.done);
+    void t.poller.setOpen(pr(1), Promise.resolve(readAs(r, pull)));
+    await t.runUntil(3);
+    void t.poller.setOpen(undefined);
+    t.requests();
+    expect(await headsUntil(t, 20)).not.toContain('one');
+    const summary = t.poller.summary(pr(1));
+    expect(summary && [summary.head.sha, pullMerged(summary)]).toEqual([
+      pull.head,
+      'merged' in each.done,
+    ]);
+    // It's polled again at once, rather than two minutes later.
+    expect(t.requests()).toContainEqual([5, 'GET /pulls/1 (since)']);
+  },
+);

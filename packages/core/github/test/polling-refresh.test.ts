@@ -20,6 +20,7 @@ import {
 } from './support/polling.ts';
 import { GithubError } from '../src/errors.ts';
 import { PUSH_HISTORY_WATCHED } from '../src/push-history.ts';
+import type { Changes } from '../src/poll/poller.ts';
 import type { ReadKind } from '../src/poll/reads.ts';
 
 beforeEach(useFakeClock);
@@ -297,33 +298,39 @@ test('a refresh under way settles as the poller stops', async () => {
   expect(state.done).toBe(true);
 });
 
-test('a refresh a write overtakes settles once what the write changed is read again', async () => {
-  const r = recorded();
-  const pull = { head: 'one', title: 'before' };
-  const t = await Polling.start('refresh_overtaken', r, { delay: 1000, there: living(r, pull) });
-  const kind: ReadKind<string> = { name: 'Shown', watched: [] };
-  /** Refreshes it, with a write that changes it `secs` later, and gives what `read` does once it settles. */
-  const refreshed = (secs: number, read: () => string | undefined) => {
-    const settled = t.poller.refresh(pr(1)).then(read);
-    setTimeout(() => {
-      pull.title = `after ${secs}`;
-      const changes = ['details', kind] as const;
-      void t.poller.writeChanging([pr(1)], () => Promise.resolve(), { changes });
-    }, secs * 1000);
-    return t.finish(settled);
-  };
-  void t.poller.setOpen(pr(1));
-  await t.runUntil(5);
-  // One goes while its poll is under way.
-  const title = () => t.poller.pullRequest(pr(1))?.details.title;
-  expect(await refreshed(0.5, title)).toBe('after 0.5');
-  // And one while a read is.
-  void t.poller.readCached(pr(1), kind, async () => {
-    const read = pull.title;
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    return read;
-  });
-  await t.runUntil(40);
-  const shown = () => t.poller.cachedRead(pr(1), kind)?.value;
-  expect(await refreshed(1.5, shown)).toBe('after 1.5');
-});
+const SHOWN: ReadKind<string> = { name: 'Shown', watched: [], around: (value) => value };
+
+test.for<[string, Changes]>([
+  ['anything', ['details', SHOWN]],
+  ['some of a list', ['details', { of: SHOWN, items: [] }]],
+])(
+  'a refresh a write overtakes settles once what the write changed is read again: %s',
+  async ([, changes]) => {
+    const r = recorded();
+    const pull = { head: 'one', title: 'before' };
+    const t = await Polling.start('refresh_overtaken', r, { delay: 1000, there: living(r, pull) });
+    /** Refreshes it, with a write that changes it `secs` later, and gives what `read` does once it settles. */
+    const refreshed = (secs: number, read: () => string | undefined) => {
+      const settled = t.poller.refresh(pr(1)).then(read);
+      setTimeout(() => {
+        pull.title = `after ${secs}`;
+        void t.poller.writeChanging([pr(1)], () => Promise.resolve(), { changes });
+      }, secs * 1000);
+      return t.finish(settled);
+    };
+    void t.poller.setOpen(pr(1));
+    await t.runUntil(5);
+    // One goes while its poll is under way.
+    const title = () => t.poller.pullRequest(pr(1))?.details.title;
+    expect(await refreshed(0.5, title)).toBe('after 0.5');
+    // And one while a read is.
+    void t.poller.readCached(pr(1), SHOWN, async () => {
+      const read = pull.title;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      return read;
+    });
+    await t.runUntil(40);
+    const shown = () => t.poller.cachedRead(pr(1), SHOWN)?.value;
+    expect(await refreshed(1.5, shown)).toBe('after 1.5');
+  },
+);

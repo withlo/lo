@@ -11,6 +11,7 @@ import {
   comment,
   commentOn,
   hold,
+  living,
   object,
   log,
   Polling,
@@ -1082,6 +1083,82 @@ test('what a press waits on goes however much else is asked, and what nobody doe
   await t.run();
   expect(t.requests().map(([, what]) => what)).toContain('GET /pulls/2 (since)');
   three();
+});
+
+/** Keeps a read of `pull` that watches its head, and says when each run of it went. */
+function ranFor(t: Polling, pull: PullRef): number[] {
+  const ran: number[] = [];
+  const kind: ReadKind<number> = { name: 'Waiting', watched: ['/headRefOid'] };
+  void t.poller.readCached(pull, kind, () => Promise.resolve(ran.push(t.now())));
+  return ran;
+}
+const WAITING = { name: 'Waiting', watched: [] };
+
+test('a read that waits for its place goes at once when someone comes to wait on it', async () => {
+  const r = recorded();
+  const pull = { head: 'one', title: 'Title' };
+  const t = await Polling.start('waited_on_later', r, { there: living(r, pull) });
+  void t.poller.setOpen(pr(1));
+  const ran = ranFor(t, pr(1));
+  await t.runUntil(5);
+  // Enough is under way that only what the screen waits on has a place.
+  const release = await hold(t.poller, 4);
+  pull.head = 'two';
+  await t.runUntil(25);
+  expect(ran).toEqual([0]);
+  t.poller.readAfresh(pr(1), WAITING);
+  await t.run();
+  expect(ran).toEqual([0, 25]);
+  release();
+});
+
+test('what a press waits on goes as soon, and once, though its tab is hidden', async () => {
+  const r = recorded();
+  const pull = { head: 'one', title: 'Title' };
+  const t = await Polling.start('waited_on_hidden', r, { there: living(r, pull) });
+  void t.poller.setOpen(pr(1));
+  const ran = ranFor(t, pr(1));
+  await t.runUntil(5);
+  // Its details are due too, once a poll finds that they changed, and wait for their place.
+  const release = await hold(t.poller, 4);
+  pull.title = 'Another';
+  await t.runUntil(25);
+  // Hidden while it waits for its place.
+  const rest = await hold(t.poller, 3);
+  t.poller.readAfresh(pr(1), WAITING);
+  await t.run();
+  void t.poller.setOpen(undefined);
+  await t.runUntil(26);
+  expect(ran).toEqual([0]);
+  rest();
+  await t.run();
+  expect(ran).toEqual([0, 26]);
+  // Asked for once it's hidden, as a merge asks again after its write.
+  await t.runUntil(30);
+  t.poller.readAfresh(pr(1), WAITING);
+  await t.run();
+  expect(ran).toEqual([0, 26, 30]);
+  t.requests();
+  release();
+  // Nothing more of it once it's in, as nobody looks at it.
+  await t.runUntil(700);
+  expect(ran).toEqual([0, 26, 30]);
+  expect(t.requests().map(([, what]) => what)).not.toContain('PullRequest');
+});
+
+test('the next try Lo says it makes while GitHub is out of reach goes however much else waits', async () => {
+  const r = recorded();
+  const t = await Polling.start('offline_try', r);
+  t.http.offline = true;
+  // Behind another tab, so nobody waits on its polls.
+  void t.poller.watch(pr(2));
+  await t.run();
+  const retryAt = t.status().offline?.retryAt ?? 0;
+  const release = await hold(t.poller, 4);
+  t.requests();
+  await t.runUntil((retryAt - wall(0)) / 1000);
+  expect(t.requests()).toHaveLength(1);
+  release();
 });
 
 /**

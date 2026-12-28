@@ -74,8 +74,13 @@ const THREADS: Reread = { name: REVIEW_THREADS.name, afresh: false };
 const PENDING: Reread = { name: PENDING_REVIEW.name, afresh: false };
 const TIMELINE_IN_FULL: Reread = { name: TIMELINE.name, afresh: true };
 
-/** What a comment in a review thread changes, sent, edited or deleted: its thread, your pending review, and the reviews and comments the timeline lists. */
-const COMMENTS: Changes = [REVIEW_THREADS, PENDING_REVIEW, TIMELINE];
+/**
+ * What sending a comment in a review thread, or editing or deleting `comment`, changes: its thread,
+ * your pending review, and the reviews and comments the timeline lists. A new one adds to them.
+ */
+function commentChanges(...comment: string[]): Changes {
+  return [{ of: REVIEW_THREADS, items: comment }, { of: TIMELINE, items: comment }, PENDING_REVIEW];
+}
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
@@ -155,7 +160,7 @@ export async function sendReview(
     (client) => sendReviewWrite(client, pull, write),
     {
       // A review submitted also moves what the pull request needs to merge, and who has reviewed it.
-      changes: sendsComment ? COMMENTS : 'all',
+      changes: sendsComment ? commentChanges() : 'all',
       whilePaused: paused,
       content: true,
       again: (result) => {
@@ -255,7 +260,7 @@ export function resolveThreadOn(
   const unchecked = !checksThread(writer, pull, thread);
   return writer.writeChanging([pull], (client) => resolveThread(client, thread, resolved), {
     // A repository may ask for every thread to be resolved before a merge.
-    changes: [REVIEW_THREADS, MERGE_FACTS],
+    changes: [{ of: REVIEW_THREADS, items: [thread] }, MERGE_FACTS],
     again: (result) => (unchecked || gone(result) ? [THREADS] : []),
     whilePaused: paused,
   });
@@ -274,7 +279,7 @@ export function editCommentOn(
 ): Promise<undefined | ReviewWriteRefusal> {
   const inThread = comment.kind === 'thread';
   return writer.writeChanging([pull], (client) => editComment(client, comment, body), {
-    changes: COMMENTS,
+    changes: commentChanges(comment.id),
     // A pending comment that's gone may have gone with its review.
     again: (result) =>
       inThread ? (gone(result) ? [THREADS, PENDING] : [THREADS]) : [TIMELINE_IN_FULL],
@@ -303,7 +308,7 @@ export function deleteCommentOn(
     again.push(TIMELINE_IN_FULL);
   }
   return writer.writeChanging([pull], (client) => deleteComment(client, comment), {
-    changes: COMMENTS,
+    changes: commentChanges(comment.id),
     again: (result) =>
       comment.kind === 'thread' && gone(result) ? [...again, PENDING, THREADS] : again,
     whilePaused: paused,
@@ -323,6 +328,6 @@ export function addConversationCommentOn(
   return writer.writeChanging(
     [pull],
     (client) => addConversationComment(client, pullRequestId, body),
-    { changes: [TIMELINE], whilePaused: paused, content: true },
+    { changes: [{ of: TIMELINE, items: [] }], whilePaused: paused, content: true },
   );
 }

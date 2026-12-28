@@ -547,10 +547,11 @@ function parseOrNothing(text: string): unknown {
   }
 }
 
-/** PR #1 as GitHub has it: its head, which a push moves, and its title. */
+/** PR #1 as GitHub has it: its head, which a push moves, its title, and whether it's merged. */
 export interface PullThere {
   head: string;
   title: string;
+  merged?: boolean;
 }
 
 /** GitHub's answers about PR #1 as `pull` has it when each is asked. */
@@ -560,6 +561,7 @@ export function living(r: readonly Interaction[], pull: PullThere): There {
       return withBody(at(r, 0), (body) => {
         object(body)['title'] = pull.title;
         object(body, 'head')['sha'] = pull.head;
+        if (pull.merged) object(body)['merged_at'] = NOON[0];
       });
     }
     const index = { PullRequestCheck: 1, PullRequest: 2 }[what];
@@ -567,6 +569,7 @@ export function living(r: readonly Interaction[], pull: PullThere): There {
     return withBody(at(r, index), (body) => {
       const found = object(body, 'data', 'repository', 'pullRequest');
       found['headRefOid'] = pull.head;
+      if (pull.merged) found['state'] = 'MERGED';
       if (what === 'PullRequest') found['title'] = pull.title;
     });
   };

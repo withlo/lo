@@ -34,6 +34,7 @@ import {
   PENDING_REVIEW,
   REVIEW_THREADS,
   TIMELINE,
+  type AnyReadKind,
   type ReadKind,
 } from '../src/poll/reads.ts';
 import { readPullSummary, type PullSummary } from '../src/pulls.ts';
@@ -138,7 +139,7 @@ function mark(t: Polling): Promise<void> {
 }
 
 /** A comment on #1, which changes what `kinds` read. */
-function commented(t: Polling, ...kinds: ReadKind<never>[]): Promise<void> {
+function commented(t: Polling, ...kinds: AnyReadKind[]): Promise<void> {
   return t.poller.writeChanging([pr(1)], slowly, { changes: kinds });
 }
 
@@ -264,6 +265,96 @@ test('what a read under way read before a write isn’t put in place of what’s
     seen.add(t.poller.cachedRead(pr(1), kind)?.value);
   }
   expect([...seen]).toEqual(['first', 'after']);
+});
+
+test('a read writes keep overtaking is asked again at once, then ever later', async () => {
+  const r = recorded();
+  const there = living(r, { head: 'one', title: 'Title' });
+  const t = await Polling.start('overtaken_again', r, { there });
+  const kind: ReadKind<number> = { name: 'Shown', watched: [] };
+  const ran: number[] = [];
+  void t.poller.setOpen(pr(1));
+  void t.poller.readCached(pr(1), kind, async () => {
+    const run = ran.push(t.now());
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+    return run;
+  });
+  const again = () => [{ name: kind.name, afresh: false }];
+  /** A write that changes `changes`, after which the read is due. */
+  const write = (changes: readonly AnyReadKind[]) =>
+    t.finish(t.poller.writeChanging([pr(1)], taken, { changes, again }));
+  await t.runUntil(10);
+  await write([]);
+  // What each run reads goes for nothing as a write ends: the next goes at once, then twice as long
+  // after as the one before it took.
+  for (const secs of [12, 14]) {
+    await t.runUntil(secs);
+    await write([kind]);
+  }
+  await t.runUntil(17);
+  expect(ran).toEqual([0, 10, 12]);
+  await t.runUntil(24);
+  expect(ran).toEqual([0, 10, 12, 18]);
+  expect(t.poller.cachedRead(pr(1), kind)?.value).toBe(4);
+  // Once one is through, the next that's overtaken is asked again at once.
+  await write([]);
+  await t.runUntil(26);
+  await write([kind]);
+  await t.runUntil(27);
+  expect(ran).toEqual([0, 10, 12, 18, 24, 26]);
+  // Someone who waits on it doesn't wait that out.
+  await write([kind]);
+  await t.runUntil(28);
+  expect(ran).toHaveLength(6);
+  t.poller.readAfresh(pr(1), kind);
+  await t.run();
+  expect(ran).toEqual([0, 10, 12, 18, 24, 26, 28]);
+  // Nor does a refresh.
+  await t.runUntil(40);
+  await write([]);
+  for (const secs of [41, 43]) {
+    await t.runUntil(secs);
+    await write([kind]);
+  }
+  await t.runUntil(44);
+  expect(ran.slice(7)).toEqual([40, 41]);
+  void t.poller.refresh(pr(1));
+  await t.run();
+  expect(ran.slice(7)).toEqual([40, 41, 44]);
+});
+
+test('a read that waits for its place as writes end is none the later for them', async () => {
+  const r = recorded();
+  const pull = { head: 'one', title: 'Title' };
+  const t = await Polling.start('overtaken_waiting', r, { there: living(r, pull) });
+  const kind: ReadKind<number> = { name: 'Shown', watched: ['/headRefOid'] };
+  const ran: number[] = [];
+  void t.poller.setOpen(pr(1));
+  void t.poller.readCached(pr(1), kind, async () => {
+    const run = ran.push(t.now());
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    return run;
+  });
+  /** A write that changes it. */
+  const write = () => t.finish(t.poller.writeChanging([pr(1)], taken, { changes: [kind] }));
+  await t.runUntil(10);
+  // Enough is under way that only what the screen waits on has a place, as a push has it read again.
+  const release = await hold(t.poller, 4);
+  pull.head = 'two';
+  await t.runUntil(21);
+  const rest = await hold(t.poller, 3);
+  await t.runUntil(22);
+  await write();
+  expect(ran).toEqual([0]);
+  rest();
+  release();
+  await t.run();
+  expect(ran).toEqual([0, 22]);
+  // The first that ends while it's read has it asked again at once.
+  await t.runUntil(23);
+  await write();
+  await t.run();
+  expect(ran).toEqual([0, 22, 23]);
 });
 
 /** Each write that merges, or changes what a merge does, asked for on #1. */
@@ -1379,6 +1470,107 @@ test('a write to a thread the check doesnt read reads the threads again', async 
   expect(runs.threads).toBe(4);
   expect(runs.pending).toBe(1);
 });
+
+/** GitHub's answer to resolving PRRT_0, to editing or deleting PRRC_0, and to a reply, whatever else is asked. */
+const REVIEW_ANSWERS: Record<string, Json> = {
+  ResolveReviewThread: { resolveReviewThread: { thread: { id: 'PRRT_0', isResolved: true } } },
+  UpdatePullRequestReviewComment: {
+    updatePullRequestReviewComment: { pullRequestReviewComment: { id: 'PRRC_0' } },
+  },
+  DeletePullRequestReviewComment: {
+    deletePullRequestReviewComment: { pullRequestReview: { id: 'PRR_1' } },
+  },
+  AddPullRequestReviewThreadReply: {
+    addPullRequestReviewThreadReply: {
+      comment: {
+        id: 'PRRC_200',
+        state: 'SUBMITTED',
+        pullRequestReview: { id: 'PRR_2', state: 'COMMENTED' },
+      },
+    },
+  },
+};
+
+/**
+ * PR #1 on screen with its threads kept as `there` has them when each run is sent, `takes` seconds
+ * before it's in, and the seconds spent reading them so far.
+ */
+async function slowThreads(
+  name: string,
+  there: { threads: ReviewThreadList },
+  takes: number,
+): Promise<{ t: Polling; spent: () => number }> {
+  const r = recorded();
+  const live = living(r, { head: 'one', title: 'Title' });
+  const t = await Polling.start(name, r, {
+    there: (what) => {
+      const data = REVIEW_ANSWERS[what];
+      return data === undefined ? live(what) : mutation(at(r, 1), what, {}, { data });
+    },
+  });
+  let spent = 0;
+  void t.poller.setOpen(pr(1));
+  void t.poller.readCached(pr(1), REVIEW_THREADS, async () => {
+    const read = structuredClone(there.threads);
+    for (let secs = 0; secs < takes; secs++) {
+      spent += 1;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+    return read;
+  });
+  await t.runUntil(20);
+  return { t, spent: () => spent };
+}
+
+test('someone else’s thread shows soon though one reply after another goes while they’re read', async () => {
+  const there = { threads: reviewThreads(101) };
+  const { t, spent } = await slowThreads('replies_over_threads', there, 13);
+  // One the check doesn't read, so each reply has the threads read again.
+  const variables = {
+    pullRequestReviewThreadId: 'PRRT_100',
+    body: 'Agreed.',
+    pullRequestReviewId: undefined,
+  };
+  const before = spent();
+  const writing = setInterval(
+    () => void t.poller.sendReview(pr(1), { kind: 'postReply', head: HEAD, variables }),
+    10_000,
+  );
+  await t.runUntil(31);
+  there.threads = reviewThreads(102);
+  await t.runUntil(60);
+  expect(t.poller.cachedRead(pr(1), REVIEW_THREADS)?.value.nodes).toHaveLength(102);
+  // And GitHub isn't kept reading them for all that time.
+  await t.runUntil(140);
+  clearInterval(writing);
+  expect(spent() - before).toBeLessThan(60);
+});
+
+test.for<[string, (t: Polling) => Promise<unknown>]>([
+  ['resolved', (t) => t.poller.resolveThread(pr(1), 'PRRT_0', true)],
+  ['edited', (t) => t.poller.editComment(pr(1), { kind: 'thread', id: 'PRRC_0' }, 'Edited.')],
+  ['deleted', (t) => t.poller.deleteComment(pr(1), { kind: 'thread', id: 'PRRC_0' })],
+])(
+  'of the threads read before a write, only the one it changed stays as it’s shown: %s',
+  async ([, write]) => {
+    const there = { threads: reviewThreads(2) };
+    const { t } = await slowThreads('write_over_threads', there, 3);
+    /** Whether each thread is outdated, as the poller has them. */
+    const outdated = () =>
+      t.poller.cachedRead(pr(1), REVIEW_THREADS)?.value.nodes.map((thread) => thread.isOutdated);
+    const { nodes } = reviewThreads(3);
+    there.threads = { nodes: nodes.map((thread) => ({ ...thread, isOutdated: true })), missing: 0 };
+    t.poller.readAfresh(pr(1), REVIEW_THREADS);
+    await t.runUntil(21);
+    await t.finish(write(t));
+    expect(outdated()).toEqual([false, false]);
+    await t.runUntil(23);
+    expect(outdated()).toEqual([false, true, true]);
+    // Read again since, it's as GitHub has it.
+    await t.runUntil(27);
+    expect(outdated()).toEqual([true, true, true]);
+  },
+);
 
 test('a refused second pending review reads your pending review again', async () => {
   const r = recorded();

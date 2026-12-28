@@ -56,6 +56,8 @@ export class SharedPullFiles {
     const kept = this.#reads.get(key);
     if (kept) {
       kept.askers.add(asker);
+      // The page waiting for its place may go sooner for this one.
+      this.#queue?.look();
       return kept.files;
     }
     const askers = new Set([asker]);

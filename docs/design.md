@@ -252,8 +252,9 @@ and the whole-file view.
   first kind; then, one at a time, what nobody waits for, such as the other tabs' polls and a repo's
   lists. A list that a merge or a change to a stack needs is one the reader waits for, and one a
   refresh reads comes with the rest of the tab. A read moves up or down as its tab is shown or
-  hidden, one several parts of Lo ask for at once is asked once, and a closed tab's are cancelled. A
-  read that has waited half a minute goes next, whatever else waits, once GraphQL's time allows it.
+  hidden, but one a press waits for, such as a merge's, keeps its place wherever the reader goes.
+  One several parts of Lo ask for at once is asked once, and a closed tab's are cancelled. A read
+  that has waited half a minute goes next, whatever else waits, once GraphQL's time allows it.
 - **GitHub's limits.** The queue keeps to them: 100 requests at once, and 60 seconds of GraphQL's
   own time in a minute. Once GraphQL has taken 20 seconds of the last minute, its reads that nobody
   waits for hold off, at 40 so do those of the rest of the tab, and at 60 its reads go one at a
@@ -263,10 +264,13 @@ and the whole-file view.
   GitHub asks Lo to slow down. A request GitHub never answers counts for 10 seconds, the most it
   gives one. When GitHub asks for two waits at once, the longer one holds, and when Lo says it tries
   again at a time, it does.
-- **Reads and writes.** Each write names what it changes. A read of any of that sent before the
-  write finished never replaces what's on screen, and is made again. Everything else a read brings
-  is kept, so a push shows as soon while you mark files or comment. A PR's head never goes back to
-  the one before a push, and what's read is as old as its request, not its answer.
+- **Reads and writes.** Each write names what it changes, down to the thread or comment. What a read
+  sent before the write finished says of that never replaces what's on screen, but everything else
+  it brings does, so a push or someone else's reply shows as soon while you mark files or comment.
+  The read is then made again: at once the first time, and if writes overtake it again, after twice
+  as long as it took, so quick replies don't have GitHub read a large PR's threads without end. A
+  PR's head never goes back to the one before a push, a merged PR never goes back to open, and
+  what's read is as old as its request, not its answer.
 - **Polling.** The open PR is checked every 10 seconds while Lo is in front, and every 20 while it's
   on screen behind another window, as beside a browser; its merge queue every 20 seconds. Everything
   else is checked less often, and everything slows to every 5 minutes while Lo is off screen:

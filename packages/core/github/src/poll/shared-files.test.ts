@@ -95,3 +95,16 @@ test('a pull requests files go ahead of background reads while someone who wants
   // Both pages go while the second is read, and neither waits for the third.
   expect(log.at(-1)).toBe('c');
 });
+
+test('a pull requests files go at once when someone who waits on them asks too', async () => {
+  const log: string[] = [];
+  const queue = new RequestQueue(0);
+  const shared = new SharedPullFiles(pagesRead(1, log), queue);
+  void queue.gate('background')(false);
+  void shared.read(PULL, 'abc', LIMITS, { wanted: () => true });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(log).toEqual([]);
+  void shared.read(PULL, 'abc', LIMITS, { wanted: () => true, priority: 'foreground' });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(log).toEqual(['files 1']);
+});
