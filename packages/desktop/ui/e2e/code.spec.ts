@@ -1329,16 +1329,16 @@ test('the sides shared anew leave the first line under the pinned header where i
   expect(await seam(page)).toBeUndefined();
 });
 
-/** The layout drawn, whether the view says it's too narrow for two sides, and what it said so. */
+/** The layout drawn, the room for two sides the view says it has, and each room it said it came to. */
 function drawnLayout(page: Page) {
   return page.evaluate(() => window.harness.drawn());
 }
 
-test('a side-by-side diff narrower than 480 px draws inline, and side by side again at 480, the line at the top of the screen staying where it is, the cursor and focus too', async () => {
+test('a side-by-side diff narrower than 480 px draws inline, and side by side again at 480, the cursor’s line staying where it is, the cursor and focus too', async () => {
   const page = await open('split', { below: 10 });
   await page.evaluate(() => window.harness.cursor(26));
   await frames(page);
-  const top = await lineTop(page, 20);
+  const top = await lineTop(page, 26);
   for (const [width, layout] of [
     [479, 'inline'],
     [480, 'split'],
@@ -1348,7 +1348,7 @@ test('a side-by-side diff narrower than 480 px draws inline, and side by side ag
     await page.evaluate((wide) => window.harness.narrow(wide), width);
     await frames(page);
     expect((await drawnLayout(page)).layout).toBe(layout);
-    near([await lineTop(page, 20)], [top]);
+    near([await lineTop(page, 26)], [top]);
     expect(await page.evaluate(() => window.harness.cursorOnScreen())).toBe(true);
     // Focus stays in the code, in the editor drawn now.
     expect(await page.evaluate(() => document.activeElement?.closest('.cm-content') !== null)).toBe(
@@ -1359,15 +1359,64 @@ test('a side-by-side diff narrower than 480 px draws inline, and side by side ag
     } else expect(await seam(page)).toBeUndefined();
   }
   // It said so each time the box crossed 480 px, and never changed what it was asked for.
-  expect((await drawnLayout(page)).said).toEqual([true, false, true, false]);
+  expect((await drawnLayout(page)).said).toEqual(['none', 'tight', 'none', 'tight']);
+});
+
+test('a side-by-side diff that crosses 480 px as something in it changes leaves the comment box being written in where it is', async () => {
+  const page = await open('split', { wrapped: 300, below: 10 });
+  await page.evaluate(() => window.harness.compose(26, 'Half a thought'));
+  await frames(page);
+  const box = () => page.evaluate(() => window.harness.top('.lo-diffcomposer'));
+  const top = await box();
+  await page.evaluate(() => {
+    window.harness.narrow(400);
+    window.harness.threads([{ id: 'under', line: 28, height: 60 }], true);
+  });
+  await frames(page);
+  expect((await drawnLayout(page)).layout).toBe('inline');
+  near([await box()], [top]);
+});
+
+test('a diff asked for inline where two sides are tight is inline under 900 px and side by side from there, once a window that widens keeps its width, the line at the top of the screen staying where it is', async () => {
+  const page = await open('split', { below: 10 });
+  await page.evaluate(() => window.harness.layout('split', 'inline'));
+  await frames(page);
+  const top = await lineTop(page, 20);
+  for (const [width, layout] of [
+    [899, 'inline'],
+    [900, 'split'],
+    [600, 'inline'],
+  ] as const) {
+    await page.evaluate((wide) => window.harness.narrow(wide), width);
+    await frames(page);
+    expect((await drawnLayout(page)).layout).toBe(layout);
+    near([await lineTop(page, 20)], [top]);
+  }
+  for (const [width, layout] of [
+    [960, 'split'],
+    [600, 'inline'],
+  ] as const) {
+    await page.evaluate((wide) => window.harness.narrowWindow(wide), width);
+    await expect.poll(async () => (await drawnLayout(page)).layout).toBe(layout);
+    await frames(page);
+    near([await lineTop(page, 20)], [top]);
+  }
+  // Asked for side by side there too, it is.
+  await page.evaluate(() => window.harness.layout('split', 'split'));
+  await frames(page);
+  expect(await drawnLayout(page)).toMatchObject({ layout: 'split', room: 'tight' });
+  await page.evaluate(() => window.harness.narrow(400));
+  await frames(page);
+  expect(await drawnLayout(page)).toMatchObject({ layout: 'inline', room: 'none' });
 });
 
 // A key pressed in the code that opens or closes a panel beside it, as `⌘⇧\` does, takes the box
 // across 480 px in the frame after: the layout changes, and the cursor moves to it, though not as
-// the key moved it.
+// the key moved it. The editor measures the new width as the key comes, lines above the screen
+// wrapping in the narrower one, and scrolls to keep its own place, which isn't the reader's scroll.
 for (const [from, to] of [
-  [400, 720],
-  [720, 400],
+  [360, 720],
+  [720, 360],
 ] as const) {
   test(`a key that ${to > from ? 'widens' : 'narrows'} the diff across 480 px leaves the line at the top where it is, and a cursor the wheel took off screen off it`, async () => {
     const page = await open('split', { below: 10 });
@@ -1564,13 +1613,13 @@ test('a diff asked for side by side while too narrow stays inline until it’s 4
   const page = await open('inline', { below: 10 });
   await page.evaluate(() => window.harness.narrow(400));
   await frames(page);
-  expect(await drawnLayout(page)).toMatchObject({ layout: 'inline', narrow: true });
+  expect(await drawnLayout(page)).toMatchObject({ layout: 'inline', room: 'none' });
   await page.evaluate(() => window.harness.layout('split'));
   await frames(page);
   expect((await drawnLayout(page)).layout).toBe('inline');
   await page.evaluate(() => window.harness.narrow(600));
   await frames(page);
-  expect(await drawnLayout(page)).toMatchObject({ layout: 'split', narrow: false });
+  expect(await drawnLayout(page)).toMatchObject({ layout: 'split', room: 'tight' });
   await page.evaluate(() => {
     window.harness.layout('inline');
     window.harness.narrow(400);
@@ -1834,10 +1883,11 @@ test('threads and a comment box on screen stay level with their lines as the sid
 
 test('a box on a side narrower than a box may be takes both sides, and one on a wide side keeps to it', async () => {
   const page = await open('split');
-  await page.evaluate(() => {
-    window.harness.sides(0.25);
-    window.harness.compose(22, '', 'old');
-  });
+  await page.evaluate(() => window.harness.sides(0.25));
+  // Until the sides are drawn anew, the first line under the pinned header is held where it is, so a
+  // box opened above it would come partly under that header.
+  await frames(page);
+  await page.evaluate(() => window.harness.compose(22, '', 'old'));
   await frames(page);
   const [spanned] = await boxesOn(page);
   expect(spanned!.width).toBeGreaterThan(700);

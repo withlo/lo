@@ -231,6 +231,7 @@ function connectionRefusal(pull: PullView): string | undefined {
     case 'rateLimited':
       return `GitHub’s rate limit resets at ${timeOf(connection.until)}`;
     case 'live':
+    case 'failing':
     case 'limitLow':
       return sendsOff(pull);
     default:

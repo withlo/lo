@@ -32,7 +32,7 @@ import keys from '../keys.ts';
 import { layout, whitespace } from '../settings.ts';
 import { Diff } from './Diff.tsx';
 import { drawnElsewhere, linesElsewhere } from './elsewhere.ts';
-import { setLayout, shownLayout } from './layout.ts';
+import { followLayout, setLayout, shownLayout } from './layout.ts';
 import { changesLink, fileLink } from './links.ts';
 import { main } from './main.ts';
 import { fromMoved, movedNow } from './moved.ts';
@@ -77,6 +77,12 @@ function withDiff<T = undefined>(
     const drawn = onScreen();
     if (typeof drawn !== 'string') void act(drawn, target, count, asKey);
   };
+}
+
+/** Goes to the change `by` on from the cursor, or from the file whose header's arrow was pressed. */
+function changeJump(by: 1 | -1) {
+  return ({ view }: Drawn, target: Target): void =>
+    view.jump('change', by, target.kind === 'header' ? target.file : undefined);
 }
 
 function drawnNow(): true | string {
@@ -254,20 +260,21 @@ const foldNames: Record<FileFold, string | undefined> = {
 
 /**
  * Whether the diff on screen can change its layout: code beside a reading view is inline, and so is
- * a diff too narrow for two sides, until the window is wider.
+ * a diff with no room for two sides, until the window is wider.
  */
 function layoutNow(): true | string {
   const drawn = onScreen();
   if (typeof drawn === 'string') return drawn;
   if (besideNow()) return 'Code beside is inline';
   // As the header's toggles say of a panel there's no room for.
-  return !drawn.view.narrow || 'Widen the window first';
+  return drawn.view.room !== 'none' || 'Widen the window first';
 }
 
-/** Whether the diff on screen is inline though Settings says side by side: it's too narrow. */
-function narrowNow(): boolean {
+/** How the diff on screen is laid out, or before it's drawn, as Settings says. */
+function layoutShown(): 'split' | 'inline' {
+  if (besideNow()) return 'inline';
   const drawn = onScreen();
-  return typeof drawn !== 'string' && drawn.view.narrow;
+  return typeof drawn === 'string' ? shownLayout.shownNow() : drawn.view.probe.layout;
 }
 
 /** What a copy says once it's done, or what failed, in a note: no button in view says it. */
@@ -318,8 +325,8 @@ const copyCode = inCode<LineTarget>(
 export default {
   commands: handlers(keys, {
     show: showingMiddle(DIFF_VIEW),
-    nextChange: { run: withDiff(({ view }) => view.jump('change', 1)), enabled: drawnNow },
-    previousChange: { run: withDiff(({ view }) => view.jump('change', -1)), enabled: drawnNow },
+    nextChange: { run: withDiff(changeJump(1)), enabled: drawnNow },
+    previousChange: { run: withDiff(changeJump(-1)), enabled: drawnNow },
     nextFile: { run: withDiff(({ view }) => view.jump('file', 1)), enabled: drawnNow },
     previousFile: { run: withDiff(({ view }) => view.jump('file', -1)), enabled: drawnNow },
     nextThread: { run: withDiff(({ view }) => view.jump('thread', 1)), enabled: threadStops },
@@ -343,19 +350,19 @@ export default {
       },
     },
     otherSide: { run: withDiff(({ view }) => view.otherSide()), enabled: drawnNow },
-    // Checked as the diff is drawn: inline beside a reading view, or too narrow for two sides,
-    // whatever Settings says.
+    // Checked as the diff is drawn: inline beside a reading view, or where two sides are tight and
+    // weren't asked for there, whatever Settings says.
     sideBySide: {
-      run: withDiff((drawn) => setLayout(drawn, 'split')),
+      run: withDiff(({ view }) => setLayout(view, 'split')),
       enabled: layoutNow,
-      checked: () => !besideNow() && !narrowNow() && shownLayout.shownNow() === 'split',
+      checked: () => layoutShown() === 'split',
     },
     inline: {
-      run: withDiff((drawn) =>
-        setLayout(drawn, drawn.view.probe.layout === 'split' ? 'inline' : 'split'),
+      run: withDiff(({ view }) =>
+        setLayout(view, view.probe.layout === 'split' ? 'inline' : 'split'),
       ),
       enabled: layoutNow,
-      checked: () => besideNow() || narrowNow() || shownLayout.shownNow() === 'inline',
+      checked: () => layoutShown() === 'inline',
     },
     whitespace: {
       run: withDiff(async ({ loader }) => {
@@ -512,6 +519,7 @@ export default {
       ),
     );
     main().subscribe('state', takeState);
+    followLayout();
     showTreeFiles();
     // `>`, `<` and `=` size the side the cursor is on, in a side-by-side diff with focus.
     sizeInView(sidesEdge);

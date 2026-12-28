@@ -30,7 +30,7 @@ function revisions(more: PushRecord[] = []): Revisions {
 }
 
 function full(): Comparison {
-  return { kind: 'full', nothingNewSince: undefined };
+  return { kind: 'full' };
 }
 
 function between(from: string, to: string): Comparison {
@@ -61,11 +61,8 @@ test('the last revision seen here wins when it is more recent', () => {
   expect(defaultComparison(revisions(), 'a1', 'a3')).toEqual(between('a3', 'a4'));
 });
 
-test('a marker on the latest shows the full diff with nothing new', () => {
-  expect(defaultComparison(revisions(), 'a2', 'a4')).toEqual({
-    kind: 'full',
-    nothingNewSince: 'a4',
-  });
+test('a marker on the latest shows the full diff', () => {
+  expect(defaultComparison(revisions(), 'a2', 'a4')).toEqual(full());
 });
 
 test('an unknown marker is ignored', () => {

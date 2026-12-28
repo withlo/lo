@@ -1,10 +1,10 @@
 // What the status bar says of a pull request's tab's diff: that it's GitHub's until the local copy
 // replaces it, that GitHub listed only some files, that it couldn't compare a stack's layer, or a
-// run of its layers, with the layer below, how far diffing has got, and that changes to whitespace
-// alone are hidden. A click on each opens its details: what it means for the diff, and for
-// whitespace, the button that shows those changes again.
+// run of its layers, with the layer below, that the next one is being read while the last one stays,
+// how far diffing has got, and that changes to whitespace alone are hidden. A click on each opens its
+// details: what it means for the diff, and for whitespace, the button that shows those changes again.
 
-import { StatusActions, StatusCommand, StatusItem, StatusLine } from '@lo/ui';
+import { StatusActions, StatusCommand, StatusItem, StatusLine, useSlow } from '@lo/ui';
 import { useCallback, useSyncExternalStore } from 'react';
 
 import type { PullTab } from '../../tab/window/shared.ts';
@@ -40,9 +40,11 @@ function Whitespace() {
 export function DiffStatus({ tab }: { tab: PullTab }) {
   const loader = loaderOf(tab.id);
   const subscribe = useCallback((listener: () => void) => loader.subscribe(listener), [loader]);
-  const { ready, progress, state, whitespace } = useSyncExternalStore(subscribe, () =>
+  const { ready, held, progress, state, whitespace } = useSyncExternalStore(subscribe, () =>
     loader.snapshot(),
   );
+  // Not while it waits for the local copy, which has an item of its own, nor for a quick one.
+  const next = useSlow(!ready && held !== undefined && !state?.waiting && !state?.problem);
   return (
     <>
       {ready?.from === 'github' && (
@@ -85,6 +87,15 @@ export function DiffStatus({ tab }: { tab: PullTab }) {
             Layers below included
           </StatusItem>
         ))}
+      {next && (
+        <StatusItem
+          ball="working"
+          container={container()}
+          details={<StatusLine>The last diff stays until they’re read.</StatusLine>}
+        >
+          Reading changed files
+        </StatusItem>
+      )}
       {ready && progress.done < progress.of && (
         <StatusItem
           ball="working"

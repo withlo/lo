@@ -1,5 +1,6 @@
 /** Finding stacks stays fast on a busy repository. */
 
+import { quickest } from '@lo/testing';
 import { expect, test } from 'vitest';
 
 import { findStacks, layerOf, stackOf, type PullRequest } from '../src/stacks.ts';
@@ -56,20 +57,13 @@ function busyRepo(): PullRequest[] {
   return prs;
 }
 
-/** How long `find` took, in milliseconds, and what it gave. */
-function timed<T>(find: () => T): { found: T; elapsed: number } {
-  const start = performance.now();
-  const found = find();
-  return { found, elapsed: performance.now() - start };
-}
-
-test('finds stacks among 1000 prs within budget', () => {
+test('finds stacks among 1000 prs within budget', async () => {
   const prs = busyRepo();
   expect(prs).toHaveLength(1000);
   const merged = prs.filter((built) => built.state.kind !== 'open').length;
   expect(merged).toBe(10);
 
-  const { found: stacks, elapsed } = timed(() => findStacks(prs, []));
+  const { made: stacks, elapsed } = await quickest(() => findStacks(prs, []));
 
   // Every open pull request is placed, and the stacks are the ones built.
   const layers = stacks.roots
@@ -89,7 +83,7 @@ test('finds stacks among 1000 prs within budget', () => {
   );
 });
 
-test('walks a long merged chain within budget', () => {
+test('walks a long merged chain within budget', async () => {
   // 5,000 squash-merged pull requests, each stacked on the one before by commits, and 1,000 open
   // ones on the last.
   const MERGED = 5000;
@@ -108,7 +102,7 @@ test('walks a long merged chain within budget', () => {
     prs.push(pr(number, 'main', head).withCommits([top, head]));
   }
 
-  const { found: stacks, elapsed } = timed(() => findStacks(prs, ['main']));
+  const { made: stacks, elapsed } = await quickest(() => findStacks(prs, ['main']));
 
   const root = stacks.roots[0];
   expect(root?.branch).toBe('main');

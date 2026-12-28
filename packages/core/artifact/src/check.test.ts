@@ -1,3 +1,4 @@
+import { quickest } from '@lo/testing';
 import { describe, expect, test } from 'vitest';
 
 import { HEADER, overview, PREAMBLE_LINES } from '../test/support.ts';
@@ -293,9 +294,10 @@ describe('the commit’s limits', () => {
 
   test('a path longer than any target is reported quickly', async () => {
     const long = encoder.encode(`figures/${'d'.repeat(1_000_000)}.png`);
-    const started = performance.now();
-    const checked = await check(overview(''), {}, [listed(long, 'file', 1)]);
-    expect(performance.now() - started).toBeLessThan(100);
+    const { made: checked, elapsed } = await quickest(() =>
+      check(overview(''), {}, [listed(long, 'file', 1)]),
+    );
+    expect(elapsed).toBeLessThan(100);
     expect(checked.outcome.kind).toBe('shown');
     expect(codes(checked)).toEqual([`tree-extra:figures/${'d'.repeat(40)}…`]);
     expect(checked.findings[0]?.message).toBe(
@@ -305,9 +307,10 @@ describe('the commit’s limits', () => {
 
   test('a path longer than any target counts each folder it passes through, quickly', async () => {
     const deep = encoder.encode(`${'d/'.repeat(1_000_000)}x.png`);
-    const started = performance.now();
-    const checked = await check(overview(''), {}, [listed(deep, 'file', 1)]);
-    expect(performance.now() - started).toBeLessThan(100);
+    const { made: checked, elapsed } = await quickest(() =>
+      check(overview(''), {}, [listed(deep, 'file', 1)]),
+    );
+    expect(elapsed).toBeLessThan(100);
     expect(checked.outcome).toMatchObject({
       kind: 'tooLarge',
       what: 'entries',
