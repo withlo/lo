@@ -28,8 +28,11 @@ import type { Approved, SummaryKept } from '../../review/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import type { MergePlan, ShipPlan, ShipView, Together } from '../contract.ts';
 import { Merging, type AutoAnswer, type Goes, type MergingPoller } from './merging.ts';
+import { PressedStore } from './pressed.ts';
 import { Shipping, type Shipped } from './ship.ts';
+import { database } from './test/database.ts';
 import { factsOf, HEAD } from './test/facts.ts';
+import { UNPLACED } from './test/placing.ts';
 import { MergeTurns } from './turns.ts';
 
 const NOW = 1_800_000_000_000;
@@ -207,10 +210,13 @@ function setup(options: Setup = {}) {
     method: () => 'SQUASH',
     remember: () => undefined,
     forest: () => undefined,
+    placing: UNPLACED,
     converting: () => undefined,
     turns,
     jobs,
+    pressed: new PressedStore(database()),
     publish: () => undefined,
+    listening: () => true,
     log: () => undefined,
     now: () => Date.now(),
     readWait: 50,

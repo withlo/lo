@@ -28,6 +28,7 @@ import type {
   MergeState,
   Named,
   Off,
+  Placement,
   Reviewer,
   Unchecked,
   YourVerdict,
@@ -146,6 +147,25 @@ export function namedOf(
   };
 }
 
+/**
+ * What a merge past the rules names, as {@link namedOf} has it: each rule it skips. What Lo can't tell
+ * counts as one: a head that may not hold the base branch's tip, as right after someone merged into the
+ * base, is out of date. So does what a merge queue would have seen to, since it goes straight past it.
+ */
+export function bypassedOf(
+  snapshot: MergeSnapshot,
+  facts: MergeFacts,
+  pull: StatusInput['pull'],
+): Named {
+  const { queue } = snapshot;
+  const outOfDate = snapshot.outOfDate === 'unknown' ? 'yes' : snapshot.outOfDate;
+  const straight = { ...snapshot, outOfDate, queue: { ...queue, required: false } };
+  return {
+    ...namedOf(straight, facts, pull),
+    queue: { required: queue.required, method: queue.method ?? null },
+  };
+}
+
 /** What a view's status is made from. */
 export interface StatusInput {
   /** What GitHub said, as the account's poller read it. */
@@ -160,6 +180,8 @@ export interface StatusInput {
   readonly stall?: Cause | undefined;
   /** Why Lo merges nothing now, whatever GitHub says, if it doesn't. */
   readonly off?: Off | null | undefined;
+  /** Where it sits, once Lo has worked that out. */
+  readonly place?: Placement | undefined;
   /** The pull request, for its page when GitHub's answer didn't give one. */
   readonly pull: { readonly owner: string; readonly repo: string; readonly number: number };
 }
@@ -185,6 +207,7 @@ export function stateOf({
   stale,
   stall,
   off,
+  place,
   pull,
 }: StatusInput): MergeState {
   const snapshot = mergeSnapshot(facts, local);
@@ -238,6 +261,7 @@ export function stateOf({
     stale: stall === undefined && stale !== undefined ? text(stale) : null,
     stall: stall ?? null,
     off: off ?? null,
+    place: place ?? null,
   };
 }
 

@@ -118,6 +118,7 @@ vi.mock('./main.ts', () => ({
 }));
 
 const HEAD = 'a'.repeat(40);
+const START = 'b'.repeat(40);
 const TAB: PullTab = { kind: 'pull', id: 't1', owner: 'o', repo: 'r', number: 1 };
 
 function versions(start: Start, path = 'src/a.ts'): FileVersions {
@@ -840,11 +841,12 @@ describe('review threads', () => {
       settled: () => true,
     });
     try {
-      await drawnGithub(work, ['src/a.ts']);
+      const loader = await drawnGithub(work, ['src/a.ts']);
       expect(asked[0]).toEqual({
         at: HEAD,
         comparison: null,
         compareFrom: null,
+        start: null,
         files: [
           { id: 'd0', key: expect.any(String), path: 'src/a.ts', old: 'src/a.ts', since: false },
         ],
@@ -866,6 +868,11 @@ describe('review threads', () => {
       // Asked again with nothing new, the view is told nothing.
       threadsChanged(TAB.id);
       expect(threadsTold).toHaveLength(2);
+
+      // The local copy's files, in GitHub's place, say where their changes start.
+      loader.take({ ...state('shown', 'local', ['src/a.ts']), start: START });
+      await frames();
+      expect(asked.at(-1)).toMatchObject({ at: HEAD, start: START });
     } finally {
       stop();
       threadsTold.length = 0;

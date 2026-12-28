@@ -63,7 +63,7 @@ import { Icon } from '../Icon.tsx';
 import type { IconName } from '../icons.ts';
 import type { NodeKeys } from './keys.ts';
 import { secureLink } from './links.ts';
-import { Picture, type ImageSizes } from './Picture.tsx';
+import { NoPicture, Picture, type ImageSizes } from './Picture.tsx';
 import type { Anchors } from './scope.ts';
 import { Video } from './Video.tsx';
 
@@ -106,6 +106,8 @@ export interface Rendering<X extends Extension = Plain> {
    * link takes a click, which leaves focus where it was, and the keyboard never reaches it.
    */
   readonly focusable?: boolean | undefined;
+  /** Whether what's drawn is in a link, whose words a link of its own would be part of. */
+  readonly linked?: boolean | undefined;
   /**
    * Which way a paragraph reads. `auto` leaves it to the paragraph's own text, as GitHub does, so
    * a line of Hebrew in English docs reads from the right and the rest from the left. Without it
@@ -735,21 +737,23 @@ function drawInline<X extends Extension>(node: Inline<X>, r: Rendering<X>): Reac
       return <del>{drawInlines(plain.children, r)}</del>;
     case 'inlineCode':
       return <code>{plain.value}</code>;
-    case 'link':
-      return drawLink(plain.target, drawInlines(plain.children, r), r);
+    case 'link': {
+      const inside = drawInlines(plain.children, { ...r, linked: true });
+      const link = drawLink(plain.target, inside, r);
+      // One that can't be followed is only what's in it, whose links are their own.
+      return link === inside ? drawInlines(plain.children, r) : link;
+    }
     case 'image': {
-      // As a link to the image, unless main serves it, and as that link again if it fails.
-      const link = drawLink(
-        { kind: 'web', url: plain.url },
-        plain.alt === '' ? 'Image' : plain.alt,
-        r,
-      );
+      // As a link to the image, unless main serves it, and as that link again if it fails. In a link,
+      // as part of that one.
+      const link = (words: ReactNode) =>
+        r.linked === true ? words : drawLink({ kind: 'web', url: plain.url }, words, r);
       const served = (url: string | undefined) => {
         const src = url === undefined ? undefined : r.image?.(plain, url);
         return src?.startsWith(IMAGE_SCHEME) ? src : undefined;
       };
       const src = served(plain.url);
-      if (src === undefined) return link;
+      if (src === undefined) return link(plain.alt === '' ? 'Image' : plain.alt);
       return (
         <Picture
           key={src}
@@ -761,7 +765,7 @@ function drawInline<X extends Extension>(node: Inline<X>, r: Rendering<X>): Reac
           height={size(plain.height)}
           last={r.sizes?.of(plain.url)}
           onSize={(turned) => r.sizes?.keep(plain.url, turned)}
-          failed={link}
+          failed={link(plain.alt === '' ? <NoPicture /> : plain.alt)}
         />
       );
     }

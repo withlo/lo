@@ -114,13 +114,7 @@ export function openPanel(id?: string, number = 0): void {
   const found = id === undefined ? onScreen() : statusOf(id, number);
   if (typeof found === 'string') return;
   const [first] = found.state ? reasonsOf(found.id, found.state) : [];
-  // Each time it opens, it asks afresh where the pull request sits.
-  panels.update(found.id, (panel) => ({
-    ...panel,
-    open: true,
-    focused: first?.key,
-    round: panel.round + 1,
-  }));
+  panels.update(found.id, (panel) => ({ ...panel, open: true, focused: first?.key }));
 }
 
 /**

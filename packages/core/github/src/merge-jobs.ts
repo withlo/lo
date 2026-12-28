@@ -3,14 +3,15 @@
  * merge fails" under "Errors and edge cases").
  *
  * GitHub runs a merge it took in the background, and answers how it's going when asked about its
- * UUID. {@link MergeJobs} asks 1 s after GitHub took it, then doubles the wait after each answer that
- * it's still pending, up to every 10 s, and stops after 10 minutes, saying it doesn't know how the
- * merge ended. A rate limit makes it wait until GitHub says. A merge into a queue ends when it's in
- * the queue.
+ * UUID. {@link MergeJobs} asks 1 s after GitHub took it, or at once about one it took before, then
+ * doubles the wait after each answer that it's still pending, up to every 10 s, and stops after 10
+ * minutes, saying it doesn't know how the merge ended. A rate limit makes it wait until GitHub says.
+ * A merge into a queue ends when it's in the queue.
  *
  * It's one for the whole app, not part of a tab, so a merge goes on being followed when the tab that
  * started it closes, and a tab that opens the pull request again finds it. Each pull request has at
- * most one job at a time. {@link MergeJobs.stop} ends them all, as when Lo quits.
+ * most one job at a time. {@link MergeJobs.stop} ends them all, as when Lo quits, and
+ * {@link MergeJobs.resume} follows one again once it starts.
  *
  * The merge itself is a write, sent once ({@link GithubError.mayHavePosted}): when its answer is
  * lost, the job ends not knowing (`noAnswer`) rather than sending it again. Asking how it's going is
@@ -32,12 +33,17 @@ import {
   statusName,
   type AsyncMerge,
   type AsyncMergeDetails,
+  type MergeChecks,
   type MergeRefusal,
   type MergeRequest,
   type Submitted,
 } from './merge-writes.ts';
+import { asEnqueued, asMerged } from './merge.ts';
+import type { MergeSendOptions } from './poll/merge-writes.ts';
 import type { ReadPriority } from './poll/queue.ts';
-import type { PullRef, Target } from './refs.ts';
+import { MERGE_FACTS } from './poll/reads.ts';
+import { took, type Took } from './poll/took.ts';
+import { PullRef, type Target } from './refs.ts';
 
 /** How a job asks GitHub how its merge is going. Times are milliseconds. */
 export interface JobConfig {
@@ -68,7 +74,7 @@ export interface MergePoller {
   mergeAsync(
     pull: PullRef,
     request: MergeRequest,
-    signal?: AbortSignal,
+    options?: MergeSendOptions,
   ): Promise<Submitted | MergeRefusal>;
   mergeAsyncResult(pull: PullRef, uuid: string, signal?: AbortSignal): Promise<AsyncMerge>;
   readOnce<T>(
@@ -77,6 +83,7 @@ export interface MergePoller {
     priority?: ReadPriority,
   ): Promise<T>;
   changed(target: Target): Promise<void>;
+  took(pull: PullRef, changes: readonly Took[]): void;
 }
 
 /** Where a job stands. */
@@ -198,6 +205,11 @@ interface Held {
 /** What to do after GitHub's answer: ask again, after the next wait and at least `atLeast` from now, or end. */
 type Next = { kind: 'ask'; atLeast: number | undefined } | { kind: 'end'; outcome: Outcome };
 
+/** Why a job didn't start: one for its pull request is running, or the jobs were stopped. */
+export interface Unstarted {
+  refusal: 'alreadyMerging' | 'stopped';
+}
+
 /** The async merges Lo started, by pull request. */
 export class MergeJobs {
   readonly #config: JobConfig;
@@ -236,17 +248,44 @@ export class MergeJobs {
 
   /**
    * Asks GitHub to merge `pull` as `request` says, as `poller`'s account, in its queue, and follows
-   * the merge until it ends. Refused while a job for `pull` is running, and once the jobs are
-   * stopped; an ended one is replaced.
+   * the merge until it ends; `going` is called right before the merge itself goes, and `bypass` is
+   * what one past the rules was confirmed for. Refused while a job for `pull` is running, and once
+   * the jobs are stopped; an ended one is replaced.
    */
   merge(
     poller: MergePoller,
     pull: PullRef,
     request: MergeRequest,
-  ): undefined | { refusal: 'alreadyMerging' } | { refusal: 'stopped' } {
+    checks: MergeChecks = {},
+  ): Unstarted | undefined {
+    return this.#start(poller, pull, request, checks);
+  }
+
+  /**
+   * Follows a merge of `pull` GitHub took before Lo last quit, by the `uuid` it gave it, until it
+   * ends, as {@link MergeJobs.merge} would have, but asking at once: `request` is what Lo asked for.
+   * It only reads.
+   */
+  resume(
+    poller: MergePoller,
+    pull: PullRef,
+    request: MergeRequest,
+    uuid: string,
+  ): Unstarted | undefined {
+    return this.#start(poller, pull, request, { uuid });
+  }
+
+  /** Starts a job for `pull`: following the merge GitHub calls `uuid`, or else sending it. */
+  #start(
+    poller: MergePoller,
+    pull: PullRef,
+    request: MergeRequest,
+    taken: MergeChecks | { readonly uuid: string },
+  ): Unstarted | undefined {
     if (this.#stopping.signal.aborted) return { refusal: 'stopped' };
     const known = this.#jobs.get(pull.key);
     if (known && isRunning(known.job)) return { refusal: 'alreadyMerging' };
+    const uuid = 'uuid' in taken ? taken.uuid : undefined;
     const held: Held = {
       pullRef: pull,
       poller,
@@ -254,8 +293,8 @@ export class MergeJobs {
         pull: { owner: pull.repo.owner, name: pull.repo.name, number: pull.number },
         login: poller.login,
         request,
-        state: { kind: 'sending' },
-        uuid: undefined,
+        state: uuid === undefined ? { kind: 'sending' } : { kind: 'pending', trouble: undefined },
+        uuid,
         running: undefined,
         answer: undefined,
         polls: 0,
@@ -263,7 +302,7 @@ export class MergeJobs {
     };
     this.#jobs.set(pull.key, held);
     this.#emit(pull, false);
-    void this.#follow(held, request);
+    void this.#follow(held, 'uuid' in taken ? undefined : { request, checks: taken });
     return undefined;
   }
 
@@ -322,17 +361,24 @@ export class MergeJobs {
   }
 
   /**
-   * Sends `request`, if any, then asks about the merge until it ends, checks a `failed` answer
-   * against the pull request, and ends the job.
+   * Sends the merge, if it's `sending` one, then asks about it until it ends, checks a `failed`
+   * answer against the pull request, and ends the job.
    */
-  async #follow(held: Held, request: MergeRequest | undefined): Promise<void> {
+  async #follow(
+    held: Held,
+    sending: { request: MergeRequest; checks: MergeChecks } | undefined,
+  ): Promise<void> {
     const { poller, pullRef: pull } = held;
     const { signal } = this.#stopping;
     let ending: Outcome | undefined;
-    if (request) {
+    if (sending) {
+      const { request, checks } = sending;
       let submitted: { ok: true; value: Submitted | MergeRefusal } | { ok: false; error: unknown };
       try {
-        submitted = { ok: true, value: await poller.mergeAsync(pull, request, signal) };
+        submitted = {
+          ok: true,
+          value: await poller.mergeAsync(pull, request, { ...checks, signal }),
+        };
       } catch (error) {
         submitted = { ok: false, error };
       }
@@ -340,14 +386,18 @@ export class MergeJobs {
       const next = this.#sent(held, submitted);
       if (next.kind === 'end') ending = next.outcome;
     }
-    ending ??= await this.#followUntilDone(held);
+    ending ??= await this.#followUntilDone(held, sending !== undefined);
     if (ending === undefined) return;
     if (ending.kind === 'failed') {
       ending = await checkFailed(poller, pull, isStackMerge(held.job.request), ending, signal);
     }
     if (!this.#current(held)) return;
+    const { layersBelow } = held.job.request;
+    const pulls = [pull, ...layersBelow.map(({ pr }) => PullRef.of(pull.repo, pr))];
+    // Before anyone hears that it ended, so nothing says otherwise until it's read.
+    for (const each of pulls) poller.took(each, leftBy(ending, each.number));
     this.#finish(held, ending);
-    await Promise.all([poller.changed(pull), poller.changed(pull.repo)]);
+    await Promise.all([...pulls, pull.repo].map((target) => poller.changed(target)));
   }
 
   /** Takes in GitHub's answer to sending the merge. */
@@ -444,13 +494,14 @@ export class MergeJobs {
 
   /**
    * Asks about the merge `held` follows, after each wait, until it ends or
-   * {@link JobConfig.followFor} has passed. Nothing when the job is gone.
+   * {@link JobConfig.followFor} has passed: at once for one GitHub took a while ago, not just now
+   * (`fresh`). Nothing when the job is gone.
    */
-  async #followUntilDone(held: Held): Promise<Outcome | undefined> {
+  async #followUntilDone(held: Held, fresh: boolean): Promise<Outcome | undefined> {
     const { firstWait, maxWait, followFor, monotonic } = this.#config;
     const { signal } = this.#stopping;
     const started = monotonic();
-    let wait = firstWait;
+    let wait = fresh ? firstWait : 0;
     for (;;) {
       const uuid = held.job.uuid;
       if (!this.#current(held) || uuid === undefined) return undefined;
@@ -459,7 +510,7 @@ export class MergeJobs {
       }
       await delay(wait, signal);
       if (!this.#current(held)) return undefined;
-      wait = Math.min(wait * 2, maxWait);
+      wait = wait === 0 ? firstWait : Math.min(wait * 2, maxWait);
       let answer: { ok: true; value: AsyncMerge } | { ok: false; error: unknown };
       try {
         answer = {
@@ -485,6 +536,17 @@ export class MergeJobs {
     };
     this.#emit(held.pullRef, true);
   }
+}
+
+/**
+ * What a merge that ended with `outcome` leaves of pull request `number`, the one it merged or a
+ * layer of its GitHub stack below, which goes the same way, for the reads Lo keeps of it.
+ */
+function leftBy(outcome: Outcome, number: number): Took[] {
+  const landed = outcome.kind === 'failed' && outcome.landed?.includes(number) === true;
+  if (outcome.kind === 'merged' || landed)
+    return [{ ...took(MERGE_FACTS, asMerged), merged: true }];
+  return outcome.kind === 'enqueued' ? [took(MERGE_FACTS, asEnqueued)] : [];
 }
 
 /** Waits `wait` milliseconds, or until `signal` aborts. */
@@ -524,7 +586,15 @@ async function checkFailed(
 ): Promise<Outcome> {
   let merged;
   try {
-    merged = await poller.readOnce((client) => mergedState(client, pull), signal, 'foreground');
+    merged = await poller.readOnce(
+      (client) => {
+        // As of now: a read under way of either may be from while the merge ran.
+        client.readAnew();
+        return mergedState(client, pull);
+      },
+      signal,
+      'foreground',
+    );
   } catch {
     return { ...failed, landed: undefined };
   }

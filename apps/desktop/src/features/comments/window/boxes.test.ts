@@ -111,6 +111,7 @@ import {
   focusInTimeline,
   leftTimeline,
   linesChange,
+  linesTaken,
   changingLines,
   movingToFile,
   noteFocusIn,
@@ -132,6 +133,9 @@ import { CHECK_FIRST, NEW_SIDE_ONLY, NO_LINES, NOT_IN_DIFF, notesOf, offersOf } 
 const HEAD = 'a'.repeat(40);
 const OLDER = 'b'.repeat(40);
 const NEWER = 'c'.repeat(40);
+/** Where the pull request's changes start, and where a stack's layer's own do. */
+const START = 'd'.repeat(40);
+const LAYER = 'e'.repeat(40);
 let VIEW = 'v0';
 
 // The background process prepares each file attached as it is.
@@ -345,6 +349,7 @@ function fakeDiff(missing: (at: unknown) => boolean = () => false, since = false
     at: HEAD,
     comparison: null,
     compareFrom: null,
+    start: START,
     files: [
       {
         id: 'f0',
@@ -411,7 +416,7 @@ const PATH = 'src/backoff.ts';
  * an excerpt does: one under a line, which `c` there again gives; none while it `fails`, as on a
  * line it holds out of sight.
  */
-function fakeBlock(commit = OLDER, file = 'x0') {
+function fakeBlock(commit = OLDER, file = 'x0', start: string | null = null) {
   const drawn: Drawn[] = [];
   /** The drafts its marks show, as it was last told of them. */
   const marks: DraftMark[] = [];
@@ -424,6 +429,7 @@ function fakeBlock(commit = OLDER, file = 'x0') {
     path: PATH,
     commit,
     from: null,
+    start,
     lines: { start: 3, end: 9 },
     named: { start: 3, end: 9 },
   };
@@ -547,6 +553,9 @@ function pull(changes: Partial<PullView> = {}): PullView {
 function tab(): PullTab {
   return { kind: 'pull', id: VIEW, owner: 'rozed-dev', repo: 'e2e', number: 94 };
 }
+
+/** What numbers the fake diff's lines, as main is asked of them. */
+const NUMBERED = { commit: HEAD, comparison: null, compareFrom: null, start: START };
 
 /** One hunk from line 3: two unchanged, one deleted, two added, one unchanged. */
 const IN_DIFF: Commentable = { kind: 'diff', hunks: [{ old: 2, new: 2, kinds: '  -++ ' }] };
@@ -676,7 +685,7 @@ describe('opening a box', () => {
     expect(drawn[0]!.at).toEqual({ file: 'f0', side: 'new', line: 5 });
     expect(drawn[0]!.options).toEqual({ focus: true, name: expect.any(String) });
     expect(asked('comments.commentable')).toEqual([
-      { id: VIEW, commit: HEAD, path: 'src/backoff.ts', previous: null },
+      { id: VIEW, on: NUMBERED, path: 'src/backoff.ts', previous: null },
     ]);
   });
 
@@ -732,6 +741,64 @@ describe('opening a box', () => {
     await vi.waitFor(() => expect(box.state.refusal).toEqual({ kind: 'notInDiff' }));
     expect(offersOf(box.state)).toContain('onFile');
     expect(box.state.text).toBe('Mine');
+  });
+
+  describe('once the diff starts elsewhere, at the same head', () => {
+    /** What the file's lines from 10 are from each start: line 12 is removed from `START` alone. */
+    const fromLayer: Commentable = { kind: 'diff', hunks: [{ old: 9, new: 9, kinds: ' +  ' }] };
+    const fromStart: Commentable = { kind: 'diff', hunks: [{ old: 9, new: 9, kinds: '  -+ ' }] };
+    const removed: LineTarget = { kind: 'line', at: { file: 'f0', side: 'old', line: 12 } };
+
+    test.each([
+      ['a stack’s layer shows the layers below it too', LAYER],
+      ['its base branch changed', null],
+    ])('`c` on a removed line is on that line, as %s', async (_, compareFrom) => {
+      const { drawn, shown } = fakeDiff();
+      Object.assign(shown, { compareFrom, start: LAYER });
+      answers['comments.commentable'] = () => (shown.start === LAYER ? fromLayer : fromStart);
+      await comment(tab(), atLine(13), 'review');
+      shut(drawn[0]!, false);
+      Object.assign(shown, { compareFrom: null, start: START });
+      expect(linesTaken(VIEW, 'f0')).toBeUndefined();
+      await comment(tab(), removed, 'review');
+      expect(drawn).toHaveLength(2);
+      expect(boxIn(drawn[1]!).state.place).toEqual(onOldLine(12));
+    });
+
+    test('what main answers of the start before says nothing', async () => {
+      const { drawn, shown } = fakeDiff();
+      shown.start = LAYER;
+      const says: ((answer: Commentable) => void)[] = [];
+      answers['comments.commentable'] = () =>
+        new Promise<Commentable>((resolve) => {
+          says.push(resolve);
+        });
+      // Its lines aren't in, so it waits for main; and with them in, a box opens before main says.
+      const waits = comment(tab(), removed, 'review');
+      hunksIn([{ old: 2, new: 2, kinds: '  -++ ' }]);
+      void comment(tab(), atLine(5), 'review');
+      expect(drawn).toHaveLength(1);
+      shown.start = START;
+      for (const say of says) say(fromLayer);
+      await waits;
+      expect(drawn).toHaveLength(1);
+      expect(boxIn(drawn[0]!).state.refusal).toBeUndefined();
+    });
+
+    test('where the local copy says GitHub’s files start, it’s the same start', async () => {
+      const { drawn, shown } = fakeDiff();
+      shown.start = null;
+      let say!: (answer: Commentable) => void;
+      answers['comments.commentable'] = () =>
+        new Promise<Commentable>((resolve) => {
+          say = resolve;
+        });
+      const waits = comment(tab(), removed, 'review');
+      shown.start = START;
+      say(fromStart);
+      await waits;
+      expect(drawn.map((each) => boxIn(each).state.place)).toEqual([onOldLine(12)]);
+    });
   });
 
   test('`v` then `c` opens it under the range’s last line; `c` on a header, on the file', async () => {
@@ -1749,7 +1816,8 @@ describe('a box on a code block', () => {
     });
     expect(asked('comments.commentable')).toContainEqual({
       id: VIEW,
-      commit: HEAD,
+      // The block shows another commit, whose older side's lines are never the head's.
+      on: { ...NUMBERED, start: null },
       path: 'src/old.ts',
       previous: null,
     });
@@ -1766,6 +1834,27 @@ describe('a box on a code block', () => {
         where: { head: 'Pull request', why: 'This pull request doesn’t change this file.' },
       }),
     );
+  });
+
+  test('`c` on a removed line of a block is on that line, wherever the block’s changes start by then', async () => {
+    const line = { from: 5, to: 5, side: 'old' } as const;
+    answers['comments.commentable'] = (input) => {
+      const start: unknown = Reflect.get(Object(Reflect.get(Object(input), 'on')), 'start');
+      const kinds = start === START ? '  -++  ' : '  +++  ';
+      return { kind: 'diff', hunks: [{ old: 2, new: 2, kinds }] };
+    };
+    // Unchanged from the layer below, it's on the newer side there, three lines down.
+    for (const [start, place] of [
+      [LAYER, onLines(null, 8)],
+      [START, onOldLine(5)],
+    ] as const) {
+      const { drawn, writing } = fakeBlock(HEAD, 'x0', start);
+      await onBlock(writing, line, sameAtHead(line));
+      const box = boxIn(drawn[0]!);
+      await relined();
+      expect(box.state.place).toEqual(place);
+      shut(drawn[0]!, false);
+    }
   });
 
   test.each<[string, Commentable, string, DraftPlaceRow]>([

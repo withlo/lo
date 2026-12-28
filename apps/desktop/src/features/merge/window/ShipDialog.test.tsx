@@ -195,6 +195,7 @@ function readAt(head: string): MergeState {
     stale: null,
     stall: null,
     off: null,
+    place: { kind: 'alone' },
   };
 }
 

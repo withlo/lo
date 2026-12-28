@@ -19,9 +19,11 @@
 //   if that doesn't answer with it, from its lasting one. If that doesn't either, its post is read
 //   again for a new signed one.
 // - **What's served:** a PNG, JPEG, GIF or WebP image, by its first bytes alone, whose header gives
-//   a size no browser balks at: 16 MiB at most, fetched within 30 s, 6 at once. A bot's picture's
-//   address is found before its turn. A host that can't be reached, takes too long, or says it can't
-//   answer now, is asked again up to three times, after a wait each time. Anything else fails.
+//   a size no browser balks at; and in a post an SVG, as most badges are, which Lo draws anew
+//   (`svg/write.ts`), so the window never gets the file. Any is 16 MiB at most, fetched within 30 s,
+//   6 at once. A bot's picture's address is found before its turn. A host that can't be reached, takes
+//   too long, or says it can't answer now, is asked again up to three times, after a wait each time.
+//   Anything else fails.
 // - **What's kept:** the bytes served last, 64 MiB at most, each by the account it was fetched as
 //   and its address. Avatars and attachments are also kept from run to run (`pictures.ts`), so they
 //   show at once and while GitHub is silent. An attachment never changes, so it's not fetched again.
@@ -36,6 +38,7 @@ import type { ImageAsked, PostAsked } from '../../../ipc/images.ts';
 import { AnswerTooLarge } from '../../../main/fetch.ts';
 import type { KeptPictures } from './pictures.ts';
 import type { Signatures } from './signatures.ts';
+import { isSvg, redraw, type Pixels } from './svg/write.ts';
 
 /** What a post's image or an avatar may be, and how much of them is kept. */
 export interface ImageLimits {
@@ -76,20 +79,21 @@ export const ATTACHMENT_STORE = 'github-production-user-asset-6210df.s3.amazonaw
 
 /** An image checked and ready to serve. */
 export interface LoadedImage {
-  readonly type: ImageType;
+  readonly type: ImageType | 'svg';
   readonly contentType: string;
   readonly bytes: Uint8Array<ArrayBuffer>;
 }
 
-const CONTENT_TYPES: Readonly<Record<ImageType, string>> = {
+const CONTENT_TYPES: Readonly<Record<LoadedImage['type'], string>> = {
   png: 'image/png',
   jpeg: 'image/jpeg',
   gif: 'image/gif',
   webp: 'image/webp',
+  svg: 'image/svg+xml',
 };
 
 /** What's asked for of an image host: only the types Lo serves. */
-const ACCEPT = 'image/png, image/jpeg, image/gif, image/webp';
+const ACCEPT = Object.values(CONTENT_TYPES).join(', ');
 
 const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
@@ -240,7 +244,7 @@ export class Images {
   #fromLastRun(asked: ImageAsked, key: string): LoadedImage | undefined {
     const bytes = isKeptOn(asked) ? this.#pictures?.read(key) : undefined;
     if (!bytes) return undefined;
-    const made = this.#checked(bytes);
+    const made = this.#checked(asked, bytes);
     return typeof made === 'string' ? undefined : made;
   }
 
@@ -392,7 +396,7 @@ export class Images {
           response.status >= 500,
         );
       }
-      const image = this.#checked(await this.#body(address, response, deadline));
+      const image = this.#checked(asked, await this.#body(address, response, deadline));
       if (typeof image !== 'string') return image;
       this.#answeredWithout(asked, first);
       throw new ImageError('unsafe', `${address.host} served ${image}`);
@@ -519,10 +523,24 @@ export class Images {
     );
   }
 
-  /** `bytes` as an image Lo serves, by their header alone, or what they are that stops it. */
-  #checked(bytes: Uint8Array<ArrayBuffer>): LoadedImage | string {
+  /** `bytes` as an image Lo serves for `asked`, or what they are that stops it. */
+  #checked(asked: ImageAsked, bytes: Uint8Array<ArrayBuffer>): LoadedImage | string {
+    // An avatar is always pixels.
+    if (asked.kind === 'post' && isSvg(bytes)) {
+      const made = redraw(bytes, (held) => this.#pixels(held));
+      if ('why' in made) return `an SVG that ${made.why}`;
+      const contentType = CONTENT_TYPES.svg;
+      return { type: 'svg', contentType, bytes: new Uint8Array(Buffer.from(made.svg)) };
+    }
+    const pixels = this.#pixels(bytes);
+    if (typeof pixels === 'string') return pixels;
+    return { type: pixels.type, contentType: pixels.contentType, bytes };
+  }
+
+  /** What `bytes` are by their header alone, or what stops Lo from serving them. */
+  #pixels(bytes: Uint8Array): (Pixels & { type: ImageType }) | string {
     const type = imageType(bytes);
-    if (type === undefined) return 'something other than a PNG, JPEG, GIF or WebP image';
+    if (type === undefined) return 'something other than a PNG, JPEG, GIF, WebP or SVG image';
     const header = imageHeader(type, bytes, true);
     if (header.kind !== 'size') return 'an image whose header is damaged';
     const { width, height } = header;
@@ -530,7 +548,7 @@ export class Images {
     if (width > side || height > side || width * height > pixels) {
       return `an image of ${width} by ${height} pixels, past ${side} a side or ${pixels / 1_000_000} megapixels`;
     }
-    return { type, contentType: CONTENT_TYPES[type], bytes };
+    return { type, contentType: CONTENT_TYPES[type], count: width * height };
   }
 }
 

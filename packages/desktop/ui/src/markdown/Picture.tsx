@@ -15,6 +15,8 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 
+import { Icon } from '../Icon.tsx';
+
 /** How big an image is, in CSS pixels. */
 export interface ImageSize {
   readonly width: number;
@@ -119,7 +121,7 @@ export function Picture({
       loading="lazy"
       decoding="async"
       className={[
-        'inline-block max-w-full align-bottom',
+        'inline-block max-h-picture max-w-full align-bottom',
         height !== undefined && width === undefined && !box ? '' : 'h-auto',
         box ? 'picture-held' : '',
         // Fitted in its box, and never drawn larger than it is unless the text says so.
@@ -192,4 +194,14 @@ function useOnceAway(element: RefObject<HTMLElement | null>, waiting: boolean, r
     watch.observe(element.current);
     return () => watch.disconnect();
   }, [element, waiting]);
+}
+
+/** What stands for an image that failed and has no words of its own. */
+export function NoPicture() {
+  return (
+    <>
+      <Icon name="image-off" size={16} className="inline-block align-text-bottom" />
+      <span className="sr-only">Image</span>
+    </>
+  );
 }
