@@ -237,6 +237,20 @@ describe('a write', () => {
     },
   );
 
+  it.for(['PROXY', 'SOCKS5'])('that breaks in a %s’s tunnel may be done', async (kind) => {
+    const { port } = await (kind === 'PROXY' ? httpProxy() : socksProxy());
+    const breaks = breaking();
+    const { origin, arrivals } = await serving(() => {
+      breaks('ENETDOWN');
+      return 'hold';
+    }, true);
+
+    const error = await thrown(writes(`${kind} 127.0.0.1:${port}`)(`${origin}/graphql`, comment()));
+
+    expect(arrivals).toHaveLength(1);
+    expect(classifyNetworkError(error)).toBe('lost');
+  });
+
   it('that breaks halfway through its answer may be done', async () => {
     const breaks = breaking();
     const port = await listening(

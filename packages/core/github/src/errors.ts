@@ -26,8 +26,8 @@ export const MAX_RETRY_AFTER = 60 * 60;
  * - `refused`: connecting failed for a reason waiting doesn't fix: a TLS failure, or a proxy that
  *   refused the request.
  * - `lost`: the request was sent, or about to be, and its answer didn't come: it timed out, or its
- *   connection went away under it. A write is one from when it starts on its open connection, however
- *   it fails then ({@link FetchInit.once}).
+ *   connection went away under it. A write is lost however it fails once it has started on its open
+ *   connection.
  * - `unknown`: anything else, such as Lo stopping before the answer came.
  */
 export type NetworkFailure = 'offline' | 'tunnel' | 'refused' | 'lost' | 'unknown';

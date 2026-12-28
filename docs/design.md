@@ -2034,10 +2034,10 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   minute, the header says so where it would say "Offline": "GitHub error", with why, when the data
   was last checked, and "Try again". What's on screen stays, and works as before. It goes with the
   first check that comes in.
-- **A write that gets no answer.** A write wasn't sent only where its connection never opened or Lo
-  held it back. Once it has started on an open connection, GitHub may have done it, whatever broke
-  then, as when the network changes under it. So Lo looks before it says how it went, as it does
-  when GitHub's answer fails or can't be read.
+- **A write that gets no answer.** Lo says it didn't go only where its connection never opened, or
+  Lo held it back. Once it has started on an open connection, GitHub may have done it, whatever
+  broke then, as when the network changes under it. So Lo looks before it says how it went, as it
+  does when GitHub answers with an error that doesn't refuse it.
 - **A proxy that asks Lo to sign in.** Behind a proxy that signs you in with Kerberos, reads work.
   Writes, such as comments, reviews and merges, stop before anything is sent. They say the proxy
   asked Lo to sign in. Writes go over Node's HTTP stack, which can't sign in to a proxy. Lo can't
