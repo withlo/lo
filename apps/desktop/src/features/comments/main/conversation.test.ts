@@ -140,7 +140,7 @@ function poller(answers: Answer[]) {
   const sent: Asked[] = [];
   const afresh: string[] = [];
   const timeline: { held: Said[]; now: Said[] | Error; leftOut: number } = {
-    held: [{ id: MINE, body: 'Looks right.' }],
+    held: [{ id: MINE, body: 'Looks right.', createdAt: '2026-11-13T11:00:00Z' }],
     now: [],
     leftOut: 0,
   };
@@ -413,6 +413,30 @@ describe('deleting your comment on the pull request', () => {
     expect(fake.sent).toHaveLength(1);
   });
 
+  test('one posted just now that GitHub’s read doesn’t have yet is looked for again, twice', async () => {
+    vi.useFakeTimers();
+    const fake = poller([undefined]);
+    const { made } = writer(fake);
+    fake.timeline.held = [{ id: MINE, body: 'Looks right.', createdAt: new Date().toISOString() }];
+    const removing = made.remove('t1', null, MINE, asked);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(fake.sent).toEqual([]);
+    fake.timeline.now = [{ id: MINE, body: 'Looks right.' }];
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await removing).toEqual({ kind: 'done' });
+    expect(fake.sent).toHaveLength(1);
+    // Still not there, it's gone, and nothing is sent.
+    fake.timeline.now = [];
+    const again = made.remove('t1', null, MINE, asked);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await again).toEqual({ kind: 'done' });
+    expect(fake.sent).toHaveLength(1);
+    // Posted ten seconds ago, it's gone at once.
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(await made.remove('t1', null, MINE, asked)).toEqual({ kind: 'done' });
+    expect(fake.sent).toHaveLength(1);
+  });
+
   test('an answer that was lost is settled by whether the timeline read after holds it', async () => {
     vi.useFakeTimers();
     const fake = poller([lost()]);
@@ -430,7 +454,7 @@ describe('deleting your comment on the pull request', () => {
   });
 });
 
-test('a comment the timeline may have left out among its older events settles nothing', () => {
+test('a comment the timeline may have left out, or sent with nothing in it, settles nothing', () => {
   const read = timelineOf([{ id: 'IC_9', body: 'Newer.' }], 3);
   expect(pullCommentIn(read, 'IC_9', 'Rozed-Bot')).toMatchObject({
     body: 'Newer.',
@@ -439,4 +463,12 @@ test('a comment the timeline may have left out among its older events settles no
   expect(() => pullCommentIn(read, MINE, 'rozed-bot')).toThrow(GithubError);
   // With nothing left out, it's gone.
   expect(pullCommentIn({ ...read, leftOut: 0 }, MINE, 'rozed-bot')).toBeUndefined();
+  const and = (typename: string | undefined): PullRequestTimeline => ({
+    ...read,
+    leftOut: 0,
+    items: [...read.items, { cursor: 'c9', item: { kind: 'other', typename } }],
+  });
+  expect(() => pullCommentIn(and(undefined), MINE, 'rozed-bot')).toThrow(GithubError);
+  // One Lo shows nothing of is no comment.
+  expect(pullCommentIn(and('PinnedEvent'), MINE, 'rozed-bot')).toBeUndefined();
 });

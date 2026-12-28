@@ -506,15 +506,22 @@ function seen(element: Element): boolean {
   return true;
 }
 
-/** The pull request a toast is of: its view, and its number, where Lo knows it. */
+/** The pull request a toast is of: its view, and what it's `named`, where Lo knows it. */
 interface Of {
   readonly id: string;
-  readonly number?: number | undefined;
+  readonly named?: Pick<PullTab, 'owner' | 'repo' | 'number'> | undefined;
 }
 
-/** `title` as a toast says it, naming its pull request where another tab, or layer, is on screen. */
-function titledOf({ id, number }: Of, title: string): string {
-  return number === undefined || activeTab()?.id === id ? title : `${title} on #${number}`;
+/**
+ * `title` as a toast says it, naming its pull request where another tab, or layer, is on screen: by
+ * its number there, with its repo where what's on screen is of another.
+ */
+function titledOf({ id, named }: Of, title: string): string {
+  const tab = activeTab();
+  if (!named || tab?.id === id) return title;
+  const { owner, repo, number } = named;
+  const here = tab?.kind === 'pull' && tab.owner === owner && tab.repo === repo;
+  return here ? `${title} on #${number}` : `${title} on ${owner}/${repo}#${number}`;
 }
 
 /** A toast's button that shows view `view`'s thread `thread`, whose card offers what to do. */
@@ -538,10 +545,16 @@ let aways: readonly Away[] = [];
 /**
  * Says `text` in a toast of `row`, a change that didn't go, or may not have, asked on the pull
  * request `of`, at danger tone, or warning where nobody knows whether it went. Those alike are one
- * toast, which says how many. Its "Show thread" shows the first's card, where there's one to
- * `show`: nothing is asked of GitHub from the toast.
+ * toast, which says how many, leaving out those `over` since. Its "Show thread" shows the first's
+ * card, where there's one to `show`: nothing is asked of GitHub from the toast.
  */
-function toastAway(of: Of, row: ActRow, text: string, show: boolean): void {
+function toastAway(
+  of: Of,
+  row: ActRow,
+  text: string,
+  show: boolean,
+  over: (key: string) => boolean = () => false,
+): void {
   const now = notices();
   aways = aways.filter((each) =>
     now.some(({ title, body }) => title === each.title && body === each.text),
@@ -549,7 +562,8 @@ function toastAway(of: Of, row: ActRow, text: string, show: boolean): void {
   const alike = [of.id, show, row.thread === null, row.change, row.stands, text].join('|');
   const was = aways.find((each) => each.alike === alike);
   if (was) withdraw(was.title, was.text);
-  const keys = [...new Set([...(was?.keys ?? []), actKey(row)])];
+  const left = was?.keys.filter((key) => !over(key)) ?? [];
+  const keys = [...new Set([...left, actKey(row)])];
   const [first = actKey(row)] = keys;
   const title = titledOf(of, titleOf(row, keys.length));
   aways = [...aways.filter((each) => each !== was), { alike, keys, title, text }];
@@ -570,7 +584,7 @@ function refusedAway(
   as: string,
 ): void {
   const row = { thread, comment, change, stands: 'notDone' as const };
-  toastAway(tab, row, actReason(refusal, change, as), false);
+  toastAway({ id: tab.id, named: tab }, row, actReason(refusal, change, as), false);
 }
 
 /** Has a screen reader say `note`, which a card shows from the start with its words on it. */
@@ -590,17 +604,20 @@ const DRAWN_AGAIN = 100;
  * the card isn't on screen. Nothing where the thread shows what was asked anyway.
  */
 function sayBack(view: string, act: Act): void {
+  // Asked again since, or dismissed with its tab.
+  const isOver = (key: string) => {
+    const now = acting.get(view).get(key);
+    return !now || now.change !== act.change || now.stands !== act.stands;
+  };
   const say = () => {
-    // Asked again meanwhile, or dismissed with its tab.
-    const now = acting.get(view).get(actKey(act));
-    if (!now || now.change !== act.change || now.stands !== act.stands) return;
+    if (isOver(actKey(act))) return;
     const row = held.get(view).threads?.threads.find(({ id }) => id === act.thread);
     const note = act.thread === null ? noteOf(act, false, false) : row && actNote(act, row, false);
     if (!note) return;
     if (saysSo(view, act)) hear(note);
     else {
-      const of = { id: view, number: namedIn(view)?.number };
-      toastAway(of, act, note.text, act.thread !== null);
+      const of = { id: view, named: namedIn(view) };
+      toastAway(of, act, note.text, act.thread !== null, isOver);
     }
   };
   if (act.change === 'delete') setTimeout(say, DRAWN_AGAIN);
@@ -796,7 +813,7 @@ export function failed(
   // A thread's card that isn't on screen can't say it.
   const inThread = held.get(view).threads?.threads.some((each) => each.id === key);
   if (inThread !== true || shownIn(view, cardsOf(key))) return;
-  notify(titledOf({ id: view, number: namedIn(view)?.number }, title), '', {
+  notify(titledOf({ id: view, named: namedIn(view) }, title), '', {
     action: showing(view, key),
     details,
     tone: again === 'check' ? 'warning' : 'danger',
@@ -1156,9 +1173,11 @@ export function checkAgain(tab: PullTab, row: ActRow): void {
     });
 }
 
-/** Asks for the change `row` names again, as its note's "Try again" does. */
+/**
+ * Asks for the change `row` names again, as its note's "Try again" does: the note goes as it's asked
+ * for, and stays where it can't be, as while offline.
+ */
 export function tryAgain(tab: PullTab, row: ActRow): void {
-  closeAct(tab.id, row);
   if (row.thread === null) return;
   const thread = { kind: 'thread' as const, thread: row.thread };
   if (row.change === 'delete') {

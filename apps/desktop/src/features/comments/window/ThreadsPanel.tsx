@@ -40,6 +40,8 @@ import {
   emptyOf,
   focusedRows,
   holdFocusInList,
+  leaveKeyboard,
+  leftRows,
   listable,
   moves,
   panelDrawn,
@@ -194,6 +196,7 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
   useFileOrder(view);
   useRevisions(view);
   useTabState(focusedRows, view);
+  useTabState(leftRows, view);
   const acting = usePull(view)?.acting;
   const current = useTabState(shownRows, view);
   const moved = useTabState(moves, view);
@@ -297,6 +300,11 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
           onShow={(key) => showThread(tab, key)}
           empty={<Empty view={view} empty={empty} onAsking={setAsking} />}
           listRef={listRef}
+          onBlur={({ currentTarget, relatedTarget }) => {
+            // It's still there as the window loses it, or as it goes to the list from its button.
+            const next = relatedTarget ?? document.activeElement;
+            if (!currentTarget.contains(next)) leaveKeyboard(view);
+          }}
           className="outline-none"
           data-lo-scope="threads"
         />

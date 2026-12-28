@@ -175,6 +175,13 @@ export interface WriterOptions {
 /** How long after sending a comment whose answer was lost Lo waits before it looks for it. */
 export const SETTLE_AFTER = 10_000;
 
+/** How long after a comment is posted a read of GitHub's may not have it yet. */
+const JUST_POSTED = 10_000;
+
+/** How long Lo waits to look again for a comment just posted, and how many times it does. */
+const LOOK_AGAIN = 1_000;
+const LOOKS_AGAIN = 2;
+
 /** How long Lo waits for your pending review to be read again before it plans a write. */
 export const READ_WAIT = 120_000;
 
@@ -924,9 +931,7 @@ export class Writer {
       const held = heldComment(poller, pull, thread, comment);
       const refused = held && changeRefused(held, login, 'delete');
       if (refused) return { kind: 'refused', refusal: refused };
-      const now = await poller.readOnce((client) =>
-        readYours(client, pull, thread, comment, login),
-      );
+      const now = await this.#yours(poller, target, thread, comment);
       if (!now) {
         // Deleted already, as from github.com: it's as asked, and the reads say so from here on.
         poller.took(pull, tookOf({ deleted: [comment] }));
@@ -956,9 +961,7 @@ export class Writer {
           const answer = await poller.deleteComment(pull, commentId(thread, comment));
           if (answer?.refusal !== 'gone') return answer;
           // Deleted elsewhere since that read, it's as asked.
-          const left = await poller.readOnce((client) =>
-            readYours(client, pull, thread, comment, login),
-          );
+          const left = await this.#yours(poller, target, thread, comment);
           return left === undefined ? undefined : answer;
         } finally {
           // It changes your pending review, perhaps to none.
@@ -1552,7 +1555,7 @@ export class Writer {
     this.#changed(target);
     const poller = await this.#options.poller(login);
     const { thread, comment } = place;
-    const now = await poller.readOnce((client) => readYours(client, pull, thread, comment, login));
+    const now = await this.#yours(poller, target, thread, comment);
     const before = beforeEdit(base, text, now);
     switch (before.kind) {
       case 'send':
@@ -1599,6 +1602,30 @@ export class Writer {
     return ahead === undefined
       ? { kind: 'done' }
       : { kind: 'done', editedAt: Math.max(0, Math.round(this.#now() + ahead)) };
+  }
+
+  /**
+   * The comment `comment` of the reader's as GitHub has it now ({@link readYours}): nothing once it's
+   * gone. GitHub's reads can be a moment behind its writes, so one posted just now that isn't found
+   * is looked for again before it counts as gone.
+   */
+  async #yours(
+    poller: WriterPoller,
+    { login, pull }: Target,
+    thread: string | null,
+    comment: string,
+  ): Promise<CommentNow | undefined> {
+    const read = () => poller.readOnce((client) => readYours(client, pull, thread, comment, login));
+    const posted = Date.parse(heldComment(poller, pull, thread, comment)?.createdAt ?? '');
+    let now = await read();
+    if (now || Number.isNaN(posted)) return now;
+    const ahead = (await this.#aheadNow(login, poller).catch(() => undefined)) ?? 0;
+    if (this.#now() + ahead - posted >= JUST_POSTED) return undefined;
+    for (let looks = 0; !now && looks < LOOKS_AGAIN; looks += 1) {
+      await new Promise<void>((resolve) => setTimeout(resolve, LOOK_AGAIN));
+      now = await read();
+    }
+    return now;
   }
 
   /**

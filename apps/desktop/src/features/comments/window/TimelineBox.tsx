@@ -201,7 +201,6 @@ export function PullNote({ tab, comment }: PullNoteProps): ReactNode {
             checkAgain(tab, asked);
             return;
           }
-          closeAct(view, asked);
           removeOnPull(tab, comment);
         }}
         onClose={() => closeAct(view, asked)}

@@ -1207,13 +1207,15 @@ trust.
   with `]t`. `r` opens a reply box in the thread's card in its popover beside lines, or right after
   the card between lines, whose buttons add the reply to your pending review or post it at once. `x`
   resolves the thread, or unresolves it, here and in the threads panel, where GitHub lets you. In
-  the panel it stays listed, resolved, until the keyboard leaves it, so the next `x` is on it too.
-  `i` opens a box with your newest comment's text, and saving it replaces the comment on GitHub.
-  `dd` asks first, showing the comment's first line, whether it leaves your pending review and
-  whether its thread goes with it: `⌘⏎` deletes it and `Esc` leaves it. Lo changes only your own
-  comments, even where GitHub would let you change someone else's: theirs are for GitHub's page.
-  Between lines, a reply box and a comment box on the same line can both be open; beside lines the
-  popover holds one box at a time, and the one open closes as another opens, keeping its draft.
+  the panel a thread you put the keyboard on, by a key or a click, stays listed once it's resolved,
+  so the next `x` is on it too. It goes as you leave it: for another thread, with `j` or `k` that
+  has nowhere to go, or as focus leaves the list. `i` opens a box with your newest comment's text,
+  and saving it replaces the comment on GitHub. `dd` asks first, showing the comment's first line,
+  whether it leaves your pending review and whether its thread goes with it: `⌘⏎` deletes it and
+  `Esc` leaves it. Lo changes only your own comments, even where GitHub would let you change someone
+  else's: theirs are for GitHub's page. Between lines, a reply box and a comment box on the same
+  line can both be open; beside lines the popover holds one box at a time, and the one open closes
+  as another opens, keeping its draft.
 - **Edits and deletes.** An edit keeps the text it started from with its draft, through a restart.
   GitHub's edit doesn't check what it replaces, so before saving Lo reads the comment again, and
   saves only if GitHub's text is still the one the edit started from. If it was edited elsewhere

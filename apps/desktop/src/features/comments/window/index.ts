@@ -121,12 +121,12 @@ import { main, tabs } from './main.ts';
 import {
   canClearFilter,
   clearFilter,
-  focusedRows,
   inPanel,
   lastStop,
   stoppedOn,
   moveRow,
   onThread,
+  putKeyboard,
   renameRows,
   rowsListed,
   showTarget,
@@ -407,7 +407,7 @@ export default {
     resolveInPanel: {
       // Where the keyboard came by itself, as the first row's, it's the reader's from here on.
       run: actOn((tab, target) => {
-        if (target.kind === 'thread') focusedRows.set(tab.id, target.thread);
+        if (target.kind === 'thread') putKeyboard(tab.id, target.thread);
         resolve(tab, target);
       }),
       labelled: (target) => (onResolved(target) ? 'Unresolve thread' : undefined),

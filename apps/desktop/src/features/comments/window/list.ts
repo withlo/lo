@@ -115,7 +115,7 @@ export function byFile(
 }
 
 /** Whether the panel lists `row` as `filter` says, for the reader with login `viewer`, if any. */
-export function lists(filter: PanelFilter, row: ThreadRow, viewer: string | undefined): boolean {
+function lists(filter: PanelFilter, row: ThreadRow, viewer: string | undefined): boolean {
   if (viewer === undefined && filter === 'yours') return false;
   return panelShows(filter, threadOf(row), viewer ?? '');
 }

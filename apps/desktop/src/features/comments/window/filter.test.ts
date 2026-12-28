@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // The threads panel's keys with nothing listed: why Next and Previous can't move, there being no
 // threads or a filter that matches none, and Clear filter, which lists every thread again and
-// keeps focus in the list as its button goes. The thread the keyboard is on, which stays listed as
-// it's resolved, until the keyboard leaves it. And `]t`, which stops at the threads the panel lists,
+// keeps focus in the list as its button goes. The thread the reader put the keyboard on, which stays
+// listed as it's resolved, until they leave it. And `]t`, which stops at the threads the panel lists,
 // says which of them it's at, and that there are no more.
 
 import { afterEach, expect, test, vi } from 'vitest';
@@ -15,11 +15,14 @@ import {
   clearFilter,
   filterStore,
   focusedRows,
+  leaveKeyboard,
+  leftRows,
   moveRow,
   panelDrawn,
   panelLeft,
   panelRows,
   panelTarget,
+  putKeyboard,
   renameRows,
   stoppedOn,
   stoppedRows,
@@ -113,6 +116,7 @@ afterEach(() => {
   screen.tab = undefined;
   panelLeft(TAB.id);
   focusedRows.set(TAB.id, undefined);
+  leftRows.set(TAB.id, undefined);
   held.set(TAB.id, {});
   listed.set(TAB.id, undefined);
   stoppedRows.set(TAB.id, undefined);
@@ -151,26 +155,67 @@ test('Clear filter lists every thread, and keeps focus in the list as its button
   expect(canClearFilter()).toBe('No filter to clear');
 });
 
-test('a thread resolved with the keyboard on it stays listed until the keyboard leaves it', () => {
+test('a thread resolved with the keyboard put on it stays listed until the reader goes to another', () => {
   screen.tab = TAB;
   list(row(false, 'T1', 1), row(false, 'T2', 2), row(false, 'T3', 3));
-  // On the first by itself, as the panel opens.
   expect(draw()).toBe('[T1] T2 T3');
+  // As `x` on it does.
+  putKeyboard(TAB.id, 'T1');
   list(row(true, 'T1', 1), row(false, 'T2', 2), row(false, 'T3', 3));
   // The next key acts on it too, before the panel is drawn again and after.
   expect(panelTarget(TAB.id)).toEqual({ kind: 'thread', thread: 'T1' });
   expect(draw()).toBe('[T1] T2 T3');
   expect(panelTarget(TAB.id)).toEqual({ kind: 'thread', thread: 'T1' });
-  // There's nothing before it: the keyboard stays, and so does it.
-  moveRow(-1);
-  expect(draw()).toBe('[T1] T2 T3');
   moveRow(1);
   expect(draw()).toBe('[T2] T3');
   list(row(true, 'T1', 1), row(true, 'T2', 2), row(false, 'T3', 3));
   expect(draw()).toBe('[T2] T3');
-  // Shown by a click on another, or by `]t`, that's where the keyboard is.
-  focusedRows.set(TAB.id, 'T3');
+  // `]t` goes to another.
+  stoppedOn(TAB.id, 'T3');
   expect(draw()).toBe('[T3]');
+});
+
+test('the first thread, where nobody put the keyboard, goes as it’s resolved', () => {
+  screen.tab = TAB;
+  list(row(false, 'T1', 1), row(false, 'T2', 2));
+  expect(draw()).toBe('[T1] T2');
+  list(row(true, 'T1', 1), row(false, 'T2', 2));
+  expect(draw()).toBe('[T2]');
+});
+
+test('the last thread resolved goes with the next key, though that has nowhere to go', () => {
+  screen.tab = TAB;
+  list(row(false, 'T1', 1), row(false, 'T2', 2));
+  moveRow(1);
+  expect(draw()).toBe('T1 [T2]');
+  list(row(false, 'T1', 1), row(true, 'T2', 2));
+  expect(draw()).toBe('T1 [T2]');
+  moveRow(1);
+  expect(draw()).toBe('[T1]');
+  putKeyboard(TAB.id, 'T1');
+  list(row(true, 'T1', 1), row(true, 'T2', 2));
+  expect(draw()).toBe('[T1]');
+  expect(rowsListed()).toBe(true);
+  moveRow(-1);
+  expect(draw()).toBe('');
+  expect(rowsListed()).toBe('No matches');
+});
+
+test('a thread the reader left stays no longer, resolved before or since', () => {
+  screen.tab = TAB;
+  list(row(false, 'T1', 1), row(false, 'T2', 2), row(false, 'T3', 3));
+  moveRow(1);
+  expect(draw()).toBe('T1 [T2] T3');
+  leaveKeyboard(TAB.id);
+  // It keeps the keyboard's place while the filter lists it.
+  expect(draw()).toBe('T1 [T2] T3');
+  list(row(false, 'T1', 1), row(true, 'T2', 2), row(false, 'T3', 3));
+  expect(draw()).toBe('T1 [T3]');
+  putKeyboard(TAB.id, 'T3');
+  list(row(false, 'T1', 1), row(true, 'T2', 2), row(true, 'T3', 3));
+  expect(draw()).toBe('T1 [T3]');
+  leaveKeyboard(TAB.id);
+  expect(draw()).toBe('[T1]');
 });
 
 test('the filter set again, or the panel closed, lists only what the filter does', () => {

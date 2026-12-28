@@ -71,6 +71,8 @@ const said = vi.hoisted(() => ({
   droppedAs: [] as string[],
   /** Who the view acts as. */
   login: 'rozed-bot',
+  /** What's on screen's repo. */
+  repo: 'e2e',
 }));
 
 vi.mock('../../../window/commands/notices.tsx', async (original) => ({
@@ -150,7 +152,7 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
   activeTab: () =>
     said.screen === undefined
       ? undefined
-      : { kind: 'pull', id: said.screen, owner: 'rozed-dev', repo: 'e2e', number: 94 },
+      : { kind: 'pull', id: said.screen, owner: 'rozed-dev', repo: said.repo, number: 94 },
   namedIn: () => ({ owner: 'rozed-dev', repo: 'e2e', number: 94 }),
   showTabOf: () => Promise.resolve(),
 }));
@@ -257,6 +259,7 @@ beforeEach(() => {
     dropped: [],
     droppedAs: [],
     login: 'rozed-bot',
+    repo: 'e2e',
   });
   leaveActs(VIEW);
 });
@@ -947,6 +950,22 @@ describe('a change GitHub refused', () => {
     expect(toasts()).toEqual(['Couldn’t resolve the thread: GitHub refused it.']);
   });
 
+  test('the toast leaves out one asked again that went since, and shows one that didn’t', async () => {
+    const rows = [row(), row({ id: 'T2' }), row({ id: 'T3' })];
+    mainHas(...rows);
+    await resolveThread(TAB, rows[0]!);
+    await resolveThread(TAB, rows[1]!);
+    said.resolve = () => Promise.resolve({ kind: 'done' });
+    await resolveThread(TAB, rows[0]!);
+    said.resolve = () => Promise.resolve(REFUSED);
+    await resolveThread(TAB, rows[2]!);
+    expect(toasts()).toEqual(['Couldn’t resolve 2 threads: GitHub refused it.']);
+    said.toasts[0]!.more?.action?.onClick();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(said.shown).toEqual([`${VIEW} T2`]);
+  });
+
   test('from another tab, or once its own has closed, names the pull request', async () => {
     said.screen = 'v1';
     const rows = [row(), row({ id: 'T2' })];
@@ -954,6 +973,14 @@ describe('a change GitHub refused', () => {
     await resolveThread(TAB, rows[0]!);
     await resolveThread(TAB, rows[1]!);
     expect(toasts()).toEqual(['Couldn’t resolve 2 threads on #94: GitHub refused it.']);
+    said.toasts = [];
+    // One of another repo's may have the same number.
+    said.repo = 'playground';
+    await resolveThread(TAB, rows[0]!);
+    expect(toasts()).toEqual([
+      'Couldn’t resolve the thread on rozed-dev/e2e#94: GitHub refused it.',
+    ]);
+    said.repo = 'e2e';
     said.toasts = [];
     const main = answerLater();
     said.resolve = main.asked;
