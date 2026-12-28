@@ -1,0 +1,98 @@
+// A review's threads under its card: a line for each it left a comment in, or, for a review of
+// many, the first of them and one more line that opens to the rest. Until the threads are read, as
+// many lines hold their room as the review left comments, so nothing moves as they come.
+
+import type { ReviewLine, ReviewThreads } from '../../comments/window/shared.ts';
+import type { Row } from './rows.ts';
+
+/** The most threads that show under a review before the rest go behind one line. */
+export const SHOWN = 6;
+
+/** The threads that show under each review of many, by the review's ID. */
+export type Front = Map<string, readonly string[]>;
+
+/**
+ * Which of `lines`, a review's, show before the line that opens to the rest: the first unresolved
+ * ones, in order, and the first resolved ones after them where there's room.
+ */
+function frontOf(lines: readonly ReviewLine[]): string[] {
+  const [open, done] = [
+    lines.filter((line) => !line.resolved),
+    lines.filter((line) => line.resolved),
+  ];
+  return [...open, ...done].slice(0, SHOWN).map((line) => line.thread);
+}
+
+/**
+ * `rows` with each review's threads after it. `front` remembers which show under each review of
+ * many, so one resolved while the reader is there stays where it is, and `expanded` holds the keys
+ * of the rows that are open.
+ */
+export function withThreads(
+  rows: readonly Row[],
+  { status, lines }: ReviewThreads,
+  front: Front,
+  expanded: ReadonlySet<string>,
+): Row[] {
+  return rows.flatMap((row): Row[] => {
+    if (row.kind !== 'review' || row.comments === 0) return [row];
+    const own = lines.get(row.id) ?? [];
+    if (status === 'failed' || (status === 'partly' && own.length === 0)) {
+      return [{ ...row, threads: 'unread' }];
+    }
+    if (status === 'reading')
+      return [{ ...row, threads: 'under' }, ...waiting(row.key, row.comments)];
+    if (own.length === 0) return [row];
+    return [{ ...row, threads: 'under' }, ...under(row.key, row.id, own, front, expanded)];
+  });
+}
+
+/** The key of the `at`th line under review `review` until its thread is known, which it stands for. */
+const placeKey = (review: string, at: number) => `${review}/${at}`;
+
+/** The key of the line that opens to the rest of review `review`'s threads. */
+const restKey = (review: string) => `${review}/rest`;
+
+/** The lines that hold the room of `count` comments' under review `review`. */
+function waiting(review: string, count: number): Row[] {
+  const held = Array.from({ length: Math.min(count, SHOWN) }, (_, at): Row => ({
+    kind: 'thread',
+    key: placeKey(review, at),
+    also: [],
+    line: undefined,
+  }));
+  if (count <= SHOWN) return held;
+  return [...held, restOf(review, count - SHOWN, undefined, false)];
+}
+
+function restOf(review: string, count: number, unresolved: number | undefined, open: boolean): Row {
+  return { kind: 'moreThreads', key: restKey(review), count, unresolved, open };
+}
+
+/** The lines of `own`, the threads of the review `id`, whose row's key is `review`. */
+function under(
+  review: string,
+  id: string,
+  own: readonly ReviewLine[],
+  front: Front,
+  expanded: ReadonlySet<string>,
+): Row[] {
+  const lineOf = (line: ReviewLine, at?: number): Row => ({
+    kind: 'thread',
+    key: `${review}/${line.thread}`,
+    also: at === undefined ? [] : [placeKey(review, at)],
+    line,
+  });
+  if (own.length <= SHOWN) return own.map(lineOf);
+  const shown = new Set(front.get(id) ?? frontOf(own));
+  front.set(id, [...shown]);
+  const first = own.filter((line) => shown.has(line.thread));
+  const rest = own.filter((line) => !shown.has(line.thread));
+  const open = expanded.has(restKey(review));
+  const unresolved = rest.filter((line) => !line.resolved).length;
+  return [
+    ...first.map(lineOf),
+    ...(rest.length > 0 ? [restOf(review, rest.length, unresolved, open)] : []),
+    ...(open ? rest.map((line) => lineOf(line)) : []),
+  ];
+}

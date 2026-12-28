@@ -28,6 +28,10 @@ import {
   removeOnPull,
 } from './conversation.ts';
 import type { PostRef } from './bodies.ts';
+import { resolvedNow, resolveThread as resolveIt } from './acts.ts';
+import { main } from './main.ts';
+import { goToThread as goThere } from './panel.ts';
+import { type ReviewThreads, useReviewThreads as reviewThreadsOf } from './reviews.ts';
 import { Post as PostText, type PostProps, type PostPull } from './Post.tsx';
 import { Preview as PreviewText, type PreviewProps } from './Preview.tsx';
 import {
@@ -68,6 +72,7 @@ export type { Attachable, UploadsHold } from './uploads.ts';
 export type { BoxUploads } from './Attached.tsx';
 export type { PullBoxProps, PullEditProps, PullNoteProps } from './TimelineBox.tsx';
 export type { PullWrite } from './written.ts';
+export type { ReviewLine, ReviewThreads } from './reviews.ts';
 export type { OnPull, SentBefore } from './onpull.ts';
 
 /**
@@ -77,6 +82,42 @@ export type { OnPull, SentBefore } from './onpull.ts';
  */
 export function firstThreadOf(tab: string, review: string): string | undefined {
   return threadOfReview(held.get(tab).threads?.threads ?? [], review);
+}
+
+/**
+ * The threads each of view `view`'s reviews left comments in, as lines the timeline lists under the
+ * review, again as they change.
+ */
+export function useReviewThreads(view: string): ReviewThreads {
+  return reviewThreadsOf(view);
+}
+
+/** Reads view `view`'s threads again, once the last read of them failed. */
+export function rereadThreads(view: string): Promise<void> {
+  return main().reread({ id: view });
+}
+
+/**
+ * Shows thread `thread` of tab `tab` in the diff, as following a link to code does: a jump, with
+ * focus in the code, in the diff of the revision it's on where the one on screen doesn't show it.
+ */
+export function goToThread(tab: PullTab, thread: string): void {
+  goThere(tab, thread);
+}
+
+/**
+ * Resolves thread `thread` of tab `tab`, or unresolves it once it's resolved, as `x` on it does
+ * anywhere. Says why in a notice when it can't.
+ */
+export async function resolveThread(tab: PullTab, thread: string): Promise<void> {
+  const row = held.get(tab.id).threads?.threads.find((each) => each.id === thread);
+  if (row) await resolveIt(tab, row);
+}
+
+/** Whether thread `thread` of view `view` shows as resolved. */
+export function isResolved(view: string, thread: string): boolean {
+  const row = held.get(view).threads?.threads.find((each) => each.id === thread);
+  return row !== undefined && resolvedNow(view, row);
 }
 
 /** View `view`'s review threads as main last sent them, again as they change: none before. */

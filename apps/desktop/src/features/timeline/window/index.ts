@@ -28,11 +28,14 @@ import {
   openOnGithub,
   READING,
   revealHidden,
-  showReviewInDiff,
+  resolveName,
+  resolveRow,
+  showRowInDiff,
   stillHidden,
   stopWithFocus,
   toggleName,
   toggleRow,
+  whyNotResolve,
 } from './actions.ts';
 import { main, revisions } from './main.ts';
 import type { Row } from './rows.ts';
@@ -65,10 +68,10 @@ function whyNot(tab: PullTab, row: Row, change: 'edit' | 'delete'): string | und
   return typeof comment === 'string' ? comment : undefined;
 }
 
-/** Show in diff, on a review with comments. */
+/** Show in diff, on a review with comments, or a thread of its. */
 const inDiff = onRow(
   (row) => (hasCode(row) ? undefined : 'No comments from this event'),
-  (row, { tab }) => showReviewInDiff(tab.id, row, 'go'),
+  (row, { tab }) => showRowInDiff(tab, row, 'go'),
 );
 
 /**
@@ -123,6 +126,11 @@ export default {
       },
     ),
     showInDiff: shownInDiff,
+    resolveThread: {
+      ...onRow(whyNotResolve, (row, { tab }) => resolveRow(tab, row)),
+      named: resolveName,
+      labelled: resolveName,
+    },
     expand: {
       ...onRow(
         (row) => (canExpand(row) ? undefined : 'Nothing to expand on this event'),

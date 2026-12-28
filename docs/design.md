@@ -1240,8 +1240,8 @@ kept for every tab and across restarts; `Esc` doesn't close it, and `o` again do
 switch's thumb spans both views on screen; `` ` `` steps the reading view, and `\` goes to the other
 view. A link to code shows it in the diff on the right, its line Landing, and gives the code focus;
 `⌃o` goes back to where the link was. Focus moving from block to block in the overview, or from
-review to review on the timeline, takes the diff along, leaving focus where it is. Under 480 px, the
-timeline's markers are smaller, so its cards keep the room.
+review to review and thread to thread on the timeline, takes the diff along, leaving focus where it
+is. Under 480 px, the timeline's markers are smaller, so its cards keep the room.
 
 It lists the threads of the view on screen, so each layer of a stack shows its own. A run of layers
 has none of its own, and the panel says to show one of its layers. Threads are grouped by file in
@@ -1294,6 +1294,14 @@ changes shows as it comes.
 - **Reviews.** A review says which revision it was on. GitHub moves an approval to the commit that
   brings the branch up to date, and Lo still says the revision there was when it was given. One
   dismissed since says what it said, and that it was dismissed.
+- **A review's threads.** Under a review is a line for each thread it left a comment in, in the file
+  tree's order: the file and line, the opening of what the review said there, how many replies it
+  has and who wrote the last, and whether it's resolved. Each is a line high from the first frame,
+  so nothing moves as the threads are read. `j` and `k` stop at each. `⏎` or a click shows it in the
+  diff, with `⌃o` back, and `x` resolves or unresolves it. Past six, the first unresolved ones show,
+  then a line that says how many more there are and how many of those are unresolved, which `za` or
+  a click opens. Resolving one while you're there leaves it where it is. If the threads can't be
+  read, the review says so once, with Try again.
 - **When, who and where.** An event says how long ago it was, with its day and time in a tooltip, as
   a comment in a thread does. A post edited since says so, and when in its tooltip. A bot's name has
   a "Bot" tag beside it. A commit is a link to its page on GitHub, and what mentions the PR a link
@@ -1539,7 +1547,7 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | Files           | `-` go to the file tree at the file on screen, and `-` again up to the stack tree. In the tree: `t` tree or review order, `f` changed files only, `l`/`h` (or `→`/`←`) open and close a folder, `zR`/`zM` open and close all, `⏎` show the file, `e` mark viewed, `Esc` back                                                           |
 | Overview        | `]b`/`[b` next and previous block, `⏎` follow a block to its code, `c` comment on a block's lines, `⇥` next part of a figure, `←`/`→` walkthrough step or tab, `ya` copy a prompt for an agent                                                                                                                                         |
 | Terms           | `i` edit a term, or add one to the glossary, `D` define the text selected in an overview, `a`/`x` accept and dismiss a suggestion, `dd` delete. In the glossary's tab, `I` new term                                                                                                                                                    |
-| Timeline        | `j`/`k` move between events, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's comments in the diff, `za` expand force-pushes one after another, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment                                            |
+| Timeline        | `j`/`k` move between events, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's thread in the diff, `x` resolve it, `za` expand a review of many threads, or force-pushes one after another, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment |
 | Panels          | `⌘\` left panel, `⌘⇧\` threads panel. In the threads panel: `j`/`k` move, `⏎` show the thread in the diff, `x` resolve or unresolve, `f` unresolved, all or yours. In the stack tree: `j`/`k` move, `⏎` show the layer, `gx` open it on GitHub, `Esc` back, `v` choose a run of layers, `j`/`k` to grow it, `⏎` to view it as one diff |
 | Diff view       | `gi` inline or side by side, `gw` hide or show whitespace, `zo`/`zc` expand and collapse unchanged code, `zR` the whole file, `za` open or close a collapsed file, or between lines the thread at the cursor                                                                                                                           |
 | Comment box     | `⌘⏎` send as the filled button says (Add to review after `c`, Send now after `C`, Send in the timeline), `⌥⏎` send the other way, `⇥`/`⇧⇥` or `⌘]`/`⌘[` indent and outdent, `⌘⇧V` write or preview, `⌘⇧A` attach files, `Esc` leave insert mode, `Esc Esc` close and keep the draft                                                    |

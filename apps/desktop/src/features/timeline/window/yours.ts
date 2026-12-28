@@ -34,6 +34,8 @@ export function commentIn(row: Row, hidden: boolean): PullComment | string {
       return 'Edit the description on GitHub';
     case 'review':
       return 'Edit a review on GitHub';
+    case 'thread':
+      return 'Change a thread’s comments in the diff';
     case 'sent':
       return SENT;
     case 'push':
@@ -41,6 +43,7 @@ export function commentIn(row: Row, hidden: boolean): PullComment | string {
     case 'checks':
     case 'event':
     case 'older':
+    case 'moreThreads':
       return 'This event isn’t a comment';
     default:
       row satisfies never;

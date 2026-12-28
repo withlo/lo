@@ -19,13 +19,14 @@ import type { IconName } from './icons.ts';
 import { Label } from './Label.tsx';
 import { Link } from './Link.tsx';
 import { LinkButton } from './LinkButton.tsx';
+import { useWaited } from './Loading.tsx';
 import { goingTo, linkTip } from './markdown/links.ts';
 import { MoreButton } from './MoreButton.tsx';
 import { Skeleton, Spinner } from './Spinner.tsx';
 import { STATE_ICONS } from './StatePill.tsx';
 import { Tag } from './Tag.tsx';
 import { Time } from './Time.tsx';
-import { TipsProvider } from './Tips.tsx';
+import { TipsProvider, useTip } from './Tips.tsx';
 import { Tooltip } from './Tooltip.tsx';
 
 /** What a one-line event or a row's marker draws: an icon, or a ring. */
@@ -171,7 +172,21 @@ export interface TimelineRowProps extends TimelineRowAttributes {
    * focusable element with its rows as active descendants.
    */
   focused?: boolean | undefined;
+  /** The last event, with only lines of its own card after it: the rail ends at its marker. */
+  railEnds?: boolean | undefined;
   children: ReactNode;
+}
+
+/**
+ * What says a row is one of its timeline's options, for its `item`, and whether the keyboard is on
+ * it: `focused` where it's given, or else as the timeline says.
+ */
+function useOption(item: string | undefined, focused: boolean | undefined) {
+  const rows = use(RowsContext);
+  const on = focused ?? (item !== undefined && rows?.focused === item);
+  const id = item !== undefined && rows !== undefined ? rowId(rows.prefix, item) : undefined;
+  const option = { id, role: 'option', 'aria-selected': on, 'data-focused': on ? '' : undefined };
+  return { on, option };
 }
 
 /**
@@ -182,20 +197,17 @@ export function TimelineRow({
   marker,
   item,
   focused,
+  railEnds = false,
   children,
   className = '',
   ...rest
 }: TimelineRowProps) {
-  const rows = use(RowsContext);
-  const own = item !== undefined && rows !== undefined ? rowId(rows.prefix, item) : undefined;
-  const on = focused ?? (item !== undefined && rows?.focused === item);
+  const { on, option } = useOption(item, focused);
   return (
     <li
-      id={own}
-      role="option"
-      aria-selected={on}
+      {...option}
       {...rest}
-      data-focused={on ? '' : undefined}
+      data-rail={railEnds ? 'ends' : undefined}
       className={`tl-row flex tl-marked rounded-md py-8 ${on ? 'group-focus-visible/timeline:shadow-ring-inset' : ''} ${className}`}
     >
       <Marker marker={marker} />
@@ -821,16 +833,20 @@ export interface TimelineReviewProps extends TimelineRowAttributes, RowMenu, Pos
   /** The review's summary, already drawn, if it has one. */
   body?: ReactNode;
   hidden?: TimelineHidden | undefined;
-  /** How many comments it left, and where: "rate-limit.ts", or "3 files". */
-  comments?: { count: number; on?: string | undefined } | undefined;
-  /** "Show in diff" was pressed. */
-  onShowInDiff?: (() => void) | undefined;
+  /**
+   * The threads it left comments in come right after it, a {@link TimelineThread} for each: its card
+   * stays open at its foot, and they close it.
+   */
+  under?: boolean | undefined;
+  /** Those threads couldn't be read: how many comments it left, and what reads them again. */
+  unread?: { count: number; onRetry: () => void } | undefined;
   focused?: boolean | undefined;
+  railEnds?: boolean | undefined;
 }
 
 /**
- * A review as a card: who reviewed, what they said and on which revision, their summary, and the
- * comments they left, with a way to see them in the diff.
+ * A review as a card: who reviewed, what they said and on which revision, and their summary, with
+ * the threads they left comments in under it.
  */
 export function TimelineReview({
   author,
@@ -844,8 +860,8 @@ export function TimelineReview({
   revision,
   body,
   hidden,
-  comments,
-  onShowInDiff,
+  under = false,
+  unread,
   focused,
   menu = false,
   ...row
@@ -857,8 +873,9 @@ export function TimelineReview({
       focused={focused}
       {...row}
       {...shyScope(menu)}
+      className={under ? 'pb-0' : undefined}
     >
-      <div className={card}>
+      <div className={under ? `${card} rounded-b-none` : card}>
         <div
           className={cardHead({
             edge: hidden === undefined && body === undefined ? 'none' : 'below',
@@ -880,20 +897,193 @@ export function TimelineReview({
         ) : (
           body !== undefined && <Text>{body}</Text>
         )}
-        {comments !== undefined && comments.count > 0 && (
+        {unread !== undefined && (
           <div className={cardHead({ edge: 'above' })}>
             <Icon name="message-square" size={12} />
             <span>
-              {comments.count} {comments.count === 1 ? 'comment' : 'comments'}
-              {comments.on !== undefined && ` · ${comments.on}`}
+              Can’t show {unread.count === 1 ? 'its comment' : `its ${unread.count} comments`}
             </span>
             <span className="ms-auto">
-              <LinkButton onClick={onShowInDiff}>Show in diff</LinkButton>
+              <LinkButton onClick={unread.onRetry}>Try again</LinkButton>
             </span>
           </div>
         )}
       </div>
     </TimelineRow>
+  );
+}
+
+export interface TimelineUnderProps extends TimelineRowAttributes, RowMenu {
+  /** The last under its card, which it closes. */
+  last?: boolean | undefined;
+  /** The rail goes on beside it, to the events after its card. */
+  rail?: boolean | undefined;
+  focused?: boolean | undefined;
+  children: ReactNode;
+}
+
+/**
+ * A line under a review's card, and part of it: an option of the timeline's list of its own, with no
+ * marker on the rail. Each is as tall as any other, whatever it says.
+ */
+function Under({
+  item,
+  focused,
+  last = false,
+  rail = true,
+  menu = false,
+  children,
+  className = '',
+  ...rest
+}: TimelineUnderProps) {
+  const { on, option } = useOption(item, focused);
+  return (
+    <li
+      {...option}
+      {...rest}
+      {...shyScope(menu)}
+      data-rail={rail ? undefined : 'none'}
+      className={`tl-row flex tl-marked ${last ? 'pb-8' : ''} ${className}`}
+    >
+      <span className="tl-marker flex-none" aria-hidden="true" />
+      {/* Over the card's own edge, which is a ring outside its box. */}
+      <div
+        className={`-mx-px min-w-0 flex-1 border-x border-border bg-bg-raised ${last ? 'overflow-hidden rounded-b-md border-b' : ''}`}
+      >
+        <div
+          className={`flex h-32 items-center gap-8 border-t border-border-subtle px-12 text-fg-muted text-small hover:bg-hover ${on ? 'group-focus-visible/timeline:shadow-ring-inset' : ''}`}
+        >
+          {children}
+          {menu && <MoreButton shy />}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+/** A thread a review left a comment in, as its line says it. */
+export interface TimelineThreadWords {
+  /** Its file's path: the line shows its name, and the whole path is its tooltip. */
+  path: string;
+  /** Where it is in it: "line 41", "lines 60–72", "line 9 · r2". */
+  where: string;
+  /** The opening of what the review said there, as plain text. */
+  words: string;
+  /** How many replies it has, and who wrote the last. */
+  replies: number;
+  last?: string | undefined;
+  /** How many of its comments are yours, not yet sent. */
+  pending?: number | undefined;
+  resolved: boolean;
+  /** Its line has changed since it was written. */
+  outdated?: boolean | undefined;
+}
+
+export interface TimelineThreadProps extends Omit<TimelineUnderProps, 'children'> {
+  /** What it says: until the threads are read, nothing, and the line holds its room. */
+  thread: TimelineThreadWords | undefined;
+}
+
+/**
+ * A thread a review left a comment in, as a line under the review's card: where it is, the opening
+ * of what the review said there, its replies and its state. The words give way first.
+ */
+export function TimelineThread({ thread, ...line }: TimelineThreadProps) {
+  return (
+    <Under {...line} aria-busy={thread === undefined || undefined}>
+      <Icon name="message-square" size={12} className="flex-none" />
+      {thread === undefined ? <ThreadWaits /> : <ThreadLine {...thread} />}
+    </Under>
+  );
+}
+
+/** A line's place while its thread is read: nothing for the wait's first 300 ms, then a bar. */
+function ThreadWaits() {
+  const shows = useWaited();
+  return (
+    <span className="flex min-w-0 flex-1 items-center">
+      <span className="sr-only">Reading comment…</span>
+      {shows && <Skeleton className="w-3/5 move-swap" />}
+    </span>
+  );
+}
+
+function ThreadLine({
+  path,
+  where,
+  words,
+  replies,
+  last,
+  pending = 0,
+  resolved,
+  outdated = false,
+}: TimelineThreadWords) {
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  const tip = useTip(path === name ? undefined : path);
+  return (
+    <>
+      <span {...tip} className="min-w-0 truncate code-small">
+        <span className={resolved ? undefined : 'text-fg'}>{name}</span> · {where}
+      </span>
+      {outdated && <Tag>Out of date</Tag>}
+      {/* It has the room the rest leaves, and none once they need it all. */}
+      <span className={`min-w-0 flex-1 basis-0 truncate ${resolved ? '' : 'text-fg'}`}>
+        {words}
+      </span>
+      {replies > 0 && (
+        <span className="flex-none">
+          <span className="lo-num">{replies}</span> {replies === 1 ? 'reply' : 'replies'}
+          {last !== undefined && ` · ${last}`}
+        </span>
+      )}
+      {pending > 0 && (
+        <Tag tone="warning">
+          <span className="lo-num">{pending}</span> pending
+        </Tag>
+      )}
+      {resolved && <Tag tone="ok">Resolved</Tag>}
+    </>
+  );
+}
+
+export interface TimelineMoreThreadsProps extends Omit<TimelineUnderProps, 'children'> {
+  /** How many threads are behind it. */
+  count: number;
+  /** How many of them are unresolved: none while that isn't known. */
+  unresolved?: number | undefined;
+  /** They show, after it. */
+  open: boolean;
+  /** The command that shows them and puts them away. */
+  command: ChevronProps['command'];
+}
+
+/**
+ * The line under a review's first threads that opens to the rest: how many there are, and how many
+ * of them still need someone, "34 more · 4 unresolved".
+ */
+export function TimelineMoreThreads({
+  count,
+  unresolved = 0,
+  open,
+  command,
+  ...line
+}: TimelineMoreThreadsProps) {
+  return (
+    <Under {...line}>
+      {/* In the column of the icons over it. */}
+      <span className="-mx-6 flex flex-none">
+        <Chevron command={command} open={open} focusable={false} />
+      </span>
+      <span className="flex-1">
+        <span className="lo-num">{count}</span> more
+        {unresolved > 0 && (
+          <>
+            {' · '}
+            <span className="lo-num">{unresolved}</span> unresolved
+          </>
+        )}
+      </span>
+    </Under>
   );
 }
 

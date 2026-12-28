@@ -7,6 +7,7 @@
 
 import type { TimelineGlyph, TimelineReviewerState, TimelineTone, TimelineVerdict } from '@lo/ui';
 
+import type { ReviewLine } from '../../comments/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import type { Actor, Item, Reviewer, Sidebar, Timeline } from '../contract.ts';
 
@@ -121,7 +122,23 @@ export type Row =
       readonly hidden: boolean;
       /** How many comments it left in threads. */
       readonly comments: number;
+      /** Its threads' lines come after it, or its card says they couldn't be read. */
+      readonly threads?: 'under' | 'unread';
     } & Written)
+  /** A thread a review left a comment in, under the review: no `line` until it's read. */
+  | ({
+      readonly kind: 'thread';
+      readonly key: string;
+      readonly line: ReviewLine | undefined;
+    } & Gathered)
+  /** The rest of a review's threads: how many, how many unresolved once read, and if they show. */
+  | {
+      readonly kind: 'moreThreads';
+      readonly key: string;
+      readonly count: number;
+      readonly unresolved: number | undefined;
+      readonly open: boolean;
+    }
   | ({
       readonly kind: 'push';
       readonly key: string;

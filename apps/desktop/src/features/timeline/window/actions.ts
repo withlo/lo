@@ -1,14 +1,21 @@
 // What the timeline's keys do on the timeline on screen: move between its rows and through the
 // links and buttons of the row the keyboard is on, and what a row's buttons do, which its menu and
-// the palette offer too, for the row right-clicked or the one the keyboard is on. A review shows its
-// comments in the diff, and with code beside, the diff follows the review the keyboard is on.
+// the palette offer too, for the row right-clicked or the one the keyboard is on. A review and each
+// thread under it show in the diff, and with code beside, the diff follows the one the keyboard is
+// on.
 
 import { reveal } from '@lo/ui';
 import type { RowTarget, Target } from '@lo/ui/commands';
 
 import { notify } from '../../../window/commands/notices.tsx';
-import { firstThreadOf } from '../../comments/window/shared.ts';
-import { goToThread, showDiff, type ShowHow } from '../../diff/window/shared.ts';
+import {
+  firstThreadOf,
+  goToThread,
+  isResolved,
+  rereadThreads,
+  resolveThread,
+} from '../../comments/window/shared.ts';
+import { goToThread as followThread, showDiff, type ShowHow } from '../../diff/window/shared.ts';
 import { activeTab, type PullTab } from '../../tab/window/shared.ts';
 import { rowNamed, type Row, type RevisionMark } from './rows.ts';
 import { expandedRows, focusedRows, shownHidden } from './store.ts';
@@ -170,22 +177,47 @@ export function stopWithFocus(): HTMLElement | undefined {
   return row?.closest('[data-lo-scope="timeline"]') ? active : undefined;
 }
 
-/** Whether Show in diff runs on `row`: a review that left comments in threads. */
+/** Whether Show in diff runs on `row`: a review that left comments in threads, or one of those. */
 export function hasCode(row: Row): boolean {
-  return row.kind === 'review' && row.comments > 0;
+  return row.kind === 'thread' || (row.kind === 'review' && row.comments > 0);
 }
 
 /**
- * Shows review `row`'s comments in tab `tab`'s diff, at its first comment's thread, `how` says how:
- * to `go`, as Show in diff does, a jump with focus in the code; to `follow`, as the code beside
- * follows the review the keyboard is on, nothing recorded and focus where it is. Without the
- * thread, as before the threads are read, `go` shows the diff as it is, and `follow` does nothing.
+ * Shows `row` in tab `tab`'s diff, a review at its first comment's thread, `how` says how: to `go`,
+ * as Show in diff does, a jump with focus in the code; to `follow`, as the code beside follows the
+ * row the keyboard is on, nothing recorded and focus where it is. Without the thread, as before the
+ * threads are read, `go` shows the diff as it is, and `follow` does nothing.
  */
-export function showReviewInDiff(tab: string, row: Row, how: ShowHow): void {
-  if (row.kind !== 'review') return;
-  const thread = firstThreadOf(tab, row.id);
-  if (thread !== undefined && goToThread(tab, thread, how)) return;
-  if (how === 'go') showDiff(tab);
+export function showRowInDiff(tab: PullTab, row: Row, how: ShowHow): void {
+  if (!hasCode(row)) return;
+  const thread =
+    row.kind === 'thread'
+      ? row.line?.thread
+      : row.kind === 'review'
+        ? firstThreadOf(tab.id, row.id)
+        : undefined;
+  if (how === 'follow') {
+    if (thread !== undefined) followThread(tab.id, thread, how);
+  } else if (thread === undefined) showDiff(tab.id);
+  else goToThread(tab, thread);
+}
+
+/** Why `x` does nothing on `row`: it's no thread, or one that isn't read yet. Nothing when it can. */
+export function whyNotResolve(row: Row): string | undefined {
+  if (row.kind !== 'thread') return 'This event isn’t a thread';
+  return row.line === undefined ? READING : undefined;
+}
+
+/** Resolves the thread `row` of tab `tab` is, or unresolves it once it's resolved. */
+export async function resolveRow(tab: PullTab, row: Row): Promise<void> {
+  if (row.kind === 'thread' && row.line) await resolveThread(tab, row.line.thread);
+}
+
+/** What {@link resolveRow} would do to the row `target` names: "Unresolve thread". */
+export function resolveName(target: RowTarget): string | undefined {
+  const at = rowAt(target);
+  if (typeof at === 'string' || at.row.kind !== 'thread' || !at.row.line) return undefined;
+  return isResolved(at.timeline.tab.id, at.row.line.thread) ? 'Unresolve thread' : 'Resolve thread';
 }
 
 /** Whether `target`, what a click landed on, is in a link or button of a row, or in an edit box. */
@@ -248,7 +280,10 @@ export function linkOf(tab: PullTab, row: Row): string {
         : pullPage(tab);
     case 'event':
       return row.url ?? pullPage(tab);
+    case 'thread':
+      return row.line?.url ?? pullPage(tab);
     case 'description':
+    case 'moreThreads':
     case 'older':
     case 'sent':
       return pullPage(tab);
@@ -285,15 +320,31 @@ export function stillHidden(tab: string, row: Row | undefined): boolean {
   return hidden && !shownHidden.get(tab).has(row.key);
 }
 
-/** Whether `row` stands for several events that it lists while it's expanded. */
-export function canExpand(row: Row): row is Extract<Row, { kind: 'forcePush' }> {
-  return row.kind === 'forcePush' && row.pushes.length > 1;
+/**
+ * Reads the threads of a timeline's reviews again, as "Try again" on a review does. The button goes
+ * as they're read, so its focus goes back to the list first.
+ */
+export function readThreadsAgain({ tab, list }: DrawnTimeline): void {
+  list()?.focus({ preventScroll: true });
+  rereadThreads(tab.id).catch((error: unknown) =>
+    console.error("Lo couldn't read the threads again:", error),
+  );
+}
+
+/** Whether `row` stands for several events or threads that show while it's expanded. */
+export function canExpand(row: Row): boolean {
+  return row.kind === 'moreThreads' || (row.kind === 'forcePush' && row.pushes.length > 1);
+}
+
+/** The keys `row` is expanded by: its own, and those of the events it stands for. */
+function expandKeys(row: Row): string[] {
+  return [row.key, ...('also' in row ? row.also : [])];
 }
 
 /** Whether `row` of tab `tab`'s timeline is expanded, by any of the events it stands for. */
 export function isExpanded(tab: string, row: Row): boolean {
   const expanded = expandedRows.get(tab);
-  return canExpand(row) && [row.key, ...row.also].some((key) => expanded.has(key));
+  return canExpand(row) && expandKeys(row).some((key) => expanded.has(key));
 }
 
 /**
@@ -302,7 +353,7 @@ export function isExpanded(tab: string, row: Row): boolean {
  */
 export function toggleRow({ tab, list }: DrawnTimeline, row: Row): void {
   if (!canExpand(row)) return;
-  const keys = [row.key, ...row.also];
+  const keys = expandKeys(row);
   const isOpen = isExpanded(tab.id, row);
   if (isOpen && stopWithFocus()?.closest('ol')?.matches('li ol')) {
     list()?.focus({ preventScroll: true });
@@ -313,11 +364,12 @@ export function toggleRow({ tab, list }: DrawnTimeline, row: Row): void {
   });
 }
 
-/** What {@link toggleRow} would do to the row `target` names: "Collapse event". */
+/** What {@link toggleRow} would do to the row `target` names: "Collapse event", "Expand review". */
 export function toggleName(target: RowTarget): string | undefined {
   const at = rowAt(target);
   if (typeof at === 'string') return undefined;
-  return isExpanded(at.timeline.tab.id, at.row) ? 'Collapse event' : 'Expand event';
+  const what = at.row.kind === 'moreThreads' ? 'review' : 'event';
+  return `${isExpanded(at.timeline.tab.id, at.row) ? 'Collapse' : 'Expand'} ${what}`;
 }
 
 /** Compares revision `from` with `to`, as a force-push's "Compare" does, and shows the diff. */

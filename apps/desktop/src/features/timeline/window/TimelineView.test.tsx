@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The timeline's view while it's read: `c` opens the box at its end with no row there yet, and the
 // rows come above it with the box, what's typed in it and its focus as they were. And once it's read,
-// an event that stands for several, which `za` expands.
+// an event that stands for several, which `za` expands, and a review's threads, a line for each.
 
 import type { ComposerEvents, ComposerInit } from '@lo/ui/code';
 import { NO_TARGET } from '@lo/ui/commands';
@@ -11,6 +11,7 @@ import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import type { ThreadRow, ThreadsView } from '../../comments/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import type { Timeline, TimelineView } from '../contract.ts';
@@ -60,9 +61,14 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
 /** What main was asked to open. */
 const opened: unknown[] = [];
 
-installBridge({
+/** The view's threads, as main has them, if it does. */
+let threads: ThreadsView | undefined;
+
+const bridge = installBridge({
   'app.info': () => ({ nonce: 'n0' }),
-  'comments.current': () => ({ threads: undefined, review: undefined, drafts: undefined }),
+  'comments.current': () => ({ threads, review: undefined, drafts: undefined }),
+  'comments.reread': () => undefined,
+  'comments.resolve': () => ({ kind: 'done' }),
   'comments.draft': () => undefined,
   'comments.body': () => new Promise(() => {}),
   'revisions.list': () => undefined,
@@ -159,6 +165,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   VIEW = `t${Number(VIEW.slice(1)) + 1}`;
+  threads = undefined;
   said.pull = pull();
   said.tab = tab();
   editors.drawn.length = 0;
@@ -274,4 +281,112 @@ test('a mention and a commit are links, which main opens', async () => {
     { text: url },
     { text: `https://github.com/rozed-dev/e2e/commit/${HEAD}` },
   ]);
+});
+
+/** The review `R1`, which left `comments` comments in threads and has no text of its own. */
+function review(comments: number): Timeline['items'][number] {
+  const at = '2026-11-06T12:00:00Z';
+  return {
+    cursor: 'c0',
+    item: {
+      kind: 'review',
+      review: {
+        id: 'R1',
+        author: { login: 'mira-chen', type: 'User' },
+        body: '',
+        state: 'COMMENTED',
+        createdAt: at,
+        submittedAt: at,
+        url: 'https://github.com/rozed-dev/e2e/pull/94#pullrequestreview-1',
+        hidden: false,
+        comments,
+      },
+    },
+  };
+}
+
+/** A thread `R1` started, whose comment has no words to wait for. */
+function thread(id: string, line: number): ThreadRow {
+  return {
+    id,
+    path: 'src/net/retry.ts',
+    subject: 'LINE',
+    side: 'RIGHT',
+    startSide: null,
+    line,
+    startLine: null,
+    originalLine: line,
+    originalStartLine: null,
+    outdated: false,
+    resolved: false,
+    currentOn: HEAD,
+    writtenOn: HEAD,
+    comments: [
+      {
+        id: `C${id}`,
+        author: 'mira-chen',
+        authorType: 'User',
+        body: '',
+        state: 'SUBMITTED',
+        createdAt: '2026-11-06T12:00:00Z',
+        url: `https://github.com/rozed-dev/e2e/pull/94#discussion_${id}`,
+        hidden: null,
+        viewerCanUpdate: false,
+        viewerCanDelete: false,
+        review: 'R1',
+      },
+    ],
+    viewerCanReply: true,
+    viewerCanResolve: true,
+    viewerCanUnresolve: false,
+  };
+}
+
+function held(status: ThreadsView['status'], rows: ThreadRow[] = []): ThreadsView {
+  return { id: VIEW, status, threads: rows, missing: 0, compared: null, problem: null };
+}
+
+test('a review’s threads are lines under it, there from its first frame, which `x` resolves', async () => {
+  threads = held('ready', [thread('T2', 60), thread('T1', 41)]);
+  const host = await drawTimeline();
+  act(() => takeTimeline(read([review(2)])));
+  const lines = () => [...host.querySelectorAll<HTMLElement>('[role="option"]')].slice(2);
+  expect(lines()).toHaveLength(2);
+  await settle();
+  expect(lines().map((each) => each.textContent)).toEqual([
+    'retry.ts · line 41',
+    'retry.ts · line 60',
+  ]);
+  const resolve = command('timeline.resolveThread');
+  expect(resolve.enabled?.({ kind: 'row', row: 'c0' })).toBe('This event isn’t a thread');
+  const target = { kind: 'row', row: lines()[0]!.dataset['key']! } as const;
+  expect(resolve.enabled?.(target)).toBe(true);
+  expect(resolve.labelled?.(target)).toBe('Resolve thread');
+  await act(async () => {
+    await resolve.run(target);
+  });
+  expect(bridge.calls).toContainEqual([
+    'comments.resolve',
+    { id: VIEW, as: 'rozed-bot', thread: 'T1', resolved: true },
+  ]);
+});
+
+test('a review whose threads can’t be read says so once, with a way to read them again', async () => {
+  threads = held('failed');
+  const host = await drawTimeline();
+  act(() => takeTimeline(read([review(3)])));
+  await settle();
+  expect(host.querySelectorAll('[role="option"]')).toHaveLength(2);
+  expect(host.textContent).toContain('Can’t show its 3 comments');
+  const again = [...host.querySelectorAll('button')].find(
+    (each) => each.textContent === 'Try again',
+  )!;
+  again.focus();
+  await act(async () => {
+    again.click();
+    await Promise.resolve();
+  });
+  expect(bridge.calls).toContainEqual(['comments.reread', { id: VIEW }]);
+  // The button goes as they're read, so focus is in the list already.
+  expect(document.activeElement).toBe(host.querySelector('[role="listbox"]'));
 });

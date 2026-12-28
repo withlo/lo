@@ -1,0 +1,141 @@
+// The threads each review left comments in, as the timeline lists them under the review: a line for
+// each, in the left panel's order of files, with where it is, what the review said there, and what
+// came of it.
+
+import { lineRefText } from '@lo/review';
+import { useEffect, useMemo } from 'react';
+
+import { threadsChanged } from '../../diff/window/shared.ts';
+import { catchUpRevisions, revisionLabel, useRevisions } from '../../revisions/window/shared.ts';
+import { useTabState } from '../../tab/window/shared.ts';
+import { useFileOrder } from '../../tree/window/shared.ts';
+import type { ThreadCommentRow, ThreadRow } from '../contract.ts';
+import { acting, resolvedNow, unshown } from './acts.ts';
+import { excerptOf, useExcerpts } from './excerpts.ts';
+import { byFile } from './list.ts';
+import { refOf, type RevisionLabel } from './marks.ts';
+import { catchUp, listed } from './threads.ts';
+
+/** A thread a review left a comment in, as its line in the timeline says it. */
+export interface ReviewLine {
+  /** The thread, by its ID. */
+  readonly thread: string;
+  readonly path: string;
+  /** Where it is in its file: "line 41", "lines 60–72", "line 9 · r2", "file". */
+  readonly where: string;
+  /** The opening of what the review said there, as plain text: none until it's read. */
+  readonly words: string;
+  /** The page of what the review said there. */
+  readonly url: string;
+  /** How many comments came after the thread's first, and who wrote the last of them. */
+  readonly replies: number;
+  readonly last: string | undefined;
+  /** How many of its comments are yours, not yet sent. */
+  readonly pending: number;
+  readonly resolved: boolean;
+  readonly outdated: boolean;
+}
+
+/** The threads of a view's reviews, by each review's ID, and where the read of them is. */
+export interface ReviewThreads {
+  /** `partly` when GitHub left some comments out, so a review's lines can be fewer than it left. */
+  readonly status: 'reading' | 'ready' | 'partly' | 'failed';
+  readonly lines: ReadonlyMap<string, readonly ReviewLine[]>;
+}
+
+/** What a thread's lines are made from. */
+interface LineOptions {
+  /** The files, by path, in the order the left panel lists them. */
+  readonly order: readonly string[];
+  readonly label: RevisionLabel;
+  /** A comment's opening as one line of plain text, from its Markdown. */
+  readonly excerpt: (markdown: string) => string;
+  /** Whether a thread shows as resolved. */
+  readonly resolved: (row: ThreadRow) => boolean;
+}
+
+/** Each review's first comment in thread `row`, by the review's ID. */
+function firstsIn(row: ThreadRow): Map<string, ThreadCommentRow> {
+  const firsts = new Map<string, ThreadCommentRow>();
+  for (const comment of row.comments) {
+    if (comment.review !== null && !firsts.has(comment.review)) {
+      firsts.set(comment.review, comment);
+    }
+  }
+  return firsts;
+}
+
+/**
+ * The line of each of `rows` under each review with a comment in it, by the review's ID, in the
+ * files' order. A review that only replied in a thread has a line for it too, with its reply's
+ * words.
+ */
+export function reviewLines(
+  rows: readonly ThreadRow[],
+  { order, label, excerpt, resolved }: LineOptions,
+): Map<string, ReviewLine[]> {
+  const lines = new Map<string, ReviewLine[]>();
+  for (const row of byFile(rows, order).flatMap((file) => file.rows)) {
+    const replies = row.comments.slice(1);
+    for (const [review, comment] of firstsIn(row)) {
+      const line: ReviewLine = {
+        thread: row.id,
+        path: row.path,
+        where: lineRefText(refOf(row, label), true),
+        words: excerpt(comment.body),
+        url: comment.url,
+        replies: replies.length,
+        // GitHub shows a deleted account as "ghost".
+        last: replies.length === 0 ? undefined : (replies.at(-1)?.author ?? 'ghost'),
+        pending: row.comments.filter((each) => each.state === 'PENDING').length,
+        resolved: resolved(row),
+        outdated: row.outdated,
+      };
+      const others = lines.get(review);
+      if (others) others.push(line);
+      else lines.set(review, [line]);
+    }
+  }
+  return lines;
+}
+
+const NONE: ReviewThreads['lines'] = new Map();
+
+/**
+ * The threads view `view`'s reviews left comments in, again as they change. They're those the
+ * threads panel would list, once their openings are read, so a line comes with its words.
+ */
+export function useReviewThreads(view: string): ReviewThreads {
+  const threads = useTabState(listed, view);
+  const order = useFileOrder(view);
+  const revisions = useRevisions(view);
+  // What a change the reader asked of a thread makes of it.
+  const changes = useTabState(acting, view);
+  const kept = useTabState(unshown, view);
+  useEffect(() => {
+    // Main said nothing of them yet, as for a view just opened on its timeline.
+    if (listed.get(view) === undefined) catchUp(view, () => threadsChanged(view));
+    catchUpRevisions(view);
+  }, [view]);
+  // The openings of first comments are read as threads come: these are what reviews replied.
+  const bodies = useMemo(
+    () => (threads?.threads ?? []).flatMap((row) => [...firstsIn(row).values()].map((c) => c.body)),
+    [threads],
+  );
+  const read = useExcerpts(bodies);
+  return useMemo<ReviewThreads>(() => {
+    if (threads === undefined || threads.status === 'loading')
+      return { status: 'reading', lines: NONE };
+    if (threads.status === 'failed') return { status: 'failed', lines: NONE };
+    return {
+      status: threads.missing > 0 ? 'partly' : 'ready',
+      lines: reviewLines(threads.threads, {
+        order,
+        label: (head) => revisionLabel(revisions, head),
+        excerpt: excerptOf,
+        resolved: (row) => resolvedNow(view, row),
+      }),
+    };
+    // `read`, `changes` and `kept` say when what they stand for is to be read again.
+  }, [view, threads, order, revisions, read, changes, kept]);
+}

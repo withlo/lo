@@ -336,7 +336,7 @@ where the action's target is.
 - **A card or row a list repeats shows only what most readers come to it for.** Its other actions,
   as a comment's Edit and Delete, or a queued pull request's Move to front and Remove, are in its
   menu, each with its key, and not buttons or hints on every one of them: a thread's card keeps
-  Reply and Resolve, and a review comment in the timeline its "Show in diff".
+  Reply and Resolve, and a force-push in the timeline its "Compare".
 - **A control a code view draws** in its own DOM, where React doesn't reach, carries its command's
   id in `data-command`. The view runs the command on the line or file the control is drawn at, and
   gives it the tooltip a `Button` would have: the command's label and key, or why it can't run.

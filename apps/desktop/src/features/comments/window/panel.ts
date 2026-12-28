@@ -16,7 +16,12 @@ import { refuse, withdraw } from '../../../window/commands/notices.tsx';
 import { registry } from '../../../window/commands/registry.ts';
 import { explain } from '../../../window/explain.ts';
 import { signInAsk, type SignedIn } from '../../accounts/window/shared.ts';
-import { diffStateOf, showThread as showInDiff, type ShowWhen } from '../../diff/window/shared.ts';
+import {
+  diffStateOf,
+  goToThread as goInDiff,
+  showThread as showInDiff,
+  type ShowWhen,
+} from '../../diff/window/shared.ts';
 import {
   comparedIn,
   comparisonComing,
@@ -321,6 +326,17 @@ export function showThread(tab: PullTab, id: string): void {
     default:
       plan satisfies never;
   }
+}
+
+/**
+ * Shows thread `id` of `tab`'s in the diff, from another view, as following a link to code does: a
+ * jump, with focus in the code. One the diff on screen doesn't show, as an outdated one, shows as
+ * the panel shows it, in the whole diff of the revision it's on.
+ */
+export function goToThread(tab: PullTab, id: string): void {
+  const row = held.get(tab.id).threads?.threads.find((each) => each.id === id);
+  const elsewhere = row !== undefined && onScreenNow(tab.id, row) === false;
+  if (elsewhere || !goInDiff(tab.id, id)) showThread(tab, id);
 }
 
 /** Shows `row` in view `view`'s diff as `when` says, its file's header for a file's own. */

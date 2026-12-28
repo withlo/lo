@@ -24,18 +24,21 @@ import {
   TimelineEvent,
   TimelineForcePush,
   TimelineLink,
+  TimelineMoreThreads,
   TimelineName,
   TimelineOlder,
   TimelinePush,
   TimelineEnd,
   TimelineReview,
   TimelineSkeleton,
+  TimelineThread,
   useReadyPicture,
   type AvatarSize,
   type ProblemAction,
   type TimelineCommit,
   type TimelineHidden,
   type TimelineLinks,
+  type TimelineThreadWords,
 } from '@lo/ui';
 import { keyLabels, NO_TARGET, setScopeSource, type Entry } from '@lo/ui/commands';
 import {
@@ -62,9 +65,11 @@ import {
   PullCommentBox,
   PullCommentEdit,
   PullCommentNote,
+  type ReviewLine,
   settleSent,
   useBoxAhead,
   useEditsOnPull,
+  useReviewThreads,
   useSentOnPull,
 } from '../../comments/window/shared.ts';
 import { followLink } from '../../open/window/shared.ts';
@@ -91,15 +96,18 @@ import {
   isExpanded,
   keptRow,
   READING,
+  readThreadsAgain,
   revealHidden,
   rowTarget,
   setDrawn,
-  showReviewInDiff,
+  showRowInDiff,
   stillHidden,
+  toggleRow,
   type DrawnTimeline,
 } from './actions.ts';
 import { main, tabs } from './main.ts';
 import { keepPlace, readingPlace, type ReadingPlace } from './place.ts';
+import { type Front, withThreads } from './reviews.ts';
 import {
   commitPage,
   GHOST,
@@ -298,6 +306,14 @@ function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
     [timeline, repository, sidebar, revisions, author, reading],
   );
   const { rows, landed, saving } = useSent(tab.id, timeline, made ?? NO_ROWS, author);
+  const threads = useReviewThreads(tab.id);
+  const expanded = useTabState(expandedRows, tab.id);
+  // Which threads show under each review of many, for as long as the tab is open.
+  const [front] = useState<Front>(() => new Map());
+  const lined = useMemo(
+    () => withThreads(rows, threads, front, expanded),
+    [rows, threads, front, expanded],
+  );
   // The box at its end was asked for before the timeline was read.
   const ahead = useBoxAhead(tab.id);
   switch (status) {
@@ -343,7 +359,7 @@ function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
     <Rows
       tab={tab}
       shown={shown}
-      rows={rows}
+      rows={lined}
       lead={made ? undefined : lead}
       landed={landed}
       saving={saving}
@@ -577,8 +593,8 @@ function Rows({
     () => list.current,
     () => ({ view: 'timeline', at: rowTarget(latest.current) }),
   );
-  // With code beside, the keyboard landing on a review, by a key or a click, has the diff follow it
-  // to its first comment: focus stays on the timeline, and history records nothing.
+  // With code beside, the keyboard landing on a review or a thread under it, by a key or a click,
+  // has the diff follow it: focus stays on the timeline, and history records nothing.
   const followed = useRef(focused);
   useEffect(() => {
     const was = followed.current;
@@ -586,8 +602,8 @@ function Rows({
     if (!shown || focused === undefined || focused === was || !besideNow()) return;
     if (!root.current?.contains(document.activeElement)) return;
     const row = rows.find((each) => each.key === focused);
-    if (row && hasCode(row)) showReviewInDiff(tab.id, row, 'follow');
-  }, [tab.id, shown, focused, rows]);
+    if (row && hasCode(row)) showRowInDiff(tab, row, 'follow');
+  }, [tab, shown, focused, rows]);
   // While it's on screen, the keys act on it, on the row the keyboard is on.
   useLayoutEffect(() => (shown ? setDrawn(drawn) : undefined), [shown, drawn]);
   useEffect(() => {
@@ -596,6 +612,7 @@ function Rows({
   }, [drawn]);
   const leave = useMemo(() => () => list.current?.focus({ preventScroll: true }), []);
   // A right-click on a row: the row's menu, the keyboard moving to it, and nothing scrolling.
+  const lastEvent = rows.findLastIndex((row) => !isUnder(row));
   const menu = useMenuTarget((event) => {
     const element = event.target instanceof Element ? event.target.closest('li[data-key]') : null;
     const key = element instanceof HTMLElement ? element.dataset['key'] : undefined;
@@ -631,12 +648,14 @@ function Rows({
           )
         }
       >
-        {rows.map((row) => (
+        {rows.map((row, index) => (
           <RowOf
             key={row.key}
             tab={tab}
             pull={pull}
             row={row}
+            last={isUnder(row) && !isUnder(rows[index + 1])}
+            rail={index < lastEvent}
             now={now}
             login={login}
             editing={row.kind === 'comment' && edits.has(row.id)}
@@ -646,14 +665,24 @@ function Rows({
               // The keyboard moves to what was clicked, which stays where it is on screen.
               focusedRows.set(tab.id, row.key);
               // A link or button clicked in the row keeps focus, for what it does.
-              if (!inStop(event.target)) list.current?.focus({ preventScroll: true });
+              if (inStop(event.target)) return;
+              list.current?.focus({ preventScroll: true });
+              // A line under a review does what it's for wherever it's pressed.
+              if (row.kind === 'thread') showRowInDiff(tab, row, 'go');
+              if (row.kind === 'moreThreads') toggleRow(drawn, row);
             }}
             onReveal={() => revealHidden(drawn, row.key)}
+            onReread={() => readThreadsAgain(drawn)}
           />
         ))}
       </Timeline>
     </div>
   );
+}
+
+/** Whether `row` is a line under a review's card. */
+function isUnder(row: Row | undefined): boolean {
+  return row?.kind === 'thread' || row?.kind === 'moreThreads';
 }
 
 /** A label's color as `Label` takes it: none, for one GitHub gave that Lo doesn't take. */
@@ -736,6 +765,18 @@ function revisionOf(number: number | undefined): string | undefined {
   return number === undefined ? undefined : `r${number}`;
 }
 
+/** A thread under a review, as its line says it. */
+function wordsOf(line: ReviewLine | undefined): TimelineThreadWords | undefined {
+  if (!line) return undefined;
+  const { path, words, last } = line;
+  return {
+    ...line,
+    path: withoutBidi(path),
+    words: withoutBidi(words),
+    last: last === undefined ? undefined : withoutBidi(last),
+  };
+}
+
 /** The commits a push brought, as its row lists them. */
 function commitsOf(commits: Extract<Row, { kind: 'push' }>['commits']): TimelineCommit[] {
   return commits.map(({ oid, headline }) => ({ oid, headline: withoutBidi(headline) }));
@@ -790,6 +831,8 @@ function RowOf({
   tab: pullTab,
   pull,
   row,
+  last,
+  rail,
   now,
   login,
   editing,
@@ -797,10 +840,15 @@ function RowOf({
   leave,
   onFocus,
   onReveal,
+  onReread,
 }: {
   tab: PullTab;
   pull: PostPull;
   row: Row;
+  /** It's the last line under a review's card. */
+  last: boolean;
+  /** An event comes after it, which the rail runs on to. */
+  rail: boolean;
   now: number;
   /** Who the tab acts as: their comments have Edit and Delete. */
   login: string | undefined;
@@ -813,6 +861,8 @@ function RowOf({
   onFocus: (event: MouseEvent<HTMLElement>) => void;
   /** Shows the row's hidden comment, focus going back to the list as its button goes. */
   onReveal: () => void;
+  /** "Try again" was pressed, on a review whose threads couldn't be read. */
+  onReread: () => void;
 }) {
   const tab = pullTab.id;
   const attributes = { item: row.key, 'data-key': row.key, onClick: onFocus };
@@ -910,8 +960,33 @@ function RowOf({
               />
             )
           }
-          comments={{ count: row.comments }}
-          onShowInDiff={() => showReviewInDiff(tab, row, 'go')}
+          under={row.threads === 'under'}
+          railEnds={row.threads === 'under' && !rail}
+          unread={
+            row.threads === 'unread'
+              ? {
+                  count: row.comments,
+                  onRetry: onReread,
+                }
+              : undefined
+          }
+          menu
+        />
+      );
+    case 'thread':
+      return (
+        <TimelineThread {...attributes} thread={wordsOf(row.line)} last={last} rail={rail} menu />
+      );
+    case 'moreThreads':
+      return (
+        <TimelineMoreThreads
+          {...attributes}
+          count={row.count}
+          unresolved={row.unresolved}
+          open={row.open}
+          command={{ command: 'timeline.expand', target: { kind: 'row', row: row.key } }}
+          last={last}
+          rail={rail}
           menu
         />
       );
