@@ -1,19 +1,21 @@
 // The stacks pull requests' tabs show, as main follows them: for each repository a tab is in, the
 // stacks among its open pull requests, worked out again when its account's poller lists them anew,
-// reads its rulesets, or reads the merged pull requests below layers GitHub moved; each tab's stack
-// in it, and where its layer's diff starts; the runs of layers one diff shows; and the state of the
-// layers of the stack on screen, which only its tab reads, and which of the repository's pull
-// requests have an overview, read once for the repository. A tab whose layer merged or closed, or
-// sat on one that did, also reads what GitHub keeps of its stack, which is kept for the stack's other
-// layers. Each repository's stacks are offered to the features that merge, with how fresh and whole
-// their list is. Nothing here calls Electron.
+// reads its rulesets, or reads the merged pull requests below layers GitHub moved or that a tab's
+// layer sat on; each tab's stack in it, and where its layer's diff starts; the runs of layers one
+// diff shows; and the state of the layers of the stack on screen, which only its tab reads, and
+// which of the repository's pull requests have an overview, read once for the repository. A tab
+// whose layer merged or closed, or sat on one that did, also reads what GitHub keeps of its stack,
+// which is kept for the stack's other layers. Each repository's stacks are offered to the features
+// that merge, with how fresh and whole their list is. Nothing here calls Electron.
 
 import {
+  mergedPullRequests,
   openPullRequest,
   overviewRefNumbers,
   PUSH_HISTORY,
   STACK_LAYERS,
   type Cached,
+  type MergedPullRequest,
   type OpenPullRequestList,
   type OverviewRefNumbers,
   type Poller,
@@ -45,12 +47,13 @@ import {
 } from '@lo/stacks';
 
 import type { PullState } from '../../tab/contract.ts';
+import type { PullTabInfo } from '../../tab/service.ts';
 import type { Offer, StackState, StackView } from '../contract.ts';
 import type { Forest as SharedForest } from '../service.ts';
 import type { Found } from './conversion.ts';
 import type { Dismissible } from './dismissed.ts';
 import { runOf, type Run } from './runs.ts';
-import { planStart, type StartForest } from './starts.ts';
+import { branchBelow, planStart } from './starts.ts';
 import { viewOf, type Landed, type Shown, type ViewInput } from './view.ts';
 import { calloutText, reasonsText, type CalloutKind } from './words.ts';
 
@@ -77,6 +80,10 @@ export interface FinderTab {
   readonly drawn: boolean;
   /** Whether its local copy couldn't get `compareFrom`, so its diff starts at its base branch. */
   readonly missing: boolean;
+  /** How its diff's start stands while it's where Lo saved it was. */
+  readonly start?: PullTabInfo['start'];
+  /** The head branch of the layer below it, as far as where its diff starts says. */
+  readonly below?: string | undefined;
   /**
    * Whether it's a run of layers shown as one diff, of its top layer: it starts where the run was
    * made to, so nothing sets or offers it a start.
@@ -100,6 +107,7 @@ export type FinderPoller = Pick<
   | 'forgetStackLayers'
   | 'forgetRead'
   | 'listSchedule'
+  | 'listAgain'
   | 'onChange'
 >;
 
@@ -110,6 +118,23 @@ export type FinderPoller = Pick<
  * pull request's check says when it's out of date.
  */
 export const OVERVIEW_REFS: ReadKind<OverviewRefNumbers> = { name: 'OverviewRefs', watched: [] };
+
+/** The merged pull requests from `branch`, which a layer sat on. */
+interface MergedBelow {
+  readonly branch: string;
+  readonly merged: MergedPullRequest[];
+}
+
+/**
+ * The pull requests merged from the branch a layer sat on, looked up once the repository's open pull
+ * requests, which come with only the last few merged, no longer say what came of it. Ones that
+ * merged change no more, so they're read once.
+ */
+export const MERGED_BELOW: ReadKind<MergedBelow> = {
+  name: 'MergedBelow',
+  watched: [],
+  settled: ({ merged }) => merged.length > 0,
+};
 
 /**
  * How long a read of a repository's overviews serves every layer shown, as the poller's 5-minute
@@ -124,9 +149,10 @@ export interface FinderOptions {
   publish(state: StackState): void;
   /**
    * Has tab `id`'s diff start from `commit`, or its base branch for nothing, and start again: before
-   * it's drawn, or when the reader asks.
+   * it's drawn, or when the reader asks. `below` is the head branch of the layer below, whose changes
+   * the commit leaves out.
    */
-  compareFrom(id: string, commit: string | undefined): void;
+  compareFrom(id: string, commit: string | undefined, below: string | undefined): void;
   /**
    * Whether `notice` is offered for pull requests `numbers` of a repository (by `RepoRef.key`):
    * not once it's dismissed for one of them, or turned off. Always, without this. Say
@@ -163,8 +189,19 @@ interface Followed {
   seen: boolean;
   /** The start it set last, which names the layer the diff was compared with. */
   start: LayerStart | undefined;
+  /** When GitHub said what it last had the open pull requests listed again for. */
+  listedFor: number | undefined;
+  /** The branch it last looked up the pull requests merged from, and the poller it asked. */
+  looked: { readonly poller: FinderPoller; readonly branch: string } | undefined;
   /** The start its banner offers, if any, and the start the stack says it is. */
-  offered: { readonly offer: Offer; readonly start: LayerStart | undefined } | undefined;
+  offered:
+    | {
+        readonly offer: Offer;
+        readonly start: LayerStart | undefined;
+        /** The head branch of the layer below, whose changes that start leaves out. */
+        readonly below: string | undefined;
+      }
+    | undefined;
   /** Which offer its stack's tree makes, or will once its layers are read, dismissed or not. */
   callout: CalloutKind | undefined;
   /**
@@ -217,7 +254,7 @@ interface Records {
 interface Forest {
   readonly list: OpenPullRequestList;
   readonly rules: TrunkRuleList;
-  readonly more: readonly StackLayerList[];
+  readonly more: readonly Pick<StackLayerList, 'merged'>[];
   readonly stacks: Stacks;
   /** The pull requests they were found among, as `@lo/stacks` takes them. */
   readonly prs: readonly PullRequest[];
@@ -287,6 +324,8 @@ export class StackFinder {
           recorded: { poller: undefined, looked: false, changed: '' },
           seen: false,
           start: undefined,
+          listedFor: undefined,
+          looked: undefined,
           offered: undefined,
           callout: undefined,
           carried: undefined,
@@ -338,7 +377,8 @@ export class StackFinder {
     followed.offered = undefined;
     followed.start = commit === null ? undefined : offered.start;
     // The tab changes, and the stacks are worked out again.
-    this.#options.compareFrom(id, commit ?? undefined);
+    const below = commit === null ? undefined : offered.below;
+    this.#options.compareFrom(id, commit ?? undefined, below);
     return true;
   }
 
@@ -481,6 +521,9 @@ export class StackFinder {
       if (followed.overviews && sameLogin(followed.overviews.login, login)) {
         followed.overviews = undefined;
       }
+      if (followed.looked && sameLogin(followed.looked.poller.login, login)) {
+        followed.looked = undefined;
+      }
     }
     this.#refresh();
   }
@@ -572,7 +615,7 @@ export class StackFinder {
     const overviewsOn = this.#overviewsOn();
     const used = new Set<string>();
     const pollers = new Map<Followed, FinderPoller | undefined>();
-    const starts: [string, string | undefined][] = [];
+    const starts: [id: string, commit: string | undefined, below: string | undefined][] = [];
     for (const followed of this.#followed.values()) {
       const { tab } = followed;
       const poller = tab.login === undefined ? undefined : this.#poller(tab.login);
@@ -621,14 +664,27 @@ export class StackFinder {
       if (tab.onScreen && out.view.kind === 'stack') followed.seen = true;
       // A run of layers starts where its bottom layer does, as it was made: nothing is set or
       // offered.
+      const looked =
+        tab.below !== undefined &&
+        poller?.cachedRead(tab.pull, MERGED_BELOW)?.value.branch === tab.below;
       const plan = tab.run
         ? undefined
-        : planStart({ ...tab, number: tab.pull.number }, forest, followed.start);
+        : planStart(
+            { ...tab, number: tab.pull.number, looked },
+            forest && listed && { ...forest, listedAt: listed.fetchedAt },
+            followed.start,
+          );
+      if (plan?.stale && tab.start?.kind === 'again' && followed.listedFor !== tab.start.at) {
+        followed.listedFor = tab.start.at;
+        poller?.listAgain(repo);
+      }
+      if (plan?.look && poller) this.#lookBelow(followed, poller);
+      const below = branchBelow(plan?.start, forest?.prs ?? []);
       if (plan?.set !== undefined) {
         followed.start = plan.set === null ? undefined : plan.start;
-        starts.push([tab.id, plan.set ?? undefined]);
+        starts.push([tab.id, plan.set ?? undefined, below ?? tab.below]);
       }
-      followed.offered = plan?.offer && { offer: plan.offer, start: plan.start };
+      followed.offered = plan?.offer && { offer: plan.offer, start: plan.start, below };
       const view =
         plan?.note && out.view.kind === 'stack'
           ? { ...out.view, notes: [...out.view.notes, plan.note] }
@@ -666,7 +722,36 @@ export class StackFinder {
     for (const kept of [this.#forests, this.#overviews, this.#overviewsAsked, this.#records]) {
       for (const key of kept.keys()) if (!used.has(key)) kept.delete(key);
     }
-    for (const [id, commit] of starts) this.#options.compareFrom(id, commit);
+    for (const [id, commit, below] of starts) this.#options.compareFrom(id, commit, below);
+  }
+
+  /**
+   * Has tab `followed`'s poller look up the pull requests merged from the branch its layer sat on,
+   * while it's on screen: a layer that waits off screen asks as it comes back. A lookup that fails
+   * is tried again after a wait, as every read is.
+   */
+  #lookBelow(followed: Followed, poller: FinderPoller): void {
+    const { pull, below: branch, onScreen } = followed.tab;
+    if (branch === undefined || !onScreen) return;
+    if (followed.looked?.poller === poller && followed.looked.branch === branch) return;
+    followed.looked = { poller, branch };
+    poller
+      .readCached(
+        pull,
+        MERGED_BELOW,
+        async (client) => ({
+          branch,
+          merged: await mergedPullRequests(client, pull.repo, [branch]),
+        }),
+        'next',
+      )
+      .then((known) => {
+        // What's kept is of a layer it sat on before.
+        if (known && known.value.branch !== branch) poller.readAfresh(pull, MERGED_BELOW);
+      })
+      .catch((error: unknown) => {
+        this.#options.log(`looking up what merged from ${branch}: ${String(error)}`);
+      });
   }
 
   /**
@@ -772,6 +857,11 @@ export class StackFinder {
   #forget(followed: Followed): void {
     this.#forgetLayers(followed);
     this.#forgetOverviews(followed);
+    const looked = followed.looked?.poller;
+    followed.looked = undefined;
+    if (looked && !this.#reads(followed.tab.pull, (each) => each.looked?.poller === looked)) {
+      looked.forgetRead(followed.tab.pull, MERGED_BELOW);
+    }
     const { poller } = followed.recorded;
     followed.recorded.poller = undefined;
     followed.recorded.changed = '';
@@ -1006,18 +1096,22 @@ export class StackFinder {
 
   /**
    * `repo`'s stacks as `poller` lists its pull requests, with the merged ones below the layers
-   * GitHub moved that its tabs' reads of their layers found: worked out again only when any of them
-   * changes, and nothing until its rulesets have been read once.
+   * GitHub moved that its tabs' reads of their layers found, and those below its tabs' layers that
+   * the list no longer has: worked out again only when any of them changes, and nothing until its
+   * rulesets have been read once.
    */
-  #forest(poller: FinderPoller, repo: RepoRef): (StartForest & Forest) | undefined {
+  #forest(poller: FinderPoller, repo: RepoRef): Forest | undefined {
     const list = poller.openPullRequests(repo)?.value;
     const rules = poller.trunkRules(repo)?.value;
     if (!list || !rules) return undefined;
-    const more: StackLayerList[] = [];
+    const more: Pick<StackLayerList, 'merged'>[] = [];
     for (const { tab } of this.#followed.values()) {
       if (!sameLogin(poller.login, tab.login) || !tab.pull.repo.equals(repo)) continue;
-      const read = poller.cachedRead(tab.pull, STACK_LAYERS)?.value;
-      if (read && !more.includes(read)) more.push(read);
+      const reads = [
+        poller.cachedRead(tab.pull, STACK_LAYERS)?.value,
+        poller.cachedRead(tab.pull, MERGED_BELOW)?.value,
+      ];
+      for (const read of reads) if (read && !more.includes(read)) more.push(read);
     }
     const key = forestKey(poller, repo);
     const kept = this.#forests.get(key);

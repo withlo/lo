@@ -127,6 +127,16 @@ export const diffState = z.strictObject({
 export type DiffState = z.output<typeof diffState>;
 
 /**
+ * Which list of a diff's files a file's place is in: the one of the head `at`, of `comparison`,
+ * compared with `compareFrom`, whose changes start from `start`, with `since`'s files from where
+ * they left off, from `from`, each as {@link diffState} says it.
+ */
+export const listed = diffState
+  .pick({ comparison: true, compareFrom: true, start: true, since: true })
+  .extend({ at: oid, from: source });
+export type Listed = z.output<typeof listed>;
+
+/**
  * A file's texts, as `diff.texts` replies: both sides from the local copy, `null` for a side it
  * isn't on; GitHub's patch of it; or why it can't be had: `why` as it was said, and `reason`, the
  * cause in the window's words, where it's known, or `tooLarge`, the limit a side is over, which the
@@ -175,20 +185,14 @@ export const contract = defineContract('diff', {
     /** What main has of a pull request's tab's diff now, which `state` then keeps up to date. */
     versions: { input: z.strictObject({ id: tabId }), reply: reply<DiffState | undefined>() },
     /**
-     * The texts of files of the diff at `at`, of `comparison`, compared with `compareFrom`, with
-     * `since`'s files from where they left off, from `from`, by their places in its list, in the
-     * order asked: both sides from the local copy, downloading those it lacks first, or GitHub's
-     * patches. Fails as `moved` once the diff is of another head, comparison, start, set of such
-     * files or source.
+     * The texts of files of the diff, by their places in one list of its files, in the order asked:
+     * both sides from the local copy, downloading those it lacks first, or GitHub's patches. Fails
+     * as `moved` once the diff has another list: of another head, comparison, start, set of files
+     * from where they left off, or source.
      */
     texts: {
-      input: z.strictObject({
+      input: listed.extend({
         id: tabId,
-        at: oid,
-        comparison: comparisonKey.nullable(),
-        compareFrom: oid.nullable(),
-        since: sinceKey.nullable(),
-        from: source,
         files: z.array(z.number().int().nonnegative()).min(1).max(TEXTS_LIMIT),
       }),
       reply: reply<FileText[]>(),

@@ -62,6 +62,13 @@ export interface DraftMove {
   readonly to: ThreadPlaceRow;
 }
 
+/** A draft of `account`'s that goes from a place to another. */
+export interface AccountMove {
+  readonly account: string;
+  readonly from: DraftPlaceRow;
+  readonly to: DraftPlaceRow;
+}
+
 function integer(value: unknown): number {
   return typeof value === 'bigint' ? Number(value) : typeof value === 'number' ? value : 0;
 }
@@ -117,6 +124,24 @@ function readHome(json: unknown): DraftHomeRow | null {
 }
 
 const oldSide = z.strictObject({ at: z.string().nullable(), base: z.string().nullable() });
+
+/**
+ * `home`, of a draft now at `on`, on its revision's old side as `old` numbers it: the same lines of
+ * its block, where the block shows that revision.
+ */
+function homeOn(home: DraftHomeRow | null, on: ThreadPlaceRow, old: OldSide): DraftHomeRow | null {
+  const { lines } = on;
+  if (home?.at.side !== 'old' || home.commit !== lower(on.commit)) return home;
+  if (lines?.end.side !== 'LEFT' || lines.start?.side === 'RIGHT') return home;
+  const { why, head, start, ...rest } = home;
+  const from = old.at ?? start;
+  const at = {
+    side: 'old',
+    from: (lines.start ?? lines.end).number,
+    to: lines.end.number,
+  } as const;
+  return { ...rest, at, ...(from === undefined ? {} : { start: from }), why, head };
+}
 
 /** What a draft's old side was numbered in, as the database keeps it, or none it can read. */
 function readOldSide(json: unknown): OldSide | null {
@@ -322,9 +347,10 @@ export class DraftStore {
 
   /**
    * The drafts at `moves`' places are on the same lines at the places those say, as `old` numbers
-   * them, where view `view` shows them now. Where there's another, or was one before these moved,
-   * which the window may be yet to hear of, it's another comment there. One sent with its answer lost
-   * stays as it was. Returns the moves made, but those that leave a draft where it is.
+   * them, and on their code block's, where view `view` shows them now. Where there's another, or was
+   * one before these moved, which the window may be yet to hear of, it's another comment there. One
+   * sent with its answer lost stays as it was. Returns the moves made, but those that leave a draft
+   * where it is.
    */
   renumber(
     account: string,
@@ -338,8 +364,9 @@ export class DraftStore {
     for (const { from, to: lines } of moves) {
       const kept = this.get(account, pull, from);
       if (!kept || kept.sent !== null) continue;
+      const home = homeOn(kept.home, lines, old);
       if (placeJson(from) === placeJson(lines)) {
-        this.#put(account, pull, placeJson(from), { ...kept, old });
+        this.#put(account, pull, placeJson(from), { ...kept, home, old });
         continue;
       }
       let to = lines;
@@ -348,8 +375,47 @@ export class DraftStore {
       this.writes(account, pull, from, view);
       this.writes(account, pull, to, view);
       this.take(account, pull, from);
-      this.#put(account, pull, placeJson(to), { ...kept, place: to, old });
+      this.#put(account, pull, placeJson(to), { ...kept, place: to, home, old });
       moved.push({ from, to });
+    }
+    return moved;
+  }
+
+  /**
+   * GitHub names the repository of pull request `from` anew, `to` its pull request by that: every
+   * account's drafts on it, the summary's too, are kept by the new name, but those `stays` says are
+   * on their way, and any where the new name has one at the same place, which goes after it where a
+   * place takes several. View `view`, which showed them, writes them from here on. Returns those that
+   * went after another, for what's typed on to go with them.
+   */
+  renamed(
+    from: PullRef,
+    to: PullRef,
+    view: string,
+    stays: (account: string, kept: Kept<StoredPlace>) => boolean,
+  ): AccountMove[] {
+    const moved: AccountMove[] = [];
+    for (const { account, pull } of this.#named.values()) {
+      if (pull.key !== from.key) continue;
+      for (const kept of this.#kept.get(keyOf(account, from))?.values() ?? []) {
+        if (stays(account, kept)) continue;
+        const taken = (place: StoredPlace) => this.get(account, to, place);
+        let { place } = kept;
+        // The same text there is this draft, kept by both names.
+        if (taken(place)?.text !== kept.text) {
+          if (place.kind !== 'summary' && place.kind !== 'edit') {
+            const was = place;
+            let now = place;
+            for (let nth = 1; taken(now); nth++) now = { ...was, nth };
+            if (now !== was) moved.push({ account, from: was, to: now });
+            place = now;
+          }
+          if (taken(place)) continue;
+          this.#put(account, to, placeJson(place), { ...kept, place });
+          this.writes(account, to, place, view);
+        }
+        this.take(account, from, kept.place);
+      }
     }
     return moved;
   }

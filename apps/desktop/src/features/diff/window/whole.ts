@@ -13,7 +13,7 @@ import type { FileView } from '@lo/ui/code';
 import { IpcError } from '../../../ipc/contract.ts';
 import { tabState } from '../../tab/window/shared.ts';
 import { fileKey, type TreePath } from '../../tree/contract.ts';
-import type { FileVersions, Version, WholeText } from '../contract.ts';
+import type { DiffState, FileVersions, Version, WholeText } from '../contract.ts';
 import { diffJobs, main } from './main.ts';
 
 /** The whole-file view's id among a pull request's tab's middle views. */
@@ -71,7 +71,7 @@ export interface Read {
   readonly version: Version;
   /** The head on screen it's read at. */
   readonly at: string;
-  /** The commit a stack's layer's diff starts from, which its base side is read at, if any. */
+  /** Where it's read from, as {@link wholeFrom} says. */
   readonly from: string | null;
   /** Whether it was asked for past the size Lo loads at once. */
   readonly large: boolean;
@@ -151,6 +151,18 @@ export function pathIn(
 ): TreePath {
   if (change === undefined) return inTree();
   return version === 'old' ? (change.previous ?? change.path) : change.path;
+}
+
+/**
+ * Where the diff main last said starts, for reading `version` of a file whole: the base's is read
+ * from the commit the diff's changes start from, once the local copy has worked that out.
+ */
+export function wholeFrom(
+  state: Pick<DiffState, 'compareFrom' | 'start'> | undefined,
+  version: Version | undefined,
+): string | null {
+  const compareFrom = state?.compareFrom ?? null;
+  return version === 'old' ? (state?.start ?? compareFrom) : compareFrom;
 }
 
 /** Whether `read` is of `file` at the head `at`, from the start `from`. */

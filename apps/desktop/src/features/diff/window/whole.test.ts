@@ -14,6 +14,7 @@ import {
   readWhole,
   tooLargeReason,
   versionOf,
+  wholeFrom,
   type WholeWork,
 } from './whole.ts';
 
@@ -154,6 +155,20 @@ describe('a file read whole', () => {
     expect(readOf(undefined, { key: 'a.ts', version: 'old' }, HEAD, null)).toBe(false);
     // A stack's layer compared with the layer below has another base side.
     expect(readOf(read, { key: 'a.ts', version: 'old' }, HEAD, 'c'.repeat(40))).toBe(false);
+  });
+});
+
+describe('where a file shown whole is read from', () => {
+  const [layer, start] = ['c'.repeat(40), 'd'.repeat(40)];
+
+  it('is where the diff’s changes start for the base’s version, once that’s known', () => {
+    expect(wholeFrom({ compareFrom: null, start: null }, 'old')).toBe(null);
+    expect(wholeFrom({ compareFrom: null, start }, 'old')).toBe(start);
+    expect(wholeFrom({ compareFrom: layer, start }, 'old')).toBe(start);
+    // The head's version is the same wherever the changes start.
+    expect(wholeFrom({ compareFrom: null, start }, 'new')).toBe(null);
+    expect(wholeFrom({ compareFrom: layer, start }, 'new')).toBe(layer);
+    expect(wholeFrom(undefined, 'old')).toBe(null);
   });
 });
 
