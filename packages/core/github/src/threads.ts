@@ -242,10 +242,10 @@ async function pagesFrom(
       .filter((_, index) => (index + 1) % THREADS_AT_ONCE === 0)
       .map((edge) => {
         if (!edge) throw inconsistent('a review thread had no cursor');
-        return ask(edge.cursor);
+        return edge.cursor;
       });
     const rest = next === undefined ? [] : pagesFrom(client, pull, next, pages);
-    const [here, further] = await Promise.all([Promise.all(starts), rest]);
+    const [here, further] = await Promise.all([Promise.all(starts.map(ask)), rest]);
     return [...here, ...further];
   };
   const [first, more] = await Promise.all([ask(after), others()]);
