@@ -250,7 +250,7 @@ async function pressed(view: string, { had = [], alike, out = [] }: Beside = {})
     onScreen: () => view,
     compared: () => null,
     publishThreads(each) {
-      hearThreads(structuredClone(each), () => undefined);
+      hearThreads(structuredClone(each));
       drawn.add(now());
     },
     publishReview(each) {

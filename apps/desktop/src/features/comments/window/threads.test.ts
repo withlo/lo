@@ -13,6 +13,7 @@ import type {
 import { excerptOf } from './excerpts.ts';
 import { type Going, SENT_KEPT, sentId } from './outbox.ts';
 import {
+  catchUp,
   drawThreadsWith,
   hearThreads,
   held,
@@ -25,6 +26,7 @@ import {
   takeReview,
   takeThreads,
   threadOfReview,
+  whenThreadsCome,
 } from './threads.ts';
 
 /** The reads of openings the background process was asked for, to answer when a test says. */
@@ -278,12 +280,21 @@ function counted(id: string): number {
 }
 
 describe('the threads main sends as they change', () => {
+  /** The views what follows new threads ran for, each time it did. */
+  let came: string[] = [];
+
+  beforeEach(() => {
+    came = [];
+    whenThreadsCome((id) => came.push(id));
+  });
+
   it('are put together with those it names, which stay the rows they were', () => {
     const id = fresh();
     const [first, second] = [thread('T1', 'First'), thread('T2', 'Second')];
-    expect(hearThreads(sending(id, 1, null, [first, second]), vi.fn<() => void>())).toBe(true);
+    hearThreads(sending(id, 1, null, [first, second]));
     const third = thread('T3', 'Third');
-    expect(hearThreads(sending(id, 4, 1, [third, 'T1']), vi.fn<() => void>())).toBe(true);
+    hearThreads(sending(id, 4, 1, [third, 'T1']));
+    expect(came).toEqual([id, id]);
     const rows = held.get(id).threads?.threads;
     expect(rows).toHaveLength(2);
     expect(rows?.[0]).toBe(third);
@@ -295,25 +306,38 @@ describe('the threads main sends as they change', () => {
     const id = fresh();
     const answer = Promise.withResolvers<{ threads: ThreadsView; turn: number }>();
     answers.push(answer.promise);
-    const came = vi.fn<() => void>();
     // Main sent the first before the window was there.
-    expect(hearThreads(sending(id, 2, 1, ['T1']), came)).toBe(false);
+    hearThreads(sending(id, 2, 1, ['T1']));
     expect(held.get(id).threads).toBeUndefined();
     // It answered as of that one, and has sent another since.
-    expect(hearThreads(sending(id, 3, 2, ['T1', thread('T2', 'Second')]), came)).toBe(false);
-    expect(asked).toBe(1);
+    hearThreads(sending(id, 3, 2, ['T1', thread('T2', 'Second')]));
+    expect([asked, came]).toEqual([1, []]);
     const latest = view(id, [thread('T1', 'First'), thread('T2', 'Second')]);
     answers.push(Promise.resolve({ threads: latest, turn: 3 }));
     answer.resolve({ threads: view(id, [thread('T1', 'First')]), turn: 2 });
     await due();
-    expect(asked).toBe(2);
-    expect(came).toHaveBeenCalledTimes(2);
+    expect([asked, came]).toEqual([2, [id, id]]);
     expect(held.get(id).threads).toBe(latest);
     // One that comes after what main answered since says nothing new.
-    expect(hearThreads(sending(id, 3, 2, ['T1']), came)).toBe(false);
+    hearThreads(sending(id, 3, 2, ['T1']));
     expect(held.get(id).threads).toBe(latest);
-    expect(hearThreads(sending(id, 4, 3, ['T2']), came)).toBe(true);
+    hearThreads(sending(id, 4, 3, ['T2']));
     expect(shown(id)).toEqual(['T2']);
+    expect(came).toEqual([id, id, id]);
+  });
+
+  it('are followed by the same where one was missed while the window was asking already', async () => {
+    const id = fresh();
+    const answer = Promise.withResolvers<{ threads: ThreadsView; turn: number }>();
+    answers.push(answer.promise);
+    // As the diff asks, drawn before main said anything of them.
+    catchUp(id);
+    hearThreads(sending(id, 2, 1, ['T1']));
+    expect([asked, came]).toEqual([1, []]);
+    answer.resolve({ threads: view(id, [thread('T1', 'First')]), turn: 2 });
+    await due();
+    expect([asked, came]).toEqual([1, [id]]);
+    expect(shown(id)).toEqual(['T1']);
   });
 });
 

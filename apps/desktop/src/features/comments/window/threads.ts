@@ -170,24 +170,36 @@ function layOver(view: string): boolean {
   return changed;
 }
 
+/** What follows main's threads of a view as they change: given by the window feature. */
+let afterThreads: (view: string) => void = () => {};
+
+/** Takes `given` as what follows main's threads of a view as they change, however they came. */
+export function whenThreadsCome(given: (view: string) => void): void {
+  afterThreads = given;
+}
+
+/** Takes a view's threads as main's sending `turn` said them, and does what follows. */
+function takeSending(view: ThreadsView, turn: number): void {
+  turns.set(view.id, turn);
+  if (takeThreads(view)) afterThreads(view.id);
+}
+
 /**
- * Hears `sent`, a sending of a view's threads. Says whether it changed what was held. One that goes
- * on from a sending the window doesn't have changes nothing: main is asked for them all, and `then`
- * is called once it has them.
+ * Hears `sent`, a sending of a view's threads. One that goes on from a sending the window doesn't
+ * have changes nothing: main is asked for them all.
  */
-export function hearThreads(sent: ThreadsSent, then: () => void): boolean {
+export function hearThreads(sent: ThreadsSent): void {
   const { id, turn } = sent;
   const last = turns.get(id);
   // Main has answered with what came after it.
-  if (turn <= last) return false;
+  if (turn <= last) return;
   const view = viewOf(sent, { turn: last, threads: rowsSaid(id) });
-  if (view === undefined) {
-    missed.set(id, turn);
-    catchUp(id, then);
-    return false;
+  if (view !== undefined) {
+    takeSending(view, turn);
+    return;
   }
-  turns.set(id, turn);
-  return takeThreads(view);
+  missed.set(id, turn);
+  catchUp(id);
 }
 
 /** Takes the threads main sent. Says whether they changed what was held. */
@@ -285,9 +297,9 @@ const asked = new Set<string>();
 
 /**
  * Asks main for a view's threads and pending review, for a view the window wants before main said
- * anything of it, or of which it missed a sending, and calls `then` if main had newer threads.
+ * anything of it, or of which it missed a sending.
  */
-export function catchUp(view: string, then: () => void): void {
+export function catchUp(view: string): void {
   if (asked.has(view)) return;
   asked.add(view);
   main()
@@ -296,13 +308,9 @@ export function catchUp(view: string, then: () => void): void {
       asked.delete(view);
       if (review && said.get(view).review === undefined) takeReview(review);
       if (threads === undefined || turn === undefined) return;
-      if (turn > turns.get(view)) {
-        turns.set(view, turn);
-        takeThreads(threads);
-        then();
-      }
+      if (turn > turns.get(view)) takeSending(threads, turn);
       // Another came as main answered, and went on from what it hadn't said.
-      if (missed.get(view) > turns.get(view)) catchUp(view, then);
+      if (missed.get(view) > turns.get(view)) catchUp(view);
     })
     .catch((error: unknown) => {
       asked.delete(view);
