@@ -10,9 +10,9 @@
 // again when the process restarts, is busy or doesn't answer; its images and videos load through
 // main, as the view's account, and links open through main.
 
-import { mayHoldHtml } from '@lo/markdown';
+import { mayHoldHtml, type Plain } from '@lo/markdown';
 import { Skeleton, Swap } from '@lo/ui';
-import { Markdown, type Followed } from '@lo/ui/markdown';
+import { Markdown, type Followed, type MarkdownExtension } from '@lo/ui/markdown';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { IpcError } from '../../../ipc/contract.ts';
@@ -24,6 +24,7 @@ import { HTML_LIMIT, type Rendered } from '../jobs.ts';
 import type { PostRef } from './bodies.ts';
 import { watchNear } from './near.ts';
 import { isGoing } from './outbox.ts';
+import { SourceLink } from './SourceLink.tsx';
 import {
   bodies,
   type Drawn,
@@ -95,6 +96,18 @@ function follow(target: Followed) {
 }
 
 /**
+ * How a post on view `view` draws the name over code it shows in place of a permalink to it: a link
+ * to its lines in the view's diff, where that has them.
+ */
+const inView = (view: string): MarkdownExtension<Plain> => ({
+  source: (from, link) => (
+    <SourceLink view={view} from={from}>
+      {link}
+    </SourceLink>
+  ),
+});
+
+/**
  * How a tree's job can fail and still work when tried again: the background process restarted, was
  * busy, or didn't answer.
  */
@@ -147,6 +160,7 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
   const [made, setMade] = useState(() => keptFor(view, post, text));
   const [near, setNear] = useState(false);
   const media = useServedMedia(view, useLogin(view));
+  const extension = useMemo(() => inView(view), [view]);
   // What it couldn't make a tree of: from its HTML, it's made from its Markdown instead.
   const [failed, setFailed] = useState<Failed>({});
   const htmlFailed = failed.html?.html === html && failed.html?.markdown === text;
@@ -248,6 +262,7 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
           <Markdown
             tree={shown.tree}
             onFollow={follow}
+            extension={extension}
             {...media}
             replaced={replaced}
             className="lo-prose lo-prose--comment read-comment"

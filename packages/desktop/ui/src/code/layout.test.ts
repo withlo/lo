@@ -22,7 +22,7 @@ describe('Layout', () => {
       { path: 'next', old: ['1'], new: ['1'] },
     ]);
 
-    layout.setCount('old', 0, 5000);
+    layout.setCounts([{ file: 0, old: 5000, new: 0 }]);
 
     expect(layout.files[1]!.old).toEqual({ header: 5002, count: 1 });
     expect(layout.files[1]!.new).toEqual({ header: 2, count: 1 });

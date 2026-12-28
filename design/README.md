@@ -198,8 +198,8 @@ mark isn't an icon.
 - A control whose face doesn't say what it is, such as an icon button, names itself and its key in a
   tooltip: `hint` and `hintKeys` on `Button`, or `Tooltip` around anything else. A tooltip shows
   after 500 ms, or at once when another was just showing (one `TooltipGroup` goes around the window,
-  in `Window.tsx`). It never carries an error, a state or anything that's the only place to learn
-  something, but where a link goes (see [Comments](#comments)) and exactly when "3 d ago" was
+  in `window/root.tsx`). It never carries an error, a state or anything that's the only place to
+  learn something, but where a link goes (see [Comments](#comments)) and exactly when "3 d ago" was
   (`Time`). Focus shows one only where a key moved it there, as `Tab` does: a control that Lo gave
   focus, as a trigger has it when its popover closes, shows its hint under the pointer alone.
 - **A tooltip says more than its control.** A control whose words are all its tooltip would say,
@@ -331,7 +331,8 @@ where the action's target is.
   (`data-shy-scope`, with `data-focused` as for a chip) or has focus in, and while its menu is open,
   coming and going in a Tint. `Tab` still stops at it, and shows it. A scope inside another shows
   its own only while it's shown itself: the card under the pointer shows its head's `⋯`, and not
-  every comment's.
+  every comment's. A tab in the strip and the PR header have none: what their menu does is in the
+  File menu too, or done by dragging the tab.
 - **A menu a key opens highlights its first action that can be done,** past the dimmed ones, so `⏎`
   runs it at once: `⏎` or Space on its `⋯` (`pressedByKey`), `Menu` or `⇧F10`. Of several to choose
   from, as accounts are, it's the first that can be chosen and isn't in use, else the one in use,
@@ -756,10 +757,12 @@ that floats.
   `<CopyStatus said={said} />` is the live region beside it.
 - **`CopyRoute`** gives everything inside it the window's way to copy. The window is refused every
   permission, so it can't use the browser's clipboard: it copies through main's `tab.copy`, and one
-  `CopyRoute` around the window (`Window.tsx`) says so. `Problem`'s Copy goes through it, and a
-  feature's `CopyButton` does too, with `const copy = useCopy()` and
+  `CopyRoute` around the window (`Shared`, in `window/root.tsx`) says so. `Problem`'s Copy goes
+  through it, and a feature's `CopyButton` does too, with `const copy = useCopy()` and
   `<CopyButton onCopy={() => copy(text)} />`. Without a `CopyRoute`, as in a test that draws a piece
-  alone, copying rejects and the button reads "Couldn’t copy".
+  alone, copying rejects and the button reads "Couldn’t copy". One React root shares nothing with
+  another, so a feature that draws in an element of a code view's makes its root with `rootIn`,
+  which puts the same around it.
 - **`Banner`** is a full-width message under the PR header about the whole tab. A banner reports a
   change to this pull request. Offers, set-up and standing states go on the control they belong to.
   It's one line: a `title`, an `action` and Dismiss. The tab shows one at a time, the most urgent
@@ -830,11 +833,14 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
 
 - One window, a tab per PR (a whole stack in one tab). Rows top to bottom: tab strip
   (`lo-tabbar-h`), PR header, banners, body, status bar (`lo-statusbar-h`).
-- A narrowing tab cuts its title short first, then drops its stack's count, then shortens its
-  repository's name, never past its first letter or half the tab. Its number stays whole, and so
-  does its mark, the state's ball or the spinner: where the number then wouldn't fit beside the
-  mark, the title's words go and the mark takes their room at the tab's end, under the close button
-  where that shows.
+- A PR's tab is its mark, the state's ball or the spinner, then its repository, number, stack's
+  count and title. As it narrows, the title is cut short first, then the repository's name, each to
+  a few letters; then the count goes, the number, and last the repository. So the narrowest tab
+  still says what the PR is about, and its tooltip the rest. Without a title yet, it keeps its
+  number.
+- The tabs' order is the reader's: only a drag or a move changes it. Those that don't fit fold into
+  "N more", whose rows have the tab's mark and words. The strip shows the tab on screen always: one
+  from further along is drawn in its last place, and keeps its own in the order.
 - Each thing the tab says has one place. A pull request it can't show is a `Problem` in place of the
   view, and nothing around it waits or acts: the header names the repo and number as text, with no
   places held, no merge status, review or revisions, and the view's controls, the panel toggles and
@@ -1225,6 +1231,21 @@ to GitHub's octicons: Note (`info`) in `lo-info`, Tip (`lightbulb`) in `lo-succe
 (`message-square-exclamation-point`) in `lo-important`, Warning (`triangle-exclamation-point`) in
 `lo-warning`, and Caution (`octagon-exclamation-point`) in `lo-danger`. The Markdown renderer draws
 them.
+
+**Code in a comment is colored as GitHub colors it,** in the `lo-syn-*` tokens. Only GitHub's
+rendering says the colors, so the code comes first, at its final size, and never waits for them:
+they come in place, and move nothing. A `diff` block's changed lines have the diff's tints, across
+the block, on the code's own ground, and what Git writes about them is in `lo-fg-muted`. Past 4,000
+lines of diffs in one comment, the rest are plain. Copy shows at a block's corner under the pointer
+and for focus in it, over the code, which keeps its room. Copy takes the code as it's written, so a
+character nobody sees shows in it as a mark, as in a name (`ShownText`). A permalink to code shows
+the code, as GitHub does: under a head with a link by its file's name, then its lines and commit,
+"lines 12–14 · 0123abc", and with its lines' numbers beside it. Where the name doesn't fit, its
+folders are cut, never the file's own, and the link's tooltip has the whole path. Where the diff has
+those lines, at the commit it's at, the link goes there, and its tooltip says so: "Shows lines 12–14
+of src/wrap.ts in the diff". Any other goes to GitHub. The head says only what the link's address
+does: no commit or line it doesn't name. The Markdown renderer draws them all (`Fence`), with the
+link an extension's `source` gives.
 
 **An image has its box from the first frame,** and the box doesn't change while it's on screen. It's
 the size the text gives, or else the one the image turned out the last time it was shown, which Lo

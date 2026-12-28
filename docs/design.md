@@ -633,6 +633,18 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   Inline both refuse, saying to widen the window first: the menu dims them and the palette leaves
   them out. As the sides change width, the first row under the file's header stays where it is, and
   the rows stay level.
+- **Drawn from its first files.** The diff shows once the files of its first screen are in: those
+  you come back to or asked for, or else the first. The rest show their headers, with "Reading
+  file…" under them, and fill in from where you are outward, while the comment box you're writing
+  in, or else what's at the top of the screen, stays where it is. A file that comes to show from
+  where you left off keeps its whole diff, and says so, until the lines from there are in. Moved
+  code found after it's drawn is labelled once it's off screen, or as you move.
+- **Going to what's on its way.** A jump to the next change, thread or note stops at the header of a
+  file still on its way, so it passes nothing you haven't seen. The same key there waits, and goes
+  on to the file's first, or its last going back, once the file is in. A jump to a line or a thread
+  in such a file goes on to it the same way. A search that has found nothing says how many files are
+  still to come, and goes to its first match as that comes. It says there are none only once every
+  file is in. Doing anything else, in the diff or beside it, drops the wait.
 - **Changes.** Changed words are highlighted within changed lines.
 - **Context.** Unchanged code is collapsed and expands in place: 20 lines at a time from the end you
   click, or the one the cursor is nearer, or all of it. The code at that end stays where it is on
@@ -1371,7 +1383,10 @@ leaving the merge queue, that GitHub records with it. Markdown is rendered, GIFs
 and videos load through the main process as the tab's account, so attachments in private repos show.
 Lo keeps how GitHub rendered each post, for the account that read it, so one you've seen looks that
 way at once the next time, and offline. A video plays in its place once you play it, and `⏎` shows
-it large. The PR's title, description, labels, reviewers and draft status are read-only in Lo.
+it large. Code has GitHub's colors, a `diff` block looks like one, each block has a Copy, and a
+permalink to code shows its lines, and goes to them in the diff where the diff is at its commit and
+has the file, or else to GitHub. The PR's title, description, labels, reviewers and draft status are
+read-only in Lo.
 
 It's the third middle view, after the overview and the diff. Lo reads it from GitHub when you first
 show it, before what it reads in the background, and keeps it current from then on. A long one shows
@@ -1792,11 +1807,17 @@ also in a right-click menu where one makes sense.
 
 One window, with a tab per PR. A whole stack lives in one tab. Opening a link to a PR that's already
 open switches to its tab, at that layer. Drag a tab along the strip to move it, or move the tab on
-screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`. The tabs come back in that order after a restart, each PR
-where you left it, layer by layer: the view on screen; the line at the top of the diff, or of a file
-shown whole, and your cursor's; your place in the overview and on the timeline; the sections you
-folded; and the revisions you compared. An overview you haven't read opens at its top, and a push
-you haven't seen shows what changed since you last looked. A run of layers isn't kept.
+screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`; nothing else changes their order. `⌘1` to `⌘8` show the
+tab at that place in the strip as it's drawn, past those it shows the one at that place in the
+order, and `⌘9` the last. A right-click on a tab, or on its PR's header, copies the PR's link or its
+branch's name, opens it on GitHub, and closes the tab, the others, or those of merged PRs. A stack's
+tab isn't one of those, as its other layers may be open.
+
+The tabs come back in their order after a restart, each PR where you left it, layer by layer: the
+view on screen; the line at the top of the diff, or of a file shown whole, and your cursor's; your
+place in the overview and on the timeline; the sections you folded; and the revisions you compared.
+An overview you haven't read opens at its top, and a push you haven't seen shows what changed since
+you last looked. A run of layers isn't kept.
 
 `⌘⇧T` opens the tab closed last again, where it was in the strip, at the layer it showed and where
 you were in it, or shows that layer in the tab whose stack has it, and then the one closed before

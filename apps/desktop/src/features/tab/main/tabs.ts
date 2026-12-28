@@ -146,18 +146,17 @@ export interface TabList {
    */
   setLayers(id: string, stack: Stack | undefined): void;
   /**
-   * Moves a tab to place `to`, from 0, counted without it, or to the end when `to` is past it, and
-   * says where it is now. Nothing for a tab that isn't open. `brought`, it's a tab from further
-   * along brought into the strip's last place, and the tab that was there folds back among those
-   * past it, before the first that opened after it, so they stay in the order they opened.
+   * Moves a tab to place `to` among `strip`, the tabs the strip shows, or among all of them without
+   * it, from 0, counted without the tab, or to the end when `to` is past it, and says where it is.
+   * The strip's last tab may be one from further along, shown there: it keeps its own place unless
+   * it's the one moved, or the one moved goes past it. Nothing for a tab that isn't there.
    */
-  move(id: string, to: number, brought?: boolean): Moved | undefined;
+  move(id: string, to: number, strip?: readonly string[]): Moved | undefined;
   /**
-   * Moves `id`, or the tab on screen, one place along the strip, but not past its ends, nor past
-   * the first `within` tabs, those the strip shows, and says where it is now. Nothing while only
-   * Recent is open.
+   * Moves `id`, or the tab on screen, one place along `strip`, as `move` does, but not past its
+   * ends, and says where it is now. Nothing while only Recent is open.
    */
-  step(id: string | undefined, by: 1 | -1, within?: number): Moved | undefined;
+  step(id: string | undefined, by: 1 | -1, strip?: readonly string[]): Moved | undefined;
   /**
    * Keeps what GitHub said of view `id`'s pull request, so the strip shows it while that layer is
    * on screen.
@@ -226,8 +225,6 @@ export function createTabs(options: TabListOptions): TabList {
   const log = options.log ?? ((message: string) => console.error(message));
   let state = load(database, log);
   const places = createTabPlaces(database);
-  /** When each tab opened, in turn: those read back in their order, then each as it opens. */
-  const opened = new Map(state.kept.map((tab, index) => [tab.id, index]));
   /** The tabs that were on screen before the one that is, the last first, while they're open. */
   let before: readonly string[] = [];
   /** What GitHub said of each view's pull request, by the view's id, while its tab is open. */
@@ -315,7 +312,6 @@ export function createTabs(options: TabListOptions): TabList {
 
   /** Adds `tab` at `place` in the strip, or at its end, and shows it, with `left` closed. */
   const add = (tab: Kept, place = state.kept.length, left = closed): string => {
-    opened.set(tab.id, Math.max(-1, ...opened.values()) + 1);
     commit({ kept: state.kept.toSpliced(place, 0, tab), active: tab.id }, left);
     return tab.id;
   };
@@ -459,21 +455,17 @@ export function createTabs(options: TabListOptions): TabList {
     return undefined;
   };
 
-  const moveTo = (id: string, to: number, brought = false): Moved | undefined => {
-    const from = state.kept.findIndex((tab) => tab.id === id);
-    const moved = state.kept[from];
-    if (!moved) return undefined;
-    const place = Math.min(to, state.kept.length - 1);
-    if (place !== from) {
-      const kept = state.kept.toSpliced(from, 1).toSpliced(place, 0, moved);
-      // Placed here, by main's order now, so a tab brought in by an order the window had before
-      // others opened still folds the tab that was there.
-      commit({
-        ...state,
-        kept: brought && from > place ? foldBack(kept, place + 1, opened) : kept,
-      });
-    }
-    return { id, place };
+  /** The tabs of `strip` that are open, or all of them without it. */
+  const openIn = (strip: readonly string[] | undefined): readonly string[] => {
+    const open = state.kept.map((tab) => tab.id);
+    return strip ? strip.filter((id) => open.includes(id)) : open;
+  };
+
+  const moveTo = (id: string, to: number, strip: readonly string[]): Moved | undefined => {
+    if (!strip.includes(id)) return undefined;
+    const kept = arranged(state.kept, strip, id, to);
+    if (kept.some((tab, index) => tab !== state.kept[index])) commit({ ...state, kept });
+    return { id, place: kept.findIndex((tab) => tab.id === id) };
   };
 
   return {
@@ -596,14 +588,12 @@ export function createTabs(options: TabListOptions): TabList {
       tell({ ...state, kept: state.kept.with(found.index, next) });
     },
 
-    move: (id, to, brought) => moveTo(tabOf(id), to, brought),
+    move: (id, to, strip) => moveTo(tabOf(id), to, openIn(strip)),
 
-    step(id, by, within = state.kept.length) {
+    step(id, by, strip) {
       const moving = id === undefined ? list().active : tabOf(id);
-      const from = state.kept.findIndex((tab) => tab.id === moving);
-      if (from < 0) return undefined;
-      const last = Math.max(from, within - 1);
-      return moveTo(moving, Math.min(Math.max(0, from + by), last));
+      const among = openIn(strip);
+      return moveTo(moving, Math.max(0, among.indexOf(moving) + by), among);
     },
 
     describe(id, { title, state: pullState }) {
@@ -756,20 +746,25 @@ function sameStack(a: Stack | undefined, b: Stack | undefined): boolean {
 }
 
 /**
- * `kept` with the tab at `from` moved on among those after it, before the first that opened after
- * it, by `opened`, or last.
+ * `kept` with tab `id` at place `to` among `strip`, the tabs the strip shows: those as they're then
+ * on screen, and after them the rest, as they were. Its last tab, when it's one from further along,
+ * stays where it is among `kept` while it's still last there. A tab already there moves nothing.
  */
-function foldBack(
+function arranged(
   kept: readonly Kept[],
-  from: number,
-  opened: ReadonlyMap<string, number>,
+  strip: readonly string[],
+  id: string,
+  to: number,
 ): readonly Kept[] {
-  const folding = kept[from];
-  if (!folding) return kept;
-  const when = (tab: Kept) => opened.get(tab.id) ?? Infinity;
-  const rest = kept.toSpliced(from, 1);
-  const later = rest.findIndex((tab, index) => index >= from && when(tab) > when(folding));
-  return rest.toSpliced(later === -1 ? rest.length : later, 0, folding);
+  if (strip.indexOf(id) === Math.min(to, strip.length - 1)) return kept;
+  const last = strip.at(-1);
+  const next = strip.filter((each) => each !== id).toSpliced(to, 0, id);
+  const stays = last !== id && next.at(-1) === last && kept[strip.length - 1]?.id !== last;
+  const front = stays ? next.slice(0, -1) : next;
+  return [
+    ...front.flatMap((each) => kept.find((tab) => tab.id === each) ?? []),
+    ...kept.filter((tab) => !front.includes(tab.id)),
+  ];
 }
 
 /** A kept tab as the strip shows it: without what main keeps for itself. */

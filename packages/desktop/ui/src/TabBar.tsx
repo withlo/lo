@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ComponentProps,
   type CSSProperties,
   type HTMLAttributes,
   type KeyboardEvent,
@@ -92,14 +93,11 @@ export interface TabBarProps {
   /** Opens a pull request. Without it, the `+` button does nothing. */
   onNew?: (() => void) | undefined;
   /**
-   * Moves a tab to place `to` among `tabs`, from 0, counted without it: one dragged along the
-   * strip, or, `brought`, the tab on screen, brought into the strip from past the last place that
-   * fits, when the tab that was there folds back among the others by when it opened, as
-   * `bringIn` has it. Without it, tabs don't drag, and a tab brought in is only drawn there. The
-   * strip shows a dragged tab at its new place until `tabs` comes in another order, or until what
-   * this returns settles.
+   * Moves a tab dragged along the strip to place `to` among those the strip shows, from 0, counted
+   * without it. Without this, tabs don't drag. The strip shows the tab at its new place until
+   * `tabs` comes in another order, or until what this returns settles.
    */
-  onMove?: ((id: string, to: number, brought?: boolean) => void | Promise<unknown>) | undefined;
+  onMove?: ((id: string, to: number) => void | Promise<unknown>) | undefined;
   /** Where the menu of tabs that don't fit is put in the page: an element inside `.lo-app`. */
   menuContainer?: HTMLElement | null | undefined;
   /** Whether the menu of tabs that don't fit is open, for a key to open it. */
@@ -135,7 +133,7 @@ function wordsOf(control: CommandControl | undefined, words: string) {
 }
 
 const tab = cva(
-  '@container relative isolate mt-8 flex max-w-tab-w min-w-tab-w-min shrink grow-0 basis-tab-w items-center rounded-t-md ps-12 pe-6 whitespace-nowrap no-drag text-small focus-visible:shadow-ring-inset',
+  'relative isolate mt-8 flex max-w-tab-w min-w-tab-w-min shrink grow-0 basis-tab-w items-center rounded-t-md ps-12 pe-6 whitespace-nowrap no-drag text-small focus-visible:shadow-ring-inset',
   {
     variants: {
       // Only the tab on screen joins the page below it. Another under the pointer takes the hover
@@ -155,16 +153,15 @@ const tab = cva(
   },
 );
 
-/** What a tab says, in one row, which gives up its title's words where its number wouldn't fit. */
+/** What a tab says, in one row, which gives up what comes before its title for the title's sake. */
 const LABEL = 'give-up flex min-w-0 flex-1 items-center gap-6';
 
 /**
- * What a tab gives up, measured, once its title, stack count and repository have gone as far as they
- * go: its title's words, whose room at its end, kept for its close button, its mark then takes, the
- * state's ball or the spinner in its place. So its number stays whole and clear of its close button
- * on every system, and the mark stays.
+ * What a pull request's tab gives up, measured, a step at a time, once its title would be cut to
+ * fewer than a few words: its stack's count, its number, which goes only where it has a title, and
+ * its repository. So what's left at the narrowest is its mark, first in the tab, and its title.
  */
-const LABEL_STEPS = ['title'] as const;
+const LABEL_STEPS = ['stack', 'number', 'repo'] as const;
 
 /** The attribute the strip's row has, its tabs and what's at its end, for finding focus in it. */
 export const STRIP_ATTRIBUTE = 'data-lo-strip';
@@ -174,20 +171,28 @@ export const STRIP_ATTRIBUTE = 'data-lo-strip';
  * keeps room at its end for its close button, so nothing before the title, its number above all,
  * ever sits under it. While the button shows, on the tab on screen or one under the pointer, the
  * title fades out under it, which takes no more room from it: a tab reads the same whether it's on
- * screen or not, and nothing moves as the pointer comes.
+ * screen or not, and nothing moves as the pointer comes. A pull request's title (`least`) keeps
+ * room for a few words, for which the tab gives up what's before it.
  */
 const tail = cva('flex-1', {
   variants: {
-    fade: {
-      always: 'min-w-control-h-sm tab-fade',
-      hover: 'min-w-control-h-sm group-hover:tab-fade',
-      never: 'min-w-0',
-    },
+    fade: { always: 'tab-fade', hover: 'group-hover:tab-fade', never: 'min-w-0' },
+    least: { words: 'min-w-64', button: '' },
   },
+  compoundVariants: [{ fade: ['always', 'hover'], least: 'button', class: 'min-w-control-h-sm' }],
+  defaultVariants: { least: 'button' },
 });
 
 /** Whether, and when, a tab's title fades under its close button. */
 type Fade = 'always' | 'hover' | 'never';
+
+/** The icon before the words of each tab of Lo's own. */
+const ICONS = {
+  recent: 'clock',
+  settings: 'settings',
+  queue: 'text-align-start',
+  glossary: 'book-a',
+} as const;
 
 /** A pull request's state, as its ball is named: as its pill in the header says it. */
 const STATE_NAMES = { open: 'Open', draft: 'Draft', merged: 'Merged', closed: 'Closed' } as const;
@@ -209,10 +214,12 @@ const state = cva('size-8 flex-none rounded-full', {
  * ends before Linux's window controls (`--lo-window-inset-start` and `-end`). Each tab carries its
  * id in `data-tab`, for what a right-click on it acts on.
  *
- * Tabs shrink as more open, down to their repository and number, and those that still don't fit
- * fold into a menu after the last that does, "N more". So the strip shows the first tabs, in order.
- * The tab on screen never folds: once it's further along, as when it's chosen from "N more", it
- * moves into the last place that fits, through `onMove`, and the tab there folds.
+ * Tabs shrink as more open, down to their mark and the start of their title, and those that still
+ * don't fit fold into a menu after the last that does, "N more". So the strip shows the first tabs,
+ * in order. The tab on screen never folds: one from further along, as one chosen from "N more", is
+ * drawn in the last place that fits, and stays there until another from further along is. That
+ * changes no tab's place in the order, which only the reader does, and a window made narrow for a
+ * while and wide again shows the strip as it was.
  *
  * With `onMove`, a tab dragged along the strip follows the pointer, within the tabs shown, and the
  * others slide aside to show where it will land; letting go moves it there, and `Esc` puts it
@@ -237,33 +244,19 @@ export function TabBar({
   const plus = useRef<HTMLButtonElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   const [landed, setLanded] = useState<Landed | undefined>(undefined);
-  const measured = useRoom(list, plus, more, tabs.length);
-  const room = measured?.fits;
+  const room = useRoom(list, plus, more, tabs.length);
   // Read once for every tab: what the close buttons say doesn't depend on the tab.
   const closeWords = wordsOf(useControl(commands?.close ?? ''), 'Close tab');
-  // When each tab opened, as this strip saw them, for a tab that folds to keep its place.
-  const opened = useRef(new Map<string, number>());
-  const { tabs: ordered, moved } = bringIn(
-    inOrder(tabs, landed),
-    selected,
-    room,
-    noteOpened(opened.current, tabs),
-  );
-  const { shown, folded } = foldTabs(ordered, room);
-  // The tab on screen, brought into the strip, moves there in the order, once each time, as it's
-  // drawn there, so whatever's asked of main after goes to that order. Only by a room measured
-  // with these tabs: one measured before a tab opened would fold the tabs before it.
-  const bringing =
-    moved && measured?.count === tabs.length && `${moved.id}\n${moved.to}\n${orderOf(tabs)}`;
-  useLayoutEffect(() => {
-    if (bringing && moved) void onMove?.(moved.id, moved.to, true);
-  }, [bringing]);
+  const visiting = useRef<string | undefined>(undefined);
+  visiting.current = visitorOf(tabs, room, selected, visiting.current);
+  const fold = foldTabs(tabs, room, visiting.current);
+  const { folded } = fold;
+  const shown = inOrder(fold.shown, landed, orderOf(tabs));
   const drag = useDrag(list, shown, onMove !== undefined, (id, to) => {
     if (!onMove) return;
-    // The strip shows the first tabs, so the place among those shown is the place among all.
     const mine: Landed = {
       from: orderOf(tabs),
-      order: ordered
+      order: shown
         .filter((item) => item.id !== id)
         .map((item) => item.id)
         .toSpliced(to, 0, id),
@@ -293,8 +286,8 @@ export function TabBar({
             key={item.id}
             tab={item}
             selected={item.id === selected}
-            position={ordered.indexOf(item) + 1}
-            count={ordered.length}
+            position={tabs.indexOf(item) + 1}
+            count={tabs.length}
             onSelect={onSelect}
             onClose={onClose}
             words={closeWords}
@@ -326,60 +319,37 @@ export function TabBar({
 
 /**
  * The tabs the strip shows and those it folds, when `room` tabs fit (all of them while it isn't
- * known): the first that fit, and the rest, in order.
+ * known): the first that fit, and the rest, in order. `visiting`, one of the rest, is shown in the
+ * last place that fits, and the tab whose place that is folds.
  */
 export function foldTabs<T extends { readonly id: string }>(
   tabs: readonly T[],
   room: number | undefined,
+  visiting?: string,
 ): { shown: T[]; folded: T[] } {
   if (room === undefined || tabs.length <= room) return { shown: [...tabs], folded: [] };
   const fits = Math.max(1, room);
-  return { shown: tabs.slice(0, fits), folded: tabs.slice(fits) };
-}
-
-/**
- * `tabs` with the tab on screen in the last place that fits, when it's further along, so the strip
- * shows it; and where it moved to, from 0, counted without it. The tab that was there folds,
- * before the first folded tab that opened after it, by `opened`, or last: so tabs opened one after
- * another fold in the order they opened, as do tabs chosen from "N more" in turn. Without
- * `opened`, tabs opened in the order they're in.
- */
-export function bringIn<T extends { readonly id: string }>(
-  tabs: readonly T[],
-  selected: string | undefined,
-  room: number | undefined,
-  opened: ReadonlyMap<string, number> = new Map(tabs.map((item, place) => [item.id, place])),
-): { tabs: readonly T[]; moved?: { id: string; to: number } } {
-  if (room === undefined || tabs.length <= room) return { tabs };
-  const to = Math.max(1, room) - 1;
-  const at = tabs.findIndex((item) => item.id === selected);
-  const onScreen = tabs[at];
-  const there = tabs[to];
-  if (!onScreen || !there || at <= to) return { tabs };
-  const rest = tabs.toSpliced(at, 1).toSpliced(to, 1, onScreen);
-  const when = opened.get(there.id) ?? Infinity;
-  const later = rest.findIndex(
-    (item, place) => place > to && (opened.get(item.id) ?? Infinity) > when,
-  );
+  const rest = tabs.slice(fits);
+  const visitor = rest.find((item) => item.id === visiting);
+  if (!visitor) return { shown: tabs.slice(0, fits), folded: rest };
   return {
-    tabs: rest.toSpliced(later === -1 ? rest.length : later, 0, there),
-    moved: { id: onScreen.id, to },
+    shown: [...tabs.slice(0, fits - 1), visitor],
+    folded: tabs.slice(fits - 1).filter((item) => item !== visitor),
   };
 }
 
 /**
- * Notes in `opened` each of `tabs` the strip hasn't seen yet, as opened after every tab it has, in
- * the order they're in; and forgets those closed.
+ * The tab `foldTabs` shows in the last place that fits, with `selected` on screen and `was` there so
+ * far: `was` still, while the strip shows the one on screen, so choosing another of those shown
+ * changes nothing in it; else the one on screen, which takes back the last place where it's its own.
  */
-export function noteOpened(
-  opened: Map<string, number>,
+export function visitorOf(
   tabs: readonly { readonly id: string }[],
-): ReadonlyMap<string, number> {
-  const open = new Set(tabs.map((item) => item.id));
-  for (const id of opened.keys()) if (!open.has(id)) opened.delete(id);
-  let next = Math.max(-1, ...opened.values()) + 1;
-  for (const { id } of tabs) if (!opened.has(id)) opened.set(id, next++);
-  return opened;
+  room: number | undefined,
+  selected: string | undefined,
+  was: string | undefined,
+): string | undefined {
+  return foldTabs(tabs, room, was).folded.some((item) => item.id === selected) ? selected : was;
 }
 
 /** The strip's room, in CSS pixels, as `tabsThatFit` reads it. */
@@ -406,12 +376,6 @@ export function tabsThatFit({ width, tab: narrowest, gap, plus, more }: StripRoo
   return Math.max(1, Math.floor((width - plus - more - 2 * gap) / each));
 }
 
-/** How many tabs fit, and how many there were when that was measured. */
-interface Room {
-  readonly fits: number;
-  readonly count: number;
-}
-
 /**
  * How many tabs fit in the strip, measured after each render and as the window resizes, or
  * undefined until it's known. The "N more" button is held at the widest it has been, so its
@@ -422,8 +386,8 @@ function useRoom(
   plus: RefObject<HTMLButtonElement | null>,
   more: RefObject<HTMLButtonElement | null>,
   count: number,
-): Room | undefined {
-  const [room, setRoom] = useState<Room | undefined>(undefined);
+): number | undefined {
+  const [room, setRoom] = useState<number | undefined>(undefined);
   const widest = useRef(0);
   const [width, setWidth] = useState(0);
 
@@ -446,20 +410,21 @@ function useRoom(
         ? button.offsetWidth + (parseFloat(getComputedStyle(button).marginInlineStart) || 0)
         : 0;
     widest.current = Math.max(widest.current, outer(more.current));
-    const fits = tabsThatFit(
-      {
-        width:
-          element.clientWidth -
-          (parseFloat(style.paddingInlineStart) || 0) -
-          (parseFloat(style.paddingInlineEnd) || 0),
-        tab: parseFloat(style.getPropertyValue('--lo-tab-w-min')) || 0,
-        gap,
-        plus: outer(plus.current),
-        more: widest.current,
-      },
-      count,
+    setRoom(
+      tabsThatFit(
+        {
+          width:
+            element.clientWidth -
+            (parseFloat(style.paddingInlineStart) || 0) -
+            (parseFloat(style.paddingInlineEnd) || 0),
+          tab: parseFloat(style.getPropertyValue('--lo-tab-w-min')) || 0,
+          gap,
+          plus: outer(plus.current),
+          more: widest.current,
+        },
+        count,
+      ),
     );
-    setRoom((last) => (last?.fits === fits && last.count === count ? last : { fits, count }));
   });
 
   return room;
@@ -474,18 +439,22 @@ function orderOf(tabs: readonly { readonly id: string }[]): string {
 interface Landed {
   /** The order of `tabs` it was let go in. */
   readonly from: string;
-  /** The tabs' ids in their new order. */
+  /** The ids of the tabs the strip showed, in their new order. */
   readonly order: readonly string[];
 }
 
-/** `tabs` in the strip's order: the one a tab just let go made, while `tabs` hasn't changed. */
+/**
+ * `shown`, the tabs the strip shows, as a tab just let go left them, while `tabs` stays in the
+ * `order` it was let go in, and they're the same ones.
+ */
 function inOrder<T extends { readonly id: string }>(
-  tabs: readonly T[],
+  shown: readonly T[],
   landed: Landed | undefined,
+  order: string,
 ): readonly T[] {
-  if (!landed || orderOf(tabs) !== landed.from) return tabs;
-  const byId = new Map(tabs.map((item) => [item.id, item]));
-  return landed.order.flatMap((id) => byId.get(id) ?? []);
+  if (landed?.from !== order) return shown;
+  const items = landed.order.flatMap((id) => shown.find((item) => item.id === id) ?? []);
+  return items.length === shown.length ? items : shown;
 }
 
 /** A tab shown in the strip, as a drag starts: its left edge, from the strip's, and its width. */
@@ -878,7 +847,14 @@ function MoreTabs({
         }}
         label="More tabs"
         anchor={at?.anchor}
-        sections={[tabs.map((item) => ({ id: item.id, label: labelOf(item) }))]}
+        sections={[
+          tabs.map((item) => ({
+            id: item.id,
+            label: labelOf(item),
+            picture: <RowMark tab={item} />,
+            words: <RowWords tab={item} />,
+          })),
+        ]}
         finalFocus={at?.from}
         highlightFirst={at?.keyboard}
         onClosed={(chosen) => {
@@ -891,7 +867,35 @@ function MoreTabs({
   );
 }
 
-/** A tab as words, for typing ahead in the menu of tabs that don't fit. */
+/** What a tab's row in the menu of tabs that don't fit has before its words: the tab's own mark. */
+function RowMark({ tab: item }: { tab: Tab }) {
+  return (
+    <span className="flex size-16 items-center justify-center">
+      {isRefreshing(item) || (item.kind === 'pull' && isLoading(item)) ? (
+        <Spinner />
+      ) : item.kind !== 'pull' ? (
+        <Icon name={ICONS[item.kind]} size={12} />
+      ) : (
+        item.state && <StateBall of={item.state} />
+      )}
+    </span>
+  );
+}
+
+/** A tab's row's words, as the tab has them with room for them all: its repository muted. */
+function RowWords({ tab: item }: { tab: Tab }) {
+  if (item.kind !== 'pull') return labelOf(item);
+  return (
+    <span className="block max-w-toast-w truncate">
+      <span className="text-fg-muted group-data-highlighted:text-inherit">
+        {item.repo} <span className="lo-num">#{item.number}</span>
+      </span>
+      {item.title === undefined ? '' : ` ${item.title}`}
+    </span>
+  );
+}
+
+/** A tab as words, for typing ahead in the menu of those that don't fit, and a cut one's tooltip. */
 export function labelOf(item: Tab): string {
   switch (item.kind) {
     case 'pull':
@@ -911,8 +915,8 @@ export function labelOf(item: Tab): string {
 }
 
 /**
- * A tab in the strip. It says its place among every tab open, `position` of `count`, folded ones
- * included, as `⌘1` to `⌘9` count them.
+ * A tab in the strip. It says its place in the order of every tab open, `position` of `count`,
+ * folded ones included.
  */
 function TabItem({
   tab: item,
@@ -938,7 +942,7 @@ function TabItem({
   const busy = (item.kind === 'pull' && isLoading(item)) || isRefreshing(item);
   const closable = item.kind !== 'recent';
   const label = useRef<HTMLSpanElement>(null);
-  useGiveUp(label, LABEL_STEPS);
+  const given = useGiveUp(label, LABEL_STEPS);
   return (
     <div
       role="tab"
@@ -962,6 +966,7 @@ function TabItem({
           tab={item}
           selected={selected}
           fade={!closable ? 'never' : selected ? 'always' : 'hover'}
+          whole={given === 0}
         />
       </span>
       {closable && (
@@ -1007,68 +1012,85 @@ function isRefreshing(item: Tab): boolean {
 
 /**
  * What a tab says: a pull request's state, place, stack and title, or the name of one of Lo's own.
- * As the tab narrows, its title is cut short first, then its stack's count goes, then its
- * repository's name shortens, but never past its first letter and an ellipsis, and never past half
- * the tab. Where its number then wouldn't fit beside its mark, the state's ball or the spinner in
- * its place, the title's words go from sight, not from the tab's name, and the mark takes their
- * room at its end, which its close button covers as it covered them, unseen but still named; its
- * number stays whole. The marks, the state's ball and the stack's count, are named in a tooltip and
- * to a screen reader.
+ * As a pull request's tab narrows, its title is cut short first, then its repository's name, each
+ * to a few letters; then its stack's count goes, its number, and last its repository, from sight,
+ * not from the tab's name, so what's left says what the pull request is about. One with no title yet
+ * keeps its number instead. Its mark, the state's ball or the spinner in its place, always comes
+ * first. The marks, the state's ball and the stack's count, are named in a tooltip and to a screen
+ * reader, and what's cut short or gone from a tab that isn't drawn `whole` is in its title's.
  */
-function TabLabel({ tab: item, selected, fade }: { tab: Tab; selected: boolean; fade: Fade }) {
+function TabLabel({
+  tab: item,
+  selected,
+  fade,
+  whole,
+}: {
+  tab: Tab;
+  selected: boolean;
+  fade: Fade;
+  whole: boolean;
+}) {
   const title = `${tail({ fade })} truncate ${selected ? 'font-medium' : ''}`;
   switch (item.kind) {
-    case 'pull':
+    case 'pull': {
+      const words = `${tail({ fade, least: 'words' })} truncate ${selected ? 'font-medium' : ''}`;
       return (
         <>
           {isLoading(item) ? (
-            <span className="tab-mark flex flex-none">
+            <span className="flex flex-none">
               <Spinner />
             </span>
           ) : isRefreshing(item) ? (
             // In its state's room, so the tab's words stay put.
-            <span className="tab-mark flex size-12 flex-none items-center justify-center">
+            <span className="flex size-12 flex-none items-center justify-center">
               <Spinner />
             </span>
           ) : (
             item.state && (
               // The spinner's room, so the tab's words stay put as it finishes opening.
-              <span className="tab-mark flex size-12 flex-none items-center justify-center">
+              <span className="flex size-12 flex-none items-center justify-center">
                 <Tooltip label={STATE_NAMES[item.state]}>
-                  <span
-                    role="img"
-                    aria-label={STATE_NAMES[item.state]}
-                    className={state({ state: item.state })}
-                  />
+                  <StateBall of={item.state} />
                 </Tooltip>
               </span>
             )
           )}
-          <span className="max-w-1/2 min-w-16 shrink truncate text-fg-muted">{item.repo} </span>
-          <span className="lo-num flex-none text-fg-muted">#{item.number}</span>
+          <span
+            data-gives="repo"
+            className="max-w-1/2 min-w-cut shrink truncate text-fg-muted"
+          >{`${item.repo} `}</span>
+          <span
+            data-gives={item.title === undefined ? undefined : 'number'}
+            className="lo-num flex-none text-fg-muted"
+          >
+            #{item.number}
+          </span>
           {item.stack !== undefined && <StackCount layers={item.stack} />}
           {isLoading(item) ? (
-            <span data-gives="title" className={`${tail({ fade })} flex items-center`}>
+            <span className={`${tail({ fade })} flex items-center`}>
               <Skeleton className="w-48 min-w-0 shrink" />
             </span>
+          ) : item.title === undefined ? (
+            <span className={title} />
           ) : (
-            <span data-gives="title" className={title}>
-              {item.title}
-            </span>
+            <Tooltip label={labelOf(item)} cut={whole}>
+              <span className={words}>{item.title}</span>
+            </Tooltip>
           )}
         </>
       );
+    }
     case 'recent':
       return (
         <>
-          <Icon name="clock" size={12} />
+          <Icon name={ICONS.recent} size={12} />
           <span className={title}>Recent pull requests</span>
         </>
       );
     case 'settings':
       return (
         <>
-          <Icon name="settings" size={12} />
+          <Icon name={ICONS.settings} size={12} />
           <span className={title}>Settings</span>
         </>
       );
@@ -1078,7 +1100,7 @@ function TabLabel({ tab: item, selected, fade }: { tab: Tab; selected: boolean; 
           {isRefreshing(item) ? (
             <Spinner />
           ) : (
-            <Icon name="text-align-start" size={12} className="text-queue" />
+            <Icon name={ICONS.queue} size={12} className="text-queue" />
           )}
           <span className="max-w-1/2 min-w-16 shrink truncate text-fg-muted">{item.repo}</span>
           <span className={title}>Merge queue · {withoutBidi(item.branch)}</span>
@@ -1087,7 +1109,7 @@ function TabLabel({ tab: item, selected, fade }: { tab: Tab; selected: boolean; 
     case 'glossary':
       return (
         <>
-          {isRefreshing(item) ? <Spinner /> : <Icon name="book-a" size={12} />}
+          {isRefreshing(item) ? <Spinner /> : <Icon name={ICONS.glossary} size={12} />}
           <span className="max-w-1/2 min-w-16 shrink truncate text-fg-muted">{item.repo}</span>
           <span className={title}>Glossary</span>
         </>
@@ -1098,9 +1120,19 @@ function TabLabel({ tab: item, selected, fade }: { tab: Tab; selected: boolean; 
   }
 }
 
+/** A pull request's state, as a ball, named as its pill in the header says it. */
+function StateBall({
+  of,
+  ...props
+}: { of: keyof typeof STATE_NAMES } & Omit<ComponentProps<'span'>, 'className'>) {
+  return (
+    <span {...props} role="img" aria-label={STATE_NAMES[of]} className={state({ state: of })} />
+  );
+}
+
 /**
  * How many pull requests a tab's stack holds, as a mark: the count beside the stack's icon. It's
- * the first thing a narrow tab gives up after its title (`tab-stack`), so its number stays whole.
+ * the first thing a narrow tab gives up for its title's sake.
  */
 function StackCount({ layers }: { layers: number }) {
   const name = `Stack · ${layers === 1 ? '1 layer' : `${layers} layers`}`;
@@ -1109,7 +1141,8 @@ function StackCount({ layers }: { layers: number }) {
       <span
         role="img"
         aria-label={name}
-        className="inline-flex tab-stack flex-none items-center gap-4 text-fg-muted text-micro"
+        data-gives="stack"
+        className="inline-flex flex-none items-center gap-4 text-fg-muted text-micro"
       >
         <Icon name="layers" size={12} />
         <span className="lo-num">{layers}</span>
