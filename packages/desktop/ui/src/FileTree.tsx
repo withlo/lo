@@ -15,6 +15,7 @@ import {
 import { Glyphs, Icon } from './Icon.tsx';
 import type { IconName } from './icons.ts';
 import { SegmentedControl } from './SegmentedControl.tsx';
+import { onScreen } from './sight.ts';
 import { Spinner } from './Spinner.tsx';
 import { Tag } from './Tag.tsx';
 import { ThreadCount } from './ThreadCount.tsx';
@@ -202,6 +203,17 @@ function ChangedCount({ count }: { count: number }) {
 
 /** Each row's height, in pixels: the design's `lo-row-h`. Rows are drawn only near the view. */
 export const ROW_HEIGHT = 24;
+
+/**
+ * Whether the reader can see row `index` of `tree`, a {@link FileTree}'s own element, whether or not
+ * it's drawn: any can be, in one too short to measure.
+ */
+export function isRowOnScreen(tree: HTMLElement, index: number): boolean {
+  if (tree.clientHeight === 0) return true;
+  const top = index * ROW_HEIGHT - tree.scrollTop;
+  const box = { top, bottom: top + ROW_HEIGHT };
+  return onScreen(box, { top: 0, bottom: tree.clientHeight }, ROW_HEIGHT);
+}
 
 /** Rows drawn beyond each end of what's in view, so scrolling never shows a gap. */
 const OVERSCAN = 12;

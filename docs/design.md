@@ -665,7 +665,10 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   the one the file tree marks: the cursor's while its line is on screen, and otherwise the one at
   the top. One on a line, as `c`, `s` or `yy`, or on a thread, as `r` or `x`, brings it back first,
   and the next press acts. In sight means some of it can be seen: not under the header pinned at the
-  top, nor behind anything over it. A popover over the line closes, keeping what's written in it.
+  top, nor behind anything over it. A popover over the line closes, keeping what's written in it. A
+  key on a row of a list, in the stack's tree, the file tree, the threads panel, the timeline, the
+  merge queue, a glossary or Recent, brings the row back the same way, and one that moves goes on
+  from it wherever it is.
 - **Whitespace.** Whitespace changes are shown, and a key hides them.
 - **Renames.** A renamed file shows as a rename, with any changes to its contents.
 - **Generated files.** Files the repo's `.gitattributes` marks `linguist-generated`, and common
@@ -1399,9 +1402,8 @@ show it, before what it reads in the background, and keeps it current from then 
 its newest events while the older ones are read. `j` and `k` move between its events, `⇥` goes
 through the links and buttons of the one you're on, `Esc` goes back to the list, and `gx` opens it
 on GitHub. What an event's buttons do is also in its menu, from a right-click or the `⋯` that shows
-on the event under the pointer or the keyboard. As in the diff, no key acts on an event scrolled out
-of sight: it comes back first, and the next press acts. A tab acting as nobody asks you to sign in
-to see it, and a run of a stack's layers has none of its own.
+on the event under the pointer or the keyboard. A tab acting as nobody asks you to sign in to see
+it, and a run of a stack's layers has none of its own.
 
 What changes on GitHub while you read the timeline shows as it comes where that moves nothing on
 screen. Anything else, such as a comment above the comment box you're looking at, is held, and a

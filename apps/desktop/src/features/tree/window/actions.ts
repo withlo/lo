@@ -1,7 +1,8 @@
 // What the tree's keys and clicks do to a tab's tree: move the keyboard's row, open and close
 // folders, show a file, mark it viewed, and the file's menu. They act on what the tree last showed.
 
-import { ROW_HEIGHT } from '@lo/ui';
+import { isRowOnScreen, ROW_HEIGHT } from '@lo/ui';
+import type { Target } from '@lo/ui/commands';
 
 import { refuse } from '../../../window/commands/notices.tsx';
 import {
@@ -63,10 +64,44 @@ export function moveToEnd(tab: string, end: 'first' | 'last'): void {
   if (row) focusRow(tab, row.key);
 }
 
+/** The tree on screen, which scrolls its rows. */
+function treeElement(): HTMLElement | undefined {
+  const tree = document.querySelector('[data-lo-scope="tree"]');
+  return tree instanceof HTMLElement ? tree : undefined;
+}
+
+/**
+ * What brings row `key` of `tab`'s tree back in sight, once it's scrolled out of it: nothing while
+ * it can be seen.
+ */
+function bringBack(tab: string, key: string): (() => void) | undefined {
+  const tree = treeElement();
+  const at = rowAt(rowsOf(tab), key);
+  if (!tree || at < 0 || isRowOnScreen(tree, at)) return undefined;
+  return () => focusRow(tab, key);
+}
+
+/**
+ * What a key in `tab`'s tree acts on: the file the keyboard is on, saying what brings its row back
+ * where that's scrolled out of sight, or nothing on a folder.
+ */
+export function keyTarget(tab: string): Target {
+  const row = rowsOf(tab)[rowAt(rowsOf(tab), focus.get(tab))];
+  if (row?.kind !== 'file') return { kind: 'none' };
+  const line = bringBack(tab, row.key);
+  return { kind: 'file', file: row.key, ...(line && { away: { line } }) };
+}
+
+/** Opens or closes `folder`, or brings it back in sight first. */
+function turn(tab: string, folder: Extract<Row, { kind: 'folder' }>): void {
+  const back = bringBack(tab, folder.key);
+  if (back) back();
+  else setOpen(tab, folder.key, !folder.open);
+}
+
 /** How many rows the tree on screen shows at once, at least one. */
 function pageRows(): number {
-  const tree = document.querySelector('[data-lo-scope="tree"]');
-  const height = tree instanceof HTMLElement ? tree.clientHeight : 0;
+  const height = treeElement()?.clientHeight ?? 0;
   return Math.max(1, Math.floor(height / ROW_HEIGHT) - 1);
 }
 
@@ -82,7 +117,7 @@ export function openRow(tab: string): void {
   const row = rows[at];
   if (row?.kind !== 'folder') return;
   if (!row.open) {
-    setOpen(tab, row.key, true);
+    turn(tab, row);
     return;
   }
   const inside = rows[at + 1];
@@ -92,7 +127,7 @@ export function openRow(tab: string): void {
 /** `⏎` on a folder, as a click on it: opens it, or closes an open one. */
 export function toggleRow(tab: string): void {
   const row = rowsOf(tab)[focusedIndex(tab)];
-  if (row?.kind === 'folder') setOpen(tab, row.key, !row.open);
+  if (row?.kind === 'folder') turn(tab, row);
 }
 
 /** Closes the folder the keyboard is on, or goes to the folder its row is in. */
@@ -101,7 +136,7 @@ export function closeRow(tab: string): void {
   const at = focusedIndex(tab);
   const row = rows[at];
   if (row?.kind === 'folder' && row.open) {
-    setOpen(tab, row.key, false);
+    turn(tab, row);
     return;
   }
   const parent = rows[parentRow(rows, at)];

@@ -1,6 +1,8 @@
 // Whether the reader can see something on the page, since a key never acts on what they can't. Being
 // on its pane's screen isn't enough: a popover, or a panel over a narrow window, can hide it.
 
+import { reveal, scrollPane } from './reveal.ts';
+
 /** A stretch of the page, down it, as the part a pane shows code in is. */
 export interface Down {
   readonly top: number;
@@ -15,6 +17,9 @@ export interface Area extends Down {
 
 /** How far apart the points looked at are, down the page: less than a line's height, in pixels. */
 const APART = 14;
+
+/** How tall a line of a list's text is, in pixels, by which half of one is told to be in sight. */
+const LINE = 20;
 
 /** Where the points looked at are across, as shares of the width. */
 const ACROSS: readonly number[] = [0.5, 0.05, 0.95, 0.25, 0.75];
@@ -56,4 +61,14 @@ export function inSight(element: Element, screen: Down, line: number): boolean {
   if (element.getClientRects().length === 0) return false;
   const area = element.getBoundingClientRect();
   return onScreen(area, screen, line) && uncovered(area, element, screen);
+}
+
+/**
+ * What brings `row`, a list's, back in sight, marking it where it lands, once it's scrolled out of
+ * it: nothing while it can be seen, or its pane has nothing to scroll.
+ */
+export function bringBack(row: Element): (() => void) | undefined {
+  const pane = scrollPane(row);
+  if (!pane || inSight(row, pane.getBoundingClientRect(), LINE)) return undefined;
+  return () => reveal(row, { land: true });
 }
