@@ -81,6 +81,7 @@ export default defineFeature(contract, {
   provide: () => [provides(writes, turns)],
   handlers: {
     state: ({ id }) => started().current(id),
+    tryAgain: ({ id }) => started().tryAgain(id),
     async panel({ id }) {
       const reader = started().reader(id);
       // The merge status reads "Checking…" until it's read.

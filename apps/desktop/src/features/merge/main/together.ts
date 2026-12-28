@@ -36,19 +36,17 @@ export type Taking =
   | { readonly kind: 'chain'; readonly plan: MergeBottom; readonly reasons: readonly string[] }
   /**
    * Lo doesn't merge it from here, for `why`; `reading` while Lo is still reading what may settle it,
-   * with how far that has got as its `why`, if anything; `again` when working it out again later may
-   * settle it; `readAgain` when what decides its merge is older than what GitHub's Stacks API says, so
-   * Lo reads it again.
+   * with how far that has got as its `why`, if anything; `readAgain` when what decides its merge is
+   * older than what GitHub's Stacks API says, so Lo reads it again.
    */
   | {
       readonly kind: 'refused';
       readonly why: string;
       readonly reading?: boolean;
-      readonly again?: boolean;
       readonly readAgain?: boolean;
-      /** What the error said, for Details. */
-      readonly details?: string;
-    };
+    }
+  /** Lo couldn't read it, for `why`, if it knows, with what an error said as its `details`: trying again may. */
+  | { readonly kind: 'unread'; readonly why: string; readonly details?: string };
 
 /** What {@link takingOf} is worked out from. */
 export interface TakingView {
@@ -129,6 +127,9 @@ function checksOf(rollup: LayerRead['statusCheckRollup'] | undefined): StackLaye
   }
 }
 
+/** Why Lo couldn't read what a merge takes, where GitHub gave no answer in time. */
+export const NO_ANSWER = 'GitHub didn’t respond.';
+
 /** Whether `taking` needs GitHub's Stacks API read to be worked out, for {@link TakingView.github}. */
 export function needsStacks(where: Where): boolean {
   return (where.kind === 'githubStack' && where.below.length > 0) || where.kind === 'chainBottom';
@@ -151,9 +152,10 @@ export function takingOf(view: TakingView): Taking {
       return { kind: 'refused', why: `Merge #${where.bottom} first` };
     }
     case 'unknown': {
+      const { text, details } = where;
+      if (where.gaveUp) return { kind: 'unread', why: text, ...(details && { details }) };
       // With nothing to say yet, or lookups left to make, Lo is still finding out.
-      const reading = where.text === '' || where.why.kind === 'lookups';
-      return { kind: 'refused', why: where.text, reading, again: where.listAgain || reading };
+      return { kind: 'refused', why: text, reading: text === '' || where.why.kind === 'lookups' };
     }
     default:
       where satisfies never;
@@ -167,9 +169,9 @@ export function takingOf(view: TakingView): Taking {
  */
 function stackTaking(view: TakingView): Taking {
   const { number, github } = view;
-  const changed = { kind: 'refused', why: 'The stack has changed.' } as const;
+  const changed = { kind: 'unread', why: 'The stack has changed.' } as const;
   if (github === 'unread') return changed;
-  if (github === undefined) return { kind: 'refused', why: 'GitHub didn’t respond.' };
+  if (github === undefined) return { kind: 'unread', why: NO_ANSWER };
   const holding = github.find((found) =>
     openLayers(found).some((layer) => layer.number === number),
   );
@@ -181,7 +183,6 @@ function stackTaking(view: TakingView): Taking {
       kind: 'refused',
       why: `The stack’s base branch is now ${holding.base.ref}.`,
       reading: true,
-      again: true,
       readAgain: true,
     };
   }
@@ -209,7 +210,7 @@ const CANT_ALONE = 'This stack can’t merge a layer at a time';
 function chainTaking(view: TakingView): Taking {
   const { number, forest, github } = view;
   if (!forest || github === 'unread') {
-    return { kind: 'refused', why: '', reading: true, again: true };
+    return { kind: 'refused', why: '', reading: true };
   }
   const conversion = forest.conversion(number, {
     stacksApi: github !== undefined,
@@ -251,6 +252,7 @@ export function togetherOf(taking: Taking): Together | null {
     case 'alone':
     case 'convert':
     case 'refused':
+    case 'unread':
       return null;
     default:
       taking satisfies never;
@@ -258,8 +260,8 @@ export function togetherOf(taking: Taking): Together | null {
   }
 }
 
-/** Where the pull request sits, as its merge status says it. */
-export function placementOf(taking: Taking): Placement {
+/** Where the pull request sits, as its merge status says it, once Lo has tried `tries` times. */
+export function placementOf(taking: Taking, tries: number): Placement {
   switch (taking.kind) {
     case 'alone':
       return { kind: 'alone' };
@@ -280,6 +282,12 @@ export function placementOf(taking: Taking): Placement {
       };
     case 'refused':
       return { kind: 'refused', why: taking.why, again: taking.reading ?? false };
+    case 'unread': {
+      const { why, details } = taking;
+      // What it said goes behind Details, unless it's only the reason again.
+      const raw = details === undefined || details === why ? null : details.slice(0, 4096);
+      return { kind: 'unread', why, details: raw, tries };
+    }
     default:
       taking satisfies never;
       throw new Error(`a merge Lo doesn’t know: ${JSON.stringify(taking)}`);

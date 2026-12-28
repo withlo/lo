@@ -9,7 +9,14 @@ import { createElement } from 'react';
 
 import type { WindowFeature } from '../../../window/features.ts';
 import { defineView } from '../../../window/slots.tsx';
-import { activeTab, banners, headerStatus, onClosed, onSwitch } from '../../tab/window/shared.ts';
+import {
+  activeTab,
+  banners,
+  headerStatus,
+  onClosed,
+  onRefresh,
+  onSwitch,
+} from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
 import {
   canEdit,
@@ -39,6 +46,7 @@ import {
   catchUpJobs,
   heardJob,
   leaveMerging,
+  refreshed,
   ship,
 } from './merging.ts';
 import { forgetQueued, takeQueued } from './queued.ts';
@@ -108,6 +116,7 @@ export default {
     onClosed(forgetStatus);
     onClosed(forgetQueued);
     onSwitch({ leave: leaveMerging });
+    onRefresh(refreshed);
     catchUpJobs();
   },
 } satisfies WindowFeature;

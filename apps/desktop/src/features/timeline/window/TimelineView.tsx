@@ -772,18 +772,19 @@ function Rows({
   );
   // With code beside, the keyboard landing on a review or a thread under it, by a key or a click,
   // has the diff follow it: focus stays on the timeline, and history records nothing. Not where it's
-  // put as its row goes, since that's nothing the reader asked to see.
-  const followed = useRef(focused);
+  // put as its row goes, nor on the row it was on as the timeline opens, since neither is anything
+  // the reader asked to see.
+  const followed = useRef(kept);
   useEffect(() => {
-    const was = followed.current;
-    followed.current = focused;
-    const isPut = focused === put.current;
+    const row = rows.find((each) => each.key === kept);
+    if (!row || kept === followed.current) return;
+    followed.current = kept;
+    const isPut = kept === put.current;
     if (isPut) put.current = undefined;
-    if (!shown || isPut || focused === undefined || focused === was || !besideNow()) return;
+    if (!shown || isPut || !besideNow()) return;
     if (!root.current?.contains(document.activeElement)) return;
-    const row = rows.find((each) => each.key === focused);
-    if (row && hasCode(row)) showRowInDiff(tab, row, 'follow');
-  }, [tab, shown, focused, rows]);
+    if (hasCode(row)) showRowInDiff(tab, row, 'follow');
+  }, [tab, shown, kept, rows]);
   // While it's on screen, the keys act on it, on the row the keyboard is on.
   useLayoutEffect(() => (shown ? setDrawn(drawn) : undefined), [shown, drawn]);
   useEffect(() => {
