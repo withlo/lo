@@ -10,6 +10,7 @@ import {
   clearFilter,
   filterable,
   focusFilter,
+  followRecent,
   openable,
   openRow,
   pasteLink,
@@ -57,5 +58,6 @@ export default {
     main().subscribe('refused', ({ why }) =>
       said('Couldn’t open the link', { kind: 'refused', why }),
     );
+    void followRecent();
   },
 } satisfies WindowFeature;

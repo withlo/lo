@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { diffText, type FileDiff } from '@lo/diff';
 import type { DiffEvents, DiffInit, DiffView, Probe, ThreadView, Viewport } from '@lo/ui/code';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { DiffState, FileVersions, Source, Start } from '../contract.ts';
@@ -393,6 +393,13 @@ describe('the local copy’s files swapped in place', () => {
         ...work,
         texts: ({ files }) =>
           Promise.resolve(files.map(() => ({ kind: 'texts', old: 'x\n', new: long }))),
+        // Only how many lines there are matters here, not what's found to differ in them.
+        files: (input, signal) => {
+          const files = input.files.map(
+            ({ path }) => ({ kind: 'texts', path, old: 'x\n', new: 'y\n' }) as const,
+          );
+          return work.files({ ...input, files }, signal);
+        },
       },
       FIVE.slice(0, 3),
     );
@@ -1007,6 +1014,16 @@ describe('viewed files', () => {
     expect(moved).toEqual(['reveal d0', 'scroll d0 -100']);
   });
 
+  it('e on the last file leaves its header clear of the line that comes under the diff', async () => {
+    const root = document.documentElement;
+    root.style.setProperty('--lo-diffnote-h', '40px');
+    onTestFinished(() => void root.style.removeProperty('--lo-diffnote-h'));
+    await drawTwo();
+    tops.set('d1', 800 - HEADER);
+    drawnFor(TAB.id)?.viewedHere('d1', true, undefined);
+    expect(moved).toEqual(['reveal d1', `scroll d1 -${800 - 40 - HEADER}`]);
+  });
+
   it('a failed write takes the mark back, but not the closing, the cursor or the scroll', async () => {
     const made = await drawTwo();
     drawnFor(TAB.id)?.viewedHere('d0', true, 'd1');
@@ -1016,6 +1033,7 @@ describe('viewed files', () => {
         ['src/b.ts', 'unviewed'],
       ]),
     );
+    await frames();
     told.length = 0;
     moved.length = 0;
     // GitHub didn't take it: the mark goes back.
@@ -1028,7 +1046,7 @@ describe('viewed files', () => {
     onScreen = ['d1'];
     document.body.firstElementChild?.dispatchEvent(new Event('scroll'));
     await frames(15);
-    expect(headers.at(-1)).toBe('d0 unviewed');
+    expect(headers).toEqual(['d0 viewed', 'd0 unviewed']);
     expect(told).not.toContain('collapsed d0 false');
     expect(moved.filter((each) => each.startsWith('reveal'))).toEqual([]);
   });

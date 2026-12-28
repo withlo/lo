@@ -80,6 +80,14 @@ describe('the tab keys', () => {
     expect(runs('cmd+w', view('box', 'insert'), 'linux')).toBeUndefined();
   });
 
+  it('⌘⇧T opens the tab closed last again, on both systems, from a text field too', () => {
+    for (const system of ['mac', 'linux'] as const) {
+      expect(runs('cmd+shift+t', view('diff'), system)).toBe('tab.reopen');
+      expect(runs('cmd+shift+t', { scope: 'window', text: true }, system)).toBe('tab.reopen');
+      expect(runs('cmd+shift+t', { scope: 'palette', text: false }, system)).toBeUndefined();
+    }
+  });
+
   it('close the tab right-clicked, or the one on screen', () => {
     const close = commands.find(({ name }) => name === 'close');
     expect(close?.targets).toEqual(['tab', 'none']);

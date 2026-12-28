@@ -14,7 +14,13 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { GithubError, type GithubErrorDetail } from '../src/errors.ts';
 import { unchecked } from '../src/json.ts';
-import type { JobChanged, JobState, Outcome, Unknown } from '../src/merge-jobs.ts';
+import {
+  MergeJobs,
+  type JobChanged,
+  type JobState,
+  type Outcome,
+  type Unknown,
+} from '../src/merge-jobs.ts';
 import type { MergeFacts } from '../src/merge.ts';
 import {
   directMerge,
@@ -787,6 +793,26 @@ test('what a merge changed is there before anyone hears it ended, its layers bel
   const merged = [top.number, ...layers.map(({ pr }) => pr)].map((number) => [number, 'MERGED']);
   expect(states).toEqual(merged);
   expect(heard).toEqual([merged.length]);
+});
+
+test('a merge goes on to its end though a listener throws, and the others hear of it', async () => {
+  const recorded = new Recorded();
+  const harness = await Harness.create('merge_jobs_listener', [recorded.sent, recorded.merged]);
+  const pull = recorded.pull();
+  const logged: string[] = [];
+  const jobs = new MergeJobs({ log: (line) => logged.push(line) });
+  jobs.onChange(() => {
+    throw new Error('no such view');
+  });
+  const heard: boolean[] = [];
+  jobs.onChange(({ done }) => heard.push(done));
+  expect(jobs.merge(harness.poller, pull, recorded.request())).toBeUndefined();
+  await harness.runUntil(5);
+  expect(jobs.job(pull)?.state).toMatchObject({ kind: 'done', outcome: { kind: 'merged' } });
+  // Started, taken, then done.
+  expect(heard).toEqual([false, false, true]);
+  expect(new Set(logged)).toEqual(new Set(['following what a merge came to: Error: no such view']));
+  jobs.stop();
 });
 
 test('a merge says it goes right before it does, once its stack lookup is answered', async () => {

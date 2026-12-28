@@ -71,11 +71,11 @@ function onScreen(): Drawn | string {
 
 /** Runs `act` on the diff on screen. */
 function withDiff<T = undefined>(
-  act: (drawn: Drawn, target: T, count: number | undefined) => unknown,
+  act: (drawn: Drawn, target: T, count: number | undefined, asKey: boolean) => unknown,
 ) {
-  return (target: T, count?: number): void => {
+  return (target: T, count?: number, asKey = false): void => {
     const drawn = onScreen();
-    if (typeof drawn !== 'string') void act(drawn, target, count);
+    if (typeof drawn !== 'string') void act(drawn, target, count, asKey);
   };
 }
 

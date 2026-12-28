@@ -71,7 +71,7 @@ export { OverviewNote, type OverviewNoteProps } from './Note.tsx';
 export { OverviewSkeleton } from './OverviewSkeleton.tsx';
 export { OutOfDate } from './Stale.tsx';
 export { Walkthrough } from './Walkthrough.tsx';
-export { Chevron, type ChevronProps } from './Chevron.tsx';
+export { Chevron, type ChevronProps } from '../Chevron.tsx';
 export { OverviewLine, type OverviewLineProps } from './OverviewLine.tsx';
 export { SectionHead, type SectionHeadProps } from './SectionHead.tsx';
 export {

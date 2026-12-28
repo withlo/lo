@@ -231,11 +231,17 @@ vi.mock('./mode.ts', () => ({ threadsMode: () => threadsShow.mode }));
 const diff = vi.hoisted(() => ({
   current: undefined as unknown,
   shown: [] as string[],
+  /** Who hears that a view's diff is drawn. */
+  listeners: new Set<(view: string) => void>(),
 }));
 vi.mock('../../diff/window/shared.ts', () => ({
   writingDiff: () => diff.current,
   diffOnScreen: () => diff.current !== undefined,
   showDiff: (view: string) => diff.shown.push(view),
+  onDiffDrawn(listener: (view: string) => void) {
+    diff.listeners.add(listener);
+    return () => diff.listeners.delete(listener);
+  },
   diffStateOf: () => undefined,
 }));
 
@@ -1799,6 +1805,31 @@ describe('its tab closing', () => {
       ).toBeGreaterThan(0),
     );
     expect(drawn.find((each) => each.composer.text === 'Another')?.composer.focused ?? 0).toBe(0);
+  });
+
+  test('opens a draft asked for before the diff is drawn on its line, though it’s said to be drawn before it takes boxes', async () => {
+    await opened();
+    close();
+    await vi.waitFor(() => expect(notice()?.title).toBe('Saved draft on #94'));
+    answers['comments.openAgain'] = () => 'again';
+    notice()!.action!.onClick();
+    await vi.waitFor(() => expect(asked('comments.openAgain')).toHaveLength(1));
+    said.pull = pull({ id: 'again' });
+    said.screen = 'again';
+    diff.current = undefined;
+    takeDrafts({ id: 'again', login: 'rozed-bot', drafts: [row(onLines(null, 5), 'Ship it?')] });
+    await vi.waitFor(() => expect(diff.listeners.size).toBe(1));
+    // It has its threads, and what draws a box, just after.
+    let takes = false;
+    const { drawn } = fakeDiff((at) => !takes && onALine(at));
+    for (const listener of diff.listeners) listener('again');
+    takes = true;
+    await vi.waitFor(() => expect(drawn).toHaveLength(1));
+    expect(drawn).toMatchObject([
+      { at: { file: 'f0', side: 'new', line: 5 }, composer: { text: 'Ship it?' } },
+    ]);
+    expect(drawn[0]!.composer.focused).toBeGreaterThan(0);
+    expect(diff.listeners.size).toBe(0);
   });
 
   test('takes no focus for a draft asked for once the reader has done something since', async () => {

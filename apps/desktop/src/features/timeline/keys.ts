@@ -122,6 +122,19 @@ export default defineCommands(
       control: 'Show in diff on a review with comments',
     },
     /**
+     * Lists each of the force-pushes an event stands for under it, or puts the list away, as its
+     * chevron does. The handler names it by what it would do: "Collapse event" on one expanded.
+     */
+    expand: {
+      label: 'Expand event',
+      group: 'View',
+      keys: ['z a'],
+      targets: ['row'],
+      when: timeline,
+      menu: { on: 'row', order: 15 },
+      control: 'the chevron on force-pushes one after another',
+    },
+    /**
      * Compares the revisions before and after a force-push, and shows the diff, as its "Compare"
      * does.
      */

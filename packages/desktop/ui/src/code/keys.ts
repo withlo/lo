@@ -321,17 +321,17 @@ function searchOn(view: EditorView, cm: Parameters<typeof Vim.handleKey>[0]): vo
     const back = [previousMatch, 'N'].includes(handling.get(view) ?? '');
     const words = document.createElement('div');
     words.className = 'cm-vim-message';
-    let close = (): void => {};
+    let close: (() => void) | undefined;
     const waits = waitsForFiles(view, {
       matches: (line) => query === undefined || line.search(query) !== -1,
       still(coming) {
         words.textContent = stillToCome(coming);
       },
       again() {
-        close();
+        close?.();
         Vim.handleKey(cm, back ? previousMatch : nextMatch, 'mapping');
       },
-      drop: () => close(),
+      drop: () => close?.(),
     });
     if (!waits) return say(template, options);
     // It stays for as long as the search waits.

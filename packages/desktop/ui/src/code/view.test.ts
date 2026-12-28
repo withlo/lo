@@ -3332,10 +3332,10 @@ describe('files on their way', () => {
         if (!early) pressJump(shown, to, -1);
         shown.setLines([brought(a)]);
         await Promise.resolve();
-        if (early) {
-          expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
-          pressJump(shown, to, -1);
-        }
+        expect(shown.probe.cursor()?.at).toMatchObject(
+          early ? onHeader('a', 'new') : onLine('a', 'new', last),
+        );
+        if (early) pressJump(shown, to, -1);
         expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', last));
         closeView(shown);
       }

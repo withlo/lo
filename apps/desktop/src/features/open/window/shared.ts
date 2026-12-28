@@ -16,7 +16,7 @@ import { isNotPull as notPull } from './words.ts';
 export type { CommandState, Installed } from '../contract.ts';
 export type { OpenedHere as Opened } from './box.ts';
 
-/** Opens the open box, with `text` in it, or else the pull request link on the clipboard, if any. */
+/** Opens the open box, with `text` in it, or empty, listing the pull requests Lo knows. */
 export function openBox(text?: string): void {
   openTheBox(text);
 }

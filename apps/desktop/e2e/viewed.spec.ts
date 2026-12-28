@@ -573,6 +573,29 @@ test('`e` goes on to the next file not viewed, its header staying put or coming 
   await expect
     .poll(() => fake.writes, { timeout: 20_000 })
     .toEqual(rest.map((file) => `MarkFileAsViewed ${file.path}`));
+
+  // The rest too: once the last is viewed, a line under the diff says so, clear of the last header,
+  // where the cursor stays.
+  const all = page.getByRole('status').filter({ hasText: `All ${order.length} files viewed` });
+  await expect(all).toHaveCount(0);
+  for (const file of order.slice(0, at)) {
+    await expect.poll(() => cursorPath(page)).toBe(file.path);
+    await page.keyboard.press('e');
+  }
+  await expect(all).toHaveCount(1);
+  const last = order[at - 1];
+  if (!last) throw new Error('src/format.ts is the first file');
+  expect(await cursorPath(page)).toBe(last.path);
+  await expect
+    .poll(async () => {
+      const { top, height } = await box(page);
+      const header = (await headerTop(page, last.id)) ?? Number.NaN;
+      return top + height - header - ((await headerHeight(page, last.path)) ?? Number.NaN);
+    })
+    .toBeGreaterThan(-1);
+  await expect
+    .poll(() => fake.writes, { timeout: 20_000 })
+    .toEqual([...rest, ...order.slice(0, at)].map((file) => `MarkFileAsViewed ${file.path}`));
 });
 
 // 12 px of the next header on screen, between a sliver and most of it: the arithmetic for the rest
@@ -832,12 +855,17 @@ test('a file that comes to show what changed since after the diff is drawn moves
     expect(Math.abs((await headerTop(page, after.id))! - before.after!)).toBeLessThan(2);
     expect(await page.evaluate(() => window.loDiff?.filesOnScreen())).toEqual(before.onScreen);
     expect(await page.evaluate(() => window.loDiff?.draws)).toBe(draws);
-    // Its header says it changed since, in place.
+    // Its ball says it changed since, in place. Its header says from where only once the lines under
+    // it are those, which they are as the reader closes it or it's off screen.
     const header = page
       .locator('.lo-diffview .cm-editor .lo-diffhead--end[data-path="src/parser.ts"]')
       .first();
-    await expect(header).toContainText('since r1');
     await expect(header.locator('.lo-diffhead__ball')).toHaveClass(/is-stale/);
+    await expect(header).not.toContainText('since r1');
+    await cursorTo(page, 'src/parser.ts');
+    await page.keyboard.press('z');
+    await page.keyboard.press('a');
+    await expect(header).toContainText('since r1');
   } finally {
     release();
     await again.close();
