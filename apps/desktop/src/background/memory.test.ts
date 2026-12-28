@@ -44,7 +44,7 @@ it('looks at the memory every second while a job runs, once more after, and not 
 });
 
 it('looks after a job that failed too', async () => {
-  const past = vi.fn();
+  const past = vi.fn<(bytes: number) => void>();
   const run = capped(() => Promise.reject(new Error('no worker')), {
     cap: 1,
     used: () => 2,
