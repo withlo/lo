@@ -198,8 +198,8 @@ mark isn't an icon.
 - A control whose face doesn't say what it is, such as an icon button, names itself and its key in a
   tooltip: `hint` and `hintKeys` on `Button`, or `Tooltip` around anything else. A tooltip shows
   after 500 ms, or at once when another was just showing (one `TooltipGroup` goes around the window,
-  in `Window.tsx`). It never carries an error, a state or anything that's the only place to learn
-  something, but where a link goes (see [Comments](#comments)) and exactly when "3 d ago" was
+  in `window/root.tsx`). It never carries an error, a state or anything that's the only place to
+  learn something, but where a link goes (see [Comments](#comments)) and exactly when "3 d ago" was
   (`Time`). Focus shows one only where a key moved it there, as `Tab` does: a control that Lo gave
   focus, as a trigger has it when its popover closes, shows its hint under the pointer alone.
 - **A tooltip says more than its control.** A control whose words are all its tooltip would say,
@@ -329,7 +329,10 @@ where the action's target is.
   (`data-shy-scope`, with `data-focused` as for a chip) or has focus in, and while its menu is open,
   coming and going in a Tint. `Tab` still stops at it, and shows it. A scope inside another shows
   its own only while it's shown itself: the card under the pointer shows its head's `⋯`, and not
-  every comment's.
+  every comment's. A tab in the strip and the PR header have none: what their menu does is in the
+  File menu too, or done by dragging the tab. A link in a line of text has a menu and no `⋯`, which
+  would take room in the line: a press follows it, and its menu, the same everywhere (`LinkMenu`),
+  has its page's address.
 - **A menu a key opens highlights its first action that can be done,** past the dimmed ones, so `⏎`
   runs it at once: `⏎` or Space on its `⋯` (`pressedByKey`), `Menu` or `⇧F10`. Of several to choose
   from, as accounts are, it's the first that can be chosen and isn't in use, else the one in use,
@@ -338,7 +341,7 @@ where the action's target is.
 - **A card or row a list repeats shows only what most readers come to it for.** Its other actions,
   as a comment's Edit and Delete, or a queued pull request's Move to front and Remove, are in its
   menu, each with its key, and not buttons or hints on every one of them: a thread's card keeps
-  Reply and Resolve, and a review comment in the timeline its "Show in diff".
+  Reply and Resolve, and a force-push in the timeline its "Compare".
 - **A control a code view draws** in its own DOM, where React doesn't reach, carries its command's
   id in `data-command`. The view runs the command on the line or file the control is drawn at, and
   gives it the tooltip a `Button` would have: the command's label and key, or why it can't run.
@@ -736,9 +739,10 @@ that floats.
   log". A missing toolchain's install command is in its well, with no Restart until it's installed.
   Its `tone` is the item's ball's: `warn` while it waits, as to try again, `danger` only once it
   failed. A failed view that can also be left offers its other ways on as `others`, drawn quieter
-  after the action: "Open on GitHub", "Close tab". It's said once: no toast repeats it. A screen
-  reader hears what failed and why as an alert, and not the buttons. Anything else that says what
-  failed, such as a comment box's note, puts the raw text behind the same Details and Copy with
+  after the action: "Open on GitHub", "Close tab". It's said once: no toast repeats it, and an
+  inline one in a panel whose title says what failed has no `title`, only why. A screen reader hears
+  what failed and why as an alert, and not the buttons. Anything else that says what failed, such as
+  a comment box's note, puts the raw text behind the same Details and Copy with
   `useDetails(details)`, which gives the button and the text it opens to draw where they go.
 - **Nothing in a `Problem` changes on a timer except through `Countdown`.** A retry's wait is
   `Retrying <Countdown at={retryAt} />.`: it counts "in 8 s" down for the eye, and a screen reader
@@ -752,10 +756,12 @@ that floats.
   `<CopyStatus said={said} />` is the live region beside it.
 - **`CopyRoute`** gives everything inside it the window's way to copy. The window is refused every
   permission, so it can't use the browser's clipboard: it copies through main's `tab.copy`, and one
-  `CopyRoute` around the window (`Window.tsx`) says so. `Problem`'s Copy goes through it, and a
-  feature's `CopyButton` does too, with `const copy = useCopy()` and
+  `CopyRoute` around the window (`Shared`, in `window/root.tsx`) says so. `Problem`'s Copy goes
+  through it, and a feature's `CopyButton` does too, with `const copy = useCopy()` and
   `<CopyButton onCopy={() => copy(text)} />`. Without a `CopyRoute`, as in a test that draws a piece
-  alone, copying rejects and the button reads "Couldn’t copy".
+  alone, copying rejects and the button reads "Couldn’t copy". One React root shares nothing with
+  another, so a feature that draws in an element of a code view's makes its root with `rootIn`,
+  which puts the same around it.
 - **`Banner`** is a full-width message under the PR header about the whole tab. A banner reports a
   change to this pull request. Offers, set-up and standing states go on the control they belong to.
   It's one line: a `title`, an `action` and Dismiss. The tab shows one at a time, the most urgent
@@ -826,11 +832,14 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
 
 - One window, a tab per PR (a whole stack in one tab). Rows top to bottom: tab strip
   (`lo-tabbar-h`), PR header, banners, body, status bar (`lo-statusbar-h`).
-- A narrowing tab cuts its title short first, then drops its stack's count, then shortens its
-  repository's name, never past its first letter or half the tab. Its number stays whole, and so
-  does its mark, the state's ball or the spinner: where the number then wouldn't fit beside the
-  mark, the title's words go and the mark takes their room at the tab's end, under the close button
-  where that shows.
+- A PR's tab is its mark, the state's ball or the spinner, then its repository, number, stack's
+  count and title. As it narrows, the title is cut short first, then the repository's name, each to
+  a few letters; then the count goes, the number, and last the repository. So the narrowest tab
+  still says what the PR is about, and its tooltip the rest. Without a title yet, it keeps its
+  number.
+- The tabs' order is the reader's: only a drag or a move changes it. Those that don't fit fold into
+  "N more", whose rows have the tab's mark and words. The strip shows the tab on screen always: one
+  from further along is drawn in its last place, and keeps its own in the order.
 - Each thing the tab says has one place. A pull request it can't show is a `Problem` in place of the
   view, and nothing around it waits or acts: the header names the repo and number as text, with no
   places held, no merge status, review or revisions, and the view's controls, the panel toggles and
@@ -1138,22 +1147,20 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   its size, in the lane, the threads panel and each count (`going` on `Thread`). Nothing says it's
   on its way for the first 300 ms, then a small ring does, in the room its time takes. GitHub's
   answer puts its time there and changes nothing else: the card is the same one, under the ID GitHub
-  gave (`was`). A comment on the pull request itself is the timeline's last row, drawn as its card
-  with "Sending…" where its time will be, while the box at the end stays as it is, empty, its editor
-  on its ground with its hint, and Write | Preview and "Attach files…" dimmed with what an empty box
-  dims, and on screen where its foot was as it sent: the frame that draws the row brings it back
-  whole (`reveal`, `nearest`). An edit is its comment's card, saying "Saving…" (`SentPost`). Those
-  two stay until the card from GitHub is drawn, and give way to it in one frame with nothing moving:
-  the text never leaves the screen. A send that fails takes the comment away and opens its box again
-  in its place, with the text as it was, under a note that says what wasn't sent and why, in the
-  danger tone; out of sight, or with another box open beside the lines, its draft's mark stays and a
-  toast says so. The box's own action sends it again: a note never offers a second button for what a
-  button under it does. A screen reader hears each step from the comments' one live region (`tell`):
-  that it's sending, that it was sent, or the note. A note takes focus back into its box only where
-  the reader has done nothing since the send: one who went on keeps their place.
-- **An edit's box is the comment.** From an edit opening to its card showing what was saved, the
-  comment's text shows once, in the box: the thread's card draws without that comment and offers no
-  reply meanwhile.
+  gave (`was`). A comment on the pull request itself is the timeline's last row in the same way
+  (`going` on `TimelineComment`), and a new, empty box is at the end in the same frame, whole on
+  screen and with the focus the sent one had: the next key typed goes in it, and `Esc` goes to the
+  comment. An edit is its comment's new text, in its card, from the press, with the ring where its
+  time is. A send that fails takes the comment away and opens its box again in its place, with the
+  text as it was, under a note that says what wasn't sent and why, in the danger tone; out of sight,
+  or with another box open beside the lines, its draft's mark stays and a toast says so. The box at
+  the timeline's end has it back only while nothing else is written there; otherwise a toast says
+  it, and shows it there. The box's own action sends it again: a note never offers a second button
+  for what a button under it does. A screen reader hears each step from the comments' one live
+  region (`tell`): that it's sending, that it was sent, or the note. A note takes focus back into
+  its box only where the reader has done nothing since the send: one who went on keeps their place.
+- **An edit's box is the comment.** While it's open the comment's text shows once, in the box: the
+  thread's card draws without that comment and offers no reply meanwhile.
 - **Never a blind resend.** When GitHub's answer never came, nobody knows whether the comment
   posted, and sending it again could post it twice. Its card says "Checking…" where its time will be
   while Lo looks for it, and a thread that's only that comment says no state but "Pending", where
@@ -1177,7 +1184,9 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   while the card or box says it. Nothing is sent again from the toast.
 - **Attached files.** A file goes in at the cursor as a placeholder while it uploads. If the upload
   fails or is refused, Lo takes the placeholder out itself and the file's row says what happened. A
-  comment isn't sent while a placeholder is in its text. What Lo changes in the text itself, as a
+  comment sent meanwhile is its card from the press, as any is, saying "Uploading…" where its time
+  will be, and goes once its files are in. Where one didn't attach, its box is open again, saying
+  so. Until it goes, its Edit takes it back into its box. What Lo changes in the text itself, as a
   link taking its placeholder's place, is no step of the box's undo (`Composer.replace` with
   `record` false): undo goes on past it to what the reader typed.
 - **A line reference is data.** What a comment is on is held as its side, lines and revision
@@ -1221,6 +1230,21 @@ to GitHub's octicons: Note (`info`) in `lo-info`, Tip (`lightbulb`) in `lo-succe
 (`message-square-exclamation-point`) in `lo-important`, Warning (`triangle-exclamation-point`) in
 `lo-warning`, and Caution (`octagon-exclamation-point`) in `lo-danger`. The Markdown renderer draws
 them.
+
+**Code in a comment is colored as GitHub colors it,** in the `lo-syn-*` tokens. Only GitHub's
+rendering says the colors, so the code comes first, at its final size, and never waits for them:
+they come in place, and move nothing. A `diff` block's changed lines have the diff's tints, across
+the block, on the code's own ground, and what Git writes about them is in `lo-fg-muted`. Past 4,000
+lines of diffs in one comment, the rest are plain. Copy shows at a block's corner under the pointer
+and for focus in it, over the code, which keeps its room. Copy takes the code as it's written, so a
+character nobody sees shows in it as a mark, as in a name (`ShownText`). A permalink to code shows
+the code, as GitHub does: under a head with a link by its file's name, then its lines and commit,
+"lines 12–14 · 0123abc", and with its lines' numbers beside it. Where the name doesn't fit, its
+folders are cut, never the file's own, and the link's tooltip has the whole path. Where the diff has
+those lines, at the commit it's at, the link goes there, and its tooltip says so: "Shows lines 12–14
+of src/wrap.ts in the diff". Any other goes to GitHub. The head says only what the link's address
+does: no commit or line it doesn't name. The Markdown renderer draws them all (`Fence`), with the
+link an extension's `source` gives.
 
 **An image has its box from the first frame,** and the box doesn't change while it's on screen. It's
 the size the text gives, or else the one the image turned out the last time it was shown, which Lo

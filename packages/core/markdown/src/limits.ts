@@ -60,6 +60,9 @@ const KEYS: readonly (keyof Limits)[] = ['length', 'depth', 'nodes', 'images', '
 /** The most diagnostics a tree keeps. */
 export const MAX_DIAGNOSTICS = 100;
 
+/** The most stretches of code a tree says are something (`Code.tokens`); the rest are plain. */
+export const MAX_CODE_TOKENS = 4_096;
+
 /** The longest address kept; a longer one is refused. */
 export const MAX_ADDRESS = 8_192;
 

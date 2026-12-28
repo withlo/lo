@@ -554,6 +554,23 @@ describe('CopyButton', () => {
   });
 });
 
+/** The box in `host` that says what went wrong. */
+const alertIn = (host: HTMLElement) => host.querySelector('[role="alert"]');
+
+describe('a problem', () => {
+  it('says only why where what it’s in is titled what failed', () => {
+    const titled = render(<Problem layout="inline" title="Can’t merge #264" reason="Offline." />);
+    expect(alertIn(titled)?.textContent).toBe('Can’t merge #264 Offline.');
+    cleanUp();
+    const only = render(
+      <Problem layout="inline" reason="Offline." others={[{ label: 'Open', onClick: () => {} }]} />,
+    );
+    expect(alertIn(only)?.textContent).toBe('Offline.');
+    expect(alertIn(only)?.children).toHaveLength(1);
+    expect(buttons(only)).toEqual(['Open']);
+  });
+});
+
 const popup = () => document.body.querySelector<HTMLElement>('[role="dialog"]')!;
 
 /** The dialog's button that says `name`, before its key. */

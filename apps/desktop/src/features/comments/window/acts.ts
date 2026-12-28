@@ -47,9 +47,11 @@ import {
   offline,
   openAt,
   openInBlock,
+  takeBack,
+  waitsForFile,
 } from './boxes.ts';
 import { main } from './main.ts';
-import { commentNamed, isGoing, threadNamed } from './outbox.ts';
+import { commentNamed, isGoing, isSaving, threadNamed } from './outbox.ts';
 import { showThread } from './panel.ts';
 import { threadOf } from './placing.ts';
 import { tell } from './Said.tsx';
@@ -62,6 +64,9 @@ const NOT_HERE = 'This thread isn’t in this diff';
 
 /** Why nothing can be done yet to a comment of yours, or the thread it starts, on its way to GitHub. */
 const ON_ITS_WAY = 'Sending…';
+
+/** Why a comment of yours can't be changed yet: an edit of it is on its way to GitHub. */
+const SAVING = 'Saving…';
 
 /**
  * How each view's changes to its threads stand, as main last sent them, by thread, or by comment
@@ -618,6 +623,12 @@ export type ThreadKeyTarget = LineTarget | HeaderTarget | ThreadTarget;
  * header. Why there's none to act on otherwise, as while the comment that starts it is on its way.
  */
 export function threadFor(view: string, target: ThreadKeyTarget): ThreadRow | string {
+  const row = drawnFor(view, target);
+  return typeof row !== 'string' && isGoing(row.id) ? ON_ITS_WAY : row;
+}
+
+/** The thread `target` names, as {@link threadFor} finds it, even one whose comment is on its way. */
+function drawnFor(view: string, target: ThreadKeyTarget): ThreadRow | string {
   let id: string | undefined;
   if (target.kind === 'thread' || target.thread !== undefined) id = target.thread;
   else {
@@ -640,18 +651,21 @@ export function threadFor(view: string, target: ThreadKeyTarget): ThreadRow | st
   }
   const rows = held.get(view).threads?.threads ?? [];
   const row = id === undefined ? undefined : threadNamed(rows, id);
-  if (!row) return 'That thread was deleted elsewhere';
-  return isGoing(row.id) ? ON_ITS_WAY : row;
+  return row ?? 'That thread was deleted elsewhere';
 }
 
-/** The tab's thread `target` names, or says why there's none. */
-function found(tab: PullTab, target: ThreadKeyTarget): ThreadRow | undefined {
+/** The tab's thread `target` names, as `find` finds it, or says why there's none. */
+function found(
+  tab: PullTab,
+  target: ThreadKeyTarget,
+  find: typeof threadFor = threadFor,
+): ThreadRow | undefined {
   const can = canWrite(tab.id);
   if (can !== true) {
     refuse(can);
     return undefined;
   }
-  const row = threadFor(tab.id, target);
+  const row = find(tab.id, target);
   if (typeof row === 'string') {
     refuse(row);
     return undefined;
@@ -864,8 +878,8 @@ export async function resolveThread(tab: PullTab, row: ThreadRow): Promise<void>
 
 /**
  * Your comment in `row` that `change` acts on: `comment` where its menu or the ring names it, or
- * your newest. Why there's none otherwise, in the words that refuse it, as for one on its way;
- * nothing while the view acts as nobody.
+ * your newest. Why there's none otherwise, in the words that refuse it, as for one on its way,
+ * unless that waits for a file, which an edit takes back; nothing while the view acts as nobody.
  */
 function chosenIn(
   view: string,
@@ -885,7 +899,11 @@ function chosenIn(
     if (!named) return actText({ kind: 'gone' }, change, login);
     chosen = changeRefusal(named, login, change) ?? named;
   }
-  if (!('refusal' in chosen)) return isGoing(chosen.id) ? ON_ITS_WAY : chosen;
+  if (!('refusal' in chosen)) {
+    if (change === 'edit' && waitsForFile(view, chosen.id)) return chosen;
+    if (isGoing(chosen.id)) return ON_ITS_WAY;
+    return isSaving(view, chosen.id) ? SAVING : chosen;
+  }
   switch (chosen.refusal) {
     case 'noneOfYours':
       return 'None of these comments are yours';
@@ -923,7 +941,7 @@ export function whyNotOn(
   change: 'edit' | 'delete',
 ): string | undefined {
   if (target.kind !== 'thread' || target.comment === undefined) return undefined;
-  const row = threadFor(view, target);
+  const row = drawnFor(view, target);
   if (typeof row === 'string') return row;
   const chosen = chosenIn(view, row, change, target.comment);
   return typeof chosen === 'string' ? chosen : undefined;
@@ -932,14 +950,15 @@ export function whyNotOn(
 /**
  * `i`: a box with your newest comment in the thread, or the one a card's Edit named, right after
  * its card, to edit it. What it starts from is GitHub's text as the card shows it, kept with the
- * draft, and the edit is saved over it only if GitHub still has it.
+ * draft, and the edit is saved over it only if GitHub still has it. One that waits for a file to
+ * upload is back in its own box.
  */
 export async function edit(tab: PullTab, target: ThreadKeyTarget, comment?: string): Promise<void> {
   const view = tab.id;
-  const row = found(tab, target);
+  const row = found(tab, target, drawnFor);
   if (!row) return;
   const chosen = yours(view, row, 'edit', comment);
-  if (!chosen) return;
+  if (!chosen || takeBack(view, chosen.id)) return;
   const asked = whereToWrite(view, row.id);
   if (typeof asked === 'string') {
     refuse(asked);

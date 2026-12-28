@@ -20,6 +20,7 @@ import {
   QUIT,
   SIGN_IN,
   SUMMARY_UNSEEN,
+  UPLOADING,
   type ReviewEventRow,
   type SubmitRefusal,
   type Submitting,
@@ -338,6 +339,8 @@ export function reasonOf(
       return CANT_READ;
     case 'summaryUnseen':
       return SUMMARY_UNSEEN;
+    case 'uploading':
+      return UPLOADING;
     case 'quit':
       return QUIT;
     case 'late':

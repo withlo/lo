@@ -65,6 +65,24 @@ function shift(column: Int32Array, by: number): Int32Array {
   return by === 0 ? column : column.map((line) => (line < 0 ? line : line + by));
 }
 
+/**
+ * The first row whose line in `firsts`, one side's column, is document line `line` or after it, or
+ * how many rows there are when none is. Rows with nothing on the side may come before it.
+ */
+export function rowFrom(firsts: Int32Array, line: number): number {
+  let low = 0;
+  let high = firsts.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    // A row with nothing there says nothing of where it is: the next that has a line does.
+    let at = middle;
+    while (at < high && firsts[at] === -1) at++;
+    if (at < high && firsts[at]! < line) low = at + 1;
+    else high = middle;
+  }
+  return low;
+}
+
 /** A collapsed run of a file's lines, by its lines on each side. Either side may be empty. */
 export interface Collapsed {
   old?: LineRange;

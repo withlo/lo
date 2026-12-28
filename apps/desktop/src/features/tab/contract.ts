@@ -200,17 +200,26 @@ export const viewPlace = z.partialRecord(placePart, place);
 export type ViewPlace = z.output<typeof viewPlace>;
 
 /**
+ * What a view of a pull request's tab is drawn without, once the window has stopped on it more than
+ * once: its posts' pictures and videos (`media`), or all of it (`all`).
+ */
+export const without = z.enum(['media', 'all']);
+export type Without = z.output<typeof without>;
+
+/**
  * The tabs in the strip's order, and the one on screen. There's always at least one. `closed` says
  * there's a closed one to reopen. `places` has where the reader was in each view of a pull request's
  * tab, by the view's id, for those anything is kept of: with the tabs, so a tab that's back shows its
  * place from its first frame. As they change, it has only those of the views that came since the
- * tabs were last sent.
+ * tabs were last sent. `without` has what a view is drawn without, by its id, with them too, so what
+ * stopped the window isn't drawn.
  */
 export const tabs = z.strictObject({
   tabs: z.array(tab).min(1),
   active: tabId,
   closed: z.literal(true).optional(),
   places: z.record(tabId, viewPlace).optional(),
+  without: z.record(tabId, without).optional(),
 });
 export type Tabs = z.output<typeof tabs>;
 
@@ -387,20 +396,22 @@ export const glossaryOpening = z
 export type GlossaryOpening = z.output<typeof glossaryOpening>;
 
 /**
- * How many tabs the strip shows, the first in the order, while others are folded into its "N
- * more" menu: a step goes no further.
+ * The tabs the strip shows, in its order, while others are folded into its "N more" menu: the first
+ * of the order, but the last, which may be one from further along. A step stays among them, and a
+ * place among them is the tab drawn there.
  */
-const within = z.number().int().min(1).max(1_000_000).optional();
+const strip = z.array(tabId).min(1).max(10_000).optional();
 
 /**
- * Which tab to show: one by its id, by its place in the strip (from 1), the last, or the one
- * after or before the tab on screen, round the ends of the tabs the strip shows.
+ * Which tab to show: one by its id; by its place (from 1), as the strip shows the tabs, and past
+ * those in their order; the last of the order; or the one after or before the tab on screen, round
+ * the ends of the tabs the strip shows.
  */
 export const choice = z.union([
   z.strictObject({ id: tabId }),
-  z.strictObject({ position: z.number().int().min(1).max(1_000_000) }),
+  z.strictObject({ position: z.number().int().min(1).max(1_000_000), strip }),
   z.strictObject({ last: z.literal(true) }),
-  z.strictObject({ step: z.union([z.literal(1), z.literal(-1)]), within }),
+  z.strictObject({ step: z.union([z.literal(1), z.literal(-1)]), strip }),
 ]);
 export type Choice = z.output<typeof choice>;
 
@@ -408,35 +419,34 @@ export type Choice = z.output<typeof choice>;
 export type PlaceChoice = Exclude<Choice, { readonly id: unknown }>;
 
 /**
- * The tab `chosen` names among `tabs`, with `active` on screen: by its place in the strip, the
- * last, or the one after or before `active`, round the ends of the tabs the strip shows. Main shows
+ * The tab `chosen` names among `tabs`, with `active` on screen, as {@link choice} says. Main shows
  * it, and the window asks whether there's one to show.
  */
 export function chosenTab(
   { tabs: listed, active }: { readonly tabs: readonly Tab[]; readonly active: string | undefined },
   chosen: PlaceChoice,
 ): Tab | undefined {
-  if ('position' in chosen) return listed[chosen.position - 1];
   if ('last' in chosen) return listed.at(-1);
-  const strip = listed.slice(0, chosen.within ?? listed.length);
-  const at = strip.findIndex((each) => each.id === active);
+  const shown =
+    chosen.strip?.flatMap((id) => listed.find((each) => each.id === id) ?? []) ?? listed;
+  if ('position' in chosen) return shown[chosen.position - 1] ?? listed[chosen.position - 1];
+  const at = shown.findIndex((each) => each.id === active);
   return at < 0
-    ? strip.at(chosen.step > 0 ? 0 : -1)
-    : strip[(at + chosen.step + strip.length) % strip.length];
+    ? shown.at(chosen.step > 0 ? 0 : -1)
+    : shown[(at + chosen.step + shown.length) % shown.length];
 }
 
 /**
- * Where to move a tab: to a place in the strip, from 0, counted without it, `brought` when it's
- * the tab on screen, brought into the strip's last place from past it; or one place along the tabs
- * the strip shows, but not past their ends. Without an id, a step moves the tab on screen.
+ * Where to move a tab among those the strip shows: to a place, from 0, counted without it; or one
+ * place along, but not past their ends. Without an id, a step moves the tab on screen.
  */
 export const move = z.union([
   z.strictObject({
     id: tabId,
     to: z.number().int().min(0).max(1_000_000),
-    brought: z.literal(true).optional(),
+    strip,
   }),
-  z.strictObject({ id: tabId.optional(), step: z.union([z.literal(1), z.literal(-1)]), within }),
+  z.strictObject({ id: tabId.optional(), step: z.union([z.literal(1), z.literal(-1)]), strip }),
 ]);
 export type Move = z.output<typeof move>;
 
@@ -799,6 +809,8 @@ export const contract = defineContract('tab', {
     reload: { input: byId.extend({ head: oid.optional() }), reply: reply<string | undefined>() },
     /** Starts a pull request's tab's diff where GitHub has it start, where it has `moved`. */
     takeStart: { input: byId, reply: reply<void>() },
+    /** Draws all of a view again that was drawn without some of it (`without`). */
+    showWhole: { input: byId, reply: reply<void>() },
     /** Tries again now what failed on a pull request's tab: reading it, and its local copy. */
     retry: { input: byId, reply: reply<void>() },
     /**
@@ -871,6 +883,8 @@ export const contract = defineContract('tab', {
   topics: {
     /** The tabs, each time they change. */
     tabs,
+    /** The window crashed, and came back by itself with all it had. */
+    crashed: z.literal(true),
     /** A view of a pull request's tab, each time what it shows changes. */
     pull,
     /** The accounts a tab may act as, each time they change, for the tab last asked about. */

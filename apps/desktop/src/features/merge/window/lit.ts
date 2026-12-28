@@ -1,11 +1,13 @@
 // What the merge panel's main button does now, by what's on screen: merge, straight in or into the
 // merge queue; turn on auto-merge, while waits are all that's in the way; approve first and then do
-// what GitHub allows, or merge past the rules, once the reader asked to; or check how one went that Lo
-// can't tell of. It's the one thing `⌘⏎` does.
+// what GitHub allows, or merge past the rules, once the reader asked to; check how one went that Lo
+// can't tell of; or read again what the merge takes, where Lo couldn't. It's the one thing `⌘⏎` does.
+// What the panel's title says goes with it, so the two never say different things.
 // It can be pressed; or it's busy, while Lo reads what a press takes, or as it's pressed; or it's dimmed,
 // and says why. A press names all the panel said, so one made while Lo is reading goes only for that.
 // Nothing here draws or reads a store.
 
+import { UPLOADING } from '../../review/contract.ts';
 import type { Asked, MergeState, Method, Offering, PlanKind, Shown } from '../contract.ts';
 import { listOf, typedUnder } from './bypass.ts';
 import { approving, merges, type Sent } from './standing.ts';
@@ -24,6 +26,7 @@ import {
   panelLabel,
   shipLabel,
   shownMethod,
+  STACK_UNREAD,
   type Who,
 } from './words.ts';
 
@@ -51,8 +54,8 @@ export type LitNow =
 
 /** The panel's main button. */
 export interface Lit {
-  /** What it does: one of what the panel offers, or `check`, which only looks at GitHub. */
-  readonly does: Asked | 'check';
+  /** What it does: one of what the panel offers, or `check` and `tryAgain`, which only read. */
+  readonly does: Asked | 'check' | 'tryAgain';
   readonly label: string;
   readonly now: LitNow;
   /** What a press made now sends, if anything: not one made again before the first has gone. */
@@ -67,13 +70,15 @@ export interface PanelNow {
   readonly who: Who;
   /** The head on screen, which is all that merges. */
   readonly head: string;
-  readonly panel: Pick<Panel, 'method' | 'bypass' | 'ship' | 'sending'>;
+  readonly panel: Pick<Panel, 'method' | 'bypass' | 'ship' | 'sending' | 'trying'>;
   /** The last merge write Lo sent of it. */
   readonly sent: Sent | undefined;
   /** GitHub is being asked again how that one went. */
   readonly checking: boolean;
   /** Why nothing is sent from the view now, whatever its status says. */
   readonly off: string | undefined;
+  /** Whether a comment that goes with your approval waits for a file in it to upload. */
+  readonly uploading: boolean;
   /** Why this revision can't merge: "Showing r3. r5 is newest". */
   readonly old: string | undefined;
 }
@@ -83,6 +88,9 @@ export const CHECKING = 'Checking…';
 
 /** What checks how a merge went that Lo can't tell of. */
 export const CHECK_AGAIN = 'Check again';
+
+/** What reads again what the merge takes. */
+export const TRY_AGAIN = 'Try again';
 
 /** Why nothing goes where main says the status has the reason, and it has none Lo knows. */
 const NOT_KNOWN = 'Merge status isn’t known';
@@ -157,8 +165,11 @@ function cantHold(offering: Offering, asked: Asked): string | undefined {
     : undefined;
 }
 
-/** Whether what's `asked` can go now, or is still being read, or why not. */
-export function goesNow({ state, number, who, off, old, panel }: PanelNow, asked: Asked): LitNow {
+/** Why what's `asked` can't go now, whatever main offers. */
+function cantGo(
+  { state, number, who, off, uploading, old }: PanelNow,
+  asked: Asked,
+): string | undefined {
   const cant = {
     merge: cantMerge,
     autoMerge: cantAutoMerge,
@@ -166,6 +177,13 @@ export function goesNow({ state, number, who, off, old, panel }: PanelNow, asked
     ship: cantShip,
   }[asked];
   const why = cant(state, number, who) ?? off ?? old;
+  return why ?? (asked === 'ship' && uploading ? UPLOADING : undefined);
+}
+
+/** Whether what's `asked` can go now, or is still being read, or why not. */
+export function goesNow(now: PanelNow, asked: Asked): LitNow {
+  const { state, number, panel } = now;
+  const why = cantGo(now, asked);
   if (why !== undefined) return { kind: 'off', why };
   const offering = state.offers[asked];
   switch (offering.kind) {
@@ -177,6 +195,8 @@ export function goesNow({ state, number, who, off, old, panel }: PanelNow, asked
     }
     case 'reading':
       return { kind: 'busy', working: CHECKING, why: cantHold(offering, asked) };
+    case 'unread':
+      return { kind: 'off', why: STACK_UNREAD };
     case 'no':
       return { kind: 'off', why: offering.why };
     case 'old':
@@ -187,6 +207,11 @@ export function goesNow({ state, number, who, off, old, panel }: PanelNow, asked
       offering satisfies never;
       return { kind: 'off', why: NOT_KNOWN };
   }
+}
+
+/** Whether what the merge takes is being read again, as the reader asked. */
+export function isTrying({ place }: MergeState, { trying }: Pick<Panel, 'trying'>): boolean {
+  return place?.kind === 'unread' && place.tries === trying;
 }
 
 /**
@@ -224,6 +249,12 @@ export function litOf(now: PanelNow): Lit | undefined {
     const working = held ? CHECKING : sending;
     return { does: asked, label, now: { kind: 'busy', working }, press: undefined };
   }
+  if (state.offers[asked].kind === 'unread' && cantGo(now, asked) === undefined) {
+    const lit: LitNow = isTrying(state, panel)
+      ? { kind: 'busy', working: CHECKING }
+      : { kind: 'ready' };
+    return { does: 'tryAgain', label: TRY_AGAIN, now: lit, press: undefined };
+  }
   const typed =
     asked === 'override' && panel.bypass ? typedUnder(panel.bypass, listOf(offer)) : undefined;
   return {
@@ -235,4 +266,23 @@ export function litOf(now: PanelNow): Lit | undefined {
         ? { asked, key: offer?.key, shown, typed }
         : undefined,
   };
+}
+
+/**
+ * What the panel's title is of, while nothing is merging: `pressed`, what the main button is doing as
+ * it's pressed; `reading`, that Lo is still reading what a press would take; `unread`, that it
+ * couldn't; `ended`, how the last press ended, which the reader hasn't seen; `refused`, that it
+ * doesn't merge from here; or `status`, how GitHub has it.
+ */
+export type TitleOf = 'pressed' | 'reading' | 'unread' | 'ended' | 'refused' | 'status';
+
+/** What the panel's title is of, over the main button `lit`. */
+export function titleOf({ state, panel, sent }: PanelNow, lit: Lit | undefined): TitleOf {
+  if (panel.sending !== undefined) return 'pressed';
+  if (lit?.does === 'tryAgain') return lit.now.kind === 'busy' ? 'reading' : 'unread';
+  if (sent?.needs) return 'ended';
+  // What waits, or is in the way, is so whatever else Lo reads.
+  if (state.verdict !== 'ready') return 'status';
+  if (lit?.now.kind === 'busy') return 'reading';
+  return lit?.does === 'merge' && state.offers.merge.kind === 'no' ? 'refused' : 'status';
 }

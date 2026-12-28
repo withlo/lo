@@ -248,7 +248,9 @@ export type YourVerdict = z.output<typeof yourVerdict>;
  * - `chain`: the bottom layer of a chain that can't be a GitHub stack, for `reasons`: it merges
  *   into `into` alone, and then Lo moves the `above` layers on it onto `into`;
  * - `refused`: Lo doesn't merge it from here, for `why`; `again` while Lo is still reading what may
- *   settle it.
+ *   settle it;
+ * - `unread`: Lo couldn't read what would settle it, for `why`, or none it knows, with what an error
+ *   said in `details`, the last of the `tries` it has made.
  */
 export const placement = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('alone') }),
@@ -261,6 +263,12 @@ export const placement = z.discriminatedUnion('kind', [
     reasons: z.array(words),
   }),
   z.strictObject({ kind: z.literal('refused'), why: words, again: z.boolean() }),
+  z.strictObject({
+    kind: z.literal('unread'),
+    why: words,
+    details: words.nullable(),
+    tries: z.int().positive(),
+  }),
 ]);
 export type Placement = z.output<typeof placement>;
 
@@ -456,6 +464,7 @@ export type Shown = z.output<typeof shown>;
  * - `reading`: Lo is reading what it takes, as `what` says where that takes long; `alone` is what
  *   approve and ship does if it takes nothing else, once Lo knows what it approves, which the status
  *   doesn't say;
+ * - `unread`: Lo couldn't read what it takes, as the status's `place` says, and trying again may;
  * - `old`: the revision on screen, `shown`, isn't the pull request's newest, `newest`;
  * - `no`: Lo doesn't do it from here, for `why`;
  * - `status`: it can't be done, as the status's `action`, `auto`, `override` or `ship` says, or
@@ -468,6 +477,7 @@ export const offering = z.discriminatedUnion('kind', [
     what: words.nullable(),
     alone: shown.optional(),
   }),
+  z.strictObject({ kind: z.literal('unread') }),
   z.strictObject({ kind: z.literal('old'), shown: oid, newest: oid }),
   z.strictObject({ kind: z.literal('no'), why: words.min(1) }),
   z.strictObject({ kind: z.literal('status') }),
@@ -905,6 +915,12 @@ export const contract = defineContract('merge', {
   requests: {
     /** View `id`'s merge status now, which `status` then keeps up to date. */
     state: { input: z.strictObject({ id: tabId }), reply: reply<MergeView>() },
+    /**
+     * Reads what the merge of view `id`'s pull request takes again, once Lo couldn't: nothing is sent.
+     * Replies whether it was read: `status` then says it, one more of its `tries`, though that can come
+     * after the reply.
+     */
+    tryAgain: { input: z.strictObject({ id: tabId }), reply: reply<boolean>() },
     /**
      * What the merge panel reads as it opens, for view `id`: the squash commit's title and message
      * GitHub would start with. Fails as `unavailable`, saying why, when GitHub can't say now.

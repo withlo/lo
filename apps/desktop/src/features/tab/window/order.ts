@@ -39,34 +39,39 @@ export function saidOf(tab: Tab, place: number, count: number): string {
 }
 
 /**
- * How many tabs the strip shows: the first in the order, while the others are folded into its
- * "N more" menu.
+ * The tabs the strip shows, in its order, while the others are folded into its "N more" menu. One
+ * it shows from further along is last there, as it is in the order.
  */
-export function inStrip(): number {
-  const { tabs } = tabsStore.getState();
-  return Math.max(1, tabs.length - moreStore.getState().folded.length);
+export function inStrip(): string[] {
+  const { folded } = moreStore.getState();
+  return idsOf(tabsStore.getState().tabs).filter((id) => !folded.includes(id));
+}
+
+/** The ids of `tabs`, in order. */
+function idsOf(tabs: readonly Tab[]): string[] {
+  return tabs.map((tab) => tab.id);
 }
 
 /**
- * Why the tab `target` names, or the one on screen, can't move a place by `by` among `state`'s
- * tabs, or `true` when it can. It goes no further than the first `shown`, those the strip shows,
- * and not round the ends. The reason is the fact alone, as its menu row and its key's toast say it.
+ * Why the tab `target` names, or the one on screen, can't move a place by `by` among `strip`, those
+ * of `state`'s tabs the strip shows, or `true` when it can. It doesn't go round the ends. The
+ * reason is the fact alone, as its menu row and its key's toast say it.
  */
 export function movable(
   { tabs, active }: TabsState,
   target: TabTarget | NoTarget,
   by: 1 | -1,
-  shown: number = tabs.length,
+  strip: readonly string[] = idsOf(tabs),
 ): true | string {
   const id = target.kind === 'tab' ? target.tab : active;
-  const at = tabs.findIndex((tab) => tab.id === id);
-  const tab = tabs[at];
+  const tab = tabs.find((each) => each.id === id);
   if (!tab) return 'Tab isn’t open';
   if (tab.kind === 'recent') {
     return 'Recent pull requests can’t move';
   }
+  const at = strip.indexOf(tab.id);
   if (at + by < 0) return 'Already first';
-  if (at + by >= Math.min(shown, tabs.length)) return 'Already last';
+  if (at + by >= strip.length) return 'Already last';
   return true;
 }
 
@@ -93,18 +98,15 @@ function say(moved: Moved | undefined): void {
  * presses move it two places, within the tabs the strip shows.
  */
 export async function stepTab(target: TabTarget | NoTarget, by: 1 | -1): Promise<void> {
-  const within = inStrip();
+  const strip = inStrip();
   say(
     await main().move(
-      target.kind === 'tab' ? { id: target.tab, step: by, within } : { step: by, within },
+      target.kind === 'tab' ? { id: target.tab, step: by, strip } : { step: by, strip },
     ),
   );
 }
 
-/**
- * Moves a tab dragged along the strip, or `brought` into it, to place `to`, from 0, counted
- * without it.
- */
-export async function dropTab(id: string, to: number, brought?: boolean): Promise<void> {
-  say(await main().move(brought ? { id, to, brought } : { id, to }));
+/** Moves a tab dragged along the strip to place `to` among those it shows, counted without it. */
+export async function dropTab(id: string, to: number): Promise<void> {
+  say(await main().move({ id, to, strip: inStrip() }));
 }

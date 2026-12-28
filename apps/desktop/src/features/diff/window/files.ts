@@ -185,10 +185,46 @@ export function headerOf(versions: FileVersions, mark?: Mark, threads?: ThreadCo
   return header;
 }
 
+/** Whether a file's lines are the same as two lists have it, as far as those say. */
+export function sameSides(a: FileVersions, b: FileVersions): boolean {
+  if (a.since?.label !== b.since?.label || a.since?.why !== b.since?.why) return false;
+  // GitHub's list says nothing of the sides: its diff stands in for the local copy's.
+  if ([a, b].some((each) => each.old === null && each.new === null)) return true;
+  return a.old?.blob === b.old?.blob && a.new?.blob === b.new?.blob;
+}
+
 /**
- * A file as the view is given it, with its viewed mark. One that shows its lines has them by the
- * time it's drawn, or couldn't be loaded and waits for `za`, as a large file does; a large one has
- * them once it's been loaded. A viewed one starts closed.
+ * The file as its header says it and its threads are placed: as it's `listed` now, or while the
+ * lines `shown` under it are still others, as those from before it came to show from where the
+ * reader left off, as it was listed then, so a header never says less changed than there is to see.
+ */
+export function drawnFrom(listed: FileVersions, shown: Shown | undefined): FileVersions {
+  return shown && !sameSides(shown.versions, listed) ? shown.versions : listed;
+}
+
+/**
+ * Why a file that starts out as `start` shows no lines, or a large one, none until it's asked for.
+ */
+export function skipOf(start: Start): 'binary' | 'empty' | 'large' | undefined {
+  switch (start) {
+    case 'binary':
+      return 'binary';
+    case 'unchanged':
+      return 'empty';
+    case 'large':
+      return 'large';
+    case 'shown':
+    case 'collapsed':
+      return undefined;
+    default:
+      start satisfies never;
+      throw new Error(`A start Lo doesn’t know: ${JSON.stringify(start)}.`);
+  }
+}
+
+/**
+ * A file as the view is given it, with its viewed mark. One that shows its lines is on its way
+ * until they're in; a large one has them once it's been loaded. A viewed one starts closed.
  */
 export function diffFileOf(entry: Entry, shown: Shown | undefined, mark?: Mark): DiffFile {
   const { versions } = entry;
@@ -204,30 +240,21 @@ export function diffFileOf(entry: Entry, shown: Shown | undefined, mark?: Mark):
     header: headerOf(versions, mark),
   };
   if (versions.previous) file.previousPath = shownPath(versions.previous.text);
-  switch (versions.start) {
-    case 'binary':
-      file.skip = 'binary';
-      return file;
-    case 'unchanged':
-      file.skip = 'empty';
-      return file;
-    case 'shown':
-    case 'collapsed':
-    case 'large':
-      break;
-    default:
-      versions.start satisfies never;
-      throw new Error(`A start Lo doesn’t know: ${JSON.stringify(versions.start)}.`);
-  }
-  if (!shown) {
-    file.skip = 'large';
+  if (startWith(versions, mark) === 'collapsed') file.collapsed = true;
+  const skip = skipOf(versions.start);
+  if (skip === 'binary' || skip === 'empty' || (skip && !shown)) {
+    file.skip = skip;
     return file;
   }
+  if (!shown) {
+    file.coming = true;
+    return file;
+  }
+  file.header = headerOf(drawnFrom(versions, shown), mark);
   file.lines = shown.lines;
   file.diff = shown.diff;
   file.tokens = shown.tokens;
   if (shown.gaps.length > 0) file.gaps = shown.gaps;
-  if (startWith(versions, mark) === 'collapsed') file.collapsed = true;
   return file;
 }
 

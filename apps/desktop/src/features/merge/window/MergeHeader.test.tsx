@@ -413,9 +413,9 @@ it('says it can’t check merge status once a read failed, and its panel says wh
   );
   act(() => page.querySelector('button')?.click());
   await until(() => panel() !== null);
-  const problem = panel()?.querySelector('[role="alert"]');
-  expect(problem?.textContent).toContain('Can’t check merge status');
-  expect(problem?.textContent).toContain('GitHub didn’t answer.');
+  // The title says it, and the box only why.
+  expect(panel()?.querySelector('h2')?.textContent).toBe('Can’t check merge status');
+  expect(panel()?.querySelector('[role="alert"]')?.textContent).toBe('GitHub didn’t answer.');
 });
 
 it('says in its line what a read may be missing, and nothing of it on hover', async () => {
@@ -744,8 +744,9 @@ it('says why it can’t merge where it sits, with the pull request on GitHub a c
   const page = draw(<MergeHeader tab={tabOf('t21')} />);
   await until(() => page.querySelector('button') !== null);
   act(() => page.querySelector('button')?.click());
-  await until(() => panel()?.textContent?.includes('Can’t merge #138') === true);
-  expect(panel()?.querySelector('[role="alert"]')?.textContent).toContain(why);
+  await until(() => panel()?.textContent?.includes(why) === true);
+  expect(panel()?.querySelector('h2')?.textContent).toBe('Can’t merge');
+  expect(panel()?.querySelector('[role="alert"]')?.textContent).toBe(why);
   expect(primary()?.getAttribute('aria-disabled')).toBe('true');
   expect(primary()?.getAttribute('aria-description')).toBe(why);
   act(() => buttonSaying('Open on GitHub', panel() ?? undefined)?.click());

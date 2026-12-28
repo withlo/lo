@@ -22,6 +22,7 @@ import {
 import { useStore } from 'zustand';
 
 import { menuStale } from '../../../window/commands/bar.ts';
+import { useMenuTarget } from '../../../window/commands/menus.tsx';
 import { registry } from '../../../window/commands/registry.ts';
 import { Slot, useViews } from '../../../window/slots.tsx';
 import { Account } from './Account.tsx';
@@ -41,6 +42,7 @@ import {
   status,
   useLocalCopy,
   usePull,
+  useWithout,
   type PullTab,
 } from './shared.ts';
 import {
@@ -70,6 +72,7 @@ import { MiddleViewOf, Placeholder, useAllWaiting, useWaiting } from './Placehol
 import { LeftPanel, RightPanel, ViewsRow, type Sheet } from './Row.tsx';
 import { BesideToggle, LeftToggle, RightToggle } from './Toggles.tsx';
 import { useTakesStart } from './start.ts';
+import { tabsStore } from './store.ts';
 import { ViewSwitch } from './ViewSwitch.tsx';
 
 /**
@@ -146,19 +149,26 @@ function useChoosing(tab: string, choosing: Choosing | undefined): boolean {
   return useSyncExternalStore(choosing?.subscribe ?? never, () => choosing?.now(tab) === true);
 }
 
+/** The views `views`, or none of them for a pull request the window stopped on. */
+function unlessStopped<T>(views: readonly T[], stopped: boolean): readonly T[] {
+  return stopped ? [] : views;
+}
+
 /** A pull request's tab, as its kind draws it. */
 export function PullRequestTab({ tab }: { tab: PullTab }) {
   const view = usePull(tab.id);
   const local = useLocalCopy(tab.id);
   const connection = useHeaderConnection(tab, view);
   useTakesStart(tab.id, view?.moved === true);
+  // One the window stopped on each time it was drawn isn't drawn: only why.
+  const stopped = useWithout(tab.id) === 'all';
   // A pull request the tab can't show takes the middle's place, with why, over what's drawn.
-  const failed = blocked(view);
+  const failed = stopped || blocked(view);
   const kept = useTabPanels(tab.id);
   const { right: rightChosen, middle: chosen, opened } = kept;
-  const lefts = useViews(left);
-  const middles = useViews(middle);
-  const rights = useViews(right);
+  const lefts = unlessStopped(useViews(left), stopped);
+  const middles = unlessStopped(useViews(middle), stopped);
+  const rights = unlessStopped(useViews(right), stopped);
   const readings = middles.filter((each) => each.kind === 'reading').length;
   const codes = middles.filter((each) => each.kind === 'code').length;
   const there = {
@@ -301,53 +311,60 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
   const choice = accountChoice(view, tab);
   const reading = middles.find((each) => each.id === onScreen[0] && each.id !== choosing);
   const readingLabel = reading?.label ?? 'Pull request';
+  // A right-click on the header lists what one on its tab does.
+  const menu = useMenuTarget(() => {
+    const { active } = tabsStore.getState();
+    return active === undefined ? undefined : { kind: 'tab', tab: active };
+  });
   return (
     <div className="flex h-full min-h-0 flex-col" data-lo-pull={tab.id}>
-      <PRHeader
-        number={tab.number}
-        title={heading?.title ?? tab.title}
-        missing={failed ? { repo: `${tab.owner}/${tab.repo}` } : undefined}
-        state={heading?.state ?? tab.state}
-        author={heading?.author}
-        head={heading?.head}
-        base={heading?.base}
-        account={
-          <Account
-            id={tab.id}
-            owner={tab.owner}
-            repo={tab.repo}
-            account={acting?.kind === 'anonymous' ? null : acting?.login}
-            asked={
-              choice && {
-                logins: choice.logins,
-                choose: (login) => void run(tab.id, { kind: 'choose', login }),
+      <div className="contents" {...menu}>
+        <PRHeader
+          number={tab.number}
+          title={heading?.title ?? tab.title}
+          missing={failed ? { repo: `${tab.owner}/${tab.repo}` } : undefined}
+          state={heading?.state ?? tab.state}
+          author={heading?.author}
+          head={heading?.head}
+          base={heading?.base}
+          account={
+            <Account
+              id={tab.id}
+              owner={tab.owner}
+              repo={tab.repo}
+              account={acting?.kind === 'anonymous' ? null : acting?.login}
+              asked={
+                choice && {
+                  logins: choice.logins,
+                  choose: (login) => void run(tab.id, { kind: 'choose', login }),
+                }
               }
-            }
-          />
-        }
-        connection={connection}
-        // A pull request the tab can't show has no merge status, review or revisions to offer, and
-        // nothing for its views and panels to show: their controls stay, dimmed and inert.
-        status={failed ? undefined : <Slot slot={headerStatus} props={{ tab }} />}
-      >
-        {!failed && <Slot slot={header} props={{ tab }} />}
-        <span className="min-w-8 flex-1" />
-        <div
-          className={`flex flex-none items-center gap-12 ${failed ? 'controls-off' : ''}`}
-          inert={failed}
+            />
+          }
+          connection={connection}
+          // A pull request the tab can't show has no merge status, review or revisions to offer, and
+          // nothing for its views and panels to show: their controls stay, dimmed and inert.
+          status={failed ? undefined : <Slot slot={headerStatus} props={{ tab }} />}
         >
-          {there.left && <LeftToggle there={there} />}
-          <ViewSwitch
-            tab={tab}
-            views={middles}
-            shown={shownMiddle?.id}
-            onScreen={onScreen}
-            choosing={choosing}
-          />
-          {there.beside && <BesideToggle there={there} />}
-          {there.threads && <RightToggle tab={tab} there={there} views={rights} />}
-        </div>
-      </PRHeader>
+          {!failed && <Slot slot={header} props={{ tab }} />}
+          <span className="min-w-8 flex-1" />
+          <div
+            className={`flex flex-none items-center gap-12 ${failed ? 'controls-off' : ''}`}
+            inert={failed}
+          >
+            {there.left && <LeftToggle there={there} />}
+            <ViewSwitch
+              tab={tab}
+              views={middles}
+              shown={shownMiddle?.id}
+              onScreen={onScreen}
+              choosing={choosing}
+            />
+            {there.beside && <BesideToggle there={there} />}
+            {there.threads && <RightToggle tab={tab} there={there} views={rights} />}
+          </div>
+        </PRHeader>
+      </div>
       <Banners tab={tab} view={view} />
       <Panes className="min-h-0 flex-1" onWidth={setRowWidth}>
         {showLeft && (
@@ -363,9 +380,11 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
             coming={failed ? undefined : comingSheet}
             going={failed ? undefined : goingSheet}
             failed={failed}
-            reading={shownMiddle ? sheetViews('reading') : <Placeholder tab={tab.id} />}
+            reading={
+              shownMiddle ? sheetViews('reading') : stopped ? null : <Placeholder tab={tab.id} />
+            }
             code={sheetViews('code')}
-            over={<Slot slot={over} props={{ tab }} />}
+            over={stopped ? null : <Slot slot={over} props={{ tab }} />}
             labels={{ reading: readingLabel, code: 'Code beside' }}
             onFocus={onViewFocus}
           >

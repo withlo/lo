@@ -991,11 +991,9 @@
   }
 }
 
-/* A suggested change's lines: each line's sign in a gutter of its own, then the line, a row on the
-   code's line each. */
+/* A suggested change's lines: the lines' signs in a gutter of their own, then the lines. */
 @utility suggestion-lines {
   grid-template-columns: max-content 1fr;
-  grid-auto-rows: var(--lo-code-line);
 }
 
 /* A row on one line that gives up what it draws as it narrows (`useGiveUp` measures it, and names
@@ -1025,6 +1023,7 @@
   &[data-gave-up~='hint'] [data-gives='hint'],
   &[data-gave-up~='labels'] [data-gives='labels'],
   &[data-gave-up~='mark'] [data-gives='mark'],
+  &[data-gave-up~='stack'] [data-gives='stack'],
   &[data-gave-up~='kind'] [data-gives='kind'],
   &[data-gave-up~='branches'] [data-gives='branches'],
   &[data-gave-up~='detail'] [data-gives='detail']:not([data-heard]),
@@ -1038,9 +1037,11 @@
   &:not([data-gave-up~='fill']) [data-takes='fill'] {
     display: none !important;
   }
-  /* A title given up leaves the row, not its name: out of sight and out of the way, still heard.
-     So does what's marked `data-heard`. */
+  /* A title given up leaves the row, not its name: out of sight and out of the way, still heard. So
+     do a tab's number and repository, and what's marked `data-heard`. */
   &[data-gave-up~='title'] [data-gives='title'],
+  &[data-gave-up~='number'] [data-gives='number'],
+  &[data-gave-up~='repo'] [data-gives='repo'],
   &[data-gave-up~='drop1'] [data-gives='drop1'][data-heard],
   &[data-gave-up~='drop2'] [data-gives='drop2'][data-heard],
   &[data-gave-up~='drop3'] [data-gives='drop3'][data-heard],
@@ -1057,10 +1058,6 @@
     overflow: hidden;
     clip-path: inset(50%);
     white-space: nowrap;
-  }
-  /* What holds a title's place until it comes names nothing: it goes. */
-  &[data-gave-up~='title'] [data-gives='title']:has(.skeleton) {
-    display: none;
   }
   &[data-gave-up~='labels'] [data-squares='labels'],
   &[data-gave-up~='actions'] [data-squares='actions'],
@@ -1435,31 +1432,6 @@
   min-width: calc-size(max-content, min(size, var(--lo-sp-48)));
 }
 
-/* A pull request's tab's mark, the state's ball or the spinner in its place. Once the tab has given
-   up its title's words (`title`), the mark takes their room at the tab's end, kept for its close
-   button, and goes under the button wherever it shows, as the title did: on the tab on screen, and
-   on another under the pointer. */
-@utility tab-mark {
-  [data-gave-up~='title'] > & {
-    order: 1;
-    justify-content: center;
-    min-width: var(--lo-control-h-sm);
-    margin-inline-start: auto;
-  }
-  /* Unseen, not gone: the tab is still named by its state. */
-  :is([role='tab'][aria-selected='true'], [role='tab']:hover) [data-gave-up~='title'] > & {
-    opacity: 0;
-  }
-}
-
-/* A tab's stack count, which a narrow tab gives up after its title, so its number stays whole. The
-   tab is the container (`@container`). */
-@utility tab-stack {
-  @container (width < 152px) {
-    display: none;
-  }
-}
-
 /* A tab dragged along the strip, over the tabs it passes. */
 @utility tab-dragged {
   z-index: 1;
@@ -1541,7 +1513,8 @@
 
 /* A timeline row, inset so the ring of the row the keyboard is on clears its marker and its time,
    and its stretch of the rail that runs down the markers' centers. The first row's starts at its
-   marker's center and the last row's ends there, so the line never runs past either end. Under
+   marker's center and the last row's ends there, so the line never runs past either end, nor past
+   the last event where only lines of its card follow it (`data-rail`). Under
    480px of the timeline's own width (`@container`) the markers are smaller (`tl-marker`), and the
    rail runs down their centers still. */
 @utility tl-row {
@@ -1562,10 +1535,14 @@
   & > :first-child {
     overflow-anchor: none;
   }
+  &[data-rail='none']::before {
+    display: none;
+  }
   &:first-child::before {
     top: calc(var(--lo-sp-8) + var(--lo-sp-16));
   }
-  &:last-child::before {
+  &:last-child::before,
+  &[data-rail='ends']::before {
     bottom: calc(100% - var(--lo-sp-8) - var(--lo-sp-16));
   }
   @container (width < 480px) {
@@ -1575,7 +1552,8 @@
     &:first-child::before {
       top: calc(var(--lo-sp-8) + var(--lo-sp-20) / 2);
     }
-    &:last-child::before {
+    &:last-child::before,
+    &[data-rail='ends']::before {
       bottom: calc(100% - var(--lo-sp-8) - var(--lo-sp-20) / 2);
     }
   }

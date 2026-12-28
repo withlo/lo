@@ -84,6 +84,11 @@ export interface Panel {
   readonly sending: 'confirm' | 'hold' | undefined;
   /** The press made in it that main holds, by its key: once that goes, it closes. */
   readonly held: string | undefined;
+  /**
+   * The try at reading what the merge takes that the reader asked to be made again, by its number:
+   * another is under way until the status has one more.
+   */
+  readonly trying: number | undefined;
   /** What had changed of what was pressed for, so nothing went, until it's pressed again or closes. */
   readonly note: string | undefined;
   /**
@@ -113,6 +118,7 @@ export const panels = tabState<Panel>(() => ({
   ship: false,
   sending: undefined,
   held: undefined,
+  trying: undefined,
   note: undefined,
   trouble: undefined,
 }));
