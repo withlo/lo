@@ -78,6 +78,13 @@ function partly(comments: number, lines: ReviewLine[]): string[] {
   return said(withThreads([review(comments)], read(lines, 'partly'), new Map(), NOTHING));
 }
 
+/** What each line under a review of nine comments with `threads` opens on GitHub. */
+function pages(threads: ReviewThreads): (string | undefined)[] {
+  return withThreads([review(9)], threads, new Map(), NOTHING)
+    .slice(1)
+    .map((row) => ('url' in row ? row.url : undefined));
+}
+
 describe('the lines under a review', () => {
   it('hold their room from the first frame, and the keyboard’s place as they fill', () => {
     const waiting = withThreads([review(2)], read([], 'reading'), new Map(), NOTHING);
@@ -156,10 +163,6 @@ describe('the lines under a review', () => {
 
   it('open what the review said there on GitHub, or the review, for one that stands for others', () => {
     const own = 'https://github.com/rozed-dev/e2e/pull/94#pullrequestreview-1';
-    const pages = (threads: ReviewThreads) =>
-      withThreads([review(9)], threads, new Map(), NOTHING)
-        .slice(1)
-        .map((row) => ('url' in row ? row.url : undefined));
     expect(pages(read(many(8), 'partly'))).toEqual([
       ...many(SHOWN).map(({ url }) => url),
       own,

@@ -278,6 +278,7 @@ beforeEach(() => {
   threads = undefined;
   rereading = undefined;
   refused.length = 0;
+  bridge.calls.length = 0;
   toThread.mockClear();
   followed.mockClear();
   said.beside = false;
