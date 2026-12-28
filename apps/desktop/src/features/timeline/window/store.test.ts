@@ -12,11 +12,14 @@ import type { PullTab } from '../../tab/window/shared.ts';
 import type { Item, TimelineView } from '../contract.ts';
 import {
   claim,
+  look,
   places,
   readTimeline,
   reviewsListed,
   showTimeline,
   shownTimelines,
+  sidebars,
+  takeSidebar,
   takeTimeline,
   unseen,
 } from './store.ts';
@@ -179,6 +182,21 @@ test('a timeline read behind another view is there as the reader comes to it, as
   expect(unseen.get(id).size).toBe(1);
 });
 
+test('what puts the first answer right goes on screen at once, wherever the reader is, with nothing new', async () => {
+  showTimeline(tab());
+  takeTimeline(read('Plain words.', ['First']));
+  posts.ready();
+  await vi.waitFor(() => expect(shownTimelines.get(id)).toBeDefined());
+  const leave = look(id, { take() {}, still: () => false, seen: () => [] });
+  const right: TimelineView = { ...read('Plain words.', ['First', 'Second']), amends: true };
+  takeTimeline(right);
+  expect([shownTimelines.get(id), unseen.get(id).size]).toEqual([right, 0]);
+  // What comes after waits for the reader, and is new.
+  takeTimeline(read('Plain words.', ['First', 'Second', 'Third']));
+  expect([shownTimelines.get(id), unseen.get(id).size]).toEqual([right, 1]);
+  leave();
+});
+
 test('one read behind the diff has the review they submit there, and still waits for its posts', async () => {
   readTimeline(tab(), false);
   const all = read('Plain words.', ['First']);
@@ -223,6 +241,20 @@ test('one read while its tab finds out what to open on is made ready at once', (
   readTimeline(tab(), true);
   takeTimeline(read('Plain words.'));
   expect(posts.asked).toEqual([['Plain words.']]);
+});
+
+test('where the reader is gets taken before what goes beside the description comes, which makes it taller', () => {
+  const taken: unknown[] = [];
+  const away = look(id, {
+    take: () => taken.push(sidebars.get(id)),
+    still: () => true,
+    seen: () => [],
+  });
+  const sidebar = { isDraft: true, labels: [], requested: [], reviews: [], assignees: [] };
+  takeSidebar({ id, sidebar });
+  expect(taken).toEqual([undefined]);
+  expect(sidebars.get(id)).toBe(sidebar);
+  away();
 });
 
 test('the reviews a timeline has are known once it’s all read, those it holds for the reader too', () => {

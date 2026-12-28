@@ -197,11 +197,13 @@ test.describe('with its head moved just before the press', () => {
 
   test('GitHub fails the merge, the header says so, and the panel why, with the newer revision', async ({
     page,
+    github,
   }) => {
     const { number } = pulls.moved;
     await panelOf(page, number);
     await page.keyboard.press('ControlOrMeta+Enter');
     await expect(status(page)).toContainText('Couldn’t merge', { timeout: MERGING });
+    expect(mergesOf(github, number)).toHaveLength(1);
     await page.keyboard.press('m');
     await expect(panel(page).getByRole('heading')).toHaveText('Couldn’t merge');
     await expect(panel(page).getByRole('button', { name: /^Show r2/ })).toBeVisible();

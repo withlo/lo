@@ -29,8 +29,13 @@ export class FilesUnwanted extends Error {
   }
 }
 
-/** Reads a pull request's files within `limits`, each request waiting for `gate` first. */
-export type FilesRead = (pull: PullRef, limits: ReadFiles, gate: RequestGate) => Promise<PullFiles>;
+/** Reads a pull request's files, at `head`, within `limits`, each request waiting for `gate` first. */
+export type FilesRead = (
+  pull: PullRef,
+  limits: ReadFiles,
+  gate: RequestGate,
+  head: string,
+) => Promise<PullFiles>;
 
 /**
  * A pull request's files at a head, read once for everyone who asks while they're read, and kept
@@ -74,7 +79,7 @@ export class SharedPullFiles {
       }
       return release;
     };
-    const files = this.#read(pull, limits, gate);
+    const files = this.#read(pull, limits, gate, head);
     const entry: Shared = { files, askers };
     this.#reads.set(key, entry);
     const forget = () => {

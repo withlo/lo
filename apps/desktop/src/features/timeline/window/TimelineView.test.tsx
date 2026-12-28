@@ -24,7 +24,14 @@ import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import type { Item, Timeline, TimelineView } from '../contract.ts';
 import { READING } from './actions.ts';
 import feature from './index.ts';
-import { focusedRows, places, shownThreads, takeReviewThreads, takeTimeline } from './store.ts';
+import {
+  focusedRows,
+  places,
+  shownThreads,
+  takeReviewThreads,
+  takeRevisions,
+  takeTimeline,
+} from './store.ts';
 import { TimelineMiddle } from './TimelineView.tsx';
 import type * as Yours from './yours.ts';
 
@@ -445,6 +452,41 @@ test('it opens where the reader last was in it once its rows are there, and keep
   await settle();
   // The third row, 200 px down, goes 20 px under the top.
   expect(back.querySelector('[data-lo-scope="timeline"]')!.scrollTop).toBe(180);
+});
+
+test('what splits its pushes, coming once it’s drawn, moves nothing the reader looks at', async () => {
+  layOut();
+  const commits = ['a', 'b', 'c'].map((letter) => ({
+    cursor: letter,
+    item: {
+      kind: 'commit' as const,
+      commit: { oid: letter.repeat(40), headline: `Commit ${letter}`, committedAt: AT },
+    },
+  }));
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([...commits, { cursor: 'IC_1', item: comment('IC_1') }])));
+  await settle();
+  const pane = host.querySelector('[data-lo-scope="timeline"]')!;
+  const rows = () => host.querySelectorAll('li[data-key]').length;
+  // Its description, one push and a comment, with the box under them in sight: they're at the end.
+  expect([rows(), pane.scrollTop]).toEqual([3, 0]);
+  const revisions = commits.map(({ item: { commit } }, at) => ({
+    head: commit.oid,
+    number: at + 1,
+    pushedAt: { kind: 'unknown' as const },
+    forced: false,
+    pusher: null,
+    rebased: false,
+    available: true,
+  }));
+  act(() => takeRevisions({ id: VIEW, settled: false, revisions }));
+  expect(rows()).toBe(3);
+  act(() => takeRevisions({ id: VIEW, settled: true, revisions }));
+  // Three pushes: the box, 200 px further down, is where it was on screen.
+  expect([rows(), pane.scrollTop]).toEqual([5, 200]);
+  // Read again, as after a push, they split as they did until they're settled again.
+  act(() => takeRevisions({ id: VIEW, settled: false, revisions: [] }));
+  expect([rows(), pane.scrollTop]).toEqual([5, 200]);
 });
 
 test('it opens on an event the reader was on, though that’s one with others by then, and the keyboard is on it', async () => {
