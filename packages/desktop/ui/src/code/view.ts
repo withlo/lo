@@ -112,6 +112,7 @@ import type {
   Strayed,
   ThreadsMode,
   ThreadView,
+  Unloaded,
   Viewport,
   VimKey,
 } from './api.ts';
@@ -159,10 +160,10 @@ import { InlineLayout, inlineLines, inlineText } from './inline.ts';
 import {
   addCodeEditor,
   clearVim,
-  endSelection,
   handlingKey,
   idle,
   installVim,
+  linesTaken,
   onVim,
   onVimMode,
   ownChange,
@@ -204,6 +205,7 @@ import {
   rangeUnder,
   sameLit,
   sameRange,
+  selectedFolds,
   setLit,
   UNLIT,
 } from './ranges.ts';
@@ -4180,6 +4182,74 @@ class View implements DiffView {
     return lines.slice(Math.max(0, Math.min(span.from, span.to) - 1), Math.max(span.from, span.to));
   }
 
+  loaded(spans: readonly Span[]): { lines: string[]; without: number } {
+    const lines: string[] = [];
+    let without = 0;
+    for (const span of spans) {
+      const gaps = this.#gaps[this.#fileOf(span.file)]!;
+      const first = Math.max(1, Math.min(span.from, span.to));
+      this.lines(span).forEach((text, index) => {
+        if (isGapLine(gaps, span.side, first + index)) without++;
+        else lines.push(text);
+      });
+    }
+    return { lines, without };
+  }
+
+  /**
+   * What `⌘C` takes of what's selected in `pane`: the code alone, cut where the selection starts and
+   * ends, and with collapsed lines at either end whole, as they show. A file's header is no code, nor
+   * is a line that isn't loaded, so each goes whole, its line break too. Where there's nothing but
+   * headers, or nothing selected, there's no `text`, and the editor copies the headers' paths, or
+   * the cursor's line.
+   */
+  #copied(
+    pane: Pane,
+    { doc, selection }: EditorState,
+  ): { text: string | undefined; without: Unloaded } {
+    const texts: string[] = [];
+    const without = { lines: 0, files: 0 };
+    /** Whether document line `line` shows as code, so what's selected of it can be cut. */
+    const shows = (line: number): boolean =>
+      this.#placeAt(pane, line).line > 0 && !this.#foldOver(pane, line);
+    for (const { from, to, empty } of selection.ranges) {
+      const taken = linesTaken(doc, { from, to });
+      // The cursor alone: its line, which the editor copies, unless that isn't loaded.
+      if (empty && !this.#leftOut(pane, taken.first)) continue;
+      const first = doc.line(taken.first);
+      const end = doc.line(taken.last);
+      // Up to a header isn't onto it.
+      const short = to === end.from && !empty && this.#placeAt(pane, end.number).line === 0;
+      const last = short ? doc.line(end.number - 1) : end;
+      // With its last line's break, where it goes on past that.
+      const whole = to > last.to;
+      const { anchor: top, head: bottom } = this.#wholeFolds(pane, {
+        anchor: first.number,
+        head: last.number,
+      });
+      const { lines, without: missing } = this.loaded(this.#spansIn(pane, top, bottom));
+      without.lines += missing;
+      without.files += this.#unloadedIn(pane, top, bottom);
+      if (lines.length === 0) continue;
+      // The last line's end goes first: it can be the first line too.
+      if (!whole && shows(last.number)) lines.push(lines.pop()!.slice(0, to - last.from));
+      if (shows(first.number)) lines[0] = lines[0]!.slice(from - first.from);
+      if (whole) lines.push('');
+      texts.push(lines.join('\n'));
+    }
+    return { text: texts.length > 0 ? texts.join('\n') : undefined, without };
+  }
+
+  /** Says what `⌘C` in `pane` leaves out, where that's some. Returns whether it takes nothing. */
+  #copies(pane: Pane, state: EditorState): boolean {
+    const { text, without } = this.#copied(pane, state);
+    const none = text === '' || (text === undefined && without.lines > 0);
+    if ((none || text !== undefined) && without.lines + without.files > 0) {
+      this.#on.copied?.(without, none);
+    }
+    return none;
+  }
+
   focus(): void {
     this.#focusPane();
   }
@@ -4401,31 +4471,39 @@ class View implements DiffView {
       const count = vimCount(view);
       if (count === undefined || count < 2 || target.kind !== 'line') return target;
       const last = Math.min(doc.lines, headLine.number + count - 1);
-      return { ...target, across: this.#spansIn(pane, headLine.number, last) };
+      return { ...target, ...this.#takes(pane, headLine.number, last) };
     }
     const { anchor: anchorLine, head: end } = this.#wholeFolds(pane, lines);
     const last = this.#placeAt(pane, end);
     const other = this.#placeAt(pane, anchorLine);
-    const across = this.#spansIn(pane, anchorLine, end);
+    const taken = this.#takes(pane, anchorLine, end);
+    const { across, ...missing } = taken;
     if (other.file === last.file && other.side === last.side) {
       const from = Math.max(1, Math.min(last.line, other.line));
       const to = Math.max(1, last.line, other.line);
       const span: Span = { file: this.#ids[last.file]!, side: last.side, from, to };
       return across.length === 0 || isOnly(across, span)
-        ? { kind: 'line', at: span }
-        : { kind: 'line', at: span, across };
+        ? { kind: 'line', at: span, ...missing }
+        : { kind: 'line', at: span, ...taken };
     }
     const [top] = across;
     const bottom = across.at(-1);
     if (!top || !bottom) return target;
     // From a line to a header: the lines of one file on one side after all.
-    if (across.length === 1) return { kind: 'line', at: top };
-    if (target.kind === 'line') return { ...target, across };
+    if (across.length === 1) return { kind: 'line', at: top, ...missing };
+    if (target.kind === 'line') return { ...target, ...taken };
     // The cursor on a header: the line it's beside.
     const down = end >= anchorLine;
     const beside = down ? bottom : top;
     const line = down ? beside.to : beside.from;
-    return { kind: 'line', at: { file: beside.file, side: beside.side, line }, across };
+    return { kind: 'line', at: { file: beside.file, side: beside.side, line }, ...taken };
+  }
+
+  /** What a key takes of document lines `from` to `to` of `pane`, either way round. */
+  #takes(pane: Pane, from: number, to: number): { across: Span[]; unloaded?: number } {
+    const across = this.#spansIn(pane, from, to);
+    const unloaded = this.#unloadedIn(pane, from, to);
+    return unloaded > 0 ? { across, unloaded } : { across };
   }
 
   /** `lines` selected in `pane`, with collapsed lines at either end of them taken whole. */
@@ -4440,12 +4518,40 @@ class View implements DiffView {
 
   /** The `end` of the collapsed lines document line `line` of `pane` is among, or the line itself. */
   #foldEnd(pane: Pane, line: number, end: 'first' | 'last'): number {
+    const { file, side } = this.#placeAt(pane, line);
+    const run = this.#foldOver(pane, line);
+    return run ? this.#docLine(pane, { file, side, line: run[side][end] }) : line;
+  }
+
+  /** The collapsed lines document line `line` of `pane` is among, if it is. */
+  #foldOver(pane: Pane, line: number): Run | undefined {
     const { file, side, line: at } = this.#placeAt(pane, line);
     const diff = this.#diffs[file];
-    if (at === 0 || !diff || this.#noteOf(file)) return line;
+    if (at === 0 || !diff || this.#noteOf(file)) return undefined;
     const runs = shownRuns(diff, this.#keep[file], this.#open[file], this.#gaps[file]);
-    const run = runAt(runs, side, at);
-    return run ? this.#docLine(pane, { file, side, line: run[side][end] }) : line;
+    return runAt(runs, side, at);
+  }
+
+  /** Whether document line `line` of `pane` stands for one GitHub's diff leaves out. */
+  #leftOut(pane: Pane, line: number): boolean {
+    const { file, side, line: at } = this.#placeAt(pane, line);
+    return isGapLine(this.#gaps[file]!, side, at);
+  }
+
+  /**
+   * How many files with none of their lines in `pane`, because they aren't loaded, have their header
+   * among its document lines `from` to `to`, either way round.
+   */
+  #unloadedIn(pane: Pane, from: number, to: number): number {
+    const first = this.#placeAt(pane, Math.min(from, to));
+    const last = this.#fileAt(pane, Math.max(from, to));
+    let files = 0;
+    for (let file = first.line === 0 ? first.file : first.file + 1; file <= last; file++) {
+      const { skipped } = this.#files[file]!;
+      if (skipped === 'binary' || skipped === 'empty') continue;
+      if (pane === 'inline' ? !this.#inline!.layout.lines[file] : !this.#loaded.has(file)) files++;
+    }
+    return files;
   }
 
   /**
@@ -4597,10 +4703,7 @@ class View implements DiffView {
     const first = 'from' in at ? Math.min(at.from, at.to) : place.line;
     const from = first < place.line ? { side: place.side, line: first } : undefined;
     this.#boxes.set(key, { box, place, from });
-    // The lines `v` selected are the box's now, where the reader opened it.
     const focus = options.focus !== false;
-    const active = this.#viewOf(this.#activePane());
-    if (focus && !kept) endSelection(active);
     const opened = () => {
       if (place.line > 0) this.#boxLines[place.file]![place.side].add(place.line);
       this.#keepAt(place.file);
@@ -6095,6 +6198,14 @@ class View implements DiffView {
         update.view.requestMeasure(this.#placePop);
         update.view.requestMeasure(this.#reachHeads);
       }),
+      // What's copied of the code, or dragged out of it, is its lines alone.
+      EditorView.clipboardOutputFilter.of((text, state) => this.#copied(pane, state).text ?? text),
+      EditorView.domEventHandlers({
+        copy: (_, view) => this.#copies(pane, view.state),
+        cut: (_, view) => this.#copies(pane, view.state),
+      }),
+      // The folds in it, which hide its paint, take its ground.
+      selectedFolds(),
       fileField,
       // A file's header, and the row under it, draw a band through the gutters.
       gutterReach(),

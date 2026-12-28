@@ -54,6 +54,8 @@ export interface LineTarget {
    * when they start and end on one side of one file, for what acts on those.
    */
   across?: readonly Span[];
+  /** How many files with none of their lines loaded are among those lines, where any are. */
+  unloaded?: number;
   /** The thread `]t` landed on, or the only one on the cursor's line. */
   thread?: string;
   /** The thread is a card of its own under the line, which collapses to one line, not a mark. */

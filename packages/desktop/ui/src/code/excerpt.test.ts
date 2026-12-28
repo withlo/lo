@@ -873,6 +873,23 @@ describe('threads and comment boxes', () => {
     expect(picked()).toEqual(added.slice(8, 11));
   });
 
+  test.each(['between', 'beside'] as const)(
+    'a box %s the lines ends what’s selected in them',
+    (threads) => {
+      const shown = open(events(), { threads });
+      shown.setThreads([], plain().render, { popover: popped().render });
+      shown.reveal({ kind: 'line', at: at(9) });
+      shown.focus();
+      // The block's own: the box is an editor among its lines.
+      const code = editor();
+      vim().keys('V', 'j');
+      expect(code.state.selection.main.empty).toBe(false);
+      shown.compose({ file: 'a', side: 'new', from: 9, to: 10 }, '', composerEvents());
+      expect(document.querySelectorAll('.lo-diffcomposer')).toHaveLength(1);
+      expect(code.state.selection.main.empty).toBe(true);
+    },
+  );
+
   test('a box on a thread’s line is a reply, whose line isn’t picked', async () => {
     const shown = open();
     shown.setThreads([thread('here', 6)], plain().render);
