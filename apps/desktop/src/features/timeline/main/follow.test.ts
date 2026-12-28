@@ -151,15 +151,17 @@ function tabOf(poller: TimelinePoller, readWait?: number) {
   const sidebars: SidebarView[] = [];
   const asked = vi.fn<(login: string) => Promise<TimelinePoller>>(() => Promise.resolve(poller));
   const screen: { on: string | undefined } = { on: 't1' };
+  const described = vi.fn<() => Promise<void>>(() => Promise.resolve());
   const tab = new TimelineTab({
     id: 't1',
     github: { poller: asked },
     onScreen: () => screen.on,
+    describe: described,
     publish: { timeline: (view) => timelines.push(view), sidebar: (view) => sidebars.push(view) },
     log: () => undefined,
     readWait,
   });
-  return { tab, timelines, sidebars, asked, screen };
+  return { tab, timelines, sidebars, asked, screen, described };
 }
 
 /** A read's priority as it stands now, as the poller takes it whenever the queue comes free. */
@@ -253,6 +255,36 @@ describe('TimelineTab', () => {
     expect(now(read)).toBe('foreground');
     expect(polled.poller.timeline).toHaveBeenCalledOnce();
     tab.close();
+  });
+
+  it('has the description’s HTML read beside a first timeline the reader waits on, once GitHub has the pull request', async () => {
+    const polled = pollerOf(timeline('First'));
+    polled.empty();
+    const { tab, described } = tabOf(polled.poller);
+    tab.update(info({ state: undefined }));
+    tab.show(false);
+    await vi.waitFor(() => expect(polled.poller.timeline).toHaveBeenCalled());
+    tab.show(true);
+    expect(described).not.toHaveBeenCalled();
+    tab.update(info());
+    expect(described).toHaveBeenCalledTimes(1);
+    // Once is enough: the window asks for what it draws.
+    tab.update(info({ state: 'draft' }));
+    tab.show(true);
+    expect(described).toHaveBeenCalledTimes(1);
+    // Another account may see another one.
+    tab.update(info({ acting: { kind: 'account', login: 'rozed' } }));
+    await vi.waitFor(() => expect(described).toHaveBeenCalledTimes(2));
+  });
+
+  it('leaves the description’s HTML to the window while the reader is elsewhere, and once a timeline is in', async () => {
+    const polled = pollerOf(timeline('First'));
+    const { tab, described, timelines } = tabOf(polled.poller);
+    tab.update(info());
+    tab.show(false);
+    await vi.waitFor(() => expect(timelines.at(-1)?.status).toBe('ready'));
+    tab.show(true);
+    expect(described).not.toHaveBeenCalled();
   });
 
   it('loads again at once as the reader comes to one that failed before, unless GitHub can’t be reached', async () => {

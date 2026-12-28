@@ -30,7 +30,8 @@ export type KeptBodies = Pick<RenderedBodies, 'description' | 'bodies'>;
 export interface BodiesService {
   /**
    * The HTML of the posts `asked` for on view `id`'s pull request that an earlier read as the
-   * view's account kept, while each still says what it did then. Nothing is asked of GitHub.
+   * view's account kept, while each still says what it did then, and of the description, what
+   * {@link ahead} read. Nothing is asked of GitHub.
    */
   kept(id: string, asked: AskedPosts): Promise<KeptBodies>;
   /**
@@ -40,6 +41,12 @@ export interface BodiesService {
    * account yet, or shows a run of a stack's layers, and `failed` when GitHub couldn't be read.
    */
   read(id: string, asked: AskedPosts): Promise<RenderedBodies>;
+  /**
+   * Reads the HTML of view `id`'s description while the timeline that has its Markdown is on its
+   * way, unless some was kept, for the first {@link kept} of it to give. It says nothing where it
+   * can't: the read the window asks for does.
+   */
+  ahead(id: string): Promise<void>;
 }
 
 export const bodies = defineService<BodiesService>('comments.bodies');

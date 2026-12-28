@@ -4,6 +4,7 @@
 import { IpcError } from '../../../ipc/contract.ts';
 import { defineFeature, type FeatureContext } from '../../../main/features.ts';
 import { github } from '../../accounts/service.ts';
+import { bodies } from '../../comments/service.ts';
 import { tabs } from '../../tab/service.ts';
 import { contract } from '../contract.ts';
 import { TimelineTab } from './follow.ts';
@@ -27,7 +28,7 @@ function follow(context: FeatureContext<typeof contract>, id: string): void {
 }
 
 export default defineFeature(contract, {
-  uses: [tabs, github],
+  uses: [tabs, github, bodies],
   handlers: {
     show({ id, waited }, context) {
       const info = context.use(tabs).pull(id);
@@ -38,6 +39,7 @@ export default defineFeature(contract, {
           id,
           github: context.use(github),
           onScreen: () => context.use(tabs).list().active,
+          describe: () => context.use(bodies).ahead(id),
           publish: {
             timeline: (view) => context.publish('timeline', view),
             sidebar: (view) => context.publish('sidebar', view),
