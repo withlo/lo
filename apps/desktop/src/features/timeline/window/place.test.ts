@@ -6,6 +6,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { changesOf } from './news.ts';
 import { endsAbove, keepPlace, movesNothing, readingPlace, seenIn } from './place.ts';
 import type { Row } from './rows.ts';
 
@@ -105,7 +106,7 @@ function checks(state: 'passed' | 'running'): Row {
 function still(top: number, drawn: readonly Row[], next: readonly Row[]): boolean {
   const tops = Object.fromEntries(drawn.map((row, index) => [row.key, top + index * 100]));
   const { root } = timeline(tops, top + drawn.length * 100);
-  return movesNothing(root, drawn, next, 'rozed-bot');
+  return movesNothing(root, changesOf(drawn, next, 'rozed-bot'));
 }
 
 describe('movesNothing', () => {

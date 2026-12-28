@@ -72,6 +72,7 @@ import {
   focusNowhereFor,
   MiddlePlaceholder,
   showMiddle,
+  tabState,
   useLogin,
   usePull,
   useRunLayers,
@@ -123,7 +124,7 @@ import {
   unseen,
 } from './store.ts';
 import { when } from './words.ts';
-import { commentIn, isYours, loginOf } from './yours.ts';
+import { commentIn, isYours } from './yours.ts';
 
 /**
  * Whether focus is in the view itself, or nowhere in particular for it, so the timeline can take it
@@ -403,14 +404,59 @@ interface NewsSpot {
   readonly writing: boolean;
 }
 
-/** The end of the events in sight or under the pane, and focus in the list. */
-const AT_REST: NewsSpot = { above: false, writing: false };
+/** Each tab's, at first with the end of the events in sight or under the pane, and focus in the list. */
+const spots = tabState<NewsSpot>(() => ({ above: false, writing: false }));
+
+/**
+ * What's new in tab `tab`'s timeline that the reader hasn't seen, while it's `shown`, and where the
+ * button that says it is: for what draws that alone, so a long timeline's rows aren't drawn again
+ * each time something is held or seen.
+ */
+function useNews(tab: string, shown: boolean): NewsSpot & { readonly news: News | undefined } {
+  // What's said changes with what main sent, what's drawn of it and what's been seen.
+  useTabState(timelines, tab);
+  useTabState(shownTimelines, tab);
+  useTabState(unseen, tab);
+  const spot = useTabState(spots, tab);
+  return { news: shown ? newsIn(tab) : undefined, ...spot };
+}
+
+/** The button that says what's new in tab `tab`'s timeline, where `find` finds that it goes. */
+function NewsButton({ tab, shown, find }: { tab: string; shown: boolean; find: () => void }) {
+  const { news, above, writing } = useNews(tab, shown);
+  const says = news?.says;
+  useLayoutEffect(find, [find, says]);
+  return <TimelineNews command={NEXT_NEW} says={says} above={above} chip={!writing} />;
+}
+
+/** The box at the end of tab `tab`'s timeline, by its `marker`, where what's new may be said too. */
+function BoxAtEnd({
+  tab,
+  shown,
+  marker,
+  leave,
+}: {
+  tab: PullTab;
+  shown: boolean;
+  marker: { readonly login: string; readonly image: string | undefined };
+  leave: () => void;
+}) {
+  const { news, above } = useNews(tab.id, shown);
+  return (
+    <TimelineEnd
+      marker={marker}
+      news={news && above ? { command: NEXT_NEW, says: news.says } : undefined}
+    >
+      <PullCommentBox tab={tab} leave={leave} keys={keysOf('timeline.comment')} />
+    </TimelineEnd>
+  );
+}
 
 /**
  * While `shown`, what main sends of tab `tab`'s timeline is held where it would move what's on
- * screen in `root`, and what's new there that the reader hasn't seen is what this returns; and as it
- * goes on screen, what they look at stays where it is, `rows` being what's drawn. `end` holds the
- * box at its end.
+ * screen in `root`; and as it goes on screen, what the reader looks at stays where it is, `rows`
+ * being what's drawn. `end` holds the box at its end. Returns what finds where the button that says
+ * what's new goes.
  */
 function useHolding(
   tab: string,
@@ -418,19 +464,14 @@ function useHolding(
   root: RefObject<HTMLDivElement | null>,
   rows: readonly Row[],
   end: RefObject<HTMLDivElement | null>,
-): NewsSpot & { readonly news: News | undefined } {
+): () => void {
   const place = useRef<ReadingPlace | undefined>(undefined);
-  const [spot, setSpot] = useState(AT_REST);
-  // What's said changes with what main sent, what's drawn of it and what's been seen.
-  useTabState(timelines, tab);
-  useTabState(unseen, tab);
-  const news = shown ? newsIn(tab) : undefined;
-  const says = news?.says;
   const findSpot = useCallback(() => {
     if (!root.current || newsIn(tab) === undefined) return;
     const above = endsAbove(root.current);
     const writing = end.current?.contains(document.activeElement) ?? false;
-    setSpot((was) => (was.above === above && was.writing === writing ? was : { above, writing }));
+    const was = spots.get(tab);
+    if (was.above !== above || was.writing !== writing) spots.set(tab, { above, writing });
   }, [tab, root, end]);
   // Before it's painted, so what's on screen as it comes back is never said to be new.
   useLayoutEffect(() => {
@@ -440,7 +481,7 @@ function useHolding(
       take: () => {
         place.current = readingPlace(own, focusedRows.get(tab));
       },
-      still: (drawn, next) => movesNothing(own, drawn, next, loginOf(tab)),
+      still: (changes) => movesNothing(own, changes),
       seen: (keys) => seenIn(own, keys),
     });
     const moved = () => {
@@ -448,12 +489,21 @@ function useHolding(
       findSpot();
     };
     moved();
-    own.addEventListener('scroll', moved, { passive: true });
+    /** The frame that looks again after a scroll, however many there are in it. */
+    let frame: number | undefined;
+    const scrolled = () => {
+      frame ??= requestAnimationFrame(() => {
+        frame = undefined;
+        moved();
+      });
+    };
+    own.addEventListener('scroll', scrolled, { passive: true });
     for (const type of FOCUS) own.addEventListener(type, findSpot);
     const sized = new ResizeObserver(moved);
     sized.observe(own);
     return () => {
-      own.removeEventListener('scroll', moved);
+      own.removeEventListener('scroll', scrolled);
+      if (frame !== undefined) cancelAnimationFrame(frame);
       for (const type of FOCUS) own.removeEventListener(type, findSpot);
       sized.disconnect();
       stop();
@@ -465,8 +515,8 @@ function useHolding(
     if (kept && root.current) keepPlace(root.current, kept);
     if (shown) lookAgain(tab);
   }, [tab, shown, rows, root]);
-  useLayoutEffect(findSpot, [findSpot, says, rows]);
-  return { news, ...spot };
+  useLayoutEffect(findSpot, [findSpot, rows]);
+  return findSpot;
 }
 
 /** What says focus came into the timeline, or left it. */
@@ -575,7 +625,7 @@ function Rows({
   const marker = login === undefined || !ends ? undefined : loginImage(login, 'xl');
   useReadyPicture(marker);
   const edits = useEditsOnPull(tab.id);
-  const { news, above, writing } = useHolding(tab.id, shown, root, rows, end);
+  const findSpot = useHolding(tab.id, shown, root, rows, end);
   useKeptRow(tab.id, rows, landed, list);
   useRowsCome(waiting, ahead, list, end);
   // What its end loses on screen, as the box there shrinks, sends or closes, stays as room there,
@@ -652,21 +702,12 @@ function Rows({
         aria-label="Timeline"
         aria-busy={waiting || undefined}
         lead={lead}
-        news={
-          !waiting && (
-            <TimelineNews command={NEXT_NEW} says={news?.says} above={above} chip={!writing} />
-          )
-        }
+        news={!waiting && <NewsButton tab={tab.id} shown={shown} find={findSpot} />}
         end={
           login !== undefined &&
           ends && (
             <div ref={end}>
-              <TimelineEnd
-                marker={{ login, image: marker }}
-                news={news && above ? { command: NEXT_NEW, says: news.says } : undefined}
-              >
-                <PullCommentBox tab={tab} leave={leave} keys={keysOf('timeline.comment')} />
-              </TimelineEnd>
+              <BoxAtEnd tab={tab} shown={shown} marker={{ login, image: marker }} leave={leave} />
             </div>
           )
         }

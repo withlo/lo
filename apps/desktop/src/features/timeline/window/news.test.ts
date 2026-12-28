@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { newsOf, ownIn } from './news.ts';
+import { changesOf, newsOf, ownIn } from './news.ts';
 import type { Row } from './rows.ts';
 
 const AT = '2026-11-13T12:00:00Z';
@@ -76,7 +76,7 @@ function labelled(key: string, login: string): Row {
 
 /** What's new as `next` waits to take the place of `drawn`, with `unseen` drawn out of sight. */
 function news(drawn: readonly Row[], next: readonly Row[], unseen: readonly string[] = []) {
-  return newsOf(drawn, next, new Set(unseen), ME);
+  return newsOf(next, changesOf(drawn, next, ME), new Set(unseen));
 }
 
 const FIRST = comment('c1');

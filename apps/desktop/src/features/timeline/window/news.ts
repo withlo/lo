@@ -59,8 +59,52 @@ function drawing(row: Row): string {
 }
 
 /** Whether `row` draws just as `was`, the same event before, did. */
-export function drawsSame(was: Row, row: Row): boolean {
+function drawsSame(was: Row, row: Row): boolean {
   return was === row || drawing(was) === drawing(row);
+}
+
+/**
+ * What differs between the rows drawn and those that would take their place, but what the reader did:
+ * worked out once for each two, as it compares them whole.
+ */
+export interface Changes {
+  /** The rows that would come. */
+  readonly came: readonly Row[];
+  /** What each of those would come under, by its key: the last row above it that stays, if any. */
+  readonly under: ReadonlySet<string | undefined>;
+  /** The rows that stay and would draw otherwise, as they would be. */
+  readonly changed: readonly Row[];
+  /** The rows that would go, by their keys. */
+  readonly gone: readonly string[];
+  /** What the reader did, among them all, by its rows' keys. */
+  readonly own: ReadonlySet<string>;
+}
+
+/** What differs between `drawn` and `next`, on the timeline of the reader, `login`. */
+export function changesOf(
+  drawn: readonly Row[],
+  next: readonly Row[],
+  login: string | undefined,
+): Changes {
+  const own = new Set([...ownIn(drawn, login), ...ownIn(next, login)]);
+  if (drawn === next) return { came: [], under: new Set(), changed: [], gone: [], own };
+  const before = new Map(drawn.map((row) => [row.key, row]));
+  const there = new Set(next.map((row) => row.key));
+  const came: Row[] = [];
+  const under = new Set<string | undefined>();
+  const changed: Row[] = [];
+  let above: string | undefined;
+  for (const row of next) {
+    const was = before.get(row.key);
+    if (was) above = row.key;
+    if (own.has(row.key)) continue;
+    if (!was) {
+      came.push(row);
+      under.add(above);
+    } else if (!drawsSame(was, row)) changed.push(row);
+  }
+  const gone = drawn.flatMap(({ key }) => (there.has(key) || own.has(key) ? [] : [key]));
+  return { came, under, changed, gone, own };
 }
 
 /** `count` of `what`, in words. */
@@ -76,31 +120,22 @@ function nounOf(rows: readonly Row[]): string {
 }
 
 /**
- * What has come that the reader, `login`, hasn't seen, with the rows `drawn` on screen, `next` what
- * they'd be with all that main has sent, and `unseen` the events that came and haven't been on
- * screen, by their rows' keys. Nothing when there's none.
+ * What has come that the reader hasn't seen, with `next` the rows with all that main has sent,
+ * `changes` what those change of the rows on screen, and `unseen` the events that came and haven't
+ * been on screen, by their rows' keys. Nothing when there's none.
  */
 export function newsOf(
-  drawn: readonly Row[],
   next: readonly Row[],
+  { came, changed, gone, own }: Changes,
   unseen: ReadonlySet<string>,
-  login: string | undefined,
 ): News | undefined {
-  if (next === drawn && unseen.size === 0) return undefined;
-  const own = ownIn(next, login);
-  const before = new Map(drawn.map((row) => [row.key, row]));
-  const came = next.filter(
-    ({ key, kind }) => kind !== 'older' && !own.has(key) && (!before.has(key) || unseen.has(key)),
+  const held = new Set(came.map((row) => row.key));
+  const fresh = next.filter(
+    ({ key, kind }) => kind !== 'older' && !own.has(key) && (held.has(key) || unseen.has(key)),
   );
-  const [first] = came;
-  if (first) return { says: counted(came.length, `new ${nounOf(came)}`), first: first.key };
-  const changed = next.filter(
-    (row) => !own.has(row.key) && !drawsSame(before.get(row.key) ?? row, row),
-  );
-  const there = new Set(next.map((row) => row.key));
-  const theirs = ownIn(drawn, login);
-  const gone = drawn.filter(({ key }) => !there.has(key) && !theirs.has(key)).length;
-  const count = changed.length + gone;
+  const [first] = fresh;
+  if (first) return { says: counted(fresh.length, `new ${nounOf(fresh)}`), first: first.key };
+  const count = changed.length + gone.length;
   if (count === 0) return undefined;
   return { says: counted(count, 'changed event'), first: changed[0]?.key };
 }
