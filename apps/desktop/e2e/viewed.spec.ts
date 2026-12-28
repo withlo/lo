@@ -855,12 +855,17 @@ test('a file that comes to show what changed since after the diff is drawn moves
     expect(Math.abs((await headerTop(page, after.id))! - before.after!)).toBeLessThan(2);
     expect(await page.evaluate(() => window.loDiff?.filesOnScreen())).toEqual(before.onScreen);
     expect(await page.evaluate(() => window.loDiff?.draws)).toBe(draws);
-    // Its header says it changed since, in place.
+    // Its ball says it changed since, in place. Its header says from where only once the lines under
+    // it are those, which they are as the reader closes it or it's off screen.
     const header = page
       .locator('.lo-diffview .cm-editor .lo-diffhead--end[data-path="src/parser.ts"]')
       .first();
-    await expect(header).toContainText('since r1');
     await expect(header.locator('.lo-diffhead__ball')).toHaveClass(/is-stale/);
+    await expect(header).not.toContainText('since r1');
+    await cursorTo(page, 'src/parser.ts');
+    await page.keyboard.press('z');
+    await page.keyboard.press('a');
+    await expect(header).toContainText('since r1');
   } finally {
     release();
     await again.close();

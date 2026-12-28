@@ -169,9 +169,9 @@ export function foundWords({ count, at, more, missed }: Found, within?: 'code'):
 
 /** Each thing that isn't searched, for one of it and for more: the same words where they don't count. */
 const MISSED: Readonly<Record<Unsearched, readonly [one: string, more: string]>> = {
-  reading: ['1 file still reading', '# files still reading'],
-  code: ['1 code block still reading', '# code blocks still reading'],
-  olderReading: ['older events still reading', 'older events still reading'],
+  reading: ['1 file still to come', '# files still to come'],
+  code: ['1 code block still to come', '# code blocks still to come'],
+  olderReading: ['older events still to come', 'older events still to come'],
   large: ['1 file too large', '# files too large'],
   failed: ['1 file not read', '# files not read'],
   unchanged: ['unchanged code not read', 'unchanged code not read'],
@@ -183,7 +183,7 @@ const MISSED: Readonly<Record<Unsearched, readonly [one: string, more: string]>>
   comments: ['comments on code not searched', 'comments on code not searched'],
 };
 
-/** What a view has that isn't searched, in few words: "2 files still reading · 1 file too large". */
+/** What a view has that isn't searched, in few words: "2 files still to come · 1 file too large". */
 export function missedWords(missed: Missed): string {
   const words = missed
     .map(({ what, count }) => {

@@ -369,9 +369,10 @@ export class Finder implements ViewFinder {
     hitsOf: (part: number) => Hits | undefined,
   ): FindPlace | undefined {
     const count = this.#source.parts();
+    if (count === 0) return undefined;
     const way = by === -1 ? -1 : 1;
     // Round to the part it starts in, whose matches on the other side of `from` come last.
-    for (let away = 0; away <= count && count > 0; away++) {
+    for (let away = 0; away <= count; away++) {
       const part = (((from.part + way * away) % count) + count) % count;
       const starts = hitsOf(part)?.starts;
       if (starts === undefined) return undefined;

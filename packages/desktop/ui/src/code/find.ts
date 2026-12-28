@@ -47,11 +47,7 @@ const finding = StateField.define<Finding>({
  * Highlights the matches of `sought` in `view`, the one at `at` as the one the reader is at, or
  * nothing.
  */
-export function highlightMatches(
-  view: EditorView,
-  sought: Sought | undefined,
-  at?: number | undefined,
-): void {
+export function highlightMatches(view: EditorView, sought: Sought | undefined, at?: number): void {
   const now = view.state.field(finding);
   if (now.sought === sought && now.at === at) return;
   view.dispatch({ effects: setFinding.of({ sought, at }) });

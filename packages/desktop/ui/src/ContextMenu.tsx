@@ -48,6 +48,8 @@ export interface ContextMenuItem {
   readonly chosen?: boolean | undefined;
   /** A picture of 16 px before its label, as an account's. */
   readonly picture?: ReactNode;
+  /** How its label is drawn, for one that's more than plain words, as a tab's is. */
+  readonly words?: ReactNode;
   /** It's a command of the row above it, whose label it lines up with. */
   readonly under?: boolean | undefined;
   /** Why it can't be done isn't known yet: a ring turns at its end. */
@@ -328,9 +330,10 @@ function Row({
     className: `${room === undefined ? ITEM : CHANGES} ${item.under === true ? UNDER : ''}`,
   };
   const beside = keyBox({ reason: reason && !middle });
+  const words = item.words ?? item.label;
   const lines = (
     <>
-      <span>{item.label}</span>
+      <span>{words}</span>
       {reason && (
         <span className={reasonLine({ held: room !== undefined })}>
           {/* A line, whatever it says now. */}
@@ -351,7 +354,7 @@ function Row({
       )}
       {middle ? (
         <span className="grid min-w-0 flex-1 grid-cols-1 items-center">
-          <span className="col-start-1 row-start-1">{item.label}</span>
+          <span className="col-start-1 row-start-1">{words}</span>
           {/* The room its two lines take. */}
           <span aria-hidden="true" className="invisible col-start-1 row-start-1 flex flex-col">
             {lines}

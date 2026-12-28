@@ -106,6 +106,17 @@ test('text runs across links and code, and ends at a block’s edge', () => {
   expect(highlighted('lo-match')).toEqual(['off']);
 });
 
+test('a code block’s Copy and its lines’ numbers aren’t its text, and lines drawn apart are apart', () => {
+  page.innerHTML =
+    '<pre><span class="select-none">12\n13</span><code>copy()</code></pre>' +
+    '<span class="select-none"><button>Copy</button></span>' +
+    '<pre><code><del class="block">ab</del><ins class="block">cd</ins></code></pre>';
+  expect(count('copy')).toEqual([1, 0]);
+  expect(count('12')).toEqual([0, 0]);
+  expect(count('bc')).toEqual([0, 0]);
+  expect(count('cd')).toEqual([1, 0]);
+});
+
 test('what’s typed, and what only a screen reader has, isn’t the page’s text', () => {
   page.innerHTML =
     '<p>retry</p><textarea>retry</textarea><span class="sr-only">retry</span>' +

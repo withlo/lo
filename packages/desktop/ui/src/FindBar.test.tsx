@@ -71,7 +71,7 @@ describe('the find bar', () => {
   });
 
   it('says what it couldn’t look in, in few words', () => {
-    expect(missedWords(READING)).toBe('2 files still reading');
+    expect(missedWords(READING)).toBe('2 files still to come');
     expect(
       missedWords([
         { what: 'large', count: 1 },
@@ -89,7 +89,7 @@ describe('the find bar', () => {
     expect(host.textContent).not.toMatch(/collapsed|reading/);
     const more = render(<FindBar {...PROPS} found={{ ...FOUND, more: 5, missed: READING }} />);
     expect(more.textContent).toContain('5 more collapsed');
-    expect(more.textContent).toContain('2 files still reading');
+    expect(more.textContent).toContain('2 files still to come');
     const all = render(<FindBar {...PROPS} found={{ ...none, more: 5 }} />);
     expect(all.textContent).toContain('5 collapsed');
     expect(says(all)).toBe('None shown');

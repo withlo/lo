@@ -203,7 +203,7 @@ function shownNote(target: LineTarget | NoteTarget): true | string {
 function otherEndNow(target: LineTarget): true | string {
   const drawn = onScreen();
   if (typeof drawn === 'string') return drawn;
-  return movedNow(drawn.view, placeOf(target.at));
+  return movedNow(drawn, placeOf(target.at));
 }
 
 /** The line a target is on, for a link: the cursor's, or the last of the lines selected. */

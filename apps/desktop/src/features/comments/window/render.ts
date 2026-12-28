@@ -6,8 +6,8 @@ import { ThreadPopover } from '@lo/ui';
 import type { PopoverView, RenderPopover, RenderThread, ThreadView } from '@lo/ui/code';
 import { createElement } from 'react';
 import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
 
+import { rootIn } from '../../../window/root.tsx';
 import type { PullTab } from '../../tab/window/shared.ts';
 import { Card } from './Card.tsx';
 
@@ -17,7 +17,7 @@ import { Card } from './Card.tsx';
  */
 export function renderThreads(tab: PullTab, toggle: (thread: string) => void): RenderThread {
   return (host, thread) => {
-    const root = createRoot(host);
+    const root = rootIn(host);
     const draw = ({ id, open, focused = false }: ThreadView) => {
       root.render(createElement(Card, { tab, id, open, focused, onToggle: () => toggle(id) }));
     };
@@ -29,8 +29,7 @@ export function renderThreads(tab: PullTab, toggle: (thread: string) => void): R
       },
       destroy() {
         gone = true;
-        // Not while React may be rendering, as when the view takes threads down in an effect.
-        queueMicrotask(() => root.unmount());
+        root.remove();
       },
     };
   };
@@ -44,7 +43,7 @@ export function renderThreads(tab: PullTab, toggle: (thread: string) => void): R
  */
 export function renderPopover(tab: PullTab): RenderPopover {
   return (host, popover, close) => {
-    const root = createRoot(host);
+    const root = rootIn(host);
     const draw = ({ threads, pinned, label, box }: PopoverView) => {
       const cards = threads.map(({ id, was }, index) => ({
         id,
@@ -72,7 +71,7 @@ export function renderPopover(tab: PullTab): RenderPopover {
       },
       destroy() {
         gone = true;
-        queueMicrotask(() => root.unmount());
+        root.remove();
       },
     };
   };

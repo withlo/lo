@@ -17,6 +17,7 @@ import {
 } from './render.tsx';
 import { reveal as bringIntoView } from '../reveal.ts';
 import { Anchors, scopePrefix } from './scope.ts';
+import { sharesOf } from './shares.ts';
 
 export interface MarkdownProps<X extends Extension = Plain> {
   tree: Tree<X>;
@@ -97,6 +98,7 @@ export function Markdown<X extends Extension = Plain>({
   const prefix = scopePrefix(useId());
   const anchors = useMemo(() => new Anchors(prefix, tree.blocks), [prefix, tree.blocks]);
   const served = useServed(tree.blocks, images, videos);
+  const shares = useMemo(() => sharesOf(tree.blocks, replaced), [tree.blocks, replaced]);
   const root = useRef<HTMLDivElement | null>(null);
   const follow = useCallback(
     (target: Followed<X>, from: Element) => {
@@ -117,9 +119,10 @@ export function Markdown<X extends Extension = Plain>({
       ...served,
       sizes,
       replaced,
+      shares,
       keys,
     }),
-    [anchors, follow, extension, served, sizes, replaced, keys],
+    [anchors, follow, extension, served, sizes, replaced, shares, keys],
   );
   return (
     <MarkdownProvider rendering={rendering}>

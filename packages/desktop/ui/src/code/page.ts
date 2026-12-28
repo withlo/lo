@@ -63,7 +63,7 @@ const CURRENT = 'lo-match-current';
  */
 const MARKED = 2000;
 
-/** Elements that are in the run of the text around them. Any other ends it. */
+/** Elements that are in the run of the text around them ({@link isInline}). Any other ends it. */
 const INLINE = new Set(
   'A ABBR B BDI BDO BUTTON CITE CODE DEL DFN EM I IMG INS KBD LABEL MARK Q S SAMP SMALL SPAN STRONG SUB SUP TIME U VAR WBR'.split(
     ' ',
@@ -80,14 +80,22 @@ const COLLAPSED: Part['collapsed'] = [{ from: 0, to: Infinity }];
 
 /**
  * Whether `element` has none of the text that's read on the page: it plays, or is typed in, as a
- * comment box is, or only a screen reader has it.
+ * comment box is, or only a screen reader has it, or a drag over it selects none of it, as a code
+ * block's Copy and the numbers of its lines.
  */
 function isSkipped(element: HTMLElement): boolean {
+  const { classList } = element;
   return (
     SKIPPED.has(element.tagName) ||
     element.getAttribute(SCOPE_ATTRIBUTE) === 'box' ||
-    element.classList.contains('sr-only')
+    classList.contains('sr-only') ||
+    classList.contains('select-none')
   );
+}
+
+/** Whether `element` is in the run of the text around it, not lines of its own, as a diff's are. */
+function isInline({ tagName, classList }: HTMLElement): boolean {
+  return INLINE.has(tagName) && !classList.contains('block') && !classList.contains('contents');
 }
 
 /** What a view drawn on the page says of itself to be searched. */
@@ -148,7 +156,7 @@ function partsOf(root: HTMLElement): PagePart[] {
         const within = aroundIn(child, around);
         if (within === undefined) continue;
         const code = child.classList.contains('cm-editor') ? EditorView.findFromDOM(child) : null;
-        if (code === null && INLINE.has(child.tagName)) {
+        if (code === null && isInline(child)) {
           walk(child);
           continue;
         }
