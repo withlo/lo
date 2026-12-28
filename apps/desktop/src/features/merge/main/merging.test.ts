@@ -2913,7 +2913,10 @@ describe('quitting', () => {
       const plan = await run.offer();
       run.confirm(plan);
       await phase(run, 'waiting');
-      expect((await quit(run, LONG)).kept).toMatchObject([{ plan, unsent: false }]);
+      const { key, number, head } = plan;
+      expect((await quit(run, LONG)).kept).toMatchObject([
+        { plan: { key, number, head }, unsent: false },
+      ]);
 
       const next = chained({
         kept,

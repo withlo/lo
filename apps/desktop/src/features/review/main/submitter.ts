@@ -538,8 +538,9 @@ export class Submitter {
   /**
    * Approves `head`, the revision on screen in view `id`, as approve and ship does: submitted as the
    * dialog submits, with the summary kept, and no pending comment that was neither `shown` nor written
-   * here since. A summary holding a file that may still be on its way in isn't sent from here. When
-   * GitHub's answer is lost, it resolves once a read of your reviews says how it went.
+   * here since. Nor once Lo knows of a newer push, which the merge after it would refuse. A summary
+   * holding a file that may still be on its way in isn't sent from here. When GitHub's answer is lost,
+   * it resolves once a read of your reviews says how it went.
    */
   async approve(id: string, head: string, shown: ShownComments): Promise<Approved> {
     const target = this.#targetOf(id);
@@ -549,6 +550,9 @@ export class Submitter {
     }
     let outcome: SubmitOutcome;
     try {
+      if (target && (await this.#pullOf(target)).head.toLowerCase() !== head.toLowerCase()) {
+        return notApproved('A newer revision is on GitHub.');
+      }
       outcome = await this.submit(id, head, 'APPROVE', kept ?? '', shown);
     } catch (error) {
       return notApproved(describe(error));
