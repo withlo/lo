@@ -122,6 +122,12 @@ const receiving = (percent: number): Activity => ({
 const progressIn = (states: readonly LocalState[]): (string | null)[] =>
   states.flatMap((state) => (state.kind === 'fetching' ? [state.progress] : []));
 
+/** Where `states` had the changes start, in turn. */
+const startsIn = (states: readonly LocalState[]) =>
+  states
+    .flatMap((state) => (state.kind === 'ready' ? [state.mergeBase] : []))
+    .filter((start, at, all) => start !== all[at - 1]);
+
 describe('retryWait', () => {
   it('waits 5 s after the first failure, doubling to 5 minutes', () => {
     expect([1, 2, 3, 4, 5, 6, 7, 8, 20].map(retryWait)).toEqual([
@@ -692,12 +698,6 @@ describe("a stack's layer's local copy", { timeout: 60_000 }, () => {
     await expect.poll(made.last, { timeout: 40_000 }).toMatchObject({ kind: 'ready' });
     return made;
   }
-
-  /** Where `states` had the changes start, in turn. */
-  const startsIn = (states: readonly LocalState[]) =>
-    states
-      .flatMap((state) => (state.kind === 'ready' ? [state.mergeBase] : []))
-      .filter((start, at, all) => start !== all[at - 1]);
 
   it('starts at the commit it’s compared with, which its head holds, and back at its base branch', async () => {
     const { local, last } = await readyC();

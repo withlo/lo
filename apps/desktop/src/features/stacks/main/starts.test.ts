@@ -183,10 +183,11 @@ describe('where a layer’s diff starts', () => {
   });
 });
 
+/** As GitHub says, at 10, that its head is on `base`. */
+const again = (base: string) => ({ kind: 'again', base, at: 10 }) as const;
+
 describe('where a layer’s diff drawn from what Lo saved starts', () => {
   const saved = { kind: 'saved' } as const;
-  /** As GitHub says, at 10, that its head is on `base`. */
-  const again = (base: string) => ({ kind: 'again', base, at: 10 }) as const;
 
   it('stays where it was until GitHub answers, but for a start known before it’s drawn', async () => {
     const { list, rules } = await recorded('app_stack', E2E);

@@ -1351,24 +1351,6 @@ describe('drafts', () => {
   });
 
   describe('with nothing typed in it, on a line of the older side', () => {
-    /** The box on old line 5 of a diff that starts at `OLDER`, as one that starts at `NEWER` is drawn. */
-    async function drawnAnew(answer: DraftPlaceRow | null) {
-      const was = fakeDiff();
-      was.shown.start = OLDER;
-      await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'old', line: 5 } }, 'review');
-      const [first] = was.drawn;
-      const box = boxIn(first!);
-      answers['comments.numbered'] = () => answer;
-      const now = fakeDiff();
-      now.shown.start = NEWER;
-      takenDown(box, first!.composer);
-      restore(VIEW);
-      // Not on a line it may not be on, while main looks where its line is.
-      expect(now.drawn).toEqual([]);
-      expect(asked('comments.numbered')).toEqual([{ id: VIEW, place: onOldLine(5), start: OLDER }]);
-      return { box, now };
-    }
-
     test('it opens on its line where the diff drawn anew has that', async () => {
       const { box, now } = await drawnAnew(onOldLine(7));
       await vi.waitFor(() => expect(now.drawn).toHaveLength(1));
@@ -1496,6 +1478,24 @@ async function onOldFive(text: string) {
 /** Every tab closes, as main says it. */
 function close(): void {
   keepBoxesOf(new Set());
+}
+
+/** The box on old line 5 of a diff that starts at `OLDER`, as one that starts at `NEWER` is drawn. */
+async function drawnAnew(answer: DraftPlaceRow | null) {
+  const was = fakeDiff();
+  was.shown.start = OLDER;
+  await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'old', line: 5 } }, 'review');
+  const [first] = was.drawn;
+  const box = boxIn(first!);
+  answers['comments.numbered'] = () => answer;
+  const now = fakeDiff();
+  now.shown.start = NEWER;
+  takenDown(box, first!.composer);
+  restore(VIEW);
+  // Not on a line it may not be on, while main looks where its line is.
+  expect(now.drawn).toEqual([]);
+  expect(asked('comments.numbered')).toEqual([{ id: VIEW, place: onOldLine(5), start: OLDER }]);
+  return { box, now };
 }
 
 describe('its tab closing', () => {

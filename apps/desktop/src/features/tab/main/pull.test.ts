@@ -124,6 +124,9 @@ function restored(cache: MemoryPollCache, git: Awaited<ReturnType<typeof testGit
   return opened;
 }
 
+/** The pull request's first commit, as if it were the head of a layer the rest of it sits on. */
+const LAYER_BELOW = '0d64a8db0e7c0bd2a1ff238ed43b220c7fea79b3';
+
 /** Where the diff on screen starts, kept in memory, as last kept or `kept` before. */
 function startsKept(kept?: Start) {
   let last = kept;
@@ -766,12 +769,12 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     expect(startsIn(sent)).toEqual([APP_PULL.firstBase]);
 
     // It sits on one, which its changes start after: it goes there, and nowhere else first.
-    tab.compareFrom(APP_PULL.firstHead);
+    tab.compareFrom(LAYER_BELOW);
     await expect
       .poll(() => sent.local, { timeout: 40_000 })
-      .toMatchObject({ mergeBase: APP_PULL.firstHead });
-    expect(startsIn(sent)).toEqual([APP_PULL.firstBase, APP_PULL.firstHead]);
-    expect(tab.info()).toMatchObject({ compareFrom: APP_PULL.firstHead, drawn: false });
+      .toMatchObject({ mergeBase: LAYER_BELOW });
+    expect(startsIn(sent)).toEqual([APP_PULL.firstBase, LAYER_BELOW]);
+    expect(tab.info()).toMatchObject({ compareFrom: LAYER_BELOW, drawn: false });
     tab.close();
   });
 
@@ -795,23 +798,23 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     const starts = startsKept({
       head: APP_PULL.head,
       base: { branch: 'app/base', sha: APP_PULL.firstBase },
-      from: APP_PULL.firstHead,
+      from: LAYER_BELOW,
     });
     const { tab, sent, answer } = await savedOnItsFirstBase({ starts });
     takesStarts(tab, sent);
     tab.drawn(APP_PULL.head);
-    expect(tab.info()).toMatchObject({ compareFrom: APP_PULL.firstHead });
+    expect(tab.info()).toMatchObject({ compareFrom: LAYER_BELOW });
     answer();
     await expect.poll(() => tab.info().base, { timeout: 40_000 }).toBe(APP_PULL.base);
     // Its stack has it start there still, on GitHub's base too: what's drawn stays as it is.
-    tab.compareFrom(APP_PULL.firstHead);
+    tab.compareFrom(LAYER_BELOW);
     await expect.poll(() => tab.info().start, { timeout: 40_000 }).toBeUndefined();
-    expect(startsIn(sent)).toEqual([APP_PULL.firstHead]);
-    expect(tab.info()).toMatchObject({ compareFrom: APP_PULL.firstHead, drawn: true });
+    expect(startsIn(sent)).toEqual([LAYER_BELOW]);
+    expect(tab.info()).toMatchObject({ compareFrom: LAYER_BELOW, drawn: true });
     expect(starts.last()).toMatchObject({
       head: APP_PULL.head,
       base: { branch: 'app/base', sha: APP_PULL.base },
-      from: APP_PULL.firstHead,
+      from: LAYER_BELOW,
     });
     tab.close();
   });

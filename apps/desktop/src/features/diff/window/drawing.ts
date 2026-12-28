@@ -285,7 +285,7 @@ let draws = 0;
 /** Draws the view of `entries`, fills in what's been worked out, and hooks it up. */
 export function draw(options: DrawOptions): Drawing {
   draws += 1;
-  const { parent, tab, loader, entries, at, comparison, compareFrom, start } = options;
+  const { parent, tab, loader, entries, at, comparison, compareFrom } = options;
   /** A place in this view, as the tab's history keeps it: with the comparison it's in. */
   const entryAt = (target: Target): HistoryEntry => ({
     view: 'diff',
@@ -599,7 +599,7 @@ export function draw(options: DrawOptions): Drawing {
     at,
     comparison,
     compareFrom,
-    start,
+    start: options.start,
     files: threadFiles(latest),
   });
   const toggle = (thread: string) => view.openThread(thread, 'toggle');
