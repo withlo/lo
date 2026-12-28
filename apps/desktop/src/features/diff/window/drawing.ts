@@ -272,7 +272,7 @@ export interface DrawOptions {
   marks: ShownMarks;
   /**
    * Told where the reader is, each time they've been still for a moment after a scroll or a move of
-   * the cursor, while it's the middle view on screen.
+   * the cursor, also when they went on to another middle view at once.
    */
   rested?: ((place: Place) => void) | undefined;
   /**
@@ -524,7 +524,7 @@ export function draw(options: DrawOptions): Drawing {
     clearTimeout(still);
     still = setTimeout(() => {
       settle();
-      if (showing) options.rested?.(placeNow());
+      options.rested?.(placeNow());
     }, STILL_AFTER);
   };
   /**
