@@ -830,7 +830,6 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
         head,
         base: { branch: 'app/base', sha: APP_PULL.firstBase },
         from: LAYER_BELOW,
-        below: 'app/below',
       });
       const { github } = replayGithub('app_e2e');
       const opened = { github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e', starts };
@@ -840,14 +839,10 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       await expect
         .poll(() => sent.local, { timeout: 40_000 })
         .toMatchObject({ kind: 'ready', head: APP_PULL.head, mergeBase: LAYER_BELOW });
-      expect(tab.info()).toMatchObject({
-        base: APP_PULL.base,
-        compareFrom: LAYER_BELOW,
-        below: 'app/below',
-      });
+      expect(tab.info()).toMatchObject({ base: APP_PULL.base, compareFrom: LAYER_BELOW });
       tab.drawn(APP_PULL.head);
 
-      tab.compareFrom(LAYER_BELOW, 'app/below');
+      tab.compareFrom(LAYER_BELOW);
       await expect.poll(() => tab.info().start, { timeout: 40_000 }).toBeUndefined();
       expect(startsIn(sent)).toEqual([LAYER_BELOW]);
       await expect
@@ -856,7 +851,6 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
           head: APP_PULL.head,
           base: { sha: APP_PULL.base },
           from: LAYER_BELOW,
-          below: 'app/below',
         });
       tab.close();
     },
@@ -968,6 +962,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     // A poll that brings another head: here, the first push's.
     const poller = replay.pollers.get('rozed-bot');
     const summary: PullSummary = {
+      id: 'PR_80',
       number: APP_PULL.number,
       title: TITLE,
       state: 'open',
@@ -975,6 +970,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       updated_at: '2026-11-11T14:00:00Z',
       head: { ref: 'app/feature', sha: APP_PULL.firstHead },
       base: { ref: 'app/base', sha: APP_PULL.firstBase },
+      fromFork: false,
+      defaultBranch: 'main',
     };
     expect(poller?.watches(tab.pull)).toBe(true);
     replay.pollEvent('rozed-bot', { kind: 'summary', pull: tab.pull, summary });
@@ -1009,6 +1006,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     tab.drawn(APP_PULL.head);
     // The first push's base, which the head's sits on.
     const summary: PullSummary = {
+      id: 'PR_80',
       number: APP_PULL.number,
       title: TITLE,
       state: 'open',
@@ -1016,6 +1014,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       updated_at: '2026-11-11T14:00:00Z',
       head: { ref: 'app/feature', sha: APP_PULL.head },
       base: { ref: 'app/first', sha: APP_PULL.firstBase },
+      fromFork: false,
+      defaultBranch: 'main',
     };
     replay.pollEvent('rozed-bot', { kind: 'summary', pull: tab.pull, summary });
     await expect.poll(() => sent.pull?.newStart).toBe(APP_PULL.firstBase);
@@ -1070,6 +1070,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
 
     // A newer push heard, here the first push's: it's offered, not shown.
     const summary: PullSummary = {
+      id: 'PR_80',
       number: APP_PULL.number,
       title: TITLE,
       state: 'open',
@@ -1077,6 +1078,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       updated_at: '2026-11-11T14:00:00Z',
       head: { ref: 'app/feature', sha: APP_PULL.firstHead },
       base: { ref: 'app/base', sha: APP_PULL.firstBase },
+      fromFork: false,
+      defaultBranch: 'main',
     };
     replay.pollEvent('rozed-bot', { kind: 'summary', pull: tab.pull, summary });
     await expect.poll(() => sent.pull?.newer).toBe(APP_PULL.firstHead);
@@ -1106,6 +1109,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
 
     const loaded = tab.reload(APP_PULL.firstHead);
     const summary: PullSummary = {
+      id: 'PR_80',
       number: APP_PULL.number,
       title: TITLE,
       state: 'open',
@@ -1113,6 +1117,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       updated_at: '2026-11-11T14:00:00Z',
       head: { ref: 'app/feature', sha: APP_PULL.firstHead },
       base: { ref: 'app/base', sha: APP_PULL.firstBase },
+      fromFork: false,
+      defaultBranch: 'main',
     };
     replay.pollEvent('rozed-bot', { kind: 'summary', pull: tab.pull, summary });
     expect(await loaded).toBe(APP_PULL.firstHead);
@@ -1182,6 +1188,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       kind: 'summary',
       pull: tab.pull,
       summary: {
+        id: 'PR_80',
         number: APP_PULL.number,
         title: TITLE,
         state: 'open',
@@ -1189,6 +1196,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
         updated_at: '2026-11-11T14:00:00Z',
         head: { ref: 'app/feature', sha: APP_PULL.firstHead },
         base: { ref: 'app/base', sha: APP_PULL.firstBase },
+        fromFork: false,
+        defaultBranch: 'main',
       },
     });
 

@@ -180,6 +180,11 @@ export type Problem = z.output<typeof problem>;
  * file.
  */
 export const settingsState = z.strictObject({
+  /**
+   * Goes up each time the settings change, so of two states the higher is the newer: what the
+   * `state` topic says can reach the window after the answer to a request made later.
+   */
+  version: z.number().int().min(0),
   /** The file's place as a person would write it: `~/.config/lo/settings.json`. */
   file: z.string().max(1024),
   values: z.record(settingKey, settingValue),
@@ -195,15 +200,17 @@ export type SettingsState = z.output<typeof settingsState>;
 /**
  * The cache of local copies: how much room it takes against its cap, in bytes, or why Lo has none.
  * `checking` is before Lo has looked for git; `unavailable` is without git, or when the cache's
- * folder couldn't be opened.
+ * folder couldn't be opened. `images` is the room that avatars and the images in comments take
+ * besides, which the cap doesn't count, and which Lo keeps without git too.
  */
 export const cacheUsage = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('checking') }),
-  z.strictObject({ status: z.literal('unavailable') }),
+  z.strictObject({ status: z.literal('unavailable'), images: z.number().int().min(0) }),
   z.strictObject({
     status: z.literal('ready'),
     used: z.number().int().min(0),
     cap: z.number().int().min(1),
+    images: z.number().int().min(0),
   }),
 ]);
 export type CacheUsage = z.output<typeof cacheUsage>;
@@ -234,7 +241,7 @@ export const contract = defineContract('settings', {
      * `SettingsOpened` in `main/open.ts` says.
      */
     openFile: { input: z.undefined(), reply: reply<void>() },
-    /** How much room the local copies take. */
+    /** How much room the local copies take, and the images Lo keeps. */
     cacheUsage: { input: z.undefined(), reply: reply<CacheUsage>() },
     /**
      * Clears what Lo keeps to open pull requests fast, to fetch again when it's next needed: the

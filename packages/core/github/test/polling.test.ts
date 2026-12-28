@@ -8,9 +8,7 @@ import {
   answer,
   askedSince,
   at,
-  answering,
   detailsTitled,
-  etag,
   forPull,
   lastModified,
   hold,
@@ -54,14 +52,16 @@ test('the first poll fetches everything and later ones only ask', async () => {
       [0, 'PullRequestCheck'],
       [0, 'PullRequest'],
       [0, 'GET /pulls/2'],
-      [0, 'GET /pulls?state=open&per_page=100'],
-      [0, 'OpenPullRequests'],
+      // Around the first to be read, then around both.
+      [0, 'StackNeighbours'],
+      [0, 'StackNeighbours'],
       [0, 'TrunkRules'],
     ),
   );
   expect(t.events().toSorted()).toEqual([
     'check #1',
     'details #1: feat: stack layer A',
+    'open PRs of rozed-dev/playground: 1',
     'open PRs of rozed-dev/playground: 2',
     'rulesets of rozed-dev/playground',
     'summary #1: feat: stack layer A',
@@ -75,7 +75,7 @@ test('the first poll fetches everything and later ones only ask', async () => {
   for (const secs of [20, 40, 60, 80, 100, 120]) {
     expected.push([secs, 'GET /pulls/1 (since)'], [secs, 'PullRequestCheck']);
   }
-  expected.push([120, 'GET /pulls/2 (since)'], [120, 'GET /pulls?state=open&per_page=100 (etag)']);
+  expected.push([120, 'GET /pulls/2 (since)'], [120, 'StackNeighbours']);
   expect(t.requests()).toEqual(log(...expected));
   expect(t.events()).toEqual([]);
 
@@ -126,10 +126,7 @@ test('details are fetched again only when something changed', async () => {
   await t.runUntil(80);
   const pullOne = t
     .requests()
-    .filter(
-      ([, what]) =>
-        !what.includes('/pulls?') && what !== 'OpenPullRequests' && what !== 'TrunkRules',
-    );
+    .filter(([, what]) => what !== 'StackNeighbours' && what !== 'TrunkRules');
   expect(pullOne).toEqual(
     log(
       [0, 'GET /pulls/1'],
@@ -155,7 +152,7 @@ test('details are fetched again only when something changed', async () => {
     'check #1',
     'details #1: feat: stack layer A',
     'rulesets of rozed-dev/playground',
-    'open PRs of rozed-dev/playground: 2',
+    'open PRs of rozed-dev/playground: 1',
     'check #1',
     'details #1: retitled',
     'summary #1: retitled again',
@@ -257,7 +254,7 @@ test('a pull request that answers 200 unchanged isnt fetched again', async () =>
   await t.runUntil(130);
   const pulls = t
     .requests()
-    .filter(([, what]) => !what.includes('/pulls?'))
+    .filter(([, what]) => what !== 'StackNeighbours')
     .slice(0, 4);
   expect(pulls).toEqual(
     log(
@@ -301,92 +298,33 @@ test('a check that changes is sent', async () => {
   expect(check?.statusCheckRollup?.state).toBe('PENDING');
 });
 
-test('a list that answers 200 unchanged isnt fetched again', async () => {
+test('a stack is looked for once a pull request is read, and again when another is or one moves', async () => {
   const r = recorded();
-  const moved = afterAPushElsewhere(answering(at(r, 4), etag(at(r, 4)), '"moved"'));
-  moved.response.status = 200;
-  const interactions = [
-    at(r, 4),
-    at(r, 5),
-    moved,
-    answering(at(r, 9), '"moved"', '"moved"'),
-    at(r, 3),
-    at(r, 8),
-    at(r, 10),
-  ];
-  const t = await Polling.start('unchanged_list', interactions);
+  const moved = withBody(askedSince(at(r, 3), lastModified(at(r, 3))), (body) => {
+    object(body, 'base')['ref'] = 'main';
+  });
+  const t = await Polling.start('looked_for', [at(r, 3), moved, ...repoAnswers(r), at(r, 0)], {
+    delay: 1000,
+  });
   void t.poller.watch(pr(2));
-  await t.run();
-  await t.runUntil(5);
-  t.requests();
-  t.events();
-  await t.runUntil(250);
-  expect(t.requests().filter(([, what]) => !what.includes('/pulls/2'))).toEqual(
-    log(
-      // A new ETag, but the same open PRs: no OpenPullRequests.
-      [120, 'GET /pulls?state=open&per_page=100 (etag)'],
-      [240, 'GET /pulls?state=open&per_page=100 (etag)'],
-    ),
-  );
-  expect(t.events()).toEqual([]);
-  // The new ETag is the one sent next.
-  const last = t.http.seen.findLast((seen) => seen.url.includes('/pulls?'));
-  expect(last?.headers.get('if-none-match')).toBe('"moved"');
-});
-
-/** A page of the playground's open PRs: copies of the recorded first one, numbered `from` to `to`, newest first. */
-function pageOf(
-  r: readonly Interaction[],
-  page: number,
-  [from, to]: [number, number],
-  tag: string,
-): Interaction {
-  const interaction = at(r, 4);
-  if (page > 1) interaction.request.url = `${interaction.request.url}&page=${page}`;
-  const first = object(interaction.response.body, 0);
-  const pulls = [];
-  for (let number = to - 1; number >= from; number--) {
-    pulls.push({ ...structuredClone(first), number });
-  }
-  interaction.response.body = pulls;
-  interaction.response.headers['etag'] = tag;
-  return interaction;
-}
-
-test('every page of open prs is watched', async () => {
-  const r = recorded();
-  const pageTwo = pageOf(r, 2, [1, 3], '"two"');
-  const closed = pageOf(r, 2, [1, 2], '"two, one closed"');
-  closed.request.if_none_match = '"two"';
-  const unchangedOne = at(r, 9);
-  unchangedOne.request.if_none_match = '"one"';
-  const interactions = [
-    pageOf(r, 1, [3, 103], '"one"'),
-    pageTwo,
-    at(r, 5),
-    unchangedOne,
-    closed,
-    at(r, 3),
-    at(r, 8),
-    at(r, 10),
-  ];
-  const t = await Polling.start('pages', interactions);
-  void t.poller.watch(pr(2));
-  await t.run();
-  await t.runUntil(130);
-  const repo = t.requests().filter(([, what]) => !what.includes('/pulls/2'));
-  expect(repo).toEqual(
-    log(
-      [0, 'GET /pulls?state=open&per_page=100'],
-      [0, 'GET /pulls?state=open&per_page=100&page=2'],
-      [0, 'OpenPullRequests'],
-      [0, 'TrunkRules'],
-      // The first page is the same, but an older PR on the second closed.
-      [120, 'GET /pulls?state=open&per_page=100 (etag)'],
-      [120, 'GET /pulls?state=open&per_page=100&page=2 (etag)'],
-      [120, 'OpenPullRequests'],
-    ),
-  );
+  await t.runUntil(10);
+  // Nothing says where to look before then.
+  expect(t.requests()).toEqual(log([0, 'GET /pulls/2'], [1, 'StackNeighbours'], [2, 'TrunkRules']));
+  expect(t.poller.openPullRequests(PLAYGROUND)?.value.around).toEqual([2]);
+  // One opened since is looked around at once, along with the first.
+  void t.poller.watch(pr(1));
+  await t.runUntil(20);
+  expect(t.requests()).toEqual(log([10, 'GET /pulls/1'], [11, 'StackNeighbours']));
+  expect(t.poller.openPullRequests(PLAYGROUND)?.value.around).toEqual([2, 1]);
+  // Its next poll finds #2 on another base: it's looked around at once, not two minutes after the
+  // last time.
+  t.poller.unwatch(pr(1));
+  await t.runUntil(125);
+  expect(t.requests().filter(([, what]) => what === 'StackNeighbours')).toEqual([
+    [122, 'StackNeighbours'],
+  ]);
+  await t.runUntil(200);
+  expect(t.requests()).toEqual([]);
 });
 
 test('opening a pr while its watched poll is in flight polls it at once', async () => {
@@ -418,7 +356,7 @@ test('opening a pr while its watched poll is in flight polls it at once', async 
   await t.runUntil(openedAt + 5);
   // The open PR's poll asks for its check now, and its GET is the watched one under way; then its
   // details.
-  expect(t.requests().filter(([, what]) => !what.includes('/pulls?'))).toEqual(
+  expect(t.requests().filter(([, what]) => what !== 'StackNeighbours')).toEqual(
     log([openedAt, 'PullRequestCheck'], [openedAt + 1, 'PullRequest']),
   );
   expect(t.events()).toEqual(['check #2', 'details #2: layer B']);
@@ -503,7 +441,7 @@ function everything(secs: number): Logged[] {
     [secs, 'GET /pulls/1 (since)'],
     [secs, 'PullRequestCheck'],
     [secs, 'GET /pulls/2 (since)'],
-    [secs, 'GET /pulls?state=open&per_page=100 (etag)'],
+    [secs, 'StackNeighbours'],
   );
 }
 
@@ -577,9 +515,24 @@ test('the open pr polls most often in front and less often behind another window
   t.poller.setPresence('shown');
   await t.run();
   await t.runUntil(220);
-  expect(t.requests()).toEqual(
-    log(...openPolls(200, 220), [200, 'GET /pulls?state=open&per_page=100 (etag)']),
-  );
+  expect(t.requests()).toEqual(log(...openPolls(200, 220), [200, 'StackNeighbours']));
+});
+
+test('a poll that comes due as Lo works out how long to wait for it isn’t missed', async () => {
+  // A clock that's further on each time it's looked at, as it is while Lo works.
+  let looks = 0;
+  const t = await Polling.start('clock_moves_on', recorded(), {
+    config: { openInterval: 10_000, monotonic: () => performance.now() + looks++ * 0.37 },
+  });
+  void t.poller.setOpen(pr(1));
+  await t.run();
+  await t.runUntil(300);
+  const polled = t
+    .requests()
+    .flatMap(([secs, what]) => (what === 'PullRequestCheck' ? [secs] : []));
+  const waits = polled.slice(1).map((secs, index) => secs - polled[index]!);
+  expect(waits.length).toBeGreaterThanOrEqual(29);
+  expect(Math.max(...waits)).toBeLessThanOrEqual(11);
 });
 
 test('reopening shows the cache at once and its first poll is free', async () => {
@@ -600,11 +553,7 @@ test('reopening shows the cache at once and its first poll is free', async () =>
   expect(answered?.fetchedAt).toBe(wall(0));
   // Its first poll sends the cached ETags, so it costs one GraphQL point and no details.
   expect(t.requests()).toEqual(
-    log(
-      [5, 'GET /pulls/1 (since)'],
-      [5, 'PullRequestCheck'],
-      [5, 'GET /pulls?state=open&per_page=100 (etag)'],
-    ),
+    log([5, 'GET /pulls/1 (since)'], [5, 'PullRequestCheck'], [5, 'StackNeighbours']),
   );
   expect(t.events()).toEqual([]);
   const recent = t.cache.recent.slice(0, 10);
@@ -653,16 +602,8 @@ test('a failed poll is reported and tried again at its interval', async () => {
   void t.poller.watch(pr(99));
   await t.run();
   await t.runUntil(120);
-  expect(t.requests()).toEqual(
-    log(
-      [0, 'GET /pulls/99'],
-      [0, 'GET /pulls?state=open&per_page=100'],
-      [0, 'OpenPullRequests'],
-      [0, 'TrunkRules'],
-      [120, 'GET /pulls/99'],
-      [120, 'GET /pulls?state=open&per_page=100 (etag)'],
-    ),
-  );
+  // Nor is a stack looked for around one that's never been read.
+  expect(t.requests()).toEqual(log([0, 'GET /pulls/99'], [120, 'GET /pulls/99']));
   const failed = t.events().filter((event) => event.startsWith('failed'));
   expect(failed).toHaveLength(2);
   expect(t.status()).toEqual(QUIET);
@@ -770,19 +711,13 @@ test('rulesets are read with the repository and again every half hour', async ()
 test("a repository's open pull requests are stamped when their read starts", async () => {
   const t = await Polling.start('first_poll', recorded(), {
     delay: (what) =>
-      what === 'OpenPullRequests' ? 2_000 : what === 'TrunkRules' ? 5_000 : undefined,
+      what === 'StackNeighbours' ? 2_000 : what === 'TrunkRules' ? 5_000 : undefined,
   });
-  void t.poller.watch(pr(2));
   void t.poller.setOpen(pr(1));
   await t.runUntil(10);
-  expect(t.requests()).toEqual(
-    expect.arrayContaining(
-      log([0, 'GET /pulls?state=open&per_page=100'], [0, 'OpenPullRequests'], [2, 'TrunkRules']),
-    ),
-  );
-  // Their pages took 2 s and the rulesets 5 s more: the list is as old as the start of its read.
+  // They took 2 s and the rulesets 5 s: the list is as old as the start of its read.
   expect(t.poller.openPullRequests(PLAYGROUND)?.fetchedAt).toBe(wall(0));
-  expect(t.poller.trunkRules(PLAYGROUND)?.fetchedAt).toBe(wall(7));
+  expect(t.poller.trunkRules(PLAYGROUND)?.fetchedAt).toBe(wall(5));
 });
 
 /**

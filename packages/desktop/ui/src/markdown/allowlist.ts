@@ -23,7 +23,8 @@ export const MARKDOWN_ELEMENTS: Readonly<Record<string, readonly string[]>> = Ob
   ol: ['start'],
   li: ['id', 'tabindex', 'dir'],
   // `aria-hidden` on a suggested change's −/+ signs, which the `del` and `ins` say already.
-  span: ['role', 'aria-label', 'aria-hidden'],
+  // The size, in pixels, of the box an image that failed leaves.
+  span: ['role', 'aria-label', 'aria-hidden', 'data-lo-width', 'data-lo-height'],
   pre: [],
   code: [],
   table: [],
@@ -46,7 +47,8 @@ export const MARKDOWN_ELEMENTS: Readonly<Record<string, readonly string[]>> = Ob
   sup: [],
   kbd: [],
   a: ['role', 'tabindex', 'aria-label'],
-  img: ['src', 'alt', 'width', 'height', 'loading', 'decoding'],
+  // The size, in pixels, or the shape, of the box it holds.
+  img: ['src', 'alt', 'width', 'height', 'loading', 'decoding', 'data-lo-width', 'data-lo-height'],
   // An image for each theme: the window's color scheme picks the source.
   picture: [],
   source: ['media', 'srcset'],

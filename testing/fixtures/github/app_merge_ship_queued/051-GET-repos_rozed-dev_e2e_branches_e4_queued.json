@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "https://api.github.com/repos/rozed-dev/e2e/branches/e4/queued",
+    "if_none_match": "W/\"280d2d13865dbb33ac920c9b39f99a94dcab1e7be5430483ab3a1bd741444f56\""
+  },
+  "response": {
+    "status": 304,
+    "headers": {
+      "etag": "\"280d2d13865dbb33ac920c9b39f99a94dcab1e7be5430483ab3a1bd741444f56\"",
+      "x-github-api-version-selected": "2022-11-28",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4922",
+      "x-ratelimit-reset": "1798442532",
+      "x-ratelimit-resource": "core",
+      "x-ratelimit-used": "78"
+    }
+  }
+}

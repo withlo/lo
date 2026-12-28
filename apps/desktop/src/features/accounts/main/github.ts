@@ -35,7 +35,7 @@ import {
   type RepoRef,
   type Secrets,
 } from '@lo/github';
-import { lookUpMerged } from '@lo/stacks';
+import { readNeighbours } from '@lo/stacks';
 
 import type { Database } from '../../../main/database.ts';
 import {
@@ -408,8 +408,8 @@ export class Github implements GithubAccess {
         login,
         cache: this.#cache,
         config: this.#poll,
-        // So a repository's list carries the merged pull requests its stacks link through.
-        lookUpMerged,
+        // The pull requests around those Lo shows, which their stacks are found among.
+        readNeighbours,
         guard: this.sends,
         seen: (seenBy, pull, heads, at) => {
           // A poll that ends after its account was removed sees nothing anyone keeps.

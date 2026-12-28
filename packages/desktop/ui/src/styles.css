@@ -218,6 +218,34 @@
   background-color: var(--lo-current);
 }
 
+/* The box an image holds, at the shape it's said to have, whatever shape the image turns out. */
+@utility picture-held {
+  aspect-ratio: attr(data-lo-width type(<number>)) / attr(data-lo-height type(<number>));
+  object-position: left top;
+}
+
+/* An image on its way, in the box it will have: a quiet ground, once it has kept the reader
+   waiting. */
+@keyframes lo-picture-coming {
+  to {
+    background-color: var(--lo-hover);
+  }
+}
+@utility picture-coming {
+  border-radius: var(--lo-r-sm);
+  animation: lo-picture-coming 90ms linear 300ms forwards;
+}
+
+/* The box a failed image leaves, with its words in it. */
+@utility picture-left {
+  display: inline-block;
+  width: attr(data-lo-width px);
+  max-width: 100%;
+  height: attr(data-lo-height px);
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
 /* As tall as an image of pixels may be. An SVG says how tall it is, and can say anything. */
 @utility max-h-picture {
   max-height: 16384px;
@@ -1500,6 +1528,13 @@
     inset-block: 0;
     width: 1.5px;
     background: var(--lo-border);
+  }
+  /* A browser holds what's being read in place by the first thing that crosses the screen's edge.
+     These two run as tall as the row, so their tops stay while what's in it grows: the row's words
+     hold it instead. */
+  &::before,
+  & > :first-child {
+    overflow-anchor: none;
   }
   &:first-child::before {
     top: calc(var(--lo-sp-8) + var(--lo-sp-16));

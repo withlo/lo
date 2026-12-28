@@ -10,6 +10,7 @@
 // of that goes through a request.
 
 import type { AttachmentRefusal } from '@lo/github';
+import { isImageAddress, MAX_IMAGE_SIZE } from '@lo/markdown';
 import { z } from 'zod';
 
 import { cause } from '../../ipc/cause.ts';
@@ -33,6 +34,17 @@ export const postId = z
   .min(1)
   .max(256)
   .regex(/^[\w+/=-]+$/);
+
+/** The longest address an image's size is kept by. */
+const MAX_SIZED_ADDRESS = 1_000;
+
+/** An image in a post, by its lasting address, and how big it's drawn unless its text says. */
+export const measuredImage = z.strictObject({
+  address: z.string().max(MAX_SIZED_ADDRESS).refine(isImageAddress),
+  width: z.int().min(1).max(MAX_IMAGE_SIZE),
+  height: z.int().min(1).max(MAX_IMAGE_SIZE),
+});
+export type MeasuredImage = z.infer<typeof measuredImage>;
 
 /** A post's HTML, as GitHub renders it, by its node ID. */
 export interface RenderedPost {
@@ -653,6 +665,8 @@ export const contract = defineContract('comments', {
       }),
       reply: reply<Bodies>(),
     },
+    /** How big each image main measured is, in this run or an earlier one: `measured` adds to it. */
+    sizes: { input: z.undefined(), reply: reply<MeasuredImage[]>() },
     /**
      * What main has of a view's review threads, your pending review and your drafts now, which
      * `threads`, `review` and `drafts` then keep up to date: nothing for a view main doesn't
@@ -861,5 +875,7 @@ export const contract = defineContract('comments', {
     acts: actsView,
     /** A bot's picture changed from the one drawn, once GitHub was asked about it. */
     bots: botPicture,
+    /** How big an image in a post is, as main measured it, each time main reads or fetches one. */
+    measured: measuredImage,
   },
 });
