@@ -1653,7 +1653,7 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | References      | In the references panel, which `gr` opens: `j`/`k` move, `⏎` go there, `Esc` back to the threads, or close the panel                                                                                                                                                                                                                   |
 | Copy and open   | `yy` the line, `yl` a link to it, `yp` the file's path, `gf` the whole file, `gx` on GitHub                                                                                                                                                                                                                                            |
 | Review          | `A` approve, `⌘⏎` submit review, in its dialog `⇥`/`⇧⇥` next and previous verdict, `m` merge panel, `⌘⇧⏎` approve and ship, `gq` the merge queue, `gS` make this a GitHub stack                                                                                                                                                        |
-| Find            | `⌘L` open PR (`⌘O` too on macOS), `⌘P` files, `⌘⇧P` command palette (`⌘K` too), `/` search, `n`/`N` next and previous match                                                                                                                                                                                                            |
+| Find            | `⌘L` open PR (`⌘T` and `⌘O` too on macOS), `⌘P` files, `⌘⇧P` command palette (`⌘K` too), `/` search, `n`/`N` next and previous match                                                                                                                                                                                                   |
 | View            | `` ` `` next middle view (overview, diff, timeline), `~` previous, `o` code beside, `\` the other view, `gv` compare revisions, `>`/`<` widen and narrow what has focus, `=` reset its width                                                                                                                                           |
 | Files           | `-` go to the file tree at the file on screen, and `-` again up to the stack tree. In the tree: `t` tree or review order, `f` changed files only, `l`/`h` (or `→`/`←`) open and close a folder, `zR`/`zM` open and close all, `⏎` show the file, `e` mark viewed, `Esc` back                                                           |
 | Overview        | `]b`/`[b` next and previous block, `⏎` follow a block to its code, `c` comment on a block's lines, `⇥` next part of a figure, `←`/`→` walkthrough step or tab, `ya` copy a prompt for an agent                                                                                                                                         |
@@ -1666,7 +1666,7 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | Merge queue     | `j`/`k` move, `⏎` open the PR, `x` remove, `J` to the front (admins), `a` turn auto-merge off, or on for a PR that left the queue, `⇥`/`⇧⇥` next and previous branch, `gx` open on GitHub                                                                                                                                              |
 | Revision picker | `j`/`k` move, `Space` set an end, `⏎` compare                                                                                                                                                                                                                                                                                          |
 | Palettes        | `⏎` open, `⌘⏎` the other way (a new window, the whole file), `⇥` changed files only in the file finder, `⌥⏎` show an action's key                                                                                                                                                                                                      |
-| Tabs and window | `⌘1`–`⌘9` a tab, `⌘⇧]`/`⌘⇧[` or `⌃⇥`/`⌃⇧⇥` next and previous tab, `⌘W` close the tab, `⌘,` settings, `?` every key, `Menu` or `⇧F10` the right-click menu of what has focus, `g ,` open the keymap file                                                                                                                                |
+| Tabs and window | `⌘1`–`⌘9` a tab, `⌘⇧]`/`⌘⇧[` or `⌃⇥`/`⌃⇧⇥` next and previous tab, `⌘W` close the tab, `⌘⇧T` reopen the last one closed, `⌘,` settings, `?` every key, `Menu` or `⇧F10` the right-click menu of what has focus, `g ,` open the keymap file                                                                                              |
 
 In code views, `m` and `gq` take the place of Vim's own keys in normal mode: Lo's code is read-only,
 so marks and formatting have no use there. The merge panel and the merge queue aren't code views, so
@@ -1700,17 +1700,20 @@ back down to the files.
 
 **On Linux,** Ctrl takes the place of `⌘` in every key above, and the app shows each platform its
 own. Vim's `⌃` keys keep their meanings, so two keys differ from what that rule would give, on both
-systems: `⌘L` opens a PR, because `⌘O` would become Ctrl+O, which is `⌃o` (back); and `⌥⏎` shows an
-action's key in the palettes, because `⌃⏎` would be the same as `⌘⏎`. `⌃⇥` and `⌃⇧⇥` also switch
-tabs on both systems. In a comment box in insert mode, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A and Ctrl+Z
-keep their usual editing meanings, and Ctrl+W deletes the previous word, as in Vim, instead of
-closing the tab. Every action that has a key is also in a right-click menu where one makes sense.
+systems: `⌘L` opens a PR, because `⌘O` would become Ctrl+O, which is `⌃o` (back), and `⌘T` Ctrl+T,
+which indents a line in a comment box; and `⌥⏎` shows an action's key in the palettes, because `⌃⏎`
+would be the same as `⌘⏎`. `⌃⇥` and `⌃⇧⇥` also switch tabs on both systems. In a comment box in
+insert mode, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A and Ctrl+Z keep their usual editing meanings, and Ctrl+W
+deletes the previous word, as in Vim, instead of closing the tab. Every action that has a key is
+also in a right-click menu where one makes sense.
 
 ### Window
 
 One window, with a tab per PR. A whole stack lives in one tab. Opening a link to a PR that's already
 open switches to its tab, at that layer. Drag a tab along the strip to move it, or move the tab on
-screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`; the tabs come back in that order after a restart.
+screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`; the tabs come back in that order after a restart. `⌘⇧T`
+opens the tab closed last again, where it was in the strip and at the layer it showed, or shows that
+layer in the tab whose stack has it, and then the one closed before it.
 
 - **Header.** The PR's title, number and author, the account you're acting as, whose menu changes
   it, the merge status and the revision picker.
@@ -1720,7 +1723,8 @@ screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`; the tabs come back in that or
 - **Right.** The threads panel, or the references `gr` lists, one at a time.
 
 Each panel opens and closes with a key. With no PR open, Lo shows the PRs you opened recently,
-across all accounts.
+across all accounts, each with its state, its author and, while it's open, how many of its files
+you've viewed.
 
 On first launch, Lo shows a welcome: six steps, walked with "Continue", "Back" and "Skip", by mouse
 or with `⏎` and `⇧⏎`. It opens by itself until it's finished or an account is signed in, and
@@ -1753,9 +1757,29 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
 
 ### Opening links
 
-- **`⌘L`** (and `⌘O` on macOS) opens a box that's already filled in when the clipboard holds a PR
-  link. `⏎` opens the PR's tab at once, however the link came: nothing is asked of GitHub first, and
-  the tab fills in as GitHub answers, or says why it can't be read.
+- **`⌘L`** (and `⌘T` and `⌘O` on macOS) opens a box that finds a PR. Before anything's typed, it
+  lists the one the clipboard links to, those opened lately and the rest of the stack on screen.
+  What you type filters them, by title, repo, number and author, and GitHub's search adds the PRs
+  whose titles have those words: in the repos you've opened PRs of lately, and wherever you wrote,
+  were asked to review or took part in one. `80` or `#80` is a PR of the repo on screen, and
+  `e2e#80`, `owner/repo#80` and a link name any. `⏎` opens the PR's tab at once, however it was
+  found: nothing is asked of GitHub first, and the tab fills in as GitHub answers, or says why it
+  can't be read.
+- **What the box lists stays.** What Lo knows is drawn in the box's first frame. For as long as the
+  text is the same, a row never goes, moves or opens something else, and what comes later goes under
+  those there: what GitHub finds, the rest of the stack, or the clipboard's PR where it took more
+  than a frame. A PR that can't be opened keeps its row, which says why, and `⏎` on it only says so
+  again: what helps, such as "Add account…" or "Open on GitHub", has rows of its own under it. One
+  that two accounts can see opens as the one its repo's open tabs act as, or else the one that
+  opened it last, with a row for the other account under it, whose choice Lo remembers. With more
+  than one account signed in, each row names the one it opens as, where Lo can tell.
+- **What GitHub hears.** Words you type go to its search as you pause, as each account you're signed
+  in to. Words you paste don't: they filter what Lo knows, and a last row, "Search GitHub for
+  “retry”", sends them. A PR you type or paste by its link or its repo's name is looked up as you
+  pause, and so is a number you type. A number you paste may be a code to sign in with, so it's
+  looked up only as `⏎` opens it, and so is the clipboard's link, whose row has the title only where
+  Lo knows it already. A text with an address in it, with its scheme or without, is never searched
+  for, and of the clipboard Lo reads only the PR its link names.
 - **Link routers.** Lo registers as an app that can open web links, without becoming the default
   browser, so Finicky, Velja or Choosy can send PR links to it. Lo's docs include ready-made rules.
   Any link Lo can't show goes back to the default browser.

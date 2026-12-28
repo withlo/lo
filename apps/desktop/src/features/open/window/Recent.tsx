@@ -1,7 +1,7 @@
 // Recent pull requests, the tab that stands in for an empty strip: the pull requests opened lately,
 // across every account, newest first, with a filter; or, before any, how to open one.
 
-import { Button, EmptyState, Icon, Input, Key, Swap } from '@lo/ui';
+import { Button, EmptyState, Input, Key, Swap, withoutBidi } from '@lo/ui';
 import { keyLabels, NO_TARGET } from '@lo/ui/commands';
 import { useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
@@ -9,14 +9,15 @@ import { useStore } from 'zustand';
 import { registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
 import type { RecentPull } from '../contract.ts';
-import { loadRecent, openRow, setFilterField } from './actions.ts';
+import { openRow, refreshRecent, setFilterField } from './actions.ts';
+import { StateIcon, Viewed } from './PullParts.tsx';
+import { rowKey } from './pulls.ts';
 import {
   acrossAccounts,
   chosenRow,
   filterRecent,
   groupRecent,
   recentStore,
-  rowKey,
   whenOpened,
 } from './rows.ts';
 
@@ -37,24 +38,38 @@ function rowId(row: RecentPull): string {
   return `recent-${rowKey(row).replace(/[^a-z0-9-]/g, '-')}`;
 }
 
-/** One pull request opened lately. */
-function Row({ row, chosen, now }: { row: RecentPull; chosen: boolean; now: number }) {
+/** One pull request opened lately, with the account it opens as where there's more than one. */
+function Row({
+  row,
+  chosen,
+  several,
+  now,
+}: {
+  row: RecentPull;
+  chosen: boolean;
+  several: boolean;
+  now: number;
+}) {
   return (
     <div
       id={rowId(row)}
       role="option"
       aria-selected={chosen}
       onClick={() => void openRow(row)}
+      data-accounts={several || undefined}
       className={`list-columns min-h-list-row-h cursor-default rounded-sm px-12 text-fg text-ui hover:bg-hover ${chosen ? 'bg-current-strong' : ''}`}
     >
-      {/* A pull request's icon, in no state's color: Lo keeps no state for the list. */}
-      <Icon name="git-pull-request" size={14} className="text-icon-muted" />
+      <StateIcon state={row.state} />
       <span className="truncate text-fg-muted code-small">
         {row.owner}/<span className="text-fg">{row.repo}</span>{' '}
         <span className="tabular-nums">#{row.number}</span>
       </span>
-      <span className="truncate">{row.title ?? ''}</span>
-      <span className="truncate text-fg-muted text-small">{row.login}</span>
+      <span className="truncate">{withoutBidi(row.title)}</span>
+      <span className="truncate text-fg-muted text-small">{withoutBidi(row.author ?? '')}</span>
+      {several && <span className="truncate text-fg-muted text-small">{row.login}</span>}
+      <span className="text-right text-fg-muted text-small">
+        <Viewed pull={row} />
+      </span>
       <span className="text-right text-fg-muted tabular-nums text-small">
         {whenOpened(row.openedAt, now)}
       </span>
@@ -81,14 +96,13 @@ function FirstRun() {
 export function RecentTab() {
   useKeys();
   const { rows, query, chosen } = useStore(recentStore);
-  const accounts = useAccounts();
+  const logins = (useAccounts() ?? []).map(({ login }) => login);
   const list = useRef<HTMLDivElement>(null);
   const filter = useRef<HTMLInputElement>(null);
   const now = Date.now();
 
-  // Asked afresh each time it's shown, since other tabs opened pull requests meanwhile.
   useEffect(() => {
-    void loadRecent();
+    void refreshRecent();
   }, []);
 
   // The list is the middle of the window, so `Esc` brings focus here, as does showing it when
@@ -119,9 +133,7 @@ export function RecentTab() {
     <div className="flex min-h-0 flex-1 flex-col bg-bg-chrome">
       <header className="flex h-header-h flex-none items-center gap-12 px-16">
         <h1 className="m-0 text-title">Recent pull requests</h1>
-        <span className="text-fg-muted text-small">
-          {acrossAccounts((accounts ?? []).map(({ login }) => login))}
-        </span>
+        <span className="text-fg-muted text-small">{acrossAccounts(logins)}</span>
         <span className="flex-1" />
         {any && (
           <>
@@ -202,7 +214,13 @@ export function RecentTab() {
                     {group.label}
                   </div>
                   {group.rows.map((row) => (
-                    <Row key={rowKey(row)} row={row} chosen={row === current} now={now} />
+                    <Row
+                      key={rowKey(row)}
+                      row={row}
+                      chosen={row === current}
+                      several={logins.length > 1}
+                      now={now}
+                    />
                   ))}
                 </div>
               ))
