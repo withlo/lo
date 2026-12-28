@@ -198,8 +198,8 @@ function showIfStill(id: string): void {
 
 /** What came to a timeline as `view` took the place of `before`, which the reader has yet to see. */
 function noteNew(before: TimelineView | undefined, view: TimelineView): void {
-  // What the first read brings, a page at a time, isn't new.
-  if (before?.status !== 'ready' || !before.timeline || !view.timeline) return;
+  // What the first read brings, a page at a time or put right, isn't new.
+  if (before?.status !== 'ready' || !before.timeline || !view.timeline || view.amends) return;
   const had = new Set(rowsIn(before).flatMap(keysIn));
   const rows = rowsIn(view);
   const own = ownIn(rows, loginOf(view.id));

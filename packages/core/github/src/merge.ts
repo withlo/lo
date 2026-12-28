@@ -37,6 +37,7 @@ import type { GraphQLError } from './graphql.ts';
 import { Fields } from './json.ts';
 import { notFound, PAGE_SIZE, Pager } from './pager.ts';
 import type { ViewerPendingReview } from './pending.ts';
+import type { PullRequestCheck } from './queries.ts';
 import type { PullRef, RepoRef } from './refs.ts';
 import {
   branchRules,
@@ -242,6 +243,11 @@ export interface PullRequestFacts {
    * that hasn't reported.
    */
   queuedApps: number[];
+  /**
+   * How many check runs and commit statuses on the head, required or not, are in each state, as the
+   * cheap check has them (`checkCounts`): what the checks here are as of. Nothing without any.
+   */
+  checkCounts: PullRequestCheck['checkCounts'] | undefined;
 }
 
 /** `autoMergeRequest`. */
@@ -511,6 +517,7 @@ function pullRequestFacts(
     checks: [],
     checksPending: false,
     queuedApps: [],
+    checkCounts: undefined,
   };
 
   const reviews = pull.latestOpinionatedReviews;
@@ -591,12 +598,14 @@ function pullRequestFacts(
   const rollup = pull.statusCheckRollup;
   if (!rollup) return { pullRequest: facts, next: undefined };
   const { contexts } = rollup;
-  const running = (contexts.checkRunCountsByState ?? []).some(
+  const { checkRunCountsByState, statusContextCountsByState } = contexts;
+  facts.checkCounts = { contexts: { checkRunCountsByState, statusContextCountsByState } };
+  const running = (checkRunCountsByState ?? []).some(
     (count) =>
       count.count > 0 &&
       ['QUEUED', 'IN_PROGRESS', 'PENDING', 'WAITING', 'REQUESTED'].includes(count.state),
   );
-  const pendingStatus = (contexts.statusContextCountsByState ?? []).some(
+  const pendingStatus = (statusContextCountsByState ?? []).some(
     (count) => count.count > 0 && count.state === 'PENDING',
   );
   if (running || pendingStatus) facts.checksPending = true;
