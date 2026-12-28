@@ -1633,22 +1633,18 @@ export const plainKeys = {
 } as const;
 
 /**
- * Lo's motions the diff view runs, by the ids of the commands that declare them: in a code view,
- * Vim runs them under the keys the registry gives (`setVimKeys`), so counts and visual mode work.
- * A motion the registry gives that isn't here is refused, rather than left a dead key.
- */
-/**
- * The commands a diff view's own controls run, by id, on what they're drawn at: the viewed ball in
- * a file's header, the `+` that follows the pointer down the gutter, the button under the header
- * of a file that's closed, or too large to draw unasked, collapsed lines, a thread's bubble in
- * the gutter, which opens or collapses its thread, or its popover beside lines, and a draft's own
- * bubble beside lines, which opens its box. They run through
+ * The commands a code view's own controls run, by id, on what they're drawn at: the viewed ball in
+ * a file's header, the `+` that follows the pointer down the gutter, in the diff and in a block of
+ * code on a page, the button under the header of a file that's closed, or too large to draw unasked,
+ * collapsed lines, a thread's bubble in the gutter, which opens or collapses its thread, or its
+ * popover beside lines, and a draft's own bubble beside lines, which opens its box. They run through
  * the registry the window's keys go through (`runControl` in `@lo/ui/commands`), so a control does
  * what its key does and says what its command says.
  */
 export const viewControls = {
   viewed: 'diff.markViewed',
   comment: 'comments.comment',
+  commentOnBlock: 'comments.commentOnBlock',
   toggle: 'diff.toggleFile',
   open: 'diff.openRun',
   openAll: 'diff.openAll',
@@ -1657,6 +1653,11 @@ export const viewControls = {
   draft: 'comments.openDraft',
 } as const;
 
+/**
+ * Lo's motions the diff view runs, by the ids of the commands that declare them: in a code view,
+ * Vim runs them under the keys the registry gives (`setVimKeys`), so counts and visual mode work.
+ * A motion the registry gives that isn't here is refused, rather than left a dead key.
+ */
 export const diffMotions: Readonly<Record<string, { to: JumpTo; forward: boolean }>> = {
   'diff.nextChange': { to: 'change', forward: true },
   'diff.previousChange': { to: 'change', forward: false },

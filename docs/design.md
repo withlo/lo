@@ -702,9 +702,9 @@ Each push to a PR's branch is a revision, numbered r1, r2 and so on, taken from 
 pushed commits and force-pushes. A revision's base is where its head branched off the base branch:
 for the latest, where GitHub's own diff starts, so both number the old side's lines alike.
 
-- **Picker.** Compare any two revisions. Two markers show where you left off: "your last review"
-  (the commit your latest review was made on) and "last seen here" (the newest revision on screen
-  when you last left the PR, saved on this computer only).
+- **Picker.** Compare any two revisions, each named by the first line of its commit. Two markers
+  show where you left off: "your last review" (the commit your latest review was made on) and "last
+  seen here" (the newest revision on screen when you last left the PR, saved on this computer only).
 - **Default.** A PR's tab opens on what it compared as Lo quit, unless there's a push since that you
   haven't seen, or Lo couldn't make that comparison twice in a row. Otherwise Lo compares the more
   recent of those two markers with the latest revision. With neither marker, it shows the full diff.
@@ -1187,7 +1187,7 @@ trust.
   these don't, the box says so and offers the file, the text kept. On lines whose last comment is
   still being sent, `c` opens another box. Otherwise it opens the draft kept on that line, or, where
   a comment there goes on the file or the PR itself, the newest draft kept for it. Comments can also
-  be written on an overview's code blocks (section 8).
+  be written on an overview's code blocks (section 8), by the mouse as in the diff.
 - **In the diff.** A thread is its mark beside the code, and opens over the code in a popover under
   its last line: the pointer resting on the mark previews it, and a click, `⏎` on its line or `]t`
   pins it. A reply's, an edit's and a new comment's box open in the popover too, so no line moves
@@ -1842,7 +1842,8 @@ The tabs come back in their order after a restart, each PR where you left it, la
 view on screen; the line at the top of the diff, or of a file shown whole, and your cursor's; your
 place in the overview and on the timeline; the sections you folded; and the revisions you compared.
 An overview you haven't read opens at its top, and a push you haven't seen shows what changed since
-you last looked. A run of layers isn't kept.
+you last looked. A line a push has moved is found again by short hashes of it and the lines around
+it, so none of the code is kept. A run of layers isn't kept.
 
 `⌘⇧T` opens the tab closed last again, where it was in the strip, at the layer it showed and where
 you were in it, or shows that layer in the tab whose stack has it, and then the one closed before

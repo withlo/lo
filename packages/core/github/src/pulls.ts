@@ -179,6 +179,22 @@ export function pullIdentity(client: GithubClient, pull: PullRef): Promise<PullI
   });
 }
 
+/**
+ * Whether `pull`'s number is an issue's: a repository numbers its issues with its pull requests, and
+ * GitHub says of an issue asked for as a pull request only that it isn't there. Not where it can't
+ * be asked.
+ */
+export async function isIssue(client: GithubClient, { repo, number }: PullRef): Promise<boolean> {
+  try {
+    return await client.get(
+      `/repos/${repo.owner}/${repo.name}/issues/${number}`,
+      (json) => new Fields(json, 'issue').maybeFields('pull_request') === undefined,
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** What a comment on a pull request is planned from: its node ID, and the commits it's on now. */
 export type PullAt = Pick<PullRequest, 'id' | 'headRefOid' | 'baseRefOid'>;
 
