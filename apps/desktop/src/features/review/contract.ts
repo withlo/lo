@@ -142,9 +142,9 @@ export interface KeptReview {
 
 /**
  * Whether main gave `refusal` at once, before it said on `submitted` that the review was on its
- * way: as nothing it can send (`signIn`, `run`, `summaryUnseen`), or while one is sent, looked for or
- * can't be told of (`busy`). Main answers any other submit only once it has said there that the review was on
- * its way (`sending`), then how it stands.
+ * way: as nothing it can send (`signIn`, `run`, `summaryUnseen`), or while one is sent, looked for
+ * or can't be told of (`busy`). Main answers any other submit only once it has said there that the
+ * review was on its way (`sending`), then how it stands.
  */
 export function refusedAtOnce(refusal: SubmitRefusal): boolean {
   switch (refusal.kind) {
@@ -217,10 +217,10 @@ export const contract = defineContract('review', {
      * summary is kept until GitHub takes it. `shown` is what the dialog showed of your pending
      * review, which submitting publishes whole: with a comment in it that was neither shown nor
      * written here since, it's refused. So it is where the dialog hadn't got the summary main keeps
-     * (`known`), and there's one: that one is never replaced unseen. It goes once the last write to the pull request has its
-     * answer, and is never sent again by itself: once GitHub's answer is lost, it's refused until Lo
-     * knows it wasn't submitted. Refused as `account`, and nothing is sent, once the view acts as
-     * another account.
+     * (`known`), and there's one: that one is never replaced unseen. It goes once the last write to
+     * the pull request has its answer, and is never sent again by itself: once GitHub's answer is
+     * lost, it's refused until Lo knows it wasn't submitted. Refused as `account`, and nothing is
+     * sent, once the view acts as another account.
      */
     submit: {
       input: z.strictObject({
