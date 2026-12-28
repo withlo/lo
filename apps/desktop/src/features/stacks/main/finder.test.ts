@@ -231,7 +231,7 @@ class FakePoller implements FinderPoller {
  */
 function started(
   poller: FakePoller | undefined,
-  now?: () => number,
+  now: () => number = () => 0,
   overviews?: () => boolean,
   offers?: FinderOptions['offers'],
 ) {
@@ -338,6 +338,33 @@ describe('the stacks tabs show', () => {
     poller.set(E2E, { list: { ...part, partial: false, commits: { reading: [], unread: [] } } });
     await settle();
     expect(rows(finder, 't19')).toBe('none');
+  });
+
+  it('stay as they were once they’re old, saying on screen that they’re read again', async () => {
+    const found = await recorded('stacks_e2e', E2E, LAYERS);
+    const poller = new FakePoller();
+    poller.set(E2E, { list: found.list, rules: found.rules });
+    let now = 0;
+    const { finder } = started(poller, () => now);
+    finder.follow([tab(4, { onScreen: true }), tab(6)]);
+    await settle();
+    const before = finder.state('t4')?.stack;
+    const notes = (id: string) => {
+      const stack = finder.state(id)?.stack;
+      return stack?.kind === 'stack' ? stack.notes.map(({ kind }) => kind) : [];
+    };
+    const had = notes('t4');
+    // An hour later, with nothing read since.
+    now = 60 * 60_000;
+    poller.changed();
+    await settle();
+    expect(rows(finder, 't4')).toEqual([2, 3, 4, 6, 5]);
+    expect([notes('t4'), notes('t6')]).toEqual([[...had, 'checking'], had]);
+    // Nothing reads it while GitHub can't be reached.
+    poller.paused = 'offline';
+    poller.changed();
+    await settle();
+    expect(finder.state('t4')?.stack).toEqual(before);
   });
 
   it('stay as they were while who holds the commits of a layer below is read again', async () => {

@@ -10,6 +10,7 @@
 
 import {
   isAround,
+  isListOld,
   openPullRequest,
   overviewRefNumbers,
   PUSH_HISTORY,
@@ -48,14 +49,14 @@ import {
 
 import type { PullState } from '../../tab/contract.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
-import type { Offer, StackState, StackView } from '../contract.ts';
+import type { Note, Offer, StackState, StackView } from '../contract.ts';
 import type { CommitsKnown, Forest as SharedForest } from '../service.ts';
 import type { Found } from './conversion.ts';
 import type { Dismissible } from './dismissed.ts';
 import { runOf, type Run } from './runs.ts';
 import { planStart } from './starts.ts';
 import { viewOf, type Landed, type Shown, type ViewInput } from './view.ts';
-import { calloutText, reasonsText, type CalloutKind } from './words.ts';
+import { calloutText, CHECKING_STACK, reasonsText, type CalloutKind } from './words.ts';
 
 /** A pull request's tab, as the finder follows it. */
 export interface FinderTab {
@@ -659,9 +660,14 @@ export class StackFinder {
         starts.push([tab.id, plan.set ?? undefined]);
       }
       followed.offered = plan?.offer && { offer: plan.offer, start: plan.start };
+      const again = tab.onScreen && poller && listed && this.#isReadAgain(poller, listed);
+      const more: Note[] = [
+        ...(again ? [{ kind: 'checking' as const, text: CHECKING_STACK }] : []),
+        ...(plan?.note ? [plan.note] : []),
+      ];
       const view =
-        plan?.note && out.view.kind === 'stack'
-          ? { ...out.view, notes: [...out.view.notes, plan.note] }
+        more.length > 0 && out.view.kind === 'stack'
+          ? { ...out.view, notes: [...out.view.notes, ...more] }
           : out.view;
       followed.callout = out.callout;
       const offered = this.#offered(tab, view, out.callout, plan?.offer ?? null);
@@ -697,6 +703,19 @@ export class StackFinder {
       for (const key of kept.keys()) if (!used.has(key)) kept.delete(key);
     }
     for (const [id, commit] of starts) this.#options.compareFrom(id, commit);
+  }
+
+  /**
+   * Whether `listed` is too old for a merge to go by, as when its tab is shown again after a while, so
+   * `poller` reads it again now.
+   */
+  #isReadAgain(
+    poller: FinderPoller,
+    { fetchedAt: listedAt }: Cached<OpenPullRequestList>,
+  ): boolean {
+    const { every: listEvery, listing } = poller.listSchedule();
+    if (!listing || poller.status().offline) return false;
+    return isListOld({ listedAt, listEvery }, this.#now());
   }
 
   /**

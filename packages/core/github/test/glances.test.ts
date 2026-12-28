@@ -166,6 +166,21 @@ test('an ETag that moved for nothing Lo asks about, or an answer from before, po
   expect(t.events()).toEqual([]);
 });
 
+test('how many comments there were is known past a poll that says only that nothing changed', async () => {
+  const { t, github, asked } = await opened();
+  await t.runUntil(19);
+  // The poll at 20 s hears of another ETag, and nothing of what it moved for.
+  github.change();
+  await t.runUntil(21);
+  asked();
+  github.change();
+  await t.runUntil(24);
+  expect(asked()).toEqual(glances(23));
+  github.change({ comments: 40 });
+  await t.runUntil(27);
+  expect(asked()).toEqual(log(...glances(26), ...poll(26, true)));
+});
+
 test('one GitHub says changed every time is polled once for each glance, and glanced at no more often', async () => {
   const { t, github, asked } = await opened();
   github.restless = true;
