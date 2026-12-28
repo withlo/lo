@@ -586,7 +586,15 @@ async function checkFailed(
 ): Promise<Outcome> {
   let merged;
   try {
-    merged = await poller.readOnce((client) => mergedState(client, pull), signal, 'foreground');
+    merged = await poller.readOnce(
+      (client) => {
+        // As of now: a read under way of either may be from while the merge ran.
+        client.readAnew();
+        return mergedState(client, pull);
+      },
+      signal,
+      'foreground',
+    );
   } catch {
     return { ...failed, landed: undefined };
   }

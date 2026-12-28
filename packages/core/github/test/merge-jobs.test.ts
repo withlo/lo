@@ -19,6 +19,7 @@ import type { MergeFacts } from '../src/merge.ts';
 import {
   directMerge,
   isRefusal,
+  stacksHolding,
   withLayersBelow,
   type MergeRefusal,
   type MergeRequest,
@@ -631,6 +632,29 @@ test('a failed stack merge says what landed', async () => {
   expect(partly.why.refusal).toBe('rules');
   expect(partly.landed).toEqual([bottom.number]);
   expect(partly.landed).not.toContain(middle.number);
+
+  // A read of the stack that began while the merge ran, and says nothing landed, doesn't answer it.
+  const before = structuredClone(lookup);
+  harness = await Harness.create('merge_jobs_stack_failed_reading', [
+    lookup,
+    put,
+    pending,
+    failed,
+    before,
+    openTop,
+    after,
+  ]);
+  await harness.merge(pull, merge);
+  await harness.runUntil(1);
+  harness.slow(LOOKUP, 30_000);
+  const reading = harness.poller.readOnce((client) =>
+    stacksHolding(client, pull.repo, pull.number),
+  );
+  await harness.runUntil(80);
+  const [whileRunning] = (await reading) ?? [];
+  expect(whileRunning?.pull_requests.filter((layer) => layer.merged_at !== undefined)).toEqual([]);
+  expect(harness.requests().filter(([, sent]) => sent === LOOKUP)).toHaveLength(3);
+  expect(outcome(harness.state(pull), 'failed').landed).toEqual([bottom.number]);
 });
 
 test('stopping ends every running job and asks nothing more', async () => {

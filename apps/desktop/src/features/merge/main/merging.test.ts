@@ -52,7 +52,7 @@ import { Merging, type MergingPoller } from './merging.ts';
 import { Placing } from './placing.ts';
 import { PressedStore, type PressedMerge } from './pressed.ts';
 import { database } from './test/database.ts';
-import { factsOf, HEAD } from './test/facts.ts';
+import { BASE_TIP, factsOf, HEAD } from './test/facts.ts';
 import { forestOf, LISTED_AT } from './test/forest.ts';
 import { placementOf } from './together.ts';
 import { MergeTurns } from './turns.ts';
@@ -120,6 +120,8 @@ interface Setup {
   readsFail?: number;
   /** The rules as a merge past them reads them in its own turn: as last read. */
   rules?: MergeFacts;
+  /** The base branch's tip the local copy says the head on screen holds: it can't tell of any. */
+  holds?: string;
   /** The base branch each layer has on GitHub, by its number, which its row's plan says otherwise. */
   bases?: Record<number, string>;
   /** The database, one an earlier Lo kept its merges in, say: a new one. */
@@ -207,6 +209,8 @@ function setup(options: Setup = {}) {
   const placeHeld = () =>
     gates.place ? new Promise<void>((resolve) => (placeGiven = resolve)) : undefined;
   const stand = {
+    // No read waits here for another to answer it.
+    readAnew: () => undefined,
     // The rulesets of the branch a chain's bottom layer moves onto first: none.
     send: (_method: string, path: string) => {
       reads.push(path);
@@ -419,7 +423,8 @@ function setup(options: Setup = {}) {
     },
     view: (id) => (id === ID && !closed ? view : undefined),
     headOnScreen: () => HEAD,
-    headContainsBase: () => undefined,
+    headContainsBase: (_id, { pullRequest }) =>
+      options.holds !== undefined && pullRequest.baseTip === options.holds ? true : undefined,
     method: () => options.method,
     remember: (repo: RepoRef, method) => remembered.push([repo.toString(), method]),
     forest,
@@ -1502,6 +1507,47 @@ describe('a merge past the rules', () => {
     expect(run.sent).toHaveLength(1);
   });
 
+  it('asks again, sending nothing, when someone merged into a base the head has to hold', async () => {
+    const strict: Partial<MergeFacts> = {
+      rules: {
+        ...noBranchRules('main'),
+        rules: [
+          {
+            kind: 'requiredStatusChecks',
+            rule: { strict: true, checks: [{ name: 'ci', app: undefined }] },
+          },
+        ],
+      },
+    };
+    const passed = {
+      kind: 'checkRun',
+      name: 'ci',
+      status: 'COMPLETED',
+      conclusion: 'SUCCESS',
+      url: undefined,
+    } as const;
+    const owed = { ...REVIEW_OWED, checks: [passed] };
+    // GitHub says `BLOCKED` before and after: only the base branch's tip is another.
+    const now = factsOf({ ...owed, baseTip: 'f'.repeat(40) }, strict);
+    const run = setup({ facts: factsOf(owed, strict), rules: now, holds: BASE_TIP });
+    const plan = planOf(await run.merging.plan(ID, { ...SQUASH, asked: 'override' }));
+    expect(plan.named?.blockers.map((blocker) => blocker.kind)).toEqual(['approvals']);
+    expect(await run.merging.confirm(plan.key, '138')).toEqual({ kind: 'sent' });
+    const { state } = await run.ended('refused');
+    if (state.kind !== 'refused') throw new Error(state.kind);
+    expect(state.refusal).toMatchObject({ kind: 'bypassChanged' });
+    expect(run.sent).toEqual([]);
+    const { offer } = state.refusal;
+    expect(offer?.named?.blockers.map((blocker) => blocker.kind).toSorted()).toEqual([
+      'approvals',
+      'outOfDate',
+    ]);
+    // Said so, it goes, with the number typed again.
+    expect(await run.merging.confirm(offer!.key, '138')).toEqual({ kind: 'sent' });
+    await run.ended('merged');
+    expect(run.sent).toHaveLength(1);
+  });
+
   it('is refused, offering nothing, once the account may not bypass them, or not with its method', async () => {
     const facts = factsOf(REVIEW_OWED);
     const since = [
@@ -2212,6 +2258,32 @@ describe('a chain’s merge that waits', () => {
     expect(run.turns.busy(PULL.repo, [139])).toEqual([139]);
   });
 
+  it('offers to move the layer on it where a read shows it merged after Lo stopped waiting', async () => {
+    const run = chained({ submitted: lost, looked: () => Promise.reject(new Error('offline')) });
+    let past = 0;
+    const from = Date.now();
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => Date.now() - from + past);
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    await run.merging.confirm(plan.key);
+    await phase(run, 'waiting');
+    past = 16 * 60_000;
+    await phase(run, 'stopped');
+    clock.mockRestore();
+    expect(run.merging.moveLayers(plan.key, 'rozed-bot')).toMatchObject({ kind: 'refused' });
+
+    run.set.facts(factsOf({ state: 'MERGED' }));
+    expect(await run.ended('merged')).toMatchObject({
+      together: { phase: 'stopped', moves: [{ status: 'skipped' }], text: '#138 merged.' },
+    });
+    // Nothing moves by itself, this long after the press.
+    await moment();
+    expect(run.moves).toEqual([]);
+    expect(run.merging.moveLayers(plan.key, 'rozed-bot')).toEqual({ kind: 'sent' });
+    await phase(run, 'done');
+    expect(run.moves.map((move) => move.pr)).toEqual([139]);
+    expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
+  });
+
   it('goes on after the reader closes its dialog, until it has moved the layer on it', async () => {
     const run = queuedChain();
     const plan = planOf(await run.merging.plan(ID, SQUASH));
@@ -2667,6 +2739,31 @@ describe('quitting', () => {
       expect(next.published.at(-1)?.together).toMatchObject({ text: 'Moved #139 onto main' });
       expect(next.turns.busy(PULL.repo, [138, 139])).toEqual([]);
       expect(next.under()).toEqual([]);
+    });
+
+    it('moves none while GitHub makes one of them part of a stack', async () => {
+      const kept = database();
+      const run = queuedChain({ kept });
+      const plan = planOf(await run.merging.plan(ID, SQUASH));
+      await run.merging.confirm(plan.key);
+      await phase(run, 'waiting');
+      await quit(run, LONG);
+      const next = chained({ kept, results: [answer('merged')], bases: { 139: 'merge/5/squash' } });
+      next.merging.list();
+      next.merging.resume();
+      await next.ended('merged');
+
+      next.set.converting([139, 140]);
+      expect(next.merging.moveLayers(plan.key, 'rozed-bot')).toMatchObject({
+        refusal: { kind: 'converting' },
+      });
+      expect(next.turns.busy(PULL.repo, [139])).toEqual([]);
+      expect(next.moves).toEqual([]);
+      // Once that's over, they move as asked.
+      next.set.converting([]);
+      expect(next.merging.moveLayers(plan.key, 'rozed-bot')).toEqual({ kind: 'sent' });
+      await phase(next, 'done');
+      expect(next.moves.map((move) => move.pr)).toEqual([139]);
     });
 
     it('says only that it merged where GitHub moved the layers itself', async () => {

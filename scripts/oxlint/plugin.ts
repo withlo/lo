@@ -729,7 +729,7 @@ const OLDER_MERGE_MUTATION = /\bmergePullRequest\s*\(/;
  * `lo/no-older-merge` refuses writing the path of `PUT /pulls/{number}/merge`, whole or as what
  * follows a pull request's own path, and a query with the `mergePullRequest` mutation. Lo merges only
  * through `merge-async`, which holds an admin to the rules as anyone else (`docs/design.md`, "As it's
- * sent").
+ * sent"). The GitHub client sends neither, however it was written; this says so as it's written.
  */
 export const noOlderMerge = {
   meta: {

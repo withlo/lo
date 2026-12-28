@@ -77,6 +77,11 @@ interface Held {
   retryAt: number;
 }
 
+/** What the local copy's answer for the base branch's tip and a head is kept under. */
+function holdsKey(tip: string, head: string): string {
+  return `${tip}:${head}`;
+}
+
 /** A view followed: whose and which pull request, and what's been read of it. */
 interface Followed {
   readonly id: string;
@@ -102,8 +107,6 @@ interface Followed {
   stall: Cause | undefined;
   /** Why Lo merges nothing now, as the poller last said, once `facts` are in. */
   off: Off | null;
-  /** What GitHub doesn't say, as `facts` were last mapped with. */
-  local: Local | undefined;
   held: Map<string, Held>;
   view: MergeView;
   /** The view as last sent, to send nothing that didn't change. */
@@ -249,11 +252,14 @@ export class MergeReads {
   }
 
   /**
-   * Whether view `id`'s head holds its base branch's tip, as its status was last mapped with:
-   * nothing where the rules don't ask, or the local copy couldn't tell.
+   * Whether the head of `facts`, read of view `id`'s pull request, holds its base branch's tip, both as
+   * they are there: nothing until the local copy has said so of those two, whatever it said of a tip
+   * from before the base branch moved.
    */
-  headContainsBase(id: string): boolean | undefined {
-    return this.#views.get(id)?.local?.headContainsBase;
+  headContainsBase(id: string, { pullRequest }: MergeFacts): boolean | undefined {
+    const { baseTip, head } = pullRequest;
+    if (baseTip === undefined) return undefined;
+    return this.#views.get(id)?.held.get(holdsKey(baseTip, head))?.answer;
   }
 
   /** Whether view `id`'s status links `url`: only such a page opens. */
@@ -284,7 +290,6 @@ export class MergeReads {
       failedAgain: undefined,
       stall: undefined,
       off: null,
-      local: undefined,
       held: new Map(),
       view: { kind: 'loading' },
       sent: undefined,
@@ -444,7 +449,6 @@ export class MergeReads {
       preferredMethod: this.#options.method(followed.pull.repo),
       headContainsBase: this.#holds(followed, info, facts),
     };
-    followed.local = local;
     const open = facts.pullRequest.state === 'OPEN';
     const place = open ? this.#options.placing.known(poller, followed.pull, facts) : undefined;
     const state = stateOf({
@@ -476,7 +480,7 @@ export class MergeReads {
     const head = facts.pullRequest.head;
     if (tip === undefined || head === '') return undefined;
     if (info.local.kind !== 'ready') return undefined;
-    const key = `${tip}:${head}`;
+    const key = holdsKey(tip, head);
     const known = followed.held.get(key);
     if (known && (known.asking || known.answer !== undefined || this.#now() < known.retryAt)) {
       return known.answer;
