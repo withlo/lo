@@ -1,9 +1,11 @@
 import { cva } from 'class-variance-authority';
-import { useRef, type Ref, type RefObject } from 'react';
+import { useEffect, useRef, useState, type Ref, type RefObject } from 'react';
 
 import { withoutBidi } from './controls.ts';
 import { givenUp } from './cut.ts';
 import { Key, keyAria } from './Key.tsx';
+import { LOADING_DELAY_MS } from './Loading.tsx';
+import { Spinner } from './Spinner.tsx';
 import { Tooltip } from './Tooltip.tsx';
 
 /**
@@ -75,6 +77,25 @@ export interface MergeStatusProps {
    * over 260 ms. Give it only on the draw the pull request turns `merged`.
    */
   landed?: boolean | undefined;
+  /**
+   * It says what was just asked for, and GitHub hasn't answered yet: after a moment a ring takes the
+   * dot's place until it does.
+   */
+  busy?: boolean | undefined;
+}
+
+/** Whether `busy` has held for {@link LOADING_DELAY_MS}: a wait shorter than that shows no ring. */
+function useSlow(busy: boolean): boolean {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!busy) return undefined;
+    const timer = setTimeout(() => setSlow(true), LOADING_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      setSlow(false);
+    };
+  }, [busy]);
+  return busy && slow;
 }
 
 const line =
@@ -96,15 +117,21 @@ export function MergeStatus({
   expanded,
   ref,
   landed = false,
+  busy = false,
 }: MergeStatusProps) {
+  const slow = useSlow(busy);
   const said = withoutBidi(verdict);
   const reasons = detail === undefined ? undefined : withoutBidi(detail);
   const words = useRef<HTMLElement>(null);
   const more = useRef<HTMLElement>(null);
   const content = (
     <span className="flex items-center gap-8">
-      {/* A new dot as it lands, so its fill plays then and only then. */}
-      <MergeDot key={landed ? 'landed' : 'still'} kind={kind} fills={landed} />
+      {slow ? (
+        <Spinner />
+      ) : (
+        // A new dot as it lands, so its fill plays then and only then.
+        <MergeDot key={landed ? 'landed' : 'still'} kind={kind} fills={landed} />
+      )}
       <strong ref={words} data-gives="title" className="flex-none font-semibold text-fg">
         {said}
       </strong>

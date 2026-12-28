@@ -25,12 +25,11 @@ import { requiresUpToDate, type Local } from '@lo/review';
 
 import { githubCause, type Cause } from '../../../ipc/cause.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
-import type { MergeStatusView, MergeView, Method, Off } from '../contract.ts';
+import type { MergeStatusView, MergeView, Method, Off, Offers } from '../contract.ts';
 import { explained, type Asker } from './causes.ts';
 import { backoff, offOf } from './merging.ts';
-import type { Placing, PlacingPoller } from './placing.ts';
+import type { Place, Placing, PlacingPoller } from './placing.ts';
 import { pagesOf, stateOf } from './status.ts';
-import { placementOf } from './together.ts';
 
 /** What the merge status uses of an account's poller. */
 export interface MergePoller
@@ -38,9 +37,9 @@ export interface MergePoller
     PlacingPoller,
     Pick<Poller, 'mergeFacts' | 'onEvent' | 'onChange' | 'status' | 'writesHeldUntil'> {}
 
-export interface MergeReadsOptions {
+export interface MergeReadsOptions<P extends MergePoller> {
   /** The poller of each account, as the accounts feature provides it. */
-  readonly poller: (login: string) => Promise<MergePoller>;
+  readonly poller: (login: string) => Promise<P>;
   /** What main has of a view now, or nothing once it's closed. */
   readonly view: (id: string) => PullTabInfo | undefined;
   /** The view on screen, if a pull request's is. */
@@ -59,6 +58,16 @@ export interface MergeReadsOptions {
   readonly holds: (id: string, tip: string, head: string) => Promise<boolean | undefined>;
   /** Where each pull request sits, worked out as its status is read, and said again as it changes. */
   readonly placing: Pick<Placing, 'known'>;
+  /**
+   * What the merge panel of `view` offers, as `poller`'s account, from `facts` and where the pull
+   * request sits, once that's known.
+   */
+  readonly offers: (
+    view: PullTabInfo,
+    poller: P,
+    facts: MergeFacts,
+    place: Place | undefined,
+  ) => Offers;
   readonly publish: (status: MergeStatusView) => void;
   readonly log: (line: string) => void;
   /** The time now, in milliseconds since the Unix epoch; `Date.now` unless a test says. */
@@ -78,7 +87,7 @@ interface Held {
 }
 
 /** A view followed: whose and which pull request, and what's been read of it. */
-interface Followed {
+interface Followed<P extends MergePoller> {
   readonly id: string;
   readonly pull: PullRef;
   /** The account it reads as, once it acts as one. */
@@ -92,7 +101,7 @@ interface Followed {
   /** How many times in a row its account's poller couldn't be had. */
   tries: number;
   retryAt: number;
-  poller: MergePoller | undefined;
+  poller: P | undefined;
   stop: (() => void) | undefined;
   /** What the poller last gave. */
   facts: Cached<MergeFacts> | undefined;
@@ -115,7 +124,10 @@ function describe(error: unknown): string {
 }
 
 /** Who reads `followed`'s pull request, as `login`, as the causes of a failed read name them. */
-function askerOf(followed: Followed, login = followed.login ?? ''): Asker {
+function askerOf(
+  followed: Pick<Followed<MergePoller>, 'login' | 'pull'>,
+  login = followed.login ?? '',
+): Asker {
   return { login, owner: followed.pull.repo.owner };
 }
 
@@ -148,12 +160,12 @@ export const NO_STATUS = {
   closed: '',
 } as const;
 
-export class MergeReads {
-  readonly #options: MergeReadsOptions;
-  readonly #views = new Map<string, Followed>();
+export class MergeReads<P extends MergePoller> {
+  readonly #options: MergeReadsOptions<P>;
+  readonly #views = new Map<string, Followed<P>>();
   #stopped = false;
 
-  constructor(options: MergeReadsOptions) {
+  constructor(options: MergeReadsOptions<P>) {
     this.#options = options;
   }
 
@@ -217,7 +229,10 @@ export class MergeReads {
     this.follow(id);
   }
 
-  /** Where `pull` sits, as `login` has it, was worked out: the views of it say so. */
+  /**
+   * Where `pull` sits, as `login` has it, was worked out, or what its panel offers changed: the views
+   * of it say so.
+   */
   placed(pull: PullRef, login: string): void {
     for (const followed of this.#views.values()) {
       if (followed.pull.equals(pull) && sameLogin(followed.login, login)) this.#again(followed);
@@ -235,9 +250,7 @@ export class MergeReads {
    * The account and pull request view `id` reads as, with its poller, once it reads: for the merge
    * panel's own reads. Nothing for a view that reads nothing.
    */
-  reader(
-    id: string,
-  ): { pull: PullRef; login: string; poller: MergePoller; head: string } | undefined {
+  reader(id: string): { pull: PullRef; login: string; poller: P; head: string } | undefined {
     const followed = this.#views.get(id);
     if (!followed?.poller || followed.view.kind === 'none') return undefined;
     return {
@@ -269,7 +282,7 @@ export class MergeReads {
     this.#views.clear();
   }
 
-  #fresh(id: string, pull: PullRef, login: string | undefined, run: boolean): Followed {
+  #fresh(id: string, pull: PullRef, login: string | undefined, run: boolean): Followed<P> {
     return {
       id,
       pull,
@@ -301,12 +314,12 @@ export class MergeReads {
   }
 
   /** Whether `followed` is still what view `id` is followed as. */
-  #current(followed: Followed): boolean {
+  #current(followed: Followed<P>): boolean {
     return !this.#stopped && this.#views.get(followed.id) === followed;
   }
 
-  async #watch(followed: Followed, login: string): Promise<void> {
-    let poller: MergePoller;
+  async #watch(followed: Followed<P>, login: string): Promise<void> {
+    let poller: P;
     try {
       poller = await this.#options.poller(login);
     } catch (error) {
@@ -346,7 +359,7 @@ export class MergeReads {
    * and the status comes once a read does. A status already read says why it may be out of date,
    * for as long as the poller can't read.
    */
-  #stalled(followed: Followed, poller: MergePoller): void {
+  #stalled(followed: Followed<P>, poller: P): void {
     if (!this.#current(followed) || followed.poller !== poller) return;
     const stall = stallOf(poller.status(), followed.login ?? '');
     if (followed.facts) this.#stale(followed, stall, followed.failedAgain, offOf(poller));
@@ -358,7 +371,7 @@ export class MergeReads {
    * again if either changed.
    */
   #stale(
-    followed: Followed,
+    followed: Followed<P>,
     stall: Cause | undefined,
     failedAgain: string | undefined,
     off = followed.off,
@@ -377,7 +390,7 @@ export class MergeReads {
     if (info) this.#map(followed, info);
   }
 
-  #heard(followed: Followed, poller: MergePoller, event: PollEvent): void {
+  #heard(followed: Followed<P>, poller: P, event: PollEvent): void {
     if (!this.#current(followed) || followed.poller !== poller) return;
     switch (event.kind) {
       case 'read':
@@ -412,7 +425,7 @@ export class MergeReads {
     }
   }
 
-  #take(followed: Followed, cached: Cached<MergeFacts>): void {
+  #take(followed: Followed<P>, cached: Cached<MergeFacts>): void {
     const again = followed.failedAgain !== undefined;
     followed.failedAgain = undefined;
     if (
@@ -429,13 +442,13 @@ export class MergeReads {
   }
 
   /** Maps what was read of `followed` again, once it's on screen, as something else it says changed. */
-  #again(followed: Followed): void {
+  #again(followed: Followed<P>): void {
     const info = this.#options.view(followed.id);
     if (info && this.#options.onScreen() === followed.id) this.#map(followed, info);
   }
 
   /** Maps what was read into the view's status, with what the window and the local copy say. */
-  #map(followed: Followed, info: PullTabInfo): void {
+  #map(followed: Followed<P>, info: PullTabInfo): void {
     const { facts: cached, poller } = followed;
     if (!cached || !poller) return;
     const facts = cached.value;
@@ -454,7 +467,8 @@ export class MergeReads {
       stale: followed.failedAgain,
       stall: followed.stall,
       off: followed.off,
-      place: place && placementOf(place.taking),
+      place,
+      offers: this.#options.offers(info, poller, facts, place),
       pull: {
         owner: followed.pull.repo.owner,
         repo: followed.pull.repo.name,
@@ -470,7 +484,7 @@ export class MergeReads {
    * asked once for each tip and head, and again at a later read, backing off, while it can't tell,
    * as when it lacks GitHub's head or the fetch of the tip failed.
    */
-  #holds(followed: Followed, info: PullTabInfo, facts: MergeFacts): boolean | undefined {
+  #holds(followed: Followed<P>, info: PullTabInfo, facts: MergeFacts): boolean | undefined {
     if (!requiresUpToDate(facts)) return undefined;
     const tip = facts.pullRequest.baseTip;
     const head = facts.pullRequest.head;
@@ -506,13 +520,13 @@ export class MergeReads {
   }
 
   /** Fails the first read for `stall`, which the window words, as the poller can't read now. */
-  #failStalled(followed: Followed, stall: Cause): void {
+  #failStalled(followed: Followed<P>, stall: Cause): void {
     this.#options.log(`${followed.pull.toString()}: can't read now (${stall.kind})`);
     this.#set(followed, { kind: 'failed', why: '', stall });
   }
 
   /** The first read failed, for `why`, the reader's words; `raw` is what failed, for the log. */
-  #fail(followed: Followed, why: string, raw: string): void {
+  #fail(followed: Followed<P>, why: string, raw: string): void {
     this.#options.log(`${followed.pull.toString()}: ${raw}`);
     // What it said goes behind Details, unless it's only the reason again.
     const details = raw === why ? undefined : raw.slice(0, 4096);
@@ -523,12 +537,12 @@ export class MergeReads {
     });
   }
 
-  #set(followed: Followed, view: MergeView): void {
+  #set(followed: Followed<P>, view: MergeView): void {
     followed.view = view;
     this.#send(followed);
   }
 
-  #send(followed: Followed): void {
+  #send(followed: Followed<P>): void {
     const said = JSON.stringify(followed.view);
     if (said === followed.sent) return;
     followed.sent = said;

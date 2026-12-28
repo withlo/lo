@@ -61,6 +61,9 @@ const send = (target: Element = popup(), init: KeyboardEventInit = {}) => {
   return press(target, 'Enter', { metaKey: true, ...init });
 };
 const settle = () => act(async () => {});
+const later = () => new Promise((resolve) => setTimeout(resolve, 2));
+/** `⌘⏎` pressed now, and not heard yet. */
+const sending = () => new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true });
 
 it('presses the main button from anywhere in the dialog, and shows its key there', async () => {
   render(merge({}, 'ask', <input aria-label="Title" />));
@@ -177,7 +180,7 @@ it('takes a click that follows another in the same place only once the button ha
   clock.mockRestore();
 });
 
-it('takes `⌘⏎` after itself only once the button has been there, and the key let be, a moment', async () => {
+it('takes `⌘⏎` after itself only once the button has been there a moment, as it is now', async () => {
   const clock = vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(1_000);
   pressedElsewhere();
   const opener = document.createElement('button');
@@ -195,9 +198,9 @@ it('takes `⌘⏎` after itself only once the button has been there, and the key
   await settle();
   at(120);
   at(300);
-  at(600);
   expect(run).not.toHaveBeenCalled();
-  at(1_000);
+  // Tapped on, it's counted from the button, not from the last tap.
+  at(600);
   expect(run).toHaveBeenCalledTimes(1);
   // After another key, it goes as fast as it's typed.
   at(1_100, 'Tab', {});
@@ -211,6 +214,12 @@ it('takes `⌘⏎` after itself only once the button has been there, and the key
   at(3_100);
   expect(run).toHaveBeenCalledTimes(2);
   at(3_500);
+  expect(run).toHaveBeenCalledTimes(3);
+  // Nor what the same button does now.
+  clock.mockReturnValue(5_000);
+  rerender(host, merge({ label: 'Merge 2 layers', asks: 'r6 into main' }));
+  await settle();
+  at(4_100);
   expect(run).toHaveBeenCalledTimes(3);
   clock.mockRestore();
 });
@@ -262,8 +271,8 @@ it('takes a press heard late for what was on screen as it was made', async () =>
   await settle();
   /** `⌘⏎` pressed now, and heard once `then` is drawn. */
   const late = async (then: ReactNode) => {
-    const event = new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true });
-    await new Promise((resolve) => setTimeout(resolve, 2));
+    const event = sending();
+    await later();
     rerender(host, then);
     act(() => {
       popup().dispatchEvent(event);
@@ -277,4 +286,38 @@ it('takes a press heard late for what was on screen as it was made', async () =>
   // Nor was the plan that came after the one it was for.
   await late(merge({ asks: 'r6 into main' }));
   expect(run).toHaveBeenCalledTimes(1);
+});
+
+it('takes a press made after the one that opens or changes it, however late that’s drawn', async () => {
+  const host = render(<div />);
+  /** `⌘⏎` pressed `when` against the click that draws `then`, and heard once that's drawn. */
+  const pressed = async (when: 'before' | 'after', then: ReactNode, clicks = true) => {
+    const before = sending();
+    await later();
+    const opens = new MouseEvent('click', { bubbles: true });
+    await later();
+    const after = sending();
+    await later();
+    const draw = () => rerender(host, then);
+    if (clicks) {
+      document.body.addEventListener('click', draw, { once: true });
+      document.body.dispatchEvent(opens);
+    } else draw();
+    pressedElsewhere();
+    act(() => {
+      popup().dispatchEvent(when === 'before' ? before : after);
+    });
+  };
+  await pressed('before', merge());
+  expect(run).not.toHaveBeenCalled();
+  rerender(host, <div />);
+  await pressed('after', merge());
+  expect(run).toHaveBeenCalledTimes(1);
+  await pressed('after', merge({ asks: 'r5 into main, as a squash' }));
+  expect(run).toHaveBeenCalledTimes(2);
+  // Nobody asked for this change, nor opened this one.
+  await pressed('after', merge({ asks: 'r6 into main, as a squash' }), false);
+  rerender(host, <div />);
+  await pressed('after', merge(), false);
+  expect(run).toHaveBeenCalledTimes(2);
 });

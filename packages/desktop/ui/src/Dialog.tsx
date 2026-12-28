@@ -10,7 +10,7 @@ import {
 } from 'react';
 
 import { Button } from './Button.tsx';
-import { SEEN, sinceSame } from './commands/press.ts';
+import { sinceSame } from './commands/press.ts';
 import { handOffFocus, useTakeFocus, type FocusTarget } from './focus.ts';
 import { Key } from './Key.tsx';
 import { motionReduced, useHeld, useOnClose } from './motion.ts';
@@ -102,6 +102,8 @@ export interface DialogProps {
   children?: ReactNode;
   /** How wide it is. `md` without one. */
   size?: DialogSize | undefined;
+  /** The key scope its keys apply in: `dialog` without one, where it has none but its own. */
+  scope?: string | undefined;
   /**
    * It's as tall as a dialog can be, whatever it holds, so it keeps one height as what it lists
    * changes, and its body's own list scrolls inside: keyboard shortcuts.
@@ -115,7 +117,7 @@ export interface DialogProps {
   /**
    * What it does. With one, the dialog draws its own foot: the button that leaves, then this one.
    * The button that leaves reads `Cancel` until something is sent, `Close` after a failure, and
-   * `Done` once it has worked.
+   * `Done` once it has worked. Without one, a dialog that hangs from the header has only `Close`.
    */
   action?: DialogAction | undefined;
   /** What went wrong, shown above the foot while `state` is `failed`. The title isn't said again. */
@@ -145,6 +147,11 @@ export interface DialogProps {
    * neither.
    */
   over?: Element | null | undefined;
+  /**
+   * Where that control was clicked, from the window's left, for one wider than the main button:
+   * that button is then under the pointer, not at the control's end. Nothing for a key.
+   */
+  at?: number | undefined;
   /**
    * The next choice in it, or with -1 the one before, for `⇥` and `⇧⇥` from anywhere in it, a text
    * field included: a review's verdict. Without one they move focus, as in any form.
@@ -207,23 +214,25 @@ const viewport = cva('fixed inset-0 z-dialog flex items-start pb-16', {
 const HEAD_ROOM = 12;
 
 /**
- * Puts what the viewport `room` holds where its head's main button covers `over`: its top and its end in line
- * with that control's. It's put there as it opens, and as the window changes size, so nothing else
- * the header does moves it.
+ * Puts what the viewport `room` holds where its head's main button covers `over`: its top in line with
+ * that control's, and its end too, or, clicked `at` a place its end leaves out, its middle there. It's
+ * put there as it opens, and as the window changes size, so nothing else the header does moves it.
  */
-function hang(room: HTMLElement, over: Element): void {
+function hang(room: HTMLElement, over: Element, at: number | undefined): void {
   const { top, right } = over.getBoundingClientRect();
   const width = room.ownerDocument.documentElement.clientWidth;
+  const main = room.querySelector<HTMLElement>('[data-lo-main]')?.offsetWidth ?? 0;
+  const end = at === undefined ? right : Math.min(right, at + main / 2);
   room.style.paddingTop = `${Math.max(0, top - HEAD_ROOM)}px`;
-  room.style.paddingRight = `${Math.max(0, width - right - HEAD_ROOM)}px`;
+  room.style.paddingRight = `${Math.max(0, width - end - HEAD_ROOM)}px`;
 }
 
 /** Keeps the dialog's viewport, which the ref returned takes, where it hangs from `over` ({@link hang}). */
-function usePlace(open: boolean, over: Element | null | undefined) {
+function usePlace(open: boolean, over: Element | null | undefined, at: number | undefined) {
   const room = useRef<HTMLDivElement | null>(null);
   const place = useCallback(() => {
-    if (room.current && over?.isConnected) hang(room.current, over);
-  }, [over]);
+    if (room.current && over?.isConnected) hang(room.current, over, at);
+  }, [over, at]);
   // Again as it's asked for again while it leaves, when it's already drawn.
   useLayoutEffect(() => {
     if (!open) return undefined;
@@ -269,6 +278,8 @@ export function Dialog(props: DialogProps) {
     foot,
     other,
     over,
+    at,
+    scope,
   } = useHeld(open, props);
   const hangs = over != null;
   const returnFocus = useReturnFocus(open);
@@ -351,13 +362,12 @@ export function Dialog(props: DialogProps) {
       if (!sends && !pressesAgain(event)) return;
       event.preventDefault();
       event.stopPropagation();
-      // Doubled, it's the press that brought the dialog up, or that it has had already.
-      if (sends && !event.repeat && after >= SEEN) press(event.timeStamp, Number.isFinite(after));
+      if (sends && !event.repeat) press(event.timeStamp, Number.isFinite(after));
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
   }, [open, press]);
-  const place = usePlace(open, over);
+  const place = usePlace(open, over, at);
   // Asked for again as it leaves, it's the panel it was, which has given focus back.
   useLayoutEffect(() => {
     if (open) takeFocus(panel.current);
@@ -365,7 +375,7 @@ export function Dialog(props: DialogProps) {
   const failed = foot === undefined && state === 'failed' && problem !== undefined && (
     <Problem {...problem} layout="inline" />
   );
-  const buttons = foot === undefined && action !== undefined && (
+  const buttons = foot === undefined && (action !== undefined || hangs) && (
     <>
       {note}
       <DialogSpacer />
@@ -377,17 +387,19 @@ export function Dialog(props: DialogProps) {
           hint={state === 'working' ? (stays ?? WAIT) : null}
           onClick={() => onOpenChange(false)}
         >
-          {state === 'failed' ? 'Close' : 'Cancel'}
+          {state === 'failed' || !action ? 'Close' : 'Cancel'}
           <Key keys={LEAVE} decorative />
         </Button>
       )}
-      <MainButton
-        action={action}
-        state={state}
-        busy={busy}
-        waiting={send.waiting}
-        onPress={press}
-      />
+      {action !== undefined && (
+        <MainButton
+          action={action}
+          state={state}
+          busy={busy}
+          waiting={send.waiting}
+          onPress={press}
+        />
+      )}
     </>
   );
   return (
@@ -414,7 +426,7 @@ export function Dialog(props: DialogProps) {
             // Leaving, it takes no focus: a caller that focuses something in it as it closes, a
             // frame or two on, would leave focus on nothing once it's gone.
             inert={!open}
-            data-lo-scope="dialog"
+            data-lo-scope={scope ?? 'dialog'}
             data-lo-over=""
             data-testid={testId}
             className={popup({ size: size ?? 'md', tall: tall === true, hangs })}
@@ -468,7 +480,7 @@ function mainLabel(action: DialogAction, state: DialogState | undefined): string
  * The main button of the foot a dialog draws: the action, busy while it works, after a failure what
  * it says to do again, if anything, and "Done" once it has worked, which closes it. It's one
  * element through all of them, so focus stays on it. Its fill is its `tone` only while it can be
- * pressed for its action or does it: "Try again" and "Done" are the main button's own. A click
+ * pressed for its action or does it: "Show r6" and "Done" are the main button's own. A click
  * leaves focus where it was, so plain `⏎` never presses it again.
  */
 function MainButton({
@@ -491,9 +503,11 @@ function MainButton({
   // Done, a hint that says nothing, as the button had when it could run.
   const off = done ? undefined : action.disabled;
   const { keys, shortcut } = sendKey();
+  const label = mainLabel(action, state);
   return (
     <Button
-      variant={failed || done ? 'primary' : (action.tone ?? 'primary')}
+      variant={label === action.label ? (action.tone ?? 'primary') : 'primary'}
+      data-lo-main=""
       busy={done ? undefined : busy}
       working={done ? undefined : waiting ? (action.pressed ?? action.working) : action.working}
       widest={
@@ -512,7 +526,7 @@ function MainButton({
       // Before the button, which drops a click while it's busy.
       onClickCapture={(event) => onPress(event.timeStamp, event.detail > 1)}
     >
-      {mainLabel(action, state)}
+      {label}
       <Key keys={keys} decorative />
     </Button>
   );

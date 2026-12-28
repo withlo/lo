@@ -6,6 +6,7 @@ import type { Local } from '@lo/review';
 import { expect, test } from 'vitest';
 
 import { mergeState, mergeView } from '../contract.ts';
+import type { Place } from './placing.ts';
 import { pageOf, pagesOf, stateOf } from './status.ts';
 import { factsOf, HEAD } from './test/facts.ts';
 
@@ -159,6 +160,43 @@ test('a read GitHub left part of out, or whose checks were cut short, says so', 
     { rules: { ...noBranchRules('main'), unavailable: 'GitHub answered 403' } },
   );
   expect(partial.partial).toBe(true);
+});
+
+/** It merges under the rules it's under now. */
+const onto: Place['onto'] = (facts) => facts;
+
+test('auto-merge and a merge past the rules, which take nothing with them, say why where it sits', () => {
+  const waiting = {
+    mergeState: 'BLOCKED',
+    reviewDecision: 'REVIEW_REQUIRED',
+    viewerCanMergeAsAdmin: true,
+  };
+  const at = (place: Place | undefined) => {
+    const {
+      auto,
+      override,
+      place: sits,
+    } = stateOf({
+      facts: factsOf(waiting),
+      local: LOCAL,
+      readAt: 5,
+      pull: PULL,
+      place,
+    });
+    return { auto, override, sits };
+  };
+  // Not known yet, or alone.
+  const go = { auto: { kind: 'on' }, override: { kind: 'override' } };
+  expect(at(undefined)).toEqual({ ...go, sits: null });
+  const alone = { kind: 'alone' } as const;
+  expect(at({ where: alone, taking: alone, onto })).toEqual({ ...go, sits: alone });
+  const above = at({
+    where: { kind: 'chainAbove', bottom: 137 },
+    taking: { kind: 'refused', why: 'Merge #137 first' },
+    onto,
+  });
+  expect(above.auto).toEqual({ kind: 'where', why: expect.stringContaining('#137') });
+  expect(above.override).toEqual({ kind: 'where', why: expect.stringContaining('#137') });
 });
 
 test('a stall and GitHub giving no answer cross as causes the contract takes', () => {

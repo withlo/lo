@@ -429,6 +429,7 @@ async function realWatch() {
     remember: () => undefined,
     forest: () => undefined,
     placing: UNPLACED,
+    offered: () => undefined,
     converting: () => undefined,
     turns: new MergeTurns(),
     begin: (login, repo) => sends.begin(login, repo),

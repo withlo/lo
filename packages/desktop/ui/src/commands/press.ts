@@ -58,6 +58,19 @@ export function pressedElsewhere(): void {
 }
 
 /**
+ * When the press or click being answered now was made, on the clock events are stamped by, or
+ * nothing while none is. React draws what a press changes before its event is over, so what's drawn
+ * meanwhile is the reader's own doing, and a key typed after that press is for it, however late it's
+ * drawn.
+ */
+export function answering(): number | undefined {
+  const { event } = window;
+  return event instanceof KeyboardEvent || event instanceof MouseEvent
+    ? event.timeStamp
+    : undefined;
+}
+
+/**
  * Whether `event` is the key that sends on `system`, `⌘⏎` on macOS and Ctrl+⏎ on Linux: never while
  * an input method composes, whose text isn't in the field until it's committed.
  */

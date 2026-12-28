@@ -13,7 +13,7 @@
 // heard is kept too, in `merge_pressed` (`./pressed.ts`): quitting waits a while for it, and a Lo
 // started again says how it ended.
 
-import { MergeJobs, PullRef, squashText } from '@lo/github';
+import { MergeJobs, PullRef, squashText, type Poller } from '@lo/github';
 import { app } from 'electron';
 
 import { IpcError } from '../../../ipc/contract.ts';
@@ -38,12 +38,13 @@ import { PressedStore } from './pressed.ts';
 import { QueueReads } from './queued.ts';
 import { MergeReads } from './reads.ts';
 import { Shipping } from './ship.ts';
+import { NO_OFFERS } from './status.ts';
 import { MergeTurns } from './turns.ts';
 import { ShippedStore, ShipWatch } from './watch.ts';
 
 const log = (line: string) => console.error(`merge: ${line}`);
 
-let reads: MergeReads | undefined;
+let reads: MergeReads<Poller> | undefined;
 let queues: QueueReads | undefined;
 let merging: Merging | undefined;
 let placing: Placing | undefined;
@@ -58,7 +59,7 @@ const stops: (() => void)[] = [];
  * What `start` made, for a handler: the window asks nothing before main has started, and never
  * reads why once it stops, as it's closing.
  */
-function started(): MergeReads {
+function started(): MergeReads<Poller> {
   if (reads === undefined) throw new IpcError('stopped', '');
   return reads;
 }
@@ -114,12 +115,10 @@ export default defineFeature(contract, {
     forgetLeft({ id }) {
       queues?.forgetLeft(id);
     },
-    plan: ({ id, method, title, message, asked }) =>
-      merges().plan(id, { method, title, message, asked }),
-    confirm: ({ key, typed }) => merges().confirm(key, typed),
+    confirm: ({ key, method, title, message, typed }) =>
+      merges().confirm(key, { method, title, message }, typed),
     autoMergeOff: ({ id, as }) => merges().autoMergeOff(id, as),
     cancel({ key }) {
-      merging?.cancel(key);
       shipping?.cancel(key);
     },
     sent: () => merging?.list() ?? [],
@@ -168,6 +167,8 @@ export default defineFeature(contract, {
         return clone === undefined ? undefined : holdsIn(await clone, tip, head);
       },
       placing: places,
+      offers: (view, poller, facts, place) =>
+        merging?.offers(view, poller, facts, place) ?? NO_OFFERS,
       publish(status) {
         publish('status', status);
         inQueue.heard(status);
@@ -187,6 +188,7 @@ export default defineFeature(contract, {
       remember: (repo, method) => methods.set(repo, method, Date.now()),
       forest: (repo, login) => stacks.forest(repo, login),
       placing: places,
+      offered: (pull, login) => followed.placed(pull, login),
       converting: (repo) => stacks.converting(repo),
       turns,
       begin: (login, repo) => use(github).sends.begin(login, repo),

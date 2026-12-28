@@ -28,12 +28,20 @@ import type {
   MergeState,
   Named,
   Off,
-  Placement,
+  Offers,
   Reviewer,
   Unchecked,
   YourVerdict,
 } from '../contract.ts';
-import { aboveStackBottom, afterPushOf, autoActionOf, overrideActionOf } from './auto.ts';
+import {
+  aboveStackBottom,
+  afterPushOf,
+  aloneOrBottom,
+  autoActionOf,
+  overrideActionOf,
+} from './auto.ts';
+import type { Place } from './placing.ts';
+import { placementOf } from './together.ts';
 
 /** The longest text the contract takes from GitHub. */
 const TEXT_LIMIT = 1024;
@@ -161,8 +169,10 @@ export interface StatusInput {
   readonly stall?: Cause | undefined;
   /** Why Lo merges nothing now, whatever GitHub says, if it doesn't. */
   readonly off?: Off | null | undefined;
-  /** Where it sits, once Lo has worked that out. */
-  readonly place?: Placement | undefined;
+  /** Where it sits, and what its merge takes with it, once Lo has worked that out. */
+  readonly place?: Place | undefined;
+  /** What the merge panel offers. */
+  readonly offers?: Offers | undefined;
   /** The pull request, for its page when GitHub's answer didn't give one. */
   readonly pull: { readonly owner: string; readonly repo: string; readonly number: number };
 }
@@ -180,6 +190,9 @@ function yoursIn(snapshot: MergeSnapshot, login: string): YourVerdict | null {
   return event ? { event, on: commitOf(review.commit ?? '') || null } : null;
 }
 
+/** What the panel offers while it offers nothing. */
+export const NO_OFFERS: Offers = { merge: null, autoMerge: null, override: null };
+
 /** Where the pull request's merge stands, for the window to word. */
 export function stateOf({
   facts,
@@ -189,6 +202,7 @@ export function stateOf({
   stall,
   off,
   place,
+  offers = NO_OFFERS,
   pull,
 }: StatusInput): MergeState {
   const snapshot = mergeSnapshot(facts, local);
@@ -199,6 +213,13 @@ export function stateOf({
   const { queue } = snapshot;
   const auto = snapshot.autoMerge;
   const checks = snapshot.requiredChecks;
+  const turnOn = autoActionOf(snapshot);
+  const bypass = overrideActionOf(snapshot, aboveStackBottom(facts));
+  // Neither takes anything with it, so where it sits may say no.
+  const elsewhere = (override: boolean) => {
+    const why = place && aloneOrBottom(place.where, pull.number, override);
+    return why === undefined || why === '' ? undefined : ({ kind: 'where', why } as const);
+  };
   return {
     verdict: status.kind,
     position: status.kind === 'queued' ? (status.position ?? null) : null,
@@ -219,8 +240,8 @@ export function stateOf({
         : action.kind === 'enqueue'
           ? { kind: 'enqueue', method: action.method ?? null }
           : { kind: 'notPossible', reason: action.reason.kind },
-    auto: autoActionOf(snapshot),
-    override: overrideActionOf(snapshot, aboveStackBottom(facts)),
+    auto: (turnOn.kind === 'on' && elsewhere(false)) || turnOn,
+    override: (bypass.kind === 'override' && elsewhere(true)) || bypass,
     afterPush: afterPushOf(snapshot),
     picked: pickedMethod(snapshot) ?? null,
     methods: { ...snapshot.methods },
@@ -242,7 +263,8 @@ export function stateOf({
     stale: stall === undefined && stale !== undefined ? text(stale) : null,
     stall: stall ?? null,
     off: off ?? null,
-    place: place ?? null,
+    place: place ? placementOf(place.taking) : null,
+    offers,
   };
 }
 

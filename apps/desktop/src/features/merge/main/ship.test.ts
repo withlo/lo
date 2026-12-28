@@ -211,6 +211,7 @@ function setup(options: Setup = {}) {
     remember: () => undefined,
     forest: () => undefined,
     placing: UNPLACED,
+    offered: () => undefined,
     converting: () => undefined,
     turns,
     jobs,

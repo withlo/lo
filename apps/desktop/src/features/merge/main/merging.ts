@@ -91,7 +91,6 @@ import type { Converting, Forest } from '../../stacks/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import type {
   Asked,
-  AutoAction,
   Confirmed,
   JobState,
   JobView,
@@ -99,9 +98,9 @@ import type {
   MergePlan,
   Method,
   Off,
-  OverrideAction,
+  Offer,
+  Offers,
   PlanKind,
-  Planned,
   Progress,
   Refusal,
   Together,
@@ -491,14 +490,16 @@ function settledOwn(
 }
 
 /**
- * GitHub's refusal to turn auto-merge on or off for a pull request of `repo`, written owner/repo,
- * or Lo's before asking it, in the core's sentences.
+ * GitHub's refusal to turn auto-merge on or off as `plan` says, or Lo's before asking it, in the
+ * core's sentences.
  */
-function autoRefusalOf(refusal: MergeRefusal, head: string, repo: string): Refusal {
-  if (refusal.refusal === 'autoMergeNotAllowed') {
-    return own(refusal.refusal, `${repo} doesn’t allow auto-merge.`);
+function autoRefusalOf(refusal: MergeRefusal, plan: SentPlan): Refusal {
+  const { refusal: kind } = refusal;
+  if (kind === 'autoMergeNotAllowed') {
+    return own(kind, `${plan.owner}/${plan.repo} doesn’t allow auto-merge.`);
   }
-  return refusalOf(refusal, head);
+  if (kind === 'canMergeNow') return own(kind, `#${plan.number} can merge now.`);
+  return refusalOf(refusal, plan.head);
 }
 
 /**
@@ -835,9 +836,16 @@ export class Merging {
     const view = this.#options.view(shown.id);
     const facts = poller.cachedRead(pull, MERGE_FACTS)?.value;
     const place = facts && this.#options.placing.known(poller, pull, facts);
+    const was = { ...shown, method: methodOf(shown, choice) };
     const now = view && facts && this.#offer(asked, view, poller, facts, place, choice);
-    if (!now) return { kind: 'again', why: 'Its merge status has changed.' };
-    const why = changed({ ...shown, method: methodOf(shown, choice) }, now);
+    if (!now) {
+      // It goes elsewhere, say, and Lo is working out what that takes with it.
+      const alone =
+        view && facts && this.#planOf(asked, view, poller.login, facts, choice, was.together);
+      const why = (alone && changed(was, alone)) ?? 'The merge status has changed.';
+      return { kind: 'again', why };
+    }
+    const why = changed(was, now);
     if (why !== undefined) return { kind: 'again', why };
     const named = namesOf(shown.number, shown.together);
     const [busy] = this.#options.turns.busy(pull.repo, named);
@@ -863,15 +871,6 @@ export class Merging {
     } catch (error) {
       this.#options.log(`keeping a merge: ${describe(error)}`);
     }
-  }
-
-  /**
-   * Forgets the plan named `key`. While its press is being checked, stops that: its reads are given
-   * up, and nothing is sent. Once it was sent, it goes on.
-   */
-  cancel(key: string): void {
-    this.#kept.delete(key);
-    this.#checking.get(key)?.abort();
   }
 
   /**
@@ -1253,7 +1252,7 @@ export class Merging {
   /**
    * Why what's `offered` can't go now, as its tab, its account's poller and the head on screen say:
    * its tab is closed, or acts as another account, or as none; GitHub can't be reached, or holds
-   * writes; or the tab knows of a newer push.
+   * writes; or a newer push is known.
    */
   #holds({ plan, pull, poller }: Offered): Refusal | undefined {
     const view = this.#options.view(plan.id);
@@ -1269,12 +1268,11 @@ export class Merging {
     }
     const off = offOf(poller);
     if (off) return offRefusal(off, plan.login);
-    // The head on screen has changed, or the tab knows of a newer push than it.
+    // Another head than the plan's on screen is a change to it, not a push.
     const head = this.#options.headOnScreen(plan.id) ?? '';
-    if (head === plan.head && view.latest !== undefined && view.latest !== head) {
-      return newerPush(head, view.latest);
-    }
-    return undefined;
+    const read = poller.cachedRead(pull, MERGE_FACTS)?.value.pullRequest.head;
+    const newer = [view.latest, read].find((each) => each !== undefined && each !== head);
+    return head === plan.head && newer !== undefined ? newerPush(head, newer) : undefined;
   }
 
   /** What decides `pull`'s merge, read again now, or why it couldn't be; given up on `signal`. */
@@ -1497,7 +1495,7 @@ export class Merging {
       if (answer.refusal === 'canMergeNow' && on) sent.poller.readMergeFactsAgain(sent.pull);
       sent.own = {
         kind: 'refused',
-        refusal: autoRefusalOf(answer, sent.plan.head, `${sent.plan.owner}/${sent.plan.repo}`),
+        refusal: autoRefusalOf(answer, sent.plan),
       };
       this.#publish(sent);
       return;

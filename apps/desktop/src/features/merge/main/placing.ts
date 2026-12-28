@@ -112,8 +112,9 @@ export class Placing {
   }
 
   /**
-   * Where `pull` sits, as `poller`'s account last had it worked out: nothing until it was. Works it
-   * out again where what it came from, `facts` among it, changed, and says so once it has.
+   * Where `pull` sits, as `poller`'s account last had it worked out: nothing until it was, nor once
+   * GitHub puts it elsewhere. Works it out again where what it came from, `facts` among it, changed,
+   * and says so once it has.
    */
   known(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Place | undefined {
     const kept = this.#keep(poller, pull, facts);
@@ -169,7 +170,9 @@ export class Placing {
       was.from.layers === from.layers;
     const due = was?.again !== undefined && this.#now() >= was.again;
     if (was && same && (was.under !== undefined || (!afresh && !due))) return was;
-    const kept: Kept = { from, place: was?.place, under: undefined, again: undefined };
+    // Worked out again where GitHub still puts it there, it stands meanwhile.
+    const stands = was?.from.placed === from.placed ? was.place : undefined;
+    const kept: Kept = { from, place: stands, under: undefined, again: undefined };
     this.#kept.set(key, kept);
     kept.under = this.#workOut(poller, pull, facts)
       .catch((error: unknown): Place => {

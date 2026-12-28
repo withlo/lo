@@ -178,16 +178,17 @@ test('says nothing until it’s worked out, then says so once, and keeps it whil
   expect(run.asked).toEqual(['stacks']);
 });
 
-test('works it out again when the stacks, its stack’s layers or its base branch change, showing the last one meanwhile', async () => {
+test('works it out again when the stacks, its stack’s layers or its base branch change, showing the last one meanwhile where GitHub still puts it there', async () => {
   const run = setup({ forest: stacked(), stacks: [STACK] });
   await run.place(IN_STACK);
-  const changes: [string, () => MergeFacts][] = [
+  const changes: [string, () => MergeFacts, 'stack' | undefined][] = [
     [
       'the stacks',
       () => {
         run.set.forest(stacked());
         return IN_STACK;
       },
+      'stack',
     ],
     [
       'its layers',
@@ -195,6 +196,7 @@ test('works it out again when the stacks, its stack’s layers or its base branc
         run.set.layers({ layers: [] });
         return IN_STACK;
       },
+      'stack',
     ],
     [
       'its place in the merge facts',
@@ -203,16 +205,17 @@ test('works it out again when the stacks, its stack’s layers or its base branc
         run.set.forest(alone);
         return factsOf();
       },
+      undefined,
     ],
   ];
-  for (const [what, change] of changes) {
+  for (const [what, change, shown] of changes) {
     const facts = change();
     run.said.length = 0;
     const meanwhile = run.placing.known(run.poller, PULL, facts)?.taking.kind;
     await run.placing.of(run.poller, PULL, facts);
     expect({ what, meanwhile, said: run.said }).toEqual({
       what,
-      meanwhile: 'stack',
+      meanwhile: shown,
       said: ['138 as rozed-bot'],
     });
   }
