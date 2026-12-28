@@ -15,7 +15,7 @@ import {
   type Sent,
   type Took,
 } from '@lo/github';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { openDatabase } from '../../../main/database.ts';
 import { migrate } from '../../../main/migrations.ts';
@@ -765,7 +765,7 @@ describe('a change whose window has gone', () => {
     }
   });
 
-  test('that may have gone as Lo quit is looked for by the next start, and said only where it hadn’t', async () => {
+  test('that may have gone as Lo quit is looked for by the next start, and not confirmed where the thread doesn’t show it', async () => {
     vi.useFakeTimers();
     const sent = poller([new Promise<undefined>(() => {})]);
     const { made, database } = writer(sent);
@@ -785,10 +785,42 @@ describe('a change whose window has gone', () => {
       expect(again.made.unsaidActs()).toEqual([]);
       await vi.advanceTimersByTimeAsync(10_000);
       expect(again.undone.times).toBe(went ? 0 : 1);
-      expect(again.made.unsaidActs()).toEqual(went ? [] : [left({})]);
+      // Someone may have taken it back since.
+      expect(again.made.unsaidActs()).toEqual(went ? [] : [left({ stands: 'unknown' })]);
       expect(new PressedStore(over).list()).toEqual([]);
       expect(next.sent).toEqual([]);
     }
+  });
+
+  test('that deleted a comment still there at the next start hadn’t gone', async () => {
+    vi.useFakeTimers();
+    const over = fresh();
+    const act = left({ comment: MINE, change: 'delete', stands: 'sending' }).act;
+    new PressedStore(over).keep({ login: 'rozed-bot', pull: PULL, act, sentAt: Date.now() });
+    const fake = poller([]);
+    fake.comments.set(MINE, { body: 'Start higher?' });
+    const { made } = writer(fake, info(), over);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(made.unsaidActs()).toEqual([left({ comment: MINE, change: 'delete' })]);
+    expect(fake.sent).toEqual([]);
+  });
+
+  test('that Lo can’t keep as sent doesn’t go, and says why', async () => {
+    const fake = poller([undefined]);
+    const { made, database } = writer(fake);
+    const keep = vi.spyOn(PressedStore.prototype, 'keep');
+    onTestFinished(() => keep.mockRestore());
+    // Kept as it's pressed, and not as it goes.
+    keep.mockImplementationOnce(() => {});
+    keep.mockImplementationOnce(() => {
+      throw new Error('disk full');
+    });
+    expect(await made.resolve('t1', THREAD, true, page())).toEqual({
+      kind: 'refused',
+      refusal: { kind: 'github', message: 'disk full' },
+    });
+    expect(fake.sent).toEqual([]);
+    expect(new PressedStore(database).list()).toEqual([]);
   });
 
   test('that Lo stopping kept from going hadn’t gone, whatever cut it short', async () => {

@@ -538,7 +538,7 @@ export class Writer {
       const asked = { thread, comment, change };
       const ended = stands === 'notDone' || stands === 'unknown';
       if (!ended && sentAt !== null) {
-        this.#actLost(target, asked, sentAt);
+        this.#actLost(target, asked, { sentAt, earlier: true });
         continue;
       }
       const row = ended ? act : { ...asked, stands: 'notDone' as const, refusal: QUITTING };
@@ -1726,7 +1726,7 @@ export class Writer {
       key,
       this.#lastWrite.has(pull.key) ? { ...asked, stands: 'waiting' } : act,
     );
-    this.#keepsActs((pressed) => pressed.keep({ login, pull, act, sentAt: null }));
+    const isKept = this.#keepsActs((pressed) => pressed.keep({ login, pull, act, sentAt: null }));
     const run = async (): Promise<ActOutcome> => {
       // Its turn came too late: nothing goes once Lo stopped.
       if (this.#stopped) return { kind: 'refused', refusal: QUITTING };
@@ -1735,13 +1735,14 @@ export class Writer {
       const next = await step(target, poller);
       if (typeof next !== 'function') return next;
       const sentAt = this.#now();
-      this.#keepsActs((pressed) => pressed.keep({ login, pull, act, sentAt }));
+      // Where that can't be kept it doesn't go: a Lo started again would say it never had.
+      if (isKept) this.#options.pressed.keep({ login, pull, act, sentAt });
       let answer;
       try {
         answer = await next();
       } catch (error) {
         if (!(error instanceof GithubError) || !error.mayHavePosted()) throw error;
-        this.#actLost(target, asked, sentAt, page);
+        this.#actLost(target, asked, { sentAt, page });
         return { kind: 'lost' };
       }
       return answer === undefined
@@ -1790,12 +1791,14 @@ export class Writer {
     if (!this.#stopped) this.#options.undone?.();
   }
 
-  /** Does `write` to what Lo keeps of the changes pressed, which go on without it where it can't. */
-  #keepsActs(write: (pressed: PressedStore) => void): void {
+  /** Does `write` to what Lo keeps of the changes pressed, and says whether it could: they go on. */
+  #keepsActs(write: (pressed: PressedStore) => void): boolean {
     try {
       write(this.#options.pressed);
+      return true;
     } catch (error) {
       this.#options.log(`keeping a change to a thread: ${describe(error)}`);
+      return false;
     }
   }
 
@@ -1813,7 +1816,7 @@ export class Writer {
     if (row?.stands !== 'unknown') return;
     const { thread, comment, change } = row;
     // Sent long enough ago that a read made now says.
-    this.#actLost(target, { thread, comment, change }, 0, page);
+    this.#actLost(target, { thread, comment, change }, { sentAt: 0, page });
   }
 
   /**
@@ -1821,9 +1824,18 @@ export class Writer {
    * went, or one made a while after it was sent says whether it did. Done, the threads have it
    * before it's said to be, since what's asked next goes by them, and are read again; otherwise it's
    * `notDone`, or `unknown` when GitHub refuses the read, which a view of it on `page`, where it was
-   * pressed, hears as it comes. Nothing's sent again.
+   * pressed, hears as it comes. A resolve sent `earlier`, before Lo started, may have gone and been
+   * taken back since: where the thread doesn't show it, that's `unknown` too. Nothing's sent again.
    */
-  #actLost(target: Target, asked: ActAsked, sentAt: number, page?: Page): void {
+  #actLost(
+    target: Target,
+    asked: ActAsked,
+    {
+      sentAt,
+      page,
+      earlier = false,
+    }: { sentAt: number; page?: Page | undefined; earlier?: boolean },
+  ): void {
     const { login, pull } = target;
     const key = this.#actKey(target, actKey(asked));
     const checking: ActRow = { ...asked, stands: 'checking' };
@@ -1865,7 +1877,7 @@ export class Writer {
         poller.took(pull, tookOf(went));
         this.#actDone(target, asked);
         readAgain(poller, pull, thread);
-      } else ended('notDone');
+      } else ended(earlier && comment === null ? 'unknown' : 'notDone');
       return undefined;
     };
     const held = (poller: WriterPoller): void => {

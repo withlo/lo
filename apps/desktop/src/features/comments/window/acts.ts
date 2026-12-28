@@ -236,7 +236,7 @@ function answered(view: string, asked: Asked, outcome: ActOutcome, as: string): 
       }
       const back: Act = { ...act, open: false, stands: 'notDone', refusal, as };
       put(view, key, back);
-      sayBack(view, back);
+      sayBack(view, back, true);
       break;
     }
     case 'done':
@@ -573,6 +573,11 @@ function toastOf(alike: string): Away | undefined {
   return aways.find((each) => each.alike === alike);
 }
 
+/** Whether the toast of those alike in `alike`, if it shows, says `row` already. */
+function saidAway(alike: string, row: ActRow): boolean {
+  return toastOf(alike)?.keys.includes(actKey(row)) === true;
+}
+
 /** A toast of changes that didn't go, or may not have: {@link toastAway}. */
 interface Toasted {
   /** The pull request they were asked on. */
@@ -638,9 +643,10 @@ const DRAWN_AGAIN = 100;
 /**
  * Says that `act`, a change of view `view`'s the reader saw go, didn't, or may not have, once what
  * it was asked of is drawn as it was: on its card, which a screen reader hears, or in a toast where
- * the card isn't on screen. Nothing where the thread shows what was asked anyway.
+ * the card isn't on screen. Nothing where the thread shows what was asked anyway, nor where a toast
+ * says it already ({@link sayUnsaidActs}), unless it's `anew`, as one asked again and refused again.
  */
-function sayBack(view: string, act: Act): void {
+function sayBack(view: string, act: Act, anew = false): void {
   // Asked again since, or dismissed with its tab.
   const isOver = (key: string) => {
     const now = acting.get(view).get(key);
@@ -654,6 +660,7 @@ function sayBack(view: string, act: Act): void {
     if (saysSo(view, act)) hear(note);
     else {
       const of = { id: view, named: namedIn(view) };
+      if (!anew && saidAway(alikeIn(of, act, note.text), act)) return;
       const action = act.thread === null ? undefined : (first: string) => showing(view, first);
       toastAway({ of, rows: [act], text: note.text, action, over: isOver });
     }
@@ -686,10 +693,9 @@ async function sayNext(): Promise<void> {
   });
   for (const [alike, all] of Map.groupBy(unsaid, (each) => each.alike)) {
     await roomForNote();
-    const said = toastOf(alike)?.keys ?? [];
     // One whose card says so already, or whose toast does, as in a tab open since it was asked.
     const left = all.filter(
-      ({ view, act }) => !said.includes(actKey(act)) && (view === null || !saysSo(view, act)),
+      ({ view, act }) => !saidAway(alike, act) && (view === null || !saysSo(view, act)),
     );
     const [first] = left;
     if (!first) continue;
