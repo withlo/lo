@@ -6157,16 +6157,16 @@ describe('words typed for a box that never opened', () => {
     expect(keptAway.get(VIEW)).toEqual([]);
   });
 
-  test('for another comment on a thread’s lines are one there, at the commit it’s on', async () => {
+  test('for another comment on a thread’s line are one there, at the commit it’s on', async () => {
     diff.current = undefined;
     const thread = threadRow('T5', 5, { startLine: 4, startSide: 'RIGHT' });
-    expect(placeBeside(thread, HEAD.toUpperCase())).toEqual(onLines(4, 5));
+    expect(placeBeside(thread, HEAD.toUpperCase())).toEqual(onLines(null, 5));
     expect(placeBeside({ ...thread, subject: 'FILE' }, HEAD)).toMatchObject({ lines: null });
     keepWords(VIEW, placeBeside(thread, HEAD), 'And here.', { how: 'now' });
     const { drawn } = withThreads(thread);
     restore(VIEW);
     expect(drawn).toMatchObject([
-      { at: { file: 'f0', side: 'new', from: 4, to: 5 }, composer: { text: 'And here.' } },
+      { at: { file: 'f0', side: 'new', line: 5 }, composer: { text: 'And here.' } },
     ]);
     expect(boxIn(drawn[0]!).state.primary).toBe('now');
   });

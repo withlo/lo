@@ -15,6 +15,7 @@ import type { ActRow, ReviewView, ThreadCommentRow, ThreadRow } from '../contrac
 import type { Writing } from './fromrow.ts';
 import {
   actNote,
+  cancelDelete,
   closeAct,
   commentThere,
   confirmDelete,
@@ -694,7 +695,7 @@ describe('an act on a thread’s row, in the threads panel or the timeline', () 
     // Its card shows which it is.
     remove(TAB, { kind: 'thread', thread: 'T2' });
     expect(deleteAsking()?.which).toBeUndefined();
-    setAsking(undefined);
+    cancelDelete();
   });
 });
 

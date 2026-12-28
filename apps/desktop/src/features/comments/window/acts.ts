@@ -784,8 +784,8 @@ export function commentThere(tab: PullTab, target: ThreadTarget, how: Send): voi
 
 /** Opens a box for another comment on what thread `thread` is on in `tab`'s diff on screen. */
 async function commentBeside(tab: PullTab, thread: string, how: Send): Promise<Box | undefined> {
-  const at = diffOnScreen(tab.id) ? shownAt(tab.id, thread) : undefined;
-  if (at === undefined) {
+  const at = shownAt(tab.id, thread);
+  if (at === undefined || !diffOnScreen(tab.id)) {
     refuse(NOT_HERE);
     return undefined;
   }

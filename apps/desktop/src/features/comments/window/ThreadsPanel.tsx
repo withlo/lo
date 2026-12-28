@@ -31,13 +31,15 @@ import {
   type RefObject,
 } from 'react';
 
-import { useMenuTarget } from '../../../window/commands/menus.tsx';
+import { currentMenu, useMenuTarget } from '../../../window/commands/menus.tsx';
+import { overlay } from '../../../window/commands/overlays.tsx';
 import { registry, useKeys } from '../../../window/commands/registry.ts';
 import { useSignedIn } from '../../accounts/window/shared.ts';
 import { catchUpRevisions, useRevisions } from '../../revisions/window/shared.ts';
 import { usePull, useRun, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import { useFileOrder } from '../../tree/window/shared.ts';
 import type { ThreadsView } from '../contract.ts';
+import { deleteAsking } from './acts.ts';
 import { useExcerpts } from './excerpts.ts';
 import { filterCounts } from './list.ts';
 import {
@@ -52,6 +54,7 @@ import {
   panelLeft,
   panelRows,
   panelTarget,
+  putKeyboard,
   setFilter,
   showThread,
   shownRows,
@@ -244,6 +247,17 @@ function keyTarget(view: string, list: HTMLElement): Target {
   return target.kind === 'thread' && thread ? { ...target, away: { thread } } : target;
 }
 
+/**
+ * Whether the reader is still in `list` as focus goes from it to `next`: as the window loses focus,
+ * as it goes to the list from its button, and over a menu, the palette or the question before a
+ * delete, which give it back as they close.
+ */
+function staysIn(list: HTMLElement, next: Element | null): boolean {
+  if (deleteAsking() !== undefined) return true;
+  const back = [next ?? document.activeElement, overlay()?.from, currentMenu()?.from];
+  return back.some((each) => list.contains(each ?? null));
+}
+
 /** The threads panel of view `tab`, the view on screen. */
 export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
   useKeys();
@@ -370,9 +384,7 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
           empty={<Empty view={view} empty={empty} onAsking={setAsking} />}
           listRef={listRef}
           onBlur={({ currentTarget, relatedTarget }) => {
-            // It's still there as the window loses it, or as it goes to the list from its button.
-            const next = relatedTarget ?? document.activeElement;
-            if (!currentTarget.contains(next)) leaveKeyboard(view);
+            if (!staysIn(currentTarget, relatedTarget)) leaveKeyboard(view);
           }}
           className="outline-none"
           data-lo-scope="threads"

@@ -2360,14 +2360,17 @@ export function openOnHeader(view: string, place: DraftPlaceRow): Box | undefine
   return undefined;
 }
 
-/** The place of another comment on what thread `row` is on, its lines or its file, at `commit`. */
+/**
+ * The place of another comment where thread `row` is, on the line it's under or its file, at
+ * `commit`, as `c` on the thread opens it.
+ */
 export function placeBeside(row: ThreadRow, commit: string): DraftPlaceRow {
   const lines = threadLines(row);
   return {
     kind: 'thread',
     commit: commit.toLowerCase(),
     path: row.path,
-    lines: lines ? { start: lines.start ?? null, end: lines.end } : null,
+    lines: lines ? { start: null, end: lines.end } : null,
   };
 }
 

@@ -119,5 +119,5 @@ test('a key on a thread scrolled out of sight is told what brings its row back',
   expect(target).toMatchObject({ kind: 'thread', thread: 'T2' });
   if (target.kind === 'thread') target.away?.thread?.();
   expect(pane.scrollTop).toBe(100);
-  expect(on()).toEqual({ kind: 'thread', thread: 'T2' });
+  expect(on()).toEqual({ kind: 'thread', thread: 'T2', row: true });
 });
