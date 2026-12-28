@@ -381,6 +381,24 @@ describe('Problem', () => {
     expect(await missingRules(whole)).toEqual([]);
   });
 
+  it('has the command that puts it right under what failed, whole, with Copy', async () => {
+    const copy = vi.fn<(text: string) => Promise<void>>(() => Promise.resolve());
+    const host = render(
+      <CopyRoute copy={copy}>
+        <Problem tone="warn" title="Can’t find Git" commands={['xcode-select --install']} />
+      </CopyRoute>,
+    );
+    const well = host.querySelector('pre')?.parentElement;
+    expect(well?.querySelector('code')?.textContent).toBe('xcode-select --install');
+    expect(host.querySelector('[role="alert"]')?.contains(well ?? null)).toBe(false);
+    await act(async () => {
+      well?.querySelector('button')?.click();
+      await Promise.resolve();
+    });
+    expect(copy).toHaveBeenCalledWith('xcode-select --install');
+    expect(await missingRules(host)).toEqual([]);
+  });
+
   it('keeps a view’s text behind Details in a well as wide as what failed, under the buttons', async () => {
     const host = render(
       <Problem

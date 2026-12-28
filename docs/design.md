@@ -840,6 +840,12 @@ A repo's or a user's instructions can drop, add or reorder everything except the
   for, as usual. Until then, those that still wait as last read are under the tag "May have joined",
   the line at the overview's top says as much, and they can't be changed, as Lo doesn't know yet
   whether they joined. Kept from before, as offline, they don't show.
+- **A workflow that's missing or out of date.** Where terms didn't join, Lo reads the repo's
+  [workflow](#the-workflow) on its default branch, once per repo until it quits. Where there's none,
+  or one from an older version of the skill than Lo carries, a note over those terms says so to
+  whoever can push, with the command that writes it to copy: `npx @withlo/overview install --repo`,
+  by the version Lo carries. Lo says nothing of a workflow the team wrote for itself, or one it
+  can't read, and changes nothing in the repo.
 - **Adding a term.** Whoever can push adds one the overview defines ("Add to glossary…"), or the
   text selected in its prose ("Define…"): to join as the PR merges, the default on an open one, or
   now. The glossary's tab adds one now ("New term…"). Lo adds none that the repo's definitions, or

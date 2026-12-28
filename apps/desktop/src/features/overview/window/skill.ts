@@ -1,6 +1,6 @@
 // The overview skill as the window knows it: where it stands for each agent, and installing it from
-// Settings, the welcome screen or the app menu alike; and the command that installs it from a
-// terminal, which Settings shows and copies.
+// Settings, the welcome screen or the app menu alike; and the commands that install it from a
+// terminal: a person's own, which Settings shows and copies, and a repo's, with its workflow.
 
 import { COPIED_MS, type CopySaid } from '@lo/ui';
 import { createStore } from 'zustand/vanilla';
@@ -22,6 +22,12 @@ export const FAILED = 'Couldn’t install the overview skill';
  * Lo installs runs, so the skill it installs is the one Lo does.
  */
 export const INSTALL_COMMAND = `npx ${LO_OVERVIEW_CHECKER} install`;
+
+/** The command that writes the skill and its workflow into a clone, by that version too. */
+export const INSTALL_REPO_COMMAND = `${INSTALL_COMMAND} --repo`;
+
+/** The version of the checker Lo builds in, which the workflow that command writes runs. */
+export const CHECKER_VERSION = LO_OVERVIEW_CHECKER.slice(LO_OVERVIEW_CHECKER.lastIndexOf('@') + 1);
 
 export interface SkillStore {
   /** Where the skill stands for each agent, once main has said. */

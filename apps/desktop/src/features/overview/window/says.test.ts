@@ -27,6 +27,7 @@ import {
   storeReason,
   tooLargeWords,
   WAITING_HIDDEN,
+  workflowWords,
   writtenText,
   type LineCounts,
 } from './says.ts';
@@ -293,6 +294,28 @@ describe('repo definitions that can’t be used', () => {
       again: false,
     });
     expect(storeReason({ kind: 'failed', code: 'crashed' })).toEqual({ cause: '', again: true });
+  });
+});
+
+describe('why terms didn’t join', () => {
+  it('says the repo has no overview workflow, or one older than the version Lo carries', () => {
+    expect(workflowWords({ kind: 'none' }, '0.1.20')).toEqual({
+      title: 'No overview workflow',
+      reason: 'Terms join at merge only with it. Run this in your clone, then merge what it adds.',
+    });
+    for (const version of ['0.1.9', '0.1.19', '0.0.30']) {
+      expect(workflowWords({ kind: 'installed', version }, '0.1.20')).toEqual({
+        title: 'Overview workflow out of date',
+        reason: 'Run this in your clone, then merge what it changes.',
+      });
+    }
+  });
+
+  it('says nothing of one that isn’t older, or that Lo can’t tell', () => {
+    for (const version of ['0.1.20', '0.1.100', '0.2.0', '1.0.0']) {
+      expect(workflowWords({ kind: 'installed', version }, '0.1.20')).toBeUndefined();
+    }
+    expect(workflowWords({ kind: 'unknown' }, '0.1.20')).toBeUndefined();
   });
 });
 

@@ -31,6 +31,7 @@ import { installSkill, skillState } from './skill.ts';
 import { Overviews } from './switch.ts';
 import { KeptStores, Stores, TabStore } from './terms.ts';
 import { OverviewTab } from './watch.ts';
+import { Workflows } from './workflow.ts';
 
 const followed = new Map<string, OverviewTab>();
 /** The overview of the stack each tab follows, beside its own, while the window asks for one. */
@@ -60,6 +61,8 @@ interface Kept {
   layers: LayerReads;
   /** The edits of the definitions main writes. */
   edits: Edits;
+  /** Which overview workflow each repository has. */
+  workflows: Workflows;
 }
 
 const log = (line: string) => console.error(`overview: ${line}`);
@@ -215,6 +218,10 @@ function keptIn(context: FeatureContext<typeof contract>): Kept {
       github: (acting, request, priority) => readAs(context, acting, request, priority),
       log,
       onScreen: () => foreground,
+    }),
+    workflows: new Workflows({
+      github: (acting, request) => readAs(context, acting, request),
+      log,
     }),
   };
   return kept;
@@ -416,6 +423,10 @@ export default defineFeature(contract, {
     storeFile: ({ id, file }) => definitionsOf(id).file(file),
     retryStore({ id }) {
       return definitionsOf(id).retry();
+    },
+    workflow({ id }, context) {
+      const { login, repository } = editorOf(context, id);
+      return keptIn(context).workflows.of({ kind: 'account', login }, repository);
     },
     editTerm({ id, as, edit }, context) {
       const { login, repository } = editorOf(context, id, edit.waits?.pull);

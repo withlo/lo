@@ -58,7 +58,7 @@ export interface ProblemProps {
   details?: string | undefined;
   /**
    * Commands that put it right, such as one that installs what's missing: each on its own line,
-   * as code, with Copy. Only in a status item's details (`layout="details"`).
+   * as code, with Copy. Not in a view (`layout="view"`).
    */
   commands?: readonly string[] | undefined;
   /**
@@ -152,6 +152,15 @@ export function Problem({
       {others.map((each, index) => button(each, false, index))}
     </>
   );
+  // Each command whole, on a line that scrolls, not breaks, with Copy at its end.
+  const wells = commands.map((command) => (
+    <div key={command} className="flex items-center gap-8 rounded-sm bg-bg-well px-8 py-6">
+      <pre className="m-0 min-w-0 flex-1 overflow-x-auto whitespace-pre text-fg code-small select-text">
+        <code>{command}</code>
+      </pre>
+      <CopyButton size="sm" onCopy={() => copy(command)} />
+    </div>
+  ));
   // Beside the small text of a panel's and of details: a view's has none.
   const icon = <Icon name="triangle-exclamation-point" size={12} className={triangle({ tone })} />;
   if (layout === 'details') {
@@ -168,15 +177,7 @@ export function Problem({
             {reason !== undefined && ' '}
             {reason !== undefined && <p className="m-0 text-fg-muted">{reason}</p>}
           </div>
-          {/* Each command whole, on a line that scrolls, not breaks, with Copy at its end. */}
-          {commands.map((command) => (
-            <div key={command} className="flex items-center gap-8 rounded-sm bg-bg-well px-8 py-6">
-              <pre className="m-0 min-w-0 flex-1 overflow-x-auto whitespace-pre text-fg code-small select-text">
-                <code>{command}</code>
-              </pre>
-              <CopyButton size="sm" onCopy={() => copy(command)} />
-            </div>
-          ))}
+          {wells}
           {/* One row: the one thing to do first, then Details, then the other ways on; a ghost
             button first sits on the line's edge, as the text above it does. */}
           {(act || more) && (
@@ -233,6 +234,7 @@ export function Problem({
           )}
         </div>
       )}
+      {!view && wells.length > 0 && <div className="mt-8 flex flex-col gap-8">{wells}</div>}
       {!view && details !== undefined && shown}
     </div>
   );
