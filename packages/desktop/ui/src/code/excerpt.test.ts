@@ -673,6 +673,11 @@ function drawnThreads(): (string | undefined)[] {
   );
 }
 
+/** What the block says a search of the page can't look in, if there's anything. */
+function leftOut(): string | null | undefined {
+  return parent!.querySelector(`[${UNSEARCHED_ATTRIBUTE}]`)?.getAttribute(UNSEARCHED_ATTRIBUTE);
+}
+
 /** The threads' lane by each line or block it marks: each stem's piece, the tick, the bubble. */
 function lane(): string[] {
   return drawnLane(parent, 'threads');
@@ -763,17 +768,15 @@ describe('threads and comment boxes', () => {
 
   test('threads on its code, however they show, are said not to be in a search of the page', () => {
     const shown = open(events(), { threads: 'beside' });
-    const said = () =>
-      parent!.querySelector(`[${UNSEARCHED_ATTRIBUTE}]`)?.getAttribute(UNSEARCHED_ATTRIBUTE);
     const { render } = plain();
     shown.setThreads([thread('elsewhere', 6, 'b')], render);
-    expect(said()).toBeUndefined();
+    expect(leftOut()).toBeUndefined();
     shown.setThreads([thread('here', 6)], render);
-    expect(said()).toBe('comments');
+    expect(leftOut()).toBe('comments');
     shown.setThreadsMode('between');
-    expect(said()).toBe('comments');
+    expect(leftOut()).toBe('comments');
     shown.setThreads([], render);
-    expect(said()).toBeUndefined();
+    expect(leftOut()).toBeUndefined();
   });
 
   test('a thread given another id is the thread it was, in the card it had', () => {
