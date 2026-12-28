@@ -2028,6 +2028,10 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   last checked. You can still write comments: they're kept on this computer as drafts, and you post
   them yourself once you're back online. Nothing posts by itself. Reviewing, merging and changing
   the repo's terms are off until then.
+- **Checks that keep failing.** When GitHub has answered every check of a PR with an error for a
+  minute, the header says so where it would say "Offline": "GitHub error", with why, when the data
+  was last checked, and "Try again". What's on screen stays, and works as before. It goes with the
+  first check that comes in.
 - **A proxy that asks Lo to sign in.** Behind a proxy that signs you in with Kerberos, reads work.
   Writes, such as comments, reviews and merges, stop before anything is sent. They say the proxy
   asked Lo to sign in. Writes go over Node's HTTP stack, which can't sign in to a proxy. Lo can't
