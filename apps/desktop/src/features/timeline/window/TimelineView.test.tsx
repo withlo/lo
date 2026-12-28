@@ -650,6 +650,39 @@ test('a comment sent from the box is the last row from the press, where `Esc` th
   expect(list.getAttribute('aria-activedescendant')).toBe(last.id);
 });
 
+test('GitHub’s copy of a comment sent from the box is drawn into its card, which stays from then on', async () => {
+  github.text = 'Ship it.';
+  going.sent = [{ ...shipIt('sent', Date.parse(AT)), copy: 'IC_9' }];
+  const host = await drawTimeline();
+  act(() => takeTimeline(read('IC_1')));
+  await settle();
+  const last = () => host.querySelector<HTMLElement>('ol > li:last-child')!;
+  const words = () => last().querySelector('[data-lo-post]')!;
+  const [card, text] = [last(), words()];
+  expect(card.dataset['key']).toBe('sent:box-1');
+  expect(text.textContent).toBe('Ship it.');
+
+  const mine = readMine('Ship it.').timeline!.items;
+  act(() => takeTimeline(readWith([{ cursor: 'IC_1', item: comment('IC_1') }, ...mine])));
+  await settle();
+  expect(card.dataset['key']).toBe('IC_9');
+  expect(last()).toBe(card);
+  expect(words()).toBe(text);
+  // The timeline shows it, so what was sent is let go.
+  going.sent = [];
+  show(true);
+  await settle();
+  expect(last()).toBe(card);
+  expect(words()).toBe(text);
+  // The next one sent has a card of its own.
+  going.sent = [{ ...shipIt('sending'), key: 'box-2', text: 'And thanks.' }];
+  show(true);
+  await settle();
+  expect(last()).not.toBe(card);
+  expect(card.isConnected).toBe(true);
+  expect(words().textContent).toBe('And thanks.');
+});
+
 /** The reader approved from here, with `change`, and what GitHub's copy of that is. */
 function approving(change: Partial<SentReview>): TimelineView {
   const wentAt = Date.now();
@@ -722,11 +755,16 @@ test('a review submitted is the last row from the press, and GitHub’s copy tak
   expect(reviews.settled).not.toContain(wentAt);
   await goDown(2);
   expect(events(host).on).toBe(last());
+  const words = () => last().querySelector('[data-lo-post]')!;
+  const [card, text] = [last(), words()];
 
   act(() => takeTimeline(taken));
   await settle();
   expect(events(host).rows).toHaveLength(3);
   expect(last().dataset['key']).toBe('PRR_1');
+  // Drawn into the same card, so a video playing in it plays on.
+  expect(last()).toBe(card);
+  expect(words()).toBe(text);
   expect(events(host).on).toBe(last());
   expect(last().textContent).not.toContain('Submitting…');
   expect(reviews.settled).toContain(wentAt);

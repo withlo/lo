@@ -13,6 +13,7 @@ import { installBridge } from '../../../window/test/bridge.ts';
 import type { AskedPosts, Bodies, KeptBodies } from '../contract.ts';
 import { HTML_LIMIT, type RenderInput, type Rendered, type WrittenInput } from '../jobs.ts';
 import { FIRST_WAIT } from './bodies.ts';
+import { sentId } from './outbox.ts';
 import { FIRST_RETRY, Post, RETRIES } from './Post.tsx';
 import { keepOnly, keepWrittenTree, READY_WITHIN, readyPosts, wroteText } from './store.ts';
 
@@ -287,6 +288,17 @@ test('a comment with a tag that this window sent shows its text from the first f
   expect(post?.textContent).toBe('Reviewed by Bugbot for commit 73ae3d3.');
   expect(lines()).toBe(0);
   expect(post?.querySelector('.move-swap')).toBeNull();
+});
+
+test('one sent from here shows its text from the first frame where GitHub’s copy is drawn elsewhere', async () => {
+  fake.ask = () => new Promise<Bodies>(() => undefined);
+  const sent = drawn(TAGGED, sentId('s1'));
+  expect(sent.post?.textContent).toBe(TAGGED);
+  await settle();
+  expect(sent.post?.textContent).toBe(AS_WRITTEN);
+  sent.unmount();
+  const { post } = drawn(TAGGED, 'PRR_1');
+  expect(post?.textContent).toBe(AS_WRITTEN);
 });
 
 test('a post with a tag whose tree can’t be made from its rendering shows its Markdown', async () => {
