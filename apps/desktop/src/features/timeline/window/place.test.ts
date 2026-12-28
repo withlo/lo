@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 // Where the reader is in a timeline, kept as what main sent goes on screen: the box at its end only
 // while they write in it or the list is at its end, else the keyboard's row on screen, else the
-// first row on screen.
+// first row on screen, else the box; whether what comes would move anything there; and which rows
+// they've seen.
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { keepPlace, readingPlace } from './place.ts';
+import { changesOf } from './news.ts';
+import { endsAbove, keepPlace, movesNothing, readingPlace, seenIn } from './place.ts';
+import type { Row } from './rows.ts';
 
 /** Gives `element` a fixed box on screen, from `top`, `height` tall. */
 function at(element: Element, top: number, height: number): void {
@@ -61,6 +64,11 @@ describe('readingPlace', () => {
     expect(readingPlace(writing.root, 'c')).toEqual({ key: 'box', offset: 250 });
   });
 
+  it('keeps the box when it’s all that’s on screen', () => {
+    const { root } = timeline({ a: -250, b: -150 }, -50, 700);
+    expect(readingPlace(root, 'b')).toEqual({ key: 'box', offset: -50 });
+  });
+
   it('puts back what it kept where it was, as what came above it moved it down', () => {
     const { root } = timeline({ b: -50, c: 50 }, 250, 400);
     const kept = readingPlace(root, 'c');
@@ -70,5 +78,80 @@ describe('readingPlace', () => {
     at(row, 130, 100);
     keepPlace(root, kept);
     expect(root.scrollTop).toBe(480);
+  });
+});
+
+/** A comment, as the timeline's rows have it, keyed `key`. */
+function comment(key: string, login = 'ravi-k', body = 'Looks right.'): Row {
+  return {
+    kind: 'comment',
+    key,
+    id: key,
+    author: { login, type: 'User' },
+    at: '2026-11-13T12:00:00Z',
+    body,
+    url: `https://github.com/rozed-dev/e2e/pull/94#${key}`,
+    byAuthor: false,
+    hidden: undefined,
+    canUpdate: false,
+    canDelete: false,
+  };
+}
+
+function checks(state: 'passed' | 'running'): Row {
+  return { kind: 'checks', key: 'checks', state, oid: 'a'.repeat(40), revision: 1 };
+}
+
+/** Whether `next` moves nothing with `drawn` on screen, from `top` down. */
+function still(top: number, drawn: readonly Row[], next: readonly Row[]): boolean {
+  const tops = Object.fromEntries(drawn.map((row, index) => [row.key, top + index * 100]));
+  const { root } = timeline(tops, top + drawn.length * 100);
+  return movesNothing(root, changesOf(drawn, next, 'rozed-bot'));
+}
+
+describe('movesNothing', () => {
+  const [a, b, c, d] = [comment('a'), comment('b'), comment('c'), comment('d')];
+  const [late, mine] = [comment('late'), comment('mine', 'Rozed-Bot')];
+
+  it('is so for what comes under the screen, or above it', () => {
+    // The rows end on the screen's foot, the box under it.
+    expect(still(0, [a, b, c], [a, b, c, late])).toBe(true);
+    expect(still(0, [a, b, c, d], [a, b, c, d, late])).toBe(true);
+    // `a` ends at the screen's top.
+    expect(still(-100, [a, b, c, d], [a, late, b, c, d])).toBe(true);
+  });
+
+  it('isn’t for what comes where the reader looks, as above the box at the end', () => {
+    expect(still(0, [a, b], [a, b, late])).toBe(false);
+    expect(still(-50, [a, b, c, d], [a, late, b, c, d])).toBe(false);
+  });
+
+  it('is so for an edit or a deletion off screen, and isn’t for one on it', () => {
+    const edited = comment('a', 'ravi-k', 'Looks wrong.');
+    expect(still(-100, [a, b, c, d], [edited, b, c, d])).toBe(true);
+    expect(still(-100, [a, b, c, d], [b, c, d])).toBe(true);
+    expect(still(-50, [a, b, c, d], [edited, b, c, d])).toBe(false);
+    expect(still(-50, [a, b, c, d], [b, c, d])).toBe(false);
+  });
+
+  it('is so for what the reader did, and for a state checks take in their line', () => {
+    expect(still(0, [a, b], [a, b, mine])).toBe(true);
+    expect(still(0, [a, mine], [a])).toBe(true);
+    expect(still(0, [a, checks('running')], [a, checks('passed')])).toBe(true);
+  });
+});
+
+describe('what’s on screen', () => {
+  it('counts a row as seen once enough of it to read who it’s from is there', () => {
+    const { root } = timeline({ a: -70, b: 30, c: 130, d: 255 }, 355);
+    expect(seenIn(root, new Set(['a', 'b', 'd']))).toEqual(['b', 'd']);
+    const { root: further } = timeline({ d: 265 }, 365);
+    expect(seenIn(further, new Set(['d']))).toEqual([]);
+  });
+
+  it('says the rows’ end is above once there’s no room over the box for the button there', () => {
+    expect(endsAbove(timeline({ a: -40 }, 60).root)).toBe(false);
+    expect(endsAbove(timeline({ a: -70 }, 30).root)).toBe(true);
+    expect(endsAbove(timeline({}, 0).root)).toBe(false);
   });
 });

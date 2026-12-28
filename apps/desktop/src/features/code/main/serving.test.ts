@@ -2,7 +2,7 @@
 // for one whose files no server reads; a trusted view's head checked out once it's on screen and
 // needs a server; servers answering only about that head; and what the status bar says.
 
-import { GitError, parseOid, type Oid, type TreeEntry } from '@lo/git';
+import { GitError, parseOid, type Oid } from '@lo/git';
 import { describe, expect, it, onTestFinished } from 'vitest';
 
 import type { Servers } from '../contract.ts';
@@ -15,7 +15,7 @@ import {
   type ServingInput,
   type ServingRepo,
 } from './serving.ts';
-import { blobOf, commitOf } from './test/fake.ts';
+import { blobOf, changedBetween, commitOf } from './test/fake.ts';
 import { StandIn } from './test/server.ts';
 
 const TS: Adapter = {
@@ -29,19 +29,25 @@ const GO: Adapter = { ...TS, id: 'go', name: 'Go', languages: { go: 'go' } };
 const head = commitOf('head');
 const base = commitOf('base');
 
-/** A tree's entry for a file at `path` holding `text`. */
-function entry(path: string, text: string): TreeEntry {
-  return { path: Buffer.from(path), oid: blobOf(text), mode: 'regular', size: text.length };
-}
-
 /** A local copy whose head changes `changed`, beside a README and a Go file left as they were. */
 function repoOf(changed: readonly string[]) {
   const checkouts: string[] = [];
-  const same = [entry('README.md', 'read me'), entry('cmd/main.go', 'package main')];
+  const filesAt = (rev: Oid) =>
+    new Map([
+      ['README.md', blobOf('read me')],
+      ['cmd/main.go', blobOf('package main')],
+      ...changed.map((path) => [path, blobOf(rev === base ? 'before' : 'after')] as const),
+    ]);
   const repo: ServingRepo = {
     async tree(rev: Oid) {
-      if (rev === base) return [...same, ...changed.map((path) => entry(path, 'before'))];
-      return [...same, ...changed.map((path) => entry(path, 'after'))];
+      return [...filesAt(rev)].map(([path, oid]) => ({
+        path: Buffer.from(path),
+        oid,
+        mode: 'regular' as const,
+      }));
+    },
+    async changedEntries(from: Oid, to: Oid) {
+      return changedBetween(filesAt(from), filesAt(to));
     },
     async checkout(number, at) {
       checkouts.push(`${number}@${at}`);
