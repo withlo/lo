@@ -392,7 +392,7 @@ function writer(
 }
 
 /** Has a look end at once, with what it `found`. */
-function atOnce<T>(found: T): Promise<T> {
+function foundAtOnce<T>(found: T): Promise<T> {
   return Promise.resolve(found);
 }
 
@@ -415,10 +415,10 @@ function based(
     oldSide?: OldSide;
   } = {},
 ) {
-  const drawn: { from: string; down: number | undefined; look: typeof atOnce } = {
+  const drawn: { from: string; down: number | undefined; look: typeof foundAtOnce } = {
     from: STARTS[0],
     down: 2,
-    look: atOnce,
+    look: foundAtOnce,
   };
   const { even = false } = options;
   const now = () => options.oldSide ?? { at: drawn.from, base: null };
@@ -1220,7 +1220,7 @@ describe('sending', () => {
       const { drawn, made, last } = based(fake);
       made.save('t1', 'rozed-bot', removed, 'Why?');
       drawn.from = fake.shown.base = STARTS[1];
-      const sent = await made.send('t1', removed, 'Why?', 'now', 0, on);
+      const sent = await made.send('t1', removed, 'Why?', 'now', { on });
       expect(sent).toMatchObject({ kind: 'refused' });
       expect(fake.sent).toMatchObject([{ variables: { threads: [{ line: 7, side: 'LEFT' }] } }]);
       expect(last()).toMatchObject([{ place: at(7), text: 'Why?', sending: null, sent: null }]);
@@ -1309,7 +1309,7 @@ describe('sending', () => {
           looks.push(made.headShown('t1'));
           await vi.waitFor(() => expect(ends).toHaveLength(looks.length));
         }
-        drawn.look = atOnce;
+        drawn.look = foundAtOnce;
         ends[0]!();
         await looks[0];
         expect(rows()).toMatchObject([{ place: at(first!), old: { at: STARTS[1] } }]);

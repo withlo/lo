@@ -3488,7 +3488,7 @@ describe('sending', () => {
     await vi.advanceTimersByTimeAsync(150);
     await going;
     expect(asked('comments.send')).toEqual([
-      { id: VIEW, place: onLines(null, 5), text: 'Ship it.', how: 'review', send: box.send },
+      { id: VIEW, place: onLines(null, 5), text: 'Ship it.', how: 'review' },
     ]);
   });
 

@@ -589,7 +589,7 @@ test('a file on its way into a closed tab’s summary goes into the one its pull
   expect(written.moved).toEqual([{ left: box }]);
   // No dialog shows it: what its file changes is saved at once.
   answers['review.draft'] = () => undefined;
-  expect(await box.rewrite('![shot](https://example.com/a.png)')).toBe(true);
+  expect(await box.rewrite('![shot](https://example.com/a.png)')).toBe('saved');
   // Read as the next tab is drawn, it may change before the dialog opens on it.
   const next: PullTab = { ...TAB, id: 'v2' };
   tabs.open = [next];
