@@ -243,6 +243,12 @@ interface Before {
   readonly moves: readonly Moved[];
 }
 
+/**
+ * Which of `entries` the reader comes to, by id: the files they asked for, and, unless the view
+ * they're in is `drawn`, which says where they are itself, those they come back to.
+ */
+export type ComesTo = (entries: readonly Entry[], drawn: boolean) => readonly string[];
+
 export class Loader {
   readonly #work: LoaderWork;
   readonly ids: FileIds;
@@ -262,7 +268,7 @@ export class Loader {
   #whitespaceKnown = false;
   #sink: Sink | undefined;
   /** Which files the reader comes to, as the view is next drawn: see {@link comesTo}. */
-  #comesTo: (entries: readonly Entry[]) => readonly string[] = () => [];
+  #comesTo: ComesTo = () => [];
   readonly #listeners = new Set<() => void>();
   #snapshot: Snapshot = {
     state: undefined,
@@ -333,11 +339,10 @@ export class Loader {
   }
 
   /**
-   * Has the view's first files be those `files` names of the entries it's given, by id, where there
-   * are any, and the ones around the first of them: the files the reader comes back to, or asked
-   * for. It's asked as each load starts, and again while no view is drawn.
+   * Has the files `files` names come before the rest: in the first the view is drawn from, with the
+   * ones around the first of them, and as each batch after it is chosen.
    */
-  comesTo(files: (entries: readonly Entry[]) => readonly string[]): void {
+  comesTo(files: ComesTo): void {
     this.#comesTo = files;
   }
 
@@ -550,7 +555,8 @@ export class Loader {
     const drawn = this.#drawing(run);
     if (!drawn) {
       // The diffs come first and the highlighting after, so it's drawn sooner.
-      await this.#some(run, this.#next(left, places, this.#comesTo(run.entries), FIRST), false);
+      const first = this.#next(left, places, this.#comesTo(run.entries, false), FIRST);
+      await this.#some(run, first, false);
       if (run.stopped) return;
       await this.#moved(run);
       if (run.stopped) return;
@@ -574,7 +580,8 @@ export class Loader {
     const going = new Set<Promise<void>>();
     while (left.length > 0) {
       const near = this.#sink?.near();
-      const ahead = near === undefined ? this.#comesTo(run.entries) : [near];
+      const asked = this.#comesTo(run.entries, near !== undefined);
+      const ahead = near === undefined ? asked : [near, ...asked];
       const batch = this.#next(left, places, ahead, BATCH);
       // A view already drawn takes a file's diff and its highlighting at once, so what it shows
       // isn't left plain.

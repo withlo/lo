@@ -85,6 +85,7 @@ import {
   commentOnFile,
   discarding,
   draftsIn,
+  fileSought,
   focusAgainIn,
   frameWith,
   keepBoxesOf,
@@ -534,9 +535,16 @@ export default {
       },
       pathOf: (view, thread) =>
         held.get(view).threads?.threads.find((row) => row.id === thread)?.path,
+      sought: fileSought,
       render(tab, toggle) {
         knowPull(tab);
-        return renderThreads(tab, toggle);
+        const draw = renderThreads(tab, toggle);
+        return (host, thread) => {
+          // A reply's or an edit's box opens only once its thread is drawn, which can be a while
+          // after it came.
+          restoreSoon(tab.id);
+          return draw(host, thread);
+        };
       },
       mode: threadsMode,
       popover(tab) {

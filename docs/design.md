@@ -632,7 +632,7 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   on to the file's first, or its last going back, once the file is in. A jump to a line or a thread
   in such a file goes on to it the same way. A search that has found nothing says how many files are
   still to come, and goes to its first match as that comes. It says there are none only once every
-  file is in. Doing anything else drops the wait.
+  file is in. Doing anything else, in the diff or beside it, drops the wait.
 - **Changes.** Changed words are highlighted within changed lines.
 - **Context.** Unchanged code is collapsed and expands in place: 20 lines at a time from the end you
   click, or the one the cursor is nearer, or all of it. The code at that end stays where it is on

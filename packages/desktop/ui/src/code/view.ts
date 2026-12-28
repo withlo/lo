@@ -315,8 +315,9 @@ const STILL_FRAMES = 2;
 const STILL_WITHIN = 0.01;
 
 /**
- * The reader's input in the view, which lets go of the line held at the top: the wheel, a pointer
- * down, and keys as the key listener's event says they're input, a sequence's only as it ends.
+ * The reader's input: the wheel, a pointer down, and keys as the key listener's event says they're
+ * input, a sequence's only as it ends. In the view it lets go of the line held at the top, and
+ * anywhere in the window it drops the jump or the search that waits for a file.
  */
 const INPUT = ['wheel', KEY_EVENT, 'pointerdown'] as const;
 
@@ -990,6 +991,10 @@ class View implements DiffView {
       win?.removeEventListener('keydown', this.#hearKey, { capture: true });
       clearTimeout(this.#keyWait);
     });
+    // Anywhere in the window: a jump that goes on moves more than this view, as the threads panel,
+    // whose keys act on the thread the reader went to there since.
+    const moves = { passive: true, capture: true, signal: this.#gone.signal } as const;
+    for (const type of INPUT) win?.addEventListener(type, this.#moveOn, moves);
     this.#stops.push(tips(this.dom, (control) => this.#tipOf(control)));
     this.dom.addEventListener('keydown', this.#escape, { capture: true });
     this.dom.addEventListener('scroll', this.#letNotesGo, scrolls);
@@ -1097,18 +1102,24 @@ class View implements DiffView {
     this.#unwrap();
     this.#holding = undefined;
     this.#jumped = undefined;
-    // The key again adds to the jumps that wait, with a count typed before it or not. Any other
-    // input drops them.
-    const short = this.#short;
-    if (short && !this.#aimed && vimCount(this.#viewOf(this.#activePane())) === undefined) {
-      this.#short = { ...short, count: 0 };
-    }
-    this.#dropWaits();
     // What changes while the input is handled is the reader's doing.
     this.#hearing = true;
     setTimeout(() => {
       this.#hearing = false;
     });
+  };
+
+  /**
+   * The reader's input, here or elsewhere in the window: what waits for lines on their way doesn't
+   * now. The key again adds to the jumps that waited, with a count typed before it or not, and any
+   * other input drops them.
+   */
+  readonly #moveOn = (): void => {
+    const short = this.#short;
+    if (short && !this.#aimed && vimCount(this.#viewOf(this.#activePane())) === undefined) {
+      this.#short = { ...short, count: 0 };
+    }
+    this.#dropWaits();
   };
 
   /** The reader's key, click or wheel is being handled. */

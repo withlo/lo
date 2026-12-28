@@ -102,7 +102,10 @@ const test = base.extend<{
    * for, as does every request queued after it.
    */
   slowTree: number;
-  /** How many files GitHub lists after the pull request's own, made here. */
+  /**
+   * How many files GitHub lists after the pull request's own, made here, the last two each with a
+   * review thread.
+   */
   moreFiles: number;
   /** Where Lo finds GitHub: the replay server, or one in front of it that's slower or lists more. */
   githubOrigin: string;
@@ -152,7 +155,10 @@ const test = base.extend<{
         outgoing.writeHead(response.status, out);
         const answer = Buffer.from(await response.arrayBuffer());
         const files = incoming.url?.includes(`/pulls/${APP_PULL.number}/files`);
-        outgoing.end(files && response.ok ? withMore(answer.toString(), moreFiles) : answer);
+        if (files && response.ok) outgoing.end(withMore(answer.toString(), moreFiles));
+        else if (moreFiles > 0 && body.includes('"operationName":"ReviewThreads"')) {
+          outgoing.end(threadsOn([madeFile(moreFiles - 2), madeFile(moreFiles - 1)]));
+        } else outgoing.end(answer);
       })().catch(() => {
         // The test has ended, and the replay server with it: the request goes unanswered.
         outgoing.destroy();
@@ -188,6 +194,58 @@ const test = base.extend<{
   },
 });
 
+/** The name of the file {@link withMore} lists as its one at `index`, from 0. */
+function madeFile(index: number): string {
+  return `z-${String(index).padStart(2, '0')}.ts`;
+}
+
+/** GitHub's answer for the review threads, with one on the second line of each of `files`. */
+function threadsOn(files: readonly string[]): string {
+  const last = { hasNextPage: false, endCursor: null };
+  const commit = { oid: APP_PULL.head };
+  const nodes = files.map((path) => ({
+    id: `PRRT_${path}`,
+    path,
+    subjectType: 'LINE',
+    diffSide: 'RIGHT',
+    startDiffSide: null,
+    line: 2,
+    startLine: null,
+    originalLine: 2,
+    originalStartLine: null,
+    isOutdated: false,
+    isResolved: false,
+    viewerCanReply: true,
+    viewerCanResolve: true,
+    viewerCanUnresolve: false,
+    comments: {
+      totalCount: 1,
+      pageInfo: last,
+      nodes: [
+        {
+          id: `PRRC_${path}`,
+          author: { __typename: 'User', login: 'rozed-bot' },
+          body: `Why 3 in ${path}?`,
+          state: 'SUBMITTED',
+          createdAt: '2026-11-06T12:00:00Z',
+          url: `https://github.com/rozed-dev/e2e/pull/${APP_PULL.number}#discussion_r1`,
+          isMinimized: false,
+          minimizedReason: null,
+          viewerCanUpdate: true,
+          viewerCanDelete: true,
+          commit,
+          originalCommit: commit,
+          pullRequestReview: { id: 'PRR_1' },
+        },
+      ],
+    },
+  }));
+  const resetAt = '2026-11-27T05:22:23Z';
+  const rateLimit = { cost: 1, limit: 5000, remaining: 4958, used: 42, resetAt };
+  const reviewThreads = { totalCount: nodes.length, pageInfo: last, nodes };
+  return JSON.stringify({ data: { rateLimit, repository: { pullRequest: { reviewThreads } } } });
+}
+
 /**
  * GitHub's list of files, `answer`, with `count` more after them, which come last in the left panel
  * too: `z-00.ts` and on, each with its second line changed.
@@ -195,18 +253,15 @@ const test = base.extend<{
 function withMore(answer: string, count: number): string {
   const listed: unknown = JSON.parse(answer);
   const own: unknown[] = Array.isArray(listed) ? listed : [];
-  const more = Array.from({ length: count }, (_, index) => {
-    const number = String(index).padStart(2, '0');
-    return {
-      sha: number.padStart(40, '0'),
-      filename: `z-${number}.ts`,
-      status: 'modified',
-      additions: 1,
-      deletions: 1,
-      changes: 2,
-      patch: `@@ -1,3 +1,3 @@\n const at = ${index};\n-const next = 2;\n+const next = 3;\n export { at };`,
-    };
-  });
+  const more = Array.from({ length: count }, (_, index) => ({
+    sha: String(index).padStart(40, '0'),
+    filename: madeFile(index),
+    status: 'modified',
+    additions: 1,
+    deletions: 1,
+    changes: 2,
+    patch: `@@ -1,3 +1,3 @@\n const at = ${index};\n-const next = 2;\n+const next = 3;\n export { at };`,
+  }));
   return JSON.stringify([...own, ...more]);
 }
 
@@ -1115,6 +1170,29 @@ test.describe('while files past the first screen’s are on their way', () => {
       .poll(() => cursor(page))
       .toMatchObject({ path: 'z-11.ts', header: false, line: 2 });
     await expect(view.getByText('Reading file…')).toHaveCount(0);
+  });
+
+  test('leaves the threads panel’s keys on the thread the reader went on to, though the file of the one before comes after', async ({
+    app,
+    page,
+  }) => {
+    const letCome = await holdFiles(app, page);
+    await openE2e(page);
+    const view = page.locator('.lo-diffview');
+    await expect(view).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.press(
+      `${process.platform === 'darwin' ? 'Meta' : 'Control'}+Shift+Backslash`,
+    );
+    const on = page.locator('[data-lo-threads] [role="option"][aria-selected="true"]');
+    await expect(on).toContainText('Why 3 in z-10.ts?');
+    await press(page, 'Enter');
+    await expect.poll(() => cursor(page)).toMatchObject({ path: 'z-10.ts', header: true });
+    await press(page, 'j');
+    await expect(on).toContainText('Why 3 in z-11.ts?');
+    await letCome();
+    await expect(view.getByText('Reading file…')).toHaveCount(0);
+    expect(await cursor(page)).toMatchObject({ path: 'z-10.ts', header: true });
+    await expect(on).toContainText('Why 3 in z-11.ts?');
   });
 });
 

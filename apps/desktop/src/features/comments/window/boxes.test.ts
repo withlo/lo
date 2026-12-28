@@ -120,6 +120,7 @@ import {
   takeOffer,
   drafted,
   editing,
+  fileSought,
   replying,
   timelineBox,
   timelineBoxes,
@@ -430,7 +431,12 @@ function fakeDiff(missing: (at: unknown) => boolean = () => false, since = false
 
 /** Whether a box asked for at `at` goes on a line, which a closed file draws none of. */
 function onALine(at: unknown): boolean {
-  return typeof at === 'object' && at !== null && 'line' in at;
+  return lineOf(at) !== undefined;
+}
+
+/** The line a box asked for at `at` goes on, if it's on one. */
+function lineOf(at: unknown): unknown {
+  return typeof at === 'object' && at !== null && 'line' in at ? at.line : undefined;
 }
 
 /** A line or header, as a key. */
@@ -1409,6 +1415,34 @@ describe('drafts', () => {
     }
   });
 
+  test('“Undo” opens a draft whose file was closed since under the file’s header, and one whose lines are on their way there as they come, focused only if the reader did nothing since', () => {
+    const { drawn } = fakeDiff();
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [row(onLines(null, 5), 'Old', { restored: true, savedAt: 1 })],
+    });
+    act(boxIn(drawn[0]!), 'discard');
+    const closed = fakeDiff(onALine);
+    undiscard();
+    expect(closed.drawn).toMatchObject([
+      { at: { file: 'f0' }, options: { focus: true }, composer: { text: 'Old' } },
+    ]);
+    act(boxIn(closed.drawn[0]!), 'discard');
+    let coming = true;
+    const again = fakeDiff(() => coming);
+    undiscard();
+    expect(again.drawn).toEqual([]);
+    expect(fileSought(VIEW)).toBe('src/backoff.ts');
+    press('j');
+    expect(fileSought(VIEW)).toBeUndefined();
+    coming = false;
+    restore(VIEW);
+    expect(again.drawn).toMatchObject([
+      { at: { file: 'f0', side: 'new', line: 5 }, options: { focus: false } },
+    ]);
+  });
+
   test('on a removed line, it says what numbered that as it was chosen, then as main found it since', async () => {
     const { drawn, shown } = fakeDiff();
     await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'old', line: 5 } }, 'review');
@@ -1918,6 +1952,8 @@ describe('its tab closing', () => {
     diff.current = undefined;
     takeDrafts({ id: 'again', login: 'rozed-bot', drafts: [row(onLines(null, 5), 'Ship it?')] });
     await vi.waitFor(() => expect(diff.listeners.size).toBe(1));
+    // The diff reads its file first meanwhile.
+    expect(fileSought('again')).toBe('src/backoff.ts');
     // It has its threads, and what draws a box, just after.
     let takes = false;
     const { drawn } = fakeDiff((at) => !takes && onALine(at));
@@ -1932,6 +1968,7 @@ describe('its tab closing', () => {
       },
     ]);
     expect(diff.listeners.size).toBe(0);
+    expect(fileSought('again')).toBeUndefined();
   });
 
   test('takes no focus for a draft asked for once the reader has done something since', async () => {
@@ -4867,6 +4904,37 @@ describe('beside lines', () => {
     // Open, a new comment's box still has its mark, where its popover is.
     await marked();
     expect(drafts.current).toHaveLength(1);
+  });
+
+  test('a draft asked for whose lines are on their way opens as they come', async () => {
+    let coming = true;
+    const { drawn, drafts } = fakeDiff(() => coming);
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [row(onLines(null, 5), 'Ship it?')] });
+    await marked();
+    drafts.current[0]!.open();
+    expect(drawn).toEqual([]);
+    coming = false;
+    restore(VIEW);
+    expect(drawn).toMatchObject([{ options: { focus: true }, composer: { text: 'Ship it?' } }]);
+  });
+
+  test('a draft asked for whose lines are on their way stays its mark once another box is open', async () => {
+    let coming = true;
+    const { drawn, drafts } = fakeDiff((at) => coming && lineOf(at) !== 4);
+    takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [row(onLines(null, 5), 'Ship it?')] });
+    await marked();
+    drafts.current[0]!.open();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 4 } }, 'review');
+    drawn[0]!.on.change('Mine');
+    coming = false;
+    restore(VIEW);
+    expect(drawn.map(({ at }) => lineOf(at))).toEqual([4]);
+    expect(drawn[0]!.composer.closed).toBeUndefined();
+    await marked();
+    const mark = drafts.current.find(({ words }) => words === 'line 5');
+    expect(mark?.shown).toBe(false);
+    mark!.open();
+    expect(drawn[1]).toMatchObject({ options: { focus: true }, composer: { text: 'Ship it?' } });
   });
 
   test('`c` on the line a closed draft’s mark is on opens that draft, its words in it', async () => {

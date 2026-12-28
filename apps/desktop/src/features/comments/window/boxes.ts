@@ -535,8 +535,9 @@ export class Box {
   /** Whether it takes focus once it opens. */
   focusOnOpen = false;
   /**
-   * How many inputs the reader had made as they asked for it on a code block, or in a timeline, not
-   * drawn yet: it opens there, or takes focus, as that's drawn only if they've made none since.
+   * How many inputs the reader had made as they asked for it on a code block, or in a diff or a
+   * timeline, not drawn yet: it opens there, or takes focus, as that's drawn only if they've made
+   * none since.
    */
   askedAt: number | undefined;
   /** How the last send was asked for, for one sent again once it's known not to have gone. */
@@ -1717,12 +1718,21 @@ export function restore(view: string): void {
   const nowhere: Box[] = [];
   for (const box of own.values()) {
     if (!box.open || box.composer || opensAt(box).kind !== 'diff') continue;
+    // One asked for before Lo knew where it opens takes focus only if the reader has done nothing
+    // since.
+    if (box.askedAt !== undefined && inputsSoFar() !== box.askedAt) box.focusOnOpen = false;
+    box.askedAt = undefined;
     // Beside lines, a box opens in the popover, one at a time, as the reader asks for it: a draft
     // that would open by itself stays closed, its mark on its lines, and so does one the reader
     // asked for that couldn't open. One the diff took down as it was drawn again opens as it was.
     if (beside && !box.kept && !box.focusOnOpen) {
       box.open = false;
       closed = true;
+      continue;
+    }
+    // One that waited for its lines closes as its mark too, where the popover has another by now.
+    if (beside && [...own.values()].some((each) => each.composer && each.drawnIn === 'diff')) {
+      stepAside(box);
       continue;
     }
     if (box.kept) {
@@ -3545,6 +3555,7 @@ function showDraft(box: Box, block?: WritingBlock): void {
   }
   const diff = writingDiff(view);
   if (!diff || activeTab()?.id !== view) {
+    box.askedAt = inputsSoFar();
     const stop = onceDrawn(view, () => showDraft(box));
     showTabOf(view)
       .then(() => showDiff(view))
@@ -3554,17 +3565,24 @@ function showDraft(box: Box, block?: WritingBlock): void {
       });
     return;
   }
+  openInDiff(box, diff);
+  replyingChanged(view);
+}
+
+/**
+ * Opens box `box` in its view's diff, `diff`, focused. Where its line isn't drawn, it opens there as
+ * the line comes, or, in a file closed as viewed, under the file's header, and takes focus only if
+ * the reader has done nothing since.
+ */
+function openInDiff(box: Box, diff: WritingDiff | undefined): void {
   box.open = true;
   box.focusOnOpen = true;
+  box.askedAt = undefined;
   box.kept = undefined;
-  if (!show(box, diff)) {
-    // Its line isn't drawn: it opens there as the line comes, or, in a file closed as viewed, under
-    // the file's header.
-    const { text } = box.state;
-    box.kept = { box: { text, editor: undefined }, focused: true, inputs: inputsSoFar() };
-    restore(view);
-  }
-  replyingChanged(view);
+  if (show(box, diff)) return;
+  const { text } = box.state;
+  box.kept = { box: { text, editor: undefined }, focused: true, inputs: inputsSoFar() };
+  restore(box.view);
 }
 
 /**
@@ -3715,6 +3733,27 @@ function openSought(view: string): void {
   if (!box || box.state.text.trim() === '') return;
   sought.delete(view);
   showDraft(box);
+}
+
+/**
+ * The path of the file view `view`'s diff should read first: that of the box the reader asked for in
+ * it, or was writing in as it was taken down, while that waits for its lines and they've done
+ * nothing since.
+ */
+export function fileSought(view: string): string | undefined {
+  const now = inputsSoFar();
+  const again = sought.get(view);
+  const waits = (box: Box): boolean =>
+    !box.composer &&
+    (box.askedAt === now || (box.kept?.focused === true && box.kept.inputs === now)) &&
+    opensAt(box).kind === 'diff';
+  const box =
+    again?.asked === now ? again.draft : [...(views.get(view)?.values() ?? [])].find(waits);
+  if (!box) return undefined;
+  const { place } = box.state;
+  const thread = inThread(place);
+  if (thread !== undefined) return rowsOf(view).find((row) => row.id === thread)?.path;
+  return place.kind === 'thread' ? place.path : undefined;
 }
 
 /**
@@ -4081,8 +4120,8 @@ export function onDiscarded(listener: () => void): () => void {
 
 /**
  * Brings back the draft "Discard draft" last took, as "Undo" does: its box opens where it was, with
- * its text, focused, and the draft is saved again. A box opened at its place since keeps what was
- * typed in it, with the draft's text after.
+ * its text, focused, and the draft is saved again. In a file closed since, that's under the file's
+ * header. A box opened at its place since keeps what was typed in it, with the draft's text after.
  */
 export function undiscard(): void {
   const last = discarded;
@@ -4091,9 +4130,14 @@ export function undiscard(): void {
   const { view, place } = last;
   dropped.get(view)?.delete(placeKey(place));
   const box = putBack(last);
-  box.focusOnOpen = true;
-  box.composer?.focus();
-  reopen(view);
+  if (box.composer) box.composer.focus();
+  else if (opensAt(box).kind === 'diff') openInDiff(box, writingDiff(view));
+  else {
+    // As its block or its timeline is drawn, if the reader has done nothing since.
+    box.focusOnOpen = true;
+    box.askedAt = inputsSoFar();
+    reopen(view);
+  }
   replyingChanged(view);
 }
 

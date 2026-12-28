@@ -101,31 +101,35 @@ function fileOf(target: Target | undefined): string | undefined {
   return undefined;
 }
 
-/** The file of `entries` that thread `thread` of tab `tab`'s diff is on, by its path or its old one. */
-function fileOfThread(tab: string, thread: string, entries: readonly Entry[]): string | undefined {
-  const path = threader()?.pathOf?.(tab, thread);
+/** The file of `entries` at `path`, by its path or its old one. */
+function fileAt(path: string | undefined, entries: readonly Entry[]): string | undefined {
   if (path === undefined) return undefined;
   const own = entries.find(({ versions }) => versions.path.text === path);
   return (own ?? entries.find(({ versions }) => versions.previous?.text === path))?.id;
 }
 
 /**
- * The files of `entries` the reader comes to as tab `tab`'s diff is next drawn, the one at the top
- * of the screen first: that of a thread or a place asked for, and where they are, or were as it
- * went from the screen.
+ * The files of `entries` the reader comes to in tab `tab`'s diff, the one at the top of the screen
+ * first: that of a thread, a place or a comment box asked for, and, unless the view that shows them
+ * is `drawn`, where they are, or were as it went from the screen.
  */
-function comesTo(tab: string, entries: readonly Entry[]): string[] {
+function comesTo(tab: string, entries: readonly Entry[], drawn: boolean): string[] {
   const wanted = wantedIn(tab);
-  const view = drawnFor(tab)?.view;
-  const place = view
-    ? { viewport: view.viewport(), cursor: view.keyState().target }
-    : places.get(tab);
-  return [
+  const files = [
     fileOf(revealWaiting(tab)),
-    wanted?.kind === 'thread' ? fileOfThread(tab, wanted.thread, entries) : fileOf(wanted?.target),
-    fileOf(place?.viewport.at),
-    fileOf(place?.cursor),
-  ].filter((file) => file !== undefined);
+    wanted?.kind === 'thread'
+      ? fileAt(threader()?.pathOf?.(tab, wanted.thread), entries)
+      : fileOf(wanted?.target),
+    fileAt(threader()?.sought?.(tab), entries),
+  ];
+  if (!drawn) {
+    const view = drawnFor(tab)?.view;
+    const place = view
+      ? { viewport: view.viewport(), cursor: view.keyState().target }
+      : places.get(tab);
+    files.push(fileOf(place?.viewport.at), fileOf(place?.cursor));
+  }
+  return files.filter((file) => file !== undefined);
 }
 
 /**
@@ -173,7 +177,10 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   /** Views the one on screen fades in over, until it has. */
   const going = useRef(new Set<Kept>());
   // First, as whether whitespace shows is what loading waits for.
-  useEffect(() => loader.comesTo((listed) => comesTo(tab.id, listed)), [loader, tab.id]);
+  useEffect(
+    () => loader.comesTo((listed, drawn) => comesTo(tab.id, listed, drawn)),
+    [loader, tab.id],
+  );
   useEffect(() => loader.setWhitespace(whitespace === 'show'), [loader, whitespace]);
   // The tab's places in the diff and the whole-file view, for `⌃o` and `⌃i`.
   useEffect(() => placesFor(tab.id), [tab.id]);

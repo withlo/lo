@@ -321,14 +321,17 @@ describe('a tab’s diff in the window', () => {
     expect(heard).toContain('moves 1');
   });
 
-  it('loads from where the reader comes to outward, and then from where they are, those below first', async () => {
+  it('loads from where the reader comes to outward, and then from where they are, those below first, with one they asked for', async () => {
     const files = Array.from({ length: 100 }, (_, index) => versions(`f${index}.ts`));
     const { done, asked, list } = work();
     list(files);
     const loader = new Loader(done);
-    // The file at the top of the screen, and the cursor's, far above it, as this list has them.
-    loader.comesTo((entries) =>
-      ['f30.ts', 'f5.ts'].flatMap((key) => entries.find((entry) => entry.key === key)?.id ?? []),
+    // The file at the top of the screen, and the cursor's, far above it, as this list has them, and
+    // once it's drawn, one they asked for.
+    loader.comesTo((entries, drawn) =>
+      (drawn ? ['f90.ts'] : ['f30.ts', 'f5.ts']).flatMap(
+        (key) => entries.find((entry) => entry.key === key)?.id ?? [],
+      ),
     );
     loader.setWhitespace(true);
     loader.subscribe(() => {
@@ -339,7 +342,7 @@ describe('a tab’s diff in the window', () => {
 
     // Twice as far below the first as above it.
     expect(asked.texts[0]?.toSorted((a, b) => a - b)).toEqual([5, ...range(27, 37)]);
-    expect(asked.texts[1]?.slice(0, 5)).toEqual([70, 71, 69, 72, 73]);
+    expect(asked.texts[1]?.slice(0, 6)).toEqual([70, 90, 71, 69, 72, 73]);
     expect(asked.texts.flat().toSorted((a, b) => a - b)).toEqual(range(0, 99));
   });
 

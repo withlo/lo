@@ -3317,18 +3317,19 @@ describe('files on their way', () => {
       (shown) => shown.showThread('one'),
     ];
     for (const jump of jumps) {
-      for (const movedOn of [false, true]) {
+      // By a key in the diff, or in another view beside it, as the threads panel.
+      for (const movedOn of [undefined, '.lo-diffview', 'body']) {
         const shown = open(events(), { files: [onItsWay(a), b] });
         shown.setThreads([thread('one', at('a', 'new', 22))], plain().render);
         jump(shown);
         expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
-        if (movedOn) {
-          parent!.querySelector('.lo-diffview')!.dispatchEvent(new Event(KEY_EVENT));
+        if (movedOn !== undefined) {
+          document.querySelector(movedOn)!.dispatchEvent(new Event(KEY_EVENT));
         }
         shown.setLines([brought(a)]);
         await Promise.resolve();
         expect(shown.probe.cursor()?.at).toMatchObject(
-          movedOn ? onHeader('a', 'new') : onLine('a', 'new', 22),
+          movedOn === undefined ? onLine('a', 'new', 22) : onHeader('a', 'new'),
         );
         closeView(shown);
       }
@@ -3386,16 +3387,19 @@ describe('files on their way', () => {
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 1));
   });
 
-  test('a jump that waits is dropped by anything else the reader does, and starts again', async () => {
-    const shown = onTheWay();
-    shown.reveal(onHeader('a', 'new'));
-    pressJump(shown, 'change', 1);
-    parent!.querySelector('.lo-diffview')!.dispatchEvent(new WheelEvent('wheel', { deltaY: 3 }));
-    shown.setLines([brought(a)]);
-    await Promise.resolve();
-    expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
-    pressJump(shown, 'change', 1);
-    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 5));
+  test('a jump that waits is dropped by anything else the reader does, here or beside it, and starts again', async () => {
+    for (const where of ['.lo-diffview', 'body']) {
+      const shown = onTheWay();
+      shown.reveal(onHeader('a', 'new'));
+      pressJump(shown, 'change', 1);
+      document.querySelector(where)!.dispatchEvent(new WheelEvent('wheel', { deltaY: 3 }));
+      shown.setLines([brought(a)]);
+      await Promise.resolve();
+      expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+      pressJump(shown, 'change', 1);
+      expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 5));
+      closeView(shown);
+    }
   });
 
   test('a jump that waits goes past a file with none of its stops, but stays at one that couldn’t be read', async () => {
