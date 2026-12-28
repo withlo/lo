@@ -1,13 +1,13 @@
 // What the header says of a merge Lo sent, from the press on: a merge is "Merging…" until GitHub has
 // answered and then merged; a queue entry, and auto-merge on or off, are already as asked, with a ring
-// while GitHub hasn't answered. One that didn't go, or whose end isn't known, stays said until the
-// reader has seen why.
+// while GitHub hasn't answered, and with an approval first, it's "Approving…" until GitHub has taken
+// that. One that didn't go, or whose end isn't known, stays said until the reader has seen why.
 
 import { describe, expect, it } from 'vitest';
 
 import type { JobView, MergeState, Progress, Refusal } from '../contract.ts';
 import { asAsked, shownState, standingLine, type Sent } from './standing.ts';
-import { jobOf, stateOf, waitingOf } from './test/states.ts';
+import { jobOf, owedOf, stateOf, waitingOf } from './test/states.ts';
 import { outcomeDetail } from './words.ts';
 
 const REFUSAL: Refusal = {
@@ -58,6 +58,11 @@ function landed(phase: 'moving' | 'done' | 'stopped'): JobView {
   return jobOf({ kind: 'merged' }, { together: chain(phase) });
 }
 
+/** The header's line for one of `kind` on its way, whose approval first stands as `approval`. */
+function approves(kind: JobView['kind'], approval: NonNullable<JobView['approval']>) {
+  return line(owedOf(), jobOf({ kind: 'sending' }, { kind, approval }));
+}
+
 describe('the header’s line for a merge Lo sent', () => {
   it('is “Merging…” from the press, and merged once GitHub says so, whatever the last read said', () => {
     for (const state of [{ kind: 'sending' }, { kind: 'pending', trouble: null }] as const) {
@@ -94,6 +99,11 @@ describe('the header’s line for a merge Lo sent', () => {
       line(stateOf(), jobOf({ kind: 'checking' }, { kind }))?.detail;
     expect(detail('enqueue')).toBe('then joins the merge queue for main');
     expect(detail('autoMerge')).toBe('then turns on auto-merge');
+    const first = (change: Partial<JobView>) =>
+      line(owedOf(), jobOf({ kind: 'checking' }, { approval: 'waits', ...change }))?.detail;
+    expect(first({})).toBe('then approves and merges into main');
+    expect(first({ kind: 'autoMerge' })).toBe('then approves and turns on auto-merge');
+    expect(first({ kind: 'autoMerge', already: true })).toBe('then approves');
     // Merged meanwhile, it's merged.
     expect(line(stateOf(), jobOf({ kind: 'checking' }), 'merged')?.verdict).toBe('Merged');
   });
@@ -115,6 +125,10 @@ describe('the header’s line for a merge Lo sent', () => {
     });
     const back = jobOf({ kind: 'notSent', why: '' }, { kind: 'autoMerge' });
     expect(line(waitingOf(), back)?.verdict).toBe('Auto-merge not turned on');
+    const first = jobOf({ kind: 'notSent', why }, { approval: 'waits' });
+    expect(line(owedOf(), first)).toMatchObject({ verdict: 'Not approved', detail: why });
+    const refused = jobOf({ kind: 'refused', refusal: REFUSAL }, { approval: 'waits' });
+    expect(line(owedOf(), refused)?.verdict).toBe('Couldn’t approve');
   });
 
   it('says a queue entry, and auto-merge on or off, as they were asked for, at once', () => {
@@ -141,6 +155,42 @@ describe('the header’s line for a merge Lo sent', () => {
       verdict: 'Can’t merge yet',
       busy: true,
     });
+  });
+
+  it('is “Approving…” first where your approval goes first, and then what follows it', () => {
+    for (const kind of ['merge', 'enqueue', 'autoMerge'] as const) {
+      expect(approves(kind, 'now')).toMatchObject({
+        verdict: 'Approving…',
+        busy: true,
+        opens: true,
+      });
+    }
+    expect(approves('merge', 'done')).toMatchObject({ verdict: 'Merging…', detail: 'into main' });
+    expect(approves('autoMerge', 'done')).toMatchObject({
+      verdict: 'Auto-merge is on',
+      busy: true,
+    });
+  });
+
+  it('says that your approval didn’t go, or that it did where what follows didn’t', () => {
+    const refused = jobOf({ kind: 'refused', refusal: REFUSAL }, { approval: 'failed' });
+    expect(line(owedOf(), refused)).toMatchObject({
+      kind: 'blocked',
+      verdict: 'Couldn’t approve',
+      detail: 'Required status check ci is expected.',
+    });
+    expect(line(owedOf(), { ...refused, approval: 'done' })).toMatchObject({
+      verdict: 'Couldn’t merge',
+      detail: 'Approved. Required status check ci is expected.',
+    });
+    const never = { kind: 'notSent', why: 'Couldn’t check it in time.' } as const;
+    expect(line(owedOf(), jobOf(never, { approval: 'done' }))).toMatchObject({
+      verdict: 'Not merged',
+      detail: 'Approved. Couldn’t check it in time.',
+    });
+    const lost = { why: 'approval', text: '', askAgain: true, shows: null } as const;
+    const unknown = jobOf({ kind: 'unknown', ...lost }, { approval: 'unknown' });
+    expect(line(owedOf(), unknown)?.verdict).toBe('Approval not confirmed');
   });
 
   it('says one that didn’t go, or isn’t known to have, with why, until it’s seen', () => {
@@ -202,11 +252,15 @@ describe('what the panel shows of a status while a write is on its way', () => {
       merge: { kind: 'reading', what: null },
       autoMerge: { kind: 'reading', what: null },
       override: { kind: 'reading', what: null },
+      ship: { kind: 'reading', what: null },
     };
     expect(shownState(state, undefined)).toBe(state);
     expect(shownState(state, sentAs(job, { needs: true }))).toBe(state);
     expect(shownState(state, sentAs(job, { going: true }))).toEqual(asAsked(state, job));
     expect(asAsked(state, job)).toMatchObject({ verdict: 'queued', offers: none });
+    // Until the approval that goes first is taken, nothing has changed.
+    const first = jobOf({ kind: 'sending' }, { kind: 'autoMerge', approval: 'now' });
+    expect(asAsked(waitingOf(), first)).toEqual({ ...waitingOf(), offers: none });
     // Auto-merge it turned on can be turned off again, and the other way round.
     const on = asAsked(waitingOf(), jobOf({ kind: 'sending' }, { kind: 'autoMerge' }));
     expect(on).toMatchObject({

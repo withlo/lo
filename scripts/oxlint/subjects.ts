@@ -22,8 +22,6 @@ export const LO_SUBJECTS: readonly string[] = [
   "apps/desktop/src/features/merge/main/chains.ts: 'Lo is quitting.'",
   "apps/desktop/src/features/queue/main/index.ts: 'Lo is quitting.'",
   "apps/desktop/src/features/queue/main/index.ts: 'Lo is still starting.'",
-  "apps/desktop/src/features/review/main/index.ts: 'Lo is quitting.'",
-  "apps/desktop/src/features/review/main/submitter.ts: 'Lo is quitting.'",
   "apps/desktop/src/features/stacks/main/conversion.ts: 'Lo is quitting.'",
   "apps/desktop/src/features/stacks/main/index.ts: 'Lo is quitting.'",
   'apps/desktop/src/features/tab/main/local.ts: `Lo doesn’t know what git is doing: ${JSON.stringify(activity)}.`',

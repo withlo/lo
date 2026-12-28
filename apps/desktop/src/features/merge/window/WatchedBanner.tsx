@@ -22,13 +22,13 @@ import {
 import type { Watched } from '../contract.ts';
 import { openPanel } from './actions.ts';
 import { newerLabel, seeChanges, turnOffAutoMerge, turningOff } from './merging.ts';
-import { dismissWatched, labelsOf } from './shipping.ts';
-import { watchedWords, type WatchedWords } from './shipWords.ts';
-import { merging, pullKey, shipping, statuses } from './store.ts';
+import { merging, pullKey, statuses, watches } from './store.ts';
+import { dismissWatched, labelsOf } from './watched.ts';
+import { watchedWords, type WatchedWords } from './watchedWords.ts';
 
 /** What the auto-merge watch last said of `tab`'s pull request, if anything. */
 function watchedOf(tab: PullTab): Watched | undefined {
-  return shipping.getState().watched.get(pullKey(tab.owner, tab.repo, tab.number));
+  return watches.getState().get(pullKey(tab.owner, tab.repo, tab.number));
 }
 
 /** What `watched` says on `tab`. */
@@ -51,7 +51,7 @@ function panelAction(tab: PullTab): BannerAction {
 export function WatchedBanner({ tab }: { tab: PullTab }) {
   // Read for their changes: what the watch said, who pushed what, whether it merged, and auto-merge
   // being turned off, which lasts until the tab's status says it's off.
-  useStore(shipping, (state) => state.watched);
+  useStore(watches);
   useStore(merging);
   useStore(statuses, (state) => state.views.get(tab.id));
   useRevisions(tab.id);
@@ -97,7 +97,7 @@ export const watchedSwitch: BannerSwitch = {
   subscribe(tab, listener) {
     // Everything `said` reads: what the watch said, who pushed which revision, and whether it merged.
     const stops = [
-      shipping.subscribe(listener),
+      watches.subscribe(listener),
       onRevisions(listener),
       onPullView(tab.id, listener),
     ];

@@ -88,10 +88,22 @@ describe('the tab keys', () => {
     }
   });
 
-  it('close the tab right-clicked, or the one on screen', () => {
-    const close = commands.find(({ name }) => name === 'close');
-    expect(close?.targets).toEqual(['tab', 'none']);
-    expect(close && menuPlaces(close)[0]?.on).toBe('tab');
+  it('act on the tab right-clicked, or the one on screen, from one menu', () => {
+    const listed = commands
+      .filter((command) => menuPlaces(command).some(({ on }) => on === 'tab'))
+      .toSorted((a, b) => (menuPlaces(a)[0]?.order ?? 0) - (menuPlaces(b)[0]?.order ?? 0));
+    expect(listed.map(({ label }) => label)).toEqual([
+      'Copy link',
+      'Copy branch name',
+      'Open on GitHub',
+      'Move tab left',
+      'Move tab right',
+      'Close tab',
+      'Close other tabs',
+      'Close merged tabs',
+      'Reopen closed tab',
+    ]);
+    for (const { targets } of listed) expect(targets).toEqual(['tab', 'none']);
   });
 
   it('⌃⇧PageUp and ⌃⇧PageDown move a tab, from anywhere but a dialog or a palette, on both systems', () => {
@@ -109,15 +121,6 @@ describe('the tab keys', () => {
     for (const scope of ['dialog', 'palette']) {
       expect(runs('ctrl+shift+pageup', { scope, text: false })).toBeUndefined();
       expect(runs('ctrl+shift+pagedown', { scope, text: false })).toBeUndefined();
-    }
-    // The tab right-clicked, or the one on screen, in its right-click menu before Close tab.
-    const moves = commands.filter(({ name }) => name === 'moveLeft' || name === 'moveRight');
-    expect(moves.map(({ label }) => label)).toEqual(['Move tab left', 'Move tab right']);
-    for (const move of moves) {
-      expect(move.targets).toEqual(['tab', 'none']);
-      const close = commands.find(({ name }) => name === 'close');
-      expect(menuPlaces(move)[0]?.on).toBe('tab');
-      expect(menuPlaces(move)[0]?.order).toBeLessThan((close && menuPlaces(close)[0]?.order) ?? 0);
     }
   });
 
