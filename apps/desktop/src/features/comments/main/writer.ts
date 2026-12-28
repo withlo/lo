@@ -62,26 +62,27 @@ import {
 
 import { IpcError } from '../../../ipc/contract.ts';
 import type { PullTabInfo, Written } from '../../tab/service.ts';
-import type {
-  ActOutcome,
-  ActRow,
-  ActsView,
-  Change,
-  DeleteAsked,
-  DraftHomeRow,
-  DraftPlaceRow,
-  DraftRow,
-  DraftsView,
-  EditPlaceRow,
-  JoinedView,
-  Numbered,
-  OldSide,
-  SendOutcome,
-  SendRefusal,
-  Sending,
-  ThreadCommentRow,
-  ThreadPlaceRow,
-  ThreadRow,
+import {
+  type ActOutcome,
+  type ActRow,
+  type ActsView,
+  type Change,
+  type DeleteAsked,
+  type DraftHomeRow,
+  type DraftPlaceRow,
+  type DraftRow,
+  type DraftsView,
+  type EditPlaceRow,
+  type JoinedView,
+  type Numbered,
+  type OldSide,
+  onOldSide,
+  type SendOutcome,
+  type SendRefusal,
+  type Sending,
+  type ThreadCommentRow,
+  type ThreadPlaceRow,
+  type ThreadRow,
 } from '../contract.ts';
 import { actRefusal, asAsked, changeRefused, inThread, readComment } from './acting.ts';
 import {
@@ -509,11 +510,11 @@ export class Writer {
   #toItsLines(id: string, place: DraftPlaceRow, old: OldSide | null): void {
     if (!onOldSide(place) || !old || old.unsure) return;
     const now = this.#options.landing?.oldSide(id, place.commit);
-    if (now && !sameOldSide(now, old)) this.#look(id);
+    if (now && !sameOldSide(now, old)) this.#lookIn(id);
   }
 
   /** Looks again where view `id`'s drafts go. */
-  #look(id: string): void {
+  #lookIn(id: string): void {
     this.#shown.delete(id);
     this.headShown(id).catch((error: unknown) => {
       this.#options.log(`looking where a draft goes: ${describe(error)}`);
@@ -1805,7 +1806,7 @@ export class Writer {
       const at = this.#targetOf(id);
       if (at && !(sameLogin(at.login, login) && at.pull.equals(pull))) continue;
       this.#passed.delete(id);
-      this.#look(id);
+      this.#lookIn(id);
     }
   }
 

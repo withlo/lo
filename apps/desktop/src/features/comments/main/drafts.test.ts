@@ -128,8 +128,8 @@ test('drafts on an older revision move to the newer one where their file is the 
     place.path === 'same.ts' ? { ...place, commit: R2 } : undefined,
   );
   expect(moved).toEqual([
-    { from: on(R1, 'same.ts', 3), to: on(R2, 'same.ts', 3) },
     { from: on(R1, 'same.ts'), to: on(R2, 'same.ts') },
+    { from: on(R1, 'same.ts', 3), to: on(R2, 'same.ts', 3) },
   ]);
   expect(store.of('rozed-bot', PULL).map(({ place, text }) => [placeJson(place), text])).toEqual(
     [

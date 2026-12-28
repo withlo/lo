@@ -1980,7 +1980,9 @@ describe('a box on a code block', () => {
       box.saveNow();
       const on = start === START ? NUMBERED : undefined;
       expect(asked('comments.draft').at(-1)).toMatchObject({ place, on });
-      shut(drawn[0]!, true);
+      // With its text kept, the next `c` on the line would open it.
+      drawn[0]!.composer.replace(0, 'Why?'.length, '');
+      shut(drawn[0]!, false);
     }
   });
 
