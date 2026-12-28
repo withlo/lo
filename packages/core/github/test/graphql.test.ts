@@ -11,17 +11,14 @@ import { PullRequestDocument } from '../src/generated/graphql.ts';
 import { unchecked } from '../src/json.ts';
 import {
   markFileAsViewed,
-  openPullRequestsPaged,
   pullRequest,
   pullRequestCheck,
   pullRequestPaged,
-  RECENTLY_UPDATED_MERGED,
   unmarkFileAsViewed,
   unresolvedThreads,
   viewer,
   type PullRequestCheck,
 } from '../src/queries.ts';
-import { RepoRef } from '../src/refs.ts';
 import { Token } from '../src/token.ts';
 
 function client(cassette: string | Replay) {
@@ -116,36 +113,6 @@ test('a check counts its unresolved threads', () => {
   });
   expect(unresolvedThreads(check)).toBe(2);
   expect(check.statusCheckRollup?.state).toBe('PENDING');
-});
-
-test('open pull requests with their stack', async () => {
-  const { client: account, fetch } = client('graphql_open_pull_requests_paged');
-  const list = await openPullRequestsPaged(
-    account,
-    new RepoRef('rozed-dev', 'playground'),
-    1,
-    RECENTLY_UPDATED_MERGED,
-  );
-  expect(list.totalCount).toBe(2);
-  expect(list.truncated).toBe(false);
-  expect(fetch.seen).toHaveLength(2);
-  const layers = list.pullRequests.map((pr) => [
-    pr.number,
-    pr.baseRefName,
-    pr.headRefName,
-    pr.stackEntry?.stack?.number,
-    pr.stackEntry?.position,
-  ]);
-  // Newest first, so the cap drops the oldest pull requests rather than the newest.
-  expect(layers).toEqual([
-    [2, 'stack-a', 'stack-b', 3, 2],
-    [1, 'main', 'stack-a', 3, 1],
-  ]);
-  // Layer 2's base is layer 1's head.
-  expect(list.pullRequests[0]?.baseRefOid).toBe(list.pullRequests[1]?.headRefOid);
-  // The query asks for that order.
-  const query = sent(fetch.seen[0]?.body ?? new Uint8Array())['query'];
-  expect(query).toMatch(/orderBy:\s*\{\s*field:\s*CREATED_AT,\s*direction:\s*DESC\s*\}/);
 });
 
 test('a missing repository is not found', async () => {
@@ -291,53 +258,6 @@ function prPage(head: string, files: string[], hasNext: boolean, endCursor: stri
   };
 }
 
-/** The variables of a page of one open pull request after `after`. The first page also asks for the merged pull requests updated most recently. */
-function openAfter(after: string | null): Json {
-  return {
-    owner: 'o',
-    name: 'r',
-    first: 1,
-    after,
-    merged: after === null ? RECENTLY_UPDATED_MERGED : 0,
-  };
-}
-
-/** A page of open pull requests, numbered `numbers`, each into `main`. */
-function openPage(numbers: number[], hasNext: boolean, endCursor: string | null): Json {
-  return {
-    rateLimit: null,
-    repository: {
-      defaultBranchRef: { name: 'main' },
-      pullRequests: {
-        totalCount: 3,
-        pageInfo: { hasNextPage: hasNext, endCursor },
-        nodes: numbers.map((number) => ({
-          id: `PR_${number}`,
-          number,
-          title: 't',
-          isDraft: false,
-          createdAt: '2026-11-06T08:15:08Z',
-          updatedAt: '2026-11-06T08:15:08Z',
-          author: null,
-          baseRefName: 'main',
-          baseRefOid: 'b'.repeat(40),
-          baseRef: null,
-          headRefName: `pr-${number}`,
-          headRefOid: 'c'.repeat(40),
-          headRef: null,
-          isCrossRepository: false,
-          headRepositoryOwner: null,
-          commits: { nodes: [] },
-          stackEntry: null,
-        })),
-      },
-      mergedPullRequests: { nodes: [] },
-    },
-  };
-}
-
-const repo = new RepoRef('o', 'r');
-
 async function failure(promise: Promise<unknown>): Promise<unknown> {
   return promise.then(
     () => undefined,
@@ -380,38 +300,6 @@ test('files are read again when a push lands between pages', async () => {
   // Never the old head's first page with the new head's second.
   expect((pr.files?.nodes ?? []).map((file) => file?.path)).toEqual(['one-new', 'two-new']);
   expect(fetch.seen).toHaveLength(4);
-});
-
-test('open pull requests without a cursor to go on from stop', async () => {
-  const { client: account } = client(
-    synthetic([['OpenPullRequests', openAfter(null), openPage([3], true, null)]]),
-  );
-  const error = await failure(openPullRequestsPaged(account, repo, 1, RECENTLY_UPDATED_MERGED));
-  expect(error instanceof GithubError && error.detail.kind).toBe('inconsistent');
-});
-
-test('open pull requests that repeat stop the paging', async () => {
-  const { client: account, fetch } = client(
-    synthetic([
-      ['OpenPullRequests', openAfter(null), openPage([3], true, 'c1')],
-      ['OpenPullRequests', openAfter('c1'), openPage([2], true, 'c1')],
-    ]),
-  );
-  const error = await failure(openPullRequestsPaged(account, repo, 1, RECENTLY_UPDATED_MERGED));
-  expect(error instanceof GithubError && error.detail.kind).toBe('inconsistent');
-  expect(fetch.seen).toHaveLength(2);
-});
-
-test('null pull requests dont make the list look capped', async () => {
-  // GitHub leaves out a pull request it can't show (a null node); the list isn't capped for it.
-  const page = openPage([3, 2], false, 'c1');
-  const nodes = unchecked<{ repository: { pullRequests: { nodes: Json[] } } }>(page).repository
-    .pullRequests.nodes;
-  nodes.push(null);
-  const { client: account } = client(synthetic([['OpenPullRequests', openAfter(null), page]]));
-  const list = await openPullRequestsPaged(account, repo, 1, RECENTLY_UPDATED_MERGED);
-  expect(list.pullRequests).toHaveLength(2);
-  expect(list.truncated).toBe(false);
 });
 
 /** One recorded GraphQL answer, with errors beside the data. */

@@ -77,6 +77,7 @@ import { registry } from '../../../window/commands/registry.ts';
 import { explain, offlineLabel } from '../../../window/explain.ts';
 import { inputsSoFar } from '../../../window/inputs.ts';
 import { savesIn } from '../../../window/saving.ts';
+import { ACCOUNT_CHANGED } from '../../accounts/contract.ts';
 import {
   diffOnScreen,
   diffStateOf,
@@ -480,7 +481,7 @@ function stillThere({ handed }: Box): boolean {
  */
 function inSight(box: Box): boolean {
   const { view, composer } = box;
-  if (box.closedOn || activeTab()?.id !== view) return false;
+  if (isGone(box) || activeTab()?.id !== view) return false;
   if (inTimeline(box.state.place) && box.drawnIn !== 'block') {
     if (!insteadShown(view)) return false;
     if (box.state.place.kind !== 'conversation') return true;
@@ -3580,9 +3581,9 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
         }
         break;
       case 'lost':
-        // Main looks whether it posted, and says so to its view. Once that's closed, the box says
-        // it isn't known, and its draft, opened again, says what main found.
-        if (box.closedOn) box.set({ sending: 'unknown' });
+        // Main looks whether it posted, and says so to its view. Once that's closed, or acts as
+        // another account, the box says it isn't known, and its draft, back, says what main found.
+        if (isGone(box)) box.set({ sending: 'unknown' });
         break;
       default:
         outcome satisfies never;
@@ -3603,13 +3604,17 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
  * reader doesn't see the box: they've gone on to other lines, another view or another tab, or it
  * closed. Its button shows the box where it was written, opened again if it closed, the draft in it,
  * the note saying the rest. From another tab it names the pull request, and one whose tab closed
- * meanwhile opens that again too.
+ * meanwhile opens that again too. One left with the account its view had is a draft of that account,
+ * which the switch's own toast counts, with the way back: this one names the pull request, and has
+ * no button.
  */
 function toastAway(box: Box, note: BoxNote): void {
   const { place } = box.state;
   const { closedOn } = box;
+  const left = switchedAway.has(box);
   const title = note.title ?? couldnt(place.kind === 'edit' ? 'edit' : 'comment');
-  const elsewhere = closedOn ?? (activeTab()?.id === box.view ? undefined : pullIn(box.view));
+  const here = !left && activeTab()?.id === box.view;
+  const elsewhere = closedOn ?? (here ? undefined : pullIn(box.view));
   const label = closedOn ? OPEN_DRAFT : inTimeline(place) ? SHOW_COMMENT : SHOW_THREAD;
   const said = elsewhere ? `${title} on #${elsewhere.number}` : title;
   const open = () => {
@@ -3617,7 +3622,7 @@ function toastAway(box: Box, note: BoxNote): void {
     showDraft(box);
   };
   notify(said, note.text, {
-    action: { label, onClick: open },
+    action: left ? undefined : { label, onClick: open },
     details: note.details,
     // A comment nobody knows went is a wait, as its box's note says it: one that didn't, a failure.
     tone: note.tone === 'danger' ? 'danger' : 'warning',
@@ -4389,11 +4394,14 @@ export function draftsIn(view: string): number {
  * draft of the account that wrote it, which brings it back as the view acts as it again, with what
  * was sent on the pull request itself that its timeline doesn't show yet. What main refuses to save
  * is kept here meanwhile, as that account's ({@link keepUnsaved}). A draft that account discarded
- * doesn't come back as the other's.
+ * doesn't come back as the other's. Of one that was sent, a toast says it didn't go, where main
+ * hasn't been asked to send it yet, as while it waits for a file, or that it isn't confirmed, where
+ * Lo is still looking for it.
  */
 export function leaveBoxes(view: string): void {
   const own = views.get(view);
-  for (const box of own?.values() ?? []) {
+  const boxes = [...(own?.values() ?? [])];
+  for (const box of boxes) {
     switchedAway.add(box);
     box.saveNow();
     leaveUploads(box);
@@ -4411,6 +4419,13 @@ export function leaveBoxes(view: string): void {
   if (discarded?.view === view) setDiscarded(undefined);
   aheadOfRows.set(view, false);
   replyingChanged(view);
+  for (const box of boxes) {
+    if (handing.has(box)) {
+      toastAway(box, { key: 'switched', tone: 'danger', text: ACCOUNT_CHANGED });
+    } else if (box.state.sending === 'checking') {
+      box.set({ sending: 'unknown' });
+    }
+  }
 }
 
 /** View `view` was switched to another account: what main sent of its drafts already comes. */
