@@ -1268,24 +1268,26 @@ export class Aligner {
     if (remembered) return true;
     const measured: RowHeights[] = [];
     const tops = { old: 0, new: 0 };
-    // Where each row with lines on a side starts there: a row ends where the next one starts.
-    const starts = { old: [] as (number | undefined)[], new: [] as (number | undefined)[] };
+    // The block each row with lines on a side starts with there: a row ends where the next starts.
+    // Each is looked up once, since a long added file is a row for each line, all lined up at once.
+    const blocks = { old: [] as (BlockInfo | undefined)[], new: [] as (BlockInfo | undefined)[] };
     for (const side of ['old', 'new'] as const) {
       const view = this.#views[side];
       for (const ref of refs) {
         const { first } = lines(ref, side);
-        starts[side].push(
-          first === -1 ? undefined : view.lineBlockAt(view.state.doc.line(first).from).top,
+        blocks[side].push(
+          first === -1 ? undefined : view.lineBlockAt(view.state.doc.line(first).from),
         );
       }
     }
+    const ends = { old: nextTops(blocks.old), new: nextTops(blocks.new) };
     refs.forEach((ref, index) => {
       const heights: RowHeights = {};
       for (const side of ['old', 'new'] as const) {
         const { first, last } = lines(ref, side);
-        if (first === -1) continue;
-        const next = starts[side].slice(index + 1).find((start) => start !== undefined);
-        const { top, ...rest } = this.#heights(side, first, last, next);
+        const block = blocks[side][index];
+        if (!block) continue;
+        const { top, ...rest } = this.#heights(side, { first, last, block }, ends[side][index]);
         heights[side] = rest;
         // Where it's drawn, which is what has to line up.
         if (index === 0)
@@ -1406,37 +1408,36 @@ export class Aligner {
 
   /**
    * A row's heights on one side without its spacers, from CodeMirror's height map: what's drawn
-   * above its lines, and its lines with what's drawn below them, and where its first line's block
-   * starts. The row ends at `end`, where the next row starts, if one does: the heights CodeMirror
-   * gives lines it hasn't drawn, one by one, add up to a little more than the space it gives them
-   * all, so the rows' heights are taken from where they start, not from their lines'.
+   * above its lines, and its lines with what's drawn below them, and where its first line's
+   * `block` starts. The row ends at `end`, where the next row starts, if one does: the heights
+   * CodeMirror gives lines it hasn't drawn, one by one, add up to a little more than the space it
+   * gives them all, so the rows' heights are taken from where they start, not from their lines'.
    */
   #heights(
     side: Side,
-    first: number,
-    last: number,
+    row: { readonly first: number; readonly last: number; readonly block: BlockInfo },
     end: number | undefined,
   ): SideHeights & { top: number } {
     const view = this.#views[side];
     const doc = view.state.doc;
-    let top: number | undefined;
-    let bottom = 0;
+    const { top } = row.block;
+    let { block } = row;
     let above = 0;
     let spacers = 0;
     let started = false;
-    for (let line = first; line <= last;) {
-      const block = view.lineBlockAt(doc.line(line).from);
-      top ??= block.top;
-      bottom = block.bottom;
+    for (let line = row.first; ;) {
       const parts = Array.isArray(block.type) ? block.type : [block];
       for (const part of parts) {
         if (part.widget instanceof SpacerWidget) spacers += part.height;
         else if (!started && part.type === BlockType.WidgetBefore) above += part.height;
         else started = true;
       }
+      if (line === row.last) break;
       line = doc.lineAt(block.to).number + 1;
+      if (line > row.last) break;
+      block = view.lineBlockAt(doc.line(line).from);
     }
-    return { top: top!, above, body: (end ?? bottom) - top! - above - spacers };
+    return { top, above, body: (end ?? block.bottom) - top - above - spacers };
   }
 
   /** How many spacers each editor holds, drawn or not, for the measurements. */
@@ -1825,6 +1826,13 @@ function overlaps(first: number, last: number, range: { first: number; last: num
 /** Whether lines `first` to `last` all lie in `range`, or there are none (`first` is -1). */
 function within(first: number, last: number, range: { first: number; last: number }): boolean {
   return first === -1 || (first >= range.first && last <= range.last);
+}
+
+/** For each row's block on a side, where the next row with lines there starts, if one does. */
+function nextTops(blocks: readonly (BlockInfo | undefined)[]): (number | undefined)[] {
+  const tops: (number | undefined)[] = blocks.map(() => undefined);
+  for (let row = blocks.length - 1; row > 0; row--) tops[row - 1] = blocks[row]?.top ?? tops[row];
+  return tops;
 }
 
 /** Heights to a hundredth of a pixel, past which they're noise. */

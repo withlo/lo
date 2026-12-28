@@ -31,7 +31,9 @@ export class Layout {
     files.forEach((file, index) => {
       for (const side of ['old', 'new'] as const) {
         // The header's line holds the path, so the block that replaces it covers some text.
-        parts[side].push(file.path || '/', ...file[side]);
+        parts[side].push(file.path || '/');
+        // One by one: a file can have more lines than a call takes arguments.
+        for (const line of file[side]) parts[side].push(line);
         this.#counts[side][index] = file[side].length;
       }
     });
