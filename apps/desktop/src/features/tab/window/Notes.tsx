@@ -134,7 +134,7 @@ export function run(id: string, action: BannerDo): Promise<boolean> {
         else registry().run('accounts.addAccount', NO_TARGET);
         return Promise.resolve();
       case 'close':
-        return main().close({ id });
+        return main().close({ ids: [id] });
       case 'link':
         return main().openExternal({ url: action.url });
       case 'clearCache':
