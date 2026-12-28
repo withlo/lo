@@ -1917,6 +1917,17 @@ test('a write github took answers as done though what hears of it throws', async
   expect(t.logs).toContain('following what changed: Error: no such view');
 });
 
+test('a write github took answers as done though who sent it throws on hearing so', async () => {
+  const { t } = await reviewing(
+    'sender_throws',
+    [withReplyAnswered(at(recorded(), 1))],
+    reviewThreads(1),
+  );
+  expect(await t.finish(t.poller.sendReview(pr(1), REPLY, { made: noView }))).toMatchObject({
+    comment: 'PRRC_9',
+  });
+});
+
 test.for<[string, number, string, boolean]>([
   ['is gone with its last comment', 0, '', false],
   ['stays with another comment', 1, '', true],

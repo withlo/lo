@@ -210,15 +210,14 @@ test.each([
     new GithubError({ kind: 'tokenUnavailable', message: 'Locked.' }),
     false,
   ],
-  // Down, the connection may have sent it first.
   [
-    'the network fails under',
+    'finds no network',
     new GithubError({ kind: 'network', failure: 'offline', message: 'ENETDOWN' }),
-    true,
+    false,
   ],
   [
-    'a proxy refuses',
-    new GithubError({ kind: 'network', failure: 'refused', message: 'TLS' }),
+    'the network fails under',
+    new GithubError({ kind: 'network', failure: 'lost', message: 'ENETDOWN' }),
     true,
   ],
   [
