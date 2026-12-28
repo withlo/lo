@@ -7,7 +7,7 @@
  * each is a link.
  *
  * Links have no address on the page, so each says where it goes in the document's tooltip
- * (`LinkTip.tsx`), unless its words are that address. Following one hands its target to the document,
+ * (`Tips.tsx`), unless its words are that address. Following one hands its target to the document,
  * which opens an `https://` page through main or has a plain `http://` one's address copied, as
  * `links.ts` decides; moves to an anchor in itself; or gives an extension's target (an overview's code
  * or term) to whoever shows it. An anchor's name never becomes an id: the document's `Anchors` give
@@ -17,10 +17,8 @@
 import {
   createContext,
   Fragment,
-  useCallback,
   useContext,
   useState,
-  type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -61,15 +59,14 @@ import type {
 } from '@lo/markdown';
 import { imageSize } from '@lo/markdown';
 
-import { movedByKey } from '../commands/focus.ts';
 import type { CopySaid } from '../CopyButton.tsx';
-import { UNFOCUSABLE } from '../focus.ts';
 import { withoutBidi } from '../controls.ts';
 import { Icon } from '../Icon.tsx';
 import type { IconName } from '../icons.ts';
+import { Link } from '../Link.tsx';
+import { TipsProvider } from '../Tips.tsx';
 import type { NodeKeys } from './keys.ts';
 import { goingTo, linkTip } from './links.ts';
-import { LinkTipProvider, useLinkTips } from './LinkTip.tsx';
 import { inDark, NoPicture, Picture, type ImageSizes } from './Picture.tsx';
 import type { Anchors } from './scope.ts';
 import { Video } from './Video.tsx';
@@ -172,7 +169,7 @@ export function MarkdownProvider<X extends Extension>({
 }) {
   return (
     <RenderingContext value={rendering}>
-      <LinkTipProvider>{children}</LinkTipProvider>
+      <TipsProvider>{children}</TipsProvider>
     </RenderingContext>
   );
 }
@@ -902,10 +899,6 @@ function drawLink<X extends Extension>(
   );
 }
 
-function modified(event: KeyboardEvent): boolean {
-  return event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
-}
-
 export interface FollowLinkProps<X extends Extension> {
   target: Followed<X>;
   children: ReactNode;
@@ -917,54 +910,10 @@ export interface FollowLinkProps<X extends Extension> {
 }
 
 /**
- * A link with no address: a click or `⏎` hands its target to the document. With no `href`, the
- * page itself can't navigate, open a window or drag the address anywhere. Where the document's
- * links take no focus, as in a term's card, it's out of the tab order, and a click on it leaves
- * focus where it was.
+ * A `Link` whose target goes to the document, as a click or `⏎` follows it. Where the document's
+ * links take no focus, as in a term's card, nor does it.
  */
-export function FollowLink<X extends Extension>({
-  target,
-  children,
-  label,
-  tip,
-  className,
-}: FollowLinkProps<X>) {
+export function FollowLink<X extends Extension>({ target, ...link }: FollowLinkProps<X>) {
   const r = useRendering<X>();
-  const tips = useLinkTips();
-  const ref = useCallback(
-    (link: HTMLElement | null) => (link ? () => tips.gone(link) : undefined),
-    [tips],
-  );
-  const tipped = tip !== undefined && {
-    ref,
-    'aria-description': tip,
-    onMouseEnter: (event: MouseEvent<HTMLElement>) => tips.rest(event.currentTarget, tip, event),
-    onMouseLeave: (event: MouseEvent<HTMLElement>) => tips.leave(event.currentTarget),
-    onFocus: (event: FocusEvent<HTMLElement>) => {
-      if (movedByKey()) tips.focus(event.currentTarget, tip);
-    },
-    onBlur: (event: FocusEvent<HTMLElement>) => tips.leave(event.currentTarget),
-  };
-  return (
-    <a
-      role="link"
-      {...(r.focusable === false ? UNFOCUSABLE : { tabIndex: 0 })}
-      {...tipped}
-      aria-label={label}
-      className={className}
-      onClick={(event) => {
-        event.preventDefault();
-        const { currentTarget: link } = event;
-        tips.press(link, r.follow(target, link), event);
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== 'Enter' || modified(event)) return;
-        event.preventDefault();
-        const { currentTarget: link } = event;
-        tips.press(link, r.follow(target, link));
-      }}
-    >
-      {children}
-    </a>
-  );
+  return <Link {...link} focusable={r.focusable} onFollow={(from) => r.follow(target, from)} />;
 }

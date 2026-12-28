@@ -665,6 +665,7 @@ What an action did.
 | Retrying in 20 s      | A countdown, which says what it’s waiting for.                                                          |
 | about 5 min           | An estimate. Never `~`. Outside a column that names it, it says what it’s of: “merges in about 12 min”. |
 | 14:05                 | A time of day, in the system’s own format.                                                              |
+| Nov 12, 2026, 14:05   | The day and time, in the system’s own format, in the tooltip of “2 h ago”. “edited” has “Edited” first. |
 
 Never milliseconds. Never “a moment”, “a while” or “soon”.
 

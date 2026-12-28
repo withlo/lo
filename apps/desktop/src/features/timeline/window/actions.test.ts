@@ -65,7 +65,7 @@ const TWICE: Extract<Row, { kind: 'forcePush' }> = {
   kind: 'forcePush',
   key: 'c1',
   also: ['c2'],
-  actor: 'ravi-k',
+  actor: { login: 'ravi-k', type: 'User' },
   branch: 'head',
   pushes: [forced('a'), forced('b')],
   commits: [],

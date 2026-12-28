@@ -11,6 +11,8 @@ import { MoreButton } from './MoreButton.tsx';
 import { Spinner } from './Spinner.tsx';
 import { Tag, type TagTone } from './Tag.tsx';
 import { announceSlot, EDIT_SLOT } from './edits.ts';
+import { Time } from './Time.tsx';
+import { TipsProvider } from './Tips.tsx';
 import { Tooltip } from './Tooltip.tsx';
 
 /** One comment of a thread, as its card shows it. */
@@ -19,10 +21,14 @@ export interface ThreadComment {
   id: string;
   /** Who wrote it, by login. */
   author: string;
+  /** A bot wrote it. */
+  bot?: boolean | undefined;
   /** The address of their picture. */
   image?: string | undefined;
   /** How long ago, as the card says it: "2 d ago". */
   when: string;
+  /** When, in ISO 8601, which its time's tooltip says. */
+  at: string;
   /**
    * It's yours: it says so, and has its own `⋯`, whose menu edits or deletes it, where the thread
    * has a menu. No one else's does.
@@ -382,8 +388,8 @@ function Face({ icon, children }: { icon: IconName; children: string }) {
 
 /**
  * What a comment's head gives up, in order, as its card narrows, so it stays one line with its
- * name whole for as long as it can: the "Author" tag, the words of a delete at work, which keeps
- * its spinner, and the time. Only then is the name cut short.
+ * name whole for as long as it can: the "Bot" and "Author" tags, the words of a delete at work,
+ * which keeps its spinner, and the time. Only then is the name cut short.
  */
 const HEAD_STEPS = ['tag', 'labels', 'time'];
 
@@ -392,12 +398,14 @@ function Head({ children }: { children: ReactNode }) {
   const head = useRef<HTMLDivElement | null>(null);
   useGiveUp(head, HEAD_STEPS);
   return (
-    <div
-      ref={head}
-      className="give-up flex min-h-24 items-center gap-8 whitespace-nowrap text-fg-muted text-small"
-    >
-      {children}
-    </div>
+    <TipsProvider>
+      <div
+        ref={head}
+        className="give-up flex min-h-24 items-center gap-8 whitespace-nowrap text-fg-muted text-small"
+      >
+        {children}
+      </div>
+    </TipsProvider>
   );
 }
 
@@ -712,8 +720,13 @@ export function Thread({
                     {comment.author}
                     {comment.mine && <span className="font-normal text-fg-muted"> (you)</span>}
                   </span>
+                  {comment.bot && (
+                    <span data-gives="tag" className="inline-flex flex-none">
+                      <Tag>Bot</Tag>
+                    </span>
+                  )}
                   <span data-gives="time" className="lo-num flex-none">
-                    {comment.when}
+                    <Time at={comment.at}>{comment.when}</Time>
                   </span>
                   {comment.byAuthor && (
                     <span data-gives="tag" className="inline-flex flex-none">

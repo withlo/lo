@@ -15,6 +15,7 @@ import { WholePath } from '../../src/WholePath.tsx';
 /** What a new thread is on, as its head row says it where it's more than one line. */
 const LINES = 'Line 3, removed, to line 5';
 const SAID = 'This retries forever.';
+const AT = '2026-11-12T14:05:00Z';
 
 /** Says what changed since, as the spec asks, the way a local copy's answer would. */
 let say: (detail: string) => void = () => {};
@@ -67,7 +68,14 @@ function Scene() {
       <div id="landed" style={{ width: '480px' }}>
         <Thread
           comments={[
-            { id: 'c1', author: 'tess-okafor', when: 'just now', mine: true, body: <p>{SAID}</p> },
+            {
+              id: 'c1',
+              author: 'tess-okafor',
+              when: 'just now',
+              at: AT,
+              mine: true,
+              body: <p>{SAID}</p>,
+            },
           ]}
           resolved={false}
           open
@@ -83,7 +91,14 @@ function Scene() {
       <div id="landedone" style={{ width: '480px' }}>
         <Thread
           comments={[
-            { id: 'c1', author: 'tess-okafor', when: 'just now', mine: true, body: <p>{SAID}</p> },
+            {
+              id: 'c1',
+              author: 'tess-okafor',
+              when: 'just now',
+              at: AT,
+              mine: true,
+              body: <p>{SAID}</p>,
+            },
           ]}
           resolved={false}
           open
@@ -95,11 +110,12 @@ function Scene() {
       <div id="crowded" style={{ width: '480px' }}>
         <Thread
           comments={[
-            { id: 'c1', author: 'tess-okafor', when: '2 d ago', body: <p>{SAID}</p> },
+            { id: 'c1', author: 'tess-okafor', when: '2 d ago', at: AT, body: <p>{SAID}</p> },
             {
               id: 'c2',
               author: 'ravi-k',
               when: 'just now',
+              at: AT,
               mine: true,
               pending: true,
               body: <p>Yes.</p>,
@@ -127,7 +143,14 @@ function Scene() {
       <div id="landedpop" className="bg-bg-overlay" style={{ width: '480px' }}>
         <Thread
           comments={[
-            { id: 'c1', author: 'tess-okafor', when: 'just now', mine: true, body: <p>{SAID}</p> },
+            {
+              id: 'c1',
+              author: 'tess-okafor',
+              when: 'just now',
+              at: AT,
+              mine: true,
+              body: <p>{SAID}</p>,
+            },
           ]}
           resolved={false}
           open

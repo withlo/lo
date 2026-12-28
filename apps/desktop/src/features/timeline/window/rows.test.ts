@@ -5,6 +5,7 @@ import type { Item, Sidebar, Timeline } from '../contract.ts';
 import { reviewersOf, rowNamed, rowsOf, sentence, type Row, type RowsContext } from './rows.ts';
 
 const AT = '2026-11-06T12:00:00Z';
+const LATER = '2026-11-07T09:30:00Z';
 const REPOSITORY = 'rozed-dev/e2e';
 const head = (letter: string) => letter.repeat(40);
 const user = (login: string) => ({ login, type: 'User' });
@@ -252,7 +253,7 @@ describe('rowsOf', () => {
         kind: 'push',
         key: 'c0',
         also: ['c1'],
-        actor: 'ravi-k',
+        actor: user('ravi-k'),
         at: AT,
         commits: [
           { oid: head('a'), headline: 'Commit a' },
@@ -271,7 +272,7 @@ describe('rowsOf', () => {
         kind: 'push',
         key: 'c2',
         also: ['c3'],
-        actor: 'Mona',
+        actor: user('Mona'),
         at: AT,
         commits: [
           { oid: head('c'), headline: 'Commit c' },
@@ -286,6 +287,34 @@ describe('rowsOf', () => {
         oid: head('d'),
         revision: 2,
       },
+    ]);
+  });
+
+  it('names a bot one way, whoever names it, and says that it’s a bot', () => {
+    const renovate = { login: 'renovate', type: 'Bot' };
+    const rows = rowsAfter([
+      commit('a', { authorLogin: undefined, authorName: 'renovate[bot]' }),
+      { ...force('a', 'b'), event: { actor: renovate, at: AT } },
+      { kind: 'closed', event: { actor: renovate, at: AT } },
+    ]);
+    const [push, forced, closing] = rows;
+    expect(push).toMatchObject({ kind: 'push', actor: renovate });
+    expect(forced).toMatchObject({ kind: 'forcePush', actor: renovate });
+    const words = { kind: 'text', text: ' closed this' };
+    expect(closing).toMatchObject({
+      parts: [{ kind: 'name', name: 'renovate', bot: true }, words],
+    });
+  });
+
+  it('says when a post was last edited, if it was', () => {
+    const { description } = timeline([]);
+    const edited = timeline([review('a'), review('a', { lastEditedAt: LATER })], {
+      description: { ...description, lastEditedAt: LATER },
+    });
+    expect(rowsOf(edited, REPOSITORY, none)).toMatchObject([
+      { kind: 'description', at: AT, edited: LATER },
+      { kind: 'review', at: AT, edited: undefined },
+      { kind: 'review', at: AT, edited: LATER },
     ]);
   });
 
@@ -370,6 +399,7 @@ describe('rowsOf', () => {
             author: user('mona'),
             body: 'Thanks!',
             createdAt: AT,
+            lastEditedAt: LATER,
             url: 'https://github.com/rozed-dev/e2e/pull/23#issuecomment-1',
             hidden: 'outdated',
             viewerCanUpdate: true,
@@ -411,6 +441,8 @@ describe('rowsOf', () => {
       expect.objectContaining({
         kind: 'comment',
         id: 'IC_1',
+        at: AT,
+        edited: LATER,
         byAuthor: true,
         hidden: 'outdated',
         author: { login: 'mona', type: 'User' },
@@ -635,6 +667,28 @@ describe('the words of an event', () => {
     );
     const [row] = rowsAfter([mention('rozed-dev/other')]);
     expect(row).toMatchObject({ url: 'https://github.com/rozed-dev/other/issues/7' });
+  });
+
+  it('links a mention to where it was made, and a merge to its commit', () => {
+    const linksOf = (item: Item) =>
+      rowsAfter([item]).flatMap((row) =>
+        row.kind === 'event' ? row.parts.filter((part) => part.kind === 'link') : [],
+      );
+    expect(linksOf(mention('rozed-dev/other'))).toEqual([
+      {
+        kind: 'link',
+        url: 'https://github.com/rozed-dev/other/issues/7',
+        code: 'rozed-dev/other#7',
+        title: 'Cache misses',
+      },
+    ]);
+    expect(linksOf(merged(0))).toEqual([
+      {
+        kind: 'link',
+        url: `https://github.com/rozed-dev/e2e/commit/${head('f')}`,
+        code: 'fffffff',
+      },
+    ]);
   });
 
   it('says merges, the merge queue, closing and drafts, each in its tone', () => {

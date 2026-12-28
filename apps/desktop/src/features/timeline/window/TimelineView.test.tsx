@@ -57,6 +57,9 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
   runOf: () => undefined,
 }));
 
+/** What main was asked to open. */
+const opened: unknown[] = [];
+
 installBridge({
   'app.info': () => ({ nonce: 'n0' }),
   'comments.current': () => ({ threads: undefined, review: undefined, drafts: undefined }),
@@ -65,6 +68,10 @@ installBridge({
   'revisions.list': () => undefined,
   // GitHub hasn't answered.
   'timeline.show': () => new Promise(() => {}),
+  'open.open': (asked) => {
+    opened.push(asked);
+    return { kind: 'browser' };
+  },
 });
 
 function pull(): PullView {
@@ -232,4 +239,39 @@ test('force-pushes one after another are one event, which `za` expands and colla
     await expand.run(target);
   });
   expect(expand.labelled?.(target)).toBe('Expand event');
+});
+
+test('a mention and a commit are links, which main opens', async () => {
+  const host = await drawTimeline();
+  const event = { actor: { login: 'renovate', type: 'Bot' }, at: '2026-11-06T12:00:00Z' };
+  const url = 'https://github.com/rozed-dev/other/pull/7';
+  const source = { kind: 'pullRequest', repository: 'rozed-dev/other', number: 7 } as const;
+  act(() =>
+    takeTimeline(
+      read([
+        {
+          cursor: 'c0',
+          item: {
+            kind: 'crossReference',
+            event,
+            source: { ...source, title: 'Cache misses', url },
+            willClose: false,
+          },
+        },
+        { cursor: 'c1', item: { kind: 'merged', event, commit: HEAD, into: 'main' } },
+      ]),
+    ),
+  );
+  await settle();
+  const links = [...host.querySelectorAll<HTMLElement>('[role="option"] [role="link"]')];
+  expect(links.map((each) => each.textContent)).toEqual([
+    'rozed-dev/other#7 Cache misses',
+    HEAD.slice(0, 7),
+  ]);
+  expect(host.querySelector('[data-key="c1"]')?.textContent).toContain('renovate Bot merged');
+  for (const link of links) act(() => link.click());
+  expect(opened).toEqual([
+    { text: url },
+    { text: `https://github.com/rozed-dev/e2e/commit/${HEAD}` },
+  ]);
 });

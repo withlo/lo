@@ -1294,6 +1294,10 @@ changes shows as it comes.
 - **Reviews.** A review says which revision it was on. GitHub moves an approval to the commit that
   brings the branch up to date, and Lo still says the revision there was when it was given. One
   dismissed since says what it said, and that it was dismissed.
+- **When, who and where.** An event says how long ago it was, with its day and time in a tooltip, as
+  a comment in a thread does. A post edited since says so, and when in its tooltip. A bot's name has
+  a "Bot" tag beside it. A commit is a link to its page on GitHub, and what mentions the PR a link
+  to where it does, which opens in Lo when that's a PR.
 - **The comment box.** A comment box at the bottom, beside your avatar, comments on the PR itself.
   `c` puts focus in it, before the timeline is read too: the box opens at once, and the events come
   in above it. `⌘⏎` or its Send button posts it at once, since it joins no review. It's the same box
