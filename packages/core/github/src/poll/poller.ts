@@ -2927,10 +2927,12 @@ export class Poller {
     return forced.length > 0 || this.#running.size > 0 ? forced : due.slice(0, 1);
   }
 
-  /** How long until something may be due that isn't now: nothing when only a change can make it so. */
-  #untilDue(): number | undefined {
+  /**
+   * How long from `now` until something may be due that isn't then: nothing when only a change can
+   * make it so.
+   */
+  #untilDue(now: number): number | undefined {
     if (this.#signedOut) return undefined;
-    const now = this.#config.monotonic();
     const wall = this.#config.now();
     const rateLimit = this.#status.rateLimit;
     if (rateLimit.kind === 'paused') return Math.max(rateLimit.until - wall, 1);
@@ -2960,12 +2962,14 @@ export class Poller {
     while (!this.#stopped) {
       this.#refreshStatus();
       this.#settleRefreshes();
-      const [first] = this.#startable(this.#config.monotonic());
+      const now = this.#config.monotonic();
+      const [first] = this.#startable(now);
       if (first === undefined) {
         // Timers stop while the computer sleeps, and waits are worked out from the wall clock, so
-        // none is trusted for longer than `maxWait`.
+        // none is trusted for longer than `maxWait`. The wait is from the time that said nothing is
+        // due: by a later one, what came due in between would be waited for by nothing.
         const max = this.#config.maxWait;
-        await this.#sleep(Math.min(this.#untilDue() ?? max, max));
+        await this.#sleep(Math.min(this.#untilDue(now) ?? max, max));
         continue;
       }
       let client: GithubClient;
