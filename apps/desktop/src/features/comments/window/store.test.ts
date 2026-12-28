@@ -56,8 +56,10 @@ test('a tree asked for as it’s made is that one, and one asked for after is ma
   expect(texts()).toEqual(['Ship it.']);
   asked.trees[0]!.answer();
   await expect(both).resolves.toEqual([treeSaying('Ship it.'), treeSaying('Ship it.')]);
-  void treeOf('Ship it.', PULL);
+  const after = treeOf('Ship it.', PULL);
   expect(texts()).toEqual(['Ship it.', 'Ship it.']);
+  asked.trees[1]!.answer();
+  await after;
 });
 
 test('as typing pauses, the last of what’s typed has its tree made, one at a time', async () => {

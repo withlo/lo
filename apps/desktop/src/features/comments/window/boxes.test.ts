@@ -1548,6 +1548,22 @@ describe('drafts', () => {
       expect(shownIds()).toEqual([sentId(box.send!)]);
     });
 
+    test('what main said of it there, come after its answer, brings nothing back', async () => {
+      const { drawn, box } = await onOldFive('Why?');
+      mainHas();
+      let answer!: (outcome: SendOutcome) => void;
+      answers['comments.send'] = () => new Promise<SendOutcome>((done) => (answer = done));
+      const sent = send(box, 'review');
+      await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(1));
+      const there = [row(onOldLine(7), 'Why?', { sending: 'sending' })];
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: there, moved, moves: 3 });
+      answer({ kind: 'sent', pending: true, joined: false, thread: null, landedOn: null });
+      await sent;
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: there, moves: 3 });
+      expect([drawn.length, draftsIn(VIEW)]).toEqual([1, 0]);
+      expect(shownIds()).toEqual([sentId(box.send!)]);
+    });
+
     test('one open as the diff is taken down is there as it was in the one drawn anew, beside lines too', async () => {
       threadsShow.mode = 'beside';
       onTestFinished(() => {
@@ -2313,8 +2329,15 @@ describe('a box on a code block', () => {
     );
 
     test('main is asked once for each start, though it knows of a newer one by then', async () => {
-      const { now } = await drawnAgain(5, '', onOldLine(7), NEWER);
+      const { box, now } = await drawnAgain(5, '', onOldLine(7), NEWER);
       expect(now.drawn).toHaveLength(1);
+      expect(asked('comments.numbered')).toHaveLength(1);
+      // Its block is drawn again, from the same start.
+      const next = fakeBlock(HEAD, 'x0', LAYER);
+      takenDown(box, now.drawn[0]!.composer);
+      restoreBlock(next.writing);
+      await relined();
+      expect(next.drawn).toHaveLength(1);
       expect(asked('comments.numbered')).toHaveLength(1);
     });
 
@@ -3606,14 +3629,14 @@ describe('sending', () => {
     vi.useFakeTimers();
     const { drawn, box } = await opened();
     answers['comments.send'] = () => new Promise<SendOutcome>(() => {});
-    drawn[0]!.on.change('Ship it.');
+    drawn[0]!.on.change('Merge it.');
     await vi.advanceTimersByTimeAsync(100);
     // One asked for from here on never comes.
     trees.slow = true;
     void send(box, 'review');
     await vi.advanceTimersByTimeAsync(0);
     expect(box.laid).toBe(true);
-    expect(asked('comments.send')).toMatchObject([{ text: 'Ship it.' }]);
+    expect(asked('comments.send')).toMatchObject([{ text: 'Merge it.' }]);
   });
 
   test('a box whose tab closes as its comment’s tree is made sends nothing, its typing saved', async () => {
