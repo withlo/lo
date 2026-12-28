@@ -347,6 +347,35 @@ test('the etag of the state given last gets a 304 however it was recorded, until
   await expect(glance('"a"')).rejects.toThrow('has no response for');
 });
 
+test('no check run finishes that the last check given doesn’t count, where nothing else was recorded', async () => {
+  const head = 'a'.repeat(40);
+  const check = (finished: number) => {
+    const states = { SUCCESS: finished, FAILURE: 1, IN_PROGRESS: 2, QUEUED: 1 };
+    const checkRunCountsByState = Object.entries(states).map(([name, count]) => ({
+      state: name,
+      count,
+    }));
+    const checkCounts = { contexts: { checkRunCountsByState } };
+    return { repository: { pullRequest: { headRefOid: head, checkCounts } } };
+  };
+  const replay = new Replay('t', [
+    answered('PullRequestCheck', { number: 1 }, check(2)),
+    answered('PullRequestCheck', { number: 1 }, check(3)),
+  ]);
+  const fetch = replayFetch(replay);
+  const url = `https://api.github.com/repos/o/r/commits/${head}/check-runs?status=completed&per_page=1`;
+  await expect(new Replay('t', []).respond(new Request(url))).rejects.toThrow(
+    'has no response for',
+  );
+  await askerOf(replay)('PullRequestCheck', { number: 1 });
+  const [status, body, etag] = await get(fetch, url);
+  expect([status, JSON.parse(body)]).toEqual([200, { total_count: 3, check_runs: [] }]);
+  expect((await get(fetch, url, { 'If-None-Match': etag! }))[0]).toBe(304);
+  await askerOf(replay)('PullRequestCheck', { number: 1 });
+  const [again, more] = await get(fetch, url, { 'If-None-Match': etag! });
+  expect([again, JSON.parse(more)]).toEqual([200, { total_count: 4, check_runs: [] }]);
+});
+
 test('what a test says changed since the recording is given once, and hasn’t changed after', async () => {
   const pull = { updated_at: '2026-11-06T08:15:07Z', title: 'A title', comments: 1 };
   const url = 'https://api.github.com/graphql';
