@@ -20,6 +20,7 @@ import {
   type Version,
   type WholeText,
 } from '../contract.ts';
+import { lineNow, nearby, type Nearby, nearbyLines } from './carried.ts';
 import { diffJobs, main } from './main.ts';
 import { loaderOf } from './tabs.ts';
 
@@ -78,6 +79,7 @@ const keptLine = z.object({
   version: anyVersion,
   cursor: z.number().int().positive(),
   top: z.object({ line: z.number().int().positive(), offset: z.number() }),
+  near: z.object({ cursor: nearbyLines.optional(), top: nearbyLines.optional() }).optional(),
 });
 
 /** Where the reader was in a file shown whole. */
@@ -89,6 +91,31 @@ export interface WholePlace {
   readonly cursor: number;
   /** What was at the top of the screen. */
   readonly top: FileViewport;
+  /** What's around both lines, to find them by in a newer push's file (`carried.ts`). */
+  readonly near?:
+    { readonly cursor?: Nearby | undefined; readonly top?: Nearby | undefined } | undefined;
+}
+
+/** A place in a file's `lines`, by its cursor's line and what's at the top of the screen. */
+export function wholePlace(
+  { key, version }: Pick<WholePlace, 'key' | 'version'>,
+  lines: readonly string[],
+  { cursor, top }: Pick<WholePlace, 'cursor' | 'top'>,
+): WholePlace {
+  const near = { cursor: nearby(lines, cursor), top: nearby(lines, top.line) };
+  return { key, version, cursor, top, near };
+}
+
+/** Where `place` is in its file's `lines` as they are now, which a push may have changed since. */
+export function wholeNow(
+  { cursor, top, near }: WholePlace,
+  lines: readonly string[],
+): Pick<WholePlace, 'cursor' | 'top'> {
+  const now = (line: number, was: Nearby | undefined) => (was && lineNow(was, lines)) ?? line;
+  return {
+    cursor: now(cursor, near?.cursor),
+    top: { line: now(top.line, near?.top), offset: top.offset },
+  };
 }
 
 /** Where the reader was in each tab's whole file, to come back to. */
