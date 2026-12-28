@@ -211,7 +211,7 @@ describe('places', () => {
     expect([around, page]).toEqual([[], []]);
     expect(cursorAt(shown)).toMatchObject({ at: at(3) });
     expect(on.jumped).not.toHaveBeenCalled();
-    // A place revealed after it scrolls as the editor does.
+    // A place revealed after it moves the cursor.
     shown.reveal(onLine(1));
     expect(cursorAt(shown)).toMatchObject({ at: at(1) });
   });

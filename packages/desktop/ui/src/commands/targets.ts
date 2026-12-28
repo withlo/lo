@@ -23,6 +23,24 @@ export interface Span {
 }
 
 /**
+ * What of a key's target is out of sight, each asked of itself: the cursor's line may be scrolled off
+ * the screen with its thread's card still there, or be there with the card gone. A key never acts on
+ * what can't be seen. One on the file takes the file on screen; any other brings what it acts on
+ * back, and the next press acts.
+ */
+export interface Away {
+  /**
+   * The file on screen, by the line or header at the top of it, once the cursor's line is scrolled
+   * away: the one the tree marks.
+   */
+  readonly file?: LineTarget | HeaderTarget | undefined;
+  /** Brings the line, or the header, back in sight, while it's out of it. */
+  readonly line?: (() => void) | undefined;
+  /** Brings the thread back in sight, while none of it is. */
+  readonly thread?: (() => void) | undefined;
+}
+
+/**
  * A line, or the lines `v` selected, with the thread on it when there's one to act on, and the
  * comment box a key in one under it is in.
  */
@@ -38,6 +56,8 @@ export interface LineTarget {
   across?: readonly Span[];
   /** The thread `]t` landed on, or the only one on the cursor's line. */
   thread?: string;
+  /** The thread is a card of its own under the line, which collapses to one line, not a mark. */
+  card?: true;
   /**
    * A draft's mark is on the line, beside lines: its own, or the dot on the threads' mark there. A
    * line gives it as a draft only where it gives no thread.
@@ -55,6 +75,8 @@ export interface LineTarget {
    * the commands that comment take. `at` is the line and column clicked, for the rest.
    */
   selected?: Span;
+  /** From a key, what of it is out of sight. */
+  away?: Away;
 }
 
 /** A draft's mark beside lines, by the line it's on: what `⏎` there opens. */
@@ -91,6 +113,8 @@ export interface HeaderTarget {
   thread?: string;
   /** The comment box the key is in, by its caller's name for it. */
   box?: string;
+  /** From a key, what of it is out of sight: the header isn't while it's pinned for its file. */
+  away?: Away;
 }
 
 export interface ThreadTarget {
@@ -103,6 +127,8 @@ export interface ThreadTarget {
   collapsed?: boolean;
   /** The comment of it the keyboard's ring is on, as in a thread's popover: what `i` edits. */
   comment?: string;
+  /** From a key in its popover, it's out of sight. */
+  away?: Away;
 }
 
 /** A layer of a stack, by its pull request's number. */
@@ -273,16 +299,42 @@ export function fit<K extends TargetKind>(
  * one, or a line that gives one. A header names its file before anything on it. A term's row in a
  * glossary, with focus on its term, is on a row too, though it gives none: the commands that take a
  * row, as a queue's, never take a term's, but a key for what's on a row holds there, as `⏎`
- * expanding it does.
+ * expanding it does. On a `card`, it's on a line whose thread is one, until neither can be seen: a
+ * key for a card and for the file is then the file's on screen.
  */
-export function isOn(target: Target, kind: TargetKind): boolean {
+export function isOn(target: Target, kind: TargetKind | 'card'): boolean {
   if (target.kind === 'selection' && kind !== 'selection') {
     return isOn(target.on ?? NO_TARGET, kind);
   }
   if (kind === 'row' && target.kind === 'term' && target.row === true && target.onTerm === true) {
     return true;
   }
+  if (kind === 'card') {
+    if (target.kind !== 'line' || target.card !== true) return false;
+    return target.away?.line === undefined || target.away.thread === undefined;
+  }
   return target.kind === kind || (target.kind === 'line' && fit([kind], target) !== undefined);
+}
+
+/** What of `target` is out of sight, if any of it is. */
+export function awayOf(target: Target): Away | undefined {
+  return target.kind === 'line' || target.kind === 'header' || target.kind === 'thread'
+    ? target.away
+    : undefined;
+}
+
+/** What's at one line, or a header: out of sight as it is, but for a thread, which has its own card. */
+const AT_LINE: readonly TargetKind[] = ['line', 'header', 'thread', 'draft', 'note'];
+
+/**
+ * What brings back what a key acts on at `target`, by its `kind`, while that's out of sight: the
+ * thread there, or else the line or header itself. Nothing while it's in sight, or for what has no
+ * one place on screen, as a file.
+ */
+export function hiddenOf(target: Target, kind: TargetKind): (() => void) | undefined {
+  const away = awayOf(target);
+  if (kind === 'thread' && fit(['thread'], target)) return away?.thread;
+  return AT_LINE.includes(kind) ? away?.line : undefined;
 }
 
 function isOneOf<K extends TargetKind>(target: Target, kinds: readonly K[]): target is TargetOf<K> {
@@ -446,9 +498,12 @@ function plainPlace(at: Place): Place {
 const ONE_OF: readonly TargetKind[] = ['thread', 'draft', 'note'];
 
 /**
- * Whether one target can give both kinds `a` and `b`, so that keys for what each acts on meet. A
- * line gives a draft only where it gives no thread, and a note only where it gives neither.
+ * Whether one target can give both `a` and `b`, so that keys for what each acts on meet. A line
+ * gives a draft only where it gives no thread, and a note only where it gives neither. A card is a
+ * thread's.
  */
-export function together(a: TargetKind, b: TargetKind): boolean {
-  return a === b || !(ONE_OF.includes(a) && ONE_OF.includes(b));
+export function together(a: TargetKind | 'card', b: TargetKind | 'card'): boolean {
+  const one = a === 'card' ? 'thread' : a;
+  const other = b === 'card' ? 'thread' : b;
+  return one === other || !(ONE_OF.includes(one) && ONE_OF.includes(other));
 }
