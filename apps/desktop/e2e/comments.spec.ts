@@ -1381,15 +1381,23 @@ test('the threads panel lists the threads and shows one in the diff', async ({ p
     await panel(page).locator('[data-lo-scope="threads"]').focus();
   });
 
-  await test.step('opens a reply in the diff that shows the thread, once it does', async () => {
+  await test.step('opens a reply in the diff once it shows the thread, with what was typed since', async () => {
     // The diff on screen is r1's, which this one isn't in.
     await page.keyboard.press('k');
     await expect(focusedRow(page)).toContainText('Line 8');
     await page.keyboard.press('r');
+    // Keys of the list's among them: `x` resolves there, and `f` lists every thread.
+    await page.keyboard.type('fix x');
     const box = page.locator('[data-lo-middle-view="diff.view"] .lo-diffcomposer');
-    await expect(box.locator('.cm-content')).toBeFocused({ timeout: 20_000 });
+    const words = box.locator('.cm-content');
+    await expect(words).toBeFocused({ timeout: 20_000 });
+    await expect(words).toHaveText('fix x');
     await expect(box.locator('.lo-diffcomposer__head')).toContainText('Reply');
     expect(await cursor(page)).toBe('src/backoff.ts new 8');
+    await expect(filter(page, 'Unresolved 10')).toHaveAttribute('aria-selected', 'true');
+    // Emptied, so no draft is kept for the steps after.
+    await page.keyboard.press('ControlOrMeta+a');
+    await page.keyboard.press('Backspace');
     await page.keyboard.press('Escape');
     await expect(box).toHaveCount(0);
     await panel(page).locator('[data-lo-scope="threads"]').focus();

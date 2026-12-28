@@ -82,6 +82,11 @@ test('says a pending comment leaves your review, and a thread’s only comment t
   expect(dialog.textContent).toContain('The thread is deleted with it.');
 });
 
+test('says which comment goes, asked for on its thread’s row', () => {
+  const which = 'It’s your reply in mira-chen’s thread on backoff.ts, line 2.';
+  expect(render('Mine.', { which }).textContent).toContain(which);
+});
+
 /** The question, once it has focus, and what presses its Delete, by `⌘⏎` or with a click. */
 async function opened(how: 'key' | 'click'): Promise<() => Promise<void>> {
   asked.deleted = [];

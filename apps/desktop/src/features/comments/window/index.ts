@@ -297,7 +297,10 @@ function settled(view: string): boolean {
 function actOn(run: (tab: PullTab, target: ThreadKeyTarget) => unknown) {
   return (target: ThreadKeyTarget): void => {
     const tab = writable();
-    if (typeof tab !== 'string') void run(tab, target);
+    if (typeof tab === 'string') return;
+    // Where the keyboard came to a row by itself, as to the first, it's the reader's from here on.
+    if (target.kind === 'thread' && target.row) putKeyboard(tab.id, target.thread);
+    void run(tab, target);
   };
 }
 

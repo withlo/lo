@@ -12,6 +12,7 @@ import type * as Notices from '../../../window/commands/notices.tsx';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type * as Threads from './threads.ts';
 import type { ActRow, ReviewView, ThreadCommentRow, ThreadRow } from '../contract.ts';
+import type { Writing } from './fromrow.ts';
 import {
   actNote,
   closeAct,
@@ -42,8 +43,10 @@ const said = vi.hoisted(() => ({
   told: [] as string[],
   shown: [] as string[],
   inPanel: [] as string[],
-  /** What waits for the diff to show the thread asked for, if anything. */
-  waits: undefined as (() => void) | undefined,
+  /** What's asked for on a thread's row, which waits for the diff to show the thread. */
+  asked: undefined as Writing | undefined,
+  /** The words kept as drafts, of what was asked for and never opened. */
+  kept: [] as unknown[],
   resolves: 0,
   screen: 'v0' as string | undefined,
   resolve: (() => Promise.resolve({ kind: 'done' })) as () => Promise<unknown>,
@@ -98,9 +101,14 @@ vi.mock('./threads.ts', async (original) => ({
 }));
 vi.mock('./Said.tsx', () => ({ tell: (text: string) => said.told.push(text) }));
 vi.mock('./panel.ts', () => ({
-  showThread: (_tab: unknown, id: string, then?: () => void) => {
+  showThread: (_tab: unknown, id: string) => said.inPanel.push(id),
+  comparisonFor: ({ writtenOn }: ThreadRow) =>
+    writtenOn === null ? { why: 'Gone' } : { head: writtenOn, label: 'r1' },
+}));
+vi.mock('./fromrow.ts', () => ({
+  writeFromRow: (_tab: unknown, id: string, writing: Writing) => {
     said.inPanel.push(id);
-    said.waits = then;
+    said.asked = writing;
   },
 }));
 vi.mock('./main.ts', () => ({
@@ -122,6 +130,9 @@ vi.mock('./boxes.ts', () => ({
   commentOnBlock: (_tab: unknown, target: unknown, how: string) =>
     said.commented.push([target, `${how} on block`]),
   IN_DIFF: { kind: 'diff' },
+  keepWords: (_view: string, ...kept: unknown[]) => said.kept.push(kept),
+  openOnHeader: () => undefined,
+  placeBeside: ({ path, line }: ThreadRow, commit: string) => ({ path, line, commit }),
   dropStartedEdit: (_view: string, place: unknown, as: string) => {
     said.dropped.push(place);
     said.droppedAs.push(as);
@@ -259,7 +270,8 @@ beforeEach(() => {
     told: [],
     shown: [],
     inPanel: [],
-    waits: undefined,
+    asked: undefined,
+    kept: [],
     commented: [],
     resolves: 0,
     screen: VIEW,
@@ -597,11 +609,11 @@ describe('a reply or an edit asked for on a code block', () => {
   });
 });
 
-/** The diff shows the thread asked for, which what waits for it hears. */
-function diffShows(): void {
+/** The diff shows the thread asked for on its row: its box opens, if it's `still` asked for. */
+async function diffShows(still = true): Promise<void> {
   said.diffShown = true;
   said.placed = true;
-  said.waits?.();
+  await said.asked?.open(() => still);
 }
 
 describe('an act on a thread’s row, in the threads panel or the timeline', () => {
@@ -613,19 +625,47 @@ describe('an act on a thread’s row, in the threads panel or the timeline', () 
     reply(TAB, inList);
     expect(said.inPanel).toEqual(['T1']);
     expect(said.opened).toEqual([]);
-    diffShows();
+    await diffShows();
     expect(said.opened).toEqual([replyIn('diff', true)]);
     await edit(TAB, inList);
     expect(said.opened).toHaveLength(1);
-    diffShows();
-    await new Promise((done) => setTimeout(done, 0));
+    await diffShows();
     expect(said.opened).toEqual([replyIn('diff', true), editIn('diff', true)]);
     commentThere(TAB, inList, 'now');
-    diffShows();
+    await diffShows();
     expect(said.commented).toEqual([
       [{ kind: 'line', at: { file: 'a', side: 'new', line: 2 } }, 'now'],
     ]);
     expect(said.refused).toEqual([]);
+  });
+
+  test('keeps what was typed for a box that never opened, where it would have been', async () => {
+    const replied = { kind: 'reply', thread: 'T1' };
+    reply(TAB, inList);
+    said.asked?.keep('Yes.');
+    await edit(TAB, inList);
+    // Given up as main starts its draft, which goes, as nothing was typed.
+    await diffShows(false);
+    expect(said.opened).toEqual([]);
+    expect(said.dropped).toEqual([{ kind: 'edit', thread: 'T1', comment: 'C1' }]);
+    said.asked?.keep(' Or not?');
+    await new Promise((done) => setTimeout(done, 0));
+    commentThere(TAB, inList, 'now');
+    said.asked?.keep('And here.');
+    // On the commit it was written on, once that's one GitHub has.
+    mainHas(row({ writtenOn: 'c1' }));
+    commentThere(TAB, inList, 'now');
+    said.asked?.keep('And here.');
+    expect(said.kept).toEqual([
+      [replied, 'Yes.'],
+      [
+        { kind: 'edit', thread: 'T1', comment: 'C1' },
+        ' Or not?',
+        { text: 'Fixture C: Is doubling enough?' },
+      ],
+      [replied, 'And here.'],
+      [{ path: 'src/backoff.ts', line: 2, commit: 'c1' }, 'And here.', { how: 'now' }],
+    ]);
   });
 
   test('that can’t be made says why and goes nowhere', async () => {
@@ -637,10 +677,23 @@ describe('an act on a thread’s row, in the threads panel or the timeline', () 
     expect(said.inPanel).toEqual([]);
   });
 
-  test('asks about a delete where the reader is', () => {
-    remove(TAB, inList);
-    expect(deleteAsking()?.comment).toBe('C1');
+  test('asks about a delete where the reader is, of that thread, saying which comment goes', () => {
+    const theirs = comment({ id: 'C2', author: 'mira-chen', viewerCanDelete: false });
+    mainHas(row(), row({ id: 'T2', comments: [theirs, comment({ id: 'C3' })] }));
+    // The diff has its cursor on the first, whose card is on screen.
+    said.diffShown = true;
+    said.diffFocused = true;
+    said.placed = true;
+    remove(TAB, { ...inList, thread: 'T2' });
+    expect(deleteAsking()).toMatchObject({
+      thread: 'T2',
+      comment: 'C3',
+      which: 'It’s your reply in mira-chen’s thread on backoff.ts, line 2.',
+    });
     expect(said.inPanel).toEqual([]);
+    // Its card shows which it is.
+    remove(TAB, { kind: 'thread', thread: 'T2' });
+    expect(deleteAsking()?.which).toBeUndefined();
     setAsking(undefined);
   });
 });

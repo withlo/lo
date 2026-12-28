@@ -8,8 +8,9 @@
 // Asked for on a block while the diff isn't on screen and the block can't write it, it says to go to
 // the diff first, and opens nothing.
 // Each acts on a thread's row in a list too, the threads panel's or a line under a review in the
-// timeline. What's written there is written in the diff, which shows the thread first, as `⏎` on the
-// row does; what isn't leaves the reader where they are.
+// timeline: on that thread, whichever the diff is on. What's written there is written in the diff,
+// which shows the thread first, as `⏎` on the row does (`./fromrow.ts`); what isn't leaves the
+// reader where they are.
 // A change shows as done from the press, wherever its thread is drawn or counted (`./asked.ts`): its
 // card is resolved, or its comment gone, and nothing waits for GitHub's answer. It's the reader's
 // doing, so what it changes in the diff comes at once. One that was refused, didn't go, or may not
@@ -27,6 +28,7 @@ import { notices, notify, refuse, withdraw } from '../../../window/commands/noti
 import { inputsSoFar } from '../../../window/inputs.ts';
 import { diffOnScreen, goToThread, writingDiff } from '../../diff/window/shared.ts';
 import { writingBlockAsked } from '../../overview/window/shared.ts';
+import { revisionsOf } from '../../revisions/window/shared.ts';
 import { activeTab, namedIn, showTabOf, tabState, type PullTab } from '../../tab/window/shared.ts';
 import {
   type ActOutcome,
@@ -40,6 +42,7 @@ import {
 } from '../contract.ts';
 import { type Act, acting, showsDone, underWay } from './asked.ts';
 import {
+  type Box,
   canWrite,
   claimBriefly,
   comment as commentOn,
@@ -48,26 +51,28 @@ import {
   hasBox,
   homeInBlock,
   IN_DIFF,
+  keepWords,
   knowPull,
   loginOf,
   noDiff,
   offline,
   openAt,
   openInBlock,
+  openOnHeader,
+  placeBeside,
   takeBack,
   waitsForFile,
 } from './boxes.ts';
+import { writeFromRow } from './fromrow.ts';
+import { whichComment } from './list.ts';
 import { main } from './main.ts';
 import { commentNamed, isGoing, isSaving, threadNamed } from './outbox.ts';
-import { showThread } from './panel.ts';
+import { comparisonFor, showThread } from './panel.ts';
 import { threadOf } from './placing.ts';
 import { tell } from './Said.tsx';
 import { held, layActs, reviewSaid, rowsSaid, shownAt } from './threads.ts';
 import { wrotePull } from './written.ts';
-import { actReason, actText, AT_WORK, noReply, SIGN_IN, type Doing } from './writing.ts';
-
-/** Why a thread can't be acted on in the diff on screen. */
-const NOT_HERE = 'This thread isn’t in this diff';
+import { actReason, actText, AT_WORK, noReply, NOT_HERE, SIGN_IN, type Doing } from './writing.ts';
 
 /** The changes whose note the reader closed, by view: each by {@link noteKey}. */
 export const closedActs = tabState<ReadonlySet<string>>(() => new Set());
@@ -712,19 +717,14 @@ function isRow(target: ThreadKeyTarget): boolean {
   return target.kind === 'thread' && target.row === true;
 }
 
-/**
- * Runs `write`, which writes in thread `thread` of tab `tab`, which `target` names: at once where
- * it's drawn, and from its row in a list once the diff shows it, as `⏎` on the row has it do, unless
- * the reader does anything else first.
- */
-function whereDrawn(
-  tab: PullTab,
-  target: ThreadKeyTarget,
-  thread: string,
-  write: () => void,
-): void {
-  if (isRow(target)) showThread(tab, thread, write);
-  else write();
+/** Opens the box at `place` where `where` says, or says why it can't. */
+function openIn(tab: PullTab, where: Writer | string, place: DraftPlaceRow): Box | undefined {
+  if (typeof where === 'string') {
+    refuse(where);
+    return undefined;
+  }
+  knowPull(tab);
+  return where.open(place, '');
 }
 
 /** `r`: a reply box in the thread, right after its card, which opens first if it's collapsed. */
@@ -735,14 +735,16 @@ export function reply(tab: PullTab, target: ThreadKeyTarget): void {
     refuse(noReply(loginOf(tab.id)));
     return;
   }
-  whereDrawn(tab, target, row.id, () => {
-    const where = whereToWrite(tab.id, row.id, isRow(target));
-    if (typeof where === 'string') {
-      refuse(where);
-      return;
-    }
-    knowPull(tab);
-    where.open({ kind: 'reply', thread: row.id }, '');
+  const view = tab.id;
+  const place = { kind: 'reply', thread: row.id } as const;
+  if (!isRow(target)) {
+    openIn(tab, whereToWrite(view, row.id), place);
+    return;
+  }
+  writeFromRow(tab, row.id, {
+    name: 'Reply',
+    open: () => openIn(tab, inDiff(view, row.id, false), place),
+    keep: (words) => keepWords(view, place, words),
   });
 }
 
@@ -755,41 +757,55 @@ export function commentThere(tab: PullTab, target: ThreadTarget, how: Send): voi
   const row = found(tab, target, drawnFor);
   if (!row) return;
   const view = tab.id;
-  whereDrawn(tab, target, row.id, () => {
-    const block = blockAsked(view, row.id, isRow(target));
-    const home = block && homeInBlock(view, block, row.id);
-    if (block && home?.kind === 'block') {
-      const { side, to } = home.block.at;
-      const at = { file: block.block.file, side, line: to };
-      void commentOnBlock(tab, { kind: 'line', at }, how);
-      return;
-    }
-    const at = diffOnScreen(view) ? shownAt(view, row.id) : undefined;
-    if (at === undefined) refuse(NOT_HERE);
-    else if ('line' in at) void commentOn(tab, { kind: 'line', at }, how);
-    else void commentOn(tab, { kind: 'header', file: at.file, side: 'new' }, how);
-  });
+  if (isRow(target)) {
+    writeFromRow(tab, row.id, {
+      name: 'Comment',
+      open: () => commentBeside(tab, row.id, how),
+      keep(words) {
+        const on = comparisonFor(row, revisionsOf(view));
+        const commit = 'head' in on ? on.head : (row.writtenOn ?? row.currentOn);
+        // On no commit GitHub has, there's no line to comment on: they're a reply.
+        if (commit === null) keepWords(view, { kind: 'reply', thread: row.id }, words);
+        else keepWords(view, placeBeside(row, commit), words, { how });
+      },
+    });
+    return;
+  }
+  const block = blockAsked(view, row.id);
+  const home = block && homeInBlock(view, block, row.id);
+  if (block && home?.kind === 'block') {
+    const { side, to } = home.block.at;
+    const at = { file: block.block.file, side, line: to };
+    void commentOnBlock(tab, { kind: 'line', at }, how);
+    return;
+  }
+  void commentBeside(tab, row.id, how);
+}
+
+/** Opens a box for another comment on what thread `thread` is on in `tab`'s diff on screen. */
+async function commentBeside(tab: PullTab, thread: string, how: Send): Promise<Box | undefined> {
+  const at = diffOnScreen(tab.id) ? shownAt(tab.id, thread) : undefined;
+  if (at === undefined) {
+    refuse(NOT_HERE);
+    return undefined;
+  }
+  if ('line' in at) return commentOn(tab, { kind: 'line', at }, how);
+  return commentOn(tab, { kind: 'header', file: at.file, side: 'new' }, how);
 }
 
 /**
  * Where a reply's or an edit's box is written: `open` opens the box at `place` with `draft`, and
- * says whether it opened.
+ * hands it back if it opened.
  */
 interface Writer {
-  open(place: DraftPlaceRow, draft: string): boolean;
+  open(place: DraftPlaceRow, draft: string): Box | undefined;
 }
 
 /**
  * The code block of view `view`'s overview that something is asked of thread `thread` in, if it's
- * one. Asked for in the diff, as with the code beside, or on the thread's row in a list, `fromRow`,
- * it's the diff's, whatever a block has pinned.
+ * one. Asked for in the diff, as with the code beside, it's the diff's, whatever a block has pinned.
  */
-function blockAsked(
-  view: string,
-  thread: string,
-  fromRow: boolean,
-): ReturnType<typeof writingBlockAsked> {
-  if (fromRow) return undefined;
+function blockAsked(view: string, thread: string): ReturnType<typeof writingBlockAsked> {
   return writingBlockAsked(view, thread, writingDiff(view)?.hasFocus() ?? false);
 }
 
@@ -797,21 +813,21 @@ function blockAsked(
  * Where a reply's or an edit's box in thread `thread` of view `view` is written, or why nowhere:
  * asked for on an overview's code block that shows the thread, beside lines, in the block's
  * popover; otherwise, as where the block can't draw the box, in the diff on screen ({@link inDiff}).
- * Asked for on the thread's row in a list, `fromRow`, that's the diff.
  */
-function whereToWrite(view: string, thread: string, fromRow: boolean): Writer | string {
-  const block = blockAsked(view, thread, fromRow);
+function whereToWrite(view: string, thread: string): Writer | string {
+  const block = blockAsked(view, thread);
   const home = block && homeInBlock(view, block, thread);
   const diff = inDiff(view, thread, block !== undefined);
   if (!home) return diff;
   return {
     open(place, draft) {
-      if (openInBlock(view, home, place, draft, block)) return true;
+      const box = openInBlock(view, home, place, draft, block);
+      if (box) return box;
       // The block couldn't draw it, as on a line it holds out of sight, and nothing's open for it
       // there.
       if (typeof diff !== 'string') return diff.open(place, draft);
       refuse(diff);
-      return false;
+      return undefined;
     },
   };
 }
@@ -820,7 +836,8 @@ function whereToWrite(view: string, thread: string, fromRow: boolean): Writer | 
  * The diff on screen, as where a reply's or an edit's box in thread `thread` of view `view` is
  * written, where it shows the thread. Or why not: asked for on an overview's code block,
  * `fromBlock`, with the diff not on screen, to go to the diff first; otherwise, that the diff
- * doesn't have the thread. A diff drawn but hidden is none: its boxes are out of reach.
+ * doesn't have the thread. A diff drawn but hidden is none: its boxes are out of reach. Where the
+ * diff has the thread and draws none of its file's lines, its box goes under the file's header.
  */
 function inDiff(view: string, thread: string, fromBlock: boolean): Writer | string {
   const diff = diffOnScreen(view) ? writingDiff(view) : undefined;
@@ -829,7 +846,7 @@ function inDiff(view: string, thread: string, fromBlock: boolean): Writer | stri
   return {
     open(place, draft) {
       diff.openThread(thread, true);
-      return openAt(view, diff, IN_DIFF, place, 'review', draft) !== undefined;
+      return openAt(view, diff, IN_DIFF, place, 'review', draft) ?? openOnHeader(view, place);
     },
   };
 }
@@ -1072,13 +1089,18 @@ export async function edit(tab: PullTab, target: ThreadKeyTarget, comment?: stri
   const asked = editable(tab, target, comment);
   if (!asked) return;
   if (!isRow(target)) {
-    await editDrawn(tab, target, asked);
+    const inputs = inputsSoFar();
+    await openEdit(tab, target, asked, () => inputsSoFar() === inputs);
     return;
   }
-  showThread(tab, asked.row.id, () => {
-    // As it stands once the diff shows it, which can be a while.
-    const now = editable(tab, target, comment);
-    if (now) void editDrawn(tab, target, now);
+  writeFromRow(tab, asked.row.id, {
+    name: 'Edit comment',
+    async open(still) {
+      // As it stands once the diff shows it, which can be a while.
+      const now = editable(tab, target, asked.chosen.id);
+      return now && openEdit(tab, target, now, still);
+    },
+    keep: (words) => void keepEdit(tab, target, asked, words),
   });
 }
 
@@ -1099,52 +1121,91 @@ function editable(
   return chosen && { row, chosen };
 }
 
-/** Opens the box {@link edit} asks for, in the thread as it's drawn. */
-async function editDrawn(
+/** The place of the edit {@link edit} asks for. */
+function editPlace({ row, chosen }: Editable) {
+  return { kind: 'edit' as const, thread: row.id, comment: chosen.id };
+}
+
+/** Has main start a draft of the edit `asked` as account `as`, or says why it can't. Says whether. */
+async function startEdit(
   tab: PullTab,
   target: ThreadKeyTarget,
-  { row, chosen }: Editable,
-): Promise<void> {
+  asked: Editable,
+  as: string,
+): Promise<boolean> {
+  const { row, chosen } = asked;
   const view = tab.id;
-  if (takeBack(view, chosen.id)) return;
-  const asked = whereToWrite(view, row.id, isRow(target));
-  if (typeof asked === 'string') {
-    refuse(asked);
-    return;
+  unfailed(view, row.id);
+  try {
+    const outcome = await main().editing({
+      id: view,
+      as,
+      place: editPlace(asked),
+      base: chosen.body,
+    });
+    if (outcome.kind !== 'refused') return true;
+    refused(outcome.refusal, 'edit', as);
+  } catch (error) {
+    if (actsAsAnother(view, as)) failedBefore(COULDNT_EDIT, error);
+    else failed(view, row.id, COULDNT_EDIT, error, () => void edit(tab, target, chosen.id));
+  }
+  return false;
+}
+
+/**
+ * Opens the box {@link edit} asks for, in the thread as it's drawn, if it's `still` asked for once
+ * main has started its draft. Hands it back if it opened.
+ */
+async function openEdit(
+  tab: PullTab,
+  target: ThreadKeyTarget,
+  asked: Editable,
+  still: () => boolean,
+): Promise<Box | undefined> {
+  const { row, chosen } = asked;
+  const view = tab.id;
+  if (takeBack(view, chosen.id)) return undefined;
+  const whereNow = () => (isRow(target) ? inDiff(view, row.id, false) : whereToWrite(view, row.id));
+  const written = whereNow();
+  if (typeof written === 'string') {
+    refuse(written);
+    return undefined;
   }
   const as = loginOf(view);
   if (as === undefined) {
     refuse(SIGN_IN);
-    return;
+    return undefined;
   }
-  const place = { kind: 'edit' as const, thread: row.id, comment: chosen.id };
-  unfailed(view, row.id);
+  const place = editPlace(asked);
   // A draft of the edit kept from before stays, whatever comes; one main starts now goes if no box
   // opens for it.
   const started = !hasBox(view, place);
-  const inputs = inputsSoFar();
-  try {
-    const outcome = await main().editing({ id: view, as, place, base: chosen.body });
-    if (outcome.kind === 'refused') {
-      refused(outcome.refusal, 'edit', as);
-      return;
-    }
-  } catch (error) {
-    if (actsAsAnother(view, as)) failedBefore(COULDNT_EDIT, error);
-    else failed(view, row.id, COULDNT_EDIT, error, () => void edit(tab, target, chosen.id));
-    return;
-  }
+  if (!(await startEdit(tab, target, asked, as))) return undefined;
   // The reader moved on meanwhile, by a key, a click or the wheel, as to another tab, which may
   // have closed, or to another account, or where it's written went: nothing opens, what they typed
   // went where it went, and the draft main started goes, as an untouched edit's does as its box
   // closes.
-  const moved = inputsSoFar() !== inputs || activeTab()?.id !== view || actsAsAnother(view, as);
-  const where = moved ? undefined : whereToWrite(view, row.id, isRow(target));
+  const moved = !still() || activeTab()?.id !== view || actsAsAnother(view, as);
+  const where = moved ? undefined : whereNow();
   if (where !== undefined && typeof where !== 'string') {
     knowPull(tab);
-    if (where.open(place, chosen.body)) return;
+    const box = where.open(place, chosen.body);
+    if (box) return box;
   }
   if (started) dropStartedEdit(view, place, as);
+  return undefined;
+}
+
+/** Keeps `words`, typed for the edit `asked` whose box never opened, in a draft of it. */
+async function keepEdit(
+  tab: PullTab,
+  target: ThreadKeyTarget,
+  asked: Editable,
+  words: string,
+): Promise<void> {
+  const as = loginOf(tab.id);
+  if (as === undefined || !(await startEdit(tab, target, asked, as))) return;
+  keepWords(tab.id, editPlace(asked), words, { text: asked.chosen.body });
 }
 
 /** What the dialog that asks before a comment is deleted shows, while it's open. */
@@ -1160,6 +1221,8 @@ export interface DeleteAsking {
   readonly pending: boolean;
   /** It's its thread's only comment: the thread is deleted with it. */
   readonly onlyComment: boolean;
+  /** Which comment it is, asked for on its thread's row, which may show another's words. */
+  readonly which?: string | undefined;
 }
 
 let asking: DeleteAsking | undefined;
@@ -1215,6 +1278,7 @@ export function remove(tab: PullTab, target: ThreadKeyTarget, comment?: string):
     body: chosen.body,
     pending: facts.pending,
     onlyComment: facts.onlyComment,
+    which: isRow(target) ? whichComment(row, chosen.id, as) : undefined,
   });
 }
 

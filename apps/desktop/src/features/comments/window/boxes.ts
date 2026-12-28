@@ -2345,11 +2345,74 @@ export function openAt(
 }
 
 /**
+ * Opens the box at `place` in view `view`'s diff on screen, just asked for there with {@link openAt},
+ * where the diff doesn't draw its lines, or its thread's, as in a file too large to show: under the
+ * file's header, focused. Hands it back if it opened. An empty one that can't isn't left to open
+ * later.
+ */
+export function openOnHeader(view: string, place: DraftPlaceRow): Box | undefined {
+  const diff = writingDiff(view);
+  const box = draftAt(view, IN_DIFF, place);
+  if (!diff || !box?.open || box.composer) return undefined;
+  openInDiff(box, diff);
+  if (box.composer) return box;
+  if (!box.kept && !hasWords(box)) dropEmpty(box);
+  return undefined;
+}
+
+/** The place of another comment on what thread `row` is on, its lines or its file, at `commit`. */
+export function placeBeside(row: ThreadRow, commit: string): DraftPlaceRow {
+  const lines = threadLines(row);
+  return {
+    kind: 'thread',
+    commit: commit.toLowerCase(),
+    path: row.path,
+    lines: lines ? { start: lines.start ?? null, end: lines.end } : null,
+  };
+}
+
+/**
+ * Keeps `words`, typed for a box at `place` in view `view` that never opened, as its draft: after
+ * what the draft there says, or what a `fresh` one starts with. It opens in the diff if that has a
+ * place for it, unfocused, and until then counts among the kept drafts.
+ */
+export function keepWords(
+  view: string,
+  place: DraftPlaceRow,
+  words: string,
+  fresh: { readonly how?: Send; readonly text?: string } = {},
+): void {
+  let box = draftAt(view, IN_DIFF, place);
+  if (!box) {
+    const at = nextAt(view, place);
+    box = new Box(view, at, fresh.how ?? 'review', fresh.text ?? '');
+    if (at.kind === 'thread') box.numbered = numberingNow(view, at.commit);
+    boxesOf(view).set(box.key, box);
+    dropped.get(view)?.delete(box.key);
+  }
+  if (box.composer) {
+    box.composer.replace(box.composer.text.length, box.composer.text.length, words);
+    return;
+  }
+  void box.rewrite(`${box.state.text}${words}`);
+  box.open = true;
+  box.focusOnOpen = false;
+  box.kept = {
+    box: { text: box.state.text, editor: undefined },
+    focused: false,
+    inputs: inputsSoFar(),
+  };
+  say(view, [box]);
+  replyingChanged(view);
+  restoreSoon(view);
+}
+
+/**
  * Opens the box at `place` on a code block, `home`, in its popover, focused, as the reader asked
  * there, of two blocks drawn the same in `block`, with `draft` in it if it's new: one open
- * elsewhere comes here, as {@link openAt} brings it. Says whether it opened. Where the block can't
- * draw it, as on a line it holds out of sight, nothing is left open to come later: one new goes,
- * with what was saved of it, and one there before stays closed, its words its draft.
+ * elsewhere comes here, as {@link openAt} brings it. Hands it back if it opened. Where the block
+ * can't draw it, as on a line it holds out of sight, nothing is left open to come later: one new
+ * goes, with what was saved of it, and one there before stays closed, its words its draft.
  */
 export function openInBlock(
   view: string,
@@ -2357,13 +2420,14 @@ export function openInBlock(
   place: DraftPlaceRow,
   draft: string,
   block?: WritingBlock,
-): boolean {
+): Box | undefined {
   const own = boxesOf(view);
   const key = draftAt(view, home, place)?.key ?? placeKey(nextAt(view, place));
   const had = own.has(key);
-  if (openAt(view, undefined, home, place, 'review', draft, undefined, block)) return true;
+  const opened = openAt(view, undefined, home, place, 'review', draft, undefined, block);
+  if (opened) return opened;
   const box = own.get(key);
-  if (!box || box.composer) return false;
+  if (!box || box.composer) return undefined;
   box.open = false;
   box.focusOnOpen = false;
   if (!had) {
@@ -2374,7 +2438,7 @@ export function openInBlock(
     else save(box, place, '', null);
   }
   replyingChanged(view);
-  return false;
+  return undefined;
 }
 
 /**
@@ -2474,23 +2538,24 @@ let offered: { view: string; file: string; how: Send; said: string } | undefined
  * It opens or says so before the next key. Main may not have said yet which lines take a comment:
  * then they're those the diff shows in the pull request's hunks. Where main finds that one of them
  * takes none, its box says so; where it finds one that does outside them, the box opens after all,
- * if the reader has done nothing since.
+ * if the reader has done nothing since. A line the diff doesn't draw, as a thread's in a file kept
+ * out, has its box under its file's header. Hands back the box, where one opened.
  */
 export async function comment(
   tab: PullTab,
   target: LineTarget | HeaderTarget,
   how: Send,
   suggest = false,
-): Promise<void> {
+): Promise<Box | undefined> {
   const view = tab.id;
   const diff = writingDiff(view);
-  if (!diff) return;
+  if (!diff) return undefined;
   knowPull(tab);
   const drawn = diff.drawn();
   const id = target.kind === 'header' ? target.file : target.at.file;
   const file = drawn.files.find((each) => each.id === id);
   const path = file && githubPath(file);
-  if (!file || path === undefined) return;
+  if (!file || path === undefined) return undefined;
   const screen = screenFor(view, diff, file.since);
   const numbering = numberingOf(drawn);
   const known = takenNow(view, diff, file, path);
@@ -2505,12 +2570,14 @@ export async function comment(
     // Its lines aren't in yet, so the diff can't say either.
     const commentable = await asked;
     // The reader moved on meanwhile, to another tab, or the diff to another push or start.
-    if (!numbersAs(view, numbering)) return;
+    if (!numbersAs(view, numbering)) return undefined;
     takes = commentableOn(screen, commentable);
   }
   /** Opens a box at `place`, which main may yet say takes no comment, or the draft `meant`. */
   const open = (place: DraftPlaceRow, draft = '', meant?: Box): Box | undefined => {
-    const box = openAt(view, diff, IN_DIFF, place, how, draft, undefined, undefined, meant);
+    const box =
+      openAt(view, diff, IN_DIFF, place, how, draft, undefined, undefined, meant) ??
+      openOnHeader(view, place);
     if (box && !known) {
       void asked.then((commentable) => {
         // The lines main answered of may have other numbers by now.
@@ -2523,16 +2590,15 @@ export async function comment(
   if (target.kind === 'header') {
     if (takes && !takes.takesFileComment()) {
       refuse(UNCHANGED_FILE);
-      return;
+      return undefined;
     }
-    open(placeOf(drawn.at, path, undefined));
-    return;
+    return open(placeOf(drawn.at, path, undefined));
   }
   const on = linesAt(takes, target.at);
   if (!on) {
     if (takes && !takes.takesFileComment()) {
       refuse(UNCHANGED_FILE);
-      return;
+      return undefined;
     }
     // Where main couldn't read the file's patch, it takes a comment on the file only.
     const said = takes ? NOT_IN_DIFF : NO_LINES;
@@ -2547,26 +2613,24 @@ export async function comment(
         onClick: () => void runControl(ON_FILE_INSTEAD, target),
       },
     );
-    if (known || !seen) return;
+    if (known || !seen) return undefined;
     const inputs = inputsSoFar();
     const commentable = await asked;
-    if (inputsSoFar() !== inputs || !numbersAs(view, numbering)) return;
-    if (!linesAt(commentableOn(screen, commentable), target.at)) return;
+    if (inputsSoFar() !== inputs || !numbersAs(view, numbering)) return undefined;
+    if (!linesAt(commentableOn(screen, commentable), target.at)) return undefined;
     withdraw(said, '');
     offered = undefined;
-    await comment(tab, target, how, suggest);
-    return;
+    return comment(tab, target, how, suggest);
   }
   if (suggest && !takesSuggestion(on)) {
     refuse(NEW_SIDE_ONLY);
-    return;
+    return undefined;
   }
   const place = placeOf(drawn.at, path, on);
   if (!suggest) {
     // On one line, with none selected, a draft closed on it opens: never for lines selected, nor
     // for a suggestion, which would replace that draft's lines.
-    open(place, '', draftAt(view, IN_DIFF, place, 'line' in target.at));
-    return;
+    return open(place, '', draftAt(view, IN_DIFF, place, 'line' in target.at));
   }
   const lines = {
     file: file.id,
@@ -2580,14 +2644,15 @@ export async function comment(
   const end = block.lastIndexOf('\n');
   const box = open(place, block.slice(0, end));
   const composer = box?.composer;
-  if (!composer) return;
+  if (!composer) return undefined;
   const { text } = composer;
   if (text === block.slice(0, end)) {
     composer.replace(text.length, text.length, block.slice(end));
-    return;
+    return box;
   }
   composer.replace(text.length, text.length, `${text.trim() === '' ? '' : '\n\n'}${block}`);
   composer.focus();
+  return box;
 }
 
 /**

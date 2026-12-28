@@ -350,26 +350,28 @@ describe('with code beside', () => {
     expect(wantedIn('t1')).toEqual({ kind: 'thread', thread: 'T3', focus: false });
   });
 
-  it('does what’s asked of a thread there once it shows, and nothing where it doesn’t', () => {
-    const done: string[] = [];
-    const then = () => done.push('reply');
-    // Not on screen: it waits with the thread.
-    showThread('t1', 'T1', 'now', then);
-    expect(done).toEqual([]);
-    const wanted = wantedIn('t1');
-    if (wanted?.kind === 'thread') wanted.after?.();
-    expect(done).toEqual(['reply']);
-    const asked = drawnDiff();
-    showThread('t1', 'T1', 'now', then);
-    expect(asked.slice(0, 2)).toEqual(['open T1', 'show T1']);
-    expect(done).toEqual(['reply', 'reply']);
-    // Shown now, and again if the diff is drawn anew: once.
-    showThread('t1', 'T1', 'both', then);
-    expect(done).toHaveLength(3);
+  it('tells what’s asked of a thread there as it shows, once, and has it wait until then', () => {
+    let told = 0;
+    const reply = { shown: () => void (told += 1), field: document.createElement('textarea') };
+    const waits = { kind: 'thread', thread: 'T1', focus: false, asked: reply };
+    // Not on screen.
+    showThread('t1', 'T1', 'now', reply);
+    expect(wantedIn('t1')).toEqual(waits);
+    expect(told).toBe(0);
+    const seenThere = drawnDiff();
+    showThread('t1', 'T1', 'now', reply);
+    expect(seenThere.slice(0, 2)).toEqual(['open T1', 'show T1']);
+    expect(told).toBe(1);
+    // Shown now, and again if the diff is drawn anew.
+    showThread('t1', 'T1', 'both', reply);
+    expect(told).toBe(2);
     expect(wantedIn('t1')).toEqual({ kind: 'thread', thread: 'T1', focus: false });
+    // On screen, yet to place it.
     seen.drawn = { view: { openThread: () => false } };
-    expect(showThread('t1', 'T2', 'now', then)).toBe(false);
-    expect(done).toHaveLength(3);
+    expect(showThread('t1', 'T1', 'now', reply)).toBe(true);
+    expect(wantedIn('t1')).toEqual(waits);
+    expect(showThread('t1', 'T2', 'now')).toBe(false);
+    expect(told).toBe(2);
   });
 
   it('follows to a thread, opening only the last asked for, once a key that repeats comes up', () => {

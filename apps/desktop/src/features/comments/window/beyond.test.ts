@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // `]t` past the threads the diff on screen shows: on to those the panel lists that it doesn't, as
 // outdated ones, each in the diff the panel shows it in, back again with `[t`, and what it says of
-// those it can't get to.
+// those it can't get to; and what becomes of a thread asked for that the diff has yet to show.
 
 import { beforeEach, expect, test, vi } from 'vitest';
 
@@ -12,7 +12,16 @@ import type * as RevisionsShared from '../../revisions/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { ThreadCommentRow, ThreadRow, ThreadsView } from '../contract.ts';
 import { sentId } from './outbox.ts';
-import { lastStop, renameRows, stoppedOn, stopsAt, strayed, threadsSpent } from './panel.ts';
+import {
+  lastStop,
+  neverShows,
+  renameRows,
+  showThread,
+  stoppedOn,
+  stopsAt,
+  strayed,
+  threadsSpent,
+} from './panel.ts';
 import type * as Threads from './threads.ts';
 import { held, listed } from './threads.ts';
 
@@ -29,6 +38,9 @@ const screen = vi.hoisted(() => ({
   files: [] as string[],
   shows: [] as string[],
   coming: undefined as Compared | undefined,
+  /** The comparison its files are of, by its key, and why they couldn't be read. */
+  comparison: null as string | null,
+  failure: undefined as string | undefined,
   compared: [] as unknown[],
   asked: [] as string[],
   said: [] as string[],
@@ -42,11 +54,12 @@ vi.mock('../../diff/window/shared.ts', async (original) => ({
   ...(await original<typeof DiffShared>()),
   diffStateOf: () => ({
     at: screen.at,
-    comparison: null,
+    comparison: screen.comparison,
     compareFrom: null,
     start: null,
     files: screen.files.map((text) => ({ path: { text }, previous: null })),
   }),
+  diffFailure: () => screen.failure,
   showThread: (_view: string, id: string, when: string) => {
     screen.asked.push(`${id} ${when}`);
     return true;
@@ -159,6 +172,7 @@ function read(): void {
 
 beforeEach(() => {
   Object.assign(screen, { from: null, files: ['src/a.ts'], compared: [], asked: [], said: [] });
+  Object.assign(screen, { comparison: null, failure: undefined });
   strayed(VIEW, 'jump');
   drawn(HEAD, ['one', 'two'], 'two');
 });
@@ -367,4 +381,40 @@ test('says how many threads the panel lists that it can’t get to, rather than 
   threadsSpent(VIEW, true, 2);
   expect(screen.said.at(-1)).toBe('3 more unresolved threads in the panel');
   expect(screen.compared).toEqual([]);
+});
+
+test('a thread asked for shows here, in the comparison that has it, or not at all, with why', () => {
+  const tab = { kind: 'pull', id: VIEW, owner: 'rozed-dev', repo: 'e2e', number: 94 } as const;
+  list(row('one', 4), row('old1', 5, FIRST), row('lost', 6, null));
+  expect(showThread(tab, 'one')).toBe('here');
+  expect(showThread(tab, 'lost')).toBe('why');
+  expect(showThread(tab, 'deleted')).toBe('why');
+  expect(screen.said).toEqual([
+    'This thread’s commit is no longer on GitHub',
+    'That thread was deleted elsewhere',
+  ]);
+  expect(showThread(tab, 'old1')).toBe('compare');
+  // On its way.
+  expect(neverShows(VIEW, 'old1', true)).toBeUndefined();
+  // It failed, or was never asked for.
+  screen.coming = undefined;
+  expect(neverShows(VIEW, 'old1', false)).toMatchObject({ kind: 'compare', label: 'r1' });
+});
+
+test('a thread asked for never shows once its diff is drawn without it, it’s deleted, or the diff fails', () => {
+  list(row('old1', 5, FIRST));
+  drawn(FIRST, [], undefined);
+  expect(neverShows(VIEW, 'old1', true)).toBeUndefined();
+  screen.files = ['src/b.ts'];
+  // The revisions say what's compared before the diff has it, and main which threads it shows.
+  expect(neverShows(VIEW, 'old1', false)).toBeUndefined();
+  screen.comparison = `base..${FIRST}`;
+  expect(neverShows(VIEW, 'old1', true)).toBeUndefined();
+  screen.comparison = null;
+  const notHere = { kind: 'why', why: 'This thread’s lines aren’t in this diff' };
+  expect(neverShows(VIEW, 'old1', true)).toEqual(notHere);
+  screen.failure = 'Couldn’t read the changed files';
+  expect(neverShows(VIEW, 'old1', false)).toEqual({ kind: 'why', why: screen.failure });
+  const gone = { kind: 'why', why: 'That thread was deleted elsewhere' };
+  expect(neverShows(VIEW, 'deleted', false)).toEqual(gone);
 });

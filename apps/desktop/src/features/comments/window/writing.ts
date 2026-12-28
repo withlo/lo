@@ -577,6 +577,9 @@ export const UNCHANGED_FILE = 'This revision doesn’t change this file';
 /** Why a line refuses a comment where Lo couldn't read its file's patch. */
 export const NO_LINES = 'Couldn’t check which lines take comments';
 
+/** Why a thread the diff on screen doesn't have can't be written in there. */
+export const NOT_HERE = 'This thread isn’t in this diff';
+
 /** Why a view acting as nobody can't write. */
 export const SIGN_IN = 'Sign in to comment';
 

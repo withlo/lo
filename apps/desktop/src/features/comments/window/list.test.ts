@@ -13,6 +13,7 @@ import {
   stepRow,
   threadGroups,
   whereOf,
+  whichComment,
   type ListOptions,
 } from './list.ts';
 import { refOf } from './marks.ts';
@@ -245,6 +246,28 @@ describe('the groups', () => {
       author: 'renovate',
       image: 'lo-image://bot/renovate?s=40',
     });
+  });
+});
+
+describe('a comment to be deleted from its thread’s row', () => {
+  const theirs = comment();
+  const yours = comment({ id: 'C2', author: 'rozed-bot' });
+
+  it.each<[string, Partial<ThreadRow>, string]>([
+    ['C2', { comments: [theirs, yours] }, 'It’s your reply in mira-chen’s thread on a.ts, line 5.'],
+    [
+      'C2',
+      { comments: [{ ...theirs, author: null }, yours], subject: 'FILE' },
+      'It’s your reply in ghost’s thread on a.ts.',
+    ],
+    [
+      'C3',
+      { comments: [yours, { ...yours, id: 'C3' }], side: 'LEFT' },
+      'It’s your reply in your own thread on a.ts, line 5, removed.',
+    ],
+    ['C2', { comments: [yours, theirs] }, 'It started the thread on a.ts, line 5.'],
+  ])('%s is told by its thread, and where that is', (id, changes, said) => {
+    expect(whichComment(row('one', changes), id, 'Rozed-Bot')).toBe(said);
   });
 });
 

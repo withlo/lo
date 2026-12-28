@@ -1221,11 +1221,11 @@ trust.
   resolves the thread, or unresolves it, where GitHub lets you. `i` opens a box with your newest
   comment's text, and saving it replaces the comment on GitHub. `dd` asks first, showing the
   comment's first line, whether it leaves your pending review and whether its thread goes with it:
-  `⌘⏎` deletes it and `Esc` leaves it. Lo changes only your own comments, even where GitHub would let
-  you change someone else's: theirs are for GitHub's page, which `gx` in the popover opens at the
-  comment you're on. `c` there comments on the thread's line again. Between lines, a reply box and a
-  comment box on the same line can both be open; beside lines the popover holds one box at a time,
-  and the one open closes as another opens, keeping its draft.
+  `⌘⏎` deletes it and `Esc` leaves it. Lo changes only your own comments, even where GitHub would
+  let you change someone else's: theirs are for GitHub's page, which `gx` in the popover opens at
+  the comment you're on. `c` there comments on the thread's line again. Between lines, a reply box
+  and a comment box on the same line can both be open; beside lines the popover holds one box at a
+  time, and the one open closes as another opens, keeping its draft.
 - **Edits and deletes.** An edit keeps the text it started from with its draft, through a restart.
   GitHub's edit doesn't check what it replaces, so before saving Lo reads the comment again, and
   saves only if GitHub's text is still the one the edit started from. If it was edited elsewhere
@@ -1348,10 +1348,18 @@ toggle counts the unresolved threads. Its edge sizes it as the left panel's does
 560 px, 340 by default.
 
 A thread's keys work on its row there, and on its line in the timeline, as they do on the thread
-itself, and a right-click on the row has them in a menu. `x` and `dd` leave you where you are.
+itself, and a right-click on the row has them in a menu. `x` and `dd` leave you where you are. In
+the panel a thread you put the keyboard on, by a key or a click, stays listed once it's resolved, so
+the next `x` is on it too. It goes as you leave it: for another thread, with `j` or `k` that has
+nowhere to go, or as focus leaves the list, though not for a menu, the palette or `dd`'s question,
+which give it back. `dd` says which comment goes, as the row may show another's words.
+
 What's written, a reply, an edit or another comment on the thread's line, opens in the diff, which
 goes to the thread first, as `⏎` does, and compares its revision first where the diff on screen
-doesn't show it. It opens nothing if you've done something else by then.
+doesn't show it. What you type before its box is there goes in it as it opens. Where the diff draws
+none of the file's lines, as in one too large to load, the box is under the file's header. If the
+diff can't show the thread, Lo says why. Then, or if you go to something else first, no box opens,
+and what you typed is a kept draft.
 
 The window keeps its layout, each panel open or not and its width, from tab to tab and when Lo
 restarts, and opens where it was, as big, maximized or full screen if it was, or on the display that

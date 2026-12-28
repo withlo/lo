@@ -21,6 +21,8 @@ import { registry } from '../../../window/commands/registry.ts';
 import { explain } from '../../../window/explain.ts';
 import { signInAsk, type SignedIn } from '../../accounts/window/shared.ts';
 import {
+  type AskedThere,
+  diffFailure,
   diffStateOf,
   goToThread as goInDiff,
   noMore,
@@ -591,23 +593,24 @@ function keysOf(id: string): string[] | undefined {
 
 /**
  * Shows thread `id` of `tab`'s in the diff, as the panel does: a jump, which `]t` goes on from.
- * `then`, what's asked of it there, such as a reply, runs once it shows: at once where the diff on
- * screen has it, otherwise as one that has it is drawn, unless the reader does anything else first.
+ * Something `asked` of it there, such as a reply, is told as it shows: at once where the diff on
+ * screen has it, and otherwise as one that has it is drawn. Says how it shows it, `why` where it
+ * can't, which it has said.
  */
-export function showThread(tab: PullTab, id: string, then?: () => void): void {
+export function showThread(tab: PullTab, id: string, asked?: AskedThere): ShowPlan['kind'] {
   strayed(tab.id, 'jump');
-  goToThread(tab, id, then);
+  return goToThread(tab, id, asked);
 }
 
 /**
  * Shows thread `id` of `tab`'s in the diff, and makes it the panel's thread on screen and the one
- * the keyboard is on, as {@link planShow} decides. `then` runs once it shows.
+ * the keyboard is on, as {@link planShow} decides, and as {@link showThread} says it does.
  */
-function goToThread(tab: PullTab, id: string, then?: () => void): void {
+function goToThread(tab: PullTab, id: string, asked?: AskedThere): ShowPlan['kind'] {
   const row = threadIn(held.get(tab.id).threads, id);
   if (typeof row === 'string') {
     refuse(row);
-    return;
+    return 'why';
   }
   putKeyboard(tab.id, row.id);
   shownRows.set(tab.id, row.id);
@@ -617,22 +620,22 @@ function goToThread(tab: PullTab, id: string, then?: () => void): void {
     here === undefined ? HERE : planShow(row, here, revisionsOf(tab.id), comparisonComing(tab.id));
   switch (plan.kind) {
     case 'here':
-      showInDiff(tab.id, row.id, 'now', then);
-      return;
+      showInDiff(tab.id, row.id, 'now', asked);
+      break;
     case 'callOff':
       compareTo(tab.id, plan.compared);
-      showInDiff(tab.id, row.id, 'both', then);
-      return;
+      showInDiff(tab.id, row.id, 'both', asked);
+      break;
     case 'coming':
-      showInDiff(tab.id, row.id, 'drawn', then);
-      return;
+      showInDiff(tab.id, row.id, 'drawn', asked);
+      break;
     case 'compare': {
       // The place it leaves goes in the history first, with what's compared now.
-      showInDiff(tab.id, row.id, 'drawn', then);
+      showInDiff(tab.id, row.id, 'drawn', asked);
       // Said as it's asked for, with the way back, and taken back if a later move calls it off,
       // or once its way back is taken, so its Back never stands for a step further back.
       const title = `Showing ${plan.label} for this thread`;
-      const asked = compareTo(tab.id, plan.compared, {
+      const taken = compareTo(tab.id, plan.compared, {
         title,
         body: '',
         action: {
@@ -644,15 +647,41 @@ function goToThread(tab: PullTab, id: string, then?: () => void): void {
           },
         },
       });
-      if (typeof asked !== 'string') refuse(asked.why);
-      return;
+      if (typeof taken === 'string') break;
+      refuse(taken.why);
+      return 'why';
     }
     case 'why':
       refuse(plan.why);
-      return;
+      break;
     default:
       plan satisfies never;
   }
+  return plan.kind;
+}
+
+/**
+ * What becomes of thread `id` of view `view`, which {@link showThread} has the diff show once it
+ * can: `compare`, where only another comparison than the one on its way has it, as the diff's files
+ * turn out once they're read; or `why` it won't show: it's gone, or the diff couldn't be read, or, as
+ * `drawn` says it's just been drawn, it doesn't have it. Nothing while it may.
+ */
+export function neverShows(
+  view: string,
+  id: string,
+  drawn: boolean,
+): Extract<ShowPlan, { kind: 'compare' | 'why' }> | undefined {
+  const row = threadIn(held.get(view).threads, id);
+  if (typeof row === 'string') return { kind: 'why', why: row };
+  const failed = diffFailure(view);
+  if (failed !== undefined) return { kind: 'why', why: failed };
+  const { comparison = null } = diffStateOf(view) ?? {};
+  // Which threads the comparison shows is still to be said.
+  if (comparison !== null && held.get(view).threads?.compared?.key !== comparison) return undefined;
+  if (onScreenNow(view, row) !== false) return undefined;
+  const plan = planShow(row, false, revisionsOf(view), comparisonComing(view));
+  // The revisions say what's compared before the diff has it.
+  return plan.kind === 'compare' || (plan.kind === 'why' && drawn) ? plan : undefined;
 }
 
 /**
