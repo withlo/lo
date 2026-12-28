@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
 // Resolving a thread for another feature, as from its line in the timeline: it asks for what the line
-// offered, whatever was read since, and says why when nothing can be asked now.
+// offered, whatever was read since, and says why when nothing can be asked now. And your comments on
+// the pull request itself, gone from its timeline as you delete them.
 
-import { beforeEach, expect, test, vi } from 'vitest';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 
 import { installBridge } from '../../../window/test/bridge.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
-import type { ThreadRow } from '../contract.ts';
+import type { ActRow, ThreadRow } from '../contract.ts';
 import { leaveActs, takeActs } from './acts.ts';
-import { resolveThread, whyNotNow } from './shared.ts';
+import { resolveThread, useDeletedOnPull, whyNotNow } from './shared.ts';
 import { takeThreads } from './threads.ts';
 
 vi.mock('@lo/ui/code', () => ({ createComposer: () => undefined, plainKeys: {} }));
@@ -93,6 +96,36 @@ test('a resolve asks for what was offered, and nothing of a thread that’s so a
   expect(asked()).toEqual([]);
   await resolveThread(TAB, 'T1', true);
   expect(asked()).toEqual([{ id: TAB.id, as: 'rozed-bot', thread: 'T1', resolved: true }]);
+});
+
+test('a comment on the pull request leaves its timeline as you delete it, until it didn’t go', () => {
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+  let deleted: ReadonlySet<string> | undefined;
+  const Timeline = () => {
+    deleted = useDeletedOnPull(TAB.id);
+    return null;
+  };
+  const root = createRoot(document.createElement('div'));
+  onTestFinished(() => {
+    act(() => {
+      root.unmount();
+      leaveActs(TAB.id);
+    });
+  });
+  const stands = (now: ActRow['stands']) =>
+    act(() => {
+      const row = { thread: null, comment: 'IC_1', change: 'delete', stands: now } as const;
+      takeActs({ id: TAB.id, login: 'rozed-bot', acts: [row] });
+    });
+  act(() => root.render(createElement(Timeline)));
+  expect([...deleted!]).toEqual([]);
+  // Its answer lost, it stays gone while Lo looks whether it went.
+  for (const now of ['sending', 'checking'] as const) {
+    stands(now);
+    expect([...deleted!]).toEqual(['IC_1']);
+  }
+  stands('notDone');
+  expect([...deleted!]).toEqual([]);
 });
 
 test('says why nothing can be asked of a thread: it’s at work, or gone', () => {

@@ -167,10 +167,9 @@ export interface PullNoteProps {
 }
 
 /**
- * What the card of your comment `comment` says while its delete's answer was lost: that Lo is
- * checking whether it went, or that it didn't, with "Try again", which asks again, or may not have,
- * with "Check again", which looks again. Or that an edit or delete of it failed before GitHub had
- * it, with what came back.
+ * What the card of your comment `comment` says of a delete of it: that it was refused, or didn't go,
+ * with "Try again", which asks again, or may not have, with "Check again", which looks again. Or
+ * that an edit or delete of it failed before GitHub had it, with what came back.
  */
 export function PullNote({ tab, comment }: PullNoteProps): ReactNode {
   const view = tab.id;
@@ -193,7 +192,7 @@ export function PullNote({ tab, comment }: PullNoteProps): ReactNode {
   }
   if (!note || !asked) return null;
   return (
-    <div className="mb-8">
+    <div className="mb-8" data-lo-act-note={comment.id}>
       <ActCallout
         note={note}
         onAgain={() => {

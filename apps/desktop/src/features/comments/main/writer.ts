@@ -26,6 +26,7 @@
 import {
   type Cached,
   GithubError,
+  type Now,
   PENDING_REVIEW,
   pendingReview,
   type PendingReviewRead,
@@ -48,6 +49,7 @@ import {
   type GithubClient,
   reviewThreads,
   TIMELINE,
+  tookOf,
 } from '@lo/github';
 import {
   afterLostEdit,
@@ -122,6 +124,7 @@ export type WriterPoller = Pick<
   | 'readSince'
   | 'readOnce'
   | 'onEvent'
+  | 'took'
 >;
 
 export interface WriterOptions {
@@ -385,19 +388,29 @@ function heldComment(
 }
 
 /**
- * Reads the comment `comment`, in the thread `thread` or, with no thread, on the pull request
- * itself, as GitHub has it now, read as `login`: nothing when it's gone.
+ * The comment `comment` of `login`'s as GitHub has it now, in the thread `thread` or on the pull
+ * request itself: nothing once it's gone. An account that can no longer see the pull request is told
+ * the same of a comment that's still there, so that throws, saying so.
  */
-function readYours(
+async function readYours(
   client: GithubClient,
   pull: PullRef,
   thread: string | null,
   comment: string,
   login: string,
 ): Promise<CommentNow | undefined> {
-  return thread === null
-    ? readPullComment(client, pull, comment, login)
-    : readComment(client, thread, comment);
+  // The timeline is the pull request's own: read, it's there to see.
+  if (thread === null) return readPullComment(client, pull, comment, login);
+  const now = await readComment(client, thread, comment);
+  if (now) return now;
+  try {
+    await pullAt(client, pull);
+    return undefined;
+  } catch (error) {
+    if (!(error instanceof GithubError) || error.detail.kind !== 'notFound') throw error;
+    const message = `${login} can no longer see this pull request.`;
+    throw new GithubError({ kind: 'notFound', message });
+  }
 }
 
 /** The comment `comment`, in the thread `thread` or on the pull request itself, as a write names it. */
@@ -898,7 +911,7 @@ export class Writer {
   /**
    * Deletes your comment `comment` in the thread `thread` on view `id`, or, with no thread, on its
    * pull request itself, once the last write to its pull request has its answer, and only if a read
-   * of it made then finds it as the question showed it, `asked`.
+   * of it made then finds it as the question showed it, `asked`. One that's gone already is done.
    */
   remove(
     id: string,
@@ -915,8 +928,15 @@ export class Writer {
         readYours(client, pull, thread, comment, login),
       );
       if (!now) {
+        // Deleted already, as from github.com: it's as asked, and the reads say so from here on.
+        poller.took(pull, tookOf({ deleted: [comment] }));
         readAgain(poller, pull, thread);
-        return { kind: 'refused', refusal: { kind: 'gone' } };
+        // Your pending review may have gone with it.
+        if (asked.pending) {
+          this.#unsure.add(keyOf(target));
+          poller.readAfresh(pull, PENDING_REVIEW);
+        }
+        return { kind: 'done' };
       }
       if (!now.viewerDidAuthor) {
         return { kind: 'refused', refusal: { kind: 'theirs', author: now.author ?? null } };
@@ -933,7 +953,13 @@ export class Writer {
       }
       return async () => {
         try {
-          return await poller.deleteComment(pull, commentId(thread, comment));
+          const answer = await poller.deleteComment(pull, commentId(thread, comment));
+          if (answer?.refusal !== 'gone') return answer;
+          // Deleted elsewhere since that read, it's as asked.
+          const left = await poller.readOnce((client) =>
+            readYours(client, pull, thread, comment, login),
+          );
+          return left === undefined ? undefined : answer;
         } finally {
           // It changes your pending review, perhaps to none.
           if (now.state === 'PENDING') this.#unsure.add(keyOf(target));
@@ -1654,9 +1680,9 @@ export class Writer {
 
   /**
    * GitHub's answer to `asked`, sent at `sentAt`, was lost: it's `checking` until a read shows it
-   * went, or one made a while after it was sent says whether it did. Done, the threads are read
-   * again; otherwise it's `notDone`, or `unknown` when GitHub refuses the read. Nothing's sent
-   * again.
+   * went, or one made a while after it was sent says whether it did. Done, the threads have it
+   * before it's said to be, since what's asked next goes by them, and are read again; otherwise it's
+   * `notDone`, or `unknown` when GitHub refuses the read. Nothing's sent again.
    */
   #actLost(target: Target, key: string, asked: Omit<ActRow, 'stands'>, sentAt: number): void {
     const { login, pull } = target;
@@ -1667,20 +1693,28 @@ export class Writer {
     const { thread, comment } = asked;
     const look = async (poller: WriterPoller): Promise<'again' | undefined> => {
       let done: boolean | 'again';
+      let went: Now | undefined;
       if (comment !== null) {
         const now = await poller.readOnce((client) =>
           readYours(client, pull, thread, comment, login),
         );
         done = now === undefined;
+        went = { deleted: [comment] };
       } else {
         const list = await poller.readOnce((client) => reviewThreads(client, pull));
-        const found = threadRows(list).find((each) => each.id === thread);
-        // A thread that's gone has nothing left to resolve.
-        if (found) done = found.resolved === (asked.change === 'resolve');
-        else done = list.missing > 0 ? 'again' : true;
+        const found = list.nodes.find((each) => each.id === thread);
+        if (found) {
+          const { comments: _, ...fields } = found;
+          done = found.isResolved === (asked.change === 'resolve');
+          went = { fields };
+        } else {
+          // A thread that's gone has nothing left to resolve.
+          done = list.missing > 0 ? 'again' : true;
+        }
       }
       if (!still() || done === 'again') return done === 'again' ? 'again' : undefined;
       if (done) {
+        poller.took(pull, tookOf(went));
         this.#setAct(target, key, undefined);
         readAgain(poller, pull, thread);
       } else {

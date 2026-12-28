@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // The threads panel's keys with nothing listed: why Next and Previous can't move, there being no
 // threads or a filter that matches none, and Clear filter, which lists every thread again and
-// keeps focus in the list as its button goes. And `]t`, which stops at the threads the panel lists,
+// keeps focus in the list as its button goes. The thread the keyboard is on, which stays listed as
+// it's resolved, until the keyboard leaves it. And `]t`, which stops at the threads the panel lists,
 // says which of them it's at, and that there are no more.
 
 import { afterEach, expect, test, vi } from 'vitest';
@@ -14,6 +15,12 @@ import {
   clearFilter,
   filterStore,
   focusedRows,
+  moveRow,
+  panelDrawn,
+  panelLeft,
+  panelRows,
+  panelTarget,
+  renameRows,
   stoppedOn,
   stoppedRows,
   stopSays,
@@ -22,6 +29,7 @@ import {
   shownRows,
   stopsAt,
 } from './panel.ts';
+import { sentId } from './outbox.ts';
 import { held, listed } from './threads.ts';
 
 const TAB: PullTab = {
@@ -62,6 +70,24 @@ function row(resolved: boolean, id = 'T1', line = 4): ThreadRow {
   };
 }
 
+/** The comment send `send` made, as main names it. */
+function sentAs(send: string): ThreadRow['comments'][number] {
+  return {
+    id: 'C0',
+    author: 'rozed-bot',
+    authorType: 'User',
+    body: 'Start higher?',
+    state: 'SUBMITTED',
+    createdAt: '2026-11-13T11:55:00Z',
+    url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_r1',
+    hidden: null,
+    viewerCanUpdate: true,
+    viewerCanDelete: true,
+    review: null,
+    sent: send,
+  };
+}
+
 /** The panel lists `rows`, read. */
 function list(...rows: ThreadRow[]): void {
   const threads: ThreadsView = {
@@ -76,8 +102,17 @@ function list(...rows: ThreadRow[]): void {
   listed.set(TAB.id, threads);
 }
 
+/** The panel is drawn: the threads it lists, the one the keyboard is on in brackets. */
+function draw(): string {
+  const { keys, on } = panelRows(TAB.id);
+  panelDrawn(TAB.id, on, keys);
+  return keys.map((key) => (key === on ? `[${key}]` : key)).join(' ');
+}
+
 afterEach(() => {
   screen.tab = undefined;
+  panelLeft(TAB.id);
+  focusedRows.set(TAB.id, undefined);
   held.set(TAB.id, {});
   listed.set(TAB.id, undefined);
   stoppedRows.set(TAB.id, undefined);
@@ -114,6 +149,71 @@ test('Clear filter lists every thread, and keeps focus in the list as its button
   button.remove();
   expect(document.activeElement).toBe(panel);
   expect(canClearFilter()).toBe('No filter to clear');
+});
+
+test('a thread resolved with the keyboard on it stays listed until the keyboard leaves it', () => {
+  screen.tab = TAB;
+  list(row(false, 'T1', 1), row(false, 'T2', 2), row(false, 'T3', 3));
+  // On the first by itself, as the panel opens.
+  expect(draw()).toBe('[T1] T2 T3');
+  list(row(true, 'T1', 1), row(false, 'T2', 2), row(false, 'T3', 3));
+  // The next key acts on it too, before the panel is drawn again and after.
+  expect(panelTarget(TAB.id)).toEqual({ kind: 'thread', thread: 'T1' });
+  expect(draw()).toBe('[T1] T2 T3');
+  expect(panelTarget(TAB.id)).toEqual({ kind: 'thread', thread: 'T1' });
+  // There's nothing before it: the keyboard stays, and so does it.
+  moveRow(-1);
+  expect(draw()).toBe('[T1] T2 T3');
+  moveRow(1);
+  expect(draw()).toBe('[T2] T3');
+  list(row(true, 'T1', 1), row(true, 'T2', 2), row(false, 'T3', 3));
+  expect(draw()).toBe('[T2] T3');
+  // Shown by a click on another, or by `]t`, that's where the keyboard is.
+  focusedRows.set(TAB.id, 'T3');
+  expect(draw()).toBe('[T3]');
+});
+
+test('the filter set again, or the panel closed, lists only what the filter does', () => {
+  screen.tab = TAB;
+  list(row(false, 'T1', 1), row(false, 'T2', 2), row(false, 'T3', 3));
+  moveRow(1);
+  expect(draw()).toBe('T1 [T2] T3');
+  const resolved = [row(false, 'T1', 1), row(true, 'T2', 2), row(false, 'T3', 3)];
+  list(...resolved);
+  setFilter('unresolved');
+  // The nearest after it.
+  expect(draw()).toBe('T1 [T3]');
+  setFilter('all');
+  expect(draw()).toBe('T1 [T2] T3');
+  panelLeft(TAB.id);
+  setFilter('unresolved');
+  expect(draw()).toBe('[T1] T3');
+});
+
+test('a thread that goes altogether hands the keyboard to the next, or the one before, and has it back', () => {
+  screen.tab = TAB;
+  list(row(false, 'T1', 1), row(false, 'T2', 2), row(false, 'T3', 3));
+  moveRow(1);
+  expect(draw()).toBe('T1 [T2] T3');
+  list(row(false, 'T1', 1), row(false, 'T3', 3));
+  expect(draw()).toBe('T1 [T3]');
+  // GitHub refused the delete, and the reader has done nothing since.
+  list(row(false, 'T1', 1), row(false, 'T2', 2), row(false, 'T3', 3));
+  expect(draw()).toBe('T1 [T2] T3');
+  moveRow(1);
+  expect(draw()).toBe('T1 T2 [T3]');
+  list(row(false, 'T1', 1), row(false, 'T2', 2));
+  expect(draw()).toBe('T1 [T2]');
+  // One the reader's comment started goes by the ID GitHub gave it.
+  const going = sentId('s1');
+  list(row(false, going, 1), row(false, 'T2', 2));
+  focusedRows.set(TAB.id, undefined);
+  panelLeft(TAB.id);
+  expect(draw()).toBe(`[${going}] T2`);
+  const made = [{ ...row(false, 'T0', 1), comments: [sentAs('s1')] }, row(false, 'T2', 2)];
+  list(...made);
+  renameRows(TAB.id, made);
+  expect(draw()).toBe('[T0] T2');
 });
 
 test('`]t` stops at the threads the panel lists, and at one main hasn’t sent yet', () => {

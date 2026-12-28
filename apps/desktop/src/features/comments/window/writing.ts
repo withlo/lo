@@ -397,6 +397,16 @@ export function actText(refusal: ActRefusal, doing: Doing, login = ACCOUNT): str
 }
 
 /**
+ * The same, as the line under what wasn't done, on a card or in a toast: a sentence, with its full
+ * stop.
+ */
+export function actReason(refusal: ActRefusal, doing: Doing, login?: string): string {
+  if (refusal.kind === 'busy') return 'Another change to it is on its way.';
+  const why = actText(refusal, doing, login);
+  return /[.…!?]$/u.test(why) ? why : `${why}.`;
+}
+
+/**
  * What a box says of why its text, a comment or an edit, wasn't sent, and what it offers to do:
  * `newStart`, whether the diff can start where its base branch has it start now, where a draft goes
  * to its line.

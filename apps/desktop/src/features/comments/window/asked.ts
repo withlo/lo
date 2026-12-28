@@ -21,6 +21,8 @@ export interface Act extends ActRow {
   readonly at?: ThreadView['at'] | undefined;
   /** The pending review main had sent as it was asked, which counts the comment a delete is of. */
   readonly countedIn?: ReviewView | undefined;
+  /** Why it was refused, as its card says it, and whether asking `again` could do any good. */
+  readonly refused?: { readonly why: string; readonly again: boolean } | undefined;
 }
 
 /**

@@ -191,6 +191,7 @@ function poller(answers: Answer[]) {
       return { read: 1, generation: afresh.length };
     },
     readSince: () => ({ kind: 'stale' }),
+    took: () => {},
     readOnce: <T>(request: (made: typeof client) => Promise<T>): Promise<T> => request(client),
     onEvent(listener: (event: PollEvent) => void) {
       listeners.add(listener);
@@ -402,15 +403,14 @@ describe('deleting your comment on the pull request', () => {
       kind: 'refused',
       refusal: { kind: 'changed' },
     });
-    fake.timeline.now = [];
-    expect(await made.remove('t1', null, MINE, asked)).toEqual({
-      kind: 'refused',
-      refusal: { kind: 'gone' },
-    });
     expect(fake.sent).toEqual([]);
     fake.timeline.now = [{ id: MINE, body: 'Looks right.\r\n' }];
     expect(await made.remove('t1', null, MINE, asked)).toEqual({ kind: 'done' });
     expect(fake.sent).toEqual([{ kind: 'delete', comment: { kind: 'conversation', id: MINE } }]);
+    // Deleted elsewhere since, there's nothing to send, and it's as asked.
+    fake.timeline.now = [];
+    expect(await made.remove('t1', null, MINE, asked)).toEqual({ kind: 'done' });
+    expect(fake.sent).toHaveLength(1);
   });
 
   test('an answer that was lost is settled by whether the timeline read after holds it', async () => {

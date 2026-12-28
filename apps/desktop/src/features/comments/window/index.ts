@@ -121,6 +121,7 @@ import { main, tabs } from './main.ts';
 import {
   canClearFilter,
   clearFilter,
+  focusedRows,
   inPanel,
   lastStop,
   stoppedOn,
@@ -390,7 +391,11 @@ export default {
     filterThreads: { run: stepFilter, enabled: inPanel },
     clearFilter: { run: clearFilter, enabled: canClearFilter },
     resolveInPanel: {
-      run: actOn(resolve),
+      // Where the keyboard came by itself, as the first row's, it's the reader's from here on.
+      run: actOn((tab, target) => {
+        if (target.kind === 'thread') focusedRows.set(tab.id, target.thread);
+        resolve(tab, target);
+      }),
       labelled: (target) => (onResolved(target) ? 'Unresolve thread' : undefined),
       enabled: (target) => {
         const on = onThread(target);

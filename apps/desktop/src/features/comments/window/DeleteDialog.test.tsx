@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The question before your comment is deleted: its first line, whether it leaves your pending
-// review, and whether its thread goes with it.
+// review, and whether its thread goes with it. And when it goes: once focus is back where it was.
 
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -11,14 +11,31 @@ import { DeleteDialog } from './DeleteDialog.tsx';
 
 vi.mock('../../../window/commands/registry.ts', () => ({
   registry: () => ({ keysOf: () => [], system: 'mac' }),
+  focusMiddle: () => asked.middle.focus(),
 }));
 
-const asked = vi.hoisted(() => ({ now: undefined as DeleteAsking | undefined }));
+const asked = vi.hoisted(() => ({
+  now: undefined as DeleteAsking | undefined,
+  heard: undefined as (() => void) | undefined,
+  /** The comments deleted, each with what had focus then. */
+  deleted: [] as { comment: string; focus: Element | null }[],
+  /** The view in the middle of the window. */
+  middle: document.createElement('button'),
+}));
 vi.mock('./acts.ts', () => ({
   deleteAsking: () => asked.now,
-  subscribeAsking: () => () => {},
-  cancelDelete: () => {},
-  confirmDelete: () => Promise.resolve(),
+  subscribeAsking(listener: () => void) {
+    asked.heard = listener;
+    return () => {};
+  },
+  cancelDelete() {
+    asked.now = undefined;
+    asked.heard?.();
+  },
+  confirmDelete({ comment }: DeleteAsking) {
+    asked.deleted.push({ comment, focus: document.activeElement });
+    return Promise.resolve();
+  },
 }));
 
 beforeAll(() => {
@@ -64,6 +81,49 @@ test('says a pending comment leaves your review, and a thread’s only comment t
   expect(dialog.textContent).toContain('It leaves your pending review.');
   expect(dialog.textContent).toContain('The thread is deleted with it.');
 });
+
+/** The question, once it has focus, and what presses its Delete, by `⌘⏎` or with a click. */
+async function opened(how: 'key' | 'click'): Promise<() => Promise<void>> {
+  asked.deleted = [];
+  const dialog = render('Mine.');
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+  });
+  expect(dialog.contains(document.activeElement)).toBe(true);
+  const button = [...dialog.querySelectorAll('button')].find((each) =>
+    each.textContent.startsWith('Delete comment'),
+  )!;
+  const enter = { key: 'Enter', metaKey: true, bubbles: true };
+  return () =>
+    act(async () => {
+      if (how === 'click') button.click();
+      else dialog.dispatchEvent(new KeyboardEvent('keydown', enter));
+      await Promise.resolve();
+    });
+}
+
+for (const how of ['key', 'click'] as const) {
+  test(`deletes the comment once focus is back on its card, which hands it on: a ${how}`, async () => {
+    const card = document.createElement('button');
+    document.body.append(card);
+    onTestFinished(() => card.remove());
+    card.focus();
+    const press = await opened(how);
+    await press();
+    expect(asked.deleted).toEqual([{ comment: 'C1', focus: card }]);
+    expect(document.activeElement).toBe(card);
+  });
+
+  test(`with focus on nothing before, it goes to the middle of the window: a ${how}`, async () => {
+    document.body.append(asked.middle);
+    onTestFinished(() => asked.middle.remove());
+    expect(document.activeElement).toBe(document.body);
+    const press = await opened(how);
+    await press();
+    expect(asked.deleted).toHaveLength(1);
+    expect(document.activeElement).toBe(asked.middle);
+  });
+}
 
 test('cuts a long first line short', () => {
   expect(render('x'.repeat(200)).textContent).toContain(`${'x'.repeat(119)}…`);

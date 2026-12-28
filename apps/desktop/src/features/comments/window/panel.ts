@@ -1,12 +1,13 @@
 // The threads panel in the window: what it lists, one filter for the whole window; for each view,
 // the thread the keyboard is on and the one last shown; and what its keys and clicks do. `j` and
 // `k` move, `f` steps through the filters, and `⏎` or a click shows a thread in the diff: opened,
-// at the top of the screen, as a jump. A thread the diff on screen doesn't show, as an outdated
-// one, shows in the whole diff of the revision it's on, which Lo compares first, saying so. The
-// last thread asked for is the one shown: a comparison an earlier one asked for that hasn't come
-// yet is called off. A file's own thread shows its file's header. `]t` in the diff goes to the same
-// threads: those the diff shows, and then the rest, each shown as the panel shows it, going on from
-// the last it went to for as long as the reader stays there to read.
+// at the top of the screen, as a jump. The thread the keyboard is on stays listed as it changes, as
+// `x` resolves it, until the keyboard leaves it, so the next key is on it too. A thread the diff on
+// screen doesn't show, as an outdated one, shows in the whole diff of the revision it's on, which Lo
+// compares first, saying so. The last thread asked for is the one shown: a comparison an earlier one
+// asked for that hasn't come yet is called off. A file's own thread shows its file's header. `]t` in
+// the diff goes to the same threads: those the diff shows, and then the rest, each shown as the
+// panel shows it, going on from the last it went to for as long as the reader stays there to read.
 
 import { DEFAULT_PANEL_FILTER, panelShows, place, type PanelFilter } from '@lo/review';
 import type { ThreadListGroup } from '@lo/ui';
@@ -39,7 +40,7 @@ import { activeTab, pullOf, tabState, type PullTab } from '../../tab/window/shar
 import { fileOrder } from '../../tree/window/shared.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
 import { excerptOf } from './excerpts.ts';
-import { focusedIn, nextFilter, rowKeys, stepRow, threadGroups } from './list.ts';
+import { focusedIn, lists, nextFilter, rowKeys, stepRow, threadGroups } from './list.ts';
 import { isGoing, threadNamed } from './outbox.ts';
 import { screenOf, threadOf } from './placing.ts';
 import { tell } from './Said.tsx';
@@ -65,11 +66,38 @@ export function stepFilter(): void {
   setFilter(nextFilter(filterStore.getState().filter));
 }
 
-/** The thread the keyboard is on in each view's panel: the first listed until the reader moves. */
+/** The thread the reader put the keyboard on in each view's panel: none until they do. */
 export const focusedRows = tabState<string | undefined>(() => undefined);
 
 /** The thread each view's panel last showed in the diff: the one on screen. */
 export const shownRows = tabState<string | undefined>(() => undefined);
+
+/** What a view's panel drew last. */
+interface Drawn {
+  /** The thread the keyboard was on, of those it listed, `keys`, in order. */
+  readonly on: string;
+  readonly keys: readonly string[];
+  /** The filter as it was set then: another object each time it's set. */
+  readonly under: object;
+}
+
+/** What each view's panel drew last, while it's drawn with threads in it. */
+const drawn = new Map<string, Drawn>();
+
+/**
+ * View `view`'s panel lists `keys` now, with the keyboard `on` one of them, or lists none, as it's
+ * drawn: that thread stays listed until the keyboard leaves it, and where it goes altogether, as
+ * deleted with its only comment, the keyboard goes to the nearest.
+ */
+export function panelDrawn(view: string, on: string | undefined, keys: readonly string[]): void {
+  if (on === undefined) drawn.delete(view);
+  else drawn.set(view, { on, keys, under: filterStore.getState() });
+}
+
+/** View `view`'s panel is no longer drawn: the keyboard has left it. */
+export function panelLeft(view: string): void {
+  drawn.delete(view);
+}
 
 /**
  * View `view`'s threads are `rows` now: a thread the reader's comment started, that the panel's
@@ -86,6 +114,9 @@ export function renameRows(view: string, rows: readonly ThreadRow[]): void {
   const last = lastStops.get(view);
   const thread = named(last?.thread);
   if (last && thread !== undefined) lastStops.set(view, { ...last, thread });
+  const was = drawn.get(view);
+  const on = named(was?.on);
+  if (was && on !== undefined) drawn.set(view, { ...was, on });
 }
 
 /**
@@ -184,8 +215,8 @@ export function listable(threads: ThreadsView | undefined): readonly ThreadRow[]
   return threads?.status === 'ready' ? threads.threads : [];
 }
 
-/** The groups view `view`'s panel lists now, as `filter` says. */
-export function groupsIn(view: string, filter: PanelFilter): ThreadListGroup[] {
+/** The groups of view `view`'s threads `filter` lists now, with the one that `stays` there. */
+export function groupsIn(view: string, filter: PanelFilter, stays?: string): ThreadListGroup[] {
   const known = revisionsOf(view);
   return threadGroups(listable(listed.get(view)), {
     filter,
@@ -193,7 +224,40 @@ export function groupsIn(view: string, filter: PanelFilter): ThreadListGroup[] {
     order: fileOrder(view),
     label: (head) => revisionLabel(known, head),
     excerpt: excerptOf,
+    stays,
   });
+}
+
+/** What a view's panel lists. */
+export interface PanelRows {
+  readonly groups: ThreadListGroup[];
+  /** Its threads, in order. */
+  readonly keys: readonly string[];
+  /** The one the keyboard is on: none only where it lists none. */
+  readonly on: string | undefined;
+}
+
+/**
+ * What view `view`'s panel lists now: what its filter does, and the thread the keyboard is on
+ * whatever became of it since, as one just resolved, until the keyboard goes to another or the
+ * filter is set. That's the thread the reader put it on, or else where it was as the panel was last
+ * drawn, or what's nearest there: what came after it, then before.
+ */
+export function panelRows(view: string): PanelRows {
+  const set = filterStore.getState();
+  const last = drawn.get(view);
+  const put = focusedRows.get(view);
+  const viewer = viewerOf(view);
+  const went = listable(listed.get(view)).some(
+    (row) => row.id === put && put !== last?.on && lists(set.filter, row, viewer),
+  );
+  const groups = groupsIn(view, set.filter, !went && last?.under === set ? last.on : undefined);
+  const keys = rowKeys(groups);
+  const at = last ? last.keys.indexOf(last.on) : -1;
+  const near = last
+    ? [...last.keys.slice(at + 1), ...last.keys.slice(0, Math.max(at, 0)).toReversed()]
+    : [];
+  return { groups, keys, on: focusedIn(keys, put, last?.on, ...near) };
 }
 
 /** The pull request's tab on screen, as its view on screen, or why a panel key can't run. */
@@ -212,8 +276,7 @@ export function inPanel(): true | string {
 export function rowsListed(): true | string {
   const tab = pullOnScreen();
   if (typeof tab === 'string') return tab;
-  const keys = rowKeys(groupsIn(tab.id, filterStore.getState().filter));
-  if (keys.length > 0) return true;
+  if (panelRows(tab.id).keys.length > 0) return true;
   return listable(listed.get(tab.id)).length > 0 ? NO_MATCHES : NO_THREADS;
 }
 
@@ -247,8 +310,8 @@ export function clearFilter(): void {
 export function moveRow(step: 1 | -1): void {
   const tab = pullOnScreen();
   if (typeof tab === 'string') return;
-  const keys = rowKeys(groupsIn(tab.id, filterStore.getState().filter));
-  const next = stepRow(keys, focusedIn(keys, focusedRows.get(tab.id)), step);
+  const { keys, on } = panelRows(tab.id);
+  const next = stepRow(keys, on, step);
   if (next === undefined) return;
   focusedRows.set(tab.id, next);
   moves.update(tab.id, (count) => count + 1);
@@ -256,8 +319,7 @@ export function moveRow(step: 1 | -1): void {
 
 /** What a key in view `view`'s panel acts on: the thread the keyboard is on, if it's listed. */
 export function panelTarget(view: string): Target {
-  const keys = rowKeys(groupsIn(view, filterStore.getState().filter));
-  const on = focusedIn(keys, focusedRows.get(view));
+  const { on } = panelRows(view);
   return on === undefined ? { kind: 'none' } : { kind: 'thread', thread: on };
 }
 

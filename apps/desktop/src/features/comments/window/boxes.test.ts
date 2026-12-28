@@ -6450,7 +6450,9 @@ describe('acting on a thread', () => {
     acts.cancelDelete();
     expect(acts.deleteAsking()).toBeUndefined();
     acts.remove(tab(), ON_TWO);
-    const going = acts.confirmDelete();
+    const question = acts.deleteAsking()!;
+    acts.cancelDelete();
+    const going = acts.confirmDelete(question);
     // Gone from the diff at the press, its thread with it.
     expect(claimed).toEqual(['T2']);
     expect(shownRows()).toEqual([]);

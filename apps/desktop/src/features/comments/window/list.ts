@@ -85,6 +85,8 @@ export interface ListOptions {
   readonly label: RevisionLabel;
   /** A comment's opening as one line of plain text, from its Markdown. */
   readonly excerpt: (markdown: string) => string;
+  /** The thread listed whatever `filter` says: the one the keyboard is on, as one just resolved. */
+  readonly stays?: string | undefined;
 }
 
 /**
@@ -112,15 +114,21 @@ export function byFile(
   }));
 }
 
-/** The groups `rows` make in the panel, filtered by `filter`: one for each file ({@link byFile}). */
+/** Whether the panel lists `row` as `filter` says, for the reader with login `viewer`, if any. */
+export function lists(filter: PanelFilter, row: ThreadRow, viewer: string | undefined): boolean {
+  if (viewer === undefined && filter === 'yours') return false;
+  return panelShows(filter, threadOf(row), viewer ?? '');
+}
+
+/**
+ * The groups `rows` make in the panel, filtered by `filter`, with the one that `stays` in its
+ * place: one for each file ({@link byFile}).
+ */
 export function threadGroups(
   rows: readonly ThreadRow[],
-  { filter, viewer, order, label, excerpt }: ListOptions,
+  { filter, viewer, order, label, excerpt, stays }: ListOptions,
 ): ThreadListGroup[] {
-  const listed =
-    viewer === undefined && filter === 'yours'
-      ? []
-      : rows.filter((row) => panelShows(filter, threadOf(row), viewer ?? ''));
+  const listed = rows.filter((row) => row.id === stays || lists(filter, row, viewer));
   return byFile(listed, order).map((file) => ({
     key: file.path,
     label: file.path,
@@ -135,14 +143,14 @@ export function rowKeys(groups: readonly ThreadListGroup[]): string[] {
 }
 
 /**
- * The row the keyboard is on among `keys`: `focused`, while it's listed, and otherwise the first
- * row, so a key always has a thread to act on.
+ * The row the keyboard is on among `keys`: the first of `was`, where it was and then what's nearest,
+ * that's listed, and otherwise the first row, so a key always has a thread to act on.
  */
 export function focusedIn(
   keys: readonly string[],
-  focused: string | undefined,
+  ...was: readonly (string | undefined)[]
 ): string | undefined {
-  return focused !== undefined && keys.includes(focused) ? focused : keys[0];
+  return was.find((key) => key !== undefined && keys.includes(key)) ?? keys[0];
 }
 
 /**
