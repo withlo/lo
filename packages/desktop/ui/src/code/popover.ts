@@ -26,6 +26,7 @@ import {
   type ThreadTarget,
 } from '../commands/index.ts';
 import { whenSettled } from '../motion.ts';
+import { reveal } from '../reveal.ts';
 import type { PopoverContent, PopoverView, RenderPopover } from './api.ts';
 import { uncovered } from './sight.ts';
 
@@ -623,7 +624,8 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
   bring(id: string): void {
     if (this.#state === 'closed' || !this.#at) return;
     this.move(this.#at);
-    this.#cardOf(id)?.scrollIntoView({ block: 'nearest' });
+    const card = this.#cardOf(id);
+    if (card) reveal(card);
   }
 
   /** Thread `id`'s card in it, if it draws one. */

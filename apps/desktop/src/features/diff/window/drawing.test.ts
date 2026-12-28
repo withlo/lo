@@ -250,14 +250,14 @@ async function drawnGithub(
   loader.setWhitespace(true);
   loader.take(state('shown', 'github', [...paths]));
   await frames();
-  drawing = drawReady(loader);
+  drawing = drawReady(loader, before);
   // As the diff's component does: each new list goes to the drawing.
   loader.subscribe(() => drawing?.update(loader.snapshot().ready?.entries ?? []));
   return loader;
 }
 
-/** Draws what `loader` has ready. */
-function drawReady(loader: Loader): Drawing {
+/** Draws what `loader` has ready, where the reader was in the diff `before` it, if they were. */
+function drawReady(loader: Loader, before?: Place): Drawing {
   const { ready } = loader.snapshot();
   if (!ready) throw new Error('The diff isn’t ready');
   return draw({

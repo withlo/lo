@@ -25,15 +25,16 @@ import {
   type RenderThread,
   type Side,
   type Span,
-  type Spot,
   type ThreadsMode,
   type ThreadView,
 } from '../../src/code/index.ts';
 import {
   commandsOf,
   defineCommands,
+  type HeaderTarget,
   holdRegistry,
   type KeySource,
+  type LineTarget,
   listen,
   Registry,
   type Target,
@@ -263,14 +264,15 @@ function file(): FileView {
 }
 
 /** The code view on the page, whichever it is. */
-function code(): KeySource {
+function codeOnPage(): KeySource {
   const found = excerpt ?? whole ?? shown;
   if (!found) throw new Error('The page has no code view yet.');
   return found;
 }
 
 /** The file `spot` is in. */
-const fileOf = (spot: Spot): string => (spot.kind === 'header' ? spot.file : spot.at.file);
+const fileOf = (spot: HeaderTarget | LineTarget): string =>
+  spot.kind === 'header' ? spot.file : spot.at.file;
 
 /** The scrolling box, whose top is the top of the screen. */
 function screen(): DOMRect {
@@ -438,7 +440,7 @@ const harness = {
    * line, its thread, and the file a key on a file takes in place of the cursor's.
    */
   away(): { line: boolean; thread: boolean; file: string | undefined } | undefined {
-    const away = code().keyState().away;
+    const away = codeOnPage().keyState().away;
     return (
       away && {
         line: away.line !== undefined,
@@ -449,7 +451,7 @@ const harness = {
   },
   /** Brings `what` at the cursor back in sight, as the first press of a key on it does. */
   bringBack(what: 'line' | 'thread'): void {
-    code().keyState().away?.[what]?.();
+    codeOnPage().keyState().away?.[what]?.();
   },
   /** Draws something over the whole of the box the view is in, as a panel over a narrow window is. */
   cover(on: boolean): void {

@@ -562,11 +562,11 @@ describe('jumps', () => {
     strayed.mockClear();
     const after = vimIn('After');
     // Down to the lines after each, past the next thread's.
-    for (let press = 0; press < 6; press++) after.keys(']', 't', 'j', 'j');
+    for (let time = 0; time < 6; time++) after.keys(']', 't', 'j', 'j');
     expect(stops).toEqual(['one', 'two', 'also two', 'beside', 'three']);
     expect(spent.mock.calls).toEqual([['thread', true, 0]]);
     stops.length = 0;
-    for (let press = 0; press < 5; press++) after.keys('[', 't', 'j', 'j');
+    for (let time = 0; time < 5; time++) after.keys('[', 't', 'j', 'j');
     expect(stops).toEqual(['beside', 'also two', 'two', 'one']);
     expect(spent.mock.calls.slice(1)).toEqual([['thread', false, 0]]);
     expect(strayed).not.toHaveBeenCalled();

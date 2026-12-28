@@ -12,7 +12,7 @@ import {
 import { MoreButton } from '@lo/ui';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import app from '../../features/app/window/index.ts';
 import keys from '../../features/keys/window/index.ts';
@@ -507,13 +507,14 @@ describe('from the keyboard', () => {
         </>,
         'linux',
       );
-      const code = page.querySelector<HTMLElement>('#code')!;
+      onTestFinished(listen(window, registry()));
+      const diff = page.querySelector<HTMLElement>('#code')!;
       const at = { file: 'a.ts', side: 'new', line: 4 } as const;
       const line = { kind: 'line', at, thread: 't' } as const;
       const thread = vi.fn<() => void>();
       let away: Away = { line: () => void (away = { thread }), thread };
-      setScopeSource(code, { target: () => ({ ...line, away }) });
-      code.focus();
+      setScopeSource(diff, { target: () => ({ ...line, away }) });
+      diff.focus();
       // Chromium opens the page's own menu for the key only where the page leaves it alone.
       expect(press(key, held).defaultPrevented).toBe(true);
       expect(popup()).toBeNull();

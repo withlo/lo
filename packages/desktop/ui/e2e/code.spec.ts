@@ -24,8 +24,9 @@ const STYLE = [
   readFileSync(new URL('../src/code/view.css', import.meta.url), 'utf8'),
   // The tokens the page's own measures need: the room a box brought on screen keeps under it, the
   // height of the file's header pinned over the top, the narrowest a side is drawn, and how wide an
-  // edge's grip is.
-  `:root { --lo-sp-8: 8px; --lo-file-header-h: ${PINNED}px; --lo-side-min-w: 240px; --lo-splitter-w: 8px; }`,
+  // edge's grip is. And that header is over the threads' popover, which is over the code.
+  `:root { --lo-sp-8: 8px; --lo-file-header-h: ${PINNED}px; --lo-side-min-w: 240px; --lo-splitter-w: 8px; --lo-z-sticky: 10; }`,
+  '.lo-diffpin { z-index: var(--lo-z-sticky); }',
   // Boxes are as tall as the window's styles have them, the room a jump makes under the last file in it.
   '* { box-sizing: border-box; }',
   'body { margin: 0; } #root { width: 1000px; height: 600px; } .card { background: #ddd; }',

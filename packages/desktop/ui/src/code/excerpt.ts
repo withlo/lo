@@ -42,7 +42,7 @@ import {
   type Target,
 } from '../commands/index.ts';
 import { handOffFocus } from '../focus.ts';
-import { ROWS_ATTRIBUTE } from '../reveal.ts';
+import { reveal, ROWS_ATTRIBUTE } from '../reveal.ts';
 import type {
   BoxFrame,
   ComposeOptions,
@@ -1857,7 +1857,7 @@ class Excerpt implements ExcerptView {
     }
     const { doc, selection } = this.#view.state;
     this.#show(doc.lineAt(selection.main.head).number, card);
-    card.scrollIntoView({ block: 'nearest' });
+    reveal(card);
   }
 
   /** Whether the cursor's line can be seen: on screen, and not behind something over it. */
