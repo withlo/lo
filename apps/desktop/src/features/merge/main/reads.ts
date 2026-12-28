@@ -438,6 +438,7 @@ export class MergeReads<P extends MergePoller> {
       case 'check':
       case 'details':
       case 'failed':
+      case 'recovered':
         return;
       default:
         event satisfies never;

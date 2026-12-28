@@ -512,6 +512,7 @@ export class ThreadReads {
       case 'openPullRequests':
       case 'trunkRules':
       case 'failed':
+      case 'recovered':
         return;
       default:
         event satisfies never;

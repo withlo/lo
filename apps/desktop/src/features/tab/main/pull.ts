@@ -1392,8 +1392,7 @@ export class PullTab {
           undefined,
         );
         // Only what lasts: a pull request that's gone, or an organization that blocks the account.
-        // Anything else the poller tries again at its next interval, and what's shown stays, since
-        // no event says when a poll that changed nothing went well.
+        // Anything else the poller tries again at its next interval, and what's shown stays.
         if (problem.kind === 'failed') {
           this.#options.log(`polling ${this.pull.toString()}: ${problem.details ?? ''}`);
           return;
@@ -1401,6 +1400,13 @@ export class PullTab {
         this.#problem = this.#ofIssue(problem);
         break;
       }
+      case 'recovered':
+        if (!(event.target instanceof PullRef) || !event.target.equals(this.pull)) return;
+        this.#problem = undefined;
+        this.#issue = false;
+        this.#reading = false;
+        this.#signedInAgain();
+        break;
       case 'check':
       case 'openPullRequests':
       case 'trunkRules':
