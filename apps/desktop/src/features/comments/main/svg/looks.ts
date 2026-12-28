@@ -115,7 +115,7 @@ export const LINES: Readonly<
     if (color === undefined) return undefined;
     return { text: color, line: { isDrawn: color !== 'none' } };
   },
-  'stroke-dasharray': word([], ['none']),
+  'stroke-dasharray': (written) => ({ text: written }),
   'stroke-linecap': word(['butt', 'round', 'square']),
   'stroke-linejoin': word(['miter', 'round', 'bevel']),
   'stroke-miterlimit'(written) {
