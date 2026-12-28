@@ -47,6 +47,11 @@ export interface DrawnBlock {
   readonly commit: string;
   /** The commit its older side starts from, for a stack's layer; none for the pull request's base. */
   readonly from: string | null;
+  /**
+   * The commit its older side's lines are of, where the pull request's changes start, as the local
+   * copy last said while `commit` was the head on screen; none where it hasn't.
+   */
+  readonly start: string | null;
   /** The lines it points at, at `commit`, within the file. */
   readonly lines: { readonly start: number; readonly end: number };
   /** The lines its `:::code` names, as its key has them, past the file's end or not. */

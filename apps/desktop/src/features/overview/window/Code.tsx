@@ -69,13 +69,31 @@ import {
   type DrawnBlock,
 } from './threaded.ts';
 
+/** Where the base side of a pull request's block starts, each empty where there's none to say. */
+interface Start {
+  /** The commit a stack's layer is compared with: none for one compared with its base branch. */
+  readonly layer: string;
+  /** Where the changes start at the overview's commit. */
+  readonly at: string;
+}
+
+const NO_START: Start = { layer: '', at: '' };
+
 /**
- * The commit tab `tab`'s diff starts from, for a stack's layer, as its local copy last said: a
- * block's base side starts there too. Empty for one that starts at its base branch.
+ * Where the base side of tab `tab`'s blocks at `commit` starts, as its local copy last said: it says
+ * where the changes of the head on screen start, so nothing of `commit` once another is, and nothing
+ * at all while it fetches a push.
  */
-function useStartOf(tab: string): string {
+function useStartOf(tab: string, commit: string): Start {
   const local = useLocalCopy(tab);
-  return (local?.kind === 'ready' ? local.from?.commit : undefined) ?? '';
+  const [last, setLast] = useState(NO_START);
+  if (local?.kind !== 'ready') return last;
+  const layer = local.from?.commit ?? '';
+  const at = local.head === commit ? (local.mergeBase ?? '') : last.at;
+  if (layer === last.layer && at === last.at) return last;
+  const now = { layer, at };
+  setLast(now);
+  return now;
 }
 
 /**
@@ -265,15 +283,17 @@ function ExcerptCode({
   const first = useFirstDraw();
   const id = `overview-code${useId()}`;
   const [code, setCode] = useState<Extract<FileCode, { kind: 'code' }> | undefined>(undefined);
+  // Where that code's base side starts, whose lines a comment on it names.
+  const [codeStart, setCodeStart] = useState(NO_START);
   // Its lines that changed by the head on screen, marked as it's drawn.
   const [stale, setStale] = useState<readonly number[]>(UNCHANGED);
   // Whether it's been drawn, so its room is its code's height.
   const [measured, setMeasured] = useState(false);
   const drawnView = useRef<ExcerptView>(undefined);
   const want = near || (nearness === 'far' && !measured);
-  const layerStart = useStartOf(tab);
+  const own = useStartOf(tab, commit);
   const stacked = stack !== undefined;
-  const from = stack ? (stack.from ?? '') : layerStart;
+  const { layer, at } = stack ? { ...NO_START, at: stack.from ?? '' } : own;
   const { path } = target;
   const { start, end } = target.lines;
   // Who's told the code couldn't be read, which changes without asking for it again.
@@ -313,7 +333,7 @@ function ExcerptCode({
     void (async () => {
       await wait?.ready;
       if (!live) return;
-      hold = holdFile(tab, commit, path, first?.onScreen() ?? true, from, stacked);
+      hold = holdFile(tab, commit, path, first?.onScreen() ?? true, at || layer, stacked);
       const found = await hold.code;
       // What changed by the head on screen, so the code is drawn once, with its flag.
       const since =
@@ -334,6 +354,7 @@ function ExcerptCode({
       const change = since && blockChange(since, { start, end });
       setStale(change?.kind === 'lines' ? linesIn(change.changed) : UNCHANGED);
       tell.current(head === undefined || !change ? undefined : { head, change });
+      setCodeStart({ layer, at });
       setCode(found);
     })();
     return () => {
@@ -341,7 +362,7 @@ function ExcerptCode({
       wait?.done();
       hold?.release();
     };
-  }, [want, near, first, tab, commit, head, path, start, end, from, stacked]);
+  }, [want, near, first, tab, commit, head, path, start, end, layer, at, stacked]);
 
   // Its lines that changed, marked on the view it has, which isn't drawn again for them, so it
   // keeps its highlighting; and on the next one it's drawn with.
@@ -400,7 +421,8 @@ function ExcerptCode({
       file: id,
       path,
       commit,
-      from: from === '' ? null : from,
+      from: codeStart.layer === '' ? null : codeStart.layer,
+      start: codeStart.at === '' ? null : codeStart.at,
       lines: { start, end: Math.max(start, Math.min(end, code.lines.new.length)) },
       named: { start, end },
     };
@@ -443,7 +465,7 @@ function ExcerptCode({
       stop();
       view.destroy();
     };
-  }, [code, page, id, path, start, end, tab, tree, commit, from, stacked]);
+  }, [code, codeStart.layer, codeStart.at, page, id, path, start, end, tab, tree, commit, stacked]);
 
   // Highlighted near the screen once the diff's job has it, which changes no line's height; drawn
   // only for its height, far from it, it isn't.
@@ -577,9 +599,9 @@ function StepCode({
   const id = `overview-step${useId()}`;
   const view = useRef<FileView>(undefined);
   const [file, setFile] = useState<StepFile | undefined>(undefined);
-  const layerStart = useStartOf(tab);
+  const { layer, at } = useStartOf(tab, commit);
   const stacked = stack !== undefined;
-  const from = stack ? (stack.from ?? '') : layerStart;
+  const from = stack ? (stack.from ?? '') : at || layer;
   const { path } = target;
   const { start, end } = target.lines;
 

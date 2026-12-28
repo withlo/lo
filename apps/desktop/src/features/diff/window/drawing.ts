@@ -602,7 +602,13 @@ export function draw(options: DrawOptions): Drawing {
   };
   // The review threads under the lines, placed as the threader says for what each column shows, and
   // drawn by it, now and each time they change. The headers count what each file's hold.
-  const threaded = (): DrawnDiff => ({ at, comparison, compareFrom, files: threadFiles(latest) });
+  const threaded = (): DrawnDiff => {
+    const { state, ready } = loader.snapshot();
+    // The local copy's files, which say where their changes start, may be on their way to replace
+    // GitHub's, which are drawn until then.
+    const start = state && state.from === ready?.from ? state.start : null;
+    return { at, comparison, compareFrom, start, files: threadFiles(latest) };
+  };
   const toggle = (thread: string) => view.openThread(thread, 'toggle');
   let rendering:
     | {

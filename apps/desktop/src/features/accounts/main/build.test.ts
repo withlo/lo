@@ -26,11 +26,12 @@ describe('buildOf', () => {
     expect(buildOf(folder(main))).toMatch(/^[0-9a-f]{16}$/);
   });
 
-  it('names a build anew when any file in it changes, a chunk included', () => {
+  it('names a build anew when any script in it changes, a chunk included, and nothing else', () => {
     const built = buildOf(folder(main));
     expect(buildOf(folder({ ...main, 'index.js': 'main 2' }))).not.toBe(built);
     expect(buildOf(folder({ ...main, 'chunks/github-1.js': 'polls 2' }))).not.toBe(built);
     expect(buildOf(folder({ ...main, 'chunks/more.js': '' }))).not.toBe(built);
+    expect(buildOf(folder({ ...main, 'syntax/go.wasm': 'grammar' }))).toBe(built);
   });
 
   it('tells moved code from changed code', () => {
