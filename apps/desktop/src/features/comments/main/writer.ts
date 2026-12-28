@@ -1893,24 +1893,36 @@ export class Writer {
     }
   }
 
-  /** Those of `acts`, changes to `target`'s pull request, that a read of it made now shows done. */
+  /**
+   * Those of `acts`, changes to `target`'s pull request, that reads of it made now show done: a read
+   * that fails says nothing of its own alone.
+   */
   async #doneOf({ login, pull }: Target, acts: readonly ActRow[]): Promise<ReadonlySet<ActRow>> {
     const poller = await this.#options.poller(login);
     const signal = AbortSignal.timeout(FIRST_LOOK);
     const list = acts.some(({ comment }) => comment === null)
-      ? await poller.readOnce((client) => reviewThreads(client, pull), signal)
+      ? poller.readOnce((client) => reviewThreads(client, pull), signal)
       : undefined;
     const isDone = async (act: ActRow): Promise<boolean> => {
       const { thread, comment } = act;
-      if (comment === null) return list !== undefined && shownIn(list, act) === true;
+      if (comment === null) return list !== undefined && shownIn(await list, act) === true;
       const now = await poller.readOnce(
         (client) => readYours(client, pull, thread, comment, login),
         signal,
       );
       return now === undefined;
     };
-    const read = await Promise.all(acts.map(isDone));
-    return new Set(acts.filter((_, at) => read[at] === true));
+    const reads = await Promise.allSettled(acts.map(isDone));
+    const why = reads.flatMap((read) => ('reason' in read ? [describe(read.reason)] : []));
+    if (why.length > 0) {
+      this.#options.log(`reading whether changes never sent are done: ${why.join('; ')}`);
+    }
+    return new Set(
+      acts.filter((_, at) => {
+        const read = reads[at];
+        return read?.status === 'fulfilled' && read.value;
+      }),
+    );
   }
 
   /** Does `write` to what Lo keeps of the changes pressed, and says whether it could: they go on. */

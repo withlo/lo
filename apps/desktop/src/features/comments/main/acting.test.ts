@@ -831,6 +831,25 @@ describe('a change whose window has gone', () => {
     }
   });
 
+  test('is said nowhere where GitHub shows it done, though the read of another there fails', async () => {
+    const offline = new GithubError({ kind: 'network', failure: 'offline', message: 'offline' });
+    const deleted = { comment: MINE, change: 'delete' } as const;
+    for (const fails of ['comment', 'threads'] as const) {
+      const database = keptBy({ thread: 'PRRT_2' });
+      const { act } = left({ ...deleted, stands: 'sending' });
+      new PressedStore(database).keep({ login: 'rozed-bot', pull: PULL, act, sentAt: null });
+      const next = poller([]);
+      // The thread is gone, and so is the comment, wherever GitHub could be read.
+      if (fails === 'comment') next.comments.set(MINE, offline);
+      else next.threads.now = offline;
+      const { made, undone } = writer(next, info(), database);
+      await vi.waitFor(() => expect(undone.times).toBe(1));
+      const said = fails === 'comment' ? deleted : { thread: 'PRRT_2' };
+      expect(says(made)).toEqual([left({ ...said, ...quit })]);
+      expect(new PressedStore(database).list()).toEqual([]);
+    }
+  });
+
   test('is one asked again, or forgotten with its account, while GitHub’s read first', async () => {
     for (const how of ['again', 'forgotten'] as const) {
       const read = Promise.withResolvers<ReviewThreadList>();
