@@ -20,7 +20,7 @@ import { cassette as recorded, Replay } from '@lo/testing';
 import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import type { Page } from '@playwright/test';
 
-import { appFolder, browsed, dataFolder, expect, test as base } from './app.ts';
+import { appFolder, browsed, dataFolder, expect, sendAgain, test as base } from './app.ts';
 
 const mac = process.platform === 'darwin';
 /** ⌘ on macOS, Ctrl on Linux. */
@@ -287,7 +287,7 @@ test.describe('importing from gh', () => {
       'GitHub CLI’s sign-in for someone-else belongs to rozed-bot.',
     );
     await expect(dialog.getByRole('button', { name: /Done/ })).toBeVisible();
-    await page.keyboard.press('ControlOrMeta+Enter');
+    await sendAgain(page);
     await expect(dialog).toBeHidden();
 
     const listed = page.getByRole('list', { name: 'Accounts' }).getByRole('listitem');

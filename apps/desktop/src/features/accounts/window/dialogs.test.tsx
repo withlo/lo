@@ -108,9 +108,12 @@ function click(element: Element): void {
   });
 }
 
+/** Presses `key` on `target`, after another key, so `⌘⏎` is never the last one doubled. */
 function press(target: Element, key: string, metaKey = false): void {
   act(() => {
-    target.dispatchEvent(new KeyboardEvent('keydown', { key, metaKey, bubbles: true }));
+    for (const each of [{ key: 'F13' }, { key, metaKey }]) {
+      target.dispatchEvent(new KeyboardEvent('keydown', { ...each, bubbles: true }));
+    }
   });
 }
 

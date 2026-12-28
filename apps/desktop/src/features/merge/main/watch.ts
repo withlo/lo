@@ -22,7 +22,7 @@ import {
   GithubError,
   isOnScreen,
   MERGE_FACTS,
-  pullNodeId,
+  pullIdentity,
   PullRef,
   type MergeFacts,
   type Poller,
@@ -439,7 +439,7 @@ export class ShipWatch {
       // Before the facts: nothing is waited for between reading them and turning it off by them.
       watching.pullRequestId ??=
         poller.pullRequest(row.pull)?.details.id ??
-        (await poller.readOnce((client) => pullNodeId(client, row.pull), asking.signal));
+        (await poller.readOnce((client) => pullIdentity(client, row.pull), asking.signal)).id;
       const facts = await poller.mergeFactsOnce(row.pull, watching.facts, asking.signal);
       if (watching.gone || this.#stopped) return;
       this.#decideOn(watching, poller, facts);

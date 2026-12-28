@@ -40,6 +40,7 @@ import {
   KEYCHAIN,
   keepMenus,
   rowOver,
+  sendAgain,
   settingsPath,
   sizeWindow,
   test as base,
@@ -1834,7 +1835,7 @@ test('adds terms to a repo with no glossary: the text selected, by D and its men
     await page.keyboard.press(saveKey);
     await expect(field).toHaveAttribute('aria-invalid', 'true');
     await field.fill('what holds the credits a tenant may spend.');
-    await page.keyboard.press(saveKey);
+    await sendAgain(page);
     await expect(add).toHaveCount(0, { timeout: 20_000 });
     expect(sent()).toEqual(['Add "token bucket", which waits for #80']);
     // The first definitions made their ref.

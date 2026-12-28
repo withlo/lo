@@ -26,6 +26,11 @@ export interface Segment<T extends string> {
    * has one some of the time, so it's the same element throughout.
    */
   tip?: string | null | undefined;
+  /**
+   * Why it can't be chosen, in a few words, while the others can: it's dimmed, with that as its
+   * tooltip, and the keys pass it over.
+   */
+  off?: string | undefined;
 }
 
 export interface SegmentedControlProps<T extends string> {
@@ -173,14 +178,15 @@ export function SegmentedControl<T extends string>({
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.metaKey || event.ctrlKey || event.altKey || disabled) return;
     const step = NEXT.has(event.key) ? 1 : PREVIOUS.has(event.key) ? -1 : 0;
-    if (step === 0 || items.length === 0) return;
+    const open = items.filter((item) => item.off === undefined);
+    if (step === 0 || open.length === 0) return;
     event.preventDefault();
     // From the one chosen, or while none is, from the one with focus.
     const { target } = event;
-    const chosen = items.findIndex((item) => item.value === value);
+    const chosen = open.findIndex((item) => item.value === value);
     const at =
-      chosen >= 0 ? chosen : items.findIndex((item) => buttons.current.get(item.value) === target);
-    const next = items[at < 0 ? 0 : (at + step + items.length) % items.length];
+      chosen >= 0 ? chosen : open.findIndex((item) => buttons.current.get(item.value) === target);
+    const next = open[at < 0 ? 0 : (at + step + open.length) % open.length];
     if (next === undefined) return;
     onChange(next.value);
     buttons.current.get(next.value)?.focus();
@@ -210,6 +216,8 @@ export function SegmentedControl<T extends string>({
         {items.map((item) => {
           const chosen = item.value === value;
           const onScreen = marked && spanned.includes(item.value);
+          const off = disabled || item.off !== undefined;
+          const reason = refused ?? item.off;
           const button = (
             <button
               key={item.value}
@@ -223,16 +231,16 @@ export function SegmentedControl<T extends string>({
               aria-current={onScreen || undefined}
               aria-checked={kind === 'choice' ? chosen : undefined}
               tabIndex={item.value === tabbable ? 0 : -1}
-              aria-disabled={disabled || undefined}
-              aria-description={refused}
+              aria-disabled={off || undefined}
+              aria-description={reason}
               aria-label={item.name}
               className={segment({
                 chosen: chosen || onScreen ? (thumb ? 'thumb' : true) : false,
-                tone: disabled ? 'off' : chosen || onScreen ? 'chosen' : 'rest',
+                tone: off ? 'off' : chosen || onScreen ? 'chosen' : 'rest',
                 size,
               })}
               onClick={() => {
-                if ((!chosen || onScreen) && !disabled) onChange(item.value);
+                if ((!chosen || onScreen) && !off) onChange(item.value);
               }}
             >
               {item.label}
@@ -240,10 +248,10 @@ export function SegmentedControl<T extends string>({
           );
           // A control that can give a reason has its tooltips throughout, so its segments are the
           // same elements whether it's dimmed or not.
-          return item.tip === undefined && why === undefined ? (
+          return item.tip === undefined && why === undefined && !('off' in item) ? (
             button
           ) : (
-            <Tooltip key={item.value} label={refused ?? item.tip ?? null}>
+            <Tooltip key={item.value} label={reason ?? item.tip ?? null}>
               {button}
             </Tooltip>
           );

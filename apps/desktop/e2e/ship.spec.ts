@@ -18,7 +18,15 @@ import { MERGE_PULLS, writeMergeRemote } from '@lo/testing/git';
 import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import type { Page } from '@playwright/test';
 
-import { appFolder, DIFF_FIRST, expect, KEYCHAIN, tabBanners, test as base } from './app.ts';
+import {
+  appFolder,
+  DIFF_FIRST,
+  expect,
+  KEYCHAIN,
+  sendAgain,
+  tabBanners,
+  test as base,
+} from './app.ts';
 import { type Asked, Staged } from './staged.ts';
 
 const { pulls } = MERGE_PULLS[10];
@@ -186,7 +194,7 @@ test.describe('on your own pull request', () => {
     // The dialog says it's done, and no toast does.
     await expect(done(page, `Merged #${number}`)).toBeVisible({ timeout: MERGING });
     await expect(said(page, `Merged #${number}`)).toHaveCount(1);
-    await page.keyboard.press('ControlOrMeta+Enter');
+    await sendAgain(page);
     await expect(dialog(page)).toBeHidden();
     expect(merges(github, number)).toBe(1);
     expect(writes(github, 'AddPullRequestReview')).toBe(0);
@@ -282,7 +290,7 @@ test.describe('when GitHub reads it as conflicting once approved', () => {
     expect(writes(github, 'AddPullRequestReview')).toBe(1);
     expect(writes(github, 'EnablePullRequestAutoMerge')).toBe(0);
 
-    await page.keyboard.press('ControlOrMeta+Enter');
+    await sendAgain(page);
     await expect(dialog(page)).toBeHidden();
   });
 });

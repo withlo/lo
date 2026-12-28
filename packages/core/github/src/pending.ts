@@ -5,8 +5,12 @@
 
 import type { GithubClient } from './client.ts';
 import { GithubError } from './errors.ts';
-import { PendingReviewDocument, type PendingReviewQuery } from './generated/graphql.ts';
-import { notFound } from './pager.ts';
+import {
+  PendingCommentsDocument,
+  PendingReviewDocument,
+  type PendingReviewQuery,
+} from './generated/graphql.ts';
+import { notFound, PAGE_SIZE, Pager } from './pager.ts';
 import type { PullRef } from './refs.ts';
 
 type PendingReviews = NonNullable<
@@ -57,4 +61,42 @@ export async function pendingReview(
     return { kind: 'unknown', why: why || 'GitHub left out a pending review it could not show' };
   }
   return { kind: 'read', review: nodes.find((node) => node !== null) ?? undefined };
+}
+
+/**
+ * The node IDs of the comments the pending review `review` holds, as GitHub has them now: what
+ * submitting it publishes. None once GitHub has no such review. A comment GitHub leaves out fails
+ * the read, since submitting the review would publish that one too.
+ */
+export async function pendingComments(
+  client: GithubClient,
+  review: string,
+  pageSize: number = PAGE_SIZE,
+): Promise<string[]> {
+  const ids: string[] = [];
+  let after: string | undefined;
+  let pager: Pager | undefined;
+  for (;;) {
+    let read;
+    try {
+      const page = { id: review, first: pageSize, after: after ?? null };
+      read = await client.graphql(PendingCommentsDocument, page);
+    } catch (error) {
+      if (error instanceof GithubError && error.detail.kind === 'notFound') return [];
+      throw error;
+    }
+    const { node } = read;
+    if (!node || !('comments' in node)) return [];
+    const { totalCount, pageInfo, nodes } = node.comments;
+    pager ??= new Pager("a review's comments", totalCount, pageSize);
+    for (const comment of nodes ?? []) {
+      if (comment === null) {
+        throw new GithubError({ kind: 'decode', message: 'GitHub left out a pending comment' });
+      }
+      ids.push(comment.id);
+    }
+    const next = pager.next(pageInfo.hasNextPage, pageInfo.endCursor);
+    if (next === undefined) return ids;
+    after = next;
+  }
 }

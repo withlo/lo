@@ -5,7 +5,7 @@
 // asked. Each post is answered as it was recorded, and one that wasn't as GitHub answers an ID it
 // has no post for. A test can hold a request at it, as an upload is held until the test lets it go,
 // or cut the connection of a write once it has passed the request on, as a proxy that drops it
-// before the answer would. It says which GraphQL operations came.
+// before the answer would, or take a while over a read. It says which GraphQL operations came.
 
 import { createServer, type ServerResponse } from 'node:http';
 import { buffer } from 'node:stream/consumers';
@@ -62,6 +62,10 @@ export interface BodiesOptions {
    * would.
    */
   readonly cut?: string | undefined;
+  /** The GraphQL operation answered a second late, for what a reader does before it's in. */
+  readonly slow?: string | undefined;
+  /** The port it's on, for one that comes back where another was: a free one unless asked. */
+  readonly port?: number | undefined;
 }
 
 /**
@@ -87,6 +91,8 @@ export async function serveBodies(
         const name = asked?.['operationName'];
         if (typeof name === 'string') operations.push(name);
         cut = name !== undefined && name === options.cut;
+        if (name !== undefined && name === options.slow)
+          await new Promise((go) => setTimeout(go, 1_000));
         if (asked?.['operationName'] === 'RenderedBodies') {
           const ids = objectOf(asked['variables'])?.['ids'];
           const strings = Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : [];
@@ -128,7 +134,7 @@ export async function serveBodies(
   // Cutting a write's connection, the connections stay open between requests, as GitHub's do, so
   // a network stack that sends a request again when its reused connection drops has one to reuse.
   if (options.cut !== undefined) front.keepAliveTimeout = 60_000;
-  await new Promise<void>((resolve) => front.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => front.listen(options.port ?? 0, '127.0.0.1', resolve));
   const address = front.address();
   if (address === null || typeof address === 'string') throw new Error('no port');
   return {

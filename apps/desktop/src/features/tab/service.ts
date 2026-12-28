@@ -174,6 +174,11 @@ export interface TabService {
    */
   drawn(id: string, head: string): void;
   /**
+   * Says a view's reader has `head` in front of them, as a review box names it: if that's the head
+   * on screen, it stays there, as one its diff is drawn at does ({@link TabService.drawn}).
+   */
+  stay(id: string, head: string): void;
+  /**
    * Begins sending something as `login` from tab `id`, or view `id`, or a run of several: it's under
    * way until the function returned is called, and the tab's repository's account can't be switched
    * meanwhile. Throws, and nothing may be sent, unless the tab acts as `login` now: what's asked to
