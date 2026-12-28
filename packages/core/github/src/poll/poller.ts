@@ -2597,7 +2597,11 @@ export class Poller {
       jobs.push({
         job: { kind: 'details', pull, check: detailsDue, written },
         at: now,
-        priority: () => (shown() ? 'next' : 'background'),
+        priority: () => {
+          if (!shown()) return 'background';
+          // Nothing can be written to it before Lo has them.
+          return open.details === undefined ? 'foreground' : 'next';
+        },
       });
     }
     const first = this.#refreshes.get(pull.key)?.first ?? [];

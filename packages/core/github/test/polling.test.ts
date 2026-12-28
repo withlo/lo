@@ -795,6 +795,23 @@ async function headsUntil(t: Polling, until: number): Promise<string[]> {
   return heads.filter((head, index) => head !== heads[index - 1]);
 }
 
+test('the details of a pr that has none go ahead of the rest of its tab, and later with it', async () => {
+  const r = recorded();
+  const pull = { head: 'one', title: 'Title' };
+  const t = await Polling.start('first_details', r, { there: living(r, pull) });
+  // Enough is under way that only what the screen waits on has a place.
+  const release = await hold(t.poller, 4);
+  void t.poller.setOpen(pr(1));
+  await t.run();
+  expect(t.requests()).toContainEqual([0, 'PullRequest']);
+  pull.title = 'Another';
+  await t.runUntil(25);
+  expect(t.requests().map(([, what]) => what)).not.toContain('PullRequest');
+  release();
+  await t.runUntil(26);
+  expect(t.poller.pullRequest(pr(1))?.details.title).toBe('Another');
+});
+
 test('the poll of the pr on screen goes ahead of the rest of its tab', async () => {
   const r = recorded();
   const there = living(r, { head: 'one', title: 'Title' });
