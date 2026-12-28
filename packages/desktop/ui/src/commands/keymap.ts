@@ -302,10 +302,12 @@ function takesFrom(command: Command, owner: Command): boolean {
  * or both for a scope they share, in a mode they share, and both or neither for what the key acts
  * on. Vim's own keys are never Lo's to run. A
  * key an editor handles itself is met by any command that would take it in the editor's scope,
- * for anywhere or not, since matching leaves the editor's alone and the other takes it.
+ * for anywhere or not, since matching leaves the editor's alone and the other takes it; but by none
+ * where the editor has it first.
  */
 function overlap(a: Command, b: Command): boolean {
   if (a.vim === 'own' || b.vim === 'own') return false;
+  if (a.editor === 'first' || b.editor === 'first') return false;
   if (a.editor) return !b.editor && takesFrom(b, a);
   if (b.editor) return takesFrom(a, b);
   // One for what the key acts on is a level of its own, over the scope's.

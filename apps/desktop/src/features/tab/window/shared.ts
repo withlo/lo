@@ -384,6 +384,11 @@ export function showInstead(tab: string, asOpens = false): boolean {
   return showMiddle(tab, INSTEAD);
 }
 
+/** Whether the view {@link showInstead} shows, the timeline, is on screen in tab `tab`. */
+export function insteadShown(tab: string): boolean {
+  return viewsShown(tab).includes(INSTEAD);
+}
+
 /**
  * The middle view pull request's tab `tab` opened on, by id, or is opening on as it's first drawn:
  * nothing before it's drawn. A view drawn as the tab opens is the one when it's this.
@@ -586,6 +591,14 @@ export function useHeldAbove(
 /** What main last said of a view of a pull request's tab, re-rendering when it changes. */
 export function usePull(tab: string): PullView | undefined {
   return useStore(pullsStore, (state) => state.views.get(tab));
+}
+
+/** The login of the account view `tab` acts as, or nothing for nobody, re-rendering as it changes. */
+export function useLogin(tab: string): string | undefined {
+  return useStore(pullsStore, (state) => {
+    const acting = state.views.get(tab)?.acting;
+    return acting?.kind === 'account' ? acting.login : undefined;
+  });
 }
 
 /**

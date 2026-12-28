@@ -13,6 +13,8 @@ function paragraph(...children: unknown[]): unknown {
   return { kind: 'paragraph', children };
 }
 
+const UUID = '10f5a79c-9ad3-477f-8012-74f2521d8193';
+
 test('a tree of Lo’s kinds passes', () => {
   expect(
     problems(
@@ -22,6 +24,7 @@ test('a tree of Lo’s kinds passes', () => {
           { kind: 'link', target: { kind: 'anchor', name: 'a' }, children: [] },
           { kind: 'link', target: { kind: 'web', url: 'https://e.com/' }, children: [] },
           { kind: 'image', url: 'https://camo.githubusercontent.com/a', alt: '' },
+          { kind: 'video', url: `https://github.com/user-attachments/assets/${UUID}`, name: 'a' },
           { kind: 'mention', name: 'octocat', url: 'https://github.com/octocat' },
           { kind: 'footnoteReference', name: 'fn-1', number: 1 },
         ),
@@ -67,6 +70,10 @@ test('anything else fails', () => {
       ),
     ],
     ['a remote image', document(paragraph({ kind: 'image', url: 'https://e.com/a.png', alt: '' }))],
+    [
+      'a proxied video',
+      document(paragraph({ kind: 'video', url: 'https://camo.githubusercontent.com/a' })),
+    ],
     [
       'a data image',
       document(paragraph({ kind: 'image', url: 'data:image/png;base64,AA', alt: '' })),

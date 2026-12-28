@@ -44,6 +44,8 @@ export interface WriteTurn {
   readonly pull: PullRef;
   /** Your pending review, or nothing when it couldn't be read. */
   readonly review: PendingReviewRead | undefined;
+  /** The comments Lo has added to your pending review since it started, by node ID. */
+  readonly added: ReadonlySet<string>;
   /**
    * Sends `write` through the account's poller (`sendReview`), so the next write plans from your
    * pending review as read after its answer.

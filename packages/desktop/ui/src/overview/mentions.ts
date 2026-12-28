@@ -251,6 +251,7 @@ function runsOf(inlines: readonly Inline<Overview>[], held: boolean, into: Run[]
         into.push({ text: `@${inline.name}`, node: undefined });
         break;
       case 'image':
+      case 'video':
       case 'break':
       case 'footnoteReference':
         // Nothing it could be a part of a word with.

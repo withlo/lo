@@ -27,7 +27,7 @@ const PULL = new PullRef('rozed-dev', 'e2e', 94);
 const R1 = '1'.repeat(40);
 const R2 = '2'.repeat(40);
 
-function on(commit: string, path: string, line?: number): DraftPlaceRow {
+function on(commit: string, path: string, line?: number): ThreadPlaceRow {
   const lines =
     line === undefined ? null : { start: null, end: { side: 'RIGHT' as const, number: line } };
   return { kind: 'thread', commit, path, lines };
@@ -157,9 +157,40 @@ test('a draft keeps what its old side was numbered in as it was started, through
   store.renumber('rozed-bot', PULL, [{ from: place, to: place }], now, 't1');
   expect(kept()).toEqual(now);
   expect(store.get('rozed-bot', PULL, place)?.text).toBe('Why?');
+  store.markSent('rozed-bot', PULL, place, 'T_1');
+  expect(store.renumber('rozed-bot', PULL, [{ from: place, to: place }], then, 't1')).toEqual([]);
+  expect(kept()).toEqual(now);
   // One this version can't read is none.
   db.prepare('UPDATE comments_drafts SET old_side = ?').run('{"at":4}');
   expect(kept()).toBeNull();
+});
+
+test('comments at one place, each written while the last was sent, are drafts of their own', () => {
+  const db = database();
+  const store = new DraftStore(db);
+  const place = on(R1, 'same.ts', 3);
+  const next: DraftPlaceRow = { ...place, nth: 1 };
+  store.save('rozed-bot', PULL, place, 'First');
+  store.save('rozed-bot', PULL, next, 'Second');
+  store.markSent('rozed-bot', PULL, place, 'First');
+  expect(new DraftStore(db).get('rozed-bot', PULL, next)).toMatchObject({
+    place: next,
+    text: 'Second',
+    sent: null,
+  });
+  // Each moves on its own: the one sent stays until it's settled.
+  const moving = () =>
+    store.moveToLatest('rozed-bot', PULL, R2, 't1', (from) => ({ ...from, commit: R2 }));
+  const at = (commit: string) =>
+    store
+      .of('rozed-bot', PULL)
+      .filter((kept) => kept.place.kind === 'thread' && kept.place.commit === commit)
+      .map(({ text }) => text);
+  expect(moving()).toBe(true);
+  expect([at(R1), at(R2)]).toEqual([['First'], ['Second']]);
+  store.markSent('rozed-bot', PULL, place, null);
+  expect(moving()).toBe(true);
+  expect(at(R2).toSorted()).toEqual(['First', 'Second']);
 });
 
 test('an edit’s draft keeps the text it started from through blank text and a restart', () => {

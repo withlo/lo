@@ -1,7 +1,7 @@
 /**
  * The allowlist walker: everything a tree may hold, checked node by node with an explicit stack.
  * It knows Lo's kinds and their fields, and nothing else passes: an unknown kind or field, an
- * address that isn't a web page, an image off GitHub's image hosts, a name no anchor has, or
+ * address that isn't a web page, an image or a video off GitHub's hosts, a name no anchor has, or
  * nesting, nodes, images or addresses past the limits.
  */
 
@@ -11,6 +11,7 @@ import {
   DEFAULT_LIMITS,
   imageAddress,
   imageSize,
+  videoAddress,
   MAX_DIAGNOSTICS,
   webLink,
   type Limits,
@@ -123,6 +124,7 @@ const KINDS: Record<Shape, ReadonlyMap<string, Record<string, Field>>> = {
         dark: themed,
         light: themed,
       },
+      video: { url: string, name: { ...string, optional: true } },
       break: {},
       sub: { children: inlines },
       sup: { children: inlines },
@@ -138,6 +140,7 @@ const LEAVES = new Set([
   'text',
   'inlineCode',
   'image',
+  'video',
   'break',
   'mention',
   'footnoteReference',
@@ -293,6 +296,11 @@ export function walk(tree: unknown, limits: Limits = DEFAULT_LIMITS): Walked {
         walked.addresses += address.length;
         if (imageAddress(address) !== address) problem(where, `loads ${address}`);
       }
+    }
+    if (kind === 'video' && isString(url)) {
+      walked.images += 1;
+      walked.addresses += url.length;
+      if (videoAddress(url) !== url) problem(where, `loads ${url}`);
     }
     if (kind === 'mention' && isString(url) && isString(name)) {
       walked.addresses += url.length;

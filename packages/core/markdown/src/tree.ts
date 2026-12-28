@@ -13,8 +13,8 @@
  *   id of Lo's own.
  * - Keep the newlines in a text's value as line breaks. Normal text has none; text that stands in
  *   for something Lo doesn't show (raw HTML, content nested too deep) keeps its lines.
- * - Open a `web` target only through main, which checks it again, and load an `Image` only
- *   through main's image handler, which checks its address against `imageSources` again.
+ * - Open a `web` target only through main, which checks it again, and load an `Image` or a `Video`
+ *   only through main's handler for it, which checks its address again.
  */
 
 /** What an extension, such as the overview format, adds to the tree. */
@@ -55,7 +55,7 @@ export type Note = 'cut' | 'deep' | 'nodes';
 export interface Diagnostic {
   /**
    * - `html`: raw HTML, shown as its text (or, for an HTML comment, left out);
-   * - `image`: an image from outside GitHub's image hosts, shown as a link or its alt text;
+   * - `image`: an image or a video from outside GitHub's hosts, shown as a link or its alt text;
    * - `link`: a link that isn't a web page or an anchor in the document, shown as its text.
    */
   code: 'html' | 'image' | 'link';
@@ -180,6 +180,7 @@ export type Inline<X extends Extension = Plain> =
   | InlineCode
   | Link<X>
   | Image
+  | Video
   | Break
   | Sub<X>
   | Sup<X>
@@ -245,6 +246,14 @@ export interface Image {
    */
   dark?: string;
   light?: string;
+}
+
+/** A video attached to GitHub, at an address `videoAddress` accepts. */
+export interface Video {
+  kind: 'video';
+  url: string;
+  /** Its file's name, where the source says: GitHub's drawing of it does, Markdown alone doesn't. */
+  name?: string;
 }
 
 export interface Break {

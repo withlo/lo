@@ -552,10 +552,11 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
 
   /**
    * Closes it at once, with no fade, and takes down what it holds, built ahead or fading: nothing
-   * will open it, and an empty shell mustn't fade out over the code.
+   * will open it, and an empty shell mustn't fade out over the code. Focus in it goes to its line
+   * if `focus` says.
    */
-  clear(): void {
-    this.close(false);
+  clear(focus = false): void {
+    this.close(focus);
     this.#leaving?.();
     this.#leaving = undefined;
     this.dom.hidden = true;
@@ -588,9 +589,14 @@ export class ThreadPop<At extends PopAt> implements Popover<At> {
   place(): void {
     if (this.#state === 'closed' || !this.#at) return;
     const lines = this.#host.lines(this.#at);
-    // Its lines aren't drawn now, as their file closed.
+    // Its lines aren't drawn now, as their file closed. It's placed as the editors are measured,
+    // when they take no change, and closing it changes its marks: it goes just after, at once, as
+    // there's no line left for it to fade beside.
     if (!lines) {
-      this.close();
+      const at = this.#at;
+      queueMicrotask(() => {
+        if (this.#at === at && !this.#host.lines(at)) this.clear(true);
+      });
       return;
     }
     const room = this.#host.room(this.#at);

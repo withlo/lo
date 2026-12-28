@@ -5,6 +5,8 @@
 // drawn, so what the reader looks at stays where it is, and what changed above or below it moves
 // instead.
 
+import { scrollWithEnd } from '@lo/ui';
+
 /** A place in a timeline: what's kept in place, by its row's key or `box`, and how far down it is. */
 export interface ReadingPlace {
   readonly key: string;
@@ -60,13 +62,13 @@ export function readingPlace(
 }
 
 /**
- * Scrolls `root` so what `place` names is as far down as it was. Nothing when it's gone, as a row
- * deleted is.
+ * Scrolls `root` so what `place` names is as far down as it was, with the room that was under it.
+ * Nothing when it's gone, as a row deleted is.
  */
 export function keepPlace(root: HTMLElement, place: ReadingPlace): void {
   const element = elementOf(root, place.key);
   if (!element) return;
   const offset = element.getBoundingClientRect().top - root.getBoundingClientRect().top;
   const by = offset - place.offset;
-  if (Math.abs(by) >= 0.5) root.scrollTop += by;
+  if (Math.abs(by) >= 0.5) scrollWithEnd(root, by);
 }

@@ -481,6 +481,32 @@ describe('sending', () => {
     expect(last()).toEqual([]);
   });
 
+  test('what was pressed is waited for as Lo quits, for a while at most', async () => {
+    vi.useFakeTimers();
+    let answer!: (sent: Sent) => void;
+    const first = new Promise<Sent>((resolve) => {
+      answer = resolve;
+    });
+    const fake = poller([first, { review: 'PRR_1', thread: 'T_2', comment: 'C_2' }]);
+    const { made } = writer(fake);
+    await made.finish(4_500);
+    void made.send('t1', onLine(), 'One.', 'review');
+    void made.send('t1', ON_FILE, 'Two.', 'review');
+    let finished = 0;
+    const finish = () => void made.finish(4_500).then(() => (finished += 1));
+    finish();
+    await vi.advanceTimersByTimeAsync(4_400);
+    expect(finished).toBe(0);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(finished).toBe(1);
+    finish();
+    fake.review.now = { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount: 1 } };
+    answer({ review: 'PRR_1', comment: 'C_1' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fake.sent.map((write) => write.kind)).toEqual(['startReview', 'addThread']);
+    expect(finished).toBe(2);
+  });
+
   test('comments sent just before their tab closes still go, each in its turn', async () => {
     let answer!: (sent: Sent) => void;
     const first = new Promise<Sent>((resolve) => {
@@ -587,14 +613,16 @@ describe('sending', () => {
     await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
     // Waiting, it stays where it's sent from as the push loads, and one written meanwhile moves.
     made.save('t1', 'rozed-bot', third, 'Three.');
+    made.save('t1', 'rozed-bot', { ...next, nth: 1 }, 'Two, again.');
     Object.assign(view, { shown: HEAD });
     await made.headShown('t1');
-    expect(last()).toHaveLength(3);
+    expect(last()).toHaveLength(4);
     expect(last()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ text: 'One.', sending: 'sending' }),
         expect.objectContaining({ text: 'Two.', sending: 'waiting', place: next }),
         expect.objectContaining({ text: 'Three.', place: { ...third, commit: HEAD } }),
+        expect.objectContaining({ text: 'Two, again.', place: { ...next, commit: HEAD, nth: 1 } }),
       ]),
     );
     fake.review.now = { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount: 1 } };
@@ -602,7 +630,36 @@ describe('sending', () => {
     expect(await Promise.all([one, two])).toMatchObject([{ kind: 'sent' }, { kind: 'sent' }]);
     // GitHub takes it on the head alone, and its draft goes.
     expect(fake.sent[1]).toMatchObject({ kind: 'addThread', head: HEAD });
-    expect(drafts.of('rozed-bot', PULL).map(({ text }) => text)).toEqual(['Three.']);
+    const left = drafts.of('rozed-bot', PULL).map(({ text }) => text);
+    expect(left.toSorted()).toEqual(['Three.', 'Two, again.']);
+  });
+
+  test('a comment sent from lines whose last is still going goes after it, once, each its own draft', async () => {
+    let answer!: (sent: Sent) => void;
+    const first = new Promise<Sent>((resolve) => {
+      answer = resolve;
+    });
+    const fake = poller([first, { review: 'PRR_1', thread: 'T_2', comment: 'C_2' }]);
+    const { made, last } = writer(fake);
+    const one = made.send('t1', onLine(), 'One.', 'review');
+    await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
+    const two = made.send('t1', { ...onLine(), nth: 1 }, 'Two.', 'review');
+    await vi.waitFor(() =>
+      expect(new Map(last().map(({ text, sending }) => [text, sending]))).toEqual(
+        new Map([
+          ['One.', 'sending'],
+          ['Two.', 'waiting'],
+        ]),
+      ),
+    );
+    fake.review.now = { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount: 1 } };
+    answer({ review: 'PRR_1', comment: 'C_1' });
+    expect(await Promise.all([one, two])).toMatchObject([{ kind: 'sent' }, { kind: 'sent' }]);
+    expect(fake.sent).toMatchObject([
+      { kind: 'startReview' },
+      { kind: 'addThread', variables: { body: 'Two.' } },
+    ]);
+    expect(last()).toEqual([]);
   });
 
   test('one waiting its turn isn’t sent where its lines may be others by then, and keeps its draft', async () => {
@@ -727,21 +784,28 @@ describe('sending', () => {
       expect(await made.send('t1', removed, 'Why?', 'review')).toMatchObject({ kind: 'sent' });
     });
 
-    test('a draft whose line is where another’s was goes there once the window has heard of that', async () => {
-      vi.useFakeTimers();
+    test('one sent as its line is looked for stays where it was sent from', async () => {
+      const { drawn, made, last } = based(poller([new Promise<Sent>(() => {})]));
+      made.save('t1', 'rozed-bot', removed, 'Why?');
+      drawn.from = STARTS[1];
+      Object.defineProperty(drawn, 'down', {
+        get() {
+          void made.send('t1', removed, 'Why?', 'now');
+          return 2;
+        },
+      });
+      await made.headShown('t1');
+      expect(last()).toMatchObject([{ place: removed, text: 'Why?' }]);
+    });
+
+    test('a draft whose line is where another’s was is a comment of its own there', async () => {
       const { drawn, made, last } = based(poller([]));
       made.save('t1', 'rozed-bot', at(5), 'Five.');
       made.save('t1', 'rozed-bot', at(7), 'Seven.');
-      const kept = () => last().map(({ place, text }) => [place, text]);
       drawn.from = STARTS[1];
       await made.headShown('t1');
-      expect(kept()).toEqual([
-        [at(5), 'Five.'],
-        [at(9), 'Seven.'],
-      ]);
-      await vi.advanceTimersByTimeAsync(1_000);
-      expect(kept()).toEqual([
-        [at(7), 'Five.'],
+      expect(last().map(({ place, text }) => [place, text])).toEqual([
+        [{ ...at(7), nth: 1 }, 'Five.'],
         [at(9), 'Seven.'],
       ]);
     });
@@ -1092,6 +1156,22 @@ describe('a lost answer', () => {
     expect(fake.readAt).toEqual([sentAt + 10_000]);
     expect(last()).toEqual([]);
     expect(fake.sent).toHaveLength(1);
+  });
+
+  test('found, its comment is one Lo added, as every comment it sent is, for a review submitted after', async () => {
+    vi.useFakeTimers();
+    const fake = poller([{ review: 'PRR_1', comment: 'C_1' }, lost()]);
+    const { made } = writer(fake);
+    const added = () => made.inTurn('t1', (turn) => Promise.resolve([...turn.added]));
+    expect(await added()).toEqual([]);
+    await made.send('t1', onLine(), 'One.', 'review');
+    expect(await added()).toEqual(['C_1']);
+    fake.review.now = { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount: 1 } };
+    await made.send('t1', ON_FILE, 'Lost?', 'review');
+    expect(await added()).toEqual(['C_1']);
+    fake.threads.now = { nodes: [node('docs/usage.md', 'Lost?', true)], missing: 0 };
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await added()).toEqual(['C_1', 'C_docs/usage.md']);
   });
 
   test('says it didn’t post when it isn’t there; offline, keeps checking; refused, says Lo can’t tell', async () => {

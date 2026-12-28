@@ -182,7 +182,7 @@ export const SCHEMA: Schema = {
     ol: ['start'],
     th: ['align'],
     td: ['align', ['className', 'blob-code-addition', 'blob-code-deletion']],
-    details: ['open'],
+    details: ['open', ['className', 'details-reset']],
     video: ['src'],
   },
   // The mapping reads ids only as names; nothing it builds is an id.
@@ -484,8 +484,12 @@ class Mapper {
         return this.table(node);
       case 'hr':
         return [{ kind: 'rule' }];
-      case 'details':
-        return [this.details(node)];
+      case 'details': {
+        const video = attachedVideo(node);
+        if (video === undefined) return [this.details(node)];
+        const children = this.video(video.node, video.name, false);
+        return children.length > 0 ? [{ kind: 'paragraph', children }] : [];
+      }
       case 'div':
         return this.div(node);
       case 'section':
@@ -736,12 +740,12 @@ class Mapper {
         return [{ kind: 'kbd', children: children() }];
       case 'math-renderer':
         return [{ kind: 'inlineCode', value: math(rawText(node)) }];
-      case 'video': {
-        const src = property(node, 'src');
-        if (src === undefined) return [];
-        return linked
-          ? [{ kind: 'text', value: src }]
-          : this.builder.link(src, [{ kind: 'text', value: src }]);
+      case 'video':
+        return this.video(node, '', linked);
+      case 'details': {
+        // In a table's cell, as anywhere GitHub draws a video in a line.
+        const video = attachedVideo(node);
+        return video === undefined ? children() : this.video(video.node, video.name, linked);
       }
       case 'input':
         return [];
@@ -749,6 +753,12 @@ class Mapper {
         // Blocks within inline content, and anything else: their content.
         return children();
     }
+  }
+
+  /** A `<video>`, called `name` where GitHub says. */
+  private video(node: Element, name: string, linked: boolean): Inline[] {
+    const src = property(node, 'src');
+    return src === undefined ? [] : this.builder.video(src, name, linked);
   }
 
   /** An `<img>`: where it is, its alt text, its size, and where it is in each theme, if given. */
@@ -826,6 +836,20 @@ class Mapper {
     if (href === undefined || linked) return this.inlines(node.children, linked);
     return this.builder.link(href, this.inlines(node.children, true));
   }
+}
+
+/**
+ * The video GitHub drew in `node`, a fold, if it's one of GitHub's own for a video: open, with its
+ * file's name as its title, and the video alone in it. A fold the writer made never has its class.
+ */
+function attachedVideo(node: Element): { node: Element; name: string } | undefined {
+  if (!hasClass(node, 'details-reset')) return undefined;
+  const content = node.children.filter((child) => !isBlank(child));
+  const [summary, video] = content;
+  if (content.length !== 2 || !isElement(summary, 'summary') || !isElement(video, 'video')) {
+    return undefined;
+  }
+  return { node: video, name: collapse(textOf(summary)).trim() };
 }
 
 /** Where an image is in a dark theme and a light one. */

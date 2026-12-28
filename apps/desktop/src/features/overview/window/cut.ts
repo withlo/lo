@@ -130,6 +130,7 @@ function cutInlines(inlines: readonly OverviewInline[], budget: Budget): Overvie
         break;
       }
       case 'image':
+      case 'video':
       case 'mention':
       case 'footnoteReference': {
         const length = wordsOf(node).length;
@@ -166,9 +167,10 @@ function cutInlines(inlines: readonly OverviewInline[], budget: Budget): Overvie
 
 /** The words of a node that can't be cut, as the plain text has them. */
 function wordsOf(
-  node: Extract<OverviewInline, { kind: 'image' | 'mention' | 'footnoteReference' }>,
+  node: Extract<OverviewInline, { kind: 'image' | 'video' | 'mention' | 'footnoteReference' }>,
 ): string {
   if (node.kind === 'image') return node.alt;
+  if (node.kind === 'video') return node.name ?? node.url;
   return node.kind === 'mention' ? `@${node.name}` : `[${node.number}]`;
 }
 

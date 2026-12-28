@@ -1,4 +1,4 @@
-export { Markdown, MAX_IMAGES, reveal, type MarkdownProps } from './Markdown.tsx';
+export { Markdown, MAX_IMAGES, reveal, useServed, type MarkdownProps } from './Markdown.tsx';
 export {
   drawBlock,
   drawBlocks,

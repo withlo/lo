@@ -477,7 +477,8 @@ export class Aligner {
    * the pass would take: the view is about to change heights below it, at the reader's asking, as
    * when a comment box under it grows, and what's above it stays where it is. With `element`, drawn
    * among the line's blocks, as a comment box the reader writes in, that stays where it is instead,
-   * while it's drawn. It stands, as `anchorTop`'s does, until the pass runs. A line that isn't
+   * while it's drawn. It stands, as `anchorTop`'s does, until the pass runs: `element` taken again
+   * before then, for another change, stays where it was before the first. A line that isn't
    * drawn leaves the anchor as it is. So does a change of the editors' width since the last pass,
    * as for `anchorTop`: where the line is drawn now is where its new wrapping put it, not where the
    * reader saw it, and the anchor that pass left stands, chosen as this one would have been. So
@@ -490,6 +491,7 @@ export class Aligner {
       this.#chosen = true;
       return;
     }
+    if (this.#given && element !== undefined && this.#anchor?.element === element) return;
     const top = element ? element.getBoundingClientRect().top : drawnTop(this.#views[side], pos);
     if (top === undefined) return;
     this.#topTaken = true;

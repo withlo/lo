@@ -89,13 +89,15 @@ export function placeJson(place: StoredPlace): string {
           start: lines.start && { side: lines.start.side, number: lines.start.number },
           end: { side: lines.end.side, number: lines.end.number },
         },
+        nth: place.nth,
       });
     }
     case 'reply':
-      return JSON.stringify({ kind: place.kind, thread: place.thread });
+      return JSON.stringify({ kind: place.kind, thread: place.thread, nth: place.nth });
     case 'edit':
       return JSON.stringify({ kind: place.kind, thread: place.thread, comment: place.comment });
     case 'conversation':
+      return JSON.stringify({ kind: place.kind, nth: place.nth });
     case 'summary':
       return JSON.stringify({ kind: place.kind });
     default:
@@ -150,8 +152,11 @@ export function corePlace(place: ThreadPlaceRow): ThreadDraftPlace {
   };
 }
 
-/** A new thread's place from `@lo/review`, if it's of a kind the contract carries. */
-export function rowPlace(place: DraftPlace): ThreadPlaceRow | undefined {
+/**
+ * A new thread's place from `@lo/review`, if it's of a kind the contract carries: `nth` there, of
+ * several comments at one place, which `@lo/review` knows nothing of.
+ */
+export function rowPlace(place: DraftPlace, nth: number | undefined): ThreadPlaceRow | undefined {
   if (place.kind !== 'thread') return undefined;
   const { lines } = place;
   return {
@@ -159,6 +164,7 @@ export function rowPlace(place: DraftPlace): ThreadPlaceRow | undefined {
     commit: place.commit,
     path: place.path,
     lines: lines ? { start: lines.start ?? null, end: lines.end } : null,
+    nth,
   };
 }
 
@@ -316,9 +322,9 @@ export class DraftStore {
 
   /**
    * The drafts at `moves`' places are on the same lines at the places those say, as `old` numbers
-   * them, where view `view` shows them now. One sent with its answer lost, or whose place there has
-   * another, stays as it was. Returns the moves made, but those that leave a draft where it is, and
-   * whether one stayed for another that has gone from its place since.
+   * them, where view `view` shows them now. Where there's another, or was one before these moved,
+   * which the window may be yet to hear of, it's another comment there. One sent with its answer lost
+   * stays as it was. Returns the moves made, but those that leave a draft where it is.
    */
   renumber(
     account: string,
@@ -326,31 +332,26 @@ export class DraftStore {
     moves: readonly DraftMove[],
     old: OldSide,
     view: string,
-  ): { moved: DraftMove[]; again: boolean } {
+  ): DraftMove[] {
     const moved: DraftMove[] = [];
-    let waiting: string[] = [];
-    // Where a draft was, what the window is yet to hear moved may still be written: none goes there
-    // in the same turn.
-    const had = new Set(this.of(account, pull).map(({ place }) => placeJson(place)));
-    for (const { from, to } of moves) {
+    const taken = new Set(this.of(account, pull).map(({ place }) => placeJson(place)));
+    for (const { from, to: lines } of moves) {
       const kept = this.get(account, pull, from);
       if (!kept || kept.sent !== null) continue;
-      const json = placeJson(to);
-      if (placeJson(from) === json) {
-        this.#put(account, pull, json, { ...kept, old });
-      } else if (had.has(json)) {
-        waiting.push(json);
-      } else {
-        this.writes(account, pull, from, view);
-        this.writes(account, pull, to, view);
-        this.take(account, pull, from);
-        this.#put(account, pull, json, { ...kept, place: to, old });
-        moved.push({ from, to });
+      if (placeJson(from) === placeJson(lines)) {
+        this.#put(account, pull, placeJson(from), { ...kept, old });
+        continue;
       }
+      let to = lines;
+      for (let nth = 1; taken.has(placeJson(to)); nth++) to = { ...lines, nth };
+      taken.add(placeJson(to));
+      this.writes(account, pull, from, view);
+      this.writes(account, pull, to, view);
+      this.take(account, pull, from);
+      this.#put(account, pull, placeJson(to), { ...kept, place: to, old });
+      moved.push({ from, to });
     }
-    const left = new Set(this.of(account, pull).map(({ place }) => placeJson(place)));
-    waiting = waiting.filter((json) => !left.has(json));
-    return { moved, again: waiting.length > 0 };
+    return moved;
   }
 
   /**
@@ -439,39 +440,46 @@ export class DraftStore {
     pull: PullRef,
     latest: string,
     view: string,
-    moved: (place: ThreadDraftPlace) => DraftPlace | undefined,
+    moved: (place: ThreadDraftPlace, nth: number | undefined) => DraftPlace | undefined,
     old: OldSide | null = null,
   ): boolean {
     // Only a new thread's draft is on a revision: a reply or an edit is wherever its thread is.
-    const own = this.of(account, pull).flatMap((kept) =>
-      kept.place.kind === 'thread' ? [{ place: kept.place, text: kept.text }] : [],
+    const own = this.of(account, pull).flatMap(({ place, text }) =>
+      place.kind === 'thread' ? [{ place, text }] : [],
     );
-    if (own.length === 0) return false;
     const { owner, name } = pull.repo;
     const pullRequest = { owner, repo: name, number: pull.number };
-    const drafts = Drafts.from(
-      own.map((kept) => ({
-        key: { account, pullRequest, place: corePlace(kept.place) },
-        text: kept.text,
-      })),
-    );
     let any = false;
-    for (const older of drafts.onOlderRevisions(account, pullRequest, latest, moved)) {
-      const from = rowPlace(older.key.place);
-      const to = older.onLatest && rowPlace(older.onLatest);
-      if (!from || !to) continue;
-      const kept = this.get(account, pull, from);
-      // One sent with its answer lost stays where it was sent from until that's settled.
-      if (!kept || kept.sent !== null) continue;
-      this.writes(account, pull, from, view);
-      this.writes(account, pull, to, view);
-      this.take(account, pull, from);
-      this.#put(account, pull, placeJson(to), {
-        ...kept,
-        place: to,
-        old: onOldSide(to) ? old : null,
-      });
-      any = true;
+    // Those that share a place, each on its own.
+    for (const nth of new Set(own.map((kept) => kept.place.nth))) {
+      const drafts = Drafts.from(
+        own
+          .filter((kept) => kept.place.nth === nth)
+          .map((kept) => ({
+            key: { account, pullRequest, place: corePlace(kept.place) },
+            text: kept.text,
+          })),
+      );
+      const older = drafts.onOlderRevisions(account, pullRequest, latest, (place) =>
+        moved(place, nth),
+      );
+      for (const { key, onLatest } of older) {
+        const from = rowPlace(key.place, nth);
+        const to = onLatest && rowPlace(onLatest, nth);
+        if (!from || !to) continue;
+        const kept = this.get(account, pull, from);
+        // One sent with its answer lost stays where it was sent from until that's settled.
+        if (!kept || kept.sent !== null) continue;
+        this.writes(account, pull, from, view);
+        this.writes(account, pull, to, view);
+        this.take(account, pull, from);
+        this.#put(account, pull, placeJson(to), {
+          ...kept,
+          place: to,
+          old: onOldSide(to) ? old : null,
+        });
+        any = true;
+      }
     }
     return any;
   }

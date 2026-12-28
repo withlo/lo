@@ -156,12 +156,6 @@ export const RETRY_AFTER = 30_000;
  */
 export const CLOCK_SLACK = 5_000;
 
-/**
- * How long after a draft left a place for its lines, with the window told, another whose lines are
- * there now goes to it, in milliseconds: what the window was yet to save there has come by then.
- */
-const MOVE_AGAIN = 1_000;
-
 /** A view's account and pull request, as it writes. */
 interface Target {
   readonly login: string;
@@ -176,6 +170,8 @@ export interface Turn extends Target {
   readonly poller: WriterPoller;
   /** Your pending review, or nothing when it couldn't be read. */
   readonly review: PendingReviewRead | undefined;
+  /** The comments Lo has added to it since Lo started, by node ID. */
+  readonly added: ReadonlySet<string>;
   /**
    * Sends `write` with the poller, so the next write in turn plans from your pending review as
    * read after its answer.
@@ -381,6 +377,8 @@ export class Writer {
    * from your pending review as read after the last.
    */
   readonly #written = new Set<string>();
+  /** The comments added to your pending reviews since Lo started, by node ID. */
+  readonly #added = new Set<string>();
   /** The waits before looking for comments whose answers were lost. */
   readonly #looking = new Set<ReturnType<typeof setTimeout>>();
   /**
@@ -714,6 +712,7 @@ export class Writer {
         pull,
         poller,
         review,
+        added: this.#added,
         send: async (each) => {
           try {
             return await poller.sendReview(pull, each);
@@ -780,9 +779,8 @@ export class Writer {
     if (now && renumbered.length > 0) {
       // Sent while its file was looked at.
       const still = renumbered.filter(({ from }) => !this.#onItsWay(target, from));
-      const { moved, again } = this.#options.drafts.renumber(login, pull, still, now, id);
+      const moved = this.#options.drafts.renumber(login, pull, still, now, id);
       if (moved.length > 0) this.#changed(target, moved);
-      if (again) this.#lookAgain(id, shown);
     }
     if (same.size === 0) return;
     const moved = this.#options.drafts.moveToLatest(
@@ -790,8 +788,8 @@ export class Writer {
       pull,
       head,
       id,
-      (place) => {
-        const row = rowPlace(place);
+      (place, nth) => {
+        const row = rowPlace(place, nth);
         // Sent while its file was looked at.
         if (!row || this.#onItsWay(target, row)) return undefined;
         return same.has(placeJson(row)) ? { ...place, commit: head } : undefined;
@@ -801,31 +799,18 @@ export class Writer {
     if (moved) this.#changed(target);
   }
 
-  /** Looks at view `id`'s drafts again in a while, unless what it shows, `shown`, changes first. */
-  #lookAgain(id: string, shown: string): void {
-    const timer = setTimeout(() => {
-      this.#looking.delete(timer);
-      if (this.#shown.get(id) !== shown) return;
-      this.#shown.delete(id);
-      void this.headShown(id);
-    }, MOVE_AGAIN);
-    this.#looking.add(timer);
-  }
-
   /**
    * Where the draft at `place`, numbered in `old`, is as view `id` numbers its revision now, in
    * `now`: {@link Landing.renumbered}. One an earlier Lo kept, which doesn't say, is on the lines
-   * it's shown on. `kept` where there's nothing to change.
+   * it's shown on.
    */
   async #numbered(
     id: string,
     place: ThreadPlaceRow,
     old: OldSide | null,
     now: OldSide,
-  ): Promise<ThreadPlaceRow | 'gone' | 'kept' | undefined> {
-    if (now.at === null && now.base === null) return 'kept';
+  ): Promise<ThreadPlaceRow | 'gone' | undefined> {
     if (!old || (old.at === null && old.base === null)) return place;
-    if (old.at === null ? old.base === now.base : old.at === now.at) return 'kept';
     try {
       return await this.#options.landing?.renumbered(id, place, old, now);
     } catch (error) {
@@ -879,6 +864,23 @@ export class Writer {
   forget(login: string): void {
     this.#options.drafts.forget(login);
     for (const id of this.#views) this.#publish(id);
+  }
+
+  /**
+   * Resolves once every write pressed so far, a review submitted among them, has GitHub's answer, or
+   * `wait` milliseconds from now, whichever is first: so what was pressed goes though Lo quits.
+   */
+  async finish(wait: number): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<'late'>((resolve) => {
+      timer = setTimeout(() => resolve('late'), wait);
+    });
+    while (this.#lastWrite.size > 0) {
+      // What waits behind the last one, it settles after: each is the pull request's newest.
+      const settled = Promise.allSettled(this.#lastWrite.values());
+      if ((await Promise.race([settled, late])) === 'late') break;
+    }
+    clearTimeout(timer);
   }
 
   /** Sends nothing more, and tells nothing more. */
@@ -992,6 +994,7 @@ export class Writer {
         this.#unsent(target, key, place);
         return { kind: 'refused', refusal: writeRefusal(sent) };
       }
+      if (sent.comment !== undefined) this.#added.add(sent.comment);
       if (write.kind === 'startReview' && !sendsComment(write)) {
         review.accepted(write, sent.review);
         write = review.add(on, head, comment);
@@ -1571,6 +1574,7 @@ export class Writer {
     const kept = this.#options.drafts.get(login, pull, place);
     if (!kept) return;
     if (found) {
+      this.#added.add(found.id);
       // Before the draft goes, so the box that sent it is there to say so.
       if (how === 'now' && found.state === 'PENDING') this.#joined(target, place);
       this.#posted(target, key, place, sent);

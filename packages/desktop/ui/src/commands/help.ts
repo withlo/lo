@@ -174,7 +174,7 @@ function grouped(registry: Registry, commands: readonly Command[], vim: boolean)
         written,
         range: command.series !== undefined && keys.length === 1,
         vim: vim && command.vim === 'own',
-        editor: command.editor === true,
+        editor: command.editor !== undefined,
         overVim: vim && command.overVim === true,
       });
     }

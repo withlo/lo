@@ -177,7 +177,7 @@ export function checkApproval(): void {
   });
   timer = setTimeout(() => end(false), LOOK_FOR);
   reviews
-    .dialog({ id: plan.id })
+    .dialog({ id: plan.id, opens: false })
     .then(async (read) => {
       // Lo still can't tell: it looks, and says what it found as above.
       if (read.submitting === 'unknown') await reviews.check({ id: plan.id });

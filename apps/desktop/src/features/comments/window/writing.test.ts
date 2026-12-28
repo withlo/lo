@@ -366,6 +366,10 @@ describe('a box’s notes', () => {
       text: 'Couldn’t check for a pending review.',
       offers: ['sendAgain'],
     });
+    expect(refusalNote({ kind: 'elsewhere' })).toMatchObject({
+      title: 'Couldn’t send the comment',
+      text: 'Where it goes has changed.',
+    });
     expect(refusalNote({ kind: 'signIn' }).text).toBe('Sign in to comment');
     expect(refusalNote({ kind: 'run' }).text).toBe('Show a single layer to comment');
     expect(refusalNote({ kind: 'github', message: 'Nope.' })).toMatchObject({

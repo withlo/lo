@@ -229,8 +229,9 @@ describe('a comment’s old lines on another base, under the same head', () => {
     expect(await same(place(LEFT.lines, NOW), old, NOW, TWO)).toBe(true);
   });
 
-  test('one an earlier Lo kept is numbered from the base branch as it is, once a push is out', async () => {
+  test('one an earlier Lo kept is numbered from the base branch as it is, once a push is out, and can’t be told of before', async () => {
     const { said, same } = pull({ [ONE]: '4', [TWO]: '4' });
+    expect(await same(LEFT, null, WAS, ONE)).toBeUndefined();
     said(pushed(true));
     expect(await same(LEFT, null, NOW, TWO)).toBe(true);
     const changed = pull({ [ONE]: '4', [TWO]: '5' });
@@ -287,8 +288,8 @@ describe('where a draft’s old lines are once the diff starts elsewhere', () =>
     expect(await goes(at(6, 8))).toBe('gone');
     expect(await goes(place({ start: null, end: on('LEFT', 7) }))).toBe('gone');
     // Only the old side's line moves of a range across both.
-    const across = place({ start: on('LEFT', 5), end: on('RIGHT', 5) });
-    expect(await goes(across)).toEqual(place({ start: on('LEFT', 7), end: on('RIGHT', 5) }));
+    const across = place({ start: on('LEFT', 5), end: on('RIGHT', 9) });
+    expect(await goes(across)).toEqual(place({ start: on('LEFT', 7), end: on('RIGHT', 9) }));
     const added = moved('@@ -5,2 +5,3 @@\n   work();\n+  more();\n   stop();');
     expect(await added(at(5, 6))).toBe('gone');
   });
@@ -309,6 +310,10 @@ describe('where a draft’s old lines are once the diff starts elsewhere', () =>
     expect(await moved('binary')(LEFT)).toBeUndefined();
     const { landing } = pull({ [ONE]: '4', [TWO]: '5' });
     expect(await landing.renumbered('t2', LEFT, WROTE, SHOWN)).toBeUndefined();
+    // Nor where the file had another name.
+    const renamed = pull({ [TWO]: '5' });
+    renamed.parents[WAS] = TWO;
+    expect(await renamed.landing.renumbered('t1', LEFT, WROTE, SHOWN)).toBeUndefined();
   });
 });
 

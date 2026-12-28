@@ -754,32 +754,44 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     tab.close();
   });
 
-  it('keeps a head from the cache on screen once its diff is drawn, and offers GitHub’s as a newer push', async () => {
-    const { cache, git } = await saved(true);
-    const gate = gated('app_e2e');
-    const replay = replayGithub('app_e2e', { cache, fetch: gate.fetch });
-    let calls = 0;
-    const github: TabGithub = {
-      ...replay.github,
-      client: (login) => {
-        calls += 1;
-        return calls === 1 ? Promise.reject(unanswered()) : replay.github.client(login);
-      },
-    };
-    const { tab, sent } = tabFor({ github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e' });
-    tab.show();
+  it.each([
+    ['its diff is drawn', 'drawn'],
+    ['a review box names it', 'stay'],
+  ] as const)(
+    'keeps a head from the cache on screen once %s, and offers GitHub’s as a newer push',
+    async (_, how) => {
+      const { cache, git } = await saved(true);
+      const gate = gated('app_e2e');
+      const replay = replayGithub('app_e2e', { cache, fetch: gate.fetch });
+      let calls = 0;
+      const github: TabGithub = {
+        ...replay.github,
+        client: (login) => {
+          calls += 1;
+          return calls === 1 ? Promise.reject(unanswered()) : replay.github.client(login);
+        },
+      };
+      const { tab, sent } = tabFor({
+        github,
+        git,
+        login: 'rozed-bot',
+        repository: 'rozed-dev/e2e',
+      });
+      tab.show();
 
-    // GitHub can't be asked yet: the cache's older head stands in, and the diff is drawn at it.
-    await expect.poll(() => sent.pull?.shown, { timeout: 20_000 }).toBe(APP_PULL.firstHead);
-    tab.drawn(APP_PULL.firstHead);
-    gate.open();
+      // GitHub can't be asked yet: the cache's older head stands in, and the reader has it in front
+      // of them.
+      await expect.poll(() => sent.pull?.shown, { timeout: 20_000 }).toBe(APP_PULL.firstHead);
+      tab[how](APP_PULL.firstHead);
+      gate.open();
 
-    // GitHub's answer no longer replaces it: it's a newer push to load.
-    await expect.poll(() => sent.pull?.newer, { timeout: 40_000 }).toBe(APP_PULL.head);
-    expect(sent.pull?.shown).toBe(APP_PULL.firstHead);
-    expect(sent.pulls.some(({ shown }) => shown === APP_PULL.head)).toBe(false);
-    tab.close();
-  });
+      // GitHub's answer no longer replaces it: it's a newer push to load.
+      await expect.poll(() => sent.pull?.newer, { timeout: 40_000 }).toBe(APP_PULL.head);
+      expect(sent.pull?.shown).toBe(APP_PULL.firstHead);
+      expect(sent.pulls.some(({ shown }) => shown === APP_PULL.head)).toBe(false);
+      tab.close();
+    },
+  );
 
   it('shows the head a poll brought before it was shown, when it opens while GitHub can’t be reached', async () => {
     // GitHub never answers this test: the poll below is the only head it hears of.

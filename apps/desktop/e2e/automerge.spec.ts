@@ -19,7 +19,7 @@ import { MERGE_PULLS, writeMergeRemote, type MergeGenerationNumber } from '@lo/t
 import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import type { Page } from '@playwright/test';
 
-import { appFolder, DIFF_FIRST, expect, KEYCHAIN, test as base } from './app.ts';
+import { appFolder, DIFF_FIRST, expect, KEYCHAIN, sendAgain, test as base } from './app.ts';
 
 const { pulls } = MERGE_PULLS[7];
 
@@ -115,7 +115,7 @@ async function done(page: Page, line: string): Promise<void> {
     timeout: MERGING,
   });
   await expect(said(page, line)).toHaveCount(1);
-  await page.keyboard.press('ControlOrMeta+Enter');
+  await sendAgain(page);
   await expect(dialog(page)).toBeHidden();
 }
 

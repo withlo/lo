@@ -13,20 +13,22 @@ const ATTACHMENT =
   'https://github.com/user-attachments/assets/08c730b3-f0b0-4c7d-93a2-95f8d167d0d9';
 const PRIVATE = 'https://private-user-images.githubusercontent.com/1/2-a.png';
 const VIEW = '5b2a0f6e-0d4c-4d8e-9f3c-1d2e3f4a5b6c:84';
+const SHOWN = { view: VIEW, as: 'octo_corp' };
 
 describe('image addresses', () => {
-  it("names a post's image by its view and address, which read back as they were", () => {
+  it("names a post's image by its view, its address and who sees it, which read back as they were", () => {
     for (const address of [ATTACHMENT, PRIVATE, 'https://camo.githubusercontent.com/a/b#c']) {
-      const built = postImageAddress(VIEW, address);
-      expect(built).toMatch(/^lo-image:\/\/post\/[^/]+\/[^/?#]+$/);
-      expect(readImageAddress(built ?? '')).toEqual({
-        kind: 'post',
-        view: VIEW,
-        address: new URL(address).href,
-      });
+      const built = postImageAddress(SHOWN, address);
+      expect(built).toMatch(/^lo-image:\/\/post\/[^/]+\/[^/?#]+\?as=octo_corp$/);
+      const asked = { kind: 'post', view: VIEW, address: new URL(address).href };
+      expect(readImageAddress(built ?? '')).toEqual({ ...asked, as: 'octo_corp' });
+      // Seen as nobody, it's at another address.
+      const nobodys = postImageAddress({ view: VIEW }, address);
+      expect(nobodys).toBe(built?.replace('?as=octo_corp', ''));
+      expect(readImageAddress(nobodys ?? '')).toEqual(asked);
     }
     // Never with a signature.
-    expect(postImageAddress(VIEW, `${PRIVATE}?jwt=a.b.c`)).toBe(postImageAddress(VIEW, PRIVATE));
+    expect(postImageAddress(SHOWN, `${PRIVATE}?jwt=a.b.c`)).toBe(postImageAddress(SHOWN, PRIVATE));
   });
 
   it('names an avatar by its login and size, which read back as they were', () => {
@@ -49,7 +51,7 @@ describe('image addresses', () => {
     ['the avatars host', 'https://avatars.githubusercontent.com/u/1'],
     ['the attachment store', 'https://github-production-user-asset-6210df.s3.amazonaws.com/a.png'],
   ])('makes no address for an image on %s, and reads none', (_what, address) => {
-    expect(postImageAddress(VIEW, address)).toBeUndefined();
+    expect(postImageAddress(SHOWN, address)).toBeUndefined();
     const forged = `lo-image://post/${encodeURIComponent(VIEW)}/${encodeURIComponent(address)}`;
     expect(readImageAddress(forged)).toBeUndefined();
   });

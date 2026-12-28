@@ -184,7 +184,9 @@ function compose(at: Place | Span): Composer {
   const box: Composer = opened().compose(at, drafts.get(key) ?? '', {
     change() {},
     submit() {
-      // The comment joins the line's thread, or starts one, and goes nowhere else.
+      // The comment joins the line's thread, or starts one, and goes nowhere else. Focus is back on
+      // the line as it's sent, as in Lo.
+      box.freeze();
       threads.add(place, { author: 'you', body: box.text.trim() });
       drafts.delete(key);
       threads.show(opened());

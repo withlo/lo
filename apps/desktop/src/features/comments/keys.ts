@@ -11,18 +11,18 @@
 // them too. A right-click on one of your comments, or its own `⋯`, opens the same menu, with Edit
 // and Delete acting on that comment.
 // A line GitHub takes no comment on says so, and then `⏎` comments on its file instead; anywhere
-// else `⏎` is Vim's. The box's own keys, in the Comment box group, are the box's editor's: `⌘⏎` adds
-// the comment to your review (in the pull request's own box, which joins no review, it posts it; in
-// an edit's box it saves it; in the review summary's it submits the review) and `⌥⏎` posts it now,
-// or replies now, `⌘⇧V` shows the preview or the editor, `⌘⇧A` asks for files to attach, and `Esc`
-// closes the box, keeping the draft. With Vim keys on, `Esc` leaves insert mode first, and closes
-// the box at once only from its preview or its frame. The editor runs them itself, whatever box
-// it's in, so they're
-// declared as its own (`editor`): listed, checked for clashes, and never run or offered by the
-// registry, nor changed by the keymap file. What the buttons in a box's notes do is also on its
-// frame's right-click menu, and in the palette while focus is in the box, each only where the box
-// offers it, without a key of its own. Where the kept drafts are, those the diff took down open
-// that no box has taken since, the palette says, as a click on the status bar's note for them does.
+// else `⏎` is Vim's. The box's own keys, in the Comment box group, are the box's editor's: `⌘⏎`
+// presses the box's filled button (adding the comment to your review from `c`, posting it from `C`;
+// posting it in the pull request's own box, which joins no review; saving an edit; submitting the
+// review from its summary) and `⌥⏎` the other one, `⌘⇧V` shows the preview or the editor, `⌘⇧A`
+// asks for files to attach, and `Esc` closes the box, keeping the draft. With Vim keys on, `Esc`
+// leaves insert mode first, and closes the box at once only from its preview or its frame. The
+// editor runs them itself, whatever box it's in, so they're declared as its own (`editor`): listed,
+// checked for clashes, and never run or offered by the registry, nor changed by the keymap file.
+// What the buttons in a box's notes do is also on its frame's right-click menu, and in the palette
+// while focus is in the box, each only where the box offers it, without a key of its own. Where the
+// kept drafts are, those the diff took down open that no box has taken since, the palette says, as a
+// click on the status bar's note for them does.
 // A new comment's box on lines in the diff changes its lines from its head's lines button, whose
 // menu has them, or by key, in the box: `⌘⌥↓` and `⌘⌥↑` add and remove a last line, and with `⇧`
 // a first, each taking the next line that way that takes a comment. They're Lo's, not the editor's,
@@ -46,6 +46,11 @@
 // every thread, or yours. `⌘⌫` clears the filter, listing every thread. `x` resolves or
 // unresolves the thread the keyboard is on, as in the diff. `Esc` goes back to the middle view, as
 // it does anywhere.
+//
+// In a video in a post or an overview, the `video` scope: `Space` plays and pauses it, `←` and `→`
+// move it five seconds, and `⏎` shows it large over the window, where `f` fills the screen with it
+// and `Esc` closes it. The player runs them itself while focus is in it (`editor`), and every other
+// key there is the view's it's in.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
@@ -63,6 +68,10 @@ const popover: When = { scope: 'thread' };
 
 /** In the threads panel. */
 const panel: When = { scope: 'threads' };
+
+/** In a video, and in one shown large, which is over the window as a dialog is. */
+const video: When = { scope: 'video' };
+const largeVideo: When = { scope: 'dialog' };
 
 export default defineCommands(
   'comments',
@@ -389,26 +398,27 @@ export default defineCommands(
       menu: { on: 'box', order: 30 },
     },
     /**
-     * In the box's editor: adds the comment to your review. In the pull request's own box, which
-     * joins no review, it posts the comment, and in an edit's box saves it. The submit dialog's
-     * summary takes it for the dialog.
+     * In the box's editor: presses its filled button, which adds the comment to your review, or
+     * posts it from `C`. In the pull request's own box, which joins no review, it posts the comment,
+     * and in an edit's box saves it. The submit dialog's summary takes it for the dialog.
      */
-    addToReview: {
-      label: 'Add to review',
-      control: 'Add to review in a comment box’s foot',
+    send: {
+      label: 'Send',
+      description: 'Presses the comment box’s filled button.',
+      control: 'The filled button in a comment box’s foot',
       group: 'Comments',
       keys: ['cmd+enter'],
       editor: true,
       when: box,
     },
     /**
-     * In the box's editor: posts the comment now, or the reply, outside your pending review. In the
-     * pull request's own box it posts the comment, and in an edit's box saves it, as `⌘⏎` does.
+     * In the box's editor: presses its other button, which posts the comment now, outside your
+     * pending review, or adds it to your review from `C`. In a box with one button it's as `⌘⏎` is.
      */
-    postNow: {
-      label: 'Send now',
-      description: 'Sends at once, outside your pending review.',
-      control: 'Send now in a comment box’s foot',
+    sendOther: {
+      label: 'Send the other way',
+      description: 'Presses the comment box’s other button.',
+      control: 'The other button in a comment box’s foot',
       group: 'Comments',
       keys: ['alt+enter'],
       editor: true,
@@ -534,6 +544,54 @@ export default defineCommands(
       keys: ['cmd+backspace'],
       when: panel,
     },
+    playVideo: {
+      label: 'Play or pause video',
+      control: 'Play and Pause under the video, or a click on it',
+      group: 'View',
+      keys: ['space'],
+      editor: 'first',
+      when: video,
+    },
+    videoBack: {
+      label: 'Back 5 seconds',
+      control: 'the bar under the video',
+      group: 'View',
+      keys: ['left'],
+      editor: 'first',
+      when: video,
+    },
+    videoForward: {
+      label: 'Forward 5 seconds',
+      control: 'the bar under the video',
+      group: 'View',
+      keys: ['right'],
+      editor: 'first',
+      when: video,
+    },
+    enlargeVideo: {
+      label: 'Show video large',
+      control: 'Show large under the video',
+      group: 'View',
+      keys: ['enter'],
+      editor: 'first',
+      when: video,
+    },
+    closeVideo: {
+      label: 'Close large video',
+      control: 'Close large view under the video, or a click outside it',
+      group: 'View',
+      keys: ['esc'],
+      editor: 'first',
+      when: largeVideo,
+    },
+    fillScreen: {
+      label: 'Fill the screen with video',
+      control: 'Full screen under a video shown large',
+      group: 'View',
+      keys: ['f'],
+      editor: 'first',
+      when: largeVideo,
+    },
   },
-  { scopes: ['threads', 'thread'] },
+  { scopes: ['threads', 'thread', 'video'] },
 );

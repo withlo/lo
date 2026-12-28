@@ -186,6 +186,12 @@ export type CommentLinesRow = z.output<typeof commentLines>;
 const path = z.string().min(1).max(4096);
 
 /**
+ * Which comment written at one place this is, from 1, for one started while those before it there
+ * were on their way: each has its own box and draft. The first has none.
+ */
+const nth = z.int().min(1).max(1000).optional();
+
+/**
  * A new thread's comment box: on lines of the revision whose head is `commit`, the newer column's
  * when it was written, or on the file when it has no lines.
  */
@@ -194,11 +200,12 @@ export const threadPlace = z.strictObject({
   commit: oid,
   path,
   lines: commentLines.nullable(),
+  nth,
 });
 export type ThreadPlaceRow = z.output<typeof threadPlace>;
 
 /** The comment box on the pull request itself, in its conversation: one a pull request. */
-export const conversationPlace = z.strictObject({ kind: z.literal('conversation') });
+export const conversationPlace = z.strictObject({ kind: z.literal('conversation'), nth });
 export type ConversationPlaceRow = z.output<typeof conversationPlace>;
 
 /**
@@ -218,7 +225,7 @@ const editPlace = z.strictObject({
  */
 export const draftPlace = z.discriminatedUnion('kind', [
   threadPlace,
-  z.strictObject({ kind: z.literal('reply'), thread: nodeId }),
+  z.strictObject({ kind: z.literal('reply'), thread: nodeId, nth }),
   conversationPlace,
   editPlace,
 ]);

@@ -324,9 +324,10 @@ function CommandPalette({
       }}
       onRun={(match) => {
         const target = open?.target ?? { kind: 'none' };
-        // As its key would run it, there, so a motion goes from a header as from a line.
+        // As its key would run it, there, so a motion goes from a header as from a line: once React
+        // is done closing the palette, as for a menu's.
         closeOverlay(() => {
-          registry().run(match.item.id, target, undefined, true);
+          queueMicrotask(() => registry().run(match.item.id, target, undefined, true));
         });
       }}
       renderItem={({ item, marks }) => (

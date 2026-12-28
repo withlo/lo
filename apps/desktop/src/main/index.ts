@@ -167,9 +167,12 @@ function start(): void {
   let quitting: Promise<void> | undefined;
   let stopped = false;
 
-  /** Shows the window, opening it if it's closed. Nothing opens until its session is secured. */
+  /**
+   * Shows the window, opening it if it's closed. Nothing opens until its session is secured, nor
+   * once Lo is quitting, which may take a few seconds as it finishes what was pressed.
+   */
   const show = (): BrowserWindow | undefined => {
-    if (!windowSession) return undefined;
+    if (!windowSession || quitting) return undefined;
     if (!window) {
       window = openWindow(windowSession, dev?.href ?? windowUrl, {
         reduceMotion: reducedMotion({ packaged: app.isPackaged, env }),

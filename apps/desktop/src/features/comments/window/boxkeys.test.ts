@@ -61,12 +61,12 @@ function events(): Events {
 
 /** The keys the box's frame names that do one thing wherever the box is, which the editor runs. */
 type Named = Exclude<BoxKey, 'close'>;
-const named: readonly Named[] = ['addToReview', 'postNow', 'preview', 'attach'];
+const named: readonly Named[] = ['send', 'sendOther', 'preview', 'attach'];
 
 /** What the editor does for each of its keys, which is what the box's frame says it does. */
 const does: Readonly<Record<Named, (on: Events) => void>> = {
-  addToReview: (on) => expect(on.submit).toHaveBeenLastCalledWith('review'),
-  postNow: (on) => expect(on.submit).toHaveBeenLastCalledWith('now'),
+  send: (on) => expect(on.submit).toHaveBeenLastCalledWith('main'),
+  sendOther: (on) => expect(on.submit).toHaveBeenLastCalledWith('other'),
   preview: (on) => expect(on.preview).toHaveBeenLastCalledWith(true),
   attach: (on) => expect(on.attach).toHaveBeenCalledOnce(),
 };
@@ -170,7 +170,7 @@ describe('the keys the box’s editor runs', () => {
   test('every key declared as the editor’s is covered here', () => {
     const declared: Record<string, Declaration> = keys.commands;
     const flagged = Object.entries(declared)
-      .filter(([, command]) => command.editor)
+      .filter(([, command]) => command.editor === true)
       .map(([name]) => name);
     expect(flagged.toSorted()).toEqual([...named, 'close'].toSorted());
   });
@@ -195,8 +195,8 @@ describe('the keys the box’s editor runs', () => {
 
 describe('the keys in the box’s foot', () => {
   test.each([
-    ['addToReview', '⌘⏎'],
-    ['postNow', '⌥⏎'],
+    ['send', '⌘⏎'],
+    ['sendOther', '⌥⏎'],
     ['preview', '⌘⇧V'],
     ['attach', '⌘⇧A'],
     ['close', 'Esc'],

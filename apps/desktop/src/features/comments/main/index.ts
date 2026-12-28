@@ -7,19 +7,26 @@
 // `comments.reviews`, and the submit dialog's summary, kept with the drafts and offered as
 // `comments.drafts` (`./summary.ts`), for submitting a review; and the images in posts, and
 // avatars, which the window loads only on the image scheme, served here from GitHub's image hosts
-// (`./images.ts`). An image in a post is fetched, and kept, as the account its pull request's tab
-// acts as, whose token goes only to GitHub's address for an attachment. And the files attached to
+// (`./images.ts`), and the videos in posts, a part at a time on the media scheme (`./videos.ts`).
+// An image or a video in a post is fetched, and kept, as the account its pull request's tab acts
+// as, whose token goes only to GitHub's address for an attachment. And the files attached to
 // comments, uploaded as the window hands them over (`./uploads.ts`).
 
 import { attachmentTarget } from '@lo/github';
 import { app, net, session } from 'electron';
 
 import { readImageAddress } from '../../../ipc/images.ts';
+import { readVideoAddress } from '../../../ipc/media.ts';
 import { githubSettings } from '../../../main/environment.ts';
 import { defineFeature } from '../../../main/features.ts';
 import { netFetch } from '../../../main/fetch.ts';
 import { windowPartition } from '../../../main/policy.ts';
-import { serveImages, type ServedImage } from '../../../main/security.ts';
+import {
+  serveImages,
+  serveVideos,
+  type ServedImage,
+  type ServedVideo,
+} from '../../../main/security.ts';
 import { provides } from '../../../main/services.ts';
 import { github } from '../../accounts/service.ts';
 import { comparisons } from '../../revisions/service.ts';
@@ -39,6 +46,7 @@ import { Signatures } from './signatures.ts';
 import { summaries } from './summary.ts';
 import { ThreadReads } from './threads.ts';
 import { Uploads } from './uploads.ts';
+import { VideoError, Videos } from './videos.ts';
 import { Writer } from './writer.ts';
 
 /**
@@ -48,15 +56,26 @@ import { Writer } from './writer.ts';
  */
 const fetch = netFetch((options) => net.request(options), { limit: IMAGE_LIMITS.bytes });
 
+/** Videos come the same way, each part handed over as it arrives. */
+const fetchStreamed = netFetch((options) => net.request(options), { stream: true });
+
 const log = (line: string) => console.error(`comments: ${line}`);
 
-let stopServing: (() => void) | undefined;
+/** Why a video didn't play: a video error names a host at most, and anything else is Lo's mistake. */
+const whyNot = (error: unknown) => (error instanceof VideoError ? error.message : String(error));
+
+/**
+ * How long Lo waits, as it quits, for the writes pressed before: a moment less than a feature may
+ * take to stop, so it stops as it should.
+ */
+const QUIT_WAIT = 4_500;
+
 let reads: ThreadReads | undefined;
 let writer: Writer | undefined;
 let commentable: CommentableReads | undefined;
 let store: DraftStore | undefined;
 let uploads: Uploads | undefined;
-/** The addresses GitHub signed in the posts read last, for the images in them. */
+/** The addresses GitHub signed in the posts read last, for the images and videos in them. */
 const signatures = new Signatures();
 const stops: (() => void)[] = [];
 
@@ -259,26 +278,30 @@ export default defineFeature(contract, {
       // Where bots' pictures are goes with the rest of the cache.
       use(clearing).onClear(() => keptBots.clear()),
     );
-    const images = new Images({
-      fetch,
-      route: (address) =>
+    /** Who asks for what's attached to a post, and where it's sent. */
+    const asking = {
+      route: (address: URL) =>
         stand === undefined
           ? address.href
           : `${stand}/${address.host}${address.pathname}${address.search}`,
-      acting(view) {
+      acting(view: string) {
         const acting = use(tabs).pull(view)?.acting;
         return acting?.kind === 'account' ? acting.login : undefined;
       },
-      async token(login) {
+      async token(login: string) {
         return (await use(github).client(login)).token;
       },
       signatures,
+    };
+    const images = new Images({
+      ...asking,
+      fetch,
       botPicture: (login) => bots.picture(login),
       botMissing: (login, address) => bots.missing(login, address),
     });
-    stopServing = serveImages(
-      session.fromPartition(windowPartition),
-      async (address): Promise<ServedImage | undefined> => {
+    const windowSession = session.fromPartition(windowPartition);
+    stops.push(
+      serveImages(windowSession, async (address): Promise<ServedImage | undefined> => {
         const asked = readImageAddress(address);
         if (asked === undefined) return undefined;
         try {
@@ -290,10 +313,29 @@ export default defineFeature(contract, {
           log(`${what} wasn't shown: ${why}`);
           return undefined;
         }
-      },
+      }),
+    );
+    const videos = new Videos({
+      ...asking,
+      fetch: fetchStreamed,
+      stopped: (error) => log(`a video stopped: ${whyNot(error)}`),
+    });
+    stops.push(
+      serveVideos(windowSession, async (address, range): Promise<ServedVideo | undefined> => {
+        const asked = readVideoAddress(address);
+        if (asked === undefined) return undefined;
+        try {
+          return await videos.open(asked, range);
+        } catch (error) {
+          log(`a video wasn't shown: ${whyNot(error)}`);
+          return undefined;
+        }
+      }),
     );
   },
-  stop() {
+  async stop() {
+    // What was pressed goes, before anything it needs stops.
+    await writer?.finish(QUIT_WAIT);
     for (const stop of stops.splice(0)) stop();
     reads?.stop();
     reads = undefined;
@@ -303,7 +345,5 @@ export default defineFeature(contract, {
     uploads?.stop();
     uploads = undefined;
     commentable = undefined;
-    stopServing?.();
-    stopServing = undefined;
   },
 });
