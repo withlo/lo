@@ -53,6 +53,8 @@ let kept: TabList | undefined;
 let watcher: Watcher | undefined;
 let sends: TabSends | undefined;
 let switcher: Switcher | undefined;
+/** Stops hearing which accounts are removed. */
+let stopAccounts: (() => void) | undefined;
 /** Stops telling the accounts feature who the tabs act as. */
 let stopSends: (() => void) | undefined;
 /** Other features following pull requests' tabs, which may start listening before the watcher. */
@@ -220,6 +222,9 @@ export default defineFeature(contract, {
     close({ id }, context) {
       tabsOf(context).close(id);
     },
+    reopen(_input, context) {
+      tabsOf(context).reopen();
+    },
     select(choice, context) {
       tabsOf(context).select(choice);
     },
@@ -318,6 +323,9 @@ export default defineFeature(contract, {
     });
     const reading = watcher;
     const accounts = context.use(github);
+    stopAccounts = accounts.onEvent((event) => {
+      if (event.kind === 'removed') list.forgetAccount(event.login);
+    });
     sends = new TabSends({ sends: accounts.sends, subject: subjectOf });
     stopSends = accounts.sends.follow(actingIn);
     const changing = new Switcher({
@@ -364,6 +372,8 @@ export default defineFeature(contract, {
     following.clear();
     watchingTabs.clear();
     refreshes.clear();
+    stopAccounts?.();
+    stopAccounts = undefined;
     stopSends?.();
     stopSends = undefined;
     switcher?.stop();

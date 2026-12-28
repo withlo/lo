@@ -1,7 +1,7 @@
-// Where the reader is in each open pull request's tab, which `tab_places` keeps so a tab comes back
-// there after Lo restarts: a row for each part of a view's place, by the tab and the layer the view
-// is of. What a part holds is the feature's that keeps it, which reads it back through its own
-// schema. Nothing here calls Electron.
+// Where the reader is in each open pull request's tab, and was in each closed one that can be opened
+// again, which `tab_places` keeps so a tab comes back there, after Lo restarts too: a row for each
+// part of a view's place, by the tab and the layer the view is of. What a part holds is the
+// feature's that keeps it, which reads it back through its own schema. Nothing here calls Electron.
 
 import type { Database } from '../../../main/database.ts';
 import {
@@ -23,6 +23,11 @@ export interface TabPlaces {
   get(tab: string, layer: number, part: PlacePart): string | undefined;
   /** Keeps `place` as part `part` of the place in tab `tab`'s view of `layer`, or forgets it. */
   keep(tab: string, layer: number, part: PlacePart, place: string | undefined): void;
+  /**
+   * Gives tab `to` the places kept in tab `from`, but for the layers it has places of its own in.
+   * Throws, and changes nothing, where they can't be written.
+   */
+  move(from: string, to: string): void;
   /** Forgets the places in every tab but `tabs`, by their ids. */
   only(tabs: ReadonlySet<string>): void;
 }
@@ -83,6 +88,20 @@ export function createTabPlaces(database: Database): TabPlaces {
         stored.add(tab);
       }
       take(tab, layer, part, place);
+    },
+
+    move(from, to) {
+      const moving = [...(kept.get(from) ?? [])].filter(([layer]) => !kept.get(to)?.has(layer));
+      if (moving.length === 0) return;
+      database.transaction(() => {
+        const move = database.prepare(
+          'UPDATE OR IGNORE tab_places SET tab = ? WHERE tab = ? AND layer = ?',
+        );
+        for (const [layer] of moving) move.run(to, from, layer);
+      });
+      stored.add(to);
+      kept.set(to, new Map([...(kept.get(to) ?? []), ...moving]));
+      kept.delete(from);
     },
 
     only(tabs) {

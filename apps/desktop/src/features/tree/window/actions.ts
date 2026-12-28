@@ -4,7 +4,13 @@
 import { ROW_HEIGHT } from '@lo/ui';
 
 import { refuse } from '../../../window/commands/notices.tsx';
-import { passedOver, toggleViewed, viewedMarksOf } from '../../revisions/window/shared.ts';
+import {
+  markedByKey,
+  oneTooMany,
+  passedOver,
+  toggleViewed,
+  viewedMarksOf,
+} from '../../revisions/window/shared.ts';
 import { activeTab, type PullTab } from '../../tab/window/shared.ts';
 import { canShow, focusRow, pathOf, revealFile, showFile } from './shared.ts';
 import { parentRow, rowAt, type Row } from './model.ts';
@@ -137,9 +143,10 @@ export function markable(tab: string, key: string): true | string {
  * `e` on the file `key`: marks it viewed, or clears its mark. Marking moves the keyboard to the next
  * changed file that isn't viewed, in the panel's order, round the end, past any `e` can't mark.
  * With a count, `3e` marks three: `key` first unless it's viewed, then the next that aren't; `1e`
- * marks one. A count clears no mark.
+ * marks one. A count clears no mark. With none left, the keyboard stays on the last one marked, and
+ * one press too many of a run of them, `asKey`, does nothing.
  */
-export function markViewed(tab: string, key: string, count?: number): void {
+export function markViewed(tab: string, key: string, count?: number, asKey = false): void {
   const changes = states.get(tab)?.changes ?? [];
   const byKey = new Map(changes.map((change) => [keyOf(change.path), change]));
   if (!byKey.has(key)) {
@@ -151,6 +158,8 @@ export function markViewed(tab: string, key: string, count?: number): void {
     const change = byKey.get(other);
     return !change || passedOver(viewedMarksOf(tab), change.path, change.previous);
   };
+  const on = byKey.get(key);
+  if (asKey && count === undefined && on && oneTooMany(tab, on)) return;
   const order = shown.get(tab)?.order ?? [];
   let at: string | undefined = count !== undefined && done(key) ? nextIn(order, key, done) : key;
   for (let left = count ?? 1; left > 0 && at !== undefined; left--) {
@@ -163,6 +172,7 @@ export function markViewed(tab: string, key: string, count?: number): void {
     }
     if (toggled.kind !== 'marking') return;
     at = nextIn(order, at, done);
+    if (asKey && count === undefined) markedByKey(tab, change.path, at === undefined);
   }
   if (at !== undefined) revealFile(tab, at);
 }

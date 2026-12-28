@@ -34,6 +34,7 @@ import {
   useReadyPicture,
   type AvatarSize,
   type ProblemAction,
+  type TimelineCommit,
   type TimelineHidden,
 } from '@lo/ui';
 import { keyLabels, NO_TARGET, setScopeSource, type Entry } from '@lo/ui/commands';
@@ -83,10 +84,12 @@ import {
 } from '../../tab/window/shared.ts';
 import type { TimelineView } from '../contract.ts';
 import {
+  canExpand,
   compare,
   focusRow,
   hasCode,
   inStop,
+  isExpanded,
   keptRow,
   READING,
   revealHidden,
@@ -106,10 +109,11 @@ import {
   type ReadingPlace,
   seenIn,
 } from './place.ts';
-import type { Part, Person, Row } from './rows.ts';
+import { rowNamed, type ForcePush, type Part, type Person, type Row } from './rows.ts';
 import { sentRows } from './sent.ts';
 import {
   comparisons,
+  expandedRows,
   focusedRows,
   look,
   lookAgain,
@@ -513,7 +517,7 @@ function useHolding(
   useLayoutEffect(() => {
     const kept = place.current;
     place.current = undefined;
-    if (kept && root.current) keepPlace(root.current, kept);
+    if (kept && root.current) keepPlace(root.current, kept, rows);
     if (shown) lookAgain(tab);
   }, [tab, shown, rows, root]);
   useLayoutEffect(findSpot, [findSpot, rows]);
@@ -524,11 +528,12 @@ function useHolding(
 const FOCUS = ['focusin', 'focusout'] as const;
 
 /**
- * As tab `tab`'s rows become `rows`, the keyboard stays on its row, or, once that's gone, as after
- * your `dd` or a delete that came while you looked, moves to its neighbour, with nothing scrolled:
- * never back to the first row. A comment just sent from the box at the end takes the keyboard as
- * it comes while focus is in the list, as the box gives it there, and GitHub's copy of it, which
- * takes its row's place (`landed`), takes the keyboard from it.
+ * As tab `tab`'s rows become `rows`, the keyboard stays on its row, or on the one that stands for it
+ * with others since, or, once that's gone, as after your `dd` or a delete that came while you
+ * looked, moves to its neighbour, with nothing scrolled: never back to the first row. A comment just
+ * sent from the box at the end takes the keyboard as it comes while focus is in the list, as the box
+ * gives it there, and GitHub's copy of it, which takes its row's place (`landed`), takes the
+ * keyboard from it.
  */
 function useKeptRow(
   tab: string,
@@ -549,6 +554,11 @@ function useKeptRow(
       return;
     }
     if (key === undefined || rows.some((row) => row.key === key)) return;
+    const joined = rowNamed(rows, key);
+    if (joined) {
+      focusedRows.set(tab, joined.key);
+      return;
+    }
     // Not drawn before either, as the row it was on before a restart while its rows are read.
     if (!was.some((row) => row.key === key)) return;
     focusedRows.set(tab, landed.get(key) ?? keptRow(was, rows, key));
@@ -556,13 +566,14 @@ function useKeptRow(
 }
 
 /**
- * Opens tab `tab`'s timeline, scrolled in `root`, where the reader last was in it, once its rows are
+ * Opens tab `tab`'s timeline, scrolled in `root`, where the reader last was in it, once its `rows` are
  * `there`, unless they're writing in the box at its end already (`ahead`); and keeps where they are
  * from then on: as they stop scrolling, and as it goes from the screen.
  */
 function useLastPlace(
   tab: string,
   root: RefObject<HTMLDivElement | null>,
+  rows: readonly Row[],
   there: boolean,
   ahead: boolean,
 ): void {
@@ -570,14 +581,14 @@ function useLastPlace(
     const own = root.current;
     if (!there || !own) return undefined;
     const last = places.get(tab);
-    if (last && !ahead) keepPlace(own, last);
+    if (last && !ahead) keepPlace(own, last, rows);
     const keep = () => places.set(tab, readingPlace(own, focusedRows.get(tab)));
     own.addEventListener('scrollend', keep);
     return () => {
       own.removeEventListener('scrollend', keep);
       keep();
     };
-    // Only as they come: `ahead` says how the box was then.
+    // Only as they come: `rows` are those, and `ahead` says how the box was then.
   }, [tab, root, there]);
 }
 
@@ -645,9 +656,10 @@ function Rows({
   const kept = useTabState(focusedRows, tab.id);
   // The keyboard on a comment just sent is on GitHub's copy of it, which took its place.
   const on = kept === undefined ? undefined : (landed.get(kept) ?? kept);
-  const focused = rows.some((row) => row.key === on) ? on : rows[0]?.key;
+  const focused = (rowNamed(rows, on) ?? rows[0])?.key;
   const now = useNow(shown);
   useTabState(shownHidden, tab.id);
+  useTabState(expandedRows, tab.id);
   const login = useLogin(tab.id);
   const ends = !waiting || ahead;
   // The marker by the box at its end, which a comment it sends is drawn with from its first frame.
@@ -659,7 +671,7 @@ function Rows({
   // above it: not for a skeleton alone, which its rows may be shorter than.
   useLayoutEffect(() => (root.current && ends ? keepEnd(root.current) : undefined), [ends]);
   // Before what's on screen is looked at, for what the reader has seen of what's new.
-  useLastPlace(tab.id, root, !waiting, ahead);
+  useLastPlace(tab.id, root, rows, !waiting, ahead);
   const findSpot = useHolding(tab.id, shown, root, rows, end);
   useKeptRow(tab.id, rows, landed, list);
   useRowsCome(waiting, ahead, list, end);
@@ -675,9 +687,8 @@ function Rows({
       registry().history.register(tab.id, 'timeline', (at) => {
         const timeline = latest.current;
         const there = viewsShown(tab.id).includes(TIMELINE_VIEW);
-        if (at.kind === 'row' && timeline.rows.some((row) => row.key === at.row)) {
-          focusRow(timeline, at.row);
-        }
+        const row = at.kind === 'row' ? rowNamed(timeline.rows, at.row) : undefined;
+        if (row) focusRow(timeline, row.key);
         showMiddle(tab.id, TIMELINE_VIEW);
         // On screen already, beside the code, it takes focus back itself.
         if (there) timeline.list()?.focus({ preventScroll: true });
@@ -785,7 +796,8 @@ function Sentence({ parts }: { parts: readonly Part[] }) {
             return <TimelineName key={at}>{withoutBidi(part.name)}</TimelineName>;
           case 'label':
             return (
-              <span key={at} className="inline-flex align-middle">
+              // With room between two lines of them, where a row that adds many wraps.
+              <span key={at} className="inline-flex py-2 align-middle">
                 <Label color={part.color ?? ''}>{withoutBidi(part.name)}</Label>
               </span>
             );
@@ -818,6 +830,30 @@ function imageOf(person: Person | undefined, size: AvatarSize): string | undefin
 /** A revision's number as a tag shows it. */
 function revisionOf(number: number | undefined): string | undefined {
   return number === undefined ? undefined : `r${number}`;
+}
+
+/** The commits a push brought, as its row lists them. */
+function commitsOf(commits: Extract<Row, { kind: 'push' }>['commits']): TimelineCommit[] {
+  return commits.map(({ oid, headline }) => ({ oid, headline: withoutBidi(headline) }));
+}
+
+/** What a force-push in tab `tab` did, and when, as its row says it. */
+function forcedOf(
+  tab: string,
+  { at, before, after, revision, compare: pair }: ForcePush,
+  now: number,
+) {
+  return {
+    when: when(at, now),
+    before,
+    after,
+    revision: revisionOf(revision),
+    compare: pair && {
+      from: `r${pair.from.number}`,
+      to: `r${pair.to.number}`,
+      onCompare: () => compare(tab, pair.from, pair.to),
+    },
+  };
 }
 
 /**
@@ -959,6 +995,7 @@ function RowOf({
           image={imageOf(row.author, 'sm')}
           when={when(row.at, now)}
           verdict={row.verdict}
+          dismissed={row.dismissed}
           revision={revisionOf(row.revision)}
           hidden={hidden()}
           body={
@@ -983,10 +1020,7 @@ function RowOf({
           actor={withoutBidi(row.actor)}
           when={when(row.at, now)}
           revision={revisionOf(row.revision)}
-          commits={row.commits.map(({ oid, headline }) => ({
-            oid,
-            headline: withoutBidi(headline),
-          }))}
+          commits={commitsOf(row.commits)}
           menu
         />
       );
@@ -999,28 +1033,26 @@ function RowOf({
           menu
         />
       );
-    case 'forcePush': {
-      const { compare: pair } = row;
+    case 'forcePush':
       return (
         <TimelineForcePush
           {...attributes}
           actor={withoutBidi(row.actor)}
-          when={when(row.at, now)}
           branch={row.branch}
-          before={row.before}
-          after={row.after}
-          revision={revisionOf(row.revision)}
-          compare={
-            pair && {
-              from: `r${pair.from.number}`,
-              to: `r${pair.to.number}`,
-              onCompare: () => compare(tab, pair.from, pair.to),
-            }
+          {...forcedOf(tab, row, now)}
+          commits={commitsOf(row.commits)}
+          each={
+            canExpand(row)
+              ? {
+                  pushes: row.pushes.map((push) => forcedOf(tab, push, now)),
+                  command: { command: 'timeline.expand', target: { kind: 'row', row: row.key } },
+                  open: isExpanded(tab, row),
+                }
+              : undefined
           }
           menu
         />
       );
-    }
     case 'event':
       return (
         <TimelineEvent

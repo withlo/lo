@@ -309,6 +309,18 @@ describe('running a command', () => {
     expect(told).toHaveLength(4);
   });
 
+  test('tells a handler whether its key ran it, or a control', () => {
+    const told: (boolean | undefined)[] = [];
+    const run = (_target: Target, _count?: number, asKey?: boolean) => void told.push(asKey);
+    const commands = testCommands().map((command): Command =>
+      command.id === 'keys.palette' ? { ...command, handler: { run } } : command,
+    );
+    const { registry, press } = setup({ commands });
+    press(['cmd+shift+p'], scope('diff'));
+    registry.run('keys.palette', { kind: 'none' });
+    expect(told).toEqual([true, false]);
+  });
+
   test('a jump records where the tab is first, so ⌃o comes back', () => {
     let here: Entry = { view: 'diff', at: place(10, 'old') };
     const { registry, ran } = setup({ here: () => here });

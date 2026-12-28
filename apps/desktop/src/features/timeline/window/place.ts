@@ -9,6 +9,7 @@
 import { scrollWithEnd } from '@lo/ui';
 
 import type { Changes } from './news.ts';
+import { keysIn, type Row, rowNamed } from './rows.ts';
 
 /** A place in a timeline: what's kept in place, by its row's key or `box`, and how far down it is. */
 export interface ReadingPlace {
@@ -68,11 +69,12 @@ export function readingPlace(
 }
 
 /**
- * Scrolls `root` so what `place` names is as far down as it was, with the room that was under it.
- * Nothing when it's gone, as a row deleted is.
+ * Scrolls `root`, which draws `rows`, so what `place` names is as far down as it was, with the room
+ * that was under it: a row that's in one with others since is found by that one. Nothing when it's
+ * gone, as a row deleted is.
  */
-export function keepPlace(root: HTMLElement, place: ReadingPlace): void {
-  const element = elementOf(root, place.key);
+export function keepPlace(root: HTMLElement, place: ReadingPlace, rows: readonly Row[]): void {
+  const element = elementOf(root, rowNamed(rows, place.key)?.key ?? place.key);
   if (!element) return;
   const offset = element.getBoundingClientRect().top - root.getBoundingClientRect().top;
   const by = offset - place.offset;
@@ -92,16 +94,21 @@ function boxOf(root: HTMLElement, key: string): DOMRect | undefined {
  */
 export function movesNothing(root: HTMLElement, { under, changed, gone }: Changes): boolean {
   const frame = root.getBoundingClientRect();
-  /** Whether nothing of the row `key` is on screen, as far as its box says. */
-  const away = (key: string) => {
-    const box = boxOf(root, key);
-    return box !== undefined && (box.bottom <= frame.top || box.top >= frame.bottom);
+  /** Whether nothing of the rows drawn that `keys` name is on screen, as far as their boxes say. */
+  const away = (keys: readonly string[]) => {
+    const boxes = keys.flatMap((key) => boxOf(root, key) ?? []);
+    return (
+      boxes.length > 0 && boxes.every((box) => box.bottom <= frame.top || box.top >= frame.bottom)
+    );
   };
   for (const key of under) {
     const foot = key === undefined ? undefined : boxOf(root, key)?.bottom;
     if (foot === undefined || (foot > frame.top && foot < frame.bottom)) return false;
   }
-  return gone.every(away) && changed.every(({ key, kind }) => kind === 'checks' || away(key));
+  return (
+    gone.every((key) => away([key])) &&
+    changed.every((row) => row.kind === 'checks' || away(keysIn(row)))
+  );
 }
 
 /** How much of a row on screen, in pixels, the reader has seen it by: who it's from, at least. */

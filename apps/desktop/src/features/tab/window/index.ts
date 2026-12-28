@@ -382,6 +382,10 @@ export default {
       enabled: closable,
       listed: notRecent,
     },
+    reopen: {
+      run: () => main().reopen(),
+      enabled: () => tabsStore.getState().closed ?? 'No closed tabs',
+    },
   }),
   views: [
     defineView(kinds, {

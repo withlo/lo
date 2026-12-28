@@ -200,14 +200,16 @@ export const viewPlace = z.partialRecord(placePart, place);
 export type ViewPlace = z.output<typeof viewPlace>;
 
 /**
- * The tabs in the strip's order, and the one on screen. There's always at least one. `places` has
- * where the reader was in each view of a pull request's tab, by the view's id, for those anything is
- * kept of: with the tabs, so a tab that's back shows its place from its first frame. As they change,
- * it has only those of the views that came since the tabs were last sent.
+ * The tabs in the strip's order, and the one on screen. There's always at least one. `closed` says
+ * there's a closed one to reopen. `places` has where the reader was in each view of a pull request's
+ * tab, by the view's id, for those anything is kept of: with the tabs, so a tab that's back shows its
+ * place from its first frame. As they change, it has only those of the views that came since the
+ * tabs were last sent.
  */
 export const tabs = z.strictObject({
   tabs: z.array(tab).min(1),
   active: tabId,
+  closed: z.literal(true).optional(),
   places: z.record(tabId, viewPlace).optional(),
 });
 export type Tabs = z.output<typeof tabs>;
@@ -758,6 +760,11 @@ export const contract = defineContract('tab', {
     open: { input: opening, reply: reply<string>() },
     /** Closes a tab, or without an id, the one on screen. Recent can't be closed. */
     close: { input: z.strictObject({ id: tabId.optional() }), reply: reply<void>() },
+    /**
+     * Opens the tab closed last again and shows it, at its place in the strip and the layer it was
+     * at: nothing with none closed since Lo started that isn't open again.
+     */
+    reopen: { input: z.undefined(), reply: reply<void>() },
     select: { input: choice, reply: reply<void>() },
     /**
      * Shows a pull request's tab, named by its id or one of its views', at layer `number`: its view

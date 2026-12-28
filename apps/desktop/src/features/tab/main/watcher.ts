@@ -40,7 +40,10 @@ export interface TabStore {
   /** The accounts the open tabs of `repo` act as, as `TabService.acting` gives them. */
   acting(repo: RepoRef): string[];
   keep(id: string, kept: Kept): void;
-  /** Account `login` was removed: what's kept of where the reader was in tabs acting as it goes. */
+  /**
+   * Account `login` was removed: what's kept of where the reader was in tabs acting as it goes, and
+   * so do the closed ones that did.
+   */
   forgetAccount(login: string): void;
 }
 
