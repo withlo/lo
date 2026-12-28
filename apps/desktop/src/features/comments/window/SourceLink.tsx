@@ -10,7 +10,10 @@ import type { ReactNode } from 'react';
 import { showPlace, useDiffState } from '../../diff/window/shared.ts';
 import { linesIn } from './linked.ts';
 
-/** The name over code from `from` in a post on view `view`: `children`, a link to its page, or its own. */
+/**
+ * The name over code from `from` in a post on view `view`: `children`, a link to its page, or one to
+ * its lines in the diff.
+ */
 export function SourceLink({
   view,
   from: { url = '', file },

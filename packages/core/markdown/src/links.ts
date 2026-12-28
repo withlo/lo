@@ -38,7 +38,9 @@ export interface Permalink {
 const PERMALINK =
   /^https:\/\/github\.com\/[^/?#]+\/[^/?#]+\/blob\/([\da-f]{7,40})\/([^?#]+)(?:\?[^#]*)?#L(\d{1,9})(?:C\d+)?(?:-L(\d{1,9})(?:C\d+)?)?$/;
 
-/** The lines `url` picks out, when it's the page of a file at a commit, as {@link webLink} writes it. */
+/**
+ * The lines `url` picks out, when it's the page of a file at a commit, as {@link webLink} writes it.
+ */
 export function permalink(url: string): Permalink | undefined {
   const [, commit, address, first, last = first] = PERMALINK.exec(url) ?? [];
   if (commit === undefined || address === undefined) return undefined;

@@ -12,7 +12,10 @@ import { client } from './ipc.ts';
 /** How the window copies: through main, since the window may use no clipboard of its own. */
 const copy = (text: string) => client(tabs).copy({ text });
 
-/** What everything in the window has around it: its way to copy, and tooltips that follow another at once. */
+/**
+ * What everything in the window has around it: its way to copy, and tooltips that follow another at
+ * once.
+ */
 export function Shared({ children }: { children: ReactNode }) {
   return (
     <TooltipGroup>

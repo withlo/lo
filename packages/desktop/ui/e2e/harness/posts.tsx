@@ -46,7 +46,7 @@ const CODE: Tree[] = [
   fenced(DIFF),
   fenced(DIFF, 'diff'),
 ];
-/** A suggested change with an empty line in what it suggests, and one at the end of what it replaces. */
+/** A suggested change with an empty line in each side: inside what it suggests, last in the other. */
 const CHANGE: Tree = {
   blocks: [{ kind: 'suggestion', text: 'one\n\ntwo', removed: 'three\n' }],
   notes: [],
