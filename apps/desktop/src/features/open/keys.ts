@@ -7,14 +7,14 @@ export default defineCommands(
   'open',
   {
     /**
-     * The open box, filled in when the clipboard holds a pull request's link. `⌘L` is the
-     * browser's key for an address, on both systems; `⌘O` too on macOS, since on Linux it would be
-     * Ctrl+O, Vim's `⌃o`.
+     * The open box, which finds a pull request by its number, its title or its link. `⌘L` is the
+     * browser's key for an address, on both systems. On macOS so is `⌘T`, the browser's for a new
+     * tab, and `⌘O`: on Linux they would be Vim's `⌃t`, which indents as you write, and `⌃o`.
      */
     box: {
       label: 'Open pull request…',
       group: 'Tabs',
-      keys: ['cmd+l', { keys: 'cmd+o', on: 'mac' }],
+      keys: ['cmd+l', { keys: 'cmd+t', on: 'mac' }, { keys: 'cmd+o', on: 'mac' }],
       when: { except: ['dialog', 'palette'] },
       bar: { menu: 'File', section: 'open', order: 10 },
     },

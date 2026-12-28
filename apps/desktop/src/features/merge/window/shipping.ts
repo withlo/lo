@@ -9,9 +9,19 @@
 
 import { announce, notify } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
-import { contract as reviewContract, type Submitting } from '../../review/contract.ts';
+import {
+  contract as reviewContract,
+  SUBMIT_THERE,
+  type Submitting,
+} from '../../review/contract.ts';
 import { revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
-import { activeTab, pullOf, sendsOff, withoutBidi } from '../../tab/window/shared.ts';
+import {
+  activeTab,
+  openPullOnGithub,
+  pullOf,
+  sendsOff,
+  withoutBidi,
+} from '../../tab/window/shared.ts';
 import type { JobView, Refusal, ShipView, Watched, WatchedOver } from '../contract.ts';
 import { canOpen, closePanel, openPanel, panelTrouble } from './actions.ts';
 import { main } from './main.ts';
@@ -285,6 +295,12 @@ export function leaveShipping(view: string): void {
   if (dialog.kind === 'confirm') void main().cancel({ key: dialog.plan.key });
 }
 
+/** "Submit it on GitHub": the dialog, if it's open, closes, and pull request `number` opens there. */
+export function submitFromShip(repo: string, number: number): void {
+  leaveShip();
+  openPullOnGithub(repo, number);
+}
+
 /** "Merge panel", from a stop after approving: the dialog closes, and the panel opens. */
 export function panelFromShip(id: string, number: number): void {
   leaveShip();
@@ -345,6 +361,7 @@ function settle(view: ShipView | undefined): void {
       const id = viewOf.get(view.key);
       if (!showing(view.key) && id !== undefined) {
         const reason = refusalText(phase.refusal);
+        const repo = `${view.owner}/${view.repo}`;
         panelTrouble(id, view.number, {
           title:
             phase.at === 'approve'
@@ -356,6 +373,10 @@ function settle(view: ShipView | undefined): void {
                   : `Couldn’t merge #${view.number}`,
           reason: reason === '' ? undefined : withoutBidi(reason),
           details: detailsOf(phase.refusal),
+          action:
+            phase.refusal.kind === 'pendingUnread'
+              ? { label: SUBMIT_THERE, onClick: () => submitFromShip(repo, view.number) }
+              : undefined,
         });
       }
       return;

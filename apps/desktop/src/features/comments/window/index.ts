@@ -119,6 +119,7 @@ import {
   stoppedOn,
   moveRow,
   onThread,
+  renameRows,
   rowsListed,
   showTarget,
   stepFilter,
@@ -146,6 +147,7 @@ import { checkUploads, keepUploadsOf, takeProgress } from './uploads.ts';
 import {
   catchUp,
   countsIn,
+  drawThreadsWith,
   held,
   placedIn,
   sameCounts,
@@ -495,14 +497,17 @@ export default {
     window.addEventListener('pagehide', saveAll);
     main().subscribe('threads', (view) => {
       if (!takeThreads(view)) return;
+      renameRows(view.id, view.threads);
       // A change GitHub took that the threads now show is done with, in the same drawing.
       settleActs(view.id);
       changed(view.id);
       // A reply's or an edit's mark is on its thread's, which may have come only now.
       marksSoon(view.id);
-      // Once they're drawn: a box that showed its comment until its card came goes with it.
+      // Once they're drawn: an edit's box that showed its comment until its card did goes with it.
       landBoxes(view.id);
     });
+    // A comment sent from here is drawn with them from the press, until they have GitHub's.
+    drawThreadsWith(changed);
     main().subscribe('review', takeReview);
     main().subscribe('acts', takeActs);
     // A thread's mark has the dot while its card says a change asked of it failed.

@@ -422,7 +422,8 @@ Work the reader waits on.
 | Cancel  | Only where it stops the work.                                                    | Cancel                    |
 
 - **On a button:** its own verb, with a spinner. “Merge #264” becomes “Merging…”.
-- **A sent comment** shows at once, marked “Sending…”.
+- **A sent comment** shows at once as the comment it is. A ring marks its wait, with no words but
+  the ones a screen reader hears: “Sending…”.
 - **Never** a sentence: “GitHub is merging it”, “Please wait”, “Cancel stops it”, “You can close
   this”. Never a made-up measure.
 
