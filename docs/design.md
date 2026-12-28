@@ -299,8 +299,9 @@ and the whole-file view.
 ### The local copy
 
 - **What it fetches.** Each repo gets a bare partial clone. Lo fetches PR heads
-  (`refs/pull/<n>/head`, including PRs from forks) and base branches as it needs them. It keeps
-  every revision it has fetched under its own refs, so force-pushed commits survive.
+  (`refs/pull/<n>/head`, including PRs from forks) and base branches as it needs them, and nothing
+  when the clone has the head and base GitHub names. It keeps every revision it has fetched under
+  its own refs, so force-pushed commits survive.
 - **Overviews don't come through it.** Lo reads each PR's artifact ref (`refs/lo/pr/<n>`) through
   GitHub's REST API, with or without git: it watches the ref with ETags, then reads the tree of the
   commit it holds, by the commit's ID, the artifact's files by their IDs, and the commit, for who

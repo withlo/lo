@@ -115,6 +115,35 @@ describe('TreeTab', () => {
     expect(github.requests).toBe(2);
   });
 
+  it('asks GitHub for no list of the files once the local copy has them, though its turn comes later', async () => {
+    const repo = await e2eClone();
+    let asked = 0;
+    const client = new GithubClient({
+      token: new Token('gho_FAKE'),
+      fetch: () => {
+        asked += 1;
+        return Promise.reject(new Error('GitHub is down'));
+      },
+    });
+    const turn = Promise.withResolvers<void>();
+    let turns = 0;
+    const { tree, settled } = treeTab({
+      clone: () => Promise.resolve(repo),
+      github: async (_acting, request) => {
+        await turn.promise;
+        return request(client).finally(() => (turns += 1));
+      },
+      // What it changes, the diff asks for too.
+      pullFiles: () => Promise.reject(new Error('this test reads no changed files from GitHub')),
+    });
+    tree.update(e2eInfo());
+    tree.update(e2eInfo(READY));
+    await settled((state) => state.changesFrom === 'local');
+    turn.resolve();
+    await expect.poll(() => turns).toBe(1);
+    expect(asked).toBe(0);
+  });
+
   it('asks GitHub nothing when the local copy is ready from the start', async () => {
     const repo = await e2eClone();
     const github = githubFrom('rest_tree_e2e');
