@@ -1,10 +1,11 @@
 // What a pull request's tab's diff waits to show, that the diff on screen can't show yet: a review
 // thread another feature asked for, such as the threads panel, when the diff isn't drawn, or is
 // about to be drawn anew, as for another comparison; or a place in the tab's history in another
-// comparison, which going back or forward asked for. The next diff drawn that has the thread opens
-// it and puts it at the top of the screen; the next diff drawn of another comparison than the one
-// on screen as it was asked for shows the place. The reader's next key, click or wheel drops what
-// still waits: they've moved on, and it would move what they're reading.
+// comparison, which going back or forward asked for, or in the push that's loading, as a link asks
+// for it. The next diff drawn that has the thread opens it and puts it at the top of the screen;
+// the next diff drawn of another head or comparison than the one on screen as it was asked for
+// shows the place. The reader's next key, click or wheel drops what still waits: they've moved on,
+// and it would move what they're reading.
 
 import { KEY_EVENT, type Target } from '@lo/ui/commands';
 
@@ -20,10 +21,30 @@ const INPUT = [KEY_EVENT, 'pointerdown', 'wheel'] as const;
  */
 export type Wanted =
   | { readonly kind: 'thread'; readonly thread: string; readonly focus: boolean }
-  | { readonly kind: 'place'; readonly target: Target; readonly left: string };
+  | {
+      readonly kind: 'place';
+      readonly target: Target;
+      readonly left: string;
+      /** Whether the code beside a reading view only follows there, and focus stays where it is. */
+      readonly follows: boolean;
+    };
 
 /** What each tab's diff waits to show, and what stops it waiting. */
 const wanted = new Map<string, { readonly wanted: Wanted; readonly stop: () => void }>();
+
+/** What hears of a tab's diff that has something to wait for. */
+const listeners = new Set<(tab: string) => void>();
+
+/**
+ * Calls `listener` with a tab's id as its diff is to wait to show something: the diff that has it
+ * may be ready, and wait to take the place of the one on screen. Returns a function that stops it.
+ */
+export function onWanted(listener: (tab: string) => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 /** Names a diff drawn of the head `at`, comparing what `comparison` names, or the whole pull request. */
 export function drawnName(
@@ -43,6 +64,7 @@ function want(tab: string, what: Wanted): void {
   wanted.set(tab, { wanted: what, stop });
   // Not the key or click that asked for it: the window has heard that already.
   for (const type of INPUT) window.addEventListener(type, stop, true);
+  for (const listener of listeners) listener(tab);
 }
 
 /**
@@ -54,11 +76,12 @@ export function wantThread(tab: string, thread: string, focus = false): void {
 }
 
 /**
- * Has tab `tab`'s diff show `target`, with the cursor on it and focus in it, once a diff of another
- * comparison than `left`, the one on screen now, is drawn.
+ * Has tab `tab`'s diff show `target`, with the cursor on it, and focus in it unless it only
+ * `follows` what has focus in a reading view, once a diff of another head or comparison than `left`,
+ * the one on screen now, is drawn.
  */
-export function wantPlace(tab: string, target: Target, left: string): void {
-  want(tab, { kind: 'place', target, left });
+export function wantPlace(tab: string, target: Target, left: string, follows = false): void {
+  want(tab, { kind: 'place', target, left, follows });
 }
 
 /** What tab `tab`'s diff waits to show, if anything. */

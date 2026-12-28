@@ -276,9 +276,9 @@ function lazyStore(opened: Promise<SymbolStore>) {
   };
 }
 
-/** View `id`'s sides for a question, or why it can't be answered yet. */
-function sidesOf(id: string): ViewSides {
-  const sides = index?.sides(id);
+/** View `id`'s sides for a question about commit `key`, or why it can't be answered yet. */
+function sidesOf({ view: id, key }: { readonly view: string; readonly key: string }): ViewSides {
+  const sides = index?.sides(id, key);
   if (sides) return sides;
   const state = index?.state(id);
   if (state?.kind === 'noGit') throw new IpcError('unavailable', 'Git wasn’t found');
@@ -297,15 +297,15 @@ function serverOf(view: string): ServerOf {
 function answerers(answering: Answering): Answerers {
   return {
     definitions: (input, signal) =>
-      servedDefinitions(answering, sidesOf(input.view), input, signal, serverOf(input.view)),
+      servedDefinitions(answering, sidesOf(input), input, signal, serverOf(input.view)),
     references: (input, signal) =>
-      servedReferences(answering, sidesOf(input.view), input, signal, serverOf(input.view)),
+      servedReferences(answering, sidesOf(input), input, signal, serverOf(input.view)),
     hover: (input, signal) =>
-      servedHover(answering, sidesOf(input.view), input, signal, serverOf(input.view)),
-    hints: (input, signal) => servedHints(sidesOf(input.view), input, signal, serverOf(input.view)),
+      servedHover(answering, sidesOf(input), input, signal, serverOf(input.view)),
+    hints: (input, signal) => servedHints(sidesOf(input), input, signal, serverOf(input.view)),
     outline: (input, signal) =>
-      servedOutline(answering, sidesOf(input.view), input, signal, serverOf(input.view)),
-    snippet: (input) => snippet(sidesOf(input.view), input),
+      servedOutline(answering, sidesOf(input), input, signal, serverOf(input.view)),
+    snippet: (input) => snippet(sidesOf(input), input),
   };
 }
 

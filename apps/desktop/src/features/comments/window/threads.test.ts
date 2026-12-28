@@ -26,6 +26,7 @@ import {
   listed,
   onReview,
   pendingOf,
+  placedIn,
   takeReview,
   takeThreads,
   threadOfReview,
@@ -281,6 +282,53 @@ function counted(id: string): number {
   const review = held.get(id).review?.review;
   return review?.kind === 'pending' ? review.comments : 0;
 }
+
+/** Line `line` of the newer side of the one file drawn. */
+const newLine = (line: number) => ({ file: 'd0', side: 'new', line });
+
+/** The comparison `key`, of the revision with head `from` and a newer one. */
+const compared = (key: string, from: string) => ({ key, from, replayed: false });
+
+describe('a diff on screen that isn’t of the newest push', () => {
+  const [WAS, NOW] = ['a'.repeat(40), 'b'.repeat(40)];
+  const files = [{ id: 'd0', key: 'src/a.ts', path: 'src/a.ts', old: 'src/a.ts', since: false }];
+  const whole = { comparison: null, compareFrom: null, start: null, files };
+  /** Where thread `id` of view `id` goes in the whole pull request's diff at `at`. */
+  const lineAt = (id: string, at: string) =>
+    placedIn(id, { ...whole, at }).threads.map((t) => t.at);
+
+  it('has its threads where they were on it, though GitHub moves them on, or says they’re outdated', () => {
+    const id = fresh();
+    const older = { ...thread('T1', 'First'), writtenOn: 'c'.repeat(40), originalLine: 2 };
+    takeThreads(view(id, [{ ...older, currentOn: WAS, line: 5 }]));
+    takeThreads(view(id, [{ ...older, currentOn: NOW, line: 8 }]));
+    expect(lineAt(id, WAS)).toEqual([newLine(5)]);
+    expect(lineAt(id, NOW)).toEqual([newLine(8)]);
+    takeThreads(view(id, [{ ...older, currentOn: older.writtenOn, line: null, outdated: true }]));
+    expect(lineAt(id, WAS)).toEqual([newLine(5)]);
+    expect(lineAt(id, older.writtenOn)).toEqual([newLine(2)]);
+    // On one it never was on, it's nowhere.
+    expect(lineAt(id, 'd'.repeat(40))).toEqual([]);
+  });
+
+  it('has its comparison’s older side still, though main’s threads come with the next', () => {
+    const id = fresh();
+    const [first, second] = ['1'.repeat(40), '2'.repeat(40)];
+    const rows = [first, second].map((on, nth) => ({
+      ...thread(`T${nth}`, 'On that one'),
+      currentOn: on,
+      writtenOn: on,
+      line: nth + 5,
+      originalLine: nth + 5,
+    }));
+    const placedAs = (comparison: string) =>
+      placedIn(id, { ...whole, at: NOW, comparison }).threads.map((t) => [t.id, t.at]);
+    takeThreads({ ...view(id, rows), compared: compared('one', first) });
+    takeThreads({ ...view(id, rows), compared: compared('two', second) });
+    expect(placedAs('one')).toEqual([['T0', { file: 'd0', side: 'old', line: 5 }]]);
+    expect(placedAs('two')).toEqual([['T1', { file: 'd0', side: 'old', line: 6 }]]);
+  });
+});
 
 describe('the threads main sends as they change', () => {
   /** The views what follows new threads ran for, each time it did. */

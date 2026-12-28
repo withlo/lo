@@ -5,7 +5,8 @@
 // as they come, from where the reader is outward. A new head on screen starts again. When the local
 // copy replaces GitHub's diff, each file is swapped in place as its diff arrives, unless the files
 // themselves changed, in which case the view is drawn anew; so are files that come to show from
-// where the reader left off. Nothing here touches the DOM: the view hears through a sink.
+// where the reader left off. What was drawn before stays, with all it had, for the view on screen
+// until the next takes its place. Nothing here touches the DOM: the view hears through a sink.
 
 import { splitLines, type FileDiff, type MovedBlock } from '@lo/diff';
 import { bytes } from '@lo/ui';
@@ -138,8 +139,8 @@ export interface Snapshot {
   readonly state: DiffState | undefined;
   readonly ready: Ready | undefined;
   /**
-   * What was ready before the loader started on what's next, until that's ready: the view drawn of
-   * it stays, held, meanwhile. {@link Loader.heldCopy} draws it again.
+   * What was ready before the loader started on what's next, until that's drawn: the view drawn of
+   * it stays, held, meanwhile, on {@link Loader.held}.
    */
   readonly held: Ready | undefined;
   /** How many of the files that show their lines have them, of how many. */
@@ -234,12 +235,11 @@ function followsOn(run: Run, next: Listed): boolean {
   );
 }
 
-/** What was ready before the loader started on what's next, and what it had worked out of it. */
+/** What was ready before the loader started on what's next. */
 interface Before {
   readonly ready: Ready;
-  readonly shown: ReadonlyMap<string, Shown>;
-  readonly failed: ReadonlyMap<string, ReadFailure>;
-  readonly moves: readonly Moved[];
+  /** A loader of its own, which has what was worked out of it and loads nothing. */
+  readonly copy: Loader;
 }
 
 /**
@@ -284,17 +284,23 @@ export class Loader {
 
   /**
    * What was ready before the loader started on what's next, as a loader of its own that loads
-   * nothing and has what was worked out of it: for its view, drawn again and held while the next
-   * loads, as when its tab comes back on screen meanwhile. Nothing once the next is ready.
+   * nothing and has what was worked out of it: for its view, which stays on screen, held, until the
+   * next takes its place, and is drawn again of it as its tab comes back on screen meanwhile.
+   * Nothing once the next is drawn, or is ready with no view drawn of what was.
    */
-  heldCopy(): Loader | undefined {
-    const before = this.#before;
-    if (!before) return undefined;
+  held(): Loader | undefined {
+    return this.#before?.copy;
+  }
+
+  /** A loader of `ready`, what's drawn now, that loads nothing and has all this one worked out. */
+  #copyOf(ready: Ready): Loader {
     const copy = new Loader(this.#work, this.ids);
-    copy.#ready = before.ready;
-    for (const [id, shown] of before.shown) copy.#shown.set(id, shown);
-    for (const [id, failure] of before.failed) copy.#failed.set(id, failure);
-    copy.#moves = before.moves;
+    copy.#state = this.#state;
+    copy.#ready = ready;
+    copy.#whitespace = this.#whitespace;
+    for (const [id, shown] of this.#shown) copy.#shown.set(id, shown);
+    for (const [id, failure] of this.#failed) copy.#failed.set(id, failure);
+    copy.#moves = this.#moves;
     copy.#changed();
     return copy;
   }
@@ -327,6 +333,17 @@ export class Loader {
     return this.#failed.get(id);
   }
 
+  /**
+   * Whether file `id`'s lines are on their way: it shows them, and they're neither in nor known not
+   * to come.
+   */
+  awaits(id: string): boolean {
+    const run = this.#run;
+    const entry = run?.entries.find((each) => each.id === id);
+    if (!run || !entry || !wants(run, entry)) return false;
+    return !this.#shown.has(id) && !this.#failed.has(id);
+  }
+
   /** The moves, once found. */
   moves(): readonly Moved[] {
     return this.#moves;
@@ -351,6 +368,10 @@ export class Loader {
    */
   attach(sink: Sink): () => void {
     this.#sink = sink;
+    if (this.#before && this.#ready) {
+      this.#before = undefined;
+      this.#changed();
+    }
     return () => {
       if (this.#sink === sink) this.#sink = undefined;
     };
@@ -358,11 +379,11 @@ export class Loader {
 
   /** Takes what main says of the diff. */
   take(state: DiffState): void {
-    this.#state = state;
     // With no files listed yet, whatever was is another diff's: main starts a head's again when its
     // changes start elsewhere than they did.
     const listed = listedIn(state);
     if (!listed || !this.#run || !followsOn(this.#run, listed)) this.#reset();
+    this.#state = state;
     this.#startIfDue();
     this.#changed();
   }
@@ -466,15 +487,10 @@ export class Loader {
   #reset(): void {
     this.#run?.controller.abort();
     this.#run = undefined;
-    // What was ready is kept until what's next is, for its view to stay; what was kept of an
+    // What was ready is kept until what's next is drawn, for its view to stay; what was kept of an
     // earlier one that never gave way stays.
-    if (this.#ready) {
-      this.#before = {
-        ready: this.#ready,
-        shown: new Map(this.#shown),
-        failed: new Map(this.#failed),
-        moves: this.#moves,
-      };
+    if (this.#ready && !this.#before) {
+      this.#before = { ready: this.#ready, copy: this.#copyOf(this.#ready) };
     }
     this.#ready = undefined;
     this.#shown.clear();
@@ -531,7 +547,6 @@ export class Loader {
     this.#failed.clear();
     if (inPlace) {
       this.#ready = { ...ready, start: listed.start, from, entries, ...listing };
-      this.#before = undefined;
     }
     void this.#load(run).catch((error: unknown) => {
       if (!run.stopped) this.#work.log('Lo couldn’t load the diff:', error);
@@ -570,7 +585,9 @@ export class Loader {
         partial: run.partial,
         uncompared: run.uncompared,
       };
-      this.#before = undefined;
+      // The view on screen, drawn of what was, may stay a while yet, as for a comment written in
+      // it.
+      if (this.#before && !this.#sink && !this.#before.copy.#sink) this.#before = undefined;
       this.#findsMoves = left.length > 0;
       this.#changed();
       if (left.length === 0) return this.#highlight(run);

@@ -36,7 +36,7 @@ import {
   type HeaderInfo,
   type HeaderPart,
   type HeaderProblem,
-  type HeaderCursor,
+  type HeadersShared,
   HeaderWidget,
   MovedLabelWidget,
   type PeekHost,
@@ -120,8 +120,8 @@ export interface Common {
   gaps: readonly Gap[];
   /** Why the file's lines aren't drawn as a diff, when they aren't. */
   note?: FileNote | undefined;
-  /** The file whose header the cursor is on, which every header reads. */
-  cursor: HeaderCursor;
+  /** What every header reads as it's drawn. */
+  headers: HeadersShared;
   /** The file's `Problem`, as the caller drew it, first under its header. */
   problem?: HeaderProblem | undefined;
   /** The colour each bubble was drawn in last: the file's threads' bubble tints as it changes. */
@@ -174,8 +174,8 @@ export function fileBlocks(
   const line = (number: number): { from: number; to: number } => doc.line(lines.header + number);
   const headerLine = doc.line(lines.header);
   const row = input.note && fileRow(file, input.note);
-  // The header reads once across both sides: the left column draws its start and the row's words,
-  // the right its end and the row's ground.
+  // The header reads once across both sides: the right column draws what it says, over the left
+  // one's ground. The row under it is the left's, over the right's.
   const part: HeaderPart = side === 'old' ? 'start' : 'end';
   const quiet = side === 'new';
   const onFile = threads.find((thread) => thread.line === 0 && thread.side === side);
@@ -289,8 +289,8 @@ function header(
     drawing: onFile.drawing ?? 0,
     draw: input.draw,
   };
-  // The left column draws the problem with the path, and the bubble of the file's threads in its
-  // lane, whichever column they're under; the right lines up beside it.
+  // The left column draws the problem, and the bubble of the file's threads in its lane, whichever
+  // column they're under; the right lines up beside it.
   const problem = part === 'end' ? undefined : input.problem;
   const marked = part === 'end' ? undefined : input.fileThreads;
   const drawn =
@@ -307,7 +307,7 @@ function header(
     input.index,
     input.file,
     part,
-    input.cursor,
+    input.headers,
     row,
     under,
     problem,

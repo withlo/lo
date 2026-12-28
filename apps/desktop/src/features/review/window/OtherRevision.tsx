@@ -4,6 +4,7 @@
 
 import { Banner } from '@lo/ui';
 
+import { headDrawn, onHeadDrawn, useHeadDrawn } from '../../revisions/window/shared.ts';
 import { useTabState, type BannerSwitch, type PullTab } from '../../tab/window/shared.ts';
 import { showRevision } from './actions.ts';
 import { headOnScreen, otherRevisionOf, revisionLabel } from './model.ts';
@@ -12,9 +13,8 @@ import { catchUp, dismissed, pendings, revisions } from './store.ts';
 /** What the banner says for view `id` now, unless it was dismissed. */
 function bannerOf(id: string) {
   const comparison = revisions.get(id);
-  const said = otherRevisionOf(pendings.get(id), headOnScreen(comparison), (head) =>
-    revisionLabel(comparison, head),
-  );
+  const on = headDrawn(id) ?? headOnScreen(comparison);
+  const said = otherRevisionOf(pendings.get(id), on, (head) => revisionLabel(comparison, head));
   return said && !dismissed.get(id).has(said.key) ? said : undefined;
 }
 
@@ -28,6 +28,7 @@ export function OtherRevisionBanner({ tab }: { tab: PullTab }) {
   useTabState(pendings, tab.id);
   useTabState(revisions, tab.id);
   useTabState(dismissed, tab.id);
+  useHeadDrawn(tab.id);
   const said = bannerOf(tab.id);
   if (!said) return null;
   const { show, key } = said;
@@ -65,6 +66,7 @@ export const otherRevisionSwitch: BannerSwitch = {
       pendings.subscribe(listener),
       revisions.subscribe(listener),
       dismissed.subscribe(listener),
+      onHeadDrawn(listener),
     ];
     return () => {
       for (const stop of stops) stop();
