@@ -15,7 +15,7 @@
 // keyboard is on, or, where it has none, the pull request's.
 
 import { commandsOf, holdRegistry, NO_TARGET } from '@lo/ui/commands';
-import { act, type ReactNode } from 'react';
+import { act, type ReactNode, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -81,9 +81,24 @@ vi.mock('../../revisions/window/shared.ts', async (original) => ({
   headOnScreen: () => on.compared ?? on.shown,
 }));
 
+/** Whether a comment that goes in your pending review waits for a file to upload, and who hears it. */
+const written = vi.hoisted(() => ({ uploading: false, heard: new Set<() => void>() }));
+
+/** Tells `listener` as that changes, until the returned function. */
+function hearUploads(listener: () => void): () => void {
+  written.heard.add(listener);
+  return () => written.heard.delete(listener);
+}
+
+function isUploading(): boolean {
+  return written.uploading;
+}
+
 vi.mock('../../comments/window/shared.ts', async (original) => ({
   ...(await original<typeof CommentsShared>()),
   pendingIn: (view: string, login: string) => [`PRRC_1 of ${login} in ${view}`],
+  reviewUploading: isUploading,
+  useReviewUploading: () => useSyncExternalStore(hearUploads, isUploading),
 }));
 
 /** The panel as a tab has it before it's opened. */
@@ -147,6 +162,7 @@ beforeEach(() => {
   holding = () => ({ kind: 'held', key: HELD });
   trying = () => true;
   kept = undefined;
+  written.uploading = false;
   on.shown = HEAD;
   on.newer = null;
   on.compared = undefined;
@@ -196,6 +212,14 @@ function later(): Promise<void> {
 /** Main says #138's merge status is `state`. */
 function says(state: MergeState): void {
   act(() => bridge.push('merge.status', { id: TAB.id, view: { kind: 'known', state } }));
+}
+
+/** A comment that goes in your pending review waits for a file to upload, or, with `false`, no more. */
+function uploads(now: boolean): void {
+  act(() => {
+    written.uploading = now;
+    for (const listener of written.heard) listener();
+  });
 }
 
 /** Main says how the merge Lo sent stands. */
@@ -1021,6 +1045,24 @@ it('stays on approving first where what it named has changed, and closes back to
   act(() => openPanel());
   await until(() => panel() !== null);
   expect(primary()?.textContent).toContain('Turn on auto-merge');
+});
+
+it('approves nothing while a comment that goes with it waits for a file, and can again once that’s in', async () => {
+  await opened(owedOf());
+  act(() => ship());
+  expect(primary()?.getAttribute('aria-disabled')).not.toBe('true');
+  uploads(true);
+  expect(primary()?.getAttribute('aria-disabled')).toBe('true');
+  expect(panel()?.textContent).toContain('A file is still uploading.');
+  await later();
+  send();
+  await later();
+  expect(asked('merge.confirm')).toEqual([]);
+  uploads(false);
+  expect(primary()?.getAttribute('aria-disabled')).not.toBe('true');
+  await later();
+  send();
+  await until(() => asked('merge.confirm').length === 1);
 });
 
 it('says at once why it can’t approve from there, and merges where there’s nothing to approve', async () => {

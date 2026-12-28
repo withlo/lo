@@ -301,15 +301,10 @@ interface PopBox {
   /** How it takes focus once it's in its slot: at its text's end, as it was, or not at all. */
   focus: 'end' | 'shown' | false;
   /**
-   * Its comment sent and the box closed, so it's that comment, held, until what was sent comes
-   * into the popover in its place, or the reader's next input.
+   * Its comment sent and the box closed, so it's that comment until what was sent comes into the
+   * popover in its place, or the reader's next input.
    */
   sent: boolean;
-  /**
-   * The threads at its place as they were before it was held, as while what it sent was on its
-   * way: once they've changed, what it sent has come.
-   */
-  seen: readonly ThreadView[] | undefined;
 }
 
 /** Where a comment box opens beside lines, as the view works it out from what it was asked. */
@@ -733,7 +728,7 @@ export class Beside {
   /**
    * Threads change at their places, as `change` puts them: a sent box in the popover is what it
    * sent until the threads at its place change, which bring that, and it goes as they come, in the
-   * same drawing. A box being written in sees what comes at its place.
+   * same drawing.
    */
   takeThreads(change: () => void): void {
     const sent = this.#box?.sent ? this.#box : undefined;
@@ -742,9 +737,6 @@ export class Beside {
     if (sent && this.#box === sent) {
       if (!sameVersions(sentWas, this.#threadsAt(sent.at))) this.#dropBox(false);
     }
-    // Once it's sent, what comes is its own.
-    const writing = this.#box;
-    if (writing && !writing.sent && !writing.box.held) writing.seen = this.#threadsAt(writing.at);
   }
 
   /** Threads go by the ids `names` has for them now: the card the pointer is on is its thread's. */
@@ -1435,8 +1427,8 @@ export class Beside {
         this.#closeBox(closed, false);
         on.close(keep);
       },
-      // Held, as while what it sent is on its way, the box stays, and focus goes to its line: the
-      // one it's under now, where its lines changed.
+      // Its text taken, to be sent, the box stays, and focus goes to its line: the one it's under
+      // now, where its lines changed.
       leave: (left) => {
         if (left.hasFocus) host.focusLine(this.#box?.box === left ? this.#box.place : place);
       },
@@ -1457,7 +1449,6 @@ export class Beside {
       within,
       focus: focus ? (kept ? 'shown' : 'end') : false,
       sent: false,
-      seen: this.#threadsAt(at),
     };
     this.#box = popBox;
     // The lines `v` selected are the box's now, where the reader opened it.
@@ -1507,7 +1498,6 @@ export class Beside {
       at,
       // Focus in it stays, wherever it goes in the popover.
       focus: box.hasFocus ? 'shown' : false,
-      seen: this.#threadsAt(at),
     };
     this.#box = moved;
     this.#cursorStays = stays;
@@ -1589,10 +1579,10 @@ export class Beside {
    * Closes the popover's comment box `box`. Closed with nothing sent, it goes now: a new comment's
    * popover that opened for it closes with it, and otherwise it's drawn without the box, as a
    * reply's or an edit's is, its thread still shown. Focus in the box goes back where it came from,
-   * into the popover, or to its line. Closed once its comment was sent, it stays as that comment,
-   * held, until what was sent comes into the popover in its place (at once, with `landed`, or as
-   * it came while the box was held), and focus in it goes to its line. While the popover lets it go
-   * as it closes or moves, it goes, and the rest is the popover's.
+   * into the popover, or to its line. Closed as its comment was sent, it stays as that comment until
+   * what was sent comes into the popover in its place, at once with `landed`, and focus in it goes
+   * to its line. While the popover lets it go as it closes or moves, it goes, and the rest is the
+   * popover's.
    */
   #closeBox(box: CommentBox, how: false | 'sent' | 'landed'): void {
     const popBox = this.#box;
@@ -1610,8 +1600,8 @@ export class Beside {
     }
     if (how !== false) {
       if (inBox) this.#host.focusLine(place);
-      // What it sent is there already, as when it came while it was on its way.
-      if (how === 'landed' || !sameVersions(popBox.seen, this.#threadsAt(popBox.at))) {
+      // What it sent is there already.
+      if (how === 'landed') {
         this.#dropBox();
         return;
       }

@@ -74,6 +74,11 @@ export interface ReviewsService {
    * of a stack's layers.
    */
   inTurn<T>(id: string, write: (turn: WriteTurn) => Promise<T>): Promise<T>;
+  /**
+   * Whether a comment `login` pressed to go in their pending review of `pull` waits for a file in it
+   * to upload: that review, on screen with it, isn't submitted without it.
+   */
+  uploading(login: string, pull: PullRef): boolean;
 }
 
 export const reviews = defineService<ReviewsService>('comments.reviews');

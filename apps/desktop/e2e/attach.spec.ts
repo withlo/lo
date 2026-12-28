@@ -275,7 +275,7 @@ test.describe('where GitHub answers the upload Not Found', () => {
   });
 });
 
-test('while an upload is held on its way, nothing is sent; its row stays as tall once it’s in; loaded again, the draft comes back without its placeholder', async ({
+test('a comment sent as its file uploads is its card, which goes only once that’s in, and Edit takes it back; loaded again, the draft comes back without its placeholder', async ({
   page,
   github,
   gate,
@@ -288,10 +288,17 @@ test('while an upload is held on its way, nothing is sent; its row stays as tall
   await drop(page, [{ name: 'lo-attachment.png', bytes: PNG }]);
   await expect.poll(() => gate.holding, { timeout: 20_000 }).toBe(1);
   await expect(rows.getByRole('button', { name: 'Cancel' })).toBeVisible();
-  await expect(addToReview).toHaveAttribute('aria-disabled', 'true');
-  await expect(addToReview).toHaveAccessibleDescription('A file is still uploading');
-  // `⌘⏎` sends nothing either.
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
+  const card = page.locator('[data-comment^="sent:"]');
+  await expect(card).toContainText('Uploading…');
+  await expect(box).toHaveCount(0);
+  expect(writes(github)).toEqual([]);
+  // Taken back, it's written in again, its file still on its way.
+  await card.getByRole('button', { name: /^More actions/ }).click();
+  await page.getByRole('menuitem', { name: /^Edit/ }).click();
+  await expect(card).toHaveCount(0);
+  await expect(box.locator('.cm-content')).toBeFocused();
+  await expect(rows.getByRole('button', { name: 'Cancel' })).toBeVisible();
   const uploading = await rows.boundingBox();
   gate.open();
   await expect(box.locator('.cm-content')).toHaveText(`Repro: ![lo-attachment](${ASSET})`, {
