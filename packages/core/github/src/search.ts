@@ -3,12 +3,13 @@
  * ones Lo already knows stand now, for a list of them.
  */
 
-import type { GithubClient } from './client.ts';
+import type { GithubClient, HeardLimit } from './client.ts';
 import {
   PullRequestStatesDocument,
   SearchPullRequestsDocument,
   type PullRequestState,
 } from './generated/graphql.ts';
+import { rateLimitWait } from './merge-jobs.ts';
 import { PullRef, RepoRef } from './refs.ts';
 
 /** How a pull request stands, as a list shows it. */
@@ -37,14 +38,18 @@ const MAX_REPOS = 20;
 /** The most pull requests one request asks the state of: GitHub's limit on `nodes(ids:)`. */
 const STATES_A_REQUEST = 100;
 
+/** What a link has after its scheme. */
+const LINKED = '://';
+
 /** A word that names a repository, `owner/repo`, by the names GitHub allows. */
 const REPO = /^(?!-)[a-z\d-]{1,39}\/[\w.-]{1,100}$/i;
 
 /**
  * The search for pull requests whose titles have every word of `text`, the most recently updated
- * first, or nothing for a text with no word in it. It looks in `repos`, and wherever the account
- * opened a pull request, was asked to review one or took part in one; a word that names a repository
- * is one in a title, or has it look there too.
+ * first, or nothing for a text with no word in it, or with a link in it, which may be to anywhere and
+ * isn't GitHub's to hear of. It looks in `repos`, and wherever the account opened a pull request, was
+ * asked to review one or took part in one; a word that names a repository is one in a title, or has
+ * it look there too.
  *
  * Each word is quoted, so GitHub reads none of what was typed as its own syntax, such as an `OR`
  * that would have it look through all of GitHub.
@@ -54,7 +59,7 @@ export function pullRequestSearch(text: string, repos: readonly RepoRef[]): stri
     .split(/[\s"\\]+/)
     .filter((word) => /[\p{L}\p{N}]/u.test(word))
     .slice(0, MAX_WORDS);
-  if (words.length === 0) return undefined;
+  if (words.length === 0 || text.includes(LINKED)) return undefined;
   const named = words.filter((word) => REPO.test(word));
   const among = [...named, ...repos.slice(0, MAX_REPOS).map((repo) => repo.toString())];
   return [
@@ -65,6 +70,22 @@ export function pullRequestSearch(text: string, repos: readonly RepoRef[]): stri
     `(${[...among.map((repo) => `repo:${repo}`), 'involves:@me'].join(' OR ')})`,
     'sort:updated-desc',
   ].join(' ');
+}
+
+/**
+ * GitHub's refusal of `client`'s account for its GraphQL rate limit, while the wait it asked for
+ * isn't over by `monotonic`, a time of `performance.now()`'s: what a list can do without isn't asked
+ * for meanwhile. Nothing once it's over.
+ */
+export function limitHolding(
+  client: Pick<GithubClient, 'rateLimited'>,
+  monotonic: number = performance.now(),
+): HeardLimit | undefined {
+  return client.rateLimited().findLast(({ detail, at, monotonic: heard }) => {
+    // One of REST's own, used up, says nothing of GraphQL's.
+    if (!detail.secondary && (detail.resource ?? 'graphql') !== 'graphql') return false;
+    return heard + (rateLimitWait(detail, at) ?? 0) > monotonic;
+  });
 }
 
 /** The pull requests `search` finds, as `pullRequestSearch` writes one, in GitHub's order. 1 point. */

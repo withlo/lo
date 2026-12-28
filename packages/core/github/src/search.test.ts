@@ -1,8 +1,13 @@
 import { expect, test } from 'vitest';
 
-import { GithubClient } from './client.ts';
+import { GithubClient, type HeardLimit, type RateLimited } from './client.ts';
 import { PullRef, RepoRef } from './refs.ts';
-import { pullRequestSearch, readPullRequestStates, searchPullRequests } from './search.ts';
+import {
+  limitHolding,
+  pullRequestSearch,
+  readPullRequestStates,
+  searchPullRequests,
+} from './search.ts';
 import { Token } from './token.ts';
 
 /** A client GitHub answers with `body`, and the variables each request was sent with. */
@@ -41,6 +46,38 @@ test('a text of GitHub’s own search syntax is looked for as it’s written', (
       '(repo:sharkdp/fd OR involves:@me) sort:updated-desc',
   );
   for (const none of ['', '  ', '"', '() -']) expect(pullRequestSearch(none, [FD])).toBeUndefined();
+});
+
+test('a text with a link in it is never looked for', () => {
+  const linked = 'https://jira.example.com/browse/SEC-1';
+  for (const text of [linked, `fix ${linked}`, `"${linked}"`]) {
+    expect(pullRequestSearch(text, [FD])).toBeUndefined();
+  }
+});
+
+/** A refusal for the rate limit, a secondary one unless `detail` says, heard 5 s after Lo started. */
+function heard(detail: Partial<RateLimited>): HeardLimit {
+  return {
+    detail: { kind: 'rateLimited', message: '', secondary: true, ...detail },
+    at: 1_000_000,
+    monotonic: 5_000,
+  };
+}
+
+/** Whether `limit` still holds at `monotonic`. */
+function holds(limit: HeardLimit, monotonic: number): boolean {
+  return limitHolding({ rateLimited: () => [limit] }, monotonic) === limit;
+}
+
+test('GitHub’s rate limit holds what a list can do without until the time it asked for', () => {
+  const asked = heard({ retryAfter: 30 });
+  expect(holds(asked, 34_999)).toBe(true);
+  expect(holds(asked, 35_000)).toBe(false);
+  // Used up, until it resets, by GitHub's own limit for GraphQL.
+  const used = { secondary: false, reset: 1_060, resource: 'graphql' };
+  expect(holds(heard(used), 64_999)).toBe(true);
+  expect(holds(heard(used), 65_000)).toBe(false);
+  expect(holds(heard({ ...used, resource: 'core' }), 6_000)).toBe(false);
 });
 
 test('a search’s pull requests come in GitHub’s order, without what it left out', async () => {

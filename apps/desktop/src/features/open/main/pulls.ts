@@ -3,6 +3,8 @@
 
 import {
   causeOf,
+  GithubError,
+  limitHolding,
   pullRequestSearch,
   sameLogin,
   saidBy,
@@ -45,7 +47,8 @@ export type SearchGithub = Pick<GithubAccess, 'accounts' | 'client' | 'recent'>;
 
 /**
  * The pull requests whose titles have every word of `text`, among the repositories each account
- * opened one of lately and wherever it has a part in one: one request an account, side by side.
+ * opened one of lately and wherever it has a part in one: one request an account, side by side, and
+ * none for one GitHub's rate limit still holds, whose search says so.
  */
 export async function search(
   text: string,
@@ -63,13 +66,14 @@ export async function search(
 
   async function searchAs(login: string, query: string): Promise<Found> {
     try {
-      const pulls = await searchPullRequests(await github.client(login), query);
+      const client = await github.client(login);
+      const held = limitHolding(client);
+      if (held) return failure(new GithubError(held.detail), login, held.at);
+      const pulls = await searchPullRequests(client, query);
       return { pulls: pulls.map(shown), failed: null };
     } catch (error) {
       log(`searching as ${login}: ${String(error)}`);
-      const said = detailsOf(saidBy(error));
-      const cause = githubCause(causeOf(error, { login }));
-      return { pulls: [], failed: { cause, ...(said === undefined ? {} : { details: said }) } };
+      return failure(error, login);
     }
   }
 
@@ -82,6 +86,13 @@ export async function search(
     pulls: [...pulls.values()],
     failed: answers.find((answer) => answer.failed !== null)?.failed ?? null,
   };
+}
+
+/** A search as `login` that found nothing for `error`, which GitHub gave at `now`. */
+function failure(error: unknown, login: string, now?: number): Found {
+  const said = detailsOf(saidBy(error));
+  const cause = githubCause(causeOf(error, { login, now }));
+  return { pulls: [], failed: { cause, ...(said === undefined ? {} : { details: said }) } };
 }
 
 /** The repositories `login` opened pull requests of, the latest first. */

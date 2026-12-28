@@ -204,8 +204,9 @@ describe('the open box', () => {
     });
     openBox();
     await settle();
-    // A letter is only the start of a word.
+    // A letter is only the start of a word, and a link isn't GitHub's to hear of.
     await pauseAfter('r');
+    await pauseAfter('retry https://jira.example.com/browse/SEC-1');
     expect(asked('open.search')).toEqual([]);
     await pauseAfter('retry');
     expect(numbers()).toEqual([5, 6]);

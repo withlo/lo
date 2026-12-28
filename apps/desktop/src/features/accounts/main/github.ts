@@ -10,6 +10,7 @@ import {
   checkToken,
   GITHUB_URLS,
   GithubClient,
+  limitHolding,
   Poller,
   readPullFiles,
   readPullRequestStates,
@@ -211,7 +212,9 @@ export class Github implements GithubAccess {
     const changed = await Promise.all(
       [...this.#cache.unsureRecent(at - STANDS_FOR)].map(async ([login, ids]) => {
         try {
-          const standings = await readPullRequestStates(await this.client(login), ids);
+          const client = await this.client(login);
+          if (limitHolding(client)) return false;
+          const standings = await readPullRequestStates(client, ids);
           return this.#cache.restateRecent(ids, standings, at);
         } catch (error) {
           this.#log(`reading how ${login}’s recent pull requests stand: ${String(error)}`);

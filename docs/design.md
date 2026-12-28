@@ -1617,9 +1617,10 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   whose titles have those words: in the repos you've opened PRs of lately, and wherever you wrote,
   were asked to review or took part in one. `80` or `#80` is a PR of the repo on screen, and
   `e2e#80`, `owner/repo#80` and a link name any. What Lo knows is listed at once, and what GitHub
-  finds comes after it, so nothing under the keys or the pointer moves. `⏎` opens the PR's tab at
-  once, however it was found: nothing is asked of GitHub first, and the tab fills in as GitHub
-  answers, or says why it can't be read.
+  finds comes after it, so nothing under the keys or the pointer moves. The words go to GitHub as
+  you pause, as each account you're signed in to, but never a link among them; and of the clipboard,
+  only the PR its link names. `⏎` opens the PR's tab at once, however it was found: nothing is asked
+  of GitHub first, and the tab fills in as GitHub answers, or says why it can't be read.
 - **Link routers.** Lo registers as an app that can open web links, without becoming the default
   browser, so Finicky, Velja or Choosy can send PR links to it. Lo's docs include ready-made rules.
   Any link Lo can't show goes back to the default browser.

@@ -85,9 +85,12 @@ export function typedNow(state: BoxState = boxStore.getState()): Typed {
   return readTyped(state.text, repoOnScreen(), recentStore.getState().rows ?? []);
 }
 
-/** Whether GitHub's search is worth asking for `words`: not for a letter, which is only the start. */
+/**
+ * Whether GitHub's search is asked for `words`: not for a letter, which is only the start, nor with a
+ * link among them, which main never sends it.
+ */
 function searchable(words: string): boolean {
-  return (words.match(/[\p{L}\p{N}]/gu)?.length ?? 0) > 1;
+  return !words.includes('://') && (words.match(/[\p{L}\p{N}]/gu)?.length ?? 0) > 1;
 }
 
 /** Whether GitHub's search is yet to say what it finds for `typed`. */

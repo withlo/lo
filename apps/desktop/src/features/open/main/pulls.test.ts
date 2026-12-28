@@ -90,6 +90,14 @@ function refused(): Response {
   return Response.json({ message: 'Bad credentials' }, { status: 401 });
 }
 
+/** What GitHub replies to an account that asked too much of it lately. */
+function limited(): Response {
+  return Response.json(
+    { message: 'You have exceeded a secondary rate limit.' },
+    { status: 403, headers: { 'retry-after': '60' } },
+  );
+}
+
 /** What an account that opened one of rozed-dev/`repo`'s lately asks for "retry". */
 function query(repo: string): string {
   const named = new RepoRef('rozed-dev', repo).toString();
@@ -124,9 +132,36 @@ describe('searching for a pull request', () => {
     expect(failed?.cause).toEqual({ kind: 'signedOut', login: 'ada' });
   });
 
-  it('asks nothing for a text with no word in it', async () => {
+  it('asks nothing for a text with no word in it, or with a link in it', async () => {
     const { github, queries } = githubOf({ ada: finds(5) });
-    expect(await search('" -', github, log)).toEqual({ pulls: [], failed: null });
+    for (const text of ['" -', 'see https://jira.example.com/browse/SEC-1']) {
+      expect(await search(text, github, log)).toEqual({ pulls: [], failed: null });
+    }
     expect(queries).toEqual({});
+  });
+
+  it('asks nothing more as an account GitHub’s rate limit holds, and says when it resets', async () => {
+    let answers = 0;
+    const { github, queries } = githubOf({
+      ada: () => {
+        answers += 1;
+        return limited();
+      },
+      bob: finds(7),
+    });
+    // One client for the account, as Lo has, which hears what GitHub says of it.
+    const ada = await github.client('ada');
+    const lasting: SearchGithub = {
+      ...github,
+      client: (login) => (login === 'ada' ? Promise.resolve(ada) : github.client(login)),
+    };
+    const first = await search('retry', lasting, log);
+    const second = await search('retry backoff', lasting, log);
+    expect(answers).toBe(1);
+    expect(queries['bob']).toContain('backoff');
+    for (const { pulls, failed } of [first, second]) {
+      expect(pulls.map(({ number }) => number)).toEqual([7]);
+      expect(failed?.cause.kind).toBe('rateLimit');
+    }
   });
 });

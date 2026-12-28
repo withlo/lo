@@ -135,8 +135,8 @@ export interface GithubAccess {
   recent(limit?: number): OpenedPull[];
   /**
    * Reads from GitHub how the recent pull requests stand now, but those read moments ago, and
-   * resolves with whether any stands otherwise than was known. An account whose read fails keeps
-   * what it had.
+   * resolves with whether any stands otherwise than was known. An account whose read fails, or that
+   * GitHub's rate limit still holds, keeps what it had.
    */
   refreshRecent(): Promise<boolean>;
   /** Forgets a pull request opened under a name its repository no longer has. */
