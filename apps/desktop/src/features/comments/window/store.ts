@@ -130,6 +130,46 @@ export async function drawWritten(view: string, text: string, pull: OnPullReques
   }
 }
 
+/** How long typing pauses before the tree of what's typed is made, in milliseconds. */
+const TREE_AFTER = 100;
+
+/**
+ * What makes the tree of a comment box's text as it's typed, so that what's sent has it at the press
+ * and draws formatted from its first frame. It keeps the last one alone.
+ */
+export class TreeAhead {
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #making: AbortController | undefined;
+  #made: { readonly text: string; readonly rendered: Rendered } | undefined;
+
+  /** The box holds `text` now, on pull request `pull`: its tree is made once typing pauses. */
+  typed(text: string, pull: OnPullRequest): void {
+    clearTimeout(this.#timer);
+    this.#making?.abort();
+    this.#made = undefined;
+    if (text.trim() === '') return;
+    this.#timer = setTimeout(() => void this.#make(text, pull), TREE_AFTER);
+  }
+
+  /** The box's `text` is sent or saved on view `view`: its tree, if it's made, is kept for it. */
+  take(view: string, text: string): void {
+    if (this.#made?.text !== text) return;
+    wroteText(view, text);
+    keepWrittenTree(view, text, this.#made.rendered);
+  }
+
+  async #make(text: string, pull: OnPullRequest): Promise<void> {
+    const making = new AbortController();
+    this.#making = making;
+    try {
+      const rendered = await treeOf(text, pull, making.signal);
+      if (!making.signal.aborted) this.#made = { text, rendered };
+    } catch {
+      // Sent without it, its tree is made then, and what's wrong said.
+    }
+  }
+}
+
 /** Forgets the posts of every view but those in `kept`, as their tabs close. */
 export function keepOnly(kept: ReadonlySet<string>): void {
   bodies.keepOnly(kept);

@@ -1186,8 +1186,8 @@ describe('a switch of the repo’s account', () => {
     const place = { kind: 'conversation' } as const;
     const lost = row(place, 'Ship it?', { sending: 'checking', sent: 'Ship it?' });
     takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [lost] });
-    const box = timelineBox(VIEW, place)!;
     expect(onPull.get(VIEW)).toMatchObject([{ text: 'Ship it?', state: 'checking' }]);
+    const box = boxNamed(onPull.get(VIEW)[0]!.key)!;
     // It stays with the account that wrote it, as any draft does.
     expect(draftsIn(VIEW)).toBe(1);
     switched();
@@ -2665,33 +2665,36 @@ describe('a box on a code block', () => {
       expect(draftsIn(VIEW)).toBe(typed === '' ? 1 : 2);
     });
 
-    test('the timeline’s box keeps the one on its way till another’s asked for, and then a toast says it didn’t go', async () => {
-      const { pulls, composer } = inTimeline('First');
+    test.each([
+      ['with nothing written there since, it comes back there, in sight', ''],
+      ['with words there since, it waits, and a toast shows it', 'Second'],
+    ])('the timeline’s box is another from the press: %s', async (_, written) => {
+      const { pulls } = inTimeline('First');
       let answer!: (outcome: SendOutcome) => void;
       answers['comments.send'] = () =>
         new Promise<SendOutcome>((resolve) => {
           answer = resolve;
         });
       const sent = send(pulls, 'now');
+      const next = timelineBoxes.get(VIEW).own!;
+      expect(next).not.toBe(pulls);
+      expect(next.state).toMatchObject({ place: SECOND, text: '' });
+      drawnInTimeline(next, composerOf('', noEvents()), () => undefined);
+      next.set({ text: written });
       await vi.waitFor(() => expect(answer).toBeDefined());
-      takeDrafts({
-        id: VIEW,
-        login: 'rozed-bot',
-        drafts: [
-          row(PULL, 'First', { savedAt: 1, sending: 'sending' }),
-          row(SECOND, 'Second', { savedAt: 2 }),
-        ],
-      });
-      expect(timelineBoxes.get(VIEW).own).toBe(pulls);
-      focusInTimeline(timelineBox(VIEW, PULL)!);
-      expect(timelineBoxes.get(VIEW).own?.state.text).toBe('Second');
-      leftTimeline(pulls, composer);
       said.timeline = true;
       answer({ kind: 'refused', refusal: { kind: 'github', message: 'Validation failed' } });
       await sent;
-      expect(notice()).toMatchObject({ action: { label: 'Show comment' } });
-      notice()!.action!.onClick();
+      if (written === '') {
+        expect(notice()).toBeUndefined();
+        expect(hasBox(VIEW, SECOND)).toBe(false);
+      } else {
+        expect(timelineBoxes.get(VIEW).own).toBe(next);
+        expect(notice()).toMatchObject({ action: { label: 'Show comment' } });
+        notice()!.action!.onClick();
+      }
       expect(timelineBoxes.get(VIEW).own).toBe(pulls);
+      expect(pulls.state).toMatchObject({ text: 'First', refusal: { kind: 'github' } });
     });
   });
 

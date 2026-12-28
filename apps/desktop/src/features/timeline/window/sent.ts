@@ -4,6 +4,8 @@
 // an edit of one of their comments shows its new text in that comment's card until the timeline
 // has it, or newer. Plain functions, tested alone.
 
+import type { CommentGoing } from '@lo/ui';
+
 import type { OnPull, SentBefore } from '../../comments/window/shared.ts';
 import type { Timeline } from '../contract.ts';
 import { holding, madeSince, pullComment, shows } from './holding.ts';
@@ -70,10 +72,10 @@ function showsEdit(timeline: Timeline, sent: OnPull): boolean {
 export interface SentRows {
   /** The rows of the comments on their way, or taken, that the timeline doesn't show yet. */
   readonly rows: readonly Row[];
-  /** The new text, and what its card says meanwhile, of each comment whose edit it doesn't show. */
+  /** The new text, and how it stands, of each comment whose edit it doesn't show. */
   readonly edits: ReadonlyMap<
     string,
-    { readonly text: string; readonly saving: string | undefined }
+    { readonly text: string; readonly going: CommentGoing | undefined }
   >;
   /** What the timeline shows now, or never will, by the writes' keys. */
   readonly shown: ReadonlySet<string>;
@@ -97,13 +99,13 @@ export function sentRows(
   byAuthor: boolean,
 ): SentRows {
   const extra: Row[] = [];
-  const edits = new Map<string, { text: string; saving: string | undefined }>();
+  const edits = new Map<string, { text: string; going: CommentGoing | undefined }>();
   const shown = new Set<string>();
   const landed = new Map<string, string>();
   for (const each of sent) {
     if (each.comment !== undefined) {
       if (timeline && each.state === 'sent' && showsEdit(timeline, each)) shown.add(each.key);
-      else edits.set(each.comment, { text: each.text, saving: sentLabel(each) });
+      else edits.set(each.comment, { text: each.text, going: goingOf(each) });
       continue;
     }
     // Who sent it is the tab's account: with none, nothing could have been sent.
@@ -123,16 +125,17 @@ export function sentRows(
       author,
       body: each.text,
       byAuthor,
-      sending: sentLabel(each),
+      going: goingOf(each),
       at: each.at === undefined ? undefined : new Date(each.at).toISOString(),
     });
   }
   return { rows: extra, edits, shown, landed };
 }
 
-/** What a write's card says in its time's place: while it's on its way, what's being done. */
-function sentLabel(sent: OnPull): string | undefined {
-  return sent.state === 'sent' ? undefined : sent.label;
+/** How `sent` stands on its way, in its card's time's place: nothing once GitHub took it. */
+function goingOf({ state, wentAt, comment }: OnPull): CommentGoing | undefined {
+  if (state === 'sent') return undefined;
+  return { since: wentAt, checking: state === 'checking', edit: comment !== undefined };
 }
 
 /** A comment's text to compare, as GitHub gives it back: Unix line ends, trimmed. */

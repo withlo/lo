@@ -23,7 +23,11 @@ const HEAD = 'a'.repeat(40);
 let VIEW = 't0';
 
 /** The editors drawn, each a text field. */
-const editors = vi.hoisted(() => ({ drawn: [] as HTMLTextAreaElement[] }));
+const editors = vi.hoisted(() => ({
+  drawn: [] as HTMLTextAreaElement[],
+  /** What each tells its box. */
+  on: [] as ComposerEvents[],
+}));
 vi.mock('@lo/ui/code', () => ({
   createComposer: (parent: HTMLElement, init: ComposerInit, on: ComposerEvents) => {
     const field = document.createElement('textarea');
@@ -31,6 +35,7 @@ vi.mock('@lo/ui/code', () => ({
     field.addEventListener('input', () => on.change(field.value));
     parent.append(field);
     editors.drawn.push(field);
+    editors.on.push(on);
     return {
       get text() {
         return field.value;
@@ -61,6 +66,7 @@ installBridge({
   'app.info': () => ({ nonce: 'n0' }),
   'comments.current': () => ({ threads: undefined, review: undefined, drafts: undefined }),
   'comments.draft': () => undefined,
+  'comments.send': () => new Promise(() => {}),
   'comments.body': () => new Promise(() => {}),
   'revisions.list': () => undefined,
   // GitHub hasn't answered.
@@ -290,6 +296,31 @@ test('a comment that comes while the reader types is said, and a press shows it 
   expect(editors.drawn).toEqual([field]);
   expect(document.activeElement).toBe(field);
   expect(field.value).toBe('Ship it');
+});
+
+test('a comment sent from the box is the last row from the press, where `Esc` then goes, and the box is there for the next', async () => {
+  onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
+  const host = await drawTimeline();
+  act(() => takeTimeline(read('IC_1')));
+  await settle();
+  await act(async () => {
+    await command('timeline.comment').run(NO_TARGET);
+  });
+  const field = editors.drawn[0]!;
+  field.value = 'Ship it.';
+  field.dispatchEvent(new Event('input'));
+  act(() => editors.on[0]!.submit('main'));
+
+  const last = host.querySelector('ol > li:last-child')!;
+  expect(last.textContent).toContain('rozed-bot (you) commented');
+  expect(last.textContent).toContain('Ship it.');
+  expect(field.isConnected).toBe(false);
+  expect(editors.drawn).toHaveLength(2);
+  expect(document.activeElement).toBe(editors.drawn[1]);
+  act(() => editors.on[1]!.close(false));
+  const list = host.querySelector('[role="listbox"]')!;
+  expect(document.activeElement).toBe(list);
+  expect(list.getAttribute('aria-activedescendant')).toBe(last.id);
 });
 
 test('a scroll while something is held measures as few rows however long the timeline, once a frame, and compares none', async () => {

@@ -12,6 +12,7 @@
 // comment.
 
 import {
+  type CommentGoing,
   Countdown,
   EmptyState,
   keepEnd,
@@ -350,11 +351,12 @@ interface WithSent {
   readonly rows: readonly Row[];
   /** The row of GitHub's copy that took each sent comment's place, by the sent row's key. */
   readonly landed: ReadonlyMap<string, string>;
-  /** What each comment whose edit is on its way says in its time's place: "Saving…". */
-  readonly saving: ReadonlyMap<string, string>;
+  /** How each comment's edit on its way stands, by the comment's node ID. */
+  readonly saving: ReadonlyMap<string, CommentGoing>;
 }
 
-const NONE: ReadonlyMap<string, string> = new Map();
+const NONE_LANDED: WithSent['landed'] = new Map();
+const NONE_SAVING: WithSent['saving'] = new Map();
 
 /**
  * `made`, tab `tab`'s rows from the timeline on screen, `timeline`, with the reader's comments sent
@@ -381,10 +383,10 @@ function useSent(
     if (added) settleSent(tab, added.shown);
   }, [tab, added]);
   return useMemo(() => {
-    if (!added) return { rows: made, landed: NONE, saving: NONE };
+    if (!added) return { rows: made, landed: NONE_LANDED, saving: NONE_SAVING };
     const { edits } = added;
-    const saving = new Map<string, string>();
-    for (const [comment, edit] of edits) if (edit.saving) saving.set(comment, edit.saving);
+    const saving = new Map<string, CommentGoing>();
+    for (const [comment, { going }] of edits) if (going) saving.set(comment, going);
     const rows =
       edits.size === 0
         ? made
@@ -526,14 +528,14 @@ const FOCUS = ['focusin', 'focusout'] as const;
  * As tab `tab`'s rows become `rows`, the keyboard stays on its row, or, once that's gone, as after
  * your `dd` or a delete that came while you looked, moves to its neighbour, with nothing scrolled:
  * never back to the first row. A comment just sent from the box at the end takes the keyboard as
- * it comes while focus is in the list, as the box gives it there, and GitHub's copy of it, which
- * takes its row's place (`landed`), takes the keyboard from it.
+ * it comes, while focus is in the timeline, `root`, as in that box: `Esc` there goes to it. GitHub's
+ * copy of it, which takes its row's place (`landed`), takes the keyboard from it.
  */
 function useKeptRow(
   tab: string,
   rows: readonly Row[],
   landed: ReadonlyMap<string, string>,
-  list: RefObject<HTMLOListElement | null>,
+  root: RefObject<HTMLElement | null>,
 ): void {
   const before = useRef(rows);
   useLayoutEffect(() => {
@@ -543,13 +545,13 @@ function useKeptRow(
     const sent = rows.find(
       (row) => row.kind === 'sent' && !was.some((each) => each.key === row.key),
     );
-    if (sent && list.current !== null && list.current === document.activeElement) {
+    if (sent && root.current?.contains(document.activeElement) === true) {
       focusedRows.set(tab, sent.key);
       return;
     }
     if (key === undefined || rows.some((row) => row.key === key)) return;
     focusedRows.set(tab, landed.get(key) ?? keptRow(was, rows, key));
-  }, [tab, rows, landed, list]);
+  }, [tab, rows, landed, root]);
 }
 
 /** The command that shows what's new and goes to it. */
@@ -605,8 +607,8 @@ function Rows({
   lead: ReactNode;
   /** The row of GitHub's copy that took each sent comment's place, by the sent row's key. */
   landed: ReadonlyMap<string, string>;
-  /** What each comment whose edit is on its way says in its time's place: "Saving…". */
-  saving: ReadonlyMap<string, string>;
+  /** How each comment's edit on its way stands, by the comment's node ID. */
+  saving: ReadonlyMap<string, CommentGoing>;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLOListElement>(null);
@@ -626,7 +628,7 @@ function Rows({
   useReadyPicture(marker);
   const edits = useEditsOnPull(tab.id);
   const findSpot = useHolding(tab.id, shown, root, rows, end);
-  useKeptRow(tab.id, rows, landed, list);
+  useKeptRow(tab.id, rows, landed, root);
   useRowsCome(waiting, ahead, list, end);
   // What its end loses on screen, as the box there shrinks, sends or closes, stays as room there,
   // which goes as the reader scrolls it off screen, and so does what was under the box as rows come
@@ -834,8 +836,8 @@ function RowOf({
   login: string | undefined;
   /** It's your comment, and its edit's box is open. */
   editing: boolean;
-  /** It's your comment, and its edit is being saved: what its card says meanwhile, "Saving…". */
-  saving: string | undefined;
+  /** It's your comment, and its edit is on its way: how that stands. */
+  saving: CommentGoing | undefined;
   /** Gives focus back to the list, as an edit's box does as it goes. */
   leave: () => void;
   onFocus: (event: MouseEvent<HTMLElement>) => void;
@@ -904,7 +906,7 @@ function RowOf({
           hidden={hidden()}
           mine={yours?.mine}
           editing={yours?.editing}
-          sending={saving}
+          going={saving}
           menu
           body={
             <>
@@ -1004,17 +1006,17 @@ function RowOf({
       );
     case 'sent':
       // Drawn as GitHub's copy will be, which takes its place with nothing moving, from the text
-      // sent and the tree its card will start from: its `⋯` too, once GitHub has it.
+      // sent and the tree its card will start from.
       return (
         <TimelineComment
           {...attributes}
           data-sent=""
           author={withoutBidi(row.author.login)}
           image={imageOf(row.author, 'xl')}
-          when={row.at === undefined ? '' : when(row.at, now)}
+          when={when(row.at ?? new Date(now).toISOString(), now)}
           mine
           byAuthor={row.byAuthor}
-          sending={row.sending}
+          going={row.going}
           menu
           body={<Preview view={tab} text={row.body} pull={pull} flush sent />}
         />

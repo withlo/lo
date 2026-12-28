@@ -14,6 +14,7 @@ import { Avatar } from './Avatar.tsx';
 import { Button } from './Button.tsx';
 import { Collapse } from './Collapse.tsx';
 import { CommandButton } from './CommandButton.tsx';
+import { CommentTime, type CommentGoing } from './CommentTime.tsx';
 import { HintButton } from './HintButton.tsx';
 import { Glyphs, Icon } from './Icon.tsx';
 import type { IconName } from './icons.ts';
@@ -613,18 +614,17 @@ export interface TimelineCommentProps extends TimelineRowAttributes, RowMenu {
   hidden?: TimelineHidden | undefined;
   focused?: boolean | undefined;
   /**
-   * What's being done with it, in its time's place, while GitHub hasn't answered: "Sending…" for
-   * one just sent from the box at the timeline's end, "Saving…" for an edit. Its `⋯` waits
-   * meanwhile.
+   * For one of yours on its way to GitHub, or an edit of one, how it stands, in its time's place
+   * until GitHub has it. Nothing else of it is drawn otherwise.
    */
-  sending?: string | undefined;
+  going?: CommentGoing | undefined;
 }
 
 /**
  * A comment on the pull request, as a card beside its author's avatar. One of yours says so, and
  * its menu, from its `⋯` or a right-click, has Edit and Delete with their keys, which another
- * person's never has. One being sent or saved says so where its time goes, drawn as it will be
- * once GitHub has it, so nothing moves as it does.
+ * person's never has. One on its way to GitHub, or whose edit is, is drawn as it will be once GitHub
+ * has it: only its time waits.
  */
 export function TimelineComment({
   author,
@@ -637,10 +637,10 @@ export function TimelineComment({
   hidden,
   focused,
   menu = false,
-  sending,
+  going,
   ...row
 }: TimelineCommentProps) {
-  const more = menu && editing === undefined && sending === undefined;
+  const more = menu && editing === undefined;
   // An option's content is read as its name alone, so while an edit box shows, the row isn't one:
   // the box is read as the text box it is.
   const role = editing === undefined ? {} : { role: 'none', 'aria-selected': undefined };
@@ -660,14 +660,7 @@ export function TimelineComment({
           </span>
           {byAuthor && <Tag>Author</Tag>}
           <span className="ms-auto flex flex-wrap items-center justify-end gap-x-8">
-            {sending === undefined ? (
-              <time>{when}</time>
-            ) : (
-              <span className="inline-flex items-center gap-6 whitespace-nowrap">
-                <Spinner />
-                {sending}
-              </span>
-            )}
+            <CommentTime when={when} going={going} />
             {more && <MoreButton shy />}
           </span>
         </div>

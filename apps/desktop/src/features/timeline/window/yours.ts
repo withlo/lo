@@ -12,8 +12,8 @@ export function loginOf(view: string): string | undefined {
   return acting?.kind === 'account' ? acting.login : undefined;
 }
 
-/** Why a comment just sent can't be changed yet: GitHub's copy isn't in the timeline. */
-export const SENT = 'This comment isn’t in the timeline yet';
+/** Why a comment just sent can't be changed yet: it's on its way. */
+export const SENT = 'Sending…';
 
 /**
  * The comment on the pull request `row` is, to edit or delete, or why it isn't one Lo changes.

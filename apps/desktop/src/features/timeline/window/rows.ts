@@ -4,7 +4,13 @@
 // which revisions it compares; reviews and comments are cards; the rest are one-line events. Plain
 // functions of what main sent, so each kind's words are tested alone.
 
-import type { TimelineGlyph, TimelineReviewerState, TimelineTone, TimelineVerdict } from '@lo/ui';
+import type {
+  CommentGoing,
+  TimelineGlyph,
+  TimelineReviewerState,
+  TimelineTone,
+  TimelineVerdict,
+} from '@lo/ui';
 
 import type { ComparisonView } from '../../revisions/contract.ts';
 import type { Actor, Item, Reviewer, Sidebar, Timeline } from '../contract.ts';
@@ -136,9 +142,8 @@ export type Row =
     }
   /**
    * A comment the reader sent from the box at the timeline's end that the timeline doesn't show
-   * yet, drawn as its card will be: on its way (`sending`, `checking`, with what its card says in
-   * its time's place), or taken by GitHub at `at`. GitHub's copy takes its place once the timeline
-   * has it.
+   * yet, drawn as its card will be: on its way (`going`), or taken by GitHub at `at`. GitHub's copy
+   * takes its place once the timeline has it.
    */
   | {
       readonly kind: 'sent';
@@ -146,8 +151,8 @@ export type Row =
       readonly author: Person;
       readonly body: string;
       readonly byAuthor: boolean;
-      /** What its card says in its time's place while it's on its way: "Sending…". */
-      readonly sending: string | undefined;
+      /** How it stands on its way, in its time's place, until GitHub has it. */
+      readonly going: CommentGoing | undefined;
       /** When GitHub took it, as an ISO time. */
       readonly at: string | undefined;
     };

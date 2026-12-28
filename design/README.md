@@ -1122,19 +1122,19 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   its size, in the lane, the threads panel and each count (`going` on `Thread`). Nothing says it's
   on its way for the first 300 ms, then a small ring does, in the room its time takes. GitHub's
   answer puts its time there and changes nothing else: the card is the same one, under the ID GitHub
-  gave (`was`). A comment on the pull request itself is the timeline's last row, drawn as its card
-  with "Sending…" where its time will be, while the box at the end stays as it is, empty, its editor
-  on its ground with its hint, and Write | Preview and "Attach files…" dimmed with what an empty box
-  dims, and on screen where its foot was as it sent: the frame that draws the row brings it back
-  whole (`reveal`, `nearest`). An edit is its comment's card, saying "Saving…" (`SentPost`). Those
-  two stay until the card from GitHub is drawn, and give way to it in one frame with nothing moving:
-  the text never leaves the screen. A send that fails takes the comment away and opens its box again
-  in its place, with the text as it was, under a note that says what wasn't sent and why, in the
-  danger tone; out of sight, or with another box open beside the lines, its draft's mark stays and a
-  toast says so. The box's own action sends it again: a note never offers a second button for what a
-  button under it does. A screen reader hears each step from the comments' one live region (`tell`):
-  that it's sending, that it was sent, or the note. A note takes focus back into its box only where
-  the reader has done nothing since the send: one who went on keeps their place.
+  gave (`was`). A comment on the pull request itself is the timeline's last row in the same way
+  (`going` on `TimelineComment`), and a new, empty box is at the end in the same frame, whole on
+  screen and with the focus the sent one had: the next key typed goes in it, and `Esc` goes to the
+  comment. An edit is its comment's card, saying "Saving…" (`SentPost`), until the card from GitHub
+  is drawn, which it gives way to in one frame with nothing moving: the text never leaves the
+  screen. A send that fails takes the comment away and opens its box again in its place, with the
+  text as it was, under a note that says what wasn't sent and why, in the danger tone; out of sight,
+  or with another box open beside the lines, its draft's mark stays and a toast says so. The box at
+  the timeline's end has it back only while nothing else is written there; otherwise a toast says
+  it, and shows it there. The box's own action sends it again: a note never offers a second button
+  for what a button under it does. A screen reader hears each step from the comments' one live
+  region (`tell`): that it's sending, that it was sent, or the note. A note takes focus back into
+  its box only where the reader has done nothing since the send: one who went on keeps their place.
 - **An edit's box is the comment.** From an edit opening to its card showing what was saved, the
   comment's text shows once, in the box: the thread's card draws without that comment and offers no
   reply meanwhile.

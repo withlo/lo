@@ -7,7 +7,6 @@
 
 import { tabState } from '../../tab/window/shared.ts';
 import type { DraftPlaceRow, Sending } from '../contract.ts';
-import { sentLabel } from './writing.ts';
 
 /**
  * What the timeline on screen held as a comment on the pull request itself was sent, which tells
@@ -32,8 +31,8 @@ export interface OnPull {
    * answer was lost (`checking`), or taken (`sent`).
    */
   readonly state: 'sending' | 'checking' | 'sent';
-  /** What its card says in its time's place while it's on its way: "Sending…", "Saving…". */
-  readonly label: string;
+  /** When it was sent, by this computer's clock. */
+  readonly wentAt: number;
   /** When GitHub took it, by the window's clock. */
   readonly at: number | undefined;
   /** Which of its box's sends it is: each counts one more. */
@@ -102,6 +101,8 @@ export interface BoxSend {
   readonly sending: Sending | null;
   /** Which of the box's sends it is. */
   readonly send: number;
+  /** When it was sent, by this computer's clock. */
+  readonly wentAt: number;
   /** When it was sent, by GitHub's clock, once main says. */
   readonly sentAt: number | undefined;
   /** What the timeline on screen held as it was sent, when it was sent here with one on screen. */
@@ -133,7 +134,7 @@ export function noted(before: readonly OnPull[], box: BoxSend, now: number): rea
     return before.map((each, i) => (i === at ? { ...was, copy, editedAt } : each));
   }
   const comment = editOf(box.place);
-  const { send, sentAt, before: held, copy, editedAt } = box;
+  const { send, wentAt, sentAt, before: held, copy, editedAt } = box;
   const next: OnPull | undefined = !box.held
     ? undefined
     : box.landing
@@ -142,9 +143,9 @@ export function noted(before: readonly OnPull[], box: BoxSend, now: number): rea
           comment,
           text: box.text,
           state: 'sent',
-          label: sentLabel(null, comment !== undefined),
           at: now,
           send,
+          wentAt,
           sentAt,
           before: held,
           copy,
@@ -155,9 +156,9 @@ export function noted(before: readonly OnPull[], box: BoxSend, now: number): rea
           comment,
           text: box.text,
           state: box.sending === 'checking' ? 'checking' : 'sending',
-          label: sentLabel(box.sending, comment !== undefined),
           at: undefined,
           send,
+          wentAt,
           sentAt,
           before: held,
           copy,
@@ -168,8 +169,8 @@ export function noted(before: readonly OnPull[], box: BoxSend, now: number): rea
     was !== undefined &&
     was.state === next.state &&
     was.text === next.text &&
-    was.label === next.label &&
     was.send === next.send &&
+    was.wentAt === next.wentAt &&
     was.sentAt === next.sentAt &&
     was.copy === next.copy &&
     was.editedAt === next.editedAt

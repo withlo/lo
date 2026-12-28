@@ -180,7 +180,7 @@ function drawnNote(box: Box, note: BoxNote): CommentBoxNote {
  * someone else, with more than one account signed in. A box is from the account it's written as
  * (`as`), as it leaves with its view switched to another too.
  */
-export function useFrom(view: string, as?: string): CommentBoxHead['account'] {
+function useFrom(view: string, as?: string): CommentBoxHead['account'] {
   const pull = usePull(view);
   const accounts = useAccounts();
   const login = as ?? (pull?.acting?.kind === 'account' ? pull.acting.login : undefined);

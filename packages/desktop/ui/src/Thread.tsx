@@ -3,11 +3,11 @@ import { createContext, useContext, useRef, type ReactNode } from 'react';
 
 import { Avatar } from './Avatar.tsx';
 import { Button } from './Button.tsx';
+import { CommentTime, type CommentGoing } from './CommentTime.tsx';
 import { useGiveUp } from './giveUp.ts';
 import { Icon } from './Icon.tsx';
 import type { IconName } from './icons.ts';
 import { Key, keyAria } from './Key.tsx';
-import { useWaited } from './Loading.tsx';
 import { MoreButton } from './MoreButton.tsx';
 import { Spinner } from './Spinner.tsx';
 import { Tag, type TagTone } from './Tag.tsx';
@@ -45,14 +45,6 @@ export interface ThreadComment {
   pending?: boolean | undefined;
   /** The comment's text, already drawn: rendered Markdown, images and all. */
   body: ReactNode;
-}
-
-/** How a comment on its way to GitHub stands. */
-export interface CommentGoing {
-  /** When it was sent, as `Date.now()` gives it: a quick answer shows no wait. */
-  since: number;
-  /** Its answer was lost, and Lo is looking for it: it may be there. */
-  checking?: boolean | undefined;
 }
 
 /** A short label beside a thread's state, such as "On r5". */
@@ -297,44 +289,6 @@ function ReplyRow({ keys, onReply }: ReplyRowProps) {
         </button>
       </Tooltip>
     </div>
-  );
-}
-
-/**
- * When a comment was written, or, for one of yours on its way to GitHub, how it stands: nothing for
- * its first moment, then a spinner in the room its time takes, so nothing moves as its time comes;
- * and "Checking…" once its answer was lost.
- */
-function When({ when, going }: Pick<ThreadComment, 'when' | 'going'>) {
-  if (going === undefined || going.checking === true) {
-    return (
-      <span data-gives="time" className="lo-num flex-none">
-        {going === undefined ? when : 'Checking…'}
-      </span>
-    );
-  }
-  return (
-    <span data-gives="time" className="lo-num relative flex-none">
-      <span aria-hidden="true" className="invisible">
-        {when}
-      </span>
-      <OnItsWay since={going.since} />
-    </span>
-  );
-}
-
-/** What stands in a comment's time's room while it's on its way, once that has taken a moment. */
-function OnItsWay({ since }: Pick<CommentGoing, 'since'>) {
-  const waited = useWaited(since);
-  return (
-    <>
-      <span className="sr-only">Sending…</span>
-      {waited && (
-        <span className="absolute inset-y-0 start-0 inline-flex items-center">
-          <Spinner />
-        </span>
-      )}
-    </>
   );
 }
 
@@ -685,7 +639,9 @@ export function Thread({
                     {comment.author}
                     {comment.mine && <span className="font-normal text-fg-muted"> (you)</span>}
                   </span>
-                  <When when={comment.when} going={comment.going} />
+                  <span data-gives="time" className="lo-num flex-none">
+                    <CommentTime when={comment.when} going={comment.going} />
+                  </span>
                   {comment.byAuthor && (
                     <span data-gives="tag" className="inline-flex flex-none">
                       <Tag>Author</Tag>

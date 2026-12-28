@@ -1291,16 +1291,18 @@ what you were reading stays where it is.
 
 - **The comment box.** A comment box at the bottom, beside your avatar, comments on the PR itself.
   `c` puts focus in it, before the timeline is read too: the box opens at once, and the events come
-  in above it. `⌘⏎` or its Send button posts it at once, since it joins no review. It's the same box
-  as in the diff, with its draft kept through a restart, offline and pauses handled the same way,
-  and the same care when GitHub's answer is lost: Lo reads the timeline to find out whether it
-  posted, and never posts it again by itself. `Esc` gives focus back to the list and keeps the
-  draft. While your comment on the PR is on an overview's code block, open there or a mark beside
-  its lines, the box says so, and `c` brings it here. While Lo is still checking the overview for
-  that block, the box says that instead. A draft the box shows stays in it while it's open, with
-  your focus, whatever the overview does. It goes back to its block, if the overview has it, only
-  once the timeline goes, as after a restart. Of several drafts, the box shows the newest once the
-  one in it goes.
+  in above it. `⌘⏎` or its Send button posts it at once, since it joins no review: it's the last
+  event from the press, and the box is empty for the next one, with your focus. If it isn't sent,
+  its text comes back to the box, or, where you're writing another by then, a toast says so and
+  shows it. It's the same box as in the diff, with its draft kept through a restart, offline and
+  pauses handled the same way, and the same care when GitHub's answer is lost: Lo reads the timeline
+  to find out whether it posted, and never posts it again by itself. `Esc` gives focus back to the
+  list and keeps the draft. While your comment on the PR is on an overview's code block, open there
+  or a mark beside its lines, the box says so, and `c` brings it here. While Lo is still checking
+  the overview for that block, the box says that instead. A draft the box shows stays in it while
+  it's open, with your focus, whatever the overview does. It goes back to its block, if the overview
+  has it, only once the timeline goes, as after a restart. Of several drafts, the box shows the
+  newest once the one in it goes.
 - **Your comments.** Your own comments on the PR say so and have Edit and Delete in their menu, from
   a right-click or their `⋯`. `i` on one opens a box with its text in its card, and `dd` asks first,
   as a review comment's delete does. Each reads the comment again first and goes only if GitHub

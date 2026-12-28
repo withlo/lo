@@ -14,8 +14,8 @@ const AT = '2026-11-13T12:00:00Z';
 const SENT = Date.parse(AT) + 60_000;
 const ME = { login: 'rozed-bot', type: 'User' };
 const MONA = { login: 'mona', type: 'User' };
-/** What a write's card says while it's on its way, as its box gave it. */
-const LABEL = 'On its way';
+/** How a write's card says it's on its way. */
+const GOING = { since: SENT, checking: false, edit: false };
 
 function said(
   id: string,
@@ -86,9 +86,9 @@ function sent(changes: Partial<OnPull> = {}): OnPull {
     comment: undefined,
     text: 'Ship it.',
     state: 'sending',
-    label: LABEL,
     at: undefined,
     send: 1,
+    wentAt: SENT,
     sentAt: SENT,
     before: undefined,
     copy: undefined,
@@ -115,7 +115,7 @@ function eitherClock(check: () => void): void {
 }
 
 describe('sentRows', () => {
-  test('a comment on its way is the last row, drawn from its text, saying what’s being done', () => {
+  test('a comment on its way is the last row, drawn from its text, with how it stands', () => {
     const items = [said('IC_1', 'Looks right.')];
     const shown = timeline(items);
     const before = beforeOf(shown, 'Ship it.', ME.login);
@@ -127,14 +127,17 @@ describe('sentRows', () => {
         author: ME,
         body: 'Ship it.',
         byAuthor: true,
-        sending: LABEL,
+        going: GOING,
         at: undefined,
       },
     ]);
     expect(made.shown.size).toBe(0);
+    // Its answer lost, it says it's looked for.
+    const lost = drawn(items, sent({ before, state: 'checking' }));
+    expect(lost.rows[0]).toMatchObject({ going: { checking: true } });
     // Taken, it has its time, and says nothing more.
     const taken = drawn(items, sent({ before, state: 'sent', at: Date.parse(AT) }));
-    expect(taken.rows[0]).toMatchObject({ sending: undefined, at: '2026-11-13T12:00:00.000Z' });
+    expect(taken.rows[0]).toMatchObject({ going: undefined, at: '2026-11-13T12:00:00.000Z' });
   });
 
   test('GitHub’s copy takes its row’s place, and the keyboard on it goes to that copy', () => {
@@ -205,12 +208,15 @@ describe('sentRows', () => {
     const saving = sent({ comment: 'IC_1', text: 'Looks right to me.' });
     const made = drawn(items, saving);
     expect(made.rows).toEqual([]);
-    expect(made.edits.get('IC_1')).toEqual({ text: 'Looks right to me.', saving: LABEL });
+    expect(made.edits.get('IC_1')).toEqual({
+      text: 'Looks right to me.',
+      going: { ...GOING, edit: true },
+    });
     // Taken, it keeps the new text, saying nothing more, until the timeline shows the edit.
     const taken = { ...saving, state: 'sent' as const, at: Date.parse(AT) };
     expect(drawn(items, taken).edits.get('IC_1')).toEqual({
       text: 'Looks right to me.',
-      saving: undefined,
+      going: undefined,
     });
     const shown = drawn([said('IC_1', 'Looks right to me.')], taken);
     expect(shown.edits.size).toBe(0);

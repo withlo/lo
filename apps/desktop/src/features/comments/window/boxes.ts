@@ -144,7 +144,7 @@ import { tell } from './Said.tsx';
 import { landed } from './landed.ts';
 import { beforeOnPull, noteOnPull, onPull, settleOnPull, type SentBefore } from './onpull.ts';
 import { type Going, sentId } from './outbox.ts';
-import { drawWritten, wroteText } from './store.ts';
+import { drawWritten, TreeAhead, wroteText } from './store.ts';
 import { held, layComment, liftComment, liftComments, shownAt } from './threads.ts';
 import {
   attachFiles,
@@ -321,10 +321,11 @@ function besideLines(): boolean {
  * Whether box `box` is the draft the box at the end of its view's timeline keeps: the one it's
  * showing, while it's open, whatever the overview does, so nothing on screen moves and focus stays;
  * otherwise a comment on the pull request itself with no home, or whose block the tab's overview
- * doesn't have now. Not one that waits while Lo can't tell: it opens in one box only.
+ * doesn't have now. Not one that waits while Lo can't tell: it opens in one box only. Nor one on its
+ * way, which is a row of the timeline.
  */
 function isPullsOwn(box: Box): boolean {
-  if (box.state.place.kind !== 'conversation') return false;
+  if (box.state.place.kind !== 'conversation' || box.laid) return false;
   if (box.composer !== undefined && box.drawnIn === 'timeline') return true;
   return opensUnderBlock(box.view, homeRow(box.home)) === false;
 }
@@ -475,9 +476,10 @@ function inSight(box: Box): boolean {
   const { view, composer } = box;
   if (box.closedOn || activeTab()?.id !== view) return false;
   if (inTimeline(box.state.place) && box.drawnIn !== 'block') {
-    // Another draft may be in the timeline's own box since.
-    const elsewhere = box.state.place.kind === 'conversation' && !composer;
-    return insteadShown(view) && (!elsewhere || timelineBoxes.get(view).own === box);
+    if (!insteadShown(view)) return false;
+    if (box.state.place.kind !== 'conversation') return true;
+    // Another may be written in the timeline's own box since.
+    return timelineBoxes.get(view).own === box && (composer?.onScreen ?? box.cameInSight);
   }
   return composer ? composer.onScreen : box.kept !== undefined && diffOnScreen(view);
 }
@@ -569,6 +571,8 @@ export class Box {
   send: string | undefined;
   /** When its comment was last sent, by this computer's clock. */
   wentAt = 0;
+  /** Makes the tree of its text ahead of its send. */
+  readonly tree = new TreeAhead();
   /** Whether its comment goes in the reader's pending review: as it was sent, or as GitHub said. */
   joins = false;
   /**
@@ -578,6 +582,11 @@ export class Box {
   laid = false;
   /** What a toast says of where its comment, on its way, goes, where it won't show under its block. */
   went: { readonly title: string; readonly body: string } | undefined;
+  /**
+   * Whether the box at its timeline's end that its comment came back to, as it didn't go, was on
+   * screen: until it's drawn there itself.
+   */
+  cameInSight = false;
   /** Whether it's on lines and drawn under its file's header, as in a file closed as viewed. */
   onHeader = false;
   /** When its comment on its way was sent, by GitHub's clock, as main says once it knows. */
@@ -674,8 +683,9 @@ export class Box {
     const was = this.#state;
     this.#state = { ...was, ...change };
     follow(this);
-    // Frozen as it's sent, it's held once its comment is ready to draw.
-    if (!drawing.has(this)) this.composer?.hold(sendingNow(this.#state));
+    // Frozen as it's sent, it's held once its comment is ready to draw: one drawn as the comment it
+    // is stays as it is until it's taken away.
+    if (!drawing.has(this) && !this.laid) this.composer?.hold(sendingNow(this.#state));
     this.#notePull();
     for (const listener of this.#listeners) listener();
     told(this, was);
@@ -708,6 +718,7 @@ export class Box {
       landing,
       sending,
       send: this.sends,
+      wentAt: this.wentAt,
       sentAt: this.sentAt,
       before: this.sentBefore,
       copy: this.copy,
@@ -1295,6 +1306,15 @@ function joinsPending(view: string): boolean {
   return held.get(view).review?.review.kind === 'pending';
 }
 
+/**
+ * Has the tree of `box`'s text made ahead of its send, so its comment is drawn formatted from the
+ * press.
+ */
+function treeAhead(box: Box): void {
+  const pull = pullIn(box.view);
+  if (pull) box.tree.typed(box.state.text, pull);
+}
+
 /** The events of a box the diff draws. */
 function eventsOf(box: Box): ComposerEvents {
   return {
@@ -1305,6 +1325,7 @@ function eventsOf(box: Box): ComposerEvents {
       }
       box.set({ text, restored: undefined });
       box.saveSoon();
+      treeAhead(box);
     },
     submit(key) {
       void send(box, sends(box, key));
@@ -2238,7 +2259,8 @@ function takeRow(box: Box, row: DraftRow): void {
     ...(row.restored ? { restored: row.savedAt } : {}),
     ...(typed ? {} : { text: row.text }),
   });
-  if (!blank) return;
+  // On its way as main says, it's a row of the timeline by now.
+  if (!blank || box.laid) return;
   // Main's text, not typing: it isn't saved again, which would take back what main said of how
   // sending it stands, and the box still says it was restored.
   box.taking = true;
@@ -3364,10 +3386,12 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
       return;
     }
   }
+  box.tree.take(view, box.state.text);
   // Its tree is made first, for a moment at most, so what's sent draws formatted from its first
-  // frame, as its card from GitHub then does: the box shows it as it is meanwhile.
+  // frame, as its card from GitHub then does: the box shows it as it is meanwhile. One on the pull
+  // request itself waits for nothing: the box at the timeline's end is there for the next key.
   const pull = pullIn(view);
-  if (pull) {
+  if (pull && box.state.place.kind !== 'conversation') {
     // Saved as it is, in case it doesn't go.
     box.saveNow();
     drawing.add(box);
@@ -3757,10 +3781,9 @@ function takeAway(box: Box, how: 'close' | 'landed' | 'dismiss'): void {
 
 /** Whether `box`'s comment is drawn elsewhere than in it once it's sent: not an edit's yet. */
 function isDrawnSent(box: Box): boolean {
-  if (box.send === undefined) return false;
   const { kind } = box.state.place;
-  // One on the pull request is the timeline's last row, and its box there stays where it is.
-  return kind === 'conversation' ? box.home.kind === 'block' : kind !== 'edit';
+  // One on the pull request is a row of the timeline by its box, not by its send.
+  return kind === 'conversation' || (kind !== 'edit' && box.send !== undefined);
 }
 
 /** The boxes {@link follow} is at work on, which what it changes of them says nothing new of. */
@@ -3801,13 +3824,29 @@ function lay(box: Box): void {
     box.went = home.kind === 'block' ? wentFrom(view, home.block, place, box.joins) : undefined;
     // Its view keeps the box drawn until the comment is, in the same place: where it's drawn
     // elsewhere, the box goes now.
-    takeAway(box, box.went || box.onHeader ? 'dismiss' : 'close');
+    if (box.drawnIn === 'timeline') followOnPull(box);
+    else takeAway(box, box.went || box.onHeader ? 'dismiss' : 'close');
     // Nothing else shows where it went.
     if (box.went) announce(box.went.title, box.went.body);
   }
   const sent = goingOf(box, box.state.sending === 'checking' ? 'checking' : 'sending');
   if (sent) layComment(view, sent);
   replyingChanged(view);
+}
+
+/**
+ * `box`'s comment is its timeline's last row from here on, and an empty box takes the place of the
+ * box at its end, with its focus: the next key typed is in a comment of its own. The timeline takes
+ * `box`'s editor away as it draws the other.
+ */
+function followOnPull(box: Box): void {
+  const { view } = box;
+  const next = new Box(view, nextAt(view, ON_PULL), 'now', '');
+  next.open = true;
+  next.focusOnOpen = box.state.focused;
+  boxesOf(view).set(next.key, next);
+  box.left = undefined;
+  box.set({ focused: false });
 }
 
 /** `box`'s comment, sent, as its threads draw it while it stands as `state` says: none in no thread. */
@@ -3839,6 +3878,10 @@ function bringBack(box: Box): void {
   const { view, state } = box;
   const thread = state.place.kind === 'reply' ? state.place.thread : sentId(box.send ?? '');
   const opens = opensAt(box);
+  if (opens.kind === 'timeline') {
+    bringToEnd(box);
+    return;
+  }
   const diff = opens.kind === 'diff' ? writingDiff(view) : undefined;
   const block =
     opens.kind === 'block' ? blockDrawn(view, keyOfBlock(opens.block), box.drawnBlock) : undefined;
@@ -3855,6 +3898,29 @@ function bringBack(box: Box): void {
   } else if (!shown) reopen(view);
   // What goes from under its line is the reader's doing, as what they sent was.
   if (diff) claimBriefly(diff, thread);
+  lift(box);
+  replyingChanged(view);
+}
+
+/**
+ * Has the box at the end of `box`'s timeline have its text again, as its comment didn't go, or
+ * nobody can say that it did: with focus, where the box that took its place has it. Where another
+ * comment is being written there, that one stays, and `box` is a draft, which a toast says, with the
+ * way to it ({@link told}).
+ */
+function bringToEnd(box: Box): void {
+  const { view } = box;
+  const { own: now } = timelineBoxes.get(view);
+  const free = now !== undefined && now !== box && !hasWords(now);
+  box.open = true;
+  box.focusOnOpen = free && now.state.focused;
+  box.cameInSight = free && now.composer?.onScreen === true;
+  if (free) {
+    now.dropSave();
+    now.left = undefined;
+    now.open = false;
+    boxesOf(view).delete(now.key);
+  }
   lift(box);
   replyingChanged(view);
 }
@@ -4445,16 +4511,12 @@ function pullsOwn(view: string): Box | undefined {
 /** Notes which boxes view `view`'s timeline draws, as a box opens or goes, or its block does. */
 function timelineChanged(view: string): void {
   let own = pullsOwn(view);
-  // The one it has stays while its comment is on its way, there if it doesn't go, until another is
-  // asked for.
-  const { own: has } = timelineBoxes.get(view);
-  if (has?.composer && going(has) && isPullsOwn(has) && !own?.focusOnOpen) own = has;
   let away: TimelineBoxes['away'];
   const edits = new Map<string, Box>();
   for (const box of views.get(view)?.values() ?? []) {
     const { place } = box.state;
     if (place.kind === 'conversation') {
-      // One sent from its block is a row there, no draft elsewhere.
+      // One on its way is a row there, no draft.
       if (box.laid) continue;
       if (isPullsOwn(box)) own ??= box;
       else away = opensUnderBlock(view, homeRow(box.home)) === true ? 'block' : 'waits';
@@ -4477,18 +4539,18 @@ function timelineChanged(view: string): void {
  * elsewhere, as under the code block it was written on: it opens in one box only.
  */
 export function timelineBox(view: string, place: DraftPlaceRow): Box | undefined {
-  const own = boxesOf(view);
-  const key = placeKey(place);
   // The one it's showing, whichever of the comments there that is.
-  let box = pullsOwn(view) ?? own.get(key);
-  if (box && !isPullsOwn(box)) return undefined;
-  if (!box) {
-    box = new Box(view, place, 'now', '');
-    box.open = true;
-    // A draft discarded here stays so, whatever main sent before it heard.
-    own.set(key, box);
-    queueMicrotask(() => timelineChanged(view));
+  const shown = pullsOwn(view);
+  if (shown) return shown;
+  const own = boxesOf(view);
+  for (const each of own.values()) {
+    if (!each.laid && samePlace(each.state.place, place)) return undefined;
   }
+  const box = new Box(view, nextAt(view, place), 'now', '');
+  box.open = true;
+  // A draft discarded here stays so, whatever main sent before it heard.
+  own.set(box.key, box);
+  queueMicrotask(() => timelineChanged(view));
   return box;
 }
 
@@ -4556,6 +4618,7 @@ export function timelineEvents(box: Box, leave: () => void): ComposerEvents {
       }
       box.set({ text, restored: undefined });
       box.saveSoon();
+      treeAhead(box);
     },
     submit(key) {
       void send(box, sends(box, key));
@@ -4565,6 +4628,8 @@ export function timelineEvents(box: Box, leave: () => void): ComposerEvents {
       if (box.state.place.kind === 'conversation') {
         box.saveNow();
         leave();
+        // Left empty, it gives way to a draft that waited, as one a toast said didn't go.
+        timelineChanged(view);
         return;
       }
       box.open = false;
@@ -4616,6 +4681,7 @@ export function drawnInTimeline(box: Box, composer: Composer, left: () => void):
   box.left = left;
   composer.hold(sendingNow(box.state));
   box.set({ mode: composer.mode });
+  treeAhead(box);
 }
 
 /**
