@@ -461,6 +461,20 @@ test('the stack on screen is told before who holds its commits, and before any o
   expect(layerOf(stacksOf(list, noTrunkRules()), 10)?.parent).toEqual({ kind: 'pr', number: 12 });
 });
 
+test('a stack known already stands until who holds a new commit of it is known', async () => {
+  const github = new Changing({ open: chain(3) });
+  await github.read([2]);
+  github.clear();
+  github.later((before, when) => {
+    const pushed = at([...commitsOf(before.open.find((pr) => pr['number'] === 2)), 'pushed']);
+    return withFields(before, 2, { ...pushed, updatedAt: when });
+  });
+  const { list } = await github.read([2]);
+  expect(github.asked).toContain('CommitHolders');
+  expect(github.parts).toEqual([]);
+  expect(list.pullRequests.find(({ number }) => number === 2)?.headRefOid).toBe(oid('pushed'));
+});
+
 test('a stack nothing changed in costs nothing to read again', async () => {
   const github = new Changing({ open: [...chain(3), ...onto('main', 10, 5)] });
   const { list } = await github.read([2]);

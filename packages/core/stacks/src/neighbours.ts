@@ -23,6 +23,7 @@ import {
   commitHolders,
   COMMITS_A_STEP,
   headInBase,
+  isAround,
   MAX_BRANCH_LOOKUPS,
   MAX_BRANCHES_CHECKED,
   MAX_OPEN_PULL_REQUESTS,
@@ -173,6 +174,8 @@ export async function readNeighbours(
   };
 
   const kept = ask.kept instanceof Walk ? ask.kept : undefined;
+  /** Whether the last read has the stack on screen, which stands until all of it is known again. */
+  const stands = kept !== undefined && ask.front !== undefined && isAround(kept.list, ask.front);
   let walk = kept ? Walk.from(kept, ask) : new Walk(ask, ask.known);
   const began = walk.next(rules).front;
   const [changes, read, first] = await Promise.all([
@@ -286,7 +289,7 @@ export async function readNeighbours(
     if (!next.frontReading && rest === undefined) askSlow(next.slow.rest, false);
     if (rest !== undefined || pending.size > 0) {
       // The stack on screen is as good as known, while the rest is still to come.
-      if (next.shown !== undefined && next.shown !== told) {
+      if (next.shown !== undefined && next.shown !== told && !(stands && next.frontReading)) {
         told = next.shown;
         ask.part?.(walk.soFar(next), rules);
       }

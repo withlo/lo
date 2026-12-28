@@ -47,12 +47,13 @@ import {
 } from '@lo/stacks';
 
 import type { PullState } from '../../tab/contract.ts';
+import type { PullTabInfo } from '../../tab/service.ts';
 import type { Offer, StackState, StackView } from '../contract.ts';
 import type { CommitsKnown, Forest as SharedForest } from '../service.ts';
 import type { Found } from './conversion.ts';
 import type { Dismissible } from './dismissed.ts';
 import { runOf, type Run } from './runs.ts';
-import { planStart, type StartForest } from './starts.ts';
+import { planStart } from './starts.ts';
 import { viewOf, type Landed, type Shown, type ViewInput } from './view.ts';
 import { calloutText, reasonsText, type CalloutKind } from './words.ts';
 
@@ -79,6 +80,8 @@ export interface FinderTab {
   readonly drawn: boolean;
   /** Whether its local copy couldn't get `compareFrom`, so its diff starts at its base branch. */
   readonly missing: boolean;
+  /** How its diff's start stands while it's where Lo saved it was. */
+  readonly start?: PullTabInfo['start'];
   /**
    * Whether it's a run of layers shown as one diff, of its top layer: it starts where the run was
    * made to, so nothing sets or offers it a start.
@@ -102,6 +105,7 @@ export type FinderPoller = Pick<
   | 'forgetStackLayers'
   | 'forgetRead'
   | 'listSchedule'
+  | 'listAgain'
   | 'onChange'
 >;
 
@@ -165,6 +169,8 @@ interface Followed {
   seen: boolean;
   /** The start it set last, which names the layer the diff was compared with. */
   start: LayerStart | undefined;
+  /** When GitHub said what it last had the open pull requests listed again for. */
+  listedFor: number | undefined;
   /** The start its banner offers, if any, and the start the stack says it is. */
   offered: { readonly offer: Offer; readonly start: LayerStart | undefined } | undefined;
   /** Which offer its stack's tree makes, or will once its layers are read, dismissed or not. */
@@ -289,6 +295,7 @@ export class StackFinder {
           recorded: { poller: undefined, looked: false, changed: '' },
           seen: false,
           start: undefined,
+          listedFor: undefined,
           offered: undefined,
           callout: undefined,
           carried: undefined,
@@ -388,7 +395,8 @@ export class StackFinder {
       listEvery: poller.listSchedule().every,
       whole: !list.truncated,
       covers: (number) => isAround(list, number),
-      commits: (number) => commitsKnown(stacks, list, number),
+      commits: (number) =>
+        isAround(list, number) ? commitsKnown(list, chainTo(stacks, number)) : 'reading',
       conversion(number, facts) {
         const conversion = planConversion(stacks, number, facts);
         if (conversion.kind === 'plan') {
@@ -408,7 +416,9 @@ export class StackFinder {
     const known = this.#known(id);
     if (!known) return { why: 'Checking stack…' };
     const { forest, pulls, view } = known;
-    if (!forest && view?.kind !== 'stack') return { why: 'Checking stack…' };
+    // While some of it is still being found, a layer may start above where it's known to.
+    const found = forest ? !forest.list.partial : view?.kind === 'stack';
+    if (!found) return { why: 'Checking stack…' };
     const paths = view?.kind === 'stack' ? view.rows.map((row) => row.path) : [];
     return runOf({ forest, pulls, paths }, a, b);
   }
@@ -574,7 +584,7 @@ export class StackFinder {
     const overviewsOn = this.#overviewsOn();
     const used = new Set<string>();
     const pollers = new Map<Followed, FinderPoller | undefined>();
-    const starts: [string, string | undefined][] = [];
+    const starts: [id: string, commit: string | undefined][] = [];
     for (const followed of this.#followed.values()) {
       const { tab } = followed;
       const poller = tab.login === undefined ? undefined : this.#poller(tab.login);
@@ -625,9 +635,18 @@ export class StackFinder {
       if (tab.onScreen && out.view.kind === 'stack') followed.seen = true;
       // A run of layers starts where its bottom layer does, as it was made: nothing is set or
       // offered.
-      const plan = tab.run
-        ? undefined
-        : planStart({ ...tab, number: tab.pull.number }, forest, followed.start);
+      const { number } = tab.pull;
+      const known = forest &&
+        listed && {
+          ...forest,
+          listedAt: listed.fetchedAt,
+          commits: commitsKnown(forest.list, [number]),
+        };
+      const plan = tab.run ? undefined : planStart({ ...tab, number }, known, followed.start);
+      if (plan?.stale && tab.start?.kind === 'again' && followed.listedFor !== tab.start.at) {
+        followed.listedFor = tab.start.at;
+        poller?.listAgain(repo);
+      }
       if (plan?.set !== undefined) {
         followed.start = plan.set === null ? undefined : plan.start;
         starts.push([tab.id, plan.set ?? undefined]);
@@ -1009,7 +1028,7 @@ export class StackFinder {
   }
 
   /** The stacks around `pull`, once its repository's are known and were read around it. */
-  #forestOf(poller: FinderPoller, pull: PullRef): (StartForest & Forest) | undefined {
+  #forestOf(poller: FinderPoller, pull: PullRef): Forest | undefined {
     const forest = this.#forest(poller, pull.repo);
     return forest && isAround(forest.list, pull.number) ? forest : undefined;
   }
@@ -1019,7 +1038,7 @@ export class StackFinder {
    * GitHub moved that its tabs' reads of their layers found: worked out again only when any of them
    * changes, and nothing until its rulesets have been read once.
    */
-  #forest(poller: FinderPoller, repo: RepoRef): (StartForest & Forest) | undefined {
+  #forest(poller: FinderPoller, repo: RepoRef): Forest | undefined {
     const list = poller.openPullRequests(repo)?.value;
     const rules = poller.trunkRules(repo)?.value;
     if (!list || !rules) return undefined;
@@ -1070,19 +1089,22 @@ function onLanded({ stacks, prs }: Forest, number: number): boolean {
   );
 }
 
-/** {@link SharedForest.commits} of `list`, whose stacks are `stacks`. */
-function commitsKnown(stacks: Stacks, list: OpenPullRequestList, number: number): CommitsKnown {
-  if (!isAround(list, number)) return 'reading';
+/** Layer `number` and those it sits on, down to its stack's bottom, whose commits its merge takes. */
+function chainTo(stacks: Stacks, number: number): number[] {
   const taken = new Set<number>();
   for (let at: number | undefined = number; at !== undefined && !taken.has(at);) {
     taken.add(at);
     const parent: Layer['parent'] | undefined = layerOf(stacks, at)?.parent;
     at = parent?.kind === 'pr' ? parent.number : undefined;
   }
-  const { reading, unread } = list.commits;
+  return [...taken];
+}
+
+/** Whether `list` has every pull request that shares commits with `numbers`, as far as GitHub said. */
+function commitsKnown({ commits }: OpenPullRequestList, numbers: readonly number[]): CommitsKnown {
   // What GitHub gave no answer of stays unknown, whatever of the rest is still to come.
-  if (unread.some((each) => taken.has(each))) return 'unread';
-  return reading.some((each) => taken.has(each)) ? 'reading' : 'read';
+  if (numbers.some((number) => commits.unread.includes(number))) return 'unread';
+  return numbers.some((number) => commits.reading.includes(number)) ? 'reading' : 'read';
 }
 
 /** Whether `read` has pull request `number`. */

@@ -59,13 +59,18 @@ export interface PullTabInfo {
   readonly shown: string | undefined;
   /** GitHub's newest head, as far as the tab knows: the head on screen, or a newer push. */
   readonly latest: string | undefined;
-  /** The base branch's commit GitHub compares that head with, once it has said. */
+  /** The base branch's commit GitHub compares that head with, once it has said since Lo started. */
   readonly base?: string | undefined;
   /**
    * Whether the head on screen is the one Lo saved, shown until GitHub says which head the pull
    * request is at now, which replaces it.
    */
   readonly provisional: boolean;
+  /**
+   * Whether {@link PullTabInfo.latest} is only what Lo had before the tab was shown, as it is until
+   * GitHub answers: a push may have passed it.
+   */
+  readonly saved?: boolean | undefined;
   /** Its local copy. */
   readonly local: LocalState;
   /**
@@ -74,6 +79,17 @@ export interface PullTabInfo {
    * compares a pull request. The local copy says where the head meets it, once it's worked out.
    */
   readonly compareFrom: string | undefined;
+  /**
+   * While its diff starts where Lo saved it did, or had it from a poll before the tab was shown, how
+   * that stands. `saved`: GitHub has yet to answer, or gave a newer head, and it goes on starting
+   * there. `again`: GitHub has said at `at`, in milliseconds since the Unix epoch, that the head on
+   * screen is on `base`, a branch, and the diff starts anew once, for that and for where its stack
+   * has it start together: once {@link TabService.compareFrom} has said that.
+   */
+  readonly start?:
+    | { readonly kind: 'saved' }
+    | { readonly kind: 'again'; readonly base: string; readonly at: number }
+    | undefined;
   /**
    * Whether its diff has been drawn at the head on screen since it was last told where to start:
    * from then on, a new start would move what the reader is reading.
@@ -180,6 +196,11 @@ export interface TabService {
    * on screen, it stays there, as one its diff is drawn at does ({@link TabService.drawn}).
    */
   stay(id: string, head: string): void;
+  /**
+   * Starts view `id`'s diff where GitHub has it start, where it was held where Lo saved it did: the
+   * reader is done with what they were writing there. Nothing where it starts there already.
+   */
+  takeStart(id: string): void;
   /**
    * Begins sending something as `login` from tab `id`, or view `id`, or a run of several: it's under
    * way until the function returned is called, and the tab's repository's account can't be switched

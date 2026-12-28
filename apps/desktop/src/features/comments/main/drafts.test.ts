@@ -193,6 +193,33 @@ test('comments at one place, each written while the last was sent, are drafts of
   expect(at(R2).toSorted()).toEqual(['First', 'Second']);
 });
 
+test('drafts go with a repository GitHub names anew, each once, but those on their way', () => {
+  const db = database();
+  const store = new DraftStore(db);
+  const renamed = new PullRef('new-org', 'e2e', 94);
+  const [same, other, going] = [on(R1, 'a.ts', 1), on(R1, 'a.ts', 2), on(R1, 'a.ts', 3)];
+  store.save('rozed-bot', PULL, same, 'Saved by both names');
+  store.save('rozed-bot', renamed, same, 'Saved by both names');
+  store.save('rozed-bot', PULL, other, 'Old');
+  store.save('rozed-bot', renamed, other, 'New');
+  store.save('rozed-bot', PULL, going, 'On its way');
+  store.save('mikescorn', PULL, SUMMARY, 'Another account’s');
+  // Only the one that went after another is elsewhere than it was.
+  expect(store.renamed(PULL, renamed, 't1', (_account, { text }) => text === 'On its way')).toEqual(
+    [{ account: 'rozed-bot', from: other, to: { ...other, nth: 1 } }],
+  );
+  for (const each of [store, new DraftStore(db)]) {
+    expect(each.of('rozed-bot', PULL).map(({ text }) => text)).toEqual(['On its way']);
+    expect(each.of('rozed-bot', renamed).map(({ place, text }) => [place, text])).toEqual([
+      [same, 'Saved by both names'],
+      [{ ...other, nth: 1 }, 'Old'],
+      [other, 'New'],
+    ]);
+    expect(each.get('mikescorn', renamed, SUMMARY)?.text).toBe('Another account’s');
+    expect(each.get('mikescorn', PULL, SUMMARY)).toBeUndefined();
+  }
+});
+
 test('an edit’s draft keeps the text it started from through blank text and a restart', () => {
   const db = database();
   const store = new DraftStore(db, () => 500);
