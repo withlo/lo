@@ -283,6 +283,7 @@ export default defineCommands('tab', {
     group: 'Tabs',
     keys: ['g a'],
     targets: ['row', 'none'],
+    acts: 'none',
     when: sizing,
     bar: { menu: 'File', section: 'open', order: 20 },
   },

@@ -123,9 +123,11 @@ export interface Declaration {
    * What it acts on at a line or a header, where that's not the line or header itself: the `thread`
    * there, as `r` replies to it, or its `file`, whichever line that is, as `e` marks it viewed. A key
    * acts only on what's in sight: with the cursor scrolled away, one on the file takes the file on
-   * screen, as the tree marks it, and any other brings what it acts on back first (`Away`).
+   * screen, as the tree marks it, and any other brings what it acts on back first (`Away`). Or
+   * `none`, for one that takes a `row` from that row's own menu, and at a key is for the whole window
+   * or tab, as `m` is on any row of the timeline.
    */
-  readonly acts?: 'thread' | 'file';
+  readonly acts?: 'thread' | 'file' | 'none';
   readonly when?: When;
   /**
    * `own`: one of Vim's keys, documented and never taken. `motion`: one of Lo's jumps, which a

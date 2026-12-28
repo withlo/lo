@@ -101,19 +101,29 @@ test('each key in code acts on what’s in sight, or brings it there', () => {
   });
 });
 
+/** What `command`'s key does on a row out of sight, then on it in sight. */
+function onRow(command: Command): string[] {
+  const did: string[] = [];
+  const handler = { run: () => void did.push('acts') };
+  const registry = new Registry({ system: 'mac', commands: [{ ...command, handler }] });
+  const row: RowTarget = { kind: 'row', row: 'r' };
+  const away = { line: () => void did.push('brings the row') };
+  registry.run(command.id, { ...row, away }, undefined, true);
+  registry.run(command.id, row, undefined, true);
+  return did;
+}
+
 test('each key on a row of the timeline acts on one in sight, or brings it there', () => {
-  const onRows = declared.filter(
-    ({ targets = [], when }) => targets.includes('row') && listOf(when?.scope).includes('timeline'),
-  );
-  expect(onRows).not.toHaveLength(0);
-  for (const command of onRows) {
-    const did: string[] = [];
-    const handler = { run: () => void did.push('acts') };
-    const registry = new Registry({ system: 'mac', commands: [{ ...command, handler }] });
-    const row: RowTarget = { kind: 'row', row: 'r' };
-    const away = { line: () => void did.push('brings the row') };
-    registry.run(command.id, { ...row, away }, undefined, true);
-    registry.run(command.id, row, undefined, true);
-    expect(did, command.id).toEqual(['brings the row', 'acts']);
+  const onRows = declared.filter(({ targets = [] }) => targets.includes('row'));
+  const inList = onRows.filter(({ when }) => listOf(when?.scope).includes('timeline'));
+  expect(inList).not.toHaveLength(0);
+  for (const command of inList) {
+    expect(onRow(command), command.id).toEqual(['brings the row', 'acts']);
+  }
+  // One that holds there and isn't about the row, as `m`, has nothing to bring back.
+  const anywhere = onRows.filter(({ when }) => listOf(when?.scope).length === 0);
+  expect(anywhere).not.toHaveLength(0);
+  for (const command of anywhere) {
+    expect(onRow(command), command.id).toEqual(['acts', 'acts']);
   }
 });
