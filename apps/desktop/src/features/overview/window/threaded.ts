@@ -181,6 +181,19 @@ export function onBlockThreads(tab: string, listener: () => void): () => void {
 }
 
 /**
+ * The threads drawn between the lines of `block`'s file, and where, in words that change as one
+ * comes, goes or moves. Beside its lines, a thread takes no room there, so it's in none.
+ */
+export function threadsBetween(block: DrawnBlock): string {
+  if (!current || current.mode?.() === 'beside') return '';
+  // By side and line alone: the code view's id for the file is another each time it's drawn.
+  return current
+    .threadsOn(block)
+    .map(({ id, at }) => ('line' in at ? `${id} ${at.side} ${at.line}` : id))
+    .join();
+}
+
+/**
  * Resolves once tab `tab`'s threads' first read has ended, or after `wait` milliseconds, or at
  * once with nothing to place them.
  */

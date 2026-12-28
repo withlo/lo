@@ -1620,6 +1620,8 @@ export interface ExcerptView extends KeySource {
    * which a code view far from the window, whose lines it hasn't measured, may not be yet.
    */
   height(): number;
+  /** Whether its lines are all it draws: no thread, comment box or room one left is under them. */
+  linesOnly(): boolean;
   destroy(): void;
 }
 
