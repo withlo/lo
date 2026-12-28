@@ -874,11 +874,14 @@ describe('a change whose window has gone', () => {
 
   test('is forgotten with its account, and as another is asked of the thread', async () => {
     const paused = { refusal: 'paused', until: 1234 } as const;
-    const fake = poller([paused, undefined, paused]);
+    const answer = Promise.withResolvers<undefined>();
+    const fake = poller([paused, answer.promise, paused]);
     const { made, database } = writer(fake);
     await made.resolve('t1', THREAD, true);
-    await made.resolve('t1', THREAD, true);
+    const again = made.resolve('t1', THREAD, true);
     expect(made.unsaidActs()).toEqual([]);
+    answer.resolve(undefined);
+    expect(await again).toEqual({ kind: 'done' });
     await made.resolve('t1', THREAD, true);
     made.forget('Rozed-Bot');
     expect(made.unsaidActs()).toEqual([]);
