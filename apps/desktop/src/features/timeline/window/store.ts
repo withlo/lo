@@ -24,7 +24,7 @@ import {
   type Replies,
   repliesCame,
 } from './news.ts';
-import type { ReadingPlace } from './place.ts';
+import { type ReadingPlace, readingPlaceSchema } from './place.ts';
 import type { Front } from './reviews.ts';
 import { keysIn, type Row, rowFor, type RowsContext, rowsOf } from './rows.ts';
 import { loginOf } from './yours.ts';
@@ -79,7 +79,7 @@ export const ringedRows = tabState<boolean>(() => false);
 /** Where the reader last was in each view's timeline, to open it there again. */
 export const places = tabState<ReadingPlace | undefined, ReadingPlace>(() => undefined, {
   part: 'timeline',
-  schema: z.object({ key: z.string(), offset: z.number() }),
+  schema: readingPlaceSchema,
   write: (place) => place,
   read: (place) => place,
 });
