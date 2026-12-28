@@ -6,7 +6,7 @@
 // after its answer, and changes nothing then. The dialog opens with what the window has, and the
 // summary main keeps takes its place, or goes before what was typed by then.
 
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 
 import { notices } from '../../../window/commands/notices.tsx';
 import { inputsSoFar } from '../../../window/inputs.ts';
@@ -75,6 +75,8 @@ const written = vi.hoisted(() => ({
   /** The boxes whose files went on as their tab closed, and those that took files. */
   moved: [] as unknown[],
   leaving: undefined as Promise<unknown> | undefined,
+  /** A comment sent waits for a file in it to upload. */
+  uploading: false,
   threads: [] as unknown[],
 }));
 vi.mock('../../comments/window/shared.ts', async (original) => ({
@@ -84,6 +86,7 @@ vi.mock('../../comments/window/shared.ts', async (original) => ({
   leaveUploads: (box: unknown) => written.moved.push({ left: box }),
   takeUploads: (box: unknown) => written.moved.push({ taken: box }),
   leavingFrom: () => written.leaving,
+  reviewUploading: () => written.uploading,
 }));
 
 const answers: Record<string, (input: unknown) => unknown> = {};
@@ -433,6 +436,20 @@ test('nothing is submitted until the tab is read as the account its repo was swi
   expect(sent()).toEqual([]);
   view.now = {};
   expect(stepNow()?.off).toBeUndefined();
+});
+
+test('while a comment sent waits for its file, nothing goes, and once it’s in the review does', () => {
+  written.uploading = true;
+  onTestFinished(() => {
+    written.uploading = false;
+  });
+  open('COMMENT');
+  submit();
+  expect(sent()).toEqual([]);
+  expect(stepNow()?.off).toBe('A file is still uploading');
+  written.uploading = false;
+  submit();
+  expect(sent()).toHaveLength(1);
 });
 
 test('while GitHub asks Lo to hold off nothing goes, and once it’s over the review does', async () => {

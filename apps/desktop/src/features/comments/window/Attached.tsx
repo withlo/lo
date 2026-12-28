@@ -25,7 +25,6 @@ import {
   offNote,
   onUploadsOff,
   pickFiles,
-  uploadsHold,
   uploadsIn,
   uploadsOff,
   type UploadsHold,
@@ -88,7 +87,6 @@ export function useUploads(box: Attachable, keys: readonly string[], text: strin
       why,
       onClick: () => pickFiles(box),
     },
-    hold: uploadsHold(box),
   };
 }
 

@@ -15,7 +15,7 @@ const SENT = Date.parse(AT) + 60_000;
 const ME = { login: 'rozed-bot', type: 'User' };
 const MONA = { login: 'mona', type: 'User' };
 /** How a write's card says it's on its way. */
-const GOING = { since: SENT, checking: false, edit: false };
+const GOING = { since: SENT, uploading: false, checking: false, edit: false };
 
 function said(
   id: string,

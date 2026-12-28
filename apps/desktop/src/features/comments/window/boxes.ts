@@ -23,9 +23,9 @@
 // the timeline (`./onpull.ts`), and its box is closed, open again with its text if it doesn't go, or
 // if nobody can say whether it did. The box at the timeline's end is a new, empty one from then on. A
 // draft goes as it's discarded; `Esc Esc` closes its box and keeps it for the next box there.
-// Files dropped on it, pasted into it or picked are attached (`./uploads.ts`). It isn't sent while
-// one is on its way in, nor while its text holds a placeholder whose upload isn't, and its uploads
-// are given up as its draft goes.
+// Files dropped on it, pasted into it or picked are attached (`./uploads.ts`). Sent while one is on
+// its way in, it's the comment it is from then, and goes once they all are, or is back in its box if
+// one didn't attach, or to edit it. Its uploads are given up as its draft goes.
 
 import { sameLogin } from '@lo/github';
 import {
@@ -141,7 +141,14 @@ import { screenOf } from './placing.ts';
 import type { PostPull } from './Post.tsx';
 import { tell } from './Said.tsx';
 import { landed } from './landed.ts';
-import { beforeOnPull, noteOnPull, onPull, settleOnPull, type SentBefore } from './onpull.ts';
+import {
+  beforeOnPull,
+  noteOnPull,
+  onPull,
+  settleOnPull,
+  standing,
+  type SentBefore,
+} from './onpull.ts';
 import { asKept, type Going, sentId, textIn } from './outbox.ts';
 import { drawWritten, TreeAhead, wroteText } from './store.ts';
 import { held, layComment, liftComment, liftComments, rowsSaid, shownAt } from './threads.ts';
@@ -227,6 +234,8 @@ export interface BoxState {
   readonly sending: Sending | null;
   /** A send was asked for, and main hasn't answered. */
   readonly busy: boolean;
+  /** That send waits for a file still on its way into the text: nothing has gone to main. */
+  readonly uploading: boolean;
   /**
    * GitHub took the comment, or the edit, whose card doesn't show it yet: an edit's box shows it
    * meanwhile, so its text never leaves the screen.
@@ -493,8 +502,8 @@ function told(box: Box, was: BoxState): void {
   const heldBefore = sendingNow(was);
   if (heldNow) {
     if (now.landing) return;
-    const label = sentLabel(now.sending, edit);
-    if (heldBefore && label === sentLabel(was.sending, edit)) return;
+    const label = sentLabel(now, edit);
+    if (heldBefore && label === sentLabel(was, edit)) return;
     tell(label);
     return;
   }
@@ -656,6 +665,7 @@ export class Box {
       restored: undefined,
       sending: null,
       busy: false,
+      uploading: false,
       landing: false,
       refusal: undefined,
       where: undefined,
@@ -703,13 +713,14 @@ export class Box {
    * the timeline's to show from the moment it's sent until the timeline has GitHub's copy.
    */
   #notePull(): void {
-    const { place, text, landing, sending } = this.#state;
+    const { place, text, landing, sending, uploading } = this.#state;
     noteOnPull({
       key: this.id,
       view: this.view,
       place,
       text,
       held: sendingNow(this.#state),
+      uploading,
       landing,
       sending,
       send: this.sends,
@@ -3263,7 +3274,8 @@ const LEAVE_WAIT = 300;
 /** What view `view`'s closing waits for, so a comment sent just before still goes: main has it. */
 export function leavingFrom(view: string): Promise<void> | undefined {
   const own = views.get(view)?.values() ?? [];
-  const waits = [...own].flatMap((box) => handing.get(box) ?? []);
+  // One that waits for a file can take minutes: it doesn't go from a tab that closed.
+  const waits = [...own].flatMap((box) => (box.state.uploading ? [] : (handing.get(box) ?? [])));
   return waits.length === 0 ? undefined : within(Promise.all(waits), LEAVE_WAIT);
 }
 
@@ -3281,15 +3293,14 @@ async function within(work: Promise<unknown>, ms: number): Promise<void> {
 }
 
 /**
- * Whether box `box`'s comment can go now: it isn't on its way, nothing it attaches holds it, it has
- * text, and its view can write. With `own`, the send asking holds it, which doesn't count. What's
- * left of an upload that didn't finish is cleared from it first: that never goes to GitHub, nor
- * holds the comment back.
+ * Whether box `box`'s comment can go now: it isn't on its way, it has text, and its view can write.
+ * With `own`, the send asking holds it, which doesn't count. What's left of an upload that didn't
+ * finish is cleared from it first: that never goes to GitHub, nor holds the comment back.
  */
 function sendable(box: Box, own = false): boolean {
   const { view } = box;
   const state = own ? { ...box.state, busy: false } : box.state;
-  if (sendingNow(state) || uploadsHold(box) !== undefined) return false;
+  if (sendingNow(state)) return false;
   clearStranded(box);
   // Sent before, and nobody knows whether it posted: it's looked up first ("Check again").
   if (box.state.sending === 'unknown') return false;
@@ -3304,7 +3315,7 @@ function sendable(box: Box, own = false): boolean {
 function letGo(box: Box): void {
   const { view } = box;
   const here = boxesOf(view).get(box.key) === box;
-  box.set({ busy: false, refusal: here ? unsent(view) : undefined });
+  box.set({ busy: false, uploading: false, refusal: here ? unsent(view) : undefined });
 }
 
 /**
@@ -3351,6 +3362,92 @@ export async function send(box: Box, how: Send): Promise<void> {
   }
 }
 
+/** Names box `box`'s send, as it's pressed to go as `how` says, for the comment GitHub makes of it. */
+function nameSend(box: Box, how: Send): void {
+  box.lastHow = how;
+  box.sends += 1;
+  box.send = crypto.randomUUID();
+  box.wentAt = Date.now();
+  box.joins = how === 'review' || joinsPending(box.view);
+  box.sentAt = undefined;
+  box.copy = undefined;
+  box.editedAt = undefined;
+}
+
+/** Each box whose comment waits for a file still on its way into it, with what gives up the wait. */
+const awaiting = new Map<Box, () => void>();
+
+/**
+ * Has box `box`'s comment, pressed to go as `how` says, wait for its files still on their way in,
+ * drawn as the comment it is from the press, and says whether it can go then, each in its text: not
+ * where one didn't attach, where it goes changed or it can't go now, as offline, which its box says,
+ * open again, nor where the reader took it back ({@link takeBack}).
+ */
+async function filesFor(box: Box, how: Send): Promise<boolean> {
+  const { view } = box;
+  const said = saysOf(box);
+  // Saved as it is, in case it doesn't go.
+  box.saveNow();
+  nameSend(box, how);
+  const back = new Promise<'back'>((resolve) => awaiting.set(box, () => resolve('back')));
+  const files = filesIn(box);
+  box.set({ busy: true, uploading: true, refusal: undefined });
+  const all = await Promise.race([files, back]);
+  if (all === 'back') return false;
+  awaiting.delete(box);
+  const here = boxesOf(view).get(box.key) === box;
+  if (here && !(all && saysOf(box) === said)) {
+    const kind = all ? 'elsewhere' : 'notAttached';
+    box.set({ busy: false, uploading: false, refusal: { kind } });
+    return false;
+  }
+  // Gone meanwhile, as with its tab, or it can't go now.
+  if (!here || !sendable(box, true)) {
+    letGo(box);
+    return false;
+  }
+  return true;
+}
+
+/** View `view`'s box whose comment, `id` as it's drawn, or an edit of `id`, waits for a file. */
+function awaitingAs(view: string, id: string): Box | undefined {
+  return [...awaiting.keys()].find((box) => {
+    const { place } = box.state;
+    const own = place.kind === 'edit' ? place.comment === id : sentId(box.send ?? '') === id;
+    // One on the pull request itself is drawn by its box.
+    return box.view === view && (own || sentId(box.id) === id);
+  });
+}
+
+/** Whether a comment sent into view `view`'s pending review waits for a file to upload. */
+export function reviewAwaitsFile(view: string): boolean {
+  return [...awaiting.keys()].some(({ view: on, joins, state: { place } }) => {
+    const { kind } = place;
+    return on === view && joins && (kind === 'thread' || kind === 'reply');
+  });
+}
+
+/** Whether comment `id`, as view `view` draws it, or an edit of it, waits for a file to upload. */
+export function waitsForFile(view: string, id: string): boolean {
+  return awaitingAs(view, id) !== undefined;
+}
+
+/**
+ * Takes back the comment `id`, as view `view` draws it, or the edit of it, that waits for a file to
+ * upload: nothing of it has gone, and its box is open again, focused, with its text, its files still
+ * on their way in. Says whether there was one.
+ */
+export function takeBack(view: string, id: string): boolean {
+  const box = awaitingAs(view, id);
+  if (!box) return false;
+  const giveUp = awaiting.get(box);
+  awaiting.delete(box);
+  giveUp?.();
+  box.set({ busy: false, uploading: false });
+  showDraft(box);
+  return true;
+}
+
 /** {@link send}, of box `box`, which can go: calls `handed` once main has been asked to send it. */
 async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
   const { view } = box;
@@ -3388,8 +3485,12 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
   // Its tree is there or, for a moment at most, is made first, so what's sent draws formatted from
   // its first frame, as its card from GitHub then does. Past that, the formatting comes in after.
   // One on the pull request itself waits for nothing: the next key is for the box that's there then.
+  // Nor does one with a file still on its way in, which goes once that's in.
   const pull = pullIn(view);
-  if (pull && box.state.place.kind !== 'conversation') {
+  const files = uploadsHold(box) !== undefined;
+  if (files) {
+    if (!(await filesFor(box, how))) return;
+  } else if (pull && box.state.place.kind !== 'conversation') {
     // Saved as it is, in case it doesn't go.
     box.saveNow();
     drawing.add(box);
@@ -3411,18 +3512,11 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
     return;
   }
   box.dropSave();
-  box.lastHow = how;
+  if (files) box.wentAt = Date.now();
+  else nameSend(box, how);
   box.before = editedIn(view, place);
-  box.sends += 1;
-  const named = crypto.randomUUID();
-  box.send = named;
-  box.wentAt = Date.now();
-  box.joins = how === 'review' || joinsPending(view);
-  box.sentAt = undefined;
-  box.copy = undefined;
-  box.editedAt = undefined;
   box.sentBefore = place.kind === 'conversation' ? beforeOnPull(view, text) : undefined;
-  box.set({ busy: true, refusal: undefined });
+  box.set({ busy: true, uploading: false, refusal: undefined });
   const answer = answersOf(view);
   const asked = answer.ask(box.key);
   let answeredYet = false;
@@ -3438,7 +3532,7 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
             how,
             moves: heard.get(view) || undefined,
             on: numbersOf(place, box.numbered),
-            send: named,
+            send: box.send,
           });
     handed();
     const outcome = await sent;
@@ -3830,7 +3924,7 @@ function lay(box: Box): void {
     // Nothing else shows where it went.
     if (box.went) announce(box.went.title, box.went.body);
   }
-  const sent = goingOf(box, box.state.sending === 'checking' ? 'checking' : 'sending');
+  const sent = goingOf(box, standing(box.state));
   if (sent) layComment(view, sent);
   replyingChanged(view);
 }

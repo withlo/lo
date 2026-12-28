@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // The comment boxes of a view's diff and its overview's code blocks: opened from `c`, `C` and `s`,
 // refused where GitHub takes no comment, restored from main's drafts where they were written, saved
-// as they're typed in, closed as what they send goes, open again where it doesn't, and held while a
-// file attached to them is on its way in.
+// as they're typed in, closed as what they send goes, open again where it doesn't, and, sent while a
+// file attached to them is on its way in, waiting for it.
 
 import type {
   BoxFrame,
@@ -68,11 +68,13 @@ import type { PrepareInput, Prepared, Rendered } from '../jobs.ts';
 import * as acts from './acts.ts';
 import {
   act,
+  boxNamed,
   canWrite,
   comment,
   commentOnBlock,
   focusAgainIn,
   frameWith,
+  hasBox,
   homeInBlock,
   keepBoxesOf,
   keptAway,
@@ -108,13 +110,12 @@ import {
   takenDown,
   bringToTimeline,
   drawnInTimeline,
-  focusInTimeline,
-  leftTimeline,
   linesChange,
   linesTaken,
   changingLines,
   movingToFile,
   noteFocusIn,
+  takeBack,
   takeOffer,
   drafted,
   editing,
@@ -122,10 +123,11 @@ import {
   timelineBox,
   timelineBoxes,
   type Box,
+  waitsForFile,
 } from './boxes.ts';
 import { landed } from './landed.ts';
 import { onPull } from './onpull.ts';
-import { sentId } from './outbox.ts';
+import { outbox, sentId } from './outbox.ts';
 import type * as Main from './main.ts';
 import type * as SaidModule from './Said.tsx';
 import * as threads from './threads.ts';
@@ -314,8 +316,8 @@ function composerOf(draft: string, on: ComposerEvents): Drawn['composer'] {
     preview: vi.fn<(on: boolean) => void>(),
     onScreen: drawnInSight,
     frozen: false,
-    freeze(on: boolean) {
-      composer.frozen = on;
+    freeze(taken: boolean) {
+      composer.frozen = taken;
     },
     hold() {},
     close(drawn?: boolean) {
@@ -1742,7 +1744,7 @@ async function uploading() {
   drawn[0]!.on.files?.([png()]);
   await vi.waitFor(() => expect(asked('comments.upload')).toHaveLength(1));
   const uploaded = () => end({ kind: 'uploaded', markdown: SHOT, viaGh: false });
-  return { drawn, box, draft: box.state.text, uploaded };
+  return { drawn, box, draft: box.state.text, uploaded, end };
 }
 
 /** `c` on old line 5, which the diff has on line 7 once it starts elsewhere, `text` typed. */
@@ -1957,8 +1959,6 @@ describe('its tab closing', () => {
     box.composer = undefined;
     const again = openedAgain('again', [row(onLines(null, 5), draft, { restored: true })]);
     again.composer!.replace(draft.indexOf('Ship'), draft.length, 'Written again.');
-    await send(again, 'review');
-    expect(asked('comments.send')).toEqual([]);
     const before = saved().length;
     uploads[0]!({ kind: 'uploaded', markdown: '![shot](https://example.com/a.png)', viaGh: false });
     await vi.waitFor(() =>
@@ -2659,10 +2659,11 @@ describe('a box on a code block', () => {
       expect(draftsIn(VIEW)).toBe(typed === '' ? 1 : 2);
     });
 
-    test.each([
-      ['with nothing written there since, it comes back there, in sight', ''],
-      ['with words there since, it waits, and a toast shows it', 'Second'],
-    ])('the timeline’s box is another from the press: %s', async (_, written) => {
+    /**
+     * What the timeline's box had, sent and then refused, with `written` in the one that took its
+     * place, on screen by then.
+     */
+    const refusedAfter = async (written: string) => {
       const { pulls } = inTimeline('First');
       let answer!: (outcome: SendOutcome) => void;
       answers['comments.send'] = () =>
@@ -2674,21 +2675,32 @@ describe('a box on a code block', () => {
       expect(next).not.toBe(pulls);
       expect(next.state).toMatchObject({ place: SECOND, text: '' });
       drawnInTimeline(next, composerOf('', noEvents()), () => undefined);
-      next.set({ text: written });
+      if (written !== '') {
+        next.set({ text: written });
+        next.saveSoon();
+      }
       await vi.waitFor(() => expect(answer).toBeDefined());
       said.timeline = true;
       answer({ kind: 'refused', refusal: { kind: 'github', message: 'Validation failed' } });
       await sent;
-      if (written === '') {
-        expect(notice()).toBeUndefined();
-        expect(hasBox(VIEW, SECOND)).toBe(false);
-      } else {
-        expect(timelineBoxes.get(VIEW).own).toBe(next);
-        expect(notice()).toMatchObject({ action: { label: 'Show comment' } });
-        notice()!.action!.onClick();
-      }
-      expect(timelineBoxes.get(VIEW).own).toBe(pulls);
       expect(pulls.state).toMatchObject({ text: 'First', refusal: { kind: 'github' } });
+      return { pulls, next };
+    };
+
+    test('the timeline’s box is another from the press, and has the text back if it doesn’t go', async () => {
+      const before = notice();
+      const { pulls } = await refusedAfter('');
+      expect(timelineBoxes.get(VIEW).own).toBe(pulls);
+      expect(hasBox(VIEW, SECOND)).toBe(false);
+      expect(notice()).toBe(before);
+    });
+
+    test('with another written there since, the one that didn’t go waits, and a toast shows it', async () => {
+      const { pulls, next } = await refusedAfter('Second');
+      expect(timelineBoxes.get(VIEW).own).toBe(next);
+      expect(notice()).toMatchObject({ action: { label: 'Show comment' } });
+      notice()!.action!.onClick();
+      expect(timelineBoxes.get(VIEW).own).toBe(pulls);
     });
   });
 
@@ -3487,6 +3499,107 @@ describe('sending', () => {
     expect(asked('comments.send')).toEqual([
       { id: VIEW, place: onLines(null, 5), text: 'Ship it.', how: 'review' },
     ]);
+  });
+
+  describe('while a file uploads', () => {
+    /** A box sent, `how`, with a file still on its way into it. */
+    const sentUploading = async () => {
+      const made = await uploading();
+      made.box.set({ focused: true });
+      let answer!: (outcome: SendOutcome) => void;
+      answers['comments.send'] = () => new Promise<SendOutcome>((done) => (answer = done));
+      const sent = send(made.box, 'review');
+      return { ...made, sent, answer: (outcome: SendOutcome) => answer(outcome) };
+    };
+
+    test('it’s the comment it is from the press, and goes once the file is in, with it', async () => {
+      const { drawn, box, draft, sent, uploaded, answer } = await sentUploading();
+      expect(drawn[0]!.composer.closed).toBe('close');
+      expect(outbox.get(VIEW)).toMatchObject([
+        { send: box.send, text: draft, state: 'uploading', pending: true },
+      ]);
+      expect(asked('comments.send')).toEqual([]);
+      expect(saved().at(-1)).toEqual(['rozed-bot', draft]);
+      const named = box.send;
+      uploaded();
+      await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(1));
+      expect(asked('comments.send')[0]).toMatchObject({ text: `${SHOT}\nShip it?` });
+      // It's the same comment, its file in it.
+      expect(outbox.get(VIEW)).toMatchObject([
+        { send: named, text: `${SHOT}\nShip it?`, state: 'sending' },
+      ]);
+      answer(TAKEN);
+      await sent;
+      expect(draftsIn(VIEW)).toBe(0);
+    });
+
+    test('where the file fails, nothing goes, and its box is back with its text, saying so', async () => {
+      const { drawn, box, sent, end } = await sentUploading();
+      end({ kind: 'failed', message: 'HTTP 500' });
+      await sent;
+      expect(asked('comments.send')).toEqual([]);
+      expect(outbox.get(VIEW)).toEqual([]);
+      expect(drawn.at(-1)!.composer).toMatchObject({ text: 'Ship it?' });
+      expect(notesOf(box.state)).toMatchObject([
+        { title: 'Couldn’t send the comment', text: 'A file didn’t attach.' },
+      ]);
+      expect(box.state).toMatchObject({ busy: false, uploading: false });
+    });
+
+    test('gone offline by the time the file is in, nothing goes, and its box says so', async () => {
+      const { box, sent, uploaded } = await sentUploading();
+      const pull = said.pull as object;
+      onTestFinished(() => {
+        said.pull = pull;
+      });
+      said.pull = {
+        ...pull,
+        connection: { kind: 'offline', retryAt: null, cause: { kind: 'offline' }, error: '' },
+      };
+      uploaded();
+      await sent;
+      expect(asked('comments.send')).toEqual([]);
+      expect(box.state).toMatchObject({ text: `${SHOT}\nShip it?`, uploading: false });
+      expect(notesOf(box.state)).toMatchObject([{ text: 'Offline.' }]);
+    });
+
+    test('its Edit takes it back into its box, and it goes only when it’s sent again', async () => {
+      const { drawn, box, draft, sent, uploaded, answer } = await sentUploading();
+      const id = sentId(box.send!);
+      expect(waitsForFile(VIEW, id)).toBe(true);
+      expect(takeBack(VIEW, id)).toBe(true);
+      await sent;
+      expect(outbox.get(VIEW)).toEqual([]);
+      const again = drawn.at(-1)!;
+      expect(again).toMatchObject({ composer: { text: draft }, options: { focus: true } });
+      expect(boxIn(again)).toBe(box);
+      uploaded();
+      await vi.waitFor(() => expect(box.state.text).toBe(`${SHOT}\nShip it?`));
+      expect(asked('comments.send')).toEqual([]);
+      expect(takeBack(VIEW, id)).toBe(false);
+      const next = send(box, 'review');
+      await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(1));
+      answer(TAKEN);
+      await next;
+    });
+
+    test('its tab closes at once, and it stays a draft, which a toast says', async () => {
+      const { draft, sent, uploaded } = await sentUploading();
+      expect(leavingFrom(VIEW)).toBeUndefined();
+      close();
+      await vi.waitFor(() =>
+        expect(notice()).toMatchObject({
+          title: 'Couldn’t send the comment on #94',
+          body: 'Its tab closed first.',
+          action: { label: 'Open draft' },
+        }),
+      );
+      expect(saved().at(-1)).toEqual(['rozed-bot', draft]);
+      uploaded();
+      await sent;
+      expect(asked('comments.send')).toEqual([]);
+      await vi.waitFor(() => expect(saved().at(-1)).toEqual(['rozed-bot', `${SHOT}\nShip it?`]));
+    });
   });
 
   test('one whose typing paused has its tree by then, and goes at the press', async () => {

@@ -13,6 +13,7 @@ import {
   focusCommentBox,
   onCommentWritten,
   readSentBefore,
+  takeBack,
 } from '../../comments/window/shared.ts';
 import { middle, showingMiddle, type PullTab } from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
@@ -71,6 +72,11 @@ function yourCommentIn(tab: PullTab, row: Row, change: 'edit' | 'delete') {
   return changeTarget(row, stillHidden(tab.id, row), loginOf(tab.id), change);
 }
 
+/** Whether `row` is a comment of yours, or has an edit, that goes once a file in it has uploaded. */
+function awaitsFile(row: Row): boolean {
+  return (row.kind === 'sent' || row.kind === 'comment') && row.going?.uploading === true;
+}
+
 /** Why `change` can't be made to `row` of tab `tab`'s timeline: nothing when it can. */
 function whyNot(tab: PullTab, row: Row, change: 'edit' | 'delete'): string | undefined {
   const comment = yourCommentIn(tab, row, change);
@@ -113,8 +119,10 @@ export default {
       enabled: timelineShown,
     },
     editComment: onRow(
-      (row, { tab }) => whyNot(tab, row, 'edit'),
+      (row, { tab }) => (awaitsFile(row) ? undefined : whyNot(tab, row, 'edit')),
       async (row, { tab }) => {
+        // Nothing of it has gone yet: it's back in its box.
+        if (takeBack(tab.id, row.kind === 'comment' ? row.id : row.key)) return;
         const comment = yourCommentIn(tab, row, 'edit');
         if (typeof comment !== 'string') await editPullComment(tab, comment);
       },

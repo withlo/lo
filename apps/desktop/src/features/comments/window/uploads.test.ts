@@ -17,6 +17,7 @@ import {
   cancelUpload,
   checkUploads,
   endUploads,
+  filesIn,
   imageAddress,
   inPlaceOf,
   insertUpload,
@@ -457,6 +458,28 @@ describe('a placeholder whose upload isn’t under way', () => {
     await settle();
     expect(box.text()).toBe(`Old: ![retry-storm](${ASSET})`);
     expect(running(box)).toBe(false);
+  });
+
+  test('files on their way are waited for: each in the text, or not, as where one failed', async () => {
+    const none = boxWith();
+    expect(await filesIn(none)).toBe(true);
+    const both = boxWith();
+    attachFiles(both, [png('a.png'), png('b.png')]);
+    let all: boolean | undefined;
+    void filesIn(both).then((into) => (all = into));
+    await settle();
+    asked.answers[0]!({ kind: 'uploaded', markdown: '![a](a)', viaGh: false });
+    await settle();
+    expect(all).toBeUndefined();
+    asked.answers[1]!({ kind: 'uploaded', markdown: '![b](b)', viaGh: false });
+    await settle();
+    expect(all).toBe(true);
+
+    attachFiles(both, [png('c.png')]);
+    const failed = filesIn(both);
+    await settle();
+    asked.answers[2]!({ kind: 'failed', message: 'HTTP 500' });
+    expect(await failed).toBe(false);
   });
 
   test('a video goes in a paragraph of its own, which GitHub plays one in, whatever it’s beside', async () => {

@@ -16,6 +16,7 @@ function box(changes: Partial<BoxSend> = {}): BoxSend {
     place: ON_PULL,
     text: 'Ship it.',
     held: true,
+    uploading: false,
     landing: false,
     sending: 'sending',
     send: 1,

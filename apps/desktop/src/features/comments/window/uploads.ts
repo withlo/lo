@@ -7,8 +7,8 @@
 // or cancelled, it goes. The box lists each file meanwhile, warns that uploads stay reachable, and
 // says what Lo took out of each, or that it couldn't, and why it didn't attach one. Each
 // placeholder's address holds a token made for its upload alone, so only one Lo wrote is taken for
-// a placeholder: its comment isn't sent while one uploads, nor while its text holds a placeholder
-// whose upload isn't under way, as after Lo restarts; it says which, and the reader takes it out.
+// a placeholder: its comment, sent while one uploads, goes once they're all in it, and never with a
+// placeholder whose upload isn't under way, as after Lo restarts, which is taken out.
 // Main says once a view whether its account can write to the repository, which uploads need,
 // without holding up anything else. Where it can't, or GitHub takes no uploads with Lo's sign-in
 // and gh has none, "Attach" is off in the view's boxes, nothing dropped goes in, and an image's
@@ -37,9 +37,6 @@ export const FILES_AT_ONCE = 10;
 
 /** What the box says while files are in it. */
 export const WARNING = 'Attached files stay on GitHub if the comment is deleted.';
-
-/** Why a box's comment isn't sent while a file uploads. */
-export const UPLOADING = 'A file is still uploading';
 
 /**
  * What came of saving a box's text: main has it; it couldn't, and is asked again; or it refused it
@@ -277,9 +274,21 @@ export function uploadsHold(box: Attachable): UploadsHold | undefined {
   return (attachings.get(box)?.running.length ?? 0) > 0 ? { kind: 'running' } : undefined;
 }
 
-/** What a box says of `hold`, why it isn't sent: `uploading` while a file is on its way in. */
-export function holdText(hold: UploadsHold | undefined, uploading: string): string | undefined {
-  return hold === undefined ? undefined : uploading;
+/**
+ * Settles once none of `box`'s files is on its way in, with whether each that was is in its text:
+ * not where one was refused, failed or was given up, or another box has them now.
+ */
+export function filesIn(box: Attachable): Promise<boolean> {
+  const attaching = attachings.get(box);
+  const files = attaching?.running ?? [];
+  if (!attaching || files.length === 0) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const stop = attaching.subscribe(() => {
+      if (attaching.running.length > 0) return;
+      stop();
+      resolve(files.every((file) => file.stage === 'uploaded' && !file.unplaced));
+    });
+  });
 }
 
 /** Whether `text` holds a file's placeholder, whole or partly edited. */

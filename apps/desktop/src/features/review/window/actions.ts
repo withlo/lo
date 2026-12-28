@@ -28,6 +28,7 @@ import {
   endUploads,
   leaveUploads,
   leavingFrom,
+  reviewUploading,
   type Saved,
   takeUploads,
   threadsOf,
@@ -526,7 +527,8 @@ export function whyNot(now = Date.now()): string | undefined {
   if (can !== true) return can;
   const away = offline(dialog.view);
   if (away !== undefined) return away;
-  if (uploadsHold(summaryBox(dialog.view))) return UPLOADING;
+  // A comment that waits for one goes with the review.
+  if (uploadsHold(summaryBox(dialog.view)) || reviewUploading(dialog.view)) return UPLOADING;
   const until = pausedUntil(kepts.get(dialog.view)?.pausedUntil, now);
   return until === undefined ? undefined : pausedReason(until);
 }

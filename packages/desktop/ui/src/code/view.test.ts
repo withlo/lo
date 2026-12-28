@@ -1393,17 +1393,16 @@ describe('threads', () => {
     expect(card.style.height).toBe('120px');
   });
 
-  test('what comes under a comment box’s line, open or closed after it was sent, comes at once', () => {
+  test('what comes under a comment box’s line once it’s closed, as its comment is sent, comes at once', () => {
     const shown = open();
     const { render } = plain();
     const first = shown.compose(at('a', 'new', 4), 'Mine', composerEvents());
     // New line 22 says `added two`.
     onScreen(['line 4', 'line 6', 'added two']);
-    // As the reader sends it, the box open.
+    first.close();
     shown.setThreads([thread('mine', at('a', 'new', 4))], render);
     expect(drawnThreads()).toEqual(['mine']);
-    first.close();
-    // Closed as after it was sent, and then what they sent comes.
+    // On another line, with one there already.
     shown.compose(at('a', 'new', 22), 'Another', composerEvents()).close();
     const mine = thread('mine', at('a', 'new', 4));
     shown.setThreads([mine, thread('sent', at('a', 'new', 22))], render);
@@ -1428,7 +1427,7 @@ describe('threads', () => {
     expect(drawnThreads()).toEqual(['mine', 'sent']);
   });
 
-  test('a reply under a box on a thread on screen grows in full, at once', async () => {
+  test('a reply sent from a box on a thread on screen grows it in full, at once', async () => {
     const sizes = observers();
     const shown = open();
     const { render } = plain();
@@ -1438,8 +1437,8 @@ describe('threads', () => {
     const content = card.querySelector('.lo-diffthread__host')!;
     sizes.resize(content, 40);
     const box = shown.compose({ thread: 'one' }, 'A reply', composerEvents());
-    shown.setThreads([thread('one', at('a', 'new', 4), true, 2)], render);
     box.close();
+    shown.setThreads([thread('one', at('a', 'new', 4), true, 2)], render);
     sizes.resize(content, 90);
     await nextFrame();
     expect(card.style.height).toBe('90px');

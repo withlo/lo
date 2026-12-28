@@ -27,10 +27,10 @@ export interface OnPull {
   /** The text sent. */
   readonly text: string;
   /**
-   * How it stands: on its way, GitHub's answer still to come (`sending`), looked for after its
-   * answer was lost (`checking`), or taken (`sent`).
+   * How it stands: waiting for a file in it to upload (`uploading`), on its way, GitHub's answer
+   * still to come (`sending`), looked for after its answer was lost (`checking`), or taken (`sent`).
    */
-  readonly state: 'sending' | 'checking' | 'sent';
+  readonly state: 'uploading' | 'sending' | 'checking' | 'sent';
   /** When it was sent, by this computer's clock. */
   readonly wentAt: number;
   /** When GitHub took it, by the window's clock. */
@@ -96,6 +96,8 @@ export interface BoxSend {
   readonly text: string;
   /** Its text is held as it's sent, looked for or waits for its card. */
   readonly held: boolean;
+  /** Held, it waits for a file in it to upload. */
+  readonly uploading: boolean;
   /** GitHub took it. */
   readonly landing: boolean;
   readonly sending: Sending | null;
@@ -111,6 +113,18 @@ export interface BoxSend {
   readonly copy: string | undefined;
   /** When GitHub answered its edit, by GitHub's clock. */
   readonly editedAt: number | undefined;
+}
+
+/**
+ * How a comment on its way stands: a file in it still uploads, GitHub's answer is still to come, or
+ * that was lost, and it's looked for.
+ */
+export function standing({
+  uploading,
+  sending,
+}: Pick<BoxSend, 'uploading' | 'sending'>): 'uploading' | 'sending' | 'checking' {
+  if (uploading) return 'uploading';
+  return sending === 'checking' ? 'checking' : 'sending';
 }
 
 /**
@@ -155,7 +169,7 @@ export function noted(before: readonly OnPull[], box: BoxSend, now: number): rea
           key: box.key,
           comment,
           text: box.text,
-          state: box.sending === 'checking' ? 'checking' : 'sending',
+          state: standing(box),
           at: undefined,
           send,
           wentAt,

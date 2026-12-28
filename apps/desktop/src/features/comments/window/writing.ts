@@ -317,7 +317,11 @@ export const CHECK_FIRST = 'Check again first';
  * can't be: `unchanged`, the revision doesn't change its file, so GitHub takes no comment there.
  */
 export type Refusal =
-  SendRefusal | ActRefusal | { readonly kind: 'unchanged' } | { readonly kind: 'elsewhere' };
+  | SendRefusal
+  | ActRefusal
+  | { readonly kind: 'unchanged' }
+  | { readonly kind: 'elsewhere' }
+  | { readonly kind: 'notAttached' };
 
 /** What was being done: a comment written, an edit saved, or a change to a thread. */
 export type Doing = 'comment' | 'edit' | 'resolve' | 'unresolve' | 'delete';
@@ -418,6 +422,9 @@ export function refusalNote(
     // The head says where it goes now, and why.
     case 'elsewhere':
       return note('Where it goes has changed.', undefined, COULDNT[doing]);
+    // Which file, and why, its own note says.
+    case 'notAttached':
+      return note('A file didn’t attach.', undefined, COULDNT[doing]);
     case 'paused':
       return note(
         `GitHub’s rate limit resets at ${clock(refusal.until)}.`,
@@ -522,7 +529,11 @@ export function notesOf(
 }
 
 /** What a sent comment's card says while GitHub hasn't answered for it: an edit's, `edit`. */
-export function sentLabel(sending: Sending | null, edit: boolean): string {
+export function sentLabel(
+  { sending, uploading }: { readonly sending: Sending | null; readonly uploading: boolean },
+  edit: boolean,
+): string {
+  if (uploading) return 'Uploading…';
   if (sending === 'checking') return 'Checking…';
   return edit ? 'Saving…' : 'Sending…';
 }

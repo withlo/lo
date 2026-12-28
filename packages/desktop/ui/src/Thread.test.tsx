@@ -179,6 +179,9 @@ describe('Thread', () => {
     act(() => void vi.advanceTimersByTime(LOADING_DELAY_MS));
     expect(time()?.querySelector('.spinner')).not.toBeNull();
     expect(time()?.querySelector('.sr-only')?.textContent).toBe('Sending…');
+    // It waits for a file, which it says.
+    rerender(host, withMine({ id: 'sent:1', going: { since: 0, uploading: true } }));
+    expect(time()?.textContent).toBe('Uploading…');
     // Its answer lost, it says what Lo does about it.
     rerender(host, withMine({ id: 'sent:1', going: { since: Date.now(), checking: true } }));
     expect(time()?.textContent).toBe('Checking…');

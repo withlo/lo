@@ -36,10 +36,10 @@ export interface Going {
   /** Whether it goes in the reader's pending review. */
   readonly pending: boolean;
   /**
-   * How it stands: on its way, GitHub's answer still to come (`sending`), looked for after its
-   * answer was lost (`checking`), or taken (`sent`).
+   * How it stands: waiting for a file in it to upload (`uploading`), on its way, GitHub's answer
+   * still to come (`sending`), looked for after its answer was lost (`checking`), or taken (`sent`).
    */
-  readonly state: 'sending' | 'checking' | 'sent';
+  readonly state: 'uploading' | 'sending' | 'checking' | 'sent';
   /** When it was sent, by this computer's clock. */
   readonly at: number;
   /** Main's threads hold GitHub's own, or the edit, which shows from then on, whatever becomes of it. */

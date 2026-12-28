@@ -135,7 +135,12 @@ export function sentRows(
 /** How `sent` stands on its way, in its card's time's place: nothing once GitHub took it. */
 function goingOf({ state, wentAt, comment }: OnPull): CommentGoing | undefined {
   if (state === 'sent') return undefined;
-  return { since: wentAt, checking: state === 'checking', edit: comment !== undefined };
+  return {
+    since: wentAt,
+    uploading: state === 'uploading',
+    checking: state === 'checking',
+    edit: comment !== undefined,
+  };
 }
 
 /** A comment's text to compare, as GitHub gives it back: Unix line ends, trimmed. */

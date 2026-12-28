@@ -18,7 +18,15 @@ import {
   useUploads as uploadsOf,
 } from './Attached.tsx';
 import type { BoxUploads } from './Attached.tsx';
-import { aheadOfRows, boxFocused, boxOpen, leavingFrom as leaving, takeOffer } from './boxes.ts';
+import {
+  aheadOfRows,
+  boxFocused,
+  boxOpen,
+  leavingFrom as leaving,
+  reviewAwaitsFile,
+  takeBack as takeBackBox,
+  takeOffer,
+} from './boxes.ts';
 import { boxKeys as keysOf, type BoxKey } from './boxkeys.ts';
 import {
   editOnPull,
@@ -270,6 +278,19 @@ export function whyNotChange(
   change: 'edit' | 'delete',
 ): string | undefined {
   return pullChangeRefusal(comment, login, change);
+}
+
+/**
+ * Takes back your comment `id`, as view `view`'s timeline draws it, or your edit of it, that waits
+ * for a file to upload: nothing of it has gone, and its box is open again. Says whether there was one.
+ */
+export function takeBack(view: string, id: string): boolean {
+  return takeBackBox(view, id);
+}
+
+/** Whether a comment sent into view `view`'s pending review waits for a file in it to upload. */
+export function reviewUploading(view: string): boolean {
+  return reviewAwaitsFile(view);
 }
 
 /** Opens a box with your comment's text, in its card, to edit it, as `i` does. */

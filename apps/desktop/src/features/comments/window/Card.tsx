@@ -290,7 +290,8 @@ function goingAs({ id, sent }: ThreadCommentRow, going: readonly Going[]): Threa
   const edit = !isGoing(id);
   const found = edit ? savingOf(going, id) : going.find((each) => each.send === sent);
   if (!found || found.state === 'sent') return undefined;
-  return { since: found.at, checking: found.state === 'checking', edit };
+  const { at, state } = found;
+  return { since: at, uploading: state === 'uploading', checking: state === 'checking', edit };
 }
 
 /**

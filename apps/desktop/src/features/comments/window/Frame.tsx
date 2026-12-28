@@ -35,12 +35,13 @@ import {
   pullIn,
   replacedOf,
   send,
+  sendingNow,
   takenDown,
 } from './boxes.ts';
 import { boxKeys } from './boxkeys.ts';
 import { Preview as Rendering } from './Preview.tsx';
 import { Dropzone, UploadRows, useUploads } from './Attached.tsx';
-import { holdText, takeAddresses, UPLOADING } from './uploads.ts';
+import { takeAddresses } from './uploads.ts';
 import { held } from './threads.ts';
 import {
   BLANK,
@@ -231,7 +232,7 @@ function Foot({ box }: { box: Box }): ReactNode {
   const state = useBox(box);
   const uploads = useUploads(box, boxKeys('attach'), state.text);
   const pending = usePending(box.view);
-  const why = useWhyNot(box) ?? holdText(uploads.hold, UPLOADING);
+  const why = useWhyNot(box);
   const foot = { ...footOf(box, state, why, pending), attach: uploads.attach };
   return <CommentBoxFootBar id={box.id} foot={foot} focused={state.focused} />;
 }

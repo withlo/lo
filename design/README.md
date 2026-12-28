@@ -1158,7 +1158,9 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   while the card or box says it. Nothing is sent again from the toast.
 - **Attached files.** A file goes in at the cursor as a placeholder while it uploads. If the upload
   fails or is refused, Lo takes the placeholder out itself and the file's row says what happened. A
-  comment isn't sent while a placeholder is in its text. What Lo changes in the text itself, as a
+  comment sent meanwhile is its card from the press, as any is, saying "Uploading…" where its time
+  will be, and goes once its files are in. Where one didn't attach, its box is open again, saying
+  so. Until it goes, its Edit takes it back into its box. What Lo changes in the text itself, as a
   link taking its placeholder's place, is no step of the box's undo (`Composer.replace` with
   `record` false): undo goes on past it to what the reader typed.
 - **A line reference is data.** What a comment is on is held as its side, lines and revision
