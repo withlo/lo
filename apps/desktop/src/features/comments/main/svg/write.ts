@@ -344,7 +344,7 @@ class Writer {
     const sizes = [width, height].map((length, at) =>
       length === undefined ? '' : ` ${SIZE[at]}="${length.text}"`,
     );
-    return `${sizes.join('')} viewBox="${x} ${y} ${wide} ${tall}"`;
+    return `${sizes.join('')} viewBox="${x} 0 ${wide} ${tall}"`;
   }
 
   /** What `node` says of itself, all of which Lo knows. */
@@ -524,7 +524,7 @@ class Writer {
         if (rx < 0 || ry < 0) throw says('rx');
         const bounds = this.#box(own);
         const length = 2 * (bounds.right - bounds.left + bounds.bottom - bounds.top);
-        const text = this.#lengths(own, [...PLACE, ...SIZE, 'rx', 'ry']);
+        const text = this.#lengths(own, [...PLACE, ...SIZE, 'ry']);
         return { text, numbers: rx + ry > 0 ? 32 : 8, pieces: 4, bounds, length };
       }
       default:
@@ -619,7 +619,7 @@ class Writer {
     };
     const written = own.get('href') ?? own.get('xlink:href') ?? '';
     const address = this.#drawing.image(written, this.#placed ? undefined : placed);
-    return `${this.#lengths(own, [...PLACE, ...SIZE])} href="${address}"`;
+    return `${this.#lengths(own, ['x', ...SIZE])} href="${address}"`;
   }
 
   /**
@@ -666,7 +666,7 @@ class Writer {
         inside += this.#words(child, inner, pen);
       } else if (!NOTES.has(child.name)) throw unknown(child.name);
     }
-    return tag(node.name, text + place, inside);
+    return tag(node.name, text + place.replace(/ textLength="[^"]*"/, ''), inside);
   }
 
   /** Counts `words` by how much of the picture their letters cover, and how many there are. */
@@ -721,7 +721,7 @@ class Writer {
       const moved =
         transform === undefined ? undefined : transformIn(transform, this.#drawing.steps);
       if (transform !== undefined && !moved) throw says('gradientTransform');
-      if (moved) text += ` gradientTransform="${moved.text}"`;
+      if (moved) text += ' ';
       const stops = this.#parts(node).map((stop) => this.#stop(stop));
       if (stops.length === 0) throw says('stop');
       return tag('linearGradient', ` id="${id}"${text}`, stops.join(''));

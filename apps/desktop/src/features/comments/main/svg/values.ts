@@ -211,7 +211,7 @@ export function transformIn(
     const given = numbersIn(inside?.slice(0, -1) ?? '', steps, 6);
     const transform = Object.hasOwn(TRANSFORMS, name) ? TRANSFORMS[name] : undefined;
     if (!given || !transform?.takes.includes(given.length) || read.length === 16) return undefined;
-    read.push(`${name}(${given.join(' ')})`);
+    read.push(`${name}(${given.slice(0, name === 'rotate' ? 1 : 6).join(' ')})`);
     matrix = after(matrix, transform.does(given));
   }
   return { text: read.join(''), matrix };
@@ -368,7 +368,7 @@ export function pathIn(written: string, steps: Steps): Outline | undefined {
       const isFlag = general === 'A' && (read.length === 3 || read.length === 4);
       const number = scan.number(isFlag ? FLAG : NUMBER);
       if (number === undefined) return undefined;
-      read.push(number);
+      read.push(isFlag ? 0 : number);
     }
     text += `${command}${read.join(' ')}`;
     count += takes + 1;

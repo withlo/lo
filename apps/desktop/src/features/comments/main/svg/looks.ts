@@ -76,7 +76,7 @@ export const LOOKS: Readonly<
     const shows = shareIn(written);
     return shows === undefined ? undefined : { text: String(shows), around: { shows } };
   },
-  'fill-rule': word(['nonzero', 'evenodd']),
+  'fill-rule': word(['nonzero'], ['evenodd']),
   filter: word([], ['none']),
   'font-family': (written) => {
     const fonts = familiesIn(written)?.join(', ');
@@ -94,11 +94,11 @@ export const LOOKS: Readonly<
   'letter-spacing': (written, isStyle) => {
     if (written.trim() === 'normal') return { text: 'normal', around: { spacing: 0 } };
     const spacing = sizeIn(written, isStyle);
-    return spacing === undefined ? undefined : { text: String(spacing), around: { spacing } };
+    return spacing === undefined ? undefined : { around: { spacing } };
   },
   overflow: word([], ['visible', 'hidden']),
   'shape-rendering': word(['auto', 'crispEdges', 'geometricPrecision', 'optimizeSpeed']),
-  'text-anchor': word(['start', 'middle', 'end']),
+  'text-anchor': word(['start', 'middle'], ['end']),
   'text-rendering': word(['auto', 'geometricPrecision', 'optimizeLegibility', 'optimizeSpeed']),
   visibility: word([], ['visible']),
 };
@@ -116,7 +116,7 @@ export const LINES: Readonly<
     return { text: color, line: { isDrawn: color !== 'none' } };
   },
   'stroke-dasharray': word([], ['none']),
-  'stroke-linecap': word(['butt', 'round', 'square']),
+  'stroke-linecap': word(['butt', 'round'], ['square']),
   'stroke-linejoin': word(['miter', 'round', 'bevel']),
   'stroke-miterlimit'(written) {
     const { pixels: miter = 0 } = lengthIn(written) ?? {};
