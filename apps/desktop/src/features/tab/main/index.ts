@@ -308,6 +308,7 @@ export default defineFeature(contract, {
             list.remember(id, { login, repository });
           }
         },
+        forgetAccount: (login) => list.forgetAccount(login),
       },
       starts: new Starts(context.database),
       log,

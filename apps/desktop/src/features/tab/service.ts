@@ -201,10 +201,11 @@ export interface TabService {
    */
   clone(id: string): Promise<Repo> | undefined;
   /**
-   * Says a view's diff is drawn at `head`. If that's the head on screen, it stays there from now
-   * on, until the reader loads a newer one: a head taken from what Lo saved, which GitHub's first
-   * answer would otherwise replace, is no longer replaced, and a newer head from GitHub is offered
-   * as a newer push instead, so the diff never moves under the reader.
+   * Says a view's diff is drawn at `head`: the head on screen, or an earlier revision, which what's
+   * compared ends at. The head on screen stays there from now on, until the reader loads a newer
+   * one: a head taken from what Lo saved, which GitHub's first answer would otherwise replace, is no
+   * longer replaced, and a newer head from GitHub is offered as a newer push instead, so the diff
+   * never moves under the reader.
    */
   drawn(id: string, head: string): void;
   /**

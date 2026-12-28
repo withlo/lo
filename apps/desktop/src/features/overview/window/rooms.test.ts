@@ -1,11 +1,11 @@
 // The room a code block keeps for its code, as high as that was when it was last drawn: its own, at
-// the commit and the width it was drawn at, and no more of them than are worth keeping.
+// the commit and the width it was drawn at, and across restarts, only those near the reader.
 
 import { describe, expect, it } from 'vitest';
 
 import type { CodeRange } from '@lo/artifact';
 
-import { keepRoom, roomOf } from './rooms.ts';
+import { keepRoom, nearestTo, roomOf } from './rooms.ts';
 
 const COMMIT = 'a'.repeat(40);
 
@@ -16,8 +16,8 @@ function target(start: number, path = 'src/backoff.ts'): CodeRange {
 
 describe('the room of an overview’s code block', () => {
   it('is its code’s, at the width it was drawn at', () => {
-    keepRoom('t1', COMMIT, target(1), { width: 640, height: 200 });
-    keepRoom('t1', COMMIT, target(9), { width: 640, height: 120 });
+    keepRoom('t1', COMMIT, target(1), { at: 1, width: 640, height: 200 });
+    keepRoom('t1', COMMIT, target(9), { at: 2, width: 640, height: 120 });
     expect(roomOf('t1', COMMIT, target(1), 640)).toBe(200);
     expect(roomOf('t1', COMMIT, target(9), 640.4)).toBe(120);
     // Another block, width, commit or tab has none.
@@ -27,14 +27,31 @@ describe('the room of an overview’s code block', () => {
     expect(roomOf('t2', COMMIT, target(1), 640)).toBeUndefined();
   });
 
-  it('goes with the rest as the width changes, and with those drawn longest ago past 40', () => {
-    keepRoom('t3', COMMIT, target(1), { width: 640, height: 200 });
-    keepRoom('t3', COMMIT, target(1), { width: 600, height: 220 });
+  it('goes with the rest as the width changes', () => {
+    keepRoom('t3', COMMIT, target(1), { at: 1, width: 640, height: 200 });
+    keepRoom('t3', COMMIT, target(9), { at: 2, width: 600, height: 220 });
     expect(roomOf('t3', COMMIT, target(1), 640)).toBeUndefined();
-    for (let line = 2; line <= 41; line++) {
-      keepRoom('t3', COMMIT, target(line, `src/${line}.ts`), { width: 600, height: line });
-    }
-    expect(roomOf('t3', COMMIT, target(1), 600)).toBeUndefined();
-    expect(roomOf('t3', COMMIT, target(2, 'src/2.ts'), 600)).toBe(2);
+    expect(roomOf('t3', COMMIT, target(9), 600)).toBe(220);
+  });
+
+  it('is kept across restarts for the 40 blocks nearest the reader’s place, whichever drew last', () => {
+    const numbers = Array.from({ length: 100 }, (_, index) => index);
+    const kept = {
+      commit: COMMIT,
+      width: 640,
+      blocks: Object.fromEntries(numbers.map((at) => [`L${at}`, { at, height: 100 + at }])),
+    };
+    const near = (block: number) =>
+      Object.values(nearestTo(kept, block).blocks)
+        .map(({ at }) => at)
+        .toSorted((a, b) => a - b);
+    expect(near(0)).toEqual(numbers.slice(0, 40));
+    expect(near(99)).toEqual(numbers.slice(60));
+    const middle = near(50);
+    expect(middle).toHaveLength(40);
+    expect(middle).toEqual(expect.arrayContaining(numbers.slice(31, 70)));
+    expect(nearestTo({ ...kept, blocks: { L7: { at: 7, height: 9 } } }, 90).blocks).toEqual({
+      L7: { at: 7, height: 9 },
+    });
   });
 });

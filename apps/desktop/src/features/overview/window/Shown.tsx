@@ -66,6 +66,7 @@ import { useDefinitions, useNow } from './hooks.ts';
 import { openings } from './opening.ts';
 import { OutOfDateBanner } from './OutOfDate.tsx';
 import { useKeptPlace } from './place.ts';
+import { followPlace } from './rooms.ts';
 import { glossaryBlock, repoOf, useFolds } from './sections.ts';
 import { AuthorPicture, WhoWrote } from './Author.tsx';
 import { authorOf, copyLabel, linesOf, shortId } from './says.ts';
@@ -491,6 +492,7 @@ export function Shown({
   if (!seen && !drawing && onScreen) setSeen(true);
   // Before what's on its first screen is looked at, since that's where it opens.
   useKeptPlace(tab.id, commit.id, box, seen);
+  useEffect(() => followPlace(tab.id), [tab.id]);
   const copy = useRef<(() => void) | undefined>(undefined);
   const coming = result.code.kind === 'waiting';
   useLayoutEffect(() => {

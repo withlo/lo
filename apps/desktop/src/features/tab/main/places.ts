@@ -23,8 +23,8 @@ export interface TabPlaces {
   get(tab: string, layer: number, part: PlacePart): string | undefined;
   /** Keeps `place` as part `part` of the place in tab `tab`'s view of `layer`, or forgets it. */
   keep(tab: string, layer: number, part: PlacePart, place: string | undefined): void;
-  /** Forgets the places in every tab but `open`, by their ids: the others closed. */
-  only(open: ReadonlySet<string>): void;
+  /** Forgets the places in every tab but `tabs`, by their ids. */
+  only(tabs: ReadonlySet<string>): void;
 }
 
 /** The places `tab_places` holds, read now, with each written back as it's kept. */
@@ -85,9 +85,9 @@ export function createTabPlaces(database: Database): TabPlaces {
       take(tab, layer, part, place);
     },
 
-    only(open) {
+    only(tabs) {
       for (const tab of stored) {
-        if (open.has(tab)) continue;
+        if (tabs.has(tab)) continue;
         database.prepare('DELETE FROM tab_places WHERE tab = ?').run(tab);
         stored.delete(tab);
         kept.delete(tab);

@@ -182,8 +182,8 @@ export class RevisionsTab {
   #tipsVersion = 0;
   /** "Last seen here", as it was when the tab first showed. */
   #lastSeen: string | undefined;
-  /** The newest head the reader has seen in the tab, written as "last seen here" on leaving. */
-  #seenNewest: string | undefined;
+  /** The heads the reader has seen in the tab, the newer side of each diff drawn. */
+  readonly #drawn = new Set<string>();
   /** The head on screen when the tab was last updated. */
   #shownBefore: string | undefined;
   /** The head Lo had saved, if the tab opened at it, until GitHub's newest is on screen. */
@@ -195,6 +195,11 @@ export class RevisionsTab {
   #was: Compared | undefined;
   /** What's kept now: that, or what it compares since. */
   #kept: Compared | undefined;
+  /**
+   * Whether what's kept stays though it isn't compared: it came too late to be drawn first, so it's
+   * offered, or couldn't be compared this once.
+   */
+  #staysKept = false;
   /** Whether the reader has picked what to compare, which the default never replaces. */
   #picked = false;
   /** Whether the default comparison has been decided. */
@@ -390,6 +395,7 @@ export class RevisionsTab {
       }
     }
     this.#picked = true;
+    this.#staysKept = false;
     this.#release();
     this.#offered = undefined;
     this.#chosen = from === null && to === this.#info?.shown ? undefined : { from, to };
@@ -401,23 +407,39 @@ export class RevisionsTab {
 
   /** The diff was drawn with `head` as its newer side: the reader has seen it. */
   drawn(head: string): void {
-    if (this.#closed) return;
-    const seen = this.#seenNewest;
-    const revisions = this.#revisions;
-    if (seen === undefined || !revisions) {
-      this.#seenNewest = head;
-      return;
-    }
-    const was = revisions.position(seen);
-    const now = revisions.position(head);
-    if (was === undefined || (now !== undefined && now > was)) this.#seenNewest = head;
+    if (!this.#closed) this.#drawn.add(head);
   }
 
-  /** The reader left the pull request: the newest revision they saw here is "last seen here". */
+  /**
+   * The newest revision the reader has seen, now or before: "last seen here" once they leave, which
+   * never goes back to an older one. Nothing while no diff has been drawn.
+   */
+  #newestSeen(): string | undefined {
+    if (this.#drawn.size === 0) return undefined;
+    let seen = this.#lastSeen;
+    for (const head of this.#drawn) {
+      if (seen === undefined || this.#isNewer(head, seen)) seen = head;
+    }
+    return seen;
+  }
+
+  /**
+   * Whether `head` is known to be a newer revision than `other`: by the revisions read, and before
+   * they're read, or have both, only where GitHub says it's the newest.
+   */
+  #isNewer(head: string, other: string): boolean {
+    const info = this.#info;
+    if (info && saysNewest(info) && info.latest === head) return true;
+    const at = this.#revisions?.position(head);
+    const from = this.#revisions?.position(other);
+    return at !== undefined && from !== undefined && at > from;
+  }
+
+  /** The reader left the pull request: the newest revision they've seen is "last seen here". */
   left(): void {
     const login = this.#login;
     const pull = this.#pull;
-    const seen = this.#seenNewest;
+    const seen = this.#newestSeen();
     if (login === undefined || pull === undefined || seen === undefined) return;
     try {
       this.#options.marks.setLastSeen(login, pull, seen, this.#now());
@@ -589,7 +611,7 @@ export class RevisionsTab {
     this.#assumed.clear();
     this.#tipsVersion += 1;
     this.#lastSeen = undefined;
-    this.#seenNewest = undefined;
+    this.#drawn.clear();
     this.#shownBefore = undefined;
     this.#openedAt = undefined;
     this.#started = false;
@@ -626,6 +648,7 @@ export class RevisionsTab {
     this.#lastSeen = this.#leftOff(pull, login);
     this.#was = this.#keptComparison();
     this.#kept = this.#was;
+    this.#staysKept = false;
     if (this.#hold(shown)) this.#options.changed();
     void this.#watch(pull, login);
   }
@@ -641,10 +664,14 @@ export class RevisionsTab {
     }
   }
 
-  /** Keeps what's compared for the next time Lo starts, once it's decided and nothing waits for it. */
+  /**
+   * Keeps what's compared for the next time Lo starts, once it's decided and nothing waits for it. One
+   * that's only offered, or that couldn't be compared this once, stays kept until the reader picks
+   * another.
+   */
   #keep(): void {
     if (!this.#defaulted || this.#holding) return;
-    const now = this.#chosen;
+    const now = this.#chosen ?? (this.#staysKept ? (this.#offered ?? this.#kept) : undefined);
     if (same(now, this.#kept)) return;
     this.#kept = now;
     try {
@@ -686,6 +713,7 @@ export class RevisionsTab {
     this.#openedAt = undefined;
     this.#defaulted = false;
     this.#offered = undefined;
+    this.#staysKept = false;
     this.#chosen = undefined;
     this.#preparing = undefined;
     this.#nothingNewSince = undefined;
@@ -704,12 +732,18 @@ export class RevisionsTab {
     if (!this.#holding) return;
     const chosen = this.#chosen;
     if (chosen && !this.#picked && !this.#ready) {
-      this.#offered = chosen;
+      this.#offer(chosen);
       this.#chosen = undefined;
       this.#preparing = undefined;
     }
     this.#release();
     this.#publish();
+  }
+
+  /** Offers `chosen`, which came too late to be drawn first. */
+  #offer(chosen: Compared): void {
+    this.#offered = chosen;
+    this.#staysKept = same(chosen, this.#kept);
   }
 
   /** Stops holding the diff back: what's on screen shows. */
@@ -1104,7 +1138,7 @@ export class RevisionsTab {
     if (this.#holding && this.#info?.local.kind !== 'noGit') {
       this.#chosen = between;
     } else {
-      this.#offered = between;
+      this.#offer(between);
       this.#release();
     }
   }
@@ -1457,6 +1491,9 @@ export class RevisionsTab {
     this.#options.log(
       `Lo couldn’t compare ${from} with ${this.#label(chosen.to)}: ${describe(error)}.`,
     );
+    // What may work the next time stays kept for it.
+    const passing = why.kind === 'local' || why.kind === 'notFetched' || why.kind === 'unknown';
+    if (passing && same(chosen, this.#kept)) this.#staysKept = true;
     if (same(this.#chosen, chosen)) this.#chosen = undefined;
     const hadReady = this.#ready !== undefined;
     this.#ready = undefined;

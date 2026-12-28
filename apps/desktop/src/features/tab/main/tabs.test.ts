@@ -904,6 +904,23 @@ describe('where the reader is in a pull request’s tab', () => {
     expect(tabsOn(on).tabs.whole().places).toBeUndefined();
   });
 
+  it('goes as its tab’s account is removed, and is kept again once it acts as another', () => {
+    const on = database();
+    const { tabs } = tabsOn(on);
+    const first = tabs.open(fd, { login: 'tess' });
+    const other = tabs.open(bat, { login: 'ravi' });
+    for (const id of [first, other]) tabs.keepPlace(id, 'diff', '1');
+    tabs.forgetAccount('Tess');
+    tabs.remember(first, { login: null });
+    // What its view was drawn at goes with it too, as the window says it last.
+    tabs.keepPlace(first, 'diff', '2');
+    expect(tabs.place(first, 'diff')).toBeUndefined();
+    expect(tabsOn(on).tabs.whole().places).toEqual({ [other]: { diff: '1' } });
+    tabs.remember(first, { login: 'ravi' });
+    tabs.keepPlace(first, 'diff', '3');
+    expect(tabs.place(first, 'diff')).toBe('3');
+  });
+
   it('is read back as carefully as any outside value', () => {
     const on = database();
     three(on);

@@ -156,9 +156,14 @@ export interface TabList {
   place(id: string, part: PlacePart): string | undefined;
   /**
    * Keeps `place` as part `part` of where the reader is in view `id`, or forgets it with nothing,
-   * until its tab closes. The window hears it with the next change of the tabs.
+   * until its tab closes, or its account is removed ({@link TabList.forgetAccount}).
    */
   keepPlace(id: string, part: PlacePart, place: string | undefined): void;
+  /**
+   * Account `login` was removed: forgets where the reader was in the pull requests' tabs that act as
+   * it, and keeps nothing more of one until it acts as an account again.
+   */
+  forgetAccount(login: string): void;
   /**
    * Every name the repository of tab `id`, or of the tab of view `id`, is known by among the open
    * tabs, and by `also`: as each was opened, and as GitHub last named it. None for a tab that isn't
@@ -229,12 +234,15 @@ export function createTabs(options: TabListOptions): TabList {
     return Object.keys(were).length === 0 ? now : { ...now, places: were };
   };
 
-  /** Forgets where the reader was in tabs that aren't open. */
+  /** The tabs whose account was removed, until they act as another. */
+  const orphans = new Set<string>();
+
+  /** Forgets where the reader was in tabs that aren't open, or whose account was removed. */
   const forgetPlaces = (): void => {
     try {
-      places.only(new Set(state.kept.map((tab) => tab.id)));
+      places.only(new Set(state.kept.map((tab) => tab.id).filter((id) => !orphans.has(id))));
     } catch (error) {
-      log(`Lo couldn't forget a closed tab's places: ${String(error)}`);
+      log(`Lo couldn't forget where the reader was in a tab: ${String(error)}`);
     }
   };
   forgetPlaces();
@@ -492,6 +500,7 @@ export function createTabs(options: TabListOptions): TabList {
       const found = viewOf(id);
       if (!found) return;
       const { index, tab } = found;
+      if (typeof login === 'string') orphans.delete(tab.id);
       const next: PullTab = {
         ...tab,
         login: login === undefined ? tab.login : (login ?? undefined),
@@ -508,7 +517,17 @@ export function createTabs(options: TabListOptions): TabList {
 
     keepPlace(id, part, place) {
       const found = viewOf(id);
-      if (found && !found.run) places.keep(found.tab.id, found.layer, part, place);
+      if (!found || found.run || orphans.has(found.tab.id)) return;
+      places.keep(found.tab.id, found.layer, part, place);
+    },
+
+    forgetAccount(login) {
+      for (const tab of state.kept) {
+        if (tab.kind === 'pull' && tab.login !== undefined && sameLogin(tab.login, login)) {
+          orphans.add(tab.id);
+        }
+      }
+      forgetPlaces();
     },
 
     names(id, also = []) {
@@ -545,6 +564,7 @@ export function createTabs(options: TabListOptions): TabList {
         if (tab.kind === 'settings' || !namesOf(tab).some(({ key }) => keys.has(key))) return tab;
         if (tab.login !== undefined && sameLogin(tab.login, login)) return tab;
         changes = true;
+        orphans.delete(tab.id);
         return { ...tab, login };
       });
       if (!changes) return;
