@@ -19,7 +19,7 @@ import { writeFileSync } from 'node:fs';
 
 import { COMMENTS_PULL, COMMENTS_RENAME_PULL, writeCommentsRemote } from '@lo/testing/git';
 import { serveReplay, type ReplayServer } from '@lo/testing/server';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 import type { DraftsView } from '../src/features/comments/contract.ts';
 import {
@@ -29,6 +29,7 @@ import {
   DIFF_FIRST,
   DIFF_FIRST_BETWEEN,
   expect,
+  FIND,
   frontOf,
   keepMenus,
   KEYCHAIN,
@@ -1180,6 +1181,99 @@ test.describe('a code block between lines', () => {
       await page.keyboard.press(`${cmd}+Alt+ArrowDown`);
       await expect(toast(page, 'No line below takes a comment')).toBeVisible();
       await expect.poll(() => draftLines(page, tab)).toEqual(['3–6']);
+    },
+  );
+});
+
+/**
+ * What the browser draws under text selected in the first of `within` that shows, in dark and in
+ * light: Lo's color for it, `lo`, nothing, `none`, or another color; and the color it gives that text,
+ * where it isn't its own. A code block keeps rows nobody sees, for room, ahead of its code's lines.
+ */
+function selectedIn(within: Locator): Promise<string[]> {
+  const shown = within.filter({ visible: true }).first();
+  return shown.evaluate((element) => {
+    const root = document.documentElement;
+    const theme = root.getAttribute('data-theme');
+    const probe = document.body.appendChild(document.createElement('i'));
+    probe.style.backgroundColor = 'var(--lo-code-selection)';
+    const seen = ['dark', 'light'].map((each) => {
+      root.setAttribute('data-theme', each);
+      const { backgroundColor: ground, color } = getComputedStyle(element, '::selection');
+      const lo = getComputedStyle(probe).backgroundColor;
+      const said = ground === lo ? 'lo' : ground === 'rgba(0, 0, 0, 0)' ? 'none' : ground;
+      return color === getComputedStyle(element).color ? said : `${said}, ${color}`;
+    });
+    probe.remove();
+    if (theme === null) root.removeAttribute('data-theme');
+    else root.setAttribute('data-theme', theme);
+    return seen;
+  });
+}
+
+test.describe('with an overview, a thread, and a comment box in each view', () => {
+  withTimeline.use({
+    settings: '{ "tab.open": "overview", "comments.threads": "between" }\n',
+  });
+
+  withTimeline(
+    'selected text has Lo’s color in every view and field, and in code and a comment box, which draw their own, none of the browser’s',
+    async ({ page }) => {
+      test.setTimeout(60_000);
+      await open(page, STACK.b);
+      const overview = page.locator('[data-lo-middle-view="overview.view"]');
+      const block = codeBlock(page, 'src/cost.ts');
+      await expect(block.locator('[data-lo-code="drawn"]')).toBeAttached({ timeout: 30_000 });
+      // Words, a link in them and a file's path have a color each, and keep it.
+      const prose = overview.locator('.lo-prose p');
+      const three = [prose, prose.locator('a'), block.locator('.lo-codeblock__path')];
+      const colors = three.map((words) =>
+        words.first().evaluate((element) => getComputedStyle(element).color),
+      );
+      expect(new Set(await Promise.all(colors)).size).toBe(3);
+      for (const words of three) expect(await selectedIn(words)).toEqual(['lo', 'lo']);
+      expect(await selectedIn(block.locator('.cm-line'))).toEqual(['none', 'none']);
+      const keyword = block.locator('.cm-line .lo-syn-keyword');
+      await expect(keyword.first()).toBeAttached();
+      expect(await selectedIn(keyword)).toEqual(['none', 'none']);
+
+      await showView(page, 'Timeline');
+      const written = page.locator('[data-lo-middle-view="timeline.view"] .lo-diffcomposer');
+      await expect(written).toHaveCount(1, { timeout: 20_000 });
+      expect(await selectedIn(written.locator('.cm-line'))).toEqual(['none', 'none']);
+
+      await showView(page, 'Diff');
+      await expect.poll(() => placed(page), { timeout: 20_000 }).toEqual(['src/cost.ts new 5']);
+      await settled(page);
+      const comment = card(page, 'GitHub rounds each 100 nodes up');
+      expect(await selectedIn(comment.locator('p'))).toEqual(['lo', 'lo']);
+      expect(await selectedIn(comment.locator('time'))).toEqual(['lo', 'lo']);
+      expect(await selectedIn(page.locator('.lo-diffview .cm-line'))).toEqual(['none', 'none']);
+
+      // A box between two of the diff's lines is an editor in another, with focus.
+      await page.keyboard.press(']');
+      await page.keyboard.press('t');
+      await page.keyboard.press('r');
+      const box = page.locator('[data-lo-middle-view="diff.view"] .lo-diffcomposer');
+      await expect(box.locator('.cm-content')).toBeFocused();
+      await page.keyboard.type('Rounded');
+      await page.keyboard.press('Shift+ArrowLeft');
+      await expect(box.locator('.cm-selectionBackground')).toHaveCount(1);
+      expect(await selectedIn(box.locator('.cm-line'))).toEqual(['none', 'none']);
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await expect(box).toHaveCount(0);
+
+      await page.keyboard.press(FIND);
+      const find = page.getByRole('search', { name: 'Find' }).getByRole('textbox');
+      await expect(find).toBeFocused();
+      expect(await selectedIn(find)).toEqual(['lo', 'lo']);
+      await page.keyboard.press('Escape');
+
+      await page.keyboard.press(`${cmd}+Shift+KeyP`);
+      const palette = page.getByRole('combobox', { name: 'Command palette' });
+      await expect(palette).toBeFocused();
+      expect(await selectedIn(palette)).toEqual(['lo', 'lo']);
     },
   );
 });
