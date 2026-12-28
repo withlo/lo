@@ -3,8 +3,9 @@
 // screen show first, a merge queue's tab's queue, and a glossary's tab the repository's
 // definitions. The tab's mark in the strip turns until
 // that's in, and for 400 ms at least, so a quick answer still shows it; asking again meanwhile asks
-// nothing more. It takes a newer push too, as soon as Lo knows of it, but never from under a reader
-// who has a comment box open or has done anything since: the push then shows as its banner does.
+// nothing more. It takes a newer push too, and where the diff starts once the base branch changed, as
+// soon as Lo knows of it, but never from under a reader who has a comment box open or has done
+// anything since: it then shows as its banner does.
 // Nothing here draws.
 
 import { createStore } from 'zustand/vanilla';
@@ -12,6 +13,7 @@ import { createStore } from 'zustand/vanilla';
 import { inputsSoFar } from '../../../window/inputs.ts';
 import { writingIn } from '../../comments/window/shared.ts';
 import { frontView, type FrontView } from '../contract.ts';
+import { newestOf } from './banners.ts';
 import { main } from './main.ts';
 import { dismissedNewer } from './newer.ts';
 import { viewsShown } from './shared.ts';
@@ -80,11 +82,11 @@ export const MARKED_MS = 400;
 const asked = new Map<string, number>();
 
 /**
- * Has view `view` show the pull request's newest revision, as the reader's refresh does, while they're
- * still where they were as they asked for it: the push Lo knows of now, or the first it hears of until
- * the returned function is called, which looks once more, as main's answer may come before what it
- * says of the pull request. Once they've done anything since, or while a comment box is open, nothing
- * changes on screen.
+ * Has view `view` show the pull request's newest revision, from where its diff starts now, as the
+ * reader's refresh does, while they're still where they were as they asked for it: what Lo knows of
+ * now, or the first it hears of until the returned function is called, which looks once more, as
+ * main's answer may come before what it says of the pull request. Once they've done anything since, or
+ * while a comment box is open, nothing changes on screen.
  */
 function takesPush(view: string): () => void {
   asked.set(view, inputsSoFar());
@@ -99,8 +101,8 @@ function takesPush(view: string): () => void {
       .catch((error: unknown) => console.error("Lo couldn't show the newer push:", error));
   };
   const look = () => {
-    const newer = pullsStore.getState().views.get(view)?.newer ?? undefined;
-    if (newer === undefined || newer === taken || !still()) return;
+    const newer = newestOf(pullsStore.getState().views.get(view));
+    if (newer === null || newer === taken || !still()) return;
     taken = newer;
     load();
   };

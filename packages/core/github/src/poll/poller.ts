@@ -1889,7 +1889,7 @@ export class Poller {
       for (const [name, read] of state.reads) {
         this.#readChanged(target, read, changedOf(changes, name));
       }
-      for (const each of took) this.#lay(state, each);
+      for (const each of took) this.#safely(() => this.#lay(state, each));
     }
     const layers = changedOf(changes, STACK_LAYERS.name);
     for (const { state: other, read } of layers === undefined ? [] : this.#showing(target)) {
@@ -1915,7 +1915,11 @@ export class Poller {
     this.#letGo((each) => each === run);
   }
 
-  /** Lays `change`, what a write's answer said of the read `name` of `state`'s pull request, over what it holds. */
+  /**
+   * Lays `change`, what a write's answer said of the read `name` of `state`'s pull request, over what
+   * it holds. That's no read: what was changed on GitHub since, as a comment just made and deleted
+   * there, may leave what it watches as it was, so it's read again whatever the next check says.
+   */
   #lay(state: PullState, { name, change, merged }: Took): void {
     const { pull, reads } = state;
     if (merged) state.merged ??= this.#config.monotonic();
@@ -1924,9 +1928,9 @@ export class Poller {
     read.writes.push(change);
     if (read.value === undefined || read.fetchedAt === undefined) return;
     const value = change(read.value);
-    if (value === read.value) return;
+    if (sameJson(read.value, value)) return;
     read.value = value;
-    // Without a stamp, so it's read again after a restart.
+    read.stamp = undefined;
     const entry = { value, fetchedAt: read.fetchedAt };
     this.#cache.put(this.#login, pull.key, [{ name, entry }]).catch((error: unknown) => {
       this.#log(`writing the cache: ${String(error)}`);
@@ -2066,7 +2070,7 @@ export class Poller {
   took(pull: PullRef, changes: readonly Took[]): void {
     const state = this.#pulls.get(pull.key);
     if (!state) return;
-    for (const each of changes) this.#lay(state, each);
+    for (const each of changes) this.#safely(() => this.#lay(state, each));
     this.#wake();
   }
 
@@ -2579,12 +2583,25 @@ export class Poller {
   }
 
   #emit(event: PollEvent): void {
-    for (const listener of this.#listeners) listener(event);
+    for (const listener of this.#listeners) this.#safely(() => listener(event));
   }
 
   #changed(): void {
-    for (const observer of this.#observers) observer();
+    for (const observer of this.#observers) this.#safely(observer);
     this.#settleRefreshes();
+  }
+
+  /**
+   * Runs `follow`, which follows something that happened, such as a listener told of a write's
+   * answer. What it throws is logged and goes no further: a write GitHub took was done all the same,
+   * and mustn't look like one that failed.
+   */
+  #safely(follow: () => void): void {
+    try {
+      follow();
+    } catch (error) {
+      this.#log(`following what changed: ${String(error)}`);
+    }
   }
 
   /**
@@ -2941,10 +2958,12 @@ export class Poller {
     return forced.length > 0 || this.#running.size > 0 ? forced : due.slice(0, 1);
   }
 
-  /** How long until something may be due that isn't now: nothing when only a change can make it so. */
-  #untilDue(): number | undefined {
+  /**
+   * How long from `now` until something may be due that isn't then: nothing when only a change can
+   * make it so.
+   */
+  #untilDue(now: number): number | undefined {
     if (this.#signedOut) return undefined;
-    const now = this.#config.monotonic();
     const wall = this.#config.now();
     const rateLimit = this.#status.rateLimit;
     if (rateLimit.kind === 'paused') return Math.max(rateLimit.until - wall, 1);
@@ -2974,12 +2993,14 @@ export class Poller {
     while (!this.#stopped) {
       this.#refreshStatus();
       this.#settleRefreshes();
-      const [first] = this.#startable(this.#config.monotonic());
+      const now = this.#config.monotonic();
+      const [first] = this.#startable(now);
       if (first === undefined) {
         // Timers stop while the computer sleeps, and waits are worked out from the wall clock, so
-        // none is trusted for longer than `maxWait`.
+        // none is trusted for longer than `maxWait`. The wait is from the time that said nothing is
+        // due: by a later one, what came due in between would be waited for by nothing.
         const max = this.#config.maxWait;
-        await this.#sleep(Math.min(this.#untilDue() ?? max, max));
+        await this.#sleep(Math.min(this.#untilDue(now) ?? max, max));
         continue;
       }
       let client: GithubClient;

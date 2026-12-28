@@ -9,7 +9,7 @@ import { useCallback, useSyncExternalStore } from 'react';
 
 import { orderIn, orderModeOf } from '../../tree/window/shared.ts';
 import type { DiffState } from '../contract.ts';
-import { Loader, type Snapshot } from './loader.ts';
+import { Loader, type Shown, type Snapshot } from './loader.ts';
 import { diffJobs, main } from './main.ts';
 import type { DrawnDiff } from './threads.ts';
 
@@ -75,6 +75,11 @@ export interface Drawn {
   readonly order: readonly string[];
   /** What it draws, as review threads are placed on it and comments written in it. */
   readonly threaded?: (() => DrawnDiff) | undefined;
+  /**
+   * What file `id` is drawn from, while it shows its lines: GitHub's patch still, for one whose
+   * lines from the local copy have come and wait until the reader isn't looking at it.
+   */
+  readonly shownAs?: ((id: string) => Shown | undefined) | undefined;
   /** The reader opened or closed a file: how it starts out is theirs to say now. */
   acted(file: string): void;
   /**

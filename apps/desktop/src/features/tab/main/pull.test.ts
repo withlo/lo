@@ -997,6 +997,49 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     tab.close();
   });
 
+  it('offers where its diff starts once its base branch changes, unless its own changes start where it does', async () => {
+    const replay = replayGithub('app_e2e');
+    const git = await testGit();
+    const { tab, sent } = tabFor({ github: replay.github, git });
+    tab.show();
+    await expect.poll(() => sent.local, { timeout: 40_000 }).toMatchObject({ kind: 'ready' });
+    tab.drawn(APP_PULL.head);
+    // The first push's base, which the head's sits on.
+    const summary: PullSummary = {
+      number: APP_PULL.number,
+      title: TITLE,
+      state: 'open',
+      draft: false,
+      updated_at: '2026-11-11T14:00:00Z',
+      head: { ref: 'app/feature', sha: APP_PULL.head },
+      base: { ref: 'app/first', sha: APP_PULL.firstBase },
+    };
+    replay.pollEvent('rozed-bot', { kind: 'summary', pull: tab.pull, summary });
+    await expect.poll(() => sent.pull?.newStart).toBe(APP_PULL.firstBase);
+    expect(sent.pull).toMatchObject({ shown: APP_PULL.head, newer: null });
+    expect(sent.local).toMatchObject({ mergeBase: APP_PULL.base, newStart: APP_PULL.firstBase });
+
+    // A stack's layer whose own changes start where the diff does has nothing better to show.
+    tab.ownStart(APP_PULL.base);
+    expect(sent.pull).not.toHaveProperty('newStart');
+    expect(tab.info().local).not.toHaveProperty('newStart');
+    await tab.reload();
+    expect(sent.local).toMatchObject({ mergeBase: APP_PULL.base });
+    tab.ownStart(undefined);
+    expect(sent.pull?.newStart).toBe(APP_PULL.firstBase);
+    // Asked for a push that's on screen already, its diff stays where it starts.
+    expect(await tab.reload(APP_PULL.head)).toBe(APP_PULL.head);
+    expect(sent.local).toMatchObject({ mergeBase: APP_PULL.base, newStart: APP_PULL.firstBase });
+
+    expect(tab.info().drawn).toBe(true);
+    expect(await tab.reload()).toBe(APP_PULL.head);
+    expect(sent.local).toMatchObject({ mergeBase: APP_PULL.firstBase });
+    expect(sent.pull).not.toHaveProperty('newStart');
+    // The diff is drawn anew.
+    expect(tab.info().drawn).toBe(false);
+    tab.close();
+  });
+
   it('reads its pull request again at once as the reader asks, and leaves the head on screen', async () => {
     const replayed = replayFetch('app_e2e');
     const asked: string[] = [];

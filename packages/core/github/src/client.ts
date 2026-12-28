@@ -824,18 +824,21 @@ export class GithubClient {
 
   /**
    * Runs a GraphQL operation whose answer is still useful when GitHub left out a field it couldn't
-   * show, such as a fork's repository in an organization that restricts OAuth apps. Errors about
-   * fields deeper than `depth` from the root come back with the rest of the data; any other error
-   * fails the operation, as in {@link GithubClient.graphql}.
+   * show, such as a fork's repository in an organization that restricts OAuth apps. Errors
+   * `spare` says it can do without, or about fields deeper than that many from the root, come back
+   * with the rest of the data; any other error fails the operation, as in
+   * {@link GithubClient.graphql}.
    */
   async graphqlWithErrors<TResult, TVariables>(
     document: TypedDocumentString<TResult, TVariables>,
     variables: TVariables,
-    depth: number,
+    spare: number | ((error: GraphQLError) => boolean),
   ): Promise<{ data: TResult; errors: GraphQLError[] }> {
     const { response, error } = await this.#graphqlAnswer(document, variables);
     const { data, errors } = response;
-    if (data !== undefined && errors.every((found) => isBelow(found, depth))) {
+    const spared =
+      typeof spare === 'number' ? (found: GraphQLError) => isBelow(found, spare) : spare;
+    if (data !== undefined && errors.every(spared)) {
       return { data, errors };
     }
     if (error === undefined)

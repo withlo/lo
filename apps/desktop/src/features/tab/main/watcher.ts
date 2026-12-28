@@ -232,6 +232,11 @@ export class Watcher {
     if (pull?.info().run === undefined) pull?.compareFrom(commit);
   }
 
+  /** Where the own changes of view `id`'s stack's layer start: `commit`, or at its base branch. */
+  ownStart(id: string, commit: string | undefined): void {
+    this.#tabs.get(id)?.ownStart(commit);
+  }
+
   async reload(id: string, head?: string): Promise<string | undefined> {
     const tab = this.#tabs.get(id);
     return tab && (await tab.reload(head));

@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import { offer as offerSchema } from '../contract.ts';
 import type { CommitsKnown } from '../service.ts';
-import { planStart, type StartForest, type StartView } from './starts.ts';
+import { ownStart, planStart, type StartForest, type StartView } from './starts.ts';
 import { changePull, E2E, recorded } from './test/support.ts';
 
 /** #86's head: #87's base branch, stack/m, sits there. */
@@ -149,11 +149,12 @@ describe('where a layer’s diff starts', () => {
     const { list, rules } = await recorded('app_stack', E2E);
     const below = headOf(list, 83);
     // #84's base branch is now stack/b, #83's head branch, at #83's head: GitHub's diff of #84
-    // starts where #84's diff on screen already does.
+    // starts where #84's diff on screen already does, and it lists none of #83's commits any more.
     const retargeted = changePull(list, 84, (pr) => ({
       ...pr,
       baseRefName: 'stack/b',
       baseRef: pr.baseRef && { ...pr.baseRef, target: { __typename: 'Commit', oid: below } },
+      commits: { ...pr.commits, nodes: pr.commits.nodes?.slice(-1) ?? null },
     }));
     const forest = forestOf(retargeted, rules);
     for (const drawn of [false, true]) {
@@ -164,6 +165,25 @@ describe('where a layer’s diff starts', () => {
         offer: undefined,
       });
     }
+  });
+
+  it('is the head of the layer below for one on its branch pushed before it', async () => {
+    const { list, rules } = await recorded('app_stack', E2E);
+    const below = headOf(list, 83);
+    // GitHub still compares #84 with what stack/b held before #83's push, so it lists that push.
+    const first = changePull(list, 84, (pr) => ({
+      ...pr,
+      baseRefName: 'stack/b',
+      baseRef: pr.baseRef && { ...pr.baseRef, target: { __typename: 'Commit', oid: below } },
+      commits: { ...pr.commits, nodes: pr.commits.nodes?.slice(-2) ?? null },
+    }));
+    const forest = forestOf(first, rules);
+    expect(planStart(view(first, 84), forest, undefined)).toMatchObject({ set: below });
+    expect(planStart(view(first, 84, { drawn: true }), forest, undefined).offer).toEqual({
+      title: 'This diff includes #83’s changes',
+      action: 'Hide #83’s changes',
+      commit: below,
+    });
   });
 
   it('stays where it is, drawn or not, until its stack is known at the head on screen', async () => {
@@ -213,6 +233,26 @@ describe('where a layer’s diff starts', () => {
     ] as const) {
       expect(planStart(first, forestOf(list, rules, 0, commits), undefined).set).toBe(set);
     }
+  });
+
+  it('is where a layer’s own changes go on starting until it’s known that they don’t', async () => {
+    const { list, rules } = await recorded('app_stack', E2E);
+    const below = headOf(list, 83);
+    const layer = view(list, 84);
+    // Where its diff starts says nothing of it, and what's found is taken though it may not be all.
+    for (const commits of ['read', 'unread'] as const) {
+      expect(ownStart(layer, forestOf(list, rules, 0, commits), undefined)).toBe(below);
+    }
+    // Nothing below it is found: as its stack is read, where GitHub didn't say, or before a push.
+    const only = list.pullRequests.filter(({ number }) => number === 84);
+    const alone = { ...list, pullRequests: only, merged: [] };
+    const pushed = { ...layer, head: 'e'.repeat(40) };
+    expect(ownStart(layer, undefined, below)).toBe(below);
+    expect(ownStart(layer, forestOf(alone, rules, 0, 'reading'), below)).toBe(below);
+    expect(ownStart(layer, forestOf(alone, rules, 0, 'unread'), below)).toBe(below);
+    expect(ownStart(pushed, forestOf(alone, rules), below)).toBe(below);
+    // It's known that there's none: they start at its base branch.
+    expect(ownStart(layer, forestOf(alone, rules), below)).toBeUndefined();
   });
 
   it('says why when the local copy couldn’t get the commit', async () => {

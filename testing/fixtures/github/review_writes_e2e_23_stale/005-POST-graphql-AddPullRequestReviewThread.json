@@ -4,24 +4,24 @@
     "url": "https://api.github.com/graphql",
     "operation": "AddPullRequestReviewThread",
     "variables": {
-      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABaqBjrg",
+      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABhOGsmQ",
       "path": "e11/review.txt",
       "body": "Fixture E11: a thread for a pending review deleted since.",
       "subjectType": "LINE",
       "line": 10,
       "side": "RIGHT"
     },
-    "query_sha256": "cad095a47d6d7fc9aedbba66f1a1ae73f20581c24d2ac314ac0fba5bd142ace0"
+    "query_sha256": "2b32730e7018f2660c88944cdbec624028941169f776969b3f753ef218a9312e"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4948",
-      "x-ratelimit-reset": "1795760687",
+      "x-ratelimit-remaining": "4908",
+      "x-ratelimit-reset": "1798416780",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "52"
+      "x-ratelimit-used": "92"
     },
     "body": {
       "data": {
@@ -39,7 +39,7 @@
               "column": 3
             }
           ],
-          "message": "Could not resolve to a node with the global id of 'PRR_kwDOVleUfc8AAAABaqBjrg'."
+          "message": "Could not resolve to a node with the global id of 'PRR_kwDOVleUfc8AAAABhOGsmQ'."
         }
       ]
     }
