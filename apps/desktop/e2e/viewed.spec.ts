@@ -517,9 +517,9 @@ function headerHeight(page: Page, path: string): Promise<number | undefined> {
 /**
  * Presses `e` in `path`, and watches the next file's header, `following`'s, every frame for a
  * second. It stays where it was, if it was wholly on screen; one the foot of the screen cut off
- * comes up just far enough to show whole; any other comes to the top of the screen, or as near as
- * the scroll goes. It's there from the first frame the cursor is on it, or from before the key when
- * it stays, and never leaves.
+ * comes up just far enough to show whole, or is whole already with the diff at its top, as the file
+ * over it closed; any other comes to the top of the screen, or as near as the scroll goes. It's there
+ * from the first frame the cursor is on it, or from before the key when it stays, and never leaves.
  */
 async function viewAndWatch(
   page: Page,
@@ -541,7 +541,8 @@ async function viewAndWatch(
   await page.waitForTimeout(1000);
   const frames = await watched();
   const there = ({ y, scroll, end }: HeaderFrame) =>
-    y !== undefined && (Math.abs(y - goal) < 2 || (!drawn && end - scroll < 2));
+    y !== undefined &&
+    (Math.abs(y - goal) < 2 || (drawn ? scroll < 1 && y >= top && y < goal : end - scroll < 2));
   const moving = frames.findIndex((frame) => frame.cursor);
   expect(moving, JSON.stringify(frames)).toBeGreaterThanOrEqual(0);
   const watchedFrames = frames.slice(whole ? 0 : moving);

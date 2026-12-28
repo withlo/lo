@@ -89,13 +89,27 @@ function itemsOf(tab: PullTab, snapshot: Snapshot, after = 0): { text: string }[
   document.body.append(host);
   const root = createRoot(host);
   act(() => root.render(<DiffStatus tab={tab} />));
-  if (after > 0) act(() => vi.advanceTimersByTime(after));
+  if (after > 0) {
+    act(() => {
+      vi.advanceTimersByTime(after);
+    });
+  }
   onTestFinished(() => {
     act(() => root.unmount());
     host.remove();
   });
   return [...host.children].map((each) => ({ text: each.textContent ?? '' }));
 }
+
+/** The last diff still drawn, none of the next one's files in. */
+const holding = (state: Partial<DiffState> = {}): Snapshot => ({
+  ...snapshotOf('local', state, false),
+  held: snapshotOf('local').ready,
+});
+
+/** What the status says over a layer, as `itemsOf` has it. */
+const saidOf = (snapshot: Snapshot, after: number) =>
+  itemsOf(LAYER, snapshot, after).map((item) => item.text);
 
 describe('the status bar over a run GitHub couldn’t compare', () => {
   it('says only the top layer shows, while GitHub’s files are drawn', () => {
@@ -119,19 +133,11 @@ describe('the status bar over a run GitHub couldn’t compare', () => {
 });
 
 describe('the status bar while the next diff is read', () => {
-  /** The last diff still drawn, none of the next one's files in. */
-  const holding = (state: Partial<DiffState> = {}): Snapshot => ({
-    ...snapshotOf('local', state, false),
-    held: snapshotOf('local').ready,
-  });
-
   it('says so once it takes a moment, and leaves a wait for the local copy to its own item', () => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
-    const texts = (snapshot: Snapshot, after: number) =>
-      itemsOf(LAYER, snapshot, after).map((item) => item.text);
-    expect(texts(holding(), LOADING_DELAY_MS - 1)).toEqual([]);
-    expect(texts(holding(), LOADING_DELAY_MS)).toEqual(['Reading changed files']);
-    expect(texts(holding({ waiting: 'Fetching local copy…' }), LOADING_DELAY_MS)).toEqual([]);
+    expect(saidOf(holding(), LOADING_DELAY_MS - 1)).toEqual([]);
+    expect(saidOf(holding(), LOADING_DELAY_MS)).toEqual(['Reading changed files']);
+    expect(saidOf(holding({ waiting: 'Fetching local copy…' }), LOADING_DELAY_MS)).toEqual([]);
   });
 });

@@ -5899,6 +5899,7 @@ class View implements DiffView {
       effects: [
         setFile.of({ file: -1, from: 0, to: 0, decorations: ranges }),
         ...this.#lanesOf('inline', marked, view.state.doc),
+        setLit.of(this.#litRowsIn('inline', this.#lit)),
       ],
     });
     return this.#inline;
@@ -5992,7 +5993,7 @@ class View implements DiffView {
     // What the reader saw at the top, before the new width wrapped the lines anew.
     const top = this.#seenTop() ?? this.viewport();
     const jumped = this.#jumped !== undefined && this.#samePlace(this.#jumped.at, top.at);
-    this.#beside.close();
+    this.#beside.relaying();
     this.#letThreadsGo('all', false);
     this.#letHintsGo();
     this.#inlineTop = undefined;
@@ -6014,6 +6015,7 @@ class View implements DiffView {
     this.#lastPane = shown;
     this.#hold(top, jumped);
     this.#putBack(top);
+    this.#beside.place();
   }
 
   /**

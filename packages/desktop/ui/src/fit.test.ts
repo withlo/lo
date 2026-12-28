@@ -207,9 +207,11 @@ describe('fitWidths', () => {
   });
 });
 
+/** Size token `name`'s value. */
+const valueOf = (name: string) => tokens.size.tokens.find((each) => each.name === name)?.value;
+
 describe('fitSides', () => {
   it('is the narrowest a side is drawn as the tokens have it', () => {
-    const valueOf = (name: string) => tokens.size.tokens.find((each) => each.name === name)?.value;
     expect(valueOf('lo-side-min-w')).toBe(`${SIDE_MIN}px`);
     expect(valueOf('lo-side-w')).toBe(`${SIDE_ROOM}px`);
   });

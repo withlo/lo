@@ -4320,6 +4320,30 @@ describe('writing beside lines', () => {
     expect(lane('After')).toEqual(['muted lit Draft · line 7']);
   });
 
+  test('with room for two sides gone and back, the box stays open in its popover, focus in it', async () => {
+    const sizes = observers();
+    const shown = open(events(), { threads: 'beside', tight: 'inline' });
+    shown.setThreads([], plain().render, { popover: slotted().render });
+    const on = composerEvents();
+    shown.compose(at('a', 'new', 7), 'Half a thought', on);
+    for (const [width, layout] of [
+      [800, 'inline'],
+      [1000, 'split'],
+    ] as const) {
+      Object.defineProperty(scroller(), 'offsetWidth', { configurable: true, value: width });
+      sizes.resize(scroller(), 600, width);
+      // A popover with no lines to be by goes just after.
+      await Promise.resolve();
+      expect(shown.probe.layout).toBe(layout);
+      expect(shown.popoverPinned()).toBe(true);
+      expect(boxSlot()).toBe('data-new-slot=');
+      expect(vimIn('Comment').text).toBe('Half a thought');
+      expect(vimIn('Comment').content.contains(document.activeElement)).toBe(true);
+      expect(litLines(layout === 'inline' ? 'Changes' : 'After')).toEqual(['line 7 picked']);
+    }
+    expect(on.close).not.toHaveBeenCalled();
+  });
+
   test('Esc closes the box, keeping its draft, and the popover it opened, focus back on its line', () => {
     const shown = open(events(), { threads: 'beside' });
     shown.setThreads([], plain().render, { popover: slotted().render });
