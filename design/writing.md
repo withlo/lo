@@ -198,18 +198,26 @@ command that writes a suggested change is “Suggest change”, and a suggested 
 The merge status is a verdict, then one detail: “Queued, 2nd · merges in about 12 min”. Each verdict
 has one wording.
 
-| Write                 | When                                                         |
-| --------------------- | ------------------------------------------------------------ |
-| Checking…             | GitHub hasn’t answered yet.                                  |
-| Ready to merge        | It can merge now.                                            |
-| Ready for merge queue | It can be added to the merge queue.                          |
-| Can’t merge yet       | Something is still to come: a review, running checks.        |
-| Can’t merge           | Something has to change first: conflicts, a failed check.    |
-| Auto-merge is on      | GitHub merges it once nothing blocks it.                     |
-| Queued                | It’s in the merge queue. With its place: “Queued, 2nd”.      |
-| Leaving merge queue   | It’s in the merge queue, and about to leave without merging. |
-| Left merge queue      | It was in the merge queue, and is neither there nor merged.  |
-| Merged, Closed        | GitHub’s own words for its state.                            |
+| Write                 | When                                                                                          |
+| --------------------- | --------------------------------------------------------------------------------------------- |
+| Checking…             | GitHub hasn’t answered yet. A merge pressed before it has: “Checking… then merges into main”. |
+| Ready to merge        | It can merge now.                                                                             |
+| Ready for merge queue | It can be added to the merge queue.                                                           |
+| Can’t merge yet       | Something is still to come: a review, running checks.                                         |
+| Can’t merge           | Something has to change first: conflicts, a failed check.                                     |
+| Auto-merge is on      | GitHub merges it once nothing blocks it.                                                      |
+| Queued                | It’s in the merge queue. With its place: “Queued, 2nd”.                                       |
+| Leaving merge queue   | It’s in the merge queue, and about to leave without merging.                                  |
+| Left merge queue      | It was in the merge queue, and is neither there nor merged.                                   |
+| Merging…              | A merge was sent, and GitHub hasn’t answered yet.                                             |
+| Not merged            | It was pressed and never sent, for the reason after it.                                       |
+| Couldn’t merge        | It was sent, and didn’t go, until the reader has seen why.                                    |
+| Merge not confirmed   | It was sent, and how it went isn’t known.                                                     |
+| Merged, Closed        | GitHub’s own words for its state.                                                             |
+
+What the reader asks for is said as it will be, from the press: “Queued”, “Auto-merge is on”. What
+didn’t go has the verb of its own error: “Couldn’t add to merge queue”, “Couldn’t turn on
+auto-merge”.
 
 Never “mergeable”, “pending”, “dequeued” or “clean”.
 
@@ -227,7 +235,9 @@ Never “mergeable”, “pending”, “dequeued” or “clean”.
 
 What a list holds has one noun, and stepping uses it: a block in the overview, a step in a
 walkthrough, an event on the timeline, a row in the files, a symbol in the outline, a group in
-Settings, a reason in the merge panel. “Next block”, “Previous event”.
+Settings, a reason in the merge panel. “Next block”, “Previous event”. What came to the timeline and
+hasn’t been seen is counted by what it is: “1 new comment”, “2 new reviews”, “3 new events” for a
+mix, and “1 changed event” for an edit or a deletion.
 
 Component names never reach the screen: banner, toast, dialog, popover, callout, notice, status
 item. Nor does “on screen”: write “this revision”, not “the revision on screen”.
@@ -311,7 +321,7 @@ Something failed, or can’t load.
 | Button  | One: the next step.                                                                          | Try now                                    |
 | Details | GitHub’s or Git’s own text, unedited, with Copy. Status codes and file paths live only here. | `500 Server Error`                         |
 
-The title’s three forms:
+The title’s four forms:
 
 - **“Couldn’t”, a verb, the thing:** an action the reader started has failed. “Couldn’t send the
   comment”
@@ -323,6 +333,8 @@ The title’s three forms:
   “Unresolve not confirmed”. A review names its verdict where the verdict has a noun: one that
   approves is “Approval not confirmed”, and any other is “Review not confirmed”. A step in a list
   reads “Not confirmed”.
+- **The thing, “not” and the past:** a merge that was pressed and never sent, so nothing failed.
+  “#264 not merged”, “#264 not added to merge queue”, “Auto-merge not turned on”
 
 One wording per cause:
 
@@ -523,9 +535,9 @@ One label per command, the same everywhere. Only a control on the thing may fill
   thing keeps its own: a thread’s menu says “Edit comment” and “Delete comment…”, since the thread
   isn’t what they change.
 - **A label can be filled in.** The palette, the menus and the keyboard shortcuts show it plain:
-  “Show latest”, “Merge…”, “Compare”. A control on the thing names what it acts on: “Show r5”,
-  “Merge #264”, “Compare r2 → r5”. `…` follows its own rule on each: the merge panel’s button opens
-  the confirmation, so it reads “Merge #264…”. The dialog’s primary acts, so it reads “Merge #264”.
+  “Show latest”, “Approve…”, “Compare”. A control on the thing names what it acts on: “Show r5”,
+  “Merge #264”, “Compare r2 → r5”. `…` follows its own rule on each: the merge panel’s main button
+  acts, so it reads “Merge #264”, and “Bypass rules…” asks for the number first.
 - **A name that’s code stays code inside a label:** “Install `lo` command”.
 - **A description,** where a command has one, is one line that adds what the label can’t. Where a
   setting changes what the command does, its handler says it then (`described`): Code beside is “The

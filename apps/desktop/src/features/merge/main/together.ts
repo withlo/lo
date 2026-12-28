@@ -35,13 +35,15 @@ export type Taking =
    */
   | { readonly kind: 'chain'; readonly plan: MergeBottom; readonly reasons: readonly string[] }
   /**
-   * Lo doesn't merge it from here, for `why`; `again` when Lo is listing the open pull requests
-   * again, or reading what decides its merge again, which may settle it; `readAgain` when what
-   * decides its merge is older than what GitHub's Stacks API says, so Lo reads it again.
+   * Lo doesn't merge it from here, for `why`; `reading` while Lo is still reading what may settle it,
+   * with how far that has got as its `why`, if anything; `again` when working it out again later may
+   * settle it; `readAgain` when what decides its merge is older than what GitHub's Stacks API says, so
+   * Lo reads it again.
    */
   | {
       readonly kind: 'refused';
       readonly why: string;
+      readonly reading?: boolean;
       readonly again?: boolean;
       readonly readAgain?: boolean;
       /** What the error said, for Details. */
@@ -148,9 +150,11 @@ export function takingOf(view: TakingView): Taking {
       if (conversion?.kind === 'plan') return { kind: 'convert', offer: conversion.offer };
       return { kind: 'refused', why: `Merge #${where.bottom} first` };
     }
-    case 'unknown':
-      // With nothing to say yet, Lo is still finding out.
-      return { kind: 'refused', why: where.text, again: where.listAgain || where.text === '' };
+    case 'unknown': {
+      // With nothing to say yet, or lookups left to make, Lo is still finding out.
+      const reading = where.text === '' || where.why.kind === 'lookups';
+      return { kind: 'refused', why: where.text, reading, again: where.listAgain || reading };
+    }
     default:
       where satisfies never;
       throw new Error(`a place Lo doesn’t know: ${JSON.stringify(where)}`);
@@ -176,6 +180,7 @@ function stackTaking(view: TakingView): Taking {
     return {
       kind: 'refused',
       why: `The stack’s base branch is now ${holding.base.ref}.`,
+      reading: true,
       again: true,
       readAgain: true,
     };
@@ -193,6 +198,9 @@ function stackTaking(view: TakingView): Taking {
   return { kind: 'stack', stack: holding.number, below, above };
 }
 
+/** Why a chain's bottom layer can't merge alone, where the stacks don't say. */
+const CANT_ALONE = 'This stack can’t merge a layer at a time';
+
 /**
  * A chain's bottom layer: made a GitHub stack first, when stacks could make it one, or merged alone
  * by `mergeOneLayerAtATime`, unless it needs a rebase itself, which only its author can do. Nothing
@@ -200,16 +208,18 @@ function stackTaking(view: TakingView): Taking {
  */
 function chainTaking(view: TakingView): Taking {
   const { number, forest, github } = view;
-  if (!forest || github === 'unread') return { kind: 'refused', why: '' };
+  if (!forest || github === 'unread') {
+    return { kind: 'refused', why: '', reading: true, again: true };
+  }
   const conversion = forest.conversion(number, {
     stacksApi: github !== undefined,
     queued: view.queued,
   });
   if (conversion.kind === 'plan') return { kind: 'convert', offer: conversion.offer };
   const plan = mergeOneLayerAtATime(forest.stacks, number);
-  // The stacks' reasons say why, joined as facts are; with none, why isn't known.
+  // The stacks' reasons say why, joined as facts are.
   if (plan === undefined || 'refusal' in plan) {
-    return { kind: 'refused', why: conversion.words.join(' · ') };
+    return { kind: 'refused', why: conversion.words.join(' · ') || CANT_ALONE };
   }
   if (plan.pr !== number) return { kind: 'refused', why: `Merge #${plan.pr} first` };
   if (layerOf(forest.stacks, number)?.needsRebase !== undefined) {
@@ -269,7 +279,7 @@ export function placementOf(taking: Taking): Placement {
         reasons: [...taking.reasons],
       };
     case 'refused':
-      return { kind: 'refused', why: taking.why, again: taking.again ?? false };
+      return { kind: 'refused', why: taking.why, again: taking.reading ?? false };
     default:
       taking satisfies never;
       throw new Error(`a merge Lo doesn’t know: ${JSON.stringify(taking)}`);
@@ -302,6 +312,25 @@ function aboveOf(together: Together | null): string {
   return together?.kind === 'stack' ? together.above.join(',') : '';
 }
 
+/** What a merge that named nothing with it would take after all: `together`, in words. */
+function foundWith(together: Together | null): string | undefined {
+  switch (together?.kind) {
+    case undefined:
+      return undefined;
+    case 'stack':
+      return `${numbers(together.below.map((layer) => layer.number))} would merge with it.`;
+    case 'chain': {
+      const { before, after, needsRebase } = together;
+      const moved = [...(before ? [before] : []), ...after].map(({ pr }) => pr);
+      if (moved.length > 0) return `${numbers(moved)} would move with it.`;
+      return needsRebase.length > 0 ? `${numbers(needsRebase)} would need a rebase.` : undefined;
+    }
+    default:
+      together satisfies never;
+      return undefined;
+  }
+}
+
 /** A chain's base branch moves, to compare. */
 function movesOf(together: Together | null): string {
   return together?.kind === 'chain'
@@ -314,6 +343,7 @@ function movesOf(together: Together | null): string {
  */
 export function togetherChanged(was: Together | null, now: Together | null): string | undefined {
   if (was === null && now === null) return undefined;
+  if (was === null) return foundWith(now);
   if (was?.kind === 'stack' || now?.kind === 'stack') {
     const before = was?.kind === 'stack' ? was.below : [];
     const after = now?.kind === 'stack' ? now.below : [];

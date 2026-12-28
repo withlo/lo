@@ -63,6 +63,9 @@ function manyFiles(count: number): Promise<Fixture> {
   );
 }
 
+/** An object no clone has. */
+const UNKNOWN = parseOid('f'.repeat(40));
+
 /** The paths of `entries` that are files, as `downloadFiles` takes them. */
 function filePaths(entries: readonly TreeEntry[]): Buffer[] {
   return entries.filter((entry) => entry.mode !== 'submodule').map((entry) => entry.path);
@@ -78,7 +81,7 @@ async function offline(f: Fixture): Promise<Repo> {
   return repo;
 }
 
-test('lists every file with its mode blob and size', async () => {
+test('lists every file with its mode and blob', async () => {
   const f = await fixture((remote) => {
     remote
       .write('src/lib.rs', 'pub fn a() {}\n')
@@ -123,21 +126,81 @@ test('lists every file with its mode blob and size', async () => {
   );
   const submodule = tree.find((entry) => entry.path.toString('utf8') === 'vendor/lib');
   expect(submodule?.oid).toBe('1'.repeat(40));
-  expect(submodule?.size).toBeUndefined();
+});
 
-  // The files are still on the server, so the clone doesn't know their sizes yet.
-  expect(tree.filter((entry) => entry.size !== undefined)).toEqual([]);
-  expect(await f.repo.downloadFiles(f.head, filePaths(tree))).toEqual([]);
+test('a tree is listed once for everyone who asks for it at once', async () => {
+  const f = await fixture((remote) => remote.write('src/lib.rs', 'pub fn a() {}\n').commit('head'));
+  const tree = await f.repo.treeId(f.head);
 
-  const listed = await f.repo.tree(f.head);
-  const sizes = objectSizes(f.remote.work);
-  for (const entry of listed.filter((each) => each.mode !== 'submodule')) {
-    expect.soft(entry.size).toBe(sizes.get(entry.oid));
-  }
-  const size = (path: string) => listed.find((entry) => entry.path.toString('utf8') === path)?.size;
-  expect(size('src/lib.rs')).toBe(14);
-  expect(size('empty')).toBe(0);
-  expect(size('vendor/lib')).toBeUndefined();
+  // By the commit or its tree, which are the same files.
+  const [one, two] = await Promise.all([f.repo.tree(f.head), f.repo.tree(tree)]);
+
+  expect(two).toBe(one);
+  expect(f.git.count('ls-tree')).toBe(1);
+  // Asked for later, it's listed again, rather than kept: a large one takes a lot of memory.
+  expect(await f.repo.tree(f.head)).toEqual(one);
+  expect(f.git.count('ls-tree')).toBe(2);
+});
+
+test('what the clone has is asked of its one open reader starting no git', async () => {
+  const f = await manyFiles(2);
+  const trunk = parseOid(git(f.remote.work, 'rev-parse', 'trunk'));
+  const path = Buffer.from('README');
+  expect(await f.repo.downloadFiles(f.head, [path])).toEqual([]);
+  const readme = parseOid(blobId(f.remote.work, f.head, 'README'));
+  const before = f.git.commands().length;
+
+  expect(await f.repo.hasCommit(f.head)).toBe(true);
+  // A blob is no commit.
+  expect(await f.repo.hasCommit(readme)).toBe(false);
+  expect(await f.repo.missingObjects([f.head, UNKNOWN, readme])).toEqual([UNKNOWN]);
+  expect(await f.repo.objectSizes([UNKNOWN, readme])).toEqual([undefined, 7]);
+  const pull = { number: 1, head: f.head, base: trunk, baseBranch: 'trunk' };
+  expect(await f.repo.hasPull(pull)).toBe(true);
+  expect(await f.repo.branchBase(1, 'trunk')).toBe(trunk);
+  expect(await f.repo.fetchCommits(1, [f.head])).toEqual([]);
+  expect(await f.repo.isAncestor(f.head, f.head)).toBe(true);
+
+  expect(f.git.commands().slice(before)).toEqual([]);
+});
+
+test('a comparison asked for twice is made once and brings its gitattributes in one fetch', async () => {
+  const f = await fixture((remote) => {
+    remote
+      .write('.gitattributes', '*.gen.txt linguist-generated\n')
+      .write('src/.gitattributes', '*.md linguist-documentation\n')
+      .write('src/a.gen.txt', 'a\n')
+      .commit('base');
+    return remote.write('src/a.gen.txt', 'b\n').write('README', 'changed\n').commit('head');
+  });
+  const base = parseOid(git(f.remote.work, 'rev-parse', `${f.head}^`));
+  const old = { base, head: base };
+  const now = { base, head: f.head };
+  const before = { fetches: f.git.count('fetch'), diffs: f.git.count('diff') };
+
+  const [one, two] = await Promise.all([
+    f.repo.compareRevisions(old, now),
+    f.repo.compareRevisions(old, now),
+  ]);
+  const later = await f.repo.compareRevisions(old, now);
+
+  expect(two).toBe(one);
+  expect(later).toBe(one);
+  if ('refused' in one) throw new Error('refused');
+  const paths = one.files.map((file) => file.path);
+  expect(shown(paths)).toEqual(['README', 'src/a.gen.txt']);
+  // What changed, then the diff of it, once each.
+  expect(f.git.count('diff') - before.diffs).toBe(2);
+  // Both `.gitattributes` files that apply came with it.
+  expect(await f.repo.downloadAttributes(f.head, paths)).toEqual([]);
+  expect(await f.repo.attribute(f.head, 'linguist-generated', paths)).toEqual([
+    'unspecified',
+    'set',
+  ]);
+  expect(f.git.count('fetch') - before.fetches).toBe(1);
+  // One with a limit of its own is made for whoever asked.
+  await expect(f.repo.compareRevisions(old, now, { maxBytes: 1024 })).resolves.toEqual(one);
+  expect(f.git.count('diff') - before.diffs).toBe(4);
 });
 
 test('listing downloads nothing and works offline', async () => {
@@ -235,9 +298,8 @@ test('five thousand files download in one fetch', async () => {
   expect(f.git.count('fetch') - before.fetches).toBe(1);
   // Every size is the object's own.
   const sizes = objectSizes(f.remote.work);
-  const listed = await f.repo.tree(f.head);
-  expect(listed).toHaveLength(5000);
-  expect(listed.filter((entry) => entry.size !== sizes.get(entry.oid))).toEqual([]);
+  const oids = tree.map((entry) => entry.oid);
+  expect(await f.repo.objectSizes(oids)).toEqual(oids.map((oid) => sizes.get(oid)));
 });
 
 test('past ten thousand files a download takes another fetch', async () => {

@@ -967,6 +967,20 @@ test('while github asks lo to hold off a base branch change waits then goes', as
   );
 });
 
+test('a step told right before it goes that it may not is read for and never sent', async () => {
+  const t = await Polling.start('step_not_going', retargeted(recorded()));
+  const move = { pr: 2, from: 'stack-a', to: 'main' };
+  const why = new GithubError({ kind: 'notSent', message: 'Too late.' });
+  const going = () => {
+    throw why;
+  };
+  const step = { kind: 'retarget', retarget: move } as const;
+  const write = outcome(t.poller.runConversionStep(PLAYGROUND, step, undefined, going));
+  await t.run();
+  expect(await write).toEqual({ ok: false, error: why });
+  expect(t.requests()).toEqual(log([0, 'GET /pulls/2']));
+});
+
 test('a write waiting out a pause is never sent once polling stops', async () => {
   const r = recorded();
   const t = await Polling.start('write_waiting_stopped', [limitedComment(r), ...retargeted(r)]);

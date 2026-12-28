@@ -1,13 +1,13 @@
 // Auto-merge and a merge past the rules: Lo, started on the replay server as rozed-bot, on
 // generation 7 of `testing/fixtures/merge.sh`'s pull requests in rozed-dev/e2e, as recorded from the
-// app with writes. `a` in the merge panel opens a confirmation that says what GitHub waits for, and
-// turns auto-merge on once it's confirmed, saying so in the dialog (`app_merge_auto`); with it on,
-// `a` turns it off at once, asking nothing (`app_merge_auto_off`). `⌥⏎` merges past the base
-// branch's rules, which its confirmation lists, only once the pull request's number is typed
-// (`app_merge_override`). GitHub's
-// refusals are said in the dialog, from derived answers: a repository that doesn't allow auto-merge
+// app with writes. Where waits are all that's in the way, the merge panel's main button turns on
+// auto-merge, and says what GitHub waits for (`app_merge_auto`); `a` turns it on from anywhere in the
+// panel, and off again while it's on, asking nothing (`app_merge_auto_off`). "Bypass rules…", which
+// has no key, gives way to the field its merge is confirmed in, and lists the base branch's rules it
+// skips; it goes only once the pull request's number is typed (`app_merge_override`). GitHub's
+// refusals are said in the panel, from derived answers: a repository that doesn't allow auto-merge
 // (`app_merge_auto_not_allowed`), and a pull request its code owner approved since, which nothing
-// blocks then, whose merge the dialog offers in auto-merge's place (`app_merge_auto_now`). An
+// blocks then, whose merge the panel offers in auto-merge's place (`app_merge_auto_now`). An
 // account below admin isn't offered a merge GitHub blocks for a rule it can't bypass, which the
 // panel names (`app_merge_write_writer`, on generation 5).
 
@@ -19,7 +19,7 @@ import { MERGE_PULLS, writeMergeRemote, type MergeGenerationNumber } from '@lo/t
 import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import type { Page } from '@playwright/test';
 
-import { appFolder, DIFF_FIRST, expect, KEYCHAIN, sendAgain, test as base } from './app.ts';
+import { appFolder, DIFF_FIRST, expect, KEYCHAIN, test as base } from './app.ts';
 import { Staged, type Asked } from './staged.ts';
 
 const { pulls } = MERGE_PULLS[7];
@@ -98,36 +98,6 @@ const status = (page: Page) =>
 /** The merge panel, once open. */
 const panel = (page: Page) => page.locator('[data-lo-scope="merge"]');
 
-/** The merge's dialog. */
-const dialog = (page: Page) => page.getByTestId('merge-confirm');
-
-/**
- * Waits for the merge's dialog to ask under `title`: the title is there while Lo still checks, so
- * this waits for its main button to stop being busy too.
- */
-async function asks(page: Page, title: string, options: { timeout?: number } = {}): Promise<void> {
-  await expect(dialog(page).getByRole('heading', { name: title, exact: true })).toBeVisible(
-    options,
-  );
-  await expect(dialog(page).locator('button[aria-busy="true"]')).toHaveCount(0);
-}
-
-/** The note Lo says at the bottom of the window. */
-const said = (page: Page, text: string) => page.getByRole('status').filter({ hasText: text });
-
-/**
- * Waits for the dialog to say it's done, `line`, beside "Done", which closes it; no toast says it
- * while the dialog does.
- */
-async function done(page: Page, line: string): Promise<void> {
-  await expect(dialog(page).getByRole('status').filter({ hasText: line })).toBeVisible({
-    timeout: MERGING,
-  });
-  await expect(said(page, line)).toHaveCount(1);
-  await sendAgain(page);
-  await expect(dialog(page)).toBeHidden();
-}
-
 /** Lo's writes of auto-merge so far, by operation. */
 function autoWrites(github: ReplayServer, operation: string): number {
   return github.replay.seen.filter(({ body }) =>
@@ -135,30 +105,19 @@ function autoWrites(github: ReplayServer, operation: string): number {
   ).length;
 }
 
-/** Turns on auto-merge for #221 with `a`, then `⌘⏎` in its confirmation. */
-async function turnOn(page: Page): Promise<void> {
-  const { number } = pulls.gatedPassing;
-  await panelOf(page, number, 'Can’t merge yet');
-  await page.keyboard.press('a');
-  await asks(page, 'Turn on auto-merge');
-  await page.keyboard.press('ControlOrMeta+Enter');
-}
-
-test('`a` turns on auto-merge once confirmed, saying what GitHub waits for', async ({
+test('`⌘⏎` turns on auto-merge where waits are all that’s in the way, saying what GitHub waits for', async ({
   page,
   github,
 }) => {
   const { number } = pulls.gatedPassing;
   await panelOf(page, number, 'Can’t merge yet');
-  await page.keyboard.press('a');
-  await asks(page, 'Turn on auto-merge');
-  await expect(dialog(page)).toContainText(`GitHub merges #${number} into e4/gated once`);
-  await expect(dialog(page).getByRole('button', { name: /^Turn on auto-merge/ })).toBeVisible();
+  await expect(panel(page).getByRole('button', { name: /^Turn on auto-merge/ })).toBeVisible();
+  await expect(panel(page)).toContainText(`GitHub merges #${number} into e4/gated once`);
   expect(autoWrites(github, 'EnablePullRequestAutoMerge')).toBe(0);
 
   await page.keyboard.press('ControlOrMeta+Enter');
-  await done(page, `Turned on auto-merge for #${number}`);
-  await expect(status(page)).toContainText('Auto-merge is on');
+  await expect(panel(page)).toBeHidden();
+  await expect(status(page)).toContainText('Auto-merge is on', { timeout: MERGING });
   expect(autoWrites(github, 'EnablePullRequestAutoMerge')).toBe(1);
 });
 
@@ -170,11 +129,9 @@ test.describe('with auto-merge on', () => {
     await panelOf(page, number, 'Auto-merge is on');
     await expect(panel(page).getByRole('button', { name: /^Turn off auto-merge/ })).toBeVisible();
     await page.keyboard.press('a');
-    await expect(said(page, `Turned off auto-merge for #${number}`)).toBeVisible({
-      timeout: MERGING,
-    });
-    await expect(dialog(page)).toBeHidden();
-    await expect(status(page)).toContainText('Can’t merge yet');
+    await expect(status(page)).toContainText('Can’t merge yet', { timeout: MERGING });
+    // The panel stays, to turn it on again.
+    await expect(panel(page).getByRole('button', { name: /^Turn on auto-merge/ })).toBeVisible();
     expect(autoWrites(github, 'DisablePullRequestAutoMerge')).toBe(1);
   });
 });
@@ -183,24 +140,20 @@ test.describe('past the rules', () => {
   // The rules are read once more in the merge's own turn, right before it goes.
   test.use({ cassette: 'app_merge_override', staged: true });
 
-  test('`⌥⏎` lists what it skips, and merges only once the number is typed', async ({
+  test('“Bypass rules…” lists what it skips, and merges only once the number is typed', async ({
     page,
     github,
   }) => {
     const { number } = pulls.overridden;
     await panelOf(page, number, 'Can’t merge yet');
-    await expect(
-      panel(page).getByRole('button', { name: /Bypass rules and merge…/ }),
-    ).toBeVisible();
-    await page.keyboard.press('Alt+Enter');
-    await asks(page, 'Bypass rules and merge');
-    await expect(dialog(page)).toContainText('Rules to bypass');
-    await expect(dialog(page)).toContainText(`Type ${number} to confirm`);
-    const button = dialog(page).getByRole('button', { name: /^Bypass rules and merge/ });
+    await panel(page).getByRole('button', { name: 'Bypass rules…' }).click();
+    await expect(panel(page)).toContainText('Rules to bypass');
+    await expect(panel(page)).toContainText(`Type ${number} to confirm`);
+    const button = panel(page).getByRole('button', { name: /^Bypass rules and merge/ });
     await expect(button).toHaveAttribute('aria-disabled', 'true');
 
     // Neither nothing typed nor a part of the number merges it.
-    await expect(dialog(page).getByRole('textbox')).toBeFocused();
+    await expect(panel(page).getByRole('textbox')).toBeFocused();
     await page.keyboard.press('ControlOrMeta+Enter');
     await page.keyboard.type(String(number).slice(0, 2));
     await page.keyboard.press('ControlOrMeta+Enter');
@@ -212,11 +165,10 @@ test.describe('past the rules', () => {
     await page.keyboard.type(String(number).slice(2));
     await expect(button).not.toHaveAttribute('aria-disabled', 'true');
     await page.keyboard.press('ControlOrMeta+Enter');
-    await expect(
-      dialog(page)
-        .getByRole('status')
-        .filter({ hasText: `Merged #${number}` }),
-    ).toBeVisible({ timeout: MERGING });
+    await expect(panel(page)).toBeHidden();
+    await expect(page.locator('header.pr-header:visible')).toContainText(/Merged(?!.*Merging)/, {
+      timeout: MERGING,
+    });
     expect(sent()).toBe(1);
   });
 });
@@ -224,30 +176,36 @@ test.describe('past the rules', () => {
 test.describe('where the repository doesn’t allow auto-merge', () => {
   test.use({ cassette: 'app_merge_auto_not_allowed' });
 
-  test('the dialog says so in Lo’s words, and auto-merge stays off', async ({ page }) => {
-    await turnOn(page);
-    const alert = dialog(page).getByRole('alert');
-    await expect(alert).toContainText('Couldn’t turn on auto-merge');
-    await expect(alert).toContainText('rozed-dev/e2e');
+  test('the panel says so in Lo’s words, and auto-merge stays off', async ({ page }) => {
+    await panelOf(page, pulls.gatedPassing.number, 'Can’t merge yet');
+    await page.keyboard.press('a');
+    await expect(panel(page)).toContainText('Couldn’t turn on auto-merge', { timeout: MERGING });
+    await expect(panel(page)).toContainText('rozed-dev/e2e');
+    // Read again, the repository doesn't allow it, so nothing offers it any more.
+    await expect(panel(page).getByRole('button', { name: /auto-merge/ })).toHaveCount(0);
     await page.keyboard.press('Escape');
-    await expect(dialog(page)).toBeHidden();
+    await expect(panel(page)).toBeHidden();
     await expect(status(page)).toContainText('Can’t merge yet');
     await expect(status(page)).not.toContainText('Auto-merge is on');
-    await page.keyboard.press('m');
-    // A button, never a switch, named for what it does now.
-    await expect(panel(page).getByRole('button', { name: /^Turn on auto-merge…/ })).toBeVisible();
   });
 });
 
 test.describe('when GitHub finds nothing blocks it', () => {
   test.use({ cassette: 'app_merge_auto_now' });
 
-  test('Lo reads it again, and offers the merge in its place to confirm', async ({ page }) => {
+  test('Lo reads it again, and the panel offers the merge in its place', async ({
+    page,
+    github,
+  }) => {
     const { number } = pulls.gatedPassing;
-    await turnOn(page);
-    // The merge, to confirm as any merge; nothing merged it, so no answer to it was recorded.
-    await asks(page, `Merge #${number}`, { timeout: MERGING });
-    await expect(dialog(page).getByRole('button', { name: `Merge #${number}` })).toBeVisible();
+    await panelOf(page, number, 'Can’t merge yet');
+    await page.keyboard.press('a');
+    await expect(panel(page).getByRole('button', { name: `Merge #${number}` })).toBeVisible({
+      timeout: MERGING,
+    });
+    // It waits for a press of its own.
+    expect(github.replay.seen.filter(({ method }) => method === 'PUT')).toEqual([]);
+    await page.keyboard.press('Escape');
     await expect(status(page)).toContainText('Ready to merge');
     await expect(status(page)).not.toContainText('Auto-merge is on');
   });
@@ -264,9 +222,9 @@ test.describe('as an account GitHub won’t let merge', () => {
     await expect(panel(page)).toContainText('Blocked by GitHub');
     await expect(panel(page)).toContainText('is locked');
     // The same words as when it can merge, dimmed: the reasons above say why.
-    await expect(panel(page).getByRole('button', { name: `Merge #${number}…` })).toBeDisabled();
+    await expect(panel(page).getByRole('button', { name: `Merge #${number}` })).toBeDisabled();
     await page.keyboard.press('ControlOrMeta+Enter');
-    await expect(dialog(page)).toBeHidden();
+    await expect(panel(page)).toBeVisible();
     expect(github.replay.seen.filter(({ method }) => method === 'PUT')).toEqual([]);
   });
 });

@@ -500,6 +500,15 @@ export class TreeTab {
   }
 
   /**
+   * Whether GitHub's list of the files at `at` is wanted: not once the local copy has the commit,
+   * which lists it in a moment where GitHub's list of a large repository takes megabytes.
+   */
+  #wantsTree(at: At): boolean {
+    const local = this.#info?.local;
+    return at.from === undefined && !(local?.kind === 'ready' && local.head === at.head);
+  }
+
+  /**
    * Reads from GitHub what's still wanted of `at`, unless it's under way: once the tab knows who
    * it acts as, and only of the head GitHub gave, never one Lo saved, which it may replace, nor
    * while where its changes start is yet to be chosen anew.
@@ -519,9 +528,14 @@ export class TreeTab {
     const repository = new RepoRef(info.repository.owner, info.repository.name);
     const pull = PullRef.of(repository, info.number);
     const [tree, files] = await Promise.allSettled([
-      at.from === undefined
-        ? reads.github(acting, (client) => repoTree(client, repository, at.head))
-        : Promise.resolve(undefined),
+      // Asked again once the request's turn comes, since the local copy may be ready by then.
+      this.#wantsTree(at)
+        ? reads.github(acting, (client) =>
+            this.#current(at) && this.#wantsTree(at)
+              ? repoTree(client, repository, at.head)
+              : Promise.resolve(undefined),
+          )
+        : undefined,
       at.changesFrom === undefined ? this.#changedOnGithub(at, acting, pull) : undefined,
     ]);
     if (!this.#current(at)) return;

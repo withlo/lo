@@ -2473,8 +2473,9 @@ export class Poller {
     repo: RepoRef,
     step: ConversionStep,
     signal?: AbortSignal,
+    going?: () => void,
   ): Promise<StepDone | MergeRefusal> {
-    return runConversionStepIn(this, repo, step, signal);
+    return runConversionStepIn(this, repo, step, signal, going);
   }
 
   /**

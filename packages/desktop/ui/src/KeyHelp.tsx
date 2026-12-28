@@ -136,7 +136,7 @@ export function KeyHelp({
   return (
     <Dialog
       open={open}
-      onOpenChange={onOpenChange}
+      onOpenChange={(next) => onOpenChange(next)}
       title="Keyboard shortcuts"
       size="lg"
       // One height on every tab and while typing: the list scrolls inside.

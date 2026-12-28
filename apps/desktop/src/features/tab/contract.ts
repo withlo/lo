@@ -733,9 +733,11 @@ export const contract = defineContract('tab', {
     },
     /**
      * Shows a pull request's tab's newer push, with the local copy at it, or, for the same push,
-     * where its diff starts now that its base branch changed.
+     * where its diff starts now that its base branch changed. With `head`, a push something else may
+     * have heard of before the tab has, it shows only that or a later one, read first where the tab
+     * hasn't heard of it. Answers the head on screen after it, or nothing once the tab has closed.
      */
-    reload: { input: byId, reply: reply<void>() },
+    reload: { input: byId.extend({ head: oid.optional() }), reply: reply<string | undefined>() },
     /** Starts a pull request's tab's diff where GitHub has it start, where it has `moved`. */
     takeStart: { input: byId, reply: reply<void>() },
     /** Tries again now what failed on a pull request's tab: reading it, and its local copy. */
