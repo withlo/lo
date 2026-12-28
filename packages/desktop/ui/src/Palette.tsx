@@ -18,6 +18,11 @@ export interface PaletteGroup<T> {
 
 export interface PaletteProps<T> {
   open: boolean;
+  /**
+   * Whether it doesn't show yet, for one whose first rows take a moment to know: it has focus and
+   * takes what's typed all the same, and comes in once this is false. For 100 ms at most.
+   */
+  unseen?: boolean | undefined;
   onOpenChange: (open: boolean) => void;
   /** What the palette is, for screen readers: "Command palette". */
   label: string;
@@ -90,6 +95,7 @@ export function Palette<T>(props: PaletteProps<T>) {
   const held = useHeld(open, props);
   const { label, scope, placeholder, query, groups, renderItem, empty, icon = 'terminal' } = held;
   const { message, foot } = held;
+  const unseen = held.unseen === true ? '' : undefined;
   const [reached, setReached] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const popup = useRef<HTMLDivElement | null>(null);
@@ -116,6 +122,7 @@ export function Palette<T>(props: PaletteProps<T>) {
       <Dialog.Portal container={container}>
         <Dialog.Backdrop
           data-lo-scrim=""
+          data-unseen={unseen}
           className="move-scrim fixed inset-0 z-dialog bg-scrim move-scrim-fast"
         />
         <Dialog.Viewport
@@ -132,6 +139,7 @@ export function Palette<T>(props: PaletteProps<T>) {
             aria-label={label}
             data-lo-scope={scope ?? 'palette'}
             data-lo-over=""
+            data-unseen={unseen}
             className="move-pop flex max-h-full w-palette-w max-w-full flex-col overflow-hidden rounded-lg bg-bg-overlay text-fg shadow-dialog move-pop-down"
           >
             <Autocomplete.Root
