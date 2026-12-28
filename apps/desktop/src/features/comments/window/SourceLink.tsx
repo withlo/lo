@@ -27,11 +27,13 @@ export function SourceLink({
   if (!there) return children;
   const { path, from, to } = there;
   const lines = from === to ? `line ${from}` : `lines ${from}–${to}`;
+  const show = () => showPlace(view, path, from, { from, to });
   return (
     <FileLink
       file={file}
       tip={`Shows ${lines} of ${showFormat(path)} in the diff`}
-      onFollow={() => showPlace(view, path, from, { from, to })}
+      page={{ url, show }}
+      onFollow={show}
     />
   );
 }

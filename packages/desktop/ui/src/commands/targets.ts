@@ -227,6 +227,15 @@ export interface NoticeTarget {
   pull?: number;
 }
 
+/** A link to a web page in a post, an event or an overview: what its own menu acts on. */
+export interface LinkTarget {
+  kind: 'link';
+  /** The address its writer gave. */
+  url: string;
+  /** Shows in the diff the lines it's to, where the diff on screen has them. */
+  show?: (() => void) | undefined;
+}
+
 /** Nothing in particular: the command acts on the window or the review. */
 export interface NoTarget {
   kind: 'none';
@@ -248,6 +257,7 @@ export type Target =
   | BoxTarget
   | LinesTarget
   | NoticeTarget
+  | LinkTarget
   | NoTarget;
 
 export type TargetKind = Target['kind'];
@@ -272,6 +282,7 @@ export const targetKinds: readonly TargetKind[] = [
   'box',
   'lines',
   'notice',
+  'link',
   'none',
 ];
 
@@ -398,6 +409,7 @@ function derive(kind: TargetKind, target: Target): Target | undefined {
     case 'tab':
     case 'row':
     case 'notice':
+    case 'link':
       return undefined;
     default:
       kind satisfies never;
@@ -479,6 +491,8 @@ export function plainTarget(target: Target): Target {
       if (target.pull !== undefined) notice.pull = target.pull;
       return notice;
     }
+    case 'link':
+      return { kind: 'link', url: target.url };
     case 'none':
       return NO_TARGET;
     default:

@@ -110,7 +110,7 @@ export function FileName({ file }: { file: string }) {
   );
 }
 
-export interface FileLinkProps extends Pick<LinkProps, 'onFollow' | 'tip' | 'focusable'> {
+export interface FileLinkProps extends Pick<LinkProps, 'onFollow' | 'tip' | 'page' | 'focusable'> {
   /** The file, as GitHub names it. */
   file: string;
 }
