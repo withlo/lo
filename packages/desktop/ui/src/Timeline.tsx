@@ -412,6 +412,7 @@ export function TimelineLink({ address, children }: { address: string; children:
   return (
     <Link
       tip={linkTip(going)}
+      page={{ url: address }}
       onFollow={() => follow(address)}
       className="cursor-pointer rounded-xs text-link underline-offset-2 hover:text-link-hover hover:underline focus-visible:shadow-ring"
     >
