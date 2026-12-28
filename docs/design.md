@@ -262,8 +262,10 @@ and the whole-file view.
   lists. A list that a merge or a change to a stack needs is one the reader waits for, and one a
   refresh reads comes with the rest of the tab. A read moves up or down as its tab is shown or
   hidden, but one a press waits for, such as a merge's, keeps its place wherever the reader goes.
-  One several parts of Lo ask for at once is asked once, and a closed tab's are cancelled. A read
-  that has waited half a minute goes next, whatever else waits, once GraphQL's time allows it.
+  One several parts of Lo ask for at once is asked once, and a closed tab's are cancelled. Review
+  threads, which GitHub takes longest over, come 50 a page where there are more, several pages at
+  once. A read that has waited half a minute goes next, whatever else waits, once GraphQL's time
+  allows it.
 - **GitHub's limits.** The queue keeps to them: 100 requests at once, and 60 seconds of GraphQL's
   own time in a minute. Once GraphQL has taken 20 seconds of the last minute, its reads that nobody
   waits for hold off, at 40 so do those of the rest of the tab, and at 60 its reads go one at a

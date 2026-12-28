@@ -8,7 +8,7 @@ test('takes as long as GitHub did, by what a request reads and whose repository 
   const ask = (operation: string, owner: string) =>
     latency({ path: '/graphql', operation, variables: { owner } });
 
-  expect(ask('ReviewThreads', 'kubernetes')).toBeGreaterThan(4000);
+  expect(ask('ReviewThreads', 'kubernetes')).toBeGreaterThan(2000);
   expect(ask('ReviewThreads', 'acme')).toBeLessThan(400);
   expect(get('/repos/kubernetes/kubernetes')).toBeGreaterThan(get('/repos/acme/app'));
   expect(get('/repos/kubernetes/kubernetes/pulls?state=open&page=2')).toBeGreaterThan(
