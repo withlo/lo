@@ -2,11 +2,11 @@
 // with what goes across the top of the code, and the right panel other features fill, each panel
 // with its edge and its button at an end of the header's cluster, as the window's layout draws
 // them, and its status bar, which says why a key did nothing, and ends with the keys held for a
-// command still to come, and Vim's mode while code has focus. With the code beside, the middle is a reading view on the left and
-// the code on the right, each a sheet. It opens on the middle view Settings names, once Settings is
-// known. A switch to another middle view keeps the one it leaves on screen until the other has laid
-// out (`hold.ts`). Until the diff and the threads arrive, the middle says what's coming, and a pull
-// request the tab can't show says why there.
+// command still to come, and Vim's mode while code has focus. With the code beside, the middle is a
+// reading view on the left and the code on the right, each a sheet. It opens on the middle view
+// Settings names, once Settings is known. A switch to another middle view keeps the one it leaves on
+// screen until the other has laid out (`hold.ts`). Until the diff and the threads arrive, the middle
+// says what's coming, and a pull request the tab can't show says why there.
 
 import { Panes, PRHeader, StatusBar, StatusKeys, StatusMode, type ViewFocus } from '@lo/ui';
 import { focusedMode, onFocusedMode } from '@lo/ui/code';
@@ -86,8 +86,8 @@ function sheetOf(id: string): Sheet {
 }
 
 /**
- * A middle view's box, as it's drawn: each fills its sheet, on the sheet's ground. Only the one on screen takes input; the one coming is
- * drawn unseen, and takes focus and keys, but not the pointer.
+ * A middle view's box, as it's drawn: each fills its sheet, on the sheet's ground. Only the one on
+ * screen takes input; the one coming is drawn unseen, and takes focus and keys, but not the pointer.
  */
 const VIEW: Record<Drawn, string> = {
   seen: 'absolute inset-0 bg-bg middle-view',
