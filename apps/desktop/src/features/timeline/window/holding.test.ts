@@ -104,6 +104,24 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** The threads of review `R1`: one, with `replies`. */
+function threadWith(replies: number): ReviewThreads {
+  const line = {
+    thread: 'T1',
+    path: 'src/a.ts',
+    where: 'line 5',
+    words: 'Nit.',
+    url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_r1',
+    replies,
+    last: replies > 0 ? 'mona' : undefined,
+    own: 1,
+    pending: 0,
+    resolved: false,
+    outdated: false,
+  };
+  return { status: 'ready', lines: new Map([['R1', [line]]]) };
+}
+
 describe('holding', () => {
   test('a post shows once the timeline holds one more comment with its text than it had', () => {
     const before = timeline([said('IC_1', 'Ship it.')]);
@@ -202,30 +220,13 @@ describe('holding', () => {
         comments: 1,
       },
     };
-    /** Its thread, with `replies`. */
-    const read = (replies: number): ReviewThreads => {
-      const line = {
-        thread: 'T1',
-        path: 'src/a.ts',
-        where: 'line 5',
-        words: 'Nit.',
-        url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_r1',
-        replies,
-        last: replies > 0 ? 'mona' : undefined,
-        own: 1,
-        pending: 0,
-        resolved: false,
-        outdated: false,
-      };
-      return { status: 'ready', lines: new Map([['R1', [line]]]) };
-    };
     takeTimeline(view([review]));
     let seen: string[] = [];
     onTestFinished(look(VIEW, place({ seen: () => seen })));
     takeReviewThreads(VIEW, { status: 'reading', lines: new Map() });
-    takeReviewThreads(VIEW, read(1));
+    takeReviewThreads(VIEW, threadWith(1));
     expect(newsIn(VIEW)).toBeUndefined();
-    takeReviewThreads(VIEW, read(2));
+    takeReviewThreads(VIEW, threadWith(2));
     expect(newsIn(VIEW)).toEqual({ says: '1 new reply', first: 'R1/T1' });
     seen = ['R1/T1'];
     lookAgain(VIEW);
