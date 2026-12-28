@@ -56,6 +56,10 @@ const ball = (state: StatusBallState) =>
     </StatusItem>,
   );
 
+/** What the header draws of `title`. */
+const titled = (title: string) =>
+  /<h1[^>]*>(.*)<\/h1>/.exec(renderToStaticMarkup(<PRHeader number={1} title={title} />))?.[1];
+
 describe('PRHeader', () => {
   it('shows the state, title and number, who acts, the connection and the branches', () => {
     const markup = renderToStaticMarkup(header);
@@ -76,8 +80,6 @@ describe('PRHeader', () => {
   });
 
   it('draws what a title has between backticks as code, and one backtick as itself', () => {
-    const titled = (title: string) =>
-      /<h1[^>]*>(.*)<\/h1>/.exec(renderToStaticMarkup(<PRHeader number={1} title={title} />))?.[1];
     expect(titled('Read `a` and `b<c>`')).toBe(
       'Read <code class="lo-mono">a</code> and <code class="lo-mono">b&lt;c&gt;</code>',
     );
