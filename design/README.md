@@ -355,7 +355,7 @@ time.
 | Slide | Something that stays on screen goes from one place to another: a thumb, a video shown large.       | 160 ms               | `move-slide`. `SegmentedControl`, `Switch` and `Video` have it.       |
 | Swap  | What replaces something in the same box fades in over it: a skeleton's content, Overview to Diff.  | 90 ms                | `Swap`.                                                               |
 | Land  | Where a jump ended. The scroll is instant, and the target takes a tint that fades.                 | 260 ms               | `reveal()`, or `land()` for a target already in view.                 |
-| Fill  | A merge lands with no dialog to say so: the header's merge dot fills from a ring of its color.     | 260 ms               | `move-fill`. `MergeStatus` has it, with `landed`.                     |
+| Fill  | A dot in the header fills from a ring of its color: a merge that lands, an overview that comes.    | 260 ms               | `move-fill`. `MergeStatus` has it, with `landed`.                     |
 
 - Three durations: `--lo-dur-fast` (90 ms), `--lo-dur` (160 ms), `--lo-dur-slow` (260 ms). Nothing
   in the interface runs longer.
@@ -822,9 +822,9 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
 - The status bar holds `StatusItem`s: a ball and a label. A ring while it's off or not there yet, a
   spinner at work, filled once ready, amber while it waits or holds back, red only once it failed,
   and not while it waits to try again. A click on an item with a ball always opens something, in
-  every state, a ring and a filled ball too: its details, or what its `onClick` does, as "Overview
-  ready" shows the overview. `StatusItem` won't take a ball without one or the other; only a fact
-  with no ball, as a count or "Checked 5 min ago", is text.
+  every state, a ring and a filled ball too: its details, or what its `onClick` does. `StatusItem`
+  won't take a ball without one or the other; only a fact with no ball, as a count or "Checked 5 min
+  ago", is text.
 - A `Page`'s status bar starts with when it was last checked, as text. After it, so nothing moves as
   it comes, one red item says the last check failed, even while Lo waits to try again, until a check
   goes through (`PageStatus`). It's not there while its chip or a `Problem` in its body says why,

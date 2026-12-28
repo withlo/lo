@@ -754,13 +754,21 @@ A repo's or a user's instructions can drop, add or reorder everything except the
 ### In the PR tab
 
 The overview is a third view in the middle of the tab, beside the diff and the timeline. When a PR
-has one, it opens first. Without one, the PR opens on its timeline, where its description is first.
-Until Lo knows which, for a second at most, the tab waits as any tab does while it opens: it shows
-nothing of an overview, and no view is chosen in the header unless you choose one. Choose Overview,
-and the wait says it's fetching one. With the code beside, the diff is chosen once it's there, and
-what's waiting beside it isn't. A setting makes the timeline or the diff open first instead, and
-another turns overviews off: then there's no Overview view, no overview anywhere else in Lo, and Lo
-reads none.
+has one, it opens first. Without one, the PR opens on its timeline, where its description is first,
+or signed out, where the timeline only asks you to sign in, on its diff.
+
+- **Lo remembers which,** so a PR you've read opens on the right view in its first frame.
+- **For any other, it asks GitHub first.** The tab waits as any tab does while it opens: it shows
+  nothing of an overview, and no view is chosen in the header unless you choose one. Choose
+  Overview, and the wait says it's fetching one. With the code beside, the diff is chosen once it's
+  there, and what's waiting beside it isn't. Once GitHub says there's an overview, the tab waits for
+  it as its skeleton, however long it takes to come. If GitHub has given the PR but says nothing of
+  an overview for a second, the tab opens without one.
+- **One that comes later is never switched to,** since you're reading by then: its segment in the
+  view switch lights up until you've seen it.
+
+A setting makes the timeline or the diff open first instead, and another turns overviews off: then
+there's no Overview view, no overview anywhere else in Lo, and Lo reads none.
 
 It appears as soon as its text arrives, and its code blocks fill in as the code loads. A block on
 screen, with more under it, whose code comes taller than the room it kept, keeps that room, so

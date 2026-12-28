@@ -533,8 +533,9 @@
   animation: lo-land var(--lo-dur-slow) var(--lo-ease-in-out);
 }
 
-/* Fill: a merge status dot fills as the merge it stands for lands with no dialog to say so: from a
-   ring of its color to the whole dot. `MergeStatus` draws it. */
+/* Fill: a dot in the header fills from a ring of its color to the whole dot, as a merge status's
+   does as its merge lands with no dialog to say so, and an overview's as one comes that the reader's
+   view didn't wait for. */
 @keyframes lo-fill {
   from {
     background-color: transparent;

@@ -1,30 +1,57 @@
-// What a tab that opened on the overview stays on, and its bound: the overview once it's known to
-// show, the timeline once it's known not to, and the timeline when nothing is known by the bound.
+// What a tab that opened on the overview stays on: the overview once there's known to be one, what it
+// opens on without one once there's known to be none, and that too when the pull request is there and
+// nothing of its overview is known by the bound.
 
 import { describe, expect, it } from 'vitest';
 
 import { HOLD_LIMIT } from '../../revisions/contract.ts';
-import { offered, openingOf, overviewPlace, type Opened } from './opening.ts';
+import { offered, openingOf, overviewPlace, withoutIn, type Opened } from './opening.ts';
+
+/** A pull request read as an account, before its header is there and once it is. */
+const asked = { acting: { kind: 'account', login: 'ravi-k' }, header: null } as const;
+const there = {
+  ...asked,
+  header: {
+    title: 'Limit bursts',
+    state: 'open',
+    author: 'ravi-k',
+    head: { branch: 'burst', fork: null },
+    base: { branch: 'main' },
+  },
+} as const;
 
 describe('what a tab that opened on the overview stays on', () => {
   it('waits while nothing is known, up to the bound', () => {
     expect(HOLD_LIMIT).toBe(1_000);
-    expect(openingOf('unknown', 0)).toBe('waiting');
-    expect(openingOf('unknown', HOLD_LIMIT - 1)).toBe('waiting');
+    expect(openingOf('unknown', 0, there)).toBe('waiting');
+    expect(openingOf('unknown', HOLD_LIMIT - 1, there)).toBe('waiting');
   });
 
-  it('goes to the timeline at the bound, whatever is still to come', () => {
-    expect(openingOf('unknown', HOLD_LIMIT)).toBe('timeline');
-    expect(openingOf('unknown', HOLD_LIMIT * 60)).toBe('timeline');
+  it('goes on without one at the bound, with the pull request there to show', () => {
+    expect(openingOf('unknown', HOLD_LIMIT, there)).toBe('without');
+    expect(openingOf('unknown', HOLD_LIMIT * 60, asked)).toBe('waiting');
   });
 
-  it('stays on the overview as soon as it’s known to show, within the bound', () => {
-    expect(openingOf('shown', 0)).toBe('overview');
-    expect(openingOf('shown', HOLD_LIMIT - 1)).toBe('overview');
+  it('waits for one that’s coming, however long it takes', () => {
+    expect(openingOf('coming', 0, undefined)).toBe('coming');
+    expect(openingOf('coming', HOLD_LIMIT * 60, there)).toBe('coming');
   });
 
-  it('goes to the timeline, where the description is first, as soon as there’s no overview', () => {
-    expect(openingOf('other', 0)).toBe('timeline');
+  it('stays on the overview as soon as it’s known to show', () => {
+    expect(openingOf('shown', 0, undefined)).toBe('overview');
+    expect(openingOf('shown', HOLD_LIMIT * 60, there)).toBe('overview');
+  });
+
+  it('goes on without one as soon as there’s known to be none', () => {
+    expect(openingOf('other', 0, asked)).toBe('without');
+    expect(withoutIn(asked)).toBe('timeline');
+  });
+
+  it('goes on to the diff as nobody, once it’s known that’s who it acts as', () => {
+    const nobody = { ...asked, acting: { kind: 'anonymous' } } as const;
+    expect(openingOf('other', 0, { ...asked, acting: null })).toBe('waiting');
+    expect(openingOf('other', 0, nobody)).toBe('without');
+    expect(withoutIn(nobody)).toBe('diff');
   });
 });
 
@@ -32,6 +59,7 @@ describe('what a tab that opened on the overview stays on', () => {
 function opened(change: Partial<Opened> = {}): Opened {
   return {
     since: 0,
+    coming: false,
     on: 'timeline',
     seen: false,
     chose: false,
@@ -44,6 +72,7 @@ function opened(change: Partial<Opened> = {}): Opened {
 describe('a late overview', () => {
   it('is offered once it shows, after the tab went to the timeline for want of one', () => {
     expect(offered(opened(), 'shown')).toBe(true);
+    expect(offered(opened({ on: 'diff' }), 'shown')).toBe(true);
     expect(offered(opened(), 'unknown')).toBe(false);
     expect(offered(opened(), 'other')).toBe(false);
   });
@@ -63,8 +92,9 @@ describe('history’s place at the overview itself', () => {
     expect(overviewPlace({ ...choosing, on: 'overview', seen: true })).toBe('overview');
   });
 
-  it('is the timeline where the tab went there, until its overview is seen', () => {
+  it('is the view the tab went to without one, until its overview is seen', () => {
     expect(overviewPlace({ ...choosing, on: 'timeline' })).toBe('timeline');
+    expect(overviewPlace({ ...choosing, on: 'diff' })).toBe('diff');
     expect(overviewPlace({ ...choosing, on: 'timeline', seen: true })).toBe('overview');
   });
 
