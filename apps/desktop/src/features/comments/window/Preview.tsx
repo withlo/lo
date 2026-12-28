@@ -3,7 +3,7 @@
 // request's repository as what references refer to.
 
 import { EmptyState } from '@lo/ui';
-import { Markdown, secureLink, type Followed } from '@lo/ui/markdown';
+import { Markdown, type Followed } from '@lo/ui/markdown';
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { followLink } from '../../open/window/shared.ts';
@@ -30,11 +30,9 @@ export interface PreviewProps {
   readonly sent?: boolean | undefined;
 }
 
-/** Opens a link followed in the preview: an `https` page, through main. */
-function follow(target: Followed): void {
-  if (target.kind !== 'web') return;
-  const url = secureLink(target.url);
-  if (url !== undefined) void followLink(url);
+/** Follows a link in the preview, as in the comment it will be. */
+function follow(target: Followed) {
+  return target.kind === 'web' ? followLink(target.url) : undefined;
 }
 
 export function Preview({
@@ -57,7 +55,7 @@ export function Preview({
     // As sent, its tree is the one kept for its card from GitHub, made unless it was as it went.
     const made = sent
       ? drawWritten(view, text, at).then(() => writtenDrawn(view, text)?.rendered)
-      : treeOf(text, at, stop.signal);
+      : treeOf(text, at);
     made
       .then((tree) => {
         if (stop.signal.aborted || !tree) return;

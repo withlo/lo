@@ -41,12 +41,19 @@
 // A press made while Lo is still reading what the merge takes, or whose commits those are, is held here,
 // in the pull request's turn, with all the panel said of it, and Lo reads the rest, its tab off screen or
 // not. It then goes if that's all there is to it, and otherwise never does: nor once the reader takes it
-// back, nor after 15 seconds.
-// A merge past the rules isn't held: its list has to be whole before its number is typed.
+// back, nor after 15 seconds. A merge past the rules isn't held: its list has to be whole before its
+// number is typed. Whatever a press sends that merges, held or not, goes within 30 seconds of the press,
+// by the clock, or never.
 //
-// Approve and ship (`./ship.ts`) weighs its press here, reading GitHub again, asks what its merge
-// takes with it, and sends the step after its approval here too, in the turns it took at the press; the auto-merge watch (`./watch.ts`) turns auto-merge off the same way, each
-// hearing GitHub's answer to auto-merge's write.
+// Approve and ship is offered and confirmed the same way too, as a plan whose first step approves the
+// revision on screen, through the review feature. It holds its turns from the press on. Once GitHub
+// has taken the approval, the rest goes at once, right before which its merge waits a while for GitHub
+// to count the approval (`Counted`), and GitHub refuses what it doesn't allow after all. An approval
+// whose answer is lost is settled by reading your reviews, and until then nothing else goes; one Lo
+// can't tell of ends it, saying so, and one found later than that is said, with nothing sent after it.
+// Auto-merge turned on for a head you approved, then or before, is kept for the auto-merge watch
+// (`./watch.ts`), so a push doesn't merge with your approval. The watch turns auto-merge off here too,
+// each hearing GitHub's answer.
 
 import {
   adminOverride,
@@ -71,6 +78,7 @@ import {
   type AutoMergeRequest,
   type AutoMergeState,
   type Bypass,
+  type Counted,
   type Into,
   type Job,
   type MergeFacts,
@@ -90,19 +98,26 @@ import {
 import {
   allowedMethods,
   checksCutShort,
+  approveAndShip,
+  approves,
+  countsYourApproval,
   mergeAction,
   mergeSnapshot,
   methodList,
   pickedMethod,
+  showsYourApproval,
   type MergeSnapshot,
+  type Plan,
 } from '@lo/review';
 
 import { githubCause } from '../../../ipc/cause.ts';
 import type { Page } from '../../../main/pages.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
+import type { Approved, Submissions } from '../../review/service.ts';
 import type { Converting, Forest } from '../../stacks/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import type {
+  Approval,
   Asked,
   CommitsKnown,
   Confirmed,
@@ -124,14 +139,24 @@ import type {
   WriteKind,
 } from '../contract.ts';
 import { REFUSALS, type MergeTurn, type MergeWrites } from '../service.ts';
-import { aboveStackBottom, aloneOrBottom, autoActionOf, overrideActionOf } from './auto.ts';
+import {
+  aboveStackBottom,
+  aloneOrBottom,
+  autoActionOf,
+  followsOf,
+  isAuto,
+  overrideActionOf,
+  shipFrom,
+  stillReading,
+} from './auto.ts';
 import { clock, explained, rawOf, type Asker } from './causes.ts';
 import { ChainRun, type Looked } from './chains.ts';
 import type { Place, Placing, PlacingPoller } from './placing.ts';
 import type { PressedMerge, PressedStore, SentPlan } from './pressed.ts';
 import { bypassedOf, namedOf } from './status.ts';
-import { convertFirst, namesOf, togetherChanged, togetherOf, type Taking } from './together.ts';
+import { convertFirst, namesOf, togetherChanged, togetherOf } from './together.ts';
 import type { MergeTurns } from './turns.ts';
+import type { Shipped } from './watch.ts';
 
 /** The refusals of a merge that say it sits elsewhere, or takes other layers with it, than Lo had. */
 const ELSEWHERE: ReadonlySet<MergeRefusal['refusal']> = new Set([
@@ -145,9 +170,6 @@ const ELSEWHERE: ReadonlySet<MergeRefusal['refusal']> = new Set([
 /** How long after a look that found Lo still reading what a held press takes it looks again: 1 s. */
 const LOOK_AGAIN = 1_000;
 
-/** How many times a press is weighed, when reads land while Lo asks where it sits: 3. */
-export const LOOKS = 3;
-
 /** What merging uses of an account's poller. */
 export interface MergingPoller
   extends
@@ -155,7 +177,6 @@ export interface MergingPoller
     PlacingPoller,
     Pick<
       Poller,
-      | 'mergeFacts'
       | 'readAfresh'
       | 'readSince'
       | 'readMergeFactsAgain'
@@ -221,12 +242,22 @@ export interface MergingOptions {
    * whoever the tabs act as since: otherwise a push would merge with its approval.
    */
   readonly undo?: (login: string, repo: RepoRef) => () => void;
+  /** Approving, through the review feature, for approve and ship's first step. */
+  readonly approvals: Pick<
+    Submissions,
+    'summary' | 'given' | 'took' | 'unsure' | 'approve' | 'settled' | 'look'
+  >;
+  /**
+   * Keeps auto-merge about to be turned on for a head you approved for the watch, and returns what
+   * hears GitHub's answer to turning it on.
+   */
+  readonly keep: (shipped: Shipped) => (answer: AutoAnswer) => void;
   /** The app's merge jobs. */
   readonly jobs: Jobs;
   /** The merges confirmed whose end the window hasn't heard, for a Lo started again. */
   readonly pressed: Pick<
     PressedStore,
-    'list' | 'keep' | 'unsent' | 'taken' | 'refused' | 'progress' | 'drop'
+    'list' | 'keep' | 'approved' | 'unsent' | 'taken' | 'refused' | 'progress' | 'drop'
   >;
   /** Sends a merge to the window, each time it changes. */
   readonly publish: (job: JobView) => void;
@@ -235,8 +266,6 @@ export interface MergingOptions {
   readonly now?: () => number;
   /** A new plan's key. */
   readonly newKey?: () => string;
-  /** How long a read at the press may take before Lo gives up on it, in milliseconds: 20 s. */
-  readonly readWait?: number;
   /**
    * How long a press made while Lo was still reading what it takes is held, in milliseconds: 15 s. One
    * that landed minutes after the press, as when the network is back or the computer wakes, would be a
@@ -258,20 +287,33 @@ export interface Choice {
 const UNCHOSEN: Choice = { method: null, title: '', message: '' };
 
 /** A plan, and the pull request it's of. */
-interface Kept {
+interface Planned {
   readonly plan: MergePlan;
   readonly pull: PullRef;
-  /** When it's too late to go, for a press that was held: see {@link Sent.by}. */
-  readonly by?: number | undefined;
+}
+
+/** A plan as it was pressed. */
+interface Kept extends Planned {
+  /** When it was pressed: what it sends goes soon after ({@link GOES_IN}), or never. */
+  readonly at: number;
+  /** Whether you had approved the head it goes at by then, as far as Lo knew. */
+  readonly approved: boolean;
+  /** The node IDs of the pending comments the panel had as going with its approval. */
+  readonly pending?: readonly string[] | undefined;
+  /** What GitHub calls the pull request, known as it was pressed: its tab may close before its turn. */
+  readonly pullRequestId?: string | undefined;
 }
 
 /** A plan the panel offers, for a press to confirm. */
-interface Offered extends Kept {
+interface Offered extends Planned {
   readonly asked: Asked;
   readonly poller: MergingPoller;
   /** Whether the panel had all whose commits it takes. */
   readonly commits: CommitsKnown;
 }
+
+/** An offer as it was pressed, before Lo had read all it takes. */
+type Early = Offered & Pick<Kept, 'at' | 'pending'>;
 
 /**
  * What a press may wait for, held: what its tab is still working out, as the account it acts as; what
@@ -281,9 +323,15 @@ type Read = 'tab' | 'facts' | 'place' | 'commits';
 
 /** What a press of the panel goes with now: a plan, or why there's none, as its status says it. */
 type Found =
-  | { readonly kind: 'plan'; readonly plan: MergePlan; readonly commits: CommitsKnown }
+  | {
+      readonly kind: 'plan';
+      readonly plan: MergePlan;
+      readonly commits: CommitsKnown;
+      /** Whether you've approved the head it goes at, as far as Lo knows. */
+      readonly approved: boolean;
+    }
   /** Lo is still reading `on`: `what`, where there's more to say of it. */
-  | { readonly kind: 'reading'; readonly on: Read; readonly what: string | null }
+  | (Extract<Offering, { kind: 'reading' }> & { readonly on: Read })
   | Exclude<Offering, { kind: 'goes' | 'reading' }>;
 
 /** What Lo has read, for a press it holds, of what that waits for. */
@@ -293,7 +341,7 @@ interface Known {
 }
 
 /** Lo is still reading `on`, with nothing more to say of it. */
-function readingOn(on: Read): Found {
+function readingOn(on: Read): Extract<Found, { kind: 'reading' }> {
   return { kind: 'reading', on, what: null };
 }
 
@@ -309,6 +357,17 @@ function waits(found: Found): Read | undefined {
 
 /** Why a held press never went, once {@link MergingOptions.holdFor} was over. */
 const LATE = 'Couldn’t check it in time.';
+
+/**
+ * How long after the press what it sends may go, by the clock, all of it that merges: a press held for
+ * 15 s, an approval that goes first, and the 10 s GitHub may take to count it, which the merge waits for
+ * in its turn, fit in. One that landed as the computer wakes, or once the reader has gone on, would be a
+ * surprise.
+ */
+const GOES_IN = 30_000;
+
+/** Why a press, or what was left of it, never went, once {@link GOES_IN} was over. */
+const TOO_LONG = 'It took too long.';
 
 /** Why a press doesn't go that was made before Lo knew this, which the panel says from then on. */
 const COMMITS_UNREAD = 'It may include commits from other open pull requests Lo couldn’t read.';
@@ -346,11 +405,11 @@ interface Sent {
   /** Ends a press that's held: it doesn't go, as this says it. */
   end?: ((state: Extract<JobState, { kind: 'notSent' | 'refused' }>) => void) | undefined;
   /**
-   * When a press that was held is too late to go, by {@link MergingOptions.now}: a timer stands still
-   * while the computer sleeps, so each of its writes looks at the clock right before it goes. Nothing
-   * once its merge went, or for a press that wasn't held.
+   * When it was pressed, by {@link MergingOptions.now}, for one that merges: a timer stands still while
+   * the computer sleeps, so each of its writes looks at the clock right before it goes, and none goes
+   * once {@link GOES_IN} is over. Nothing once its merge went, or for a write that merges nothing.
    */
-  by?: number | undefined;
+  at?: number | undefined;
   /** Its write's turn came too late, so it never went. */
   late?: boolean;
   /** Why GitHub refused the reads that would settle it, once Lo gave up on them. */
@@ -370,6 +429,8 @@ interface Sent {
         over: (() => void) | undefined;
       }
     | undefined;
+  /** How the approval that goes first stands, for approve and ship: until it's taken, `own` is its. */
+  approval?: JobView['approval'];
   /** Hears GitHub's answer to a write Lo follows itself, or nothing once that's lost. */
   heard?: ((answer: AutoAnswer) => void) | undefined;
   /** Whether the auto-merge watch sent it, by itself. */
@@ -410,8 +471,10 @@ export type AutoAnswer = AutoMergeState | { readonly refused: MergeRefusal | und
 interface OwnOptions {
   readonly heard?: ((answer: AutoAnswer) => void) | undefined;
   readonly watch?: boolean;
-  /** When it's too late to go, for a press that was held: see {@link Sent.by}. */
-  readonly by?: number | undefined;
+  /** What the auto-merge watch keeps of it from right before it goes, which hears its answer then. */
+  readonly keep?: Shipped | undefined;
+  /** When it was pressed, for one that merges: see {@link Sent.at}. */
+  readonly at?: number | undefined;
   /** The pull request's node ID, where the poller may not have it: it has that of one in a tab. */
   readonly pullRequestId?: string;
 }
@@ -423,59 +486,16 @@ export interface WatchRead {
 }
 
 /**
- * What a merge takes with it, from where its pull request sits, and what decides it once it goes
- * so, as {@link Merging.goesAs} says; or why Lo doesn't merge it so: `unknown` when Lo
- * can't tell yet where it sits, which a read again may settle.
+ * What a merge takes with it, from where its pull request sits, and what decides it once it goes so; or
+ * why it doesn't go from there, which Lo may still be `reading`, as `why` says, if it says anything.
  */
-export type Goes =
+type Goes =
   | {
       readonly kind: 'goes';
       readonly onto: (facts: MergeFacts) => MergeFacts;
       readonly together: Together | null;
     }
-  | {
-      readonly kind: 'where';
-      readonly why: string;
-      readonly unknown: boolean;
-      /** Lo is still reading what may settle it, as `why` says, if it says anything. */
-      readonly reading: boolean;
-      readonly details?: string | undefined;
-    }
-  | { readonly kind: 'unread'; readonly why: string; readonly details?: string | undefined };
-
-/** A press's plan, and how a read that lands meanwhile plans: nothing when it plans none. */
-export interface PressPlan<P> {
-  readonly kind: 'plan';
-  readonly plan: P;
-  readonly again: (facts: MergeFacts) => P | undefined;
-}
-
-/** What {@link Merging.weigh} weighs a press with. */
-export interface Press<P> {
-  /** The view it was pressed in. */
-  readonly id: string;
-  readonly pull: PullRef;
-  /** The plan `facts` give in `view`, with where the pull request sits; or why not. */
-  readonly plan: (
-    facts: MergeFacts,
-    view: PullTabInfo,
-  ) => Promise<PressPlan<P> | { readonly kind: 'refused'; readonly refusal: Refusal }>;
-  /** Whether `now` goes as `was` does, as its confirmation names it. */
-  readonly same: (was: P, now: P) => boolean;
-}
-
-/**
- * How {@link Merging.weigh} weighed a press: its plan, from `facts`, the newest read; refused; the
- * tab closed; GitHub couldn't be read again; someone pushed `to`, past `from`, the head on screen;
- * or what GitHub says kept changing while Lo checked it.
- */
-export type Weighed<P> =
-  | { readonly kind: 'plan'; readonly plan: P; readonly facts: MergeFacts }
-  | { readonly kind: 'refused'; readonly refusal: Refusal }
-  | { readonly kind: 'closed' }
-  | { readonly kind: 'unread'; readonly why: string }
-  | { readonly kind: 'moved'; readonly from: string; readonly to: string }
-  | { readonly kind: 'changing' };
+  | { readonly kind: 'where'; readonly why: string; readonly reading: boolean };
 
 /** Whether two logins name one account: GitHub's ignore case. */
 function sameLogin(a: string, b: string): boolean {
@@ -571,6 +591,21 @@ const NOT_BEGUN: Extract<Progress, { kind: 'chain' }> = {
 /** Why a merge confirmed right before Lo quit didn't go. */
 const NEVER_SENT = 'It wasn’t sent before Lo quit.';
 
+/** Why nothing went after an approval Lo found on GitHub only once it had said it couldn't tell. */
+const APPROVED_LATE = 'Your approval took too long to confirm.';
+
+/** Why nothing approves while Lo can't tell whether GitHub took your last review. */
+const UNSURE = 'Your last review isn’t confirmed';
+
+/** Why auto-merge isn't turned on for a head you approved, where a later push would merge with that. */
+const UNWATCHED = 'It couldn’t be watched for later pushes.';
+
+/** Why a write didn't go that failed on its way, for no reason of GitHub's: Details has the error. */
+const FAILED = 'It couldn’t be sent.';
+
+/** Why nothing goes before Lo has read what its write names. */
+const UNREAD = 'The merge status isn’t read yet.';
+
 /** Why a merge of a revision that's no longer the head didn't go. */
 export const OUT_OF_DATE = 'This revision is out of date.';
 
@@ -588,8 +623,9 @@ function settledOwn(
   const on = plan.kind !== 'autoMergeOff';
   if (shows === 'merged') return { kind: 'merged' };
   if (on) {
-    // The control reads "Turn on auto-merge…" again: no reason to give.
-    if (shows === 'autoMergeOff') return { kind: 'refused', refusal: own('off', '') };
+    if (shows === 'autoMergeOff') {
+      return { kind: 'refused', refusal: own('off', 'GitHub shows auto-merge off.') };
+    }
     return { kind: shows };
   }
   if (shows === 'enqueued') {
@@ -598,8 +634,9 @@ function settledOwn(
       refusal: own('queued', `#${plan.number} is already in the merge queue.`),
     };
   }
-  // GitHub didn't say why it's still on.
-  if (shows === 'autoMergeOn') return { kind: 'refused', refusal: own('on', '') };
+  if (shows === 'autoMergeOn') {
+    return { kind: 'refused', refusal: own('on', 'GitHub shows auto-merge on.') };
+  }
   return { kind: 'autoMergeOff' };
 }
 
@@ -741,11 +778,6 @@ function onItsWay(state: JobState): boolean {
   return state.kind === 'checking' || state.kind === 'sending';
 }
 
-/** Whether `kind` turns auto-merge on, straight in or into the queue once ready. */
-function isAuto(kind: WriteKind): kind is 'autoMerge' | 'whenReady' {
-  return kind === 'autoMerge' || kind === 'whenReady';
-}
-
 /** Whether `kind` turns auto-merge on or off, which the jobs don't follow. */
 function changesAuto(kind: WriteKind): kind is 'autoMerge' | 'whenReady' | 'autoMergeOff' {
   return isAuto(kind) || kind === 'autoMergeOff';
@@ -767,11 +799,15 @@ function whyNot(found: Exclude<Found, { kind: 'plan' }>): string {
 
 /** What a plan names that the reader confirmed: what changed, in words, or nothing. */
 function changed(was: MergePlan, now: MergePlan): string | undefined {
-  if (was.kind !== now.kind) {
-    return now.kind === 'enqueue' || now.kind === 'whenReady'
+  if (intoQueue(was.kind) !== intoQueue(now.kind)) {
+    return intoQueue(now.kind)
       ? `${now.base} now has a merge queue.`
       : `${now.base} no longer has a merge queue.`;
   }
+  const reviewed = approvalChanged(was.approval, now.approval);
+  if (reviewed !== undefined) return reviewed;
+  // Only what follows an approval may be one or the other.
+  if (was.kind !== now.kind) return FOLLOWS_CHANGED;
   if (was.base !== now.base) return `#${now.number}’s base branch is now ${now.base}.`;
   if (was.method !== now.method) return 'The merge method has changed.';
   if (was.head !== now.head) return REVISION_CHANGED;
@@ -780,6 +816,23 @@ function changed(was: MergePlan, now: MergePlan): string | undefined {
     return now.kind === 'override' ? BYPASS_CHANGED : 'What auto-merge waits for has changed.';
   }
   return togetherChanged(was.together, now.together);
+}
+
+/** Why approve and ship asks again, when another step would follow the approval than the one named. */
+const FOLLOWS_CHANGED = 'What follows your approval has changed.';
+
+/** What changed between the approvals two plans of one kind name, in words, or nothing. */
+function approvalChanged(was: Approval | undefined, now: Approval | undefined): string | undefined {
+  if (!was || !now) return undefined;
+  if (was.again !== now.again) return 'Your approval was dismissed.';
+  if (was.comments !== now.comments) return 'Your pending review has changed.';
+  if (was.summary !== now.summary) return 'Your summary has changed.';
+  return was.alone === now.alone ? undefined : FOLLOWS_CHANGED;
+}
+
+/** Whether a plan of `kind` goes into a merge queue, now or once it's ready. */
+function intoQueue(kind: PlanKind): boolean {
+  return kind === 'enqueue' || kind === 'whenReady';
 }
 
 /**
@@ -798,24 +851,6 @@ function unseen(
 /** Whether what a confirmation listed, `was`, is all there is `now`, and nothing else. */
 function sameNamed(was: Named | null, now: Named | null): boolean {
   return JSON.stringify(was) === JSON.stringify(now);
-}
-
-/**
- * Whether a read that landed while a press planned `planned` from `facts`, `latest`, calls for
- * another round: it's at another head than `head`, or plans what `same` doesn't take for the same
- * as the confirmation names it, or nothing. One that changes none of that, or none since, doesn't.
- */
-export function anotherRound<P>(
-  planned: Pick<PressPlan<P>, 'plan' | 'again'>,
-  facts: MergeFacts,
-  latest: MergeFacts,
-  head: string,
-  same: (was: P, now: P) => boolean,
-): boolean {
-  if (latest === facts) return false;
-  if (latest.pullRequest.head !== head) return true;
-  const newest = planned.again(latest);
-  return newest === undefined || !same(planned.plan, newest);
 }
 
 export class Merging {
@@ -857,17 +892,21 @@ export class Merging {
 
   /**
    * Takes up the merges confirmed before Lo last quit whose end wasn't said, as the account that
-   * sent each: {@link Merging.list} and `publish` say it once Lo knows.
+   * sent each: {@link Merging.list} and `publish` say it once Lo knows. An approval GitHub took before
+   * then counts from here on, before anything is offered.
    */
   resume(): void {
-    for (const pressed of this.#options.pressed.list()) {
-      this.#options
-        .poller(pressed.plan.login)
-        .then((poller) => this.#resume(pressed, poller))
+    const { approvals, log, poller: pollerOf, pressed } = this.#options;
+    for (const kept of pressed.list()) {
+      const { approved, plan } = kept;
+      const { login, owner, repo, number, head } = plan;
+      if (approved !== undefined) {
+        approvals.took(login, new PullRef(owner, repo, number), head, approved);
+      }
+      pollerOf(login)
+        .then((poller) => this.#resume(kept, poller))
         // The account is gone, or not yet back: it stays for a Lo that has it.
-        .catch((error: unknown) =>
-          this.#options.log(`#${pressed.plan.number}: ${describe(error)}`),
-        );
+        .catch((error: unknown) => log(`#${number}: ${describe(error)}`));
     }
   }
 
@@ -877,16 +916,15 @@ export class Merging {
    * Lo knows never went, or that was refused, says so, with what landed or moved all the same.
    * Nothing is sent.
    */
-  async #resume(
-    { plan, unsent, uuid, refusal, together: was }: PressedMerge,
-    poller: MergingPoller,
-  ): Promise<void> {
+  async #resume(kept: PressedMerge, poller: MergingPoller): Promise<void> {
+    const { plan, unsent, uuid, refusal, together: was } = kept;
     const pull = new PullRef(plan.owner, plan.repo, plan.number);
     // Another merge of it was confirmed meanwhile, which holds it.
     if (this.#stopped || this.#sent.has(pull.key)) return;
     const { together } = plan;
     const resumed: Sent = {
       ...begun(plan, pull, poller, undefined),
+      approval: this.#approvalOf(kept, pull),
       earlier: true,
       looking: true,
     };
@@ -931,6 +969,18 @@ export class Merging {
   }
 
   /**
+   * How the approval that goes first stood for a press of `pull` from before Lo last quit: taken,
+   * refused, or never sent. Nothing for a press without one, nor where its answer was lost: the review
+   * feature looks for that one, and says what it finds.
+   */
+  #approvalOf({ plan, approved, refusal }: PressedMerge, pull: PullRef): JobView['approval'] {
+    if (approved !== undefined) return 'done';
+    if (!plan.approval) return undefined;
+    if (refusal) return 'failed';
+    return this.#options.approvals.unsure(plan.login, pull) ? undefined : 'waits';
+  }
+
+  /**
    * What the merge panel of `view` offers now, as `poller`'s account, from `facts` and where the pull
    * request sits, `place`: each a plan kept under a key of its own, for a press to confirm. What
    * names the same as before keeps its key.
@@ -953,21 +1003,31 @@ export class Merging {
       for (const each of last) {
         if (same || each !== was) this.#offered.delete(each.plan.key);
       }
-      if (found.kind === 'reading') return { kind: 'reading', what: found.what };
+      if (found.kind === 'reading') {
+        const { what, alone } = found;
+        return { kind: 'reading', what, ...(alone && { alone }) };
+      }
       if (found.kind !== 'plan') return found;
       const { commits } = found;
       const now = same ? { ...found.plan, key: was.plan.key } : found.plan;
       this.#offered.set(now.key, { plan: now, commits, asked, pull, poller });
-      const { key, login, kind, method, base, head, named, together } = now;
-      const offered = { key, login, kind, method, base, head, named, together, commits };
-      return { kind: 'goes', offer: offered };
+      const { key, login, kind, method, base, head, named, together, approval } = now;
+      return {
+        kind: 'goes',
+        offer: { key, login, kind, method, base, head, named, together, approval, commits },
+      };
     };
     for (const [key, each] of this.#offered) {
       if (!this.#options.view(each.plan.id)) this.#offered.delete(key);
     }
     const merge = offer('merge');
     this.#pushedPast(view, pull, merge);
-    return { merge, autoMerge: offer('autoMerge'), override: offer('override') };
+    return {
+      merge,
+      autoMerge: offer('autoMerge'),
+      override: offer('override'),
+      ship: offer('ship'),
+    };
   }
 
   /**
@@ -1020,36 +1080,88 @@ export class Merging {
     if (checksCutShort(facts)) return { kind: 'status' };
     // What GitHub left out may decide it, or say what it takes.
     if (!mergeFactsComplete(facts)) return readingOn('facts');
-    if (!place) return readingOn('place');
-    const goes = goesFrom(asked, view.number, place);
+    const pull = new PullRef(view.repository.owner, view.repository.name, view.number);
+    const approved = this.#approved(pull, poller, facts);
+    // Neither the method nor the base branch says whose review is there.
+    const local = {
+      headOnScreen: head,
+      preferredMethod: undefined,
+      headContainsBase: undefined,
+      approved,
+    };
+    const goesWith = (planned: MergePlan, commits: CommitsKnown): Found => ({
+      kind: 'plan',
+      plan: planned,
+      commits,
+      approved: showsYourApproval(mergeSnapshot(facts, local), head),
+    });
+    let alone: MergePlan | undefined;
+    let kind: PlanKind;
+    if (asked === 'ship') {
+      // GitHub may have it: only asking again how it went says.
+      if (this.#options.approvals.unsure(poller.login, pull)) return { kind: 'no', why: UNSURE };
+      alone = this.#planOf(asked, view, poller.login, facts, choice, null, approved);
+      if (!alone) return { kind: 'status' };
+      // The merge queue or auto-merge has it already: nothing it takes is Lo's to work out.
+      if (alone.approval?.alone) return goesWith(alone, 'read');
+      ({ kind } = alone);
+    } else kind = asked;
+    const still = (what: string | null): Found => ({
+      ...readingOn('place'),
+      what,
+      ...(alone && { alone: shownOf(alone, place?.commits ?? 'reading') }),
+    });
+    if (!place) return still(null);
+    const goes = goesFrom(kind, view.number, place);
     if (goes.kind !== 'goes') {
-      return goes.kind === 'where' && goes.reading
-        ? { kind: 'reading', on: 'place', what: goes.why || null }
+      return goes.reading
+        ? still(goes.why || null)
         : { kind: 'no', why: goes.why || STATUS_CHANGED };
     }
     const { commits } = place;
     // Its press isn't held, so its button waits for all of it.
     if (asked === 'override' && commits === 'reading') return readingOn('commits');
+    const why = alone && shipFrom(place, view.number, { kind: alone.kind, already: false });
+    if (why !== undefined) return { kind: 'no', why };
     // A chain's bottom layer that moves onto the root first merges under the root's rules.
     const rules = goes.onto(facts);
-    const plan = this.#planOf(asked, view, poller.login, rules, choice, goes.together);
-    return plan ? { kind: 'plan', plan, commits } : { kind: 'status' };
+    const plan = this.#planOf(asked, view, poller.login, rules, choice, goes.together, approved);
+    return plan ? goesWith(plan, commits) : { kind: 'status' };
+  }
+
+  /** Whether GitHub took an approval of `pull` from `poller`'s account that `facts` may not show yet. */
+  #approved(pull: PullRef, poller: MergingPoller, facts: MergeFacts): boolean {
+    const kept = poller.cachedRead(pull, MERGE_FACTS);
+    // Not the ones kept, they were read for a held press just now.
+    const fetchedAt = kept?.value === facts ? kept.fetchedAt : this.#now();
+    return this.#options.approvals.given(poller.login, pull, { value: facts, fetchedAt });
   }
 
   /**
    * Sends the merge offered under `key`, once, with the reader's `choice`, if all the panel named of
    * it is as it was; else nothing goes, and it says what changed, or why not. It reads nothing. A
    * merge past the rules goes only with `typed`, the pull request's number as the reader typed it;
-   * without, it's still offered.
+   * without, it's still offered. Approve and ship approves first, taking the `pending` comments the
+   * panel had with it, and the rest follows.
    */
-  confirm(key: string, choice: Choice, typed?: string): Confirmed {
-    if (this.#stopped) return refused(own('stopped', ''));
+  confirm(
+    key: string,
+    choice: Choice,
+    {
+      typed,
+      pending,
+    }: { typed?: string | undefined; pending?: readonly string[] | undefined } = {},
+  ): Confirmed {
+    if (this.#stopped) return refused(own('stopped', NEVER_SENT));
+    const at = this.#now();
     const offered = this.#offered.get(key);
-    // Confirmed already, its merge is under way; one Lo no longer has has no known cause.
-    if (!offered) return refused(own('gone', ''));
+    // Confirmed already, or Lo offers another since.
+    if (!offered) return refused(own('gone', STATUS_CHANGED));
     const { plan: shown, commits, asked, pull, poller } = offered;
     // The main button stays dimmed until the number is typed.
-    if (asked === 'override' && typed !== String(shown.number)) return refused(own('typed', ''));
+    if (asked === 'override' && typed !== String(shown.number)) {
+      return refused(own('typed', `Type ${shown.number} first.`));
+    }
     const facts = poller.cachedRead(pull, MERGE_FACTS)?.value;
     const held = this.#holds(offered, facts?.pullRequest.head);
     if (held) return refused(held);
@@ -1061,18 +1173,17 @@ export class Merging {
     const view = this.#options.view(shown.id);
     const place = facts && this.#options.placing.known(poller, pull, facts);
     const was = { ...shown, method: methodOf(shown, choice) };
-    const pressed = { plan: { ...was, ...commitOf(was, choice) }, commits, asked, pull, poller };
+    const plan = { ...was, ...commitOf(was, choice) };
+    const pressed: Early = { plan, commits, asked, pull, poller, at, pending };
     // Taken back, it can be pressed again under the same offer: each press has a key of its own.
-    const hold = () =>
-      this.#hold(
-        { ...pressed, plan: { ...pressed.plan, key: this.#newKey() } },
-        this.#now() + this.#holdFor,
-      );
+    const hold = () => this.#hold({ ...pressed, plan: { ...plan, key: this.#newKey() } });
     const now = view && facts && this.#offer(asked, view, poller, facts, place, choice);
     if (now?.kind !== 'plan') {
       // It goes elsewhere, say, and Lo is working out what that takes with it.
+      const approved = facts !== undefined && this.#approved(pull, poller, facts);
+      const { together } = was;
       const alone =
-        view && facts && this.#planOf(asked, view, poller.login, facts, choice, was.together);
+        view && facts && this.#planOf(asked, view, poller.login, facts, choice, together, approved);
       const why = alone && changed(was, alone);
       if (why === undefined && now && waits(now) && asked !== 'override') {
         return hold();
@@ -1082,7 +1193,8 @@ export class Merging {
     const why = unseen(pressed, now);
     if (why !== undefined) return { kind: 'again', why };
     if (waits(now)) return hold();
-    return this.#go({ plan: { ...now.plan, key }, pull }, poller);
+    const { approved } = now;
+    return this.#go({ plan: { ...now.plan, key }, pull, at, approved, pending }, poller);
   }
 
   /**
@@ -1093,10 +1205,10 @@ export class Merging {
     const { plan, pull } = kept;
     const named = namesOf(plan.number, plan.together);
     const [busy] = this.#options.turns.busy(pull.repo, named);
-    if (busy !== undefined) return refused(own('busy', busyText(busy, plan.number)));
+    if (busy !== undefined) return refused(busyWith(busy));
     const converting = this.#convertingOne(pull.repo, named);
     if (converting) return refused(converting);
-    const sent = isAuto(plan.kind) ? this.#sendAuto(kept, poller) : this.#send(kept, poller);
+    const sent = plan.approval ? this.#approve(kept, poller) : this.#sendOne(kept, poller);
     if (sent.kind === 'sent') {
       // It goes once: what the panel offers after it has keys of its own.
       for (const [key, each] of this.#offered) {
@@ -1109,15 +1221,17 @@ export class Merging {
 
   /**
    * Holds a press in view `id`'s panel, made while Lo was still reading what it takes, of all the panel
-   * had `shown`, with what the reader typed, as {@link Merging.#hold} does. Refused, nothing is held.
+   * had `shown`, with what the reader typed and the `pending` comments it had, as
+   * {@link Merging.#hold} does. Refused, nothing is held.
    */
   async hold(
     id: string,
     shown: Shown,
     typed: Omit<Choice, 'method'>,
+    pending?: readonly string[],
   ): Promise<Extract<Confirmed, { kind: 'held' | 'refused' }>> {
-    if (this.#stopped) return refused(own('stopped', ''));
-    const by = this.#now() + this.#holdFor;
+    if (this.#stopped) return refused(own('stopped', NEVER_SENT));
+    const at = this.#now();
     const view = this.#options.view(id);
     if (!view) return refused(closed());
     let poller: MergingPoller;
@@ -1127,43 +1241,49 @@ export class Merging {
       return refused(own('account', describe(error)));
     }
     // From here to the hold nothing waits, so nothing checked can change before it.
-    if (this.#stopped) return refused(own('stopped', ''));
+    if (this.#stopped) return refused(own('stopped', NEVER_SENT));
     const { owner, name: repo } = view.repository;
     const { number } = view;
     const pull = new PullRef(owner, repo, number);
     const { commits, ...named } = shown;
     const plan = { ...named, key: this.#newKey(), id, owner, repo, number };
-    const asked = isAuto(plan.kind) ? 'autoMerge' : 'merge';
-    const pressed: Offered = {
+    const asked = plan.approval ? 'ship' : isAuto(plan.kind) ? 'autoMerge' : 'merge';
+    const pressed: Early = {
       plan: { ...plan, ...commitOf(plan, typed) },
       commits,
       asked,
       pull,
       poller,
+      at,
+      pending,
     };
     const cant = this.#holds(pressed);
     if (cant) return refused(cant);
     const before = this.#sent.get(pull.key);
     if (before?.turn && this.#ended(before)) return refused(own('unsettled', unsure(before.plan)));
-    return this.#hold(pressed, by);
+    return this.#hold(pressed);
   }
 
   /**
    * Holds `pressed`, whose plan is all the panel showed, in its pull request's turn, until Lo has read
-   * the rest of what it takes: it then goes, once, if that's all there is to it and it's not `by` yet,
-   * and otherwise never does, as `jobs` says. Its tab may be off screen by then, where nothing else
-   * reads for it.
+   * the rest of what it takes: it then goes, once, if that's all there is to it and that didn't take
+   * longer than {@link MergingOptions.holdFor}, and otherwise never does, as `jobs` says. Its tab may
+   * be off screen by then, where nothing else reads for it.
    */
-  #hold(pressed: Offered, by: number): Extract<Confirmed, { kind: 'held' | 'refused' }> {
-    const { plan, pull, poller } = pressed;
+  #hold(pressed: Early): Extract<Confirmed, { kind: 'held' | 'refused' }> {
+    const { plan, pull, poller, at } = pressed;
     const turn = this.#options.turns.take(pull.repo, [plan.number]);
-    if ('busy' in turn) return refused(own('busy', busyText(turn.busy, plan.number)));
+    if ('busy' in turn) return refused(busyWith(turn.busy));
     const before = this.#sent.get(pull.key);
     if (before) {
       before.unwatch?.();
       this.#options.jobs.forget(pull);
     }
-    const held: Sent = { ...begun(plan, pull, poller, turn), own: { kind: 'checking' }, by };
+    const held: Sent = {
+      ...begun(plan, pull, poller, turn),
+      own: { kind: 'checking' },
+      approval: plan.approval && 'waits',
+    };
     const given = new AbortController();
     const over = () => {
       clearTimeout(late);
@@ -1182,7 +1302,7 @@ export class Merging {
     };
     const late = setTimeout(
       () => held.end?.({ kind: 'notSent', why: LATE }),
-      Math.max(0, by - this.#now()),
+      Math.max(0, at + this.#holdFor - this.#now()),
     );
     this.#sent.set(pull.key, held);
     // Nothing has gone, so a Lo started again sends nothing, and only says so.
@@ -1207,27 +1327,25 @@ export class Merging {
     return { kind: 'held', key: plan.key };
   }
 
-  /** Whether what `sent` was held for would go too late by now, if it was held. */
-  #isLate({ by }: Sent): boolean {
-    return by !== undefined && this.#now() >= by;
+  /** Whether what `sent` still sends that merges would go too late by now for its press. */
+  #isLate({ at }: Sent): boolean {
+    return at !== undefined && this.#now() >= at + GOES_IN;
   }
 
   /**
    * Looks at the clock right before a write of `sent` goes, in the write's own turn, and throws where
-   * it's too late for a press that was held, so nothing's sent. A chain whose bottom layer moves first
-   * has as long again for its merge from that move, so a slow answer to it doesn't leave it half done.
+   * it's too late for its press, so nothing's sent. All one press sends shares its limit: what follows
+   * an approval, a merge once its chain's bottom layer moved, or in place of auto-merge.
    */
   #goesInTime(sent: Sent): void {
-    if (this.#isLate(sent)) {
-      sent.late = true;
-      throw new GithubError({ kind: 'notSent', message: LATE });
-    }
-    if (sent.by !== undefined) sent.by = this.#now() + this.#holdFor;
+    if (!this.#isLate(sent)) return;
+    sent.late = true;
+    throw new GithubError({ kind: 'notSent', message: TOO_LONG });
   }
 
   /** Sends what `held` holds, `pressed`, if `found` is all it was shown to be; else says why not. */
-  #decide(held: Sent, pressed: Offered, found: Found, over: () => void): void {
-    const { plan, pull, poller } = pressed;
+  #decide(held: Sent, pressed: Early, found: Found, over: () => void): void {
+    const { plan, pull, poller, at, pending } = pressed;
     const view = this.#options.view(plan.id);
     if (!view) {
       held.end?.({ kind: 'notSent', why: 'Its tab closed first.' });
@@ -1253,14 +1371,18 @@ export class Merging {
       return;
     }
     // By the clock, which its timer isn't: that stands still while the computer sleeps.
-    if (this.#isLate(held)) {
+    if (this.#now() >= at + this.#holdFor) {
       held.end?.({ kind: 'notSent', why: LATE });
       return;
     }
     // Handed on: nothing waits between this and the send's own turn, which looks at the clock too.
-    const { end, by } = held;
+    const { end } = held;
     over();
-    const went = this.#go({ plan: { ...found.plan, key: plan.key }, pull, by }, poller);
+    const { approved } = found;
+    const went = this.#go(
+      { plan: { ...found.plan, key: plan.key }, pull, at, approved, pending },
+      poller,
+    );
     if (went.kind === 'refused') end?.({ kind: 'refused', refusal: went.refusal });
   }
 
@@ -1333,6 +1455,12 @@ export class Merging {
     return this.#heardBy.size > 0;
   }
 
+  /** Keeps `sent` for a Lo started again, right before it goes, its approval taken by then if it has one. */
+  #keepSent({ plan, approval, at }: Sent): void {
+    const approved = approval === 'done' ? at : undefined;
+    this.#record(() => this.#options.pressed.keep(plan, approved));
+  }
+
   /** Keeps for a Lo started again what `write` does: the merge itself goes on without it. */
   #record(write: () => void): void {
     try {
@@ -1349,11 +1477,11 @@ export class Merging {
    * merge write to the pull request is under way; `jobs` then says how it went.
    */
   async autoMergeOff(id: string, as: string): Promise<Went> {
-    if (this.#stopped) return refused(own('stopped', ''));
+    if (this.#stopped) return refused(own('stopped', NEVER_SENT));
     const view = this.#options.view(id);
-    if (!view) return refused(own('closed', ''));
+    if (!view) return refused(closed());
     const acting = actingOf(view);
-    if (typeof acting === 'string') return refused(own('account', acting));
+    if (typeof acting === 'string') return refused(own('account', acting || ACCOUNT_CHANGED));
     if (!sameLogin(acting.login, as)) return refused(own('account', ACCOUNT_CHANGED));
     const pull = new PullRef(view.repository.owner, view.repository.name, view.number);
     let poller: MergingPoller;
@@ -1363,7 +1491,7 @@ export class Merging {
       return refused(own('account', describe(error)));
     }
     // From here to the send nothing waits, so nothing checked can change before it goes.
-    if (this.#stopped) return refused(own('stopped', ''));
+    if (this.#stopped) return refused(own('stopped', NEVER_SENT));
     const now = this.#options.view(id);
     const still = actingOf(now);
     if (
@@ -1378,7 +1506,7 @@ export class Merging {
     if (off) return refused(offRefusal(off, acting.login));
     // The control is busy until it's read.
     const facts = poller.cachedRead(pull, MERGE_FACTS)?.value;
-    if (!facts || !isFullSha(facts.pullRequest.head)) return refused(own('unread', ''));
+    if (!facts || !isFullSha(facts.pullRequest.head)) return refused(own('unread', UNREAD));
     const before = this.#sent.get(pull.key);
     if (before?.turn && this.#ended(before)) return refused(own('unsettled', unsure(before.plan)));
     const plan: SentPlan = {
@@ -1418,10 +1546,10 @@ export class Merging {
     heard: (answer: AutoAnswer) => void,
     { facts, pullRequestId }: WatchRead,
   ): Went {
-    if (this.#stopped) return refused(own('stopped', ''));
+    if (this.#stopped) return refused(own('stopped', NEVER_SENT));
     const off = offOf(poller);
     if (off) return refused(offRefusal(off, login));
-    if (!isFullSha(facts.pullRequest.head)) return refused(own('unread', ''));
+    if (!isFullSha(facts.pullRequest.head)) return refused(own('unread', UNREAD));
     const before = this.#sent.get(pull.key);
     if (before?.turn && this.#ended(before)) return refused(own('unsettled', unsure(before.plan)));
     const plan: SentPlan = {
@@ -1445,7 +1573,7 @@ export class Merging {
       over = this.#options.undo?.(login, pull.repo);
     } catch {
       // Its repository's account is being switched: the watch tries again.
-      return refused(own('busy', ''));
+      return refused(own('busy', ACCOUNT_CHANGED));
     }
     const sent = this.#sendOwn(
       plan,
@@ -1459,23 +1587,153 @@ export class Merging {
   }
 
   /**
-   * Sends `plan`, approve and ship's step after its approval, for `pull` with `poller`, in the pull
-   * request's turn, `turn`, which approve and ship took at the press and hands on here, so no other
-   * merge write goes between: a merge or a queue entry through the jobs, or auto-merge as its own
-   * write, whose answer `heard` hears. Approve and ship made its own checks just before.
+   * Sends what `kept` asks for: a merge or a queue entry through the jobs, or auto-merge by itself.
+   * It never throws, as nothing else would say how the press ended: what fails here fails before
+   * GitHub is asked, so it's refused, with its turn given back.
    */
-  sendShipped(
-    plan: MergePlan,
-    pull: PullRef,
-    poller: MergingPoller,
-    turn: MergeTurn,
-    heard?: (answer: AutoAnswer) => void,
-  ): Went {
-    // Handed on: nothing waits between this and the send's own turn.
-    turn.give();
-    if (this.#stopped) return refused(own('stopped', ''));
-    const kept = { plan, pull };
-    return isAuto(plan.kind) ? this.#sendAuto(kept, poller, heard) : this.#send(kept, poller);
+  #sendOne(kept: Kept, poller: MergingPoller): Went {
+    const { plan, pull } = kept;
+    const before = this.#sent.get(pull.key);
+    try {
+      return isAuto(plan.kind) ? this.#sendAuto(kept, poller) : this.#send(kept, poller);
+    } catch (error) {
+      this.#options.log(`${pull.toString()}: ${describe(error)}`);
+      const sent = this.#sent.get(pull.key);
+      if (sent && sent !== before) {
+        sent.turn?.give();
+        sent.chain?.run.stop();
+        this.#sent.delete(pull.key);
+        this.#record(() => this.#options.pressed.drop(plan.key));
+      }
+      return refused(own('failed', FAILED, { details: describe(error) }));
+    }
+  }
+
+  /**
+   * Approves the revision on screen, as `kept` says, and once GitHub has taken that, sends the rest of
+   * it. It holds the turn of every pull request the rest names from here on, and keeps its account from
+   * being switched meanwhile. What the rest needs of the pull request is taken now, as its tab may close
+   * before the approval is back. Until the rest goes, a Lo started again says it never did.
+   */
+  #approve(kept: Kept, poller: MergingPoller): Went {
+    const { plan, pull } = kept;
+    const pullRequestId = poller.pullRequest(pull)?.details.id;
+    if (pullRequestId === undefined && isAuto(plan.kind)) return refused(own('unread', UNREAD));
+    if (this.#options.approvals.summary(plan.id) === 'uploading') {
+      return refused(own('uploading', 'A file in your summary is still uploading.'));
+    }
+    const running = this.#options.jobs.job(pull);
+    if (running && running.state.kind !== 'done') return refused(busyWith(plan.number));
+    const turn = this.#options.turns.take(pull.repo, namesOf(plan.number, plan.together));
+    if ('busy' in turn) return refused(busyWith(turn.busy));
+    let over: (() => void) | undefined;
+    try {
+      over = this.#options.begin?.(plan.login, pull.repo);
+    } catch {
+      // Its account is being switched.
+      turn.give();
+      return refused(own('account', ACCOUNT_CHANGED));
+    }
+    const sent = this.#fresh(kept, poller, turn);
+    sent.own = { kind: 'sending' };
+    sent.approval = 'now';
+    this.#record(() => {
+      this.#options.pressed.keep(plan);
+      this.#options.pressed.unsent(plan.key);
+    });
+    this.#publish(sent);
+    // What the panel had goes with it; a pending comment added elsewhere since stops it.
+    const shown = { count: plan.approval?.comments ?? 0, ids: [...(kept.pending ?? [])] };
+    this.#options.approvals
+      .approve(plan.id, plan.head, { at: kept.at, shown, going: () => this.#goesInTime(sent) })
+      .catch((error: unknown): Approved => ({ kind: 'refused', why: describe(error) }))
+      .then((answer) => this.#answeredFirst({ ...kept, pullRequestId }, sent, answer))
+      .catch((error: unknown) => this.#options.log(`${pull.toString()}: ${describe(error)}`))
+      .finally(() => over?.());
+    return { kind: 'sent' };
+  }
+
+  /** `sent`'s approval stands as `answer` says: taken, the rest of `kept` goes; else it ends there. */
+  #answeredFirst(kept: Kept, sent: Sent, answer: Approved): void {
+    const { plan, pull } = kept;
+    if (answer.kind === 'approved') this.#keepApproved(kept);
+    if (this.#stopped || this.#sent.get(sent.pull.key) !== sent) return;
+    sent.turn?.give();
+    sent.turn = undefined;
+    sent.endedAt = this.#now();
+    switch (answer.kind) {
+      case 'approved': {
+        sent.approval = 'done';
+        if (plan.approval?.alone) {
+          sent.own = { kind: plan.kind === 'enqueue' ? 'enqueued' : 'autoMergeOn' };
+          break;
+        }
+        if (this.#isLate(sent)) {
+          sent.own = { kind: 'notSent', why: TOO_LONG };
+          break;
+        }
+        const went = this.#sendOne({ ...kept, approved: true }, sent.poller);
+        if (went.kind === 'sent') return;
+        this.#sent.set(pull.key, sent);
+        sent.own = went;
+        break;
+      }
+      case 'refused': {
+        // Too late by its turn, it never went.
+        sent.approval = sent.late ? 'waits' : 'failed';
+        const head = this.#options.view(plan.id)?.latest;
+        const moved = head !== undefined && head !== plan.head;
+        sent.own = {
+          kind: 'refused',
+          refusal: moved
+            ? newerPush(plan.head, head)
+            : own(answer.onGithub ? 'pendingUnread' : 'notApproved', answer.why),
+        };
+        break;
+      }
+      case 'unknown':
+        sent.approval = 'unknown';
+        sent.own = {
+          kind: 'unknown',
+          why: 'approval',
+          text: answer.why,
+          askAgain: true,
+          shows: null,
+        };
+        void this.#options.approvals
+          .settled(plan.login, pull)
+          .then((late) => this.#answeredLate(kept, sent, late));
+        break;
+      default:
+        answer satisfies never;
+    }
+    this.#publish(sent);
+  }
+
+  /**
+   * `sent`'s approval, which Lo had said it couldn't tell of, stands as `answer` says. Taken all the
+   * same, the rest doesn't go: the reader has gone on since, and presses for it.
+   */
+  #answeredLate(kept: Kept, sent: Sent, answer: Approved): void {
+    if (answer.kind !== 'approved') {
+      this.#answeredFirst(kept, sent, answer);
+      return;
+    }
+    this.#keepApproved(kept);
+    if (this.#stopped || this.#sent.get(sent.pull.key) !== sent) return;
+    sent.approval = 'done';
+    sent.own = { kind: 'refused', refusal: own('approvedLate', APPROVED_LATE) };
+    this.#publish(sent);
+  }
+
+  /** Keeps that GitHub took the approval that goes first, for a Lo started again before the rest has. */
+  #keepApproved({ plan, at }: Kept): void {
+    const { pressed } = this.#options;
+    this.#record(() => {
+      // Nothing follows from here.
+      if (plan.approval?.alone) pressed.drop(plan.key);
+      else pressed.approved(plan, at);
+    });
   }
 
   /** Every merge Lo sent that it still has, for `page` to show, which hears the rest. */
@@ -1491,13 +1749,17 @@ export class Merging {
 
   /**
    * Asks GitHub again how the merge from the plan named `key` went, when Lo couldn't tell: about
-   * the merge, while GitHub still answers about it, or else by reading the pull request again. A
-   * read: nothing is sent again. Says whether it asks about the merge itself, which `jobs` has said
-   * is pending again by then; a read of the pull request says nothing till it's made.
+   * the merge, while GitHub still answers about it, or else by reading the pull request again; or
+   * whether GitHub took the approval that goes first. A read: nothing is sent again. Says whether
+   * `jobs` says so: that the merge is pending again, by then, or how the approval stands, once it's
+   * known; a read of the pull request says nothing till it's made.
    */
   askAgain(key: string): boolean {
     const sent = this.#byKey(key);
     if (!sent) return false;
+    if (sent.approval === 'unknown') {
+      return this.#options.approvals.look(sent.plan.login, sent.pull);
+    }
     // Auto-merge's write is one request, which GitHub can't be asked about: the read settles it.
     if (sent.own) {
       if (sent.own.kind === 'unknown') this.#settle(sent);
@@ -1525,10 +1787,10 @@ export class Merging {
    * then says how it goes.
    */
   moveLayers(key: string, as: string): Went {
-    if (this.#stopped) return refused(own('stopped', ''));
+    if (this.#stopped) return refused(own('stopped', NEVER_SENT));
     const sent = this.#byKey(key);
     const { chain, plan, pull, poller } = sent ?? {};
-    if (!chain || !plan || !pull || !poller) return refused(own('gone', ''));
+    if (!chain || !plan || !pull || !poller) return refused(own('gone', STATUS_CHANGED));
     if (!sameLogin(plan.login, as)) return refused(own('account', ACCOUNT_CHANGED));
     const off = offOf(poller);
     if (off) return refused(offRefusal(off, plan.login));
@@ -1536,7 +1798,7 @@ export class Merging {
     const converting = this.#convertingOne(pull.repo, layers);
     if (converting) return refused(converting);
     const turn = this.#options.turns.take(pull.repo, layers);
-    if ('busy' in turn) return refused(own('busy', busyText(turn.busy, plan.number)));
+    if ('busy' in turn) return refused(busyWith(turn.busy));
     const before = chain.turn;
     chain.turn = turn;
     if (chain.run.move()) {
@@ -1546,7 +1808,7 @@ export class Merging {
     }
     chain.turn = before;
     turn.give();
-    return refused(own('gone', ''));
+    return refused(own('gone', STATUS_CHANGED));
   }
 
   /**
@@ -1649,7 +1911,8 @@ export class Merging {
   /**
    * The plan `facts` give for what's `asked` of `view`'s panel, as `login`, with the reader's
    * `choice`, taking `together` with it, or nothing where it doesn't go: neither from another head
-   * than the one on screen, nor while the tab knows of a newer push.
+   * than the one on screen, nor while the tab knows of a newer push. With `approved`, you've approved
+   * it already, though they don't show it yet.
    */
   #planOf(
     asked: Asked,
@@ -1658,6 +1921,7 @@ export class Merging {
     facts: MergeFacts,
     choice: Choice,
     together: Together | null,
+    approved: boolean,
   ): MergePlan | undefined {
     const { id, number, latest } = view;
     const { owner, name: repo } = view.repository;
@@ -1668,10 +1932,21 @@ export class Merging {
       headOnScreen: head,
       preferredMethod: this.#options.method(new PullRef(owner, repo, number).repo),
       headContainsBase: this.#options.headContainsBase(id, facts),
+      approved,
     });
-    const way = wayOf(snapshot, asked, choice.method, aboveStackBottom(facts));
+    const first = asked === 'ship' ? approveAndShip(snapshot) : undefined;
+    const ship = first?.kind === 'plan' ? first.plan : undefined;
+    const way =
+      asked === 'ship'
+        ? ship && shipWay(ship, choice.method)
+        : wayOf(snapshot, asked, choice.method, aboveStackBottom(facts));
     if (!way) return undefined;
-    const named = asked === 'override' ? bypassedOf : namedOf;
+    const { kind, method, approval } = way;
+    const where = { owner, repo, number };
+    let named: Named | null = null;
+    if (kind === 'override') named = bypassedOf(snapshot, facts, where);
+    // After an approval, what's left once you've given it.
+    else if (isAuto(kind)) named = namedOf(ship?.approved ?? snapshot, facts, where);
     return {
       key: this.#newKey(),
       id,
@@ -1679,12 +1954,16 @@ export class Merging {
       repo,
       number,
       login,
-      ...way,
+      kind,
+      method,
       base: rulesBase(facts),
       head,
       ...commitOf(way, choice),
-      named: asked === 'merge' ? null : named(snapshot, facts, { owner, repo, number }),
+      named,
       together,
+      ...(approval && {
+        approval: { ...approval, summary: this.#options.approvals.summary(id) !== 'none' },
+      }),
     };
   }
 
@@ -1693,59 +1972,6 @@ export class Merging {
     const converting = this.#options.converting(repo);
     if (!converting?.prs.some((pr) => prs.includes(pr))) return undefined;
     return own('converting', 'GitHub is still changing this stack');
-  }
-
-  /**
-   * Weighs a press of `press`'s pull request, with `poller`, as approve and ship does: a merge of it
-   * Lo can't tell the end of yet holds it until a read settles that; what GitHub says now, read
-   * again, is at the head on screen; and a read that lands while Lo works out where the pull request
-   * sits, and what goes with it, is weighed too, another round, when it changes what the confirmation
-   * named. Given up on `signal`.
-   */
-  async weigh<P>(press: Press<P>, poller: MergingPoller, signal: AbortSignal): Promise<Weighed<P>> {
-    const { pull } = press;
-    const before = this.#sent.get(pull.key);
-    if (before?.turn && this.#ended(before)) {
-      return refused(own('unsettled', unsure(before.plan)));
-    }
-    const read = await this.#readAgain(poller, pull, signal);
-    if (typeof read === 'string') return { kind: 'unread', why: read };
-    let facts = read.value;
-    for (let round = 1; ; round++) {
-      const view = this.#options.view(press.id);
-      if (!view) return { kind: 'closed' };
-      const head = this.#options.headOnScreen(press.id) ?? '';
-      if (facts.pullRequest.head !== head) {
-        return { kind: 'moved', from: head, to: facts.pullRequest.head };
-      }
-      const planned = await untilAborted(press.plan(facts, view), signal);
-      if (planned.kind === 'refused') return planned;
-      // What a read that landed meanwhile plans: the same, or another round on it.
-      const latest = poller.cachedRead(pull, MERGE_FACTS)?.value;
-      if (!latest || !anotherRound(planned, facts, latest, head, press.same)) {
-        return { kind: 'plan', plan: planned.plan, facts };
-      }
-      if (round === LOOKS) return { kind: 'changing' };
-      facts = latest;
-    }
-  }
-
-  /**
-   * What `pull`'s merge of `kind` takes with it, from where it sits as its merge status has it,
-   * worked out again where what that came from changed, and what decides the merge once it goes so.
-   * Or why Lo doesn't merge it so: auto-merge and a merge past the rules take nothing with them, so
-   * go only alone or as a GitHub stack's bottom layer.
-   */
-  async goesAs(
-    kind: PlanKind,
-    poller: MergingPoller,
-    pull: PullRef,
-    facts: MergeFacts,
-  ): Promise<Goes> {
-    const goes = (place: Place) => goesFrom(kind, pull.number, place);
-    // It never says no from what may be out of date.
-    const takes = (place: Place) => goes(place).kind === 'goes';
-    return goes(await this.#options.placing.of(poller, pull, facts, takes));
   }
 
   /**
@@ -1773,33 +1999,6 @@ export class Merging {
     return head === plan.head && newer !== undefined ? newerPush(head, newer) : undefined;
   }
 
-  /** What decides `pull`'s merge, read again now, or why it couldn't be; given up on `signal`. */
-  async #readAgain(
-    poller: MergingPoller,
-    pull: PullRef,
-    signal: AbortSignal,
-  ): Promise<Cached<MergeFacts> | string> {
-    let mark = poller.readAfresh(pull, MERGE_FACTS);
-    if (!mark) {
-      await untilAborted(poller.mergeFacts(pull), signal);
-      mark = poller.readAfresh(pull, MERGE_FACTS);
-    }
-    // Not kept, or let go of: no cause to give.
-    if (!mark) return '';
-    const deadline = this.#now() + (this.#options.readWait ?? 20_000);
-    for (;;) {
-      if (this.#stopped) return '';
-      signal.throwIfAborted();
-      const since = poller.readSince(pull, MERGE_FACTS, mark);
-      if (since.kind === 'read') return since.read;
-      if (since.kind === 'stale') return '';
-      const heard = await nextRead(poller, pull, deadline - this.#now(), signal);
-      signal.throwIfAborted();
-      if (heard === 'failed') return 'GitHub returned an error.';
-      if (heard === 'late') return 'GitHub didn’t respond.';
-    }
-  }
-
   /** The branch `plan`'s merge goes into, as its write checks it, right before it's sent. */
   #into({ login, base }: Pick<SentPlan, 'login' | 'base'>, { repo }: PullRef): Into {
     const { trunks = [], defaultBranch } = this.#options.forest(repo, login) ?? {};
@@ -1807,58 +2006,80 @@ export class Merging {
     return { branch: base, known: base === defaultBranch ? 'default' : long };
   }
 
+  /**
+   * What Lo keeps of `kept`'s write from here, `poller`'s to send, in `turn`, in place of the pull
+   * request's last, which ended: what the window has of that goes with this one.
+   */
+  #fresh(
+    { plan, pull, at }: Pick<Sent, 'plan' | 'pull' | 'at'>,
+    poller: MergingPoller,
+    turn: MergeTurn,
+  ): Sent {
+    const previous = this.#sent.get(pull.key);
+    if (previous) {
+      previous.unwatch?.();
+      this.#options.jobs.forget(pull);
+    }
+    const sent: Sent = {
+      ...begun(plan, pull, poller, turn),
+      // Nothing but the approval itself goes before it's taken.
+      approval: plan.approval && 'done',
+      at,
+    };
+    this.#sent.set(pull.key, sent);
+    return sent;
+  }
+
   /** Sends `kept`'s merge, in its pull request's turn, through the app's jobs. */
   #send(kept: Kept, poller: MergingPoller): Went {
     const { plan, pull } = kept;
     const request = requestOf(plan, this.#into(plan, pull));
     if (isRefusal(request)) return refused(refusalOf(request, plan.head));
-    // Its button reads "Merging…".
-    const busy = own('busy', '');
+    const busy = busyWith(plan.number);
     const running = this.#options.jobs.job(pull);
     if (running && running.state.kind !== 'done') return refused(busy);
     const { together } = plan;
     // A stack's layers take their turns with it. The layers on a chain's bottom one take theirs
     // apart, which the chain's run holds until it has moved them.
     const turn = this.#options.turns.take(pull.repo, sentNames(plan));
-    if ('busy' in turn) return refused(own('busy', busyText(turn.busy, plan.number)));
+    if ('busy' in turn) return refused(busyWith(turn.busy));
     let layersTurn: MergeTurn | undefined;
     if (together?.kind === 'chain') {
       const rest = namesOf(plan.number, together).slice(1);
       const taken = rest.length === 0 ? undefined : this.#options.turns.take(pull.repo, rest);
       if (taken && 'busy' in taken) {
         turn.give();
-        return refused(own('busy', busyText(taken.busy, plan.number)));
+        return refused(busyWith(taken.busy));
       }
       layersTurn = taken;
     }
-    // The last merge of it ended: what the window has of it goes with this one.
-    const previous = this.#sent.get(pull.key);
-    if (previous) {
-      previous.unwatch?.();
-      this.#options.jobs.forget(pull);
+    let over: (() => void) | undefined;
+    try {
+      if (together?.kind === 'chain') over = this.#options.begin?.(plan.login, pull.repo);
+    } catch {
+      // Its account is being switched.
+      turn.give();
+      layersTurn?.give();
+      return refused(own('account', ACCOUNT_CHANGED));
     }
-    const sent: Sent = { ...begun(plan, pull, poller, turn), by: kept.by };
+    const sent = this.#fresh(kept, poller, turn);
     if (together?.kind === 'chain') {
-      let over: (() => void) | undefined;
-      try {
-        over = this.#options.begin?.(plan.login, pull.repo);
-      } catch {
-        // Its account is being switched.
-        turn.give();
-        layersTurn?.give();
-        return refused(own('account', ACCOUNT_CHANGED));
-      }
       sent.chain = { run: this.#chainRun(sent, together), turn: layersTurn, over };
     }
-    this.#sent.set(pull.key, sent);
-    this.#record(() => this.#options.pressed.keep(plan));
+    this.#keepSent(sent);
+    const facts = poller.cachedRead(pull, MERGE_FACTS)?.value;
+    // By the rules, GitHub refuses it until it counts your approval.
+    const approved = facts !== undefined && this.#approved(pull, poller, facts);
+    const counts = plan.approval !== undefined || (approved && plan.kind !== 'override');
     const checks: MergeChecks = {
       going: () => {
         this.#goesInTime(sent);
-        sent.by = undefined;
+        // The layers a chain moves after it are part of it.
+        sent.at = undefined;
         sent.gone = true;
       },
       bypass: plan.kind === 'override' ? this.#bypassOf(kept, poller) : undefined,
+      counted: counts ? this.#countedOf(kept, poller) : undefined,
     };
     const run = sent.chain?.run;
     if (run && together?.kind === 'chain' && together.before !== null) {
@@ -1880,17 +2101,22 @@ export class Merging {
       sent.chain?.run.stop();
       this.#sent.delete(pull.key);
       this.#record(() => this.#options.pressed.drop(plan.key));
-      return refused(refusal.refusal === 'stopped' ? own('stopped', '') : busy);
+      return refused(refusal.refusal === 'stopped' ? own('stopped', NEVER_SENT) : busy);
     }
     return { kind: 'sent' };
   }
 
   /**
    * Turns on auto-merge as `kept` says, in its pull request's turn, with the head on screen, which
-   * GitHub turns it on for only while it's the head. Sent at once: nothing waits before it goes.
+   * GitHub turns it on for only while it's the head. Sent at once: nothing waits before it goes. Where
+   * you approved that head, it outlives a push unless the base branch's rules say otherwise, so the
+   * watch looks out for one.
    */
-  #sendAuto(kept: Kept, poller: MergingPoller, heard?: (answer: AutoAnswer) => void): Went {
-    const { plan, pull } = kept;
+  #sendAuto(kept: Kept, poller: MergingPoller): Went {
+    const { plan, pull, at, approved, pullRequestId } = kept;
+    const { login, head, base } = plan;
+    const method = plan.kind === 'whenReady' ? null : plan.method;
+    const keep = approved ? { login, pull, head, base, method } : undefined;
     // A queue's settings choose its method, whatever is asked.
     const request: AutoMergeRequest = {
       expectedHead: plan.head,
@@ -1901,8 +2127,8 @@ export class Merging {
       plan,
       pull,
       poller,
-      (pullRequestId, options) => poller.enableAutoMerge(pull, pullRequestId, request, options),
-      { heard, by: kept.by },
+      (id, options) => poller.enableAutoMerge(pull, id, request, options),
+      { keep, at, pullRequestId },
     );
   }
 
@@ -1924,25 +2150,25 @@ export class Merging {
   ): Went {
     // The control is busy until it's read, and while a merge write to it runs.
     const pullRequestId = options.pullRequestId ?? poller.pullRequest(pull)?.details.id;
-    if (pullRequestId === undefined) return refused(own('unread', ''));
+    if (pullRequestId === undefined) return refused(own('unread', UNREAD));
     const running = this.#options.jobs.job(pull);
-    if (running && running.state.kind !== 'done') return refused(own('busy', ''));
+    if (running && running.state.kind !== 'done') return refused(busyWith(plan.number));
     const turn = this.#options.turns.take(pull.repo, [pull.number]);
-    if ('busy' in turn) return refused(own('busy', busyText(turn.busy, plan.number)));
-    const previous = this.#sent.get(pull.key);
-    if (previous) {
-      previous.unwatch?.();
-      this.#options.jobs.forget(pull);
+    if ('busy' in turn) return refused(busyWith(turn.busy));
+    let { heard } = options;
+    try {
+      if (options.keep) heard = this.#options.keep(options.keep);
+    } catch (error) {
+      // What can't be watched doesn't go.
+      turn.give();
+      this.#options.log(`${pull.toString()}: ${describe(error)}`);
+      return refused(own('unwatched', UNWATCHED, { details: describe(error) }));
     }
-    const sent: Sent = {
-      ...begun(plan, pull, poller, turn),
-      own: { kind: 'sending' },
-      heard: options.heard,
-      watch: options.watch === true,
-      by: options.by,
-    };
-    this.#sent.set(pull.key, sent);
-    if (!sent.watch) this.#record(() => this.#options.pressed.keep(plan));
+    const sent = this.#fresh({ plan, pull, at: options.at }, poller, turn);
+    sent.own = { kind: 'sending' };
+    sent.heard = heard;
+    sent.watch = options.watch === true;
+    if (!sent.watch) this.#keepSent(sent);
     this.#publish(sent);
     write(pullRequestId, {
       signal: this.#leaving.signal,
@@ -1967,12 +2193,16 @@ export class Merging {
       this.#refusedFor(sent, answer);
       sent.turn?.give();
       sent.turn = undefined;
-      // Nothing blocks the merge now, which the panel offers once it's read again.
-      if (answer.refusal === 'canMergeNow' && on) sent.poller.readMergeFactsAgain(sent.pull);
-      sent.own = {
-        kind: 'refused',
-        refusal: autoRefusalOf(answer, sent.plan),
-      };
+      let refusal = autoRefusalOf(answer, sent.plan);
+      if (answer.refusal === 'canMergeNow' && on) {
+        // After an approval, that's what was asked for, with nothing left to wait for: it merges.
+        const instead = sent.plan.approval && this.#mergeInstead(sent);
+        if (instead?.kind === 'sent') return;
+        if (instead) refusal = instead.refusal;
+        // Nothing blocks the merge now, which the panel offers once it's read again.
+        else sent.poller.readMergeFactsAgain(sent.pull);
+      }
+      sent.own = { kind: 'refused', refusal };
       this.#publish(sent);
       return;
     }
@@ -2001,6 +2231,23 @@ export class Merging {
     sent.turn = undefined;
     sent.own = ended;
     this.#publish(sent);
+  }
+
+  /**
+   * Merges `sent`'s pull request, or adds it to the queue, in place of auto-merge GitHub wouldn't turn
+   * on.
+   */
+  #mergeInstead(sent: Sent): Went {
+    const { plan, pull, poller, at, approval } = sent;
+    if (at === undefined || (plan.kind !== 'autoMerge' && plan.kind !== 'whenReady')) {
+      return refused(own('gone', STATUS_CHANGED));
+    }
+    const kind = plan.kind === 'whenReady' ? 'enqueue' : 'merge';
+    const instead = { ...plan, kind, named: null } as const;
+    const approved = approval === 'done';
+    const went = this.#sendOne({ plan: instead, pull, at, approved }, poller);
+    if (went.kind !== 'sent') this.#sent.set(pull.key, sent);
+    return went;
   }
 
   /**
@@ -2037,22 +2284,14 @@ export class Merging {
    * by is as new as the base branch it merges into: what Lo knew of an older tip says nothing of it, and
    * what it knew of the same one, as it was confirmed, holds though its tab has closed since.
    */
-  #bypassOf({ plan, pull }: Kept, poller: MergingPoller): Bypass {
-    const { id, head, login, method, named, owner, repo, number } = plan;
-    const known = poller.cachedRead(pull, MERGE_FACTS)?.value;
-    const held = known && this.#options.headContainsBase(id, known);
-    const same = ({ pullRequest }: MergeFacts) =>
-      pullRequest.head === known?.pullRequest.head &&
-      pullRequest.baseTip === known.pullRequest.baseTip;
+  #bypassOf(kept: Kept, poller: MergingPoller): Bypass {
+    const { login, method, named, owner, repo, number } = kept.plan;
+    const { known, snapshotOf } = this.#asConfirmed(kept, poller);
     return {
       login,
       known,
       names: (now) => {
-        const snapshot = mergeSnapshot(now, {
-          headOnScreen: head,
-          preferredMethod: method ?? undefined,
-          headContainsBase: same(now) ? held : this.#options.headContainsBase(id, now),
-        });
+        const snapshot = snapshotOf(now, this.#approved(kept.pull, poller, now));
         return (
           overrideActionOf(snapshot, aboveStackBottom(now)).kind === 'override' &&
           method !== null &&
@@ -2060,6 +2299,42 @@ export class Merging {
           sameNamed(named, bypassedOf(snapshot, now, { owner, repo, number }))
         );
       },
+    };
+  }
+
+  /** What says right before `kept`'s merge goes whether GitHub counts the approval that went before it. */
+  #countedOf(kept: Kept, poller: MergingPoller): Counted {
+    const { login, head } = kept.plan;
+    const { known, snapshotOf } = this.#asConfirmed(kept, poller);
+    return { login, known, counts: (now) => countsYourApproval(snapshotOf(now), head) };
+  }
+
+  /**
+   * What decides `kept`'s merge as it's confirmed, and how a read of it since shows, of the head on
+   * screen: with what the local copy said of the base branch's tip then, for the same one, as its tab
+   * may close; and, as `approved`, with your approval, though the read may not show it.
+   */
+  #asConfirmed(
+    { plan: { id, head, method }, pull }: Kept,
+    poller: MergingPoller,
+  ): {
+    known: MergeFacts | undefined;
+    snapshotOf: (now: MergeFacts, approved?: boolean) => MergeSnapshot;
+  } {
+    const known = poller.cachedRead(pull, MERGE_FACTS)?.value;
+    const held = known && this.#options.headContainsBase(id, known);
+    const same = ({ pullRequest }: MergeFacts) =>
+      pullRequest.head === known?.pullRequest.head &&
+      pullRequest.baseTip === known.pullRequest.baseTip;
+    return {
+      known,
+      snapshotOf: (now, approved) =>
+        mergeSnapshot(now, {
+          headOnScreen: head,
+          preferredMethod: method ?? undefined,
+          approved,
+          headContainsBase: same(now) ? held : this.#options.headContainsBase(id, now),
+        }),
     };
   }
 
@@ -2358,9 +2633,12 @@ export class Merging {
     if (sent.looking || sent.chain?.run.looking) return undefined;
     const job = sent.own ? undefined : this.#options.jobs.job(sent.pull);
     const { plan } = sent;
-    const late: JobState | undefined = sent.late ? { kind: 'notSent', why: LATE } : undefined;
+    const late: JobState | undefined = sent.late ? { kind: 'notSent', why: TOO_LONG } : undefined;
     // Nothing went, nor what would have gone with it.
-    if (late && !job) return { ...jobOf(plan, false), state: late, together: null };
+    if (late && !job) {
+      const { approval } = sent;
+      return { ...jobOf(plan, false), state: late, together: null, ...(approval && { approval }) };
+    }
     if (!sent.own && !job) {
       // A chain's bottom layer moving onto the root, before its merge is sent.
       const progress = sent.chain?.run.view();
@@ -2369,7 +2647,7 @@ export class Merging {
       return {
         ...jobOf(plan, false),
         state: stopped
-          ? { kind: 'refused', refusal: own('notMoved', progress.text ?? '') }
+          ? { kind: 'refused', refusal: own('notMoved', progress.text ?? RETURNED) }
           : { kind: 'sending' },
         together: progress,
       };
@@ -2405,13 +2683,14 @@ export class Merging {
       }
     }
     return {
-      ...jobOf(plan, job?.running !== undefined),
+      ...jobOf(plan, job?.running !== undefined || plan.approval?.alone === true),
       state,
       together: job
         ? this.#progressOf(sent, job)
         : (sent.chain?.run.view() ?? sent.progress ?? null),
       ...(sent.watch === true && { watch: true as const }),
       ...(sent.earlier === true && { earlier: true as const }),
+      ...(sent.approval && { approval: sent.approval }),
     };
   }
 
@@ -2557,12 +2836,9 @@ function actingOf(view: PullTabInfo | undefined): { login: string } | string {
   return { login: view.acting.login };
 }
 
-/**
- * Why a merge write waits for one to `busy`: nothing to say for its own pull request, `number`,
- * whose button reads "Merging…".
- */
-export function busyText(busy: number, number: number): string {
-  return busy === number ? '' : `#${busy} is still merging`;
+/** Why a merge write waits, for one to the pull request `number`. */
+function busyWith(number: number): Refusal {
+  return own('busy', `#${number} is still merging`);
 }
 
 function refused(refusal: Refusal): Extract<Confirmed, { kind: 'refused' }> {
@@ -2571,7 +2847,7 @@ function refused(refusal: Refusal): Extract<Confirmed, { kind: 'refused' }> {
 
 /** Its tab is closed: nothing is left to show why on. */
 function closed(): Refusal {
-  return own('closed', '');
+  return own('closed', 'Its tab closed first.');
 }
 
 /** A newer push than the one on screen: "Show r6" shows it. */
@@ -2649,45 +2925,31 @@ function sentNames(plan: Pick<SentPlan, 'number' | 'together'>): number[] {
 }
 
 /** How pull request `number`'s merge of `kind` goes from `place`, or why it doesn't. */
-function goesFrom(kind: PlanKind, number: number, { where, taking, onto }: Place): Goes {
-  const unknown = where.kind === 'unknown';
-  const reading = taking.kind === 'refused' && taking.reading === true;
+function goesFrom(kind: PlanKind, number: number, place: Place): Goes {
+  const { where, taking, onto } = place;
+  const reading = stillReading(place, goesAlone(kind));
   if (goesAlone(kind)) {
     const why = aloneOrBottom(where, number, kind === 'override');
     return why === undefined
       ? { kind: 'goes', onto: (facts) => facts, together: null }
-      : { kind: 'where', why, unknown, reading: unknown && reading };
+      : { kind: 'where', why, reading };
   }
-  const why = takingText(taking);
-  if (why !== undefined) {
-    const refusal = taking.kind === 'refused' ? taking : undefined;
-    return {
-      kind: 'where',
-      why,
-      unknown: unknown || refusal?.again === true,
-      reading,
-      details: refusal?.details,
-    };
-  }
-  if (typeof onto !== 'function') return { kind: 'unread', ...onto };
-  return { kind: 'goes', onto, together: togetherOf(taking) };
+  if (taking.kind === 'convert') return { kind: 'where', why: convertFirst(), reading: false };
+  if (taking.kind === 'refused') return { kind: 'where', why: taking.why, reading };
+  return typeof onto === 'function'
+    ? { kind: 'goes', onto, together: togetherOf(taking) }
+    : { kind: 'where', why: onto.why, reading: false };
 }
 
-/** Why Lo doesn't merge as `taking` says: nothing when it goes. */
-function takingText(taking: Taking): string | undefined {
-  switch (taking.kind) {
-    case 'alone':
-    case 'stack':
-    case 'chain':
-      return undefined;
-    case 'convert':
-      return convertFirst();
-    case 'refused':
-      return taking.why;
-    default:
-      taking satisfies never;
-      throw new Error(`a merge Lo doesn’t know: ${JSON.stringify(taking)}`);
-  }
+/**
+ * `plan`, of approve and ship, as the panel has it while Lo still reads what else it takes, and with
+ * `commits` whether that's whose commits those are.
+ */
+function shownOf(plan: MergePlan, commits: CommitsKnown): Shown | undefined {
+  const { login, kind, method, base, head, named, together, approval } = plan;
+  // It approves first, so it goes by the rules.
+  if (kind === 'override') return undefined;
+  return { login, kind, method, base, head, named, together, approval, commits };
 }
 
 /** Why a write to a pull request waits: how its last write of `plan`'s kind ended isn't known. */
@@ -2701,6 +2963,27 @@ function unsure(plan: Pick<SentPlan, 'kind'>): string {
 interface Way {
   readonly kind: PlanKind;
   readonly method: Method | null;
+  /** What it approves first, but whether your summary goes with that. */
+  readonly approval?: Omit<Approval, 'summary'>;
+}
+
+/**
+ * How approve and ship goes from `plan`, merging with the method `chosen` where one can be: nothing
+ * where it has nothing to approve, or stops there.
+ */
+function shipWay({ approval, approved, follows }: Plan, chosen: Method | null): Way | undefined {
+  const then = approves(approval) ? followsOf(follows, approved) : undefined;
+  if (!then) return undefined;
+  const { kind, method, already } = then;
+  return {
+    kind,
+    method: already || intoQueue(kind) ? method : allowedOf(approved, chosen),
+    approval: {
+      again: approval.kind === 'reapproveDismissed',
+      comments: approval.kind === 'submitPending' ? approval.comments : null,
+      alone: already,
+    },
+  };
 }
 
 /** The method `chosen`, if the repository allows it, else the one Lo picks. */
@@ -2717,7 +3000,7 @@ function allowedOf(snapshot: MergeSnapshot, chosen: Method | null): Method | nul
  */
 function wayOf(
   snapshot: MergeSnapshot,
-  asked: Asked,
+  asked: Exclude<Asked, 'ship'>,
   chosen: Method | null,
   aboveBottom: boolean,
 ): Way | undefined {
@@ -2761,8 +3044,8 @@ function commitOf(
 }
 
 /** The method `plan` goes with as the reader chose: a queue's settings choose its own. */
-function methodOf({ kind, method }: MergePlan, choice: Choice): Method | null {
-  return kind === 'enqueue' || kind === 'whenReady' ? method : (choice.method ?? method);
+function methodOf({ kind, method, approval }: MergePlan, choice: Choice): Method | null {
+  return intoQueue(kind) || approval?.alone ? method : (choice.method ?? method);
 }
 
 /** What `promise` gives, unless `signal` gives up first: then its reason, at once. */

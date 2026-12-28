@@ -14,7 +14,8 @@
 // and gh has none, "Attach" is off in the view's boxes, nothing dropped goes in, and an image's
 // `https` address pasted or dropped goes in as an image; files dropped before it said go in, and
 // out again before they're sent. As a box's tab closes, its files go on into its draft, and the box
-// the draft opens in next takes those still on their way. Nothing is uploaded again by itself.
+// the draft opens in next takes those still on their way; where another tab changed the draft since,
+// a toast says a file isn't in it. Nothing is uploaded again by itself.
 
 import { ATTACHMENT_KINDS, type AttachmentRefusal, type Metadata } from '@lo/github';
 import { bytes, clock } from '@lo/ui';
@@ -40,6 +41,12 @@ export const WARNING = 'Attached files stay on GitHub if the comment is deleted.
 /** Why a box's comment isn't sent while a file uploads. */
 export const UPLOADING = 'A file is still uploading';
 
+/**
+ * What came of saving a box's text: main has it; it couldn't, and is asked again; or it refused it
+ * for good and said why, as where another tab has changed the draft since.
+ */
+export type Saved = 'saved' | 'failed' | { readonly refused: string };
+
 /** What uploads use of a comment box. */
 export interface Attachable {
   /** Its own name, which ties its foot to its notes. */
@@ -55,7 +62,7 @@ export interface Attachable {
    * Puts `text` in as its whole text while it isn't drawn, as when a placeholder changes. Once its
    * tab has closed, what it answers says whether its draft has it.
    */
-  rewrite(text: string): Promise<boolean> | undefined;
+  rewrite(text: string): Promise<Saved> | undefined;
   /** Says in a toast what it can't once its tab has closed: file `name` didn't attach, and why. */
   missed(title: string, why: string, details: string | undefined): void;
 }
@@ -522,12 +529,13 @@ function missing(gap: string): string {
 /**
  * Changes `box`'s text as `change` works out from it: in its editor, or else in its draft. Says
  * whether there was anything to change. Without `record`, it's no step of the editor's undo
- * history.
+ * history. `refused` hears why its draft never has it, as where another tab has changed that since.
  */
 function edit(
   box: Attachable,
   change: (text: string) => TextChange | undefined,
   record = true,
+  refused?: (why: string) => void,
 ): boolean {
   const { composer } = box;
   const text = composer?.text ?? box.state.text;
@@ -538,8 +546,9 @@ function edit(
     const kept = box.rewrite(text.slice(0, made.from) + made.insert + text.slice(made.to));
     const attaching = attachings.get(box);
     // All in the draft its closed tab left, there's nothing for the draft's next box to take.
-    void kept?.then((has) => {
-      if (!has || !attaching || attaching.running.length > 0) return;
+    void kept?.then((how) => {
+      if (typeof how === 'object') refused?.(how.refused);
+      if (how === 'failed' || !attaching || attaching.running.length > 0) return;
       for (const { token } of attaching.files) left.delete(token);
     });
   }
@@ -820,8 +829,11 @@ async function attachOne(file: File, attachment: Attachment): Promise<void> {
       attachment.stage = 'uploaded';
       attachment.markdown = outcome.markdown;
       // Its placeholder went meanwhile: its row offers to insert it.
-      attachment.unplaced = !edit(among.box, (text) =>
-        inPlaceOf(text, attachment.placeholder, outcome.markdown, isVideo(name)),
+      attachment.unplaced = !edit(
+        among.box,
+        (text) => inPlaceOf(text, attachment.placeholder, outcome.markdown, isVideo(name)),
+        true,
+        (why) => among.box.missed(couldntAttach(name), why, undefined),
       );
       // What's left of a placeholder edited meanwhile goes: its row offers to insert the file.
       if (attachment.unplaced) clearStranded(among.box);

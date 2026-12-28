@@ -223,7 +223,7 @@ test('cli 13788 is blocked by its failed builds and a missing approval', async (
   // Approving can't fix failed builds.
   const plan = thePlan(snapshot);
   expect(plan.approval).toEqual({ kind: 'approve' });
-  expect(plan.likely).toMatchObject({ kind: 'stop', stop: { kind: 'blocked' } });
+  expect(plan.follows).toMatchObject({ kind: 'stop', stop: { kind: 'blocked' } });
 });
 
 test('cli 12942 conflicts with trunk', async () => {
@@ -270,7 +270,7 @@ test('cli 14964 waits only on an approval', async () => {
   expect(blockers(snapshot).every(isWait)).toBe(true);
   expect(mergeStatus(snapshot)).toMatchObject({ kind: 'waiting', autoMerge: false });
   // rozed-bot's approval wouldn't count, and it can't turn on auto-merge.
-  expect(thePlan(snapshot).likely).toEqual({
+  expect(thePlan(snapshot).follows).toEqual({
     kind: 'stop',
     stop: { kind: 'noAutoMerge', blockers: blockers(snapshot) },
   });
@@ -464,7 +464,7 @@ test('e2e 16 is the bots own and merges as it likes', async () => {
   });
   const plan = thePlan(snapshot);
   expect(plan.approval).toEqual({ kind: 'ownPullRequest' });
-  expect(plan.likely).toEqual({ kind: 'merge', method: 'REBASE' });
+  expect(plan.follows).toEqual({ kind: 'merge', method: 'REBASE' });
 });
 
 // What no recording shows yet, from recorded answers edited.
@@ -541,7 +541,7 @@ test('a code owner team you are in counts your approval for it', async () => {
   expect(snapshot.viewer.canMerge).toBe(true);
   const plan = thePlan(snapshot);
   expect(plan.approval).toEqual({ kind: 'approve' });
-  expect(plan.likely).toEqual({ kind: 'merge', method: 'MERGE' });
+  expect(plan.follows).toEqual({ kind: 'merge', method: 'MERGE' });
 });
 
 /**

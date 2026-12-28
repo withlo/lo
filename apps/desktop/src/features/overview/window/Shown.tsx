@@ -196,7 +196,7 @@ function ShownFigure({
     (link: PartLink, from: Element) => {
       const target = node.parts.find((part) => part.id === link.id)?.target;
       const followed = target && partTarget(target);
-      if (followed) rendering.follow(followed, from);
+      if (followed) void rendering.follow(followed, from);
     },
     [node.parts, rendering],
   );
@@ -454,21 +454,18 @@ export function Shown({
     [figure, excerpt, walkthrough],
   );
   // A link followed: code goes to the diff; a section or a term, which the overview has brought
-  // on screen, leaves its block in the tab's history for `⌃o`; and a web page opens through main,
-  // in a tab when it's a pull request, only when it's `https://`.
+  // on screen, leaves its block in the tab's history for `⌃o`; and a web page opens through main, in
+  // a tab when it's a pull request, or has its address copied.
   const tabId = tab.id;
   const media = usePostMedia(tabId);
   const follow = useCallback(
     (target: OverviewTarget, from: Element) => {
-      if (target.kind === 'web') {
-        const url = secureLink(target.url);
-        if (url !== undefined) void followLink(url);
-        return;
-      }
+      if (target.kind === 'web') return followLink(target.url);
       const overview = drawnIn(tabId);
-      if (!overview) return;
+      if (!overview) return undefined;
       if (target.kind === 'code') followCode(overview, from, codeAt(target));
       else if (target.kind === 'term' || target.kind === 'anchor') recordFrom(overview, from);
+      return undefined;
     },
     [tabId],
   );

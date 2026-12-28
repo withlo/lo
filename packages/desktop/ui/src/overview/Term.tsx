@@ -184,16 +184,18 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
   const listed = glossary.termId(term.key) !== undefined;
   const inGlossary = listed || shown?.source !== 'store' ? undefined : terms?.commands?.inGlossary;
   const goes = listed || inGlossary !== undefined;
-  // A link in the card goes where it points as the term's own would, from the term: the card
-  // closes first.
+  // A link in the card goes where it points as the term's own would, from the term, and the card
+  // closes. One whose address is copied leaves it open, to say so there.
   const card = useMemo<Rendering<Overview>>(
     () => ({
       ...r,
       focusable: false,
       follow: (target, from) => {
+        const copying = r.follow(target, element.current ?? from);
+        if (copying) return copying;
         clearTimeout(timer.current);
         setOpen(false);
-        r.follow(target, element.current ?? from);
+        return undefined;
       },
       extension: {
         ...r.extension,
@@ -222,7 +224,7 @@ export function Term({ term, children }: { term: TermTarget; children: ReactNode
   };
   const follow = (from: HTMLElement) => {
     now(false);
-    if (listed) r.follow(term, from);
+    if (listed) void r.follow(term, from);
     else if (inGlossary !== undefined) runControl(inGlossary, { kind: 'term', term: term.key });
   };
 

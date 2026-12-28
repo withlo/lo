@@ -2,8 +2,9 @@
 // each with its author's avatar, when it was written and its text, and its state; its buttons,
 // which reply, resolve or unresolve it, where GitHub lets you, and the `⋯` of each of your comments,
 // whose menu, the code view's right-click on it, edits or deletes it; and, under it, how a change
-// asked of it stands while GitHub's answer was lost. A comment's text
-// is drawn as GitHub renders it, through `Post`.
+// asked of it stands while GitHub's answer was lost. A comment's text is drawn as GitHub renders it,
+// through `Post`. One the reader sent is drawn the same from the press, and as GitHub's own comes
+// nothing of it changes but its time's place.
 
 import { lineRefText, onLines } from '@lo/review';
 import { ago, Button, Callout, Problem, ReplySlot, Thread, type ThreadComment } from '@lo/ui';
@@ -24,7 +25,7 @@ import {
   closedActs,
   noteKey,
   reply,
-  resolveThread,
+  resolve,
   threw,
   type Threw,
   tryAgain,
@@ -36,6 +37,7 @@ import { drafted, editing, replacedIn, replying } from './boxes.ts';
 import { useExcerpt } from './excerpts.ts';
 import { landed } from './landed.ts';
 import { refOf } from './marks.ts';
+import { type Going, isGoing, outbox, sentId, threadNamed } from './outbox.ts';
 import { Post, type PostPull } from './Post.tsx';
 import { held } from './threads.ts';
 
@@ -110,7 +112,9 @@ export function Card({
   );
   // A write that failed before GitHub had it says so in the note's place: one note on a card.
   const thrown = useTabState(threw, view, (all) => all.get(id));
-  const row = threads?.threads.find((each) => each.id === id);
+  // Drawn once more under the ID it had until GitHub's, as main's threads come.
+  const row = threadNamed(threads?.threads ?? [], id);
+  const going = useTabState(outbox, view);
   // Its first comment's opening, as plain words, which it shows while it's collapsed.
   const opening = useExcerpt(row?.comments[0]?.body, !open);
   // Every hook comes before this: a card's row comes and goes while the card is drawn.
@@ -121,6 +125,7 @@ export function Card({
     <Post
       view={view}
       post={{ kind: 'post', id: comment.id }}
+      was={comment.sent === undefined ? undefined : sentId(comment.sent)}
       markdown={comment.body}
       pull={pull}
       replaced={replaced}
@@ -153,6 +158,7 @@ export function Card({
             : undefined
         }
         login={login}
+        going={going}
         // In a popover, only the box it holds takes the place of the row that offers a reply, or of
         // a comment, as it goes in its slot as the popover is drawn, before the boxes say it's open.
         // One open elsewhere, as in the diff while this is a code block's, leaves the card whole.
@@ -162,7 +168,7 @@ export function Card({
         drafted={hasDraft}
         actions={{
           onReply: () => reply(tab, thread),
-          onResolve: () => void resolveThread(tab, row),
+          onResolve: () => resolve(tab, thread),
         }}
       />
       {thrown ? (
@@ -277,6 +283,16 @@ export function ActCallout({
   );
 }
 
+const NONE_GOING: readonly Going[] = [];
+
+/** How `comment` stands on its way to GitHub, among `going`: nothing once GitHub has it. */
+function goingAs({ id, sent }: ThreadCommentRow, going: readonly Going[]): ThreadComment['going'] {
+  if (!isGoing(id)) return undefined;
+  const found = going.find((each) => each.send === sent);
+  if (!found || found.state === 'sent') return undefined;
+  return { since: found.at, checking: found.state === 'checking' };
+}
+
 /**
  * What a thread's card's buttons do. Your comments' Edit and Delete are in their `⋯` menu, the
  * code view's right-click on the comment, which runs the keys' commands on it.
@@ -300,6 +316,7 @@ export function ThreadCard({
   excerpt,
   landed: newer,
   login,
+  going = NONE_GOING,
   replying: replied = false,
   editing: edited,
   reply: replySlot,
@@ -340,6 +357,8 @@ export function ThreadCard({
   landed?: string | undefined;
   /** The account the view writes as, whose comments are yours: nobody's while it writes as none. */
   login?: string | undefined;
+  /** The view's comments on their way, each of which says so where its time will be. */
+  going?: readonly Going[] | undefined;
   /** A reply box is open in it, right after it, in place of its own row that offers one. */
   replying?: boolean;
   /**
@@ -364,13 +383,17 @@ export function ThreadCard({
   const kept = row.comments.filter((comment) => comment.id !== gone);
   const comments = kept.map((comment): ThreadComment => ({
     id: comment.id,
+    was: comment.sent === undefined ? undefined : sentId(comment.sent),
+    going: goingAs(comment, going),
     // GitHub shows a deleted account as "ghost".
     author: comment.author ?? 'ghost',
+    bot: comment.authorType === 'Bot',
     image:
       comment.author === null
         ? undefined
         : avatarImage({ login: comment.author, type: comment.authorType ?? '' }, 'sm'),
     when: ago(Date.parse(comment.createdAt), now),
+    at: comment.createdAt,
     byAuthor: same(comment.author, author),
     pending: comment.state === 'PENDING',
     mine: actions !== undefined && login !== undefined && same(comment.author, login),

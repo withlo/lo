@@ -37,6 +37,7 @@ function draw({ says, above = false, box }: Drawn): void {
         style={{ height: '400px', width: '700px' }}
       >
         <Timeline
+          links={{ commit: (oid) => oid, follow: () => undefined }}
           news={<TimelineNews command={COMMAND} says={says} above={above} />}
           end={
             <TimelineEnd

@@ -16,18 +16,18 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4898",
+      "x-ratelimit-remaining": "4893",
       "x-ratelimit-reset": "1795151607",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "102"
+      "x-ratelimit-used": "107"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 4898,
-          "used": 102,
+          "remaining": 4893,
+          "used": 107,
           "resetAt": "2026-11-20T05:13:27Z"
         },
         "repository": {
@@ -55,8 +55,8 @@
             },
             "viewerDidAuthor": false,
             "viewerCanMergeAsAdmin": false,
-            "viewerCanEnableAutoMerge": true,
-            "viewerCanDisableAutoMerge": false,
+            "viewerCanEnableAutoMerge": false,
+            "viewerCanDisableAutoMerge": true,
             "baseRef": {
               "target": {
                 "__typename": "Commit",
@@ -74,7 +74,13 @@
                 "mergeMethod": "SQUASH"
               }
             },
-            "autoMergeRequest": null,
+            "autoMergeRequest": {
+              "mergeMethod": "MERGE",
+              "enabledBy": {
+                "__typename": "User",
+                "login": "rozed-bot"
+              }
+            },
             "latestOpinionatedReviews": {
               "totalCount": 1,
               "nodes": [

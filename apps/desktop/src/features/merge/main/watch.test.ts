@@ -254,6 +254,17 @@ describe('the watch', () => {
     expect(store.list()).toEqual([]);
   });
 
+  it('watches it once it’s on, though what GitHub said of it can’t be kept', async () => {
+    const { watch, store, turnedOff, github } = setup();
+    const heard = keep(watch);
+    vi.spyOn(store, 'put').mockImplementationOnce(() => {
+      throw new Error('database or disk is full');
+    });
+    expect(() => heard(onAnswer())).toThrow('full');
+    await github(on(NEWER));
+    await vi.waitFor(() => expect(turnedOff).toHaveLength(1));
+  });
+
   it('a Lo started again watches what it kept, and reads at once', async () => {
     const opened = database();
     const first = setup(opened);
@@ -434,6 +445,16 @@ async function realWatch() {
     turns: new MergeTurns(),
     begin: (login, repo) => sends.begin(login, repo),
     undo: (login, repo) => sends.begin(login, repo, { offScreen: true }),
+    approvals: {
+      summary: () => 'none',
+      given: () => false,
+      took: () => undefined,
+      unsure: () => false,
+      approve: () => Promise.reject(new Error('not here')),
+      settled: () => Promise.reject(new Error('not here')),
+      look: () => false,
+    },
+    keep: (shipped) => watch.keep(shipped),
     jobs,
     pressed: new PressedStore(database()),
     publish: () => undefined,

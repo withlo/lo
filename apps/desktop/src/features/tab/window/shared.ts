@@ -17,6 +17,7 @@ import {
 } from 'react';
 import { useStore } from 'zustand';
 
+import { fail, saidBy } from '../../../window/commands/notices.tsx';
 import { imageSizes, useServedMedia } from '../../../window/images.ts';
 import { defineSlot } from '../../../window/slots.tsx';
 import {
@@ -765,6 +766,21 @@ export function namedIn(
   if (held?.kind !== 'pull') return undefined;
   const number = layersOf(held).find((layer) => viewId(held, layer) === id);
   return number === undefined ? undefined : { owner: held.owner, repo: held.repo, number };
+}
+
+/** Opens `url`, a page on GitHub, in the browser, and says so if that failed. */
+export async function openOnGithub(url: string): Promise<void> {
+  try {
+    await main().openExternal({ url });
+  } catch (error) {
+    console.error("Lo couldn't open a page on GitHub:", error);
+    fail('Couldn’t open GitHub’s page', saidBy(error));
+  }
+}
+
+/** Opens pull request `number` of `repo`, as owner/repo, on GitHub ({@link openOnGithub}). */
+export function openPullOnGithub(repo: string, number: number): void {
+  void openOnGithub(`https://github.com/${repo}/pull/${number}`);
 }
 
 /**

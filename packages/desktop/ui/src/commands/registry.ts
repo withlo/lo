@@ -378,7 +378,8 @@ export class Registry {
       if (from) this.history.record(from);
     }
     try {
-      const result = handler.run(ready.target, command.count === undefined ? undefined : count);
+      const counted = command.count === undefined ? undefined : count;
+      const result = handler.run(ready.target, counted, asKey);
       if (result !== undefined) {
         result
           .catch((error: unknown) => {

@@ -6,7 +6,9 @@
 // it's open only grows it downward. A press main holds until it's all read says so, and `Esc` takes it
 // back; while a merge is on its way it says how far that has got. For a pull request in a merge queue, or
 // ready to join one, its place there or what's ahead, and why it left. "Bypass rules…", for an account
-// that may, gives way to the field that takes the number.
+// that may, gives way to the field that takes the number. And "Approve and merge…", where your approval
+// is what's missing, turns the panel to that: what it approves, then what follows, a step each, and the
+// main button does both.
 
 import {
   Branch,
@@ -77,22 +79,25 @@ import {
   oldWhy,
   pressLit,
   seeNewer,
+  submitThere,
   takeBack,
   type Newer,
 } from './merging.ts';
-import { joinLine, panelRows, queueHead } from './places.ts';
+import { joinLine, panelRows, queueHead, shownRows } from './places.ts';
 import { aheads, forgetAhead, readAhead } from './queued.ts';
 import { seen, sentOf } from './sent.ts';
-import { merges, shownState, type Sent } from './standing.ts';
+import { approving, merges, shownState, type Sent } from './standing.ts';
 import { merging, panels, type Panel } from './store.ts';
-import { Going, Taking } from './together.tsx';
+import { Going, Shipping, Taking } from './together.tsx';
 import { typeCommit } from './typed.ts';
 import {
+  APPROVING,
   CANT_CHECK,
   cantOverride,
   detailsOf,
   failedWhy,
   goesInto,
+  knownIn,
   leftLayers,
   mergeLabel,
   methodLabel,
@@ -108,9 +113,13 @@ import {
   queueLine,
   saidOf,
   shownMethod,
+  takesText,
   thenGoes,
   troubleLine,
+  wantsYours,
+  youApproved,
   type HeaderLine,
+  type HeldPress,
   type PanelHead,
   type Row,
 } from './words.ts';
@@ -317,13 +326,14 @@ function Ended({ tab, job }: { tab: PullTab; job: JobView }) {
     const ours = refusal.kind === 'headMoved' || refusal.details !== undefined;
     // GitHub's words, where they were the reason, go behind Details.
     const raw = newer && !ours && refusal.text !== '' ? refusal.text : undefined;
+    const there = submitThere(job);
     return (
       <Problem
         layout="inline"
         title={title}
         reason={reason || undefined}
         details={detailsOf(refusal) ?? raw}
-        action={newer && showNewer(tab.id, newer)}
+        action={newer ? showNewer(tab.id, newer) : there}
       />
     );
   }
@@ -419,11 +429,12 @@ function How({
   const methods = methodsOf(state, asked);
   if (methods.length === 0) return null;
   const method = shownMethod(state, panel.method, asked);
-  const stack = offerIn(state.offers[asked])?.together?.kind === 'stack';
+  const known = knownIn(state.offers[asked]);
+  const stack = known?.together?.kind === 'stack';
   const squashes = method === 'SQUASH';
-  // Auto-merge takes GitHub's own text, and a stack's layers each keep theirs.
-  const typed = squashes && asked !== 'autoMerge' && !stack;
-  const unused = asked === 'autoMerge' && (panel.title.trim() || panel.message.trim()) !== '';
+  const typed = takesText(state, panel.method, asked);
+  const auto = asked === 'autoMerge' || known?.kind === 'autoMerge';
+  const unused = auto && (panel.title.trim() || panel.message.trim()) !== '';
   const notes = [stack && squashes ? '1 commit per layer.' : undefined, methodNote(state)].filter(
     (note) => note !== undefined,
   );
@@ -474,9 +485,9 @@ function How({
 }
 
 /** What auto-merge, as the panel has it `shown`, waits for, and what a commit pushed before then would do. */
-function Waits({ shown, number }: { shown: PressShown; number: number }) {
+function Waits({ state, shown, number }: { state: MergeState; shown: PressShown; number: number }) {
   const said = saidOf(shown);
-  const warning = said && pushWarning(said);
+  const warning = said && pushWarning(said, youApproved(state, shown.head));
   return (
     <>
       <p className="m-0 text-fg text-small">{withBranch(onceLine(shown, number), shown.base)}</p>
@@ -569,15 +580,23 @@ function SeeQueue({ id }: { id: string }) {
   );
 }
 
-/** Whether the panel's own button turns auto-merge on or off, beside the main button. */
+/**
+ * Whether the panel's own button turns auto-merge on or off, beside the main button. What it waits for
+ * isn't on screen while a merge past the rules is being confirmed, or while your approval goes first.
+ */
 function turnsAuto({ auto, autoMerge }: MergeState, asked: Asked): boolean {
+  if (asked === 'override') return false;
   if (autoMerge !== null) return true;
+  if (asked === 'ship') return false;
   if (auto.kind === 'on') return asked !== 'autoMerge';
   // Why it can't be, where the reader would look for it.
   return auto.kind === 'where' || (auto.kind === 'notPossible' && auto.reason === 'blocked');
 }
 
-/** What else the panel does, as quiet buttons: auto-merge, the queue, and a merge past the rules. */
+/**
+ * What else the panel does, as quiet buttons: your approval first, auto-merge, the queue, and a merge
+ * past the rules.
+ */
 function Others({
   tab,
   state,
@@ -591,8 +610,8 @@ function Others({
   asked: Asked;
   held: boolean;
 }) {
-  // A merge past the rules being confirmed has the panel: what auto-merge waits for isn't on screen.
-  const auto = asked !== 'override' && turnsAuto(state, asked);
+  const auto = turnsAuto(state, asked);
+  const ship = asked !== 'ship' && wantsYours(state);
   const queue = state.verdict === 'queued' || state.action.kind === 'enqueue';
   const { override } = state;
   const bypass =
@@ -600,10 +619,11 @@ function Others({
     (override.kind === 'override' ||
       override.kind === 'where' ||
       (override.kind === 'notPossible' && override.reason === 'stackLayer'));
-  if (!auto && !queue && !bypass) return null;
+  if (!ship && !auto && !queue && !bypass) return null;
   const cant = held ? CHECKING : cantOverride(state, tab.number, whoOf(tab));
   return (
     <div className="flex flex-wrap items-center gap-8">
+      {ship && <HintButton command="merge.ship">Approve and merge…</HintButton>}
       {auto && (
         <HintButton command="merge.autoMerge">
           {state.autoMerge === null ? 'Turn on auto-merge' : 'Turn off auto-merge'}
@@ -671,6 +691,7 @@ function Body({
   shown,
   held,
   rows,
+  revision,
   why,
   title,
   list,
@@ -684,17 +705,20 @@ function Body({
   /** What the main button does was pressed, and is held until Lo has read what it takes. */
   held: boolean;
   rows: readonly Row[];
-  /** Why the main button did nothing as it was pressed, where nothing else in the panel says so. */
+  /** The revision on screen, as the panel names it: "r5". */
+  revision: string;
+  /** Why the main button can't go, where nothing else in the panel says so. */
   why: string | undefined;
   /** The pull request's title. */
   title: string;
   list: RefObject<HTMLUListElement | null>;
 }) {
   const ahead = useTabState(aheads, tab.id);
-  const asked = askedOf(state, panel.bypass);
+  const asked = askedOf(state, panel);
   const offering = state.offers[asked];
   const passed = passedLine(state);
   const goes = state.verdict === 'ready' || asked !== 'merge';
+  const placed = asked === 'merge' || (asked === 'ship' && state.ship.kind === 'where');
   return (
     <>
       <Troubles tab={tab} state={state} panel={panel} sent={sent} />
@@ -708,20 +732,21 @@ function Body({
         <p className="m-0 text-fg-muted text-small">{withoutBidi(passed)}</p>
       )}
       {asked === 'override' && <Bypass tab={tab} state={state} panel={panel} />}
+      {asked === 'ship' && shown.approval && (
+        <Shipping offer={shown} number={tab.number} revision={revision} />
+      )}
       {goes && state.action.kind === 'enqueue' && (
         <p className="m-0 text-fg-muted text-small">{joinLine(state.action.method, ahead)}</p>
       )}
       {goes && <How tab={tab} state={state} panel={panel} asked={asked} held={held} />}
-      {goes && asked === 'merge' && (
-        <Placed tab={tab} state={state} placement={state.place ?? undefined} />
-      )}
+      {goes && placed && <Placed tab={tab} state={state} placement={state.place ?? undefined} />}
       {goes && offering.kind === 'reading' && offering.what !== null && (
         <p role="status" className="m-0 text-fg-muted text-small">
           {withoutBidi(offering.what)}
         </p>
       )}
-      {goes && <Taking offer={shown} number={tab.number} title={title} />}
-      {asked === 'autoMerge' && <Waits shown={shown} number={tab.number} />}
+      {goes && asked !== 'ship' && <Taking offer={shown} number={tab.number} title={title} />}
+      {asked === 'autoMerge' && <Waits state={state} shown={shown} number={tab.number} />}
       {state.verdict === 'queued' && state.queue.method !== null && (
         <p className="m-0 text-fg-muted text-small">{queueLine(state.queue.method)}</p>
       )}
@@ -755,12 +780,28 @@ function headOf(head: PanelHead) {
   };
 }
 
+/** `press`, as main holds it, or as it's on its way there, for what the head says it does. */
+function heldPress(press: JobView | PressShown): HeldPress {
+  const { kind, base, approval } = press;
+  const alone = 'already' in press ? press.already : press.approval?.alone === true;
+  return { kind, base, approves: approval && (alone ? 'alone' : 'first') };
+}
+
 /** The longest of `words`, which the main button holds the room of whatever it says. */
 function widestOf(words: readonly (string | undefined)[]): string {
   return words.reduce<string>(
     (wide, word) => (word && word.length > wide.length ? word : wide),
     '',
   );
+}
+
+/** Whether what the panel shows of `state`, `rows` among it, says why what's `asked` of it can't go. */
+function saysWhy({ ship, place }: MergeState, asked: Asked, rows: readonly Row[]): boolean {
+  if (asked === 'override') return true;
+  const refused = place?.kind === 'refused';
+  if (asked !== 'ship') return refused || rows.some((row) => row.inTheWay);
+  if (ship.kind === 'where') return refused;
+  return ship.kind === 'notPossible' && (ship.reason === 'blocked' || ship.reason === 'draft');
 }
 
 /** Why a press of the main button did nothing, once one was `tried`, as its tooltip says it. */
@@ -798,15 +839,19 @@ export function MergePanel({
   const merged = line.kind === 'merged';
   // As it's pressed, the panel stays as it was until it goes.
   const pressing = panel.sending !== undefined;
-  const going = sent?.going === true && merges(sent.job) && !pressing ? sent.job : undefined;
+  const goingNow = sent?.going === true && (merges(sent.job) || approving(sent.job));
+  const going = goingNow && !pressing ? sent.job : undefined;
   const held = sent?.held === true || panel.sending === 'hold';
   const state = view?.kind === 'known' ? shownState(view.state, sent) : undefined;
-  const asked = state && askedOf(state, panel.bypass);
+  const asked = state && askedOf(state, panel);
   const lit = state && !merged ? litIn(tab, state) : undefined;
   const who = whoOf(tab);
   // The head on screen.
   const on = headOnScreen(id) ?? '';
-  const rows = state && !merged && !going ? panelRows(state, queue, now, who) : [];
+  const rows =
+    state && asked && !merged && !going
+      ? shownRows(panelRows(state, queue, now, who), state, asked)
+      : [];
 
   const typed =
     open &&
@@ -814,9 +859,7 @@ export function MergePanel({
     !going &&
     state !== undefined &&
     asked !== undefined &&
-    asked !== 'autoMerge' &&
-    methodsOf(state, asked).length > 0 &&
-    shownMethod(state, panel.method, asked) === 'SQUASH';
+    takesText(state, panel.method, asked);
   const at = typed ? squashAt(state, pull?.header?.title) : undefined;
   // Read as the panel opens on a squash, and again when the head or the title moves.
   useEffect(() => {
@@ -835,10 +878,13 @@ export function MergePanel({
   }, [spent, id]);
   const nothing = whyNothing(lit, view?.kind === 'loading');
   const lights = lit?.now.kind;
+  // Asked for your approval first, it says at once why it can't have it.
+  const dimmedShip = asked === 'ship' && lights === 'off';
   useEffect(() => setTried(false), [open, lights, nothing]);
 
   const revision = (head: string | null | undefined) =>
     head ? (revisionLabel(revisionsOf(id), head) ?? head.slice(0, 7)) : undefined;
+  const namedAt = (head: string) => revision(head) ?? `#${number}`;
   const login = pull?.acting?.kind === 'account' ? pull.acting.login : undefined;
   const newer = state && newerThan(id, state);
   // The revision that would merge: with a newer one than what's on screen, that one.
@@ -849,12 +895,16 @@ export function MergePanel({
     if (going) {
       const { base: branch } = going;
       const into = goesInto({ revision: revision(going.head), login: going.login });
-      return { kind: 'ready', verdict: 'Merging…', ...into, branch };
+      const verdict = approving(going) ? APPROVING : 'Merging…';
+      return { kind: 'ready', verdict, ...into, branch };
     }
     const press = held ? (sent?.held ? sent.job : shown) : undefined;
     if (press) {
-      const then = thenGoes(press.kind, { revision: revision(press.head), login: press.login });
-      return { kind: 'waiting', verdict: CHECKING, ...then, branch: press.base };
+      const then = thenGoes(heldPress(press), {
+        revision: revision(press.head),
+        login: press.login,
+      });
+      return { kind: 'waiting', verdict: CHECKING, ...then };
     }
     if (state && !merged) return queueHead(panelHead(state, goes), state, queue);
     const branch = state?.base ?? sent?.job.base ?? pull?.header?.base.branch;
@@ -867,10 +917,8 @@ export function MergePanel({
   })();
   // Its reasons say why it's blocked, and its other rows the rest.
   const listed =
-    rows.some((row) => row.inTheWay) ||
-    asked === 'override' ||
-    state?.place?.kind === 'refused' ||
-    newer !== undefined;
+    newer !== undefined ||
+    (state !== undefined && asked !== undefined && saysWhy(state, asked, rows));
   const title = pull?.header?.title ?? '';
   const plain = mergeLabel(number);
   const widest = widestOf([
@@ -910,6 +958,8 @@ export function MergePanel({
               busy: lit.now.kind === 'busy',
               working: lit.now.kind === 'busy' ? lit.now.working : undefined,
               keeps: true,
+              // What it sends, drawn anew as Lo reads more.
+              asks: lit.press && JSON.stringify(lit.press),
               looks: lit.does === 'check',
               tone: lit.does === 'override' ? 'danger' : 'primary',
               widest,
@@ -931,7 +981,7 @@ export function MergePanel({
     >
       {going ? (
         <>
-          <Going job={going} title={title} />
+          <Going job={going} title={title} revision={namedAt(going.head)} />
           {going.state.kind === 'pending' && going.state.trouble !== null && (
             <p role="status" className="m-0 text-fg-muted text-small">
               {troubleLine()}
@@ -942,7 +992,7 @@ export function MergePanel({
         sent && (
           <>
             {sent.needs && <Ended tab={tab} job={sent.job} />}
-            <Going job={sent.job} title={title} />
+            <Going job={sent.job} title={title} revision={namedAt(sent.job.head)} />
           </>
         )
       ) : state && shown ? (
@@ -954,8 +1004,9 @@ export function MergePanel({
           shown={shown}
           held={held}
           rows={rows}
+          revision={namedAt(shown.head)}
           why={
-            tried && nothing !== undefined && !(listed && lights === 'off')
+            nothing !== undefined && (tried || dimmedShip) && !(listed && lights === 'off')
               ? withoutBidi(nothing)
               : undefined
           }

@@ -10,7 +10,7 @@ import type { ThreadView } from '@lo/ui/code';
 import type { DrawnBlock } from '../../overview/window/shared.ts';
 import type { ThreadRow } from '../contract.ts';
 import { markOf, type RevisionLabel } from './marks.ts';
-import { threadOf, versionOf } from './placing.ts';
+import { namesOf, threadOf, versionOf } from './placing.ts';
 
 /** What a block's lines show: its commit's whole diff, or a layer's, its base side its own. */
 export function blockScreen(block: Pick<DrawnBlock, 'commit' | 'from'>): Screen {
@@ -38,7 +38,7 @@ export function threadsOnBlock(
     if (placement.kind !== 'lines') continue;
     const { end } = placement.lines;
     placed.push({
-      id: thread.id,
+      ...namesOf(row),
       at: { file: block.file, side: end.side === 'RIGHT' ? 'new' : 'old', line: end.number },
       open: Thread.startsOpen(thread),
       version: versionOf(JSON.stringify(row)),

@@ -220,9 +220,12 @@ async function actOnThreads(page: Page, mode: 'beside' | 'between'): Promise<voi
     await expect(thread.getByRole('button', { name: 'Reply…' })).toHaveCount(0);
     await page.keyboard.type('Three tries at most.');
     await page.keyboard.press('Alt+Enter');
-    await expect(box).toHaveCount(0, { timeout: 20_000 });
-    await page.keyboard.press('Shift');
-    await expect(thread).toContainText('Three tries at most.', { timeout: 20_000 });
+    // It's a comment in the card from the press, and GitHub's own once it has answered, which the
+    // keys below act on.
+    await expect(box).toHaveCount(0);
+    await expect(thread).toContainText('Three tries at most.');
+    await expect(thread.locator('[data-comment^="sent:"]')).toHaveCount(0, { timeout: 20_000 });
+    await expect(thread).toContainText('Three tries at most.');
   });
 
   await test.step('`i` opens the reply’s text in a box, and `⌘⏎` saves the edit', async () => {

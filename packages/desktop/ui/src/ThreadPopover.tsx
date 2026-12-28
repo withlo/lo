@@ -5,6 +5,8 @@ import { announceSlot, NEW_SLOT, REPLY_SLOT } from './edits.ts';
 /** One thread in a popover: its id, and its card. */
 export interface PoppedThread {
   readonly id: string;
+  /** The id it was drawn with until now, if it had another: its card stays the one it was. */
+  readonly was?: string | undefined;
   /** The thread as `Thread` draws it in a popover (`variant="popover"`). */
   readonly card: ReactNode;
 }
@@ -57,9 +59,9 @@ export function ThreadPopover({ label, threads, notes = [], box = false }: Threa
     >
       {/* As tall as all it holds, however little of it shows, for the comment box to follow. */}
       <div>
-        {threads.map(({ id, card }, index) => (
+        {threads.map(({ id, was, card }, index) => (
           <div
-            key={id}
+            key={was ?? id}
             data-thread-id={id}
             className={index === 0 ? undefined : 'mt-12 border-t border-border-subtle'}
           >

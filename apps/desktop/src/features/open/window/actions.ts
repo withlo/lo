@@ -1,19 +1,47 @@
 // What the Recent list's keys and buttons do: move through it, open a row, open the link on the
 // clipboard, and go to the filter.
 
+import type { CopySaid } from '@lo/ui';
+import { goingTo } from '@lo/ui/markdown';
+
 import { notify, refuse } from '../../../window/commands/notices.tsx';
+import { client } from '../../../window/ipc.ts';
+import { contract as tabs } from '../../tab/contract.ts';
 import type { Opened, RecentPull } from '../contract.ts';
 import { main } from './main.ts';
-import { chosenRow, filterRecent, recentStore, rowKey, rowLink, stepRow } from './rows.ts';
+import { rowKey, rowLink } from './pulls.ts';
+import { chosenRow, filterRecent, recentStore, stepRow } from './rows.ts';
 import { isNotPull, notPullLine, refusalReason } from './words.ts';
 
-/** Asks main for the pull requests opened lately, for the list. */
-export async function loadRecent(): Promise<void> {
+/** The links opened from the open box, and from the clipboard, since the window opened. */
+export const openedLinks = new Set<string>();
+
+/**
+ * Keeps the pull requests opened lately, for the lists of them, which draw them at once: as main has
+ * them now, and each time they change.
+ */
+export async function followRecent(): Promise<void> {
+  let changed = false;
+  main().subscribe('recents', (rows) => {
+    changed = true;
+    recentStore.setState({ rows });
+  });
+  let rows: RecentPull[] = [];
   try {
-    recentStore.setState({ rows: await main().recent() });
+    rows = await main().recent();
   } catch (error) {
     console.error("Lo couldn't list the pull requests opened lately:", error);
-    recentStore.setState({ rows: [] });
+  }
+  // Those that came meanwhile are newer.
+  if (!changed) recentStore.setState({ rows });
+}
+
+/** Has main read how the pull requests opened lately stand now, as a list of them shows. */
+export async function refreshRecent(): Promise<void> {
+  try {
+    await main().refreshRecent();
+  } catch (error) {
+    console.error("Lo couldn't ask how the pull requests opened lately stand:", error);
   }
 }
 
@@ -66,7 +94,8 @@ export async function openRow(row?: RecentPull): Promise<void> {
   recentStore.setState({ chosen: rowKey(opening) });
   const title = `Couldn’t open #${opening.number}`;
   try {
-    said(title, await main().open({ text: rowLink(opening) }));
+    const chose = opening.login === null ? {} : { chose: { login: opening.login } };
+    said(title, await main().open({ text: rowLink(opening), ...chose }));
   } catch (error) {
     console.error("Lo couldn't open the pull request:", error);
     notify(title, '', { details: details(error), tone: 'danger' });
@@ -74,10 +103,31 @@ export async function openRow(row?: RecentPull): Promise<void> {
 }
 
 /**
- * Opens `url`, an `https` link followed in a view, such as one in an overview: a pull request in
- * its tab, any other page in the browser. Says why when it opens nothing.
+ * Follows a link to `url` in a comment or an overview, as `goingTo` says: opens it, or copies its
+ * address, which resolves with how that went, for the link to say where it is.
  */
-export async function followLink(url: string): Promise<void> {
+export function followLink(url: string): Promise<CopySaid> | undefined {
+  const going = goingTo(url);
+  if (going?.kind === 'copies') return copyAddress(going.url);
+  if (going) void openAddress(going.url);
+  return undefined;
+}
+
+async function copyAddress(url: string): Promise<CopySaid> {
+  try {
+    await client(tabs).copy({ text: url });
+    return 'copied';
+  } catch (error) {
+    console.error("Lo couldn't copy a link:", error);
+    return 'failed';
+  }
+}
+
+/**
+ * Opens `url`, an `https` page: a pull request in its tab, any other in the browser. Says why when
+ * it opens nothing.
+ */
+async function openAddress(url: string): Promise<void> {
   try {
     said('Couldn’t open the link', await main().open({ text: url }));
   } catch (error) {
@@ -94,6 +144,7 @@ export async function pasteLink(): Promise<void> {
       refuse('No pull request link on the clipboard');
       return;
     }
+    openedLinks.add(link);
     said('Couldn’t open the link', await main().open({ text: link }));
   } catch (error) {
     console.error("Lo couldn't open the link on the clipboard:", error);

@@ -15,22 +15,31 @@ import type {
 import { defineService } from '../../main/services.ts';
 import type { ReviewView, ThreadsView } from './contract.ts';
 
-/** What to read besides the posts. */
-export interface BodiesOptions {
-  /** Whether to read the description's HTML too. */
-  readonly description: boolean;
+/** The posts whose HTML is asked for, each with the Markdown its reader has of it. */
+export interface AskedPosts {
+  /** By node ID. */
+  readonly posts: readonly { readonly id: string; readonly markdown: string }[];
+  /** The pull request's description, when its HTML is asked for too. */
+  readonly description: string | undefined;
 }
 
-/** The HTML GitHub renders for posts, read for the posts someone is waiting on. */
+/** What Lo kept of the posts asked for. */
+export type KeptBodies = Pick<RenderedBodies, 'description' | 'bodies'>;
+
+/** The HTML GitHub renders for posts, for the posts someone is waiting on. */
 export interface BodiesService {
   /**
-   * The HTML of the posts on view `id`'s pull request named by `posts`, by node ID, and of its
-   * description when asked, read as the view's account, 100 posts a request, each at the front of
-   * the account's queue. Throws an `IpcError`: `missing` for no such view, `refused` for one that
-   * acts as nobody, has no account yet, or shows a run of a stack's layers, and `failed` when
-   * GitHub couldn't be read.
+   * The HTML of the posts `asked` for on view `id`'s pull request that an earlier read as the
+   * view's account kept, while each still says what it did then. Nothing is asked of GitHub.
    */
-  read(id: string, posts: readonly string[], options: BodiesOptions): Promise<RenderedBodies>;
+  kept(id: string, asked: AskedPosts): Promise<KeptBodies>;
+  /**
+   * The HTML of the posts `asked` for on view `id`'s pull request, read as the view's account, 100
+   * posts a request, each at the front of the account's queue, and kept for the next time. Throws
+   * an `IpcError`: `missing` for no such view, `refused` for one that acts as nobody, has no
+   * account yet, or shows a run of a stack's layers, and `failed` when GitHub couldn't be read.
+   */
+  read(id: string, asked: AskedPosts): Promise<RenderedBodies>;
 }
 
 export const bodies = defineService<BodiesService>('comments.bodies');

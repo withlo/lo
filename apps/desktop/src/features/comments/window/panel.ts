@@ -35,6 +35,7 @@ import { fileOrder } from '../../tree/window/shared.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
 import { excerptOf } from './excerpts.ts';
 import { focusedIn, nextFilter, rowKeys, stepRow, threadGroups } from './list.ts';
+import { isGoing, threadNamed } from './outbox.ts';
 import { screenOf, threadOf } from './placing.ts';
 import { tell } from './Said.tsx';
 import { held, listed, shownAt } from './threads.ts';
@@ -64,6 +65,23 @@ export const focusedRows = tabState<string | undefined>(() => undefined);
 
 /** The thread each view's panel last showed in the diff: the one on screen. */
 export const shownRows = tabState<string | undefined>(() => undefined);
+
+/**
+ * View `view`'s threads are `rows` now: a thread the reader's comment started, that the panel's
+ * keyboard was on, that it last showed or that `]t` went to while the comment was on its way, goes
+ * by the ID GitHub gave it.
+ */
+export function renameRows(view: string, rows: readonly ThreadRow[]): void {
+  const named = (id: string | undefined) =>
+    id !== undefined && isGoing(id) ? threadNamed(rows, id)?.id : undefined;
+  for (const state of [focusedRows, shownRows, stoppedRows]) {
+    const now = named(state.get(view));
+    if (now !== undefined) state.set(view, now);
+  }
+  const last = lastStops.get(view);
+  const thread = named(last?.thread);
+  if (last && thread !== undefined) lastStops.set(view, { ...last, thread });
+}
 
 /**
  * How many times the keyboard moved in each view's panel: the list scrolls the thread it's on
@@ -452,7 +470,7 @@ export const GONE = 'That thread was deleted elsewhere';
 
 /** Thread `id` in the threads main sent, or why there's none to act on. */
 export function threadIn(threads: ThreadsView | undefined, id: string): ThreadRow | string {
-  return threads?.threads.find((row) => row.id === id) ?? GONE;
+  return threadNamed(threads?.threads ?? [], id) ?? GONE;
 }
 
 /** `⏎` in the panel, or Show in diff from the palette. */
@@ -484,8 +502,8 @@ function goToThread(tab: PullTab, id: string): void {
     refuse(row);
     return;
   }
-  focusedRows.set(tab.id, id);
-  shownRows.set(tab.id, id);
+  focusedRows.set(tab.id, row.id);
+  shownRows.set(tab.id, row.id);
   const here = onScreenNow(tab.id, row);
   // Before the diff is drawn, it shows the thread once it is, if it has it.
   const plan =

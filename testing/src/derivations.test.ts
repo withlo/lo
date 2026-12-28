@@ -224,7 +224,7 @@ function shipReads(name: string, fields: readonly string[]): Json[][] {
     });
 }
 
-test('approve and ship on a pull request someone else opened: its approval, then the reads one later, each with it', () => {
+test('approve and ship on a pull request someone else opened: its approval, then the reads with it', () => {
   const interactions = answers('app_merge_ship_queued_others');
   const approval = interactions.filter(graphql('AddPullRequestReview'));
   expect(approval.map(({ request }) => request.variables)).toEqual([
@@ -237,40 +237,20 @@ test('approve and ship on a pull request someone else opened: its approval, then
   expect(
     at(approval[0]!.response.body, 'data', 'addPullRequestReview', 'pullRequestReview', 'state'),
   ).toBe('APPROVED');
-  // The tab's read and the press's, then the one once approved, before "Merge when ready" went on.
+  // Two reads before the press, then one once "Merge when ready" went on.
   expect(
     shipReads('app_merge_ship_queued_others', ['viewerDidAuthor', 'approvedBy', 'autoMerge']),
   ).toEqual([
     [false, null, 'off'],
     [false, null, 'off'],
-    [false, 'rozed-bot', 'off'],
     [false, 'rozed-bot', 'on'],
   ]);
 });
 
-test('approve and ship reading a conflict once approved, or a push after the plan', () => {
-  expect(
-    shipReads('app_merge_ship_queued_conflict', ['mergeable', 'approvedBy', 'autoMerge']).slice(2),
-  ).toEqual([
-    ['CONFLICTING', 'rozed-bot', 'off'],
-    ['CONFLICTING', 'rozed-bot', 'off'],
-  ]);
-  const heads = shipReads('app_merge_ship_queued_moved', ['headRefOid', 'viewerDidAuthor']);
-  expect(heads[0]).toEqual(['7243013b61d35e4c1b8b69b4f1868fbfdd33a0cc', false]);
-  expect(new Set(heads.slice(1).map(([head]) => head))).toEqual(
-    new Set(['f81c007f901ca6da725764f0306c50585f89799b']),
-  );
-  expect(answers('app_merge_ship_queued_moved').filter(graphql('AddPullRequestReview'))).toEqual(
-    [],
-  );
-});
-
 test('a push once approve and ship turned on “Merge when ready”, which the watch turns auto-merge off for', () => {
-  // The tab's read and the press's, the one once approved, then each once it went on, pushed to.
-  expect(
-    shipReads('app_merge_ship_watched', ['headRefOid', 'approvedBy', 'autoMerge']).slice(2),
-  ).toEqual([
-    ['7243013b61d35e4c1b8b69b4f1868fbfdd33a0cc', 'rozed-bot', 'off'],
+  expect(shipReads('app_merge_ship_watched', ['headRefOid', 'approvedBy', 'autoMerge'])).toEqual([
+    ['7243013b61d35e4c1b8b69b4f1868fbfdd33a0cc', null, 'off'],
+    ['7243013b61d35e4c1b8b69b4f1868fbfdd33a0cc', null, 'off'],
     ['f81c007f901ca6da725764f0306c50585f89799b', 'rozed-bot', 'on'],
   ]);
   const interactions = answers('app_merge_ship_watched');

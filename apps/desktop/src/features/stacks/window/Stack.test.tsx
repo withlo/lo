@@ -488,6 +488,29 @@ describe('the section', () => {
     expect(panel.querySelectorAll('[role="note"]')).toHaveLength(1);
   });
 
+  it('says a stack is read again only once that has taken a second', () => {
+    vi.useFakeTimers();
+    try {
+      const { tab, panel } = opened(treeOf());
+      const text = 'Checking stack…';
+      const said = () => panel.querySelector('[role="status"]')?.textContent;
+      const again = { ...treeOf(), notes: [{ kind: 'checking' as const, text }] };
+      act(() => stacks.set(tab.id, again));
+      act(() => void vi.advanceTimersByTime(999));
+      expect(said()).toBeUndefined();
+      expect(panel.querySelector('[role="note"]')).toBeNull();
+      act(() => void vi.advanceTimersByTime(1));
+      expect(said()).toBe(text);
+      act(() => stacks.set(tab.id, treeOf()));
+      expect(said()).toBeUndefined();
+      // The next time, it's a second again.
+      act(() => stacks.set(tab.id, again));
+      expect(said()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('knows what came above what it showed first', () => {
     const { rows } = treeOf();
     const before = topOf(false, rows);
