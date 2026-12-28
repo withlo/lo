@@ -67,6 +67,7 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Go to other view       | `\`               | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode                  | `tab.otherView`          |
 | Next event             | `j`, `↓`          | In `timeline`                                                                                           | `timeline.down`          |
 | Previous event         | `k`, `↑`          | In `timeline`                                                                                           | `timeline.up`            |
+| Next new event         | `] n`             | In `timeline`                                                                                           | `timeline.nextNew`       |
 | Next link              | `⇥`               | In `timeline`                                                                                           | `timeline.nextLink`      |
 | Previous link          | `⇧⇥`              | In `timeline`                                                                                           | `timeline.previousLink`  |
 | Go to file…            | `⌘P`              | Anywhere but `dialog` and `palette`                                                                     | `tree.find`              |

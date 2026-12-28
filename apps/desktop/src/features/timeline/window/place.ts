@@ -3,9 +3,13 @@
 // comes last shows above it; or else the row the keyboard is on, while it's on screen; or else the
 // first row on screen. Taken just before what main sent goes on screen, and put back once it's
 // drawn, so what the reader looks at stays where it is, and what changed above or below it moves
-// instead.
+// instead. It says too whether anything on screen would move, or change, as rows take the place of
+// those drawn, and which rows are on screen.
 
 import { scrollWithEnd } from '@lo/ui';
+
+import { drawsSame, ownIn } from './news.ts';
+import type { Row } from './rows.ts';
 
 /** A place in a timeline: what's kept in place, by its row's key or `box`, and how far down it is. */
 export interface ReadingPlace {
@@ -36,7 +40,8 @@ const AT_END = 1;
 /**
  * Where the reader is in `root`, the timeline's scrolling element, the keyboard on the row
  * `keyboard`: the box at its end while focus is in it, or while `root` is scrolled to its end; or
- * else that row while it's on screen; or else the first row on screen. Nothing when nothing is.
+ * else that row while it's on screen; or else the first row on screen, or the box, when it's all
+ * there is. Nothing when nothing is.
  */
 export function readingPlace(
   root: HTMLElement,
@@ -52,10 +57,12 @@ export function readingPlace(
   const atEnd = root.scrollTop + root.clientHeight >= root.scrollHeight - AT_END;
   const writing = box?.contains(root.ownerDocument.activeElement) ?? false;
   const rows = elements.filter((element) => keyOf(element) !== 'box' && onScreen(element));
+  const boxed = box && onScreen(box) ? box : undefined;
   const kept =
-    (box && onScreen(box) && (writing || atEnd) ? box : undefined) ??
+    (writing || atEnd ? boxed : undefined) ??
     rows.find((element) => keyboard !== undefined && keyOf(element) === keyboard) ??
-    rows[0];
+    rows[0] ??
+    boxed;
   const key = kept && keyOf(kept);
   if (!kept || key === undefined) return undefined;
   return { key, offset: kept.getBoundingClientRect().top - frame.top };
@@ -71,4 +78,76 @@ export function keepPlace(root: HTMLElement, place: ReadingPlace): void {
   const offset = element.getBoundingClientRect().top - root.getBoundingClientRect().top;
   const by = offset - place.offset;
   if (Math.abs(by) >= 0.5) scrollWithEnd(root, by);
+}
+
+/** The box on screen of each row `root` draws, by its key. */
+function boxesIn(root: HTMLElement): Map<string, DOMRect> {
+  const boxes = new Map<string, DOMRect>();
+  for (const element of root.querySelectorAll('li[data-key]')) {
+    const key = keyOf(element);
+    if (key !== undefined) boxes.set(key, element.getBoundingClientRect());
+  }
+  return boxes;
+}
+
+/**
+ * Whether nothing on screen in `root` moves or changes by itself as `next` takes the place of the
+ * rows it draws, `drawn`, with the reader's place kept: what comes, goes or changes is all above the
+ * screen or under it, or is what the reader, `login`, did. A row of checks takes its new state where
+ * it is, a line as before.
+ */
+export function movesNothing(
+  root: HTMLElement,
+  drawn: readonly Row[],
+  next: readonly Row[],
+  login: string | undefined,
+): boolean {
+  const frame = root.getBoundingClientRect();
+  const boxes = boxesIn(root);
+  const own = new Set([...ownIn(drawn, login), ...ownIn(next, login)]);
+  const before = new Map(drawn.map((row) => [row.key, row]));
+  const there = new Set(next.map((row) => row.key));
+  /** Whether nothing of the row `key` is on screen, as far as its box says. */
+  const away = (key: string) => {
+    const box = boxes.get(key);
+    return box !== undefined && (box.bottom <= frame.top || box.top >= frame.bottom);
+  };
+  if (!drawn.every(({ key }) => there.has(key) || own.has(key) || away(key))) return false;
+  /** The foot of the last row that stays, which what's new comes under. */
+  let foot: number | undefined;
+  for (const row of next) {
+    const was = before.get(row.key);
+    if (was) foot = boxes.get(row.key)?.bottom;
+    if (own.has(row.key)) continue;
+    if (!was) {
+      if (foot === undefined || (foot > frame.top && foot < frame.bottom)) return false;
+    } else if (row.kind !== 'checks' && !drawsSame(was, row) && !away(row.key)) return false;
+  }
+  return true;
+}
+
+/** How much of a row on screen, in pixels, the reader has seen it by: who it's from, at least. */
+const SEEN = 40;
+
+/** Which of the rows `keys` the reader has on screen in `root`. */
+export function seenIn(root: HTMLElement, keys: ReadonlySet<string>): string[] {
+  const frame = root.getBoundingClientRect();
+  return [...boxesIn(root)].flatMap(([key, box]) => {
+    if (!keys.has(key)) return [];
+    const shown = Math.min(box.bottom, frame.bottom) - Math.max(box.top, frame.top);
+    return shown > 0 && shown >= Math.min(SEEN, box.height) ? [key] : [];
+  });
+}
+
+/** The room above the pane's top edge that the button saying what's new takes, in pixels. */
+const BUTTON = 40;
+
+/**
+ * Whether the end of the rows `root` draws is out of sight above it, or too near its top edge for
+ * the button there that says what's new, as with the box at its end taller than the screen.
+ */
+export function endsAbove(root: HTMLElement): boolean {
+  const last = root.querySelector('li[data-key]:last-child');
+  if (!last) return false;
+  return last.getBoundingClientRect().bottom < root.getBoundingClientRect().top + BUTTON;
 }
