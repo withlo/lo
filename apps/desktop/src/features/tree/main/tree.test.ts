@@ -115,6 +115,35 @@ describe('TreeTab', () => {
     expect(github.requests).toBe(2);
   });
 
+  it('asks GitHub for no list of the files once the local copy has them, though its turn comes later', async () => {
+    const repo = await e2eClone();
+    let asked = 0;
+    const client = new GithubClient({
+      token: new Token('gho_FAKE'),
+      fetch: () => {
+        asked += 1;
+        return Promise.reject(new Error('GitHub is down'));
+      },
+    });
+    const turn = Promise.withResolvers<void>();
+    let turns = 0;
+    const { tree, settled } = treeTab({
+      clone: () => Promise.resolve(repo),
+      github: async (_acting, request) => {
+        await turn.promise;
+        return request(client).finally(() => (turns += 1));
+      },
+      // What it changes, the diff asks for too.
+      pullFiles: () => Promise.reject(new Error('this test reads no changed files from GitHub')),
+    });
+    tree.update(e2eInfo());
+    tree.update(e2eInfo(READY));
+    await settled((state) => state.changesFrom === 'local');
+    turn.resolve();
+    await expect.poll(() => turns).toBe(1);
+    expect(asked).toBe(0);
+  });
+
   it('asks GitHub nothing when the local copy is ready from the start', async () => {
     const repo = await e2eClone();
     const github = githubFrom('rest_tree_e2e');
@@ -567,6 +596,16 @@ const json = (body: unknown) =>
       headers: { 'content-type': 'application/json' },
     }),
   );
+
+it('goes on marking what changed from where it did while another start is only offered', async () => {
+  const repo = await e2eClone();
+  const { tree, sent, settled } = treeTab({ clone: () => Promise.resolve(repo) });
+  tree.update(e2eInfo(READY));
+  const was = await settled((each) => each.changesFrom === 'local');
+  tree.update(e2eInfo({ ...READY, newStart: APP_PULL.firstBase }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(sent.at(-1)).toBe(was);
+});
 
 describe('a stack’s layer’s tree', () => {
   /** rozed-dev/e2e's e2/b and e2/c heads: #4, e2/c, holds e2/b's head. */

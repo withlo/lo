@@ -56,7 +56,11 @@ interface Gathered {
   readonly also: readonly string[];
 }
 
-/** A row of the timeline. Each has a key that stays the same as the timeline is read again. */
+/**
+ * A row of the timeline. Each has a key that stays the same as the timeline is read again: a
+ * comment's or a review's is its node ID, since one a write answered with has no cursor of
+ * GitHub's yet.
+ */
 export type Row =
   | {
       readonly kind: 'description';
@@ -878,7 +882,7 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
       const { comment } = item;
       rows.push({
         kind: 'comment',
-        key: cursor,
+        key: comment.id,
         id: comment.id,
         author: personOf(comment.author),
         at: comment.createdAt,
@@ -895,7 +899,7 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
       if (review.submittedAt === undefined || review.state === 'PENDING') continue;
       rows.push({
         kind: 'review',
-        key: cursor,
+        key: review.id,
         id: review.id,
         author: personOf(review.author),
         at: review.submittedAt,
@@ -948,6 +952,11 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
   }
   endPush();
   return rows;
+}
+
+/** The keys `row` goes by: its own, and those of the others it stands for. */
+export function keysIn(row: Row): string[] {
+  return [row.key, ...('also' in row ? row.also : [])];
 }
 
 /**

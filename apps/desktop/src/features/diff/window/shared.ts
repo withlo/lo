@@ -232,9 +232,10 @@ export interface WritingDiff {
   /** The text of a span's lines, as `yy` copies them. */
   lines(span: Span): readonly string[];
   /**
-   * File `id`'s rows as a patch's hunks have them, once its lines are in: the pull request's own
-   * hunks, as near as Lo's diff comes to GitHub's, or every row of the file, as where it's compared
-   * with something else than the pull request's base, or hides changes.
+   * File `id`'s rows as a patch's hunks have them, as it's drawn, once its lines are in: GitHub's
+   * own hunks, while it's drawn from GitHub's patch; the pull request's own, as near as Lo's diff
+   * comes to GitHub's; or every row of the file, as where it's compared with something else than the
+   * pull request's base, or hides changes.
    */
   hunks(id: string): readonly HunkShown[] | undefined;
   /**
@@ -304,15 +305,16 @@ export function writingDiff(tab: string): WritingDiff | undefined {
     drawn: threaded,
     lines: (span) => view.lines(span),
     hunks(id) {
-      const shown = drawn.loader.shown(id);
+      const shown = drawn.shownAs?.(id);
       if (!shown) return undefined;
       const { comparison, compareFrom, files } = threaded();
       const own =
         comparison === null &&
-        compareFrom === null &&
-        files.find((each) => each.id === id)?.since === false &&
-        shown.whitespace &&
-        !shown.diff.approximate;
+        (shown.from === 'github' ||
+          (compareFrom === null &&
+            files.find((each) => each.id === id)?.since === false &&
+            shown.whitespace &&
+            !shown.diff.approximate));
       return hunksShown(shown.diff, !own);
     },
     compose: (at, draft, on, frame, options) => view.compose(at, draft, on, frame, options),

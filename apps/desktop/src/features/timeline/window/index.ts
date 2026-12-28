@@ -23,6 +23,7 @@ import {
   hasCode,
   move,
   nextLink,
+  nextNew,
   onRow,
   onScreen,
   openOnGithub,
@@ -37,7 +38,14 @@ import {
 import { main, revisions } from './main.ts';
 import type { Row } from './rows.ts';
 import { beforeOf } from './sent.ts';
-import { claim, shownTimelines, takeRevisions, takeSidebar, takeTimeline } from './store.ts';
+import {
+  claim,
+  newsIn,
+  shownTimelines,
+  takeRevisions,
+  takeSidebar,
+  takeTimeline,
+} from './store.ts';
 import { TIMELINE_VIEW, TimelineMiddle } from './TimelineView.tsx';
 import { changeTarget, loginOf } from './yours.ts';
 
@@ -52,6 +60,13 @@ function timelineNow(): true | string {
   const timeline = onScreen();
   if (typeof timeline === 'string') return timeline;
   return timeline.rows.length === 0 ? READING : true;
+}
+
+/** Whether something has come to the timeline on screen that the reader hasn't seen, or why not. */
+function newsNow(): true | string {
+  const timeline = onScreen();
+  if (typeof timeline === 'string') return timeline;
+  return newsIn(timeline.tab.id) ? true : 'No new events';
 }
 
 /** `i` or `dd` on `row` of tab `tab`'s timeline: your comment it is, or why it can't be changed. */
@@ -90,6 +105,7 @@ export default {
     show: showingMiddle(TIMELINE_VIEW),
     down: { run: () => move(1), enabled: timelineNow },
     up: { run: () => move(-1), enabled: timelineNow },
+    nextNew: { run: nextNew, enabled: newsNow },
     nextLink: { run: () => nextLink(1), enabled: timelineNow },
     previousLink: { run: () => nextLink(-1), enabled: timelineNow },
     comment: {

@@ -4,19 +4,19 @@
     "url": "https://api.github.com/graphql",
     "operation": "DeletePullRequestReviewComment",
     "variables": {
-      "id": "PRRC_kwDOVleUfc8AAAABGRg1Ow"
+      "id": "PRRC_kwDOVleUfc8AAAABLiLLvQ"
     },
-    "query_sha256": "9151166a3024de0c7b96742b447f6197dacbd90251e6063729bc34a166b60cb3"
+    "query_sha256": "9837e5ab7b93ae4d2388cce54de575b4be9231d4dd5d04b1f51b2b8e9764ed61"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4953",
-      "x-ratelimit-reset": "1795760687",
+      "x-ratelimit-remaining": "4922",
+      "x-ratelimit-reset": "1798416780",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "47"
+      "x-ratelimit-used": "78"
     },
     "body": {
       "data": {
@@ -34,7 +34,7 @@
               "column": 3
             }
           ],
-          "message": "Could not resolve to a node with the global id of 'PRRC_kwDOVleUfc8AAAABGRg1Ow'."
+          "message": "Could not resolve to a node with the global id of 'PRRC_kwDOVleUfc8AAAABLiLLvQ'."
         }
       ]
     }

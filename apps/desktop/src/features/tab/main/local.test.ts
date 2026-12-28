@@ -84,6 +84,7 @@ function fakeGit() {
   const clone: Clone = {
     offline: false,
     folder: '/cache/e2e.git',
+    hasPull: () => Promise.resolve(false),
     fetchPull: () => fetched.promise,
     fetchCommit: () => Promise.resolve(),
     fetchCommits: () => Promise.resolve([]),
@@ -386,6 +387,9 @@ describe('where a local copy is', () => {
   });
 });
 
+/** A commit no clone has. */
+const LACKING = parseOid('f'.repeat(40));
+
 describe('a local copy', { timeout: 60_000 }, () => {
   it('fetches the pull request and says the head on screen is ready, with its base', async () => {
     const localGit = await testGit();
@@ -475,6 +479,36 @@ describe('a local copy', { timeout: 60_000 }, () => {
       mergeBase: APP_PULL.base,
     });
     expect(lines.join('\n')).toContain('fetching the base GitHub has it on, ffff');
+    local.close();
+  });
+
+  it('says where GitHub’s base has it start once another fetch brings that', async () => {
+    // GitHub's base, the head's own first commit, which nothing serves yet.
+    const remote = writeAppRemote(folder());
+    const bare = join(new URL(remote).pathname, 'rozed-dev', 'e2e.git');
+    const other = join(new URL(writeAppRemote(folder())).pathname, 'rozed-dev', 'e2e.git');
+    const onto = git(
+      other,
+      'commit-tree',
+      `${APP_PULL.head}^{tree}`,
+      '-p',
+      APP_PULL.head,
+      '-m',
+      'on',
+    );
+    const { local, last } = copyIn(await testGit(remote));
+    const refs = { ...REFS, base: parseOid(onto) };
+    local.want(refs);
+    local.show(on(refs));
+    await expect
+      .poll(last, { timeout: 40_000 })
+      .toMatchObject({ kind: 'ready', base: APP_PULL.base, mergeBase: APP_PULL.base });
+    git(bare, 'fetch', other, onto);
+    git(bare, 'update-ref', 'refs/kept/base', onto);
+    await (await local.clone)!.fetchCommit(parseOid(onto));
+    expect(last()).not.toHaveProperty('newStart');
+    local.want(refs);
+    await expect.poll(last).toMatchObject({ mergeBase: APP_PULL.base, newStart: APP_PULL.head });
     local.close();
   });
 
@@ -597,8 +631,10 @@ describe('a local copy', { timeout: 60_000 }, () => {
       ),
     );
     const before = Date.now();
-    failing.local.want(REFS);
-    failing.local.show(on(REFS));
+    // GitHub has it on a base the clone lacks, so there's something to fetch.
+    const later = { ...REFS, base: LACKING };
+    failing.local.want(later);
+    failing.local.show(on(later));
 
     await expect.poll(failing.last, { timeout: 40_000 }).toEqual({
       kind: 'ready',
@@ -614,7 +650,33 @@ describe('a local copy', { timeout: 60_000 }, () => {
     failing.local.close();
   });
 
-  it('reads a head Lo only saved from what it fetched before, and fetches it once GitHub names it', async () => {
+  it('fetches nothing when the clone has the head and base GitHub names', async () => {
+    const remote = folder();
+    const localGit = await testGit(writeAppRemote(remote));
+    const first = copyIn(localGit);
+    first.local.want(REFS);
+    first.local.show(on(REFS));
+    await expect.poll(first.last, { timeout: 40_000 }).toMatchObject({ kind: 'ready' });
+    first.local.close();
+
+    // With the remote gone, a fetch would fail, and the copy would say it's an earlier one's.
+    renameSync(join(remote, 'rozed-dev'), join(remote, 'away'));
+    const again = copyIn(localGit);
+    again.local.want(REFS);
+    again.local.show(on(REFS));
+    await expect.poll(again.last, { timeout: 40_000 }).toEqual({
+      kind: 'ready',
+      head: APP_PULL.head,
+      base: APP_PULL.base,
+      mergeBase: APP_PULL.base,
+      offline: false,
+      folder: CLONE,
+    });
+    expect(again.lines).toEqual([]);
+    again.local.close();
+  });
+
+  it('reads a head Lo only saved from what it fetched before, and fetches what GitHub names that it lacks', async () => {
     const localGit = await testGit();
     const first = copyIn(localGit);
     first.local.want(REFS);
@@ -634,7 +696,9 @@ describe('a local copy', { timeout: 60_000 }, () => {
     expect(again.states.filter(({ kind }) => kind === 'fetching')).toEqual([]);
     const fetches = vi.spyOn(await again.local.clone!, 'fetchPull');
     again.local.want(REFS);
-    await expect.poll(() => fetches.mock.calls.length).toBe(1);
+    const later = { ...REFS, base: LACKING };
+    again.local.want(later);
+    await expect.poll(() => fetches.mock.calls).toEqual([[later]]);
     again.local.close();
   });
 
@@ -732,6 +796,41 @@ describe("a stack's layer's local copy", { timeout: 60_000 }, () => {
     local.show(on(ON_A, { head: STACK_PULLS.b.head }));
     local.show(on(ON_A));
     await expect.poll(last).toMatchObject({ kind: 'ready', mergeBase: STACK_PULLS.a.head });
+    expect(last()).not.toHaveProperty('newStart');
+    local.close();
+  });
+
+  it('says where it would start once its base branch changes, and starts there once asked', async () => {
+    const { local, last } = await readyC();
+    // Nothing to take yet.
+    local.take();
+    expect(last()).toMatchObject({ mergeBase: STACK_PULLS.root });
+    local.want(ON_A);
+    local.show(on(ON_A));
+    await local.caughtUp();
+    expect(last()).toMatchObject({
+      mergeBase: STACK_PULLS.root,
+      newStart: STACK_PULLS.a.head,
+    });
+    // Put back on the branch it was on, it starts where it does.
+    local.want(C);
+    local.show(on(C));
+    await local.caughtUp();
+    expect(last()).toMatchObject({ mergeBase: STACK_PULLS.root });
+    expect(last()).not.toHaveProperty('newStart');
+
+    local.want(ON_A);
+    local.show(on(ON_A));
+    await local.caughtUp();
+    local.take();
+    expect(last()).toEqual({
+      kind: 'ready',
+      head: STACK_PULLS.c.head,
+      base: STACK_PULLS.a.head,
+      mergeBase: STACK_PULLS.a.head,
+      offline: false,
+      folder: CLONE,
+    });
     local.close();
   });
 

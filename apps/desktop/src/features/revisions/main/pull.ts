@@ -361,16 +361,20 @@ export class RevisionsTab {
       throw new IpcError('unavailable', 'Git wasn’t found');
     }
     const end = revisions.position(to);
-    if (end === undefined) throw new IpcError('invalid', `${to} isn’t one of the revisions.`);
+    // A newer push the reader loaded is a revision once its push history is read.
+    const loaded = end === undefined && to === this.#info?.shown;
+    if (end === undefined && !loaded) {
+      throw new IpcError('invalid', `${to} isn’t one of the revisions.`);
+    }
     if (from !== null) {
       const start = revisions.position(from);
       if (start === undefined) throw new IpcError('invalid', `${from} isn’t one of the revisions.`);
-      if (start >= end) {
+      if (end !== undefined && start >= end) {
         throw new IpcError('invalid', 'A comparison goes from an older revision to a newer one.');
       }
     }
     for (const head of from === null ? [to] : [from, to]) {
-      if (!revisions.get(head)?.available) {
+      if (!revisions.get(head)?.available && !(loaded && head === to)) {
         throw new IpcError('unavailable', `${this.#label(head)} is no longer available.`);
       }
     }

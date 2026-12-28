@@ -400,3 +400,22 @@ test('writes no REST read whose answer holds the token, in any cassette', async 
   expect([first, second].map((dir) => readdirSync(dir).toSorted())).toEqual(before);
   expect(readFileSync(join(second, 'cassette.json'), 'utf8')).toBe(json);
 });
+
+/** GitHub with pull requests 9 and 8 open, whose list hasn't changed since. */
+const listing: typeof globalThis.fetch = (input, init) =>
+  Promise.resolve(
+    new Request(input, init).headers.has('if-none-match')
+      ? new Response(null, { status: 304 })
+      : new Response('[{"number":9},{"number":8}]', { headers: { etag: '"1"' } }),
+  );
+
+test('cuts a list of open pull requests down as the cassette it goes in was', async () => {
+  const dir = cassette();
+  const info = join(dir, 'cassette.json');
+  writeFileSync(info, JSON.stringify({ description: 'test', pulls: [8] }));
+  const path = '/repos/rozed-dev/e2e/pulls?state=open';
+  await addRestAnswers({ fetch: listing, token: FAKE_TOKEN, path, dirs: [dir], at: 'now' });
+  const [list, unchanged] = readCassette(dir).interactions.slice(2);
+  expect(list?.interaction.response.body).toEqual([{ number: 8 }]);
+  expect(unchanged?.interaction.response.status).toBe(304);
+});

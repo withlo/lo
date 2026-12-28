@@ -77,17 +77,12 @@ export {
 export { MergeDot, MergeStatus, type MergeKind, type MergeStatusProps } from './MergeStatus.tsx';
 export {
   CommitText,
-  MergeFoot,
   MergeMethods,
-  MergePanel,
   type CommitField,
   type CommitTextProps,
-  type MergeFootProps,
   type MergeMethod,
   type MergeMethodsProps,
-  type MergePanelProps,
-  type MergePrimary,
-} from './MergePanel.tsx';
+} from './MergeForm.tsx';
 export {
   QueueTable,
   QueueTableSkeleton,
@@ -372,6 +367,7 @@ export {
   TimelineEvent,
   TimelineForcePush,
   TimelineName,
+  TimelineNews,
   TimelineOlder,
   TimelinePush,
   TimelineReview,
@@ -388,6 +384,7 @@ export {
   type TimelineGlyph,
   type TimelineHidden,
   type TimelineMarker,
+  type TimelineNewsProps,
   type TimelineOlderProps,
   type TimelineProps,
   type TimelinePushProps,

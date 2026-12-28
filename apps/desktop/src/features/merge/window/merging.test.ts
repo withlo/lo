@@ -3,8 +3,9 @@
 // control that asked stays at work until it comes. Turning auto-merge off, sent, is "Turning off…"
 // until main says the write it sent; asking GitHub again how a merge went, which main does about
 // the merge itself, is "Checking…" until main says the merge is pending again. Refused, or only a
-// read, it's the control's own again as the answer comes. And how a merge confirmed before Lo last
-// quit ended, once Lo has started.
+// read, it's the control's own again as the answer comes. How a merge ended is said once: by its
+// pull request's header while that has it on screen, and in a toast otherwise, one confirmed before Lo
+// last quit once Lo has started. And the newer push to offer after a refusal.
 
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
@@ -12,16 +13,18 @@ import { notices, withdraw } from '../../../window/commands/notices.tsx';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { Tab } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
-import type { Confirmed, JobView } from '../contract.ts';
+import type { Confirmed, JobView, Refusal } from '../contract.ts';
 import {
   askAgain,
   catchUpJobs,
   checking,
   heardJob,
   moveLayers,
+  newerFrom,
   turnOffAutoMerge,
   turningOff,
 } from './merging.ts';
+import { headerDrawn } from './sent.ts';
 import { merging, pullKey } from './store.ts';
 
 /** The tab on screen: none until main says. */
@@ -95,7 +98,7 @@ beforeEach(() => {
   // Auto-merge turned on by an earlier write, which ended.
   const on = job(ON, 'autoMerge', { kind: 'autoMergeOn' });
   merging.setState({
-    dialog: undefined,
+    seen: new Set(),
     jobs: new Map([[pullKey('rozed-dev', 'e2e', 225), on]]),
     turningOff: new Set(),
     checking: new Set(),
@@ -174,18 +177,14 @@ function shown(tab: Tab): void {
 }
 
 const RECENT: Tab = { id: 'recent', kind: 'recent' };
-const REFUSED: JobView['state'] = {
-  kind: 'refused',
-  refusal: {
-    kind: 'quit',
-    text: 'It wasn’t sent before Lo quit.',
-    rules: [],
-    until: null,
-    newer: null,
-  },
-};
+const UNSENT: JobView['state'] = { kind: 'notSent', why: 'It wasn’t sent before Lo quit.' };
+
+/** Its pull request's header, while a test has it on screen. */
+let hidden: (() => void) | undefined;
 
 afterEach(() => {
+  hidden?.();
+  hidden = undefined;
   for (const { title, body } of notices()) withdraw(title, body);
   screen.tab = undefined;
   screen.heard.clear();
@@ -193,6 +192,7 @@ afterEach(() => {
 });
 
 test('a merge confirmed before Lo last quit that merged says so as Lo starts, and is forgotten', async () => {
+  shown(RECENT);
   merging.setState({ jobs: new Map() });
   const key = '00000000-0000-4000-8000-000000000010';
   sent = [earlier(key, { kind: 'merged' })];
@@ -210,15 +210,15 @@ test('a merge confirmed before Lo last quit that merged says so as Lo starts, an
 
 test('one that needs the reader is said once a tab is on screen, away from its own, with a way there', () => {
   const key = '00000000-0000-4000-8000-000000000012';
-  heardJob(earlier(key, REFUSED));
+  heardJob(earlier(key, UNSENT));
   // Main hasn't said which tab is on screen.
   expect(notices()).toEqual([]);
   shown(RECENT);
   expect(notices()).toMatchObject([
     {
-      title: 'Couldn’t merge #225',
+      title: '#225 not merged',
       body: 'It wasn’t sent before Lo quit.',
-      tone: 'danger',
+      tone: 'warning',
       action: { label: 'Open #225' },
     },
   ]);
@@ -228,7 +228,7 @@ test('one that needs the reader is said once a tab is on screen, away from its o
     'tab.open',
     { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 225 },
   ]);
-  heardJob(earlier(key, REFUSED));
+  heardJob(earlier(key, UNSENT));
   expect(notices()).toEqual([]);
 });
 
@@ -275,12 +275,110 @@ test('a chain’s merge that left a layer says so, and that it moved once asked'
   expect(JSON.stringify(notices()[0])).toContain('#226 is still merging');
 });
 
-test('one whose tab is on screen leaves it to the tab’s banner, and says how it ended once it’s known', () => {
+test('one whose header is on screen leaves it to that, which says how it ended too', () => {
   shown({ ...TAB, kind: 'pull' });
+  hidden = headerDrawn(TAB.id);
   const key = '00000000-0000-4000-8000-000000000013';
   const unknown = { why: 'stopped', text: '', askAgain: false } as const;
   heardJob(earlier(key, { kind: 'unknown', ...unknown, shows: 'open' }));
   expect(notices()).toEqual([]);
   heardJob(earlier(key, { kind: 'merged' }));
-  expect(notices()).toMatchObject([{ title: 'Merged #225' }]);
+  expect(notices()).toEqual([]);
+  // Said now, main keeps nothing more of it.
+  expect(bridge.calls).toContainEqual(['merge.dismiss', { key }]);
+});
+
+test('one whose tab is on screen without its header, as on a run of layers, says so in a toast', () => {
+  shown({ ...TAB, kind: 'pull' });
+  hidden = headerDrawn(TAB.id);
+  hidden();
+  const key = '00000000-0000-4000-8000-000000000017';
+  heardJob(job(key, 'merge', { kind: 'sending' }));
+  heardJob(
+    job(key, 'merge', {
+      kind: 'unknown',
+      why: 'noAnswer',
+      text: 'x',
+      askAgain: false,
+      shows: null,
+    }),
+  );
+  expect(notices()).toMatchObject([
+    { title: 'Merge not confirmed', action: { label: 'Open #225' } },
+  ]);
+});
+
+test('a press that was held and never went says so out of sight, but not one the reader took back', () => {
+  shown(RECENT);
+  const key = '00000000-0000-4000-8000-000000000018';
+  heardJob(job(key, 'merge', { kind: 'checking' }));
+  expect(notices()).toEqual([]);
+  heardJob(job(key, 'merge', { kind: 'notSent', why: 'Couldn’t check it in time.' }));
+  expect(notices()).toMatchObject([
+    { title: '#225 not merged', body: 'Couldn’t check it in time.', tone: 'warning' },
+  ]);
+  withdraw('#225 not merged', 'Couldn’t check it in time.');
+  heardJob(job(key, 'merge', { kind: 'checking' }));
+  heardJob(job(key, 'merge', { kind: 'notSent', why: '' }));
+  expect(notices()).toEqual([]);
+});
+
+test('a merge that ends with another tab on screen says so in a toast, once', () => {
+  shown(RECENT);
+  const key = '00000000-0000-4000-8000-000000000015';
+  heardJob(job(key, 'merge', { kind: 'sending' }));
+  heardJob(job(key, 'merge', { kind: 'pending', trouble: null }));
+  expect(notices()).toEqual([]);
+  heardJob(job(key, 'merge', { kind: 'merged' }));
+  heardJob(job(key, 'merge', { kind: 'merged' }));
+  expect(notices()).toMatchObject([{ title: 'Merged #225', done: true }]);
+});
+
+test('a merge refused once its tab is closed says why in a toast, with a way back to it', () => {
+  shown({ ...TAB, kind: 'pull' });
+  const key = '00000000-0000-4000-8000-000000000016';
+  heardJob(job(key, 'override', { kind: 'sending' }));
+  shown(RECENT);
+  heardJob(
+    job(key, 'override', {
+      kind: 'refused',
+      refusal: {
+        kind: 'bypassChanged',
+        text: 'The rules it bypasses have changed.',
+        rules: [],
+        until: null,
+        newer: null,
+      },
+    }),
+  );
+  expect(notices()).toMatchObject([
+    {
+      title: 'Couldn’t merge #225',
+      body: 'The rules it bypasses have changed.',
+      tone: 'danger',
+      action: { label: 'Open #225' },
+    },
+  ]);
+});
+
+test('offers the newer push a refusal names, or one Lo read since a refusal that names none', () => {
+  const refusal: Omit<Refusal, 'newer'> = {
+    kind: 'failed',
+    text: 'Pull Request is not mergeable',
+    rules: [],
+    until: null,
+  };
+  const NEWER = 'b'.repeat(40);
+  // GitHub's "not mergeable" just after a push names none: only a newer push read since is offered.
+  expect(newerFrom({ ...refusal, newer: null }, HEAD, undefined)).toBeUndefined();
+  expect(newerFrom({ ...refusal, newer: null }, HEAD, HEAD)).toBeUndefined();
+  expect(newerFrom({ ...refusal, newer: null }, HEAD, NEWER)).toEqual({ from: HEAD, to: NEWER });
+  // One that names it offers it, with the newer head as GitHub said, else as Lo read it since.
+  const moved: Refusal = { ...refusal, kind: 'headMoved', newer: { from: HEAD, to: null } };
+  expect(newerFrom(moved, HEAD, undefined)).toEqual({ from: HEAD, to: undefined });
+  expect(newerFrom(moved, HEAD, NEWER)).toEqual({ from: HEAD, to: NEWER });
+  expect(newerFrom({ ...moved, newer: { from: HEAD, to: 'c'.repeat(40) } }, HEAD, NEWER)).toEqual({
+    from: HEAD,
+    to: 'c'.repeat(40),
+  });
 });
