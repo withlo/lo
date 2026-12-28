@@ -176,7 +176,7 @@ function poller(
    * clock is ahead.
    */
   const threads: {
-    now: ReviewThreadList | Error;
+    now: ReviewThreadList | Error | Promise<ReviewThreadList>;
     had: ReviewThreadList | undefined;
     ahead: number | undefined;
   } = { now: { nodes: [], missing: 0 }, had: undefined, ahead: undefined };
@@ -222,7 +222,7 @@ function poller(
         const nodes = now ? [now] : [];
         return { data: { repository: { pullRequest: { reviews: { nodes } } } }, errors: [] };
       }
-      const { now } = threads;
+      const now = await threads.now;
       if (now instanceof Error) return Promise.reject(now);
       const reviewThreads = {
         totalCount: now.nodes.length,
@@ -2012,17 +2012,30 @@ describe('the send that made a comment', () => {
 });
 
 /**
- * Sends a comment GitHub puts on a newer push, whose delete's answer is lost, and waits until it's
- * read whether it went, which is answered with `now`, and with `refused` of the pull request.
+ * Sends a comment GitHub puts on a newer push, whose delete's answer is lost after 20 s. Lo's clock
+ * is GitHub's.
+ */
+async function tookBack(database = fresh()) {
+  vi.useFakeTimers();
+  const { promise, resolve } = Promise.withResolvers<Sent>();
+  const fake = poller([promise]);
+  fake.threads.ahead = 0;
+  const { made, last } = writer(fake, info(), database);
+  const sending = made.send('t1', onLine(), 'Kept?', 'review');
+  await vi.advanceTimersByTimeAsync(20_000);
+  const landedOn = { head: OLDER, unsure: true };
+  resolve({ review: 'PRR_1', thread: 'T_1', comment: 'C_1', landedOn });
+  // Its thread may be on the newer push, which its card would say.
+  expect(await sending).toEqual({ kind: 'lost', thread: 'T_1' });
+  return { fake, made, last };
+}
+
+/**
+ * What came of {@link tookBack}, once it's read whether it went, which is answered with `now`, and
+ * with `refused` of the pull request.
  */
 async function maybeGone(now: unknown, refused?: GithubError) {
-  vi.useFakeTimers();
-  const landedOn = { head: OLDER, unsure: true };
-  const fake = poller([{ review: 'PRR_1', thread: 'T_1', comment: 'C_1', landedOn }]);
-  const { made, last } = writer(fake);
-  const outcome = await made.send('t1', onLine(), 'Kept?', 'review');
-  // Its thread may be on the newer push, which its card would say.
-  expect(outcome).toEqual({ kind: 'lost', thread: 'T_1' });
+  const { fake, made, last } = await tookBack();
   // A review submitted now is told of it, as of one it doesn't know.
   expect(await made.inTurn('t1', ({ added }) => Promise.resolve([...added]))).toEqual([]);
   // The threads as they were before the delete took it settle nothing.
@@ -2181,6 +2194,31 @@ describe('a lost answer', () => {
     away.fake.one.now = NOT_FOUND;
     await vi.advanceTimersByTimeAsync(30_000);
     expect(away.last()).toMatchObject([{ sending: 'notPosted', text: 'Kept?' }]);
+  });
+
+  test('to that delete, as Lo quits before it’s settled, keeps its draft until the next start reads it itself', async () => {
+    for (const isThere of [false, true]) {
+      const database = fresh();
+      const before = await tookBack(database);
+      before.made.stop();
+      // The threads kept from before still have it.
+      const kept = { nodes: [node('src/backoff.ts', 'Kept?')], missing: 0 };
+      await vi.advanceTimersByTimeAsync(2_000);
+      const fake = poller([]);
+      fake.threads.ahead = 0;
+      const gate = Promise.withResolvers<ReviewThreadList>();
+      fake.threads.now = gate.promise;
+      const { made, last } = writer(fake, info(), database);
+      made.named('rozed-bot', PULL, threadRowsOf(kept));
+      fake.threadsRead(kept);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(last()).toMatchObject([{ sending: 'checking', sent: 'Kept?', text: 'Kept?' }]);
+      made.named('rozed-bot', PULL, threadRowsOf(kept));
+      gate.resolve(isThere ? kept : { nodes: [], missing: 0 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(last()).toMatchObject(isThere ? [] : [{ sending: 'notPosted', text: 'Kept?' }]);
+      expect(last()).toHaveLength(isThere ? 0 : 1);
+    }
   });
 
   test('to that delete, where GitHub didn’t say which comment it was, has it looked for by its text', async () => {

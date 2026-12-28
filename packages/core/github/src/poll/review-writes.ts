@@ -260,8 +260,39 @@ async function takeBack(
     if (refused === undefined) return { refusal: 'headMoved', head: sent.commit };
     return flagged(refused.refusal === 'gone' || refused.refusal === 'unexplained');
   } catch (error) {
-    // Only GitHub's refusal, as for the rate limit, or a connection never made says it wasn't done.
-    return flagged(!(error instanceof GithubError) || error.mayHavePosted());
+    return flagged(!isUndone(error));
+  }
+}
+
+/**
+ * Whether a delete that failed with `error` wasn't done, for sure: GitHub refused it, for a reason
+ * Lo knows, or it was never sent. No answer says nothing, however the connection failed: one that
+ * went down may have sent it first.
+ */
+function isUndone(error: unknown): boolean {
+  if (!(error instanceof GithubError)) return false;
+  const { detail } = error;
+  switch (detail.kind) {
+    case 'rateLimited':
+    case 'unauthorized':
+    case 'ssoRequired':
+    case 'oauthAppRestricted':
+    case 'tokenUnavailable':
+    case 'refusedUrl':
+    case 'notSent':
+      return true;
+    case 'api':
+      return detail.status < 500;
+    case 'graphql':
+      return detail.errors.every(({ type }) => type === 'FORBIDDEN' || type === 'UNPROCESSABLE');
+    case 'network':
+    case 'notFound':
+    case 'inconsistent':
+    case 'decode':
+      return false;
+    default:
+      detail satisfies never;
+      return false;
   }
 }
 
