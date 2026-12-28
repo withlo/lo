@@ -674,10 +674,13 @@ async function dragToLine(
 
 /** The lines each draft with words in it on tab `tab` is on, as main keeps them: `3–6`, or `6`. */
 async function draftLines(page: Page, tab: string): Promise<string[]> {
-  const reply = await page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab);
+  const reply = await page.evaluate(
+    (id) => window.lo.invoke('comments.currentDrafts', { id }),
+    tab,
+  );
   if (!reply.ok) return [];
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what the contract says.
-  const { drafts } = reply.value as { drafts: DraftsView | undefined };
+  const drafts = reply.value as DraftsView | undefined;
   const lines: string[] = [];
   for (const { text, place } of drafts?.drafts ?? []) {
     if (text.trim() === '' || place.kind !== 'thread' || place.lines === null) continue;

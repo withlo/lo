@@ -6,6 +6,7 @@ import type { GithubAccess, OpenedPull } from '../accounts/service.ts';
 import type {
   Acting,
   FrontView,
+  Heading,
   LocalState,
   Opening,
   PlacePart,
@@ -133,9 +134,14 @@ export interface TabService {
    * out that one can't see the pull request ({@link accountToOpen}). A repository's merge queues
    * open in one tab for each repository and account, which shows the branch asked for: the tab open
    * for them shows it, else a new one does. A repository's glossary opens the same way, one tab for
-   * each repository and account.
+   * each repository and account. A pull request's tab shows `heading`, what the list it was opened
+   * from said of it, until GitHub says how it is.
    */
-  open(opening: Opening | QueueOpening | GlossaryOpening, as?: { login: string }): string;
+  open(
+    opening: Opening | QueueOpening | GlossaryOpening,
+    as?: { login: string },
+    heading?: Heading,
+  ): string;
   /**
    * The accounts the open tabs of `repo` act as, by any name they know it by: its pull requests', its
    * merge queues' and its glossary's, the tab's on screen first.

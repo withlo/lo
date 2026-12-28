@@ -179,8 +179,8 @@ export function catchUp(view: string): void {
   if (asked.has(view)) return;
   asked.add(view);
   comments()
-    .current({ id: view })
-    .then(({ review }) => {
+    .currentReview({ id: view })
+    .then((review) => {
       if (review && pendings.get(view) === undefined) takeReview(review);
     })
     .catch((error: unknown) => console.error("Lo couldn't ask about a pending review:", error));

@@ -302,16 +302,20 @@ and the whole-file view.
 - **Polling.** The open PR is checked every 10 seconds while Lo is in front, and every 20 while it's
   on screen behind another window, as beside a browser, or in front of nobody, once the computer
   goes untouched for 2 minutes; its merge queue every 20 seconds. Each poll asks first whether
-  anything changed, and only then fetches the details. REST calls use ETags, so unchanged answers
-  don't count against the rate limit. Between its checks Lo asks only that, by the ETag GitHub gave
-  the PR last: every 3 seconds in front, and every 10 behind. A comment, a push, a new title, a
-  merge or a close moves that, and has the PR checked at once, so it shows within seconds of GitHub
-  having it. One it doesn't answer within 10 seconds is dropped, and the next check asks the same.
-  What moves nothing GitHub says of the PR, as an edited line comment does, waits for the next
-  check. A PR in another tab is asked about every 30 seconds. A repo's stacks are checked every 2
-  minutes while one of its PRs is on screen and for 10 minutes after, and otherwise once one is
-  shown again. Everything slows to every 5 minutes while Lo is off screen: minimized, hidden or
-  behind a locked screen.
+  anything changed, and reads again only what that changed: a comment or a CI job that ends reads
+  none of the details, which are its title, branches and state, and its files with your viewed
+  marks. REST calls use ETags, so unchanged answers don't count against the rate limit. Between its
+  checks Lo asks only that, by the ETag GitHub gave the PR last: every 3 seconds in front, and every
+  10 behind. A comment, a push, a new title, a merge or a close moves that, and has the PR checked
+  at once, so it shows within seconds of GitHub having it. One it doesn't answer within 10 seconds
+  is dropped, and the next check asks the same. What moves nothing GitHub says of the PR, as an
+  edited line comment does, waits for the next check. A file marked viewed on github.com moves
+  nothing at all, so the details are read again as Lo comes back in front after a minute or more
+  away, and every 5 minutes. Nor does GitHub say when it has gone over your marks for a push, so
+  they're read once more about 20 seconds after one. A PR in another tab is asked about every 30
+  seconds. A repo's stacks are checked every 2 minutes while one of its PRs is on screen and for 10
+  minutes after, and otherwise once one is shown again. Everything slows to every 5 minutes while Lo
+  is off screen: minimized, hidden or behind a locked screen.
 - **Rate limit.** Lo tracks how much of the limit is left, slows polling when it runs low and tells
   you when it does.
 - **Refresh.** `⌘R`, or `F5`, reads the tab on screen again at once, whatever the interval: a PR's
@@ -1213,13 +1217,16 @@ trust.
   the cursor's line, or under the file's header; where there's more than one, Lo says to pick one
   with `]t`. `r` opens a reply box in the thread's card in its popover beside lines, or right after
   the card between lines, whose buttons add the reply to your pending review or post it at once. `x`
-  resolves the thread, or unresolves it, here and in the threads panel, where GitHub lets you. `i`
-  opens a box with your newest comment's text, and saving it replaces the comment on GitHub. `dd`
-  asks first, showing the comment's first line, whether it leaves your pending review and whether
-  its thread goes with it: `⌘⏎` deletes it and `Esc` leaves it. Lo changes only your own comments,
-  even where GitHub would let you change someone else's: theirs are for GitHub's page. Between
-  lines, a reply box and a comment box on the same line can both be open; beside lines the popover
-  holds one box at a time, and the one open closes as another opens, keeping its draft.
+  resolves the thread, or unresolves it, here and in the threads panel, where GitHub lets you. In
+  the panel a thread you put the keyboard on, by a key or a click, stays listed once it's resolved,
+  so the next `x` is on it too. It goes as you leave it: for another thread, with `j` or `k` that
+  has nowhere to go, or as focus leaves the list. `i` opens a box with your newest comment's text,
+  and saving it replaces the comment on GitHub. `dd` asks first, showing the comment's first line,
+  whether it leaves your pending review and whether its thread goes with it: `⌘⏎` deletes it and
+  `Esc` leaves it. Lo changes only your own comments, even where GitHub would let you change someone
+  else's: theirs are for GitHub's page. Between lines, a reply box and a comment box on the same
+  line can both be open; beside lines the popover holds one box at a time, and the one open closes
+  as another opens, keeping its draft.
 - **Edits and deletes.** An edit keeps the text it started from with its draft, through a restart.
   GitHub's edit doesn't check what it replaces, so before saving Lo reads the comment again, and
   saves only if GitHub's text is still the one the edit started from. If it was edited elsewhere
@@ -1245,16 +1252,16 @@ trust.
   comments to find out whether it posted, after a restart too, and until it knows, the comment can't
   be sent again. Lo never sends it again by itself. The same goes for a lost answer to an edit, a
   resolve or a delete: Lo reads the comment or the thread again after a while to see whether it
-  went, says it's checking meanwhile, and if it can't tell, says so and offers to try again. A
-  comment on lines is sent only where they're the lines it was written on. When you load a newer
-  push, or the base branch changes under the same commits, Lo looks at the file on each side the
-  comment is on, and where that differs or Lo can't tell, it sends nothing, keeps the text and says
-  why. Its "Show latest" starts the diff from the new base, where a draft on the old side is on its
-  lines, and one whose lines are gone says so and offers the file. The window says which diff each
-  of those lines was chosen in, so a draft first saved after the diff came to start elsewhere is on
-  its lines too. A comment that GitHub puts on a later revision than the one it was written on, as
-  it does with one on a whole file that joins your pending review, is labeled with that revision:
-  "On r5".
+  went, and if it can't tell, says so and offers to check again. Meanwhile an edit or a resolve says
+  "Checking…", and a comment you deleted stays gone, with nothing said. A comment on lines is sent
+  only where they're the lines it was written on. When you load a newer push, or the base branch
+  changes under the same commits, Lo looks at the file on each side the comment is on, and where
+  that differs or Lo can't tell, it sends nothing, keeps the text and says why. Its "Show latest"
+  starts the diff from the new base, where a draft on the old side is on its lines, and one whose
+  lines are gone says so and offers the file. The window says which diff each of those lines was
+  chosen in, so a draft first saved after the diff came to start elsewhere is on its lines too. A
+  comment that GitHub puts on a later revision than the one it was written on, as it does with one
+  on a whole file that joins your pending review, is labeled with that revision: "On r5".
 - **Suggestions.** `s` opens the comment box with the selected lines in a `suggestion` block, ready
   to edit. It works on the new side only, because GitHub can only apply suggestions there. Applying
   them happens on GitHub. A thread shows a suggested change as the diff shows a change: the lines it
@@ -1945,7 +1952,8 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   were asked to review or took part in one. `80` or `#80` is a PR of the repo on screen, and
   `e2e#80`, `owner/repo#80` and a link name any. `⏎` opens the PR's tab at once, however it was
   found: nothing is asked of GitHub first, and the tab fills in as GitHub answers, or says why it
-  can't be read.
+  can't be read. Until then it shows the title and state its row had, here and in the list of recent
+  PRs. They may be old, so GitHub's take their place, and only GitHub's say what you can do with it.
 - **What the box lists stays.** What Lo knows is drawn in the box's first frame. For as long as the
   text is the same, a row never goes, moves or opens something else, and what comes later goes under
   those there: what GitHub finds, the rest of the stack, or the clipboard's PR where it took more

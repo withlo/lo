@@ -148,7 +148,8 @@ let rereading: Promise<void> | undefined;
 
 const bridge = installBridge({
   'app.info': () => ({ nonce: 'n0' }),
-  'comments.current': () => ({ threads, turn: 1, review: undefined, drafts: undefined }),
+  'comments.current': () => ({ threads, turn: 1, review: undefined }),
+  'comments.currentDrafts': () => undefined,
   'comments.reread': () => rereading,
   'comments.resolve': () => ({ kind: 'done' }),
   'comments.draft': () => undefined,

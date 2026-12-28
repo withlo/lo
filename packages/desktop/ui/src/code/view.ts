@@ -1790,8 +1790,10 @@ class View implements DiffView {
     return undefined;
   }
 
-  claimThread(id: string): () => void {
-    const place = this.#threadPlace(id);
+  claimThread(id: string, at?: ThreadView['at']): () => void {
+    const file = at && this.#index.get(at.file);
+    const place =
+      this.#threadPlace(id) ?? (at && file !== undefined ? { file, ...placeOf(at) } : undefined);
     if (!place) return () => {};
     const key = waitKey(place.file, `${place.side}:${place.line}`);
     const claim = Symbol(id);

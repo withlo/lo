@@ -7,7 +7,7 @@
 // threads show in code, for the welcome; and the comment on a file a refused line offers, for a
 // key that would take its `⏎`.
 
-import { createElement, type ReactNode } from 'react';
+import { createElement, type ReactNode, useMemo } from 'react';
 
 import { choiceOf } from '../../settings/window/shared.ts';
 import { type PullTab, useTabState } from '../../tab/window/shared.ts';
@@ -18,6 +18,7 @@ import {
   useUploads as uploadsOf,
 } from './Attached.tsx';
 import type { BoxUploads } from './Attached.tsx';
+import { acting, underWay } from './asked.ts';
 import {
   aheadOfRows,
   boxFocused,
@@ -35,7 +36,7 @@ import {
   removeOnPull,
 } from './conversation.ts';
 import type { PostRef } from './bodies.ts';
-import { atWork, resolvedNow, resolveThread as resolveIt } from './acts.ts';
+import { atWork, resolveThread as resolveIt } from './acts.ts';
 import { main } from './main.ts';
 import { enterThread, threadIn } from './panel.ts';
 import { type ReviewThreads, useReviewThreads as reviewThreadsOf } from './reviews.ts';
@@ -126,7 +127,7 @@ export async function resolveThread(
   resolved: boolean,
 ): Promise<void> {
   const row = threadIn(held.get(tab.id).threads, thread);
-  if (typeof row === 'string' || resolvedNow(tab.id, row) === resolved) return;
+  if (typeof row === 'string' || row.resolved === resolved) return;
   await resolveIt(tab, row);
 }
 
@@ -406,6 +407,22 @@ export function useBoxAhead(view: string): boolean {
  */
 export function useSentOnPull(view: string): readonly OnPull[] {
   return useTabState(onPull, view);
+}
+
+const NONE_DELETED: ReadonlySet<string> = new Set();
+
+/**
+ * The reader's comments on view `view`'s pull request itself that they deleted, by their node IDs,
+ * from the press: gone from its timeline, unless GitHub refuses one, or it isn't known that it went.
+ */
+export function useDeletedOnPull(view: string): ReadonlySet<string> {
+  const acts = useTabState(acting, view);
+  return useMemo(() => {
+    const gone = [...acts.values()].flatMap((act) =>
+      act.thread === null && act.comment !== null && underWay(act) ? [act.comment] : [],
+    );
+    return gone.length === 0 ? NONE_DELETED : new Set(gone);
+  }, [acts]);
 }
 
 /** View `view`'s timeline on screen shows what `keys` sent, or lets them go. */

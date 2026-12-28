@@ -81,7 +81,11 @@ it('opens the row the keys are on, in Lo or on GitHub', async () => {
   expect(asked('tab.openExternal')).toEqual([{ url: 'https://github.com/rozed-dev/e2e/pull/81' }]);
   run('open.openRecent', list);
   expect(asked('open.open')).toEqual([
-    { text: 'https://github.com/rozed-dev/e2e/pull/81', chose: { login: 'rozed-bot' } },
+    {
+      text: 'https://github.com/rozed-dev/e2e/pull/81',
+      chose: { login: 'rozed-bot' },
+      heading: { title: 'Change 81', state: 'open' },
+    },
   ]);
 });
 

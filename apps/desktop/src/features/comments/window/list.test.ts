@@ -181,6 +181,24 @@ describe('the groups', () => {
     expect(keys('yours', undefined)).toEqual([]);
   });
 
+  it('list the thread that stays in its place, whatever the filter says, as it is now', () => {
+    const rows = [
+      row('two', { line: 2, originalLine: 2 }),
+      row('five', { resolved: true }),
+      row('nine', { line: 9, originalLine: 9, resolved: true }),
+      row('ten', { line: 10, originalLine: 10 }),
+    ];
+    const [group] = threadGroups(rows, options({ filter: 'unresolved', stays: 'five' }));
+    expect(group?.rows.map((each) => [each.key, each.resolved])).toEqual([
+      ['two', false],
+      ['five', true],
+      ['ten', false],
+    ]);
+    // Gone from the threads, it's not listed.
+    const gone = threadGroups(rows, options({ filter: 'unresolved', stays: 'deleted' }));
+    expect(rowKeys(gone)).toEqual(['two', 'ten']);
+  });
+
   it('give each row who started the thread, its replies, its state and its opening', () => {
     const rows = threadGroups(
       [
@@ -238,6 +256,11 @@ describe('the keyboard', () => {
     expect(focusedIn(keys, 'gone')).toBe('a');
     expect(focusedIn(keys, undefined)).toBe('a');
     expect(focusedIn([], 'b')).toBeUndefined();
+  });
+
+  it('is on the nearest listed where the row it was on is gone', () => {
+    expect(focusedIn(keys, 'gone', undefined, 'b')).toBe('b');
+    expect(focusedIn(keys, 'gone', 'too', 'c', 'b')).toBe('c');
   });
 
   it('moves a row at a time, stopping at the ends', () => {

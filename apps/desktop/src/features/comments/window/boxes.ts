@@ -49,6 +49,7 @@ import type {
   Send,
   SendKey,
   Span,
+  ThreadView,
 } from '@lo/ui/code';
 import {
   type BoxTarget,
@@ -1998,8 +1999,8 @@ export function catchUpDrafts(view: string): void {
   if (caught.has(view)) return;
   caught.add(view);
   main()
-    .current({ id: view })
-    .then(({ drafts }) => {
+    .currentDrafts({ id: view })
+    .then((drafts) => {
       // Unless the drafts came meanwhile. A box drawn before main said anything, as the timeline's
       // own is, takes its draft's text.
       if (drafts && !heard.has(view)) takeDrafts(drafts);
@@ -5082,10 +5083,10 @@ function threadOf(view: string, id: string): string | undefined {
 /**
  * Has what next comes under thread `thread` in `diff` be the reader's doing, for as long as a card
  * takes to be drawn again: what comes in the second frame from now, after the next has laid it out
- * and measured it.
+ * and measured it. One the diff doesn't draw comes back `at` where it was.
  */
-export function claimBriefly(diff: WritingDiff, thread: string): void {
-  const release = diff.claimThread(thread);
+export function claimBriefly(diff: WritingDiff, thread: string, at?: ThreadView['at']): void {
+  const release = diff.claimThread(thread, at);
   requestAnimationFrame(() => requestAnimationFrame(release));
 }
 
