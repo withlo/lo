@@ -81,7 +81,7 @@ export function roomOf(
 
 /**
  * Keeps that `target`'s code at `commit`, in block `at` of tab `tab`'s overview, is `height` high at
- * `width`.
+ * `width`. Code in a tab of the overview that isn't shown has neither, and says nothing.
  */
 export function keepRoom(
   tab: string,
@@ -89,6 +89,7 @@ export function keepRoom(
   target: CodeRange,
   { at, width, height }: { readonly at: number; readonly width: number; readonly height: number },
 ): void {
+  if (width === 0) return;
   const kept = rooms.get(tab);
   const name = nameOf(target);
   const blocks = isOf(kept, commit, width) ? kept.blocks : {};

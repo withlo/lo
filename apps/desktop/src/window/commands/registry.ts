@@ -183,9 +183,37 @@ export function setMiddle(view: Middle): () => void {
   };
 }
 
+/** What closes something over the middle view for `Esc` with focus on `focused`, if it's open. */
+type CloseOver = (focused: Element | null) => (() => void) | undefined;
+
+const over = new Set<CloseOver>();
+
 /**
- * `Esc`: the middle view closes something of its own it has open, if it has; otherwise focus goes
- * back to it.
+ * Has `Esc` in a middle view close what's over it, as the find bar is, once the view has nothing of
+ * its own to. `close` closes nothing as it's asked, as {@link Middle.escape} doesn't. Returns a
+ * function that stops it.
+ */
+export function closeOnEscape(close: CloseOver): () => void {
+  over.add(close);
+  return () => {
+    over.delete(close);
+  };
+}
+
+/** What `Esc` with focus on `focused` closes: something the middle view has open, or over it. */
+function closes(focused: Element | null): (() => void) | undefined {
+  const own = middle()?.escape?.(focused);
+  if (own) return own;
+  for (const close of over) {
+    const found = close(focused);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/**
+ * `Esc`: the middle view closes something of its own it has open, or what's over it, if there is
+ * something; otherwise focus goes back to it.
  */
 export function escapeToMiddle(): void {
   if (escapeInMiddle()) return;
@@ -197,24 +225,24 @@ export function escapeToMiddle(): void {
 
 /**
  * `Esc` in the middle view, for a command that does something of its own with `Esc` there once
- * nothing nearer takes it: the middle view closes something of its own it has open, if it has, and
- * says whether it did.
+ * nothing nearer takes it: the middle view closes something of its own it has open, or what's over
+ * it, if there is something, and says whether it did.
  */
 export function escapeInMiddle(): boolean {
-  const close = middle()?.escape?.(document.activeElement);
+  const close = closes(document.activeElement);
   close?.();
   return close !== undefined;
 }
 
 /**
  * Whether `Esc` with focus on `focused` would do anything: close something the middle view has
- * open, or give focus back to it. With focus already where the view puts it, and nothing open,
- * it has nowhere to go.
+ * open, or that's over it, or give focus back to it. With focus already where the view puts it, and
+ * nothing open, it has nowhere to go.
  */
 export function canEscape(focused: Element | null): boolean {
   const view = middle();
   if (!view) return !(focused?.hasAttribute('data-lo-middle') ?? false);
-  if (view.escape?.(focused) !== undefined) return true;
+  if (closes(focused) !== undefined) return true;
   return focused === null || !view.holds(focused);
 }
 

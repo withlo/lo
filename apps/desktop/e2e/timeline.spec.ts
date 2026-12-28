@@ -7,7 +7,7 @@ import { writeFileSync } from 'node:fs';
 import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import type { Page } from '@playwright/test';
 
-import { appFolder, DIFF_FIRST, expect, KEYCHAIN, test as base } from './app.ts';
+import { appFolder, DIFF_FIRST, expect, FIND, KEYCHAIN, test as base } from './app.ts';
 import { serveBodies } from './bodies.ts';
 
 /** The cassette, recorded from the app on rozed-dev/e2e#23: one push, and ten reviews. */
@@ -147,6 +147,21 @@ test('` steps from the diff to the timeline, read as it’s first shown; j, k an
     await page.keyboard.press('Escape');
     await expect(timeline).toBeFocused();
     await expect(review).toHaveAttribute('aria-selected', 'true');
+  });
+
+  await test.step('Find… searches it, and Esc leaves the keyboard on the row with the match', async () => {
+    const bar = page.getByRole('search', { name: 'Find' });
+    await page.keyboard.press(FIND);
+    await expect(bar.getByRole('textbox')).toBeFocused();
+    await page.keyboard.type('Three places');
+    await expect(bar.getByRole('status')).toHaveText('1 of 1');
+    const marked = () => page.evaluate(() => CSS.highlights.get('lo-match-current')?.size);
+    expect(await marked()).toBe(1);
+    await page.keyboard.press('Escape');
+    await expect(bar).toHaveCount(0);
+    expect(await marked()).toBe(0);
+    await expect(timeline).toBeFocused();
+    await expect.poll(on).toContain('pushed 1 commit');
   });
 
   await test.step('A click on a row cut off by the pane’s top takes the keyboard there and scrolls nothing; a key brings it whole', async () => {

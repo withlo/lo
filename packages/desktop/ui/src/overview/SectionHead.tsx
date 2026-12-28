@@ -8,6 +8,7 @@ import type { ReactNode, Ref } from 'react';
 
 import { Chevron } from '../Chevron.tsx';
 import { runControl } from '../commands/control.ts';
+import { unsearched } from '../find.ts';
 import { MoreButton } from '../MoreButton.tsx';
 import type { TermHint } from './TermCard.tsx';
 
@@ -74,6 +75,7 @@ export function SectionHead({
         .filter(Boolean)
         .join(' ')}
       data-collapsed={opens ? '' : undefined}
+      {...(open ? {} : unsearched('section'))}
       data-lo-section={number}
       data-lo-block={stop ? number : undefined}
     >
