@@ -1,12 +1,13 @@
-// Merging, in main: `⌘⏎` in the merge panel plans the merge from what GitHub said last, and the plan
-// is kept under a key for the reader to confirm; the window confirms the key and never sends the
-// merge itself. A plan runs once. As it's confirmed, main checks it again, from what it has read,
-// asking GitHub nothing: the view still acts as the plan's account, signed in; what the confirmation
-// named is what GitHub said last, the head on screen, the base branch, the method and the layers that
-// merge with it, or it asks again with a new plan; nothing else merges it; no conversion to a GitHub
-// stack runs on its path; and GitHub can be reached and isn't holding writes. What changed on GitHub
-// since is GitHub's to refuse, a moved head and rules that aren't met, or the merge's own turn's,
-// which reads the stack and the base branch right before it sends (`mergeAsync`).
+// Merging, in main: what the merge panel offers, a merge, an entry into the merge queue, auto-merge
+// or a merge past the base branch's rules, is planned as its merge status is read, and each plan is
+// kept under a key, which the status carries. A press confirms the key, and the window never sends
+// the merge itself. A plan runs once. As it's confirmed, main plans it anew, from what it has read,
+// asking GitHub nothing, and nothing goes unless all the panel named is as it was: the view still
+// acts as the plan's account, signed in; the head on screen, the base branch, the method and the
+// layers that merge with it are the same; nothing else merges it; no conversion to a GitHub stack
+// runs on its path; and GitHub can be reached and isn't holding writes. What changed on GitHub since
+// is GitHub's to refuse, a moved head and rules that aren't met, or the merge's own turn's, which
+// reads the stack and the base branch right before it sends (`mergeAsync`).
 //
 // The merge goes through the app's one `MergeJobs`, in the pull request's turn among merge writes,
 // with the head on screen as its `sha`, so GitHub merges only that head. A job outlives its view.
@@ -26,18 +27,16 @@
 // answer was lost, and says one that never went, or that GitHub refused, as that. It sends none
 // again. The layers on a chain's bottom one don't move by themselves then.
 //
-// `a` plans auto-merge, and `⌥⏎` a merge past the base branch's rules, the same way, and each is
-// checked the same way as it's confirmed, a merge past the rules only with the pull request's number
-// typed. That merge goes through the jobs as any merge does; auto-merge is one request, sent in the
-// pull request's turn with the head on screen, which GitHub turns on only while it's the head. When
-// GitHub won't turn it on because nothing blocks the merge now, Lo reads the pull request again and
-// offers the merge in its place, for the reader to confirm. With auto-merge on, `a` turns it off at
-// once, in the turn too. An answer to either that Lo can't read is settled by reading the pull
-// request, as a merge's is.
+// Auto-merge and a merge past the base branch's rules are offered and confirmed the same way, a merge
+// past the rules only with the pull request's number typed. That merge goes through the jobs as any
+// merge does; auto-merge is one request, sent in the pull request's turn with the head on screen,
+// which GitHub turns on only while it's the head. When GitHub won't turn it on because nothing
+// blocks the merge now, Lo reads the pull request again, and the panel then offers the merge. With
+// auto-merge on, `a` turns it off at once, in the turn too, asking nothing first. An answer to either
+// that Lo can't read is settled by reading the pull request, as a merge's is.
 //
-// Approve and ship (`./ship.ts`) weighs its press as a merge's press is weighed, asks what its
-// merge takes with it the same way, and sends the step after its approval here too, in the turns it
-// took at the press; the auto-merge watch (`./watch.ts`) turns auto-merge off the same way, each
+// Approve and ship (`./ship.ts`) weighs its press here, reading GitHub again, asks what its merge
+// takes with it, and sends the step after its approval here too, in the turns it took at the press; the auto-merge watch (`./watch.ts`) turns auto-merge off the same way, each
 // hearing GitHub's answer to auto-merge's write.
 
 import {
@@ -183,7 +182,9 @@ export interface MergingOptions {
   /** `repo`'s stacks as `login`'s poller lists them, once they're known. */
   readonly forest: (repo: RepoRef, login: string) => Pick<Forest, 'trunks'> | undefined;
   /** Where each pull request sits, and what its merge takes with it, as its status has it. */
-  readonly placing: Pick<Placing, 'of' | 'again'>;
+  readonly placing: Pick<Placing, 'known' | 'of' | 'again'>;
+  /** What `login`'s panels offer for `pull` changed, so its status says so again. */
+  readonly offered: (pull: PullRef, login: string) => void;
   /** The conversion to a GitHub stack changing `repo`'s base branches, if one is. */
   readonly converting: (repo: RepoRef) => Converting | undefined;
   /** The turns of merge writes to pull requests, app-wide, and when one is given back. */
@@ -215,21 +216,26 @@ export interface MergingOptions {
   readonly chainEvery?: number;
 }
 
-/**
- * What the reader chose in the panel: the method, and a squash's title and message as typed; and
- * what they asked for, a merge unless it says.
- */
+/** What the reader chose in the panel: the method, and a squash's title and message as typed. */
 export interface Choice {
   readonly method: Method | null;
   readonly title: string;
   readonly message: string;
-  readonly asked?: Asked | undefined;
 }
 
-/** A plan kept for the reader to confirm. */
+/** Nothing chosen: the method Lo picks, and GitHub's own words. */
+const UNCHOSEN: Choice = { method: null, title: '', message: '' };
+
+/** A plan, and the pull request it's of. */
 interface Kept {
   readonly plan: MergePlan;
   readonly pull: PullRef;
+}
+
+/** A plan the panel offers, for a press to confirm. */
+interface Offered extends Kept {
+  readonly asked: Asked;
+  readonly poller: MergingPoller;
 }
 
 /** A merge Lo sent, as it follows it. */
@@ -605,17 +611,9 @@ function goesAlone(kind: PlanKind): boolean {
   return isAuto(kind) || kind === 'override';
 }
 
-/** What the reader asked of the panel for a plan of `kind`. */
-function askedOf(kind: PlanKind): Asked {
-  if (isAuto(kind)) return 'autoMerge';
-  return kind === 'override' ? 'override' : 'merge';
-}
-
 /** What a plan names that the reader confirmed: what changed, in words, or nothing. */
 function changed(was: MergePlan, now: MergePlan): string | undefined {
   if (was.kind !== now.kind) {
-    // Asked to wait, and nothing is in the way now: the merge itself is planned in its place.
-    if (isAuto(was.kind) && !isAuto(now.kind)) return `#${now.number} can merge now.`;
     return now.kind === 'enqueue' || now.kind === 'whenReady'
       ? `${now.base} now has a merge queue.`
       : `${now.base} no longer has a merge queue.`;
@@ -654,16 +652,13 @@ export class Merging {
   readonly #options: MergingOptions;
   readonly #now: () => number;
   readonly #newKey: () => string;
-  /** The plans kept for the reader to confirm, by key: a view's last one only. */
-  readonly #kept = new Map<string, Kept>();
-  /** The keys of plans confirmed, which never run again. */
-  readonly #used = new Set<string>();
-  /** The pull request each plan made is of, by its key. */
-  readonly #planned = new Map<string, PullRef>();
+  /**
+   * What each view's panel offers, by key, with what it offered right before: a press made as it
+   * changed confirms what was on screen, and hears what changed.
+   */
+  readonly #offered = new Map<string, Offered>();
   /** The merges Lo sent, by their pull request's key, until the reader forgets them. */
   readonly #sent = new Map<string, Sent>();
-  /** The checks under way at a press, by their plan's key: cancelling one stops it. */
-  readonly #checking = new Map<string, AbortController>();
   readonly #stopJobs: () => void;
   readonly #stopTurns: () => void;
   /** Gives up, as Lo quits, what waits its turn to go. */
@@ -758,156 +753,107 @@ export class Merging {
   }
 
   /**
-   * Plans the merge view `id`'s panel offers now, from what GitHub said last, and keeps it for the
-   * reader to confirm, in place of the view's last plan; or says why there's none.
+   * What the merge panel of `view` offers now, as `poller`'s account, from `facts` and where the pull
+   * request sits, `place`: each a plan kept under a key of its own, for a press to confirm. What
+   * names the same as before keeps its key.
    */
-  async plan(id: string, choice: Choice): Promise<Planned> {
-    // Never read: the window is closing.
-    if (this.#stopped) return refuse('');
-    const view = this.#options.view(id);
-    const acting = actingOf(view);
-    if (typeof acting === 'string') return refuse(acting);
-    if (!view) return refuse('');
-    const { login } = acting;
-    let poller: MergingPoller;
-    try {
-      poller = await this.#options.poller(login);
-    } catch (error) {
-      // Lo's own words, as why the account can't read.
-      return refuse(describe(error));
-    }
-    const off = offOf(poller);
-    if (off) {
-      const { text, cause } = offRefusal(off, login);
-      return cause === undefined ? refuse(text) : { kind: 'refused', why: '', again: false, cause };
-    }
-    const pull = new PullRef(view.repository.owner, view.repository.name, view.number);
-    const made = await this.#made(id, login, poller, pull, choice);
-    if ('refused' in made) return refuse(made.why, made.again, made.details);
-    // The panel's own `⌘⏎` merges it, as it says.
-    if (choice.asked === 'autoMerge' && !isAuto(made.kind)) {
-      return refuse(`#${view.number} can merge now`);
-    }
-    this.#keep(made, pull);
-    return { kind: 'plan', plan: made };
-  }
-
-  /**
-   * The plan for view `id`, as `login`, with the reader's `choice`, from what GitHub said last and
-   * where the pull request sits; or why there's none, by the kind a refusal of it has, and whether
-   * asking again soon may make one, as while Lo looks up the stack's branches.
-   */
-  async #made(
-    id: string,
-    login: string,
+  offers(
+    view: PullTabInfo,
     poller: MergingPoller,
-    pull: PullRef,
-    choice: Choice,
-  ): Promise<
-    | MergePlan
-    | { readonly refused: string; why: string; again?: boolean; details?: string | undefined }
-  > {
-    let facts = (poller.cachedRead(pull, MERGE_FACTS) ?? (await poller.mergeFacts(pull)))?.value;
-    for (let look = 1; ; look++) {
-      const view = this.#options.view(id);
-      // The merge status reads "Checking…" until then.
-      if (!facts || !view) return { refused: 'unread', why: '', again: true };
-      if (checksCutShort(facts)) return { refused: 'checks', why: 'It has over 1,000 checks.' };
-      if (!mergeFactsComplete(facts)) {
-        // GitHub left part of what decides the merge out, so what it takes isn't known.
-        poller.readMergeFactsAgain(pull);
-        return { refused: 'incomplete', why: '', again: true };
-      }
-      const first = this.#planOf(id, view, login, facts, choice);
-      if (typeof first === 'string') return { refused: 'notPossible', why: first };
-      const goes = await this.goesAs(first.kind, poller, pull, facts);
-      if (goes.kind !== 'goes') {
-        const again = goes.kind === 'unread' || goes.unknown;
-        return { refused: goes.kind, why: goes.why, again, details: goes.details };
-      }
-      // A chain's bottom layer that moves onto the root first merges under the root's rules.
-      facts = poller.cachedRead(pull, MERGE_FACTS)?.value ?? facts;
-      const now = this.#options.view(id) ?? view;
-      const plan = this.#planOf(id, now, login, goes.onto(facts), choice, goes.together);
-      if (typeof plan === 'string') return { refused: 'notPossible', why: plan };
-      // What was read meanwhile may have it go another way, which takes other layers with it.
-      if (goesAlone(plan.kind) === goesAlone(first.kind) || look === LOOKS) return plan;
-    }
-  }
-
-  /**
-   * Sends the merge the plan named `key` holds, once, if it can still go as the plan says; else
-   * asks again with a new plan, when something it named changed, or refuses. A merge past the rules
-   * goes only with `typed`, the pull request's number as the reader typed it; without, the plan
-   * stays to confirm.
-   */
-  async confirm(key: string, typed?: string): Promise<Confirmed> {
-    const kept = this.#kept.get(key);
-    if (!kept) {
-      // Confirmed already, the primary is busy; a plan Lo no longer has has no known cause.
-      return refused(this.#used.has(key) ? own('used', '') : own('gone', ''));
-    }
-    // The primary stays dimmed until the number is typed.
-    if (kept.plan.kind === 'override' && typed !== String(kept.plan.number)) {
-      return refused(own('typed', ''));
-    }
-    // A plan runs once, whatever comes of it.
-    this.#kept.delete(key);
-    this.#used.add(key);
-    if (this.#stopped) return refused(own('stopped', ''));
-    const checking = new AbortController();
-    this.#checking.set(key, checking);
-    try {
-      const answer = await this.#confirmed(kept, checking.signal);
-      if (this.#quitting && answer.kind !== 'sent') this.#untold(kept, answer);
-      return answer;
-    } finally {
-      this.#checking.delete(key);
-      this.#endWait();
-    }
-  }
-
-  /** Checks `kept`, as it was confirmed, and sends it; given up on `signal`. */
-  async #confirmed(kept: Kept, signal: AbortSignal): Promise<Confirmed> {
-    let checked;
-    try {
-      checked = await this.#guard(kept, signal);
-    } catch (error) {
-      if (signal.aborted) return refused(cancelled());
-      this.#options.log(`${kept.pull.toString()}: ${describe(error)}`);
-      return refused(
-        own('failed', explained(error, askerOf(kept.plan)), { details: rawOf(error) }),
+    facts: MergeFacts,
+    place: Place | undefined,
+  ): Offers {
+    const pull = new PullRef(view.repository.owner, view.repository.name, view.number);
+    const offer = (asked: Asked): Offer | null => {
+      const last = [...this.#offered.values()].filter(
+        (each) => each.plan.id === view.id && each.asked === asked,
       );
+      const was = last.at(-1);
+      const plan = this.#offer(asked, view, poller, facts, place, UNCHOSEN);
+      const same = was && plan && was.poller === poller && changed(was.plan, plan) === undefined;
+      for (const each of last) {
+        if (same || each !== was) this.#offered.delete(each.plan.key);
+      }
+      if (!plan) return null;
+      const now = same ? { ...plan, key: was.plan.key } : plan;
+      this.#offered.set(now.key, { plan: now, asked, pull, poller });
+      const { key, login, kind, method, base, head, named, together } = now;
+      return { key, login, kind, method, base, head, named, together };
+    };
+    for (const [key, each] of this.#offered) {
+      if (!this.#options.view(each.plan.id)) this.#offered.delete(key);
     }
-    // Cancelled while it checked: nothing goes, and no plan is kept in its place.
-    if (signal.aborted || this.#stopped) {
-      if (checked.kind === 'again') this.#kept.delete(checked.plan.key);
-      return refused(this.#stopped ? own('stopped', '') : cancelled());
-    }
-    if (checked.kind !== 'send') return checked;
-    // What the checks found at their start, once more, right before it goes.
-    const still = this.#holds(kept, checked.poller);
-    if (still) return refused(still);
-    return isAuto(kept.plan.kind)
-      ? this.#sendAuto(kept, checked.poller)
-      : this.#send(kept, checked.poller);
+    return { merge: offer('merge'), autoMerge: offer('autoMerge'), override: offer('override') };
   }
 
   /**
-   * `kept`, confirmed right before Lo quit, didn't go, as `answer` says, and the window that would
-   * say so has gone: a Lo started again does, unless the last merge of its pull request is still to
-   * be settled, which matters more.
+   * The plan for what's `asked` of `view`'s panel, as `poller`'s account, with the reader's `choice`,
+   * from `facts` and where the pull request sits, `place`; or nothing where Lo doesn't do it, or can't
+   * tell yet what it takes. The status says why.
    */
-  #untold({ plan, pull }: Kept, answer: Exclude<Confirmed, { kind: 'sent' }>): void {
-    if (this.#sent.get(pull.key)?.turn) return;
-    let why = answer.kind === 'again' ? own('changed', answer.why) : answer.refusal;
-    if (this.#stopped) why = own('quit', NEVER_SENT);
-    // Cancelled by the reader.
-    else if (why.kind === 'cancelled') return;
-    this.#record(() => {
-      this.#options.pressed.keep(plan);
-      this.#options.pressed.refused(plan.key, why);
-    });
+  #offer(
+    asked: Asked,
+    view: PullTabInfo,
+    poller: MergingPoller,
+    facts: MergeFacts,
+    place: Place | undefined,
+    choice: Choice,
+  ): MergePlan | undefined {
+    const acting = actingOf(view);
+    if (typeof acting === 'string' || !sameLogin(acting.login, poller.login)) return undefined;
+    // What GitHub left out may decide it, or say what it takes.
+    if (!place || checksCutShort(facts) || !mergeFactsComplete(facts)) return undefined;
+    const alone = this.#planOf(asked, view, poller.login, facts, choice, null);
+    if (!alone) return undefined;
+    const goes = goesFrom(alone.kind, view.number, place);
+    if (goes.kind !== 'goes') return undefined;
+    // A chain's bottom layer that moves onto the root first merges under the root's rules.
+    return this.#planOf(asked, view, poller.login, goes.onto(facts), choice, goes.together);
+  }
+
+  /**
+   * Sends the merge offered under `key`, once, with the reader's `choice`, if all the panel named of
+   * it is as it was; else nothing goes, and it says what changed, or why not. It reads nothing. A
+   * merge past the rules goes only with `typed`, the pull request's number as the reader typed it;
+   * without, it's still offered.
+   */
+  confirm(key: string, choice: Choice, typed?: string): Confirmed {
+    if (this.#stopped) return refused(own('stopped', ''));
+    const offered = this.#offered.get(key);
+    // Confirmed already, its merge is under way; one Lo no longer has has no known cause.
+    if (!offered) return refused(own('gone', ''));
+    const { plan: shown, asked, pull, poller } = offered;
+    // The main button stays dimmed until the number is typed.
+    if (asked === 'override' && typed !== String(shown.number)) return refused(own('typed', ''));
+    const held = this.#holds(offered);
+    if (held) return refused(held);
+    // One Lo can't tell the end of yet holds the pull request until a read settles it.
+    const before = this.#sent.get(pull.key);
+    if (before?.turn && this.#ended(before)) {
+      return refused(own('unsettled', unsure(before.plan)));
+    }
+    const view = this.#options.view(shown.id);
+    const facts = poller.cachedRead(pull, MERGE_FACTS)?.value;
+    const place = facts && this.#options.placing.known(poller, pull, facts);
+    const now = view && facts && this.#offer(asked, view, poller, facts, place, choice);
+    if (!now) return { kind: 'again', why: 'Its merge status has changed.' };
+    const why = changed({ ...shown, method: methodOf(shown, choice) }, now);
+    if (why !== undefined) return { kind: 'again', why };
+    const named = namesOf(shown.number, shown.together);
+    const [busy] = this.#options.turns.busy(pull.repo, named);
+    if (busy !== undefined) return refused(own('busy', busyText(busy, shown.number)));
+    const converting = this.#options.converting(pull.repo);
+    if (converting?.prs.some((pr) => named.includes(pr))) {
+      return refused(own('converting', 'GitHub is still changing this stack'));
+    }
+    const kept = { plan: { ...now, key }, pull };
+    const sent = isAuto(now.kind) ? this.#sendAuto(kept, poller) : this.#send(kept, poller);
+    // It goes once: what the panel offers after it has a key of its own.
+    if (sent.kind === 'sent') {
+      this.#offered.delete(key);
+      this.#options.offered(pull, shown.login);
+    }
+    return sent;
   }
 
   /** Keeps for a Lo started again what `write` does: the merge itself goes on without it. */
@@ -1061,7 +1007,6 @@ export class Merging {
     turn.give();
     if (this.#stopped) return refused(own('stopped', ''));
     const kept = { plan, pull };
-    this.#planned.set(plan.key, pull);
     return isAuto(plan.kind) ? this.#sendAuto(kept, poller, heard) : this.#send(kept, poller);
   }
 
@@ -1083,8 +1028,7 @@ export class Merging {
    * is pending again by then; a read of the pull request says nothing till it's made.
    */
   askAgain(key: string): boolean {
-    // Or a plan refused while Lo couldn't tell how the last merge of its pull request ended.
-    const sent = this.#byKey(key) ?? this.#sent.get(this.#planned.get(key)?.key ?? '');
+    const sent = this.#byKey(key);
     if (!sent) return false;
     // Auto-merge's write is one request, which GitHub can't be asked about: the read settles it.
     if (sent.own) {
@@ -1157,7 +1101,7 @@ export class Merging {
   }
 
   /**
-   * Resolves once every merge confirmed so far has ended, as Lo quits, the layers a chain moves
+   * Resolves once every merge sent so far has ended, as Lo quits, the layers a chain moves
    * after its own among them, or `wait` milliseconds from now, whichever is first.
    */
   finish(wait: number): Promise<void> {
@@ -1172,9 +1116,8 @@ export class Merging {
     });
   }
 
-  /** Whether a merge confirmed is still being checked, or on its way. */
+  /** Whether a merge is on its way. */
   #underWay(): boolean {
-    if (this.#checking.size > 0) return true;
     return [...this.#sent.values()].some((sent) => {
       const { chain } = sent;
       if (chain) {
@@ -1201,8 +1144,7 @@ export class Merging {
     this.#leaving.abort();
     this.#stopJobs();
     this.#stopTurns();
-    this.#kept.clear();
-    for (const checking of this.#checking.values()) checking.abort();
+    this.#offered.clear();
     for (const sent of this.#sent.values()) {
       sent.unwatch?.();
       sent.chain?.run.stop();
@@ -1211,153 +1153,48 @@ export class Merging {
   }
 
   /**
-   * The plan `facts` give for view `id`, as `login`, with the reader's `choice`, or why there's
-   * none. Auto-merge asked for when nothing blocks the merge is the merge itself.
+   * The plan `facts` give for what's `asked` of `view`'s panel, as `login`, with the reader's
+   * `choice`, taking `together` with it, or nothing where it doesn't go: neither from another head
+   * than the one on screen, nor while the tab knows of a newer push.
    */
   #planOf(
-    id: string,
+    asked: Asked,
     view: PullTabInfo,
     login: string,
     facts: MergeFacts,
     choice: Choice,
-    together: Together | null = null,
-  ): MergePlan | string {
-    const { number } = view;
+    together: Together | null,
+  ): MergePlan | undefined {
+    const { id, number, latest } = view;
+    const { owner, name: repo } = view.repository;
     const head = this.#options.headOnScreen(id) ?? '';
-    // The control is busy until the head is on screen.
-    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(head)) return '';
-    const repo = new PullRef(view.repository.owner, view.repository.name, number).repo;
+    if (!isFullSha(head) || facts.pullRequest.head !== head) return undefined;
+    if (latest !== undefined && latest !== head) return undefined;
     const snapshot = mergeSnapshot(facts, {
       headOnScreen: head,
-      preferredMethod: this.#options.method(repo),
+      preferredMethod: this.#options.method(new PullRef(owner, repo, number).repo),
       headContainsBase: this.#options.headContainsBase(id),
     });
-    const action = mergeAction(snapshot);
-    const base = rulesBase(facts);
-    const about: Names = {
-      number,
-      login,
-      base,
-      repo: `${view.repository.owner}/${view.repository.name}`,
-    };
-    const way = otherWay(snapshot, choice, about, aboveStackBottom(facts));
-    if (typeof way === 'string') return way;
-    let kind: PlanKind;
-    let method: Method | null;
-    if (way !== undefined) {
-      ({ kind, method } = way);
-    } else {
-      switch (action.kind) {
-        case 'merge':
-          kind = 'merge';
-          method =
-            choice.method !== null && action.methods.includes(choice.method)
-              ? choice.method
-              : action.method;
-          break;
-        case 'enqueue':
-          kind = 'enqueue';
-          method = action.method ?? null;
-          break;
-        case 'notPossible':
-          return notPossibleText(action.reason.kind, about);
-        default:
-          action satisfies never;
-          throw new Error(`an action Lo doesn’t know: ${JSON.stringify(action)}`);
-      }
-    }
+    const way = wayOf(snapshot, asked, choice.method, aboveStackBottom(facts));
+    if (!way) return undefined;
     // Only what the reader typed goes, and only for a squash straight in: an empty field leaves
-    // GitHub's own. Auto-merge keeps it for the merge Lo may offer in its place.
-    const squash =
-      (kind === 'merge' || kind === 'override' || kind === 'autoMerge') && method === 'SQUASH';
-    const names = kind === 'autoMerge' || kind === 'whenReady' || kind === 'override';
+    // GitHub's own.
+    const squash = asked !== 'autoMerge' && way.kind !== 'enqueue' && way.method === 'SQUASH';
     return {
       key: this.#newKey(),
       id,
-      owner: view.repository.owner,
-      repo: view.repository.name,
+      owner,
+      repo,
       number,
       login,
-      kind,
-      method,
-      base,
+      ...way,
+      base: rulesBase(facts),
       head,
       title: squash ? choice.title.trim() : '',
       message: squash ? choice.message.trim() : '',
-      named: names
-        ? namedOf(snapshot, facts, {
-            owner: view.repository.owner,
-            repo: view.repository.name,
-            number,
-          })
-        : null,
+      named: asked === 'merge' ? null : namedOf(snapshot, facts, { owner, repo, number }),
       together,
     };
-  }
-
-  /** Keeps `plan`, in place of its view's last one. */
-  #keep(plan: MergePlan, pull: PullRef): void {
-    for (const [key, kept] of this.#kept) {
-      if (kept.plan.id === plan.id) this.#kept.delete(key);
-    }
-    this.#kept.set(plan.key, { plan, pull });
-    this.#planned.set(plan.key, pull);
-  }
-
-  /**
-   * Checks `kept` as it's confirmed: sends it with `poller` when everything holds; asks again with
-   * a new plan when something it named changed; else refuses.
-   */
-  async #guard(
-    kept: Kept,
-    signal: AbortSignal,
-  ): Promise<Confirmed | { kind: 'send'; poller: MergingPoller }> {
-    const { plan, pull } = kept;
-    const tab = this.#tabHolds(kept);
-    if (tab) return refused(tab);
-    let poller: MergingPoller;
-    try {
-      poller = await untilAborted(this.#options.poller(plan.login), signal);
-    } catch (error) {
-      signal.throwIfAborted();
-      return refused(own('account', describe(error)));
-    }
-    const held = this.#holds(kept, poller);
-    if (held) return refused(held);
-    // One Lo can't tell the end of yet holds the pull request until a read settles it.
-    const before = this.#sent.get(pull.key);
-    if (before?.turn && this.#ended(before)) {
-      return refused(own('unsettled', unsure(before.plan)));
-    }
-    // What Lo read last may be of another head: from before the one on screen was pushed, or after
-    // a push the tab hasn't heard of.
-    if (poller.cachedRead(pull, MERGE_FACTS)?.value.pullRequest.head !== plan.head) {
-      const read = await this.#readAgain(poller, pull, signal);
-      if (typeof read === 'string') return refused(own('unread', read));
-      const { head } = read.value.pullRequest;
-      if (head !== plan.head) return refused(newerPush(plan.head, head));
-    }
-    const now = await untilAborted(
-      this.#made(plan.id, plan.login, poller, pull, { ...plan, asked: askedOf(plan.kind) }),
-      signal,
-    );
-    if ('refused' in now) {
-      const why = now.refused === 'incomplete' ? RETURNED : now.why;
-      return refused(own(now.refused, why, { details: now.details }));
-    }
-    const why = changed(plan, now);
-    if (why !== undefined) {
-      this.#keep(now, pull);
-      return { kind: 'again', plan: now, why };
-    }
-    const named = namesOf(plan.number, plan.together);
-    const [busy] = this.#options.turns.busy(pull.repo, named);
-    if (busy !== undefined) return refused(own('busy', busyText(busy, plan.number)));
-    const converting = this.#options.converting(pull.repo);
-    if (converting?.prs.some((pr) => named.includes(pr))) {
-      return refused(own('converting', 'GitHub is still changing this stack'));
-    }
-    return { kind: 'send', poller };
   }
 
   /**
@@ -1413,9 +1250,12 @@ export class Merging {
     return goes(await this.#options.placing.of(poller, pull, facts, takes));
   }
 
-  /** Why `kept` can't go from its tab now: it's closed, or acts as another account, or as none. */
-  #tabHolds(kept: Kept): Refusal | undefined {
-    const { plan, pull } = kept;
+  /**
+   * Why what's `offered` can't go now, as its tab, its account's poller and the head on screen say:
+   * its tab is closed, or acts as another account, or as none; GitHub can't be reached, or holds
+   * writes; or the tab knows of a newer push.
+   */
+  #holds({ plan, pull, poller }: Offered): Refusal | undefined {
     const view = this.#options.view(plan.id);
     if (
       !view ||
@@ -1427,23 +1267,11 @@ export class Merging {
     if (typeof acting === 'string' || !sameLogin(acting.login, plan.login)) {
       return own('account', ACCOUNT_CHANGED);
     }
-    return undefined;
-  }
-
-  /**
-   * Why `kept` can't go now, as its tab, its account's `poller` and the head on screen say: what
-   * the checks at the press start with, and what's checked again right before it goes.
-   */
-  #holds(kept: Kept, poller: MergingPoller): Refusal | undefined {
-    const { plan } = kept;
-    const tab = this.#tabHolds(kept);
-    if (tab) return tab;
     const off = offOf(poller);
     if (off) return offRefusal(off, plan.login);
-    const view = this.#options.view(plan.id);
+    // The head on screen has changed, or the tab knows of a newer push than it.
     const head = this.#options.headOnScreen(plan.id) ?? '';
-    // The tab knows of a newer push than the one on screen.
-    if (head === plan.head && view?.latest !== undefined && view.latest !== head) {
+    if (head === plan.head && view.latest !== undefined && view.latest !== head) {
       return newerPush(head, view.latest);
     }
     return undefined;
@@ -1665,11 +1493,8 @@ export class Merging {
       this.#refusedFor(sent, answer);
       sent.turn?.give();
       sent.turn = undefined;
-      // Approve and ship, which hears it, reads again and goes on itself.
-      if (answer.refusal === 'canMergeNow' && on && !sent.heard) {
-        void this.#offerMerge(sent);
-        return;
-      }
+      // Nothing blocks the merge now, which the panel offers once it's read again.
+      if (answer.refusal === 'canMergeNow' && on) sent.poller.readMergeFactsAgain(sent.pull);
       sent.own = {
         kind: 'refused',
         refusal: autoRefusalOf(answer, sent.plan.head, `${sent.plan.owner}/${sent.plan.repo}`),
@@ -1730,41 +1555,6 @@ export class Merging {
     };
     this.#publish(sent);
     this.#settle(sent);
-  }
-
-  /**
-   * GitHub won't turn on auto-merge for `sent` because nothing blocks the merge now: Lo reads the
-   * pull request again, and offers the merge in its place, with the squash text typed, kept for the
-   * reader to confirm, when the read agrees and the reader hasn't planned anything else for the view
-   * since. The refusal says so either way.
-   */
-  async #offerMerge(sent: Sent): Promise<void> {
-    const { plan, pull, poller } = sent;
-    let offer: MergePlan | undefined;
-    try {
-      const read = await this.#readAgain(poller, pull, new AbortController().signal);
-      const view = this.#options.view(plan.id);
-      if (typeof read !== 'string' && view && !this.#stopped) {
-        const planned = this.#planOf(plan.id, view, plan.login, read.value, {
-          method: plan.method,
-          title: plan.title,
-          message: plan.message,
-          asked: 'merge',
-        });
-        if (typeof planned !== 'string' && planned.head === plan.head) offer = planned;
-      }
-    } catch (error) {
-      this.#options.log(`${pull.toString()}: ${describe(error)}`);
-    }
-    if (this.#sent.get(pull.key) !== sent) return;
-    // A plan the reader made since stays: it isn't replaced unseen.
-    if ([...this.#kept.values()].some((kept) => kept.plan.id === plan.id)) offer = undefined;
-    if (offer) this.#keep(offer, pull);
-    sent.own = {
-      kind: 'refused',
-      refusal: own('canMergeNow', `#${plan.number} can merge now.`, { ...(offer && { offer }) }),
-    };
-    this.#publish(sent);
   }
 
   /**
@@ -2232,24 +2022,9 @@ function refused(refusal: Refusal): Extract<Confirmed, { kind: 'refused' }> {
   return { kind: 'refused', refusal };
 }
 
-/**
- * No plan, for `why`: `again` where asking again may plan it, as while Lo finds out where it sits.
- * `details`, what the error said, for Details.
- */
-function refuse(why: string, again = false, details?: string): Planned {
-  return details === undefined
-    ? { kind: 'refused', why, again }
-    : { kind: 'refused', why, again, details };
-}
-
 /** Its tab is closed: nothing is left to show why on. */
 function closed(): Refusal {
   return own('closed', '');
-}
-
-/** Cancelled: the dialog closes. */
-function cancelled(): Refusal {
-  return own('cancelled', '');
 }
 
 /** A newer push than the one on screen: "Show r6" shows it. */
@@ -2317,42 +2092,6 @@ function mergeOf(plan: MergePlan, into: Into): MergeRequest | MergeRefusal {
   return request;
 }
 
-/** What the reasons below name: the pull request, the account, its base branch and its repo. */
-interface Names {
-  readonly number: number;
-  readonly login: string;
-  readonly base: string;
-  /** Written owner/repo. */
-  readonly repo: string;
-}
-
-/**
- * Why a pull request can't merge or join the queue, as `mergeAction` says: nothing where it's
- * blocked, which the reasons listed above the button say.
- */
-function notPossibleText(
-  reason: 'merged' | 'closed' | 'queued' | 'blocked' | 'noPermission' | 'noMethod',
-  { number, login, base, repo }: Names,
-): string {
-  switch (reason) {
-    case 'merged':
-      return `#${number} is already merged`;
-    case 'closed':
-      return `#${number} is closed`;
-    case 'queued':
-      return `#${number} is already in the merge queue`;
-    case 'blocked':
-      return '';
-    case 'noPermission':
-      return `${login} can’t merge into ${base}`;
-    case 'noMethod':
-      return `${repo} allows no merge method`;
-    default:
-      reason satisfies never;
-      throw new Error(`a reason Lo doesn’t know: ${String(reason)}`);
-  }
-}
-
 /**
  * The pull requests whose turns a merge from `plan` holds while GitHub runs it: a stack's layers
  * with it. The layers on a chain's bottom one take theirs apart, which its run holds until it has
@@ -2409,105 +2148,57 @@ function unsure(plan: Pick<SentPlan, 'kind'>): string {
     : 'Merge not confirmed';
 }
 
-/**
- * Why `a` can't turn auto-merge on, as {@link autoActionOf} says: nothing where something waiting
- * won't clear blocks it, which the reasons listed in the panel say.
- */
-function autoText(action: Exclude<AutoAction, { kind: 'on' }>, names: Names): string {
-  const { number, login, repo } = names;
-  if (action.kind === 'off') return 'Auto-merge is already on';
-  switch (action.reason) {
-    case 'merged':
-    case 'closed':
-    case 'queued':
-    case 'noMethod':
-      return notPossibleText(action.reason, names);
-    case 'ready':
-      return `#${number} can merge now`;
-    case 'blocked':
-      return '';
-    case 'noPermission':
-      return `${login} can’t add to the merge queue`;
-    case 'notAllowed':
-      return `${repo} doesn’t allow auto-merge, or ${login} can’t merge`;
-    case 'cantTurnOff':
-      return `${login} can’t turn off auto-merge`;
-    default:
-      action.reason satisfies never;
-      throw new Error(`a reason Lo doesn’t know: ${String(action.reason)}`);
-  }
+/** How a plan goes: as what write, and with which method, where Lo can tell. */
+interface Way {
+  readonly kind: PlanKind;
+  readonly method: Method | null;
 }
 
-/** Why `⌥⏎` can't bypass the rules and merge, as {@link overrideActionOf} says. */
-function overrideText(
-  action: Extract<OverrideAction, { kind: 'notPossible' }>,
-  names: Names,
-): string {
-  const { number, login, base } = names;
-  switch (action.reason) {
-    case 'merged':
-    case 'closed':
-    case 'queued':
-    case 'noMethod':
-      return notPossibleText(action.reason, names);
-    case 'nothingToSkip':
-      return `No rule blocks #${number}`;
-    case 'noPermission':
-      return `${login} can’t bypass rules for ${base}`;
-    case 'draft':
-      return 'Draft pull requests can’t merge';
-    case 'conflicts':
-      return `#${number} conflicts with ${base}`;
-    case 'stackLayer':
-      return 'Only a GitHub stack’s bottom layer can bypass rules';
-    default:
-      action.reason satisfies never;
-      throw new Error(`a reason Lo doesn’t know: ${String(action.reason)}`);
-  }
-}
-
-/** The method chosen in the panel, if the repository allows it, else the one Lo picks. */
-function chosenMethod(snapshot: MergeSnapshot, choice: Choice): Method | null {
+/** The method `chosen`, if the repository allows it, else the one Lo picks. */
+function allowedOf(snapshot: MergeSnapshot, chosen: Method | null): Method | null {
   const methods = methodList(allowedMethods(snapshot));
-  return choice.method !== null && methods.includes(choice.method)
-    ? choice.method
-    : (pickedMethod(snapshot) ?? null);
+  return chosen !== null && methods.includes(chosen) ? chosen : (pickedMethod(snapshot) ?? null);
 }
 
 /**
- * What `a` or `⌥⏎` plans from `snapshot`, as `choice` asked: auto-merge on, straight in or into
- * the queue once ready, or a merge past the rules; or why neither; or nothing, to plan the merge
- * itself, for `⌘⏎`, or for auto-merge asked when nothing blocks the merge.
+ * How what's `asked` of the panel goes from `snapshot`, with the method `chosen` where one can be: a
+ * merge, straight in or into the queue; auto-merge, straight in or into the queue once ready; or a
+ * merge past the rules, which a GitHub stack's layer above its bottom one can't (`aboveBottom`).
+ * Nothing where it doesn't.
  */
-function otherWay(
+function wayOf(
   snapshot: MergeSnapshot,
-  choice: Choice,
-  names: Names,
+  asked: Asked,
+  chosen: Method | null,
   aboveBottom: boolean,
-): { kind: PlanKind; method: Method | null } | string | undefined {
-  const asked = choice.asked ?? 'merge';
+): Way | undefined {
+  // A queue's settings choose its method, which GitHub reports as a merge commit whatever was asked.
+  const queues = snapshot.queue.method ?? null;
   switch (asked) {
-    case 'merge':
-      return undefined;
-    case 'autoMerge': {
-      const auto = autoActionOf(snapshot);
-      if (auto.kind === 'notPossible' && auto.reason === 'ready') return undefined;
-      if (auto.kind !== 'on') return autoText(auto, names);
-      // A queue's settings choose its method, which GitHub reports as a merge commit whatever was
-      // asked.
-      if (snapshot.queue.required)
-        return { kind: 'whenReady', method: snapshot.queue.method ?? null };
-      return { kind: 'autoMerge', method: chosenMethod(snapshot, choice) };
+    case 'merge': {
+      const action = mergeAction(snapshot);
+      if (action.kind === 'enqueue') return { kind: 'enqueue', method: action.method ?? null };
+      if (action.kind !== 'merge') return undefined;
+      const allowed = chosen !== null && action.methods.includes(chosen);
+      return { kind: 'merge', method: allowed ? chosen : action.method };
     }
-    case 'override': {
-      const override = overrideActionOf(snapshot, aboveBottom);
-      if (override.kind === 'notPossible') return overrideText(override, names);
-      return { kind: 'override', method: chosenMethod(snapshot, choice) };
-    }
+    case 'autoMerge':
+      if (autoActionOf(snapshot).kind !== 'on') return undefined;
+      return snapshot.queue.required
+        ? { kind: 'whenReady', method: queues }
+        : { kind: 'autoMerge', method: allowedOf(snapshot, chosen) };
+    case 'override':
+      if (overrideActionOf(snapshot, aboveBottom).kind !== 'override') return undefined;
+      return { kind: 'override', method: allowedOf(snapshot, chosen) };
     default:
       asked satisfies never;
       throw new Error(`a way to merge Lo doesn’t know: ${String(asked)}`);
   }
+}
+
+/** The method `plan` goes with as the reader chose: a queue's settings choose its own. */
+function methodOf({ kind, method }: MergePlan, choice: Choice): Method | null {
+  return kind === 'enqueue' || kind === 'whenReady' ? method : (choice.method ?? method);
 }
 
 /** What `promise` gives, unless `signal` gives up first: then its reason, at once. */

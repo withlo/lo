@@ -144,12 +144,14 @@ export type Action = z.output<typeof action>;
 
 /**
  * What `a` in the merge panel does now: turn auto-merge on, so GitHub merges the pull request, or
- * adds it to the merge queue, once only waits stand in its way; turn it off, at once; or neither,
- * for `reason`.
+ * adds it to the merge queue, once only waits stand in its way; turn it off; or neither, for
+ * `reason`, or for `why`, where the pull request sits, as a stack's layer that would take others
+ * with it.
  */
 export const autoAction = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('on') }),
   z.strictObject({ kind: z.literal('off') }),
+  z.strictObject({ kind: z.literal('where'), why: words }),
   z.strictObject({
     kind: z.literal('notPossible'),
     reason: z.enum([
@@ -167,9 +169,13 @@ export const autoAction = z.discriminatedUnion('kind', [
 ]);
 export type AutoAction = z.output<typeof autoAction>;
 
-/** Whether `⌥⏎` in the merge panel merges past the base branch's rules now, or why not. */
+/**
+ * Whether the merge panel merges past the base branch's rules now, or why not: for `reason`, or for
+ * `why`, where the pull request sits.
+ */
 export const overrideAction = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('override') }),
+  z.strictObject({ kind: z.literal('where'), why: words }),
   z.strictObject({
     kind: z.literal('notPossible'),
     reason: z.enum([
@@ -229,6 +235,161 @@ export const placement = z.discriminatedUnion('kind', [
 export type Placement = z.output<typeof placement>;
 
 /**
+ * What names a merge's plan, which main keeps for the reader to confirm: the window confirms it by
+ * this, and never sends the merge itself.
+ */
+export const planKey = z.string().regex(/^[0-9a-f-]{36}$/);
+
+/**
+ * A merge straight into the base branch, or an entry into its merge queue; auto-merge turned on,
+ * so GitHub merges it, or on a branch with a merge queue adds it to the queue (`whenReady`), once
+ * what it waits on clears; or a merge past the base branch's rules (`override`).
+ */
+export const planKind = z.enum(['merge', 'enqueue', 'autoMerge', 'whenReady', 'override']);
+export type PlanKind = z.output<typeof planKind>;
+
+/** What the merge panel may offer: a merge, or an entry into the queue; auto-merge; or a bypass. */
+export type Asked = 'merge' | 'autoMerge' | 'override';
+
+/** A merge write: as a plan has it, or auto-merge turned off, which asks nothing first. */
+export const writeKind = z.enum([
+  'merge',
+  'enqueue',
+  'autoMerge',
+  'whenReady',
+  'override',
+  'autoMergeOff',
+]);
+export type WriteKind = z.output<typeof writeKind>;
+
+/**
+ * What the panel names of auto-merge, or of a merge past the rules, beyond the plan itself, as Lo
+ * last read it: what's in the way, the rules Lo can't check and whether it may not see every rule,
+ * what a push before it merges does to the approvals, and the base branch's merge queue. Nothing
+ * goes when any of it changed by the press.
+ */
+export const named = z.strictObject({
+  blockers: z.array(blocker),
+  unchecked: z.array(unchecked),
+  partial: z.boolean(),
+  afterPush,
+  queue: z.strictObject({ required: z.boolean(), method: method.nullable() }),
+});
+export type Named = z.output<typeof named>;
+
+/**
+ * A layer of a GitHub stack that merges with the pull request: its title as GitHub has it, and its
+ * head as GitHub's Stacks API last gave it, which GitHub merges only while it's still the layer's
+ * head. `review` and `checks` are its review decision and how its checks
+ * stand together, as the stack's layers were last read: `null` before they were, or when it has
+ * none.
+ */
+export const stackLayer = z.strictObject({
+  number,
+  title: text,
+  head: oid,
+  review: z.enum(['approved', 'changesRequested', 'reviewRequired']).nullable(),
+  checks: z.enum(['passing', 'running', 'failing']).nullable(),
+});
+export type StackLayer = z.output<typeof stackLayer>;
+
+/** A change to pull request `pr`'s base branch, from `from` to `to`. */
+export const baseMove = z.strictObject({ pr: number, from: text, to: text });
+export type BaseMove = z.output<typeof baseMove>;
+
+/**
+ * What a merge takes with it, beyond its pull request:
+ *
+ * - `stack`: the open layers of GitHub stack `stack` below it, bottom first, which merge with it;
+ *   `above` are its open layers above, which stay open and move onto the base;
+ * - `chain`: a chain that can't be a GitHub stack, merged a layer at a time from its bottom one:
+ *   `before` moves that onto the root first, when it isn't there; once it has merged, `after` move
+ *   the layers on it onto the root. `needsRebase` are the layers on it, which carry its commits
+ *   and take their turns while the merge holds them, whatever its method; whether they then need a
+ *   rebase is the method's to say: after a squash or a rebase, which leave its commits out of the
+ *   root, they do, and maybe after a merge queue's merge whose method Lo can't read, but not after
+ *   a merge commit.
+ */
+export const together = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('stack'),
+    stack: number,
+    below: z.array(stackLayer).min(1),
+    above: z.array(number),
+  }),
+  z.strictObject({
+    kind: z.literal('chain'),
+    before: baseMove.nullable(),
+    after: z.array(baseMove),
+    needsRebase: z.array(number),
+  }),
+]);
+export type Together = z.output<typeof together>;
+
+/**
+ * What a merge will do, as the reader confirms it before anything is sent:
+ *
+ * - `key`: what names it, which the window confirms; `id`: the view it was asked for from;
+ * - `owner`, `repo`, `number`: the pull request; `login`: the account it merges as;
+ * - `kind`: straight in with `method`, or into `base`'s merge queue, whose settings choose the
+ *   method: `method` when the account may read them, else `null`; or auto-merge on, either way,
+ *   with `method` as that goes; or straight in with `method`, past `base`'s rules;
+ * - `head`: the head on screen, which GitHub merges only while it's the pull request's head;
+ * - `title`, `message`: a squash commit's title and message as the reader typed them, empty for
+ *   GitHub's own, which go with auto-merge too;
+ * - `named`: what the panel names of auto-merge and of a merge past the rules; nothing for a merge
+ *   or a queue entry;
+ * - `together`: the layers of a GitHub stack it merges with, or a chain's base branches it moves;
+ *   nothing for auto-merge or a merge past the rules, which take nothing with them.
+ */
+export const plan = z.strictObject({
+  key: planKey,
+  id: tabId,
+  owner: text,
+  repo: text,
+  number,
+  login: text,
+  kind: planKind,
+  method: method.nullable(),
+  base: text,
+  head: oid,
+  title: z.string().max(1024),
+  message: z.string().max(65_536),
+  named: named.nullable(),
+  together: together.nullable(),
+});
+export type MergePlan = z.output<typeof plan>;
+
+/**
+ * A plan main made as it read the merge status, which the panel shows and a press confirms by its
+ * `key`: everything it names, with the method Lo picks first, for which the reader may choose
+ * another, and none of what they type.
+ */
+export const offer = plan.pick({
+  key: true,
+  login: true,
+  kind: true,
+  method: true,
+  base: true,
+  head: true,
+  named: true,
+  together: true,
+});
+export type Offer = z.output<typeof offer>;
+
+/**
+ * What the merge panel offers now, each a plan to confirm, or none where Lo doesn't do it, as
+ * `action`, `auto` and `override` say, or hasn't worked out yet what it takes: a merge, or an entry
+ * into the merge queue; auto-merge on; and a merge past the rules.
+ */
+export const offers = z.strictObject({
+  merge: offer.nullable(),
+  autoMerge: offer.nullable(),
+  override: offer.nullable(),
+});
+export type Offers = z.output<typeof offers>;
+
+/**
  * Where a pull request's merge stands, from what GitHub said at `readAt`.
  *
  * - `verdict`: merged, closed, queued (at `position` when GitHub says), ready, `waiting` on what
@@ -255,9 +416,11 @@ export type Placement = z.output<typeof placement>;
  *   when GitHub gives no answer, the account is signed out, or the rate limit holds every read;
  *   else, in `stale`, why the last read failed.
  * - `off`: why Lo merges nothing now, whatever GitHub says of the pull request, if it doesn't.
- * - `auto`, `override`: what `a` and `⌥⏎` do now, as `action` is what `⌘⏎` does; `afterPush`, what
- *   a push before it merges does to the approvals, which turning auto-merge on warns of.
+ * - `auto`, `override`: whether auto-merge, and a merge past the rules, go now, as `action` says of
+ *   the merge; `afterPush`, what a push before it merges does to the approvals, which auto-merge's
+ *   offer warns of.
  * - `place`: where it sits, which decides what merges with it, or none until Lo has worked it out.
+ * - `offers`: what the panel offers now, each to confirm by its key.
  */
 export const mergeState = z.strictObject({
   verdict: z.enum(['merged', 'closed', 'queued', 'ready', 'waiting', 'blocked']),
@@ -287,6 +450,7 @@ export const mergeState = z.strictObject({
   stall: cause.nullable(),
   off: off.nullable(),
   place: placement.nullable(),
+  offers,
 });
 export type MergeState = z.output<typeof mergeState>;
 
@@ -416,152 +580,6 @@ export type Ahead =
     };
 
 /**
- * What names a merge's plan, which main keeps for the reader to confirm: the window confirms it by
- * this, and never sends the merge itself.
- */
-export const planKey = z.string().regex(/^[0-9a-f-]{36}$/);
-
-/**
- * A merge straight into the base branch, or an entry into its merge queue; auto-merge turned on,
- * so GitHub merges it, or on a branch with a merge queue adds it to the queue (`whenReady`), once
- * what it waits on clears; or a merge past the base branch's rules (`override`).
- */
-export const planKind = z.enum(['merge', 'enqueue', 'autoMerge', 'whenReady', 'override']);
-export type PlanKind = z.output<typeof planKind>;
-
-/** What the reader asked of the panel: `⌘⏎` merges, `a` turns auto-merge on, `⌥⏎` overrides. */
-export const asked = z.enum(['merge', 'autoMerge', 'override']);
-export type Asked = z.output<typeof asked>;
-
-/** A merge write: as a plan has it, or auto-merge turned off, which asks nothing first. */
-export const writeKind = z.enum([
-  'merge',
-  'enqueue',
-  'autoMerge',
-  'whenReady',
-  'override',
-  'autoMergeOff',
-]);
-export type WriteKind = z.output<typeof writeKind>;
-
-/**
- * What the confirmation of auto-merge, or of a merge past the rules, names beyond the plan itself,
- * as Lo read it when it planned: what's in the way, the rules Lo can't check and whether it may not
- * see every rule, what a push before it merges does to the approvals, and the base branch's merge
- * queue. The press asks again when any of it changed.
- */
-export const named = z.strictObject({
-  blockers: z.array(blocker),
-  unchecked: z.array(unchecked),
-  partial: z.boolean(),
-  afterPush,
-  queue: z.strictObject({ required: z.boolean(), method: method.nullable() }),
-});
-export type Named = z.output<typeof named>;
-
-/**
- * A layer of a GitHub stack that merges with the pull request: its title as GitHub has it, and its
- * head as GitHub's Stacks API gave it as the confirmation opened, which GitHub merges only while
- * it's still the layer's head. `review` and `checks` are its review decision and how its checks
- * stand together, as the stack's layers were last read: `null` before they were, or when it has
- * none.
- */
-export const stackLayer = z.strictObject({
-  number,
-  title: text,
-  head: oid,
-  review: z.enum(['approved', 'changesRequested', 'reviewRequired']).nullable(),
-  checks: z.enum(['passing', 'running', 'failing']).nullable(),
-});
-export type StackLayer = z.output<typeof stackLayer>;
-
-/** A change to pull request `pr`'s base branch, from `from` to `to`. */
-export const baseMove = z.strictObject({ pr: number, from: text, to: text });
-export type BaseMove = z.output<typeof baseMove>;
-
-/**
- * What a merge takes with it, beyond its pull request:
- *
- * - `stack`: the open layers of GitHub stack `stack` below it, bottom first, which merge with it;
- *   `above` are its open layers above, which stay open and move onto the base;
- * - `chain`: a chain that can't be a GitHub stack, merged a layer at a time from its bottom one:
- *   `before` moves that onto the root first, when it isn't there; once it has merged, `after` move
- *   the layers on it onto the root. `needsRebase` are the layers on it, which carry its commits
- *   and take their turns while the merge holds them, whatever its method; whether they then need a
- *   rebase is the method's to say: after a squash or a rebase, which leave its commits out of the
- *   root, they do, and maybe after a merge queue's merge whose method Lo can't read, but not after
- *   a merge commit.
- */
-export const together = z.discriminatedUnion('kind', [
-  z.strictObject({
-    kind: z.literal('stack'),
-    stack: number,
-    below: z.array(stackLayer).min(1),
-    above: z.array(number),
-  }),
-  z.strictObject({
-    kind: z.literal('chain'),
-    before: baseMove.nullable(),
-    after: z.array(baseMove),
-    needsRebase: z.array(number),
-  }),
-]);
-export type Together = z.output<typeof together>;
-
-/**
- * What a merge will do, for the reader to confirm before anything is sent:
- *
- * - `key`: what names it, which the window confirms; `id`: the view it was asked for from;
- * - `owner`, `repo`, `number`: the pull request; `login`: the account it merges as;
- * - `kind`: straight in with `method`, or into `base`'s merge queue, whose settings choose the
- *   method: `method` when the account may read them, else `null`; or auto-merge on, either way,
- *   with `method` as that goes; or straight in with `method`, past `base`'s rules;
- * - `head`: the head on screen, which GitHub merges only while it's the pull request's head;
- * - `title`, `message`: a squash commit's title and message as the reader typed them, empty for
- *   GitHub's own, which `squashTitle` is, when Lo read it. Auto-merge keeps them only for the merge
- *   Lo may offer in its place: GitHub's own go with auto-merge;
- * - `named`: what its confirmation names, for auto-merge and a merge past the rules; nothing for
- *   a merge or a queue entry;
- * - `together`: the layers of a GitHub stack it merges with, or a chain's base branches it moves;
- *   nothing for auto-merge or a merge past the rules, which take nothing with them.
- */
-export const plan = z.strictObject({
-  key: planKey,
-  id: tabId,
-  owner: text,
-  repo: text,
-  number,
-  login: text,
-  kind: planKind,
-  method: method.nullable(),
-  base: text,
-  head: oid,
-  title: z.string().max(1024),
-  message: z.string().max(65_536),
-  named: named.nullable(),
-  together: together.nullable(),
-});
-export type MergePlan = z.output<typeof plan>;
-
-/**
- * A plan to confirm, or why there's none, in Lo's words, or as `cause`, why GitHub gives no answer,
- * which the window words in place of an empty `why`. `again` when Lo is still finding out what the
- * merge takes, as while it looks up a stack's branches: asking again soon may plan it.
- */
-export const planned = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('plan'), plan }),
-  z.strictObject({
-    kind: z.literal('refused'),
-    why: words,
-    again: z.boolean(),
-    /** What GitHub, or the error, said, for Details. */
-    details: words.optional(),
-    cause: cause.optional(),
-  }),
-]);
-export type Planned = z.output<typeof planned>;
-
-/**
  * Why a merge didn't go, or won't, as GitHub or Lo said:
  *
  * - `kind`: the core's name for GitHub's refusal, such as `headMoved`, `rules` or `paused`, or
@@ -573,9 +591,7 @@ export type Planned = z.output<typeof planned>;
  * - `details`: GitHub's own text, or the error's, as it came, which only Details shows;
  * - `until`: when GitHub allows writes again, for `paused`;
  * - `newer`: for a newer push than the one on screen, `from` the head on screen, `to` the newer
- *   one when Lo knows it, which "See r5 → r6" compares;
- * - `offer`: what Lo planned in its place, for the reader to confirm, as the merge when GitHub
- *   won't turn auto-merge on because nothing blocks it now (`canMergeNow`).
+ *   one when Lo knows it, which "Show r6" compares.
  */
 export const refusal = z.strictObject({
   kind: z.string().max(64),
@@ -585,19 +601,18 @@ export const refusal = z.strictObject({
   details: words.optional(),
   until: time.nullable(),
   newer: z.strictObject({ from: oid, to: oid.nullable() }).nullable(),
-  offer: plan.optional(),
 });
 export type Refusal = z.output<typeof refusal>;
 
-/** What the reader's confirmation came to: sent, or a new plan to confirm, or refused. */
+/** What the reader's press came to: sent, or something changed, or refused. */
 export const confirmed = z.discriminatedUnion('kind', [
   /** It went to GitHub, and `jobs` says how it goes. */
   z.strictObject({ kind: z.literal('sent') }),
   /**
-   * Something the confirmation named changed since it was shown, as `why` says: the new plan, under
-   * a key of its own, is for the reader to confirm.
+   * Something the panel named had changed as it was pressed, as `why` says, so nothing went: the
+   * status says how it stands now, and offers it anew.
    */
-  z.strictObject({ kind: z.literal('again'), plan, why: words }),
+  z.strictObject({ kind: z.literal('again'), why: words }),
   z.strictObject({ kind: z.literal('refused'), refusal }),
 ]);
 export type Confirmed = z.output<typeof confirmed>;
@@ -933,29 +948,20 @@ export const contract = defineContract('merge', {
     /** Forgets why view `id`'s pull request left its merge queue, once the reader dismisses it. */
     forgetLeft: { input: z.strictObject({ id: tabId }), reply: reply<void>() },
     /**
-     * Plans the merge the panel of view `id` offers now, from what GitHub said last, with `method`
-     * when the repository allows it, and a squash's `title` and `message` as the reader typed them,
-     * empty for GitHub's own: as `asked`, straight in or into the queue (`merge`, as without it),
-     * by auto-merge, or past the rules. Keeps it for the reader to confirm, in place of the view's
-     * last plan, or says why there's none.
+     * Sends the merge the offer named `key` is, once, with the reader's `method`, where they may
+     * choose one, and a squash's `title` and `message` as they typed them, empty for GitHub's own.
+     * It goes only if all the offer names still holds, from what Lo has read, and waits for no
+     * read; else nothing is sent. A merge past the rules goes only with `typed`, the pull request's
+     * number as the reader typed it.
      */
-    plan: {
+    confirm: {
       input: z.strictObject({
-        id: tabId,
+        key: planKey,
         method: method.nullable(),
         title: z.string().max(1024),
         message: z.string().max(65_536),
-        asked: asked.optional(),
+        typed: z.string().max(64).optional(),
       }),
-      reply: reply<Planned>(),
-    },
-    /**
-     * Sends the merge the plan named `key` holds, once, if it can still go as the plan says: else
-     * asks again with a new plan, when something it named changed, or refuses. A merge past the
-     * rules goes only with `typed`, the pull request's number as the reader typed it.
-     */
-    confirm: {
-      input: z.strictObject({ key: planKey, typed: z.string().max(64).optional() }),
       reply: reply<Confirmed>(),
     },
     /**
@@ -967,7 +973,7 @@ export const contract = defineContract('merge', {
       input: z.strictObject({ id: tabId, as: account }),
       reply: reply<Exclude<Confirmed, { kind: 'again' }>>(),
     },
-    /** Forgets the plan named `key`, unless it was confirmed. */
+    /** Forgets approve and ship's plan named `key`, unless it was confirmed. */
     cancel: { input: byKey, reply: reply<void>() },
     /** Every merge Lo sent that it still follows or hasn't been told to forget, as `jobs` has them. */
     sent: { input: z.strictObject({}), reply: reply<JobView[]>() },
