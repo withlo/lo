@@ -3062,8 +3062,9 @@ export class Poller {
         const around = new Set(ask.seeds.map(seedKey));
         const short = new Set(ask.seeds.filter(({ number }) => left.includes(number)).map(seedKey));
         const front = ask.seeds.find(({ number }) => number === ask.front);
-        const behind = front && isBehind(found.list, front) ? seedKey(front) : undefined;
-        return { kind: 'repo', ...found, tried: ask.readRules, around, short, behind, written };
+        const lagging = front && isBehind(found.list, front) ? seedKey(front) : undefined;
+        const tried = ask.readRules;
+        return { kind: 'repo', ...found, tried, around, short, behind: lagging, written };
       }
       case 'read': {
         const { name, stamp: stamped, generation, written, run, known } = job.read;
