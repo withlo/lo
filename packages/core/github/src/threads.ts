@@ -158,6 +158,12 @@ function withComments(
 /**
  * How many threads a page holds where several are asked for at once. GitHub takes about 40 ms over
  * each thread, so a hundred take it 4 seconds, and three such pages, one after another, 10.
+ *
+ * Several can be, since GitHub lists threads by when they were made, and a cursor holds that time and
+ * the thread's ID, not its place in the list, as it did for all 225 of kubernetes#125488's on
+ * 2026-12-28. So one made or deleted between two pages moves no other from one into the other, but
+ * for the threads of a review someone else sends just then: those are from when they were drafted,
+ * and may push one out of the page before. The check counts them, and the list is read again.
  */
 const THREADS_AT_ONCE = 50;
 
