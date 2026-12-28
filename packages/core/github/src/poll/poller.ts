@@ -157,6 +157,8 @@ export type PollEvent =
    * request that's gone or an organization's single sign-on. It's tried again at its next interval.
    */
   | { kind: 'failed'; target: Target; error: GithubErrorDetail }
+  /** A poll that failed, as `failed` said, went well since. */
+  | { kind: 'recovered'; target: Target }
   /**
    * A read {@link Poller.readCached} keeps for a pull request changed, or was read for the first
    * time, or came from the cache: {@link Poller.cachedRead} has it.
@@ -402,6 +404,11 @@ const HOUR = 60 * 60_000;
  * for what someone may have done on github.com meanwhile: a minute.
  */
 const ELSEWHERE_FOR = 60_000;
+/**
+ * How long after a push the details are read once more: GitHub says nowhere when it's done going over
+ * the files' viewed marks, so those it gave with the push may be from before it.
+ */
+const MARKS_SETTLE_AFTER = 20_000;
 /** How long a repository's rulesets are kept before they're read again. */
 const TRUNK_RULES_MAX_AGE = 30 * 60_000;
 /**
@@ -589,6 +596,11 @@ interface PullState {
   glancedAt?: number | undefined;
   /** The check that says the details changed, until they're fetched. */
   detailsDue?: PullRequestCheck | undefined;
+  /**
+   * When the details first had a push to its head or its base, by the monotonic clock, until they've
+   * been read {@link MARKS_SETTLE_AFTER} later.
+   */
+  pushedAt?: number | undefined;
   /**
    * The newest head an answer gave, and when Lo first heard of it, by the monotonic clock. An answer
    * asked for before then that gives another says how things were before it ({@link isBefore}).
@@ -936,8 +948,11 @@ export class Poller {
   #looping = true;
   /** The polls under way, or waiting for their first request's place, by {@link keyOf}. */
   readonly #running = new Map<string, Run>();
-  /** The error each target's polls keep failing with, so it's logged once. */
-  readonly #failures = new Map<string, string>();
+  /**
+   * The error each target's polls keep failing with, so it's logged once, and whether it's a pull
+   * request's details that do, rather than its poll.
+   */
+  readonly #failures = new Map<string, { readonly message: string; readonly details: boolean }>();
   #signedOut = false;
   #status: PollStatus = { rateLimit: { kind: 'normal' }, offline: undefined, signedOut: false };
   /** The writes sent or waiting in the account's queue, each done when it and what follows it here have finished. */
@@ -2828,7 +2843,9 @@ export class Poller {
       interval(tier, this.#presence, this.#status.rateLimit, this.#config);
     const [glance, poll] = [every('glance'), every('open')];
     if (lastPolled === undefined || glance === undefined || poll === undefined) return undefined;
-    if (opening || schedule.isForced() || this.#failures.has(pull.key)) return undefined;
+    if (opening || schedule.isForced() || this.#failures.get(pull.key)?.details === false) {
+      return undefined;
+    }
     if (this.#running.has(keyOf({ kind: 'open', pull, written }))) return undefined;
     const at = Math.max(lastPolled, glancedAt ?? lastPolled) + glance;
     return Math.max(at, now) < lastPolled + poll ? at : undefined;
@@ -3311,10 +3328,14 @@ export class Poller {
     if (result.ok) {
       // One sent before GitHub asked Lo to hold off says nothing about the requests after that.
       if (this.#status.rateLimit.kind !== 'paused') this.#secondary.attempts = 0;
-      // A glance says nothing of the rest of a poll, which may go on failing.
-      if (job.kind !== 'glance') this.#failures.delete(target.key);
       schedule?.polled(now, ticket);
       writes = this.#apply(result.value, target, wall, sent);
+      // A glance or a read says nothing of the rest, which may go on failing.
+      const details = job.kind === 'details';
+      if ((details || !apart) && this.#failures.get(target.key)?.details === details) {
+        this.#failures.delete(target.key);
+        this.#emit({ kind: 'recovered', target });
+      }
     } else {
       const detail = detailOf(result.error);
       const unreachable = detail.kind === 'network' || detail.kind === 'tokenUnavailable';
@@ -3343,10 +3364,10 @@ export class Poller {
         // Logged once while it keeps failing the same way. A glance that fails says nothing: the
         // poll due soon after fails as it did, and says so.
         const message = new GithubError(detail).message;
-        if (this.#failures.get(target.key) !== message) {
+        if (this.#failures.get(target.key)?.message !== message) {
           this.#log(`polling ${target.toString()}: ${message}`);
-          this.#failures.set(target.key, message);
         }
+        this.#failures.set(target.key, { message, details: job.kind === 'details' });
         schedule?.polled(now, ticket);
         this.#emit({ kind: 'failed', target, error: detail });
       }
@@ -3514,11 +3535,13 @@ export class Poller {
         const outdated = areDetailsOutdated(state, check);
         for (const read of state.stale) read.passed = true;
         see(target, [summary?.head.sha, changedCheck?.headRefOid]);
-        // On screen, and unless the rate limit is very low, details older than `detailsMaxAge` are
-        // fetched again whatever the check says.
+        // On screen, and unless the rate limit is very low, details older than `detailsMaxAge`, or
+        // from right after a push, are fetched again whatever the check says.
         const old =
           state.check === undefined ||
-          (this.#refreshesDetails() && wall - state.check.fetchedAt >= this.#config.detailsMaxAge);
+          (this.#refreshesDetails() &&
+            (wall - state.check.fetchedAt >= this.#config.detailsMaxAge ||
+              sent.at >= (state.pushedAt ?? Infinity) + MARKS_SETTLE_AFTER));
         if (state.details && !outdated && !old) {
           // Nothing they say changed: the details are current as of then.
           state.details.fetchedAt = Math.max(state.details.fetchedAt, sent.wall);
@@ -3553,7 +3576,14 @@ export class Poller {
           return writes;
         }
         this.#know(state, said);
-        const changed = !state.details || !sameJson(state.details.value, details);
+        const had = state.details?.value;
+        const changed = !had || !sameJson(had, details);
+        const { headRefOid: head, baseRefOid: base } = details;
+        if (had && (had.headRefOid !== head || had.baseRefOid !== base)) {
+          state.pushedAt = this.#config.monotonic();
+        } else if (sent.at >= (state.pushedAt ?? Infinity) + MARKS_SETTLE_AFTER) {
+          state.pushedAt = undefined;
+        }
         state.details = { value: details, fetchedAt: sent.wall };
         state.check = { value: check, fetchedAt: wall };
         // Together, so a restart never pairs old details with a newer check.

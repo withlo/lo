@@ -311,10 +311,11 @@ and the whole-file view.
   is dropped, and the next check asks the same. What moves nothing GitHub says of the PR, as an
   edited line comment does, waits for the next check. A file marked viewed on github.com moves
   nothing at all, so the details are read again as Lo comes back in front after a minute or more
-  away, and every 5 minutes. A PR in another tab is asked about every 30 seconds. A repo's stacks
-  are checked every 2 minutes while one of its PRs is on screen and for 10 minutes after, and
-  otherwise once one is shown again. Everything slows to every 5 minutes while Lo is off screen:
-  minimized, hidden or behind a locked screen.
+  away, and every 5 minutes. Nor does GitHub say when it has gone over your marks for a push, so
+  they're read once more about 20 seconds after one. A PR in another tab is asked about every 30
+  seconds. A repo's stacks are checked every 2 minutes while one of its PRs is on screen and for 10
+  minutes after, and otherwise once one is shown again. Everything slows to every 5 minutes while Lo
+  is off screen: minimized, hidden or behind a locked screen.
 - **Rate limit.** Lo tracks how much of the limit is left, slows polling when it runs low and tells
   you when it does.
 - **Refresh.** `⌘R`, or `F5`, reads the tab on screen again at once, whatever the interval: a PR's

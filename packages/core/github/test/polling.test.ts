@@ -162,7 +162,6 @@ test('details are fetched again only when what they say changed', async () => {
 
 /** What someone else does to #1, and whether its details are out of date with it. */
 const CHANGES: readonly { what: string; now: Partial<PullThere>; read: boolean }[] = [
-  { what: 'a push', now: { head: 'two' }, read: true },
   { what: 'a new title', now: { title: 'Another' }, read: true },
   { what: 'another base', now: { base: 'release' }, read: true },
   { what: 'being made a draft', now: { draft: true }, read: true },
@@ -185,6 +184,27 @@ test.for(CHANGES)('the details are read again once with $what: $read', async ({ 
   const details = t.requests().filter(([, what]) => what === 'PullRequest');
   expect(details).toEqual(read ? [[20, 'PullRequest']] : []);
   expect(t.events()).toContain(now.title === undefined ? 'check #1' : `summary #1: ${now.title}`);
+});
+
+test('the details are read with a push, and once more for marks GitHub goes over after it', async () => {
+  const pull: PullThere = { head: 'one', title: 'Title', mark: 'VIEWED' };
+  const t = await Polling.start('marks_settle', recorded(), { there: living(recorded(), pull) });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(5);
+  t.requests();
+  const mark = () => {
+    const details = t.poller.pullRequest(pr(1))?.details;
+    return [details?.headRefOid, details?.files?.nodes?.[0]?.viewerViewedState];
+  };
+  pull.head = 'two';
+  await t.runUntil(25);
+  // The file it changed still has the mark from before it.
+  expect(mark()).toEqual(['two', 'VIEWED']);
+  pull.mark = 'DISMISSED';
+  await t.runUntil(125);
+  expect(mark()).toEqual(['two', 'DISMISSED']);
+  const asked = t.requests().filter(([, what]) => what === 'PullRequest');
+  expect(asked.map(([secs]) => secs)).toEqual([20, 40]);
 });
 
 test('the details are read again as Lo comes back in front after a minute, for marks made on github.com', async () => {
@@ -676,6 +696,24 @@ test('a failed poll is reported and tried again at its interval', async () => {
   const failed = t.events().filter((event) => event.startsWith('failed'));
   expect(failed).toHaveLength(2);
   expect(t.status()).toEqual(QUIET);
+});
+
+test('the first poll that goes well after one that failed says so, once', async () => {
+  const r = recorded();
+  const refused = answer(at(r, 0), 403, [], '{"message":"Resource not accessible"}');
+  let blocked = false;
+  const t = await Polling.start('recovered', r, {
+    there: (what) => (blocked && what.startsWith('GET /pulls/1') ? refused : undefined),
+  });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(5);
+  t.events();
+  blocked = true;
+  await t.runUntil(45);
+  // Nothing changed meanwhile, so nothing else says that it can be read again.
+  blocked = false;
+  await t.runUntil(90);
+  expect(t.events().map((event) => event.split(' ')[0])).toEqual(['failed', 'failed', 'recovered']);
 });
 
 test('a poll that fails after its pr is unwatched isnt reported', async () => {

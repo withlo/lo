@@ -405,6 +405,8 @@ export function describeEvent(event: PollEvent): string {
       return `rulesets of ${event.repo.toString()}`;
     case 'failed':
       return `failed ${event.target.toString()}: ${new GithubError(event.error).message}`;
+    case 'recovered':
+      return `recovered ${event.target.toString()}`;
     case 'read':
       return `read ${event.name} #${event.pull.number}`;
     case 'confirmed':
@@ -585,6 +587,8 @@ export interface PullThere {
   comments?: number;
   /** What its checks come to. */
   checks?: string;
+  /** The account's viewed mark on its file, as its details have it. */
+  mark?: string;
 }
 
 /** GitHub's answers about PR #1 as `pull` has it when each is asked. */
@@ -609,6 +613,9 @@ export function living(r: readonly Interaction[], pull: PullThere): There {
       if (pull.merged) found['state'] = 'MERGED';
       if (what === 'PullRequest') {
         found['title'] = pull.title;
+        if (pull.mark !== undefined) {
+          object(found['files'], 'nodes', 0)['viewerViewedState'] = pull.mark;
+        }
         return;
       }
       if (pull.files !== undefined) found['changedFiles'] = pull.files;
