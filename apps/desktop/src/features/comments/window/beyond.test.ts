@@ -24,6 +24,9 @@ const VIEW = 'view-beyond';
 /** The diff on screen: its head, the threads it shows, what's coming, and what was asked of it. */
 const screen = vi.hoisted(() => ({
   at: '',
+  /** The revision it's compared with, or none for the whole diff, and the files it lists. */
+  from: null as string | null,
+  files: [] as string[],
   shows: [] as string[],
   coming: undefined as Compared | undefined,
   compared: [] as unknown[],
@@ -37,7 +40,13 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
 }));
 vi.mock('../../diff/window/shared.ts', async (original) => ({
   ...(await original<typeof DiffShared>()),
-  diffStateOf: () => ({ at: screen.at, comparison: null, compareFrom: null, start: null }),
+  diffStateOf: () => ({
+    at: screen.at,
+    comparison: null,
+    compareFrom: null,
+    start: null,
+    files: screen.files.map((text) => ({ path: { text }, previous: null })),
+  }),
   showThread: (_view: string, id: string, when: string) => {
     screen.asked.push(`${id} ${when}`);
     return true;
@@ -86,7 +95,7 @@ function revisions(): ComparisonView {
     base: { branch: 'main', commit: null },
     markers: { review: null, lastSeen: null },
     shown: screen.at,
-    comparison: null,
+    comparison: screen.from === null ? null : { from: screen.from, to: screen.at },
     pending: null,
     offered: null,
     waitingFor: null,
@@ -149,7 +158,7 @@ function read(): void {
 }
 
 beforeEach(() => {
-  Object.assign(screen, { compared: [], asked: [], said: [] });
+  Object.assign(screen, { from: null, files: ['src/a.ts'], compared: [], asked: [], said: [] });
   strayed(VIEW, 'jump');
   drawn(HEAD, ['one', 'two'], 'two');
 });
@@ -331,6 +340,22 @@ test('one the reader moved away from before its revision was drawn is the next, 
   // Asked for where it is, it isn't asked for again, though the diff couldn't show it.
   threadsSpent(VIEW, false, 0);
   expect(screen.asked.at(-1)).toBe('two drawn');
+});
+
+test('one whose file the comparison on screen leaves out shows in the whole diff', () => {
+  list({ ...row('file', 0), subject: 'FILE' as const, line: null, originalLine: null });
+  Object.assign(screen, { from: SECOND, files: ['src/b.ts'] });
+  drawn(HEAD, [], undefined);
+  threadsSpent(VIEW, true, 0);
+  expect(screen.asked).toEqual(['file drawn']);
+  expect(screen.compared).toEqual([{ from: null, to: HEAD }]);
+  // The whole diff leaves it out too, as where a later commit took the file's changes back.
+  strayed(VIEW, 'jump');
+  screen.from = null;
+  drawn(HEAD, [], undefined);
+  threadsSpent(VIEW, true, 0);
+  expect(screen.said).toEqual(['1 more unresolved thread in the panel']);
+  expect(screen.asked).toEqual(['file drawn']);
 });
 
 test('says how many threads the panel lists that it can’t get to, rather than that there are none', () => {

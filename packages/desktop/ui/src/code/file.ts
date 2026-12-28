@@ -36,6 +36,7 @@ import type {
   FileEvents,
   FileInit,
   FileView,
+  FileViewport,
   Mark,
   Mode,
   PeekFrame,
@@ -374,6 +375,19 @@ class WholeFile implements FileView {
 
   showLine(line: number): void {
     this.#showAt(this.#docLine(line), 2 * this.#view.defaultLineHeight);
+  }
+
+  viewport(): FileViewport {
+    const view = this.#view;
+    // What a key or `reveal` moved comes on screen as the editor measures.
+    view.lineBlockAtHeight(0);
+    const top = this.dom.getBoundingClientRect().top - view.documentTop;
+    const block = view.lineBlockAtHeight(Math.max(0, top));
+    return { line: view.state.doc.lineAt(block.from).number, offset: top - block.top };
+  }
+
+  scrollTo({ line, offset }: FileViewport): void {
+    this.#showAt(this.#docLine(line), -offset);
   }
 
   /** Scrolls the box, and nothing around it, to put line `number` `down` pixels under its top. */

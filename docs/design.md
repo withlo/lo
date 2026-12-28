@@ -686,9 +686,10 @@ for the latest, where GitHub's own diff starts, so both number the old side's li
 - **Picker.** Compare any two revisions. Two markers show where you left off: "your last review"
   (the commit your latest review was made on) and "last seen here" (the newest revision on screen
   when you last left the PR, saved on this computer only).
-- **Default.** Lo compares the more recent of those two markers with the latest revision. With
-  neither marker, it shows the full diff. If nothing changed since the marker, it shows the full
-  diff with a note: "Nothing new since r4."
+- **Default.** A PR's tab opens on what it compared as Lo quit, unless there's a push since that you
+  haven't seen, or Lo couldn't make that comparison twice in a row. Otherwise Lo compares the more
+  recent of those two markers with the latest revision. With neither marker, it shows the full diff.
+  If nothing changed since the marker, it shows the full diff with a note: "Nothing new since r4."
 - **Tree.** When comparing two revisions, the tree highlights only the files that changed between
   them.
 - **Overview.** The picker marks the revision the overview was written for.
@@ -1738,9 +1739,15 @@ also in a right-click menu where one makes sense.
 
 One window, with a tab per PR. A whole stack lives in one tab. Opening a link to a PR that's already
 open switches to its tab, at that layer. Drag a tab along the strip to move it, or move the tab on
-screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`; the tabs come back in that order after a restart. `⌘⇧T`
-opens the tab closed last again, where it was in the strip and at the layer it showed, or shows that
-layer in the tab whose stack has it, and then the one closed before it.
+screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`. The tabs come back in that order after a restart, each PR
+where you left it, layer by layer: the view on screen; the line at the top of the diff, or of a file
+shown whole, and your cursor's; your place in the overview and on the timeline; the sections you
+folded; and the revisions you compared. An overview you haven't read opens at its top, and a push
+you haven't seen shows what changed since you last looked. A run of layers isn't kept.
+
+`⌘⇧T` opens the tab closed last again, where it was in the strip, at the layer it showed and where
+you were in it, or shows that layer in the tab whose stack has it, and then the one closed before
+it.
 
 - **Header.** The PR's title, number and author, the account you're acting as, whose menu changes
   it, the merge status and the revision picker.
