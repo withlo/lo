@@ -170,6 +170,39 @@ function textOf(path: TreePath): string | undefined {
     : undefined;
 }
 
+/** How soon after `e` marked a file another `e` is part of the same run of presses, in milliseconds. */
+const RUN_ON = 1000;
+
+/** The file `e` last marked in each tab, when, and whether a run of presses ended on it. */
+const presses = tabState<
+  { readonly path: string; readonly at: number; readonly ends: boolean } | undefined
+>(() => undefined);
+
+/** Notes that `e` marked the file at `path` of `tab`'s: the `last`, with none left to mark after it. */
+export function notePress(tab: string, path: TreePath, last: boolean): void {
+  const at = performance.now();
+  const before = presses.get(tab);
+  const ends = last && before !== undefined && at - before.at < RUN_ON;
+  presses.set(tab, { path: path.text, at, ends });
+}
+
+/**
+ * Whether `e` on the changed file at `path` of `tab`'s, or `previous` for a rename, is one press too
+ * many: right after a run of them marked that one, the last.
+ */
+export function tooMany(
+  tab: string,
+  { path, previous }: { readonly path: TreePath; readonly previous: TreePath | null },
+): boolean {
+  const press = presses.get(tab);
+  return (
+    press?.ends === true &&
+    press.path === path.text &&
+    performance.now() - press.at < RUN_ON &&
+    markIn(shownMarks.get(tab), path, previous) === 'viewed'
+  );
+}
+
 /** What `e` did: started marking a file viewed, or clearing its mark, or why it couldn't. */
 export type Toggled =
   | { readonly kind: 'marking' }

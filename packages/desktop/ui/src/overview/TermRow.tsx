@@ -18,6 +18,7 @@ import {
 } from 'react';
 
 import { Button } from '../Button.tsx';
+import { Chevron } from '../Chevron.tsx';
 import { Collapse } from '../Collapse.tsx';
 import { runControl } from '../commands/control.ts';
 import { CommandButton } from '../CommandButton.tsx';
@@ -27,7 +28,6 @@ import { handOffFocus, UNFOCUSABLE } from '../focus.ts';
 import { LinkButton } from '../LinkButton.tsx';
 import { MoreButton } from '../MoreButton.tsx';
 import { reveal } from '../reveal.ts';
-import { Chevron } from './Chevron.tsx';
 import type { TermHint } from './TermCard.tsx';
 import { TermStored, TermTags, type TermMarks } from './TermTags.tsx';
 
