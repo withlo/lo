@@ -270,6 +270,7 @@ function setup(options: Setup = {}) {
   let heldPlaces: (() => void)[] = [];
   /** How many times the open pull requests were asked to be listed again. */
   let listedAgain = 0;
+  let waiting = 0;
   /** The open pull requests as listed, the same until they're listed again. */
   const listed = options.titles && { value: listOf(options.titles), fetchedAt: NOW };
   /** How many times all that's read of #138 was asked to be read again. */
@@ -409,6 +410,13 @@ function setup(options: Setup = {}) {
     listAgain: () => {
       listedAgain += 1;
     },
+    waitOn: () => {
+      waiting += 1;
+      return () => {
+        waiting -= 1;
+      };
+    },
+    waitedOn: () => waiting > 0,
     openPullRequests: () => listed,
     async runConversionStep(_repo, step, _signal, going) {
       if (step.kind !== 'retarget') throw new Error('a chain only moves base branches');
@@ -532,7 +540,7 @@ function setup(options: Setup = {}) {
     forest,
     placing: {
       known: (...asking) => placing.known(...asking),
-      again: (pull) => placing.again(pull),
+      moved: (pull) => placing.moved(pull),
       // Not said while a test holds it, whatever it takes to say.
       of: async (...asking) => {
         await placeHeld();
@@ -642,9 +650,14 @@ function setup(options: Setup = {}) {
     remembered,
     emit,
     /** Where the pull request sits, as its merge panel says it. */
-    place: async () => placementOf((await placing.of(poller, PULL, cached.value)).taking),
+    place: async () => {
+      const { taking, tries } = await placing.of(poller, PULL, cached.value);
+      return placementOf(taking, tries);
+    },
     /** How many times the open pull requests were asked to be listed again. */
     listedAgain: () => listedAgain,
+    /** How many presses wait on what the merge takes, which has that read first. */
+    waiting: () => waiting,
     /** How many times all that's read of #138 was asked to be read again. */
     readAnew: () => readAnew,
     /** How many times the merge facts were read without being kept. */
@@ -1015,8 +1028,7 @@ describe('at the press', () => {
     unread.hold.place();
     // Nothing is said of it until it's known, but that it's being read.
     expect(unread.merging.offers(...unread.read()).merge).toEqual({ kind: 'reading', what: null });
-    const failed = { kind: 'no', why: 'Couldn’t check what it’s stacked on.' };
-    expect((await setup({ forest: undefined }).offers()).merge).toEqual(failed);
+    expect((await setup({ forest: undefined }).offers()).merge).toEqual({ kind: 'unread' });
     const above = setup({
       facts: factsOf({ base: 'merge/5/chain-1' }),
       forest: forestOf('merge/5/chain-1', [
@@ -1113,6 +1125,37 @@ describe('a press while Lo is still reading what it takes', () => {
     expect(kept).toEqual({ kind: 'held', key });
     expect(run.published.every((job) => job.key === key)).toBe(true);
     expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+  });
+
+  it('has what it waits for read first until it goes, is taken back, or stops', async () => {
+    const goes = setup({ forest: sharing('reading') });
+    goes.confirm(await goes.offer());
+    expect(goes.waiting()).toBe(1);
+    goes.set.forest(sharing('read'));
+    goes.set.facts(factsOf());
+    await goes.ended('merged');
+    expect(goes.waiting()).toBe(0);
+
+    const back = reading();
+    await press(back);
+    expect(back.waiting()).toBe(1);
+    back.merging.letGo(back.published[0]!.key);
+    expect(back.waiting()).toBe(0);
+
+    const late = reading({ holdFor: 20 });
+    await press(late);
+    await late.ended('notSent');
+    expect(late.waiting()).toBe(0);
+  });
+
+  it('stops, saying so, where Lo couldn’t check the stack it’s in, and says no more why than that', async () => {
+    const run = setup({ forest: undefined });
+    await press(run);
+    expect((await run.ended('notSent')).state).toEqual({
+      kind: 'notSent',
+      why: 'Couldn’t check the stack.',
+    });
+    expect([run.sent, run.waiting(), run.turns.busy(PULL.repo, [138])]).toEqual([[], 0, []]);
   });
 
   it('goes with its tab off screen, whose reads Lo makes itself', async () => {
@@ -2978,7 +3021,7 @@ describe('auto-merge and a merge past the rules', () => {
         sent: [...grew.sent, ...grew.auto],
       }).toEqual({
         asked,
-        unread: { kind: 'no', why: 'Couldn’t check what it’s stacked on.' },
+        unread: { kind: 'unread' },
         bottom: { kind: 'no', why: 'Layers above #138 would lose their base branch' },
         grew: { kind: 'no', why: 'Layers above #138 would lose their base branch' },
         confirmed: { kind: 'again', why: 'Layers above #138 would lose their base branch' },
@@ -3437,7 +3480,7 @@ describe('a chain’s merge a layer at a time', () => {
         message: 'unable to verify the first certificate',
       }),
     });
-    expect((await run.offers()).merge).toMatchObject({ kind: 'no' });
+    expect((await run.offers()).merge).toEqual({ kind: 'unread' });
   });
 
   it('is made a GitHub stack first, when stacks could make it one, and nothing merges', async () => {

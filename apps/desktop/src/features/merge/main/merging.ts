@@ -92,7 +92,7 @@ import {
   type PollEvent,
   type Poller,
   type ReadKind,
-  type ReadPriority,
+  type ReadPriorityNow,
   type RepoRef,
 } from '@lo/github';
 import {
@@ -142,6 +142,7 @@ import {
   aboveStackBottom,
   aloneOrBottom,
   autoActionOf,
+  couldntRead,
   followsOf,
   isAuto,
   overrideActionOf,
@@ -192,7 +193,7 @@ export interface MergingPoller
   readOnce<T>(
     request: (client: GithubClient) => Promise<T>,
     signal?: AbortSignal,
-    priority?: ReadPriority,
+    priority?: ReadPriorityNow,
   ): Promise<T>;
 }
 
@@ -224,7 +225,7 @@ export interface MergingOptions {
     login: string,
   ) => Pick<Forest, 'trunks' | 'defaultBranch'> | undefined;
   /** Where each pull request sits, and what its merge takes with it, as its status has it. */
-  readonly placing: Pick<Placing, 'known' | 'of' | 'again'>;
+  readonly placing: Pick<Placing, 'known' | 'of' | 'moved'>;
   /** What `login`'s panels offer for `pull` changed, so its status says so again. */
   readonly offered: (pull: PullRef, login: string) => void;
   /** The conversion to a GitHub stack changing `repo`'s base branches, if one is. */
@@ -370,6 +371,8 @@ const GOES_IN = 30_000;
 /** Why a press, or what was left of it, never went, once {@link GOES_IN} was over. */
 const TOO_LONG = 'It took too long.';
 
+/** Why a press doesn't go whose pull request sits where Lo couldn't read, as the panel's title has it. */
+const STACK_UNREAD = 'Couldn’t check the stack.';
 /** Why a press doesn't go that was made before Lo knew this, which the panel says from then on. */
 const COMMITS_UNREAD = 'It may include commits from other open pull requests Lo couldn’t read.';
 
@@ -487,8 +490,9 @@ export interface WatchRead {
 }
 
 /**
- * What a merge takes with it, from where its pull request sits, and what decides it once it goes so; or
- * why it doesn't go from there, which Lo may still be `reading`, as `why` says, if it says anything.
+ * What a merge takes with it, from where its pull request sits, and what decides it once it goes so;
+ * that Lo couldn't read that; or why it doesn't go from there, which Lo may still be `reading`, as
+ * `why` says, if it says anything.
  */
 type Goes =
   | {
@@ -496,6 +500,7 @@ type Goes =
       readonly onto: (facts: MergeFacts) => MergeFacts;
       readonly together: Together | null;
     }
+  | { readonly kind: 'unread' }
   | { readonly kind: 'where'; readonly why: string; readonly reading: boolean };
 
 /** Whether two logins name one account: GitHub's ignore case. */
@@ -795,6 +800,7 @@ function goesAlone(kind: PlanKind): boolean {
 /** Why a press doesn't go that finds no plan, as `found` says. */
 function whyNot(found: Exclude<Found, { kind: 'plan' }>): string {
   if (found.kind === 'no') return found.why;
+  if (found.kind === 'unread') return STACK_UNREAD;
   return found.kind === 'old' ? OUT_OF_DATE : STATUS_CHANGED;
 }
 
@@ -1114,6 +1120,7 @@ export class Merging {
     });
     if (!place) return still(null);
     const goes = goesFrom(kind, view.number, place);
+    if (goes.kind === 'unread') return goes;
     if (goes.kind !== 'goes') {
       return goes.reading
         ? still(goes.why || null)
@@ -1286,9 +1293,11 @@ export class Merging {
       approval: plan.approval && 'waits',
     };
     const given = new AbortController();
+    const waited = poller.waitOn(pull);
     const over = () => {
       clearTimeout(late);
       given.abort();
+      waited();
       held.end = undefined;
       held.unwatch = undefined;
       held.turn?.give();
@@ -2345,7 +2354,7 @@ export class Merging {
   #refusedFor({ poller, pull }: Sent, { refusal }: MergeRefusal): void {
     if (!ELSEWHERE.has(refusal)) return;
     poller.listAgain(pull.repo);
-    this.#options.placing.again(pull);
+    this.#options.placing.moved(pull);
   }
 
   /** Tells who sent `sent` how GitHub answered it, or that the answer is lost. */
@@ -2927,6 +2936,7 @@ function sentNames(plan: Pick<SentPlan, 'number' | 'together'>): number[] {
 /** How pull request `number`'s merge of `kind` goes from `place`, or why it doesn't. */
 function goesFrom(kind: PlanKind, number: number, place: Place): Goes {
   const { where, taking, onto } = place;
+  if (couldntRead(place, goesAlone(kind))) return { kind: 'unread' };
   const reading = stillReading(place, goesAlone(kind));
   if (goesAlone(kind)) {
     const why = aloneOrBottom(where, number, kind === 'override');
@@ -2936,9 +2946,8 @@ function goesFrom(kind: PlanKind, number: number, place: Place): Goes {
   }
   if (taking.kind === 'convert') return { kind: 'where', why: convertFirst(), reading: false };
   if (taking.kind === 'refused') return { kind: 'where', why: taking.why, reading };
-  return typeof onto === 'function'
-    ? { kind: 'goes', onto, together: togetherOf(taking) }
-    : { kind: 'where', why: onto.why, reading: false };
+  if (typeof onto !== 'function') return { kind: 'unread' };
+  return { kind: 'goes', onto, together: togetherOf(taking) };
 }
 
 /**

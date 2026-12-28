@@ -199,7 +199,7 @@ test.describe('with its head moved just before the press', () => {
     await page.keyboard.press('ControlOrMeta+Enter');
     await expect(status(page)).toContainText('Couldn’t merge', { timeout: MERGING });
     await page.keyboard.press('m');
-    await expect(panel(page)).toContainText(`Couldn’t merge #${number}`);
+    await expect(panel(page).getByRole('heading')).toHaveText('Couldn’t merge');
     await expect(panel(page).getByRole('button', { name: /^Show r2/ })).toBeVisible();
 
     // Seen in the panel, it leaves the header, and no banner says it.
