@@ -7,7 +7,7 @@ import { sameLogin } from '@lo/github';
 import { lineRefText, REVIEW_EVENTS, YourReview, type ReviewRefusal } from '@lo/review';
 import { ago, clock } from '@lo/ui';
 
-import type { PendingReviewRow, ThreadRow } from '../../comments/contract.ts';
+import { QUIT, type PendingReviewRow, type ThreadRow } from '../../comments/contract.ts';
 import type { VerdictRead } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import {
@@ -17,7 +17,6 @@ import {
   holdsUnseen,
   IN_A_LAYER,
   LATE,
-  QUIT,
   SIGN_IN,
   SUMMARY_UNSEEN,
   UPLOADING,

@@ -1,0 +1,25 @@
+# Where a pull request's review threads are in ReviewThreads' list, a hundred at once, so several of
+# its pages can be asked for together: each starts after one of these cursors.
+query ReviewThreadCursors($owner: String!, $name: String!, $number: Int!, $after: String) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100, after: $after) {
+        totalCount
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        edges {
+          cursor
+        }
+      }
+    }
+  }
+}

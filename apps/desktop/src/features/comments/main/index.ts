@@ -41,6 +41,7 @@ import { type BodiesSources, keptBodies, readBodies } from './bodies.ts';
 import { CommentableReads } from './commentable.ts';
 import { DraftStore } from './drafts.ts';
 import { Landing } from './landing.ts';
+import { PressedStore } from './pressed.ts';
 import { IMAGE_LIMITS, ImageError } from './images.ts';
 import { Signatures } from './signatures.ts';
 import { summaries } from './summary.ts';
@@ -150,6 +151,13 @@ export default defineFeature(contract, {
           const { owner, name: repo } = pull.repo;
           return { pull: { kind: 'pull', owner, repo, number: pull.number }, as: account, place };
         }),
+    unsaidActs: () => started(writer).unsaidActs(),
+    saidActs({ acts }) {
+      for (const { pull, as, node } of acts) {
+        const { owner, repo, number } = pull;
+        started(writer).saidAct({ login: as, pull: new PullRef(owner, repo, number) }, node);
+      }
+    },
     commentable: ({ id, on, path, previous }) => started(commentable).read(id, on, path, previous),
     numbered: ({ id, place, on }) => started(writer).numbered(id, place, on),
     send: ({ id, as, place, text, how, moves: heard, on, send }, { use }) =>
@@ -167,8 +175,8 @@ export default defineFeature(contract, {
     check({ id, place }) {
       started(writer).check(id, place);
     },
-    checkAct({ id, node }) {
-      started(writer).checkAct(id, node);
+    checkAct({ id, node }, _context, { page }) {
+      started(writer).checkAct(id, node, page);
     },
     attachable: ({ id }) => started(uploads).check(id),
     upload({ id, as, upload, name, bytes }, { use }) {
@@ -186,10 +194,10 @@ export default defineFeature(contract, {
       started(writer).keeping(id, as, place, text, () =>
         use(tabs).sending(id, as, () => started(writer).edit(id, place, text)),
       ),
-    resolve: ({ id, as, thread, resolved }, { use }) =>
-      use(tabs).sending(id, as, () => started(writer).resolve(id, thread, resolved)),
-    remove: ({ id, as, thread, comment, asked }, { use }) =>
-      use(tabs).sending(id, as, () => started(writer).remove(id, thread, comment, asked)),
+    resolve: ({ id, as, thread, resolved }, { use }, { page }) =>
+      use(tabs).sending(id, as, () => started(writer).resolve(id, thread, resolved, page)),
+    remove: ({ id, as, thread, comment, asked }, { use }, { page }) =>
+      use(tabs).sending(id, as, () => started(writer).remove(id, thread, comment, asked, page)),
   },
   start({ use, publish, database, cacheFolder }) {
     use(settings).declare(vim);
@@ -211,8 +219,10 @@ export default defineFeature(contract, {
       view: (id) => service.pull(id),
       written: (id, login) => service.written(id, login),
       drafts: kept,
+      pressed: new PressedStore(database),
       publish: (view) => publish('drafts', view),
       publishActs: (view) => publish('acts', view),
+      undone: () => publish('undone', {}),
       publishJoined: (view) => publish('joined', view),
       found: (login, pull) => reads?.renamed(login, pull),
       landing,
