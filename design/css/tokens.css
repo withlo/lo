@@ -402,8 +402,7 @@
   --lo-palette-input-h: 52px; /* Height of a palette's input. */
   --lo-palette-item-h: 34px; /* Least height of a palette's row. */
   --lo-list-row-h: 46px; /* Least height of a row in a list of pull requests, such as Recent pull requests. */
-  --lo-list-repo-w: 220px; /* Widest the repository column of a list of pull requests grows. */
-  --lo-list-who-w: 150px; /* Width of a list of pull requests' column of people: its author, its account. */
+  --lo-list-who-w: 150px; /* Width of a merge queue's column of how each pull request stands. */
   --lo-list-when-w: 96px; /* Width of a list of pull requests' column of times. */
   --lo-keyhelp-nav-w: 160px; /* Width of the list of areas beside keyboard shortcuts' keys. */
   --lo-settings-nav-w: 220px; /* Width of the list of groups beside Settings. */

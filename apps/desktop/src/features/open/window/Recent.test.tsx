@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-// Recent as drawn: its keys act on the row chosen, once it's in sight, and a right-click on a row
-// chooses it and lists what they do, opening it in Lo or on GitHub.
+// Recent as drawn: a page whose rows say what each pull request is, whose keys act on the row chosen,
+// once it's in sight, as the status bar's hints do, and where a right-click on a row chooses it and
+// lists what they do, opening it in Lo or on GitHub.
 
-import { findScope, menuSections, scopeTarget } from '@lo/ui/commands';
+import { findScope, holdRegistry, menuSections, scopeTarget } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, beforeEach, expect, it, onTestFinished } from 'vitest';
@@ -36,7 +37,7 @@ const bridge = installBridge({
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
-  createRegistry(open.commands, 'mac');
+  holdRegistry(createRegistry(open.commands, 'mac'));
 });
 
 beforeEach(() => {
@@ -73,6 +74,58 @@ const asked = (channel: string) =>
 const run = (id: string, list: HTMLElement) =>
   act(() => void registry().run(id, scopeTarget(findScope(list)), undefined, true));
 
+it('says a pull request’s title over its number, where it is and who wrote it, then when it was opened', async () => {
+  const [first] = (await drawn()).querySelectorAll('[role="option"]');
+  const [icon, words, end] = first?.children ?? [];
+  expect(icon?.outerHTML).toContain('Open');
+  expect([...(words?.children ?? [])].map((line) => line.textContent)).toEqual([
+    'Change 80',
+    '#80rozed-dev/e2e·jun-park',
+  ]);
+  expect(end?.textContent).toMatch(/\d/);
+});
+
+it('has a hint in its status bar for each of the list’s keys, which runs it', async () => {
+  const list = await drawn();
+  const hints = [...document.querySelectorAll<HTMLElement>('footer button')];
+  expect(hints.map((hint) => hint.firstChild?.textContent)).toEqual([
+    'Next',
+    'Previous',
+    'Open',
+    'Open on GitHub',
+    'Filter…',
+  ]);
+  expect(hints.filter((hint) => hint.hasAttribute('aria-disabled'))).toEqual([]);
+  act(() => hints[0]?.click());
+  expect(list.querySelector('[aria-selected="true"]')?.textContent).toContain('Change 81');
+  act(() => hints[4]?.click());
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Filter pull requests');
+});
+
+it('leaves `⏎` in its filter to an input method finishing a word', async () => {
+  await drawn();
+  const field = document.querySelector('input[type="search"]');
+  const enter = (isComposing: boolean) =>
+    act(() => {
+      const event = { key: 'Enter', bubbles: true, cancelable: true, isComposing };
+      field?.dispatchEvent(new KeyboardEvent('keydown', event));
+    });
+  enter(true);
+  expect(asked('open.open')).toEqual([]);
+  enter(false);
+  expect(asked('open.open')).toHaveLength(1);
+});
+
+it('gives its list the keys as anything around it is clicked', async () => {
+  const list = await drawn();
+  const page = list.closest<HTMLElement>('[tabindex="-1"]');
+  act(() => {
+    list.blur();
+    page?.focus();
+  });
+  expect(document.activeElement).toBe(list);
+});
+
 it('opens the row the keys are on, in Lo or on GitHub', async () => {
   const list = await drawn();
   expect(list.querySelectorAll('[role="option"]')).toHaveLength(2);
@@ -91,7 +144,7 @@ it('opens the row the keys are on, in Lo or on GitHub', async () => {
 
 it('brings the row the keys are on in sight as they go to it, and before one acts on it', async () => {
   const list = await drawn();
-  const pane = list.closest('main')!;
+  const pane = list.closest<HTMLElement>('[data-lo-page-body]')!;
   scrollPast(pane, list.querySelectorAll<HTMLElement>('[role="option"]')[1]!);
   run('open.nextRecent', list);
   expect(pane.scrollTop).toBe(100);
