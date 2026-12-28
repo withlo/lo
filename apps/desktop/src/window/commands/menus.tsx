@@ -6,7 +6,14 @@
 // label: what to do first, or the fact, in a few words with no full stop, as a tab's menu has
 // "Already first". The same words are the toast its key gives where no control shows them.
 
-import { ContextMenu, menuOpenedByKey, menuOpener, type ContextMenuAnchor } from '@lo/ui';
+import {
+  ContextMenu,
+  menuOpenedByKey,
+  menuOpener,
+  openMenuUnder,
+  type ContextMenuAnchor,
+  type LinkPage,
+} from '@lo/ui';
 import {
   findScope,
   hasEditMenu,
@@ -91,6 +98,13 @@ export function openMenu(
   return true;
 }
 
+/** Opens the menu of a link to `page` at `at`, as its right-click does. Returns whether it did. */
+export function openLinkMenu(page: LinkPage, at: ContextMenuAnchor): boolean {
+  // A menu is open: this is the browser's own event for the key that opened it (`useMenuTarget`).
+  if (current !== undefined) return true;
+  return openMenu({ kind: 'link', url: page.url, show: page.show }, at);
+}
+
 /** Closes the menu, as `Esc` and a click outside do. */
 export function closeMenu(): void {
   if (current === undefined) return;
@@ -112,7 +126,7 @@ function anchorOf(element: Element | null): ContextMenuAnchor {
 /**
  * Opens the menu of what has focus, where focus is, as the menu key and ⇧F10 do. The target is
  * the focused scope's, as a key's is: one out of sight is brought back first, and the next press
- * opens its menu. A text field has none.
+ * opens its menu. A link has its own, and a text field has none.
  */
 export function openMenuAtFocus(): boolean {
   // A form field gets the system's Edit menu by right-click only; Lo's menus skip it.
@@ -122,6 +136,12 @@ export function openMenuAtFocus(): boolean {
   if (bringBack) {
     bringBack();
     return false;
+  }
+  // A link has its own menu, which it opens itself, or leaves to the menu of what it's in.
+  const active = document.activeElement;
+  if (active?.matches('[role="link"]')) {
+    openMenuUnder(active, true);
+    if (current !== undefined) return true;
   }
   return openMenu(target, anchorOf(document.activeElement), true);
 }
@@ -216,6 +236,8 @@ function nameOf(kind: TargetKind): string {
       return 'Change lines';
     case 'notice':
       return 'Dismiss';
+    case 'link':
+      return 'Link actions';
     case 'none':
       return 'Actions';
     default:

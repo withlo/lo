@@ -9,7 +9,7 @@
 import { scrollWithEnd } from '@lo/ui';
 
 import type { Changes } from './news.ts';
-import { keysIn } from './rows.ts';
+import { keysIn, type Row, rowNamed } from './rows.ts';
 
 /** A place in a timeline: what's kept in place, by its row's key or `box`, and how far down it is. */
 export interface ReadingPlace {
@@ -69,11 +69,12 @@ export function readingPlace(
 }
 
 /**
- * Scrolls `root` so what `place` names is as far down as it was, with the room that was under it.
- * Nothing when it's gone, as a row deleted is.
+ * Scrolls `root`, which draws `rows`, so what `place` names is as far down as it was, with the room
+ * that was under it: a row that's in one with others since is found by that one. Nothing when it's
+ * gone, as a row deleted is.
  */
-export function keepPlace(root: HTMLElement, place: ReadingPlace): void {
-  const element = elementOf(root, place.key);
+export function keepPlace(root: HTMLElement, place: ReadingPlace, rows: readonly Row[]): void {
+  const element = elementOf(root, rowNamed(rows, place.key)?.key ?? place.key);
   if (!element) return;
   const offset = element.getBoundingClientRect().top - root.getBoundingClientRect().top;
   const by = offset - place.offset;
@@ -83,6 +84,15 @@ export function keepPlace(root: HTMLElement, place: ReadingPlace): void {
 /** The box on screen of the row `key`, where `root` draws it. */
 function boxOf(root: HTMLElement, key: string): DOMRect | undefined {
   return root.querySelector(`li[data-key="${CSS.escape(key)}"]`)?.getBoundingClientRect();
+}
+
+/** The foot of the row `key`, where `root` draws it, and of the threads under it, for a review. */
+function footOf(root: HTMLElement, key: string): number | undefined {
+  const isUnder = (element: Element | null | undefined): element is HTMLElement =>
+    element instanceof HTMLElement && element.dataset['key']?.startsWith(`${key}/`) === true;
+  let last = root.querySelector(`li[data-key="${CSS.escape(key)}"]`);
+  while (isUnder(last?.nextElementSibling)) last = last.nextElementSibling;
+  return last?.getBoundingClientRect().bottom;
 }
 
 /**
@@ -101,7 +111,7 @@ export function movesNothing(root: HTMLElement, { under, changed, gone }: Change
     );
   };
   for (const key of under) {
-    const foot = key === undefined ? undefined : boxOf(root, key)?.bottom;
+    const foot = key === undefined ? undefined : footOf(root, key);
     if (foot === undefined || (foot > frame.top && foot < frame.bottom)) return false;
   }
   return (

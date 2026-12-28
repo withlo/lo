@@ -8,6 +8,7 @@ import type {
   FrontView,
   LocalState,
   Opening,
+  PlacePart,
   PullState,
   QueueOpening,
   GlossaryOpening,
@@ -191,10 +192,11 @@ export interface TabService {
    */
   clone(id: string): Promise<Repo> | undefined;
   /**
-   * Says a view's diff is drawn at `head`. If that's the head on screen, it stays there from now
-   * on, until the reader loads a newer one: a head taken from what Lo saved, which GitHub's first
-   * answer would otherwise replace, is no longer replaced, and a newer head from GitHub is offered
-   * as a newer push instead, so the diff never moves under the reader.
+   * Says a view's diff is drawn at `head`: the head on screen, or an earlier revision, which what's
+   * compared ends at. The head on screen stays there from now on, until the reader loads a newer
+   * one: a head taken from what Lo saved, which GitHub's first answer would otherwise replace, is no
+   * longer replaced, and a newer head from GitHub is offered as a newer push instead, so the diff
+   * never moves under the reader.
    */
   drawn(id: string, head: string): void;
   /**
@@ -207,6 +209,16 @@ export interface TabService {
    * reader is done with what they were writing there. Nothing where it starts there already.
    */
   takeStart(id: string): void;
+  /**
+   * Part `part` of where the reader was in view `id`, as it was last kept, by a feature here or in
+   * the window: nothing for a run of layers, for a view that's gone, or where none was.
+   */
+  place(id: string, part: PlacePart): string | undefined;
+  /**
+   * Keeps `place`, JSON the feature that keeps it reads back, as part `part` of where the reader is
+   * in view `id`, or forgets it with nothing, for as long as its tab is open, after a restart too.
+   */
+  keepPlace(id: string, part: PlacePart, place: string | undefined): void;
   /**
    * Begins sending something as `login` from tab `id`, or view `id`, or a run of several: it's under
    * way until the function returned is called, and the tab's repository's account can't be switched

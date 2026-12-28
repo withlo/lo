@@ -1,18 +1,13 @@
-import { CopyRoute } from '@lo/ui';
 import { NO_TARGET } from '@lo/ui/commands';
 import { useEffect, type UIEvent } from 'react';
 
-import { contract as tabs } from '../features/tab/contract.ts';
 import { TabPage, TabStrip } from '../features/tab/window/Frame.tsx';
 import { dialogs, toasts } from '../features/tab/window/shared.ts';
 import { Menus, useMenuTarget } from './commands/menus.tsx';
 import { Notices } from './commands/notices.tsx';
 import { Overlays } from './commands/overlays.tsx';
-import { client } from './ipc.ts';
+import { Shared } from './root.tsx';
 import { Slot } from './slots.tsx';
-
-/** How the window copies: through main, since the window may use no clipboard of its own. */
-const copy = (text: string) => client(tabs).copy({ text });
 
 /**
  * Puts the shell, or the page itself, back where it was when something has scrolled it. Each hides
@@ -47,7 +42,7 @@ export function Window() {
   const menu = useMenuTarget(NO_TARGET);
   useUnscrolledPage();
   return (
-    <CopyRoute copy={copy}>
+    <Shared>
       <div
         className="relative flex h-full flex-col overflow-hidden bg-bg-chrome"
         data-lo-scope="window"
@@ -63,6 +58,6 @@ export function Window() {
         <Menus />
         <Notices waiting={<Slot slot={toasts} props={{}} />} />
       </div>
-    </CopyRoute>
+    </Shared>
   );
 }

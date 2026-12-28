@@ -182,6 +182,7 @@ export {
   type HeaderTarget,
   type LayerTarget,
   type LineTarget,
+  type LinkTarget,
   type NoTarget,
   type NoticeTarget,
   type Place,

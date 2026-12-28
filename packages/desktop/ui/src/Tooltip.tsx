@@ -71,10 +71,10 @@ export interface TooltipProps {
  * cover what's beside that from a click.
  *
  * It names the control and nothing more: it never carries an error, a state, or anything that's
- * the only place to learn something. There are two exceptions, and a screen reader hears each as the
- * control's description: a dimmed control, whose tooltip is the reason it can't be used now, which
- * `Button` takes through its `hint` too, and a link in Markdown, whose tooltip is where it goes
- * (`markdown/LinkTip.tsx`).
+ * the only place to learn something. There are three exceptions, and a screen reader hears each as a
+ * description: a dimmed control, whose tooltip is the reason it can't be used now, which `Button`
+ * takes through its `hint` too; a link in Markdown or in a timeline, whose tooltip is where it goes
+ * (`Tips.tsx`); and "3 d ago", whose tooltip is the day and time (`Time`).
  *
  * A mark with no words, such as a file's change letter, shows its name alone, with no key. So does a
  * name cut short, with `cut`: the name whole, only while it's cut.

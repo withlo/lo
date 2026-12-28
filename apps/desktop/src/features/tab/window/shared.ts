@@ -18,6 +18,7 @@ import {
 import { useStore } from 'zustand';
 
 import { fail, saidBy } from '../../../window/commands/notices.tsx';
+import { imageSizes, useServedMedia } from '../../../window/images.ts';
 import { defineSlot } from '../../../window/slots.tsx';
 import {
   runViewId,
@@ -29,12 +30,13 @@ import {
   type PullView,
   type Run,
   type Tab,
+  type Without,
 } from '../contract.ts';
 import { Account } from './Account.tsx';
 import { blocked, sendsOff as sendsOffIn } from './banners.ts';
 import { onClosing as hearClosings, type Leaving } from './closing.ts';
 import { holdAbove, holdRows, inSight, type HeldRows } from './heldAbove.ts';
-import { makeTabState, type TabState, useKept } from './kept.ts';
+import { makeTabState, type Saved, type TabState, useKept } from './kept.ts';
 import {
   besideDrawn,
   layout,
@@ -74,6 +76,7 @@ import {
   type PageTab,
   type TabsState,
 } from './store.ts';
+import { onRefresh as hearRefreshes, type TakesRefresh } from './refreshes.ts';
 import { onSwitch as hearSwitches, type OnSwitch } from './switched.ts';
 
 export type {
@@ -603,6 +606,27 @@ export function useLogin(tab: string): string | undefined {
   });
 }
 
+/** What view `tab` is drawn without, if the window stopped on it more than once. */
+export function useWithout(tab: string): Without | undefined {
+  return useStore(tabsStore, ({ without }) => without?.[tab]);
+}
+
+/** No picture or video, so each shows as its link. */
+const NO_MEDIA: ReturnType<typeof useServedMedia> = {
+  images: () => undefined,
+  videos: () => undefined,
+  sizes: imageSizes,
+};
+
+/**
+ * Where the posts and texts in view `tab` load their images and videos from, as `Markdown` takes
+ * them: main, as the account the view acts as. None where the view is drawn without them.
+ */
+export function usePostMedia(tab: string): ReturnType<typeof useServedMedia> {
+  const served = useServedMedia(tab, useLogin(tab));
+  return useWithout(tab) === undefined ? served : NO_MEDIA;
+}
+
 /**
  * Whether tab `tab` can't show its pull request now, so why takes its view's place, and what's
  * around the view, such as the files beside it, has nothing to show or act on. Re-renders when that
@@ -671,6 +695,14 @@ export function onFront(
  */
 export function onClosing(leaving: Leaving): () => void {
   return hearClosings(leaving);
+}
+
+/**
+ * Has `takes` asked first each time the reader refreshes a pull request's tab, until the function it
+ * returns is called: what's open over a view may do its refresh in its place, and says whether it did.
+ */
+export function onRefresh(takes: TakesRefresh): () => void {
+  return hearRefreshes(takes);
 }
 
 /** A pull request's tab's local copy, as main last said, read once. */
@@ -881,16 +913,17 @@ export function onTabSwitch(listener: (id: string) => void): () => void {
  * State a feature keeps for each open tab: a value a tab, or a view of a pull request's tab, by its
  * id, forgotten as the tab closes.
  */
-export type { TabState } from './kept.ts';
+export type { Saved, TabState } from './kept.ts';
 
 /**
  * Makes a store of a feature's state for each tab, a Zustand store of its own: what the tree has
  * open, say, so a tab shows it again when it's back on screen. Each view of a pull request's tab
  * has its own value, by the view's id, so each layer keeps its own. A value starts as `initial()`
- * makes it, the first time it's asked for, and goes when its tab closes.
+ * makes it, the first time it's asked for, and goes when its tab closes. With `saved`, main keeps it
+ * across restarts, as one part of where the reader is in the view.
  */
-export function tabState<T>(initial: () => T): TabState<T> {
-  return makeTabState(initial);
+export function tabState<T, K = never>(initial: () => T, saved?: Saved<T, K>): TabState<T> {
+  return makeTabState(initial, saved);
 }
 
 /**

@@ -82,7 +82,8 @@ async function polling(name: string, interactions: readonly Interaction[], delay
     accounts,
     login: LOGIN,
     cache: new MemoryPollCache(),
-    config: { jitter: 0 },
+    // Nothing between the polls of the pull request itself, which say when the rest is read.
+    config: { jitter: 0, glanceInterval: Infinity, watchedInterval: 120_000 },
     readNeighbours,
   });
   onTestFinished(() => {

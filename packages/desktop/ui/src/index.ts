@@ -63,6 +63,7 @@ export { ConnectionDetails, type ConnectionDetailsProps } from './ConnectionDeta
 export { Page, PageStatus, type PageFailure, type PageProps } from './Page.tsx';
 export { Branch, type BranchProps } from './Branch.tsx';
 export { branchShown } from './middle.ts';
+export { LinkMenu, type LinkPage, type OpenLinkMenu } from './Link.tsx';
 export { LinkButton } from './LinkButton.tsx';
 export {
   Checklist,
@@ -237,6 +238,8 @@ export {
   type Motion,
 } from './motion.ts';
 export { reveal, scrollPane, type RevealBlock, type RevealOptions } from './reveal.ts';
+export { isSelected } from './selection.ts';
+export { inSight } from './sight.ts';
 export { keepEnd, scrollWithEnd } from './ends.ts';
 export { Steps, type StepItem, type StepsProps, type StepState } from './Steps.tsx';
 export { Mark, type MarkProps } from './Mark.tsx';
@@ -361,6 +364,8 @@ export {
   TimelineEnd,
   TimelineEvent,
   TimelineForcePush,
+  TimelineLink,
+  TimelineMoreThreads,
   TimelineName,
   TimelineNews,
   TimelineOlder,
@@ -368,6 +373,8 @@ export {
   TimelineReview,
   TimelineRow,
   TimelineSkeleton,
+  TimelineThread,
+  TimelineUnread,
   type TimelineChecksProps,
   type TimelineCommentProps,
   type TimelineCommit,
@@ -378,7 +385,9 @@ export {
   type TimelineForcePushProps,
   type TimelineGlyph,
   type TimelineHidden,
+  type TimelineLinks,
   type TimelineMarker,
+  type TimelineMoreThreadsProps,
   type TimelineNewsProps,
   type TimelineOlderProps,
   type TimelineProps,
@@ -388,6 +397,9 @@ export {
   type TimelineReviewerState,
   type TimelineRowAttributes,
   type TimelineRowProps,
+  type TimelineThreadProps,
+  type TimelineThreadWords,
+  type TimelineUnreadProps,
   type TimelineTone,
   type TimelineVerdict,
 } from './Timeline.tsx';

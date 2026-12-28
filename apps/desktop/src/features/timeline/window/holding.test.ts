@@ -5,17 +5,21 @@
 
 import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest';
 
+import type { ReviewThreads } from '../../comments/window/shared.ts';
 import type { Item, Timeline, TimelineView } from '../contract.ts';
 import { atOnce, CLAIM_FOR, holding, shows, stillToCome, type Claim } from './holding.ts';
 import type { Row } from './rows.ts';
 import {
   claim,
+  focusedRows,
+  fronts,
   look,
   lookAgain,
   newsIn,
   type OnScreen,
   showHeld,
   shownTimelines,
+  takeReviewThreads,
   takeTimeline,
 } from './store.ts';
 import { changeTarget, commentIn, isYours } from './yours.ts';
@@ -86,6 +90,7 @@ function row(changes: Partial<Extract<Row, { kind: 'comment' }>> = {}): Row {
     id: 'IC_1',
     author: { login: 'rozed-bot', type: 'User' },
     at: AT,
+    edited: undefined,
     body: 'Looks right.',
     url: 'https://github.com/rozed-dev/e2e/pull/94#issuecomment-1',
     byAuthor: false,
@@ -100,6 +105,51 @@ afterEach(() => {
   VIEW = `h${Number(VIEW.slice(1)) + 1}`;
   vi.useRealTimers();
 });
+
+/** The threads of review `R1`: those `threads` names, the first with `replies`. */
+function threadsWith(replies: number, ...threads: string[]): ReviewThreads {
+  const line = {
+    path: 'src/a.ts',
+    where: 'line 5',
+    words: 'Nit.',
+    url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_r1',
+    replies: 0,
+    last: undefined,
+    own: 1,
+    pending: 0,
+    resolved: false,
+    outdated: false,
+  };
+  const came = Array.from({ length: replies }, (_, at) => ({
+    id: `C${at}`,
+    author: 'mona',
+    review: `C${at}-review`,
+  }));
+  return {
+    status: 'ready',
+    lines: new Map([['R1', threads.map((thread) => ({ ...line, thread }))]]),
+    replies: new Map(threads.map((thread, at) => [thread, at === 0 ? came : []])),
+    ordered: true,
+  };
+}
+
+/** The review `R1`, which left `comments` comments in threads. */
+function review(comments: number): Item {
+  return {
+    kind: 'review',
+    review: {
+      id: 'R1',
+      author: { login: 'ravi-k', type: 'User' },
+      body: '',
+      state: 'COMMENTED',
+      createdAt: AT,
+      submittedAt: AT,
+      url: 'https://github.com/rozed-dev/e2e/pull/94#pullrequestreview-1',
+      hidden: false,
+      comments,
+    },
+  };
+}
 
 describe('holding', () => {
   test('a post shows once the timeline holds one more comment with its text than it had', () => {
@@ -182,6 +232,51 @@ describe('holding', () => {
     seen = true;
     lookAgain(VIEW);
     expect(newsIn(VIEW)).toBeUndefined();
+  });
+
+  test('a reply to a review’s thread is said until its line has been on screen', () => {
+    takeTimeline(view([review(1)]));
+    let seen: string[] = [];
+    onTestFinished(look(VIEW, place({ seen: () => seen })));
+    takeReviewThreads(VIEW, threadsWith(1, 'T1'));
+    expect(newsIn(VIEW)).toBeUndefined();
+    takeReviewThreads(VIEW, threadsWith(2, 'T1'));
+    expect(newsIn(VIEW)).toEqual({ says: '1 new reply', first: 'R1/T1' });
+    seen = ['R1/T1'];
+    lookAgain(VIEW);
+    expect(newsIn(VIEW)).toBeUndefined();
+  });
+
+  test('the reader’s place is taken as lines under a review come or go, not as one changes', () => {
+    takeTimeline(view([review(2)]));
+    const take = vi.fn<() => void>();
+    onTestFinished(look(VIEW, place({ take })));
+    takeReviewThreads(VIEW, threadsWith(0, 'T1'));
+    expect(take).toHaveBeenCalledTimes(1);
+    takeReviewThreads(VIEW, threadsWith(1, 'T1'));
+    expect(take).toHaveBeenCalledTimes(1);
+    takeReviewThreads(VIEW, threadsWith(1, 'T1', 'T2'));
+    expect(take).toHaveBeenCalledTimes(2);
+  });
+
+  test('which threads show under a review of many is chosen again as its timeline comes on screen, but for the one the keyboard is on', () => {
+    fronts.set(VIEW, new Map([['R1', ['T1', 'T2', 'T3']]]));
+    focusedRows.set(VIEW, 'R1/T2');
+    onTestFinished(look(VIEW, place()));
+    expect(fronts.get(VIEW)).toEqual(new Map([['R1', ['T2']]]));
+  });
+
+  test('the threads that show under a review of many stay until the files’ order is known, and are chosen again then', () => {
+    const early = (...threads: string[]) => ({ ...threadsWith(0, ...threads), ordered: false });
+    onTestFinished(look(VIEW, place()));
+    takeReviewThreads(VIEW, early('T1', 'T2', 'T3'));
+    const front = new Map([['R1', ['T1', 'T2', 'T3']]]);
+    fronts.set(VIEW, front);
+    focusedRows.set(VIEW, 'R1/T2');
+    takeReviewThreads(VIEW, early('T1', 'T2', 'T3', 'T4'));
+    expect(fronts.get(VIEW)).toBe(front);
+    takeReviewThreads(VIEW, threadsWith(0, 'T4', 'T3', 'T2', 'T1'));
+    expect(fronts.get(VIEW)).toEqual(new Map([['R1', ['T2']]]));
   });
 
   test('the store shows at once what moves nothing on screen, and what’s held once it would move nothing', () => {

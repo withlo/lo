@@ -71,6 +71,8 @@ it('a head behind a base whose rules want it up to date is out of date, from the
       listAgain: () => undefined,
       openPullRequests: () => undefined,
       readMergeFactsAgain: () => undefined,
+      waitOn: () => () => undefined,
+      waitedOn: () => false,
       mergeFacts: () => Promise.resolve({ value: facts, fetchedAt: 1 }),
       cachedRead: () => undefined,
       onEvent: () => () => undefined,
@@ -113,6 +115,7 @@ it('a head behind a base whose rules want it up to date is out of date, from the
         setTimeout(answered.resolve, 0);
         return said;
       },
+      given: () => false,
       placing: UNPLACED,
       offers: () => NO_OFFERS,
       publish({ view }) {

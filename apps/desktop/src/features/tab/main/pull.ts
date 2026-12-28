@@ -161,11 +161,11 @@ export interface PullRefresh {
 
 /**
  * The reads each middle view draws, as a refresh reads them first while it's on screen: the
- * timeline its events, what goes beside its description and its pushes; the diff its review
- * threads and the pending review's. The overview reads nothing of the poller's.
+ * timeline its events, what goes beside its description, its pushes and the threads under its
+ * reviews; the diff its review threads and the pending review's. The overview reads nothing of the poller's.
  */
 const FRONT_READS: Readonly<Record<FrontView, readonly string[]>> = {
-  timeline: [TIMELINE.name, PULL_REQUEST_SIDEBAR.name, PUSH_HISTORY.name],
+  timeline: [TIMELINE.name, PULL_REQUEST_SIDEBAR.name, PUSH_HISTORY.name, REVIEW_THREADS.name],
   diff: [REVIEW_THREADS.name, PENDING_REVIEW.name],
   overview: [],
 };
@@ -483,12 +483,16 @@ export class PullTab {
     this.#publish();
   }
 
-  /** The diff is drawn at `head`, which stays on screen if it's there now. */
+  /**
+   * The diff is drawn at `head`: the head on screen, or an earlier revision, which what's compared
+   * ends at. The head on screen stays either way.
+   */
   drawn(head: string): void {
-    if (this.#closed || head !== this.#shown) return;
-    this.#drawnAt = head;
-    if (this.#provisional) this.stay(head);
-    else this.#tellInfo();
+    const shown = this.#shown;
+    if (this.#closed || shown === undefined) return;
+    if (head === shown) this.#drawnAt = head;
+    if (this.#provisional) this.stay(shown);
+    else if (head === shown) this.#tellInfo();
   }
 
   /**

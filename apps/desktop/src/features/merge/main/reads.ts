@@ -1,13 +1,13 @@
 // Each view's merge status, in main: what decides whether its pull request can merge, read through
 // the account's poller, which keeps it, once the view has been on screen, and followed as the
 // poller reads it again, as the threads are. The poller reads again only for the pull request on
-// screen, so a view off screen keeps its last status. Each read is mapped with the head on screen
-// (the newer side of what the view compares), the method remembered for the repository, and, where
-// the base branch's rules require the head up to date, whether the local copy's head holds the base
-// branch's tip, which stays unknown until the copy has fetched it, and is asked again later when the
-// copy couldn't tell. A status read before a read that failed, or while the poller can't read, says
-// why it may be out of date. A view that acts as nobody, or shows a run of a stack's layers, reads
-// nothing. Nothing here calls Electron.
+// screen, so a view off screen keeps its last status, and where it sits isn't worked out again.
+// Each read is mapped with the head on screen (the newer side of what the view compares), the
+// method remembered for the repository, and, where the base branch's rules require the head up to
+// date, whether the local copy's head holds the base branch's tip, which stays unknown until the
+// copy has fetched it, and is asked again later when the copy couldn't tell. A status read before a
+// read that failed, or while the poller can't read, says why it may be out of date. A view that
+// acts as nobody, or shows a run of a stack's layers, reads nothing. Nothing here calls Electron.
 
 import {
   type Cached,
@@ -56,8 +56,10 @@ export interface MergeReadsOptions<P extends MergePoller> {
    * lacks it: nothing when it can't tell, as before the copy is there.
    */
   readonly holds: (id: string, tip: string, head: string) => Promise<boolean | undefined>;
+  /** Whether GitHub took an approval of the head by `login` that this read may be from before of. */
+  readonly given: (login: string, pull: PullRef, read: Cached<MergeFacts>) => boolean;
   /** Where each pull request sits, worked out as its status is read, and said again as it changes. */
-  readonly placing: Pick<Placing, 'known'>;
+  readonly placing: Pick<Placing, 'known' | 'again'>;
   /**
    * What the merge panel of `view` offers, as `poller`'s account, from `facts` and where the pull
    * request sits, once that's known.
@@ -240,6 +242,18 @@ export class MergeReads<P extends MergePoller> {
     for (const followed of this.#views.values()) {
       if (followed.pull.equals(pull) && sameLogin(followed.login, login)) this.#again(followed);
     }
+  }
+
+  /**
+   * Reads where view `id`'s pull request sits again, and what decides its merge, which says where GitHub
+   * has it, for someone who waits on it. Says whether it did: a view that reads nothing doesn't.
+   */
+  async tryAgain(id: string): Promise<boolean> {
+    const { poller, pull, facts } = this.#views.get(id) ?? {};
+    if (!poller || !pull || !facts) return false;
+    poller.readMergeFactsAgain(pull);
+    await this.#options.placing.again(poller, pull, facts.value);
+    return true;
   }
 
   /** View `id`'s status now: loading for one not followed yet, nothing for no view. */
@@ -458,7 +472,10 @@ export class MergeReads<P extends MergePoller> {
     if (!cached || !poller) return;
     const facts = cached.value;
     const open = facts.pullRequest.state === 'OPEN';
-    const place = open ? this.#options.placing.known(poller, followed.pull, facts) : undefined;
+    const seen = this.#options.onScreen() === followed.id;
+    const place = open
+      ? this.#options.placing.known(poller, followed.pull, facts, seen)
+      : undefined;
     // A chain's bottom layer that moves onto the root first merges under the root's rules, so whether
     // it can, and why not, are theirs too.
     const rules = typeof place?.onto === 'function' ? place.onto(facts) : facts;
@@ -466,6 +483,7 @@ export class MergeReads<P extends MergePoller> {
       headOnScreen: this.#options.headOnScreen(followed.id) ?? '',
       preferredMethod: this.#options.method(followed.pull.repo),
       headContainsBase: this.#holds(followed, info, rules),
+      approved: this.#options.given(poller.login, followed.pull, cached),
     };
     const state = stateOf({
       facts: rules,

@@ -76,7 +76,7 @@ describe('readingPlace', () => {
     if (!kept || !row) throw new Error('No place.');
     // A comment came above it: it's 80 pixels further down.
     at(row, 130, 100);
-    keepPlace(root, kept);
+    keepPlace(root, kept, []);
     expect(root.scrollTop).toBe(480);
   });
 });
@@ -89,6 +89,7 @@ function comment(key: string, login = 'ravi-k', body = 'Looks right.'): Row {
     id: key,
     author: { login, type: 'User' },
     at: '2026-11-13T12:00:00Z',
+    edited: undefined,
     body,
     url: `https://github.com/rozed-dev/e2e/pull/94#${key}`,
     byAuthor: false,
@@ -124,6 +125,14 @@ describe('movesNothing', () => {
   it('isn’t for what comes where the reader looks, as above the box at the end', () => {
     expect(still(0, [a, b], [a, b, late])).toBe(false);
     expect(still(-50, [a, b, c, d], [a, late, b, c, d])).toBe(false);
+  });
+
+  it('takes the threads under a review for part of it', () => {
+    // The review's card ends on screen, and its last thread's line at the screen's foot.
+    const { root } = timeline({ r1: 0, 'r1/t1': 100, 'r1/t2': 200 }, 300);
+    expect(movesNothing(root, changesOf([comment('r1')], [comment('r1'), late], 'rozed-bot'))).toBe(
+      true,
+    );
   });
 
   it('is so for an edit or a deletion off screen, and isn’t for one on it', () => {

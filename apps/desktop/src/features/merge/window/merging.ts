@@ -3,10 +3,10 @@
 // way; if something it named had changed, nothing went, and the panel says what, for the reader to
 // press again. Pressed while Lo is still reading what it takes, main holds it, with all the panel said,
 // and the panel stays until it goes; `Esc` takes it back, and leaving the panel any other way doesn't.
-// `a` turns auto-merge on or off at once, and the panel stays, since it takes that back too. Main says
-// how each merge goes on `jobs`: the pull request's header says it while it's on screen, and a toast
-// while it isn't. The window never sends a merge itself. How a merge pressed before Lo last quit ended
-// is said the same way as Lo starts.
+// `a` turns auto-merge on or off at once, and the panel stays, since it takes that back too. `⌘⇧⏎` turns
+// the panel to approving first, whose rest goes the same way. Main says how each merge goes on `jobs`:
+// the pull request's header says it while it's on screen, and a toast while it isn't. The window never
+// sends a merge itself. How a merge pressed before Lo last quit ended is said the same way as Lo starts.
 
 import {
   announce,
@@ -16,6 +16,8 @@ import {
   withdraw,
 } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
+import { pendingIn } from '../../comments/window/shared.ts';
+import { SUBMIT_THERE } from '../../review/contract.ts';
 import {
   headOnScreen,
   revisionLabel,
@@ -26,28 +28,43 @@ import { contract as tabContract } from '../../tab/contract.ts';
 import {
   activeTab,
   onActiveTab,
+  openPullOnGithub,
   pullOf,
   sendsOff,
   withoutBidi,
   type PullTab,
 } from '../../tab/window/shared.ts';
 import type { Confirmed, JobView, MergeState, Refusal } from '../contract.ts';
-import { closePanel, openPanel, opened, PANEL_FIRST, panelTrouble, whoOf } from './actions.ts';
+import {
+  canOpen,
+  closePanel,
+  openPanel,
+  opened,
+  PANEL_FIRST,
+  panelTrouble,
+  startShip,
+  whoOf,
+} from './actions.ts';
 import {
   askedOf,
   CHECKING,
   goesNow,
+  isTrying,
   litOf,
   pressShown,
+  titleOf,
   type Lit,
   type PanelNow,
   type Press,
   type PressShown,
+  type TitleOf,
 } from './lit.ts';
 import { main } from './main.ts';
 import { headerSays, noteEnd, seen, sentOf } from './sent.ts';
-import { jobOf, merging, panels, pullKey, shipSent, shipShows, statuses } from './store.ts';
+import { approving } from './standing.ts';
+import { jobOf, merging, panels, placementIn, pullKey, statuses } from './store.ts';
 import {
+  APPROVING,
   cantAutoMerge,
   detailsOf,
   doneLine,
@@ -56,6 +73,7 @@ import {
   outcomeDetail,
   outcomeTitle,
   refusalText,
+  silentTitle,
   takenBack,
 } from './words.ts';
 
@@ -90,23 +108,61 @@ function nowIn(tab: PullTab, state: MergeState): PanelNow {
   };
 }
 
-/** The main button of `tab`'s merge panel, whose status it shows as `state`. */
-export function litIn(tab: PullTab, state: MergeState): Lit | undefined {
-  return litOf(nowIn(tab, state));
+/** The main button of `tab`'s merge panel, whose status it shows as `state`, and what its title is of. */
+export function litIn(tab: PullTab, state: MergeState): { lit: Lit | undefined; titled: TitleOf } {
+  const now = nowIn(tab, state);
+  const lit = litOf(now);
+  return { lit, titled: titleOf(now, lit) };
 }
 
-/** What the panel's main button does, pressed in `tab`: sends what it says, or checks a merge again. */
+/**
+ * What the panel's main button does, pressed in `tab`: sends what it says, checks a merge again, or
+ * reads what the merge takes again.
+ */
 export function pressLit(tab: PullTab, lit: Lit): void {
   if (lit.press) {
     void send(tab, lit.press, true);
+    return;
+  }
+  if (lit.does === 'tryAgain') {
+    tryAgain(tab);
     return;
   }
   const job = lit.does === 'check' ? jobOf(tab) : undefined;
   if (job) void askAgain(job.key);
 }
 
+/**
+ * Has main read what the merge of `tab`'s pull request takes again, once it couldn't: nothing is sent,
+ * so a press before this one, which never went for that, has had its say. It's under way until the
+ * status says how the next try went.
+ */
+function tryAgain(tab: PullTab): void {
+  const { id } = tab;
+  const view = statuses.getState().views.get(id);
+  const place = placementIn(view);
+  if (view?.kind !== 'known' || place?.kind !== 'unread') return;
+  if (isTrying(view.state, panels.get(id))) return;
+  const { tries } = place;
+  const sent = sentOf(tab);
+  if (sent?.needs && sent.job.state.kind === 'notSent') seen(sent.job.key);
+  panels.update(id, (now) => ({ ...now, trying: tries, note: undefined, trouble: undefined }));
+  const over = () =>
+    panels.update(id, (now) => (now.trying === tries ? { ...now, trying: undefined } : now));
+  main()
+    .tryAgain({ id })
+    .then((tried) => {
+      if (!tried) over();
+    })
+    .catch((error: unknown) => {
+      console.error('Lo couldn’t read the stack again:', error);
+      over();
+    });
+}
+
 /** What failed, for a merge write main refused as it was pressed. */
-function failedTitle({ kind }: PressShown, number: number): string {
+function failedTitle({ kind, approval }: PressShown, number: number): string {
+  if (approval) return `Couldn’t approve #${number}`;
   switch (kind) {
     case 'merge':
     case 'override':
@@ -152,14 +208,16 @@ function went(job: JobView | undefined): boolean {
 /** Asks main to send `press`, made in view `id`, or to hold it while Lo still reads what it takes. */
 function ask(id: string, { asked, key, shown, typed }: Press): Promise<Confirmed> {
   const { title, message } = panels.get(id);
+  // What goes with the approval, as it was on screen.
+  const pending = shown.approval && pendingIn(id, shown.login);
   if (key !== undefined) {
     const { method } = shown;
-    return main().confirm({ key, method, title, message, ...(typed !== undefined && { typed }) });
+    return main().confirm({ key, method, title, message, typed, pending });
   }
   const { kind } = shown;
   // Never offered without its rules, which its number is typed under.
   if (kind === 'override') throw new Error(`Nothing to confirm for ${asked}.`);
-  return main().hold({ id, shown: { ...shown, kind }, title, message });
+  return main().hold({ id, shown: { ...shown, kind }, title, message, pending });
 }
 
 /**
@@ -176,7 +234,8 @@ async function send(tab: PullTab, press: Press, closes: boolean): Promise<void> 
     panelTrouble(id, number, { title, reason: reason || undefined, details });
   };
   const changed = (note: string) => {
-    if (!panels.get(id).open) openPanel(id, number);
+    if (press.asked === 'ship') startShip(id, number);
+    else if (!panels.get(id).open) openPanel(id, number);
     // Asked again, a merge past the rules has its number typed again.
     panels.update(id, (now) => ({
       ...now,
@@ -185,9 +244,11 @@ async function send(tab: PullTab, press: Press, closes: boolean): Promise<void> 
     }));
   };
   leaving.delete(id);
+  // Main holds it while anything it takes is still being read, whose commits those are too.
+  const holds = press.key === undefined || press.shown.commits === 'reading';
   panels.update(id, (now) => ({
     ...now,
-    sending: press.key === undefined ? 'hold' : 'confirm',
+    sending: holds ? 'hold' : 'confirm',
     note: undefined,
     trouble: undefined,
   }));
@@ -236,8 +297,10 @@ export function canAutoMerge(): true | string {
   const tab = activeTab();
   if (!open || tab?.kind !== 'pull') return PANEL_FIRST;
   const { state } = open;
-  // Its field has the panel: what auto-merge waits for isn't on screen.
-  if (askedOf(state, panels.get(tab.id).bypass) === 'override') return 'Leave “Bypass rules” first';
+  // What auto-merge waits for isn't on screen: the field past the rules, or your approval, has the panel.
+  const asked = askedOf(state, panels.get(tab.id));
+  if (asked === 'override') return 'Leave “Bypass rules” first';
+  if (asked === 'ship' && state.autoMerge === null) return 'Leave “Approve and merge” first';
   const why = cantAutoMerge(state, tab.number, whoOf(tab)) ?? sendsOff(pullOf(tab.id));
   if (why !== undefined) return withoutBidi(why);
   const sent = sentOf(tab);
@@ -252,6 +315,7 @@ export function canAutoMerge(): true | string {
 
 /** What a merge Lo sent is doing while it's at work, as the reason the controls it holds are dimmed. */
 function workingOf(job: JobView): string {
+  if (approving(job)) return APPROVING;
   switch (job.kind) {
     case 'merge':
     case 'override':
@@ -293,6 +357,25 @@ export function autoMergeFromPanel(): void {
   const shown = pressShown(state, 'autoMerge', { who, head, chosen: panel.method });
   const key = offerIn(state.offers.autoMerge)?.key;
   void send(tab, { asked: 'autoMerge', key, shown, typed: undefined }, false);
+}
+
+/**
+ * Whether `⌘⇧⏎` can open the merge panel on approving first, or why not: whether it can approve, the
+ * panel says.
+ */
+export function canShip(): true | string {
+  const can = canOpen();
+  const tab = activeTab();
+  if (can !== true || tab?.kind !== 'pull') return can;
+  const sent = sentOf(tab);
+  if (sent?.held) return CHECKING;
+  return sent?.going ? workingOf(sent.job) : true;
+}
+
+/** `⌘⇧⏎`: the merge panel of the pull request on screen, on approving first. */
+export function ship(): void {
+  const tab = activeTab();
+  if (tab?.kind === 'pull' && canShip() === true) startShip(tab.id, tab.number);
 }
 
 /**
@@ -518,6 +601,19 @@ export function seeNewer(id: string, { to }: Newer): void {
   if (to !== undefined) seeRevision(id, to);
 }
 
+/**
+ * `⌘R` with view `id`'s merge panel open on a revision that's out of date shows the newer one, as the
+ * panel's own button does. Says whether it did: anything else is the tab's to refresh.
+ */
+export function refreshed(id: string): boolean {
+  const view = statuses.getState().views.get(id);
+  if (view?.kind !== 'known' || !panels.get(id).open) return false;
+  const newer = newerThan(id, view.state);
+  if (newer?.to === undefined) return false;
+  seeNewer(id, newer);
+  return true;
+}
+
 /** Shows what the push `newer` changed in view `id`, of the revision the reader approved. */
 export function seeChanges(id: string, { from, to }: Newer): void {
   if (to !== undefined) seeRevision(id, to, from);
@@ -546,7 +642,7 @@ export function heardJob(job: JobView, quiet = false): void {
   if (tab && panels.get(tab.id).held === job.key && went(job)) closePanel(tab.id);
   // The reader knows: the header says so for as long as a toast would.
   if (takenBack(job)) setTimeout(() => seen(job.key), NOTICE_TIME);
-  const line = doneLine(job) ?? outcomeTitle(job);
+  const line = doneLine(job) ?? outcomeTitle(job) ?? silentTitle(job);
   // Under way again, as once it's checked again, how it ends then is said too.
   if (line === undefined) said.delete(job.key);
   else if (quiet) said.set(job.key, line);
@@ -554,14 +650,28 @@ export function heardJob(job: JobView, quiet = false): void {
 }
 
 /**
- * Says how `job` ended, `line`: its pull request's header does while that's on screen; where it isn't,
- * as with another tab, or a run of layers, a toast does, with a button that opens it for one that needs
- * the reader. The auto-merge watch's banner says what it did, and approve and ship's dialog or toast
- * what it did.
+ * "Submit it on GitHub", which opens `job`'s pull request there, where the approval it starts with
+ * can only go from there: your pending review holds a comment Lo can't read.
+ */
+export function submitThere({
+  owner,
+  repo,
+  number,
+  state,
+}: JobView): { label: string; onClick: () => void } | undefined {
+  if (state.kind !== 'refused' || state.refusal.kind !== 'pendingUnread') return undefined;
+  return { label: SUBMIT_THERE, onClick: () => openPullOnGithub(`${owner}/${repo}`, number) };
+}
+
+/**
+ * Says how `job` ended, `line`: its pull request's header does while that's on screen; where it
+ * isn't, as with another tab, or a run of layers, a toast does, with a button that opens it for one
+ * that needs the reader, or that submits its approval on GitHub ({@link submitThere}). The
+ * auto-merge watch's banner says what it did.
  */
 function say(job: JobView, line: string): void {
   const done = doneLine(job) !== undefined;
-  if (job.watch === true || shipShows() === job.key || (done && shipSent(job.key))) {
+  if (job.watch === true) {
     said.set(job.key, line);
     return;
   }
@@ -593,7 +703,7 @@ function say(job: JobView, line: string): void {
   notify(title, why, {
     tone: state.kind === 'refused' ? 'danger' : 'warning',
     details: state.kind === 'refused' ? detailsOf(state.refusal) : undefined,
-    action: {
+    action: submitThere(job) ?? {
       label: `Open #${job.number}`,
       onClick: () => {
         withdraw(title, why);

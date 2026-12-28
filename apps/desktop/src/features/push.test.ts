@@ -145,10 +145,19 @@ async function pushed() {
     offered: () => undefined,
     converting: () => undefined,
     turns: new MergeTurns(),
+    approvals: {
+      summary: () => 'none',
+      given: () => false,
+      took: () => undefined,
+      unsure: () => false,
+      approve: () => Promise.resolve({ kind: 'refused', why: '' }),
+      settled: () => new Promise(() => {}),
+      look: () => false,
+    },
+    keep: () => () => undefined,
     jobs,
     pressed: new PressedStore(database()),
     publish: () => undefined,
-    listening: () => true,
     log: () => undefined,
   });
   onTestFinished(() => {
