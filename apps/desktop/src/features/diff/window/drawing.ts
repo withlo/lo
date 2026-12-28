@@ -1,19 +1,23 @@
-// A tab's diff view, while it's drawn: what's been worked out of each file goes in as it arrives,
-// a frame's worth at a time, so the page never stalls. When the local copy's files take the place
-// of GitHub's and some start out otherwise (generated, large, or no longer either), or a file's
-// viewed mark changes elsewhere, a file off screen changes at once; one the reader is looking at
-// stays as it is until it's off screen once the reader stops scrolling, or until the reader moves
-// the cursor, opens or closes it. `e` closes a file the reader marks viewed at once, and puts the
-// next file's header where the reader expects it. Review threads go under their lines as the
-// threader places them, now and each time they change, and each file's header counts what its
-// hold.
+// A tab's diff view, while it's drawn: what's been worked out of each file goes in as it arrives, a
+// frame's worth at a time, so the page never stalls. It's drawn once the files of its first screen
+// have their lines: the rest draw their headers, and take their lines as those come, on screen or
+// off, with what's at the top of the screen staying where it is. When the local copy's files take
+// the place of GitHub's and some start out otherwise (generated, large, or no longer either), or a
+// file's viewed mark changes elsewhere, a file off screen changes at once; one the reader is
+// looking at stays as it is until it's off screen once the reader stops scrolling, or until the
+// reader moves the cursor, opens or closes it. `e` closes a file the reader marks viewed at once,
+// and puts the next file's header where the reader expects it. Review threads go under their lines
+// as the threader places them, now and each time they change, and each file's header counts what
+// its hold.
 
 import {
   createDiffView,
+  type DiffFile,
   type DiffView,
   type Mark,
   type Place as Line,
   type Probe,
+  type ReadFailure,
   type RenderPopover,
   type RenderThread,
   type Spot,
@@ -47,14 +51,14 @@ import type { Start } from '../contract.ts';
 import { type Nearby, nearby } from './carried.ts';
 import { hintsShown, restedIn } from './code.ts';
 import { explainer, marksOf, onExplained, sameMarks } from './explained.ts';
-import { diffFileOf, headerOf, startWith } from './files.ts';
+import { diffFileOf, drawnFrom, headerOf, skipOf, startWith } from './files.ts';
 import type { Entry, Loader, Moved, Shown } from './loader.ts';
 import { main } from './main.ts';
 import { followLabel } from './moved.ts';
 import { renderNotes } from './notes.ts';
 import { renderProblem } from './problems.tsx';
 import { noMore, STOPS } from './spent.ts';
-import { setDrawn, takeReveal } from './tabs.ts';
+import { linesCame, setDrawn, takeReveal } from './tabs.ts';
 import { drawnName, shown as shownWanted, wantedIn } from './wanted.ts';
 import {
   type DiffThreads,
@@ -148,6 +152,11 @@ export interface Drawing {
 /** How a file is drawn: its lines, open or closed; kept out until it's loaded; or not a diff. */
 type Drawn = 'shown' | 'collapsed' | 'out' | 'skipped';
 
+/** How a file that shows no lines is drawn, by why it has none. */
+function undrawn(skip: NonNullable<DiffFile['skip']>): Drawn {
+  return skip === 'large' ? 'out' : 'skipped';
+}
+
 /** What a file drawn one way needs to start out as `start`, if anything. */
 type Change = 'close' | 'open' | 'bring';
 
@@ -168,8 +177,8 @@ function changeFor(drawn: Drawn, start: Start): Change | undefined {
   }
 }
 
-/** How the pacer runs a task: after those before it, with a frame's share to itself, or first. */
-type Pace = 'run' | 'alone' | 'first';
+/** How the pacer runs a task: after those before it, or with a frame's share to itself. */
+type Pace = 'run' | 'alone';
 
 /**
  * Runs work a few milliseconds a frame, so a lot of it never holds a frame up. Each frame's share
@@ -196,22 +205,9 @@ export class Pacer {
     this.#add(task, 'alone');
   }
 
-  /**
-   * Runs `task` in the next frame's share, before the tasks waiting but after others asked for this
-   * way: for what follows a task, such as a file's colors after its lines.
-   */
-  first(task: () => void): void {
-    this.#add(task, 'first');
-  }
-
   #add(task: () => void, pace: Pace): void {
     if (this.#stopped) return;
-    let at = this.#tasks.length;
-    if (pace === 'first') {
-      at = this.#tasks.findIndex((waiting) => waiting.pace !== 'first');
-      if (at === -1) at = this.#tasks.length;
-    }
-    this.#tasks.splice(at, 0, { task, pace });
+    this.#tasks.push({ task, pace });
     this.#next();
   }
 
@@ -244,6 +240,9 @@ export class Pacer {
     if (this.#tasks.length > 0) this.#next();
   };
 }
+
+/** The most lines one turn brings in, on both sides together, past those of its first file. */
+const LINES_A_TURN = 10_000;
 
 /** How long the scroll stays still before the reader counts as having stopped, in milliseconds. */
 const STILL_AFTER = 150;
@@ -308,16 +307,19 @@ export function draw(options: DrawOptions): Drawing {
   let marks = options.marks;
   /** The files as they are now, as `update` last gave them. */
   let latest: readonly Entry[] = entries;
+  const entryOf = (id: string) => latest.find((each) => each.id === id);
   const markOf = (entry: Entry) =>
     viewedMarkOf(marks, entry.versions.path, entry.versions.previous);
   /** The review threads under the lines, and what each file's hold, as the threader last said. */
   let placed: DiffThreads = NO_THREADS;
   /**
-   * A file's header: its counts, tags and viewed mark, its threads counted, and a viewed mark
-   * GitHub didn't take, with "Try again", which marks it again as `e` does.
+   * A file's header: its counts and tags, of the lines under it, its viewed mark, its threads
+   * counted, and a viewed mark GitHub didn't take, with "Try again", which marks it again as `e`
+   * does.
    */
   const headerFor = (entry: Entry) => {
-    const header = headerOf(entry.versions, markOf(entry), placed.counts.get(entry.id));
+    const from = drawnFrom(entry.versions, shownAs.get(entry.id));
+    const header = headerOf(from, markOf(entry), placed.counts.get(entry.id));
     const failed = viewedFailureOf(marks, entry.versions.path, entry.versions.previous);
     if (failed) header.problem = { ...failed, command: 'diff.markViewed' };
     return header;
@@ -329,17 +331,13 @@ export function draw(options: DrawOptions): Drawing {
   const own = new Set<string>();
   const files = entries.map((entry) => diffFileOf(entry, loader.shown(entry.id), markOf(entry)));
   const drawn = new Map<string, Drawn>(
-    files.map((file) => [
-      file.id,
-      file.lines === undefined
-        ? file.skip === 'large'
-          ? 'out'
-          : 'skipped'
-        : file.collapsed
-          ? 'collapsed'
-          : 'shown',
+    files.map(({ id, skip, collapsed }) => [
+      id,
+      skip ? undrawn(skip) : collapsed ? 'collapsed' : 'shown',
     ]),
   );
+  /** Files drawn before their lines came, which take them wherever they are as they come. */
+  const awaited = new Set(files.flatMap((file) => (file.coming ? [file.id] : [])));
   /** What each file is drawn from, as the view shows it: GitHub's patch still, for one held. */
   const shownAs = new Map(
     files.flatMap(({ id, lines }) => {
@@ -347,6 +345,21 @@ export function draw(options: DrawOptions): Drawing {
       return shown ? [[id, shown] as const] : [];
     }),
   );
+  /** What each file's header says, as the view has it. */
+  const headers = new Map(files.map((file) => [file.id, JSON.stringify(file.header)]));
+  /** Gives the view file `id`'s header as it is now, if it says something else. */
+  const sayHeader = (id: string) => {
+    const entry = entryOf(id);
+    if (!entry) return;
+    const header = headerFor(entry);
+    const said = JSON.stringify(header);
+    if (headers.get(id) === said) return;
+    headers.set(id, said);
+    view.setHeader(id, header);
+  };
+  /** Whether the lines a file shows are from a revision of its own, as its threads are placed by. */
+  const showsSince = (entry: Entry | undefined): boolean =>
+    entry !== undefined && drawnFrom(entry.versions, shownAs.get(entry.id)).since !== null;
   /** What's around the line `spot` is on, as the view shows it. */
   const around = (spot: Spot): Nearby | undefined =>
     spot.kind === 'line'
@@ -363,39 +376,43 @@ export function draw(options: DrawOptions): Drawing {
   const held = new Set<string>();
   /**
    * The moved code the view shows, and the latest found: a move at a file on screen, or held,
-   * waits as the file does, since its labels change the file's height.
+   * waits as the file does, since its labels change the file's height; or at one on screen, for the
+   * reader's next scroll, which hides that: until what's at the top is no longer what it was as
+   * they began to wait, `movesWait`.
    */
   let shownMoves: readonly Moved[] = loader.moves();
   let latestMoves = shownMoves;
+  let movesWait: Viewport | undefined;
 
   /**
    * Gives a held file the loader's latest lines, diff and colors, asking for colors it lacks: one
-   * the reader acted on, `onScreen`, or one that left the screen.
+   * the reader acted on, or one that left the screen.
    */
-  const release = (id: string, onScreen: boolean) => {
+  const release = (id: string) => {
     if (!held.delete(id)) return;
-    const shown = loader.shown(id);
-    if (!shown) return;
-    setLines(id, shown, onScreen);
-    if (!shown.tokens.old && !shown.tokens.new) loader.recolor(id);
+    setLines([id]);
+    const tokens = loader.shown(id)?.tokens;
+    if (tokens && !tokens.old && !tokens.new) loader.recolor(id);
   };
   /** Files the reader asked to load, which come in as soon as they arrive. */
   const asked = new Set<string>();
-  /** Files whose new lines came and wait their turn, with the latest that came. */
-  const coming = new Map<string, Shown>();
+  /** Files whose lines came and wait their turn to go in, as the loader has them by then. */
+  const coming = new Set<string>();
   const pacer = new Pacer();
 
   /**
-   * Changes the view while what's at the top of the screen stays where it is. It only keeps the
-   * page: a cursor a key just moved stays where the key took the screen.
+   * Changes the view while what the reader is at stays where it is: a comment box they write in, or
+   * what's at the top of the screen. It only keeps the page: a cursor a key just moved stays where
+   * the key took the screen.
    */
   const steady = (change: () => void) => {
     const top = view.viewport();
-    change();
-    // A line that was on screen stays drawn, though the new diff collapses the lines around it: that
-    // one line, as the reader opened nothing.
-    if (top.at.kind === 'line') view.uncover(top.at.at);
-    view.holdTop(top);
+    view.keepStill(() => {
+      change();
+      // A line that was on screen stays drawn, though the new diff collapses the lines around it:
+      // that one line, as the reader opened nothing.
+      if (top.at.kind === 'line') view.uncover(top.at.at);
+    });
   };
 
   const setTokens = (id: string, tokens: Shown['tokens']) => {
@@ -405,15 +422,36 @@ export function draw(options: DrawOptions): Drawing {
     }
   };
 
-  /** Gives a file its lines, and then its colors: in the next frame for a file `onScreen`. */
-  const setLines = (id: string, shown: Shown, onScreen: boolean) => {
-    steady(() => view.setLines(id, shown.lines, shown.diff));
-    shownAs.set(id, shown);
-    // Its colors in a task of their own, so a frame takes a file's lines or its colors. Off
-    // screen, they wait for the work before them, such as other files' lines.
-    const color = () => setTokens(id, shown.tokens);
-    if (onScreen) pacer.first(color);
-    else pacer.run(color);
+  /**
+   * Gives files the lines, diffs and colors the loader has of them, in one change of the view, with
+   * their headers, where those said something else of the lines before.
+   */
+  const setLines = (ids: readonly string[]) => {
+    const given = ids.flatMap((id) => {
+      const shown = loader.shown(id);
+      return shown ? [{ id, shown, since: showsSince(entryOf(id)) }] : [];
+    });
+    if (given.length === 0) return;
+    for (const { id, shown } of given) {
+      shownAs.set(id, shown);
+      awaited.delete(id);
+      asked.delete(id);
+      coming.delete(id);
+    }
+    steady(() => {
+      view.setLines(
+        given.map(({ id, shown: { lines, diff, tokens, gaps } }) => ({
+          id,
+          lines,
+          diff,
+          tokens,
+          gaps,
+        })),
+      );
+      for (const { id } of given) sayHeader(id);
+    });
+    if (given.some(({ id, since }) => showsSince(entryOf(id)) !== since)) showThreads();
+    linesCame(tab.id);
   };
 
   /**
@@ -422,16 +460,16 @@ export function draw(options: DrawOptions): Drawing {
    */
   const catchUp = (id: string) => {
     if (drawn.get(id) === 'out') return;
-    const shown = coming.get(id);
-    coming.delete(id);
-    if (held.has(id)) release(id, true);
-    else if (shown) setLines(id, shown, true);
+    if (held.has(id)) release(id);
+    else if (coming.has(id)) setLines([id]);
   };
 
   /** The reader opened or closed a file: how it starts out is theirs to say now. */
   const acted = (id: string) => {
     pending.delete(id);
     catchUp(id);
+    // One that opens draws its lines.
+    linesCame(tab.id);
   };
 
   /**
@@ -444,12 +482,12 @@ export function draw(options: DrawOptions): Drawing {
   const enter = (id: string) => {
     acted(id);
     if (drawn.get(id) !== 'out' || !loader.shown(id)) return;
-    const entry = latest.find((each) => each.id === id);
-    apply(id, 'bring', entry ? startWith(entry.versions, markOf(entry)) : 'shown', true);
+    const entry = entryOf(id);
+    apply(id, 'bring', entry ? startWith(entry.versions, markOf(entry)) : 'shown');
   };
 
-  /** Makes a change to a file now, `onScreen` or not. Returns whether it could. */
-  const apply = (id: string, change: Change, start: Start, onScreen = false): boolean => {
+  /** Makes a change to a file now. Returns whether it could. */
+  const apply = (id: string, change: Change, start: Start): boolean => {
     switch (change) {
       case 'close':
         steady(() => view.setCollapsed(id, true));
@@ -458,11 +496,11 @@ export function draw(options: DrawOptions): Drawing {
       case 'open':
         steady(() => view.setCollapsed(id, false));
         drawn.set(id, 'shown');
+        linesCame(tab.id);
         return true;
       case 'bring': {
-        const shown = loader.shown(id);
-        if (!shown) return false;
-        setLines(id, shown, onScreen);
+        if (!loader.shown(id)) return false;
+        setLines([id]);
         if (start === 'collapsed') steady(() => view.setCollapsed(id, true));
         drawn.set(id, start === 'collapsed' ? 'collapsed' : 'shown');
         return true;
@@ -473,15 +511,33 @@ export function draw(options: DrawOptions): Drawing {
     }
   };
 
-  /** Shows the latest moves, but those at files on screen or held, which keep what they had. */
-  const showMoves = () => {
-    const looked = new Set(view.filesOnScreen());
+  /**
+   * Shows the latest moves, but those at files held, which keep what they had, and at those on
+   * screen, unless the reader is `scrolling`.
+   */
+  const showMoves = (scrolling = false) => {
+    const looked = new Set(scrolling ? [] : view.filesOnScreen());
     const waits = (move: Moved) =>
       [move.from.file, move.to.file].some((file) => looked.has(file) || held.has(file));
     const next = [...latestMoves.filter((move) => !waits(move)), ...shownMoves.filter(waits)];
+    // Those at files held come with the files.
+    const wait = !scrolling && !sameMoves(next, latestMoves);
+    movesWait = wait ? (movesWait ?? view.viewport()) : undefined;
     if (sameMoves(next, shownMoves)) return;
     shownMoves = next;
     steady(() => view.setMoves(next));
+  };
+
+  /**
+   * Shows the moved code found on line `on`, whose labels wait, as the reader asks for it there:
+   * its ends' files take the lines held for them, which it was found in.
+   */
+  const showMovesOn = (on: Line) => {
+    for (const { from, to } of latestMoves.filter((move) => isOnMove(move, on))) {
+      catchUp(from.file);
+      catchUp(to.file);
+    }
+    showMoves(true);
   };
 
   /** Whether a pass of `settleOne` is waiting its turn. */
@@ -501,7 +557,7 @@ export function draw(options: DrawOptions): Drawing {
     const made = (): boolean => {
       for (const id of held) {
         if (looked.has(id)) continue;
-        release(id, false);
+        release(id);
         return true;
       }
       for (const [id, { change, start }] of pending) {
@@ -513,6 +569,60 @@ export function draw(options: DrawOptions): Drawing {
     };
     if (made()) settle();
     else showMoves();
+  };
+
+  /** Whether a turn of `bring` is waiting. */
+  let bringing = false;
+
+  /** Brings the files whose lines came in, as many a turn as it takes in a frame's share. */
+  const bringSoon = () => {
+    if (bringing || coming.size === 0) return;
+    bringing = true;
+    pacer.alone(bring);
+  };
+
+  const bring = () => {
+    bringing = false;
+    const looked = new Set(view.filesOnScreen());
+    const taken: string[] = [];
+    let lines = 0;
+    let waits = false;
+    for (const id of coming) {
+      const shown = loader.shown(id);
+      const size = shown ? shown.lines.old.length + shown.lines.new.length : 0;
+      if (taken.length > 0 && lines + size > LINES_A_TURN) break;
+      coming.delete(id);
+      if (!shown) continue;
+      const out = drawn.get(id) === 'out';
+      if (!awaited.has(id) && !asked.delete(id)) {
+        // A file kept out that now starts out with its lines comes in once it's off screen.
+        if (out) {
+          waits = true;
+          continue;
+        }
+        // One the reader is looking at stays as it is, unless its new lines draw in the rows it
+        // has, so nothing on screen moves.
+        if (looked.has(id) && !view.keepsShape(id, shown.lines, shown.diff)) {
+          held.add(id);
+          continue;
+        }
+      }
+      if (out) drawn.set(id, 'shown');
+      taken.push(id);
+      lines += size;
+    }
+    setLines(taken);
+    if (waits) settle();
+    bringSoon();
+  };
+
+  /** A file's lines couldn't be read: its header says why, unless it's held as it was. */
+  const fail = (id: string, failure: ReadFailure) => {
+    if (held.has(id)) return;
+    asked.delete(id);
+    if (awaited.delete(id)) drawn.set(id, 'out');
+    view.loadFailed(id, failure);
+    linesCame(tab.id);
   };
 
   /** What the view registers while it's on screen, to take back as it's hidden. */
@@ -584,7 +694,7 @@ export function draw(options: DrawOptions): Drawing {
         // `za` on a file kept out: the reader's to have now.
         const waiting = pending.get(id);
         pending.delete(id);
-        if (waiting?.change === 'bring' && apply(id, 'bring', waiting.start, true)) return;
+        if (waiting?.change === 'bring' && apply(id, 'bring', waiting.start)) return;
         asked.add(id);
         loader.load(id);
       },
@@ -676,7 +786,8 @@ export function draw(options: DrawOptions): Drawing {
     // A file may show GitHub's lines still, longer than the others while it's on screen, though the
     // local copy's have come: where those start isn't known.
     const all = [...shownAs.values()].every(({ from }) => from === 'local');
-    return { at, comparison, compareFrom, start: all ? start : null, files: threadFiles(latest) };
+    const listed = latest.map((entry) => threadFile(entry, showsSince(entry)));
+    return { at, comparison, compareFrom, start: all ? start : null, files: listed };
   };
   const toggle = (thread: string) => view.openThread(thread, 'toggle');
   let rendering:
@@ -734,50 +845,29 @@ export function draw(options: DrawOptions): Drawing {
     if (besideNow()) view.land(wanted.target);
     view.focus();
   };
-  // Each file's diff and highlighting came with it.
+  // Each file's diff and highlighting came with it, or its failure.
   view.setMoves(shownMoves);
-  loader.attach({
-    lines(id, given) {
-      coming.set(id, given);
-      pacer.alone(() => {
-        const shown = coming.get(id);
-        // The reader took them already, or an earlier turn took the latest.
-        if (!shown) return;
-        coming.delete(id);
-        const onScreen = view.filesOnScreen().includes(id);
-        // A file the reader is looking at stays as it is, unless its new lines draw in the rows
-        // it has, so nothing on screen moves.
-        if (
-          drawn.get(id) !== 'out' &&
-          !asked.has(id) &&
-          onScreen &&
-          !view.keepsShape(id, shown.lines, shown.diff)
-        ) {
-          held.add(id);
-          return;
-        }
-        if (drawn.get(id) !== 'out' || asked.delete(id)) {
-          // In place of the lines it had, or a file the reader asked for.
-          setLines(id, shown, onScreen);
-          if (drawn.get(id) === 'out') drawn.set(id, 'shown');
-          return;
-        }
-        // A file kept out that now starts out with its lines comes in once it's off screen.
-        settle();
-      });
+  for (const id of awaited) {
+    const failure = loader.failure(id);
+    if (failure) fail(id, failure);
+  }
+  const detach = loader.attach({
+    near: () => view.keysFile(),
+    lines(id) {
+      coming.add(id);
+      bringSoon();
     },
-    // A held file shows GitHub's lines still: what's worked out of the local copy's waits for it.
+    // A file held, or waiting its turn, shows its lines from before still, or none: what's worked
+    // out of the new ones comes with them.
     diff: (id, diff) =>
       pacer.run(() => {
-        if (held.has(id)) return;
+        // Or they came with lines that went in while they waited their turn, as colors may too.
+        if (held.has(id) || coming.has(id) || shownAs.get(id)?.diff === diff) return;
         steady(() => view.setDiff(id, diff));
         const shown = loader.shown(id);
         if (shown?.diff === diff && shownAs.has(id)) shownAs.set(id, shown);
       }),
-    failed: (id, failure) =>
-      pacer.run(() => {
-        if (!held.has(id)) steady(() => view.loadFailed(id, failure));
-      }),
+    failed: (id, failure) => pacer.run(() => steady(() => fail(id, failure))),
     // Labels at moves' ends change the height of files above the screen too: `steady` keeps what's
     // on screen in place.
     moves: (moves) =>
@@ -787,13 +877,22 @@ export function draw(options: DrawOptions): Drawing {
       }),
     tokens: (id, tokens) =>
       pacer.run(() => {
-        if (!held.has(id)) setTokens(id, tokens);
+        if (held.has(id) || coming.has(id) || shownAs.get(id)?.tokens === tokens) return;
+        setTokens(id, tokens);
       }),
   });
-  parent.addEventListener('scroll', rest, { capture: true, passive: true });
+  const scrolled = () => {
+    rest();
+    // The reader moves, by the wheel, a key or a jump: labels that waited come unseen with it. A
+    // scroll that keeps the screen as it is, as lines come in above it, isn't theirs.
+    if (!movesWait || sameTop(movesWait, view.viewport())) return;
+    movesWait = undefined;
+    pacer.run(() => showMoves(true));
+  };
+  parent.addEventListener('scroll', scrolled, { capture: true, passive: true });
   const stops = [
     () => {
-      parent.removeEventListener('scroll', rest, { capture: true });
+      parent.removeEventListener('scroll', scrolled, { capture: true });
       clearTimeout(still);
     },
     loader.subscribe(startNow),
@@ -818,8 +917,14 @@ export function draw(options: DrawOptions): Drawing {
         order: files.map((file) => file.id),
         threaded,
         shownAs: (id) => shownAs.get(id),
+        awaits: (id) => awaited.has(id) || asked.has(id),
         acted,
         enter,
+        movesOn(on) {
+          if (latestMoves.some((move) => isOnMove(move, on))) return 'found';
+          return loader.findsMoves() ? 'looking' : undefined;
+        },
+        showMovesOn,
         toTop,
         viewedHere(id, viewed, next) {
           // The next file's header stays where it is on screen, if it's there, and otherwise
@@ -846,6 +951,7 @@ export function draw(options: DrawOptions): Drawing {
             if (lines) {
               steady(() => view.setCollapsed(id, false));
               drawn.set(id, 'shown');
+              linesCame(tab.id);
             }
             return;
           }
@@ -937,18 +1043,21 @@ export function draw(options: DrawOptions): Drawing {
       .drawn({ id: tab.id, at, compareFrom })
       .catch((error: unknown) => console.error("Lo couldn't say the diff was drawn:", error));
   }
-  const headers = new Map(files.map((file) => [file.id, JSON.stringify(file.header)]));
   /** Takes the files as they are now, with their marks: headers, and how each starts out. */
   const take = (next: readonly Entry[]) => {
     latest = next;
     for (const entry of next) {
       const mark = markOf(entry);
-      const header = headerFor(entry);
-      const said = JSON.stringify(header);
-      if (headers.has(entry.id) && headers.get(entry.id) !== said) {
-        headers.set(entry.id, said);
+      if (headers.has(entry.id) && headers.get(entry.id) !== JSON.stringify(headerFor(entry))) {
         // A header at a time, as a new list can change every file's.
-        pacer.run(() => steady(() => view.setHeader(entry.id, header)));
+        pacer.run(() => steady(() => sayHeader(entry.id)));
+      }
+      const skip = skipOf(entry.versions.start);
+      if (skip && awaited.delete(entry.id)) {
+        // As the local copy has it, none of its lines are to show after all.
+        steady(() => view.setSkip(entry.id, skip));
+        drawn.set(entry.id, undrawn(skip));
+        linesCame(tab.id);
       }
       if (own.has(entry.id)) continue;
       const start = startWith(entry.versions, mark);
@@ -983,21 +1092,32 @@ export function draw(options: DrawOptions): Drawing {
       setShown(false);
       pacer.stop();
       if (testing && window.loDiff === testing) window.loDiff = undefined;
-      loader.attach(undefined);
+      detach();
       for (const stop of stops) stop();
     },
   };
 }
 
-/** The files of a diff as its threads are looked up on them. */
-function threadFiles(entries: readonly Entry[]): ThreadedFile[] {
-  return entries.map(({ id, key, versions }) => ({
+/** A file of a diff as its threads are looked up on it, `since` as {@link ThreadedFile} has it. */
+function threadFile({ id, key, versions }: Entry, since: boolean): ThreadedFile {
+  return {
     id,
     key,
     path: versions.change === 'deleted' ? null : versions.path.text,
     old: versions.change === 'added' ? null : (versions.previous ?? versions.path).text,
-    since: versions.since !== null,
-  }));
+    since,
+  };
+}
+
+/** Whether line `at` is in moved code `move`, at either end. */
+function isOnMove({ from, to }: Moved, { file, side, line }: Line): boolean {
+  const end = side === 'old' ? from : to;
+  return end.file === file && end.first <= line && line <= end.last;
+}
+
+/** Whether the same line is at the same place at the top of the screen. */
+function sameTop(a: Viewport, b: Viewport): boolean {
+  return Math.abs(a.offset - b.offset) < 1 && JSON.stringify(a.at) === JSON.stringify(b.at);
 }
 
 /** Whether two lists hold the same moves, in any order. */

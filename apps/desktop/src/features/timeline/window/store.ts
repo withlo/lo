@@ -1,22 +1,31 @@
 // Each view's timeline in the window: what main last sent of it, what of that is on screen, and what
 // of it the reader hasn't seen; what goes beside its description, the tab's revisions, the row the
 // keyboard is on and where the reader last was, both kept across restarts too, the hidden comments
-// the reader chose to show and the rows they expanded. Each is kept with its tab and goes when the
-// tab closes. What main sends while the timeline is on screen is held where it would move what's
-// there, unless it's what the reader did (`holding.ts`, `place.ts`), and what they haven't seen is
-// said (`news.ts`), until they ask for it. Its first rows wait a moment for the posts among them, so
-// none changes its size once it's drawn.
+// the reader chose to show, the rows they expanded and the threads that show under a review of many.
+// Each is kept with its tab and goes when the tab closes. What main sends while the timeline is on
+// screen is held where it would move what's there, unless it's what the reader did (`holding.ts`,
+// `place.ts`), and what they haven't seen is said (`news.ts`), until they ask for it. Its first rows
+// wait a moment for the posts among them, so none changes its size once it's drawn.
 
 import { z } from 'zod';
 
-import { type PostRef, readyPosts } from '../../comments/window/shared.ts';
+import { type PostRef, readyPosts, type ReviewThreads } from '../../comments/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import { namedIn, type PullTab, pullOf, tabState } from '../../tab/window/shared.ts';
 import type { Sidebar, SidebarView, Timeline, TimelineView } from '../contract.ts';
 import { atOnce, CLAIM_FOR, type Claim, holding, stillToCome, type Write } from './holding.ts';
 import { main, revisions } from './main.ts';
-import { type Changes, changesOf, type News, newsOf, ownIn } from './news.ts';
+import {
+  type Changes,
+  changesOf,
+  type News,
+  newsOf,
+  ownIn,
+  type Replies,
+  repliesCame,
+} from './news.ts';
 import type { ReadingPlace } from './place.ts';
+import type { Front } from './reviews.ts';
 import { keysIn, type Row, type RowsContext, rowsOf } from './rows.ts';
 import { loginOf } from './yours.ts';
 
@@ -29,6 +38,17 @@ export const shownTimelines = tabState<TimelineView | undefined>(() => undefined
  * by their rows' keys: none that the reader did.
  */
 export const unseen = tabState<ReadonlySet<string>>(() => new Set());
+/** The replies that have come to the threads under each view's reviews and haven't been on screen. */
+export const unseenReplies = tabState<Replies>(() => new Map());
+/** The threads under each view's reviews, as its timeline draws them: taken while it's on screen. */
+export const shownThreads = tabState<ReviewThreads>(() => ({
+  status: 'reading',
+  lines: new Map(),
+  replies: new Map(),
+  ordered: false,
+}));
+/** Whether each view's threads are being read again, as the reader asked. */
+export const readingAgain = tabState<boolean>(() => false);
 /** The reader's own writes whose change each view's timeline shows at once, as it comes. */
 const claims = tabState<readonly Claim[]>(() => []);
 export const sidebars = tabState<Sidebar | undefined>(() => undefined);
@@ -51,6 +71,8 @@ export const places = tabState<ReadingPlace | undefined, ReadingPlace>(() => und
 export const shownHidden = tabState<ReadonlySet<string>>(() => new Set());
 /** The rows that stand for several events the reader expanded, by their keys. */
 export const expandedRows = tabState<ReadonlySet<string>>(() => new Set());
+/** Which threads show under each review of many before the rest, as `withThreads` keeps them. */
+export const fronts = tabState<Front>(() => new Map());
 
 /** A timeline on screen, as what comes to it asks of it. */
 export interface OnScreen {
@@ -107,8 +129,12 @@ interface Held {
   readonly drawn: readonly Row[];
   readonly login: string | undefined;
   readonly changes: Changes;
-  /** What's news, with the events that hadn't been on screen as it was worked out. */
-  news?: { readonly unseen: ReadonlySet<string>; readonly said: News | undefined };
+  /** What's news, with the events and replies that hadn't been on screen as it was worked out. */
+  news?: {
+    readonly unseen: ReadonlySet<string>;
+    readonly replies: Replies;
+    readonly said: News | undefined;
+  };
 }
 
 /** What each timeline's rows changed of those drawn, as last worked out: once for each two. */
@@ -196,10 +222,12 @@ function firstPosts({ description, items }: Timeline): { post: PostRef; markdown
 
 /**
  * View `id`'s timeline is on screen, `place`, until the returned function. What comes while it isn't
- * goes on screen at once, and so does what's held, as it goes.
+ * goes on screen at once, and so does what's held, as it goes. The threads that show under a review of
+ * many are chosen again as it comes, but for the one the keyboard is on, which stays.
  */
 export function look(id: string, place: OnScreen): () => void {
   looked.set(id, place);
+  chooseFronts(id);
   return () => {
     if (looked.get(id) !== place) return;
     looked.delete(id);
@@ -208,18 +236,68 @@ export function look(id: string, place: OnScreen): () => void {
 }
 
 /**
+ * Has the threads that show under each of view `id`'s reviews of many chosen again, but for the one
+ * the keyboard is on, which stays.
+ */
+function chooseFronts(id: string): void {
+  const [front, on] = [fronts.get(id), focusedRows.get(id)];
+  if (front.size === 0) return;
+  const kept = [...front].map(([review, threads]): [string, string[]] => [
+    review,
+    threads.filter((thread) => on?.endsWith(`/${thread}`)),
+  ]);
+  fronts.set(id, new Map(kept));
+}
+
+/** Whether `threads` were read, in whole or in part. */
+function areRead({ status }: ReviewThreads): boolean {
+  return status === 'ready' || status === 'partly';
+}
+
+/** Which lines `threads` make under each review, to compare: not what they say. */
+function linesOf({ status, lines }: ReviewThreads): string {
+  const own = [...lines].map(([id, each]) => [
+    id,
+    ...each.flatMap((line) => [line.thread, line.own]),
+  ]);
+  return JSON.stringify([status, own]);
+}
+
+/**
+ * Puts `threads`, those under the reviews of view `id`'s timeline, on screen, where what the reader
+ * looks at stays as lines come or go. Those that show under a review of many are chosen again once
+ * the files' order is known. The replies that came to them since they were last taken are new.
+ */
+export function takeReviewThreads(id: string, threads: ReviewThreads): void {
+  const before = shownThreads.get(id);
+  if (before === threads) return;
+  const inOrder = threads.ordered && !before.ordered;
+  if (inOrder || linesOf(before) !== linesOf(threads)) looked.get(id)?.take();
+  if (inOrder) chooseFronts(id);
+  shownThreads.set(id, threads);
+  const [view, waiting] = [timelines.get(id), unseenReplies.get(id)];
+  if (!areRead(before) || !areRead(threads) || !view) return;
+  const came = repliesCame(rowsIn(view), before, threads, waiting, loginOf(id));
+  if (came.size + waiting.size === 0) return;
+  unseenReplies.set(id, came);
+  lookAgain(id);
+}
+
+/**
  * What's on screen of view `id`'s timeline changed, as the reader scrolled it or its rows came: the
- * new events there have been seen, and what's held shows if it moves nothing there now.
+ * new events and replies there have been seen, and what's held shows if it moves nothing there now.
  */
 export function lookAgain(id: string): void {
   showIfStill(id);
-  const keys = unseen.get(id);
-  if (keys.size === 0) return;
-  const seen = looked.get(id)?.seen(keys) ?? [];
-  if (seen.length === 0) return;
-  const left = new Set(keys);
-  for (const key of seen) left.delete(key);
-  unseen.set(id, left);
+  const [keys, replies] = [unseen.get(id), unseenReplies.get(id)];
+  if (keys.size + replies.size === 0) return;
+  const seen = new Set(looked.get(id)?.seen(new Set([...keys, ...replies.keys()])));
+  if ([...keys].some((key) => seen.has(key))) {
+    unseen.set(id, new Set([...keys].filter((key) => !seen.has(key))));
+  }
+  if ([...replies.keys()].some((key) => seen.has(key))) {
+    unseenReplies.set(id, new Map([...replies].filter(([key]) => !seen.has(key))));
+  }
 }
 
 /** What has come to view `id`'s timeline that the reader hasn't seen, if anything has. */
@@ -227,9 +305,10 @@ export function newsIn(id: string): News | undefined {
   const [drawn, next] = [shownTimelines.get(id), timelines.get(id)];
   if (!drawn?.timeline || !next?.timeline) return undefined;
   const held = heldIn(drawn, next);
-  const keys = unseen.get(id);
-  if (held.news?.unseen !== keys) {
-    held.news = { unseen: keys, said: newsOf(rowsIn(next), held.changes, keys) };
+  const [keys, replies] = [unseen.get(id), unseenReplies.get(id)];
+  if (held.news?.unseen !== keys || held.news.replies !== replies) {
+    const news = newsOf(rowsIn(next), held.changes, keys, replies);
+    held.news = { unseen: keys, replies, said: news };
   }
   return held.news.said;
 }

@@ -474,6 +474,8 @@ function sampleTarget(kind: TargetKind): Target {
       return { kind, box: 'b' };
     case 'notice':
       return { kind, notice: 'n', tab: 't', pull: 1 };
+    case 'link':
+      return { kind, url: 'https://github.com/' };
     case 'none':
       return NO_TARGET;
     default:

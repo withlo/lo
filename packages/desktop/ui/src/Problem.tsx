@@ -33,8 +33,11 @@ export interface ProblemAction {
 }
 
 export interface ProblemProps {
-  /** What failed, in a few words with no status code in them: "Couldn't fetch the diff". */
-  title: ReactNode;
+  /**
+   * What failed, in a few words with no status code in them: "Couldn't fetch the diff". Nothing
+   * for one `inline` in what's titled that already, as a panel can be: then it only says why.
+   */
+  title?: ReactNode;
   /**
    * Why, or what to do about it, in a sentence, and any retry: "Offline. Retrying in 8 s.". What
    * counts down in it is a `Countdown`, so the alert it's in reads the same throughout.
@@ -213,10 +216,12 @@ export function Problem({
           <span className="mt-2 flex flex-none">{icon}</span>
           {/* What failed on a line of its own, and why under it. */}
           <div role="alert" className="flex min-w-0 flex-1 flex-col">
-            <p className="m-0 font-semibold text-fg">{title}</p>
+            {title !== undefined && <p className="m-0 font-semibold text-fg">{title}</p>}
             {/* The space is for what reads the alert as one run of text; it takes no room. */}
-            {reason !== undefined && ' '}
-            {reason !== undefined && <p className="m-0 text-fg-muted">{reason}</p>}
+            {title !== undefined && reason !== undefined && ' '}
+            {reason !== undefined && (
+              <p className={title === undefined ? 'm-0 text-fg' : 'm-0 text-fg-muted'}>{reason}</p>
+            )}
           </div>
           {/* On the title's line, and no taller than it, so the box is as deep under its words
               as over them. */}

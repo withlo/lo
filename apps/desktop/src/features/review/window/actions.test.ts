@@ -42,7 +42,7 @@ import {
   summaryBox,
   typed,
 } from './actions.ts';
-import { settleReview } from './shared.ts';
+import { sentReview, settleReview } from './shared.ts';
 import { kepts, pendings, reviewStore, sents, submitting } from './store.ts';
 
 const HEAD = 'a'.repeat(40);
@@ -824,6 +824,22 @@ test('the timeline has what was submitted from the press, until it shows it, or 
   // The header goes on saying it.
   expect(sents.get('v0')).toMatchObject({ stage: 'done', wrote: undefined });
   said('APPROVE');
+});
+
+test('the timeline has the ID of the pending review submitted, where GitHub had named that', async () => {
+  for (const [id, pending] of [
+    ['PRR_1', 'PRR_1'],
+    ['sent:3', undefined],
+  ]) {
+    pendings.set('v0', { ...PENDING, id: id! });
+    open('APPROVE', 'Ship it.');
+    submit();
+    const review = sentReview(sents.get('v0'), null);
+    expect(review).toMatchObject({ text: 'Ship it.', comments: 2, state: 'sending' });
+    expect(review?.pending).toBe(pending);
+    await answered();
+  }
+  expect(sentReview(sents.get('v0'), null)).toMatchObject({ state: 'sent', id: 'PRR_1' });
 });
 
 test('a review GitHub’s timeline never lists, only replies with no summary, isn’t drawn there', async () => {

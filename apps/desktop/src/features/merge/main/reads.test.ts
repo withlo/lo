@@ -69,7 +69,11 @@ function fakePoller(facts: MergeFacts | Error) {
     login: 'rozed-bot',
     listAgain: () => undefined,
     openPullRequests: () => undefined,
-    readMergeFactsAgain: () => undefined,
+    readMergeFactsAgain: (pull) => {
+      asked.push(`${pull.key} again`);
+    },
+    waitOn: () => () => undefined,
+    waitedOn: () => false,
     mergeFacts(pull) {
       asked.push(pull.key);
       return held.facts instanceof Error ? Promise.reject(held.facts) : Promise.resolve(held.facts);
@@ -145,6 +149,8 @@ function reads(
     given?: MergeReadsOptions<MergePoller>['given'];
     /** Where each pull request sits: not known yet by default. */
     known?: Placing['known'];
+    /** Works out where one sits again. */
+    again?: Placing['again'];
     /** What the merge panel offers: nothing by default. */
     offers?: MergeReadsOptions<MergePoller>['offers'];
   } = {},
@@ -165,7 +171,11 @@ function reads(
       return Promise.resolve(options.holds?.(tip, head));
     },
     given: options.given ?? (() => false),
-    placing: { known: options.known ?? UNPLACED.known },
+    placing: {
+      ...UNPLACED,
+      ...(options.known && { known: options.known }),
+      ...(options.again && { again: options.again }),
+    },
     offers: options.offers ?? (() => NO_OFFERS),
     publish: (status) => sent.push(status),
     log: () => undefined,
@@ -518,7 +528,7 @@ test('a status says where an open pull request sits once Lo knows, and again as 
   };
   expect(said()).toBeNull();
 
-  const moves = { onto: (facts: MergeFacts) => facts, commits: 'read' } as const;
+  const moves = { onto: (facts: MergeFacts) => facts, commits: 'read', tries: 1 } as const;
   place = { ...moves, where: { kind: 'alone' }, taking: { kind: 'alone' } };
   // Another account's, or another pull request's, isn't this view's.
   placed.followed.placed(PULL, 'jun-park');
@@ -604,6 +614,7 @@ test('a chain’s bottom layer that moves onto the root first is judged by the r
       taking: chain,
       onto,
       commits: 'read',
+      tries: 1,
     }),
   });
   moving.followed.follow('t1');
@@ -618,14 +629,34 @@ test('a chain’s bottom layer that moves onto the root first is judged by the r
     action: { kind: 'enqueue', method: 'SQUASH' },
     place: { kind: 'chain', into: 'main' },
   });
-  // The root's rules can't be read: nothing says it can merge, and there's a reason.
-  onto = { why: '', details: '' };
+  // The root's rules couldn't be read: nothing says it can merge, and there's a reason.
+  onto = { why: 'GitHub returned an error.', details: 'GitHub answered 502: Bad gateway' };
   moving.fake.trunks();
   expect(said()?.place).toEqual({
-    kind: 'refused',
+    kind: 'unread',
     why: 'GitHub returned an error.',
-    again: false,
+    details: 'GitHub answered 502: Bad gateway',
+    tries: 1,
   });
+});
+
+test('a view tried again has what decides its merge read again, and where it sits, and nothing else is read', async () => {
+  const again: unknown[] = [];
+  const facts = factsOf();
+  const tried = reads({
+    poller: fakePoller(facts),
+    again: async (poller, pull, read) => {
+      again.push([poller.login, pull.key, read]);
+    },
+  });
+  // Not read yet, there's nothing to try again; nor is there of a view that isn't open.
+  expect(await tried.followed.tryAgain('t1')).toBe(false);
+  tried.followed.follow('t1');
+  await settled();
+  expect(await tried.followed.tryAgain('t1')).toBe(true);
+  expect(await tried.followed.tryAgain('t9')).toBe(false);
+  expect(again).toEqual([['rozed-bot', PULL.key, facts]]);
+  expect(tried.fake.asked).toEqual([PULL.key, `${PULL.key} again`]);
 });
 
 test('a status carries what its panel offers, from what was read and where it sits, and again as that changes', async () => {
@@ -634,6 +665,7 @@ test('a status carries what its panel offers, from what was read and where it si
     taking: { kind: 'alone' },
     onto: (facts) => facts,
     commits: 'read',
+    tries: 1,
   };
   const asked: unknown[] = [];
   let offers: Offers = NO_OFFERS;

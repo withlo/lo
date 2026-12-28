@@ -76,9 +76,13 @@ const VERDICTS = {
   COMMENT: { state: 'COMMENTED', verdict: 'commented' },
 } as const;
 
-/** The key of the row a review on its way draws as. */
-export function reviewKey(review: Pick<SentReview, 'wentAt'>): string {
-  return `sent:review:${review.wentAt}`;
+/**
+ * The key of the row a review on its way draws as: the ID of the pending review it took, which
+ * GitHub's copy goes by too, so that takes its place with the lines under it as they were.
+ */
+export function reviewKey({ id, pending, wentAt }: Omit<SentReview, 'text'>): string {
+  const isIts = pending !== undefined && (id === undefined || id === pending);
+  return isIts ? pending : `sent:review:${wentAt}`;
 }
 
 /**

@@ -127,6 +127,14 @@ describe('movesNothing', () => {
     expect(still(-50, [a, b, c, d], [a, late, b, c, d])).toBe(false);
   });
 
+  it('takes the threads under a review for part of it', () => {
+    // The review's card ends on screen, and its last thread's line at the screen's foot.
+    const { root } = timeline({ r1: 0, 'r1/t1': 100, 'r1/t2': 200 }, 300);
+    expect(movesNothing(root, changesOf([comment('r1')], [comment('r1'), late], 'rozed-bot'))).toBe(
+      true,
+    );
+  });
+
   it('is so for an edit or a deletion off screen, and isn’t for one on it', () => {
     const edited = comment('a', 'ravi-k', 'Looks wrong.');
     expect(still(-100, [a, b, c, d], [edited, b, c, d])).toBe(true);

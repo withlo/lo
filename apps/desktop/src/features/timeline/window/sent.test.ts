@@ -369,6 +369,17 @@ describe('a review the reader submitted', () => {
     expect(taken.rows).toEqual([now]);
   });
 
+  test('goes by its pending review’s ID, as GitHub’s copy will, or by a name of Lo’s where it had none', () => {
+    expect(reviewKey(approved())).toBe('PRR_1');
+    expect(reviewKey(approved({ state: 'sent', at: SENT, id: 'PRR_1' }))).toBe('PRR_1');
+    const alone = approved({ pending: undefined, comments: 0 });
+    const named = reviewKey(alone);
+    expect(named).toMatch(/^sent:/);
+    expect(reviewKey({ ...alone, state: 'sent', at: SENT, id: 'PRR_2' })).toBe(named);
+    // GitHub made another, since the pending one was submitted there meanwhile.
+    expect(reviewKey(approved({ id: 'PRR_2' }))).toBe(named);
+  });
+
   test('comes among the comments sent, in the order they went', () => {
     const before = sent({ key: 'box-1', wentAt: SENT - 1000 });
     const after = sent({ key: 'box-2', wentAt: SENT + 1000 });

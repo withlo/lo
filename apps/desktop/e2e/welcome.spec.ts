@@ -16,6 +16,7 @@ import {
   expect,
   KEYCHAIN,
   middleOf,
+  recordCopies,
   settingsPath,
   sizeWindow,
   test as base,
@@ -297,20 +298,7 @@ test('“Show rules” opens the rules for Finicky, Velja and Choosy, which copy
   app,
   page,
 }) => {
-  // Main's clipboard is the system's, which the tests running beside this one use too: it records
-  // what it is given instead of writing it.
-  await app.evaluate(({ clipboard }) => {
-    const written: string[] = [];
-    Reflect.set(globalThis, 'written', written);
-    clipboard.writeText = async (text: string) => {
-      written.push(text);
-    };
-  });
-  const copied = () =>
-    app.evaluate((): string[] => {
-      const written: unknown = Reflect.get(globalThis, 'written');
-      return Array.isArray(written) ? written.map(String) : [];
-    });
+  const copied = await recordCopies(app);
   const dialog = page.getByTestId('link-rules');
   const show = welcome(page).getByRole('button', { name: 'Show rules' });
   for (let each = 0; each < 4; each++) await go(page).click();

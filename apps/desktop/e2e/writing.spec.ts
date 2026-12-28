@@ -19,7 +19,8 @@
 // typed, its draft is whole, and the note that says so opens it. With GitHub slow to answer, a
 // box opens at its key all the same, and gives the keys back as its comment is sent; two sent one
 // after the other, as `app_comments_two` recorded, are on their lines and in the count of the review
-// before GitHub has answered either, and the second joins the review the first starts.
+// before GitHub has answered either, and the second joins the review the first starts. A window that
+// crashes as one is sent comes back by itself on the same line, and the comment goes once.
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -38,11 +39,13 @@ import {
 import {
   appEnvironment,
   appFolder,
+  crash,
   dataFolder,
   DIFF_FIRST,
   DIFF_FIRST_BETWEEN,
   DIFF_FIRST_VIM,
   expect,
+  inWindow,
   KEYCHAIN,
   sendAgain,
   test as base,
@@ -203,16 +206,19 @@ async function namedUnder(page: Page, path: string, line: number): Promise<numbe
   return (await idsUnder(page, path, line)).filter((id) => !id.startsWith('sent:')).length;
 }
 
-/** Where the diff's cursor is: a file's path, and its side and line, or `header`. */
+/** In the page: where the diff's cursor is, a file's path, and its side and line, or `header`. */
+function cursorNow(): string | undefined {
+  const diff = window.loDiff;
+  const spot = diff?.probe.cursor()?.at;
+  if (!spot) return undefined;
+  const file = spot.kind === 'line' ? spot.at.file : spot.file;
+  const path = diff?.files.find((each) => each.id === file)?.path;
+  return spot.kind === 'line' ? `${path} ${spot.at.side} ${spot.at.line}` : `${path} header`;
+}
+
+/** Where the diff's cursor is, as {@link cursorNow} says it. */
 function cursor(page: Page): Promise<string | undefined> {
-  return page.evaluate(() => {
-    const diff = window.loDiff;
-    const spot = diff?.probe.cursor()?.at;
-    if (!spot) return undefined;
-    const file = spot.kind === 'line' ? spot.at.file : spot.file;
-    const path = diff?.files.find((each) => each.id === file)?.path;
-    return spot.kind === 'line' ? `${path} ${spot.at.side} ${spot.at.line}` : `${path} header`;
-  });
+  return page.evaluate(cursorNow);
 }
 
 /**
@@ -656,6 +662,54 @@ test.describe('when the connection drops once a comment has gone', () => {
       .toContain('"sending":"checking"');
     // The comment stays where it was sent from, and says so.
     await expect(page.getByRole('dialog', { name: /line 2/ })).toContainText('Checking…');
+    expect(front.operations.filter((name) => name === 'AddPullRequestReview')).toHaveLength(1);
+  });
+});
+
+/** In the page: how many of GitHub's threads line 2 of src/backoff.ts has, and the boxes open. */
+function onLineTwoNow(): { threads: number; boxes: number } {
+  const diff = window.loDiff;
+  const id = diff?.files.find((each) => each.path === 'src/backoff.ts')?.id;
+  const threads = (diff?.threads() ?? []).filter(
+    ({ at, id: thread }) =>
+      'line' in at && at.file === id && at.line === 2 && !thread.startsWith('sent:'),
+  );
+  return { threads: threads.length, boxes: document.querySelectorAll('.lo-diffcomposer').length };
+}
+
+test.describe('when the window crashes as a comment is sent', () => {
+  // A trace is of the page that goes.
+  test.use({ cassette: 'app_comments_write', slow: 'AddPullRequestReview', traced: false });
+
+  test('it’s back by itself on the same line, saying so, and the comment goes to GitHub once', async ({
+    app,
+    page,
+    front,
+  }) => {
+    test.setTimeout(90_000);
+    await open(page);
+    await onLineTwo(page);
+    // Kept once the reader rests there.
+    await expect
+      .poll(() => page.evaluate(async () => JSON.stringify(await window.lo.invoke('tab.list'))))
+      .toContain(String.raw`\"line\":2}`);
+    await page.keyboard.press('c');
+    await expect(boxes(page)).toHaveCount(1);
+    await page.keyboard.type(COMMENT);
+    await page.keyboard.press(`${cmd}+Enter`);
+    await expect.poll(() => front.operations).toContain('AddPullRequestReview');
+    await crash(app);
+
+    await expect
+      .poll(() => inWindow(app, () => document.body.innerText))
+      .toContain('Lo’s window crashed and reloaded');
+    await expect
+      .poll(() => inWindow(app, cursorNow), { timeout: 20_000 })
+      .toBe('src/backoff.ts new 2');
+    // GitHub's answer finds the page that came back: the comment is GitHub's own thread.
+    await expect
+      .poll(() => inWindow(app, onLineTwoNow), { timeout: 20_000 })
+      .toEqual({ threads: 2, boxes: 0 });
     expect(front.operations.filter((name) => name === 'AddPullRequestReview')).toHaveLength(1);
   });
 });

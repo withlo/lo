@@ -3,9 +3,10 @@
 
 import { useMemo } from 'react';
 
+import { isUnnamed } from '../../comments/window/shared.ts';
 import { useTabState } from '../../tab/window/shared.ts';
-import type { ReviewEventRow } from '../contract.ts';
-import { goesOn, letGo, onTaken, sents, submitting } from './store.ts';
+import type { ReviewEventRow, Submitting } from '../contract.ts';
+import { goesOn, letGo, onTaken, type Sent, sents, submitting } from './store.ts';
 
 /** A review you submitted from a view, on its way or taken by GitHub. */
 export interface SentReview {
@@ -27,7 +28,7 @@ export interface SentReview {
   readonly at: number | undefined;
   /** Its ID on GitHub, once GitHub's answer named it. */
   readonly id: string | undefined;
-  /** The ID your pending review was counted under as it went with it. */
+  /** The ID of your pending review that went with it, where GitHub had named that by then. */
   readonly pending: string | undefined;
 }
 
@@ -40,12 +41,19 @@ export interface SentReview {
 export function useSentReview(view: string): SentReview | undefined {
   const sent = useTabState(sents, view);
   const state = useTabState(submitting, view);
-  return useMemo(() => {
-    if (!sent?.wrote || !goesOn(sent, state)) return undefined;
-    const { event, on, pending, stage, at, id, wrote } = sent;
-    const stands = stage === 'done' ? 'sent' : stage === 'going' ? 'sending' : 'checking';
-    return { ...wrote, event, on, pending, state: stands, at, id };
-  }, [sent, state]);
+  return useMemo(() => sentReview(sent, state), [sent, state]);
+}
+
+/** `sent`, the review last sent from a view, as {@link useSentReview} has it while submitting stands as `state`. */
+export function sentReview(
+  sent: Sent | undefined,
+  state: Submitting | null,
+): SentReview | undefined {
+  if (!sent?.wrote || !goesOn(sent, state)) return undefined;
+  const { event, on, stage, at, id, wrote } = sent;
+  const stands = stage === 'done' ? 'sent' : stage === 'going' ? 'sending' : 'checking';
+  const pending = sent.pending && isUnnamed(sent.pending) ? undefined : sent.pending;
+  return { ...wrote, event, on, pending, state: stands, at, id };
 }
 
 /** View `view`'s timeline shows the review pressed at `wentAt`: it never comes back. */

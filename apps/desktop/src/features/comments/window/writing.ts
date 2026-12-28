@@ -286,9 +286,12 @@ const COULDNT: Readonly<Record<'comment' | 'edit', string>> = {
   edit: 'Couldn’t save the comment',
 };
 
-/** What says a comment, or an edit, wasn't sent: "Couldn’t send the comment". */
-export function couldnt(doing: 'comment' | 'edit'): string {
-  return COULDNT[doing];
+/**
+ * What says a comment, or an edit, wasn't sent: "Couldn’t send the comment". Of `count` of them, an
+ * edit counted as a comment: "Couldn’t send 2 comments".
+ */
+export function couldnt(doing: 'comment' | 'edit', count = 1): string {
+  return count === 1 ? COULDNT[doing] : `Couldn’t send ${count} comments`;
 }
 
 /** What a box's note is titled while nobody knows whether GitHub took its text. */
@@ -465,12 +468,15 @@ export function refusalNote(
   }
 }
 
-/** What a box says while nobody knows whether GitHub took its text: it offers to look. */
-function unconfirmed(doing: 'comment' | 'edit'): BoxNote {
+/**
+ * What a box says while nobody knows whether GitHub took its text: it offers to look. Of `count` of
+ * them, an edit counted as a comment: "2 comments not confirmed".
+ */
+export function unconfirmed(doing: 'comment' | 'edit', count = 1): BoxNote {
   return {
     key: 'sending',
     tone: 'warning',
-    title: NOT_CONFIRMED[doing],
+    title: count === 1 ? NOT_CONFIRMED[doing] : `${count} comments not confirmed`,
     text: NO_ANSWER,
     offers: ['checkAgain'],
   };

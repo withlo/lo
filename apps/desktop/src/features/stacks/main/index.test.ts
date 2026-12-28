@@ -58,7 +58,7 @@ vi.mock('./finder.ts', async (original) => {
 });
 
 const REPO = 'rozed-dev/e2e';
-const NO_WINDOW: Caller = { windowId: undefined };
+const NO_WINDOW: Caller = { windowId: undefined, page: undefined };
 const nothing = () => undefined;
 
 // The feature's migrations, named by their paths in the app, as main finds them.

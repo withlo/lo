@@ -157,6 +157,7 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Delete comment…         | `d d`                                                          | In `timeline`                                                                                          | `timeline.deleteComment`   |
 | Show comment            | None: its right-click menu or the command palette              | In `timeline`                                                                                          | `timeline.showComment`     |
 | Show in diff            | `⏎`                                                            | In `timeline`                                                                                          | `timeline.showInDiff`      |
+| Resolve thread          | `x`                                                            | In `timeline`                                                                                          | `timeline.resolveThread`   |
 
 The comment box's editor runs these keys itself, so Lo's key engine never does: the command palette
 and menus don't offer them, and neither the keymap file nor a `vim` line in it can change them. A
@@ -311,41 +312,47 @@ the window, and a key that isn't its own does nothing.
 
 ## Tabs
 
-| Command                | Keys                                       | Where                                                                                  | ID                      |
-| ---------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------- | ----------------------- |
-| Open pull request…     | `⌘L`, `⌘T` (macOS only), `⌘O` (macOS only) | Anywhere but `dialog` and `palette`                                                    | `open.box`              |
-| Paste link             | `⌘V`                                       | In `recent`                                                                            | `open.paste`            |
-| Filter pull requests…  | `/`                                        | In `recent`                                                                            | `open.filter`           |
-| Clear filter           | `⌘⌫`                                       | In `recent`                                                                            | `open.clearFilter`      |
-| Open pull request      | `⏎`                                        | In `recent`                                                                            | `open.openRecent`       |
-| Next pull request      | `j`, `↓`                                   | In `recent`                                                                            | `open.nextRecent`       |
-| Previous pull request  | `k`, `↑`                                   | In `recent`                                                                            | `open.previousRecent`   |
-| Open on GitHub         | `g x`                                      | In `stack`                                                                             | `stacks.openOnGithub`   |
-| Tab 1                  | `⌘1`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.show1`             |
-| Tab 2                  | `⌘2`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.show2`             |
-| Tab 3                  | `⌘3`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.show3`             |
-| Tab 4                  | `⌘4`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.show4`             |
-| Tab 5                  | `⌘5`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.show5`             |
-| Tab 6                  | `⌘6`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.show6`             |
-| Tab 7                  | `⌘7`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.show7`             |
-| Tab 8                  | `⌘8`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.show8`             |
-| Last tab               | `⌘9`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.showLast`          |
-| Next tab               | `⌘⇧]`, `⌃⇥`                                | Anywhere but `dialog` and `palette`                                                    | `tab.next`              |
-| Previous tab           | `⌘⇧[`, `⌃⇧⇥`                               | Anywhere but `dialog` and `palette`                                                    | `tab.previous`          |
-| Move tab left          | `⌃⇧PgUp`                                   | Anywhere but `dialog` and `palette`                                                    | `tab.moveLeft`          |
-| Move tab right         | `⌃⇧PgDn`                                   | Anywhere but `dialog` and `palette`                                                    | `tab.moveRight`         |
-| More tabs              | `⌘⇧A`                                      | Anywhere but `dialog`, `palette` and `box`                                             | `tab.more`              |
-| Open on GitHub         | None: the app menu or the command palette  | Anywhere                                                                               | `tab.openOnGithub`      |
-| Copy link              | None: the app menu or the command palette  | Anywhere                                                                               | `tab.copyLink`          |
-| Refresh                | `⌘R` (macOS only), `F5`                    | Anywhere but `dialog` and `palette`                                                    | `tab.refresh`           |
-| Show local copy folder | None: its control or the command palette   | Anywhere                                                                               | `tab.showLocalCopy`     |
-| Copy local copy path   | None: its control or the command palette   | Anywhere                                                                               | `tab.copyLocalPath`     |
-| Choose account…        | `g a`                                      | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode | `tab.chooseAccount`     |
-| Next message           | None: its control or the command palette   | Anywhere                                                                               | `tab.nextBanner`        |
-| Dismiss message        | None: its control or the command palette   | Anywhere                                                                               | `tab.dismissBanner`     |
-| Close tab              | `⌘W`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.close`             |
-| Reopen closed tab      | `⌘⇧T`                                      | Anywhere but `dialog` and `palette`                                                    | `tab.reopen`            |
-| Open on GitHub         | `g x`                                      | In `timeline`                                                                          | `timeline.openOnGithub` |
+| Command                | Keys                                                            | Where                                                                                  | ID                      |
+| ---------------------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------- |
+| Open pull request…     | `⌘L`, `⌘T` (macOS only), `⌘O` (macOS only)                      | Anywhere but `dialog` and `palette`                                                    | `open.box`              |
+| Paste link             | `⌘V`                                                            | In `recent`                                                                            | `open.paste`            |
+| Filter pull requests…  | `/`                                                             | In `recent`                                                                            | `open.filter`           |
+| Clear filter           | `⌘⌫`                                                            | In `recent`                                                                            | `open.clearFilter`      |
+| Open pull request      | `⏎`                                                             | In `recent`                                                                            | `open.openRecent`       |
+| Next pull request      | `j`, `↓`                                                        | In `recent`                                                                            | `open.nextRecent`       |
+| Previous pull request  | `k`, `↑`                                                        | In `recent`                                                                            | `open.previousRecent`   |
+| Show in diff           | None: its right-click menu                                      | Anywhere                                                                               | `open.showLink`         |
+| Open in browser        | None: its right-click menu                                      | Anywhere                                                                               | `open.openLink`         |
+| Copy link              | None: its right-click menu                                      | Anywhere                                                                               | `open.copyLink`         |
+| Open on GitHub         | `g x`                                                           | In `stack`                                                                             | `stacks.openOnGithub`   |
+| Tab 1                  | `⌘1`                                                            | Anywhere but `dialog` and `palette`                                                    | `tab.show1`             |
+| Tab 2                  | `⌘2`                                                            | Anywhere but `dialog` and `palette`                                                    | `tab.show2`             |
+| Tab 3                  | `⌘3`                                                            | Anywhere but `dialog` and `palette`                                                    | `tab.show3`             |
+| Tab 4                  | `⌘4`                                                            | Anywhere but `dialog` and `palette`                                                    | `tab.show4`             |
+| Tab 5                  | `⌘5`                                                            | Anywhere but `dialog` and `palette`                                                    | `tab.show5`             |
+| Tab 6                  | `⌘6`                                                            | Anywhere but `dialog` and `palette`                                                    | `tab.show6`             |
+| Tab 7                  | `⌘7`                                                            | Anywhere but `dialog` and `palette`                                                    | `tab.show7`             |
+| Tab 8                  | `⌘8`                                                            | Anywhere but `dialog` and `palette`                                                    | `tab.show8`             |
+| Last tab               | `⌘9`                                                            | Anywhere but `dialog` and `palette`                                                    | `tab.showLast`          |
+| Next tab               | `⌘⇧]`, `⌃⇥`                                                     | Anywhere but `dialog` and `palette`                                                    | `tab.next`              |
+| Previous tab           | `⌘⇧[`, `⌃⇧⇥`                                                    | Anywhere but `dialog` and `palette`                                                    | `tab.previous`          |
+| Move tab left          | `⌃⇧PgUp`                                                        | Anywhere but `dialog` and `palette`                                                    | `tab.moveLeft`          |
+| Move tab right         | `⌃⇧PgDn`                                                        | Anywhere but `dialog` and `palette`                                                    | `tab.moveRight`         |
+| More tabs              | `⌘⇧A`                                                           | Anywhere but `dialog`, `palette` and `box`                                             | `tab.more`              |
+| Open on GitHub         | None: the app menu, its right-click menu or the command palette | Anywhere                                                                               | `tab.openOnGithub`      |
+| Copy link              | None: the app menu, its right-click menu or the command palette | Anywhere                                                                               | `tab.copyLink`          |
+| Copy branch name       | None: the app menu, its right-click menu or the command palette | Anywhere                                                                               | `tab.copyBranch`        |
+| Refresh                | `⌘R` (macOS only), `F5`                                         | Anywhere but `dialog` and `palette`                                                    | `tab.refresh`           |
+| Show local copy folder | None: its control or the command palette                        | Anywhere                                                                               | `tab.showLocalCopy`     |
+| Copy local copy path   | None: its control or the command palette                        | Anywhere                                                                               | `tab.copyLocalPath`     |
+| Choose account…        | `g a`                                                           | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode | `tab.chooseAccount`     |
+| Next message           | None: its control or the command palette                        | Anywhere                                                                               | `tab.nextBanner`        |
+| Dismiss message        | None: its control or the command palette                        | Anywhere                                                                               | `tab.dismissBanner`     |
+| Close tab              | `⌘W`                                                            | Anywhere but `dialog` and `palette`                                                    | `tab.close`             |
+| Close other tabs       | None: the app menu, its right-click menu or the command palette | Anywhere                                                                               | `tab.closeOthers`       |
+| Close merged tabs      | None: the app menu, its right-click menu or the command palette | Anywhere                                                                               | `tab.closeMerged`       |
+| Reopen closed tab      | `⌘⇧T`                                                           | Anywhere but `dialog` and `palette`                                                    | `tab.reopen`            |
+| Open on GitHub         | `g x`                                                           | In `timeline`                                                                          | `timeline.openOnGithub` |
 
 ## App
 

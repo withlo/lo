@@ -841,7 +841,7 @@ let saying = Promise.resolve();
 
 /**
  * Says each review that didn't go that no window has said, in a toast: as this one opens, and as
- * main says one didn't once the window that pressed it had closed.
+ * main says one didn't once the page that pressed it had gone.
  */
 export function sayUnsaid(): void {
   saying = saying.then(sayNext).catch((error: unknown) => {

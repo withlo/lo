@@ -119,7 +119,8 @@ syntax-aware diff. A small bridge turns tree-sitter's output into CodeMirror hig
   the syntax index's store. It starts git and language servers as child processes and speaks the
   protocol with the servers itself.
 - **Window.** It draws the interface in a sandbox with no access to Node or the file system. It asks
-  the main process for data through a small, typed set of messages, and it never sees a token.
+  the main process for data through a small, typed set of messages, and it never sees a token. When
+  it crashes, the main process loads it again ("A window that stops", section 13).
 - **Background process.** Parsing and highlighting, the syntax index, diffs and moved-code
   detection, and Markdown and artifact parsing run in one background process, each job with a time
   limit. The main process measures its memory while it works, and restarts it when that passes a
@@ -163,7 +164,9 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
 - **Links** open only `https` addresses, in your default browser. In a comment or an overview, an
   `http` one opens over `https` when it's on a public name with no port. Any other, such as
   `http://localhost:3000`, is copied for you to open. Each link shows where it goes before you
-  follow it, unless its words are that address. The window can't navigate away or open new windows.
+  follow it, unless its words are that address. A right-click on one, or `Menu` or `⇧F10`, opens its
+  page in the browser, a pull request's too, which a click opens in Lo, or copies the address as it
+  was written. The window can't navigate away or open new windows.
 
 ### Local data
 
@@ -315,10 +318,11 @@ and the whole-file view.
   details and checks, then what its view on screen shows, then the rest of what the tab shows, its
   stack included; a merge queue's tab reads its queue, and a glossary's tab its repo's definitions.
   A push it finds goes on screen at the reader's file and line, unless a comment box is open or
-  they've done anything since: then it waits in its banner. A base branch that changed so the diff
-  starts elsewhere is offered the same way: "The base branch changed", with "Show latest". Its
-  requests wait for the rate limit as polls do, and the tab's mark in the strip turns until they're
-  in, and for 400 ms at least, so a quick answer still shows it.
+  they've done anything since: then it waits in its banner. With the merge panel open on a revision
+  that isn't the newest, it shows the newest, as the panel's "Show r5" does. A base branch that
+  changed so the diff starts elsewhere is offered the same way: "The base branch changed", with
+  "Show latest". Its requests wait for the rate limit as polls do, and the tab's mark in the strip
+  turns until they're in, and for 400 ms at least, so a quick answer still shows it.
 
 ### The local copy
 
@@ -632,6 +636,18 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   Inline both refuse, saying to widen the window first: the menu dims them and the palette leaves
   them out. As the sides change width, the first row under the file's header stays where it is, and
   the rows stay level.
+- **Drawn from its first files.** The diff shows once the files of its first screen are in: those
+  you come back to or asked for, or else the first. The rest show their headers, with "Reading
+  file…" under them, and fill in from where you are outward, while the comment box you're writing
+  in, or else what's at the top of the screen, stays where it is. A file that comes to show from
+  where you left off keeps its whole diff, and says so, until the lines from there are in. Moved
+  code found after it's drawn is labelled once it's off screen, or as you move.
+- **Going to what's on its way.** A jump to the next change, thread or note stops at the header of a
+  file still on its way, so it passes nothing you haven't seen. The same key there waits, and goes
+  on to the file's first, or its last going back, once the file is in. A jump to a line or a thread
+  in such a file goes on to it the same way. A search that has found nothing says how many files are
+  still to come, and goes to its first match as that comes. It says there are none only once every
+  file is in. Doing anything else, in the diff or beside it, drops the wait.
 - **Changes.** Changed words are highlighted within changed lines.
 - **Context.** Unchanged code is collapsed and expands in place: 20 lines at a time from the end you
   click, or the one the cursor is nearer, or all of it. The code at that end stays where it is on
@@ -1250,13 +1266,13 @@ trust.
   its text are in, or is back in its box as soon as one doesn't attach; its Edit takes it back
   sooner. Submitting your review waits for it, and so does approving and merging. If its tab or the
   window closes, Lo quits or its repo's account is switched first, it stays a draft, and a toast
-  says so, there or as the next window opens. A placeholder whose upload didn't finish, as when Lo
-  quit, goes, and the box names the file. Images and GIFs can be up to 10 MB, and videos 10 MB on
-  free plans or 100 MB on paid ones. Uploading needs write access to the repo. Where you don't have
-  it, Attach is off, the box says so, and an image's web address pasted or dropped goes in as an
-  image. If GitHub won't take Lo's sign-in for uploads, Lo uses `gh`'s sign-in for that one upload,
-  read from gh each time and never kept, and without gh it takes web addresses only. An upload is
-  never sent again by itself. There's no built-in GIF search.
+  says so, there or as the next window opens: one for each PR, with how many. A placeholder whose
+  upload didn't finish, as when Lo quit, goes, and the box names the file. Images and GIFs can be up
+  to 10 MB, and videos 10 MB on free plans or 100 MB on paid ones. Uploading needs write access to
+  the repo. Where you don't have it, Attach is off, the box says so, and an image's web address
+  pasted or dropped goes in as an image. If GitHub won't take Lo's sign-in for uploads, Lo uses
+  `gh`'s sign-in for that one upload, read from gh each time and never kept, and without gh it takes
+  web addresses only. An upload is never sent again by itself. There's no built-in GIF search.
 
 ### Reviews
 
@@ -1334,8 +1350,8 @@ kept for every tab and across restarts; `Esc` doesn't close it, and `o` again do
 switch's thumb spans both views on screen; `` ` `` steps the reading view, and `\` goes to the other
 view. A link to code shows it in the diff on the right, its line Landing, and gives the code focus;
 `⌃o` goes back to where the link was. Focus moving from block to block in the overview, or from
-review to review on the timeline, takes the diff along, leaving focus where it is. Under 480 px, the
-timeline's markers are smaller, so its cards keep the room.
+review to review and thread to thread on the timeline, takes the diff along, leaving focus where it
+is. Under 480 px, the timeline's markers are smaller, so its cards keep the room.
 
 It lists the threads of the view on screen, so each layer of a stack shows its own. A run of layers
 has none of its own, and the panel says to show one of its layers. Threads are grouped by file in
@@ -1376,22 +1392,27 @@ leaving the merge queue, that GitHub records with it. Markdown is rendered, GIFs
 and videos load through the main process as the tab's account, so attachments in private repos show.
 Lo keeps how GitHub rendered each post, for the account that read it, so one you've seen looks that
 way at once the next time, and offline. A video plays in its place once you play it, and `⏎` shows
-it large. The PR's title, description, labels, reviewers and draft status are read-only in Lo.
+it large. Code has GitHub's colors, a `diff` block looks like one, each block has a Copy, and a
+permalink to code shows its lines, and goes to them in the diff where the diff is at its commit and
+has the file, or else to GitHub. The PR's title, description, labels, reviewers and draft status are
+read-only in Lo.
 
 It's the third middle view, after the overview and the diff. Lo reads it from GitHub when you first
 show it, before what it reads in the background, and keeps it current from then on. A long one shows
 its newest events while the older ones are read. `j` and `k` move between its events, `⇥` goes
 through the links and buttons of the one you're on, `Esc` goes back to the list, and `gx` opens it
 on GitHub. What an event's buttons do is also in its menu, from a right-click or the `⋯` that shows
-on the event under the pointer or the keyboard. A tab acting as nobody asks you to sign in to see
-it, and a run of a stack's layers has none of its own.
+on the event under the pointer or the keyboard. As in the diff, no key acts on an event scrolled out
+of sight: it comes back first, and the next press acts. A tab acting as nobody asks you to sign in
+to see it, and a run of a stack's layers has none of its own.
 
 What changes on GitHub while you read the timeline shows as it comes where that moves nothing on
 screen. Anything else, such as a comment above the comment box you're looking at, is held, and a
 button at the end of the events, or at the foot of the view while that end is further down, says so:
 "1 new comment". Pressing it, or `]n`, shows it and goes there, and so does `j` on the last event;
 in the comment box, your focus and text stay as they are. An event that came out of sight is said
-the same way until it's been on screen. An edit or a deletion held is "1 changed event". What you
+the same way until it's been on screen, and so is a reply in a thread under a review, "1 new reply",
+whose line changes in place as it comes. An edit or a deletion held is "1 changed event". What you
 did yourself, in Lo or on GitHub, is never said to be new, and shows as it comes. Whatever comes,
 what you were reading stays where it is.
 
@@ -1404,6 +1425,19 @@ what you were reading stays where it is.
 - **Reviews.** A review says which revision it was on. GitHub moves an approval to the commit that
   brings the branch up to date, and Lo still says the revision there was when it was given. One
   dismissed since says what it said, and that it was dismissed.
+- **A review's threads.** Under a review is a line for each thread it left a comment in, in the file
+  tree's order: the file and line, the opening of what the review said there, how many replies came
+  once someone answered and who wrote the last, and whether it's resolved. Each is a line high from
+  the first frame, so nothing moves as the threads are read. `j` and `k` stop at each. `⏎` or a
+  click shows it in the diff, with `⌃o` back, and `x` resolves or unresolves it, as the line says it
+  would. While they're read, or one is being resolved, a key on it says so. Past six, the first
+  unresolved ones show, then a line that says how many more there are and how many of those are
+  unresolved, which `⏎`, `za` or a click opens. Resolving one while you're there leaves it where it
+  is: the six are chosen again when you next come to the timeline. A review newer than the threads
+  Lo has read says how many comments it left, with Show in diff, until its lines come. If the
+  threads can't be read, the review says so once, with Try again, and if only some can, its last
+  line says how many of its comments are missing: "Can’t show 2 more comments". Once those are read,
+  the keyboard on that line goes to the first of them, and code beside stays where it is.
 - **When, who and where.** An event says how long ago it was, with its day and time in a tooltip, as
   a comment in a thread does. A post edited since says so, and when in its tooltip. A bot's name has
   a "Bot" tag beside it. A commit is a link to its page on GitHub, and what mentions the PR a link
@@ -1464,8 +1498,16 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   auto-merge waits for. So a merge is `m ⌘⏎`, or two clicks in one place. The button stays where it
   is as facts come in, and the panel only grows downward. It's busy only while Lo is reading
   something, and dimmed it says why, and what to do about it: "Showing r3. r5 is newest", with "Show
-  r5", which loads it as the tab's banner does, and the button then merges it. A press closes the
-  panel once the merge is on its way, and the header says how it goes.
+  r5", or `⌘R`, which loads it as the tab's banner does, and the button then merges it. A press
+  closes the panel once the merge is on its way, and the header says how it goes.
+- **Said once.** The panel's title and its button never disagree. While the button checks, or does
+  what was pressed, the title says that and not "Ready to merge", from the same moment. Once a press
+  didn't go, the title is how it ended, "Not merged" or "Couldn't merge", and one box under it says
+  why.
+- **What Lo couldn't read.** Where Lo couldn't find out what else the merge would take, the title is
+  "Couldn't check the stack", one box says why, with "Open on GitHub", and the button is "Try
+  again", so `⌘⏎` reads it again. That sends nothing: once it's read, the merge waits for a press of
+  its own.
 - **Method.** Only the methods the repo allows are offered, and `⇥` and `⇧⇥` step through them. Lo
   remembers the last one GitHub took in each repo. A squash commit's title and message start from
   what GitHub would write, and `e` edits them. Lo sends only text you typed, so an empty field
@@ -1483,11 +1525,10 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   for, and warns when a push before then would merge too, as when the base branch keeps approvals
   through a push. Once you've approved the revision on screen, Lo watches for that push (see "The
   watch" under "Approve and merge"), and the panel says so. It goes only for a PR alone or a GitHub
-  stack's bottom layer: for a stack's upper layers, whose merge would take the layers below, for any
-  layer of a chain, and where Lo doesn't know where the PR sits, Lo refuses and says why. `a` in the
-  panel turns it on too, or off when it's on, and leaves the panel open. If nothing blocks the merge
-  by the time it's sent, GitHub refuses auto-merge, and the panel offers the merge itself in its
-  place.
+  stack's bottom layer: for a stack's upper layers, whose merge would take the layers below, and for
+  any layer of a chain, Lo refuses and says why. `a` in the panel turns it on too, or off when it's
+  on, and leaves the panel open. If nothing blocks the merge by the time it's sent, GitHub refuses
+  auto-merge, and the panel offers the merge itself in its place.
 - **Admin override.** "Bypass rules…" merges past the base branch's rules. It's offered only to an
   account GitHub lets bypass them, for a PR that rules block rather than a draft or conflicts, that
   isn't queued, and that sits alone or as a GitHub stack's bottom layer, as for auto-merge. It has
@@ -1497,13 +1538,14 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   is there, `a` turns nothing on.
 - **Pressed while Lo is still reading.** `⌘⏎`, or a click on the button, is for what the panel shows
   as you make it. Made too early, it's held, with all the panel said, and never lost: the header
-  says "Checking… then merges into main". Once Lo has read the rest, the merge goes if that's all
-  there is to it. If there's more, such as a layer that would move, or another account, branch,
-  revision or method, nothing goes: the header says "Not merged" and why, and the panel waits for
-  another press. After 15 seconds nothing goes either: "Couldn't check it in time." `Esc` in the
-  panel, or its Cancel, takes the press back until it's sent; closing the panel by a click
-  elsewhere, or switching tabs, doesn't, and the panel opened again still can. A PR has one press
-  held at a time, and a merge past the rules is never held.
+  says "Checking… then merges into main". What it waits for is then read ahead of everything nobody
+  waits on. Once Lo has read the rest, the merge goes if that's all there is to it. If there's more,
+  such as a layer that would move, or another account, branch, revision or method, nothing goes: the
+  header says "Not merged" and why, and the panel waits for another press. After 15 seconds nothing
+  goes either: "Couldn't check it in time." `Esc` in the panel, or its Cancel, takes the press back
+  until it's sent; closing the panel by a click elsewhere, or switching tabs, doesn't, and the panel
+  opened again still can. A PR has one press held at a time, and a merge past the rules is never
+  held.
 - **Whose commits it takes.** GitHub can take seconds to say which other PRs hold a commit, so the
   panel and its button don't wait for that, and only the press does, held the same way. What Lo knew
   before a push, to the PR or to a layer below that merges with it, says nothing of the new commits,
@@ -1710,31 +1752,31 @@ Vim-style single keys by default, from CodeMirror's Vim package. Arrow keys also
 diff is editable, so Vim's insert mode exists only in comment boxes. Every key can be remapped in
 the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 
-| What            | Keys                                                                                                                                                                                                                                                                                                                                   |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Move            | `j`/`k` line, `w`/`b` word, `gg`/`G` top and bottom                                                                                                                                                                                                                                                                                    |
-| Jump            | `]c`/`[c` change, `]f`/`[f` file, `]t`/`[t` thread, `]s`/`[s` stack layer, `gm` the other end of moved code                                                                                                                                                                                                                            |
-| Act             | `v` select lines, `c` comment, `C` comment right away, `s` suggest, `e` mark viewed, `⇥` switch side                                                                                                                                                                                                                                   |
-| Threads         | `r` reply, `x` resolve or unresolve, `i` edit your comment, `dd` delete your comment                                                                                                                                                                                                                                                   |
-| Code            | `gd` definition, `gr` references, `K` type hover, `gh` inline type hints, `gO` outline, `⌃o`/`⌃i` back and forward                                                                                                                                                                                                                     |
-| Peek            | `j`/`k` pick an answer, `⏎` go to it, `gr` the references of the same name, `Esc` close it                                                                                                                                                                                                                                             |
-| References      | In the references panel, which `gr` opens: `j`/`k` move, `⏎` go there, `Esc` back to the threads, or close the panel                                                                                                                                                                                                                   |
-| Copy and open   | `yy` the line, `yl` a link to it, `yp` the file's path, `gf` the whole file, `gx` on GitHub                                                                                                                                                                                                                                            |
-| Review          | `A` approve, `⌘⏎` submit review, in its dialog `⇥`/`⇧⇥` next and previous verdict, `m` merge panel, `⌘⇧⏎` approve and merge, `gq` the merge queue, `gS` make this a GitHub stack                                                                                                                                                       |
-| Find            | `⌘L` open PR (`⌘T` and `⌘O` too on macOS), `⌘P` files, `⌘⇧P` command palette (`⌘K` too), `/` search, `n`/`N` next and previous match                                                                                                                                                                                                   |
-| View            | `` ` `` next middle view (overview, diff, timeline), `~` previous, `o` code beside, `\` the other view, `gv` compare revisions, `>`/`<` widen and narrow what has focus, `=` reset its width                                                                                                                                           |
-| Files           | `-` go to the file tree at the file on screen, and `-` again up to the stack tree. In the tree: `t` tree or review order, `f` changed files only, `l`/`h` (or `→`/`←`) open and close a folder, `zR`/`zM` open and close all, `⏎` show the file, `e` mark viewed, `Esc` back                                                           |
-| Overview        | `]b`/`[b` next and previous block, `⏎` follow a block to its code, `c` comment on a block's lines, `⇥` next part of a figure, `←`/`→` walkthrough step or tab, `ya` copy a prompt for an agent                                                                                                                                         |
-| Terms           | `i` edit a term, or add one to the glossary, `D` define the text selected in an overview, `a`/`x` accept and dismiss a suggestion, `dd` delete. In the glossary's tab, `I` new term                                                                                                                                                    |
-| Timeline        | `j`/`k` move between events, `]n` the next new one, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's comments in the diff, `za` expand force-pushes one after another, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment                     |
-| Panels          | `⌘\` left panel, `⌘⇧\` threads panel. In the threads panel: `j`/`k` move, `⏎` show the thread in the diff, `x` resolve or unresolve, `f` unresolved, all or yours. In the stack tree: `j`/`k` move, `⏎` show the layer, `gx` open it on GitHub, `Esc` back, `v` choose a run of layers, `j`/`k` to grow it, `⏎` to view it as one diff |
-| Diff view       | `gi` inline or side by side, `gw` hide or show whitespace, `zo`/`zc` expand (20 lines at a time) and collapse unchanged code, `zO` all of it, `zR` the whole file, `za` open or close a collapsed file, or between lines the thread at the cursor                                                                                      |
-| Comment box     | `⌘⏎` send as the filled button says (Add to review after `c`, Send now after `C`, Send in the timeline), `⌥⏎` send the other way, `⇥`/`⇧⇥` or `⌘]`/`⌘[` indent and outdent, `⌘⇧V` write or preview, `⌘⇧A` attach files, `Esc` leave insert mode, `Esc Esc` close and keep the draft                                                    |
-| Merge panel     | `⌘⏎` merge, add to the merge queue or turn on auto-merge, `a` turn auto-merge on or off, `⇥`/`⇧⇥` next and previous method, `e` edit the commit's title and message, `j`/`k` move between reasons, `o` open the reason's page, `]t` next unresolved conversation, `Esc` close, or back from the commit's fields                        |
-| Merge queue     | `j`/`k` move, `⏎` open the PR, `x` remove, `J` to the front (admins), `a` turn auto-merge off, or on for a PR that left the queue, `⇥`/`⇧⇥` next and previous branch, `gx` open on GitHub                                                                                                                                              |
-| Revision picker | `j`/`k` move, `Space` set an end, `⏎` compare                                                                                                                                                                                                                                                                                          |
-| Palettes        | `⏎` open, `⌘⏎` the other way (a new window, the whole file), `⇥` changed files only in the file finder, `⌥⏎` show an action's key                                                                                                                                                                                                      |
-| Tabs and window | `⌘1`–`⌘9` a tab, `⌘⇧]`/`⌘⇧[` or `⌃⇥`/`⌃⇧⇥` next and previous tab, `⌘W` close the tab, `⌘⇧T` reopen the last one closed, `⌘,` settings, `?` every key, `Menu` or `⇧F10` the right-click menu of what has focus, `g ,` open the keymap file                                                                                              |
+| What            | Keys                                                                                                                                                                                                                                                                                                                                                          |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Move            | `j`/`k` line, `w`/`b` word, `gg`/`G` top and bottom                                                                                                                                                                                                                                                                                                           |
+| Jump            | `]c`/`[c` change, `]f`/`[f` file, `]t`/`[t` thread, `]s`/`[s` stack layer, `gm` the other end of moved code                                                                                                                                                                                                                                                   |
+| Act             | `v` select lines, `c` comment, `C` comment right away, `s` suggest, `e` mark viewed, `⇥` switch side                                                                                                                                                                                                                                                          |
+| Threads         | `r` reply, `x` resolve or unresolve, `i` edit your comment, `dd` delete your comment                                                                                                                                                                                                                                                                          |
+| Code            | `gd` definition, `gr` references, `K` type hover, `gh` inline type hints, `gO` outline, `⌃o`/`⌃i` back and forward                                                                                                                                                                                                                                            |
+| Peek            | `j`/`k` pick an answer, `⏎` go to it, `gr` the references of the same name, `Esc` close it                                                                                                                                                                                                                                                                    |
+| References      | In the references panel, which `gr` opens: `j`/`k` move, `⏎` go there, `Esc` back to the threads, or close the panel                                                                                                                                                                                                                                          |
+| Copy and open   | `yy` the line, `yl` a link to it, `yp` the file's path, `gf` the whole file, `gx` on GitHub                                                                                                                                                                                                                                                                   |
+| Review          | `A` approve, `⌘⏎` submit review, in its dialog `⇥`/`⇧⇥` next and previous verdict, `m` merge panel, `⌘⇧⏎` approve and merge, `gq` the merge queue, `gS` make this a GitHub stack                                                                                                                                                                              |
+| Find            | `⌘L` open PR (`⌘T` and `⌘O` too on macOS), `⌘P` files, `⌘⇧P` command palette (`⌘K` too), `/` search, `n`/`N` next and previous match                                                                                                                                                                                                                          |
+| View            | `` ` `` next middle view (overview, diff, timeline), `~` previous, `o` code beside, `\` the other view, `gv` compare revisions, `>`/`<` widen and narrow what has focus, `=` reset its width                                                                                                                                                                  |
+| Files           | `-` go to the file tree at the file on screen, and `-` again up to the stack tree. In the tree: `t` tree or review order, `f` changed files only, `l`/`h` (or `→`/`←`) open and close a folder, `zR`/`zM` open and close all, `⏎` show the file, `e` mark viewed, `Esc` back                                                                                  |
+| Overview        | `]b`/`[b` next and previous block, `⏎` follow a block to its code, `c` comment on a block's lines, `⇥` next part of a figure, `←`/`→` walkthrough step or tab, `ya` copy a prompt for an agent                                                                                                                                                                |
+| Terms           | `i` edit a term, or add one to the glossary, `D` define the text selected in an overview, `a`/`x` accept and dismiss a suggestion, `dd` delete. In the glossary's tab, `I` new term                                                                                                                                                                           |
+| Timeline        | `j`/`k` move between events, `]n` the next new one, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's thread in the diff, `x` resolve it, `za` expand a review of many threads, or force-pushes one after another, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment |
+| Panels          | `⌘\` left panel, `⌘⇧\` threads panel. In the threads panel: `j`/`k` move, `⏎` show the thread in the diff, `x` resolve or unresolve, `f` unresolved, all or yours. In the stack tree: `j`/`k` move, `⏎` show the layer, `gx` open it on GitHub, `Esc` back, `v` choose a run of layers, `j`/`k` to grow it, `⏎` to view it as one diff                        |
+| Diff view       | `gi` inline or side by side, `gw` hide or show whitespace, `zo`/`zc` expand (20 lines at a time) and collapse unchanged code, `zO` all of it, `zR` the whole file, `za` open or close a collapsed file, or between lines the thread at the cursor                                                                                                             |
+| Comment box     | `⌘⏎` send as the filled button says (Add to review after `c`, Send now after `C`, Send in the timeline), `⌥⏎` send the other way, `⇥`/`⇧⇥` or `⌘]`/`⌘[` indent and outdent, `⌘⇧V` write or preview, `⌘⇧A` attach files, `Esc` leave insert mode, `Esc Esc` close and keep the draft                                                                           |
+| Merge panel     | `⌘⏎` merge, add to the merge queue or turn on auto-merge, `a` turn auto-merge on or off, `⇥`/`⇧⇥` next and previous method, `e` edit the commit's title and message, `j`/`k` move between reasons, `o` open the reason's page, `]t` next unresolved conversation, `Esc` close, or back from the commit's fields                                               |
+| Merge queue     | `j`/`k` move, `⏎` open the PR, `x` remove, `J` to the front (admins), `a` turn auto-merge off, or on for a PR that left the queue, `⇥`/`⇧⇥` next and previous branch, `gx` open on GitHub                                                                                                                                                                     |
+| Revision picker | `j`/`k` move, `Space` set an end, `⏎` compare                                                                                                                                                                                                                                                                                                                 |
+| Palettes        | `⏎` open, `⌘⏎` the other way (a new window, the whole file), `⇥` changed files only in the file finder, `⌥⏎` show an action's key                                                                                                                                                                                                                             |
+| Tabs and window | `⌘1`–`⌘9` a tab, `⌘⇧]`/`⌘⇧[` or `⌃⇥`/`⌃⇧⇥` next and previous tab, `⌘W` close the tab, `⌘⇧T` reopen the last one closed, `⌘,` settings, `?` every key, `Menu` or `⇧F10` the right-click menu of what has focus, `g ,` open the keymap file                                                                                                                     |
 
 In code views, `m` and `gq` take the place of Vim's own keys in normal mode: Lo's code is read-only,
 so marks and formatting have no use there. The merge panel and the merge queue aren't code views, so
@@ -1783,11 +1825,17 @@ also in a right-click menu where one makes sense.
 
 One window, with a tab per PR. A whole stack lives in one tab. Opening a link to a PR that's already
 open switches to its tab, at that layer. Drag a tab along the strip to move it, or move the tab on
-screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`. The tabs come back in that order after a restart, each PR
-where you left it, layer by layer: the view on screen; the line at the top of the diff, or of a file
-shown whole, and your cursor's; your place in the overview and on the timeline; the sections you
-folded; and the revisions you compared. An overview you haven't read opens at its top, and a push
-you haven't seen shows what changed since you last looked. A run of layers isn't kept.
+screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`; nothing else changes their order. `⌘1` to `⌘8` show the
+tab at that place in the strip as it's drawn, past those it shows the one at that place in the
+order, and `⌘9` the last. A right-click on a tab, or on its PR's header, copies the PR's link or its
+branch's name, opens it on GitHub, and closes the tab, the others, or those of merged PRs. A stack's
+tab isn't one of those, as its other layers may be open.
+
+The tabs come back in their order after a restart, each PR where you left it, layer by layer: the
+view on screen; the line at the top of the diff, or of a file shown whole, and your cursor's; your
+place in the overview and on the timeline; the sections you folded; and the revisions you compared.
+An overview you haven't read opens at its top, and a push you haven't seen shows what changed since
+you last looked. A run of layers isn't kept.
 
 `⌘⇧T` opens the tab closed last again, where it was in the strip, at the layer it showed and where
 you were in it, or shows that layer in the tab whose stack has it, and then the one closed before
@@ -1908,6 +1956,25 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   it.
 - **PR state changes.** When a PR is closed, merged or reopened while it's open in Lo, the tab
   updates and the actions change to match.
+
+### A window that stops
+
+Your tabs, your place in each, your drafts and everything you sent are the main process's, so they
+outlive the window.
+
+- **It crashes.** It's back by itself, with the same tabs, view and line, and every draft in its
+  box. A line says so: "Lo’s window crashed and reloaded". What you sent before it went, such as a
+  comment or a merge, goes to GitHub all the same, once. A review or merge that then doesn't go is
+  said once in the window that's back.
+- **It hangs.** Lo asks whether to reload it, in the system's own dialog, and takes the question
+  back if it answers. It never reloads it by itself, since it may only be slow.
+- **It stops again on the same PR within a minute.** That PR comes back without its posts' pictures
+  and videos, each a link instead, and a banner says so, with "Show pictures". After a third time,
+  the tab says why it isn't drawn, with "Try again". Other tabs are as they were.
+- **It keeps crashing.** From the fourth time in a row, Lo asks before it loads the window again.
+
+What's lost is what the window alone had: the last second of typing, a term being edited, and a
+merge message being written.
 
 ### The local copy
 

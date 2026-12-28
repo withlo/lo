@@ -27,8 +27,8 @@ import {
 } from '../commands/index.ts';
 import { whenSettled } from '../motion.ts';
 import { reveal } from '../reveal.ts';
+import { uncovered } from '../sight.ts';
 import type { PopoverContent, PopoverView, RenderPopover } from './api.ts';
-import { uncovered } from './sight.ts';
 
 /** How long the pointer rests on a mark before its preview opens, in milliseconds. */
 export const REST = 500;

@@ -7,7 +7,7 @@ import {
   type CommentId,
   GithubError,
   type PendingReviewRead,
-  type PullRef,
+  PullRef,
   type ReviewThread,
   type ReviewThreadList,
   type ReviewWrite,
@@ -271,6 +271,7 @@ function lost(): GithubError {
   return new GithubError({ kind: 'network', failure: 'lost', message: 'reset' });
 }
 
+const PULL = new PullRef('rozed-dev', 'e2e', 94);
 const EDIT: EditPlaceRow = { kind: 'edit', thread: THREAD, comment: MINE };
 
 afterEach(() => {
@@ -439,6 +440,21 @@ describe('editing', () => {
       { kind: 'edit', comment: { kind: 'thread', id: MINE }, body: 'Start at 2?' },
     ]);
     expect(last()).toEqual([]);
+  });
+
+  test('one that waited for its file waits for nothing from the moment it’s saved', async () => {
+    const fake = poller([undefined]);
+    const { made, drafts } = writer(fake);
+    await made.editing('t1', EDIT, 'Start higher?');
+    made.save('t1', 'rozed-bot', EDIT, 'With a file', undefined, undefined, 'alone');
+    expect(drafts.get('rozed-bot', PULL, EDIT)).toMatchObject({ waits: 'alone' });
+    fake.comments.set(MINE, { body: 'Start higher?' });
+    const saved = made.edit('t1', EDIT, 'With its file');
+    expect(drafts.get('rozed-bot', PULL, EDIT)).toMatchObject({
+      text: 'With its file',
+      waits: null,
+    });
+    expect(await saved).toEqual({ kind: 'done' });
   });
 
   test('someone else’s comment, or one GitHub doesn’t let you edit, isn’t started', async () => {
