@@ -49,7 +49,7 @@ import {
 import type { PullState } from '../../tab/contract.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import type { Offer, StackState, StackView } from '../contract.ts';
-import type { CommitsKnown, Forest as SharedForest } from '../service.ts';
+import type { CommitsKnown, Forest as SharedForest, LayerAt } from '../service.ts';
 import type { Found } from './conversion.ts';
 import type { Dismissible } from './dismissed.ts';
 import { runOf, type Run } from './runs.ts';
@@ -410,8 +410,10 @@ export class StackFinder {
       listEvery: poller.listSchedule().every,
       whole: !list.truncated,
       covers: (number) => isAround(list, number),
-      commits: (number) =>
-        isAround(list, number) ? commitsKnown(list, chainTo(stacks, number)) : 'reading',
+      commits: (pull, below = []) =>
+        isAround(list, pull.number) && [pull, ...below].every((each) => isListedAt(list, each))
+          ? commitsKnown(list, chainTo(stacks, pull.number))
+          : 'reading',
       conversion(number, facts) {
         const conversion = planConversion(stacks, number, facts);
         if (conversion.kind === 'plan') {
@@ -1132,6 +1134,11 @@ function onLanded({ stacks, prs }: Forest, number: number): boolean {
   return (
     layer.rule === 'baseBranch' && prs.find((pr) => pr.number === below)?.headRef !== layer.baseRef
   );
+}
+
+/** Whether `list` has pull request `number` open at commit `head`, and not as it was before a push. */
+function isListedAt(list: OpenPullRequestList, { number, head }: LayerAt): boolean {
+  return openPullRequest(list, number)?.headRefOid === head;
 }
 
 /** Layer `number` and those it sits on, down to its stack's bottom, whose commits its merge takes. */
