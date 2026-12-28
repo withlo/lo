@@ -4,16 +4,16 @@
     "url": "https://api.github.com/graphql",
     "operation": "MergedPullRequests",
     "variables": {
-      "b0": "r4w/base",
-      "b1": "acts/1/b",
-      "b2": "e10/base",
-      "b3": "e11/base",
-      "b4": "e12/base",
-      "b5": "e3/x",
-      "b6": "e6/base",
-      "b7": "e8/base",
-      "b8": "e9/base",
-      "b9": "e9e/2/base",
+      "b0": "comments/base",
+      "b1": "comments/base",
+      "b2": "comments/base",
+      "b3": "comments/base",
+      "b4": "comments/base",
+      "b5": "comments/base",
+      "b6": "comments/base",
+      "b7": "comments/base",
+      "b8": "comments/base",
+      "b9": "comments/base",
       "first": 5,
       "name": "e2e",
       "owner": "rozed-dev"
@@ -25,19 +25,19 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4571",
-      "x-ratelimit-reset": "1798431207",
+      "x-ratelimit-remaining": "4967",
+      "x-ratelimit-reset": "1798434813",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "429"
+      "x-ratelimit-used": "33"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 4571,
-          "used": 429,
-          "resetAt": "2026-12-28T04:13:27Z"
+          "remaining": 4967,
+          "used": 33,
+          "resetAt": "2026-12-28T05:13:33Z"
         },
         "repository": {
           "b0": {
@@ -56,48 +56,7 @@
             "nodes": []
           },
           "b5": {
-            "nodes": [
-              {
-                "number": 10,
-                "createdAt": "2026-11-06T18:44:54Z",
-                "baseRefName": "main",
-                "baseRef": {
-                  "target": {
-                    "__typename": "Commit",
-                    "oid": "4bc87281f47234fc959197ed593116d7ddcdb4e8"
-                  },
-                  "refUpdateRule": null
-                },
-                "headRefName": "e3/x",
-                "headRefOid": "e86aa486704016ee033d555bcca81e33898c5608",
-                "isCrossRepository": false,
-                "commits": {
-                  "nodes": [
-                    {
-                      "commit": {
-                        "oid": "161664c5ee326b4f6e5d90315063412a88126b90"
-                      }
-                    },
-                    {
-                      "commit": {
-                        "oid": "e86aa486704016ee033d555bcca81e33898c5608"
-                      }
-                    }
-                  ]
-                },
-                "mergeCommit": {
-                  "oid": "04bdf22ddc81532f6d7d70108a0bc83bba486c9e",
-                  "parents": {
-                    "nodes": [
-                      {
-                        "oid": "03fa28bc03ef0b1e44cefb32af67134cd37ddc8b"
-                      }
-                    ]
-                  }
-                },
-                "stackEntry": null
-              }
-            ]
+            "nodes": []
           },
           "b6": {
             "nodes": []

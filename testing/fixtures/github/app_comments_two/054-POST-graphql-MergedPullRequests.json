@@ -4,19 +4,19 @@
     "url": "https://api.github.com/graphql",
     "operation": "MergedPullRequests",
     "variables": {
-      "owner": "rozed-dev",
+      "b0": "comments/base",
+      "b1": "comments/base",
+      "b2": "comments/base",
+      "b3": "comments/base",
+      "b4": "comments/base",
+      "b5": "comments/base",
+      "b6": "comments/base",
+      "b7": "comments/base",
+      "b8": "comments/base",
+      "b9": "comments/base",
+      "first": 5,
       "name": "e2e",
-      "b0": "merge/1/base",
-      "b1": "merge/12/base",
-      "b2": "merge/2/base",
-      "b3": "merge/3/base",
-      "b4": "merge/4/base",
-      "b5": "merge/6/base",
-      "b6": "merge/9/base",
-      "b7": "merge/10/base",
-      "b8": "merge/8/base",
-      "b9": "merge/5/base",
-      "first": 5
+      "owner": "rozed-dev"
     },
     "query_sha256": "8b17e59a6697df65d96fef132e12626f70283bebeb7f4aaec98a3c753c4a8794"
   },
@@ -25,19 +25,19 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4644",
-      "x-ratelimit-reset": "1798431219",
+      "x-ratelimit-remaining": "4964",
+      "x-ratelimit-reset": "1798434813",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "356"
+      "x-ratelimit-used": "36"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 4644,
-          "used": 356,
-          "resetAt": "2026-12-28T04:13:39Z"
+          "remaining": 4964,
+          "used": 36,
+          "resetAt": "2026-12-28T05:13:33Z"
         },
         "repository": {
           "b0": {

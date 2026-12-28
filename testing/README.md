@@ -191,7 +191,7 @@ What the app's own tests replay is recorded from the app, so the app holds no re
 
 ```sh
 LO_FIXTURE_TOKEN_FILE=<file holding rozed-bot's token> \
-  node testing/scripts/record-proxy.ts <cassette> <repository> <description>
+  node testing/scripts/record-proxy.ts <cassette> <repository> <pull requests> <description>
 ```
 
 starts a proxy on `127.0.0.1` that stands in for GitHub as the replay server does, its image hosts
@@ -204,6 +204,13 @@ long enough for its polls to repeat, then stop the proxy with Ctrl+C. It checks 
 and every file as `record.ts` does, and sends nothing that writes to GitHub unless
 `LO_RECORD_WRITES=1` is set: then each write Lo sends goes to GitHub and is recorded, so record
 writes only to rozed-dev's fixtures, and put them back after.
+
+`<pull requests>` are the open ones the cassette is about, by number, such as `94,95`. Lo reads the
+whole list of a repository's open pull requests, and rozed-dev/e2e has hundreds, so the proxy
+answers as though it had only those, in one page (`src/pulls.ts`): what Lo sees, and what's
+recorded, is a small repository's list. Name every one the tests need, such as each layer of a
+stack, or `all` for a test of the whole list. `cassette.json` keeps the numbers (`pulls`), and
+`rerecord.ts` and `add-answers.ts` cut what they record there the same way.
 
 The pull request the app's tests open, rozed-dev/e2e#80, comes from `fixtures/app.sh`, which builds
 its repository with fixed names, dates and contents, so every commit has the ID GitHub has for it: a
