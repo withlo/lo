@@ -2,8 +2,8 @@
 
 import type { Tab as StripTab } from '@lo/ui';
 
+import { withoutBidi } from '../../../ipc/cause.ts';
 import { layerOf, runViewId, shownLayerOf, viewId, type PullView, type Tab } from '../contract.ts';
-import { withoutBidi } from './title.ts';
 
 /**
  * The id of the view whose pull request the strip names for `tab`: a run's own view, whose pull

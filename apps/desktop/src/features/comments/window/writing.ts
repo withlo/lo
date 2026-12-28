@@ -468,12 +468,15 @@ export function refusalNote(
   }
 }
 
-/** What a box says while nobody knows whether GitHub took its text: it offers to look. */
-function unconfirmed(doing: 'comment' | 'edit'): BoxNote {
+/**
+ * What a box says while nobody knows whether GitHub took its text: it offers to look. Of `count` of
+ * them, an edit counted as a comment: "2 comments not confirmed".
+ */
+export function unconfirmed(doing: 'comment' | 'edit', count = 1): BoxNote {
   return {
     key: 'sending',
     tone: 'warning',
-    title: NOT_CONFIRMED[doing],
+    title: count === 1 ? NOT_CONFIRMED[doing] : `${count} comments not confirmed`,
     text: NO_ANSWER,
     offers: ['checkAgain'],
   };

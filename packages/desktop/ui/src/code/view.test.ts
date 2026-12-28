@@ -28,6 +28,7 @@ import type {
   DiffInit,
   DiffView,
   FileProblem,
+  JumpTo,
   Mark,
   OverviewMark,
   PeekFrame,
@@ -998,7 +999,7 @@ describe('folds', () => {
     shown.fold(onHeader('d', 'new'), 'toggle');
     expect(on.load).toHaveBeenCalledTimes(2);
     expect(notes()).toEqual(['Reading file…']);
-    shown.setLines('d', lines);
+    shown.setLines([{ id: 'd', lines }]);
     shown.setDiff('d', diffOf(lines));
     expect(notes()).toEqual([]);
     shown.reveal(onLine('d', 'new', 5));
@@ -2877,16 +2878,21 @@ function ballOf(row: string): Element | null {
   return headerOf(row).querySelector('.lo-diffhead__ball');
 }
 
-/** Runs `command` from Vim's `:` prompt in the editor labelled `label`, as `Enter` there does. */
-function ex(label: string, command: string): void {
+/** Types `words` at Vim's prompt `key`, `:` or `/`, in the editor labelled `label`, and `Enter`. */
+function atPrompt(label: string, key: ':' | '/', words: string): void {
   const vim = vimIn(label);
-  vim.keys(':');
+  vim.keys(key);
   const prompt = vim.content.parentElement!.parentElement!.querySelector('input');
   if (!prompt) throw new Error('Vim opened no prompt.');
-  prompt.value = command;
+  prompt.value = words;
   prompt.dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }),
   );
+}
+
+/** Runs `command` from Vim's `:` prompt in the editor labelled `label`, as `Enter` there does. */
+function ex(label: string, command: string): void {
+  atPrompt(label, ':', command);
 }
 
 describe('Ex commands', () => {
@@ -3056,7 +3062,7 @@ describe('moved code', () => {
     expect(shown.otherEnd(at('c', 'old', 2))).toEqual(at('d', 'new', 4));
     expect(shown.otherEnd(at('d', 'new', 5))).toEqual(at('c', 'old', 1));
     const lines = { old: numbered(4, 'd'), new: numbered(8, 'd') };
-    shown.setLines('d', lines);
+    shown.setLines([{ id: 'd', lines }]);
     shown.setDiff('d', diffOf(lines));
     expect(shown.otherEnd(at('c', 'old', 2))).toEqual(at('d', 'new', 5));
     expect(shown.otherEnd(at('d', 'new', 5))).toEqual(at('c', 'old', 2));
@@ -3145,7 +3151,7 @@ describe('loading', () => {
     expect(notes()).toEqual(['Showing…']);
     shown.fold({ kind: 'file', file: 'd' }, 'toggle');
     expect(on.load).toHaveBeenCalledTimes(1);
-    shown.setLines('d', lines);
+    shown.setLines([{ id: 'd', lines }]);
     expect(notes()).toEqual([]);
     expect(shown.lines({ file: 'd', side: 'new', from: 5, to: 5 })).toEqual(['d 5']);
   });
@@ -3168,6 +3174,302 @@ function countUpdates(): () => (number | undefined)[] {
   updates.clear();
   return () => editors.map((editor) => updates.get(editor));
 }
+
+/** `file` before its lines come. */
+function onItsWay({ id, path, change, header }: DiffFile): DiffFile {
+  return { id, path, change, header, coming: true };
+}
+
+/** `file`'s lines as they come, with their diff. */
+function brought({ id, lines = { old: [], new: [] } }: DiffFile) {
+  return { id, lines, diff: diffOf(lines) };
+}
+
+/** The reader presses a key in the diff, as the key listener sends it before the key's command. */
+function pressed(): void {
+  parent!.querySelector('.lo-diffview')!.dispatchEvent(new Event(KEY_EVENT));
+}
+
+/** A key that jumps `count` stops of `to`, pressed in the code. */
+function pressJump(shown: DiffView, to: JumpTo, count: number): void {
+  pressed();
+  shown.jump(to, count);
+}
+
+/** Closes the view a test opened, for it to open another. */
+function closeView(shown: DiffView): void {
+  shown.destroy();
+  view = undefined;
+  parent?.remove();
+}
+
+/** What Vim says at the foot of the code, if anything. */
+function vimSays(): string | null | undefined {
+  return parent!.querySelector('.cm-vim-message')?.textContent;
+}
+
+describe('files on their way', () => {
+  const [a, b, c] = [files[0]!, files[1]!, files[2]!];
+
+  /** The new lines of `a` each jump stops at: the first, the second and the last. */
+  const stops = [
+    ['change', [5, 21, 37]],
+    ['thread', [3, 22, 30]],
+    ['note', [4, 8, 24]],
+  ] as const;
+
+  /** `a` on its way between two others, with the threads and the notes it stops at. */
+  function onTheWay(on: DiffEvents = events()): DiffView {
+    const shown = open(on, { files: [b, onItsWay(a), c] });
+    shown.setThreads(
+      stops[1][1].map((line) => thread(`on ${line}`, at('a', 'new', line))),
+      plain().render,
+    );
+    shown.setMarks(stops[2][1].map((line) => overview('new', line - 1, line, `to ${line}`)));
+    return shown;
+  }
+
+  test('show their headers, and then their lines, but one that starts closed', () => {
+    const shown = open(events(), { files: [onItsWay(a), b, { ...onItsWay(c), collapsed: true }] });
+    expect(notes()).toEqual(['Reading file…', 'Expand file']);
+    shown.setLines([brought(a), brought(c)]);
+    expect(notes()).toEqual(['Expand file']);
+    shown.setCollapsed('c', false);
+    expect(notes()).toEqual([]);
+  });
+
+  test.each([
+    ['split', [1, 1]],
+    ['inline', [1, 1, 1]],
+  ] as const)('come in together, in one update of each editor, %s', (layout, once) => {
+    const shown = open(events(), { files: [onItsWay(a), b, onItsWay(c)], layout });
+    shown.reveal(onLine('b', 'new', 6));
+    const updates = countUpdates();
+    shown.setLines([brought(a), brought(c)]);
+    expect(updates()).toEqual(once);
+    // The one between them has only moved.
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 6));
+    for (const place of [onLine('a', 'new', 22), onLine('a', 'old', 35), onLine('c', 'old', 3)]) {
+      shown.reveal(place);
+      expect(shown.probe.cursor()?.at).toMatchObject(place);
+    }
+  });
+
+  test('a jump into one goes on to its line once it’s in, unless the reader moves on first', async () => {
+    const jumps: ((shown: DiffView) => void)[] = [
+      (shown) => shown.reveal(onLine('a', 'new', 22)),
+      (shown) => shown.showThread('one'),
+    ];
+    for (const jump of jumps) {
+      // By a key in the diff, or in another view beside it, as the threads panel.
+      for (const movedOn of [undefined, '.lo-diffview', 'body']) {
+        const shown = open(events(), { files: [onItsWay(a), b] });
+        shown.setThreads([thread('one', at('a', 'new', 22))], plain().render);
+        jump(shown);
+        expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+        if (movedOn !== undefined) {
+          document.querySelector(movedOn)!.dispatchEvent(new Event(KEY_EVENT));
+        }
+        shown.setLines([brought(a)]);
+        await Promise.resolve();
+        expect(shown.probe.cursor()?.at).toMatchObject(
+          movedOn === undefined ? onLine('a', 'new', 22) : onHeader('a', 'new'),
+        );
+        closeView(shown);
+      }
+    }
+  });
+
+  test.each(stops)(
+    'the next %s goes as far as its header, however far it was to go, and from there waits for its lines, each press one more',
+    async (to, [first, second]) => {
+      for (const [presses, line] of [
+        [[1], first],
+        [[1, 1], second],
+        [[2], second],
+      ] as const) {
+        const on = events();
+        const shown = onTheWay(on);
+        shown.reveal(onLine('b', 'new', 10));
+        pressJump(shown, to, 3);
+        for (const count of presses) pressJump(shown, to, count);
+        expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+        shown.setLines([brought(a)]);
+        await Promise.resolve();
+        expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', line));
+        expect(on.jumped).toHaveBeenLastCalledWith(onHeader('a', 'new'), onLine('a', 'new', line));
+        closeView(shown);
+      }
+    },
+  );
+
+  test.each(stops)(
+    'the %s before, from below it, is its last, whether its lines come before the second press or after',
+    async (to, [, , last]) => {
+      for (const early of [false, true]) {
+        const shown = onTheWay();
+        shown.reveal(onHeader('c', 'new'));
+        pressJump(shown, to, -1);
+        expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+        if (!early) pressJump(shown, to, -1);
+        shown.setLines([brought(a)]);
+        await Promise.resolve();
+        expect(shown.probe.cursor()?.at).toMatchObject(
+          early ? onHeader('a', 'new') : onLine('a', 'new', last),
+        );
+        if (early) pressJump(shown, to, -1);
+        expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', last));
+        closeView(shown);
+      }
+    },
+  );
+
+  test('back from its header, come to another way, goes on up', () => {
+    const shown = onTheWay();
+    shown.reveal(onHeader('a', 'new'));
+    pressJump(shown, 'change', -1);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 1));
+  });
+
+  test('a jump that waits is dropped by anything else the reader does, here or beside it, and starts again', async () => {
+    for (const where of ['.lo-diffview', 'body']) {
+      const shown = onTheWay();
+      shown.reveal(onHeader('a', 'new'));
+      pressJump(shown, 'change', 1);
+      document.querySelector(where)!.dispatchEvent(new WheelEvent('wheel', { deltaY: 3 }));
+      shown.setLines([brought(a)]);
+      await Promise.resolve();
+      expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+      pressJump(shown, 'change', 1);
+      expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 5));
+      closeView(shown);
+    }
+  });
+
+  test('a jump that waits goes past a file with none of its stops, but stays at one that couldn’t be read', async () => {
+    const ends: readonly [(shown: DiffView) => void, Spot][] = [
+      // Changed in whitespace alone, which isn't shown.
+      [
+        (shown) => shown.setLines([brought({ ...a, lines: { old: aOld, new: aOld } })]),
+        onHeader('c', 'new'),
+      ],
+      [(shown) => shown.setSkip('a', 'large'), onHeader('c', 'new')],
+      [(shown) => shown.loadFailed('a'), onHeader('a', 'new')],
+    ];
+    for (const [end, spot] of ends) {
+      const shown = open(events(), { files: [b, onItsWay(a), c] });
+      shown.reveal(onHeader('a', 'new'));
+      pressJump(shown, 'change', 1);
+      end(shown);
+      await Promise.resolve();
+      expect(shown.probe.cursor()?.at).toEqual(spot);
+      closeView(shown);
+    }
+  });
+
+  test('the next thread is its own first, at its header, and then waits for those on its lines', async () => {
+    const shown = open(events(), { files: [b, onItsWay(a)] });
+    shown.setThreads([onFile('own', 'a'), thread('one', at('a', 'new', 3))], plain().render);
+    shown.reveal(onLine('b', 'new', 10));
+    for (let count = 0; count < 2; count++) {
+      pressJump(shown, 'thread', 1);
+      expect(shown.keyState().target).toMatchObject({ ...onHeader('a', 'new'), thread: 'own' });
+    }
+    shown.setLines([brought(a)]);
+    await Promise.resolve();
+    expect(shown.keyState().target).toMatchObject({ ...onLine('a', 'new', 3), thread: 'one' });
+  });
+
+  test('Vim’s motions wait too, but with lines selected they only go as far as its header', async () => {
+    const shown = onTheWay();
+    shown.reveal(onHeader('a', 'new'));
+    vimIn('After').keys(']', 'c');
+    expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+    shown.setLines([brought(a)]);
+    await Promise.resolve();
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 5));
+    closeView(shown);
+    const other = onTheWay();
+    other.reveal(onHeader('a', 'new'));
+    const after = vimIn('After');
+    after.keys('V', ']', 'c');
+    other.setLines([brought(a)]);
+    await Promise.resolve();
+    expect(after.mode).toBe('visual');
+    expect(other.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+  });
+
+  test('as one comes in above lines selected with `V`, Vim goes on from where they are now', () => {
+    const shown = open(events(), { files: [onItsWay(a), b] });
+    shown.reveal(onLine('b', 'new', 3));
+    shown.focus();
+    const after = vimIn('After');
+    after.keys('V');
+    shown.setLines([brought(a)]);
+    // To `b`'s line 5, by its document line: under `a`'s header and lines, and its own header.
+    after.keys(...String(aNew.length + 2 + 5).split(''), 'G');
+    expect(focusedMode()).toBe('V-LINE');
+    expect(shown.keyState().target).toMatchObject({
+      kind: 'line',
+      at: { file: 'b', side: 'new', from: 3, to: 5 },
+    });
+  });
+
+  test('Vim’s search waits for them, saying how many are still to come, and goes to its first match', async () => {
+    const shown = open(events(), { files: [b, onItsWay(a), onItsWay(c)] });
+    shown.reveal(onLine('b', 'new', 3));
+    atPrompt('After', '/', 'added two');
+    expect(vimSays()).toBe('2 files still to come');
+    shown.setLines([brought(c)]);
+    await Promise.resolve();
+    expect(vimSays()).toBe('1 file still to come');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 3));
+    shown.setLines([brought(a)]);
+    await Promise.resolve();
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 22));
+    expect(vimSays()).toBeUndefined();
+  });
+
+  test('Vim’s search says there’s no match once they’re all in, and waits no more once the reader goes on', async () => {
+    const shown = open(events(), { files: [b, onItsWay(a)] });
+    atPrompt('After', '/', 'nowhere');
+    expect(vimSays()).toBe('1 file still to come');
+    shown.setLines([brought(a)]);
+    await Promise.resolve();
+    expect(vimSays()).toMatch(/^No match found/);
+    closeView(shown);
+    const other = open(events(), { files: [b, onItsWay(a)] });
+    other.reveal(onLine('b', 'new', 3));
+    atPrompt('After', '/', 'added two');
+    pressed();
+    expect(vimSays()).toBeUndefined();
+    other.setLines([brought(a)]);
+    await Promise.resolve();
+    expect(other.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 3));
+  });
+
+  test('a draft’s mark comes with its line', () => {
+    const shown = open(events(), { files: [onItsWay(a), b], threads: 'beside' });
+    shown.setThreads([], plain().render, { popover: slotted().render });
+    shown.setDrafts([{ at: at('a', 'new', 7), words: 'line 7', open: () => undefined }]);
+    expect(lane('After')).toEqual([]);
+    shown.setLines([brought(a)]);
+    expect(lane('After')).toEqual(['muted Draft · line 7']);
+  });
+
+  test('close and open as others do, and say why none of their lines come', () => {
+    const on = events();
+    const shown = open(on, { files: [onItsWay(a), onItsWay(b)] });
+    expect(shown.foldOf('a')).toBe('collapse');
+    shown.fold(onHeader('a', 'new'), 'toggle');
+    expect(notes()).toEqual(['Expand file', 'Reading file…']);
+    shown.setSkip('a', 'large');
+    shown.loadFailed('b');
+    expect(notes()).toEqual(['Show 5 lines', 'Couldn’t read b.ts']);
+    shown.fold(onHeader('a', 'new'), 'toggle');
+    expect(on.load).toHaveBeenCalledWith('a');
+  });
+});
 
 describe('gaps', () => {
   /**
@@ -3287,7 +3589,9 @@ describe('gaps', () => {
       [...content.querySelectorAll('.cm-line')].find((each) => each.textContent === text);
     const drawn = lineOf('e 26');
     on.cursor.mockClear();
-    shown.setLines('e', { old: eOld, new: eNew }, diffOf({ old: eOld, new: eNew }));
+    shown.setLines([
+      { id: 'e', lines: { old: eOld, new: eNew }, diff: diffOf({ old: eOld, new: eNew }) },
+    ]);
     expect(shown.probe.cursor()?.at).toEqual(onLine('e', 'new', 26, 2));
     expect(on.cursor).not.toHaveBeenCalled();
     expect(notes()).toEqual([]);
@@ -3301,7 +3605,9 @@ describe('gaps', () => {
   test('the whole file comes in one update of each editor, with its decorations', () => {
     const shown = gappedView();
     const updates = countUpdates();
-    shown.setLines('e', { old: eOld, new: eNew }, diffOf({ old: eOld, new: eNew }));
+    shown.setLines([
+      { id: 'e', lines: { old: eOld, new: eNew }, diff: diffOf({ old: eOld, new: eNew }) },
+    ]);
     // The old side's and the new side's.
     expect(updates()).toEqual([1, 1]);
     expect(runs()).toEqual(['18 unchanged lines']);
@@ -3311,7 +3617,9 @@ describe('gaps', () => {
     const shown = gappedView();
     shown.setLayout('inline');
     const updates = countUpdates();
-    shown.setLines('e', { old: eOld, new: eNew }, diffOf({ old: eOld, new: eNew }));
+    shown.setLines([
+      { id: 'e', lines: { old: eOld, new: eNew }, diff: diffOf({ old: eOld, new: eNew }) },
+    ]);
     // The two sides', hidden, and the inline one's.
     expect(updates()).toEqual([1, 1, 1]);
     expect(runs()).toEqual(['18 unchanged lines']);
@@ -3326,7 +3634,9 @@ describe('gaps', () => {
     changes.keys('G');
     expect(shown.probe.cursor()?.at).toEqual(onHeader('e', 'new'));
     // Nor once the whole file has taken the place of GitHub's diff of it.
-    shown.setLines('e', { old: eOld, new: eNew }, diffOf({ old: eOld, new: eNew }));
+    shown.setLines([
+      { id: 'e', lines: { old: eOld, new: eNew }, diff: diffOf({ old: eOld, new: eNew }) },
+    ]);
     changes.keys('g', 'g', 'G');
     expect(shown.probe.cursor()?.at).toEqual(onHeader('e', 'new'));
     shown.setCollapsed('e', false);
@@ -3354,15 +3664,17 @@ describe('gaps', () => {
       [...content.querySelectorAll('.cm-line')].find((each) => each.textContent === text);
     const drawn = lineOf('e 5');
     on.cursor.mockClear();
-    shown.setLines('e', { old: tOld, new: tNew }, diffOf({ old: tOld, new: tNew }));
+    shown.setLines([
+      { id: 'e', lines: { old: tOld, new: tNew }, diff: diffOf({ old: tOld, new: tNew }) },
+    ]);
     expect(shown.probe.cursor()?.at).toEqual(onLine('e', 'new', 5, 2));
     expect(on.cursor).not.toHaveBeenCalled();
     expect(runs()).toEqual(['24 unchanged lines']);
     // The line under the cursor wasn't drawn again: the rest came after it, and nothing moved.
     expect(lineOf('e 5')).toBe(drawn);
     // Without its diff, the short one doesn't fit the whole file, which waits for its own.
-    shown.setLines('e', short, diffOf(short));
-    shown.setLines('e', { old: tOld, new: tNew });
+    shown.setLines([{ id: 'e', lines: short, diff: diffOf(short) }]);
+    shown.setLines([{ id: 'e', lines: { old: tOld, new: tNew } }]);
     expect(notes()).toEqual(['Comparing…']);
   });
 
@@ -3382,7 +3694,9 @@ describe('gaps', () => {
       focusable();
       shown.reveal(onLine('e', 'new', 8, 2));
       shown.focus();
-      shown.setLines('e', { old: eOld, new: eNew }, diffOf({ old: eOld, new: eNew }));
+      shown.setLines([
+        { id: 'e', lines: { old: eOld, new: eNew }, diff: diffOf({ old: eOld, new: eNew }) },
+      ]);
       expect(shown.probe.cursor()?.at).toEqual(onLine('e', 'new', 26, 2));
     }
   });
@@ -3401,12 +3715,12 @@ describe('gaps', () => {
   test('a shown file keeps its diff only while its lines outside the gaps stay', () => {
     const shown = gappedView();
     // The gaps filled, and nothing else changed: the diff still fits.
-    shown.setLines('e', { old: eOld, new: eNew });
+    shown.setLines([{ id: 'e', lines: { old: eOld, new: eNew } }]);
     expect(notes()).toEqual([]);
     expect(runs()).toEqual(['18 unchanged lines']);
     // As many lines, but line 3 back as it was and line 5 changed: the diff waits for its new one.
     const other = eOld.map((each, index) => (index === 4 || index === 27 ? `${each}!` : each));
-    shown.setLines('e', { old: eOld, new: other });
+    shown.setLines([{ id: 'e', lines: { old: eOld, new: other } }]);
     expect(notes()).toEqual(['Comparing…']);
     shown.setDiff('e', diffOf({ old: eOld, new: other }));
     expect(notes()).toEqual([]);
@@ -3419,7 +3733,7 @@ describe('gaps', () => {
     expect(runs()).toEqual(['18 unchanged lines, dimmed']);
     // Opened whole, the file wouldn't draw in the rows it has.
     expect(shown.keepsShape('e', whole, diffOf(whole))).toBe(false);
-    shown.setLines('e', whole, diffOf(whole));
+    shown.setLines([{ id: 'e', lines: whole, diff: diffOf(whole) }]);
     expect(runs()).toEqual([]);
     // Closed again, the run stays closed as a new diff comes, as when whitespace is hidden.
     shown.fold(onLine('e', 'new', 12), 'close');
@@ -3433,7 +3747,7 @@ describe('gaps', () => {
     const shown = gappedView();
     // As many lines, but line 3 back as it was and line 5 changed: the diff waits for its new one.
     const other = { old: eOld, new: eOld.map((each, index) => (index === 4 ? `${each}!` : each)) };
-    shown.setLines('e', other);
+    shown.setLines([{ id: 'e', lines: other }]);
     expect(notes()).toEqual(['Comparing…']);
     shown.fold(onHeader('e', 'new'), 'file');
     shown.setDiff('e', diffOf(other));
@@ -3442,7 +3756,7 @@ describe('gaps', () => {
 
   test('the whole file fills them, and they open', () => {
     const shown = gappedView();
-    shown.setLines('e', { old: eOld, new: eNew });
+    shown.setLines([{ id: 'e', lines: { old: eOld, new: eNew } }]);
     shown.setDiff('e', diffOf({ old: eOld, new: eNew }));
     expect(runs()).toEqual(['18 unchanged lines']);
     expect(shown.lines({ file: 'e', side: 'new', from: 12, to: 12 })).toEqual(['e 12']);
@@ -3990,7 +4304,7 @@ describe('threads beside lines', () => {
     expect(litLines('After')).toEqual(['line 6', 'line 7', 'line 8']);
     // A line comes before them: new lines 6 to 8 are what were 5 to 7.
     const lines = { old: aOld, new: [...aNew.slice(0, 1), 'line 1b', ...aNew.slice(1)] };
-    shown.setLines('a', lines, diffOf(lines));
+    shown.setLines([{ id: 'a', lines, diff: diffOf(lines) }]);
     expect(shown.pinned()).toEqual(['one']);
     expect(litLines('After')).toEqual(['line 5, changed', 'line 6', 'line 7']);
   });

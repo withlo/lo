@@ -11,7 +11,7 @@ import {
 } from '@lo/ui/code';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { followLabel, fromMoved, type Going, movedNow, NOT_MOVED } from './moved.ts';
+import { followLabel, fromMoved, LOOKING, movedNow, type Moving, NOT_MOVED } from './moved.ts';
 
 const noRects = (): DOMRectList => Object.assign([], { item: () => null });
 
@@ -51,11 +51,12 @@ function textOf(lines: readonly string[]): string | undefined {
 const header = { additions: 1, deletions: 1 };
 
 /** A diff to go in, with its view as made. */
-type Shown = Going & { readonly view: DiffView };
+type Shown = Moving & { readonly view: DiffView };
 
 /**
  * A diff of `files` showing `moves`, where going into a file calls `enter` too, as the drawing
- * brings in its lines, and a label's click `record`s the place it leaves.
+ * brings in its lines, and a label's click `record`s the place it leaves. The moves `found` wait to
+ * be shown, and there may be more while it's `looking`.
  */
 function shown(
   files: readonly DiffFile[],
@@ -63,9 +64,13 @@ function shown(
   {
     enter = () => {},
     record = () => {},
+    found = [],
+    looking = false,
   }: {
     enter?: (made: DiffView, file: string) => void;
     record?: (left: Target) => void;
+    found?: readonly MovedCode[];
+    looking?: boolean;
   } = {},
 ): Shown {
   parent = document.createElement('div');
@@ -91,6 +96,13 @@ function shown(
       entered.push(file);
       enter(made, file);
     },
+    movesOn: ({ file, line: at }) =>
+      found.some(({ from }) => from.file === file && from.first <= at && at <= from.last)
+        ? 'found'
+        : looking
+          ? 'looking'
+          : undefined,
+    showMovesOn: () => made.setMoves(found),
   };
   for (const file of files) {
     if (file.lines) made.setDiff(file.id, diffText(textOf(file.lines.old), textOf(file.lines.new)));
@@ -157,9 +169,22 @@ function aToBMoves(first = 1): MovedCode[] {
 describe('the other end of moved code', () => {
   it('is there from a moved line, and not from any other', () => {
     const diff = shown(aToB('closed'), aToBMoves());
-    expect(movedNow(diff.view, line('a', 'old', 4))).toBe(true);
-    expect(movedNow(diff.view, line('a', 'old', 1))).toBe(NOT_MOVED);
-    expect(movedNow(diff.view, line('a', 'new', 1))).toBe(NOT_MOVED);
+    expect(movedNow(diff, line('a', 'old', 4))).toBe(true);
+    expect(movedNow(diff, line('a', 'old', 1))).toBe(NOT_MOVED);
+    expect(movedNow(diff, line('a', 'new', 1))).toBe(NOT_MOVED);
+  });
+
+  it('is there from a line whose label waits for the reader to move, and shows as they go', () => {
+    const diff = shown(aToB('closed'), [], { found: aToBMoves() });
+    expect(movedNow(diff, line('a', 'old', 4))).toBe(true);
+    expect(fromMoved(diff, line('a', 'old', 4))).toBe(true);
+    expect(cursor(diff)).toMatchObject({ kind: 'line', at: line('b', 'new', 2) });
+  });
+
+  it('may be there yet while moved code is looked for, and says so', () => {
+    const diff = shown(aToB('closed'), [], { looking: true });
+    expect(movedNow(diff, line('a', 'old', 4))).toBe(LOOKING);
+    expect(fromMoved(diff, line('a', 'old', 4))).toBe(false);
   });
 
   it('is the same line in the other file, gone into, opened if it’s closed, with the cursor and focus', () => {
@@ -252,7 +277,7 @@ describe('the other end of moved code', () => {
     // The lines come as the drawing brings them in.
     const brought = shown(aToB('out'), aToBMoves(2), {
       enter(made, file) {
-        made.setLines(file, lines, diffText(undefined, textOf(lines.new)));
+        made.setLines([{ id: file, lines, diff: diffText(undefined, textOf(lines.new)) }]);
       },
     });
     fromMoved(brought, line('a', 'old', 5));

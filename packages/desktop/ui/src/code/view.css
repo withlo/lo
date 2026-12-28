@@ -921,3 +921,10 @@
 .lo-codesearch__field::placeholder {
   color: var(--lo-fg-subtle);
 }
+.lo-codesearch__nomatch {
+  margin-left: 10px;
+  color: var(--lo-fg-muted);
+  font: 400 12px/24px var(--lo-font-mono);
+  font-variant-ligatures: none;
+  white-space: nowrap;
+}

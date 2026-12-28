@@ -351,6 +351,9 @@ export function staleness(
 /** The verdict of a status that couldn't be read. */
 export const CANT_CHECK = 'Can’t check merge status';
 
+/** What the merge panel is titled, once Lo couldn't read what the merge takes with it. */
+export const STACK_UNREAD = 'Couldn’t check the stack';
+
 /**
  * The header's merge status for `view`, with its place in the merge queue as `queue` last read it,
  * or nothing while there's nothing to show: before main says anything, and for a view that reads
@@ -743,7 +746,20 @@ function infoRow(row: Pick<Row, 'key' | 'title' | 'detail' | 'link'>): Row {
 
 /** Whether a pull request that sits at `place` merges from here, with the commits it holds. */
 function takesCommits(place: Placement | null): boolean {
-  return place !== null && place.kind !== 'refused' && place.kind !== 'convert';
+  switch (place?.kind) {
+    case undefined:
+    case 'convert':
+    case 'refused':
+    case 'unread':
+      return false;
+    case 'alone':
+    case 'stack':
+    case 'chain':
+      return true;
+    default:
+      place satisfies never;
+      return false;
+  }
 }
 
 /**

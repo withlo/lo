@@ -315,10 +315,11 @@ and the whole-file view.
   details and checks, then what its view on screen shows, then the rest of what the tab shows, its
   stack included; a merge queue's tab reads its queue, and a glossary's tab its repo's definitions.
   A push it finds goes on screen at the reader's file and line, unless a comment box is open or
-  they've done anything since: then it waits in its banner. A base branch that changed so the diff
-  starts elsewhere is offered the same way: "The base branch changed", with "Show latest". Its
-  requests wait for the rate limit as polls do, and the tab's mark in the strip turns until they're
-  in, and for 400 ms at least, so a quick answer still shows it.
+  they've done anything since: then it waits in its banner. With the merge panel open on a revision
+  that isn't the newest, it shows the newest, as the panel's "Show r5" does. A base branch that
+  changed so the diff starts elsewhere is offered the same way: "The base branch changed", with
+  "Show latest". Its requests wait for the rate limit as polls do, and the tab's mark in the strip
+  turns until they're in, and for 400 ms at least, so a quick answer still shows it.
 
 ### The local copy
 
@@ -632,6 +633,18 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   Inline both refuse, saying to widen the window first: the menu dims them and the palette leaves
   them out. As the sides change width, the first row under the file's header stays where it is, and
   the rows stay level.
+- **Drawn from its first files.** The diff shows once the files of its first screen are in: those
+  you come back to or asked for, or else the first. The rest show their headers, with "Reading
+  file…" under them, and fill in from where you are outward, while the comment box you're writing
+  in, or else what's at the top of the screen, stays where it is. A file that comes to show from
+  where you left off keeps its whole diff, and says so, until the lines from there are in. Moved
+  code found after it's drawn is labelled once it's off screen, or as you move.
+- **Going to what's on its way.** A jump to the next change, thread or note stops at the header of a
+  file still on its way, so it passes nothing you haven't seen. The same key there waits, and goes
+  on to the file's first, or its last going back, once the file is in. A jump to a line or a thread
+  in such a file goes on to it the same way. A search that has found nothing says how many files are
+  still to come, and goes to its first match as that comes. It says there are none only once every
+  file is in. Doing anything else, in the diff or beside it, drops the wait.
 - **Changes.** Changed words are highlighted within changed lines.
 - **Context.** Unchanged code is collapsed and expands in place: 20 lines at a time from the end you
   click, or the one the cursor is nearer, or all of it. The code at that end stays where it is on
@@ -1373,7 +1386,10 @@ leaving the merge queue, that GitHub records with it. Markdown is rendered, GIFs
 and videos load through the main process as the tab's account, so attachments in private repos show.
 Lo keeps how GitHub rendered each post, for the account that read it, so one you've seen looks that
 way at once the next time, and offline. A video plays in its place once you play it, and `⏎` shows
-it large. The PR's title, description, labels, reviewers and draft status are read-only in Lo.
+it large. Code has GitHub's colors, a `diff` block looks like one, each block has a Copy, and a
+permalink to code shows its lines, and goes to them in the diff where the diff is at its commit and
+has the file, or else to GitHub. The PR's title, description, labels, reviewers and draft status are
+read-only in Lo.
 
 It's the third middle view, after the overview and the diff. Lo reads it from GitHub when you first
 show it, before what it reads in the background, and keeps it current from then on. A long one shows
@@ -1461,8 +1477,16 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   auto-merge waits for. So a merge is `m ⌘⏎`, or two clicks in one place. The button stays where it
   is as facts come in, and the panel only grows downward. It's busy only while Lo is reading
   something, and dimmed it says why, and what to do about it: "Showing r3. r5 is newest", with "Show
-  r5", which loads it as the tab's banner does, and the button then merges it. A press closes the
-  panel once the merge is on its way, and the header says how it goes.
+  r5", or `⌘R`, which loads it as the tab's banner does, and the button then merges it. A press
+  closes the panel once the merge is on its way, and the header says how it goes.
+- **Said once.** The panel's title and its button never disagree. While the button checks, or does
+  what was pressed, the title says that and not "Ready to merge", from the same moment. Once a press
+  didn't go, the title is how it ended, "Not merged" or "Couldn't merge", and one box under it says
+  why.
+- **What Lo couldn't read.** Where Lo couldn't find out what else the merge would take, the title is
+  "Couldn't check the stack", one box says why, with "Open on GitHub", and the button is "Try
+  again", so `⌘⏎` reads it again. That sends nothing: once it's read, the merge waits for a press of
+  its own.
 - **Method.** Only the methods the repo allows are offered, and `⇥` and `⇧⇥` step through them. Lo
   remembers the last one GitHub took in each repo. A squash commit's title and message start from
   what GitHub would write, and `e` edits them. Lo sends only text you typed, so an empty field
@@ -1480,11 +1504,10 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   for, and warns when a push before then would merge too, as when the base branch keeps approvals
   through a push. Once you've approved the revision on screen, Lo watches for that push (see "The
   watch" under "Approve and merge"), and the panel says so. It goes only for a PR alone or a GitHub
-  stack's bottom layer: for a stack's upper layers, whose merge would take the layers below, for any
-  layer of a chain, and where Lo doesn't know where the PR sits, Lo refuses and says why. `a` in the
-  panel turns it on too, or off when it's on, and leaves the panel open. If nothing blocks the merge
-  by the time it's sent, GitHub refuses auto-merge, and the panel offers the merge itself in its
-  place.
+  stack's bottom layer: for a stack's upper layers, whose merge would take the layers below, and for
+  any layer of a chain, Lo refuses and says why. `a` in the panel turns it on too, or off when it's
+  on, and leaves the panel open. If nothing blocks the merge by the time it's sent, GitHub refuses
+  auto-merge, and the panel offers the merge itself in its place.
 - **Admin override.** "Bypass rules…" merges past the base branch's rules. It's offered only to an
   account GitHub lets bypass them, for a PR that rules block rather than a draft or conflicts, that
   isn't queued, and that sits alone or as a GitHub stack's bottom layer, as for auto-merge. It has
@@ -1494,13 +1517,14 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   is there, `a` turns nothing on.
 - **Pressed while Lo is still reading.** `⌘⏎`, or a click on the button, is for what the panel shows
   as you make it. Made too early, it's held, with all the panel said, and never lost: the header
-  says "Checking… then merges into main". Once Lo has read the rest, the merge goes if that's all
-  there is to it. If there's more, such as a layer that would move, or another account, branch,
-  revision or method, nothing goes: the header says "Not merged" and why, and the panel waits for
-  another press. After 15 seconds nothing goes either: "Couldn't check it in time." `Esc` in the
-  panel, or its Cancel, takes the press back until it's sent; closing the panel by a click
-  elsewhere, or switching tabs, doesn't, and the panel opened again still can. A PR has one press
-  held at a time, and a merge past the rules is never held.
+  says "Checking… then merges into main". What it waits for is then read ahead of everything nobody
+  waits on. Once Lo has read the rest, the merge goes if that's all there is to it. If there's more,
+  such as a layer that would move, or another account, branch, revision or method, nothing goes: the
+  header says "Not merged" and why, and the panel waits for another press. After 15 seconds nothing
+  goes either: "Couldn't check it in time." `Esc` in the panel, or its Cancel, takes the press back
+  until it's sent; closing the panel by a click elsewhere, or switching tabs, doesn't, and the panel
+  opened again still can. A PR has one press held at a time, and a merge past the rules is never
+  held.
 - **Whose commits it takes.** GitHub can take seconds to say which other PRs hold a commit, so the
   panel and its button don't wait for that, and only the press does, held the same way. What Lo knew
   before a push, to the PR or to a layer below that merges with it, says nothing of the new commits,
@@ -1780,11 +1804,17 @@ also in a right-click menu where one makes sense.
 
 One window, with a tab per PR. A whole stack lives in one tab. Opening a link to a PR that's already
 open switches to its tab, at that layer. Drag a tab along the strip to move it, or move the tab on
-screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`. The tabs come back in that order after a restart, each PR
-where you left it, layer by layer: the view on screen; the line at the top of the diff, or of a file
-shown whole, and your cursor's; your place in the overview and on the timeline; the sections you
-folded; and the revisions you compared. An overview you haven't read opens at its top, and a push
-you haven't seen shows what changed since you last looked. A run of layers isn't kept.
+screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`; nothing else changes their order. `⌘1` to `⌘8` show the
+tab at that place in the strip as it's drawn, past those it shows the one at that place in the
+order, and `⌘9` the last. A right-click on a tab, or on its PR's header, copies the PR's link or its
+branch's name, opens it on GitHub, and closes the tab, the others, or those of merged PRs. A stack's
+tab isn't one of those, as its other layers may be open.
+
+The tabs come back in their order after a restart, each PR where you left it, layer by layer: the
+view on screen; the line at the top of the diff, or of a file shown whole, and your cursor's; your
+place in the overview and on the timeline; the sections you folded; and the revisions you compared.
+An overview you haven't read opens at its top, and a push you haven't seen shows what changed since
+you last looked. A run of layers isn't kept.
 
 `⌘⇧T` opens the tab closed last again, where it was in the strip, at the layer it showed and where
 you were in it, or shows that layer in the tab whose stack has it, and then the one closed before
