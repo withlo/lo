@@ -16,6 +16,8 @@ import {
   type ImageLimits,
 } from './images.ts';
 import { BotPictures } from './bots.ts';
+import type { MeasuredImage } from '../contract.ts';
+import { attachmentPlace, avatarPlace, type KeptPictures, type Place } from './pictures.ts';
 import { SIGNED_FOR, Signatures } from './signatures.ts';
 
 /** Stand-in tokens, shaped like one: octocat's, and hubot's. */
@@ -78,6 +80,32 @@ const drawing = (inside: string) =>
       Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9">${inside}</svg>`),
     ),
   );
+/** An SVG file 9 by 20 of its own units, that says `sizes` of how big it is. */
+const svg = (sizes: string) =>
+  image(
+    new Uint8Array(
+      Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" ${sizes} viewBox="0 0 9 20"/>`),
+    ),
+  );
+
+/** The start of a JPEG `width` by `height` as it's stored, whose Exif data says which way up it is. */
+function photo(width: number, height: number, orientation: number): Uint8Array<ArrayBuffer> {
+  const exif = Buffer.alloc(36);
+  exif.set([0xff, 0xe1, 0, 34]);
+  exif.write('Exif\0\0MM\0*', 4, 'latin1');
+  exif.writeUInt32BE(8, 14);
+  // One entry: the orientation, a short.
+  exif.writeUInt16BE(1, 18);
+  exif.writeUInt16BE(0x0112, 20);
+  exif.writeUInt16BE(3, 22);
+  exif.writeUInt32BE(1, 24);
+  exif.writeUInt16BE(orientation, 28);
+  const frame = Buffer.from([0xff, 0xc0, 0, 11, 8, 0, 0, 0, 0, 1, 1, 0x11, 0]);
+  frame.writeUInt16BE(height, 5);
+  frame.writeUInt16BE(width, 7);
+  return new Uint8Array(Buffer.concat([Buffer.from([0xff, 0xd8]), exif, frame]));
+}
+
 const redirect = (location: string, status = 302) =>
   new Response(null, { status, headers: { location } });
 
@@ -109,12 +137,15 @@ function images(
     signatures?: Signatures;
     /** Where GitHub says each bot's avatar is, by its slug: a bot it has none for, it says nothing. */
     bots?: (login: string) => Promise<string | undefined>;
+    /** The pictures kept from run to run: none without it. */
+    pictures?: KeptPictures;
   } = {},
 ) {
   const tokens = options.tokens ?? { octocat: TOKEN, hubot: OTHER };
   const sent: Sent[] = [];
   const missing: [string, string][] = [];
   const read: string[] = [];
+  const measured: MeasuredImage[] = [];
   const ask = options.bots;
   const bots =
     ask === undefined
@@ -149,8 +180,33 @@ function images(
     limits: { waits: [], ...options.limits },
     botPicture: bots === undefined ? undefined : (login) => bots.picture(login),
     botMissing: (login, address) => missing.push([login, address.href]),
+    pictures: options.pictures,
+    measured: (one) => measured.push(one),
   });
-  return { loader, sent, read, missing };
+  return { loader, sent, read, missing, measured };
+}
+
+/** Where a picture is, as a path. */
+const pathOf = ({ folder, name }: Place) => `${folder}/${name}`;
+
+/** Pictures kept from run to run, in memory. */
+function keptPictures(): KeptPictures & { kept: Map<string, Uint8Array> } {
+  const kept = new Map<string, Uint8Array>();
+  const forget = (start: string) => {
+    for (const path of kept.keys()) if (path.startsWith(start)) kept.delete(path);
+  };
+  return {
+    kept,
+    read(place) {
+      const bytes = kept.get(pathOf(place));
+      return Promise.resolve(bytes && new Uint8Array(bytes));
+    },
+    keep: (place, bytes) => kept.set(pathOf(place), bytes),
+    forget: (place) => forget(pathOf(place)),
+    forgetBot: (slug) => forget(pathOf(avatarPlace('bot', slug, 0)).slice(0, -1)),
+    forgetAccount: (login) => forget(attachmentPlace('', login).folder),
+    clear: () => Promise.resolve(kept.clear()),
+  };
 }
 
 /** GitHub's answer to an attachment's address: the signed address to an account, 404 to nobody. */
@@ -877,5 +933,218 @@ describe('Images', () => {
     failing = false;
     await loader.load(post(CAMO));
     expect(sent).toHaveLength(2);
+  });
+
+  it('serves an attachment kept by an earlier run without asking GitHub, to the account that fetched it alone', async () => {
+    const pictures = keptPictures();
+    const first = await images(attachment, { pictures }).loader.load(post(ATTACHMENT));
+    const { loader, sent } = images(attachment, { pictures });
+    expect(await loader.load(post(ATTACHMENT, 'tab-2'))).toEqual(first);
+    expect(sent).toEqual([]);
+    expect(await refusal(loader.load(post(ATTACHMENT, 'tab-9')))).toEqual(NOT_FOUND);
+    await loader.load(post(ATTACHMENT, 'tab-3'));
+    expect(sent.map(({ authorization }) => authorization)).toEqual([null, `token ${OTHER}`, null]);
+  });
+
+  it('keeps an SVG as it came, and draws it anew each time it’s read', async () => {
+    const pictures = keptPictures();
+    const inside = '<path d="M0 0h9v9z" fill="red"/><title>as it came</title>';
+    const answer = (url: string, one: Sent) =>
+      url === SIGNED ? drawing(inside) : attachment(url, one);
+    const first = await images(answer, { pictures }).loader.load(post(ATTACHMENT));
+    const place = pathOf(attachmentPlace(ATTACHMENT, 'octocat'));
+    expect(Buffer.from(pictures.kept.get(place) ?? []).toString()).toContain(inside);
+    const { loader, sent } = images(answer, { pictures });
+    const again = await loader.load(post(ATTACHMENT));
+    expect(again).toEqual(first);
+    expect(Buffer.from(again.bytes).toString()).not.toContain('as it came');
+    expect(sent).toEqual([]);
+  });
+
+  it('shows an earlier run’s avatar at once, for the whole of this run, and fetches it for the next', async () => {
+    const pictures = keptPictures();
+    const old = png(56, 56);
+    const now = png(56, 55);
+    await images(() => image(old), { pictures }).loader.load(avatar('rozed-bot'));
+    let answer: ((response: Response) => void) | undefined;
+    const { loader, sent } = images(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      { pictures },
+    );
+    // GitHub hasn't answered.
+    expect((await loader.load(avatar('rozed-bot'))).bytes).toEqual(old);
+    await until(() => sent.length === 1);
+    answer?.(image(now));
+    const place = pathOf(avatarPlace('avatar', 'rozed-bot', 56));
+    await until(() => pictures.kept.get(place)?.[23] === 55);
+    expect((await loader.load(avatar('rozed-bot'))).bytes).toEqual(old);
+    expect(sent).toHaveLength(1);
+    const next = images(() => new Promise(() => {}), { pictures });
+    expect((await next.loader.load(avatar('rozed-bot'))).bytes).toEqual(now);
+  });
+
+  it('keeps an earlier run’s avatar whatever GitHub answers but that there’s none', async () => {
+    const pictures = keptPictures();
+    await images(() => image(png()), { pictures }).loader.load(avatar('rozed-bot'));
+    for (const [status, kept] of [
+      [503, 1],
+      [429, 1],
+      [403, 1],
+      [404, 0],
+    ] as const) {
+      const { loader, sent } = images(() => new Response(null, { status }), { pictures });
+      await loader.load(avatar('rozed-bot'));
+      await until(() => sent.length === 1);
+      // What it answered is taken in before a turn of the event loop is over.
+      await until(() => true);
+      expect(pictures.kept.size).toBe(kept);
+    }
+  });
+
+  it('keeps an earlier run’s picture of a bot while GitHub can’t say where it is', async () => {
+    const pictures = keptPictures();
+    await images(() => image(png()), {
+      pictures,
+      bots: () => Promise.resolve('https://avatars.githubusercontent.com/in/1210556'),
+    }).loader.load(bot('cursor'));
+    let asked = false;
+    const { loader } = images(() => image(png()), {
+      pictures,
+      bots() {
+        asked = true;
+        return Promise.reject(new Error('GitHub is down'));
+      },
+    });
+    await loader.load(bot('cursor'));
+    await until(() => asked);
+    await until(() => true);
+    expect(pictures.kept.size).toBe(1);
+  });
+
+  it('keeps no proxied image for the next run, since a badge changes at its address', async () => {
+    const pictures = keptPictures();
+    await images(() => image(png()), { pictures }).loader.load(post(CAMO));
+    expect(pictures.kept.size).toBe(0);
+  });
+
+  it('fetches a picture kept by an earlier run again when it isn’t an image any more', async () => {
+    const pictures = keptPictures();
+    pictures.keep(attachmentPlace(ATTACHMENT, 'octocat'), new Uint8Array([1, 2, 3]));
+    const { loader, sent } = images(attachment, { pictures });
+    expect((await loader.load(post(ATTACHMENT))).bytes).toEqual(png());
+    expect(sent).toHaveLength(2);
+  });
+
+  it('lets go of what an account fetched as it’s removed, and keeps nothing it’s still fetching', async () => {
+    const pictures = keptPictures();
+    let answer: (() => void) | undefined;
+    const { loader, sent } = images(
+      (url, one) =>
+        url === ANOTHER
+          ? new Promise((resolve) => {
+              answer = () => resolve(image(png()));
+            })
+          : attachment(url, one),
+      { pictures },
+    );
+    await loader.load(post(ATTACHMENT, 'tab-1'));
+    await loader.load(post(ATTACHMENT, 'tab-3'));
+    await loader.load(avatar('octocat'));
+    const late = loader.load(post(ANOTHER, 'tab-1'));
+    await until(() => answer !== undefined);
+    loader.forgetAccount('Octocat');
+    answer?.();
+    await late;
+    const others = [attachmentPlace(ATTACHMENT, 'hubot'), avatarPlace('avatar', 'octocat', 56)];
+    expect([...pictures.kept.keys()]).toEqual(others.map(pathOf));
+    // Signed in again, it asks GitHub for each.
+    const before = sent.length;
+    await loader.load(post(ATTACHMENT, 'tab-1'));
+    expect(sent.length).toBe(before + 2);
+  });
+
+  it('lets go of the pictures an earlier run kept of a bot as it moves', async () => {
+    const pictures = keptPictures();
+    const options = {
+      bots: () => Promise.resolve('https://avatars.githubusercontent.com/in/1210556'),
+      pictures,
+    };
+    await images(() => image(png()), options).loader.load(bot('cursor'));
+    const { loader } = images(() => image(png()), options);
+    loader.forgetBot('Cursor');
+    expect(pictures.kept.size).toBe(0);
+  });
+
+  it('lets go of everything as the cache is cleared, and keeps nothing it’s still fetching', async () => {
+    const pictures = keptPictures();
+    let answer: (() => void) | undefined;
+    const { loader, sent, measured } = images(
+      (url, one) =>
+        url === ANOTHER
+          ? new Promise((resolve) => {
+              answer = () => resolve(image(png()));
+            })
+          : attachment(url, one),
+      { pictures },
+    );
+    await loader.load(post(ATTACHMENT));
+    const late = loader.load(post(ANOTHER));
+    await until(() => answer !== undefined);
+    const before = measured.length;
+    await loader.clear();
+    answer?.();
+    await late;
+    expect(pictures.kept.size).toBe(0);
+    expect(measured).toHaveLength(before);
+    // So how big it is is learned again, and it's kept again.
+    sent.length = 0;
+    await loader.load(post(ATTACHMENT));
+    expect(sent).toHaveLength(2);
+    expect(measured).toHaveLength(before + 1);
+    expect(pictures.kept.size).toBe(1);
+  });
+
+  it('measures each image in a post by its own bytes and says so of its own address alone', async () => {
+    const pictures = keptPictures();
+    // A post that gives an attachment as an image, and one of its own to draw in its place.
+    const mine = 'https://camo.githubusercontent.com/mine';
+    const answer = (url: string, one: Sent) => {
+      if (url === mine) return image(png(1, 1));
+      return url === SIGNED ? image(png(1_600, 900)) : attachment(url, one);
+    };
+    const first = images(answer, { pictures });
+    await first.loader.load(post(mine));
+    await first.loader.load(post(ATTACHMENT));
+    await first.loader.load(avatar('octocat'));
+    const attached = { address: ATTACHMENT, width: 1_600, height: 900 };
+    expect(first.measured).toEqual([{ address: mine, width: 1, height: 1 }, attached]);
+    // One an earlier run kept is measured as it's read.
+    const { loader, measured } = images(answer, { pictures });
+    await loader.load(post(ATTACHMENT));
+    expect(measured).toEqual([attached]);
+  });
+
+  it.each([
+    [
+      'a photo taken with the camera on its side',
+      () => image(photo(4_032, 3_024, 6)),
+      [3_024, 4_032],
+    ],
+    ['a photo taken upright', () => image(photo(4_032, 3_024, 1)), [4_032, 3_024]],
+    ['an SVG that says how big it is', () => svg('width="90.4" height="20"'), [90, 20]],
+    ['an SVG that says how wide it is', () => svg('width="18"'), [18, 40]],
+  ])('measures %s as it’s drawn', async (_what, answer, [width, height]) => {
+    const { loader, measured } = images(answer);
+    await loader.load(post(CAMO));
+    expect(measured).toEqual([{ address: CAMO, width, height }]);
+  });
+
+  it('says nothing of the size of an SVG that gives none, which is as wide as it’s let', async () => {
+    const { loader, measured } = images(() => svg('width="100%"'));
+    expect((await loader.load(post(CAMO))).type).toBe('svg');
+    expect(measured).toEqual([]);
   });
 });

@@ -16,7 +16,6 @@ import {
   createContext,
   Fragment,
   useContext,
-  useEffect,
   useState,
   type KeyboardEvent,
   type MouseEvent,
@@ -64,6 +63,7 @@ import { Icon } from '../Icon.tsx';
 import type { IconName } from '../icons.ts';
 import type { NodeKeys } from './keys.ts';
 import { secureLink } from './links.ts';
+import { inDark, NoPicture, Picture, type ImageSizes } from './Picture.tsx';
 import type { Anchors } from './scope.ts';
 import { Video } from './Video.tsx';
 
@@ -120,6 +120,8 @@ export interface Rendering<X extends Extension = Plain> {
    * link to it. Without this, every image is a link.
    */
   readonly image?: ((node: Image, url: string) => string | undefined) | undefined;
+  /** How big images are, for those whose text doesn't say. */
+  readonly sizes?: ImageSizes | undefined;
   /**
    * Where to play a video from: an address on Lo's media scheme, which main serves, or nothing to
    * show it as a link to it. Without this, every video is a link.
@@ -764,15 +766,19 @@ function drawInline<X extends Extension>(node: Inline<X>, r: Rendering<X>): Reac
       };
       const src = served(plain.url);
       if (src === undefined) return link(plain.alt === '' ? 'Image' : plain.alt);
+      const [dark, light] = [served(plain.dark), served(plain.light)];
+      // Its size is that of the one drawn, which in a theme with an address of its own isn't `url`.
+      const themed = inDark() ? dark && plain.dark : light && plain.light;
       return (
         <Picture
           key={src}
           src={src}
-          dark={served(plain.dark)}
-          light={served(plain.light)}
+          dark={dark}
+          light={light}
           alt={plain.alt}
           width={size(plain.width)}
           height={size(plain.height)}
+          known={r.sizes?.of(themed ?? plain.url)}
           failed={link(plain.alt === '' ? <NoPicture /> : plain.alt)}
         />
       );
@@ -831,69 +837,6 @@ function drawInline<X extends Extension>(node: Inline<X>, r: Rendering<X>): Reac
  */
 function size(value: string | undefined): string | undefined {
   return value !== undefined && imageSize(value) === value ? value : undefined;
-}
-
-/** What makes a picture follow Lo's theme: the window's color scheme is the theme Lo shows. */
-const DARK = '(prefers-color-scheme: dark)';
-const LIGHT = '(prefers-color-scheme: light)';
-
-interface PictureProps {
-  src: string;
-  /** Where it is in the dark theme, and the light, when the text gives one for each. */
-  dark?: string | undefined;
-  light?: string | undefined;
-  alt: string;
-  /** The size the text gives it, as GitHub draws it: never wider than the text it's in. */
-  width?: string | undefined;
-  height?: string | undefined;
-  failed: ReactNode;
-}
-
-/**
- * An image main serves, inline in its text, at the size the text gives it (its height following
- * its width, unless only a height is given) and never wider than the text: loaded once it's near
- * the screen, in the theme Lo shows, and decoded off the page's thread, or `failed` in its place
- * once it can't be, until the network is back, which tries it again.
- */
-function Picture({ src, dark, light, alt, width, height, failed }: PictureProps) {
-  const [broken, setBroken] = useState(false);
-  useEffect(() => {
-    if (!broken) return undefined;
-    const retry = () => setBroken(false);
-    window.addEventListener('online', retry);
-    return () => window.removeEventListener('online', retry);
-  }, [broken]);
-  if (broken) return failed;
-  const image = (
-    <img
-      src={src}
-      alt={alt}
-      width={width}
-      height={height}
-      loading="lazy"
-      decoding="async"
-      className={`inline-block max-h-picture max-w-full align-bottom ${height !== undefined && width === undefined ? '' : 'h-auto'}`.trim()}
-      onError={() => setBroken(true)}
-    />
-  );
-  if (dark === undefined && light === undefined) return image;
-  return (
-    <picture>
-      {dark !== undefined && <source media={DARK} srcSet={dark} />}
-      {light !== undefined && <source media={LIGHT} srcSet={light} />}
-      {image}
-    </picture>
-  );
-}
-
-/** What stands for an image that failed and has no words of its own. */
-function NoPicture() {
-  return (
-    <>
-      <Icon name="image-off" size={16} className="inline-block align-text-bottom" />
-      <span className="sr-only">Image</span>
-    </>
-  );
 }
 
 /** A text's lines, with its newlines as line breaks. */

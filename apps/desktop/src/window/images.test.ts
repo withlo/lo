@@ -1,7 +1,7 @@
 import { redrawPictures } from '@lo/ui';
 import { describe, expect, it, vi } from 'vitest';
 
-import { avatarImage, loginImage, redrawBot } from './images.ts';
+import { avatarImage, imageSizes, knowSize, loginImage, redrawBot } from './images.ts';
 
 vi.mock('@lo/ui', () => ({
   redrawPictures: vi.fn<(change: (address: string) => string | undefined) => void>(),
@@ -62,5 +62,20 @@ describe('redrawBot', () => {
     redrawBot('cursor');
     const [second] = vi.mocked(redrawPictures).mock.calls[1] ?? [];
     expect(second?.('lo-image://bot/cursor?s=56&r=1')).toBe('lo-image://bot/cursor?s=56&r=2');
+  });
+});
+
+describe('imageSizes', () => {
+  it('knows how big each image main measured is, and takes any other attachment for a screenshot', () => {
+    const badge = 'https://camo.githubusercontent.com/a';
+    const screenshot =
+      'https://github.com/user-attachments/assets/08c730b3-f0b0-4c7d-93a2-95f8d167d0d9';
+    // A badge's place is found as it comes.
+    expect(imageSizes.of(badge)).toBeUndefined();
+    expect(imageSizes.of(screenshot)).toEqual({ width: 853, height: 480 });
+    knowSize(badge, { width: 90, height: 20 });
+    knowSize(screenshot, { width: 100, height: 50 });
+    expect(imageSizes.of(badge)).toEqual({ width: 90, height: 20 });
+    expect(imageSizes.of(screenshot)).toEqual({ width: 100, height: 50 });
   });
 });
