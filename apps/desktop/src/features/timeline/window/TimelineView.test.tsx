@@ -303,6 +303,33 @@ test('force-pushes one after another are one event, which `za` expands and colla
   expect(expand.labelled?.(target)).toBe('Expand event');
 });
 
+test('a force-push that joins the last event is new, and `j` there shows it', async () => {
+  onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
+  layOut();
+  const event = { actor: { login: 'ravi-k', type: 'User' }, at: AT };
+  const pushed = ['c0', 'c1'].map((cursor) => ({
+    cursor,
+    item: { kind: 'forcePushed' as const, event, branch: 'head' as const },
+  }));
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith(pushed.slice(0, 1))));
+  await settle();
+  act(() => takeTimeline(readWith(pushed)));
+  await settle();
+  expect(newsButton(host)?.textContent).toContain('1 new event');
+  const down = async () => {
+    await act(async () => {
+      await command('timeline.down').run(NO_TARGET);
+    });
+    await settle();
+  };
+  await down();
+  expect(host.textContent).not.toContain('force-pushed 2 times');
+  await down();
+  expect(host.textContent).toContain('force-pushed 2 times');
+  expect(newsButton(host)).toBeUndefined();
+});
+
 test('a comment that comes while the reader types is said, and a press shows it with focus and what’s typed left in the box', async () => {
   onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
   layOut();

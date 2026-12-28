@@ -141,8 +141,8 @@ export function focusRow(timeline: DrawnTimeline, key: string): void {
 
 /**
  * `j` and `k`: the next or previous row, staying put at the ends, as the app's other lists do, but
- * for `j` on the last row while something new is held, which it shows and goes to. The list takes
- * focus back from a link or button in the row it leaves.
+ * for `j` on the last row while something new is held, there or after it, which it shows and goes to.
+ * The list takes focus back from a link or button in the row it leaves.
  */
 export function move(by: 1 | -1): void {
   const timeline = onScreen();
@@ -150,7 +150,8 @@ export function move(by: 1 | -1): void {
   const at = indexOfFocused(timeline);
   const next = timeline.rows[Math.min(Math.max(at + by, 0), timeline.rows.length - 1)];
   const first = newsIn(timeline.tab.id)?.first;
-  const held = first !== undefined && !timeline.rows.some((row) => row.key === first);
+  const drawn = timeline.rows.findIndex((row) => row.key === first);
+  const held = first !== undefined && (drawn < 0 || drawn === at);
   if (by === 1 && held && at === timeline.rows.length - 1) nextNew();
   else if (next) focusRow(timeline, next.key);
   const list = timeline.list();
