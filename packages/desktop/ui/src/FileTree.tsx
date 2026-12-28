@@ -1,7 +1,6 @@
 import { cva } from 'class-variance-authority';
 import {
   memo,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,

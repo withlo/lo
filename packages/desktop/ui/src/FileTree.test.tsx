@@ -57,6 +57,11 @@ function fileRow(name: string): FileTreeRow & { kind: 'file' } {
   return { kind: 'file', key: name, name, depth: 0, entry: 'file' };
 }
 
+/** A file's row under this many others. */
+function filesAbove(count: number, name: string): FileTreeRow[] {
+  return [...Array.from({ length: count }, (_, at) => `a${at}.ts`), name].map(fileRow);
+}
+
 function markup(): string {
   return renderToStaticMarkup(
     <FileTreePanel
@@ -151,10 +156,8 @@ describe('FileTree', () => {
     const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get');
     height.mockReturnValue(ROW_HEIGHT * 10);
     onTestFinished(() => height.mockRestore());
-    const files = (count: number) =>
-      [...Array.from({ length: count }, (_, at) => `a${at}.ts`), 'z.ts'].map(fileRow);
     const reveal = { key: 'z.ts', count: 1 };
-    const tree = (count: number) => <FileTree rows={files(count)} reveal={reveal} />;
+    const tree = (above: number) => <FileTree rows={filesAbove(above, 'z.ts')} reveal={reveal} />;
     const host = render(tree(20));
     const scroller = host.querySelector('[role="tree"]')!;
     // At the foot of the ten rows there's room for.

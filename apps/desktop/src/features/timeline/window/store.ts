@@ -388,7 +388,10 @@ export function takeRevisions({
   heard.add(id);
   if (!settled) return;
   // What their commits say isn't shown here.
-  const now = sent.map(({ subject: _, ...row }) => row);
+  const now = sent.map((row) => {
+    const { subject: _, ...kept } = row;
+    return kept;
+  });
   if (JSON.stringify(now) === JSON.stringify(revisionsIn.get(id))) return;
   looked.get(id)?.take();
   revisionsIn.set(id, now);
