@@ -937,6 +937,7 @@ class View implements DiffView {
         const read = this.#reading(null);
         return read && read.pane !== 'inline' ? { side: read.pane, pos: read.pos } : undefined;
       },
+      () => this.#ownScroll,
     );
     // What the wheel asks the scroll to do, for `movement()`.
     this.dom.addEventListener(
@@ -1115,9 +1116,9 @@ class View implements DiffView {
    * what's on screen in place: the rest of what the scroll moved is the reader's, or a script's.
    */
   #ownScroll = 0;
-  /** The scroll as the inline editor started taking what it measured, until it's done. */
+  /** The scroll as an editor started taking what it measured, until it's done. */
   #editorScroll: number | undefined;
-  /** The scroll as the inline editor started to bring a range on screen, until it's done. */
+  /** The scroll as an editor started to bring a range on screen, until it's done. */
   #intoViewFrom: number | undefined;
   /** Whether `#noteInlineTop` is to run once the editor's update is done. */
   #noting = false;
@@ -1303,13 +1304,13 @@ class View implements DiffView {
   }
 
   /**
-   * Scrolls the box by `by` pixels to show what opened under a line, as a thread's popover: a line
-   * the view holds where a jump put it goes along.
+   * Scrolls the box by `by` pixels to show what opened under a line, as a thread's popover: what's
+   * on screen moves with it, and a line the view holds where a jump put it goes along.
    */
   #scrollOn(by: number): void {
     const held = this.#heldTop();
     const jumped = this.#jumped !== undefined;
-    this.#scrollBy(by);
+    this.dom.scrollTop += by;
     if (held) this.#hold({ at: held.at, offset: held.offset + by }, jumped);
   }
 
@@ -2869,7 +2870,7 @@ class View implements DiffView {
   }
 
   /**
-   * Inline, the editor is about to bring a range on screen as it measures, as a cursor a key or
+   * An editor is about to bring a range on screen as it measures, as a cursor a key or
    * `reveal` moved: that scroll is the reader's, or Lo's, not one that keeps what's on screen in
    * place. What the editor scrolled before it counts as the view's own; what it scrolls from here
    * doesn't, until it measures again.
@@ -2894,7 +2895,7 @@ class View implements DiffView {
     if (!this.#jumped) this.#holding = undefined;
   }
 
-  /** Counts what the inline editor scrolled as it measured, since it started, as the view's own. */
+  /** Counts what an editor scrolled as it measured, since it started, as the view's own. */
   #tookEditorScroll(): void {
     const scroll = this.#editorScroll;
     this.#editorScroll = undefined;
@@ -6037,6 +6038,27 @@ class View implements DiffView {
     };
     return [
       codeEditor(this.#nonce, moved),
+      // The scroll as the editor starts to take what it measured, which it then scrolls to keep
+      // what's at the top of its screen where it was, as the lines above change height: it counts
+      // as the view's own.
+      ViewPlugin.define(() => ({
+        update: (update) => {
+          if (update.transactions.length !== 0) return;
+          this.#broughtIntoView();
+          this.#editorScroll ??= this.dom.scrollTop;
+        },
+      })),
+      // As the editor brings the cursor, or what else it was asked for, on screen.
+      Prec.high(
+        EditorView.scrollHandler.of(() => {
+          this.#intoView();
+          return false;
+        }),
+      ),
+      EditorView.updateListener.of(() => {
+        this.#broughtIntoView();
+        this.#tookEditorScroll();
+      }),
       // A click in the code.
       EditorView.updateListener.of((update) => {
         if (update.transactions.some((each) => each.isUserEvent('select.pointer'))) {
@@ -6175,28 +6197,9 @@ class View implements DiffView {
             },
             tokens: (file, side) => this.#tokens[file]?.[side],
           }),
-          // The scroll as the editor starts to take what it measured, which it then scrolls to
-          // keep what's at the top of its screen where it was, as the lines above change height.
-          ViewPlugin.define(() => ({
-            update: (update) => {
-              if (update.transactions.length !== 0) return;
-              this.#broughtIntoView();
-              this.#editorScroll ??= this.dom.scrollTop;
-            },
-          })),
-          // As the editor brings the cursor, or what else it was asked for, on screen.
-          Prec.high(
-            EditorView.scrollHandler.of(() => {
-              this.#intoView();
-              return false;
-            }),
-          ),
           // What it drew moved or changed size, as it measured: what's at the top is noted again,
-          // or put back once the text has changed width. The editor's scroll as it measured keeps
-          // what's on screen in place, as the view's own does.
+          // or put back once the text has changed width.
           EditorView.updateListener.of((update) => {
-            this.#broughtIntoView();
-            this.#tookEditorScroll();
             if (update.heightChanged || update.viewportChanged || update.geometryChanged) {
               this.#noteAfterUpdate();
             }

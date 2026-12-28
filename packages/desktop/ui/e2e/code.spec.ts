@@ -1412,10 +1412,11 @@ test('a diff asked for inline where two sides are tight is inline under 900 px a
 
 // A key pressed in the code that opens or closes a panel beside it, as `⌘⇧\` does, takes the box
 // across 480 px in the frame after: the layout changes, and the cursor moves to it, though not as
-// the key moved it.
+// the key moved it. The editor measures the new width as the key comes, lines above the screen
+// wrapping in the narrower one, and scrolls to keep its own place, which isn't the reader's scroll.
 for (const [from, to] of [
-  [400, 720],
-  [720, 400],
+  [360, 720],
+  [720, 360],
 ] as const) {
   test(`a key that ${to > from ? 'widens' : 'narrows'} the diff across 480 px leaves the line at the top where it is, and a cursor the wheel took off screen off it`, async () => {
     const page = await open('split', { below: 10 });
