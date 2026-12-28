@@ -683,7 +683,7 @@ export function submit(): void {
 }
 
 /**
- * What the review of `as`'s pressed on view `view` says, with `comments` of them, as the timeline
+ * What the review of `as`'s pressed on view `view` says, with `count` comments, as the timeline
  * draws it. Nothing where GitHub's timeline won't list it: with no verdict, no summary and only
  * replies.
  */
@@ -691,13 +691,13 @@ function wroteOf(
   view: string,
   as: string,
   { event, text }: Pick<Dialog, 'event' | 'text'>,
-  comments: number,
+  count: number,
 ): Wrote | undefined {
   const starts = threadsOf(view).some((row) =>
     pendingComments([row], as).some(({ reply }) => !reply),
   );
   if (event === 'COMMENT' && text.trim() === '' && !starts) return undefined;
-  return { text, comments, wentAt: Date.now() };
+  return { text, comments: count, wentAt: Date.now() };
 }
 
 /** The pending comments of `as`'s the dialog on view `view` shows, as it counts and lists them. */
