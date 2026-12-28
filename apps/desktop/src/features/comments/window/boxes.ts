@@ -73,7 +73,6 @@ import {
 import { registry } from '../../../window/commands/registry.ts';
 import { explain, offlineLabel } from '../../../window/explain.ts';
 import { inputsSoFar } from '../../../window/inputs.ts';
-import { client } from '../../../window/ipc.ts';
 import { savesIn } from '../../../window/saving.ts';
 import {
   diffOnScreen,
@@ -101,7 +100,7 @@ import {
   type DrawnBlock,
   type WritingBlock,
 } from '../../overview/window/shared.ts';
-import { contract as revisionsContract } from '../../revisions/contract.ts';
+import { showRevision } from '../../revisions/window/shared.ts';
 import {
   activeTab,
   insteadShown,
@@ -3819,12 +3818,9 @@ export function act(box: Box, offer: Offer): void {
       const { refusal } = box.state;
       const head = refusal?.kind === 'notLatest' ? refusal.head : undefined;
       if (head === undefined) return;
-      const pull = pullOf(view);
-      const asked =
-        pull?.newer?.toLowerCase() === head.toLowerCase()
-          ? tabs().reload({ id: view })
-          : client(revisionsContract).compare({ id: view, from: null, to: head });
-      asked.catch((error: unknown) => console.error("Lo couldn't show the latest push:", error));
+      showRevision(view, head).catch((error: unknown) =>
+        console.error("Lo couldn't show the latest push:", error),
+      );
       return;
     }
     case 'onFile':

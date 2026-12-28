@@ -15,10 +15,11 @@ import {
 import { expect, test } from 'vitest';
 
 import type { PullTabInfo } from '../../tab/service.ts';
-import type { MergeStatusView } from '../contract.ts';
+import type { MergeStatusView, Offers } from '../contract.ts';
 import { backoff } from './merging.ts';
 import type { Place, Placing } from './placing.ts';
-import { MergeReads, NO_STATUS, type MergePoller } from './reads.ts';
+import { MergeReads, NO_STATUS, type MergePoller, type MergeReadsOptions } from './reads.ts';
+import { NO_OFFERS } from './status.ts';
 import { BASE_TIP, factsOf, HEAD } from './test/facts.ts';
 import { UNPLACED } from './test/placing.ts';
 
@@ -142,6 +143,8 @@ function reads(
     holds?: (tip: string, head: string) => boolean | undefined;
     /** Where each pull request sits: not known yet by default. */
     known?: Placing['known'];
+    /** What the merge panel offers: nothing by default. */
+    offers?: MergeReadsOptions<MergePoller>['offers'];
   } = {},
 ) {
   const fake = options.poller ?? fakePoller(factsOf());
@@ -160,6 +163,7 @@ function reads(
       return Promise.resolve(options.holds?.(tip, head));
     },
     placing: { known: options.known ?? UNPLACED.known },
+    offers: options.offers ?? (() => NO_OFFERS),
     publish: (status) => sent.push(status),
     log: () => undefined,
     now: () => clock.now,
@@ -246,7 +250,7 @@ function strictFacts(): MergeFacts {
 }
 
 /** What blocks view `t1` now, by kind. */
-function blockersOf(followed: MergeReads): string[] | undefined {
+function blockersOf(followed: MergeReads<MergePoller>): string[] | undefined {
   const view = followed.current('t1');
   return view.kind === 'known' ? view.state.blockers.map((blocker) => blocker.kind) : undefined;
 }
@@ -468,7 +472,8 @@ test('a status says where an open pull request sits once Lo knows, and again as 
   };
   expect(said()).toBeNull();
 
-  place = { where: { kind: 'alone' }, taking: { kind: 'alone' }, onto: (facts) => facts };
+  const moves = { onto: (facts: MergeFacts) => facts, commits: 'read' } as const;
+  place = { ...moves, where: { kind: 'alone' }, taking: { kind: 'alone' } };
   // Another account's, or another pull request's, isn't this view's.
   placed.followed.placed(PULL, 'jun-park');
   placed.followed.placed(new PullRef('rozed-dev', 'e2e', 1), 'rozed-bot');
@@ -478,9 +483,9 @@ test('a status says where an open pull request sits once Lo knows, and again as 
 
   // Asked again as what the stacks are found from is read again.
   place = {
+    ...moves,
     where: { kind: 'chainAbove', bottom: 137 },
     taking: { kind: 'refused', why: 'Merge #137 first' },
-    onto: (facts) => facts,
   };
   placed.fake.trunks();
   expect(said()).toEqual({ kind: 'refused', why: 'Merge #137 first', again: false });
@@ -488,4 +493,110 @@ test('a status says where an open pull request sits once Lo knows, and again as 
   // Once it's merged there's nothing to say.
   placed.fake.read(factsOf({ state: 'MERGED' }));
   expect(said()).toBeNull();
+});
+
+/** `facts` under the rules of main, which has a merge queue. */
+function ontoQueue(facts: MergeFacts): MergeFacts {
+  return {
+    ...facts,
+    pullRequest: {
+      ...facts.pullRequest,
+      base: 'main',
+      queueRequired: true,
+      queueMethod: 'SQUASH',
+    },
+    rules: noBranchRules('main'),
+  };
+}
+
+test('a chain’s bottom layer that moves onto the root first is judged by the root’s rules, or says why not', async () => {
+  let onto: Place['onto'] = ontoQueue;
+  const chain: Place['taking'] = {
+    kind: 'chain',
+    plan: {
+      pr: 138,
+      into: 'main',
+      retargetBefore: { pr: 138, from: 'm137', to: 'main' },
+      retargetAfter: [],
+      needsRebase: [],
+    },
+    reasons: [],
+  };
+  const moving = reads({
+    poller: fakePoller(factsOf({ base: 'm137' }, { rules: noBranchRules('m137') })),
+    known: () => ({
+      where: { kind: 'chainBottom', above: [] },
+      taking: chain,
+      onto,
+      commits: 'read',
+    }),
+  });
+  moving.followed.follow('t1');
+  await settled();
+  const said = () => {
+    const view = moving.followed.current('t1');
+    return view.kind === 'known' ? view.state : undefined;
+  };
+  // It merges into main, whose queue picks the method, not m137, which has none.
+  expect(said()).toMatchObject({
+    base: 'main',
+    action: { kind: 'enqueue', method: 'SQUASH' },
+    place: { kind: 'chain', into: 'main' },
+  });
+  // The root's rules can't be read: nothing says it can merge, and there's a reason.
+  onto = { why: '', details: '' };
+  moving.fake.trunks();
+  expect(said()?.place).toEqual({
+    kind: 'refused',
+    why: 'GitHub returned an error.',
+    again: false,
+  });
+});
+
+test('a status carries what its panel offers, from what was read and where it sits, and again as that changes', async () => {
+  const place: Place = {
+    where: { kind: 'alone' },
+    taking: { kind: 'alone' },
+    onto: (facts) => facts,
+    commits: 'read',
+  };
+  const asked: unknown[] = [];
+  let offers: Offers = NO_OFFERS;
+  const facts = factsOf();
+  const offering = reads({
+    poller: fakePoller(facts),
+    known: () => place,
+    offers(view, poller, read, sits) {
+      asked.push([view.id, poller.login, read, sits]);
+      return offers;
+    },
+  });
+  offering.followed.follow('t1');
+  await settled();
+  expect(asked.at(-1)).toEqual(['t1', 'rozed-bot', facts, place]);
+  const said = () => {
+    const view = offering.sent.at(-1)?.view;
+    return view?.kind === 'known' ? view.state.offers : undefined;
+  };
+  expect(said()).toEqual(NO_OFFERS);
+  offers = {
+    ...NO_OFFERS,
+    merge: {
+      kind: 'goes',
+      offer: {
+        key: '11111111-2222-3333-4444-555555555555',
+        login: 'rozed-bot',
+        kind: 'merge',
+        method: 'SQUASH',
+        base: 'main',
+        head: HEAD,
+        named: null,
+        together: null,
+        commits: 'read',
+      },
+    },
+  };
+  // As once one was sent, whose key is spent.
+  offering.followed.placed(PULL, 'rozed-bot');
+  expect(said()).toEqual(offers);
 });

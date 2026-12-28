@@ -28,7 +28,7 @@ import {
   type RepoRef,
 } from '@lo/github';
 
-import type { Forest } from '../../stacks/service.ts';
+import type { CommitsKnown, Forest } from '../../stacks/service.ts';
 import { explained, rawOf } from './causes.ts';
 import { layerState, needsStacks, takingOf, type Taking } from './together.ts';
 import { leftToLookUp, mergedIn, placedBy, where, type Where } from './where.ts';
@@ -46,8 +46,8 @@ export interface PlacingPoller extends Pick<
   ): Promise<T>;
 }
 
-/** Where a pull request sits, and what its merge takes with it. */
-export interface Place {
+/** Where a pull request sits, and what its merge takes with it, as worked out. */
+interface Worked {
   readonly where: Where;
   readonly taking: Taking;
   /**
@@ -57,6 +57,15 @@ export interface Place {
    */
   readonly onto:
     ((facts: MergeFacts) => MergeFacts) | { readonly why: string; readonly details: string };
+}
+
+/** Where a pull request sits, and what its merge takes with it, as far as Lo knows now. */
+export interface Place extends Worked {
+  /**
+   * Whether every open pull request is known whose commits its merge takes ({@link Forest.commits}),
+   * which holds up nothing else here: `unread` too once GitHub hasn't said in time, until it does.
+   */
+  readonly commits: CommitsKnown;
 }
 
 export interface PlacingOptions {
@@ -71,6 +80,8 @@ export interface PlacingOptions {
   readonly listWait?: number;
   /** How long after a place Lo couldn't work out it's worked out again, in milliseconds: 10 s. */
   readonly retryAfter?: number;
+  /** How long GitHub gets to say whose commits a merge takes, in milliseconds: 10 s. */
+  readonly commitsWait?: number;
 }
 
 /** What a place is worked out from: it stands while none of it changes. */
@@ -84,8 +95,8 @@ interface From {
 /** A pull request's place, as last worked out, and as it's being worked out. */
 interface Kept {
   from: From;
-  place: Place | undefined;
-  under: Promise<Place> | undefined;
+  place: Worked | undefined;
+  under: Promise<Worked> | undefined;
   /** When to work it out again though nothing it came from changed, as after a read that failed. */
   again: number | undefined;
 }
@@ -94,13 +105,25 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** What `pull`'s place is kept under, as `poller`'s account has it. */
+function keyOf(poller: PlacingPoller, pull: PullRef): string {
+  return `${poller.login.toLowerCase()}\n${pull.key}`;
+}
+
 /** What decides a merge, as it stands: for a merge that moves onto no other branch first. */
 function asTheyAre(facts: MergeFacts): MergeFacts {
   return facts;
 }
 
+/** A wait for whose commits a merge takes, until that's read. */
+interface Wait {
+  timer: NodeJS.Timeout | undefined;
+  /** Whether GitHub gave no answer, or none in time: the next read of it says nothing until it's in. */
+  over: boolean;
+}
+
 /** Whether Lo couldn't work `place` out, which working it out again may. */
-function unsettled({ taking, onto }: Place): boolean {
+function unsettled({ taking, onto }: Worked): boolean {
   if (typeof onto !== 'function') return true;
   return taking.kind === 'refused' && (taking.again === true || taking.details !== undefined);
 }
@@ -108,6 +131,8 @@ function unsettled({ taking, onto }: Place): boolean {
 export class Placing {
   readonly #options: PlacingOptions;
   readonly #kept = new Map<string, Kept>();
+  /** The waits for whose commits a merge takes, by who asks and the pull request, as `#kept` is. */
+  readonly #waits = new Map<string, Wait>();
   #stopped = false;
 
   constructor(options: PlacingOptions) {
@@ -115,13 +140,13 @@ export class Placing {
   }
 
   /**
-   * Where `pull` sits, as `poller`'s account last had it worked out: nothing until it was, or once
-   * the list it came from is too old to go by. Works it out again where that, `facts` or anything
-   * else it came from changed, and says so once it has.
+   * Where `pull` sits, as `poller`'s account last had it worked out: nothing until it was, nor once
+   * GitHub puts it elsewhere or the list it came from is too old to go by. Works it out again where
+   * that, `facts` or anything else it came from changed, and says so once it has.
    */
   known(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Place | undefined {
-    const kept = this.#keep(poller, pull, facts);
-    return kept.place;
+    const { place } = this.#keep(poller, pull, facts);
+    return place && this.#asOfNow(poller, pull, place);
   }
 
   /**
@@ -134,10 +159,12 @@ export class Placing {
     facts: MergeFacts,
     takes: (place: Place) => boolean = () => true,
   ): Promise<Place> {
+    const as = (worked: Worked) => this.#asOfNow(poller, pull, worked);
     const { place, under } = this.#keep(poller, pull, facts);
-    if (under) return under;
-    if (place && takes(place)) return place;
-    return (await this.#keep(poller, pull, facts, true).under) ?? unread();
+    if (under) return as(await under);
+    const known = place && as(place);
+    if (known && takes(known)) return known;
+    return as((await this.#keep(poller, pull, facts, true).under) ?? unread());
   }
 
   /** Has `pull`'s place worked out again the next time it's asked for: it's elsewhere on GitHub. */
@@ -151,15 +178,52 @@ export class Placing {
   stop(): void {
     this.#stopped = true;
     this.#kept.clear();
+    for (const { timer } of this.#waits.values()) clearTimeout(timer);
+    this.#waits.clear();
   }
 
   #now(): number {
     return this.#options.now?.() ?? Date.now();
   }
 
+  /** `worked`, where `pull` sits, with whether it's known whose commits its merge takes, as of now. */
+  #asOfNow(poller: PlacingPoller, pull: PullRef, worked: Worked): Place {
+    return { ...worked, commits: this.#commits(poller, pull) };
+  }
+
+  /**
+   * Whether it's known whose commits `pull`'s merge takes, as `poller`'s account has it. GitHub has a
+   * while to say; after that it isn't known, whatever is asked again meanwhile, until it has said.
+   */
+  #commits(poller: PlacingPoller, pull: PullRef): CommitsKnown {
+    const forest = this.#options.forest(pull.repo, poller.login);
+    // Lo is still finding out where it sits.
+    if (forest?.covers(pull.number) !== true || this.#stopped) return 'reading';
+    const key = keyOf(poller, pull);
+    const wait = this.#waits.get(key) ?? { timer: undefined, over: false };
+    const known = forest.commits(pull.number);
+    if (known === 'reading' && !wait.over) {
+      wait.timer ??= setTimeout(() => {
+        wait.over = true;
+        this.#options.changed(pull, poller.login);
+      }, this.#options.commitsWait ?? 10_000);
+      this.#waits.set(key, wait);
+      return known;
+    }
+    clearTimeout(wait.timer);
+    wait.timer = undefined;
+    if (known === 'read') {
+      this.#waits.delete(key);
+      return known;
+    }
+    wait.over = true;
+    this.#waits.set(key, wait);
+    return 'unread';
+  }
+
   /** What's kept of `pull`'s place, being worked out where it has to be. */
   #keep(poller: PlacingPoller, pull: PullRef, facts: MergeFacts, afresh = false): Kept {
-    const key = `${poller.login.toLowerCase()}\n${pull.key}`;
+    const key = keyOf(poller, pull);
     const forest = this.#options.forest(pull.repo, poller.login);
     const from: From = {
       placed: JSON.stringify(placedBy(facts)),
@@ -180,10 +244,12 @@ export class Placing {
     const due = relisted || (was?.again !== undefined && this.#now() >= was.again);
     if (was && same && (was.under !== undefined || (was.place !== undefined && !afresh && !due)))
       return was;
-    const kept: Kept = { from, place: was?.place, under: undefined, again: undefined };
+    // Worked out again where GitHub still puts it there, it stands meanwhile.
+    const stands = was?.from.placed === from.placed ? was.place : undefined;
+    const kept: Kept = { from, place: stands, under: undefined, again: undefined };
     this.#kept.set(key, kept);
     kept.under = this.#workOut(poller, pull, facts)
-      .catch((error: unknown): Place => {
+      .catch((error: unknown): Worked => {
         this.#options.log(`${pull.toString()}: ${describe(error)}`);
         return unread();
       })
@@ -199,7 +265,7 @@ export class Placing {
     return kept;
   }
 
-  async #workOut(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Promise<Place> {
+  async #workOut(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Promise<Worked> {
     const found = await this.#where(poller, pull, facts);
     const taking = await this.#taking(poller, pull, facts, found);
     return { where: found, taking, onto: await this.#onto(poller, pull, taking) };
@@ -208,7 +274,8 @@ export class Placing {
   /**
    * Where `pull` sits, as the account's stacks have it, and whether a merged pull request came from
    * its root branch, where the list's lookups haven't got to it. When the list doesn't hold it where
-   * GitHub says, Lo reads the open pull requests around it again, once, and waits for that.
+   * GitHub says, Lo reads the open pull requests around it again, once, and waits for that, as it
+   * does for their first listing.
    */
   async #where(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Promise<Where> {
     const placed = placedBy(facts);
@@ -239,16 +306,27 @@ export class Placing {
           );
         } catch (error) {
           this.#options.log(`${pull.toString()}: ${describe(error)}`);
-          const text = explained(error, { login: poller.login, owner: pull.repo.owner });
+          const asker = { login: poller.login, owner: pull.repo.owner };
+          const text = explained(error, asker) || 'GitHub returned an error.';
           return { kind: 'unknown', why, text, listAgain: true };
         }
         continue;
       }
-      if (!found.listAgain || listed || this.#stopped) return found;
+      // Its first listing is under way.
+      const listing = why.kind === 'unread';
+      if (!(found.listAgain || listing) || listed || this.#stopped) {
+        // Nothing more is read of it now, and nothing says why it isn't known.
+        return found.text === '' ? { ...found, text: UNREAD, listAgain: true } : found;
+      }
       listed = true;
-      const asked = this.#now();
-      poller.listAgain(pull.repo);
-      await this.#relisted(pull.repo, poller.login, asked);
+      if (listing) {
+        await this.#listed(pull.repo, poller.login, (now) => now.covers(pull.number));
+      } else {
+        const asked = this.#now();
+        poller.listAgain(pull.repo);
+        // A read under way since before may have them as they were.
+        await this.#listed(pull.repo, poller.login, (now) => now.listedAt >= asked);
+      }
     }
   }
 
@@ -291,7 +369,7 @@ export class Placing {
   }
 
   /** What decides `pull`'s merge once it goes as `taking` says, for {@link Place.onto}. */
-  async #onto(poller: PlacingPoller, pull: PullRef, taking: Taking): Promise<Place['onto']> {
+  async #onto(poller: PlacingPoller, pull: PullRef, taking: Taking): Promise<Worked['onto']> {
     const before = taking.kind === 'chain' ? taking.plan.retargetBefore : undefined;
     if (before === undefined) return asTheyAre;
     try {
@@ -312,25 +390,28 @@ export class Placing {
   }
 
   /**
-   * Waits for `login`'s stacks in `repo` as read since `asked`, looking every quarter second, for
-   * {@link PlacingOptions.listWait} at most: a read under way since before may have them as they were.
+   * Waits for `login`'s stacks in `repo` to be ones that `will` do, looking every quarter second,
+   * for {@link PlacingOptions.listWait} at most.
    */
-  async #relisted(repo: RepoRef, login: string, asked: number): Promise<void> {
+  async #listed(repo: RepoRef, login: string, will: (forest: Forest) => boolean): Promise<void> {
     const every = 250;
     for (let waited = 0; waited < (this.#options.listWait ?? 15_000); waited += every) {
       if (this.#stopped) return;
-      const listedAt = this.#options.forest(repo, login)?.listedAt;
-      if (listedAt !== undefined && listedAt >= asked) return;
+      const forest = this.#options.forest(repo, login);
+      if (forest && will(forest)) return;
       await new Promise((resolve) => setTimeout(resolve, every));
     }
   }
 }
 
-/** A place Lo has no word of yet, as it's still being worked out. */
-function unread(): Place {
+/** Why Lo doesn't know where a pull request sits, where nothing says why. */
+const UNREAD = 'Couldn’t check what it’s stacked on.';
+
+/** A place Lo couldn't work out, for no reason it can name: it's worked out again later. */
+function unread(): Worked {
   return {
-    where: { kind: 'unknown', why: { kind: 'unread' }, text: '', listAgain: false },
-    taking: { kind: 'refused', why: '', again: true },
+    where: { kind: 'unknown', why: { kind: 'unread' }, text: UNREAD, listAgain: false },
+    taking: { kind: 'refused', why: UNREAD, again: true },
     onto: asTheyAre,
   };
 }

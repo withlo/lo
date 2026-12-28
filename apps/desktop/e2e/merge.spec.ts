@@ -141,7 +141,7 @@ test('`Tab` steps through the methods, and a squash shows the commit GitHub woul
   );
   // The main button names the pull request, not the method.
   await expect(
-    panel(page).getByRole('button', { name: new RegExp(`Merge #${pulls.squash.number}…`) }),
+    panel(page).getByRole('button', { name: `Merge #${pulls.squash.number}` }),
   ).toBeVisible();
 
   // `Shift+Tab` steps back.

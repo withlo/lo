@@ -1,7 +1,6 @@
 // The merge feature in the window: the header's merge status and the merge panel it opens, with
-// the panel's keys; the dialog that confirms a merge and follows it, and the banners for one that
-// needs the reader and for a pull request that left its merge queue. Main sends each view's
-// status, its place in a merge queue, and each merge it sent, as they change; a closed view's
+// the panel's keys, and the banner for a pull request that left its merge queue. Main sends each
+// view's status, its place in a merge queue, and each merge it sent, as they change; a closed view's
 // status and place are forgotten. And approve and ship, `⌘⇧⏎`: its dialog, and the banner for what
 // the auto-merge watch did about a push after your approval.
 
@@ -23,7 +22,6 @@ import {
   canEdit,
   canOpen,
   canStep,
-  closePanel,
   edit,
   hasConversation,
   hasPage,
@@ -39,21 +37,15 @@ import {
 } from './actions.ts';
 import { LeftBanner, leftSwitch } from './LeftBanner.tsx';
 import { main } from './main.ts';
-import { MergeConfirm } from './MergeConfirm.tsx';
 import { MergeHeader } from './MergeHeader.tsx';
 import {
   askAgain,
   autoMergeFromPanel,
   canAutoMerge,
-  canMerge,
-  canOverride,
   catchUpJobs,
   heardJob,
   leaveMerging,
-  mergeFromPanel,
-  overrideFromPanel,
 } from './merging.ts';
-import { OutcomeBanner, outcomeSwitch } from './OutcomeBanner.tsx';
 import { forgetQueued, takeQueued } from './queued.ts';
 import { ShipDialog } from './ShipDialog.tsx';
 import {
@@ -85,9 +77,7 @@ export default {
     previousMethod: { run: () => stepMethod(-1), enabled: canStep },
     edit: { run: edit, enabled: canEdit },
     nextThread: { run: nextConversation, enabled: hasConversation },
-    merge: { run: mergeFromPanel, enabled: canMerge },
     autoMerge: { run: autoMergeFromPanel, enabled: canAutoMerge },
-    override: { run: overrideFromPanel, enabled: canOverride },
     ship: { run: shipFromTab, enabled: canShip, listed: onStatus },
     askAgain: {
       run: () => {
@@ -100,7 +90,6 @@ export default {
       },
       listed: (target) => onStatus(target) && typeof unsure() !== 'string',
     },
-    close: { run: () => closePanel() },
     leaveCommit: { run: leaveCommit },
   }),
   views: [
@@ -111,24 +100,11 @@ export default {
     }),
     // With the other dialogs that write: submit, delete.
     defineView(dialogs, {
-      id: 'merge.confirm',
-      order: 40,
-      render: () => createElement(MergeConfirm),
-    }),
-    defineView(dialogs, {
       id: 'merge.ship',
       order: 41,
       render: () => createElement(ShipDialog),
     }),
-    // Before the other features' banners: a merge that failed matters more than any of them.
-    defineView(banners, {
-      id: 'merge.outcome',
-      order: 5,
-      render: ({ tab }) => createElement(OutcomeBanner, { tab }),
-      ...outcomeSwitch,
-    }),
-    // After a merge's outcome, before the other features' banners: the reader learns it won't
-    // merge as they expected.
+    // Before the other features' banners: the reader learns it won't merge as they expected.
     defineView(banners, {
       id: 'merge.left',
       order: 6,

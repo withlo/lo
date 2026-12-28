@@ -1,23 +1,20 @@
 // What the window knows of each view's merge status, as main last said, and of its merge panel:
 // whether it's open, the reason the keyboard is on, the method chosen, the squash commit's text as
-// GitHub would start it and as the reader typed it. What's typed is kept until the tab closes, or
-// the merge it went with merged. And of merging: the dialog that confirms a merge and follows it,
-// and each merge Lo sent, by its pull request, as main last said. And of approve and ship: its
-// dialog, each run as main last said, and what the auto-merge watch last said of each pull request.
+// GitHub would start it and as the reader typed it, which main keeps too. And of merging: each merge
+// Lo sent, by its pull request, as main last said. And of approve and ship: its dialog, each run as
+// main last said, and what the auto-merge watch last said of each pull request.
 // Only this feature writes here.
 
 import { createStore } from 'zustand/vanilla';
 
 import { tabState } from '../../tab/window/shared.ts';
+import type { Bypass } from './bypass.ts';
 import type {
-  Asked,
   JobView,
-  MergePlan,
   MergeStatusView,
   MergeView,
   Method,
   Placement,
-  PlanKind,
   Refusal,
   ShipPlan,
   ShipView,
@@ -64,6 +61,8 @@ export type Squash =
 /** A view's merge panel. */
 export interface Panel {
   readonly open: boolean;
+  /** Where the control that opened it was clicked, from the window's left, if it was clicked. */
+  readonly at: number | undefined;
   /** The reason the keyboard is on, by its row's key. */
   readonly focused: string | undefined;
   /** The method chosen in the panel, until another is. */
@@ -71,10 +70,26 @@ export interface Panel {
   /** The squash commit's title and message as the reader typed them: empty leaves GitHub's. */
   readonly title: string;
   readonly message: string;
+  /** The account whose they are, once what main kept of them has been read. */
+  readonly typedAs: string | undefined;
   readonly squash: Squash;
   /**
-   * What went wrong with what the panel did at once, as turning off auto-merge, shown above its
-   * foot until it's asked again or the panel closes.
+   * The pull request's number as typed to merge past the rules, once "Bypass rules…" was pressed,
+   * which gave way to its field.
+   */
+  readonly bypass: Bypass | undefined;
+  /**
+   * What it was asked to do is with main, which hasn't said yet whether it went, or whether it's held
+   * until Lo has read what it takes.
+   */
+  readonly sending: 'confirm' | 'hold' | undefined;
+  /** The press made in it that main holds, by its key: once that goes, it closes. */
+  readonly held: string | undefined;
+  /** What had changed of what was pressed for, so nothing went, until it's pressed again or closes. */
+  readonly note: string | undefined;
+  /**
+   * What went wrong with what the panel was asked to do, until it's asked again or the panel
+   * closes.
    */
   readonly trouble: PanelTrouble | undefined;
 }
@@ -88,11 +103,17 @@ export interface PanelTrouble {
 
 export const panels = tabState<Panel>(() => ({
   open: false,
+  at: undefined,
   focused: undefined,
   method: undefined,
   title: '',
   message: '',
+  typedAs: undefined,
   squash: { kind: 'none' },
+  bypass: undefined,
+  sending: undefined,
+  held: undefined,
+  note: undefined,
   trouble: undefined,
 }));
 
@@ -106,101 +127,10 @@ export function placeIn(id: string, { views }: StatusState): string {
   return JSON.stringify(placementIn(views.get(id)) ?? null);
 }
 
-/** Whether Lo is still working out where a pull request sits, so what merges with it isn't known. */
-export function placing(placement: Placement | undefined): boolean {
-  return placement === undefined || (placement.kind === 'refused' && placement.again);
-}
-
-/**
- * What a merge names, as its dialog states it: the view `id` of pull request `number`, the account
- * it merges as, how, into what, the head on screen, the squash commit's title as typed, and
- * whether a GitHub stack's layers merge with it. A plan has it all, and so does the panel before
- * there's a plan, which is how the dialog states it from the moment it opens.
- */
-export interface Sketch {
-  readonly id: string;
-  readonly number: number;
-  readonly login: string;
-  readonly kind: PlanKind;
-  readonly method: Method | null;
-  readonly base: string;
-  readonly head: string;
-  readonly title: string;
-  readonly stack: boolean;
-}
-
-/**
- * What a merge's plan is asked of main with: the view, what was `asked`, the method shown, and the
- * squash commit's text as typed. Asked again as it was, "Try again" plans the same merge afresh.
- */
-export interface PlanAsk {
-  readonly id: string;
-  readonly asked: Asked;
-  readonly method: Method | null;
-  readonly title: string;
-  readonly message: string;
-}
-
-/**
- * The merge's dialog, in the panel's place:
- *
- * - `planning`: main is planning the merge view `id` offers (`ask`), for pull request `number`,
- *   which the panel's main button named `label`, under the `title` its plan will have, with what
- *   the panel knows of it already, `sketch`; or main said why there's none (`failed`, in its
- *   words, or `error`, what went wrong on the way);
- * - `confirm`: the plan, for the reader to confirm, with `note`, what changed since one before it,
- *   while `sending` the confirmation to main; for a merge past the rules, with the number `typed`;
- * - `sent`: the plan went, with the `note` it was confirmed with, and the merge from it goes as
- *   `jobs` says;
- * - `refused`: main refused the plan as it was confirmed, for `refusal`.
- */
-export type MergeDialog =
-  | {
-      readonly kind: 'planning';
-      readonly id: string;
-      readonly number: number;
-      readonly label: string;
-      readonly title: string;
-      readonly ask: PlanAsk;
-      readonly sketch?: Sketch | undefined;
-      /** The plan asked again, whose body stays while main plans it afresh. */
-      readonly last?: MergePlan | undefined;
-      /**
-       * Why main planned nothing: `again` true while Lo is still finding out what the merge takes,
-       * as while it looks up a stack's branches, which the dialog waits on, asking again as it
-       * goes, and false where it can't go as things are; none for a request that never reached
-       * main. `details`, what GitHub or the error said.
-       */
-      readonly failed?:
-        | {
-            readonly why: string | undefined;
-            readonly details?: string | undefined;
-            readonly again?: boolean | undefined;
-          }
-        | undefined;
-    }
-  | {
-      readonly kind: 'confirm';
-      readonly plan: MergePlan;
-      readonly note: string | undefined;
-      readonly sending: boolean;
-      readonly typed?: string | undefined;
-    }
-  | { readonly kind: 'sent'; readonly plan: MergePlan; readonly note: string | undefined }
-  | {
-      readonly kind: 'refused';
-      readonly plan: MergePlan;
-      readonly refusal: Refusal;
-      readonly note: string | undefined;
-      /** What went wrong on the way to main, when it never answered. */
-      readonly details?: string | undefined;
-    };
-
 export interface MergingState {
-  readonly dialog: MergeDialog | undefined;
   /** The merges Lo sent, by their pull request ({@link pullKey}), as main last said. */
   readonly jobs: ReadonlyMap<string, JobView>;
-  /** The keys of the merges whose end the reader dismissed, or saw in the dialog. */
+  /** The keys of the merges whose end the reader has seen. */
   readonly seen: ReadonlySet<string>;
   /** The keys of the merges GitHub is being asked about again, as "Check again" does. */
   readonly checking: ReadonlySet<string>;
@@ -209,7 +139,6 @@ export interface MergingState {
 }
 
 export const merging = createStore<MergingState>()(() => ({
-  dialog: undefined,
   jobs: new Map(),
   seen: new Set(),
   checking: new Set(),
