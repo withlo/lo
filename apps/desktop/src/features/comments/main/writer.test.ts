@@ -32,7 +32,6 @@ import {
 } from '../contract.ts';
 import { holdsPullComment } from './conversation.ts';
 import { DraftStore } from './drafts.ts';
-
 import { threadRows as threadRowsOf } from './threads.ts';
 import { holdsComment, Writer, type WriterOptions, type WriterPoller } from './writer.ts';
 
@@ -416,10 +415,10 @@ function based(
     },
     same: (_id, _place, old, to) =>
       Promise.resolve(old?.at ? even || old.at === to.base : undefined),
-    renumbered(_id, place, old, now) {
+    renumbered(_id, place, old, to) {
       const { lines } = place;
       if (old.at === null) return Promise.resolve(undefined);
-      if (!lines || old.at === (now.at ?? now.base)) return Promise.resolve(place);
+      if (!lines || old.at === (to.at ?? to.base)) return Promise.resolve(place);
       if (drawn.down === undefined) return Promise.resolve('gone');
       const end = { ...lines.end, number: lines.end.number + drawn.down };
       return Promise.resolve({ ...place, lines: { ...lines, end } });
@@ -1177,7 +1176,7 @@ describe('sending', () => {
       await vi.waitFor(() => expect(last()).toMatchObject([{ place: at(7), sending: null }]));
     });
 
-    test('one on its way as the diff comes to start elsewhere goes to its line once its send has ended', async () => {
+    test('one about to be sent as the diff comes to start elsewhere is sent from its line there, once', async () => {
       const fake = poller([{ review: 'PRR_1', comment: 'C_1' }, { comment: 'C_2' }]);
       const { drawn, made, last } = based(fake);
       await made.send('t1', removed, 'First.', 'now');
@@ -1189,10 +1188,10 @@ describe('sending', () => {
       await made.headShown('t1');
       expect(last()).toMatchObject([{ place: removed, sending: 'sending' }]);
       review.resolve(undefined);
-      expect(await sent).toEqual(refused);
-      await vi.waitFor(() => expect(last()).toMatchObject([{ place: at(7), sending: null }]));
-      expect(await made.send('t1', at(7), 'Why?', 'review')).toMatchObject({ kind: 'sent' });
+      expect(await sent).toMatchObject({ kind: 'sent' });
       expect(fake.sent).toHaveLength(2);
+      expect(fake.sent[1]).toMatchObject({ variables: { threads: [{ line: 7, side: 'LEFT' }] } });
+      expect(last()).toEqual([]);
     });
 
     test('nor does one whose answer was lost, until Lo finds it didn’t post, which it says there', async () => {
@@ -1232,7 +1231,7 @@ describe('sending', () => {
     test('looked for again while a look is under way, each goes to its line once', async () => {
       const { drawn, made, last } = based(poller([]));
       made.save('t1', 'rozed-bot', at(3), 'Three.');
-      made.save('t1', 'rozed-bot', at(5), 'Five.');
+      made.save('t1', 'rozed-bot', at(6), 'Six.');
       drawn.from = STARTS[1];
       // Another, written before the diff came to start there, is saved as the first is looked at.
       let typed = false;
@@ -1250,7 +1249,7 @@ describe('sending', () => {
         expect(new Map(last().map(({ place, text }) => [text, place]))).toEqual(
           new Map([
             ['Three.', at(5)],
-            ['Five.', at(7)],
+            ['Six.', at(8)],
             ['Nine.', at(11)],
           ]),
         ),
