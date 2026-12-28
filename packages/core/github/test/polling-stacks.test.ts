@@ -112,6 +112,36 @@ test('the stack on screen is found ahead of what nobody waits on, up to who hold
   expect(reads(t)).toHaveLength(1);
 });
 
+test('a stack someone’s merge waits on is found ahead of the rest of the screen, and no more often', async () => {
+  let searches = 0;
+  const t = await Polling.start('stack_waited_on', recorded(), {
+    readNeighbours: (client, repo, ask) => {
+      searches += 1;
+      return readSeeds(client, repo, ask);
+    },
+  });
+  // The rest of the screen has every place but those kept for what someone waits on.
+  const rest = t.poller.gate('next');
+  const releases = await Promise.all([rest(false), rest(false), rest(false), rest(false)]);
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(5);
+  expect(searches).toBe(0);
+  const over = t.poller.waitOn(pr(1));
+  const overToo = t.poller.waitOn(pr(1));
+  await t.runUntil(6);
+  expect(searches).toBe(1);
+  // Known, it goes no sooner for a wait.
+  await t.runUntil(20);
+  expect(searches).toBe(1);
+  // It's waited on until the last who does is done.
+  over();
+  over();
+  expect(t.poller.waitedOn(pr(1))).toBe(true);
+  overToo();
+  expect(t.poller.waitedOn(pr(1))).toBe(false);
+  for (const release of releases) release();
+});
+
 /** What a search says it found around the pull requests numbered `around`, without asking GitHub. */
 function found(around: number[], short: number[] = []): Neighbours {
   const none = { pullRequests: [], leftOut: [], merged: [], lookups: [] };
