@@ -39,10 +39,13 @@ export class Layout {
     this.#place(0);
   }
 
-  /** Gives file `file` `count` lines on `side`, moving the files after it. */
-  setCount(side: Side, file: number, count: number): void {
-    this.#counts[side][file] = count;
-    this.#place(file);
+  /** Gives files as many lines on each side as `counts` says, moving the files after them. */
+  setCounts(counts: readonly { file: number; old: number; new: number }[]): void {
+    for (const count of counts) {
+      this.#counts.old[count.file] = count.old;
+      this.#counts.new[count.file] = count.new;
+    }
+    this.#place(Math.min(this.files.length, ...counts.map(({ file }) => file)));
   }
 
   /** The index of the file that line `line` of `side`'s document belongs to. */
