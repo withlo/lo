@@ -76,11 +76,13 @@ interface State {
 }
 
 export interface TabList {
-  /**
-   * The tabs in the strip's order, and the one on screen: Recent alone while nothing is open; and
-   * where the reader was in each view anything is kept of.
-   */
+  /** The tabs in the strip's order, and the one on screen: Recent alone while nothing is open. */
   list(): Tabs;
+  /**
+   * The tabs, for a window that has none of them yet, with where the reader was in each view
+   * anything is kept of. What `changed` hears after it has that only of the views new since.
+   */
+  whole(): Tabs;
   /**
    * Opens a tab at the end of the strip and shows it, and returns the id of the view that shows
    * what was opened. A pull request already open, by any name it's known by, shows the tab it
@@ -176,7 +178,10 @@ export interface TabList {
 
 export interface TabListOptions {
   readonly database: Database;
-  /** Hears the tabs each time they change, once the change is written. */
+  /**
+   * Hears the tabs each time they change, once the change is written, with where the reader was in
+   * the views it hasn't heard of.
+   */
   readonly changed: (tabs: Tabs) => void;
   /** Makes a new tab's id. */
   readonly newId?: () => string;
@@ -204,12 +209,24 @@ export function createTabs(options: TabListOptions): TabList {
   const list = (): Tabs => {
     const [first] = state.kept;
     if (!first) return { tabs: [RECENT], active: RECENT.id };
-    const were = places.of(state.kept.filter((tab) => tab.kind === 'pull'));
-    return {
-      tabs: state.kept.map(shown),
-      active: state.active ?? first.id,
-      ...(Object.keys(were).length === 0 ? {} : { places: were }),
-    };
+    return { tabs: state.kept.map(shown), active: state.active ?? first.id };
+  };
+
+  /** The views of the tabs last given out, whose places went with them. */
+  let given: ReadonlySet<string> = new Set();
+
+  /** The tabs, to give out, with where the reader was in those of their views not in `had`. */
+  const give = (had: ReadonlySet<string>): Tabs => {
+    const now = list();
+    const views = viewIds(now.tabs);
+    given = new Set(views);
+    const fresh = new Set(views.filter((view) => !had.has(view)));
+    if (fresh.size === 0) return now;
+    const were = places.of(
+      state.kept.filter((tab) => tab.kind === 'pull'),
+      fresh,
+    );
+    return Object.keys(were).length === 0 ? now : { ...now, places: were };
   };
 
   /** Forgets where the reader was in tabs that aren't open. */
@@ -232,7 +249,7 @@ export function createTabs(options: TabListOptions): TabList {
     before = before.filter((id) => id !== next.active && next.kept.some((tab) => tab.id === id));
     state = next;
     forgetPlaces();
-    changed(list());
+    changed(give(given));
   };
 
   /** Writes `next` and makes it the tabs, without a word to the window, which sees no change. */
@@ -244,7 +261,7 @@ export function createTabs(options: TabListOptions): TabList {
   /** Makes `next` the tabs and says so, without writing them: it changed nothing that's kept. */
   const tell = (next: State): void => {
     state = next;
-    changed(list());
+    changed(give(given));
   };
 
   /** Shows `id`, a kept tab, unless it's on screen already. */
@@ -339,6 +356,8 @@ export function createTabs(options: TabListOptions): TabList {
 
   return {
     list,
+
+    whole: () => give(new Set()),
 
     open(opening, as) {
       switch (opening.kind) {

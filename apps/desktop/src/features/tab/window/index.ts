@@ -409,8 +409,12 @@ export default {
     const laidOut = loadLayout()
       .catch((error: unknown) => console.error("Lo couldn't read the window's layout:", error))
       .finally(keepLayout);
-    // Subscribed first, so no change between the two is missed.
-    tabs.subscribe('tabs', (value) => void laidOut.then(() => showTabs(value)));
+    // Subscribed first, so no change is missed between main giving the tabs and the window having
+    // them. One before that is in what main gives, which alone says where the reader was in each.
+    let given = false;
+    tabs.subscribe('tabs', (value) => {
+      if (given) void laidOut.then(() => showTabs(value));
+    });
     tabs.subscribe('pull', showPull);
     tabs.subscribe('accounts', takeAccounts);
     tabs.subscribe('files', showFiles);
@@ -447,10 +451,14 @@ export default {
     tabs
       .list()
       .then(async (value) => {
+        given = true;
         await laidOut;
         showTabs(value);
       })
-      .catch((error: unknown) => console.error("Lo couldn't list its tabs:", error));
+      .catch((error: unknown) => {
+        given = true;
+        console.error("Lo couldn't list its tabs:", error);
+      });
     // The smoke test records places of its own in the history, to walk them by key.
     client(app)
       .info()

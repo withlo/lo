@@ -215,7 +215,7 @@ export default defineFeature(contract, {
     }),
   ],
   handlers: {
-    list: (_input, context) => tabsOf(context).list(),
+    list: (_input, context) => tabsOf(context).whole(),
     open: (opening, context) => tabsOf(context).open(opening),
     close({ id }, context) {
       tabsOf(context).close(id);

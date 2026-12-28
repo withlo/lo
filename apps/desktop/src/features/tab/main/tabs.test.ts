@@ -856,18 +856,39 @@ describe('where the reader is in a pull request’s tab', () => {
     expect(before.place('t1', 'diff')).toBeUndefined();
 
     const { tabs, heard } = tabsOn(on);
-    expect(tabs.list().places).toEqual({
-      t1: { overview: '2' },
-      't1:2213': { diff: '3' },
-      t2: { views: '5' },
+    expect(tabs.whole()).toEqual({
+      ...tabs.list(),
+      places: { t1: { overview: '2' }, 't1:2213': { diff: '3' }, t2: { views: '5' } },
     });
+    expect(tabs.list()).not.toHaveProperty('places');
     expect(tabs.place('t1:2213', 'diff')).toBe('3');
     // Kept while the reader's at work, it's no change of the tabs.
     tabs.keepPlace('t3', 'diff', '6');
     expect(heard).toEqual([]);
     tabs.close('t1');
     expect(tabs.place('t1', 'overview')).toBeUndefined();
-    expect(tabsOn(on).tabs.list().places).toEqual({ t2: { views: '5' }, t3: { diff: '6' } });
+    expect(tabsOn(on).tabs.whole().places).toEqual({ t2: { views: '5' }, t3: { diff: '6' } });
+  });
+
+  it('goes out with the tabs once: as they’re asked for, then only as its view comes', () => {
+    const on = database();
+    const before = three(on).tabs;
+    before.layer('t1', 2214);
+    before.layer('t1', 2213);
+    for (const id of ['t1:2213', 't1:2214', 't2']) before.keepPlace(id, 'diff', '1');
+
+    const { tabs, heard } = tabsOn(on);
+    // The layer that isn't on screen has no view yet.
+    expect(tabs.whole().places).toEqual({ 't1:2213': { diff: '1' }, t2: { diff: '1' } });
+    tabs.select({ id: 't2' });
+    expect(heard.at(-1)).toEqual(tabs.list());
+    tabs.layer('t1', 2214);
+    expect(heard.at(-1)).toEqual({ ...tabs.list(), places: { 't1:2214': { diff: '1' } } });
+    tabs.select({ id: 't2' });
+    expect(heard.at(-1)).toEqual(tabs.list());
+    // A window loaded again has none of them.
+    const each = { diff: '1' };
+    expect(tabs.whole().places).toEqual({ 't1:2213': each, 't1:2214': each, t2: each });
   });
 
   it('is none for a run of layers, for a tab of another kind, or for one that isn’t open', () => {
@@ -880,7 +901,7 @@ describe('where the reader is in a pull request’s tab', () => {
       tabs.keepPlace(id, 'diff', '1');
       expect(tabs.place(id, 'diff')).toBeUndefined();
     }
-    expect(tabsOn(on).tabs.list().places).toBeUndefined();
+    expect(tabsOn(on).tabs.whole().places).toBeUndefined();
   });
 
   it('is read back as carefully as any outside value', () => {
@@ -888,11 +909,12 @@ describe('where the reader is in a pull request’s tab', () => {
     three(on);
     const put = on.prepare('INSERT INTO tab_places (tab, layer, part, place) VALUES (?, ?, ?, ?)');
     put.run('t1', 2212, 'diff', '1');
-    // A part another version of Lo keeps, one too long to have been kept, and a tab that's gone.
+    // A part another version of Lo keeps, one too long to have been kept, and tabs that are gone.
     put.run('t1', 2212, 'another', '1');
     put.run('t1', 2212, 'timeline', 'x'.repeat(PLACE_LIMIT + 1));
     put.run('gone', 7, 'diff', '1');
-    expect(tabsOn(on).tabs.list().places).toEqual({ t1: { diff: '1' } });
+    put.run('gone too', 7, 'another', '1');
+    expect(tabsOn(on).tabs.whole().places).toEqual({ t1: { diff: '1' } });
     expect(on.prepare('SELECT part FROM tab_places ORDER BY part').all()).toEqual([
       { part: 'another' },
       { part: 'diff' },

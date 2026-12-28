@@ -41,7 +41,6 @@ import {
   useRef,
   useState,
   type Ref,
-  type RefObject,
 } from 'react';
 
 import { useServedMedia } from '../../../window/images.ts';
@@ -66,7 +65,7 @@ import { DefinitionsLine, useOverviewTerms } from './Glossary.tsx';
 import { useDefinitions, useNow } from './hooks.ts';
 import { openings } from './opening.ts';
 import { OutOfDateBanner } from './OutOfDate.tsx';
-import { placeIn, places, putAt } from './place.ts';
+import { useKeptPlace } from './place.ts';
 import { glossaryBlock, repoOf, useFolds } from './sections.ts';
 import { AuthorPicture, WhoWrote } from './Author.tsx';
 import { authorOf, copyLabel, linesOf, shortId } from './says.ts';
@@ -369,48 +368,6 @@ function movesFirstScreen(box: HTMLElement): boolean {
     (block) =>
       block.getBoundingClientRect().bottom <= bottom && !block.querySelector('[data-lo-room]'),
   );
-}
-
-/** The scrolling element of the overview drawn in `box`. */
-function scrollerIn(box: HTMLElement | null): HTMLElement | null {
-  return box?.querySelector<HTMLElement>('.lo-ov') ?? null;
-}
-
-/**
- * Opens overview `of`, drawn in `box`, where the reader last was in it in tab `tab`, and keeps where
- * they are from the time it's `seen`: as they stop scrolling, and as it goes from the screen.
- */
-function useKeptPlace(
-  tab: string,
-  of: string,
-  box: RefObject<HTMLDivElement | null>,
-  seen: boolean,
-): void {
-  /** How far it was scrolled as it was put back, until it's seen. */
-  const put = useRef<number | undefined>(undefined);
-  const back = () => {
-    const place = places.get(tab);
-    const scroller = scrollerIn(box.current);
-    if (place?.of !== of || !scroller) return;
-    putAt(scroller, place);
-    put.current = scroller.scrollTop;
-  };
-  // Before its blocks look how near the screen they are, so those near its place draw first.
-  useLayoutEffect(back, []);
-  useLayoutEffect(() => {
-    const scroller = scrollerIn(box.current);
-    if (!seen || !scroller) return undefined;
-    // What's above it drew unseen meanwhile, unless a jump into it went elsewhere since.
-    if (put.current === scroller.scrollTop) back();
-    put.current = undefined;
-    const keep = () => places.set(tab, placeIn(scroller, of));
-    scroller.addEventListener('scrollend', keep);
-    return () => {
-      scroller.removeEventListener('scrollend', keep);
-      keep();
-    };
-    // `back` reads what it needs as it runs.
-  }, [tab, of, box, seen]);
 }
 
 export function Shown({

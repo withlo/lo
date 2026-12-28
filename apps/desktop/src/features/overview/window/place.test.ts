@@ -1,12 +1,18 @@
 // @vitest-environment jsdom
 // Where the reader is in an overview: by the block at the top of the screen, and how far down it
-// starts, to put back whatever's above it has become.
+// starts, to put back whatever's above it has become; and when it's kept.
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, createElement, useRef } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { BLOCK_ATTRIBUTE } from '@lo/ui/overview';
 
-import { placeIn, putAt } from './place.ts';
+import { placeIn, places, putAt, useKeptPlace } from './place.ts';
+
+beforeAll(() => {
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+});
 
 /** Gives `element` a fixed box on screen, from `top`, `height` tall. */
 function at(element: Element, top: number, height: number): void {
@@ -34,8 +40,18 @@ function overview(tops: number[], scrollTop = 200): HTMLElement {
   return scroller;
 }
 
+/** Overview `of`, seen in tab `t1`: its first numbered block starts `top` down the page. */
+function Overview({ of, top }: { of: string; top: number }) {
+  const box = useRef<HTMLDivElement>(null);
+  useKeptPlace('t1', of, box, true);
+  const block = createElement('p', { [BLOCK_ATTRIBUTE]: '1', 'data-top': top });
+  const article = createElement('div', { className: 'lo-ov__article' }, block);
+  return createElement('div', { ref: box }, createElement('div', { className: 'lo-ov' }, article));
+}
+
 afterEach(() => {
   document.body.replaceChildren();
+  vi.restoreAllMocks();
 });
 
 describe('where the reader is in an overview', () => {
@@ -57,5 +73,21 @@ describe('where the reader is in an overview', () => {
     // A block that isn't there, as one in a section folded since, moves nothing.
     putAt(scroller, { of: 'one', block: 7, top: 0 });
     expect(scroller.scrollTop).toBe(550);
+  });
+
+  it('is kept in a newer one that comes in its place, as that is on screen', () => {
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
+      this: Element,
+    ) {
+      return DOMRect.fromRect({ y: Number(this.getAttribute('data-top') ?? 0), height: 100 });
+    });
+    const host = document.createElement('div');
+    const root = createRoot(host);
+    act(() => root.render(createElement(Overview, { of: 'one', top: -30 })));
+    host.querySelector('.lo-ov')!.scrollTop = 200;
+    act(() => root.render(createElement(Overview, { of: 'two', top: -70 })));
+    expect(places.get('t1')).toEqual({ of: 'two', block: 1, top: -70 });
+    act(() => root.unmount());
+    expect(places.get('t1')).toEqual({ of: 'two', block: 1, top: -70 });
   });
 });
