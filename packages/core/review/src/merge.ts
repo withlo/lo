@@ -1,6 +1,6 @@
 /**
  * Whether a pull request can merge, why not, and what approve and ship does (`docs/design.md`,
- * "Merge status", "Merging", "Approve and ship" and "Acting on what you saw").
+ * "Merge status", "Merging", "Approve and merge" and "Acting on what you saw").
  *
  * A {@link MergeSnapshot} holds what GitHub says about a pull request's merge, and the head on
  * screen. `mergeSnapshot` (`./merge/facts.ts`) fills it from what `@lo/github` reads, through
