@@ -56,6 +56,10 @@ const ball = (state: StatusBallState) =>
     </StatusItem>,
   );
 
+/** What the header draws of `title`. */
+const titled = (title: string) =>
+  /<h1[^>]*>(.*)<\/h1>/.exec(renderToStaticMarkup(<PRHeader number={1} title={title} />))?.[1];
+
 describe('PRHeader', () => {
   it('shows the state, title and number, who acts, the connection and the branches', () => {
     const markup = renderToStaticMarkup(header);
@@ -73,6 +77,13 @@ describe('PRHeader', () => {
     expect(markup).toContain('someone/e2e:app/head');
     expect(markup).toContain('app/base');
     expect(markup).toContain('Comparing');
+  });
+
+  it('draws what a title has between backticks as code, and one backtick as itself', () => {
+    expect(titled('Read `a` and `b<c>`')).toBe(
+      'Read <code class="lo-mono">a</code> and <code class="lo-mono">b&lt;c&gt;</code>',
+    );
+    expect(titled('Read ` as it is')).toBe('Read ` as it is');
   });
 
   it('says the author’s branch merged once it has, naming no one as merging it, and that the author wanted to once it closed', () => {

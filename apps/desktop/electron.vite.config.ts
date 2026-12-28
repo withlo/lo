@@ -7,7 +7,7 @@ import { dirname, join, posix } from 'node:path';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'electron-vite';
-import type { Plugin } from 'vite';
+import type { BuildEnvironmentOptions, Plugin } from 'vite';
 import { z } from 'zod';
 
 import { buildCommit } from './scripts/commit.ts';
@@ -120,6 +120,15 @@ function syntaxFiles(): Plugin {
 /** The commit Lo is built from, which the About panel shows. vitest.config.ts defines it as well. */
 const COMMIT = buildCommit(process.env, dirname(fileURLToPath(import.meta.url)));
 
+/**
+ * Minifies a bundle, since a smaller one starts sooner, and keeps every name: the errors Lo prints
+ * are read by its functions' names, and shortening names takes those of private methods too.
+ */
+const minified = {
+  minify: true,
+  rolldownOptions: { output: { minify: { compress: true, mangle: false, codegen: true } } },
+} satisfies BuildEnvironmentOptions;
+
 /** Where each bundle lists its packages, for scripts/notices.ts to make the licenses file from. */
 const BUNDLED = 'bundled.json';
 
@@ -128,6 +137,7 @@ export default defineConfig({
     plugins: [syntaxFiles(), bundledPackages(BUNDLED)],
     define: { LO_COMMIT: JSON.stringify(COMMIT) },
     build: {
+      ...minified,
       outDir: 'dist/main',
       // Everything main imports is bundled, so the app never loads anything from node_modules.
       externalizeDeps: false,
@@ -151,8 +161,10 @@ export default defineConfig({
     plugins: [react(), tailwindcss(), shippedLicenses(), bundledPackages(BUNDLED)],
     define: { LO_OVERVIEW_CHECKER: JSON.stringify(OVERVIEW_CHECKER) },
     build: {
+      ...minified,
       outDir: 'dist/window',
       rolldownOptions: {
+        ...minified.rolldownOptions,
         input: fileURLToPath(new URL('src/window/index.html', import.meta.url)),
       },
       // Fonts and images stay files, served from Lo's scheme. Inlined as data: addresses, the

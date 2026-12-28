@@ -335,8 +335,9 @@ function show(view: string, row: ThreadRow, when: ShowWhen): boolean {
 function onScreenNow(view: string, row: ThreadRow): boolean | undefined {
   const state = diffStateOf(view);
   if (state?.at === null || state?.at === undefined) return undefined;
+  const { comparison, compareFrom, start } = state;
   const screen = screenOf(
-    { at: state.at, comparison: state.comparison, compareFrom: state.compareFrom, files: [] },
+    { at: state.at, comparison, compareFrom, start, files: [] },
     held.get(view).threads?.compared ?? null,
   );
   const placed = place(threadOf(row), screen);
