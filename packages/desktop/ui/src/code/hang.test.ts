@@ -48,13 +48,12 @@ describe('the hang of a wrapped line', () => {
   });
 
   it('marks none that fits the narrowest side with its indent, which takes 16 columns', () => {
-    const at = (text: string) => longFirst(text, 4);
-    expect(at(`    ${'x'.repeat(12)}`)).toBeUndefined();
-    expect(at(`    ${'x'.repeat(13)} y`)).toEqual({ from: 4, to: 17 });
-    expect(at(`\t\t${'x'.repeat(9)}`)).toEqual({ from: 2, to: 11 });
-    expect(at('x'.repeat(16))).toBeUndefined();
-    expect(at('    return aLongerWordThanARowHasRoomFor;')).toBeUndefined();
-    expect(at(' '.repeat(40))).toBeUndefined();
+    expect(longFirst(`    ${'x'.repeat(12)}`, 4)).toBeUndefined();
+    expect(longFirst(`    ${'x'.repeat(13)} y`, 4)).toEqual({ from: 4, to: 17 });
+    expect(longFirst(`\t\t${'x'.repeat(9)}`, 4)).toEqual({ from: 2, to: 11 });
+    expect(longFirst('x'.repeat(16), 4)).toBeUndefined();
+    expect(longFirst('    return aLongerWordThanARowHasRoomFor;', 4)).toBeUndefined();
+    expect(longFirst(' '.repeat(40), 4)).toBeUndefined();
   });
 
   it('marks a word up to its first hyphen, after which a line breaks', () => {
