@@ -12,17 +12,18 @@ import keys from './index.ts';
 
 type Listener = (value: unknown) => void;
 
+/** What main answers unless a test says otherwise: it has no file, and no command was ever run. */
+const ANSWERS: Readonly<Record<string, unknown>> = {
+  'keys.readKeymap': { text: '', canOpen: true },
+  'keys.readUses': {},
+};
+
 /** A bridge main answers through: what each request replies, and the pushes the window hears. */
 function fakeBridge(answers: Record<string, () => Promise<Result<unknown>>>) {
   const listeners = new Map<string, Listener>();
   const invoke = vi.fn<Bridge['invoke']>(async (channel) => {
     const answer = Object.hasOwn(answers, channel) ? answers[channel] : undefined;
-    if (answer) return answer();
-    // Main has no file unless a test says there is one.
-    return {
-      ok: true,
-      value: channel === 'keys.readKeymap' ? { text: '', canOpen: true } : undefined,
-    };
+    return answer ? answer() : { ok: true, value: ANSWERS[channel] };
   });
   const bridge: Bridge = {
     invoke,

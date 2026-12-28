@@ -103,6 +103,10 @@ export const contract = defineContract('keys', {
      * with `unopened` and the reason.
      */
     openKeymap: { input: z.undefined(), reply: reply<void>() },
+    /** How many times each command had been run from the command palette, by its id, as Lo started. */
+    readUses: { input: z.undefined(), reply: reply<Readonly<Record<string, number>>>() },
+    /** The command palette ran a command, which counts for the next time it lists them. */
+    use: { input: z.strictObject({ id: commandId }), reply: reply<void>() },
   },
   topics: {
     /** A click on one of Lo's commands in the app menu, to run through the registry. */

@@ -518,33 +518,29 @@ test('a write fetches what it changed again', async () => {
   await t.run();
   await t.runUntil(5);
   t.requests();
-  let write = postComment(t.poller);
+  await t.finish(postComment(t.poller));
   await t.run();
-  await t.finish(write);
-  await t.run();
-  // At once, and in full, although the check is the same.
+  // At once, and not its details, which a comment changes nothing of.
   expect(t.requests()).toEqual(
-    log(
-      [5, 'POST /issues/1/comments'],
-      [5, 'GET /pulls/1 (since)'],
-      [5, 'PullRequestCheck'],
-      [5, 'PullRequest'],
-    ),
+    log([5, 'POST /issues/1/comments'], [5, 'GET /pulls/1 (since)'], [5, 'PullRequestCheck']),
+  );
+
+  // A viewed mark changes those, though the check is the same.
+  await t.finish(mark(t));
+  await t.run();
+  expect(t.requests()).toEqual(
+    log([6, 'GET /pulls/1 (since)'], [6, 'PullRequestCheck'], [6, 'PullRequest']),
   );
 
   // Not watched, it's forgotten in the cache, so it's fetched in full when it's opened again.
   void t.poller.setOpen(undefined);
   t.poller.unwatch(pr(1));
-  await t.run();
-  write = postComment(t.poller);
-  await t.run();
-  await t.finish(write);
-  await t.run();
-  expect(t.requests()).toEqual(log([6, 'POST /issues/1/comments']));
+  await t.finish(mark(t));
+  expect(t.requests()).toEqual([]);
   void t.poller.setOpen(pr(1));
   await t.run();
   expect(t.requests().filter(([, what]) => what !== 'StackNeighbours')).toEqual(
-    log([6, 'GET /pulls/1 (since)'], [6, 'PullRequestCheck'], [6, 'PullRequest']),
+    log([7, 'GET /pulls/1 (since)'], [7, 'PullRequestCheck'], [7, 'PullRequest']),
   );
 });
 
@@ -589,13 +585,12 @@ test('a stack write reads each pull request and their repository again', async (
   const made = await t.finish(write);
   expect('number' in made ? made.number : made).toBe(3);
   await t.run();
-  // At once, each pull request and the repository's open pull requests, the open one in full.
+  // At once, each pull request and the repository's open pull requests.
   expect(t.requests()).toEqual(
     log(
       [5, 'POST /stacks'],
       [5, 'GET /pulls/1 (since)'],
       [5, 'PullRequestCheck'],
-      [5, 'PullRequest'],
       [5, 'GET /pulls/2 (since)'],
       [5, 'StackNeighbours'],
     ),
@@ -718,10 +713,8 @@ test('a write finishes when its caller stops waiting', async () => {
   await t.run();
   expect(t.requests()).toEqual(log([6, 'POST /issues/1/comments']));
   await t.runUntil(11);
-  // It finished: what it changed is fetched again.
-  expect(t.requests()).toEqual(
-    log([7, 'GET /pulls/1 (since)'], [7, 'PullRequestCheck'], [8, 'PullRequest']),
-  );
+  // It finished: what it changed is asked about again.
+  expect(t.requests()).toEqual(log([7, 'GET /pulls/1 (since)'], [7, 'PullRequestCheck']));
   expect((await write).ok).toBe(true);
 });
 
