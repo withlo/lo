@@ -120,8 +120,8 @@ export class RequestQueue {
   #slowUntil: number | undefined;
   /** Whether the last read to go did because it had waited long. */
   #longWaited = false;
-  /** What starts the requests that only had to wait for time to pass. */
-  #timer: ReturnType<typeof setTimeout> | undefined;
+  /** What starts the requests that only had to wait for time to pass, and when, by `#clock`. */
+  #timer: { readonly at: number; readonly id: ReturnType<typeof setTimeout> } | undefined;
 
   /**
    * A queue whose writes start at least `spacing` milliseconds after the previous write ended, by
@@ -205,7 +205,7 @@ export class RequestQueue {
 
   /** Starts every waiting request there's a place for now. */
   #start(): void {
-    clearTimeout(this.#timer);
+    clearTimeout(this.#timer?.id);
     this.#timer = undefined;
     for (let next = this.#next(); next; next = this.#next()) next.start(this.#begin(next));
   }
@@ -287,7 +287,10 @@ export class RequestQueue {
 
   /** Looks for what may go again in `wait`, or sooner if that was asked for since the last start. */
   #lookIn(wait: number): void {
-    this.#timer ??= setTimeout(() => this.#start(), wait);
+    const at = this.#clock() + wait;
+    if (this.#timer && this.#timer.at <= at) return;
+    clearTimeout(this.#timer?.id);
+    this.#timer = { at, id: setTimeout(() => this.#start(), wait) };
   }
 
   /**

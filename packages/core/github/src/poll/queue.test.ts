@@ -209,7 +209,7 @@ test('reads nobody waits on hold off once GraphQL took much of the last minute',
   await advanceTo(start, 45_000);
   void read(queue, request('behind', 100, log, start), 'background', graphql);
   void read(queue, request('next', 100, log, start), 'next', graphql);
-  void read(queue, request('front', 100, log, start), 'foreground', graphql);
+  void read(queue, request('front', 25_000, log, start));
   await advanceTo(start, 75_000);
   const at = starts(log);
   expect(at['front']).toBe(45_000);
