@@ -243,16 +243,18 @@ and the whole-file view.
   least a second apart, as GitHub asks, and never wait for a read. Of the reads, those the reader is
   looking for go first; then the rest of what the tab on screen shows, which leaves three places
   free for the first kind; then, one at a time, what nobody waits for, such as the other tabs' polls
-  and a repo's lists. A list that a merge, a refresh or a change to a stack asks for is one the
-  reader waits for. A read moves up or down as its tab is shown or hidden, one several parts of Lo
-  ask for at once is asked once, and a closed tab's are cancelled. No read waits forever: one that
-  has waited half a minute goes next, whatever else waits.
-- **GitHub's limits.** The queue stays well under them: 100 requests at once, and 60 seconds of
-  GraphQL's own time in a minute. Once GraphQL has taken 20 seconds of the last minute, reads nobody
-  waits for hold off, at 40 so does the rest of the tab, and at 60 requests go one at a time, as
-  they do for 10 minutes after GitHub asks Lo to slow down. A request GitHub never answers counts
-  for 10 seconds, the most it gives one. When GitHub asks for two waits at once, the longer one
-  holds, and when Lo says it tries again at a time, it does.
+  and a repo's lists. A list that a merge or a change to a stack needs is one the reader waits for,
+  and one a refresh reads comes with the rest of the tab. A read moves up or down as its tab is
+  shown or hidden, one several parts of Lo ask for at once is asked once, and a closed tab's are
+  cancelled. No read waits forever: one that has waited half a minute goes next, whatever else
+  waits.
+- **GitHub's limits.** The queue keeps to them: 100 requests at once, and 60 seconds of GraphQL's
+  own time in a minute. Once GraphQL has taken 20 seconds of the last minute, its reads that nobody
+  waits for hold off, at 40 so do those of the rest of the tab, and at 60 its reads go one at a
+  time, while writes and REST reads go on. Everything goes one at a time for 10 minutes after GitHub
+  asks Lo to slow down. A request GitHub never answers counts for 10 seconds, the most it gives one.
+  When GitHub asks for two waits at once, the longer one holds, and when Lo says it tries again at a
+  time, it does.
 - **Reads and writes.** Each write names what it changes. A read of any of that sent before the
   write finished never replaces what's on screen, and is made again. Everything else a read brings
   is kept, so a push shows as soon while you mark files or comment. A PR's head never goes back to

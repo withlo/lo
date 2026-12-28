@@ -578,10 +578,10 @@ test('a cached read that fails says so and is tried again at the open prs interv
  * what counts it down isn't told of a new time with each poll.
  */
 test('a failed read says when it is tried again, the same each time it is asked', async () => {
-  // A monotonic clock with a fraction of a millisecond that differs from one call to the next.
+  // A monotonic clock with a fraction of a millisecond that grows from one call to the next.
   let calls = 0;
   const t = await Polling.start('cached_read_fails', recorded(), {
-    config: { monotonic: () => performance.now() + (calls++ % 3) * 0.3 },
+    config: { monotonic: () => performance.now() + calls++ * 0.0003 },
   });
   const answers = new Answers();
   answers.answer({ error: 'no good' });

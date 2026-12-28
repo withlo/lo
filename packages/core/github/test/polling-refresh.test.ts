@@ -134,6 +134,36 @@ test('a refresh reads the repository’s open pull requests too once its reads a
   expect(state.done).toBe(true);
 });
 
+test('the list a refresh reads comes behind what the screen waits on', async () => {
+  const { t } = await opened(1000);
+  const refresh = t.poller.refresh(pr(1), { first: [COUNTED.name], list: true });
+  // Enough goes, while the refresh reads the details, that only what the screen waits on has a place.
+  await t.runUntil(6.5);
+  const release = await hold(t.poller, 3);
+  const last = await hold(t.poller, 1);
+  await t.runUntil(8);
+  expect(t.requests()).toEqual(
+    log([5, 'GET /pulls/1 (since)'], [5, 'PullRequestCheck'], [6, 'PullRequest']),
+  );
+  // Then it's the next to go, ahead of what nobody waits on.
+  last();
+  await t.finish(refresh);
+  expect(t.requests()).toEqual(log([8, 'GET /pulls?state=open&per_page=100 (etag)']));
+  release();
+});
+
+test.for([
+  ['a merge', (t: Polling) => t.poller.listAgain(pr(1).repo)],
+  ['a change to a stack', (t: Polling) => t.poller.changed(pr(1).repo)],
+] as const)('a list %s needs goes at once', async ([, ask]) => {
+  const { t } = await opened();
+  const release = await hold(t.poller, 4);
+  void ask(t);
+  await t.run();
+  expect(t.requests()[0]).toEqual([5, expect.stringContaining('GET /pulls?state=open')]);
+  release();
+});
+
 test('a refresh asked for during a poll polls again once that one is done', async () => {
   // Each check takes 2 s, so the first poll ended at 2, and the next is at 22.
   const { t, runs } = await opened((what) => (what === 'PullRequestCheck' ? 2000 : undefined));

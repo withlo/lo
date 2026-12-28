@@ -342,7 +342,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
   });
 
   it('reads a repository no account can see without signing in, and says when GitHub has no such pull request', async () => {
-    const { github } = replayGithub('app_e2e');
+    const { github } = replayGithub('app_e2e', { fetches: { 'rozed-bot': hidden } });
     const git = await testGit();
     const { tab, sent, kept } = tabFor({
       github,

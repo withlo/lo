@@ -581,6 +581,11 @@ interface Refresh {
 interface RepoState {
   repo: RepoRef;
   schedule: Schedule;
+  /**
+   * Its schedule's `forced` when it was last asked for by something that waits on it, as a merge or
+   * a change to a stack does.
+   */
+  needed: number;
   /** GitHub's REST list of the open pull requests, page by page with their ETags: what tells whether `list` changed. */
   listed: Cached<ListedPulls> | undefined;
   list: Cached<OpenPullRequestList> | undefined;
@@ -1006,6 +1011,7 @@ export class Poller {
       const repo: RepoState = {
         repo: pull.repo,
         schedule: new Schedule(),
+        needed: 0,
         listed: undefined,
         list: undefined,
         rules: undefined,
@@ -1694,8 +1700,8 @@ export class Poller {
   }
 
   /**
-   * Lists a watched repository's open pull requests again at once, as for a pull request that
-   * opened after the list was read, and goes on with the lookups of merged ones where they stopped
+   * Lists a watched repository's open pull requests again at once, for a merge that waits on them, as
+   * when a pull request opened after the list was read, and goes on with the lookups of merged ones where they stopped
    * short, whether or not the list changed. While Lo doesn't list them, it lists them as soon as it
    * does again.
    */
@@ -1704,6 +1710,7 @@ export class Poller {
     if (!state) return;
     state.lookupRetryAt = undefined;
     state.schedule.force();
+    state.needed = state.schedule.forced;
     this.#wake();
     this.#changed();
   }
@@ -2409,6 +2416,7 @@ export class Poller {
       if (state) {
         state.listed = undefined;
         state.schedule.force();
+        state.needed = state.schedule.forced;
       }
       name = LISTED;
     }
@@ -2439,9 +2447,11 @@ export class Poller {
     this.#settleRefreshes();
   }
 
+  /** Has the loop look for what's due now, and the queue for what may go: who waits on a read may have changed. */
   #wake(): void {
     this.#woken = true;
     this.#wakeUp?.();
+    this.#queue.look();
   }
 
   /** Waits `wait`, or until woken. A wake while nothing waits ends the next wait at once. */
@@ -2520,11 +2530,8 @@ export class Poller {
     }
     for (const state of this.#repos.values()) {
       if (state.loading.length > 0) continue;
-      const { schedule } = state;
-      // Asked for at once, someone waits on it: a press that needs it, a refresh, or what follows a
-      // merge or a change to a stack.
-      const priority = () => (schedule.isForced() ? 'foreground' : 'background');
-      poll(schedule, 'watched', this.#repoJob(state, now), priority);
+      const priority = () => this.#listPriority(state);
+      poll(state.schedule, 'watched', this.#repoJob(state, now), priority);
     }
     return due;
   }
@@ -2563,6 +2570,16 @@ export class Poller {
   #openPriority({ pull, schedule, latestCheck }: PullState): ReadPriority {
     if (!this.#open?.equals(pull)) return 'background';
     return schedule.isForced() || latestCheck === undefined ? 'foreground' : 'next';
+  }
+
+  /**
+   * Who waits on the poll of a watched repository: a merge or a change to a stack that needs its
+   * list; or a refresh of the open pull request, which comes behind what's on screen, since a list of
+   * a thousand can take GitHub minutes.
+   */
+  #listPriority({ repo, schedule, needed }: RepoState): ReadPriority {
+    if (needed > schedule.served) return 'foreground';
+    return schedule.isForced() && this.#open?.repo.equals(repo) ? 'next' : 'background';
   }
 
   /** Whether details and reads are fetched again once they're old: on screen, unless the rate limit is very low. */

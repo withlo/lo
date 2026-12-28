@@ -225,10 +225,11 @@ test('a write, which may be several requests, counts whole', async () => {
   const queue = new RequestQueue(1000);
   const log: Log = [];
   const start = performance.now();
+  const graphql = { graphql: true };
   void queue.write(request('write', 60_000, log, start));
   await advanceTo(start, 60_000);
-  void read(queue, request('a', 1000, log, start));
-  void read(queue, request('b', 1000, log, start));
+  void read(queue, request('a', 1000, log, start), 'foreground', graphql);
+  void read(queue, request('b', 1000, log, start), 'foreground', graphql);
   await advanceTo(start, 65_000);
   expect(starts(log)).toMatchObject({ a: 60_000, b: 61_000 });
 });
@@ -237,13 +238,14 @@ test('a request GitHub never answers counts no more of GraphQL’s time than one
   const queue = new RequestQueue(1000);
   const log: Log = [];
   const start = performance.now();
+  const graphql = { graphql: true };
   // Five given up on after 15 s each: 50 s of GraphQL's time at most, not 75.
   for (let made = 1; made <= 5; made++) {
-    void read(queue, request(`lost ${made}`, 15_000, log, start), 'foreground', { graphql: true });
+    void read(queue, request(`lost ${made}`, 15_000, log, start), 'foreground', graphql);
   }
   await advanceTo(start, 20_000);
-  void read(queue, request('a', 1000, log, start));
-  void read(queue, request('b', 1000, log, start));
+  void read(queue, request('a', 1000, log, start), 'foreground', graphql);
+  void read(queue, request('b', 1000, log, start), 'foreground', graphql);
   await advanceTo(start, 25_000);
   expect(starts(log)).toMatchObject({ a: 20_000, b: 20_000 });
 });
@@ -304,26 +306,35 @@ test('what waited long leaves places for what the screen waits on', async () => 
   expect(together).toHaveLength(3);
 });
 
-test('a read of many pages waits long once, not again for each', async () => {
+test('a list of many pages waits long for each, so it leaves the rest of GraphQL’s time alone', async () => {
   const queue = new RequestQueue(1000);
   const log: Log = [];
   const start = performance.now();
-  queue.slow(start + 600_000);
+  const graphql = { graphql: true };
+  for (let made = 1; made <= 3; made++) {
+    void read(queue, request(`slow ${made}`, 10_000, log, start), 'foreground', graphql);
+  }
+  await advanceTo(start, 10_000);
   const gate = queue.gate('background');
-  busy(queue, start, 70_000);
   const list = async () => {
     for (let page = 1; page <= 3; page++) {
-      const done = await gate(false);
-      await request(`page ${page}`, 3000, log, start)();
+      const done = await gate(true);
+      await request(`page ${page}`, 10_000, log, start)();
       done();
     }
   };
   void list();
-  await advanceTo(start, 70_000);
-  expect(starts(log)).toEqual({ 'page 1': 30_000, 'page 2': 36_000, 'page 3': 42_000 });
+  await advanceTo(start, 130_000);
+  const at = starts(log);
+  // The first once it has waited long, and each after it once GraphQL took less than 20 s of the
+  // last minute.
+  expect(at['page 1']).toBe(40_000);
+  expect(at['page 2']).toBeGreaterThan(60_000);
+  expect(at['page 2']).toBeLessThanOrEqual(71_000);
+  expect(at['page 3']).toBeGreaterThan(80_000);
 });
 
-test('requests go one at a time once GraphQL took all of the last minute, or for as long as asked', async () => {
+test('GraphQL’s reads go one at a time once it took all of the last minute, and nothing else waits for them', async () => {
   const queue = new RequestQueue(1000);
   const log: Log = [];
   const start = performance.now();
@@ -332,21 +343,28 @@ test('requests go one at a time once GraphQL took all of the last minute, or for
     void read(queue, request(`slow ${made}`, 10_000, log, start), 'foreground', graphql);
   }
   await advanceTo(start, 10_000);
-  void read(queue, request('a', 100, log, start));
-  void read(queue, request('b', 100, log, start));
-  void queue.write(request('write', 100, log, start));
+  void read(queue, request('a', 3000, log, start), 'foreground', graphql);
+  void read(queue, request('b', 3000, log, start), 'foreground', graphql);
   await advanceTo(start, 11_000);
-  expect(starts(log)).toMatchObject({ a: 10_000, write: 10_100, b: 10_200 });
+  void read(queue, request('rest', 100, log, start), 'background');
+  void queue.write(request('write', 100, log, start));
+  await advanceTo(start, 16_000);
+  expect(starts(log)).toMatchObject({ a: 10_000, b: 13_000, rest: 11_000, write: 11_000 });
+});
 
-  await advanceTo(start, 80_000);
-  queue.slow(performance.now() + 5000);
+test('everything goes one at a time for as long as asked', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  queue.slow(start + 5000);
+  for (const name of ['a', 'b', 'c']) void read(queue, request(name, 3000, log, start));
+  await advanceTo(start, 1000);
+  void queue.write(request('write', 100, log, start));
+  await advanceTo(start, 15_000);
+  // The last finds that it's over.
+  expect(starts(log)).toEqual({ a: 0, write: 3000, b: 3100, c: 6100 });
   log.length = 0;
-  for (const name of ['c', 'd', 'e']) void read(queue, request(name, 3000, log, start));
-  await advanceTo(start, 95_000);
-  // The third finds that it's over.
-  expect(starts(log)).toEqual({ c: 80_000, d: 83_000, e: 86_000 });
-  log.length = 0;
-  for (const name of ['f', 'g']) void read(queue, request(name, 100, log, start));
-  await advanceTo(start, 96_000);
-  expect(starts(log)).toEqual({ f: 95_000, g: 95_000 });
+  for (const name of ['d', 'e']) void read(queue, request(name, 100, log, start));
+  await advanceTo(start, 16_000);
+  expect(starts(log)).toEqual({ d: 15_000, e: 15_000 });
 });

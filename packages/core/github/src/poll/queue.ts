@@ -47,10 +47,10 @@ const MOST_READS: Readonly<Record<ReadPriority, number>> = {
 /** How far back GitHub's limit on GraphQL's own time counts, in milliseconds. */
 const MINUTE = 60_000;
 /**
- * How much of the last minute GraphQL may have taken, in milliseconds, for a read of each priority
- * to go still. GitHub allows an account 60 seconds of its servers' time in each minute, and says
- * nothing of how much is left: how long the answers took is the most they can have used. Past what
- * a foreground read has, requests go one at a time, which can't use more than that.
+ * How much of the last minute GraphQL may have taken, in milliseconds, for a read of it of each
+ * priority to go still. GitHub allows an account 60 seconds of its servers' time in each minute, and
+ * says nothing of how much is left: how long the answers took is the most they can have used. Past
+ * what a foreground read has, GraphQL's reads go one at a time, which can't use more than that.
  */
 const MOST_SPENT: Readonly<Record<ReadPriority, number>> = {
   foreground: MINUTE,
@@ -74,7 +74,7 @@ const LONG_WAIT = 30_000;
 interface Waiter {
   /** A read's priority now; nothing for a write. */
   readonly priority: ReadPriorityNow | undefined;
-  /** When what it's a request of began to wait, by the queue's clock. */
+  /** When it began to wait, by the queue's clock. */
   readonly since: number;
   readonly graphql: boolean;
   readonly start: (done: () => void) => void;
@@ -83,6 +83,7 @@ interface Waiter {
 /** A request under way, or a write of a few. */
 interface Under {
   readonly priority: ReadPriorityNow | undefined;
+  readonly graphql: boolean;
 }
 
 /** When a request GraphQL answers began, when it ended, once it has, and the most it can have used. */
@@ -101,10 +102,10 @@ interface Span {
  * kind, then, one at a time, the rest. A read's priority is taken as it stands whenever a place is
  * free, so a read follows its tab as it's hidden or shown again.
  *
- * Reads nobody waits on hold off while GraphQL has taken much of the last minute, and everything
- * goes one at a time once it has taken all of it, or for as long as {@link RequestQueue.slow} says.
- * None waits forever: one that has waited half a minute goes next, whatever else waits, though never
- * two such in a row while something else could go.
+ * GraphQL's reads that nobody waits on hold off while it has taken much of the last minute, and once
+ * it has taken all of it, they go one at a time, whoever waits on them. Everything goes one at a time
+ * for as long as {@link RequestQueue.slow} says. No read waits forever: one that has waited half a
+ * minute goes next, whatever else waits, though never two such in a row while something else could.
  */
 export class RequestQueue {
   readonly #spacing: number;
@@ -120,8 +121,8 @@ export class RequestQueue {
   #slowUntil: number | undefined;
   /** Whether the last read to go did because it had waited long. */
   #longWaited = false;
-  /** What starts the requests that only had to wait for time to pass, and when, by `#clock`. */
-  #timer: { readonly at: number; readonly id: ReturnType<typeof setTimeout> } | undefined;
+  /** What starts the requests that only had to wait for time to pass. */
+  #timer: ReturnType<typeof setTimeout> | undefined;
 
   /**
    * A queue whose writes start at least `spacing` milliseconds after the previous write ended, by
@@ -135,12 +136,10 @@ export class RequestQueue {
   /**
    * A gate that waits for a place before each of a client's requests, and holds it until the answer
    * is read ({@link GithubClient.gated}): each request goes as `priority` says it stands when a
-   * place is free. One given up on through `signal` while it waits is never made. The requests are
-   * one read's: how long it has waited counts from now, whichever of them waits.
+   * place is free. One given up on through `signal` while it waits is never made.
    */
   gate(priority: ReadPriorityNow, signal?: AbortSignal): RequestGate {
-    const since = this.#clock();
-    return (graphql) => this.#place(priority, since, graphql, signal);
+    return (graphql) => this.#place(priority, graphql, signal);
   }
 
   /**
@@ -150,7 +149,7 @@ export class RequestQueue {
    */
   async write<T>(request: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     // GitHub counts a mutation's own time too, and a write may be several.
-    const done = await this.#place(undefined, this.#clock(), true, signal);
+    const done = await this.#place(undefined, true, signal);
     try {
       if (signal?.aborted) throw abandoned(signal);
       try {
@@ -168,14 +167,17 @@ export class RequestQueue {
     this.#slowUntil = Math.max(until, this.#slowUntil ?? until);
   }
 
+  /** Looks for what may go now, as once the screen waits on a read that waits here. */
+  look(): void {
+    this.#start();
+  }
+
   /**
-   * Waits for a place, for a read of `priority`, or a write without one, that began to wait at
-   * `since`, and resolves with the function that gives it up, which does so once however often it's
-   * called.
+   * Waits for a place, for a read of `priority`, or a write without one, and resolves with the
+   * function that gives it up, which does so once however often it's called.
    */
   #place(
     priority: ReadPriorityNow | undefined,
-    since: number,
     graphql: boolean,
     signal: AbortSignal | undefined,
   ): Promise<() => void> {
@@ -184,7 +186,7 @@ export class RequestQueue {
     return new Promise((resolve, reject) => {
       const waiter: Waiter = {
         priority,
-        since,
+        since: this.#clock(),
         graphql,
         start: (done) => {
           signal?.removeEventListener('abort', leave);
@@ -205,14 +207,14 @@ export class RequestQueue {
 
   /** Starts every waiting request there's a place for now. */
   #start(): void {
-    clearTimeout(this.#timer?.id);
+    clearTimeout(this.#timer);
     this.#timer = undefined;
     for (let next = this.#next(); next; next = this.#next()) next.start(this.#begin(next));
   }
 
   /** Notes that `waiter`'s request is under way, until the function returned is called. */
   #begin({ priority, graphql }: Waiter): () => void {
-    const under: Under = { priority };
+    const under: Under = { priority, graphql };
     this.#under.add(under);
     // A write may be several requests, so all of it counts.
     const most = priority === undefined ? Infinity : MOST_OF_ONE;
@@ -228,31 +230,28 @@ export class RequestQueue {
   /** Takes the request to go next out of those waiting, if one may go now. */
   #next(): Waiter | undefined {
     const now = this.#clock();
-    const spent = this.#spent(now);
-    const slow = (this.#slowUntil ?? now) > now || spent >= MOST_SPENT.foreground;
+    const slow = (this.#slowUntil ?? now) > now;
     if (this.#under.size >= (slow ? 1 : MOST)) return undefined;
-    const reading = [...this.#under].flatMap(({ priority }) => priority ?? []);
+    const under = [...this.#under];
+    const reading = under.flatMap(({ priority }) => priority ?? []);
 
-    if (this.#writes.length > 0 && reading.length === this.#under.size) {
+    if (this.#writes.length > 0 && reading.length === under.length) {
       const wait = this.#lastWrite === undefined ? 0 : this.#lastWrite + this.#spacing - now;
       if (wait <= 0) return this.#writes.shift();
       this.#lookIn(wait);
     }
 
-    if (this.#reads.length === 0 || reading.length >= MOST_READS.foreground) return undefined;
-    const waiting = this.#reads.map((read) => ({
-      read,
-      priority: priorityNow(read.priority ?? 'background'),
-    }));
+    const spent = this.#spent(now);
+    // With all of GraphQL's time taken, its reads wait for whatever it's answering.
+    const full = spent >= MOST_SPENT.foreground && under.some(({ graphql }) => graphql);
+    const waiting = this.#reads
+      .filter(({ graphql }) => !(full && graphql))
+      .map((read) => ({ read, priority: priorityNow(read.priority ?? 'background') }));
+    if (waiting.length === 0 || reading.length >= MOST_READS.foreground) return undefined;
     const soon = this.#soonestOf(waiting, reading, spent);
     // What has waited long leaves as many places as `next` does for what the screen waits on.
     const behind = reading.filter((each) => priorityNow(each) !== 'foreground').length;
-    const longest = waiting
-      .filter(({ priority }) => priority !== 'foreground')
-      .reduce<Waiter | undefined>(
-        (first, { read }) => (first && first.since <= read.since ? first : read),
-        undefined,
-      );
+    const longest = waiting.find(({ priority }) => priority !== 'foreground')?.read;
     const left = longest === undefined ? Infinity : longest.since + LONG_WAIT - now;
     if (left > 0 && left < Infinity) this.#lookIn(left);
     const long = left <= 0 && behind < MOST_READS.next && !(this.#longWaited && soon);
@@ -265,32 +264,30 @@ export class RequestQueue {
 
   /**
    * The read to go next of those `waiting`, by priority, then in the order they came, if there's a
-   * place for one more of its priority beside those under way, `reading`, with GraphQL's time
-   * `spent` in the last minute.
+   * place for one more of its priority beside those under way, `reading`. With GraphQL's time
+   * `spent` in the last minute, its reads of the later priorities may have to hold off.
    */
   #soonestOf(
     waiting: readonly { readonly read: Waiter; readonly priority: ReadPriority }[],
     reading: readonly ReadPriorityNow[],
     spent: number,
   ): Waiter | undefined {
-    const first = soonest(waiting.map(({ priority }) => priority));
+    const going = waiting.filter(
+      ({ read, priority }) =>
+        !read.graphql || priority === 'foreground' || spent < MOST_SPENT[priority],
+    );
+    if (going.length < waiting.length) this.#lookIn(LOOK_AGAIN);
+    const first = soonest(going.map(({ priority }) => priority));
     if (reading.length >= MOST_READS[first]) return undefined;
     if (first === 'background' && reading.some((each) => priorityNow(each) === 'background')) {
       return undefined;
     }
-    if (first !== 'foreground' && spent >= MOST_SPENT[first]) {
-      this.#lookIn(LOOK_AGAIN);
-      return undefined;
-    }
-    return waiting.find(({ priority }) => priority === first)?.read;
+    return going.find(({ priority }) => priority === first)?.read;
   }
 
-  /** Looks for what may go again in `wait`, or sooner if that was asked for since the last start. */
+  /** Looks for what may go again in `wait`, unless it already will: the waits of a second at most ask first. */
   #lookIn(wait: number): void {
-    const at = this.#clock() + wait;
-    if (this.#timer && this.#timer.at <= at) return;
-    clearTimeout(this.#timer?.id);
-    this.#timer = { at, id: setTimeout(() => this.#start(), wait) };
+    this.#timer ??= setTimeout(() => this.#start(), wait);
   }
 
   /**
