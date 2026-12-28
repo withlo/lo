@@ -28,9 +28,9 @@ import {
   removeOnPull,
 } from './conversation.ts';
 import type { PostRef } from './bodies.ts';
-import { resolvedNow, resolveThread as resolveIt } from './acts.ts';
+import { atWork, resolvedNow, resolveThread as resolveIt } from './acts.ts';
 import { main } from './main.ts';
-import { enterThread } from './panel.ts';
+import { enterThread, threadIn } from './panel.ts';
 import { type ReviewThreads, useReviewThreads as reviewThreadsOf } from './reviews.ts';
 import { Post as PostText, type PostProps, type PostPull } from './Post.tsx';
 import { Preview as PreviewText, type PreviewProps } from './Preview.tsx';
@@ -58,9 +58,10 @@ import {
 } from './uploads.ts';
 import { chooseVimKeys as chooseVim } from './vim.ts';
 import { onPull, readBeforeWith, settleOnPull, type OnPull, type SentBefore } from './onpull.ts';
-import type { ThreadRow } from '../contract.ts';
+import type { ReviewView, ThreadRow } from '../contract.ts';
+import { isReviewNamed } from './outbox.ts';
 import { readyPosts as ready } from './store.ts';
-import { held, threadOfReview } from './threads.ts';
+import { held, onReview, threadOfReview } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
 
 export type { PostRef } from './bodies.ts';
@@ -68,11 +69,11 @@ export type { BoxKey } from './boxkeys.ts';
 export type { PullComment } from './conversation.ts';
 export type { PostProps, PostPull } from './Post.tsx';
 export type { PreviewProps } from './Preview.tsx';
-export type { Attachable, UploadsHold } from './uploads.ts';
+export type { Attachable, Saved, UploadsHold } from './uploads.ts';
 export type { BoxUploads } from './Attached.tsx';
 export type { PullBoxProps, PullEditProps, PullNoteProps } from './TimelineBox.tsx';
 export type { PullWrite } from './written.ts';
-export type { ReviewLine, ReviewThreads } from './reviews.ts';
+export type { Reply, ReviewLine, ReviewThreads } from './reviews.ts';
 export type { OnPull, SentBefore } from './onpull.ts';
 
 /**
@@ -92,7 +93,10 @@ export function useReviewThreads(view: string): ReviewThreads {
   return reviewThreadsOf(view);
 }
 
-/** Reads view `view`'s threads again, once the last read of them failed. */
+/**
+ * Reads view `view`'s threads again, once the last read of them failed or left some comments out.
+ * It settles once they're read, or can't be.
+ */
 export function rereadThreads(view: string): Promise<void> {
   return main().reread({ id: view });
 }
@@ -106,31 +110,59 @@ export function goToThread(tab: PullTab, thread: string): void {
 }
 
 /**
- * Resolves thread `thread` of tab `tab`, or unresolves it once it's resolved, as `x` on it does
- * anywhere. Says why in a notice when it can't.
+ * Resolves thread `thread` of tab `tab`, or unresolves it, as `resolved` says and as `x` on it does
+ * anywhere: nothing when it's that already, as when someone else just did it. Says why in a notice
+ * when it can't.
  */
-export async function resolveThread(tab: PullTab, thread: string): Promise<void> {
-  const row = held.get(tab.id).threads?.threads.find((each) => each.id === thread);
-  if (row) await resolveIt(tab, row);
+export async function resolveThread(
+  tab: PullTab,
+  thread: string,
+  resolved: boolean,
+): Promise<void> {
+  const row = threadIn(held.get(tab.id).threads, thread);
+  if (typeof row === 'string' || resolvedNow(tab.id, row) === resolved) return;
+  await resolveIt(tab, row);
 }
 
-/** Whether thread `thread` of view `view` shows as resolved. */
-export function isResolved(view: string, thread: string): boolean {
-  const row = held.get(view).threads?.threads.find((each) => each.id === thread);
-  return row !== undefined && resolvedNow(view, row);
+/**
+ * Why nothing can be asked of thread `thread` of view `view` now: it's gone, or what was asked of it
+ * is still at work, which it says: "Resolving…". Nothing when something can.
+ */
+export function whyNotNow(view: string, thread: string): string | undefined {
+  const row = threadIn(held.get(view).threads, thread);
+  return typeof row === 'string' ? row : atWork(view, thread);
 }
 
-/** View `view`'s review threads as main last sent them, again as they change: none before. */
+/**
+ * View `view`'s review threads as main last sent them, with the comments sent from here that main's
+ * don't hold yet, again as they change: none before.
+ */
 export function useThreads(view: string): readonly ThreadRow[] {
   return useTabState(held, view, (now) => now.threads?.threads) ?? NO_THREADS;
 }
 
-/** View `view`'s threads now, as main last sent them. */
+/** View `view`'s threads now, as {@link useThreads} has them. */
 export function threadsOf(view: string): readonly ThreadRow[] {
   return held.get(view).threads?.threads ?? NO_THREADS;
 }
 
 const NO_THREADS: readonly ThreadRow[] = [];
+
+/**
+ * Tells `listener` of your pending review on each view as it changes, until the returned function:
+ * as main last read it, with the comments you sent into it from here counted from the press.
+ */
+export function onPendingReview(listener: (review: ReviewView) => void): () => void {
+  return onReview(listener);
+}
+
+/**
+ * Whether the pending review main sent as `view` is the one counted under `id` until GitHub named
+ * it, while the comment that started it was on its way.
+ */
+export function isPendingNamed(view: ReviewView, id: string): boolean {
+  return isReviewNamed(view, id);
+}
 
 /**
  * What handing main a comment just sent from view `view` waits for, or nothing, as it mostly is: a

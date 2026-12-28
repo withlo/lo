@@ -1,11 +1,12 @@
-// A review's threads under its card: as many lines before the threads are read as after, which show
-// of a review of many, and what the line that opens to the rest says of them.
+// A review's threads under its card: as many lines before the threads are read as after, none for a
+// review that came since they were, which show of a review of many, and what the line that opens to
+// the rest says of them.
 
 import { describe, expect, it } from 'vitest';
 
 import type { ReviewLine, ReviewThreads } from '../../comments/window/shared.ts';
 import { type Front, lineKey, SHOWN, withThreads } from './reviews.ts';
-import { type Row, rowNamed } from './rows.ts';
+import { keepSame, type Row, rowNamed } from './rows.ts';
 
 const NOTHING: ReadonlySet<string> = new Set();
 
@@ -46,7 +47,12 @@ function line(thread: string, resolved = false): ReviewLine {
 
 /** What's read of `lines`, `R1`'s. */
 function read(lines: ReviewLine[], status: ReviewThreads['status'] = 'ready'): ReviewThreads {
-  return { status, lines: new Map(lines.length > 0 ? [['R1', lines]] : []) };
+  return {
+    status,
+    lines: new Map(lines.length > 0 ? [['R1', lines]] : []),
+    replies: new Map(),
+    ordered: true,
+  };
 }
 
 /**
@@ -85,6 +91,11 @@ describe('the lines under a review', () => {
     ]);
   });
 
+  it('are none for a review that came since the threads were read, which says how many it left', () => {
+    const row = review(3);
+    expect(withThreads([row], read([]), new Map(), NOTHING)).toEqual([row]);
+  });
+
   it('are none when the threads can’t be read, which the review says once', () => {
     const failed = withThreads([review(3)], read([], 'failed'), new Map(), NOTHING);
     expect(failed).toMatchObject([{ kind: 'review', threads: 'unread' }]);
@@ -98,7 +109,7 @@ describe('the lines under a review', () => {
     expect(partly(4, many(2))).toEqual(['review', 't1', 't2', '2 unread']);
     expect(partly(3, [line('t1'), { ...line('t2'), own: 2 }])).toEqual(['review', 't1', 't2']);
     expect(partly(9, many(8)).slice(-2)).toEqual(['> 2 more, 2 unresolved', '1 unread']);
-    // With nothing left out, a count that's off is only older than the threads.
+    // With nothing left out, a count that's off is only older or newer than the threads.
     expect(said(withThreads([review(3)], read(many(2)), new Map(), NOTHING))).toEqual([
       'review',
       't1',
@@ -139,12 +150,34 @@ describe('the lines under a review', () => {
     ]);
   });
 
+  it('are the same rows as before, but for those that say something else', () => {
+    const [rows, front] = [[review(8)], new Map()];
+    const lined = (...resolved: number[]) =>
+      withThreads(rows, read(many(8, resolved)), front, NOTHING);
+    const drawn = lined();
+    expect(keepSame(drawn, lined())).toBe(drawn);
+    const next = keepSame(drawn, lined(2, 8));
+    // The second's line, and the last, which says how many of those behind it are unresolved.
+    expect(next.flatMap((row, at) => (row === drawn[at] ? [] : [at]))).toEqual([2, 7]);
+    expect(said(next).at(-1)).toBe('> 2 more, 1 unresolved');
+  });
+
   it('stay where they are as one is resolved', () => {
     const front: Front = new Map();
     const before = withThreads([review(8)], read(many(8)), front, NOTHING);
     const after = withThreads([review(8)], read(many(8, [2])), front, NOTHING);
     expect(said(after)).toEqual(said(before));
-    // Opened again, the tab starts from what's unresolved.
-    expect(said(withThreads([review(8)], read(many(8, [2])), new Map(), NOTHING))[2]).toBe('t3');
+    // One deleted makes room for the next.
+    const fewer = withThreads([review(7)], read(many(8, [2]).slice(1)), front, NOTHING);
+    expect(said(fewer)).toEqual([
+      'review',
+      't2',
+      't3',
+      't4',
+      't5',
+      't6',
+      't7',
+      '> 1 more, 1 unresolved',
+    ]);
   });
 });

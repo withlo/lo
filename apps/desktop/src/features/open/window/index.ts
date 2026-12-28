@@ -11,6 +11,7 @@ import {
   copyLinkOf,
   filterable,
   focusFilter,
+  followRecent,
   openable,
   openLinkOf,
   openRow,
@@ -70,5 +71,6 @@ export default {
     main().subscribe('refused', ({ why }) =>
       said('Couldn’t open the link', { kind: 'refused', why }),
     );
+    void followRecent();
   },
 } satisfies WindowFeature;

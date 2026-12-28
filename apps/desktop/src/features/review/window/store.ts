@@ -5,6 +5,7 @@
 import { createStore } from 'zustand/vanilla';
 
 import type { PendingReviewRow, ReviewView } from '../../comments/contract.ts';
+import { isPendingNamed } from '../../comments/window/shared.ts';
 import type { YourVerdict } from '../../merge/contract.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import { tabState } from '../../tab/window/shared.ts';
@@ -17,7 +18,10 @@ import type {
 } from '../contract.ts';
 import { comments, revisions as revisionsClient } from './main.ts';
 
-/** Your pending review on each view, as main last sent it. */
+/**
+ * Your pending review on each view, as main last sent it, with the comments you sent into it since:
+ * one they start goes by an ID of Lo's until GitHub gives it its own.
+ */
 export const pendings = tabState<PendingReviewRow | undefined>(() => undefined);
 
 /** Each view's revisions and what it compares, as main last sent them, for their labels. */
@@ -34,7 +38,9 @@ export const dismissed = tabState<ReadonlySet<string>>(() => new Set());
  * pending review that went with it, by its ID. The header says it from the press. `going` until
  * main answers; `done`, since `at`, once GitHub took it; `failed`, with why where it was refused,
  * when it didn't go; and `lost` once GitHub's answer was, when how submitting stands says the rest.
- * `had` is your verdict as GitHub had it at the press.
+ * `had` is your verdict as GitHub had it at the press. One that's `followed` wasn't pressed on the
+ * view in this window, but in another tab of its pull request, in a window that has closed, or before
+ * Lo last quit, and goes as main says it does.
  */
 export interface Sent {
   readonly event: ReviewEventRow;
@@ -44,6 +50,7 @@ export interface Sent {
   readonly at?: number | undefined;
   readonly refusal?: SubmitRefusal | undefined;
   readonly had?: YourVerdict | null | undefined;
+  readonly followed?: boolean | undefined;
 }
 
 export const sents = tabState<Sent | undefined>(() => undefined);
@@ -103,8 +110,21 @@ export function changeDialog(view: string, change: Partial<Dialog>): void {
   reviewStore.setState({ dialog: { ...dialog, ...change } });
 }
 
-/** Takes your pending review main sent. */
+/**
+ * Takes your pending review as it is now. The one a review going from here goes with is told by the
+ * ID GitHub gave it, once that's known.
+ */
 export function takeReview(view: ReviewView): void {
+  const sent = sents.get(view.id);
+  const names = sent?.stage === 'going' || sent?.stage === 'lost' ? sent.pending : undefined;
+  if (
+    sent &&
+    names !== undefined &&
+    view.review.kind === 'pending' &&
+    isPendingNamed(view, names)
+  ) {
+    sents.set(view.id, { ...sent, pending: view.review.id });
+  }
   if (pendings.get(view.id) !== view.review) pendings.set(view.id, view.review);
 }
 
@@ -113,22 +133,38 @@ export function takeRevisions(view: ComparisonView): void {
   if (revisions.get(view.id) !== view) revisions.set(view.id, view);
 }
 
+/** Where a review this window follows has got to, by how submitting it stands. */
+const FOLLOWED = {
+  sending: 'going',
+  checking: 'lost',
+  unknown: 'lost',
+  notSubmitted: 'failed',
+} as const satisfies Record<Submitting, Sent['stage']>;
+
 /**
- * Takes how submitting from view `view` stands, and the review that's of, where this window sent
- * none from it: one pressed in another tab of the pull request, or before Lo last quit.
+ * Takes how submitting from view `view` stands, and the review that's of, where this window pressed
+ * none on it: one it follows ({@link Sent}), which is over once main says nothing more of it.
  */
 export function takeStanding(
   view: string,
   { state, review, refusal }: Pick<Submission, 'state' | 'review' | 'refusal'>,
 ): void {
   if (submitting.get(view) !== state) submitting.set(view, state);
-  if (!review || sents.get(view)) return;
-  const sent = { ...review, pending: undefined };
-  if (state === 'notSubmitted') {
-    sents.set(view, { ...sent, stage: 'failed', refusal: refusal ?? undefined });
-  } else if (state === 'checking' || state === 'unknown') {
-    sents.set(view, { ...sent, stage: 'lost' });
+  const sent = sents.get(view);
+  if (sent && sent.followed !== true) return;
+  if (state === null) {
+    // One that didn't go is said until something else is, as one pressed here.
+    if (sent?.stage === 'going' || sent?.stage === 'lost') sents.set(view, undefined);
+    return;
   }
+  if (!review) return;
+  sents.set(view, {
+    ...review,
+    pending: undefined,
+    stage: FOLLOWED[state],
+    refusal: refusal ?? undefined,
+    followed: true,
+  });
 }
 
 const asked = new Set<string>();

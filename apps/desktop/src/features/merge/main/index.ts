@@ -196,7 +196,7 @@ export default defineFeature(contract, {
       log,
     });
     reads = followed;
-    const following = new MergeJobs();
+    const following = new MergeJobs({ log });
     jobs = following;
     const pressed = new PressedStore(database);
     const made = new Merging({
@@ -249,7 +249,7 @@ export default defineFeature(contract, {
       begin: (login, repo) => use(github).sends.begin(login, repo),
       merging: made,
       summary: (id) => reviewing.summary(id),
-      approve: (id, head, shown, lost) => reviewing.approve(id, head, shown, lost),
+      approve: (id, head, said, lost) => reviewing.approve(id, head, said, lost),
       keep: (shipped) => watching.keep(shipped),
       publish: (ship) => publish('ships', ship),
       log,

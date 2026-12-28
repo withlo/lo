@@ -11,16 +11,18 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 
+import type * as Notices from '../../../window/commands/notices.tsx';
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { ThreadRow, ThreadsView } from '../../comments/contract.ts';
 import type * as Comments from '../../comments/window/shared.ts';
+import type * as Diff from '../../diff/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import type { Item, Timeline, TimelineView } from '../contract.ts';
 import { READING } from './actions.ts';
 import feature from './index.ts';
-import { focusedRows, takeTimeline } from './store.ts';
+import { focusedRows, shownThreads, takeReviewThreads, takeTimeline } from './store.ts';
 import { TimelineMiddle } from './TimelineView.tsx';
 
 const HEAD = 'a'.repeat(40);
@@ -36,9 +38,24 @@ vi.mock('../../comments/window/shared.ts', async (original) => ({
   goToThread: toThread,
 }));
 
+/** Has the diff beside follow the keyboard to a thread. */
+const followed = vi.hoisted(() => vi.fn<typeof Diff.goToThread>());
+vi.mock('../../diff/window/shared.ts', async (original) => ({
+  ...(await original<typeof Diff>()),
+  goToThread: followed,
+}));
+
+/** What a click was refused with. */
+const refused = vi.hoisted(() => [] as string[]);
+vi.mock('../../../window/commands/notices.tsx', async (original) => ({
+  ...(await original<typeof Notices>()),
+  refuse: (reason: string) => refused.push(reason),
+}));
+
 /** The editors drawn, each a text field. */
 const editors = vi.hoisted(() => ({ drawn: [] as HTMLTextAreaElement[] }));
 vi.mock('@lo/ui/code', () => ({
+  plainKeys: {},
   createComposer: (parent: HTMLElement, init: ComposerInit, on: ComposerEvents) => {
     const field = document.createElement('textarea');
     field.value = init.draft;
@@ -61,10 +78,16 @@ vi.mock('@lo/ui/code', () => ({
   },
 }));
 
-const said = vi.hoisted(() => ({ pull: undefined as unknown, tab: undefined as unknown }));
+const said = vi.hoisted(() => ({
+  pull: undefined as unknown,
+  tab: undefined as unknown,
+  /** The code is beside the timeline. */
+  beside: false,
+}));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   activeTab: () => said.tab,
+  besideNow: () => said.beside,
   namedIn: () => said.tab,
   pullOf: () => said.pull,
   usePull: () => said.pull,
@@ -77,11 +100,13 @@ const opened: unknown[] = [];
 
 /** The view's threads, as main has them, if it does. */
 let threads: ThreadsView | undefined;
+/** What main answers once it has read them again. */
+let rereading: Promise<void> | undefined;
 
 const bridge = installBridge({
   'app.info': () => ({ nonce: 'n0' }),
   'comments.current': () => ({ threads, review: undefined, drafts: undefined }),
-  'comments.reread': () => undefined,
+  'comments.reread': () => rereading,
   'comments.resolve': () => ({ kind: 'done' }),
   'comments.draft': () => undefined,
   'comments.body': () => new Promise(() => {}),
@@ -251,6 +276,11 @@ beforeAll(() => {
 beforeEach(() => {
   nextView();
   threads = undefined;
+  rereading = undefined;
+  refused.length = 0;
+  toThread.mockClear();
+  followed.mockClear();
+  said.beside = false;
   editors.drawn.length = 0;
 });
 
@@ -651,4 +681,98 @@ test('a review whose threads can’t be read says so once, with a way to read th
   expect(bridge.calls).toContainEqual(['comments.reread', { id: VIEW }]);
   // The button goes as they're read, so focus is in the list already.
   expect(document.activeElement).toBe(host.querySelector('[role="listbox"]'));
+});
+
+/** Whether command `id` can run on the row `element` draws, or why not. */
+function why(id: string, element: HTMLElement) {
+  return command(id).enabled?.({ kind: 'row', row: element.dataset['key']! });
+}
+
+test('while a review’s threads are read, a key or a click on it, or on their lines, says so', async () => {
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([review(8)])));
+  await settle();
+  const rows = [...host.querySelectorAll<HTMLElement>('[role="option"]')].slice(1);
+  expect(rows).toHaveLength(8);
+  const [card, first, fold] = [rows[0]!, rows[1]!, rows.at(-1)!];
+  const reading = 'Reading comments…';
+  expect([card, first, fold].map((row) => why('timeline.showInDiff', row))).toEqual([
+    reading,
+    reading,
+    reading,
+  ]);
+  expect(why('timeline.resolveThread', first)).toBe(reading);
+  expect(why('timeline.expand', fold)).toBe(reading);
+  act(() => first.click());
+  act(() => fold.click());
+  expect(refused).toEqual([reading, reading]);
+  expect(toThread).not.toHaveBeenCalled();
+});
+
+test('`⏎` on the line that stands for the rest of a review’s threads shows them, as a click does', async () => {
+  threads = held(
+    'ready',
+    Array.from({ length: 8 }, (_, at) => thread(`T${at}`, at + 1)),
+  );
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([review(8)])));
+  await settle();
+  const rows = () => host.querySelectorAll<HTMLElement>('[role="option"]');
+  expect(rows()).toHaveLength(9);
+  const row = rows()[8]!.dataset['key']!;
+  const enter = command('timeline.showInDiff');
+  expect(enter.enabled?.({ kind: 'row', row })).toBe(true);
+  // Its menu has no Show in diff.
+  expect(enter.listed?.({ kind: 'row', row })).toBe(false);
+  expect(enter.labelled?.({ kind: 'row', row })).toBe('Expand review');
+  await act(async () => {
+    await enter.run({ kind: 'row', row });
+  });
+  expect(rows()).toHaveLength(11);
+});
+
+test('comments GitHub left out are read again from their line by `⏎`, which says so meanwhile', async () => {
+  threads = { ...held('ready', [thread('T1', 41)]), missing: 2 };
+  const answer = Promise.withResolvers<void>();
+  rereading = answer.promise;
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([review(3)])));
+  await settle();
+  const line = [...host.querySelectorAll<HTMLElement>('[role="option"]')].at(-1)!;
+  expect(line.textContent).toBe('Can’t show 2 more commentsTry again');
+  const enter = command('timeline.showInDiff');
+  const target = { kind: 'row', row: line.dataset['key']! } as const;
+  expect(enter.labelled?.(target)).toBe('Try again');
+  await act(async () => {
+    await enter.run(target);
+  });
+  expect(bridge.calls).toContainEqual(['comments.reread', { id: VIEW }]);
+  expect(line.textContent).toBe('Can’t show 2 more commentsTrying…');
+  expect(enter.enabled?.(target)).toBe('Reading comments…');
+  answer.resolve();
+  await settle();
+  expect(line.textContent).toBe('Can’t show 2 more commentsTry again');
+});
+
+test('comments read after all take the keyboard from the line that said they couldn’t be, and the diff beside stays', async () => {
+  threads = { ...held('ready', [thread('T1', 41)]), missing: 2 };
+  said.beside = true;
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([review(3), { cursor: 'c1', item: comment('IC_1') }])));
+  await settle();
+  act(() => focusedRows.set(VIEW, 'R1/unread'));
+  const partly = shownThreads.get(VIEW);
+  const [line] = partly.lines.get('R1')!;
+  const lines = ['T1', 'T2', 'T3'].map((id) => ({ ...line!, thread: id }));
+  act(() =>
+    takeReviewThreads(VIEW, { ...partly, status: 'ready', lines: new Map([['R1', lines]]) }),
+  );
+  const on = host.querySelector('[aria-selected="true"]');
+  expect(on?.getAttribute('data-key')).toBe('R1/T2');
+  expect(followed).not.toHaveBeenCalled();
+  // It goes where the reader does.
+  await act(async () => {
+    await command('timeline.down').run(NO_TARGET);
+  });
+  expect(followed.mock.lastCall?.[1]).toBe('T3');
 });

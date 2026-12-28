@@ -112,7 +112,7 @@ import {
   UNLIT,
 } from './ranges.ts';
 import { lineInSight, lineOn } from './sight.ts';
-import { commentIn, type ThreadHost, Threads } from './threads.ts';
+import { commentIn, named, newNames, rangeNamed, type ThreadHost, Threads } from './threads.ts';
 import { type Tip, tips } from './tip.ts';
 import { FileNoteWidget, ThreadSizes, ThreadWidget } from './widgets.ts';
 
@@ -877,6 +877,7 @@ class Excerpt implements ExcerptView {
     this.#hosts.render = render;
     this.#given = threads;
     if (options.popover) this.#beside.render = options.popover;
+    this.#rename(threads);
     const next = this.#placed(threads);
     if (this.#mode === 'beside') {
       this.#placeBeside(next);
@@ -895,6 +896,24 @@ class Excerpt implements ExcerptView {
       return;
     }
     this.#showThreads(next);
+  }
+
+  /**
+   * The threads drawn that `threads` gives another id go by it from now on, as the diff view's do:
+   * each stays the thread it was, its card, its mark and the pointer on it.
+   */
+  #rename(threads: readonly ThreadView[]): void {
+    const names = newNames(
+      threads,
+      (id) =>
+        this.#hosts.get(id) !== undefined ||
+        [...this.#threads.values()].some((drawn) => drawn.some((thread) => thread.id === id)),
+    );
+    if (names.size === 0) return;
+    this.#hosts.rename(names);
+    this.#setDrawn(new Map([...this.#threads].map(([line, drawn]) => [line, named(drawn, names)])));
+    this.#pointed = rangeNamed(this.#pointed, names);
+    this.#beside.rename(names);
   }
 
   /** The threads on lines the excerpt shows, by the document line they're under. */

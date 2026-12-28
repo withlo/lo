@@ -5,14 +5,15 @@
 // it, and again when the reader asks. Other features approve the same way, through
 // `review.submissions`, as approve and ship does before it merges.
 
-import { YourReviewsDocument } from '@lo/github';
+import { PullRef, YourReviewsDocument } from '@lo/github';
+import { BrowserWindow } from 'electron';
 
 import { defineFeature } from '../../../main/features.ts';
 import { provides } from '../../../main/services.ts';
 import { github } from '../../accounts/service.ts';
 import { drafts, reviews } from '../../comments/service.ts';
 import { comparisons } from '../../revisions/service.ts';
-import { tabs } from '../../tab/service.ts';
+import { openAgain, tabs } from '../../tab/service.ts';
 import { contract } from '../contract.ts';
 import { submissions } from '../service.ts';
 import { PressedStore } from './pressed.ts';
@@ -34,9 +35,9 @@ export default defineFeature(contract, {
   provide: () => [
     provides(submissions, {
       summary: (id) => submitter?.summaryOf(id) ?? 'none',
-      approve: (id, head, shown, lost) =>
+      approve: (id, head, said, lost) =>
         submitter
-          ? submitter.approve(id, head, shown, lost)
+          ? submitter.approve(id, head, said, lost)
           : Promise.resolve({ kind: 'refused', why: 'Lo is quitting.' }),
     }),
   ],
@@ -49,11 +50,16 @@ export default defineFeature(contract, {
       started().draft(id, as, text);
     },
     kept: ({ id, as }) => started().kept(id, as),
-    submit: ({ id, as, on, event, body, shown }, { use }) =>
+    submit: ({ id, as, on, event, body, ...pressed }, { use }, { windowId: window }) =>
       started().keeping(id, as, body, () =>
-        use(tabs).sending(id, as, () => started().submit(id, on, event, body, shown)),
+        use(tabs).sending(id, as, () =>
+          started().submit(id, on, event, body, { ...pressed, window }),
+        ),
       ),
     check: ({ id }) => started().check(id),
+    unsaid: () => started().unsaid(),
+    openAgain: ({ pull: { owner, repo, number }, as }, { use }) =>
+      openAgain(use(tabs), { login: as, pull: new PullRef(owner, repo, number) }),
   },
   start({ use, publish, database }) {
     const service = use(tabs);
@@ -99,6 +105,13 @@ export default defineFeature(contract, {
         };
       },
       publish: (submission) => publish('submitted', submission),
+      listening(window) {
+        if (window === undefined) return BrowserWindow.getAllWindows().length > 0;
+        const open = BrowserWindow.fromId(window);
+        return open !== null && !open.webContents.isCrashed();
+      },
+      refused: () => publish('refused', {}),
+      front: () => service.list().active,
       log,
     });
     submitter = made;

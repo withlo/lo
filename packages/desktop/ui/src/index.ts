@@ -100,7 +100,7 @@ export { FactPerson, Facts, type FactItem } from './Facts.tsx';
 export { LayerList, type LayerListProps, type LayerRow } from './LayerList.tsx';
 export { TypeToConfirm, typedMatches, type TypeToConfirmProps } from './TypeToConfirm.tsx';
 export { Skeleton, Spinner, type SpinnerProps } from './Spinner.tsx';
-export { StatePill, type PullRequestState } from './StatePill.tsx';
+export { STATE_ICONS, StatePill, type PullRequestState } from './StatePill.tsx';
 export {
   StatusActions,
   StatusBall,
@@ -313,6 +313,7 @@ export { ThreadCount, type ThreadCountProps } from './ThreadCount.tsx';
 export { CLOSE_NOTE, Note, type NoteProps } from './Note.tsx';
 export {
   CLOSE_THREAD,
+  type CommentGoing,
   SentPost,
   type SentPostProps,
   Thread,
@@ -430,7 +431,7 @@ export {
   type ReferencesHeadProps,
   type ReferencesListProps,
 } from './References.tsx';
-export { showFormat, showProse } from './controls.ts';
+export { showFormat, showProse, withoutBidi } from './controls.ts';
 export { hoverLinks, type HoverLink } from './hoverDocs.ts';
 export { ShownText } from './ShownText.tsx';
 export { Ticks } from './Ticks.tsx';

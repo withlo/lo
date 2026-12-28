@@ -42,8 +42,15 @@ export const shownTimelines = tabState<TimelineView | undefined>(() => undefined
 export const unseen = tabState<ReadonlySet<string>>(() => new Set());
 /** The replies that have come to the threads under each view's reviews and haven't been on screen. */
 export const unseenReplies = tabState<Replies>(() => new Map());
-/** The threads under each view's reviews, as last read. */
-const threadsRead = tabState<ReviewThreads['lines'] | undefined>(() => undefined);
+/** The threads under each view's reviews, as its timeline draws them: taken while it's on screen. */
+export const shownThreads = tabState<ReviewThreads>(() => ({
+  status: 'reading',
+  lines: new Map(),
+  replies: new Map(),
+  ordered: false,
+}));
+/** Whether each view's threads are being read again, as the reader asked. */
+export const readingAgain = tabState<boolean>(() => false);
 /** The reader's own writes whose change each view's timeline shows at once, as it comes. */
 const claims = tabState<readonly Claim[]>(() => []);
 export const sidebars = tabState<Sidebar | undefined>(() => undefined);
@@ -205,10 +212,12 @@ function firstPosts({ description, items }: Timeline): { post: PostRef; markdown
 
 /**
  * View `id`'s timeline is on screen, `place`, until the returned function. What comes while it isn't
- * goes on screen at once, and so does what's held, as it goes.
+ * goes on screen at once, and so does what's held, as it goes. The threads that show under a review of
+ * many are chosen again as it comes, but for the one the keyboard is on, which stays.
  */
 export function look(id: string, place: OnScreen): () => void {
   looked.set(id, place);
+  chooseFronts(id);
   return () => {
     if (looked.get(id) !== place) return;
     looked.delete(id);
@@ -216,13 +225,49 @@ export function look(id: string, place: OnScreen): () => void {
   };
 }
 
-/** Takes view `id`'s `threads` as read: the replies that came to them since are new. */
-export function takeReviewThreads(id: string, { status, lines }: ReviewThreads): void {
-  if (status === 'reading' || status === 'failed') return;
-  const [before, view, waiting] = [threadsRead.get(id), timelines.get(id), unseenReplies.get(id)];
-  threadsRead.set(id, lines);
-  if (!before || before === lines || !view) return;
-  const came = repliesCame(rowsIn(view), before, lines, waiting, loginOf(id));
+/**
+ * Has the threads that show under each of view `id`'s reviews of many chosen again, but for the one
+ * the keyboard is on, which stays.
+ */
+function chooseFronts(id: string): void {
+  const [front, on] = [fronts.get(id), focusedRows.get(id)];
+  if (front.size === 0) return;
+  const kept = [...front].map(([review, threads]): [string, string[]] => [
+    review,
+    threads.filter((thread) => on?.endsWith(`/${thread}`)),
+  ]);
+  fronts.set(id, new Map(kept));
+}
+
+/** Whether `threads` were read, in whole or in part. */
+function areRead({ status }: ReviewThreads): boolean {
+  return status === 'ready' || status === 'partly';
+}
+
+/** Which lines `threads` make under each review, to compare: not what they say. */
+function linesOf({ status, lines }: ReviewThreads): string {
+  const own = [...lines].map(([id, each]) => [
+    id,
+    ...each.flatMap((line) => [line.thread, line.own]),
+  ]);
+  return JSON.stringify([status, own]);
+}
+
+/**
+ * Puts `threads`, those under the reviews of view `id`'s timeline, on screen, where what the reader
+ * looks at stays as lines come or go. Those that show under a review of many are chosen again once
+ * the files' order is known. The replies that came to them since they were last taken are new.
+ */
+export function takeReviewThreads(id: string, threads: ReviewThreads): void {
+  const before = shownThreads.get(id);
+  if (before === threads) return;
+  const inOrder = threads.ordered && !before.ordered;
+  if (inOrder || linesOf(before) !== linesOf(threads)) looked.get(id)?.take();
+  if (inOrder) chooseFronts(id);
+  shownThreads.set(id, threads);
+  const [view, waiting] = [timelines.get(id), unseenReplies.get(id)];
+  if (!areRead(before) || !areRead(threads) || !view) return;
+  const came = repliesCame(rowsIn(view), before, threads, waiting, loginOf(id));
   if (came.size + waiting.size === 0) return;
   unseenReplies.set(id, came);
   lookAgain(id);

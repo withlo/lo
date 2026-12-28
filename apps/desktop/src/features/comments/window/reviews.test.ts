@@ -89,8 +89,32 @@ it('has a line for each thread, in the files’ order, with what came of it', ()
     outdated: false,
   });
   expect(lines.get('R1')?.[0]).toMatchObject({ replies: 0, last: undefined, resolved: true });
-  // A review that only replied has a line for the thread, with what it said there.
+  // A review that only replied has a line for the thread, with what it said there, and what came
+  // after that.
   expect(lines.get('R2')).toMatchObject([
-    { thread: 'high', words: 'Words of reply', url: expect.stringContaining('discussion_reply') },
+    {
+      thread: 'high',
+      words: 'Words of reply',
+      url: expect.stringContaining('discussion_reply'),
+      replies: 1,
+      last: 'rozed-bot',
+    },
+  ]);
+  expect(lines.get('R3')).toMatchObject([{ thread: 'high', replies: 0, last: undefined }]);
+});
+
+it('counts what came once someone else answered, not what its author went on to say', () => {
+  const own = [comment('first'), comment('second')];
+  const answered = [comment('answer', { author: 'ravi-k', review: 'R2' }), comment('third')];
+  const lines = reviewLines(
+    [
+      thread('alone', { comments: own }),
+      thread('answered', { line: 6, comments: [...own, ...answered] }),
+    ],
+    OPTIONS,
+  );
+  expect(lines.get('R1')).toMatchObject([
+    { thread: 'alone', own: 2, replies: 0, last: undefined },
+    { thread: 'answered', own: 3, replies: 2, last: 'mira-chen' },
   ]);
 });

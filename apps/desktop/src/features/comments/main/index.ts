@@ -33,11 +33,10 @@ import { provides } from '../../../main/services.ts';
 import { github } from '../../accounts/service.ts';
 import { comparisons } from '../../revisions/service.ts';
 import { clearing, settings } from '../../settings/service.ts';
-import { tabs } from '../../tab/service.ts';
+import { openAgain, tabs } from '../../tab/service.ts';
 import { contract } from '../contract.ts';
 import { bodies, drafts, type KeptBodies, reviews } from '../service.ts';
 import { threads as threadsSetting, vim } from '../settings.ts';
-import { openAgain } from './again.ts';
 import { type BodiesSources, keptBodies, readBodies } from './bodies.ts';
 import { CommentableReads } from './commentable.ts';
 import { DraftStore } from './drafts.ts';
@@ -127,8 +126,8 @@ export default defineFeature(contract, {
       ...(reads?.current(id) ?? { threads: undefined, review: undefined }),
       drafts: writer?.draftsOf(id),
     }),
-    reread({ id }) {
-      reads?.reread(id);
+    async reread({ id }) {
+      await reads?.reread(id);
     },
     draft({ id, as, place, text, home, on }) {
       started(writer).save(id, as, place, text, home, on);
@@ -139,14 +138,16 @@ export default defineFeature(contract, {
     openAgain: ({ id, as }, { use }) => openAgain(use(tabs), started(writer).wrote(id, as)),
     commentable: ({ id, on, path, previous }) => started(commentable).read(id, on, path, previous),
     numbered: ({ id, place, on }) => started(writer).numbered(id, place, on),
-    send: ({ id, as, place, text, how, moves, on }, { use }) =>
+    send: ({ id, as, place, text, how, moves: heard, on, send }, { use }) =>
       started(writer).keeping(
         id,
         as,
         place,
         text,
         () =>
-          use(tabs).sending(id, as, () => started(writer).send(id, place, text, how, moves, on)),
+          use(tabs).sending(id, as, () =>
+            started(writer).send(id, place, text, how, { heard, on, send }),
+          ),
         on,
       ),
     check({ id, place }) {
@@ -199,6 +200,7 @@ export default defineFeature(contract, {
       publish: (view) => publish('drafts', view),
       publishActs: (view) => publish('acts', view),
       publishJoined: (view) => publish('joined', view),
+      found: (login, pull) => reads?.renamed(login, pull),
       landing,
       takeStart: (id) => service.takeStart(id),
       log: (line) => log(`writing: ${line}`),
@@ -233,6 +235,10 @@ export default defineFeature(contract, {
       },
       publishThreads: (view) => publish('threads', view),
       publishReview: (view) => publish('review', view),
+      sends: {
+        named: (login, pull, rows) => writing.named(login, pull, rows),
+        taken: () => writing.taken(),
+      },
       log: (line) => log(`threads: ${line}`),
     });
     reads = threads;

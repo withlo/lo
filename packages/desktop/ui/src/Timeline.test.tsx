@@ -352,17 +352,33 @@ describe('Timeline', () => {
         <TimelineReview {...review} unread={{ count: 3, onRetry }} />
         <TimelineReview {...review} unread={{ count: 1, onRetry }} />
         <TimelineUnread count={2} onRetry={onRetry} />
-        <TimelineUnread count={1} onRetry={onRetry} />
+        <TimelineUnread count={1} trying onRetry={onRetry} />
       </Timeline>,
     );
     expect(row(host, 0).textContent).toContain('Can’t show its 3 comments');
     expect(row(host, 1).textContent).toContain('Can’t show its comment');
     // Some of them only, after those that can be.
     expect(row(host, 2).textContent).toContain('Can’t show 2 more comments');
-    expect(row(host, 3).textContent).toContain('Can’t show 1 more comment');
+    // It says so in the button's place while they're read again.
+    expect(row(host, 3).textContent).toContain('Can’t show 1 more commentTrying…');
     click(button(row(host, 0), 'Try again'));
     click(button(row(host, 2), 'Try again'));
     expect(onRetry).toHaveBeenCalledTimes(2);
+  });
+
+  it('says how many comments a review left while their threads have no lines yet', () => {
+    const onShowInDiff = vi.fn<() => void>();
+    const review = { author: 'ravi-k', when: 'just now', at: AT, verdict: 'commented' } as const;
+    const host = render(
+      <Timeline links={LINKS}>
+        <TimelineReview {...review} comments={{ count: 2, onShowInDiff }} />
+        <TimelineReview {...review} comments={{ count: 1, onShowInDiff }} />
+      </Timeline>,
+    );
+    expect(row(host, 0).textContent).toContain('2 comments');
+    expect(row(host, 1).textContent).toContain('1 comment');
+    click(button(row(host, 0), 'Show in diff'));
+    expect(onShowInDiff).toHaveBeenCalledOnce();
   });
 
   it('draws consecutive commits as one push with their revision, and a lone one in the singular', () => {

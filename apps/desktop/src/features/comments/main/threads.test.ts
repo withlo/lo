@@ -15,7 +15,13 @@ import { expect, test } from 'vitest';
 
 import type { PullTabInfo } from '../../tab/service.ts';
 import type { Compared, ReviewView, ThreadsView } from '../contract.ts';
-import { reviewRow, ThreadReads, type ThreadsPoller, threadRows } from './threads.ts';
+import {
+  reviewRow,
+  ThreadReads,
+  type ThreadReadsOptions,
+  type ThreadsPoller,
+  threadRows,
+} from './threads.ts';
 
 const HEAD = 'a'.repeat(40);
 const PULL = new PullRef('rozed-dev', 'e2e', 94);
@@ -121,6 +127,10 @@ function fakePoller(threads: ReviewThreadList | Error, review: PendingReviewRead
       asked.push(`review ${pull.key}`);
       return Promise.resolve({ value: held.review, fetchedAt: 0 });
     },
+    readAfresh(pull, kind) {
+      asked.push(`afresh ${kind.name} ${pull.key}`);
+      return { read: 1, generation: 1 };
+    },
     onEvent(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -150,6 +160,7 @@ function reads(
     view?: () => PullTabInfo | undefined;
     onScreen?: () => string | undefined;
     compared?: () => Compared | null;
+    sends?: ThreadReadsOptions['sends'];
   } = {},
 ) {
   const threads: ThreadsView[] = [];
@@ -162,6 +173,7 @@ function reads(
     compared: options.compared ?? (() => null),
     publishThreads: (view) => threads.push(view),
     publishReview: (view) => reviews.push(view),
+    ...(options.sends ? { sends: options.sends } : {}),
     log: (line) => logged.push(line),
   });
   return { reading, threads, reviews, logged };
@@ -238,20 +250,110 @@ test('follows the poller’s reads of the pull request, and says when the first 
   expect(second.reviews.at(-1)).toEqual({ id: 't1', review: { kind: 'unknown' } });
   expect(second.logged).toEqual([`${PULL.toString()}: GitHub refused it`]);
 
-  // Asked again, after the read failed, it reads again from the start; a read that worked isn't.
+  // Asked again, after the read failed, it reads again from the start; one that gave all isn't.
   failing.held.threads = list('T2');
   failing.asked.length = 0;
-  second.reading.reread('t1');
+  void second.reading.reread('t1');
   expect(second.threads.at(-1)?.status).toBe('loading');
   await settled();
   expect(second.threads.at(-1)).toMatchObject({ status: 'ready', problem: null });
   expect(second.threads.at(-1)?.threads.map((row) => row.id)).toEqual(['T2']);
   expect(failing.asked).toEqual([`threads ${PULL.key}`, `review ${PULL.key}`]);
-  second.reading.reread('t1');
+  void second.reading.reread('t1');
   await settled();
   expect(failing.asked).toHaveLength(2);
   second.reading.stop();
   expect(failing.listeners.size).toBe(0);
+});
+
+test('asked again after GitHub left some comments out, it reads them again, keeping what it has', async () => {
+  const github = fakePoller({ ...list('T1'), missing: 1 }, { kind: 'read', review: undefined });
+  const { reading, threads } = reads(github.poller);
+  reading.follow('t1');
+  await settled();
+  expect(threads.at(-1)).toMatchObject({ status: 'ready', missing: 1 });
+  const sent = threads.length;
+  github.asked.length = 0;
+  let isRead = false;
+  const again = () => {
+    isRead = false;
+    void reading.reread('t1').then(() => (isRead = true));
+  };
+
+  again();
+  await settled();
+  expect(github.asked).toEqual([`afresh ${REVIEW_THREADS.name} ${PULL.key}`]);
+  expect(threads).toHaveLength(sent);
+  expect(isRead).toBe(false);
+  // It says once GitHub answered, though that's the same.
+  github.send({ kind: 'confirmed', name: PENDING_REVIEW.name, pull: PULL });
+  await settled();
+  expect(isRead).toBe(false);
+  github.send({ kind: 'confirmed', name: REVIEW_THREADS.name, pull: PULL });
+  await settled();
+  expect(isRead).toBe(true);
+
+  // Or once nothing can be read, and at once while nothing can.
+  again();
+  await settled();
+  expect(isRead).toBe(false);
+  github.change({
+    offline: { since: 0, retryAt: 1, cause: { kind: 'offline' }, error: 'The network is down.' },
+  });
+  await settled();
+  expect(isRead).toBe(true);
+  again();
+  await settled();
+  expect(isRead).toBe(true);
+  expect(github.asked).toHaveLength(2);
+  reading.stop();
+  expect(github.listeners.size).toBe(0);
+});
+
+test('names the sends that made the comments it reads, and those your pending review counts', async () => {
+  const github = fakePoller(list('T1', 'T2'), { kind: 'read', review: undefined });
+  /** The send that made each comment, by its ID. */
+  const made = new Map<string, string>();
+  const { reading, threads, reviews } = reads(github.poller, {
+    sends: {
+      named: (login, pull, rows) =>
+        rows.map((row) => ({
+          ...row,
+          comments: row.comments.map((comment) => {
+            const sent = made.get(`${login} ${pull.key} ${comment.id}`);
+            return sent === undefined ? comment : { ...comment, sent };
+          }),
+        })),
+      taken: () => [...made.values()],
+    },
+  });
+  const sent = () =>
+    threads.at(-1)?.threads.map(({ comments }) => comments.map((each) => each.sent));
+  reading.follow('t1');
+  await settled();
+  expect(sent()).toEqual([[undefined], [undefined]]);
+  expect(reviews.at(-1)).toEqual({ id: 't1', review: { kind: 'none' } });
+  // One found among threads read before it was known: they're sent again, with nothing read.
+  made.set(`rozed-bot ${PULL.key} T2-c`, 'one');
+  const { length } = github.asked;
+  reading.renamed('elle-kzn', PULL);
+  expect(sent()).toEqual([[undefined], [undefined]]);
+  reading.renamed('rozed-bot', PULL);
+  expect(sent()).toEqual([[undefined], ['one']]);
+  // So is your pending review, which says what it counts by then.
+  expect(reviews.at(-1)).toEqual({ id: 't1', review: { kind: 'none' }, sent: ['one'] });
+  expect(github.asked).toHaveLength(length);
+  // Told with nothing new to say, neither is.
+  const told = [threads.length, reviews.length];
+  reading.renamed('rozed-bot', PULL);
+  expect([threads.length, reviews.length]).toEqual(told);
+  // Your pending review, read since, counts it.
+  github.held.review = {
+    kind: 'read',
+    review: { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount: 1 } },
+  };
+  github.send({ kind: 'read', name: PENDING_REVIEW.name, pull: PULL });
+  expect(reviews.at(-1)).toMatchObject({ review: { kind: 'pending', id: 'PRR_1' }, sent: ['one'] });
 });
 
 test('a view acting as nobody, or showing a run of layers, reads none', async () => {

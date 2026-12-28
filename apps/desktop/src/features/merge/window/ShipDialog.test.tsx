@@ -97,6 +97,7 @@ const bridge = installBridge({
   'merge.sent': () => [],
   'revisions.list': () => REVISIONS,
   'revisions.compare': () => undefined,
+  'tab.openExternal': () => undefined,
 });
 
 beforeAll(async () => {
@@ -197,6 +198,7 @@ function readAt(head: string): MergeState {
     stall: null,
     off: null,
     place: { kind: 'alone' },
+    commits: 'read',
     offers: NO_OFFERS,
   };
 }
@@ -320,6 +322,24 @@ function toastsOf(number: number): string[] {
   return notices()
     .map((note) => note.title)
     .filter((said) => said.includes(`#${number}`));
+}
+
+/** The run of `plan` stops: your pending review holds a comment Lo can't read. */
+function leftUnread(plan: ShipPlan): void {
+  const refusal: Refusal = {
+    kind: 'pendingUnread',
+    text: 'Unread.',
+    rules: [],
+    until: null,
+    newer: null,
+  };
+  const phase: ShipView['phase'] = { kind: 'stopped', at: 'approve', refusal, stop: null };
+  act(() => heardShip(viewOf(plan, phase, false)));
+}
+
+/** The pages opened in the browser. */
+function opened(): unknown[] {
+  return bridge.calls.filter(([channel]) => channel === 'tab.openExternal');
 }
 
 it('keeps one title over its two steps, checks while it plans and as it confirms, and confirms only a press made once the plan shows', async () => {
@@ -530,6 +550,35 @@ it('a stop after approving says it couldn’t merge it, and why, with the approv
   click('Merge panel');
   expect(shipping.getState().dialog).toBeUndefined();
   expect(panels.get(plan.id).open).toBe(true);
+});
+
+it('a pending review Lo can’t read all of is submitted on GitHub: the dialog opens it there, or the merge panel, once the dialog was left', async () => {
+  const there = ['tab.openExternal', { url: 'https://github.com/rozed-dev/e2e/pull/138' }];
+  const plan = planOf();
+  draw(<ShipDialog />);
+  act(() => shipping.setState({ dialog: { kind: 'running', plan } }));
+  leftUnread(plan);
+  await until(() => dialog() !== null);
+  expect(problem()).toEqual({ title: 'Couldn’t approve #138', reason: 'Unread.' });
+  expect(buttons()).toEqual(['Close', 'Submit it on GitHub']);
+  click('Submit it on GitHub');
+  expect(shipping.getState().dialog).toBeUndefined();
+  expect(opened()).toEqual([there]);
+
+  const left = planOf();
+  act(() =>
+    shipping.setState({ dialog: { kind: 'confirm', plan: left, note: undefined, sending: false } }),
+  );
+  await until(() => buttons().includes('Approve and ship'));
+  await later();
+  send();
+  await until(() => shipping.getState().dialog?.kind === 'running');
+  act(() => leaveShipping('t1'));
+  leftUnread(left);
+  const { trouble } = panels.get('t1');
+  expect(trouble).toMatchObject({ reason: 'Unread.', action: { label: 'Submit it on GitHub' } });
+  trouble?.action?.onClick();
+  expect(opened()).toEqual([there, there]);
 });
 
 it('a stop where Lo can’t tell whether GitHub took the approval says it isn’t confirmed, not that it failed, and Check again only plans it afresh', async () => {

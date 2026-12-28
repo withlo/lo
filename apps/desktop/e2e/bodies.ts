@@ -4,8 +4,9 @@
 // window's size and how fast it draws, so a read can't be matched to a recorded one as it was
 // asked. Each post is answered as it was recorded, and one that wasn't as GitHub answers an ID it
 // has no post for. A test can hold a request at it, as an upload is held until the test lets it go,
-// or cut the connection of a write once it has passed the request on, as a proxy that drops it
-// before the answer would, or take a while over a read. It says which GraphQL operations came.
+// or a write GitHub has yet to get or to answer, or cut the connection of a write once it has passed
+// the request on, as a proxy that drops it before the answer would, or take a while over a read. It
+// says which GraphQL operations came.
 
 import { createServer, type ServerResponse } from 'node:http';
 import { buffer } from 'node:stream/consumers';
@@ -42,8 +43,8 @@ function recordedBodies(cassette: string): {
   return { data, posts };
 }
 
-function json(outgoing: ServerResponse, body: Json): void {
-  outgoing.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+function json(outgoing: ServerResponse, body: Json, headers: Record<string, string>): void {
+  outgoing.writeHead(200, { 'content-type': 'application/json; charset=utf-8', ...headers });
   outgoing.end(JSON.stringify(body));
 }
 
@@ -66,6 +67,15 @@ export interface BodiesOptions {
   readonly slow?: string | undefined;
   /** Posts' HTML, by their IDs, in place of what the cassette recorded of them. */
   readonly drawn?: Readonly<Record<string, string>> | undefined;
+  /** The GraphQL operation that comes and goes no further until the test says. */
+  readonly held?: { readonly operation: string; readonly until: Promise<void> } | undefined;
+  /** The GraphQL operation passed on at once, whose answer comes only when the test says. */
+  readonly unanswered?: { readonly operation: string; readonly until: Promise<void> } | undefined;
+  /**
+   * When it is by GitHub's clock as the server starts, for a test of when what was recorded was
+   * made: by this computer's unless asked.
+   */
+  readonly clock?: string | undefined;
   /** The port it's on, for one that comes back where another was: a free one unless asked. */
   readonly port?: number | undefined;
 }
@@ -88,11 +98,19 @@ export async function serveBodies(
     posts.set(id, { ...post, bodyHTML });
   }
   const operations: string[] = [];
+  const started = Date.now();
+  const { clock, unanswered } = options;
+  /** The time of an answer sent now, where the clock is another than this computer's. */
+  const dated = (): Record<string, string> =>
+    clock === undefined
+      ? {}
+      : { date: new Date(Date.parse(clock) + Date.now() - started).toUTCString() };
   const front = createServer((incoming, outgoing) => {
     void (async () => {
       const body = await buffer(incoming);
       await hold(incoming.url ?? '/');
       let cut = false;
+      let waits: Promise<void> | undefined;
       if (incoming.url?.endsWith('/graphql')) {
         const asked = objectOf(parseJson(body.toString('utf8')));
         const name = asked?.['operationName'];
@@ -100,12 +118,13 @@ export async function serveBodies(
         cut = name !== undefined && name === options.cut;
         if (name !== undefined && name === options.slow)
           await new Promise((go) => setTimeout(go, 1_000));
+        if (name !== undefined && name === options.held?.operation) await options.held.until;
+        if (name !== undefined && name === unanswered?.operation) waits = unanswered.until;
         if (asked?.['operationName'] === 'RenderedBodies') {
           const ids = objectOf(asked['variables'])?.['ids'];
           const strings = Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : [];
-          return json(outgoing, {
-            data: { ...data, nodes: strings.map((id) => posts.get(id) ?? null) },
-          });
+          const nodes = strings.map((id) => posts.get(id) ?? null);
+          return json(outgoing, { data: { ...data, nodes } }, dated());
         }
       }
       const headers = new Headers();
@@ -130,8 +149,10 @@ export async function serveBodies(
           out[name] = value;
         }
       });
-      outgoing.writeHead(response.status, out);
-      outgoing.end(Buffer.from(await response.arrayBuffer()));
+      const answer = Buffer.from(await response.arrayBuffer());
+      await waits;
+      outgoing.writeHead(response.status, { ...out, ...dated() });
+      outgoing.end(answer);
       return undefined;
     })().catch(() => {
       // The test has ended, and the replay server with it: the request goes unanswered.

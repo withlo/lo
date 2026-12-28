@@ -23,7 +23,6 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
-import type { ShownComments } from '../../review/contract.ts';
 import type { Approved, SummaryKept } from '../../review/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import type { MergePlan, ShipPlan, ShipView, Together } from '../contract.ts';
@@ -191,7 +190,7 @@ function setup(options: Setup = {}) {
   let closed = false;
   let converting: number[] = [];
   const turns = new MergeTurns();
-  const approvals: [string, string, ShownComments][] = [];
+  const approvals: [string, string, number][] = [];
   const sent: MergePlan[] = [];
   const kept: Shipped[] = [];
   const heardKept: AutoAnswer[] = [];
@@ -256,8 +255,8 @@ function setup(options: Setup = {}) {
       },
     },
     summary: () => options.summary ?? 'none',
-    approve(id, head, shown, heard) {
-      approvals.push([id, head, shown]);
+    approve(id, head, said, heard) {
+      approvals.push([id, head, said]);
       return options.approve?.(id, head, heard) ?? Promise.resolve({ kind: 'approved' });
     },
     keep(shipped) {
@@ -576,7 +575,7 @@ describe('running', () => {
       approved: true,
       phase: { kind: 'sending', step: { kind: 'merge', method: 'SQUASH' } },
     });
-    expect(approvals).toEqual([[ID, HEAD, { count: 0, ids: [] }]]);
+    expect(approvals).toEqual([[ID, HEAD, 0]]);
     expect(sent).toEqual([
       expect.objectContaining({ kind: 'merge', method: 'SQUASH', head: HEAD, number: 138 }),
     ]);
@@ -599,7 +598,7 @@ describe('running', () => {
     expect(approval).toEqual({ kind: 'submitPending', comments: 2 });
     await shipping.confirm(key);
     await settled();
-    expect(approvals).toEqual([[ID, HEAD, { count: 2, ids: [] }]]);
+    expect(approvals).toEqual([[ID, HEAD, 2]]);
   });
 
   it('keeps its account from being switched until it’s over, done or stopped', async () => {
@@ -627,16 +626,20 @@ describe('running', () => {
     expect(sent).toEqual([]);
   });
 
-  it('stops before approving when the approval is refused', async () => {
-    const { shipping, plan, settled, sent } = setup({
-      approve: () => Promise.resolve({ kind: 'refused', why: 'No.' }),
-    });
-    await shipping.confirm((await plan()).key);
-    await expect(settled()).resolves.toMatchObject({
-      approved: false,
-      phase: { kind: 'stopped', at: 'approve' },
-    });
-    expect(sent).toEqual([]);
+  it('stops before approving when the approval is refused, and says so where only GitHub can take it', async () => {
+    const no: Approved = { kind: 'refused', why: 'No.' };
+    for (const [answer, kind] of [
+      [no, 'notApproved'],
+      [{ ...no, onGithub: true }, 'pendingUnread'],
+    ] as const) {
+      const { shipping, plan, settled, sent } = setup({ approve: () => Promise.resolve(answer) });
+      await shipping.confirm((await plan()).key);
+      await expect(settled()).resolves.toMatchObject({
+        approved: false,
+        phase: { kind: 'stopped', at: 'approve', refusal: { kind, text: 'No.' } },
+      });
+      expect(sent).toEqual([]);
+    }
   });
 
   it('when Lo can’t tell whether GitHub took the approval, reads the pull request to settle it', async () => {

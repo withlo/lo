@@ -10,8 +10,10 @@ import {
   checkToken,
   GITHUB_URLS,
   GithubClient,
+  limitHolding,
   Poller,
   readPullFiles,
+  readPullRequestStates,
   refreshGrant,
   Sends,
   SharedPullFiles,
@@ -28,13 +30,12 @@ import {
   type PullFiles,
   type PullRef,
   type ReadFiles,
-  type RecentPull,
   type Remembered,
   type RepoAccount,
   type RepoRef,
   type Secrets,
 } from '@lo/github';
-import { lookUpMerged } from '@lo/stacks';
+import { readNeighbours } from '@lo/stacks';
 
 import type { Database } from '../../../main/database.ts';
 import {
@@ -42,6 +43,7 @@ import {
   type AccountState,
   type GithubAccess,
   type GithubEvent,
+  type OpenedPull,
 } from '../service.ts';
 import { AnswerCache } from './cache.ts';
 import { NoKeychain } from './grants.ts';
@@ -74,6 +76,9 @@ export interface GithubOptions {
   answerStartMs?: number | undefined;
 }
 
+/** How long Lo goes by what it last read of how a recent pull request stands, in milliseconds. */
+const STANDS_FOR = 2 * 60_000;
+
 /** The {@link GithubAccess} the accounts feature provides, with what only the feature itself does. */
 export class Github implements GithubAccess {
   readonly urls: GitHubUrls;
@@ -98,6 +103,10 @@ export class Github implements GithubAccess {
   readonly #needsKeyring = new Set<string>();
   readonly #listeners = new Set<(event: GithubEvent) => void>();
   readonly #observers = new Set<() => void>();
+  /** Who hears of the recent pull requests changing. */
+  readonly #recentObservers = new Set<() => void>();
+  /** The read under way of how the recent pull requests stand, while one is. */
+  #refreshing: Promise<void> | undefined;
   readonly #unsubscribe: (() => void)[] = [];
   #presence: Presence = 'front';
   #stopped = false;
@@ -106,7 +115,9 @@ export class Github implements GithubAccess {
     const { database, fetch, log } = options;
     this.urls = options.urls ?? GITHUB_URLS;
     // What a poller read is GitHub's at this address, and only this build reads it back.
-    this.#cache = new AnswerCache(database, stampOf(options.build, this.urls.api));
+    this.#cache = new AnswerCache(database, stampOf(options.build, this.urls.api), () => {
+      for (const listener of this.#recentObservers) listener();
+    });
     this.#fetch = fetch;
     this.#log = log;
     this.#poll = options.poll;
@@ -198,8 +209,42 @@ export class Github implements GithubAccess {
     return this.#anonymousFiles.read(pull, head, limits, asker);
   }
 
-  recent(limit?: number): RecentPull[] {
+  recent(limit?: number): OpenedPull[] {
     return this.#cache.recent(limit);
+  }
+
+  refreshRecent(): Promise<void> {
+    // One asked for while another is still out is that one.
+    this.#refreshing ??= this.#readStands().finally(() => {
+      this.#refreshing = undefined;
+    });
+    return this.#refreshing;
+  }
+
+  /** Reads how the recent pull requests stand now, each account's in its poller's queue. */
+  async #readStands(): Promise<void> {
+    const at = Date.now();
+    await Promise.all(
+      [...this.#cache.unsureRecent(at - STANDS_FOR)].map(async ([login, ids]) => {
+        try {
+          const poller = await this.poller(login);
+          const standings = await poller.readOnce(
+            async (client) =>
+              limitHolding(client) ? undefined : readPullRequestStates(client, ids),
+            undefined,
+            'background',
+          );
+          if (standings) this.#cache.restateRecent(ids, standings, at);
+        } catch (error) {
+          this.#log(`reading how ${login}’s recent pull requests stand: ${String(error)}`);
+        }
+      }),
+    );
+  }
+
+  onRecent(listener: () => void): () => void {
+    this.#recentObservers.add(listener);
+    return () => this.#recentObservers.delete(listener);
   }
 
   forgetRecent(pull: PullRef): void {
@@ -363,8 +408,8 @@ export class Github implements GithubAccess {
         login,
         cache: this.#cache,
         config: this.#poll,
-        // So a repository's list carries the merged pull requests its stacks link through.
-        lookUpMerged,
+        // The pull requests around those Lo shows, which their stacks are found among.
+        readNeighbours,
         guard: this.sends,
         seen: (seenBy, pull, heads, at) => {
           // A poll that ends after its account was removed sees nothing anyone keeps.
@@ -373,6 +418,15 @@ export class Github implements GithubAccess {
           return Promise.resolve();
         },
         log: (message) => this.#log(`polling as ${login}: ${message}`),
+      });
+      // How it stands goes with it among the recent ones, for its row there.
+      poller.onEvent((event) => {
+        if (event.kind !== 'details') return;
+        try {
+          this.#cache.describeRecent(login, event.pull, event.details, Date.now());
+        } catch (error) {
+          this.#log(`keeping how ${event.pull.toString()} stands: ${String(error)}`);
+        }
       });
       poller.setPresence(this.#presence);
       this.#pollers.set(login.toLowerCase(), poller);
