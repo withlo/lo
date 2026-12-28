@@ -554,17 +554,18 @@ for (const how of ['signed out', 'removed'] as const) {
  */
 async function tenMinutes(presence: Presence, tabs: number, onScreen = true) {
   const r = recorded();
+  const pull = at(r, 0);
+  const { headers } = pull.response;
+  const same = { request: pull.request, response: { status: 304, headers } };
   const t = await Polling.start('ten_minutes', r, {
     config: pollConfig({ jitter: 0 }),
     there: (what) => {
       const [, number, conditional] = /^GET \/pulls\/(\d+)( \(\w+\))?$/.exec(what) ?? [];
       if (number === undefined) return undefined;
-      const current = withBody(at(r, 0), (body) => {
+      if (conditional !== undefined) return same;
+      return withBody(pull, (body) => {
         object(body)['number'] = Number(number);
       });
-      if (conditional === undefined) return current;
-      const { headers } = current.response;
-      return { request: current.request, response: { status: 304, headers } };
     },
   });
   t.poller.setPresence(presence);
@@ -584,19 +585,31 @@ async function tenMinutes(presence: Presence, tabs: number, onScreen = true) {
   };
 }
 
-test('what ten minutes ask of GitHub while nothing changes, by where Lo is and how many tabs are open', async () => {
+test.each([
   // In front, a poll every 10 s, three glances between, and each other tab every 30 s.
-  expect(await tenMinutes('front', 1)).toEqual({ free: 240, checks: 60, details: 2, stacks: 5 });
-  expect(await tenMinutes('front', 10)).toEqual({ free: 420, checks: 60, details: 2, stacks: 5 });
+  ['in front with a tab', 'front', 1, { free: 240, checks: 60, details: 2, stacks: 5 }],
+  ['in front with ten tabs', 'front', 10, { free: 420, checks: 60, details: 2, stacks: 5 }],
   // Behind another window, a poll every 20 s and a glance between.
-  expect(await tenMinutes('shown', 1)).toEqual({ free: 60, checks: 30, details: 2, stacks: 5 });
-  expect(await tenMinutes('shown', 10)).toEqual({ free: 240, checks: 30, details: 2, stacks: 5 });
+  ['behind another window with a tab', 'shown', 1, { free: 60, checks: 30, details: 2, stacks: 5 }],
+  [
+    'behind another window with ten tabs',
+    'shown',
+    10,
+    { free: 240, checks: 30, details: 2, stacks: 5 },
+  ],
   // Off screen, everything every 5 minutes.
-  expect(await tenMinutes('away', 1)).toEqual({ free: 2, checks: 2, details: 0, stacks: 2 });
-  expect(await tenMinutes('away', 10)).toEqual({ free: 20, checks: 2, details: 0, stacks: 2 });
-  // An account with no tab on screen costs nothing.
-  const other = await tenMinutes('front', 10, false);
-  expect(other).toEqual({ free: 200, checks: 0, details: 0, stacks: 0 });
+  ['off screen with a tab', 'away', 1, { free: 2, checks: 2, details: 0, stacks: 2 }],
+  ['off screen with ten tabs', 'away', 10, { free: 20, checks: 2, details: 0, stacks: 2 }],
+] as const)(
+  'what ten minutes ask of GitHub while nothing changes, %s',
+  async (_, presence, tabs, asked) => {
+    expect(await tenMinutes(presence, tabs)).toEqual(asked);
+  },
+);
+
+test('what ten minutes ask of GitHub while nothing changes, with no tab of the account on screen', async () => {
+  const asked = await tenMinutes('front', 10, false);
+  expect(asked).toEqual({ free: 200, checks: 0, details: 0, stacks: 0 });
 });
 
 test('it’s glanced at less behind another window, never off screen, nor while its polls fail', async () => {
