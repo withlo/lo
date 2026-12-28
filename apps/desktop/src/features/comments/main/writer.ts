@@ -175,6 +175,8 @@ export interface WriterOptions {
   readonly now?: () => number;
   /** How long after sending a comment whose answer was lost Lo waits before it looks for it. */
   readonly settleAfter?: number;
+  /** How long after a write's answer was lost only a read made then says it didn't go. */
+  readonly catchesUp?: number | undefined;
   /** How long Lo waits for your pending review to be read again before it plans a write. */
   readonly readWait?: number;
   /** How long Lo waits to look again when it couldn't read the threads, as while offline. */
@@ -542,7 +544,11 @@ export class Writer {
    * keys, until each is settled.
    */
   readonly #maybeGone = new Map<string, { thread: string; comment: string }>();
-  /** When the answer to each write Lo looks for was lost, by its draft's key, or its act's. */
+  /**
+   * When the answer to each write Lo looks for was lost, by its draft's key, or its act's: by
+   * `performance.now()`, which nobody can set, and which may stand still while the computer sleeps, so
+   * Lo looks for longer.
+   */
   readonly #lostAt = new Map<string, number>();
   /** The comments in threads not answered for, by their drafts' keys, until each is settled. */
   readonly #unanswered = new Map<string, Unanswered>();
@@ -1365,14 +1371,25 @@ export class Writer {
     }
   }
 
-  /** Forgets every draft of `login`, and every change it pressed, as the account is removed. */
+  /**
+   * Forgets every draft of `login`, and every change it pressed, as the account is removed: signed in
+   * again, it writes where one was. One on its way holds its place until its answer has come, or was
+   * lost ({@link Writer.#lost}).
+   */
   forget(login: string): void {
     this.#options.drafts.forget(login);
     this.#keepsActs((pressed) => pressed.forget(login));
     const own = `${login.toLowerCase()}|`;
-    for (const keys of [this.#acts, this.#unsaidActs, this.#unread, this.#lostAt]) {
+    for (const keys of [this.#acts, this.#unsaidActs, this.#unread]) {
       for (const key of keys.keys()) if (key.startsWith(own)) keys.delete(key);
     }
+    for (const [key, stands] of this.#sending) {
+      if (!key.startsWith(own) || stands === 'waiting' || stands === 'sending') continue;
+      for (const kept of [this.#sending, this.#sends, this.#unanswered, this.#maybeGone]) {
+        kept.delete(key);
+      }
+    }
+    for (const key of this.#lostAt.keys()) if (key.startsWith(own)) this.#lostAt.delete(key);
     for (const id of this.#views) this.#publish(id);
   }
 
@@ -2218,6 +2235,8 @@ export class Writer {
    * late read of it, whatever that finds: one before then may show it as it goes. With `afresh`, as
    * for one sent before Lo started, only what Lo reads for it from now on settles it: what's kept of
    * the pull request may be from before such a delete.
+   *
+   * One whose draft has gone meanwhile, as with its account, is looked for no more.
    */
   #lost(
     target: Target,
@@ -2229,6 +2248,10 @@ export class Writer {
     afresh = false,
   ): void {
     const { login, pull } = target;
+    if (this.#options.drafts.get(login, pull, place)?.sent == null) {
+      this.#settled(target, key, null);
+      return;
+    }
     const at = sentAt ?? this.#now();
     this.#sending.set(key, 'checking');
     // One sent before Lo started has no name: the window draws it by one from here.
@@ -2346,6 +2369,8 @@ export class Writer {
    * and settles it, or says to look `again` in a while, as when the read left something out. GitHub may
    * have taken it until its answer was lost, so a read that starts sooner than {@link CATCHES_UP}
    * after that is `sure` only of what it shows, and Lo looks again after each such wait until one is.
+   * That's nearly always enough. But the system, or a proxy, goes on delivering what Lo wrote to a
+   * connection it has given up on: on a network that stalled just then, GitHub can take it later still.
    * For a write sent before Lo started that's when Lo started: nothing of the last one's was on its way
    * by then. When GitHub can't be read, as while offline, Lo looks again in a while too; when it refuses
    * the read, `unknown` settles it. `held`, if there's one, settles it sooner, where what the poller
@@ -2368,11 +2393,12 @@ export class Writer {
   ): void {
     const settleAfter = this.#options.settleAfter ?? SETTLE_AFTER;
     const retryAfter = this.#options.retryAfter ?? RETRY_AFTER;
-    const lostAt = this.#lostAt.get(key) ?? this.#now();
+    const catchesUp = this.#options.catchesUp ?? CATCHES_UP;
+    const lostAt = this.#lostAt.get(key) ?? performance.now();
     this.#lostAt.set(key, lostAt);
     const once = async (): Promise<void> => {
       if (!still()) return;
-      const unsureFor = lostAt + CATCHES_UP - this.#now();
+      const unsureFor = lostAt + catchesUp - performance.now();
       let again;
       try {
         again = await look(await this.#options.poller(login), unsureFor <= 0);
@@ -2398,7 +2424,8 @@ export class Writer {
       }, wait);
       this.#looking.add(timer);
     };
-    later(Math.max(0, at + settleAfter - this.#now()));
+    // No longer than that, though the clock was set back since.
+    later(Math.min(settleAfter, Math.max(0, at + settleAfter - this.#now())));
     if (!held) return;
     const follow = async (): Promise<void> => {
       const poller = await this.#options.poller(login);

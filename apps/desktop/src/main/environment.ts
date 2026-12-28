@@ -326,6 +326,17 @@ export function watchedEvery(options: { packaged: boolean; env: Environment }): 
 }
 
 /**
+ * How long after GitHub's answer to a comment was lost only a read made then says it didn't post, in
+ * milliseconds, from `LO_CATCHES_UP_MS` in a build run from source, in place of 30 s, so a test of one
+ * that went nowhere needn't wait that long; nothing to keep Lo's own. A packaged build ignores it.
+ */
+export function catchesUp(options: { packaged: boolean; env: Environment }): number | undefined {
+  const wait = options.env.LO_CATCHES_UP_MS;
+  if (options.packaged || wait === undefined) return undefined;
+  return milliseconds('LO_CATCHES_UP_MS', wait);
+}
+
+/**
  * How long a request to GitHub waits for its answer to begin before Lo gives up on it, in
  * milliseconds, from `LO_ANSWER_START_MS` in a build run from source, in place of 15 s, so a test
  * of a GitHub that never answers needn't wait that long; nothing to keep Lo's own. A packaged build

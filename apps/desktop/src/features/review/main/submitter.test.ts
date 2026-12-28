@@ -1435,6 +1435,65 @@ describe('a review pressed as Lo quits', () => {
     made.forget('Rozed-Bot');
     expect(pressed.list()).toEqual([]);
   });
+
+  test.each([
+    ['looked for', false],
+    ['still on its way', true],
+  ])(
+    'and %s as its account is removed, stands in nobody’s way once it’s signed in again',
+    async (_, onItsWay) => {
+      vi.useFakeTimers();
+      const kept = new Map<string, SummaryDraft>();
+      const removed = () => {
+        made.forget('Rozed-Bot');
+        kept.clear();
+      };
+      const { made, state, sent } = setup({ answers: [lost(), {}], kept, takes: 1_000 });
+      const approving = made.approve('t1', HEAD);
+      await vi.advanceTimersByTimeAsync(500);
+      if (onItsWay) {
+        removed();
+        // Until GitHub has answered it, or its answer is lost, no other goes.
+        await expect(made.submit('t1', HEAD, 'COMMENT', 'Again.')).resolves.toMatchObject({
+          refusal: { kind: 'busy' },
+        });
+      }
+      await vi.advanceTimersByTimeAsync(500);
+      if (!onItsWay) {
+        expect(state()).toBe('checking');
+        removed();
+      }
+      await expect(approving).resolves.toMatchObject({ kind: 'unknown' });
+      expect(made.unsure('rozed-bot', PULL)).toBe(false);
+      made.follow('t1');
+      expect(state()).toBeNull();
+      const again = made.submit('t1', HEAD, 'COMMENT', 'Again.');
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(again).resolves.toMatchObject({ kind: 'submitted' });
+      expect(sent).toHaveLength(2);
+    },
+  );
+
+  test.each([
+    ['forward', 3_600_000],
+    ['back', -3_600_000],
+  ])(
+    'and lost, isn’t said not to be submitted sooner or later for a clock set %s',
+    async (_, by) => {
+      vi.useFakeTimers();
+      const { made, state, readAt } = setup({ answers: [lost()], takes: 1_000 });
+      const sending = made.submit('t1', HEAD, 'COMMENT', 'Reads well.');
+      await vi.advanceTimersByTimeAsync(500);
+      vi.setSystemTime(Date.now() + by);
+      await vi.advanceTimersByTimeAsync(500);
+      await expect(sending).resolves.toEqual({ kind: 'lost' });
+      await vi.advanceTimersByTimeAsync(CATCHES_UP - 1);
+      expect(readAt.length).toBeGreaterThan(0);
+      expect(state()).toBe('checking');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(state()).toBe('notSubmitted');
+    },
+  );
 });
 
 test('a review is found by its pending review, or else by when it was submitted, its summary and verdict', () => {

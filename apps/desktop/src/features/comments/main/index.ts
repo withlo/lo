@@ -18,7 +18,7 @@ import { app, net, session } from 'electron';
 
 import { readImageAddress } from '../../../ipc/images.ts';
 import { readVideoAddress } from '../../../ipc/media.ts';
-import { githubSettings } from '../../../main/environment.ts';
+import { catchesUp, githubSettings } from '../../../main/environment.ts';
 import { defineFeature, type FeatureContext } from '../../../main/features.ts';
 import { netFetch } from '../../../main/fetch.ts';
 import { windowPartition } from '../../../main/policy.ts';
@@ -229,6 +229,7 @@ export default defineFeature(contract, {
       takeStart: (id) => service.takeStart(id),
       log: (line) => log(`writing: ${line}`),
       ahead: async (login) => (await use(github).client(login)).githubAhead(),
+      catchesUp: catchesUp({ packaged: app.isPackaged, env: process.env }),
     });
     writer = writing;
     uploads = new Uploads({

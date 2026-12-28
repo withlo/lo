@@ -275,10 +275,14 @@ describe('a write', () => {
   });
 
   it('whose handshake with GitHub is cut off was never sent, straight or through a proxy', async () => {
-    const cut = await listening(createNetServer((socket) => socket.resetAndDestroy()));
+    // Once the handshake has begun, at the one address it listens on: what's said of a second that never
+    // opened would stand in for it.
+    const cut = await listening(
+      createNetServer((socket) => socket.once('data', () => socket.resetAndDestroy())),
+    );
     const { port } = await httpProxy();
     const fail = async (proxy: string) => {
-      const error = await thrown(writes(proxy)(`https://localhost:${cut}/graphql`, comment()));
+      const error = await thrown(writes(proxy)(`https://127.0.0.1:${cut}/graphql`, comment()));
       // The system says what it says of one cut off on its way.
       return [classifyNetworkError(error), neverSent(error)];
     };

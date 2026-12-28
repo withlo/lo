@@ -501,7 +501,11 @@ export class Submitter {
   readonly #looks = new Map<string, { readonly readAt: number; readonly over: Promise<void> }>();
   /** What your reviews of the head said as one was sent, by account and pull request. */
   readonly #before = new Map<string, ReadonlySet<string>>();
-  /** When the answer to each review Lo looks for was lost, by account and pull request. */
+  /**
+   * When the answer to each review Lo looks for was lost, by account and pull request: by
+   * `performance.now()`, which nobody can set, and which may stand still while the computer sleeps, so
+   * Lo looks for longer.
+   */
   readonly #lostAt = new Map<string, number>();
   #stopped = false;
 
@@ -974,7 +978,8 @@ export class Submitter {
       case 'refused':
         return stoppedBy(outcome.refusal);
       case 'lost':
-        return target
+        // Nothing looks for it once its account was removed.
+        return target && this.unsure(target.login, target.pull)
           ? this.settled(target.login, target.pull)
           : { kind: 'unknown', why: NO_ANSWER };
       default:
@@ -985,7 +990,8 @@ export class Submitter {
 
   /**
    * How the review `login` sent to `pull`, whose answer was lost, settles as an approval, the next time
-   * it does: as a read of your reviews says, that Lo can't tell, or that it quits before it can.
+   * it does: as a read of your reviews says, that Lo can't tell, or that it quits, or the account is
+   * removed, before it can.
    */
   settled(login: string, pull: PullRef): Promise<Approved> {
     const key = keyOf({ login, pull });
@@ -1009,9 +1015,29 @@ export class Submitter {
     return this.#stopped ? QUITTING : { kind: 'github', message: describe(error) };
   }
 
-  /** Forgets what `login` pressed, as the account is removed. */
+  /**
+   * Forgets what `login` pressed, as the account is removed: signed in again, it reviews what it was
+   * reviewing. One on its way holds that until its answer has come, or was lost.
+   */
   forget(login: string): void {
     this.#options.pressed.forget(login);
+    const own = `${login.toLowerCase()}|`;
+    const [pressed, askers, refusals] = [this.#pressed, this.#askers, this.#refusals];
+    for (const [key, stands] of this.#submitting) {
+      if (!key.startsWith(own) || stands === 'sending') continue;
+      for (const kept of [
+        this.#submitting,
+        pressed,
+        askers,
+        refusals,
+        this.#before,
+        this.#lostAt,
+      ]) {
+        kept.delete(key);
+      }
+      this.#untold.delete(key);
+      this.#neverTold(key);
+    }
   }
 
   /**
@@ -1022,10 +1048,14 @@ export class Submitter {
     this.#stopped = true;
     for (const timer of this.#waits) clearTimeout(timer);
     this.#waits.clear();
-    for (const waiting of this.#settling.values()) {
-      for (const resolve of waiting) resolve({ kind: 'unknown', why: NO_ANSWER });
-    }
-    this.#settling.clear();
+    for (const key of this.#settling.keys()) this.#neverTold(key);
+  }
+
+  /** Whoever waits to hear how the approval at `key` settles hears that Lo can't tell. */
+  #neverTold(key: string): void {
+    const waiting = this.#settling.get(key) ?? [];
+    this.#settling.delete(key);
+    for (const resolve of waiting) resolve({ kind: 'unknown', why: NO_ANSWER });
   }
 
   /**
@@ -1221,12 +1251,17 @@ export class Submitter {
    * until its answer was lost, so only a read sent {@link CATCHES_UP} after that says it wasn't
    * submitted. For one sent before Lo started that's when Lo started: nothing of the last one's was
    * on its way by then. When the read can't be made, as while offline, it stays `checking` and Lo
-   * tries again in a while, {@link LOOKS} times in all, and then it's `unknown`.
+   * tries again in a while, {@link LOOKS} times in all, and then it's `unknown`. One whose summary has
+   * gone meanwhile, with its account, is looked for no more.
    */
   #lost(target: Target, sent: string, sentAt: number): void {
     const { login, pull } = target;
     const key = keyOf(target);
-    const lostAt = this.#lostAt.get(key) ?? this.#now();
+    if (this.#options.drafts.summary(login, pull)?.sent == null) {
+      this.#settled(target, null, null);
+      return;
+    }
+    const lostAt = this.#lostAt.get(key) ?? performance.now();
     this.#lostAt.set(key, lostAt);
     const settleAfter = this.#options.settleAfter ?? SETTLE_AFTER;
     const retryAfter = this.#options.retryAfter ?? RETRY_AFTER;
@@ -1237,7 +1272,7 @@ export class Submitter {
     let failed = 0;
     const look = async (): Promise<void> => {
       if (!still()) return;
-      const lookedAt = this.#now();
+      const lookedAt = performance.now();
       let read: ReviewsRead;
       try {
         read = await this.#options.readReviews(login, pull);
@@ -1262,7 +1297,7 @@ export class Submitter {
         return;
       }
       if (lookedAt < lostAt + CATCHES_UP) {
-        later(Math.min(settleAfter, Math.max(0, lostAt + CATCHES_UP - this.#now())));
+        later(Math.min(settleAfter, Math.max(0, lostAt + CATCHES_UP - performance.now())));
         return;
       }
       this.#unmark(target);
@@ -1278,7 +1313,8 @@ export class Submitter {
           if (still()) this.#unknown(target);
         }),
       );
-    later(Math.max(0, sentAt + settleAfter - this.#now()));
+    // No longer than that, though the clock was set back since.
+    later(Math.min(settleAfter, Math.max(0, sentAt + settleAfter - this.#now())));
   }
 
   /** Runs `read` once `wait` milliseconds have passed, unless Lo quits first. */
