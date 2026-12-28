@@ -162,8 +162,8 @@ test('a read GitHub left part of out, or whose checks were cut short, says so', 
   expect(partial.partial).toBe(true);
 });
 
-/** It merges under the rules it's under now. */
-const onto: Place['onto'] = (facts) => facts;
+/** It merges under the rules it's under now, with no commits but those of what it's stacked on. */
+const moves: Pick<Place, 'onto' | 'commits'> = { onto: (facts) => facts, commits: 'read' };
 
 test('auto-merge and a merge past the rules, which take nothing with them, say why where it sits', () => {
   const waiting = {
@@ -189,14 +189,24 @@ test('auto-merge and a merge past the rules, which take nothing with them, say w
   const go = { auto: { kind: 'on' }, override: { kind: 'override' } };
   expect(at(undefined)).toEqual({ ...go, sits: null });
   const alone = { kind: 'alone' } as const;
-  expect(at({ where: alone, taking: alone, onto })).toEqual({ ...go, sits: alone });
+  expect(at({ where: alone, taking: alone, ...moves })).toEqual({ ...go, sits: alone });
   const above = at({
     where: { kind: 'chainAbove', bottom: 137 },
     taking: { kind: 'refused', why: 'Merge #137 first' },
-    onto,
+    ...moves,
   });
   expect(above.auto).toEqual({ kind: 'where', why: expect.stringContaining('#137') });
   expect(above.override).toEqual({ kind: 'where', why: expect.stringContaining('#137') });
+});
+
+test('whose commits it takes is as its place has it, and being read until Lo knows that', () => {
+  const alone = { kind: 'alone' } as const;
+  const at = (place: Place | undefined) =>
+    stateOf({ facts: factsOf(), local: LOCAL, readAt: 5, pull: PULL, place }).commits;
+  expect(at(undefined)).toBe('reading');
+  for (const commits of ['reading', 'read', 'unread'] as const) {
+    expect(at({ where: alone, taking: alone, ...moves, commits })).toBe(commits);
+  }
 });
 
 test('a stall and GitHub giving no answer cross as causes the contract takes', () => {

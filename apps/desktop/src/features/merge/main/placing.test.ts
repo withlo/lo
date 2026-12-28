@@ -15,7 +15,7 @@ import {
 import { findStacks } from '@lo/stacks';
 import { expect, test, vi } from 'vitest';
 
-import type { Forest } from '../../stacks/service.ts';
+import type { CommitsKnown, Forest } from '../../stacks/service.ts';
 import { Placing, type PlacingPoller } from './placing.ts';
 import { factsOf, HEAD } from './test/facts.ts';
 import { forestOf, LISTED_AT, opened } from './test/forest.ts';
@@ -351,4 +351,41 @@ test('a chain’s bottom layer that moves onto the root first is decided by the 
   if (typeof onto !== 'function') throw new Error(onto.why);
   expect(onto(facts).pullRequest.base).toBe('main');
   expect(run.asked).toContain('rules of main');
+});
+
+test('knows whose commits it takes as the list does, holding nothing else up, and doesn’t once GitHub takes too long', async () => {
+  vi.useFakeTimers();
+  try {
+    let known: CommitsKnown = 'reading';
+    const forest = { ...forestOf('main'), commits: () => known };
+    const run = setup({ forest });
+    // Where it sits is said at once.
+    const place = await run.placing.of(run.poller, PULL, factsOf());
+    expect(place).toMatchObject({ taking: { kind: 'alone' }, commits: 'reading' });
+    const commits = () => run.placing.known(run.poller, PULL, factsOf())?.commits;
+    known = 'read';
+    expect(commits()).toBe('read');
+
+    // As after a push: it's asked for again, and takes too long, which is said once.
+    known = 'reading';
+    expect(commits()).toBe('reading');
+    run.said.length = 0;
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect([commits(), run.said]).toEqual(['reading', []]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([commits(), run.said]).toEqual(['unread', ['138 as rozed-bot']]);
+    // Once GitHub gave no answer it isn't known, whatever is asked again, until it has said.
+    known = 'unread';
+    expect(commits()).toBe('unread');
+    known = 'reading';
+    expect(commits()).toBe('unread');
+    known = 'read';
+    expect(commits()).toBe('read');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(run.said).toHaveLength(1);
+    // Nothing of where it sits was asked again for any of it.
+    expect(run.asked).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

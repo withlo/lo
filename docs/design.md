@@ -1401,6 +1401,11 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   the press back until it's sent; closing the panel by a click elsewhere, or switching tabs,
   doesn't, and the panel opened again still can. A PR has one press held at a time, and a merge past
   the rules is never held.
+- **Whose commits it takes.** GitHub can take seconds to say which other PRs hold a commit, so the
+  panel and its button don't wait for that, and only the press does, held the same way. Where GitHub
+  doesn't say, or not within ten seconds, the panel adds "May include commits from other open pull
+  requests Lo couldn’t read". A press held until then isn't sent, since you hadn't seen that. The
+  next one is, and nothing about it blocks the merge.
 - **Before it's sent.** As you press, Lo checks what it has read, and waits for no other read: you
   still act as the account, and it's signed in, what it read of the PR is whole and at the head on
   screen, nothing else is merging it, no conversion to a GitHub stack is running on its path, and Lo

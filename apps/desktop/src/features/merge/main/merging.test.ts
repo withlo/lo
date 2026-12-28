@@ -44,6 +44,7 @@ import {
   confirmed as confirmedSchema,
   shown as shownSchema,
   type Asked,
+  type CommitsKnown,
   type Confirmed,
   type JobView,
   type Method,
@@ -934,6 +935,7 @@ function shownOf(change: Partial<Shown> = {}): Shown {
     head: HEAD,
     named: null,
     together: null,
+    commits: 'reading',
     ...change,
   };
 }
@@ -1283,6 +1285,93 @@ describe('a press while Lo is still reading what it takes', () => {
     const killed = database();
     await press(reading({ kept: killed }));
     await startedAgain({ kept: killed }).ended('notSent');
+  });
+});
+
+describe('a press while Lo is still reading whose commits it takes', () => {
+  /** #138, alone, as the stacks have it, whose commits' other holders are `known`. */
+  const sharing = (known: CommitsKnown): Forest => ({ ...forestOf('main'), commits: () => known });
+
+  it('is offered at once, and is held till that’s read, and then goes', async () => {
+    const run = setup({ forest: sharing('reading') });
+    const offer = await run.offer();
+    expect(offer).toMatchObject({ kind: 'merge', commits: 'reading' });
+    const kept = run.confirm(offer);
+    const [checking] = run.published;
+    expect(checking?.state).toEqual({ kind: 'checking' });
+    expect(kept).toEqual({ kind: 'held', key: checking?.key });
+    await moment();
+    expect(run.sent).toEqual([]);
+    run.set.forest(sharing('read'));
+    run.set.facts(factsOf());
+    expect(await run.ended('merged')).toMatchObject({ key: checking?.key });
+    expect(run.sent).toHaveLength(1);
+  });
+
+  it('never goes once Lo can’t tell, which the reader hasn’t seen, and goes when pressed again', async () => {
+    const run = setup({ forest: sharing('reading') });
+    const offer = await run.offer();
+    run.confirm(offer);
+    run.set.forest(sharing('unread'));
+    run.set.facts(factsOf());
+    expect((await run.ended('notSent')).state).toEqual({
+      kind: 'notSent',
+      why: 'It may include commits from other open pull requests Lo couldn’t read.',
+    });
+    expect([run.sent, run.turns.busy(PULL.repo, [138])]).toEqual([[], []]);
+    // The panel says so by now, under a key of its own.
+    const next = await run.offer();
+    expect(next).toMatchObject({ commits: 'unread' });
+    expect(next.key).not.toBe(offer.key);
+    expect(run.confirm(next)).toEqual({ kind: 'sent' });
+  });
+
+  it('asks for another look, sending nothing, where that turned up right before the press', async () => {
+    for (const commits of ['reading', 'read'] as const) {
+      const run = setup({ forest: sharing(commits) });
+      const offer = await run.offer();
+      run.set.forest(sharing('unread'));
+      expect(run.confirm(offer)).toEqual({
+        kind: 'again',
+        why: 'It may include commits from other open pull requests Lo couldn’t read.',
+      });
+      expect([run.sent, run.published]).toEqual([[], []]);
+    }
+  });
+
+  it('keeps its key as that’s read, and goes where the reader was told Lo can’t tell and by now it can', async () => {
+    const run = setup({ forest: sharing('reading') });
+    const { key } = await run.offer();
+    run.set.forest(sharing('read'));
+    expect(await run.offer()).toMatchObject({ key, commits: 'read' });
+    const unread = setup({ forest: sharing('unread') });
+    const offer = await unread.offer();
+    unread.set.forest(sharing('read'));
+    expect(unread.confirm(offer)).toEqual({ kind: 'sent' });
+  });
+
+  it('is held for auto-merge too, and a merge past the rules waits for it before its button', async () => {
+    const waits = setup({ facts: factsOf(WAITING), forest: sharing('reading') });
+    expect(waits.confirm(await waits.offer('autoMerge'))).toMatchObject({ kind: 'held' });
+    await moment();
+    expect(waits.auto).toEqual([]);
+    const owed = setup({ facts: factsOf(REVIEW_OWED), forest: sharing('reading') });
+    expect((await owed.offers()).override).toEqual({ kind: 'reading', what: null });
+    owed.set.forest(sharing('unread'));
+    const offer = await owed.offer('override');
+    expect(offer).toMatchObject({ kind: 'override', commits: 'unread' });
+    expect(owed.confirm(offer, SQUASH, '138')).toEqual({ kind: 'sent' });
+  });
+
+  it('pressed before Lo knew where it sits, waits for it the same way', async () => {
+    const run = reading({ forest: sharing('reading') });
+    await press(run);
+    run.release();
+    await moment();
+    expect([run.sent, run.published.at(-1)?.state.kind]).toEqual([[], 'checking']);
+    run.set.forest(sharing('read'));
+    run.set.facts(factsOf());
+    await run.ended('merged');
   });
 });
 
