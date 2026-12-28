@@ -24,7 +24,8 @@ function frontOf(lines: readonly ReviewLine[]): string[] {
 }
 
 /**
- * `rows` with each review's threads after it. `front` remembers which show under each review of
+ * `rows` with each review's threads after it, and, where GitHub left some of its comments out, a line
+ * that says so. `front` remembers which show under each review of
  * many, so one resolved while the reader is there stays where it is, and `expanded` holds the keys
  * of the rows that are open.
  */
@@ -43,7 +44,17 @@ export function withThreads(
     if (status === 'reading')
       return [{ ...row, threads: 'under' }, ...waiting(row.key, row.comments)];
     if (own.length === 0) return [row];
-    return [{ ...row, threads: 'under' }, ...under(row.key, row.id, own, front, expanded)];
+    // Its comments are counted, not its lines, since it can leave two in one thread.
+    const left = row.comments - own.reduce((count, line) => count + line.own, 0);
+    const unread: Row[] =
+      status === 'partly' && left > 0
+        ? [{ kind: 'unread', key: `${row.key}/unread`, count: left }]
+        : [];
+    return [
+      { ...row, threads: 'under' },
+      ...under(row.key, row.id, own, front, expanded),
+      ...unread,
+    ];
   });
 }
 

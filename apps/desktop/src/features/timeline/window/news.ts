@@ -34,6 +34,7 @@ function doerOf(row: Row): string | undefined {
     case 'older':
     case 'thread':
     case 'moreThreads':
+    case 'unread':
       return undefined;
     default:
       row satisfies never;

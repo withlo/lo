@@ -26,10 +26,14 @@ import { TimelineMiddle } from './TimelineView.tsx';
 const HEAD = 'a'.repeat(40);
 let VIEW = 't0';
 
+/** Shows a thread in the diff. */
+const toThread = vi.hoisted(() => vi.fn<typeof Comments.goToThread>());
+
 // Its first rows wait for their posts to be ready to draw, which `store.test.ts` tests: here they are.
 vi.mock('../../comments/window/shared.ts', async (original) => ({
   ...(await original<typeof Comments>()),
   readyPosts: () => Promise.resolve(),
+  goToThread: toThread,
 }));
 
 /** The editors drawn, each a text field. */
@@ -611,6 +615,23 @@ test('a review’s threads are lines under it, there from its first frame, which
     'comments.resolve',
     { id: VIEW, as: 'rozed-bot', thread: 'T1', resolved: true },
   ]);
+});
+
+test('a drag over a thread’s line selects its words, and a click shows the thread in the diff', async () => {
+  threads = held('ready', [thread('T1', 41), thread('T2', 60)]);
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([review(2)])));
+  await settle();
+  const [first, second] = [...host.querySelectorAll<HTMLElement>('[role="option"]')].slice(2);
+  const selected = document.getSelection()!;
+  onTestFinished(() => selected.removeAllRanges());
+  selected.selectAllChildren(first!);
+  act(() => first!.click());
+  expect(focusedRows.get(VIEW)).toBe(first!.dataset['key']);
+  expect(toThread).not.toHaveBeenCalled();
+  // What's selected in another row says nothing of this one.
+  act(() => second!.click());
+  expect(toThread.mock.lastCall?.[1]).toBe('T2');
 });
 
 test('a review whose threads can’t be read says so once, with a way to read them again', async () => {

@@ -1159,6 +1159,27 @@ export function TimelineMoreThreads({
   );
 }
 
+export interface TimelineUnreadProps extends Omit<TimelineUnderProps, 'children'> {
+  /** How many of the review's comments couldn't be read. */
+  count: number;
+  /** Reads them again. */
+  onRetry: () => void;
+}
+
+/** The line after a review's threads that says some of its comments couldn't be read. */
+export function TimelineUnread({ count, onRetry, ...line }: TimelineUnreadProps) {
+  return (
+    <Under {...line}>
+      <Icon name="message-square" size={12} className="flex-none" />
+      <span className="flex-1">
+        Can’t show <span className="lo-num">{count}</span> more{' '}
+        {count === 1 ? 'comment' : 'comments'}
+      </span>
+      <LinkButton onClick={onRetry}>Try again</LinkButton>
+    </Under>
+  );
+}
+
 /** Where a requested reviewer stands. */
 export type TimelineReviewerState =
   'requested' | 'approved' | 'changes' | 'commented' | 'dismissed';

@@ -44,6 +44,7 @@ export function commentIn(row: Row, hidden: boolean): PullComment | string {
     case 'event':
     case 'older':
     case 'moreThreads':
+    case 'unread':
       return 'This event isn’t a comment';
     default:
       row satisfies never;

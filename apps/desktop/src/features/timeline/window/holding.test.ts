@@ -212,6 +212,7 @@ describe('holding', () => {
         url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_r1',
         replies,
         last: replies > 0 ? 'mona' : undefined,
+        own: 1,
         pending: 0,
         resolved: false,
         outdated: false,

@@ -34,6 +34,8 @@ import {
   TimelineReview,
   TimelineSkeleton,
   TimelineThread,
+  TimelineUnread,
+  isSelected,
   useReadyPicture,
   type AvatarSize,
   type ProblemAction,
@@ -776,7 +778,9 @@ function Rows({
               // A link or button clicked in the row keeps focus, for what it does.
               if (inStop(event.target)) return;
               list.current?.focus({ preventScroll: true });
-              // A line under a review does what it's for wherever it's pressed.
+              // A line under a review does what it's for wherever it's pressed, but for a drag over
+              // its words, which selects them.
+              if (isSelected(event.currentTarget)) return;
               if (row.kind === 'thread') showRowInDiff(tab, row, 'go');
               if (row.kind === 'moreThreads') toggleRow(drawn, row);
             }}
@@ -791,7 +795,7 @@ function Rows({
 
 /** Whether `row` is a line under a review's card. */
 function isUnder(row: Row | undefined): boolean {
-  return row?.kind === 'thread' || row?.kind === 'moreThreads';
+  return row?.kind === 'thread' || row?.kind === 'moreThreads' || row?.kind === 'unread';
 }
 
 /** A label's color as `Label` takes it: none, for one GitHub gave that Lo doesn't take. */
@@ -1094,6 +1098,17 @@ function RowOf({
           unresolved={row.unresolved}
           open={row.open}
           command={{ command: 'timeline.expand', target: { kind: 'row', row: row.key } }}
+          last={last}
+          rail={rail}
+          menu
+        />
+      );
+    case 'unread':
+      return (
+        <TimelineUnread
+          {...attributes}
+          count={row.count}
+          onRetry={onReread}
           last={last}
           rail={rail}
           menu

@@ -27,6 +27,8 @@ export interface ReviewLine {
   readonly words: string;
   /** The page of what the review said there. */
   readonly url: string;
+  /** How many of the thread's comments are the review's. */
+  readonly own: number;
   /** How many comments came after the thread's first, and who wrote the last of them. */
   readonly replies: number;
   readonly last: string | undefined;
@@ -84,6 +86,7 @@ export function reviewLines(
         where: lineRefText(refOf(row, label), true),
         words: excerpt(comment.body),
         url: comment.url,
+        own: row.comments.filter((each) => each.review === review).length,
         replies: replies.length,
         // GitHub shows a deleted account as "ghost".
         last: replies.length === 0 ? undefined : (replies.at(-1)?.author ?? 'ghost'),

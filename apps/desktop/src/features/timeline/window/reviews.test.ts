@@ -37,6 +37,7 @@ function line(thread: string, resolved = false): ReviewLine {
     url: `https://github.com/rozed-dev/e2e/pull/94#${thread}`,
     replies: 0,
     last: undefined,
+    own: 1,
     pending: 0,
     resolved,
     outdated: false,
@@ -48,10 +49,14 @@ function read(lines: ReviewLine[], status: ReviewThreads['status'] = 'ready'): R
   return { status, lines: new Map(lines.length > 0 ? [['R1', lines]] : []) };
 }
 
-/** What each of `rows` is: a thread by its ID, a line that waits as "…", the fold by its words. */
+/**
+ * What each of `rows` is: a thread by its ID, a line that waits as "…", the fold by its words, and what
+ * couldn't be read by how many.
+ */
 function said(rows: readonly Row[]): string[] {
   return rows.map((row) => {
     if (row.kind === 'thread') return row.line?.thread ?? '…';
+    if (row.kind === 'unread') return `${row.count} unread`;
     if (row.kind !== 'moreThreads') return row.kind;
     return `${row.open ? 'v' : '>'} ${row.count} more, ${row.unresolved ?? '?'} unresolved`;
   });
@@ -60,6 +65,11 @@ function said(rows: readonly Row[]): string[] {
 /** `count` threads, `t1` on, those `resolved` names resolved. */
 function many(count: number, resolved: readonly number[] = []): ReviewLine[] {
   return Array.from({ length: count }, (_, at) => line(`t${at + 1}`, resolved.includes(at + 1)));
+}
+
+/** What's under a review of `comments` comments with `lines`, where GitHub left some out. */
+function partly(comments: number, lines: ReviewLine[]): string[] {
+  return said(withThreads([review(comments)], read(lines, 'partly'), new Map(), NOTHING));
 }
 
 describe('the lines under a review', () => {
@@ -82,7 +92,14 @@ describe('the lines under a review', () => {
     expect(withThreads([review(3)], read([], 'partly'), new Map(), NOTHING)).toMatchObject([
       { kind: 'review', threads: 'unread' },
     ]);
-    expect(said(withThreads([review(3)], read(many(2), 'partly'), new Map(), NOTHING))).toEqual([
+  });
+
+  it('end with how many of its comments GitHub left out, two in one thread both counted', () => {
+    expect(partly(4, many(2))).toEqual(['review', 't1', 't2', '2 unread']);
+    expect(partly(3, [line('t1'), { ...line('t2'), own: 2 }])).toEqual(['review', 't1', 't2']);
+    expect(partly(9, many(8)).slice(-2)).toEqual(['> 2 more, 2 unresolved', '1 unread']);
+    // With nothing left out, a count that's off is only older than the threads.
+    expect(said(withThreads([review(3)], read(many(2)), new Map(), NOTHING))).toEqual([
       'review',
       't1',
       't2',

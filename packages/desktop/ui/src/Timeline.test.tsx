@@ -23,6 +23,7 @@ import {
   TimelineForcePush,
   TimelineLink,
   TimelineMoreThreads,
+  TimelineUnread,
   TimelineName,
   TimelineNews,
   TimelineOlder,
@@ -343,19 +344,25 @@ describe('Timeline', () => {
     expect(ran).toHaveLength(1);
   });
 
-  it('says once on a review’s card that its comments can’t be shown, with a way to read them again', () => {
+  it('says once that a review’s comments can’t be shown, all of them or some, with a way to read them again', () => {
     const onRetry = vi.fn<() => void>();
     const review = { author: 'ravi-k', when: '2 h ago', at: AT, verdict: 'commented' } as const;
     const host = render(
       <Timeline links={LINKS}>
         <TimelineReview {...review} unread={{ count: 3, onRetry }} />
         <TimelineReview {...review} unread={{ count: 1, onRetry }} />
+        <TimelineUnread count={2} onRetry={onRetry} />
+        <TimelineUnread count={1} onRetry={onRetry} />
       </Timeline>,
     );
     expect(row(host, 0).textContent).toContain('Can’t show its 3 comments');
     expect(row(host, 1).textContent).toContain('Can’t show its comment');
+    // Some of them only, after those that can be.
+    expect(row(host, 2).textContent).toContain('Can’t show 2 more comments');
+    expect(row(host, 3).textContent).toContain('Can’t show 1 more comment');
     click(button(row(host, 0), 'Try again'));
-    expect(onRetry).toHaveBeenCalledOnce();
+    click(button(row(host, 2), 'Try again'));
+    expect(onRetry).toHaveBeenCalledTimes(2);
   });
 
   it('draws consecutive commits as one push with their revision, and a lone one in the singular', () => {
@@ -955,7 +962,8 @@ describe('Timeline', () => {
           menu
         />
         <TimelineThread thread={undefined} rail={false} />
-        <TimelineMoreThreads count={3} unresolved={1} open={false} command={EXPAND} last menu />
+        <TimelineMoreThreads count={3} unresolved={1} open={false} command={EXPAND} menu />
+        <TimelineUnread count={2} onRetry={() => undefined} last menu />
         <TimelinePush
           actor="a"
           when="now"

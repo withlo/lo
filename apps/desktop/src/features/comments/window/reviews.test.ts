@@ -66,6 +66,7 @@ it('has a line for each thread, in the files’ order, with what came of it', ()
         comment('mine', { author: 'rozed-bot', state: 'PENDING', review: 'R3' }),
       ],
     }),
+    thread('own', { path: 'src/c.ts', comments: [comment('own'), comment('again')] }),
     thread('other', { path: 'src/b.ts', resolved: true }),
     thread('old', { line: null, currentOn: null, writtenOn: FIRST, outdated: true }),
   ];
@@ -75,7 +76,10 @@ it('has a line for each thread, in the files’ order, with what came of it', ()
     ['high', 'src/a.ts', 'line 5'],
     ['old', 'src/a.ts', 'line 5 · r1'],
     ['low', 'src/a.ts', 'lines 7–9'],
+    ['own', 'src/c.ts', 'line 5'],
   ]);
+  // How many of its comments each holds, whoever else replied there.
+  expect(lines.get('R1')?.map((line) => line.own)).toEqual([1, 1, 1, 1, 2]);
   expect(lines.get('R1')?.[1]).toMatchObject({
     words: 'Words of high',
     replies: 2,
