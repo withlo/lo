@@ -1,5 +1,6 @@
 import { cva } from 'class-variance-authority';
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -8,6 +9,7 @@ import {
   type MouseEvent,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from 'react';
 
 import { Glyphs, Icon } from './Icon.tsx';
@@ -253,6 +255,9 @@ export function FileTree({
   const scroller = useRef<HTMLDivElement | null>(null);
   const shown = useRef(rows);
   shown.current = rows;
+  // Each row asks for these as it's clicked, so a caller that gives others draws no row again.
+  const asks = useRef({ onRowClick, onFileMenu });
+  asks.current = { onRowClick, onFileMenu };
   const [view, setView] = useState({ top: 0, height: 0 });
   const [hasFocus, setHasFocus] = useState(false);
   const [prefix] = useState(() => `lo-tree-${Math.random().toString(36).slice(2, 8)}`);
@@ -323,8 +328,7 @@ export function FileTree({
                 focused={hasFocus && index === focusedIndex}
                 current={each.key === current}
                 comparing={comparing}
-                onClick={onRowClick}
-                onFileMenu={onFileMenu}
+                asks={asks}
               />
             </div>
           );
@@ -334,23 +338,31 @@ export function FileTree({
   );
 }
 
-function Row({
-  row: each,
-  id,
-  focused,
-  current,
-  comparing,
-  onClick,
-  onFileMenu,
-}: {
+interface RowProps {
   row: FileTreeRow;
   id: string;
   focused: boolean;
   current: boolean;
   comparing: boolean;
-  onClick?: ((key: string, twisty: boolean) => void) | undefined;
-  onFileMenu?: ((key: string, event: MouseEvent<HTMLElement>) => void) | undefined;
-}): ReactNode {
+  asks: RefObject<Pick<FileTreeProps, 'onRowClick' | 'onFileMenu'>>;
+}
+
+/**
+ * A row, drawn again only when something it shows changes. The tree is drawn each time the file on
+ * screen does, and its rows are made anew with each mark and thread, which is one row's news.
+ */
+const Row = memo(DrawnRow, (was, now) => {
+  const same = was.row === now.row || JSON.stringify(was.row) === JSON.stringify(now.row);
+  return (
+    same &&
+    was.id === now.id &&
+    was.focused === now.focused &&
+    was.current === now.current &&
+    was.comparing === now.comparing
+  );
+});
+
+function DrawnRow({ row: each, id, focused, current, comparing, asks }: RowProps): ReactNode {
   if (each.kind === 'group') {
     return (
       <div
@@ -375,7 +387,7 @@ function Row({
         style={{ '--depth': each.depth }}
         onClick={(event) => {
           const twisty = event.target instanceof Element && event.target.closest('svg') !== null;
-          onClick?.(each.key, twisty);
+          asks.current.onRowClick?.(each.key, twisty);
         }}
       >
         <Twisty open={each.open} />
@@ -416,8 +428,8 @@ function Row({
         focused,
       })}
       style={{ '--depth': each.depth }}
-      onClick={() => onClick?.(each.key, false)}
-      onContextMenu={(event) => onFileMenu?.(each.key, event)}
+      onClick={() => asks.current.onRowClick?.(each.key, false)}
+      onContextMenu={(event) => asks.current.onFileMenu?.(each.key, event)}
     >
       <span className="lo-i lo-i--xs" aria-hidden="true" />
       <FileIcon entry={each.entry} dim={dim} />
