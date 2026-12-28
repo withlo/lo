@@ -28,6 +28,7 @@ import type {
   DiffInit,
   DiffView,
   FileProblem,
+  JumpTo,
   Mark,
   OverviewMark,
   PeekFrame,
@@ -2896,16 +2897,21 @@ function ballOf(row: string): Element | null {
   return headerOf(row).querySelector('.lo-diffhead__ball');
 }
 
-/** Runs `command` from Vim's `:` prompt in the editor labelled `label`, as `Enter` there does. */
-function ex(label: string, command: string): void {
+/** Types `words` at Vim's prompt `key`, `:` or `/`, in the editor labelled `label`, and `Enter`. */
+function atPrompt(label: string, key: ':' | '/', words: string): void {
   const vim = vimIn(label);
-  vim.keys(':');
+  vim.keys(key);
   const prompt = vim.content.parentElement!.parentElement!.querySelector('input');
   if (!prompt) throw new Error('Vim opened no prompt.');
-  prompt.value = command;
+  prompt.value = words;
   prompt.dispatchEvent(
     new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true }),
   );
+}
+
+/** Runs `command` from Vim's `:` prompt in the editor labelled `label`, as `Enter` there does. */
+function ex(label: string, command: string): void {
+  atPrompt(label, ':', command);
 }
 
 describe('Ex commands', () => {
@@ -3198,8 +3204,49 @@ function brought({ id, lines = { old: [], new: [] } }: DiffFile) {
   return { id, lines, diff: diffOf(lines) };
 }
 
+/** The reader presses a key in the diff, as the key listener sends it before the key's command. */
+function pressed(): void {
+  parent!.querySelector('.lo-diffview')!.dispatchEvent(new Event(KEY_EVENT));
+}
+
+/** A key that jumps `count` stops of `to`, pressed in the code. */
+function pressJump(shown: DiffView, to: JumpTo, count: number): void {
+  pressed();
+  shown.jump(to, count);
+}
+
+/** Closes the view a test opened, for it to open another. */
+function closeView(shown: DiffView): void {
+  shown.destroy();
+  view = undefined;
+  parent?.remove();
+}
+
+/** What Vim says at the foot of the code, if anything. */
+function vimSays(): string | null | undefined {
+  return parent!.querySelector('.cm-vim-message')?.textContent;
+}
+
 describe('files on their way', () => {
   const [a, b, c] = [files[0]!, files[1]!, files[2]!];
+
+  /** The new lines of `a` each jump stops at: the first, the second and the last. */
+  const stops = [
+    ['change', [5, 21, 37]],
+    ['thread', [3, 22, 30]],
+    ['note', [4, 8, 24]],
+  ] as const;
+
+  /** `a` on its way between two others, with the threads and the notes it stops at. */
+  function onTheWay(on: DiffEvents = events()): DiffView {
+    const shown = open(on, { files: [b, onItsWay(a), c] });
+    shown.setThreads(
+      stops[1][1].map((line) => thread(`on ${line}`, at('a', 'new', line))),
+      plain().render,
+    );
+    shown.setMarks(stops[2][1].map((line) => overview('new', line - 1, line, `to ${line}`)));
+    return shown;
+  }
 
   test('show their headers, and then their lines, but one that starts closed', () => {
     const shown = open(events(), { files: [onItsWay(a), b, { ...onItsWay(c), collapsed: true }] });
@@ -3246,23 +3293,183 @@ describe('files on their way', () => {
         expect(shown.probe.cursor()?.at).toMatchObject(
           movedOn ? onHeader('a', 'new') : onLine('a', 'new', 22),
         );
-        shown.destroy();
-        view = undefined;
-        parent?.remove();
+        closeView(shown);
       }
     }
   });
 
-  test('a jump over one stops at its header, however far it was to go, and the next goes on', () => {
-    const shown = open(events(), { files: [b, onItsWay(a), c] });
-    shown.setThreads([thread('one', at('a', 'new', 22))], plain().render);
-    for (const to of ['change', 'thread'] as const) {
-      shown.reveal(onLine('b', 'new', 1));
-      shown.jump(to, 2);
-      expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+  test.each(stops)(
+    'the next %s goes as far as its header, however far it was to go, and from there waits for its lines, each press one more',
+    async (to, [first, second]) => {
+      for (const [presses, line] of [
+        [[1], first],
+        [[1, 1], second],
+        [[2], second],
+      ] as const) {
+        const on = events();
+        const shown = onTheWay(on);
+        shown.reveal(onLine('b', 'new', 10));
+        pressJump(shown, to, 3);
+        for (const count of presses) pressJump(shown, to, count);
+        expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+        shown.setLines([brought(a)]);
+        await Promise.resolve();
+        expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', line));
+        expect(on.jumped).toHaveBeenLastCalledWith(onHeader('a', 'new'), onLine('a', 'new', line));
+        closeView(shown);
+      }
+    },
+  );
+
+  test.each(stops)(
+    'the %s before, from below it, is its last, whether its lines come before the second press or after',
+    async (to, [, , last]) => {
+      for (const early of [false, true]) {
+        const shown = onTheWay();
+        shown.reveal(onHeader('c', 'new'));
+        pressJump(shown, to, -1);
+        expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+        if (!early) pressJump(shown, to, -1);
+        shown.setLines([brought(a)]);
+        await Promise.resolve();
+        if (early) {
+          expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+          pressJump(shown, to, -1);
+        }
+        expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', last));
+        closeView(shown);
+      }
+    },
+  );
+
+  test('back from its header, come to another way, goes on up', () => {
+    const shown = onTheWay();
+    shown.reveal(onHeader('a', 'new'));
+    pressJump(shown, 'change', -1);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 1));
+  });
+
+  test('a jump that waits is dropped by anything else the reader does, and starts again', async () => {
+    const shown = onTheWay();
+    shown.reveal(onHeader('a', 'new'));
+    pressJump(shown, 'change', 1);
+    parent!.querySelector('.lo-diffview')!.dispatchEvent(new WheelEvent('wheel', { deltaY: 3 }));
+    shown.setLines([brought(a)]);
+    await Promise.resolve();
+    expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+    pressJump(shown, 'change', 1);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 5));
+  });
+
+  test('a jump that waits goes past a file with none of its stops, but stays at one that couldn’t be read', async () => {
+    const ends: readonly [(shown: DiffView) => void, Spot][] = [
+      // Changed in whitespace alone, which isn't shown.
+      [
+        (shown) => shown.setLines([brought({ ...a, lines: { old: aOld, new: aOld } })]),
+        onHeader('c', 'new'),
+      ],
+      [(shown) => shown.setSkip('a', 'large'), onHeader('c', 'new')],
+      [(shown) => shown.loadFailed('a'), onHeader('a', 'new')],
+    ];
+    for (const [end, spot] of ends) {
+      const shown = open(events(), { files: [b, onItsWay(a), c] });
+      shown.reveal(onHeader('a', 'new'));
+      pressJump(shown, 'change', 1);
+      end(shown);
+      await Promise.resolve();
+      expect(shown.probe.cursor()?.at).toEqual(spot);
+      closeView(shown);
     }
-    shown.jump('change', 1);
-    expect(shown.probe.cursor()?.at).toEqual(onHeader('c', 'new'));
+  });
+
+  test('the next thread is its own first, at its header, and then waits for those on its lines', async () => {
+    const shown = open(events(), { files: [b, onItsWay(a)] });
+    shown.setThreads([onFile('own', 'a'), thread('one', at('a', 'new', 3))], plain().render);
+    shown.reveal(onLine('b', 'new', 10));
+    for (let press = 0; press < 2; press++) {
+      pressJump(shown, 'thread', 1);
+      expect(shown.keyState().target).toMatchObject({ ...onHeader('a', 'new'), thread: 'own' });
+    }
+    shown.setLines([brought(a)]);
+    await Promise.resolve();
+    expect(shown.keyState().target).toMatchObject({ ...onLine('a', 'new', 3), thread: 'one' });
+  });
+
+  test('Vim’s motions wait too, but with lines selected they only go as far as its header', async () => {
+    const shown = onTheWay();
+    shown.reveal(onHeader('a', 'new'));
+    vimIn('After').keys(']', 'c');
+    expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+    shown.setLines([brought(a)]);
+    await Promise.resolve();
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 5));
+    closeView(shown);
+    const other = onTheWay();
+    other.reveal(onHeader('a', 'new'));
+    const after = vimIn('After');
+    after.keys('V', ']', 'c');
+    other.setLines([brought(a)]);
+    await Promise.resolve();
+    expect(after.mode).toBe('visual');
+    expect(other.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+  });
+
+  test('as one comes in above lines selected with `V`, Vim goes on from where they are now', () => {
+    const shown = open(events(), { files: [onItsWay(a), b] });
+    shown.reveal(onLine('b', 'new', 3));
+    shown.focus();
+    const after = vimIn('After');
+    after.keys('V');
+    shown.setLines([brought(a)]);
+    // To `b`'s line 5, by its document line: under `a`'s header and lines, and its own header.
+    after.keys(...String(aNew.length + 2 + 5).split(''), 'G');
+    expect(focusedMode()).toBe('V-LINE');
+    expect(shown.keyState().target).toMatchObject({
+      kind: 'line',
+      at: { file: 'b', side: 'new', from: 3, to: 5 },
+    });
+  });
+
+  test('Vim’s search waits for them, saying how many are still to come, and goes to its first match', async () => {
+    const shown = open(events(), { files: [b, onItsWay(a), onItsWay(c)] });
+    shown.reveal(onLine('b', 'new', 3));
+    atPrompt('After', '/', 'added two');
+    expect(vimSays()).toBe('2 files still to come');
+    shown.setLines([brought(c)]);
+    await Promise.resolve();
+    expect(vimSays()).toBe('1 file still to come');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 3));
+    shown.setLines([brought(a)]);
+    await Promise.resolve();
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 22));
+    expect(vimSays()).toBeUndefined();
+  });
+
+  test('Vim’s search says there’s no match once they’re all in, and waits no more once the reader goes on', async () => {
+    const shown = open(events(), { files: [b, onItsWay(a)] });
+    atPrompt('After', '/', 'nowhere');
+    expect(vimSays()).toBe('1 file still to come');
+    shown.setLines([brought(a)]);
+    await Promise.resolve();
+    expect(vimSays()).toMatch(/^No match found/);
+    closeView(shown);
+    const other = open(events(), { files: [b, onItsWay(a)] });
+    other.reveal(onLine('b', 'new', 3));
+    atPrompt('After', '/', 'added two');
+    pressed();
+    expect(vimSays()).toBeUndefined();
+    other.setLines([brought(a)]);
+    await Promise.resolve();
+    expect(other.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 3));
+  });
+
+  test('a draft’s mark comes with its line', () => {
+    const shown = open(events(), { files: [onItsWay(a), b], threads: 'beside' });
+    shown.setThreads([], plain().render, { popover: slotted().render });
+    shown.setDrafts([{ at: at('a', 'new', 7), words: 'line 7', open: () => undefined }]);
+    expect(lane('After')).toEqual([]);
+    shown.setLines([brought(a)]);
+    expect(lane('After')).toEqual(['muted Draft · line 7']);
   });
 
   test('close and open as others do, and say why none of their lines come', () => {

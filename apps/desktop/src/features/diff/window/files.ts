@@ -168,6 +168,23 @@ export function headerOf(versions: FileVersions, mark?: Mark, threads?: ThreadCo
   return header;
 }
 
+/** Whether a file's lines are the same as two lists have it, as far as those say. */
+export function sameSides(a: FileVersions, b: FileVersions): boolean {
+  if (a.since?.label !== b.since?.label || a.since?.why !== b.since?.why) return false;
+  // GitHub's list says nothing of the sides: its diff stands in for the local copy's.
+  if ([a, b].some((each) => each.old === null && each.new === null)) return true;
+  return a.old?.blob === b.old?.blob && a.new?.blob === b.new?.blob;
+}
+
+/**
+ * The file as its header says it and its threads are placed: as it's `listed` now, or while the
+ * lines `shown` under it are still others, as those from before it came to show from where the
+ * reader left off, as it was listed then, so a header never says less changed than there is to see.
+ */
+export function drawnFrom(listed: FileVersions, shown: Shown | undefined): FileVersions {
+  return shown && !sameSides(shown.versions, listed) ? shown.versions : listed;
+}
+
 /**
  * Why a file that starts out as `start` shows no lines, or a large one, none until it's asked for.
  */
@@ -216,6 +233,7 @@ export function diffFileOf(entry: Entry, shown: Shown | undefined, mark?: Mark):
     file.coming = true;
     return file;
   }
+  file.header = headerOf(drawnFrom(versions, shown), mark);
   file.lines = shown.lines;
   file.diff = shown.diff;
   file.tokens = shown.tokens;

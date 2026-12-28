@@ -1173,15 +1173,40 @@ for (const layout of ['split', 'inline'] as const) {
     expect(row).toBeGreaterThan(156 + 48);
     for (const mode of ['beside', 'between'] as const) {
       // Line 20 held at the top, as when a file's lines land from the local copy, as threads go.
-      const held = await page.evaluate((next) => {
-        const holding = window.harness.holdTop();
+      await page.evaluate((next) => {
+        window.harness.keepStill();
         window.harness.threadsMode(next);
-        return holding;
       }, mode);
-      expect(held).toBe(true);
       await page.evaluate(() => window.waits.frames('ten frames more, in which nothing moves', 10));
       near([await lineTop(page, 30)], [row]);
     }
+  });
+}
+
+for (const [layout, mode] of [
+  ['split', 'between'],
+  ['inline', 'between'],
+  ['split', 'beside'],
+] as const) {
+  test(`${layout}, threads ${mode} lines, a comment box being written in stays where it is as the lines of a file above it come in`, async () => {
+    app = await launch(await harness());
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => 'harness' in window);
+    await page.evaluate(([shown, threads]) => window.harness.openComing(shown, threads), [
+      layout,
+      mode,
+    ] as const);
+    await frames(page);
+    const box = () => page.evaluate(() => window.harness.top('.lo-diffcomposer'));
+    const before = await box();
+    const scroll = await page.evaluate(async () => {
+      window.harness.come();
+      await window.waits.frames('the file to come in, and what it moves', 10);
+      return document.querySelector('.lo-diffview')!.scrollTop;
+    });
+    near([await box()], [before]);
+    // All its rows are above the box, which the scroll made up for.
+    expect(scroll).toBeGreaterThan(60 * 15);
   });
 }
 

@@ -28,6 +28,11 @@ function versions(path: string, start: Start = 'shown', size = 10): FileVersions
   };
 }
 
+/** `file`, showing from revision `label`, where it was viewed. */
+function viewedAt(file: FileVersions, label: string): FileVersions {
+  return { ...file, since: { label, why: 'viewed' } };
+}
+
 function state(
   files: FileVersions[] | null,
   from: Source | null = 'local',
@@ -144,6 +149,24 @@ function sink(loader: Loader, near = 'd0') {
     tokens: () => undefined,
   };
   return { made, heard };
+}
+
+/** A loader of 14 files, which has the first screen's 12, and the last two once they're let `come`. */
+function firstsIn(): { loader: Loader; come: () => void } {
+  const files = Array.from({ length: 14 }, (_, index) => versions(`f${index}.ts`));
+  const { done, list } = work();
+  list(files);
+  const rest = Promise.withResolvers<void>();
+  const loader = new Loader({
+    ...done,
+    async files(input, signal) {
+      if (input.highlight) await rest.promise;
+      return done.files(input, signal);
+    },
+  });
+  loader.setWhitespace(true);
+  loader.take(state(files));
+  return { loader, come: () => rest.resolve() };
 }
 
 async function settle(loader: Loader): Promise<void> {
@@ -303,8 +326,10 @@ describe('a tab’s diff in the window', () => {
     const { done, asked, list } = work();
     list(files);
     const loader = new Loader(done);
-    // The file at the top of the screen, and the cursor's, far above it.
-    loader.comesTo(() => ['d30', 'd5']);
+    // The file at the top of the screen, and the cursor's, far above it, as this list has them.
+    loader.comesTo((entries) =>
+      ['f30.ts', 'f5.ts'].flatMap((key) => entries.find((entry) => entry.key === key)?.id ?? []),
+    );
     loader.setWhitespace(true);
     loader.subscribe(() => {
       if (loader.snapshot().ready) loader.attach(sink(loader, 'd70').made);
@@ -363,13 +388,84 @@ describe('a tab’s diff in the window', () => {
     answers = true;
 
     // f3.ts shows from where it was viewed now.
-    const next = files.map((each, place) =>
-      place === 3 ? { ...each, since: { label: 'r1', why: 'viewed' as const } } : each,
-    );
+    const next = files.map((each, place) => (place === 3 ? viewedAt(each, 'r1') : each));
     list(next);
     loader.take(state(next, 'local', HEAD, null, 'since:1'));
     await settle(loader);
     expect(asked.texts).toEqual([[...range(12, 15), 3]]);
+  });
+
+  it('loads what a list between had begun on, though the one after it has it the same', async () => {
+    const files = [versions('a.ts'), versions('x.ts'), versions('y.ts')];
+    const { done, asked, list } = work();
+    list(files);
+    let answers = true;
+    const loader = new Loader({
+      ...done,
+      files: (input, signal) =>
+        answers ? done.files(input, signal) : new Promise(() => undefined),
+    });
+    loader.setWhitespace(true);
+    loader.take(state(files));
+    await settle(loader);
+    const { made, heard } = sink(loader);
+    loader.attach(made);
+
+    // x.ts shows from where it was viewed now, and y.ts does before the lines of x.ts are in.
+    const second = [files[0]!, viewedAt(files[1]!, 'r1'), files[2]!];
+    answers = false;
+    list(second);
+    loader.take(state(second, 'local', HEAD, null, 'since:1'));
+    await settle(loader);
+    const third = [files[0]!, viewedAt(files[1]!, 'r1'), viewedAt(files[2]!, 'r2')];
+    answers = true;
+    asked.texts.length = 0;
+    list(third);
+    loader.take(state(third, 'local', HEAD, null, 'since:2'));
+    await settle(loader);
+
+    expect(asked.texts).toEqual([[1, 2]]);
+    expect(heard.filter((each) => each.startsWith('lines'))).toEqual([
+      'lines d1 local',
+      'lines d2 local',
+    ]);
+    // The lines say which files they're of, and so what their headers may say.
+    expect(['d0', 'd1', 'd2'].map((id) => loader.shown(id)?.versions.since?.label)).toEqual([
+      undefined,
+      'r1',
+      'r2',
+    ]);
+    expect(loader.snapshot().progress).toEqual({ done: 3, of: 3 });
+  });
+
+  it('tells the view that hears it now, though the one before it goes only then', async () => {
+    const { loader, come } = firstsIn();
+    await settle(loader);
+    const [first, second] = [sink(loader), sink(loader)];
+    const detach = loader.attach(first.made);
+    const detachSecond = loader.attach(second.made);
+    detach();
+    come();
+    await settle(loader);
+    expect(first.heard).toEqual([]);
+    expect(second.heard).toContain('lines d12 local');
+    expect(second.heard).toContain('lines d13 local');
+
+    second.heard.length = 0;
+    detachSecond();
+    loader.setWhitespace(false);
+    await settle(loader);
+    expect(second.heard).toEqual([]);
+  });
+
+  it('may find more moved code until its last files are in', async () => {
+    const { loader, come } = firstsIn();
+    await settle(loader);
+    expect(loader.snapshot().ready).toBeDefined();
+    expect(loader.findsMoves()).toBe(true);
+    come();
+    await settle(loader);
+    expect(loader.findsMoves()).toBe(false);
   });
 
   it('gives the same id to a path in every list of the tab, and none to one it hasn’t seen', () => {
@@ -777,6 +873,32 @@ describe('a tab’s diff in the window', () => {
     expect(heard).toContain('failed d1');
     // Main's own words for why, as it said them.
     expect(loader.failure('d1')).toEqual({ reason: undefined, details: 'gone' });
+  });
+
+  it('loads a large file asked for, though a new list of the same files comes first', async () => {
+    const files = [versions('a.ts'), versions('big.txt', 'large')];
+    const { done, list } = work();
+    list(files);
+    let answers = true;
+    const loader = new Loader({
+      ...done,
+      files: (input, signal) =>
+        answers ? done.files(input, signal) : new Promise(() => undefined),
+    });
+    loader.setWhitespace(true);
+    loader.take(state(files, 'github'));
+    await settle(loader);
+    const { made, heard } = sink(loader);
+    loader.attach(made);
+
+    answers = false;
+    loader.load('d1');
+    await settle(loader);
+    expect(heard).toEqual([]);
+    answers = true;
+    loader.take(state(files, 'local'));
+    await settle(loader);
+    expect(heard).toContain('lines d1 local');
   });
 
   it('says main’s refusal of a read as the reason, in its own words', async () => {

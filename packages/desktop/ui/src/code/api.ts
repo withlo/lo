@@ -1018,18 +1018,22 @@ export interface DiffView extends KeySource {
    */
   scrollTo(viewport: Viewport): boolean;
   /**
-   * Holds `viewport`, as `viewport()` read it before a change to what the view draws, at the top of
-   * the screen while the change is measured, as `scrollTo` does. Unlike `scrollTo`, it keeps the
-   * page through the change and doesn't choose where the reader is: a cursor a key just moved stays
-   * where the key took the screen, which is what `viewport()` reads, and side by side the spacer
-   * pass keeps it on screen, as after any key. Threads showing another way (`setThreadsMode`) end
-   * the hold, and a jump's: the cursor's row stays where it is instead.
+   * Makes `change`, one the reader didn't ask for, to what the view draws, and holds what they're
+   * at where it is on screen while the change is measured, as `scrollTo` does: the line of a
+   * comment box they write in, so the box never moves under them, or else what's at the top of the
+   * screen. Unlike `scrollTo`, it keeps the page through the change and doesn't choose where the
+   * reader is: a cursor a key just moved stays where the key took the screen, which is what
+   * `viewport()` reads, and side by side the spacer pass keeps it on screen, as after any key.
+   * Threads showing another way (`setThreadsMode`) end the hold, and a jump's: the cursor's row
+   * stays where it is instead.
    */
-  holdTop(viewport: Viewport): boolean;
+  keepStill(change: () => void): void;
   /**
    * `]c` and kin: `count` changes, files, threads or overview notes on, or back where it's
    * negative, brought on screen as `reveal` does, a change whole and a file at the top. A note
-   * `] o` lands on opens, as a thread `] t` lands on does.
+   * `] o` lands on opens, as a thread `] t` lands on does. Stops in a file on its way aren't passed
+   * unseen: it goes as far as the file's header, and another from there waits for its lines, and
+   * goes on into them once they're in, unless the reader does something else first.
    */
   jump(to: JumpTo, count: number): void;
   /** `Tab`: the cursor goes to its row on the other side. A jump. */

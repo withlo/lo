@@ -13,6 +13,7 @@
 //   command from Vim's prompt, started is undone, the cursor back where it was.
 // - Vim's jumplist goes (`jumps.ts`), and the keys that go by the screen go by the box that scrolls
 //   (`screen.ts`).
+// - A search that finds nothing waits for a diff's files still on their way (`search.ts`).
 // - Each editor says its mode while it has focus, for the status bar (`mode.ts`).
 
 import { Annotation, Compartment, EditorState, type Extension } from '@codemirror/state';
@@ -25,6 +26,7 @@ import { installJumps, type JumpSink, sendJumps } from './jumps.ts';
 import { type ModeName, onVim, sayMode, switchWith, vimOn } from './mode.ts';
 import { openSearch, passPlain, plainPending } from './plain.ts';
 import { defineScreenKeys } from './screen.ts';
+import { stillToCome, waitsForFiles } from './search.ts';
 
 export { onVim, setVim, vimOn } from './mode.ts';
 
@@ -118,8 +120,26 @@ export function readOnly(): Extension {
     EditorState.readOnly.of(true),
     EditorState.changeFilter.of((transaction) => transaction.annotation(ownChange) === true),
     noCompositions,
+    selectionFollows,
   ];
 }
+
+/**
+ * Vim keeps the ends of the lines or text it has selected by line number, and hears of the editor's
+ * selection only as one is set: as lines come in above, its own ends move with the lines they're
+ * on, as the editor's do, so the next key goes on from there, in the mode it was in.
+ */
+const selectionFollows = EditorView.updateListener.of((update) => {
+  if (!update.docChanged || update.selectionSet) return;
+  const state = vimOf(update.view);
+  if (!state?.visualMode) return;
+  const { doc } = update.startState;
+  const moved = ({ line, ch }: { line: number; ch: number }): { line: number; ch: number } => {
+    const from = update.changes.mapPos(doc.line(Math.min(line + 1, doc.lines)).from);
+    return { line: update.state.doc.lineAt(from).number - 1, ch };
+  };
+  state.sel = { anchor: moved(state.sel.anchor), head: moved(state.sel.head) };
+});
 
 const compositionEvents = ['compositionstart', 'compositionupdate', 'compositionend'] as const;
 
@@ -229,6 +249,13 @@ const STOPS: Readonly<Record<JumpTo, true>> = {
 };
 const isStop = (to: unknown): to is JumpTo => typeof to === 'string' && Object.hasOwn(STOPS, to);
 
+/**
+ * Keys no keyboard has, by which a search that waited goes on, to the next match and the one
+ * before, as `n` and `N` do, which the keymap file can map to something else.
+ */
+const nextMatch = '<LoNextMatch>';
+const previousMatch = '<LoPreviousMatch>';
+
 let installed = false;
 
 /** Changes Vim for code views, once. */
@@ -237,6 +264,12 @@ export function installVim(): void {
   installed = true;
   installJumps();
   defineScreenKeys();
+  for (const [key, forward] of [
+    [nextMatch, true],
+    [previousMatch, false],
+  ] as const) {
+    Vim.mapCommand(key, 'motion', 'findNext', { forward, toJumplist: true }, {});
+  }
   Vim.defineMotion('loJump', (cm, head, motionArgs) => {
     const view = viewOf(cm);
     const editor = view && editors.get(view);
@@ -253,7 +286,11 @@ export function installVim(): void {
     if (!view || !editor) return handleKey(cm, key, origin);
     handling.set(view, key);
     if (busy.has(view)) return handleKey(cm, key, origin);
-    stopAtFolds(view, cm);
+    if (!adapted.has(cm)) {
+      adapted.add(cm);
+      stopAtFolds(view, cm);
+      searchOn(view, cm);
+    }
     busy.add(view);
     try {
       return refuseEdits(view, cm, () => handleKey(cm, key, origin));
@@ -265,8 +302,43 @@ export function installVim(): void {
   };
 }
 
-/** The editors whose Vim stops at folds. */
-const foldStops = new WeakSet<object>();
+/** The editors whose Vim stops at folds, and whose searches wait. */
+const adapted = new WeakSet<object>();
+
+/** What Vim says where a search finds nothing starts with. */
+const NO_MATCH = 'No match found ';
+
+/**
+ * Has a search of Vim's that finds nothing wait for the files still to come to `view`, where some
+ * are, and say so, in place of saying there's no match: which is where Vim lets it be heard.
+ */
+function searchOn(view: EditorView, cm: Parameters<typeof Vim.handleKey>[0]): void {
+  const say = cm.openNotification.bind(cm);
+  cm.openNotification = (template, options) => {
+    if (!template.textContent?.startsWith(NO_MATCH)) return say(template, options);
+    // oxlint-disable-next-line no-underscore-dangle -- Vim's own name for it.
+    const query = vimOf(view)?.searchState_?.getQuery();
+    const back = [previousMatch, 'N'].includes(handling.get(view) ?? '');
+    const words = document.createElement('div');
+    words.className = 'cm-vim-message';
+    let close = (): void => {};
+    const waits = waitsForFiles(view, {
+      matches: (line) => query === undefined || line.search(query) !== -1,
+      still(coming) {
+        words.textContent = stillToCome(coming);
+      },
+      again() {
+        close();
+        Vim.handleKey(cm, back ? previousMatch : nextMatch, 'mapping');
+      },
+      drop: () => close(),
+    });
+    if (!waits) return say(template, options);
+    // It stays for as long as the search waits.
+    close = say(words, { bottom: true, duration: 0 });
+    return close;
+  };
+}
 
 /**
  * Has Vim's `j`, `k` and kin come to lines drawn as one row, as collapsed ones are, as they come to
@@ -274,8 +346,6 @@ const foldStops = new WeakSet<object>();
  * them, and up, on the last.
  */
 function stopAtFolds(view: EditorView, cm: Parameters<typeof Vim.handleKey>[0]): void {
-  if (foldStops.has(cm)) return;
-  foldStops.add(cm);
   const find = cm.findPosV.bind(cm);
   cm.findPosV = (start, amount, unit, goal) => {
     if (unit !== 'line') return find(start, amount, unit, goal);

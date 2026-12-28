@@ -10,7 +10,7 @@ import { setThreader, threadsChanged } from './shared.ts';
 import type { DrawnDiff, ThreadCounts } from './threads.ts';
 import { Loader, type LoaderWork } from './loader.ts';
 import { followLabel } from './moved.ts';
-import { drawnFor, revealWhenDrawn } from './tabs.ts';
+import { drawnFor, onLines, revealWhenDrawn } from './tabs.ts';
 import { wantThread } from './wanted.ts';
 
 /** What the stand-in view was told, in order, and the files it says are on screen. */
@@ -19,6 +19,8 @@ let onScreen: string[] = [];
 /** Where the stand-in view's cursor went and what it scrolled to, and its headers, in order. */
 const moved: string[] = [];
 const headers: string[] = [];
+/** The tags on each header the stand-in view was given that has any, in order. */
+const tagged: string[] = [];
 /** What the stand-in view had last moved to each time it was given focus. */
 const focused: string[] = [];
 /** The threads the stand-in view was given, and what each header counts of them, in order. */
@@ -58,8 +60,8 @@ vi.mock('@lo/ui/code', () => ({
         moved.push(`scroll ${at.kind === 'header' ? at.file : at.at.file} ${viewport.offset}`);
         return true;
       },
-      // What's at the top kept through a change, which moves nothing.
-      holdTop: () => true,
+      // A change made with the page kept where it is, which the stand-in has none of.
+      keepStill: (change) => change(),
       probe: {
         spotTop: (spot) => (spot.kind === 'header' ? tops.get(spot.file) : undefined),
         spotBottom: (spot) => {
@@ -87,6 +89,7 @@ vi.mock('@lo/ui/code', () => ({
       setCollapsed: (id, collapsed) => void told.push(`collapsed ${id} ${String(collapsed)}`),
       setHeader: (id, header) => {
         headers.push(`${id} ${header.viewed ?? 'none'}`);
+        if (header.tags) tagged.push(`${id} ${header.tags.join(', ')}`);
         const threads = header.threads;
         counted.push(`${id} ${threads ? `${threads.unresolved} of ${threads.total}` : 'none'}`);
       },
@@ -318,6 +321,7 @@ beforeEach(() => {
   moved.length = 0;
   focused.length = 0;
   headers.length = 0;
+  tagged.length = 0;
   movesTold.length = 0;
   tops.clear();
   tookLines = undefined;
@@ -382,6 +386,7 @@ describe('the local copy’s files swapped in place', () => {
   });
 
   it('take a frame’s share of their own past what one takes in lines', async () => {
+    highlighting = false;
     const long = Array.from({ length: 6_000 }, (_, index) => `line ${index}`).join('\n');
     const loader = await drawnGithub(
       {
@@ -396,7 +401,7 @@ describe('the local copy’s files swapped in place', () => {
     told.length = 0;
     const watched = byFrame();
     loader.take(state('shown', 'local', FIVE.slice(0, 3)));
-    await waitFor(() => told.length === 3);
+    await waitFor(() => told.length >= 3);
     const seen = await watched.stop();
     expect(
       seen.flatMap((share) => (share.length > 0 ? [share.map((each) => each.slice(0, 8))] : [])),
@@ -450,12 +455,38 @@ describe('files whose lines come after the view is drawn', () => {
     return { loader, come: () => rest.resolve() };
   }
 
-  it('take them at once, though the reader is looking at one', async () => {
+  it('take them at once, though the reader is looking at one, and say so', async () => {
     const { come } = await drawnFirst();
+    const said: string[] = [];
+    const stop = onLines((tab) => said.push(tab));
     onScreen = ['d12'];
+    expect(drawnFor(TAB.id)?.awaits('d12')).toBe(true);
+    expect(drawnFor(TAB.id)?.awaits('d0')).toBe(false);
     come();
-    await waitFor(() => told.length > 0);
-    expect(told).toEqual(['lines d12 github shown', 'lines d13 github shown']);
+    await waitFor(() => told.length >= 4);
+    await frames();
+    stop();
+    // Their colors come with them, or after, and once either way.
+    expect(told.toSorted()).toEqual([
+      'lines d12 github shown',
+      'lines d13 github shown',
+      'tokens d12 new',
+      'tokens d13 new',
+    ]);
+    expect(drawnFor(TAB.id)?.awaits('d12')).toBe(false);
+    expect(new Set(said)).toEqual(new Set([TAB.id]));
+  });
+
+  it('go into the view drawn in place of the first, which stops once that one is drawn', async () => {
+    const { loader, come } = await drawnFirst();
+    const first = drawing;
+    drawing = drawReady(loader);
+    first?.stop();
+    come();
+    await waitFor(() => linesOf('d13').length > 0);
+    await frames();
+    expect(linesOf('d12')).toEqual(['lines d12 github shown']);
+    expect(linesOf('d13')).toEqual(['lines d13 github shown']);
   });
 
   it('close and open meanwhile, and say so where the local copy shows none of their lines', async () => {
@@ -473,31 +504,103 @@ describe('files whose lines come after the view is drawn', () => {
   });
 });
 
-describe('moved code found once the view is drawn', () => {
-  it('waits at a file on screen for the reader’s next scroll, which hides what its label moves', async () => {
-    const found = Promise.withResolvers<void>();
-    const end = (file: number) => ({ file, path: '', first: 1, last: 1 });
-    let looks = 0;
-    await drawnGithub(
+/** Whether each file's threads are placed as it shows from where the reader left off. */
+function placedSince(): boolean[] | undefined {
+  return drawnFor(TAB.id)
+    ?.threaded?.()
+    .files.map(({ since }) => since);
+}
+
+describe('a file that comes to show from where the reader left off', () => {
+  it('says so, and has its threads placed so, once the lines from there are in', async () => {
+    const texts = Promise.withResolvers<void>();
+    const loader = await drawnGithub(
       {
         ...work,
-        async moves() {
-          looks += 1;
-          if (looks === 1) return [];
-          await found.promise;
-          return [{ from: end(0), to: end(12), edits: [], words: { old: [], new: [] } }];
+        async texts(input) {
+          if (input.since !== null) await texts.promise;
+          return work.texts(input);
         },
       },
-      Array.from({ length: 13 }, (_, index) => `src/${index}.ts`),
+      ['src/a.ts', 'src/b.ts'],
     );
-    found.resolve();
+    loader.take({ ...state('shown', 'local'), files: aAndB('shown') });
+    await waitFor(() => linesOf('d1').length > 0);
+
+    const [a, b] = aAndB('shown');
+    const files = [a!, { ...b!, since: { label: 'r1', why: 'viewed' as const } }];
+    loader.take({ ...state('shown', 'local'), files, since: 'since:1' });
+    await frames();
+    // Its whole diff is under its header still.
+    expect(tagged).toEqual([]);
+    expect(placedSince()).toEqual([false, false]);
+
+    texts.resolve();
+    await waitFor(() => tagged.length > 0);
+    expect(linesOf('d1')).toHaveLength(2);
+    expect(tagged).toEqual(['d1 since r1']);
+    expect(placedSince()).toEqual([false, true]);
+  });
+});
+
+describe('moved code found once the view is drawn', () => {
+  it('waits at a file on screen until the reader moves, which hides what its label moves', async () => {
+    const { found } = await drawnLooking();
+    expect(drawnFor(TAB.id)?.movesOn(MOVED)).toBe('looking');
+    found();
     await frames();
     expect(movesTold).toEqual([0]);
-    document.body.firstElementChild?.dispatchEvent(new Event('wheel'));
+    expect(drawnFor(TAB.id)?.movesOn(MOVED)).toBe('found');
+    expect(drawnFor(TAB.id)?.movesOn({ ...MOVED, line: 2 })).toBeUndefined();
+
+    // Lines that come in above scroll the page, with the same line at the top.
+    document.body.firstElementChild?.dispatchEvent(new Event('scroll'));
+    await frames(15);
+    expect(movesTold).toEqual([0]);
+
+    // A key, the wheel or a jump: whatever scrolls it.
+    onTop = { ...HEADER_ON_TOP, offset: 40 };
+    document.body.firstElementChild?.dispatchEvent(new Event('scroll'));
     await frames();
     expect(movesTold).toEqual([0, 1]);
   });
+
+  it('shows where it waits as the reader asks for it there', async () => {
+    const { found } = await drawnLooking();
+    found();
+    await frames();
+    expect(movesTold).toEqual([0]);
+    drawnFor(TAB.id)?.showMovesOn(MOVED);
+    expect(movesTold).toEqual([0, 1]);
+  });
 });
+
+/** Moved code: the first line of the first file, on screen, now that of the last, still coming. */
+const MOVED = { file: 'd0', side: 'old', line: 1 } as const;
+
+/** The first line of the file at `file` in main's list, as an end of moved code. */
+function endIn(file: number) {
+  return { file, path: '', first: 1, last: 1 };
+}
+
+/** Draws 13 files, whose moved code is looked for until it's `found`. */
+async function drawnLooking(): Promise<{ found: () => void }> {
+  const found = Promise.withResolvers<void>();
+  let looks = 0;
+  await drawnGithub(
+    {
+      ...work,
+      async moves() {
+        looks += 1;
+        if (looks === 1) return [];
+        await found.promise;
+        return [{ from: endIn(0), to: endIn(12), edits: [], words: { old: [], new: [] } }];
+      },
+    },
+    Array.from({ length: 13 }, (_, index) => `src/${index}.ts`),
+  );
+  return { found: () => found.resolve() };
+}
 
 describe('the line at the top of the screen', () => {
   it('stays shown as a change comes from the background, which opens no fold beside it', async () => {
@@ -584,6 +687,7 @@ describe('a file the reader acts on', () => {
   });
 
   it('takes its new lines waiting their turn at once, so the key acts on them', async () => {
+    highlighting = false;
     const loader = await drawnGithub(work, FIVE);
     await frames();
     // Frames come only as the test runs them: until then, each file's turn waits.
@@ -618,6 +722,7 @@ describe('a file the reader acts on', () => {
   });
 
   it('takes them first when the reader goes into it, as from moved code', async () => {
+    highlighting = false;
     const loader = await drawnGithub(work, FIVE);
     await frames();
     const waiting: FrameRequestCallback[] = [];

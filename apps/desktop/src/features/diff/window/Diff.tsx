@@ -53,13 +53,14 @@ import { carried } from './carried.ts';
 import { draw, type DrawOptions, type Drawing, type Place } from './drawing.ts';
 import { drawsView, inOrder, keepsBox, keptOrder, type KeptOrder, viewKey } from './files.ts';
 import { shownLayout } from './layout.ts';
-import { problemSays, type Ready, type Snapshot } from './loader.ts';
+import { type Entry, problemSays, type Ready, type Snapshot } from './loader.ts';
 import { main } from './main.ts';
 import { usePage } from './page.ts';
 import { placesFor } from './places.ts';
 import { notes } from './shared.ts';
 import { drawnFor, loaderOf, onDrawn, revealWaiting, useSnapshot } from './tabs.ts';
 import { useSaysWaiting, useThreadsSettled } from './settled.ts';
+import { threader } from './threads.ts';
 import { wantedIn } from './wanted.ts';
 
 /** Where each tab's view was when it last went, to come back to. */
@@ -98,22 +99,31 @@ function fileOf(target: Target | undefined): string | undefined {
   return undefined;
 }
 
+/** The file of `entries` that thread `thread` of tab `tab`'s diff is on, by its path or its old one. */
+function fileOfThread(tab: string, thread: string, entries: readonly Entry[]): string | undefined {
+  const path = threader()?.pathOf?.(tab, thread);
+  if (path === undefined) return undefined;
+  const own = entries.find(({ versions }) => versions.path.text === path);
+  return (own ?? entries.find(({ versions }) => versions.previous?.text === path))?.id;
+}
+
 /**
- * The files the reader comes to as tab `tab`'s diff is next drawn, the one at the top of the screen
- * first: a place asked for, and where they are, or were as it went from the screen.
+ * The files of `entries` the reader comes to as tab `tab`'s diff is next drawn, the one at the top
+ * of the screen first: that of a thread or a place asked for, and where they are, or were as it
+ * went from the screen.
  */
-function comesTo(tab: string): string[] {
+function comesTo(tab: string, entries: readonly Entry[]): string[] {
   const wanted = wantedIn(tab);
   const view = drawnFor(tab)?.view;
   const place = view
     ? { viewport: view.viewport(), cursor: view.keyState().target }
     : places.get(tab);
   return [
-    revealWaiting(tab),
-    wanted?.kind === 'place' ? wanted.target : undefined,
-    place?.viewport.at,
-    place?.cursor,
-  ].flatMap((target) => fileOf(target) ?? []);
+    fileOf(revealWaiting(tab)),
+    wanted?.kind === 'thread' ? fileOfThread(tab, wanted.thread, entries) : fileOf(wanted?.target),
+    fileOf(place?.viewport.at),
+    fileOf(place?.cursor),
+  ].filter((file) => file !== undefined);
 }
 
 /**
@@ -161,7 +171,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   /** Views the one on screen fades in over, until it has. */
   const going = useRef(new Set<Kept>());
   // First, as whether whitespace shows is what loading waits for.
-  useEffect(() => loader.comesTo(() => comesTo(tab.id)), [loader, tab.id]);
+  useEffect(() => loader.comesTo((listed) => comesTo(tab.id, listed)), [loader, tab.id]);
   useEffect(() => loader.setWhitespace(whitespace === 'show'), [loader, whitespace]);
   // The tab's places in the diff and the whole-file view, for `⌃o` and `⌃i`.
   useEffect(() => placesFor(tab.id), [tab.id]);

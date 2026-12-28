@@ -153,6 +153,7 @@ import {
   handlingKey,
   idle,
   installVim,
+  onVim,
   onVimMode,
   openFind,
   ownChange,
@@ -216,6 +217,7 @@ import {
   shownRuns,
 } from './rows.ts';
 import { heldByScreenKey } from './screen.ts';
+import { searchesWait, type Waiting } from './search.ts';
 import { cardInSight, type Down, lineInSight, lineOn, uncovered } from './sight.ts';
 import { commentIn, type ThreadHost, Threads } from './threads.ts';
 import {
@@ -683,6 +685,25 @@ class View implements DiffView {
    * takes it on to its line once they're in, unless the reader does something else first.
    */
   #aimed: { readonly file: number; readonly go: () => void } | undefined;
+  /**
+   * The jump by `]c`, `]t` or `] o`, or back by one, that came as far as the header of file `file`,
+   * whose lines were on their way, until the cursor leaves it: made again from there, it goes into
+   * the file, from its first line, or back from its last, since the reader who came from below has
+   * yet to see its lines. While those are still coming it waits for them, `count` stops to go.
+   */
+  #short:
+    | {
+        readonly file: number;
+        readonly target: JumpTo;
+        readonly forward: boolean;
+        readonly count: number;
+      }
+    | undefined;
+  /**
+   * The search in `pane` that found nothing in the lines that are in, which goes on as more come,
+   * unless the reader does something else first.
+   */
+  #sought: { readonly pane: Pane; readonly waiting: Waiting } | undefined;
   /** The document line one of Lo's motions is taking Vim's cursor to, and how the jump lands. */
   #going: { line: number; from: At; how: Landing } | undefined;
   /** Above 0 while the view changes its own documents, which says nothing until it's done. */
@@ -1018,8 +1039,8 @@ class View implements DiffView {
   }
 
   /**
-   * The line `scrollTo` or `holdTop` is putting back at the top, until it's there or the reader
-   * moves.
+   * The line `scrollTo` or `keepStill` is putting back where it goes, until it's there or the
+   * reader moves.
    */
   #holding: Viewport | undefined;
   /**
@@ -1076,7 +1097,13 @@ class View implements DiffView {
     this.#unwrap();
     this.#holding = undefined;
     this.#jumped = undefined;
-    this.#aimed = undefined;
+    // The key again adds to the jumps that wait, with a count typed before it or not. Any other
+    // input drops them.
+    const short = this.#short;
+    if (short && !this.#aimed && vimCount(this.#viewOf(this.#activePane())) === undefined) {
+      this.#short = { ...short, count: 0 };
+    }
+    this.#dropWaits();
     // What changes while the input is handled is the reader's doing.
     this.#hearing = true;
     setTimeout(() => {
@@ -1327,6 +1354,8 @@ class View implements DiffView {
       skipped: skip === 'large' ? 'too-large' : skip,
     };
     this.#refresh(file);
+    this.#goAimed([file]);
+    this.#searchOn([file]);
   }
 
   loadFailed(id: string, failure: ReadFailure = {}): void {
@@ -1336,6 +1365,12 @@ class View implements DiffView {
     this.#failed.set(file, failure);
     this.#takeProblem(file);
     this.#refresh(file);
+    // A jump that waited at its header stays there, where it says so.
+    if (this.#short?.file === file) {
+      this.#short = undefined;
+      this.#aimed = undefined;
+    }
+    this.#searchOn([file]);
   }
 
   foldOf(id: string): FileFold | undefined {
@@ -2449,8 +2484,14 @@ class View implements DiffView {
     return undefined;
   }
 
-  /** The comment box the reader writes in, if it's on screen. */
+  /** The comment box the reader writes in, if it's on screen, or its line, beside lines. */
   #writing(): Reading | undefined {
+    const place = this.#beside.written();
+    if (place) {
+      if (!this.#lineOnScreen(place)) return undefined;
+      const pane: Pane = this.#pane === 'inline' ? 'inline' : place.side;
+      return { pane, pos: this.#viewOf(pane).state.doc.line(this.#docLine(pane, place)).from };
+    }
     const open = [...this.#boxes.values()].find(({ box }) => box.hasFocus);
     return this.#readingAt(open && { place: open.place, element: open.box.dom });
   }
@@ -2554,7 +2595,7 @@ class View implements DiffView {
    * Makes a change to what the view draws, as when a note opens or closes, keeping the line at the
    * top of the screen where it is, and so everything above the change. Side by side, the spacer
    * pass holds it. Inline, the view puts it back at once, and with `hold`, holds it there as
-   * `holdTop` does while the editor measures. A `fold`, which can leave less below the line than
+   * `keepStill` does while the editor measures. A `fold`, which can leave less below the line than
    * the screen, does both in either layout, with the room after the last file that it needs.
    * Inline, once the editor's text has changed width since the view last settled, what's drawn has
    * moved as its lines wrapped anew: the line that was at the top goes back where it was, and is
@@ -2890,7 +2931,7 @@ class View implements DiffView {
 
   /** Whether file `file` has marks for a lane: threads, drafts or an overview's. */
   #hasMarks(file: number): boolean {
-    return this.#threads[file]!.size > 0 || this.#marked.has(file);
+    return this.#threads[file]!.size > 0 || this.#marked.has(file) || this.#beside.hasDrafts(file);
   }
 
   /**
@@ -3375,7 +3416,7 @@ class View implements DiffView {
     const found = this.#atOf(at);
     if (!found) return false;
     this.#stray('jump');
-    this.#moveCursor(found, true);
+    this.#moveCursor(found, { top: true });
     return true;
   }
 
@@ -3401,14 +3442,60 @@ class View implements DiffView {
     landLine(view, this.#docLine(pane, found.place));
   }
 
-  /** Moves the cursor to `found`, and brings its line on screen, or to the `top` of it (`#bring`). */
-  #moveCursor({ place, column }: { place: At; column: number }, top = false): void {
+  /**
+   * A jump that got as far as the header of one of `files`, whose lines have come, or won't, goes
+   * on, once the caller is done keeping what's on screen in place, unless the reader is quicker.
+   */
+  #goAimed(files: readonly number[]): void {
+    const aimed = this.#aimed;
+    if (!aimed || !files.includes(aimed.file)) return;
+    queueMicrotask(() => {
+      if (this.#aimed !== aimed || this.#gone.signal.aborted) return;
+      this.#aimed = undefined;
+      aimed.go();
+    });
+  }
+
+  /**
+   * The search that waits for files still to come hears that `files` have, or won't: with a match in
+   * one, or none left to come, it searches again, as a jump that waited goes on.
+   */
+  #searchOn(files: readonly number[]): void {
+    const sought = this.#sought;
+    if (!sought) return;
+    const { pane, waiting } = sought;
+    const sides: readonly Side[] = pane === 'inline' ? ['old', 'new'] : [pane];
+    const found = files.some((file) =>
+      sides.some((side) => this.#lines[file]![side].some((line) => waiting.matches(line))),
+    );
+    if (!found && this.#coming.size > 0) {
+      waiting.still(this.#coming.size);
+      return;
+    }
+    queueMicrotask(() => {
+      if (this.#sought !== sought || this.#gone.signal.aborted) return;
+      this.#sought = undefined;
+      waiting.again();
+    });
+  }
+
+  /** The reader, or another jump, goes elsewhere: what waits for lines on their way doesn't now. */
+  #dropWaits(): void {
+    this.#aimed = undefined;
+    const sought = this.#sought;
+    this.#sought = undefined;
+    sought?.waiting.drop();
+  }
+
+  /** Moves the cursor to `found`, and brings its line on screen, as `how` says (`#bring`). */
+  #moveCursor({ place, column }: { place: At; column: number }, how: Landing = {}): void {
     // The move starts from what the reader sees: what the text changing width moved goes back.
     this.#unwrap();
     // What's at the top is wherever this puts it now.
     this.#holding = undefined;
     this.#jumped = undefined;
-    this.#aimed = undefined;
+    this.#dropWaits();
+    this.#short = undefined;
     this.#measured();
     const pane: Pane = this.#pane === 'inline' ? 'inline' : place.side;
     const view = this.#viewOf(pane);
@@ -3419,7 +3506,7 @@ class View implements DiffView {
     this.#lastSide = place.side;
     this.#aligner.follow(pane === 'inline' ? undefined : pane);
     view.dispatch({ selection: { anchor: line.from + Math.min(column, line.length) } });
-    this.#bring(pane, line.number, { top });
+    this.#bring(pane, line.number, how);
     // The ring goes onto a header the cursor moves to, or off one, with focus here or elsewhere.
     this.#markKeyed(place);
     this.#watchFile();
@@ -3688,8 +3775,29 @@ class View implements DiffView {
     return true;
   }
 
-  holdTop(viewport: Viewport): boolean {
-    return this.#hold(viewport, false);
+  keepStill(change: () => void): void {
+    // As the text changes width, what was at the top goes back first, whoever writes.
+    const writing = this.#rewrappedTop() ? undefined : this.#writing();
+    const kept = writing ? this.#lineKept(writing) : this.viewport();
+    if (writing?.element && writing.pane !== 'inline') {
+      this.#aligner.anchorAt(writing.pane, writing.pos, writing.element);
+    }
+    change();
+    this.#hold(kept, false);
+  }
+
+  /**
+   * Where the line `reading` is on goes, as `viewport()` says it of the line at the top: where it's
+   * drawn, or, while the view still puts another line back, where it's drawn once that one is.
+   */
+  #lineKept({ pane, pos }: Reading): Viewport {
+    const view = this.#viewOf(pane);
+    const place = this.#placeAt(pane, view.state.doc.lineAt(pos).number);
+    const held = this.#heldTop();
+    const drawn = held && this.#spotTop(held.at);
+    const top =
+      held && drawn !== undefined ? drawn + held.offset : this.dom.getBoundingClientRect().top;
+    return { at: this.#spot(place), offset: top - this.#lineTop(pane, view, place) };
   }
 
   /** Where line `place` of `pane`'s editor `view` is on the page, drawn or not. */
@@ -3818,8 +3926,14 @@ class View implements DiffView {
     const line = this.#jump(pane, to, count > 0, cursor(), Math.abs(count));
     if (line === undefined) return;
     this.#measured();
-    // Read again: a file that opened on the way can have moved it.
-    this.#moveTo(pane, line, cursor());
+    // It waits at the header it came to before.
+    if (this.#aimed) view.focus();
+    else {
+      const short = this.#short;
+      // Read again: a file that opened on the way can have moved it.
+      this.#moveTo(pane, line, cursor());
+      this.#short = short;
+    }
     this.#bring(pane, line, landing(to));
   }
 
@@ -4697,6 +4811,8 @@ class View implements DiffView {
     if (landed && (landed.file !== at.file || landed.side !== at.side || landed.line !== at.line)) {
       this.#land(undefined);
     }
+    const short = this.#short;
+    if (short && (short.file !== at.file || at.line !== 0)) this.#short = undefined;
     // Into another file than the one `]t` brought them to, or they were in.
     const was = this.#walk?.file ?? this.#cursorIn;
     this.#cursorIn = at.file;
@@ -5688,9 +5804,11 @@ class View implements DiffView {
         // Read first: a file that opens on the way can move the line it goes from.
         const from = this.#placeAt(pane, line);
         const found = this.#jump(pane, to, forward, line, count);
-        this.#going = found === undefined ? undefined : { line: found, from, how: landing(to) };
         // Already on its line, Vim moves nothing, though the reader may have scrolled away from it.
-        if (found === line) queueMicrotask(() => this.#bringAgain(pane, line));
+        const stays = found === line;
+        this.#going =
+          found === undefined || stays ? undefined : { line: found, from, how: landing(to) };
+        if (stays) queueMicrotask(() => this.#bringAgain(pane, line));
         return found;
       },
       jumped: (from, to) => {
@@ -5738,7 +5856,16 @@ class View implements DiffView {
       onVimMode(view, (mode) => {
         if (view.hasFocus && !handlingKey(view)) this.#tellMode(mode);
       }),
+      // The keys a search was made with are gone.
+      onVim(() => this.#dropWaits()),
     );
+    searchesWait(view, {
+      coming: () => this.#coming.size,
+      wait: (waiting) => {
+        this.#dropWaits();
+        this.#sought = { pane, waiting };
+      },
+    });
   }
 
   /** What every diff editor has: what any code view's has (`editor.ts`), and the decorations. */
@@ -6367,7 +6494,8 @@ class View implements DiffView {
     // A jump of its own: what was held at the top, or put there by a jump before, isn't any more.
     this.#holding = undefined;
     this.#jumped = undefined;
-    this.#aimed = undefined;
+    this.#dropWaits();
+    this.#short = undefined;
     const view = this.#viewOf(pane);
     const before = this.#placeAt(start, from);
     this.#aligner.follow();
@@ -6981,16 +7109,8 @@ class View implements DiffView {
     } finally {
       this.#quiet--;
     }
-    // A jump that waited for one of them goes on to its line, once the caller is done keeping
-    // what's on screen in place, unless the reader is quicker.
-    const aimed = this.#aimed;
-    if (aimed && grew.has(aimed.file)) {
-      queueMicrotask(() => {
-        if (this.#aimed !== aimed || this.#gone.signal.aborted) return;
-        this.#aimed = undefined;
-        aimed.go();
-      });
-    }
+    this.#goAimed([...grew.keys()]);
+    this.#searchOn([...grew.keys()]);
     const pane = this.#activePane();
     if (this.#viewOf(pane).hasFocus) this.#tell(pane);
   }
@@ -7180,27 +7300,34 @@ class View implements DiffView {
    * line has more than one, the cursor stays there for the next of them. The cursor is at the thread
    * it landed on, or, on a line it didn't land on, at the line's first. Threads waiting on screen for
    * the reader's input come first, as this is it, so they count. A file closed on the way opens for
-   * the threads in it, as the caller goes into it. One on the way whose lines are still coming is
-   * as far as it goes, whatever's left of `count`: its header, from where the next goes into it.
+   * the threads in it, as the caller goes into it. One whose lines, with threads on them, are still
+   * coming is as far as it goes, whatever's left of `count` (`#stopShort`), its own threads, at its
+   * header, coming first on the way on. From `below`, all of the cursor's file is still to come.
    */
-  #jumpThread(pane: Pane, forward: boolean, line: number, count: number): number | undefined {
+  #jumpThread(
+    pane: Pane,
+    forward: boolean,
+    line: number,
+    count: number,
+    below: boolean,
+  ): number | undefined {
     if (this.#waiting.size > 0) this.#settle(null);
     const files = this.#ids.length;
     const here = this.#walk ?? this.#cursorStop(pane, line);
+    const under = below && this.#walk === undefined;
     let left = count;
     let found: { line: number; thread: string } | undefined;
     for (let file = here.file; file >= 0 && file < files; file += forward ? 1 : -1) {
-      const elsewhere = file !== here.file;
-      if (
+      const elsewhere = under || file !== here.file;
+      const enters =
         this.#noteOf(file) !== undefined &&
-        this.#stopsPast(pane, file, forward, elsewhere ? undefined : here)
-      ) {
-        this.#enter(file);
-        if (elsewhere && this.#coming.has(file)) {
-          this.#land(undefined);
-          this.#walk = undefined;
-          return this.#headerIn(pane, file);
-        }
+        this.#stopsPast(pane, file, forward, elsewhere ? undefined : here);
+      if (enters) this.#enter(file);
+      const coming = enters && this.#noteOf(file) === 'loading';
+      if (coming && !forward) {
+        this.#land(undefined);
+        this.#walk = undefined;
+        return this.#stopShort(pane, 'thread', forward, file, left, file === here.file);
       }
       const stops = this.#threadStops(pane, file);
       // Where it goes on from: the thread, or its line, where any others come again between lines,
@@ -7232,6 +7359,14 @@ class View implements DiffView {
         if (--left === 0) break;
       }
       if (left === 0) break;
+      if (!coming) continue;
+      const header = this.#stopShort(pane, 'thread', forward, file, left, !elsewhere);
+      // It lands on the last of the file's own threads it came to, or stays on the one it's on.
+      if (found?.line === header) break;
+      if (!elsewhere) return header;
+      this.#land(undefined);
+      this.#walk = undefined;
+      return header;
     }
     if (found === undefined) return undefined;
     const place = this.#placeAt(pane, found.line);
@@ -7269,24 +7404,31 @@ class View implements DiffView {
   }
 
   /**
-   * The document line `count` balls after (or before) line `line` of `pane`, which it lands on,
-   * opening their notes; or the header of the first file on the way that has some in lines that are
-   * still coming.
+   * The document line `count` balls after (or before) line `line` of `pane`, or from `below` all of
+   * its file, which it lands on, opening their notes; or the header of the first file on the way
+   * that has some in lines that are still coming (`#stopShort`).
    */
-  #jumpNote(pane: Pane, forward: boolean, line: number, count: number): number | undefined {
+  #jumpNote(
+    pane: Pane,
+    forward: boolean,
+    line: number,
+    count: number,
+    below: boolean,
+  ): number | undefined {
     const files = this.#ids.length;
     const from = this.#fileAt(pane, line);
     let left = count;
     let found: { line: number; end: At } | undefined;
     for (let file = from; file >= 0 && file < files; file += forward ? 1 : -1) {
+      const here = file === from;
       const marks = this.#marked.get(file)?.new.length ?? 0;
-      if (file !== from && marks > 0 && this.#noteOf(file) === 'loading') {
-        return this.#headerIn(pane, file);
+      if (marks > 0 && (!here || forward || below) && this.#noteOf(file) === 'loading') {
+        return this.#stopShort(pane, 'note', forward, file, left, here);
       }
       const stops = this.#noteStops(pane, file);
       if (!forward) stops.reverse();
       for (const stop of stops) {
-        if (forward ? stop.line <= line : stop.line >= line) continue;
+        if (here && !below && (forward ? stop.line <= line : stop.line >= line)) continue;
         found = stop;
         if (--left === 0) break;
       }
@@ -7481,7 +7623,8 @@ class View implements DiffView {
   /**
    * The document line `count` stops of `target` after (or before) line `line` of `pane`, or the
    * last there is that way: with none, it says so. A file on the way whose lines are still coming
-   * is as far as it goes, so it passes nothing unseen: it stops at its header.
+   * is as far as it goes, so it passes nothing unseen: it stops at its header, and waits there for
+   * them once it's made from there (`#stopShort`).
    */
   #jump(
     pane: Pane,
@@ -7490,7 +7633,13 @@ class View implements DiffView {
     line: number,
     count: number,
   ): number | undefined {
-    const found = this.#stopAfter(pane, target, forward, line, count);
+    const was = this.#short;
+    const again =
+      was?.target === target && was.forward === forward && this.#headerIn(pane, was.file) === line;
+    this.#dropWaits();
+    this.#short = undefined;
+    const by = again ? count + was.count : count;
+    const found = this.#stopAfter(pane, target, forward, line, by, again && !forward);
     if (found !== undefined && target !== 'thread') this.#stray('jump');
     if (found === undefined) {
       this.#on.spent?.(
@@ -7524,27 +7673,75 @@ class View implements DiffView {
     return count;
   }
 
+  /**
+   * A jump that comes to file `file`, whose lines, with stops of `target` on them, are still
+   * coming, goes as far as its header. From there (`here`) it waits for them, with `count` stops to
+   * go, and goes on once they're in (`#goOn`), unless the reader does something else first; but not
+   * in Vim's visual mode, which moving the cursor then would end.
+   */
+  #stopShort(
+    pane: Pane,
+    target: JumpTo,
+    forward: boolean,
+    file: number,
+    count: number,
+    here: boolean,
+  ): number {
+    this.#short = { file, target, forward, count: here ? count : 0 };
+    if (here && vimMode(this.#viewOf(pane)) === 'normal') {
+      this.#aimed = { file, go: () => this.#goOn() };
+    }
+    return this.#headerIn(pane, file);
+  }
+
+  /**
+   * The jump that waited at a file's header goes on, now that its lines are in, or none come: into
+   * them, or past them, where it has no stop there. A jump of its own, as the key's would be, but
+   * focus stays where it is.
+   */
+  #goOn(): void {
+    const short = this.#short;
+    if (!short) return;
+    const pane = this.#activePane();
+    const { file, target, forward } = short;
+    const header = this.#headerIn(pane, file);
+    const from = this.#spot(this.#placeAt(pane, header));
+    const line = this.#jump(pane, target, forward, header, 0);
+    // Nowhere, or to the file's own thread, on its header, which a file that opened may have moved.
+    if (line === undefined || line === this.#headerIn(pane, file)) return;
+    const place = this.#placeAt(pane, line);
+    // As far as the next file on its way.
+    const next = this.#short;
+    this.#moveCursor({ place, column: 0 }, landing(target));
+    this.#short = next;
+    this.#on.jumped(from, this.#spot(place));
+  }
+
+  /** The document line `#jump` goes to: from `below`, all of the cursor's file is still ahead. */
   #stopAfter(
     pane: Pane,
     target: JumpTo,
     forward: boolean,
     line: number,
     count: number,
+    below: boolean,
   ): number | undefined {
-    if (target === 'thread') return this.#jumpThread(pane, forward, line, count);
-    if (target === 'note') return this.#jumpNote(pane, forward, line, count);
+    if (target === 'thread') return this.#jumpThread(pane, forward, line, count, below);
+    if (target === 'note') return this.#jumpNote(pane, forward, line, count, below);
     const files = this.#ids.length;
     const from = this.#fileAt(pane, line);
     let left = count;
     let found: number | undefined;
     for (let file = from; file >= 0 && file < files; file += forward ? 1 : -1) {
-      if (target === 'change' && file !== from && this.#noteOf(file) === 'loading') {
-        return this.#headerIn(pane, file);
+      const here = file === from;
+      const ahead = !here || forward || below;
+      if (target === 'change' && ahead && this.#noteOf(file) === 'loading') {
+        return this.#stopShort(pane, 'change', forward, file, left, here);
       }
       const stops = this.#stopsIn(pane, target, file);
       if (!forward) stops.reverse();
       for (const stop of stops) {
-        if (forward ? stop <= line : stop >= line) continue;
+        if (here && !below && (forward ? stop <= line : stop >= line)) continue;
         found = stop;
         if (--left === 0) break;
       }

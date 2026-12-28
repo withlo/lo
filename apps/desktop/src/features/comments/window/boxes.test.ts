@@ -97,6 +97,7 @@ import {
   openInBlock,
   restore,
   restoreBlock,
+  restoreSoon,
   SAVE_AGAIN,
   saveAll,
   send,
@@ -335,8 +336,9 @@ function composerOf(draft: string, on: ComposerEvents): Drawn['composer'] {
 }
 
 /**
- * A diff that draws boxes, as the code view does, but for lines it doesn't draw yet. Its file is
- * `since` a commit other than the base, where it has no older side to comment on.
+ * A diff that draws boxes, as the code view does, but for places `missing` from it: lines it doesn't
+ * draw, or its file whole, while its lines are on their way. Its file is `since` a commit other than
+ * the base, where it has no older side to comment on.
  */
 function fakeDiff(missing: (at: unknown) => boolean = () => false, since = false) {
   const drawn: Drawn[] = [];
@@ -367,6 +369,7 @@ function fakeDiff(missing: (at: unknown) => boolean = () => false, since = false
   const writing: WritingDiff = {
     drawn: () => shown,
     hunks: () => hunks.current,
+    awaits: (id) => missing({ file: id }),
     lines: (span) =>
       Array.from({ length: span.to - span.from + 1 }, (_, at) => `line ${span.from + at}`),
     compose(at, draft, on, frame?: BoxFrame, options?: ComposeOptions) {
@@ -406,6 +409,11 @@ function fakeDiff(missing: (at: unknown) => boolean = () => false, since = false
   };
   diff.current = writing;
   return { drawn, writing, vim, claimed, released, toggled, onScreen, shown, drafts };
+}
+
+/** Whether a box asked for at `at` goes on a line, which a closed file draws none of. */
+function onALine(at: unknown): boolean {
+  return typeof at === 'object' && at !== null && 'line' in at;
 }
 
 /** A line or header, as a key. */
@@ -1290,8 +1298,7 @@ describe('drafts', () => {
     ]);
   });
 
-  test('a draft restored as Lo started reopens unfocused once its line is drawn', async () => {
-    vi.useFakeTimers();
+  test('a draft restored as Lo started reopens unfocused once its line is drawn', () => {
     let ready = false;
     const { drawn } = fakeDiff(() => !ready);
     takeDrafts({
@@ -1301,7 +1308,7 @@ describe('drafts', () => {
     });
     expect(drawn).toEqual([]);
     ready = true;
-    await vi.advanceTimersByTimeAsync(500);
+    restore(VIEW);
     expect(drawn).toHaveLength(1);
     expect(drawn[0]).toMatchObject({
       at: { file: 'f0', side: 'new', from: 4, to: 6 },
@@ -3063,7 +3070,7 @@ describe('a box on a code block', () => {
     expect(drawn).toHaveLength(1);
   });
 
-  test('boxes the diff takes down together are placed in one go, each with all its tries', async () => {
+  test('boxes the diff takes down together wait for their file’s lines, however long those take, and open as they come', async () => {
     const fake = fakeDiff();
     for (const line of [3, 5, 6]) {
       await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line } }, 'review');
@@ -3072,11 +3079,37 @@ describe('a box on a code block', () => {
     const boxes = fake.drawn.map((each) => boxIn(each));
     expect(boxes.every((each) => each.open)).toBe(true);
     // The diff drawn anew doesn't have their lines yet, and they wait for them.
-    const again = fakeDiff(() => true);
+    let coming = true;
+    const again = fakeDiff(() => coming);
     for (const [at, each] of fake.drawn.entries()) takenDown(boxes[at]!, each.composer);
-    await Promise.resolve();
-    expect(boxes.map((each) => each.retries)).toEqual([1, 1, 1]);
+    // Other files' lines come, over and over.
+    for (let at = 0; at < 30; at++) {
+      restoreSoon(VIEW);
+      await Promise.resolve();
+    }
     expect(again.drawn).toEqual([]);
+    expect(boxes.every((each) => each.open && each.kept)).toBe(true);
+    coming = false;
+    restoreSoon(VIEW);
+    await Promise.resolve();
+    expect(again.drawn.map(({ at, composer }) => [at, composer.text])).toEqual(
+      [3, 5, 6].map((line) => [{ file: 'f0', side: 'new', line }, `On line ${line}`]),
+    );
+  });
+
+  test('a box whose file’s lines can’t be read after all opens under the file’s header', async () => {
+    const { box, drawn } = await opened();
+    let coming = true;
+    const again = fakeDiff((at) => coming || onALine(at));
+    takenDown(box, drawn[0]!.composer);
+    await Promise.resolve();
+    expect(again.drawn).toEqual([]);
+    coming = false;
+    restoreSoon(VIEW);
+    await Promise.resolve();
+    expect(again.drawn.map(({ at, composer }) => [at, composer.text])).toEqual([
+      [{ file: 'f0' }, 'Ship it?'],
+    ]);
   });
 
   test('drafts the diff drawn again had nowhere to open have one item in the status bar, whose list says where each is', async () => {
@@ -3516,19 +3549,16 @@ describe('sending', () => {
     // `e` marks the file viewed, which closes it: its lines are in, and not drawn.
     takenDown(box, drawn[0]!.composer);
     hunksIn([{ old: 2, new: 2, kinds: '  -++ ' }]);
-    const closed = fakeDiff((at) => typeof at === 'object' && at !== null && 'line' in at);
+    const closed = fakeDiff(onALine);
     restore(VIEW);
     expect(closed.drawn).toEqual([]);
     answer({ kind: 'refused', refusal: { kind: 'github', message: 'Validation failed' } });
     await done;
     const told = notice();
     expect(told).toMatchObject({ title: 'Couldn’t send the comment' });
-    vi.useFakeTimers();
     told!.action!.onClick();
     // Said by the box from here.
     expect(notice()).not.toBe(told);
-    // The code view puts it there at once; the fake, once its line has been waited for.
-    await vi.advanceTimersByTimeAsync(11_000);
     expect(closed.drawn.map(({ at, options }) => [at, options?.focus])).toEqual([
       [{ file: 'f0' }, true],
     ]);

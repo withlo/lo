@@ -31,7 +31,7 @@ import {
   type FileResult,
   type Gap,
 } from '../jobs.ts';
-import { changeOf, inOrder } from './files.ts';
+import { changeOf, inOrder, sameSides } from './files.ts';
 import { FileIds } from './ids.ts';
 import { tooLargeReason } from './whole.ts';
 
@@ -67,6 +67,8 @@ export interface Entry {
 /** A file as the view shows it, once its diff is in. */
 export interface Shown {
   readonly from: Source;
+  /** The file as main listed it as its lines were read, which are of its sides. */
+  readonly versions: FileVersions;
   readonly lines: { readonly old: readonly string[]; readonly new: readonly string[] };
   readonly gaps: readonly Gap[];
   readonly diff: FileDiff;
@@ -181,25 +183,22 @@ interface Run extends Readonly<Listed> {
   readonly entries: readonly Entry[];
   readonly partial: boolean;
   readonly uncompared: boolean;
-  /** Files the view shows the lines of, which it loads whether or not they start out shown. */
-  readonly shown: ReadonlySet<string>;
   /**
-   * The only files it loads, when it follows a run of the same files: those that one hadn't loaded
-   * yet, and those whose versions changed, as when some come to show from where they left off.
+   * Files the view shows the lines of, or is asked to, which it loads whether or not they start out
+   * shown.
    */
-  readonly only: ReadonlySet<string> | undefined;
+  readonly shown: Set<string>;
   /** Stops its jobs in the background process, as a new run takes its place or the tab closes. */
   readonly controller: AbortController;
   readonly stopped: boolean;
 }
 
-/** A run of `entries`, the files of `listed`, loading `shown`'s lines too, or only `only`'s. */
+/** A run of `entries`, the files of `listed`, loading `shown`'s lines too. */
 function runOf(
   listed: Listed,
   entries: readonly Entry[],
   listing: Pick<Ready, 'partial' | 'uncompared'>,
-  shown: ReadonlySet<string>,
-  only?: ReadonlySet<string>,
+  shown: Set<string>,
 ): Run {
   const controller = new AbortController();
   return {
@@ -208,7 +207,6 @@ function runOf(
     partial: listing.partial,
     uncompared: listing.uncompared,
     shown,
-    only,
     controller,
     get stopped() {
       return controller.signal.aborted;
@@ -257,12 +255,14 @@ export class Loader {
   /** Files whose lines couldn't be read, and why. */
   readonly #failed = new Map<string, ReadFailure>();
   #moves: readonly Moved[] = [];
+  /** Whether moved code is still looked for, as while files are on their way. */
+  #findsMoves = false;
   #whitespace = true;
   /** Whether the view has said whether to show whitespace, which loading waits for. */
   #whitespaceKnown = false;
   #sink: Sink | undefined;
   /** Which files the reader comes to, as the view is next drawn: see {@link comesTo}. */
-  #comesTo: () => readonly string[] = () => [];
+  #comesTo: (entries: readonly Entry[]) => readonly string[] = () => [];
   readonly #listeners = new Set<() => void>();
   #snapshot: Snapshot = {
     state: undefined,
@@ -327,18 +327,29 @@ export class Loader {
     return this.#moves;
   }
 
+  /** Whether there may be more: they're looked for again once the files on their way are in. */
+  findsMoves(): boolean {
+    return this.#findsMoves;
+  }
+
   /**
-   * Has the view's first files be those `files` names, by id, where there are any, and the ones
-   * around the first of them: the files the reader comes back to, or asked for. It's asked as each
-   * load starts, and again while no view is drawn.
+   * Has the view's first files be those `files` names of the entries it's given, by id, where there
+   * are any, and the ones around the first of them: the files the reader comes back to, or asked
+   * for. It's asked as each load starts, and again while no view is drawn.
    */
-  comesTo(files: () => readonly string[]): void {
+  comesTo(files: (entries: readonly Entry[]) => readonly string[]): void {
     this.#comesTo = files;
   }
 
-  /** Lets the drawn view hear what arrives, or no view, as it goes. */
-  attach(sink: Sink | undefined): void {
+  /**
+   * Lets the drawn view hear what arrives, in place of the one drawn before it. Returns a function
+   * that stops it, as it goes: by then, the next may be the one that hears.
+   */
+  attach(sink: Sink): () => void {
     this.#sink = sink;
+    return () => {
+      if (this.#sink === sink) this.#sink = undefined;
+    };
   }
 
   /** Takes what main says of the diff. */
@@ -384,10 +395,10 @@ export class Loader {
     this.#changed();
     const run = this.#run;
     if (!run || run.from !== 'local') return;
-    const again = run.entries.filter((entry) => {
-      const kept = this.#shown.get(entry.id);
-      return kept?.from === 'local' && kept.whitespace !== shown;
-    });
+    // One whose lines are still on their way is diffed again as they come.
+    const again = run.entries.filter(
+      (entry) => this.#has(run, entry) && !this.#settled(run, entry),
+    );
     void this.#rediff(run, again, shown).catch((error: unknown) =>
       this.#work.log('Lo couldn’t diff the files again:', error),
     );
@@ -416,10 +427,12 @@ export class Loader {
       return;
     }
     this.#failed.delete(id);
+    // A new list of the same files, which stops this run, loads it still.
+    run.shown.add(id);
     void this.#batch(run, [entry], LOADED_BUDGET, true)
       .then(async () => {
         if (run.stopped) return;
-        if (this.#shown.get(id)?.from !== run.from) {
+        if (!this.#has(run, entry)) {
           // Why, as the batch said, if it did.
           const failure = this.#failed.get(id) ?? { details: 'Its lines didn’t come.' };
           this.#failed.set(id, failure);
@@ -463,6 +476,7 @@ export class Loader {
     this.#shown.clear();
     this.#failed.clear();
     this.#moves = [];
+    this.#findsMoves = false;
   }
 
   #start(
@@ -477,7 +491,12 @@ export class Loader {
       const key = keyOf(versions);
       return { place, versions, key, id: this.ids.of(key) };
     });
-    const entries = from === 'github' ? this.#bounded(all) : all;
+    const entries = (from === 'github' ? this.#bounded(all) : all).map((entry) => {
+      // As its lines have it where nothing of it changed, which `#has` tells by.
+      const was = this.#shown.get(entry.id)?.versions;
+      const same = JSON.stringify(was) === JSON.stringify(entry.versions);
+      return was && same ? { ...entry, versions: was } : entry;
+    });
     const ready = this.#ready;
     // The view drawn from GitHub's files takes the local copy's in place when they're the same
     // files, however each starts out now: the view changes that where the reader isn't looking.
@@ -490,18 +509,20 @@ export class Loader {
       ready.compareFrom === compareFrom &&
       ready.entries.length === entries.length &&
       entries.every((entry) => drawn.has(entry.id));
-    // A file the view shows lines of gets the local copy's, however it starts out now.
-    const shown = inPlace
-      ? new Set(ready.entries.flatMap((entry) => (this.#shown.has(entry.id) ? [entry.id] : [])))
-      : new Set<string>();
-    // When only which files show from where they left off changed, only the files whose versions
-    // changed load again, and those the run before hadn't got to.
-    let only: Set<string> | undefined;
-    if (inPlace && previous?.from === from && previous.at === at) {
-      only = changedEntries(previous.entries, entries);
-      for (const { id } of entries) if (this.#shown.get(id)?.from !== from) only.add(id);
+    const shown = new Set<string>();
+    if (inPlace) {
+      // A file the view shows lines of, or is asked to, gets these, however it starts out now.
+      for (const { id } of entries) {
+        if (this.#shown.has(id) || previous?.shown.has(id)) shown.add(id);
+      }
+    } else {
+      // Lines that aren't the ones listed now are on their way as its view is drawn.
+      for (const { id, versions } of entries) {
+        const was = this.#shown.get(id);
+        if (was && !sameSides(was.versions, versions)) this.#shown.delete(id);
+      }
     }
-    const run = runOf(listed, entries, listing, shown, only);
+    const run = runOf(listed, entries, listing, shown);
     this.#run = run;
     this.#failed.clear();
     if (inPlace) {
@@ -514,20 +535,22 @@ export class Loader {
   }
 
   /**
-   * Loads every file that shows its lines. Before its view is drawn, the files of the first screen
-   * come first, with the code they move, whose labels would move what's on screen if they came
-   * after: the view is drawn from them. The rest go into it as they come, a batch at a time, from
-   * where the reader is outward, and then the code moved between them.
+   * Loads every file that shows its lines, but those in already as its list has them, as when only
+   * which files show from where the reader left off changed. Before its view is drawn, the files of
+   * the first screen come first, with the code they move, whose labels would move what's on screen
+   * if they came after: the view is drawn from them. The rest go into it as they come, a batch at a
+   * time, from where the reader is outward, and then the code moved between them.
    */
   async #load(run: Run): Promise<void> {
+    this.#findsMoves = true;
     const order = this.#ordered(run.entries);
     const places = new Map(order.map(({ id }, place) => [id, place]));
-    const left = order.filter((entry) => wants(run, entry) && (run.only?.has(entry.id) ?? true));
+    const left = order.filter((entry) => wants(run, entry) && !this.#settled(run, entry));
     let colors: Promise<void> | undefined;
     const drawn = this.#drawing(run);
     if (!drawn) {
       // The diffs come first and the highlighting after, so it's drawn sooner.
-      await this.#some(run, this.#next(left, places, this.#comesTo(), FIRST), false);
+      await this.#some(run, this.#next(left, places, this.#comesTo(run.entries), FIRST), false);
       if (run.stopped) return;
       await this.#moved(run);
       if (run.stopped) return;
@@ -543,6 +566,7 @@ export class Loader {
         uncompared: run.uncompared,
       };
       this.#before = undefined;
+      this.#findsMoves = left.length > 0;
       this.#changed();
       if (left.length === 0) return this.#highlight(run);
       colors = this.#highlight(run);
@@ -550,7 +574,8 @@ export class Loader {
     const going = new Set<Promise<void>>();
     while (left.length > 0) {
       const near = this.#sink?.near();
-      const batch = this.#next(left, places, near === undefined ? this.#comesTo() : [near], BATCH);
+      const ahead = near === undefined ? this.#comesTo(run.entries) : [near];
+      const batch = this.#next(left, places, ahead, BATCH);
       // A view already drawn takes a file's diff and its highlighting at once, so what it shows
       // isn't left plain.
       const next = this.#some(run, batch, true).finally(() => going.delete(next));
@@ -560,6 +585,7 @@ export class Loader {
     }
     await Promise.all(going);
     if (!run.stopped) await this.#moved(run);
+    if (!run.stopped) this.#findsMoves = false;
     await colors;
     // Those that came without, as after a highlighter failed at one before them, once more.
     if (!run.stopped) await this.#highlight(run);
@@ -744,6 +770,7 @@ export class Loader {
       }
       this.#shown.set(entry.id, {
         from: run.from,
+        versions: entry.versions,
         lines: shownLines,
         gaps: result.gaps ?? [],
         diff: result.diff,
@@ -821,6 +848,7 @@ export class Loader {
       return [
         {
           entry,
+          lines: shown.lines,
           path: entry.versions.path.text,
           old: joined(shown.lines.old),
           new: joined(shown.lines.new),
@@ -833,10 +861,11 @@ export class Loader {
       run.controller.signal,
     );
     if (run.stopped) return;
-    files.forEach(({ entry }, index) => {
+    files.forEach(({ entry, lines }, index) => {
       const kept = this.#shown.get(entry.id);
       const found = tokens[index];
-      if (!kept || kept.from !== run.from || !found) return;
+      // Unless other lines came for it meanwhile.
+      if (kept?.lines !== lines || !found) return;
       this.#shown.set(entry.id, { ...kept, tokens: found });
       if (this.#drawing(run)) this.#sink?.tokens(entry.id, found);
     });
@@ -891,11 +920,23 @@ export class Loader {
     );
   }
 
+  /** Whether `entry`'s lines are in as `run`, whose files it's of, lists it: read for its sides. */
+  #has(run: Run, { id, versions }: Entry): boolean {
+    const shown = this.#shown.get(id);
+    return shown?.from === run.from && shown.versions === versions;
+  }
+
+  /** Whether `run` has nothing of `entry` left to load: it's in, diffed as whitespace shows now. */
+  #settled(run: Run, entry: Entry): boolean {
+    if (!this.#has(run, entry)) return false;
+    return run.from === 'github' || this.#shown.get(entry.id)?.whitespace === this.#whitespace;
+  }
+
   #changed(): void {
     const run = this.#run;
     const counted = run ? run.entries.filter((entry) => wants(run, entry)) : [];
     const done = counted.filter(
-      (entry) => this.#shown.get(entry.id)?.from === run?.from || this.#failed.has(entry.id),
+      (entry) => (run && this.#has(run, entry)) || this.#failed.has(entry.id),
     ).length;
     const snapshot: Snapshot = {
       state: this.#state,
@@ -918,16 +959,6 @@ export class Loader {
     this.#snapshot = snapshot;
     for (const listener of this.#listeners) listener();
   }
-}
-
-/** The entries of `next` whose versions differ from the same file's in `before`, by id. */
-function changedEntries(before: readonly Entry[], next: readonly Entry[]): Set<string> {
-  const was = new Map(before.map((entry) => [entry.id, JSON.stringify(entry.versions)]));
-  return new Set(
-    next.flatMap((entry) =>
-      was.get(entry.id) === JSON.stringify(entry.versions) ? [] : [entry.id],
-    ),
-  );
 }
 
 /** Whether a run loads a file's lines: it shows them from the start, or the view shows them. */

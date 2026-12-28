@@ -4,7 +4,7 @@
 // a place in it while another middle view is on screen.
 
 import type { Target } from '@lo/ui/commands';
-import type { DiffView } from '@lo/ui/code';
+import type { DiffView, Place } from '@lo/ui/code';
 import { useCallback, useSyncExternalStore } from 'react';
 
 import { orderIn, orderModeOf } from '../../tree/window/shared.ts';
@@ -80,6 +80,8 @@ export interface Drawn {
    * lines from the local copy have come and wait until the reader isn't looking at it.
    */
   readonly shownAs?: ((id: string) => Shown | undefined) | undefined;
+  /** Whether file `id`'s lines are on their way: its first, or a large one's asked for. */
+  awaits(id: string): boolean;
   /** The reader opened or closed a file: how it starts out is theirs to say now. */
   acted(file: string): void;
   /**
@@ -87,6 +89,13 @@ export interface Drawn {
    * kept out whose lines have come, as the local copy's do, takes them now.
    */
   enter(file: string): void;
+  /**
+   * What's known of moved code on line `at` that the view doesn't show: it's `found`, its labels
+   * waiting for the reader to move; or there may be some, still `looking`.
+   */
+  movesOn(at: Place): 'found' | 'looking' | undefined;
+  /** Shows the moved code found on line `at` that waits, as the reader asks for it there. */
+  showMovesOn(at: Place): void;
   /**
    * Puts file `id`'s header at the top of the screen, with the cursor on it, as the tree asks: a
    * jump, which lands there however the file shows, kept out, closed or still coming, and however
@@ -122,6 +131,25 @@ export function onDrawn(listener: (id: string) => void): () => void {
   return () => {
     drawnListeners.delete(listener);
   };
+}
+
+const linesListeners = new Set<(id: string) => void>();
+
+/**
+ * Calls `listener` with a tab's id each time its diff on screen draws lines it didn't, those of
+ * files on their way or asked for as they come, or of a file as it opens, and as it turns out it
+ * won't, as where they can't be read. Returns a function that stops it.
+ */
+export function onLines(listener: (id: string) => void): () => void {
+  linesListeners.add(listener);
+  return () => {
+    linesListeners.delete(listener);
+  };
+}
+
+/** Says which lines tab `id`'s diff draws changed, or is about to, as this task ends. */
+export function linesCame(id: string): void {
+  for (const listener of linesListeners) listener(id);
 }
 
 /** Records the view drawn for tab `id`. Returns a function that forgets it, as it goes. */
