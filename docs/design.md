@@ -1302,13 +1302,13 @@ trust.
   with your summary, to list that one too. Where GitHub leaves one out of what it gives, so Lo can't
   list it, the dialog says so, with "Submit it on GitHub", and so does the merge panel for an
   approval that goes before a merge. Ones you wrote in Lo since go. A review that hasn't left within
-  30 seconds of the press, sleep included, never goes: one that landed hours later would be a
-  surprise. A pull request's tabs share one summary. If it fails, the header says so and opens the
-  dialog again, your summary in it, with why, until GitHub shows that verdict as yours, as when you
-  give it on github.com. Away from that header, or once its tab closes or its repo's account is
-  switched with GitHub's answer lost, a toast says how it went. If the window closes while a review
-  is on its way, the next one shows it so, and says if it didn't go: in the header, or in a toast
-  where that isn't on screen.
+  30 seconds of the press, sleep included, never goes, and that's said then: one that landed hours
+  later would be a surprise. A pull request's tabs share one summary. If it fails, the header says
+  so and opens the dialog again, your summary in it, with why, until GitHub shows that verdict as
+  yours, as when you give it on github.com. Away from that header, or once its tab closes or its
+  repo's account is switched with GitHub's answer lost, a toast says how it went. If the window
+  closes while a review is on its way, the next one shows it so, and says if it didn't go, or if Lo
+  can't tell: in the header, or in a toast where that isn't on screen.
 - **Quitting.** What you pressed goes: the window closes at once, Lo stops polling, and it waits up
   to 5 seconds for the comments, reviews and merges under way. A review that still didn't go is said
   when Lo next starts, in its pull request's header, "Couldn't approve r5", with your summary in the
@@ -1698,9 +1698,10 @@ the main button says "Checking…". Where it can't tell, the panel says why.
 
 ### The merge queue
 
-- **Opening it.** `gq` opens the merge queue for the base branch of the PR on screen, in a tab of
-  its own, read as the account that PR's tab acts as. There's one per repo and account: `gq` from a
-  PR into another branch moves it there, and it comes back after a restart.
+- **Opening it.** `gq` opens the merge queue of the branch the PR on screen merges into, in a tab of
+  its own, read as the account that PR's tab acts as, or says that the branch has none. There's one
+  per repo and account: `gq` from a PR into another branch moves it there, and it comes back after a
+  restart.
 - **What it shows.** The page's head names the account, the repo and branch, and the queue's
   settings when your account can read them ("Squash · groups of up to 5 · next merge in about 6
   min"). With more than one branch that has a queue, among those the repo's 100 newest open PRs go
@@ -1709,9 +1710,9 @@ the main button says "Checking…". Where it can't tell, the panel says why.
   "Waiting", "Will be removed"), time in the queue and estimated time to merge. The entries GitHub
   is testing together at the front are boxed as one group, "Testing together · 3 PRs", your PRs are
   marked, and a stack's layers are named. Past 100 entries, a note links to the rest on GitHub. A
-  branch with no queue says its PRs merge on their own. What can be done to an entry, as removing
-  it, is in its menu, from a right-click or the `⋯` that shows on the row under the pointer or the
-  keyboard, each with its key; the status bar lists only moving between entries and opening one.
+  branch with no queue says so. What can be done to an entry, as removing it, is in its menu, from a
+  right-click or the `⋯` that shows on the row under the pointer or the keyboard, each with its key;
+  the status bar lists only moving between entries and opening one.
 - **Waiting to join.** The open PRs into the branch with auto-merge on that aren't in the queue yet,
   from the 100 most recently updated, each with what it waits for ("when approved").
 - **Removals.** "Left the queue" lists up to 20 PRs per branch that Lo saw leave while it was
