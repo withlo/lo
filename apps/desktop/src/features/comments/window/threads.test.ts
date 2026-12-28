@@ -12,6 +12,7 @@ import {
   held,
   layActs,
   layComment,
+  layPosting,
   liftComment,
   liftComments,
   listed,
@@ -429,6 +430,93 @@ describe('threads with a change the reader asked', () => {
   });
 });
 
+/** Thread `id`, its one comment in the pending review `review`. */
+function waiting(id: string, review: string): ThreadRow {
+  return { ...thread(id, id), comments: [{ ...comment(id), state: 'PENDING', review }] };
+}
+
+/** Whether the comment of each thread the window shows of view `id` is pending, by its thread. */
+function pendingIn(id: string): (readonly [string, boolean])[] | undefined {
+  return held
+    .get(id)
+    .threads?.threads.map((each) => [each.id, each.comments[0]?.state === 'PENDING'] as const);
+}
+
+describe('threads with a pending review the reader submitted', () => {
+  it('post its comments from the press, those on their way into it too, and have them pending again if it didn’t go', () => {
+    const drawn: string[] = [];
+    drawThreadsWith((id) => drawn.push(id));
+    const id = fresh();
+    takeThreads(view(id, [thread('T1', ''), waiting('T2', 'R1')]));
+    takeReview(pending(id, 1));
+    layComment(id, going('one'));
+    expect(counted(id)).toBe(2);
+    drawn.length = 0;
+    layPosting(id, { id: 'R1', taken: false });
+    const rows = ['T1', 'T2', sentId('one')];
+    expect(pendingIn(id)).toEqual(rows.map((row) => [row, false]));
+    expect(held.get(id).review?.review).toEqual({ kind: 'none' });
+    expect(drawn).toEqual([id]);
+    layPosting(id, undefined);
+    expect(pendingIn(id)).toEqual(rows.map((row) => [row, row !== 'T1']));
+    expect(counted(id)).toBe(2);
+    expect(drawn).toEqual([id, id]);
+  });
+
+  it('keep them posted until main’s say so, though read before GitHub had it', () => {
+    const id = fresh();
+    takeThreads(view(id, [waiting('T1', 'R1')]));
+    takeReview(pending(id, 1));
+    layPosting(id, { id: 'R1', taken: false });
+    layPosting(id, { id: 'R1', taken: true });
+    takeThreads(view(id, [waiting('T1', 'R1')]));
+    takeReview(pending(id, 1));
+    expect(pendingIn(id)).toEqual([['T1', false]]);
+    expect(counted(id)).toBe(0);
+    const posted = view(id, [thread('T1', '')]);
+    takeThreads(posted);
+    expect(held.get(id).threads).toBe(posted);
+  });
+
+  it('count a comment sent after it in the next one', () => {
+    const id = fresh();
+    takeThreads(view(id, [waiting('T1', 'R1')]));
+    takeReview(pending(id, 1));
+    layPosting(id, { id: 'R1', taken: false });
+    layComment(id, going('two'));
+    expect(pendingIn(id)).toEqual([
+      ['T1', false],
+      [sentId('two'), true],
+    ]);
+    expect(held.get(id).review?.review).toMatchObject({ id: sentId('two'), comments: 1 });
+    layPosting(id, { id: 'R1', taken: true });
+    const next = { kind: 'pending', id: 'R2', commit: null, comments: 1 } as const;
+    takeReview({ id, review: next, sent: ['two'] });
+    expect(held.get(id).review?.review).toEqual(next);
+  });
+
+  it('know it by its first comment’s send until GitHub names it, and never take the next one for it', () => {
+    const id = fresh();
+    takeThreads(view(id, []));
+    takeReview({ id, review: { kind: 'none' } });
+    layComment(id, going('one'));
+    layPosting(id, { id: sentId('one'), taken: false });
+    expect(pendingIn(id)).toEqual([[sentId('one'), false]]);
+    expect(counted(id)).toBe(0);
+    // GitHub had the comment, and was read, before the review went.
+    takeReview(pending(id, 1, ['one']));
+    takeThreads(view(id, [takenAs('T1', 'one', 'PENDING')]));
+    expect(pendingIn(id)).toEqual([['T1', false]]);
+    expect(counted(id)).toBe(0);
+    layPosting(id, { id: sentId('one'), taken: true });
+    takeThreads(view(id, [takenAs('T1', 'one')]));
+    takeReview({ id, review: { kind: 'none' }, sent: ['one'] });
+    const next = { kind: 'pending', id: 'R2', commit: null, comments: 1 } as const;
+    takeReview({ id, review: next, sent: ['one', 'two'] });
+    expect(held.get(id).review?.review).toEqual(next);
+  });
+});
+
 /** A thread with one comment, written at `at`, that came with review `review`. */
 function written(id: string, review: string | null, at: string) {
   const made = thread(id, id);
@@ -466,5 +554,10 @@ describe('the thread a review’s first comment is in', () => {
     expect(threadOfReview(threads, 'PRR_1')).toBe('T_1');
     expect(threadOfReview(threads, 'PRR_gone')).toBeUndefined();
     expect(threadOfReview([], 'PRR_1')).toBeUndefined();
+  });
+
+  it('is that of the comment sent from here that it was counted under, until GitHub names it', () => {
+    const threads = [takenAs('T_1', 'one'), takenAs('T_2', 'two')];
+    expect(threadOfReview(threads, sentId('two'))).toBe('T_2');
   });
 });

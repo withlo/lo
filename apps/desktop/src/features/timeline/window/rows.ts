@@ -104,6 +104,12 @@ export type Row =
       readonly hidden: boolean;
       /** How many comments it left in threads. */
       readonly comments: number;
+      /**
+       * The reader submitted it from here, and the timeline doesn't show it yet: how it stands on its
+       * way, in its time's place, until GitHub has it. GitHub's copy takes its place once the timeline
+       * has that. `url` is empty until then.
+       */
+      readonly sent?: { readonly going: CommentGoing | undefined } | undefined;
     }
   | {
       readonly kind: 'push';
@@ -211,6 +217,12 @@ function standing(state: string): TimelineReviewerState | undefined {
     default:
       return 'commented';
   }
+}
+
+/** The number of the revision whose head is `head`, once the revisions are settled. */
+export function numberOf(revisions: ComparisonView | undefined, head: string): number | undefined {
+  const found = revisions?.settled ? revisions.revisions.find((each) => each.head === head) : null;
+  return found?.number ?? undefined;
 }
 
 /** A review's state as its card says what it did. */

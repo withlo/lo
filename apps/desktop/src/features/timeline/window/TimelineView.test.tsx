@@ -11,6 +11,7 @@ import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } fr
 
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import type { SentReview } from '../../review/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import type { Item, TimelineView } from '../contract.ts';
@@ -60,6 +61,19 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
   usePull: () => said.pull,
   useLogin: () => 'rozed-bot',
   runOf: () => undefined,
+}));
+
+/** The review submitted from the view, if one was, and those the timeline said it shows. */
+const reviews = vi.hoisted(() => ({
+  sent: undefined as SentReview | undefined,
+  settled: [] as number[],
+}));
+vi.mock('../../review/window/shared.ts', () => ({
+  useSentReview: () => reviews.sent,
+  settleReview: (_view: string, wentAt: number) => {
+    reviews.settled.push(wentAt);
+  },
+  onReviewTaken: () => () => {},
 }));
 
 installBridge({
@@ -322,6 +336,67 @@ test('a comment sent from the box is the last row from the press, where `Esc` th
   const list = host.querySelector('[role="listbox"]')!;
   expect(document.activeElement).toBe(list);
   expect(list.getAttribute('aria-activedescendant')).toBe(last.id);
+});
+
+test('a review submitted is the last row from the press, and GitHub’s copy takes its place, with the keyboard', async () => {
+  onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
+  const wentAt = Date.now();
+  reviews.sent = {
+    event: 'APPROVE',
+    on: HEAD,
+    text: 'Ship it.',
+    comments: 2,
+    wentAt,
+    state: 'sending',
+    at: undefined,
+    id: undefined,
+    pending: 'PRR_1',
+  };
+  onTestFinished(() => {
+    reviews.sent = undefined;
+  });
+  const host = await drawTimeline();
+  act(() => takeTimeline(read('IC_1')));
+  await settle();
+  const last = () => host.querySelector<HTMLElement>('ol > li:last-child')!;
+  expect(last().textContent).toContain('rozed-bot approved these changes');
+  expect(last().textContent).toContain('Submitting…');
+  expect(last().textContent).toContain('Ship it.');
+  expect(last().textContent).toContain('2 comments');
+  expect(reviews.settled).toEqual([]);
+  for (let row = 0; row < 2; row++) {
+    await act(async () => {
+      await command('timeline.down').run(NO_TARGET);
+    });
+  }
+  expect(last().getAttribute('aria-selected')).toBe('true');
+
+  const { timeline, ...view } = read('IC_1');
+  const at = new Date(wentAt + 500).toISOString();
+  const review: Item = {
+    kind: 'review',
+    review: {
+      id: 'PRR_1',
+      author: { login: 'rozed-bot', type: 'User' },
+      body: 'Ship it.',
+      state: 'APPROVED',
+      createdAt: at,
+      submittedAt: at,
+      lastEditedAt: undefined,
+      url: 'https://github.com/rozed-dev/e2e/pull/94#pullrequestreview-1',
+      hidden: false,
+      commit: HEAD,
+      comments: 2,
+    },
+  };
+  const items = [...timeline!.items, { cursor: 'answered:PRR_1', item: review }];
+  act(() => takeTimeline({ ...view, timeline: { ...timeline!, items } }));
+  await settle();
+  expect(host.querySelectorAll('[role="option"]')).toHaveLength(3);
+  expect(last().dataset['key']).toBe('PRR_1');
+  expect(last().getAttribute('aria-selected')).toBe('true');
+  expect(last().textContent).not.toContain('Submitting…');
+  expect(reviews.settled).toContain(wentAt);
 });
 
 test('a scroll while something is held measures as few rows however long the timeline, once a frame, and compares none', async () => {

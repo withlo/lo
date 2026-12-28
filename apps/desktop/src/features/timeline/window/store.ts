@@ -5,11 +5,10 @@
 // move what's there, unless it's what the reader did (`holding.ts`, `place.ts`), and what they
 // haven't seen is said (`news.ts`), until they ask for it.
 
-import type { PullWrite } from '../../comments/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import { namedIn, pullOf, tabState } from '../../tab/window/shared.ts';
 import type { Sidebar, SidebarView, Timeline, TimelineView } from '../contract.ts';
-import { atOnce, CLAIM_FOR, type Claim, holding, stillToCome } from './holding.ts';
+import { atOnce, CLAIM_FOR, type Claim, holding, stillToCome, type Write } from './holding.ts';
 import { main, revisions } from './main.ts';
 import { type Changes, changesOf, type News, newsOf, ownIn } from './news.ts';
 import { type Row, type RowsContext, rowsOf } from './rows.ts';
@@ -188,7 +187,7 @@ export function newsIn(id: string): News | undefined {
  * GitHub took the reader's `write` to view `view`'s pull request: what it changes in the timeline
  * goes on screen as it comes, and with it what came before, for a minute at most.
  */
-export function claim(view: string, write: PullWrite): void {
+export function claim(view: string, write: Write): void {
   const shown = shownTimelines.get(view)?.timeline;
   const by = loginOf(view);
   const had = write.kind === 'posted' ? holding(shown, write.text, by) : 0;

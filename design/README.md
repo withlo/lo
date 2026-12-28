@@ -1153,9 +1153,11 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   press, wherever its thread is drawn or counted: the card is resolved and folds, or the comment is
   gone, and its thread with it when that was its only one. After 300 ms a small ring takes the place
   of the icon in the Resolve button (`resolving` on `Thread`), its word unchanged; its answer lost,
-  it says "Checking…" until Lo knows. One that didn't go puts the card back, with why. One change to
-  a thread at a time: while one is on its way, the menus dim resolving it and deleting from it, with
-  what's on its way as the reason ("Resolving…").
+  it says "Checking…" until Lo knows. One that didn't go puts the card back, with why. A review
+  submitted shows as done in the same way: its comments lose "Pending", nothing counts them as
+  pending, and it's the timeline's last row (`going` on `TimelineReview`). One change to a thread at
+  a time: while one is on its way, the menus dim resolving it and deleting from it, with what's on
+  its way as the reason ("Resolving…").
 - **Said where it's seen.** A send, an edit, a resolve or a delete that fails, or can't be
   confirmed, where its card or box isn't on screen to say it, as beside lines once its popover has
   closed, scrolled away or in another view or tab, is said in one toast, in its note's tone, whose

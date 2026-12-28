@@ -133,6 +133,32 @@ describe('holding', () => {
     expect(shows(timeline([said('IC_1', 'Ship it.')]), claimed)).toBe(true);
   });
 
+  test('a review the reader submitted shows once the timeline holds it, by its ID', () => {
+    const reviewed: Claim = {
+      write: { kind: 'reviewed', review: 'PRR_1' },
+      until: 1_000,
+      had: 0,
+    };
+    const review = (id: string): Item => ({
+      kind: 'review',
+      review: {
+        id,
+        author: { login: 'rozed-bot', type: 'User' },
+        body: '',
+        state: 'APPROVED',
+        createdAt: AT,
+        submittedAt: AT,
+        lastEditedAt: undefined,
+        url: `https://github.com/rozed-dev/e2e/pull/94#${id}`,
+        hidden: false,
+        commit: 'a'.repeat(40),
+        comments: 0,
+      },
+    });
+    expect(shows(timeline([review('PRR_0')]), reviewed)).toBe(false);
+    expect(shows(timeline([review('PRR_0'), review('PRR_1')]), reviewed)).toBe(true);
+  });
+
   test('an edit shows with its text, and a delete once the comment is gone', () => {
     const edited: Claim = {
       write: { kind: 'edited', comment: 'IC_1', text: 'New.' },

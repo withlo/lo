@@ -554,7 +554,7 @@ describe('Timeline', () => {
     ]);
   });
 
-  it('draws a comment on its way as it will be, a spinner in its time’s room once that takes a moment', () => {
+  it('draws a comment or a review on its way as it will be, a spinner in its time’s room once that takes a moment', () => {
     vi.useFakeTimers();
     onTestFinished(() => {
       vi.useRealTimers();
@@ -570,9 +570,17 @@ describe('Timeline', () => {
           body={<p>Mine.</p>}
         />
         <TimelineComment author="tess-okafor" when="now" mine menu body={<p>Sent.</p>} />
+        <TimelineReview
+          author="tess-okafor"
+          when="now"
+          verdict="approved"
+          going={{ since: Date.now(), review: true }}
+        />
       </Timeline>,
     );
-    const [going, sent] = [row(host, 0), row(host, 1)];
+    const [going, sent, review] = [row(host, 0), row(host, 1), row(host, 2)];
+    expect(review.textContent).toContain('tess-okafor approved these changes');
+    expect(review.querySelector('.sr-only')?.textContent).toBe('Submitting…');
     expect(going.textContent).toContain('tess-okafor (you) commented');
     expect(going.textContent).toContain('Mine.');
     // In the room its time will take, nothing at first.
@@ -580,6 +588,7 @@ describe('Timeline', () => {
     expect(going.querySelector('.spinner')).toBeNull();
     act(() => void vi.advanceTimersByTime(LOADING_DELAY_MS));
     expect(going.querySelector('.spinner')).not.toBeNull();
+    expect(review.querySelector('.spinner')).not.toBeNull();
     // Its `⋯` is there from the start, so nothing moves as GitHub has it.
     expect(going.querySelectorAll('button')).toHaveLength(1);
     expect(sent.querySelector('time')?.textContent).toBe('now');

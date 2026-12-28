@@ -701,6 +701,11 @@ export interface TimelineReviewProps extends TimelineRowAttributes, RowMenu {
   /** "Show in diff" was pressed. */
   onShowInDiff?: (() => void) | undefined;
   focused?: boolean | undefined;
+  /**
+   * For one of yours on its way to GitHub, how it stands, in its time's place until GitHub has it.
+   * Nothing else of it is drawn otherwise.
+   */
+  going?: CommentGoing | undefined;
 }
 
 /**
@@ -719,6 +724,7 @@ export function TimelineReview({
   onShowInDiff,
   focused,
   menu = false,
+  going,
   ...row
 }: TimelineReviewProps) {
   const { words, marker } = VERDICTS[verdict];
@@ -737,7 +743,7 @@ export function TimelineReview({
           </span>
           {verdict === 'dismissed' && <Tag>Dismissed</Tag>}
           <span className="ms-auto flex items-center gap-x-8">
-            <time>{when}</time>
+            <CommentTime when={when} going={going} />
             {menu && <MoreButton shy />}
           </span>
         </div>

@@ -5,9 +5,10 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import type { OnPull } from '../../comments/window/shared.ts';
+import type { SentReview } from '../../review/window/shared.ts';
 import type { Item, Timeline } from '../contract.ts';
 import type { Row } from './rows.ts';
-import { beforeOf, CLOCK_SLACK, sentKey, sentRows } from './sent.ts';
+import { beforeOf, CLOCK_SLACK, reviewKey, sentKey, sentRows } from './sent.ts';
 
 const AT = '2026-11-13T12:00:00Z';
 /** When the comments on their way were sent, by GitHub's clock: a minute after `AT`. */
@@ -259,8 +260,123 @@ describe('sentRows', () => {
     });
   });
 
-  test('with no account to have sent it, a comment draws no row', () => {
+  test('with no account to have sent it, a comment or a review draws no row', () => {
     const items = [said('IC_1', 'Looks right.')];
-    expect(sentRows([sent()], timeline(items), rows(items), undefined, false).rows).toEqual([]);
+    const both = { review: approved(), revision: 2 };
+    const made = sentRows([sent()], timeline(items), rows(items), undefined, false, both);
+    expect(made.rows).toEqual([]);
+  });
+});
+
+const HEAD = 'a'.repeat(40);
+
+/** An approval of rozed-bot's on its way, that took the pending review `PRR_1`. */
+function approved(changes: Partial<SentReview> = {}): SentReview {
+  return {
+    event: 'APPROVE',
+    on: HEAD,
+    text: 'Ship it.',
+    comments: 2,
+    wentAt: SENT,
+    state: 'sending',
+    at: undefined,
+    id: undefined,
+    pending: 'PRR_1',
+    ...changes,
+  };
+}
+
+/** GitHub's `approved`, as review `id`, submitted at `submittedAt`. */
+function reviewed(
+  id: string,
+  submittedAt = since(1000),
+  changes: Partial<Extract<Item, { kind: 'review' }>['review']> = {},
+): Item {
+  return {
+    kind: 'review',
+    review: {
+      id,
+      author: ME,
+      body: 'Ship it.',
+      state: 'APPROVED',
+      createdAt: submittedAt,
+      submittedAt,
+      lastEditedAt: undefined,
+      url: `https://github.com/rozed-dev/e2e/pull/94#${id}`,
+      hidden: false,
+      commit: HEAD,
+      comments: 2,
+      ...changes,
+    },
+  };
+}
+
+/** What the timeline on screen shows of `items`, with `review` submitted, and the comments `sends`. */
+function submitted(items: Item[], review: SentReview, sends: readonly OnPull[] = []) {
+  return sentRows(sends, timeline(items), rows(items), ME, false, { review, revision: 2 });
+}
+
+describe('a review the reader submitted', () => {
+  test('is the last row from the press, as GitHub’s will be, with how it stands', () => {
+    const items = [said('IC_1', 'Looks right.')];
+    const review = approved();
+    const going = { since: SENT, checking: false, review: true };
+    const row = {
+      kind: 'review',
+      key: reviewKey(review),
+      id: 'PRR_1',
+      author: ME,
+      at: new Date(SENT).toISOString(),
+      body: 'Ship it.',
+      url: '',
+      verdict: 'approved',
+      revision: 2,
+      hidden: false,
+      comments: 2,
+      sent: { going },
+    };
+    expect(submitted(items, review).rows).toEqual([row]);
+    const lost = submitted(items, approved({ state: 'checking' }));
+    expect(lost.rows).toEqual([{ ...row, sent: { going: { ...going, checking: true } } }]);
+    const at = SENT + 900;
+    const taken = submitted(items, approved({ state: 'sent', at, id: 'PRR_1' }));
+    const now = { ...row, at: new Date(at).toISOString(), sent: { going: undefined } };
+    expect(taken.rows).toEqual([now]);
+  });
+
+  test('comes among the comments sent, in the order they went', () => {
+    const before = sent({ key: 'box-1', wentAt: SENT - 1000 });
+    const after = sent({ key: 'box-2', wentAt: SENT + 1000 });
+    const review = approved();
+    const keys = submitted([], review, [before, after]).rows.map((row) => row.key);
+    expect(keys).toEqual([sentKey(before), reviewKey(review), sentKey(after)]);
+  });
+
+  test('gives its place to GitHub’s: the one its answer named, or the pending review it took', () => {
+    const review = approved();
+    // Its pending review isn't listed until it's submitted.
+    const pending = reviewed('PRR_1', since(0), { state: 'PENDING', submittedAt: undefined });
+    expect(submitted([pending], review).rows).toHaveLength(1);
+    const made = submitted([reviewed('PRR_1', since(1000), { body: 'Edited since.' })], review);
+    expect(made.rows).toEqual([]);
+    expect([...made.shown]).toEqual([reviewKey(review)]);
+    expect([...made.landed]).toEqual([[reviewKey(review), 'PRR_1']]);
+    const named = approved({ state: 'sent', at: SENT, id: 'PRR_2' });
+    expect(submitted([reviewed('PRR_1')], named).rows).toHaveLength(1);
+    expect([...submitted([reviewed('PRR_2')], named).landed.values()]).toEqual(['PRR_2']);
+  });
+
+  test('with no comments of its own, is told by its verdict, revision, summary and time until then', () => {
+    const review = approved({ pending: undefined, comments: 0 });
+    const others = [
+      reviewed('PRR_3', since(-CLOCK_SLACK - 1000)),
+      reviewed('PRR_4', since(1000), { state: 'COMMENTED' }),
+      reviewed('PRR_5', since(1000), { commit: 'b'.repeat(40) }),
+      reviewed('PRR_6', since(1000), { body: 'Not yet.' }),
+      reviewed('PRR_7', since(1000), { author: MONA }),
+    ];
+    expect(submitted(others, review).rows).toHaveLength(1);
+    const made = submitted([...others, reviewed('PRR_8', since(1000))], review);
+    expect([...made.landed.values()]).toEqual(['PRR_8']);
   });
 });

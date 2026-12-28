@@ -15,6 +15,7 @@ import {
   readSentBefore,
   takeBack,
 } from '../../comments/window/shared.ts';
+import { onReviewTaken } from '../../review/window/shared.ts';
 import { middle, showingMiddle, type PullTab } from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
 import {
@@ -172,6 +173,7 @@ export default {
     main().subscribe('timeline', takeTimeline);
     // What the reader's own write changed shows at once, as it comes.
     onCommentWritten(claim);
+    onReviewTaken((view, review) => claim(view, { kind: 'reviewed', review }));
     // What the timeline on screen holds as a comment is sent from its box tells GitHub's copy of it.
     readSentBefore((view, text) => {
       const shown = shownTimelines.get(view)?.timeline;

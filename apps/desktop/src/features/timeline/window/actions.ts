@@ -262,8 +262,10 @@ function pullPage(tab: PullTab, under = ''): string {
 export function linkOf(tab: PullTab, row: Row): string {
   switch (row.kind) {
     case 'comment':
-    case 'review':
       return row.url;
+    case 'review':
+      // One just submitted has none yet.
+      return row.url === '' ? pullPage(tab) : row.url;
     case 'push':
       return pullPage(tab, `/commits/${row.commits.at(-1)?.oid ?? ''}`);
     case 'checks':
