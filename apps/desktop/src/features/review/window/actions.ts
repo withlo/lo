@@ -139,7 +139,8 @@ class SummaryBox implements Attachable {
   known = false;
   /**
    * The review sent with it whose answer was lost, while Lo looks for it: its verdict, where Lo
-   * knows it. It outlives the tab too, so a toast says it once no header does.
+   * knows it. It outlives the tab too, so a toast says it once no header does. None where a window is
+   * asked to say what Lo finds.
    */
   lost: { readonly event: ReviewEventRow | undefined } | undefined;
   #text = '';
@@ -211,9 +212,12 @@ function loginOf(view: string): string | undefined {
 /** Each view's summary. */
 const summaries = new Map<string, SummaryBox>();
 
-/** Has view `view`'s summary know whether Lo looks for the review sent with it. */
-function remember(view: string): void {
-  const looks = submitting.get(view) === 'checking';
+/**
+ * Has view `view`'s summary know whether Lo looks for the review sent with it, which is said as its tab
+ * closes unless it's `untold`: a window is asked to say what Lo finds.
+ */
+function remember(view: string, untold: boolean): void {
+  const looks = submitting.get(view) === 'checking' && !untold;
   summaryBox(view).lost = looks ? { event: sents.get(view)?.event } : undefined;
 }
 
@@ -359,7 +363,7 @@ export function readKept(view: string, opens = false): void {
       // What main said on its topic meanwhile is newer.
       if (submitting.get(view) === stood) {
         takeStanding(view, { ...kept, state: kept.submitting });
-        remember(view);
+        remember(view, kept.untold);
       }
       // A file on its way into it since its last tab closed changes it: it's read as it opens.
       if (opens || !uploadsIn(kept.summary?.text ?? '')) takeKept(view, kept);
@@ -497,7 +501,7 @@ export function leaveAccount(view: string): void {
   const box = summaries.get(view);
   if (!box?.lost || !box.pull) return;
   // With no button to open it again: the dialog here is the next account's from now on.
-  notify(notConfirmedOn(box.lost.event, box.pull.number), NO_ANSWER, { tone: 'warning' });
+  notify(notConfirmedOn(box.lost.event, `#${box.pull.number}`), NO_ANSWER, { tone: 'warning' });
   // Said once, for every tab of its pull request.
   box.lost = undefined;
 }
@@ -510,7 +514,8 @@ export function leftScreen(now: { readonly id: string } | undefined): void {
 
 /**
  * View `view`'s tab closed: its dialog closes too, and its summary's files go on into the draft. A
- * review Lo still looks for is said in a toast, since nobody hears how it settles.
+ * review Lo still looks for is said in a toast, since nobody hears how it settles, unless a window is
+ * asked to say that.
  */
 export function leaveSummary(view: string): void {
   leaveDialog(view);
@@ -772,7 +777,7 @@ async function send(pressed: Pressed): Promise<void> {
   const open = tabHolding(view) !== undefined;
   if (answers.answered(asked, said !== undefined) && said && open) {
     setSubmitting(view, said.state);
-    remember(view);
+    remember(view, false);
   }
   switch (outcome.kind) {
     case 'submitted':
@@ -836,12 +841,12 @@ function failed(pressed: Pressed, refusal: SubmitRefusal): void {
   tell(leftIn(pressed), sent.event, couldntSubmit(sent.event, `#${pull.number}`), why, more);
 }
 
-/** Settles once every review that didn't go, as last asked, is said. */
+/** Settles once every review that didn't go, or Lo can't tell of, as last asked, is said. */
 let saying = Promise.resolve();
 
 /**
- * Says each review that didn't go that no window has said, in a toast: as this one opens, and as
- * main says one didn't once the page that pressed it had gone.
+ * Says each review that didn't go, or that Lo can't tell of, that no window has said, in a toast: as
+ * this one opens, and as main says there's one once the page that pressed it had gone.
  */
 export function sayUnsaid(): void {
   saying = saying.then(sayNext).catch((error: unknown) => {
@@ -855,13 +860,19 @@ async function sayNext(): Promise<void> {
   const next = await main().unsaid();
   if (next === null) return;
   const { pull, as, review, refusal } = next;
+  const { event } = review;
   const { number } = pull;
   const repo = `${pull.owner}/${pull.repo}`;
-  const at = { repo, number };
-  const { why, more } = toastOn(refusal, (head) => revisionLabel(undefined, head), at);
-  const open = () => main().openAgain({ pull, as });
   // Its tab may never have been open here, so its repo is said too.
-  tell({ as, open }, review.event, couldntSubmit(review.event, `${repo}#${number}`), why, more);
+  const name = `${repo}#${number}`;
+  const away: Away = { as, open: () => main().openAgain({ pull, as }) };
+  if (refusal === null) {
+    tell(away, event, notConfirmedOn(event, name), NO_ANSWER, { tone: 'warning' });
+  } else {
+    const at = { repo, number };
+    const { why, more } = toastOn(refusal, (head) => revisionLabel(undefined, head), at);
+    tell(away, event, couldntSubmit(event, name), why, more);
+  }
   await sayNext();
 }
 
@@ -887,7 +898,7 @@ function toldAway(
   const { number } = review.pull;
   const away = leftIn(review);
   if (state === 'unknown') {
-    tell(away, event, notConfirmedOn(event, number), NO_ANSWER, { tone: 'warning' });
+    tell(away, event, notConfirmedOn(event, `#${number}`), NO_ANSWER, { tone: 'warning' });
   } else {
     tell(away, event, couldntSubmit(event, `#${number}`), NO_ANSWER);
   }
@@ -1067,7 +1078,7 @@ function landed(
 /**
  * Takes what main says of submitting from a view: how it stands, which its header and its dialog
  * say, or a review submitted. One whose answer was lost, and that isn't on GitHub or can't be told
- * of, is said in a toast where its header isn't on screen.
+ * of, is said in a toast where its header isn't on screen, unless a window is asked to say it.
  */
 export function heard(submission: Submission): void {
   const { id, state, submitted, repo, number } = submission;
@@ -1084,10 +1095,10 @@ export function heard(submission: Submission): void {
   } else {
     takeStanding(id, submission);
   }
-  remember(id);
+  remember(id, submission.untold);
   if (state !== 'checking') changeDialog(id, { checking: false });
-  // Nobody was told of one refused: a toast says it where the header isn't on screen (`sayUnsaid`).
-  if (submitted || submission.refusal) return;
+  // Its page has gone: a toast says it where the header isn't on screen (`sayUnsaid`).
+  if (submitted || submission.untold) return;
   if (was !== 'checking' || (state !== 'notSubmitted' && state !== 'unknown')) return;
   const sent = sents.get(id);
   if (sent && state === 'notSubmitted') setSent(id, { ...sent, stage: 'failed' });

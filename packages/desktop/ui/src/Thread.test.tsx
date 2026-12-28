@@ -190,7 +190,9 @@ describe('Thread', () => {
     // Its answer lost, it says what Lo does about it, open or not.
     const looked = { since: Date.now(), checking: true };
     rerender(host, asked(true, looked));
-    expect(buttons(host, 'Unresolve')[0]?.textContent).toContain('Checking…');
+    const [looking] = buttons(host, 'Unresolve');
+    expect(looking?.textContent).toContain('Checking…');
+    expect(looking?.getAttribute('aria-label')).toBe('Checking…');
     rerender(host, asked(true, looked, false));
     expect(host.textContent).toContain('Checking…');
   });

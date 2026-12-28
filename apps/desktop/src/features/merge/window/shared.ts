@@ -1,14 +1,19 @@
 // What the merge feature's window offers the others: the merge panel, open on auto-merge, for a pull
-// request asked about elsewhere, as the merge queue's `a` does for one that left the queue; and the
-// account's own verdict on a pull request, as its merge status has it, and whether how an approval
-// went is the merge status's to say.
+// request asked about elsewhere, as the merge queue's `a` does for one that left the queue; the pull
+// request on screen in its merge queue, for the queue's `dd` in the panel, which closes it; and, as a
+// pull request's merge status has them, the branch it merges into and whether that has a merge queue,
+// the account's own verdict on it, and whether how an approval went is the merge status's to say.
 
+import { flushSync } from 'react-dom';
 import { useStore } from 'zustand';
 
 import { refuse } from '../../../window/commands/notices.tsx';
-import { activeTab, withoutBidi } from '../../tab/window/shared.ts';
+import { activeTab, pullOf, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
 import type { MergeView, YourVerdict } from '../contract.ts';
-import { openPanel, panelTrouble } from './actions.ts';
+import { closePanel as closeView, openPanel, panelTrouble } from './actions.ts';
+import { queueOf } from './queued.ts';
+import { sentOf } from './sent.ts';
+import { shownState } from './standing.ts';
 import { merging, pullKey, statuses } from './store.ts';
 import { cantAutoMerge, failedWhy } from './words.ts';
 
@@ -95,6 +100,62 @@ export function askAutoMerge(id: string, number: number): () => void {
   }, AUTO_MERGE_WAIT);
   look();
   return stop;
+}
+
+/**
+ * The branch view `view`'s pull request merges into, a GitHub stack's base for a layer of one, and
+ * whether it has a merge queue. Nothing until its merge status is read.
+ */
+export function mergesInto(
+  view: string,
+): { readonly branch: string; readonly queue: boolean } | undefined {
+  const now = statuses.getState().views.get(view);
+  return now?.kind === 'known'
+    ? { branch: now.state.base, queue: now.state.queue.required }
+    : undefined;
+}
+
+/** A pull request in its merge queue, as its own tab has it. */
+export interface QueuedPull {
+  readonly tab: PullTab;
+  readonly title: string;
+  /** The branch whose queue it's in. */
+  readonly branch: string;
+  /** The account its tab acts as. */
+  readonly login: string;
+  /** Its place, or 0 while it isn't known. */
+  readonly position: number;
+}
+
+/** The pull request on screen in its merge queue, or why there's none. */
+export function queuedPull(): QueuedPull | string {
+  const tab = activeTab();
+  if (tab?.kind !== 'pull') return 'Open a pull request first';
+  const pull = pullOf(tab.id);
+  const view = statuses.getState().views.get(tab.id);
+  if (pull?.acting?.kind !== 'account' || view?.kind !== 'known') return 'Checking…';
+  const { state } = view;
+  if (state.verdict !== 'queued') {
+    // Being added to it, as the panel has it already.
+    const adding = shownState(state, sentOf(tab)).verdict === 'queued';
+    return adding ? 'Checking…' : `#${tab.number} isn’t in the merge queue`;
+  }
+  const place = queueOf(tab.id)?.place;
+  return {
+    tab,
+    title: pull.header?.title ?? '',
+    branch: state.base,
+    login: pull.acting.login,
+    position: (place?.kind === 'listed' ? place.position : state.position) ?? 0,
+  };
+}
+
+/**
+ * Closes view `view`'s merge panel at once, as another feature's dialog takes its place: focus is
+ * back where it was before the panel as that dialog opens, which gives it back there.
+ */
+export function closePanel(view: string): void {
+  flushSync(() => closeView(view));
 }
 
 /** Your verdict on a pull request, as GitHub counts it, and when Lo last read it. */

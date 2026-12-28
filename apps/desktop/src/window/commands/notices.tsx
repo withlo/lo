@@ -1,6 +1,7 @@
 // The window's notes: toasts at the bottom of the window that go by themselves. Up to three stack,
 // the newest lowest, each with time of its own, so a second note never wipes out the first: four
 // seconds, or eight for one with a button or Details, which also stays while its Details is open.
+// None goes while the reader is in another window.
 // A key pressed for a command that can't run, with no control in view to say why, says the reason
 // here, alone. Something asked for that finished, such as a GitHub stack made, says so here too,
 // in a line.

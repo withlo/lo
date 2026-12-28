@@ -26,7 +26,7 @@ import {
 } from './news.ts';
 import type { ReadingPlace } from './place.ts';
 import type { Front } from './reviews.ts';
-import { keysIn, type Row, type RowsContext, rowsOf } from './rows.ts';
+import { keysIn, type Row, rowFor, type RowsContext, rowsOf } from './rows.ts';
 import { loginOf } from './yours.ts';
 
 /** What main last sent of each view's timeline. */
@@ -193,7 +193,7 @@ export function takeTimeline(view: TimelineView): void {
   else if (!pull || !view.timeline || shownTimelines.get(id)?.timeline) showHeld(id);
   else if (!readying.has(id)) {
     readying.add(id);
-    void readyPosts(id, pull, firstPosts(view.timeline)).then(() => {
+    void readyPosts(id, pull, firstPosts(view)).then(() => {
       readying.delete(id);
       showHeld(id);
     });
@@ -206,18 +206,30 @@ const readying = new Set<string>();
 /** How many posts are made ready before a timeline's first rows: more than fill a tall window. */
 const FIRST_POSTS = 8;
 
-/** The first posts of `timeline` with a text to draw, its description first. */
-function firstPosts({ description, items }: Timeline): { post: PostRef; markdown: string }[] {
-  const posts: { post: PostRef; markdown: string }[] = [
-    { post: { kind: 'description' }, markdown: description.body },
+/**
+ * The posts with a text to draw that `view` opens on: its first, or, where the reader was further
+ * down it before, those on both sides of that row, as it can be anywhere on screen.
+ */
+function firstPosts(view: TimelineView): { post: PostRef; markdown: string }[] {
+  const rows = rowsIn(view);
+  const key = places.get(view.id)?.key;
+  const last = rowFor(rows, key) ?? rows[0];
+  const at = key === 'box' ? rows.length : rows.findIndex((row) => row === last);
+  return [
+    ...postsIn(rows.slice(0, at)).slice(-FIRST_POSTS),
+    ...postsIn(rows.slice(at)).slice(0, FIRST_POSTS),
   ];
-  for (const { item } of items) {
-    if (posts.length > FIRST_POSTS) break;
-    const said =
-      item.kind === 'comment' ? item.comment : item.kind === 'review' ? item.review : undefined;
-    if (said) posts.push({ post: { kind: 'post', id: said.id }, markdown: said.body });
-  }
-  return posts.filter(({ markdown }) => markdown.trim() !== '');
+}
+
+/** The posts among `rows` with a text to draw. */
+function postsIn(rows: readonly Row[]): { post: PostRef; markdown: string }[] {
+  return rows.flatMap((row) => {
+    if (row.kind !== 'description' && row.kind !== 'comment' && row.kind !== 'review') return [];
+    if (row.body.trim() === '') return [];
+    const post: PostRef =
+      row.kind === 'description' ? { kind: 'description' } : { kind: 'post', id: row.id };
+    return [{ post, markdown: row.body }];
+  });
 }
 
 /**

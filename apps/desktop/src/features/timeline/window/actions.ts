@@ -404,9 +404,11 @@ function pullPage(tab: PullTab, under = ''): string {
 export function linkOf(tab: PullTab, row: Row): string {
   switch (row.kind) {
     case 'comment':
-      return row.url;
     case 'review':
-      // One just submitted has none yet.
+    case 'thread':
+    case 'moreThreads':
+    case 'unread':
+      // A review just submitted has none yet.
       return row.url === '' ? pullPage(tab) : row.url;
     case 'push':
       return pullPage(tab, `/commits/${row.commits.at(-1)?.oid ?? ''}`);
@@ -418,11 +420,7 @@ export function linkOf(tab: PullTab, row: Row): string {
         : pullPage(tab);
     case 'event':
       return row.url ?? pullPage(tab);
-    case 'thread':
-      return row.line?.url ?? pullPage(tab);
     case 'description':
-    case 'moreThreads':
-    case 'unread':
     case 'older':
     case 'sent':
       return pullPage(tab);

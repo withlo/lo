@@ -9,7 +9,6 @@ import { testCommands } from '../../test/commands.ts';
 import { holdRegistry } from '../../src/commands/control.ts';
 import { Registry } from '../../src/commands/registry.ts';
 import { EmptyState } from '../../src/EmptyState.tsx';
-import { TooltipGroup } from '../../src/Tooltip.tsx';
 
 holdRegistry(new Registry({ system: 'mac', commands: testCommands() }));
 
@@ -115,12 +114,12 @@ function Sheet() {
 }
 
 createRoot(document.getElementById('root')!).render(
-  <TooltipGroup>
+  <>
     <div data-sheet="dark">
       <Sheet />
     </div>
     <div data-sheet="light" data-theme="light" data-drawn>
       <Sheet />
     </div>
-  </TooltipGroup>,
+  </>,
 );

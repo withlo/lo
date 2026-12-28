@@ -341,7 +341,7 @@ function ResolveButton({ resolved, waiting, checking, keys, onResolve }: Resolve
       size="sm"
       data-squares="labels"
       // Its words can go: its name stays.
-      aria-label={word}
+      aria-label={checking ? CHECKING : word}
       // It shows what was asked for, and its word stays as it is: only its icon gives way.
       busy={waiting || checking}
       working={<span data-gives="labels">{checking ? CHECKING : word}</span>}

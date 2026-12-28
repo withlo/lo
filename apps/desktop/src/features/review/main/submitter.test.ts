@@ -101,8 +101,11 @@ interface Setup {
   /** What each read of your reviews gets, in turn; the last repeats. */
   reads?: (ReviewsRead | Error)[];
   view?: PullTabInfo;
-  /** Its turn comes a moment on, once the test has gone on, or never, or else at once. */
-  turn?: 'held' | 'never';
+  /**
+   * Its turn comes a moment on, once the test has gone on, or never, or some milliseconds on, or else
+   * at once.
+   */
+  turn?: 'held' | 'never' | number;
   /** The comments your pending review holds as it's submitted, or why they can't be read. */
   holds?: string[] | Error;
   /** Those of them Lo's threads show: every one, unless it says. */
@@ -131,7 +134,10 @@ interface Setup {
   uploading?: boolean;
   /** How long GitHub takes, in milliseconds, to say which comments your pending review holds. */
   reading?: number;
-  /** How long a review waits its turn in the account's queue, and GitHub then takes to answer it. */
+  /**
+   * How long a review waits its turn in the account's queue, and GitHub then takes to answer it. One
+   * whose answer is that GitHub asked Lo to hold off (`paused`) never leaves the queue.
+   */
   waits?: number;
   takes?: number;
 }
@@ -231,10 +237,13 @@ function setup({
   const due: string[] = [];
   /** How often the windows were told that a review didn't go. */
   const told = { times: 0 };
+  /** How often GitHub was asked which comments your pending review holds. */
+  const looked = { times: 0 };
   /** GitHub, asked for the pull request read alone, for a write, or for a review's comments. */
   const client = {
     get: () => Promise.resolve({ id: 'PR_94', head: latest, author }),
     async graphqlWithErrors(_document: unknown, { id }: { id: string }) {
+      looked.times += 1;
       await past(reading);
       if (holds instanceof Error) throw holds;
       if (pending.kind !== 'read' || id !== pending.review?.id) throw new Error(`Not read: ${id}`);
@@ -271,6 +280,7 @@ function setup({
     inTurn: async (_id, write) => {
       if (turn === 'held') await new Promise((resolve) => setTimeout(resolve, 0));
       if (turn === 'never') await new Promise(() => undefined);
+      if (typeof turn === 'number') await past(turn);
       return write({
         login: 'rozed-bot',
         pull: PULL,
@@ -278,6 +288,11 @@ function setup({
         added: new Set(added),
         async send(each, going) {
           await past(waits);
+          const [next] = answers;
+          if (next && 'refusal' in next && next.refusal === 'paused') {
+            answers.shift();
+            return next;
+          }
           going?.();
           sent.push(each);
           await past(takes);
@@ -330,6 +345,7 @@ function setup({
     asked,
     due,
     told,
+    looked,
     pressed,
   };
 }
@@ -406,6 +422,7 @@ describe('the dialog', () => {
       submitting: null,
       review: null,
       refusal: null,
+      untold: false,
       pausedUntil: null,
     });
     made.draft('t1', 'rozed-bot', 'From before.');
@@ -457,6 +474,7 @@ describe('submitting', () => {
       state: null,
       review: null,
       refusal: null,
+      untold: false,
       submitted: { event: 'APPROVE', on: HEAD, id: 'PRR_1' },
     });
   });
@@ -951,6 +969,81 @@ describe('a review 30 seconds after its press', () => {
     expect(summary()).toMatchObject({ text: 'Ship it.', sent: null });
   });
 
+  test('is said not to go as they pass, its turn still to come, and is never sent, nor is what was pressed since undone', async () => {
+    vi.useFakeTimers();
+    const { made, sent, state, summary, pressed } = setup({
+      waits: 40_000,
+      answers: [{ review: 'PRR_1' }],
+    });
+    const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(state()).toBe('sending');
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(went).resolves.toEqual({ kind: 'refused', refusal: { kind: 'late' } });
+    expect(state()).toBeNull();
+    expect(summary()).toMatchObject({ text: 'Ship it.', sent: null });
+    // Pressed again, that one stands as the first's turn comes.
+    const again = made.submit('t1', HEAD, 'COMMENT', 'Ship it.');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(state()).toBe('sending');
+    expect(pressed.list()).toMatchObject([{ event: 'COMMENT', refusal: undefined }]);
+    expect(sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    await expect(again).resolves.toMatchObject({ refusal: { kind: 'late' } });
+  });
+
+  test('says nothing more once it has, as its turn comes with GitHub having asked Lo to hold off', async () => {
+    vi.useFakeTimers();
+    const { made, sent, state, summary, pressed } = setup({
+      waits: 40_000,
+      answers: [{ refusal: 'paused', until: 90_000 }, { review: 'PRR_1' }],
+    });
+    void made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    await vi.advanceTimersByTimeAsync(30_000);
+    void made.submit('t1', HEAD, 'COMMENT', 'Ship it.');
+    await vi.advanceTimersByTimeAsync(10_000);
+    // What was pressed since is still on its way, for a Lo started again too, and nothing else goes.
+    expect(state()).toBe('sending');
+    expect(summary()?.sent).toBe('Ship it.');
+    expect(pressed.list()).toMatchObject([{ event: 'COMMENT', refusal: undefined }]);
+    await expect(made.submit('t1', HEAD, 'APPROVE', 'Ship it.')).resolves.toMatchObject({
+      refusal: { kind: 'busy', why: 'sending' },
+    });
+    expect(sent).toEqual([]);
+    made.stop();
+  });
+
+  test('reads nothing as its turn comes, which would hold up what was pressed since', async () => {
+    vi.useFakeTimers();
+    const { made, looked, sent } = setup({ pending: pendingOn(HEAD), turn: 31_000 });
+    void made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(looked.times).toBe(0);
+    expect(sent).toEqual([]);
+  });
+
+  test('is refused though why can’t be kept', async () => {
+    vi.useFakeTimers();
+    const pressed = pressedStore();
+    vi.spyOn(pressed, 'drop').mockImplementation(() => {
+      throw new Error('The database is closed.');
+    });
+    const { made } = setup({ turn: 'never', pressed });
+    const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    await vi.advanceTimersByTimeAsync(30_000);
+    await expect(went).resolves.toEqual({ kind: 'refused', refusal: { kind: 'late' } });
+  });
+
+  test('isn’t said to be late once Lo quits, which keeps it as pressed for the next start', async () => {
+    vi.useFakeTimers();
+    const { made, pressed } = setup({ turn: 'never' });
+    void made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    made.stop();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(pressed.list()).toMatchObject([{ event: 'APPROVE', refusal: undefined }]);
+  });
+
   test('counts from the press, whenever main has it', async () => {
     const { made, sent } = setup({ answers: [{ review: 'PRR_1' }] });
     const at = Date.now() - 30_000;
@@ -1177,6 +1270,35 @@ describe('a review pressed as Lo quits', () => {
     expect(shown.pressed.list()).toEqual([]);
   });
 
+  test('whose answer was lost, and that Lo can’t tell of, is said once by the next window, and looked for again by a later Lo', async () => {
+    vi.useFakeTimers();
+    const window = new TestWindow();
+    const { made, published, told, pressed } = setup({
+      window,
+      front: 't7',
+      answers: [lost()],
+      reads: [new Error('Offline.')],
+    });
+    await made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    // Its own page says it, for as long as it's there.
+    expect(published.at(-1)).toMatchObject({ state: 'checking', untold: false });
+    window.close();
+    await expect(made.dialog('t1')).resolves.toMatchObject({ untold: true });
+    // It looks three times.
+    await vi.advanceTimersByTimeAsync(10_000 + 2 * 30_000);
+    // Whoever hears it leaves it to the window that's asked to say it.
+    expect(published.at(-1)).toMatchObject({ state: 'unknown', untold: true });
+    expect(told.times).toBe(1);
+    expect(made.unsaid()).toEqual({
+      pull: { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 },
+      as: 'rozed-bot',
+      review: { event: 'APPROVE', on: HEAD },
+      refusal: null,
+    });
+    expect(made.unsaid()).toBeNull();
+    expect(pressed.list()).toMatchObject([{ event: 'APPROVE', refusal: undefined }]);
+  });
+
   test('is handed out alone, and those after it are kept until they’re asked for', async () => {
     const { made, pressed } = await refusedUnheard('t7');
     for (const number of [95, 96]) {
@@ -1380,6 +1502,24 @@ describe('approving, as approve and ship does', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(approved).toEqual({ kind: 'approved' });
     expect(sent).toHaveLength(1);
+  });
+
+  test('a lost answer Lo can’t tell of is the merge’s to say, until the dialog asks for another look', async () => {
+    vi.useFakeTimers();
+    const { made, published, told } = setup({
+      answers: [lost()],
+      reads: [new GithubError({ kind: 'notFound', message: 'gone' })],
+    });
+    void made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(published.at(-1)).toMatchObject({ state: 'unknown', untold: false });
+    expect(told.times).toBe(0);
+    made.check('t1');
+    // From then on, not only once it's done looking.
+    expect(published.at(-1)).toMatchObject({ state: 'checking', untold: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(published.at(-1)).toMatchObject({ state: 'unknown', untold: true });
+    expect(told.times).toBe(1);
   });
 
   test('a lost answer found not submitted approves nothing, but not before GitHub would show it, and Lo quitting leaves it unknown', async () => {

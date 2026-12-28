@@ -255,9 +255,10 @@ function then(act: () => void) {
 }
 
 /**
- * What a card says of a change asked of it that didn't go, or may not have: what wasn't done, why,
- * and "Try again", or "Check again" where nobody knows whether it went, and "Dismiss". Whoever
- * shows it says it to a screen reader: it's drawn with its words on it.
+ * What a card says of a change asked of it that was refused, didn't go, or may not have: what wasn't
+ * done, why, and "Try again", unless that could do no good, or "Check again" where nobody knows
+ * whether it went, and "Dismiss". Whoever shows it says it to a screen reader: it's drawn with its
+ * words on it.
  */
 export function ActCallout({
   note,
@@ -270,16 +271,18 @@ export function ActCallout({
 }): ReactNode {
   return (
     // Known not to have gone, it's a failure; nobody knowing whether it went, a wait.
-    <Callout tone={note.again === 'try' ? 'danger' : 'warning'}>
+    <Callout tone={note.again === 'check' ? 'warning' : 'danger'}>
       <div className="flex flex-wrap items-center gap-8">
         <span className="flex min-w-0 flex-1 flex-col">
           <b className="text-ui-strong">{note.title}</b>
           <span>{note.text}</span>
         </span>
         <span className="flex flex-none gap-4">
-          <Button size="sm" onClick={then(onAgain)}>
-            {note.again === 'check' ? 'Check again' : 'Try again'}
-          </Button>
+          {note.again && (
+            <Button size="sm" onClick={then(onAgain)}>
+              {note.again === 'check' ? 'Check again' : 'Try again'}
+            </Button>
+          )}
           <Button size="sm" variant="ghost" onClick={then(onClose)}>
             Dismiss
           </Button>

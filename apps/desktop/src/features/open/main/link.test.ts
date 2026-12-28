@@ -458,6 +458,22 @@ describe('look', () => {
     );
   });
 
+  it('says when the number is an issue’s', async () => {
+    const seeing = replayFetch('app_e2e');
+    const github = await signedIn(['rozed-bot'], (input, init) =>
+      new Request(input, init).url.endsWith('/issues/9999')
+        ? Promise.resolve(Response.json({ number: 9999, title: 'It hangs' }))
+        : seeing(input, init),
+    );
+    expect(await look('https://github.com/rozed-dev/e2e/pull/9999', looking(github))).toEqual({
+      kind: 'blocked',
+      owner: 'rozed-dev',
+      repo: 'e2e',
+      number: 9999,
+      why: { kind: 'issue' },
+    });
+  });
+
   it('shows GitHub’s link to ask an organization that restricts Lo to approve it', async () => {
     const github = await signedIn(['rozed-bot'], replayFetch('rest_repo_oauth_restricted'));
     expect(await look('https://github.com/rozed-dev/restricted/pull/3', looking(github))).toEqual({

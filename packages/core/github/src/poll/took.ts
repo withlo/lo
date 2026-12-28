@@ -12,6 +12,7 @@ import {
   withComment,
   withFields,
   withReply,
+  withResolved,
   withSubmitted,
   withThread,
   type ReviewThreadList,
@@ -35,11 +36,13 @@ export function took<T>(kind: ReadKind<T>, change: (value: T) => T): Took {
 /** What `now`, what an accepted review write left, changes. */
 export function tookOf(now: Now | undefined): Took[] {
   if (!now) return [];
-  const { pending, thread, reply, fields, edited, deleted = [], submitted, item, changed } = now;
+  const { pending, thread, reply, fields, resolved, edited, deleted = [], submitted } = now;
+  const { item, changed } = now;
   const threads: ((list: ReviewThreadList) => ReviewThreadList)[] = [];
   if (thread) threads.push((list) => withThread(list, thread));
   if (reply) threads.push((list) => withReply(list, reply.thread, reply.comment));
   if (fields) threads.push((list) => withFields(list, fields));
+  if (resolved) threads.push((list) => withResolved(list, resolved.thread, resolved.resolved));
   if (edited) threads.push((list) => withComment(list, edited.id, () => edited));
   if (submitted !== undefined) threads.push((list) => withSubmitted(list, submitted));
   for (const id of deleted) threads.push((list) => withComment(list, id, () => undefined));

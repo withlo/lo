@@ -515,12 +515,18 @@ export const helpLink = z.strictObject({ label: z.string(), url: z.string() });
 /**
  * Why a tab can't show its pull request, each with its `cause` (`ipc/cause.ts`) and what GitHub
  * said, for Details: GitHub has no such pull request, or the account can't see it (`hidden`, or
- * `private` with nobody signed in or no account that can); an organization blocks the account
- * until it's authorized, with GitHub's links to fix that; several accounts can see it, and none
- * was chosen for it; or reading it failed, and Lo tries again at `retryAt`, if it will.
+ * `private` with nobody signed in or no account that can), or its number is an `issue`'s; an
+ * organization blocks the account until it's authorized, with GitHub's links to fix that; several
+ * accounts can see it, and none was chosen for it; or reading it failed, and Lo tries again at
+ * `retryAt`, if it will.
  */
 export const problem = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('notFound'), cause, details: details.optional() }),
+  z.strictObject({
+    kind: z.literal('notFound'),
+    cause,
+    details: details.optional(),
+    issue: z.literal(true).optional(),
+  }),
   z.strictObject({
     kind: z.literal('blocked'),
     cause,

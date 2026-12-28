@@ -30,20 +30,23 @@ import {
 
 import { registry, useKeys } from '../../../window/commands/registry.ts';
 import { useSignedIn } from '../../accounts/window/shared.ts';
-import { threadsChanged } from '../../diff/window/shared.ts';
 import { catchUpRevisions, useRevisions } from '../../revisions/window/shared.ts';
 import { usePull, useRun, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import { useFileOrder } from '../../tree/window/shared.ts';
 import type { ThreadsView } from '../contract.ts';
 import { useExcerpts } from './excerpts.ts';
-import { filterCounts, focusedIn, rowKeys } from './list.ts';
+import { filterCounts } from './list.ts';
 import {
   emptyOf,
   focusedRows,
-  groupsIn,
   holdFocusInList,
+  leaveKeyboard,
+  leftRows,
   listable,
   moves,
+  panelDrawn,
+  panelLeft,
+  panelRows,
   panelTarget,
   setFilter,
   showThread,
@@ -192,14 +195,15 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
   // What the list reads, so it's drawn again when any of them changes.
   useFileOrder(view);
   useRevisions(view);
+  useTabState(focusedRows, view);
+  useTabState(leftRows, view);
   const acting = usePull(view)?.acting;
-  const focused = useTabState(focusedRows, view);
   const current = useTabState(shownRows, view);
   const moved = useTabState(moves, view);
 
   useEffect(() => {
     // A view shown before main said anything of its threads asks main once.
-    if (held.get(view).threads === undefined) catchUp(view, () => threadsChanged(view));
+    if (held.get(view).threads === undefined) catchUp(view);
     catchUpRevisions(view);
   }, [view]);
 
@@ -210,16 +214,20 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
     [threads],
   );
   useExcerpts(openings);
-  const groups = groupsIn(view, filter);
+  const { groups, keys, on } = panelRows(view);
   const signed = useSignedIn();
   const empty = emptyOf(threads, filter, run?.layers, signed);
-  const keys = rowKeys(groups);
-  const on = focusedIn(keys, focused);
   // Counted once the threads are read: until then there's nothing true to say.
   const counts =
     threads?.status === 'ready'
       ? filterCounts(listable(threads), acting?.kind === 'account' ? acting.login : undefined)
       : undefined;
+
+  // Where the keyboard is as it's drawn, for what it lists next to go by.
+  useLayoutEffect(() => {
+    panelDrawn(view, on, keys);
+  });
+  useLayoutEffect(() => () => panelLeft(view), [view]);
 
   // Keys in the list act on the thread the keyboard is on.
   const stop = useRef<(() => void) | undefined>(undefined);
@@ -292,6 +300,11 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
           onShow={(key) => showThread(tab, key)}
           empty={<Empty view={view} empty={empty} onAsking={setAsking} />}
           listRef={listRef}
+          onBlur={({ currentTarget, relatedTarget }) => {
+            // It's still there as the window loses it, or as it goes to the list from its button.
+            const next = relatedTarget ?? document.activeElement;
+            if (!currentTarget.contains(next)) leaveKeyboard(view);
+          }}
           className="outline-none"
           data-lo-scope="threads"
         />

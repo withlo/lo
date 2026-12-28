@@ -219,10 +219,11 @@ export function writingBlockAsked(
  * as its key or menu names it, the lines it points at. Or why there's none.
  */
 export function blockLines(tab: string, target: Target): BlockLines | string {
-  // The stack's overview's code is the whole stack's, which no comment on the layer is on.
-  if (target.kind !== 'line' && subjectNow(tab) === 'stack') return STACK_COMMENTS;
   // A line is a drawn block's, or one of a view that takes no comment, as the whole file's.
-  if (target.kind !== 'line' && !drawnIn(tab)) return 'Go to the overview first';
+  const here = drawnIn(tab) !== undefined;
+  // The stack's overview's code is the whole stack's, which no comment on the layer is on.
+  if (subjectNow(tab) === 'stack' && (here || target.kind !== 'line')) return STACK_COMMENTS;
+  if (target.kind !== 'line' && !here) return 'Go to the overview first';
   return blockLinesOf(tab, target);
 }
 

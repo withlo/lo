@@ -6,13 +6,12 @@ import { expect, onTestFinished, test, vi } from 'vitest';
 
 import { Countdown, countdownSaid, countdownWords } from './Countdown.tsx';
 import { Problem } from './Problem.tsx';
-import { TooltipGroup } from './Tooltip.tsx';
 
 function draw(node: ReactNode): HTMLElement {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
-  act(() => root.render(<TooltipGroup>{node}</TooltipGroup>));
+  act(() => root.render(node));
   onTestFinished(() => {
     act(() => root.unmount());
     host.remove();
@@ -118,12 +117,12 @@ test('reads anew for a new time to count to, once', () => {
     act(() => root.unmount());
     host.remove();
   });
-  act(() => root.render(<TooltipGroup>{retrying(1_000_000 + 8_000)}</TooltipGroup>));
+  act(() => root.render(retrying(1_000_000 + 8_000)));
   const alert = host.querySelector('[role="alert"]')!;
   act(() => {
     vi.advanceTimersByTime(3_000);
   });
-  act(() => root.render(<TooltipGroup>{retrying(Date.now() + 180_000)}</TooltipGroup>));
+  act(() => root.render(retrying(Date.now() + 180_000)));
   expect(seen(alert)).toBe('Can’t show the overviewOffline. Retrying in 3 min.');
   expect(heard(alert)).toBe('Can’t show the overviewOffline. Retrying in 3 minutes.');
   for (let second = 0; second < 65; second++) {
