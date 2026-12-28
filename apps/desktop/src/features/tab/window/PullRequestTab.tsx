@@ -42,6 +42,7 @@ import {
   status,
   useLocalCopy,
   usePull,
+  useWithout,
   type PullTab,
 } from './shared.ts';
 import {
@@ -148,19 +149,26 @@ function useChoosing(tab: string, choosing: Choosing | undefined): boolean {
   return useSyncExternalStore(choosing?.subscribe ?? never, () => choosing?.now(tab) === true);
 }
 
+/** The views `views`, or none of them for a pull request the window stopped on. */
+function unlessStopped<T>(views: readonly T[], stopped: boolean): readonly T[] {
+  return stopped ? [] : views;
+}
+
 /** A pull request's tab, as its kind draws it. */
 export function PullRequestTab({ tab }: { tab: PullTab }) {
   const view = usePull(tab.id);
   const local = useLocalCopy(tab.id);
   const connection = useHeaderConnection(tab, view);
   useTakesStart(tab.id, view?.moved === true);
+  // One the window stopped on each time it was drawn isn't drawn: only why.
+  const stopped = useWithout(tab.id) === 'all';
   // A pull request the tab can't show takes the middle's place, with why, over what's drawn.
-  const failed = blocked(view);
+  const failed = stopped || blocked(view);
   const kept = useTabPanels(tab.id);
   const { right: rightChosen, middle: chosen, opened } = kept;
-  const lefts = useViews(left);
-  const middles = useViews(middle);
-  const rights = useViews(right);
+  const lefts = unlessStopped(useViews(left), stopped);
+  const middles = unlessStopped(useViews(middle), stopped);
+  const rights = unlessStopped(useViews(right), stopped);
   const readings = middles.filter((each) => each.kind === 'reading').length;
   const codes = middles.filter((each) => each.kind === 'code').length;
   const there = {
@@ -372,9 +380,11 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
             coming={failed ? undefined : comingSheet}
             going={failed ? undefined : goingSheet}
             failed={failed}
-            reading={shownMiddle ? sheetViews('reading') : <Placeholder tab={tab.id} />}
+            reading={
+              shownMiddle ? sheetViews('reading') : stopped ? null : <Placeholder tab={tab.id} />
+            }
             code={sheetViews('code')}
-            over={<Slot slot={over} props={{ tab }} />}
+            over={stopped ? null : <Slot slot={over} props={{ tab }} />}
             labels={{ reading: readingLabel, code: 'Code beside' }}
             onFocus={onViewFocus}
           >
