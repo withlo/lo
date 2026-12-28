@@ -207,6 +207,11 @@ function sameKind<P extends StoredPlace>(kept: Kept<StoredPlace>, place: P): kep
   return sameKindOf(kept.place, place);
 }
 
+/** Whether `a` and `b` are kept as the same JSON. */
+function sameJson(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 /** Whether `kept` is a box's draft. */
 function isBoxDraft(kept: Kept<StoredPlace>): kept is Kept {
   return isBox(kept.place);
@@ -322,12 +327,14 @@ export class DraftStore {
 
   /** Where the draft at `place` after the first `heard` of the {@link moves} is by now. */
   followed<P extends StoredPlace>(account: string, pull: PullRef, place: P, heard: number): P {
-    let [at, since] = [place, heard];
+    let at: P = place;
+    let since = heard;
     for (;;) {
       const left = this.#left.get(`${keyOf(account, pull)}|${placeJson(at)}`);
       const went = left?.find(({ nth }) => nth > since);
       if (!went || !sameKindOf(went.to, at)) return at;
-      [at, since] = [went.to, went.nth];
+      at = went.to;
+      since = went.nth;
     }
   }
 
@@ -414,8 +421,7 @@ export class DraftStore {
       return this.take(account, pull, place) !== undefined;
     const kept = home === undefined ? (was?.home ?? null) : home;
     const numbered = was && (old === null || old.unsure) ? was.old : old;
-    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-    if (was?.text === text && same(was.home, kept) && same(was.old, numbered)) return false;
+    if (was?.text === text && sameJson(was.home, kept) && sameJson(was.old, numbered)) return false;
     this.#put(account, pull, json, {
       place,
       text,

@@ -1984,11 +1984,7 @@ test('typing that never pauses is saved within a second', async () => {
 
 /** `c` on line 5 of a code block, `text` typed in its box, main's answer held until it's given. */
 async function unplaced(text = 'Look here') {
-  const says: ((answer: Commentable) => void)[] = [];
-  answers['comments.commentable'] = () =>
-    new Promise<Commentable>((resolve) => {
-      says.push(resolve);
-    });
+  const says = holdLines();
   answers['comments.send'] = () => new Promise<SendOutcome>(() => {});
   const { drawn, writing } = fakeBlock();
   const open = async (what: string) => {
@@ -2001,6 +1997,16 @@ async function unplaced(text = 'Look here') {
     for (const each of says.splice(0)) each(answer);
   };
   return { box: await open(text), open, say };
+}
+
+/** Has main hold its answers about which lines take a comment until each is said. */
+function holdLines(): ((answer: Commentable) => void)[] {
+  const says: ((answer: Commentable) => void)[] = [];
+  answers['comments.commentable'] = () =>
+    new Promise<Commentable>((resolve) => {
+      says.push(resolve);
+    });
+  return says;
 }
 
 describe('a box on a code block', () => {
@@ -2118,15 +2124,6 @@ describe('a box on a code block', () => {
 
   describe('once the head’s changes start elsewhere than its block was read from', () => {
     const line = { from: 5, to: 5, side: 'old' } as const;
-    /** Has main hold its answers about which lines take a comment until each is said. */
-    const holds = () => {
-      const says: ((answer: Commentable) => void)[] = [];
-      answers['comments.commentable'] = () =>
-        new Promise<Commentable>((resolve) => {
-          says.push(resolve);
-        });
-      return says;
-    };
 
     test('`c` on a removed line of it is on that line, as the block numbers it', async () => {
       const { drawn, writing } = fakeBlock(HEAD, 'x0', START);
@@ -2146,7 +2143,7 @@ describe('a box on a code block', () => {
       ['the block read again', LAYER],
     ])('a box waiting to hear of a removed line stays on it, %s', async (_, start) => {
       const { drawn, writing } = fakeBlock(HEAD, 'x0', START);
-      const says = holds();
+      const says = holdLines();
       await onBlock(writing, line, sameAtHead(line));
       startsAt(LAYER);
       fakeBlock(HEAD, 'x0', start);
@@ -2161,7 +2158,7 @@ describe('a box on a code block', () => {
       'a line on its newer side is asked about as they start by then, in a block of %s',
       async (commit) => {
         const { drawn, writing } = fakeBlock(commit, 'x0', commit === HEAD ? START : null);
-        const says = holds();
+        const says = holdLines();
         const only = { from: 5, to: 5 };
         await onBlock(writing, only, sameAtHead({ side: 'new', ...only }));
         startsAt(LAYER);

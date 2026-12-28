@@ -1786,11 +1786,11 @@ const REPLY: ReviewWrite = {
   },
 };
 
-/** The thread `id` GitHub's answer says a comment `comment` on a line started, whole. */
-function threadMade(id: string, comment: string): Json {
+/** The thread `id` GitHub's answer says comment `started`, on a line, started, whole. */
+function threadMade(id: string, started: string): Json {
   const [thread] = pendingReviewThreads(1, 1).nodes;
   const [first] = thread?.comments.nodes ?? [];
-  const nodes = [{ ...first, id: comment, review: REVIEW }];
+  const nodes = [{ ...first, id: started, review: REVIEW }];
   return unchecked<Json>({ ...thread, id, comments: { ...thread?.comments, nodes } });
 }
 
@@ -1891,15 +1891,17 @@ test('what a write answered is read again once, though the check after it says n
   expect([runs.threads, runs.pending]).toEqual([2, 1]);
 });
 
+/** What a listener throws for a view that's gone. */
+function noView(): never {
+  throw new Error('no such view');
+}
+
 test('a write github took answers as done though what hears of it throws', async () => {
   const answers = [withReplyAnswered(at(recorded(), 1))];
   const { t } = await reviewing('listener_throws', answers, reviewThreads(1));
   const heard: string[] = [];
-  const throws = () => {
-    throw new Error('no such view');
-  };
-  t.poller.onEvent(throws);
-  t.poller.onChange(throws);
+  t.poller.onEvent(noView);
+  t.poller.onChange(noView);
   t.poller.onEvent((event) => heard.push(event.kind));
   expect(await t.finish(t.poller.sendReview(pr(1), REPLY))).toMatchObject({ comment: 'PRRC_9' });
   // Whoever is told after it hears all the same.

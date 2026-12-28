@@ -354,14 +354,12 @@ describe('where a draft’s old lines are once the diff starts elsewhere', () =>
   });
 });
 
+/** What the window says numbered lines it drew at `WAS`, its changes starting at `start`. */
+function drawn(start: Oid | null, more: Partial<Numbering> = {}): Numbering {
+  return { commit: WAS, comparison: null, compareFrom: null, start, ...more };
+}
+
 describe('what a comment’s old lines are numbered in, by what the window drew them from', () => {
-  const drawn = (start: Oid | null, more: Partial<Numbering> = {}): Numbering => ({
-    commit: WAS,
-    comparison: null,
-    compareFrom: null,
-    start,
-    ...more,
-  });
   const UNSURE = { at: null, base: null, unsure: true };
 
   test('is where that started, wherever the view does by now', () => {

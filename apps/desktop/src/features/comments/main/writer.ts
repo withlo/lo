@@ -1920,12 +1920,11 @@ export class Writer {
     else this.#sending.set(key, now);
     this.#changed(target);
     this.#rename(target.pull.key);
-    // The views that passed over it on its way look where it goes, now it isn't. A copy: a look adds
-    // the view again where another draft is still on its way.
-    for (const id of [...this.#passed]) {
-      this.#passed.delete(id);
-      this.#lookIn(id);
-    }
+    // The views that passed over it on its way look where it goes, now it isn't. A look adds its view
+    // again where another draft is still on its way.
+    const passed = [...this.#passed];
+    this.#passed.clear();
+    for (const id of passed) this.#lookIn(id);
   }
 
   /** The account and pull request view `id` writes as and on, if it acts as an account. */

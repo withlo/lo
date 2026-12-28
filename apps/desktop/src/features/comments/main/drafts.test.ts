@@ -172,34 +172,38 @@ test('a draft keeps what its old side was last said to be numbered in, through a
   expect(kept()).toBeNull();
 });
 
+/** A comment on old line `number` of `a.ts`. */
+function onOld(number: number): ThreadPlaceRow {
+  const end = { side: 'LEFT', number } as const;
+  return { kind: 'thread', commit: R1, path: 'a.ts', lines: { start: null, end } };
+}
+
+/** The old side of a diff that starts at the commit all of `digit`. */
+function startAt(digit: string): OldSide {
+  return { at: digit.repeat(40), base: null };
+}
+
 test('a draft whose lines got other numbers is found by those it was written with', () => {
   const store = new DraftStore(database());
-  const at = (number: number): ThreadPlaceRow => ({
-    kind: 'thread',
-    commit: R1,
-    path: 'a.ts',
-    lines: { start: null, end: { side: 'LEFT', number } },
-  });
-  const from = (digit: string): OldSide => ({ at: digit.repeat(40), base: null });
-  const [one, two, three] = [from('c'), from('d'), from('e')];
+  const [one, two, three] = [startAt('c'), startAt('d'), startAt('e')];
   const goes = (was: number, to: number, now = two) =>
-    store.renumber('rozed-bot', PULL, [{ from: at(was), to: at(to) }], now, 't1');
-  const where = (line: number, old = one) => store.whereNow('rozed-bot', PULL, at(line), old);
-  store.save('rozed-bot', PULL, at(4), 'Why?', null, one);
-  expect(where(4)).toEqual(at(4));
+    store.renumber('rozed-bot', PULL, [{ from: onOld(was), to: onOld(to) }], now, 't1');
+  const where = (line: number, old = one) => store.whereNow('rozed-bot', PULL, onOld(line), old);
+  store.save('rozed-bot', PULL, onOld(4), 'Why?', null, one);
+  expect(where(4)).toEqual(onOld(4));
   goes(4, 6);
-  expect(where(4)).toEqual(at(6));
+  expect(where(4)).toEqual(onOld(6));
   // Line 4 as it's numbered now is another line, with no draft yet.
-  expect(where(4, two)).toEqual(at(4));
+  expect(where(4, two)).toEqual(onOld(4));
   // Followed however often it went, and back again.
   goes(6, 9, three);
-  expect(where(4)).toEqual(at(9));
-  expect(where(6, two)).toEqual(at(9));
+  expect(where(4)).toEqual(onOld(9));
+  expect(where(6, two)).toEqual(onOld(9));
   goes(9, 4, one);
-  expect(where(6, two)).toEqual(at(4));
-  expect(where(4)).toEqual(at(4));
-  store.take('rozed-bot', PULL, at(4));
-  expect(where(6, two)).toEqual(at(6));
+  expect(where(6, two)).toEqual(onOld(4));
+  expect(where(4)).toEqual(onOld(4));
+  store.take('rozed-bot', PULL, onOld(4));
+  expect(where(6, two)).toEqual(onOld(6));
 });
 
 test('comments at one place, each written while the last was sent, are drafts of their own', () => {
