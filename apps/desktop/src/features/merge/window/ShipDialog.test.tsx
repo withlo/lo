@@ -111,7 +111,7 @@ beforeEach(() => {
   planning = () => ({ kind: 'plan', plan: planOf() });
   reading = () => dialogRead();
   bridge.calls.length = 0;
-  merging.setState({ dialog: undefined, jobs: new Map(), seen: new Set(), checking: new Set() });
+  merging.setState({ jobs: new Map(), seen: new Set(), checking: new Set() });
   shipping.setState({ dialog: undefined, runs: new Map(), watched: new Map() });
   statuses.setState({ views: new Map() });
   panels.update('t1', (panel) => ({ ...panel, open: false }));
@@ -196,6 +196,7 @@ function readAt(head: string): MergeState {
     stall: null,
     off: null,
     place: { kind: 'alone' },
+    offers: { merge: null, autoMerge: null, override: null },
   };
 }
 

@@ -1,13 +1,14 @@
 // Merging a pull request: Lo, started on the replay server as rozed-bot, on generation 5 of
 // `testing/fixtures/merge.sh`'s pull requests in rozed-dev/e2e, as `app_merge_write` recorded from
-// the app with writes. `⌘⏎` in the merge panel opens the confirmation in its place, saying who
-// merges, how, into what and which revision; a held `⌘⏎` confirms nothing, and a fresh one merges
-// with the method shown and the squash commit's title as typed. Once GitHub merged it, the dialog
-// says so, with "Done". A head that moved just before the press is merged by nobody: GitHub fails
-// it, and the dialog says so and offers the newer revision (`app_merge_write_moved`). With GitHub's
-// answer lost (`app_merge_write_lost`), Lo reads the pull request to tell, and never sends the merge
-// again, nor does a Lo started again after it quit right after the press. Into `e4/queued`, `⌘⏎`
-// adds it to the merge queue, and the header says where it is there (`app_merge_enqueue_listed`).
+// the app with writes. The merge panel says who merges, how, into what and which revision, and `⌘⏎`
+// in it merges, once however long it's held, with the method shown and the squash commit's title as
+// typed; so does a second click where the first opened it. The panel closes, and the header says
+// "Merging…", then "Merged". A head that moved just before the press is merged by nobody: GitHub
+// fails it, the header says so, and the panel offers the newer revision (`app_merge_write_moved`).
+// With GitHub's answer lost (`app_merge_write_lost`), Lo reads the pull request to tell, and never
+// sends the merge again, nor does a Lo started again after it quit right after the press. Into
+// `e4/queued`, `⌘⏎` adds it to the merge queue, and the header says where it is there
+// (`app_merge_enqueue_listed`).
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -23,7 +24,6 @@ import {
   DIFF_FIRST,
   expect,
   KEYCHAIN,
-  sendAgain,
   startLo,
   test as base,
 } from './app.ts';
@@ -88,42 +88,30 @@ async function panelOf(page: Page, number: number, ready = 'Ready to merge'): Pr
   return reply.value;
 }
 
+/** The header of the tab on screen, which says how its merge goes. */
+const header = (page: Page) => page.locator('header.pr-header:visible');
+
 /** The header's merge status, while it opens the panel. */
-const status = (page: Page) =>
-  page.locator('header.pr-header:visible').locator('button[aria-haspopup="dialog"]');
+const status = (page: Page) => header(page).locator('button[aria-haspopup="dialog"]');
 
 /** The merge panel, once open. */
 const panel = (page: Page) => page.locator('[data-lo-scope="merge"]');
 
-/** The merge's dialog. */
-const dialog = (page: Page) => page.getByTestId('merge-confirm');
-
-/**
- * Waits for the merge's dialog to ask under `title`: the title is there while Lo still checks, so
- * this waits for its main button to stop being busy too.
- */
-async function asks(page: Page, title: string, options: { timeout?: number } = {}): Promise<void> {
-  await expect(dialog(page).getByRole('heading', { name: title, exact: true })).toBeVisible(
-    options,
-  );
-  await expect(dialog(page).locator('button[aria-busy="true"]')).toHaveCount(0);
-}
-
 /** The note Lo says at the bottom of the window. */
 const said = (page: Page, text: string) => page.getByRole('status').filter({ hasText: text });
 
-/**
- * Waits for the dialog to say it's done, `line`, beside "Done", which closes it; no toast says it
- * while the dialog does.
- */
-async function done(page: Page, line: string): Promise<void> {
-  await expect(dialog(page).getByRole('status').filter({ hasText: line })).toBeVisible({
+/** Waits for pull request `number`'s header to say it merged into `base`, which no toast says too. */
+async function merged(page: Page, number: number, base: string): Promise<void> {
+  await expect(panel(page)).toBeHidden();
+  await expect(header(page).locator('[data-gives="detail"]')).toHaveText(`into ${base}`);
+  await expect(
+    header(page)
+      .locator('[data-gives="title"]')
+      .filter({ hasText: /^Merged$/ }),
+  ).toBeVisible({
     timeout: MERGING,
   });
-  await expect(said(page, line)).toHaveCount(1);
-  await expect(dialog(page).getByRole('button', { name: /^Done/ })).toBeVisible();
-  await sendAgain(page);
-  await expect(dialog(page)).toBeHidden();
+  await expect(said(page, `Merged #${number}`)).toHaveCount(0);
 }
 
 /** Whether `request` reads what decides a merge: the merge facts' query. */
@@ -131,11 +119,11 @@ function readsFacts({ body }: { body: Uint8Array }): boolean {
   return new TextDecoder().decode(body).includes('query MergeSnapshot');
 }
 
-/** How many times Lo asked `github` to merge pull request `number`. */
-function mergesOf(github: ReplayServer, number: number): number {
-  return github.replay.seen.filter(
-    ({ method, url }) => method === 'PUT' && url.endsWith(`/pulls/${number}/merge-async`),
-  ).length;
+/** What each merge of pull request `number` Lo sent `github` asked for. */
+function mergesOf(github: ReplayServer, number: number): unknown[] {
+  return github.replay.seen
+    .filter(({ method, url }) => method === 'PUT' && url.endsWith(`/pulls/${number}/merge-async`))
+    .map(({ body }) => JSON.parse(new TextDecoder().decode(body)));
 }
 
 /** Steps the panel's method round to `method`, whichever it opened on. */
@@ -148,87 +136,70 @@ async function roundTo(page: Page, method: string): Promise<void> {
   await expect(chosen).toHaveText(method);
 }
 
-/** The dialog's facts, as label and value. */
-async function facts(page: Page): Promise<Record<string, string>> {
-  return dialog(page).evaluate((box) =>
-    Object.fromEntries(
-      [...box.querySelectorAll('dt')].map((label) => [
-        label.textContent ?? '',
-        label.nextElementSibling?.textContent ?? '',
-      ]),
-    ),
-  );
-}
-
-test('`⌘⏎` confirms a squash with the title typed, never on a held key, and the dialog says it merged', async ({
+test('`⌘⏎` in the panel merges with the title typed, once though it’s held, and the header says it merged', async ({
   page,
+  github,
 }) => {
-  const { number } = pulls.squash;
+  const { number, head } = pulls.squash;
   await panelOf(page, number);
+  await expect(panel(page)).toContainText('into merge/5/base as rozed-bot · r1');
   await roundTo(page, 'Squash');
   await page.keyboard.press('e');
   await page.keyboard.type('Squash two commits, from Lo');
   await page.keyboard.press('Escape');
 
-  // Held down, `⌘⏎` opens the confirmation, and its repeats confirm nothing.
   await page.keyboard.down('ControlOrMeta');
   await page.keyboard.down('Enter');
-  await asks(page, `Merge #${number}`);
-  await expect(panel(page)).toBeHidden();
   await page.keyboard.down('Enter');
   await page.keyboard.down('Enter');
   await page.keyboard.up('Enter');
   await page.keyboard.up('ControlOrMeta');
-  expect(await facts(page)).toMatchObject({
-    As: expect.stringContaining('rozed-bot'),
-    Method: 'Squash',
-    Into: 'merge/5/base',
-    Commit: 'Squash two commits, from Lo',
-  });
-  await expect(dialog(page).getByRole('button', { name: `Merge #${number}` })).toBeVisible();
-
-  await sendAgain(page);
-  await done(page, `Merged #${number}`);
+  await merged(page, number, 'merge/5/base');
+  expect(mergesOf(github, number)).toMatchObject([
+    { sha: head, merge_method: 'squash', commit_title: 'Squash two commits, from Lo' },
+  ]);
 });
 
 // The method the panel shows goes with the merge: a rebase, which a round of the methods reaches
 // past a merge commit. That the merge asks GitHub for the method chosen, whichever it is, is
 // merging.test's.
-test('a rebase goes with the method the panel shows', async ({ page }) => {
+test('a second click where the first opened the panel merges, with the method it shows', async ({
+  page,
+  github,
+}) => {
   const { number } = pulls.rebase;
   await panelOf(page, number);
+  await page.keyboard.press('Escape');
+  await expect(panel(page)).toBeHidden();
+  const box = await status(page).boundingBox();
+  if (!box) throw new Error('the header shows no merge status');
+  const [x, y] = [box.x + 24, box.y + box.height / 2];
+  await page.mouse.click(x, y);
   await roundTo(page, 'Rebase');
-  await page.keyboard.press('ControlOrMeta+Enter');
-  await asks(page, `Merge #${number}`);
-  expect(await facts(page)).toMatchObject({ Method: 'Rebase', Into: 'merge/5/base' });
-  // The button names the pull request whatever the method.
-  await expect(dialog(page).getByRole('button', { name: `Merge #${number}` })).toBeVisible();
-  await sendAgain(page);
-  await done(page, `Merged #${number}`);
+  await page.mouse.click(x, y);
+  await merged(page, number, 'merge/5/base');
+  expect(mergesOf(github, number)).toMatchObject([{ merge_method: 'rebase' }]);
 });
 
 test.describe('with its head moved just before the press', () => {
   // Lo reads the push at its first poll after the merge, not after the polls the recording waited.
   test.use({ cassette: 'app_merge_write_moved' });
 
-  test('GitHub fails the merge, and the dialog says so and offers the newer revision', async ({
+  test('GitHub fails the merge, the header says so, and the panel why, with the newer revision', async ({
     page,
   }) => {
     const { number } = pulls.moved;
     await panelOf(page, number);
     await page.keyboard.press('ControlOrMeta+Enter');
-    await asks(page, `Merge #${number}`);
-    await sendAgain(page);
-    const alert = dialog(page).getByRole('alert');
-    await expect(alert).toContainText(`Couldn’t merge #${number}`);
-    await expect(dialog(page).getByRole('button', { name: /^Show r2/ })).toBeVisible();
-    // Nothing was sent that went, so it can be closed, not cancelled.
-    await expect(dialog(page).getByRole('button', { name: /^Close/ })).toBeVisible();
+    await expect(status(page)).toContainText('Couldn’t merge', { timeout: MERGING });
+    await page.keyboard.press('m');
+    await expect(panel(page)).toContainText(`Couldn’t merge #${number}`);
+    await expect(panel(page).getByRole('button', { name: /^Show r2/ })).toBeVisible();
 
-    // Seen in the dialog, it leaves no banner.
+    // Seen in the panel, it leaves the header, and no banner says it.
     await page.keyboard.press('Escape');
-    await expect(dialog(page)).toBeHidden();
-    await expect(page.getByText(`Couldn’t merge #${number}`)).toHaveCount(0);
+    await expect(panel(page)).toBeHidden();
+    await expect(page.getByText('Couldn’t merge')).toHaveCount(0);
   });
 });
 
@@ -242,21 +213,20 @@ test.describe('with GitHub’s answer to the merge lost', () => {
     const { number } = pulls.moved;
     await panelOf(page, number);
     await page.keyboard.press('ControlOrMeta+Enter');
-    await asks(page, `Merge #${number}`);
-    await sendAgain(page);
-    const alert = dialog(page).getByRole('alert');
-    await expect(alert).toContainText('Merge not confirmed');
-    await expect(alert).toContainText(`#${number} is still open.`);
+    await expect(status(page)).toContainText('Merge not confirmed', { timeout: MERGING });
+    await page.keyboard.press('m');
+    await expect(panel(page)).toContainText('Merge not confirmed');
+    await expect(panel(page)).toContainText(`#${number} is still open.`);
 
     // Checking again is a read: once GitHub has answered it, nothing more was sent.
     const reads = () => github.replay.seen.filter(readsFacts).length;
     const before = reads();
-    await dialog(page)
+    await panel(page)
       .getByRole('button', { name: /^Check again/ })
       .click();
     await expect.poll(reads).toBeGreaterThan(before);
-    await expect(alert).toContainText(`#${number} is still open.`);
-    expect(mergesOf(github, number)).toBe(1);
+    await expect(panel(page)).toContainText(`#${number} is still open.`);
+    expect(mergesOf(github, number)).toHaveLength(1);
   });
 
   test('Lo quit right after the press, its tab closed, still sends it, once, and says at its next start that it can’t tell', async ({
@@ -271,11 +241,9 @@ test.describe('with GitHub’s answer to the merge lost', () => {
     const { number } = pulls.moved;
     const id = await panelOf(page, number);
     await page.keyboard.press('ControlOrMeta+Enter');
-    await asks(page, `Merge #${number}`);
-    await sendAgain(page);
     await page.evaluate((tab) => window.lo.invoke('tab.close', { id: tab }), id);
     await app.close();
-    expect(mergesOf(github, number)).toBe(1);
+    expect(mergesOf(github, number)).toHaveLength(1);
 
     const start = { launch, settings, motion, holdLimit, keymap: undefined, readEvery: undefined };
     const again = await startLo(start, dataFolder());
@@ -283,7 +251,7 @@ test.describe('with GitHub’s answer to the merge lost', () => {
       const note = said(await again.firstWindow(), 'Merge not confirmed');
       await expect(note).toContainText(`#${number} is still open.`);
       await expect(note.getByRole('button', { name: `Open #${number}` })).toBeVisible();
-      expect(mergesOf(github, number)).toBe(1);
+      expect(mergesOf(github, number)).toHaveLength(1);
     } finally {
       await again.close();
     }
@@ -293,18 +261,17 @@ test.describe('with GitHub’s answer to the merge lost', () => {
 test.describe('into a branch with a merge queue', () => {
   test.use({ cassette: 'app_merge_enqueue_listed' });
 
-  test('`⌘⏎` twice adds it to the queue, whose settings choose the method', async ({ page }) => {
+  test('`⌘⏎` adds it to the queue, whose settings choose the method', async ({ page, github }) => {
     const { number } = pulls.queuedSlow1;
     await panelOf(page, number, 'Ready for merge queue');
-    await expect(panel(page)).toContainText('0 ahead');
+    await expect(panel(page)).toContainText('into e4/queued');
+    await expect(panel(page)).toContainText('set by the merge queue · 0 ahead');
     await page.keyboard.press('ControlOrMeta+Enter');
-    await asks(page, `Add #${number} to merge queue`);
-    await expect(dialog(page)).toContainText('set by the merge queue');
-    expect(await facts(page)).toMatchObject({ Into: 'e4/queued' });
-    await sendAgain(page);
-    await done(page, `Added #${number} to merge queue`);
+    await expect(panel(page)).toBeHidden();
     // Where it is, as the queue read once it's there says, with GitHub's estimate.
     await expect(status(page)).toContainText('Queued, 1st', { timeout: MERGING });
     await expect(status(page)).toContainText(/about \d+ min/);
+    await expect(said(page, `Added #${number} to merge queue`)).toHaveCount(0);
+    expect(mergesOf(github, number)).toMatchObject([{ merge_action: 'merge_queue' }]);
   });
 });

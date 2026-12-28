@@ -1357,8 +1357,9 @@ export function queueLine(method: Method | null): string {
 }
 
 /**
- * What a merge's result says once it's done, in a toast: "Merged #4821", "Merged 3 layers", "Added #4821 to merge queue". For a chain, once it has moved the layers on it, and where
- * they moved for those the reader had moved after: "Moved #4822 onto main". Nothing before then.
+ * What a merge's result says once it's done, in a toast: "Merged #4821", "Merged 3 layers", "Added
+ * #4821 to merge queue". For a chain, once it has moved the layers on it, and where they moved for
+ * those the reader had moved after: "Moved #4822 onto main". Nothing before then.
  */
 export function doneLine(job: JobView): string | undefined {
   const { together } = job;
