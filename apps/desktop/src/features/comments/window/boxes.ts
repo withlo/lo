@@ -4217,10 +4217,9 @@ function rowsOf(view: string): readonly ThreadRow[] {
  */
 function textsOver({ view, state: { place } }: Box): readonly string[] {
   if (place.kind !== 'edit') return [];
-  const { thread, comment } = place;
-  if (thread === null) return textsOnPull(view, comment);
-  const said = textIn(rowsSaid(view), comment);
-  return said === undefined ? [] : [said, ...editsOver(view, comment)];
+  if (place.thread === null) return textsOnPull(view, place.comment);
+  const said = textIn(rowsSaid(view), place.comment);
+  return said === undefined ? [] : [said, ...editsOver(view, place.comment)];
 }
 
 /**
