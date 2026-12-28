@@ -619,6 +619,9 @@ describe('submitting', () => {
       expect(sent).toEqual([]);
       expect(summary()?.text).toBe('Kept from before.\n\nFine');
       expect((await hears).summary?.text).toBe('Kept from before.');
+      // Pressed again before the dialog heard.
+      await expect(made.submit('t1', HEAD, 'APPROVE', 'Fine', early)).resolves.toEqual(refused);
+      expect(summary()?.text).toBe('Kept from before.\n\nFine');
     }
   });
 
@@ -1081,20 +1084,32 @@ describe('a review pressed as Lo quits', () => {
 
   test('that didn’t go is said once by the next window to ask, or by the header on screen', async () => {
     const { made } = await refusedUnheard('t7');
-    expect(made.unsaid()).toEqual([
-      {
-        pull: { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 },
-        as: 'rozed-bot',
-        review: { event: 'APPROVE', on: HEAD },
-        refusal: { kind: 'github', message: 'GitHub refused it: Repository was archived.' },
-      },
-    ]);
-    expect(made.unsaid()).toEqual([]);
+    expect(made.unsaid()).toEqual({
+      pull: { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 },
+      as: 'rozed-bot',
+      review: { event: 'APPROVE', on: HEAD },
+      refusal: { kind: 'github', message: 'GitHub refused it: Repository was archived.' },
+    });
+    expect(made.unsaid()).toBeNull();
     // Its header says it all the same, once it's shown.
     await expect(made.dialog('t1')).resolves.toMatchObject({ submitting: 'notSubmitted' });
     const shown = await refusedUnheard();
-    expect(shown.made.unsaid()).toEqual([]);
+    expect(shown.made.unsaid()).toBeNull();
     expect(shown.pressed.list()).toEqual([]);
+  });
+
+  test('is handed out alone, and those after it are kept until they’re asked for', async () => {
+    const { made, pressed } = await refusedUnheard('t7');
+    for (const number of [95, 96]) {
+      const pull = new PullRef('rozed-dev', 'e2e', number);
+      pressed.keep('rozed-bot', pull, { event: 'APPROVE', on: HEAD, pending: undefined });
+      pressed.refused('rozed-bot', pull, { kind: 'late' });
+    }
+    const said = [made.unsaid()];
+    expect(pressed.list()).toHaveLength(2);
+    said.push(made.unsaid(), made.unsaid());
+    expect(new Set(said.map((each) => each?.pull.number))).toEqual(new Set([94, 95, 96]));
+    expect(made.unsaid()).toBeNull();
   });
 
   test('is forgotten with its account', async () => {
