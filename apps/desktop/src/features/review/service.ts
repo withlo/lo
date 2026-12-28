@@ -8,15 +8,26 @@ import type { Cached, MergeFacts, PullRef } from '@lo/github';
 import { defineService } from '../../main/services.ts';
 import type { ShownComments } from './contract.ts';
 
+/** How an approval was pressed, for {@link Submissions.approve}. */
+export interface Approving {
+  /** When, by this computer's clock. */
+  readonly at: number;
+  /** The comments of your pending review that were shown to go with it. */
+  readonly shown: ShownComments;
+  /** Called right before it goes: where it throws, nothing's sent, with its message as why. */
+  readonly going: () => void;
+}
+
 /** What came of approving. */
 export type Approved =
   /** GitHub took the approval, or a read of your reviews since found it. */
   | { readonly kind: 'approved' }
   /**
    * It wasn't approved: Lo didn't send it, GitHub refused it, or a read of your reviews found it
-   * wasn't submitted. `why` says so, in a sentence.
+   * wasn't submitted. `why` says so, in a sentence. `onGithub` where it can be on github.com, and
+   * not from here: your pending review holds a comment Lo can't read.
    */
-  | { readonly kind: 'refused'; readonly why: string }
+  | { readonly kind: 'refused'; readonly why: string; readonly onGithub?: true }
   /**
    * GitHub's answer was lost, and Lo can't tell whether it took the approval, or was stopped before
    * it could: `why`, in a sentence. Nothing more is sent until Lo knows, as {@link Submissions.settled}
@@ -58,10 +69,10 @@ export interface Submissions {
    * though the view closes before then, and only while `head` is GitHub's head as Lo last read it, and
    * your pending review holds only comments the reader was `shown`, or wrote here since. Resolves once
    * Lo knows how it went: when GitHub's answer is lost, once a read of your reviews says, or that Lo
-   * can't tell. `going` is called right before it goes, and it's refused, with nothing sent, where
-   * that throws: with its message as why. A head the account just approved isn't approved again.
+   * can't tell. Whoever asks says what comes of it, as nothing else does, and keeps that it never went
+   * for a Lo started again. A head the account just approved isn't approved again.
    */
-  approve(id: string, head: string, shown: ShownComments, going?: () => void): Promise<Approved>;
+  approve(id: string, head: string, press: Approving): Promise<Approved>;
   /** How the review `login` sent to `pull`, whose answer was lost, settles as an approval, once it does. */
   settled(login: string, pull: PullRef): Promise<Approved>;
   /**

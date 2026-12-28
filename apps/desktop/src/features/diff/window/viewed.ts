@@ -1,14 +1,18 @@
 // `e` in the diff: marks the file the diff shows viewed, or clears its mark, through the revisions
 // feature. Marking closes the file and goes on to the next one that isn't viewed, in the order the
 // diff shows them, round the end; clearing opens it again. With a count, `3e` marks three files
-// and clears none. A failed write takes back the mark alone, never where the cursor went or what's
-// on screen, and its file's header says what failed. Where `e` can't mark a file, its viewed
-// control is dimmed, and says why.
+// and clears none. With none left, the cursor stays on the last one marked, and one press too many of
+// a run of them does nothing, so they never take the last mark back; a click on its viewed ball does.
+// A failed write takes back the mark alone, never where the cursor went or what's on screen, and its
+// file's header says what failed. Where `e` can't mark a file, its viewed control is dimmed, and says
+// why.
 
 import type { HeaderTarget, LineTarget } from '@lo/ui/code';
 
 import type { FileVersions } from '../contract.ts';
 import {
+  markedByKey,
+  oneTooMany,
   passedOver,
   toggleViewed,
   viewedMarkOf,
@@ -36,12 +40,17 @@ export function nextUnviewed(
   return undefined;
 }
 
+/** The file `target` is in, by id. */
+function fileOf(target: LineTarget | HeaderTarget): string {
+  return target.kind === 'header' ? target.file : target.at.file;
+}
+
 /**
  * Whether `e` can mark or clear the file at `target` in the diff drawn as `drawn`, or why not: the
  * reason its dimmed viewed control, and its menu row, say.
  */
 export function viewedEnabled(drawn: Drawn, target: LineTarget | HeaderTarget): true | string {
-  const id = drawn.fileAt(target);
+  const id = fileOf(target);
   const entry = drawn.loader.snapshot().ready?.entries.find((each) => each.id === id);
   if (!entry) return 'Reading changed files…';
   const { path, previous } = entry.versions;
@@ -50,7 +59,7 @@ export function viewedEnabled(drawn: Drawn, target: LineTarget | HeaderTarget): 
 
 /** Whether the file at `target` in the diff drawn as `drawn` shows as viewed, so `e` unmarks it. */
 export function viewedAt(drawn: Drawn, target: LineTarget | HeaderTarget): boolean {
-  const id = drawn.fileAt(target);
+  const id = fileOf(target);
   const entry = drawn.loader.snapshot().ready?.entries.find((each) => each.id === id);
   if (!entry) return false;
   const { path, previous } = entry.versions;
@@ -58,11 +67,16 @@ export function viewedAt(drawn: Drawn, target: LineTarget | HeaderTarget): boole
 }
 
 /**
- * `e` on `target` in the diff drawn as `drawn`, which marks the file viewed or clears its mark; or
- * with a count, `3e` or `1e`, which only marks.
+ * `e` on `target` in the diff drawn as `drawn`, or a click on its file's viewed ball, not `asKey`:
+ * marks the file viewed or clears its mark; or with a count, `3e` or `1e`, only marks.
  */
-export function markViewed(drawn: Drawn, target: LineTarget | HeaderTarget, count?: number): void {
-  const id = drawn.fileAt(target);
+export function markViewed(
+  drawn: Drawn,
+  target: LineTarget | HeaderTarget,
+  count?: number,
+  asKey = false,
+): void {
+  const id = fileOf(target);
   const entries = new Map(
     (drawn.loader.snapshot().ready?.entries ?? []).map((entry) => [entry.id, entry]),
   );
@@ -74,6 +88,7 @@ export function markViewed(drawn: Drawn, target: LineTarget | HeaderTarget, coun
     return;
   }
   const { path, previous } = entry.versions;
+  if (asKey && oneTooMany(drawn.tab, { path, previous })) return;
   const toggled = toggleViewed(drawn.tab, { path, previous });
   switch (toggled.kind) {
     case 'refused':
@@ -88,6 +103,7 @@ export function markViewed(drawn: Drawn, target: LineTarget | HeaderTarget, coun
         const versions = entries.get(other)?.versions;
         return versions === undefined || passedOver(marks, versions.path, versions.previous);
       });
+      if (asKey) markedByKey(drawn.tab, path, next === undefined);
       drawn.viewedHere(id, true, next);
       return;
     }

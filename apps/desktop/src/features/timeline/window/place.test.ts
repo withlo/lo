@@ -76,7 +76,7 @@ describe('readingPlace', () => {
     if (!kept || !row) throw new Error('No place.');
     // A comment came above it: it's 80 pixels further down.
     at(row, 130, 100);
-    keepPlace(root, kept);
+    keepPlace(root, kept, []);
     expect(root.scrollTop).toBe(480);
   });
 });
@@ -89,6 +89,7 @@ function comment(key: string, login = 'ravi-k', body = 'Looks right.'): Row {
     id: key,
     author: { login, type: 'User' },
     at: '2026-11-13T12:00:00Z',
+    edited: undefined,
     body,
     url: `https://github.com/rozed-dev/e2e/pull/94#${key}`,
     byAuthor: false,

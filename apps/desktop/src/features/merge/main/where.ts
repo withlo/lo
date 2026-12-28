@@ -8,6 +8,7 @@
 // merge's own turn asks GitHub about that. Nothing here calls Electron or GitHub.
 
 import {
+  isListOld,
   MAX_OPEN_PULL_REQUESTS,
   type BranchLookup,
   type MergeFacts,
@@ -24,9 +25,6 @@ import {
 } from '@lo/stacks';
 
 import type { Forest } from '../../stacks/service.ts';
-
-/** How much longer than the time between lists the stacks' list may go unconfirmed: a minute. */
-export const LIST_SLACK = 60_000;
 
 /** Where GitHub's merge facts put a pull request. */
 export interface Placed {
@@ -143,8 +141,8 @@ export type Unsure =
    */
   | { readonly kind: 'tooMany' }
   /**
-   * The list was last confirmed at `listedAt`, longer ago than the time between lists and
-   * {@link LIST_SLACK}.
+   * The list was last confirmed at `listedAt`, too long ago for where it has a pull request to be
+   * gone by ({@link isListOld}).
    */
   | { readonly kind: 'stale'; readonly listedAt: number }
   /** The list, read around the pull request, doesn't hold it, as one that opened again since. */
@@ -174,7 +172,7 @@ export function where(view: WhereView): Where {
   if (!forest?.covers(number)) return unknown({ kind: 'unread' }, view);
   // Nothing settles a list cut short, so this goes first.
   if (!forest.whole) return unknown({ kind: 'tooMany' }, view);
-  if (now - forest.listedAt > forest.listEvery + LIST_SLACK) {
+  if (isListOld(forest, now)) {
     return unknown({ kind: 'stale', listedAt: forest.listedAt }, view);
   }
   const { stacks, trunks } = forest;

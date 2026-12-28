@@ -53,6 +53,8 @@ let kept: TabList | undefined;
 let watcher: Watcher | undefined;
 let sends: TabSends | undefined;
 let switcher: Switcher | undefined;
+/** Stops hearing which accounts are removed. */
+let stopAccounts: (() => void) | undefined;
 /** Stops telling the accounts feature who the tabs act as. */
 let stopSends: (() => void) | undefined;
 /** Other features following pull requests' tabs, which may start listening before the watcher. */
@@ -207,16 +209,21 @@ export default defineFeature(contract, {
       drawn: (id, head) => watcher?.drawn(id, head),
       stay: (id, head) => watcher?.stay(id, head),
       takeStart: (id) => watcher?.takeStart(id),
+      place: (id, part) => tabsOf(context).place(id, part),
+      keepPlace: (id, part, place) => tabsOf(context).keepPlace(id, part, place),
       begin: (id, login) => sending().begin(id, login),
       sending: (id, login, send) => sending().sending(id, login, send),
       onRefresh: (refresher, shows) => refreshes.listen(refresher, shows),
     }),
   ],
   handlers: {
-    list: (_input, context) => tabsOf(context).list(),
+    list: (_input, context) => tabsOf(context).whole(),
     open: (opening, context) => tabsOf(context).open(opening),
     close({ id }, context) {
       tabsOf(context).close(id);
+    },
+    reopen(_input, context) {
+      tabsOf(context).reopen();
     },
     select(choice, context) {
       tabsOf(context).select(choice);
@@ -256,6 +263,9 @@ export default defineFeature(contract, {
     layout: (_input, context) => windowOf(context).layout(),
     keepLayout(layout, context) {
       windowOf(context).keepLayout(layout);
+    },
+    keepPlace({ id, part, place }, context) {
+      tabsOf(context).keepPlace(id, part, place ?? undefined);
     },
     async openExternal({ url }) {
       // The contract refuses anything else; this holds even if it's loosened.
@@ -303,6 +313,7 @@ export default defineFeature(contract, {
             list.remember(id, { login, repository });
           }
         },
+        forgetAccount: (login) => list.forgetAccount(login),
       },
       starts: new Starts(context.database),
       log,
@@ -312,6 +323,9 @@ export default defineFeature(contract, {
     });
     const reading = watcher;
     const accounts = context.use(github);
+    stopAccounts = accounts.onEvent((event) => {
+      if (event.kind === 'removed') list.forgetAccount(event.login);
+    });
     sends = new TabSends({ sends: accounts.sends, subject: subjectOf });
     stopSends = accounts.sends.follow(actingIn);
     const changing = new Switcher({
@@ -358,6 +372,8 @@ export default defineFeature(contract, {
     following.clear();
     watchingTabs.clear();
     refreshes.clear();
+    stopAccounts?.();
+    stopAccounts = undefined;
     stopSends?.();
     stopSends = undefined;
     switcher?.stop();

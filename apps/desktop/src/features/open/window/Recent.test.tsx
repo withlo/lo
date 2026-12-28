@@ -20,12 +20,15 @@ const row = (number: number): RecentPull => ({
   repo: 'e2e',
   number,
   title: `Change ${number}`,
+  state: 'open',
+  author: 'jun-park',
+  viewed: null,
   login: 'rozed-bot',
   openedAt: Date.now(),
 });
 
 const bridge = installBridge({
-  'open.recent': () => [row(80), row(81)],
+  'open.refreshRecent': () => undefined,
   'open.open': () => ({ kind: 'tab', id: 't1' }),
   'tab.openExternal': () => undefined,
 });
@@ -37,10 +40,10 @@ beforeAll(() => {
 
 beforeEach(() => {
   bridge.calls.length = 0;
-  recentStore.setState({ rows: undefined, query: '', chosen: undefined });
+  recentStore.setState({ rows: [row(80), row(81)], query: '', chosen: undefined });
 });
 
-/** Draws Recent, once main has said what was opened lately, and gives its list. */
+/** Draws Recent, and gives its list. */
 async function drawn(): Promise<HTMLElement> {
   const host = document.createElement('div');
   document.body.append(host);
@@ -76,7 +79,9 @@ it('opens the row the keys are on, in Lo or on GitHub', async () => {
   run('open.openOnGithub', list);
   expect(asked('tab.openExternal')).toEqual([{ url: 'https://github.com/rozed-dev/e2e/pull/81' }]);
   run('open.openRecent', list);
-  expect(asked('open.open')).toEqual([{ text: 'https://github.com/rozed-dev/e2e/pull/81' }]);
+  expect(asked('open.open')).toEqual([
+    { text: 'https://github.com/rozed-dev/e2e/pull/81', chose: { login: 'rozed-bot' } },
+  ]);
 });
 
 it('lists the same for the row right-clicked, which the keys go to', async () => {

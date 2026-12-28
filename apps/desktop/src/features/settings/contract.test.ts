@@ -186,6 +186,7 @@ describe('the contract', () => {
 
   it('sends the settings with where the file is, every value, those it has and what is wrong', () => {
     const state = {
+      version: 1,
       file: '~/.config/lo/settings.json',
       values: { theme: 'dark', 'cache.cap': 10 },
       inFile: ['cache.cap'],
@@ -194,6 +195,7 @@ describe('the contract', () => {
     expect(settingsState.safeParse(state).success).toBe(true);
     expect(contract.topics.state.safeParse(state).success).toBe(true);
     for (const bad of [
+      { ...state, version: undefined },
       { ...state, file: undefined },
       { ...state, extra: 1 },
       { ...state, values: { Theme: 'dark' } },
@@ -211,13 +213,15 @@ describe('the contract', () => {
 
   it('says how much room the cache takes, or why it has none', () => {
     expect(cacheUsage.safeParse({ status: 'checking' }).success).toBe(true);
-    expect(cacheUsage.safeParse({ status: 'unavailable' }).success).toBe(true);
-    expect(cacheUsage.safeParse({ status: 'ready', used: 0, cap: 1 }).success).toBe(true);
+    expect(cacheUsage.safeParse({ status: 'unavailable', comments: 0 }).success).toBe(true);
+    const ready = { status: 'ready', used: 0, cap: 1, comments: 0 };
+    expect(cacheUsage.safeParse(ready).success).toBe(true);
     for (const bad of [
       { status: 'ready' },
-      { status: 'ready', used: -1, cap: 1 },
-      { status: 'ready', used: 1.5, cap: 1 },
-      { status: 'ready', used: 1, cap: 0 },
+      { ...ready, used: -1 },
+      { ...ready, used: 1.5 },
+      { ...ready, cap: 0 },
+      { ...ready, comments: -1 },
       { status: 'checking', used: 1 },
       { status: 'gone' },
     ]) {

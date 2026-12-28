@@ -120,6 +120,11 @@ in Settings.
   toggle, leaves focus where it was, and a key pressed on a control there, or on nothing, goes to
   what's in front: the view, or a dialog, menu or popover that's open. Chrome is what can't be
   selected (`user-select: none`), so anything in it to type in or copy still takes a click.
+- **A key never acts on what you can't see.** Sight is asked of what the key acts on: some of the
+  line, or of the thread's own card, has to be on screen, clear of the pinned header and of anything
+  over it. A key on what's hidden brings it back, so the next press acts. One on a file takes the
+  file the tree marks. A command on a line or a header that acts on its thread or its file says so
+  in its `keys.ts` (`acts`).
 - **A view, a tab and a popup give focus back where it was.** A tab or a view comes back with focus
   on what had it there, a half-written comment first of all; a click on nothing in a view leaves
   that behind. A popover or menu gives it back to what had it as it opened, or else to its trigger.
@@ -159,7 +164,8 @@ Ctrl takes the place of `⌘` in every key. Vim's `⌃` keys keep their meanings
 from what that rule would give, on both systems, and two on Linux alone:
 
 - **`⌘L` opens a PR,** the browser's "type an address" key. `⌘O` would become Ctrl+O, which is `⌃o`
-  (back), so it stays a macOS alias only.
+  (back), and `⌘T` Ctrl+T, which is `⌃t` (indent, in a comment box in insert mode), so they stay
+  macOS aliases only.
 - **`⌥⏎` is a palette's second way:** the command palette shows an action's key, and the file finder
   opens the file whole. `⌃⏎` would be the same as `⌘⏎`, which only sends.
 - **Find… is Ctrl+Shift+F,** as in a terminal, whose program keeps Ctrl+F. Ctrl+F is Vim's `⌃f`, a

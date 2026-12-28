@@ -204,8 +204,8 @@ export interface PollingOptions {
 }
 
 /**
- * The watched pull requests themselves, in a step, and the rulesets: `@lo/stacks` reads what's around
- * them.
+ * The watched pull requests themselves, in a step, at the heads Lo has heard of, and the rulesets:
+ * `@lo/stacks` reads what's around them.
  */
 export const readSeeds: ReadNeighbours = async (client, repo, ask) => {
   const { seeds, rules, readRules, pay } = ask;
@@ -216,10 +216,13 @@ export const readSeeds: ReadNeighbours = async (client, repo, ask) => {
     readRules ? readTrunkRules(client, repo, rules) : undefined,
   ]);
   took(step.cost);
+  const heads = new Map(seeds.map(({ id, oid }) => [id, oid]));
   const list = {
     around: seeds.map(({ number }) => number),
     partial: false,
-    pullRequests: step.pulls.flatMap(({ pull }) => (pull.kind === 'open' ? [pull.pr] : [])),
+    pullRequests: step.pulls.flatMap(({ id, pull }) =>
+      pull.kind === 'open' ? [{ ...pull.pr, headRefOid: heads.get(id) ?? pull.pr.headRefOid }] : [],
+    ),
     truncated: false,
     leftOut: [],
     commits: { reading: [], unread: [] },
@@ -300,9 +303,10 @@ export class Polling {
       accounts: this.accounts,
       login: LOGIN,
       cache: this.cache,
-      // The open pull request in front every 20 s, the schedule these tests were written to;
-      // the governor's tests hold Lo's own intervals.
-      config: { jitter: 0, openInterval: 20_000, ...this.#options.config },
+      // The open pull request in front every 20 s with no glances between, and the others every
+      // 2 minutes, the schedule these tests were written to; the governor's tests hold Lo's own
+      // intervals.
+      config: { jitter: 0, ...PLAIN, ...this.#options.config },
       log: (message) => this.logs.push(message),
       readNeighbours: this.#options.readNeighbours ?? readSeeds,
       guard: this.#options.guard,
@@ -411,6 +415,14 @@ export function describeEvent(event: PollEvent): string {
       throw new Error(`a poll event Lo doesn't know: ${JSON.stringify(event satisfies never)}`);
   }
 }
+
+/** The schedule of the tests that don't give their own. */
+const PLAIN: Partial<PollConfig> = {
+  glanceInterval: Infinity,
+  shownGlanceInterval: Infinity,
+  openInterval: 20_000,
+  watchedInterval: 120_000,
+};
 
 /** What a promise came to: its value, or what it threw. */
 export type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown };

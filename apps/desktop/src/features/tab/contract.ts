@@ -160,8 +160,58 @@ export type GlossaryTab = Extract<Tab, { kind: 'glossary' }>;
 /** Every kind of tab. */
 export type Kind = Tab['kind'];
 
-/** The tabs in the strip's order, and the one on screen. There's always at least one. */
-export const tabs = z.strictObject({ tabs: z.array(tab).min(1), active: tabId });
+/**
+ * What's kept of where the reader is in a view of a pull request's tab, so the tab comes back there
+ * after Lo restarts:
+ *
+ * - `views`, the middle view on screen, and the last reading view and code view;
+ * - `diff`, the line at the top of the diff, and its cursor's;
+ * - `whole`, the file opened whole, and `wholeLine`, the line at the top of it, and its cursor's;
+ * - `overview`, what's at the top of the overview, and `sections`, those opened and closed in it;
+ * - `code`, how high the code on an overview's first screen was, so its room is there before it is;
+ * - `timeline`, the row at the top of the timeline, and `timelineRow`, the one the keyboard is on;
+ * - `comparison`, the revisions compared.
+ */
+export const placePart = z.enum([
+  'views',
+  'diff',
+  'whole',
+  'wholeLine',
+  'overview',
+  'sections',
+  'code',
+  'timeline',
+  'timelineRow',
+  'comparison',
+]);
+export type PlacePart = z.output<typeof placePart>;
+
+/** The most one part of a view's place may hold, in characters. */
+export const PLACE_LIMIT = 8192;
+
+/**
+ * One part of a view's place, as JSON whose shape is the feature's that keeps it: it reads it back as
+ * carefully as any outside value, so what another version of Lo wrote is left out.
+ */
+const place = z.string().max(PLACE_LIMIT);
+
+/** What's kept of each part of a view's place. */
+export const viewPlace = z.partialRecord(placePart, place);
+export type ViewPlace = z.output<typeof viewPlace>;
+
+/**
+ * The tabs in the strip's order, and the one on screen. There's always at least one. `closed` says
+ * there's a closed one to reopen. `places` has where the reader was in each view of a pull request's
+ * tab, by the view's id, for those anything is kept of: with the tabs, so a tab that's back shows its
+ * place from its first frame. As they change, it has only those of the views that came since the
+ * tabs were last sent.
+ */
+export const tabs = z.strictObject({
+  tabs: z.array(tab).min(1),
+  active: tabId,
+  closed: z.literal(true).optional(),
+  places: z.record(tabId, viewPlace).optional(),
+});
 export type Tabs = z.output<typeof tabs>;
 
 /**
@@ -292,11 +342,15 @@ export function viewsOnScreen({ tabs: listed, active }: Tabs): Tabs {
   return { tabs: shown, active: shown[at]?.id ?? active };
 }
 
+/** A pull request a tab opens on. */
+export const pullOpening = z
+  .strictObject({ kind: z.literal('pull'), ...pullRequest })
+  .refine(isPullRequest, 'Not a pull request on github.com.');
+export type PullOpening = z.output<typeof pullOpening>;
+
 /** What a tab opens on: a pull request, or Settings. Recent opens by itself. */
 export const opening = z.discriminatedUnion('kind', [
-  z
-    .strictObject({ kind: z.literal('pull'), ...pullRequest })
-    .refine(isPullRequest, 'Not a pull request on github.com.'),
+  pullOpening,
   z.strictObject({ kind: z.literal('settings') }),
 ]);
 export type Opening = z.output<typeof opening>;
@@ -706,6 +760,11 @@ export const contract = defineContract('tab', {
     open: { input: opening, reply: reply<string>() },
     /** Closes a tab, or without an id, the one on screen. Recent can't be closed. */
     close: { input: z.strictObject({ id: tabId.optional() }), reply: reply<void>() },
+    /**
+     * Opens the tab closed last again and shows it, at its place in the strip and the layer it was
+     * at: nothing with none closed since Lo started that isn't open again.
+     */
+    reopen: { input: z.undefined(), reply: reply<void>() },
     select: { input: choice, reply: reply<void>() },
     /**
      * Shows a pull request's tab, named by its id or one of its views', at layer `number`: its view
@@ -793,6 +852,14 @@ export const contract = defineContract('tab', {
     layout: { input: z.undefined(), reply: reply<WindowLayout>() },
     /** Keeps the window's layout, as it changes, for the next time Lo starts. */
     keepLayout: { input: windowLayout, reply: reply<void>() },
+    /**
+     * Keeps one part of where the reader is in a view of a pull request's tab, for the next time Lo
+     * starts, or forgets it, with `null`. A run of layers' isn't kept, since the run isn't.
+     */
+    keepPlace: {
+      input: z.strictObject({ id: tabId, part: placePart, place: place.nullable() }),
+      reply: reply<void>(),
+    },
     /** Opens a page on github.com in the browser. Nothing else opens. */
     openExternal: {
       input: z.strictObject({

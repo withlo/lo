@@ -151,7 +151,7 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Resolve thread          | `x`                                                            | In `threads`                                                                                           | `comments.resolveInPanel`  |
 | Next thread filter      | `f`                                                            | In `threads`                                                                                           | `comments.filterThreads`   |
 | Clear filter            | `⌘⌫`                                                           | In `threads`                                                                                           | `comments.clearFilter`     |
-| Collapse thread         | `z a`                                                          | In `diff`; in code views, only in normal mode; only on a thread                                        | `diff.toggleThread`        |
+| Collapse thread         | `z a`                                                          | In `diff`; in code views, only in normal mode; only on a thread's card                                 | `diff.toggleThread`        |
 | Comment on pull request | `c`                                                            | In `timeline`                                                                                          | `timeline.comment`         |
 | Edit comment            | `i`                                                            | In `timeline`                                                                                          | `timeline.editComment`     |
 | Delete comment…         | `d d`                                                          | In `timeline`                                                                                          | `timeline.deleteComment`   |
@@ -207,74 +207,76 @@ it's in normal mode. In the box's preview, or on its frame, `Esc` closes it at o
 
 ## View
 
-| Command                    | Keys                                                           | Where                                                                                               | ID                        |
-| -------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------- |
-| Zoom in                    | `⌘=`, `⌘⇧=`                                                    | Anywhere                                                                                            | `app.zoomIn`              |
-| Zoom out                   | `⌘-`                                                           | Anywhere                                                                                            | `app.zoomOut`             |
-| Reset zoom                 | `⌘0`                                                           | Anywhere                                                                                            | `app.actualSize`          |
-| Type hints                 | `g h`                                                          | In `diff` and `file`; in code views, only in normal mode                                            | `code.hints`              |
-| Threads beside lines       | None: the app menu or the command palette                      | Anywhere                                                                                            | `comments.threadsBeside`  |
-| Threads between lines      | None: the app menu or the command palette                      | Anywhere                                                                                            | `comments.threadsBetween` |
-| Show latest                | None: its control, its right-click menu or the command palette | In `box`                                                                                            | `comments.showLatest`     |
-| Play or pause video        | `Space`                                                        | In `video`; the player's own key, which the keymap file can't change                                | `comments.playVideo`      |
-| Back 5 seconds             | `←`                                                            | In `video`; the player's own key, which the keymap file can't change                                | `comments.videoBack`      |
-| Forward 5 seconds          | `→`                                                            | In `video`; the player's own key, which the keymap file can't change                                | `comments.videoForward`   |
-| Show video large           | `⏎`                                                            | In `video`; the player's own key, which the keymap file can't change                                | `comments.enlargeVideo`   |
-| Close large video          | `Esc`                                                          | In `dialog`; the player's own key, which the keymap file can't change                               | `comments.closeVideo`     |
-| Fill the screen with video | `f`                                                            | In `dialog`; the player's own key, which the keymap file can't change                               | `comments.fillScreen`     |
-| Diff                       | `g 2`                                                          | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `diff.show`               |
-| Side by side               | None: the app menu or the command palette                      | In `diff`                                                                                           | `diff.sideBySide`         |
-| Inline                     | `g i`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.inline`             |
-| Hide whitespace changes    | `g w`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.whitespace`         |
-| Show unchanged lines       | `z o`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.openRun`            |
-| Hide unchanged lines       | `z c`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.closeRun`           |
-| Show all unchanged lines   | `z R`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.openFile`           |
-| Collapse file              | `z a`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.toggleFile`         |
-| Command palette            | `⌘⇧P`, `⌘K`                                                    | Anywhere                                                                                            | `keys.palette`            |
-| Overview                   | `g 1`                                                          | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `overview.show`           |
-| Show latest overview       | None: its right-click menu or the command palette              | Anywhere                                                                                            | `overview.loadNewer`      |
-| Try again                  | None: its right-click menu or the command palette              | Anywhere                                                                                            | `overview.retry`          |
-| Collapse section           | `z a`                                                          | In `overview`                                                                                       | `overview.foldSection`    |
-| Collapse in this repo      | None: its right-click menu or the command palette              | In `overview`                                                                                       | `overview.foldHere`       |
-| Collapse in every repo     | None: its right-click menu or the command palette              | In `overview`                                                                                       | `overview.foldEverywhere` |
-| Expand all sections        | `z R`                                                          | In `overview`                                                                                       | `overview.unfoldAll`      |
-| Collapse all sections      | `z M`                                                          | In `overview`                                                                                       | `overview.foldAll`        |
-| Copy prompt                | `y a`                                                          | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `overview.copyPrompt`     |
-| Compare revisions…         | `g v`                                                          | Anywhere but `menu`, `dialog`, `palette`, `box` and `revisions`; in code views, only in normal mode | `revisions.picker`        |
-| Next revision              | `j`, `↓`                                                       | In `revisions`                                                                                      | `revisions.down`          |
-| Previous revision          | `k`, `↑`                                                       | In `revisions`                                                                                      | `revisions.up`            |
-| Set comparison end         | `Space`                                                        | In `revisions`                                                                                      | `revisions.end`           |
-| Compare                    | `⏎`                                                            | In `revisions`                                                                                      | `revisions.compare`       |
-| Compare since your review  | `r`                                                            | In `revisions`                                                                                      | `revisions.sinceReview`   |
-| Compare since last opened  | `s`                                                            | In `revisions`                                                                                      | `revisions.sinceSeen`     |
-| Compare whole pull request | `w`                                                            | In `revisions`                                                                                      | `revisions.whole`         |
-| Close revisions            | `Esc`                                                          | In `revisions`                                                                                      | `revisions.close`         |
-| Select layers              | `v`                                                            | In `stack`                                                                                          | `stacks.choose`           |
-| Show layers to here        | None: its right-click menu or the command palette              | Anywhere                                                                                            | `stacks.upTo`             |
-| Stop selecting layers      | `Esc`                                                          | In `stack`                                                                                          | `stacks.cancel`           |
-| Show single layer          | `Esc`                                                          | In `diff`; in code views, only in normal mode                                                       | `stacks.back`             |
-| Dismiss for this stack     | None: its right-click menu or the command palette              | Anywhere                                                                                            | `stacks.dismissConvert`   |
-| Offer GitHub stacks        | None: its right-click menu or the command palette              | Anywhere                                                                                            | `stacks.offerConvert`     |
-| Dismiss for this layer     | None: its right-click menu or the command palette              | Anywhere                                                                                            | `stacks.dismissStart`     |
-| Offer single-layer diffs   | None: its right-click menu or the command palette              | Anywhere                                                                                            | `stacks.offerStart`       |
-| Left panel                 | `⌘\`                                                           | Anywhere but `dialog` and `palette`                                                                 | `tab.leftPanel`           |
-| Threads panel              | `⌘⇧\`                                                          | Anywhere but `dialog` and `palette`                                                                 | `tab.rightPanel`          |
-| Code beside                | `o`                                                            | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.beside`              |
-| Widen                      | `>`                                                            | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.widen`               |
-| Narrow                     | `<`                                                            | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.narrow`              |
-| Reset width                | `=`                                                            | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.resetWidth`          |
-| Reset layout               | None: the app menu or the command palette                      | Anywhere                                                                                            | `tab.resetLayout`         |
-| Next view                  | `` ` ``                                                        | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.nextView`            |
-| Previous view              | `~`                                                            | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.previousView`        |
-| Timeline                   | `g 3`                                                          | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `timeline.show`           |
-| Compare                    | None: its right-click menu or the command palette              | In `timeline`                                                                                       | `timeline.compare`        |
-| Tree                       | None: its control or the command palette                       | In `tree`                                                                                           | `tree.asTree`             |
-| Review order               | `t`                                                            | In `tree`                                                                                           | `tree.reviewOrder`        |
-| Changed files only         | `f`                                                            | In `tree`                                                                                           | `tree.changedOnly`        |
-| Expand folder              | `l`, `→`                                                       | In `tree`                                                                                           | `tree.open`               |
-| Collapse folder            | `h`, `←`                                                       | In `tree`                                                                                           | `tree.close`              |
-| Expand all folders         | `z R`                                                          | In `tree`                                                                                           | `tree.openAll`            |
-| Collapse all folders       | `z M`                                                          | In `tree`                                                                                           | `tree.closeAll`           |
+| Command                          | Keys                                                           | Where                                                                                               | ID                        |
+| -------------------------------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ------------------------- |
+| Zoom in                          | `⌘=`, `⌘⇧=`                                                    | Anywhere                                                                                            | `app.zoomIn`              |
+| Zoom out                         | `⌘-`                                                           | Anywhere                                                                                            | `app.zoomOut`             |
+| Reset zoom                       | `⌘0`                                                           | Anywhere                                                                                            | `app.actualSize`          |
+| Type hints                       | `g h`                                                          | In `diff` and `file`; in code views, only in normal mode                                            | `code.hints`              |
+| Threads beside lines             | None: the app menu or the command palette                      | Anywhere                                                                                            | `comments.threadsBeside`  |
+| Threads between lines            | None: the app menu or the command palette                      | Anywhere                                                                                            | `comments.threadsBetween` |
+| Show latest                      | None: its control, its right-click menu or the command palette | In `box`                                                                                            | `comments.showLatest`     |
+| Play or pause video              | `Space`                                                        | In `video`; the player's own key, which the keymap file can't change                                | `comments.playVideo`      |
+| Back 5 seconds                   | `←`                                                            | In `video`; the player's own key, which the keymap file can't change                                | `comments.videoBack`      |
+| Forward 5 seconds                | `→`                                                            | In `video`; the player's own key, which the keymap file can't change                                | `comments.videoForward`   |
+| Show video large                 | `⏎`                                                            | In `video`; the player's own key, which the keymap file can't change                                | `comments.enlargeVideo`   |
+| Close large video                | `Esc`                                                          | In `dialog`; the player's own key, which the keymap file can't change                               | `comments.closeVideo`     |
+| Fill the screen with video       | `f`                                                            | In `dialog`; the player's own key, which the keymap file can't change                               | `comments.fillScreen`     |
+| Diff                             | `g 2`                                                          | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `diff.show`               |
+| Side by side                     | None: the app menu or the command palette                      | In `diff`                                                                                           | `diff.sideBySide`         |
+| Inline                           | `g i`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.inline`             |
+| Hide whitespace changes          | `g w`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.whitespace`         |
+| Show more unchanged lines        | `z o`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.openRun`            |
+| Show all unchanged lines here    | `z O`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.openAll`            |
+| Hide unchanged lines             | `z c`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.closeRun`           |
+| Show all unchanged lines in file | `z R`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.openFile`           |
+| Collapse file                    | `z a`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.toggleFile`         |
+| Command palette                  | `⌘⇧P`, `⌘K`                                                    | Anywhere                                                                                            | `keys.palette`            |
+| Overview                         | `g 1`                                                          | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `overview.show`           |
+| Show latest overview             | None: its right-click menu or the command palette              | Anywhere                                                                                            | `overview.loadNewer`      |
+| Try again                        | None: its right-click menu or the command palette              | Anywhere                                                                                            | `overview.retry`          |
+| Collapse section                 | `z a`                                                          | In `overview`                                                                                       | `overview.foldSection`    |
+| Collapse in this repo            | None: its right-click menu or the command palette              | In `overview`                                                                                       | `overview.foldHere`       |
+| Collapse in every repo           | None: its right-click menu or the command palette              | In `overview`                                                                                       | `overview.foldEverywhere` |
+| Expand all sections              | `z R`                                                          | In `overview`                                                                                       | `overview.unfoldAll`      |
+| Collapse all sections            | `z M`                                                          | In `overview`                                                                                       | `overview.foldAll`        |
+| Copy prompt                      | `y a`                                                          | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `overview.copyPrompt`     |
+| Compare revisions…               | `g v`                                                          | Anywhere but `menu`, `dialog`, `palette`, `box` and `revisions`; in code views, only in normal mode | `revisions.picker`        |
+| Next revision                    | `j`, `↓`                                                       | In `revisions`                                                                                      | `revisions.down`          |
+| Previous revision                | `k`, `↑`                                                       | In `revisions`                                                                                      | `revisions.up`            |
+| Set comparison end               | `Space`                                                        | In `revisions`                                                                                      | `revisions.end`           |
+| Compare                          | `⏎`                                                            | In `revisions`                                                                                      | `revisions.compare`       |
+| Compare since your review        | `r`                                                            | In `revisions`                                                                                      | `revisions.sinceReview`   |
+| Compare since last opened        | `s`                                                            | In `revisions`                                                                                      | `revisions.sinceSeen`     |
+| Compare whole pull request       | `w`                                                            | In `revisions`                                                                                      | `revisions.whole`         |
+| Close revisions                  | `Esc`                                                          | In `revisions`                                                                                      | `revisions.close`         |
+| Select layers                    | `v`                                                            | In `stack`                                                                                          | `stacks.choose`           |
+| Show layers to here              | None: its right-click menu or the command palette              | Anywhere                                                                                            | `stacks.upTo`             |
+| Stop selecting layers            | `Esc`                                                          | In `stack`                                                                                          | `stacks.cancel`           |
+| Show single layer                | `Esc`                                                          | In `diff`; in code views, only in normal mode                                                       | `stacks.back`             |
+| Dismiss for this stack           | None: its right-click menu or the command palette              | Anywhere                                                                                            | `stacks.dismissConvert`   |
+| Offer GitHub stacks              | None: its right-click menu or the command palette              | Anywhere                                                                                            | `stacks.offerConvert`     |
+| Dismiss for this layer           | None: its right-click menu or the command palette              | Anywhere                                                                                            | `stacks.dismissStart`     |
+| Offer single-layer diffs         | None: its right-click menu or the command palette              | Anywhere                                                                                            | `stacks.offerStart`       |
+| Left panel                       | `⌘\`                                                           | Anywhere but `dialog` and `palette`                                                                 | `tab.leftPanel`           |
+| Threads panel                    | `⌘⇧\`                                                          | Anywhere but `dialog` and `palette`                                                                 | `tab.rightPanel`          |
+| Code beside                      | `o`                                                            | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.beside`              |
+| Widen                            | `>`                                                            | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.widen`               |
+| Narrow                           | `<`                                                            | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.narrow`              |
+| Reset width                      | `=`                                                            | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.resetWidth`          |
+| Reset layout                     | None: the app menu or the command palette                      | Anywhere                                                                                            | `tab.resetLayout`         |
+| Next view                        | `` ` ``                                                        | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.nextView`            |
+| Previous view                    | `~`                                                            | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.previousView`        |
+| Timeline                         | `g 3`                                                          | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `timeline.show`           |
+| Expand event                     | `z a`                                                          | In `timeline`                                                                                       | `timeline.expand`         |
+| Compare                          | None: its right-click menu or the command palette              | In `timeline`                                                                                       | `timeline.compare`        |
+| Tree                             | None: its control or the command palette                       | In `tree`                                                                                           | `tree.asTree`             |
+| Review order                     | `t`                                                            | In `tree`                                                                                           | `tree.reviewOrder`        |
+| Changed files only               | `f`                                                            | In `tree`                                                                                           | `tree.changedOnly`        |
+| Expand folder                    | `l`, `→`                                                       | In `tree`                                                                                           | `tree.open`               |
+| Collapse folder                  | `h`, `←`                                                       | In `tree`                                                                                           | `tree.close`              |
+| Expand all folders               | `z R`                                                          | In `tree`                                                                                           | `tree.openAll`            |
+| Collapse all folders             | `z M`                                                          | In `tree`                                                                                           | `tree.closeAll`           |
 
 A video's player runs its keys itself while focus is in it, before Lo's key engine: the command
 palette and menus don't offer them, and the keymap file can't change them, but can give the same
@@ -309,41 +311,42 @@ the window, and a key that isn't its own does nothing.
 
 ## Tabs
 
-| Command                | Keys                                      | Where                                                                                  | ID                      |
-| ---------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------- | ----------------------- |
-| Open pull request…     | `⌘L`, `⌘O` (macOS only)                   | Anywhere but `dialog` and `palette`                                                    | `open.box`              |
-| Paste link             | `⌘V`                                      | In `recent`                                                                            | `open.paste`            |
-| Filter pull requests…  | `/`                                       | In `recent`                                                                            | `open.filter`           |
-| Clear filter           | `⌘⌫`                                      | In `recent`                                                                            | `open.clearFilter`      |
-| Open pull request      | `⏎`                                       | In `recent`                                                                            | `open.openRecent`       |
-| Open on GitHub         | `g x`                                     | In `recent`                                                                            | `open.openOnGithub`     |
-| Next pull request      | `j`, `↓`                                  | In `recent`                                                                            | `open.nextRecent`       |
-| Previous pull request  | `k`, `↑`                                  | In `recent`                                                                            | `open.previousRecent`   |
-| Open on GitHub         | `g x`                                     | In `stack`                                                                             | `stacks.openOnGithub`   |
-| Tab 1                  | `⌘1`                                      | Anywhere but `dialog` and `palette`                                                    | `tab.show1`             |
-| Tab 2                  | `⌘2`                                      | Anywhere but `dialog` and `palette`                                                    | `tab.show2`             |
-| Tab 3                  | `⌘3`                                      | Anywhere but `dialog` and `palette`                                                    | `tab.show3`             |
-| Tab 4                  | `⌘4`                                      | Anywhere but `dialog` and `palette`                                                    | `tab.show4`             |
-| Tab 5                  | `⌘5`                                      | Anywhere but `dialog` and `palette`                                                    | `tab.show5`             |
-| Tab 6                  | `⌘6`                                      | Anywhere but `dialog` and `palette`                                                    | `tab.show6`             |
-| Tab 7                  | `⌘7`                                      | Anywhere but `dialog` and `palette`                                                    | `tab.show7`             |
-| Tab 8                  | `⌘8`                                      | Anywhere but `dialog` and `palette`                                                    | `tab.show8`             |
-| Last tab               | `⌘9`                                      | Anywhere but `dialog` and `palette`                                                    | `tab.showLast`          |
-| Next tab               | `⌘⇧]`, `⌃⇥`                               | Anywhere but `dialog` and `palette`                                                    | `tab.next`              |
-| Previous tab           | `⌘⇧[`, `⌃⇧⇥`                              | Anywhere but `dialog` and `palette`                                                    | `tab.previous`          |
-| Move tab left          | `⌃⇧PgUp`                                  | Anywhere but `dialog` and `palette`                                                    | `tab.moveLeft`          |
-| Move tab right         | `⌃⇧PgDn`                                  | Anywhere but `dialog` and `palette`                                                    | `tab.moveRight`         |
-| More tabs              | `⌘⇧A`                                     | Anywhere but `dialog`, `palette` and `box`                                             | `tab.more`              |
-| Open on GitHub         | `g x`                                     | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode | `tab.openOnGithub`      |
-| Copy link              | None: the app menu or the command palette | Anywhere                                                                               | `tab.copyLink`          |
-| Refresh                | `⌘R` (macOS only), `F5`                   | Anywhere but `dialog` and `palette`                                                    | `tab.refresh`           |
-| Show local copy folder | None: its control or the command palette  | Anywhere                                                                               | `tab.showLocalCopy`     |
-| Copy local copy path   | None: its control or the command palette  | Anywhere                                                                               | `tab.copyLocalPath`     |
-| Choose account…        | `g a`                                     | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode | `tab.chooseAccount`     |
-| Next message           | None: its control or the command palette  | Anywhere                                                                               | `tab.nextBanner`        |
-| Dismiss message        | None: its control or the command palette  | Anywhere                                                                               | `tab.dismissBanner`     |
-| Close tab              | `⌘W`                                      | Anywhere but `dialog` and `palette`                                                    | `tab.close`             |
-| Open on GitHub         | `g x`                                     | In `timeline`                                                                          | `timeline.openOnGithub` |
+| Command                | Keys                                       | Where                                                                                  | ID                      |
+| ---------------------- | ------------------------------------------ | -------------------------------------------------------------------------------------- | ----------------------- |
+| Open pull request…     | `⌘L`, `⌘T` (macOS only), `⌘O` (macOS only) | Anywhere but `dialog` and `palette`                                                    | `open.box`              |
+| Paste link             | `⌘V`                                       | In `recent`                                                                            | `open.paste`            |
+| Filter pull requests…  | `/`                                        | In `recent`                                                                            | `open.filter`           |
+| Clear filter           | `⌘⌫`                                       | In `recent`                                                                            | `open.clearFilter`      |
+| Open pull request      | `⏎`                                        | In `recent`                                                                            | `open.openRecent`       |
+| Open on GitHub         | `g x`                                      | In `recent`                                                                            | `open.openOnGithub`     |
+| Next pull request      | `j`, `↓`                                   | In `recent`                                                                            | `open.nextRecent`       |
+| Previous pull request  | `k`, `↑`                                   | In `recent`                                                                            | `open.previousRecent`   |
+| Open on GitHub         | `g x`                                      | In `stack`                                                                             | `stacks.openOnGithub`   |
+| Tab 1                  | `⌘1`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.show1`             |
+| Tab 2                  | `⌘2`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.show2`             |
+| Tab 3                  | `⌘3`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.show3`             |
+| Tab 4                  | `⌘4`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.show4`             |
+| Tab 5                  | `⌘5`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.show5`             |
+| Tab 6                  | `⌘6`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.show6`             |
+| Tab 7                  | `⌘7`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.show7`             |
+| Tab 8                  | `⌘8`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.show8`             |
+| Last tab               | `⌘9`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.showLast`          |
+| Next tab               | `⌘⇧]`, `⌃⇥`                                | Anywhere but `dialog` and `palette`                                                    | `tab.next`              |
+| Previous tab           | `⌘⇧[`, `⌃⇧⇥`                               | Anywhere but `dialog` and `palette`                                                    | `tab.previous`          |
+| Move tab left          | `⌃⇧PgUp`                                   | Anywhere but `dialog` and `palette`                                                    | `tab.moveLeft`          |
+| Move tab right         | `⌃⇧PgDn`                                   | Anywhere but `dialog` and `palette`                                                    | `tab.moveRight`         |
+| More tabs              | `⌘⇧A`                                      | Anywhere but `dialog`, `palette` and `box`                                             | `tab.more`              |
+| Open on GitHub         | `g x`                                      | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode | `tab.openOnGithub`      |
+| Copy link              | None: the app menu or the command palette  | Anywhere                                                                               | `tab.copyLink`          |
+| Refresh                | `⌘R` (macOS only), `F5`                    | Anywhere but `dialog` and `palette`                                                    | `tab.refresh`           |
+| Show local copy folder | None: its control or the command palette   | Anywhere                                                                               | `tab.showLocalCopy`     |
+| Copy local copy path   | None: its control or the command palette   | Anywhere                                                                               | `tab.copyLocalPath`     |
+| Choose account…        | `g a`                                      | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode | `tab.chooseAccount`     |
+| Next message           | None: its control or the command palette   | Anywhere                                                                               | `tab.nextBanner`        |
+| Dismiss message        | None: its control or the command palette   | Anywhere                                                                               | `tab.dismissBanner`     |
+| Close tab              | `⌘W`                                       | Anywhere but `dialog` and `palette`                                                    | `tab.close`             |
+| Reopen closed tab      | `⌘⇧T`                                      | Anywhere but `dialog` and `palette`                                                    | `tab.reopen`            |
+| Open on GitHub         | `g x`                                      | In `timeline`                                                                          | `timeline.openOnGithub` |
 
 ## App
 
@@ -390,7 +393,8 @@ A key applies in a scope: the nearest part of the window around the focused elem
 or `window`. A key for a scope beats one for anywhere, so the same chord can mean one thing in a
 comment box and another elsewhere. A key for one kind of thing, such as a review thread, applies
 only while it's on one: the thread `] t` landed on, or the only one under the cursor's line. There
-it beats the key for the scope, so `z a` collapses the thread it's on, and the file elsewhere.
+it beats the key for the scope, so `z a` collapses the thread it's on where its card is between
+lines, and the file elsewhere.
 
 | Scope        | What it is                                                                            |
 | ------------ | ------------------------------------------------------------------------------------- |
@@ -501,7 +505,7 @@ These keys are on one system only:
 | Find…                   | `⌘F`                                                            | macOS | In `diff` and `file`                        | `diff.find`      |
 | Find…                   | `Ctrl+Shift+F`                                                  | Linux | In `diff` and `file`                        | `diff.find`      |
 | Show menu               | `F10`                                                           | Linux | Anywhere but `menu`, `dialog` and `palette` | `keys.appMenu`   |
-| Open pull request…      | `⌘O`                                                            | macOS | Anywhere but `dialog` and `palette`         | `open.box`       |
+| Open pull request…      | `⌘T`, `⌘O`                                                      | macOS | Anywhere but `dialog` and `palette`         | `open.box`       |
 | Refresh                 | `⌘R`                                                            | macOS | Anywhere but `dialog` and `palette`         | `tab.refresh`    |
 | Move Lo to Applications | None: its control or the command palette                        | macOS | Anywhere                                    | `updates.move`   |
 

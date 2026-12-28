@@ -46,8 +46,9 @@ export function renderPopover(tab: PullTab): RenderPopover {
   return (host, popover, close) => {
     const root = createRoot(host);
     const draw = ({ threads, pinned, label, box }: PopoverView) => {
-      const cards = threads.map(({ id }, index) => ({
+      const cards = threads.map(({ id, was }, index) => ({
         id,
+        was,
         card: createElement(Card, {
           tab,
           id,

@@ -71,11 +71,11 @@ export interface When {
   readonly system?: System;
   /**
    * Its keys are its only while what they act on is one of these, or a line that gives one: a
-   * thread under the cursor's line. There it beats a command on the same keys for the scope, so one
-   * key does the same to different things, each named for what it does: `z a` collapses a thread
-   * on one, and the file elsewhere.
+   * thread under the cursor's line, or with `card`, one drawn as a card there. There it beats a
+   * command on the same keys for the scope, so one key does the same to different things, each named
+   * for what it does: `z a` collapses a thread's card on one, and the file elsewhere.
    */
-  readonly on?: TargetKind;
+  readonly on?: TargetKind | 'card';
 }
 
 /** Where a command is in right-click menus: the kind of target's menu, and its place there. */
@@ -119,6 +119,13 @@ export interface Declaration {
   readonly keys: readonly KeySpec[];
   /** What it acts on. Without it, nothing in particular (`none`). */
   readonly targets?: readonly TargetKind[];
+  /**
+   * What it acts on at a line or a header, where that's not the line or header itself: the `thread`
+   * there, as `r` replies to it, or its `file`, whichever line that is, as `e` marks it viewed. A key
+   * acts only on what's in sight: with the cursor scrolled away, one on the file takes the file on
+   * screen, as the tree marks it, and any other brings what it acts on back first (`Away`).
+   */
+  readonly acts?: 'thread' | 'file';
   readonly when?: When;
   /**
    * `own`: one of Vim's keys, documented and never taken. `motion`: one of Lo's jumps, which a
@@ -191,8 +198,12 @@ export interface Declarations<D extends Record<string, Declaration> = Record<str
 
 /** What runs a command, given its target. */
 export interface Handler<T extends Target = Target> {
-  /** `count` is the count typed before its keys, for a command that takes one, if one was. */
-  run(target: T, count?: number): void | Promise<void>;
+  /**
+   * `count` is the count typed before its keys, for a command that takes one, if one was. `asKey` is
+   * whether its key ran it, or the app menu or the palette as its key would, rather than a control or
+   * a right-click menu: for one a run of presses can take too far, as `e` can.
+   */
+  run(target: T, count?: number, asKey?: boolean): void | Promise<void>;
   /** `true`, or why it can't run on `target` now, as menus grey it out with. */
   enabled?(target: T): true | string;
   /**

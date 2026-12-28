@@ -1,12 +1,19 @@
-// The Land move on a code view's line: where a link or a follow brought the cursor takes a tint
-// that fades. CodeMirror owns its lines' elements and sets their classes from its decorations,
-// so the tint is one: a class put on a line's element by hand goes as the line is drawn again,
-// as it is when a thread opens under it or the cursor's line changes.
+// Where a jump lands on a code view's screen, and the Land move on its line: where a link or a
+// follow brought the cursor takes a tint that fades. CodeMirror owns its lines' elements and sets
+// their classes from its decorations, so the tint is one: a class put on a line's element by hand
+// goes as the line is drawn again, as it is when a thread opens under it or the cursor's line
+// changes.
 
 import { StateEffect, StateField } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView } from '@codemirror/view';
 
 import { LAND_CLASS } from '../land.ts';
+
+/** How far down the screen a jump puts what it goes to, as a share of its height. */
+export const LAND_AT = 1 / 4;
+
+/** How many lines a jump leaves under what it goes to, where that's on screen already. */
+export const LAND_ROOM = 3;
 
 /** Lands on the line starting at a position, or with `null`, takes the tint off. */
 const landOn = StateEffect.define<number | null>();

@@ -129,6 +129,7 @@ const bridge = installBridge({
   'merge.moveLayers': () => ({ kind: 'sent' }),
   'merge.dismiss': () => undefined,
   'merge.open': () => undefined,
+  'tab.openExternal': () => undefined,
 });
 
 beforeAll(() => {
@@ -413,6 +414,19 @@ it('holds a press made while Lo is still reading, with all the panel said, and c
   goes(heldJob({ kind: 'sending' }));
   await until(() => panel() === null);
   expect(header(page)).toContain('Merging…');
+});
+
+it('sends what the panel said as the press was made, though it said more by the time that’s heard', async () => {
+  await opened(stateOf({ place: null, commits: 'reading' }));
+  const press = new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true });
+  await later();
+  says(stateOf({ place: null, commits: 'unread' }));
+  act(() => {
+    // Another key, so it isn't one doubled.
+    panel()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'F13', bubbles: true }));
+    panel()?.dispatchEvent(press);
+  });
+  expect(asked('merge.hold')).toMatchObject([{ shown: { commits: 'reading' } }]);
 });
 
 it('takes a held press back with `Esc` or Cancel, and says it isn’t merged', async () => {
@@ -1037,6 +1051,22 @@ it('says an approval that didn’t go, and checks one it can’t tell of, approv
   send();
   await until(() => asked('merge.askAgain').length === 1);
   expect(asked('merge.confirm')).toEqual([]);
+});
+
+it('an approval that can only go from GitHub is submitted there, from the panel', async () => {
+  const page = draw(<MergeHeader tab={TAB} />);
+  says(owedOf());
+  const text = 'Couldn’t read every comment in your pending review.';
+  const refusal = { kind: 'pendingUnread', text, rules: [], until: null, newer: null };
+  goes(jobOf({ kind: 'refused', refusal }, { key: KEYS.ship, approval: 'failed' }));
+  expect(header(page)).toContain('Couldn’t approve');
+  act(() => page.querySelector('button')?.click());
+  await until(() => panel() !== null);
+  expect(panel()?.querySelector('[role="alert"]')?.textContent).toContain(text);
+  act(() => button('Submit it on GitHub')?.click());
+  expect(asked('tab.openExternal')).toEqual([
+    { url: `https://github.com/${TAB.owner}/${TAB.repo}/pull/138` },
+  ]);
 });
 
 it('merges past the rules only with the number typed, asked afresh each time', async () => {

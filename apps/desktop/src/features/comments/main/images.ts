@@ -25,16 +25,31 @@
 //   too long, or says it can't answer now, is asked again up to three times, after a wait each time.
 //   Anything else fails.
 // - **What's kept:** the bytes served last, 64 MiB at most, each by the account it was fetched as
-//   and its address.
+//   and its address. Avatars and attachments are also kept from run to run (`kept.ts`), so they
+//   show at once and while GitHub is silent: the files as they came, each checked, and an SVG drawn
+//   anew, whenever it's read. An attachment never changes, so it's not fetched again. An avatar may,
+//   so it's fetched all the same, for the next run. What an account fetched goes as that account is
+//   removed.
+// - **How big it is:** main measures each image of a post's as it checks it, and says so (`measured`)
+//   of the address its bytes came from alone. The window's word for it is never taken.
 
-import { imageHeader, imageType, LIMITS, type ImageType } from '@lo/artifact';
+import {
+  imageHeader,
+  imageOrientation,
+  imageType,
+  isTurned,
+  LIMITS,
+  type ImageType,
+} from '@lo/artifact';
 import type { Token } from '@lo/github';
 import { imageAddress } from '@lo/markdown';
 
 import type { ImageAsked, PostAsked } from '../../../ipc/images.ts';
 import { AnswerTooLarge } from '../../../main/fetch.ts';
+import type { MeasuredImage } from '../contract.ts';
+import { attachmentPlace, avatarPlace, type KeptFiles, type Place } from './kept.ts';
 import type { Signatures } from './signatures.ts';
-import { isSvg, redraw, type Pixels } from './svg/write.ts';
+import { isSvg, redraw, type Pixels, type Size } from './svg/write.ts';
 
 /** What a post's image or an avatar may be, and how much of them is kept. */
 export interface ImageLimits {
@@ -78,6 +93,14 @@ export interface LoadedImage {
   readonly type: ImageType | 'svg';
   readonly contentType: string;
   readonly bytes: Uint8Array<ArrayBuffer>;
+  /** How big it's drawn unless its text says, in pixels: some SVGs are as wide as they're let. */
+  readonly size: Size | undefined;
+}
+
+/** An image, and the file it came as, which for an SVG isn't what's served. */
+interface Fetched {
+  readonly image: LoadedImage;
+  readonly file: Uint8Array<ArrayBuffer>;
 }
 
 const CONTENT_TYPES: Readonly<Record<LoadedImage['type'], string>> = {
@@ -93,6 +116,9 @@ const ACCEPT = Object.values(CONTENT_TYPES).join(', ');
 
 const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
+/** What a host answers when it has nothing at an address, and may not have for good. */
+const GONE: ReadonlySet<number> = new Set([404, 410]);
+
 /**
  * Why an image wasn't served: `refused` for somewhere it may not come from, `failed` for a host
  * that couldn't be reached or didn't serve it, and `unsafe` for bytes that aren't an image Lo
@@ -103,11 +129,18 @@ export class ImageError extends Error {
   readonly reason: 'refused' | 'failed' | 'unsafe';
   /** Whether it may load if it's asked for again: its host didn't answer, or not with it for now. */
   readonly passing: boolean;
+  /** What its host answered, where it answered with an error. */
+  readonly status: number | undefined;
 
-  constructor(reason: 'refused' | 'failed' | 'unsafe', message: string, passing = false) {
+  constructor(
+    reason: 'refused' | 'failed' | 'unsafe',
+    message: string,
+    { passing = false, status }: { passing?: boolean; status?: number } = {},
+  ) {
     super(message);
     this.reason = reason;
     this.passing = passing;
+    this.status = status;
   }
 }
 
@@ -118,6 +151,12 @@ export class ImageError extends Error {
 export function isFor(asked: PostAsked, as: string | undefined): boolean {
   return asked.as?.toLowerCase() === as?.toLowerCase();
 }
+
+/** Where pictures are kept from run to run. */
+export type KeptPictures = Pick<
+  KeptFiles,
+  'read' | 'keep' | 'forget' | 'forgetBot' | 'forgetAccount' | 'clear'
+>;
 
 export interface ImagesOptions {
   /** The `fetch` images come through: main's, which keeps no cookie and nothing on disk. */
@@ -146,6 +185,10 @@ export interface ImagesOptions {
    * in a test run, a stand-in for the host. Redirects are read against the host's own address.
    */
   route?: ((address: URL) => string) | undefined;
+  /** The pictures kept from run to run. Without it, each is there once it has been fetched. */
+  pictures?: KeptPictures | undefined;
+  /** Hears how big an image in a post is, by its lasting address, each time it's read or fetched. */
+  measured?: ((image: MeasuredImage) => void) | undefined;
   limits?: Partial<ImageLimits> | undefined;
 }
 
@@ -158,17 +201,20 @@ export class Images {
   readonly #botPicture: ((login: string) => Promise<URL>) | undefined;
   readonly #botMissing: (login: string, address: URL) => void;
   readonly #route: (address: URL) => string;
+  readonly #pictures: KeptPictures | undefined;
+  readonly #measured: (image: MeasuredImage) => void;
   readonly #limits: ImageLimits;
-  /** The images kept, the one served last at the end. */
-  readonly #kept = new Map<string, LoadedImage>();
+  /** The images kept, the one served last at the end, and how big each in a post is. */
+  readonly #kept = new Map<string, { image: LoadedImage; measured: MeasuredImage | undefined }>();
   #keptBytes = 0;
   /** The images being fetched, or waiting their turn, so two asks at once fetch once. */
   readonly #loading = new Map<string, Promise<LoadedImage>>();
   /**
-   * How many times each bot's picture was let go of (`forgetBot`), by its slug in lowercase: a
-   * fetch begun before keeps nothing, since it may be of the picture the bot had.
+   * How many times what's kept by each start of a key was let go of (`#letGo`), `''` for all of it:
+   * a fetch begun before keeps nothing, since it may be of the picture a bot had, or an account's
+   * that's gone.
    */
-  readonly #botForgotten = new Map<string, number>();
+  readonly #forgotten = new Map<string, number>();
   /** How many images are being fetched now, and those waiting their turn, oldest first. */
   #fetching = 0;
   readonly #waiting: (() => void)[] = [];
@@ -181,6 +227,8 @@ export class Images {
     this.#botPicture = options.botPicture;
     this.#botMissing = (login, address) => options.botMissing?.(login, address);
     this.#route = options.route ?? ((address) => address.href);
+    this.#pictures = options.pictures;
+    this.#measured = (image) => options.measured?.(image);
     this.#limits = { ...IMAGE_LIMITS, ...options.limits };
   }
 
@@ -199,50 +247,116 @@ export class Images {
     if (kept) {
       this.#kept.delete(key);
       this.#kept.set(key, kept);
-      return kept;
+      return kept.image;
     }
-    const loading = this.#loading.get(key);
-    if (loading) return loading;
-    const forgotten = this.#forgottenTimes(asked);
-    // A bot's picture's address is found first, so asking GitHub takes no turn, and no time, of
-    // the image's.
-    const fetching: Promise<LoadedImage> = this.#firstAddress(asked)
-      .then((address) => this.#tried(asked, address, as))
-      .then((image) => {
-        if (this.#forgottenTimes(asked) === forgotten) this.#keep(key, image);
-        return image;
-      })
-      .finally(() => {
-        // Unless a later ask, after the bot's picture was let go of, fetches it again.
-        if (this.#loading.get(key) === fetching) this.#loading.delete(key);
-      });
-    this.#loading.set(key, fetching);
-    return fetching;
+    const under = this.#loading.get(key);
+    if (under) return under;
+    const wanted = this.#untilLetGo(startOf(asked, as));
+    const loading = this.#loaded(asked, as, wanted).finally(() => {
+      // Unless a later ask, after it was let go of, loads it again.
+      if (this.#loading.get(key) === loading) this.#loading.delete(key);
+    });
+    this.#loading.set(key, loading);
+    return loading;
   }
 
   /**
-   * Lets go of bot `login`'s picture, at every size, as when it has moved: what's kept, and any
-   * fetch under way, which goes on for those that asked for it but keeps nothing. The next ask
-   * fetches it from where it is now.
+   * The image `asked` asks for, as an earlier run kept it or as it's fetched, and kept while
+   * `wanted` says so.
    */
-  forgetBot(login: string): void {
-    const slug = login.toLowerCase();
-    this.#botForgotten.set(slug, (this.#botForgotten.get(slug) ?? 0) + 1);
-    // As `keyOf` keeps a bot's picture: by its slug, then its size.
-    const prefix = `bot ${slug} `;
-    for (const [key, { bytes }] of this.#kept) {
-      if (!key.startsWith(prefix)) continue;
-      this.#kept.delete(key);
-      this.#keptBytes -= bytes.length;
-    }
-    for (const key of this.#loading.keys()) {
-      if (key.startsWith(prefix)) this.#loading.delete(key);
-    }
+  async #loaded(
+    asked: ImageAsked,
+    as: string | undefined,
+    wanted: () => boolean,
+  ): Promise<LoadedImage> {
+    const key = keyOf(asked, as);
+    const place = placeOf(asked, as);
+    const last = place && (await this.#fromLastRun(asked, place));
+    const take = (image: LoadedImage) => {
+      if (!wanted()) return;
+      const { size } = image;
+      const measured =
+        asked.kind === 'post' && size ? { address: asked.address, ...size } : undefined;
+      this.#keep(key, image, measured);
+      if (measured) this.#measured(measured);
+    };
+    if (last) take(last);
+    if (last && asked.kind === 'post') return last;
+    // A bot's picture's address is found first, so asking GitHub takes no turn, and no time, of
+    // the image's.
+    const fetching = this.#firstAddress(asked)
+      .then((address) => this.#tried(asked, address, as))
+      .then(({ image, file }) => {
+        // One from an earlier run stays for this one, which has drawn it.
+        if (!last) take(image);
+        if (place && wanted()) this.#pictures?.keep(place, file);
+        return image;
+      });
+    if (!last) return fetching;
+    fetching.catch((error: unknown) => {
+      if (place && wanted() && isGone(error)) this.#pictures?.forget(place);
+    });
+    return last;
   }
 
-  /** How many times `asked`'s picture was let go of, for a bot's: none for anything else. */
-  #forgottenTimes(asked: ImageAsked): number {
-    return asked.kind === 'bot' ? (this.#botForgotten.get(asked.login.toLowerCase()) ?? 0) : 0;
+  /** The picture kept at `place` by an earlier run, checked as if it had just come. */
+  async #fromLastRun(asked: ImageAsked, place: Place): Promise<LoadedImage | undefined> {
+    const file = await this.#pictures?.read(place);
+    if (!file) return undefined;
+    const image = this.#checked(asked, file);
+    return typeof image === 'string' ? undefined : image;
+  }
+
+  /** Says, whenever it's asked, whether what's kept by keys that start with `start` still is. */
+  #untilLetGo(start: string): () => boolean {
+    const counts = () => [start, ''].map((each) => this.#forgotten.get(each) ?? 0).join();
+    const now = counts();
+    return () => counts() === now;
+  }
+
+  /**
+   * Lets go of bot `login`'s picture, at every size, as when it has moved. The next ask fetches it
+   * from where it is now.
+   */
+  forgetBot(login: string): void {
+    this.#letGo(startOf({ kind: 'bot', login, size: 0 }));
+    this.#pictures?.forgetBot(login);
+  }
+
+  /** Lets go of what account `login` fetched, as it's removed. */
+  forgetAccount(login: string): void {
+    this.#letGo(startOf({ kind: 'post', view: '', address: '', as: login }, login));
+    this.#pictures?.forgetAccount(login);
+  }
+
+  /**
+   * Says again how big each image in a post is that this run keeps: once no size is kept, as after
+   * an account is removed, since it's served from here with nothing to measure it.
+   */
+  measureAgain(): void {
+    for (const { measured } of this.#kept.values()) if (measured) this.#measured(measured);
+  }
+
+  /** Lets go of everything, as the cache is cleared. Rejects when some of it couldn't be deleted. */
+  async clear(): Promise<void> {
+    this.#letGo('');
+    await this.#pictures?.clear();
+  }
+
+  /**
+   * Lets go of what this run keeps by a key that starts with `start`, and of any fetch under way,
+   * which goes on for those that asked for it but keeps nothing.
+   */
+  #letGo(start: string): void {
+    this.#forgotten.set(start, (this.#forgotten.get(start) ?? 0) + 1);
+    for (const [key, { image }] of this.#kept) {
+      if (!key.startsWith(start)) continue;
+      this.#kept.delete(key);
+      this.#keptBytes -= image.bytes.length;
+    }
+    for (const key of this.#loading.keys()) {
+      if (key.startsWith(start)) this.#loading.delete(key);
+    }
   }
 
   /** Runs `fetch` once fewer than the most images are being fetched. */
@@ -259,14 +373,14 @@ export class Images {
     }
   }
 
-  #keep(key: string, image: LoadedImage): void {
+  #keep(key: string, image: LoadedImage, measured: MeasuredImage | undefined): void {
     if (image.bytes.length > this.#limits.kept) return;
-    this.#kept.set(key, image);
+    this.#kept.set(key, { image, measured });
     this.#keptBytes += image.bytes.length;
-    for (const [oldest, { bytes }] of this.#kept) {
+    for (const [oldest, { image: old }] of this.#kept) {
       if (this.#keptBytes <= this.#limits.kept) break;
       this.#kept.delete(oldest);
-      this.#keptBytes -= bytes.length;
+      this.#keptBytes -= old.bytes.length;
     }
   }
 
@@ -274,7 +388,7 @@ export class Images {
    * Fetches `asked` from `address` in its turn, and again after a wait while what failed may pass:
    * no turn is held meanwhile.
    */
-  async #tried(asked: ImageAsked, address: URL, as: string | undefined): Promise<LoadedImage> {
+  async #tried(asked: ImageAsked, address: URL, as: string | undefined): Promise<Fetched> {
     for (const wait of this.#limits.waits) {
       try {
         return await this.#inTurn(() => this.#reached(asked, address, as));
@@ -290,7 +404,7 @@ export class Images {
    * Fetches `asked` from the address GitHub signed for it, while account `as` has one that's good,
    * or else from `address`, or else from one GitHub signs for it now.
    */
-  async #reached(asked: ImageAsked, address: URL, as: string | undefined): Promise<LoadedImage> {
+  async #reached(asked: ImageAsked, address: URL, as: string | undefined): Promise<Fetched> {
     const signatures = this.#signatures;
     if (as === undefined || signatures === undefined) return this.#fetched(asked, address, as);
     const signed = signatures.find(as, address.href);
@@ -299,14 +413,14 @@ export class Images {
         return await this.#fetched(asked, signed, as);
       } catch (error) {
         // A post can hold a signature that was never good, or that GitHub no longer takes.
-        if (!isMissing(error)) throw error;
+        if (!isRefusal(error)) throw error;
         signatures.drop(as, address.href, signed);
       }
     }
     try {
       return await this.#fetched(asked, address, as);
     } catch (error) {
-      if (!isMissing(error)) throw error;
+      if (!isRefusal(error)) throw error;
       const renewed = await signatures.renew(as, address.href);
       if (renewed === undefined) throw error;
       return this.#fetched(asked, renewed, as);
@@ -314,7 +428,7 @@ export class Images {
   }
 
   /** Fetches `asked`, from `first`, as account `as`, or as nobody. */
-  async #fetched(asked: ImageAsked, first: URL, as: string | undefined): Promise<LoadedImage> {
+  async #fetched(asked: ImageAsked, first: URL, as: string | undefined): Promise<Fetched> {
     const deadline = AbortSignal.timeout(this.#limits.deadline);
     let address = first;
     let from: URL | undefined;
@@ -356,20 +470,17 @@ export class Images {
       if (response.status !== 200) {
         // Only an answer that there's nothing there: an error that passes, such as 429 or 503, says
         // nothing of where the picture is.
-        if (response.status === 404 || response.status === 410) this.#answeredWithout(asked, first);
-        throw new ImageError(
-          'failed',
-          `${address.host} answered ${response.status}`,
-          response.status >= 500,
-        );
+        if (GONE.has(response.status)) this.#answeredWithout(asked, first);
+        throw new ImageError('failed', `${address.host} answered ${response.status}`, {
+          passing: response.status >= 500,
+          status: response.status,
+        });
       }
-      const bytes = await this.#body(address, response, deadline);
-      try {
-        return this.#checked(asked, address, bytes);
-      } catch (error) {
-        this.#answeredWithout(asked, first);
-        throw error;
-      }
+      const file = await this.#body(address, response, deadline);
+      const image = this.#checked(asked, file);
+      if (typeof image !== 'string') return { image, file };
+      this.#answeredWithout(asked, first);
+      throw new ImageError('unsafe', `${address.host} served ${image}`);
     }
   }
 
@@ -489,27 +600,30 @@ export class Images {
     return new ImageError(
       'failed',
       late ? `it took longer than ${this.#limits.deadline / 1000} s` : said,
-      true,
+      { passing: true },
     );
   }
 
-  /** `bytes` as an image Lo serves for `asked`, or an error saying why not. */
-  #checked(asked: ImageAsked, address: URL, bytes: Uint8Array<ArrayBuffer>): LoadedImage {
-    const refused = (why: string) => new ImageError('unsafe', `${address.host} served ${why}`);
+  /** `bytes` as an image Lo serves for `asked`, or what they are that stops it. */
+  #checked(asked: ImageAsked, bytes: Uint8Array<ArrayBuffer>): LoadedImage | string {
     // An avatar is always pixels.
     if (asked.kind === 'post' && isSvg(bytes)) {
       const made = redraw(bytes, (held) => this.#pixels(held));
-      if ('why' in made) throw refused(`an SVG that ${made.why}`);
-      const contentType = CONTENT_TYPES.svg;
-      return { type: 'svg', contentType, bytes: new Uint8Array(Buffer.from(made.svg)) };
+      if ('why' in made) return `an SVG that ${made.why}`;
+      const drawn = new Uint8Array(Buffer.from(made.svg));
+      return { type: 'svg', contentType: CONTENT_TYPES.svg, bytes: drawn, size: made.size };
     }
     const pixels = this.#pixels(bytes);
-    if (typeof pixels === 'string') throw refused(pixels);
-    return { type: pixels.type, contentType: pixels.contentType, bytes };
+    if (typeof pixels === 'string') return pixels;
+    const { type, contentType, size } = pixels;
+    // A photo taken with the camera on its side is drawn the right way up.
+    const isOnSide = isTurned(imageOrientation(bytes));
+    const drawn = isOnSide ? { width: size.height, height: size.width } : size;
+    return { type, contentType, bytes, size: drawn };
   }
 
   /** What `bytes` are by their header alone, or what stops Lo from serving them. */
-  #pixels(bytes: Uint8Array): (Pixels & { type: ImageType }) | string {
+  #pixels(bytes: Uint8Array): (Pixels & { type: ImageType; size: Size }) | string {
     const type = imageType(bytes);
     if (type === undefined) return 'something other than a PNG, JPEG, GIF, WebP or SVG image';
     const header = imageHeader(type, bytes, true);
@@ -519,7 +633,12 @@ export class Images {
     if (width > side || height > side || width * height > pixels) {
       return `an image of ${width} by ${height} pixels, past ${side} a side or ${pixels / 1_000_000} megapixels`;
     }
-    return { type, contentType: CONTENT_TYPES[type], count: width * height };
+    return {
+      type,
+      contentType: CONTENT_TYPES[type],
+      count: width * height,
+      size: { width, height },
+    };
   }
 }
 
@@ -574,25 +693,48 @@ export function isAttachment(address: URL): boolean {
  * a bot's by its slug.
  */
 export function keyOf(asked: ImageAsked, as?: string): string {
+  const start = startOf(asked, as);
+  if (asked.kind !== 'post') return `${start}${asked.size}`;
+  const address = new URL(asked.address);
+  address.hash = '';
+  return `${start}${address.href}`;
+}
+
+/** How the key of what `asked` asks for starts: all an account fetched, or one avatar's sizes. */
+function startOf(asked: ImageAsked, as?: string): string {
   switch (asked.kind) {
-    case 'post': {
-      const address = new URL(asked.address);
-      address.hash = '';
-      return `post ${as === undefined ? 'nobody' : `@${as.toLowerCase()}`} ${address.href}`;
-    }
+    case 'post':
+      return `post ${as === undefined ? 'nobody' : `@${as.toLowerCase()}`} `;
     case 'avatar':
-      return `avatar ${asked.login.toLowerCase()} ${asked.size}`;
+      return `avatar ${asked.login.toLowerCase()} `;
     case 'bot':
-      return `bot ${asked.login.toLowerCase()} ${asked.size}`;
+      return `bot ${asked.login.toLowerCase()} `;
     default:
       asked satisfies never;
       throw new Error(`An image Lo doesn’t know: ${JSON.stringify(asked)}.`);
   }
 }
 
+/**
+ * Where what `asked` asks for is kept from run to run, as account `as` fetches it: an avatar, or an
+ * attachment. Nothing for a proxied image: a badge says how something is now, at the same address,
+ * and no old one shows in its place.
+ */
+function placeOf(asked: ImageAsked, as: string | undefined): Place | undefined {
+  if (asked.kind !== 'post') return avatarPlace(asked.kind, asked.login, asked.size);
+  const address = new URL(asked.address);
+  address.hash = '';
+  return isAttachment(address) ? attachmentPlace(address.href, as) : undefined;
+}
+
 /** Whether `error` says a host answered that it hasn't got an image, or won't give it. */
-function isMissing(error: unknown): boolean {
+function isRefusal(error: unknown): boolean {
   return error instanceof ImageError && error.reason === 'failed' && !error.passing;
+}
+
+/** Whether `error` says a host has nothing where an image was. */
+function isGone(error: unknown): boolean {
+  return error instanceof ImageError && error.status !== undefined && GONE.has(error.status);
 }
 
 function isTimeout(error: unknown, signal: AbortSignal): boolean {

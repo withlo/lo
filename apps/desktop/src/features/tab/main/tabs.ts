@@ -1,8 +1,9 @@
 // The window's tabs as main keeps them: opened, closed, shown and moved, in the strip's order, the
 // layers each pull request's tab has views of, and the run of layers it shows as one diff, if any.
 // Each change is written to `tab_tabs` before anyone hears of it, so the tabs come back as they were
-// after Lo restarts, each at the layer it showed: a run isn't kept, so a tab that showed one comes
-// back at the layer it was chosen from. Nothing here calls Electron.
+// after Lo restarts, each at the layer it showed and where the reader was in it (`places.ts`): a run
+// isn't kept, so a tab that showed one comes back at the layer it was chosen from. One closed can be
+// opened again the same way, until Lo quits. Nothing here calls Electron.
 
 import { randomUUID } from 'node:crypto';
 
@@ -25,6 +26,7 @@ import {
   type GlossaryTab,
   type Moved,
   type Opening,
+  type PlacePart,
   type PullState,
   type QueueOpening,
   type QueueTab,
@@ -33,6 +35,7 @@ import {
   type Tab,
   type Tabs,
 } from '../contract.ts';
+import { createTabPlaces } from './places.ts';
 import { findLayer, findTab, shows, tabKey, type TabKey } from './pulls.ts';
 
 /** Recent pull requests: the tab that stands in for an empty strip. */
@@ -54,6 +57,12 @@ type Kept =
   | GlossaryTab;
 type PullTab = Extract<Kept, { kind: 'pull' }>;
 
+/** A pull request's tab, and its place in the strip. */
+interface Placed {
+  readonly index: number;
+  readonly tab: PullTab;
+}
+
 /** What's kept with a pull request's tab beyond what the strip shows. */
 export interface PullKept {
   readonly login?: string | undefined;
@@ -72,9 +81,23 @@ interface State {
   readonly active: string | undefined;
 }
 
+/** A tab that was closed, and its place in the strip then. */
+interface Closed {
+  readonly tab: Kept;
+  readonly place: number;
+}
+
+/** How many closed tabs there are to reopen, at most. */
+const CLOSED_LIMIT = 25;
+
 export interface TabList {
   /** The tabs in the strip's order, and the one on screen: Recent alone while nothing is open. */
   list(): Tabs;
+  /**
+   * The tabs, for a window that has none of them yet, with where the reader was in each view
+   * anything is kept of. What `changed` hears after it has that only of the views new since.
+   */
+  whole(): Tabs;
   /**
    * Opens a tab at the end of the strip and shows it, and returns the id of the view that shows
    * what was opened. A pull request already open, by any name it's known by, shows the tab it
@@ -91,6 +114,15 @@ export interface TabList {
    * end of the strip; or Recent once nothing is open. Recent stays.
    */
   close(id?: string): void;
+  /**
+   * Opens the tab closed last again and shows it, at its place in the strip, as it would be after a
+   * restart: at the layer it showed and where the reader was in it, but acting as the account its
+   * repository's open tabs do now. Where another tab has that layer, in its stack, it's shown there
+   * instead, as a link to it is.
+   * One that's open again already is passed over, and so is one whose layer is on screen. With none,
+   * nothing.
+   */
+  reopen(): void;
   /** Shows a tab. A choice of no tab, such as a place past the last, changes nothing. */
   select(choice: Choice): void;
   /**
@@ -142,6 +174,23 @@ export interface TabList {
     kept: { login?: string | null | undefined; repository?: string | undefined },
   ): void;
   /**
+   * Part `part` of where the reader was in view `id` of a pull request's tab, if it's kept: never for
+   * a run of layers, or for a view that's gone.
+   */
+  place(id: string, part: PlacePart): string | undefined;
+  /**
+   * Keeps `place` as part `part` of where the reader is in view `id`, or forgets it with nothing,
+   * until its tab is closed and can't be reopened, or its account is removed
+   * ({@link TabList.forgetAccount}).
+   */
+  keepPlace(id: string, part: PlacePart, place: string | undefined): void;
+  /**
+   * Account `login` was removed: forgets the closed tabs that acted as it, titles and all, so none
+   * comes back, and where the reader was in the pull requests' tabs that act as it, and keeps nothing
+   * more of one until it acts as an account again.
+   */
+  forgetAccount(login: string): void;
+  /**
    * Every name the repository of tab `id`, or of the tab of view `id`, is known by among the open
    * tabs, and by `also`: as each was opened, and as GitHub last named it. None for a tab that isn't
    * a repository's.
@@ -160,7 +209,10 @@ export interface TabList {
 
 export interface TabListOptions {
   readonly database: Database;
-  /** Hears the tabs each time they change, once the change is written. */
+  /**
+   * Hears the tabs each time they change, once the change is written, with where the reader was in
+   * the views it hasn't heard of.
+   */
   readonly changed: (tabs: Tabs) => void;
   /** Makes a new tab's id. */
   readonly newId?: () => string;
@@ -173,33 +225,75 @@ export function createTabs(options: TabListOptions): TabList {
   const { database, changed, newId = randomUUID } = options;
   const log = options.log ?? ((message: string) => console.error(message));
   let state = load(database, log);
+  const places = createTabPlaces(database);
   /** When each tab opened, in turn: those read back in their order, then each as it opens. */
   const opened = new Map(state.kept.map((tab, index) => [tab.id, index]));
   /** The tabs that were on screen before the one that is, the last first, while they're open. */
   let before: readonly string[] = [];
   /** What GitHub said of each view's pull request, by the view's id, while its tab is open. */
   const described = new Map<string, Described>();
-  for (const tab of state.kept) {
-    if (tab.kind !== 'pull' || tab.title === undefined || tab.state === undefined) continue;
+  /** Takes what a tab that comes back says of its pull request as what GitHub said. */
+  const recall = (tab: Kept): void => {
+    if (tab.kind !== 'pull' || tab.title === undefined || tab.state === undefined) return;
     described.set(viewId(tab, layerOf(tab)), { title: tab.title, state: tab.state });
-  }
+  };
+  for (const tab of state.kept) recall(tab);
+  /** The tabs closed since Lo started, the last first. */
+  let closed: readonly Closed[] = [];
 
   const list = (): Tabs => {
     const [first] = state.kept;
-    if (!first) return { tabs: [RECENT], active: RECENT.id };
-    return { tabs: state.kept.map(shown), active: state.active ?? first.id };
+    const more = nextClosed() === undefined ? {} : { closed: true as const };
+    if (!first) return { tabs: [RECENT], active: RECENT.id, ...more };
+    return { tabs: state.kept.map(shown), active: state.active ?? first.id, ...more };
   };
 
-  /** Writes `next`, then makes it the tabs and says so. A write that fails changes nothing. */
-  const commit = (next: State): void => {
+  /** The views of the tabs last given out, whose places went with them. */
+  let given: ReadonlySet<string> = new Set();
+
+  /** The tabs, to give out, with where the reader was in those of their views not in `had`. */
+  const give = (had: ReadonlySet<string>): Tabs => {
+    const now = list();
+    const views = viewIds(now.tabs);
+    given = new Set(views);
+    const fresh = new Set(views.filter((view) => !had.has(view)));
+    if (fresh.size === 0) return now;
+    const were = places.of(
+      state.kept.filter((tab) => tab.kind === 'pull'),
+      fresh,
+    );
+    return Object.keys(were).length === 0 ? now : { ...now, places: were };
+  };
+
+  /** The tabs whose account was removed, until they act as another. */
+  const orphans = new Set<string>();
+
+  /** Forgets where the reader was in tabs that can't come back, or whose account was removed. */
+  const forgetPlaces = (): void => {
+    const back = [...state.kept, ...closed.map(({ tab }) => tab)];
+    try {
+      places.only(new Set(back.map((tab) => tab.id).filter((id) => !orphans.has(id))));
+    } catch (error) {
+      log(`Lo couldn't forget where the reader was in a tab: ${String(error)}`);
+    }
+  };
+  forgetPlaces();
+
+  /**
+   * Writes `next`, then makes it the tabs, with `left` closed, and says so. A write that fails
+   * changes nothing.
+   */
+  const commit = (next: State, left: readonly Closed[] = closed): void => {
     save(database, next);
+    closed = left;
     const { active } = state;
     if (active !== undefined && active !== next.active) {
       before = [active, ...before.filter((id) => id !== active)];
     }
     before = before.filter((id) => id !== next.active && next.kept.some((tab) => tab.id === id));
     state = next;
-    changed(list());
+    forgetPlaces();
+    changed(give(given));
   };
 
   /** Writes `next` and makes it the tabs, without a word to the window, which sees no change. */
@@ -211,18 +305,18 @@ export function createTabs(options: TabListOptions): TabList {
   /** Makes `next` the tabs and says so, without writing them: it changed nothing that's kept. */
   const tell = (next: State): void => {
     state = next;
-    changed(list());
+    changed(give(given));
   };
 
-  /** Shows `id`, a kept tab, unless it's on screen already. */
-  const show = (id: string): void => {
-    if (state.active !== id) commit({ ...state, active: id });
+  /** Shows `id`, a kept tab, unless it's on screen already, with `left` closed. */
+  const show = (id: string, left = closed): void => {
+    if (state.active !== id) commit({ ...state, active: id }, left);
   };
 
-  /** Adds `tab` at the end of the strip and shows it. */
-  const add = (tab: Kept): string => {
+  /** Adds `tab` at `place` in the strip, or at its end, and shows it, with `left` closed. */
+  const add = (tab: Kept, place = state.kept.length, left = closed): string => {
     opened.set(tab.id, Math.max(-1, ...opened.values()) + 1);
-    commit({ kept: [...state.kept, tab], active: tab.id });
+    commit({ kept: state.kept.toSpliced(place, 0, tab), active: tab.id }, left);
     return tab.id;
   };
 
@@ -251,13 +345,14 @@ export function createTabs(options: TabListOptions): TabList {
 
   /**
    * Shows `tab`, the kept pull request's tab at `index`, at `layer`, making its view of it if it
-   * has none, and leaving the run of layers it shows, if any, and returns that view's id.
+   * has none, and leaving the run of layers it shows, if any, and returns that view's id. `left` are
+   * the tabs closed then.
    */
-  const showAt = (index: number, tab: PullTab, layer: number): string => {
+  const showAt = ({ index, tab }: Placed, layer: number, left = closed): string => {
     const id = viewId(tab, layer);
     const same = layerOf(tab) === layer;
     if (same && tab.run === undefined) {
-      show(tab.id);
+      show(tab.id, left);
       return id;
     }
     // Leaving a run for the layer it was chosen from, the strip shows what it showed.
@@ -265,10 +360,13 @@ export function createTabs(options: TabListOptions): TabList {
       same && tab.title !== undefined && tab.state !== undefined
         ? { title: tab.title, state: tab.state }
         : undefined;
-    commit({
-      kept: state.kept.with(index, atLayer(tab, layer, described.get(id) ?? kept)),
-      active: tab.id,
-    });
+    commit(
+      {
+        kept: state.kept.with(index, atLayer(tab, layer, described.get(id) ?? kept)),
+        active: tab.id,
+      },
+      left,
+    );
     return id;
   };
 
@@ -285,6 +383,80 @@ export function createTabs(options: TabListOptions): TabList {
       }
     }
     return known;
+  };
+
+  /** The accounts the open tabs of the repository known by `start` act as, the one on screen's first. */
+  const actingIn = (start: readonly RepoRef[]): string[] => {
+    const names = namesLeading(start);
+    const acting = state.kept.flatMap((tab) =>
+      tab.kind !== 'settings' &&
+      tab.login !== undefined &&
+      namesOf(tab).some(({ key }) => names.has(key))
+        ? [{ login: tab.login, first: tab.id === state.active }]
+        : [],
+    );
+    const ordered = [
+      ...acting.filter(({ first }) => first),
+      ...acting.filter(({ first }) => !first),
+    ];
+    const logins = new Map<string, string>();
+    for (const { login } of ordered) {
+      const key = login.toLowerCase();
+      if (!logins.has(key)) logins.set(key, login);
+    }
+    return [...logins.values()];
+  };
+
+  /** A closed `tab` as it would come back now, acting as its repository's open tabs do. */
+  const asNow = (tab: Kept): Kept => {
+    if (tab.kind === 'settings') return tab;
+    const [login = tab.login] = actingIn(namesOf(tab));
+    return login === undefined ? tab : { ...tab, login };
+  };
+
+  /** The pull requests' tabs, and each one's place in the strip. */
+  const pullTabs = (): Placed[] =>
+    state.kept.flatMap((tab, index) => (tab.kind === 'pull' ? [{ tab, index }] : []));
+
+  /**
+   * The tab that has pull request `number` of the repository known by `names`: the one opened on it,
+   * else the first whose stack holds it.
+   */
+  const holderOf = (number: number, names: readonly RepoRef[]): Placed | undefined => {
+    const pulls = pullTabs();
+    const keys = pulls.map(({ tab }) => keyOf(tab));
+    for (const find of [findTab, findLayer]) {
+      for (const { owner, name: repo } of names) {
+        const at = find(keys, { owner, repo, number });
+        if (at !== undefined) return pulls[at];
+      }
+    }
+    return undefined;
+  };
+
+  /**
+   * The closed tab that comes back next, by its place among them, as it comes back; and the tab open
+   * that has the layer it showed, if one does, which shows it instead. The last closed, but for one
+   * whose like is open, or whose layer is on screen.
+   */
+  const nextClosed = ():
+    (Closed & { readonly at: number; readonly holder: Placed | undefined }) | undefined => {
+    for (const [at, { tab: was, place }] of closed.entries()) {
+      const tab = asNow(was);
+      if (state.kept.some((open) => isSameTab(open, tab))) continue;
+      if (tab.kind !== 'pull') return { at, tab, place, holder: undefined };
+      const names = namesOf(tab);
+      const own = holderOf(tab.number, names)?.tab;
+      if (own?.number === tab.number) continue;
+      const holder = holderOf(layerOf(tab), names);
+      const onScreen =
+        holder !== undefined &&
+        holder.tab.id === state.active &&
+        holder.tab.run === undefined &&
+        layerOf(holder.tab) === layerOf(tab);
+      if (!onScreen) return { at, tab, place, holder };
+    }
+    return undefined;
   };
 
   const moveTo = (id: string, to: number, brought = false): Moved | undefined => {
@@ -307,19 +479,15 @@ export function createTabs(options: TabListOptions): TabList {
   return {
     list,
 
+    whole: () => give(new Set()),
+
     open(opening, as) {
       switch (opening.kind) {
         case 'pull': {
-          const link = { owner: opening.owner, repo: opening.repo, number: opening.number };
-          const pulls = state.kept.flatMap((tab, index) =>
-            tab.kind === 'pull' ? [{ tab, index }] : [],
-          );
-          const keys = pulls.map(({ tab }) => keyOf(tab));
-          // The tab opened on it, else the first whose stack holds it.
-          const at = findTab(keys, link) ?? findLayer(keys, link);
-          const found = at === undefined ? undefined : pulls[at];
-          if (found) return showAt(found.index, found.tab, link.number);
-          return add({ id: newId(), kind: 'pull', ...link, login: as?.login });
+          const { owner, repo, number } = opening;
+          const holder = holderOf(number, [new RepoRef(owner, repo)]);
+          if (holder) return showAt(holder, number);
+          return add({ id: newId(), kind: 'pull', owner, repo, number, login: as?.login });
         }
         case 'settings': {
           const found = state.kept.find((tab) => tab.kind === 'settings');
@@ -362,8 +530,27 @@ export function createTabs(options: TabListOptions): TabList {
       if (!tab) return;
       const kept = state.kept.toSpliced(index, 1);
       const next = before[0] ?? (kept[index] ?? kept[index - 1])?.id;
-      commit({ kept, active: closing === state.active ? next : state.active });
+      commit(
+        { kept, active: closing === state.active ? next : state.active },
+        [{ tab, place: index }, ...closed].slice(0, CLOSED_LIMIT),
+      );
       for (const view of viewIds([tab])) described.delete(view);
+    },
+
+    reopen() {
+      const next = nextClosed();
+      if (!next) return;
+      const { at, tab, place, holder } = next;
+      const left = closed.slice(at + 1);
+      if (holder && tab.kind === 'pull') {
+        places.move(tab.id, holder.tab.id);
+        showAt(holder, layerOf(tab), left);
+        return;
+      }
+      const back = comeBack(tab, newId());
+      recall(back);
+      places.move(tab.id, back.id);
+      add(back, place, left);
     },
 
     select(choice) {
@@ -379,7 +566,7 @@ export function createTabs(options: TabListOptions): TabList {
 
     layer(id, number) {
       const found = viewOf(id);
-      return found && showAt(found.index, found.tab, number);
+      return found && showAt(found, number);
     },
 
     openRun(id, { layers, start }) {
@@ -440,6 +627,7 @@ export function createTabs(options: TabListOptions): TabList {
       const found = viewOf(id);
       if (!found) return;
       const { index, tab } = found;
+      if (typeof login === 'string') orphans.delete(tab.id);
       const next: PullTab = {
         ...tab,
         login: login === undefined ? tab.login : (login ?? undefined),
@@ -449,32 +637,35 @@ export function createTabs(options: TabListOptions): TabList {
       quietly({ ...state, kept: state.kept.with(index, next) });
     },
 
+    place(id, part) {
+      const found = viewOf(id);
+      return found && !found.run ? places.get(found.tab.id, found.layer, part) : undefined;
+    },
+
+    keepPlace(id, part, place) {
+      const found = viewOf(id);
+      if (!found || found.run || orphans.has(found.tab.id)) return;
+      places.keep(found.tab.id, found.layer, part, place);
+    },
+
+    forgetAccount(login) {
+      const theirs = (tab: Kept): boolean =>
+        tab.kind !== 'settings' && tab.login !== undefined && sameLogin(tab.login, login);
+      const had = nextClosed() !== undefined;
+      closed = closed.filter(({ tab }) => !theirs(tab));
+      for (const tab of state.kept) if (tab.kind === 'pull' && theirs(tab)) orphans.add(tab.id);
+      forgetPlaces();
+      // The strip only hears whether there's one to reopen.
+      if (had && nextClosed() === undefined) changed(list());
+    },
+
     names(id, also = []) {
       const asked = state.kept.find((tab) => tab.id === tabOf(id));
       const start = asked ? namesOf(asked) : [];
       return start.length === 0 ? [] : [...namesLeading([...start, ...also]).values()];
     },
 
-    acting(repo) {
-      const names = namesLeading([repo]);
-      const acting = state.kept.flatMap((tab) =>
-        tab.kind !== 'settings' &&
-        tab.login !== undefined &&
-        namesOf(tab).some(({ key }) => names.has(key))
-          ? [{ login: tab.login, first: tab.id === state.active }]
-          : [],
-      );
-      const ordered = [
-        ...acting.filter(({ first }) => first),
-        ...acting.filter(({ first }) => !first),
-      ];
-      const logins = new Map<string, string>();
-      for (const { login } of ordered) {
-        const key = login.toLowerCase();
-        if (!logins.has(key)) logins.set(key, login);
-      }
-      return [...logins.values()];
-    },
+    acting: (repo) => actingIn([repo]),
 
     actAs(login, names) {
       const keys = new Set(names.map(({ key }) => key));
@@ -483,6 +674,7 @@ export function createTabs(options: TabListOptions): TabList {
         if (tab.kind === 'settings' || !namesOf(tab).some(({ key }) => keys.has(key))) return tab;
         if (tab.login !== undefined && sameLogin(tab.login, login)) return tab;
         changes = true;
+        orphans.delete(tab.id);
         return { ...tab, login };
       });
       if (!changes) return;
@@ -497,6 +689,16 @@ export function createTabs(options: TabListOptions): TabList {
       commit({ ...state, kept });
     },
   };
+}
+
+/**
+ * A closed `tab` as it comes back, named `id`: at the layer it showed, with a view of that one alone,
+ * and no stack or run, which are found again.
+ */
+function comeBack(tab: Kept, id: string): Kept {
+  if (tab.kind !== 'pull') return { ...tab, id };
+  const { layers: _views, stack: _held, run: _run, ...rest } = tab;
+  return { ...rest, id, ...(rest.layer === undefined ? {} : { layers: [rest.layer] }) };
 }
 
 /** The names a tab's repository is known by: as the tab was opened, and as GitHub last named it. */

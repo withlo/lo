@@ -700,7 +700,8 @@ export type Ahead =
  * Why a merge didn't go, or won't, as GitHub or Lo said:
  *
  * - `kind`: the core's name for GitHub's refusal, such as `headMoved`, `rules` or `paused`, or
- *   Lo's own at the press, such as `offline`, `busy` or `unread`;
+ *   Lo's own at the press, such as `offline`, `busy` or `unread`, or `pendingUnread`, where your
+ *   pending review can only be submitted on github.com;
  * - `text`: what happened, and what to do, in sentences;
  * - `cause`: why GitHub gives no answer, for `offline`, which the window words in place of an empty
  *   `text`;

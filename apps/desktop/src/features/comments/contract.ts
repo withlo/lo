@@ -10,6 +10,7 @@
 // of that goes through a request.
 
 import type { AttachmentRefusal } from '@lo/github';
+import { DEFAULT_LIMITS, isImageAddress, MAX_IMAGE_SIZE } from '@lo/markdown';
 import { z } from 'zod';
 
 import { cause } from '../../ipc/cause.ts';
@@ -34,6 +35,17 @@ export const postId = z
   .max(256)
   .regex(/^[\w+/=-]+$/);
 
+/** The longest address an image's size is kept by. */
+const MAX_SIZED_ADDRESS = 1_000;
+
+/** An image in a post, by its lasting address, and how big it's drawn unless its text says. */
+export const measuredImage = z.strictObject({
+  address: z.string().max(MAX_SIZED_ADDRESS).refine(isImageAddress),
+  width: z.int().min(1).max(MAX_IMAGE_SIZE),
+  height: z.int().min(1).max(MAX_IMAGE_SIZE),
+});
+export type MeasuredImage = z.infer<typeof measuredImage>;
+
 /** A post's HTML, as GitHub renders it, by its node ID. */
 export interface RenderedPost {
   id: string;
@@ -45,11 +57,32 @@ export interface RenderedPost {
  * GitHub gave it; each post's GitHub gave; and the posts GitHub gave none for, deleted since or
  * not ones the account can see.
  */
-export interface Bodies {
-  description: string | null;
-  posts: RenderedPost[];
+export interface Bodies extends KeptBodies {
   gone: string[];
 }
+
+/** The HTML Lo kept of the posts asked about: nothing of one it didn't, or that's changed since. */
+export interface KeptBodies {
+  description: string | null;
+  posts: RenderedPost[];
+}
+
+/**
+ * The most characters of a post's Markdown sent: four times GitHub's limit for a body, which counts
+ * characters as code points, and more than `@lo/markdown` reads of it.
+ */
+export const MARKDOWN_LIMIT = 4 * DEFAULT_LIMITS.length;
+
+/** Posts whose HTML is asked for, each with its Markdown as the window has it. */
+const askedPosts = z.strictObject({
+  id: tabId,
+  posts: z
+    .array(z.strictObject({ id: postId, markdown: z.string().max(MARKDOWN_LIMIT) }))
+    .max(POSTS_AN_ASK),
+  /** The description's Markdown, when its HTML is asked for too. */
+  description: z.string().max(MARKDOWN_LIMIT).nullable(),
+});
+export type AskedPosts = z.output<typeof askedPosts>;
 
 /** A node ID, as GitHub gives one. */
 const nodeId = z.string().min(1).max(256);
@@ -74,9 +107,15 @@ const diffSide = z.enum(['LEFT', 'RIGHT']);
 export const BODY_LIMIT = 262_144;
 
 /**
+ * One send of a comment, as the window that sent it names it, or main, for one it found on its way
+ * as Lo started: what tells the comment GitHub made of it from any other.
+ */
+const sendId = z.uuid();
+
+/**
  * A comment in a review thread, as `@lo/review`'s `ThreadComment` has it, with `null` for what
  * GitHub didn't give, and its author's kind of account (`__typename`), which says whether it has an
- * avatar of its own.
+ * avatar of its own. One sent from Lo since it started says which send made it, as `sent`.
  */
 export const threadComment = z.strictObject({
   id: nodeId,
@@ -90,6 +129,7 @@ export const threadComment = z.strictObject({
   viewerCanUpdate: z.boolean(),
   viewerCanDelete: z.boolean(),
   review: nodeId.nullable(),
+  sent: sendId.optional(),
 });
 export type ThreadCommentRow = z.output<typeof threadComment>;
 
@@ -169,8 +209,15 @@ export const pendingReview = z.discriminatedUnion('kind', [
 ]);
 export type PendingReviewRow = z.output<typeof pendingReview>;
 
-/** Your pending review on a view's pull request, sent each time it changes. */
-export const reviewView = z.strictObject({ id: tabId, review: pendingReview });
+/**
+ * Your pending review on a view's pull request, sent each time it changes, with the sends it was
+ * read after, newest last: it counts what they added.
+ */
+export const reviewView = z.strictObject({
+  id: tabId,
+  review: pendingReview,
+  sent: z.array(sendId).optional(),
+});
 export type ReviewView = z.output<typeof reviewView>;
 
 /**
@@ -336,10 +383,10 @@ export type Sending = z.output<typeof sending>;
 /**
  * A comment box's draft: where it is, its text, when it was last saved, whether it was saved before
  * Lo started, and how sending it stands, with the text sent while it may be on GitHub, and when, by
- * GitHub's clock, once Lo knows how far it is from this computer's. An
- * edit's has `base`, the comment's text on GitHub when the edit started. One written on an
- * overview's code block has `home`, the block. One on the diff's old side has `old`, what its lines
- * are numbered in.
+ * GitHub's clock, once Lo knows how far it is from this computer's. A comment's on its way, or
+ * looked for, has `send`, which names that send. An edit's has `base`, the comment's text on GitHub
+ * when the edit started. One written on an overview's code block has `home`, the block. One on the
+ * diff's old side has `old`, what its lines are numbered in.
  */
 export const draftRow = z.strictObject({
   place: draftPlace,
@@ -349,6 +396,7 @@ export const draftRow = z.strictObject({
   sending: sending.nullable(),
   sent: z.string().max(BODY_LIMIT).nullable(),
   sentAt: z.number().int().nonnegative().nullable(),
+  send: sendId.optional(),
   base: z.string().max(BODY_LIMIT).nullable(),
   home: draftHome.nullable(),
   old: oldSide.optional(),
@@ -360,8 +408,9 @@ const moves = z.number().int().nonnegative().optional();
 
 /**
  * The drafts of a view's account on its pull request, sent each time they change, with those that
- * just moved, `from` a place `to` another: where their lines are now that the diff starts elsewhere,
- * or after the draft another name of the repository has at `from`. A box open on one goes with it.
+ * just moved, `from` a place `to` another: to a newer push, where their lines are now that the diff
+ * starts elsewhere, or after the draft another name of the repository has at `from`. Its box goes
+ * with it, open or not, with all it holds.
  * `moves` counts the drafts that had gone to another place by then, since Lo started, for a send to
  * say what the window had heard of.
  */
@@ -639,20 +688,17 @@ export type DeleteAsked = z.output<typeof deleteAsked>;
 export const contract = defineContract('comments', {
   requests: {
     /**
-     * The HTML GitHub renders for the posts on view `id`'s pull request named by `posts`, and for
-     * its description when `description` is set, read as the view's account at the front of its
-     * queue, with each attachment at its lasting address. Main keeps none of it. Fails as
-     * `missing` for no such view, as `refused` for one that acts as nobody or shows a run of a
-     * stack's layers, and as `failed`, with why, when GitHub couldn't be read.
+     * The HTML GitHub renders for `posts` on view `id`'s pull request, and for its description when
+     * that's given, read as the view's account at the front of its queue, with each attachment at
+     * its lasting address, and kept for {@link kept}. Fails as `missing` for no such view, as
+     * `refused` for one that acts as nobody or shows a run of a stack's layers, and as `failed`,
+     * with why, when GitHub couldn't be read.
      */
-    bodies: {
-      input: z.strictObject({
-        id: tabId,
-        posts: z.array(postId).max(POSTS_AN_ASK),
-        description: z.boolean(),
-      }),
-      reply: reply<Bodies>(),
-    },
+    bodies: { input: askedPosts, reply: reply<Bodies>() },
+    /** What Lo kept of the same as view `id`'s account last read it, in this run or an earlier one. */
+    kept: { input: askedPosts, reply: reply<KeptBodies>() },
+    /** How big each image main measured is, in this run or an earlier one: `measured` adds to it. */
+    sizes: { input: z.undefined(), reply: reply<MeasuredImage[]>() },
     /**
      * What main has of a view's review threads, your pending review and your drafts now, which
      * `threads`, `review` and `drafts` then keep up to date: nothing for a view main doesn't
@@ -733,8 +779,9 @@ export const contract = defineContract('comments', {
      * as the draft until GitHub takes it. One write to a pull request goes at a time: this one waits
      * for the last one's answer. Never sent again by itself. `moves` is what the view's drafts last
      * said: one whose draft has gone from `place` since is sent from where it is. `on` is what numbers
-     * its lines on the old side, as `draft` has it. This and the other writes below are refused as
-     * `account`, and nothing is sent, once the view acts as another account than `as`.
+     * its lines on the old side, as `draft` has it. `send` names this send, for the comment GitHub
+     * makes of it to be told by. This and the other writes below are refused as `account`, and nothing
+     * is sent, once the view acts as another account than `as`.
      */
     send: {
       input: z.strictObject({
@@ -745,6 +792,7 @@ export const contract = defineContract('comments', {
         how: z.enum(['review', 'now']),
         moves,
         on: numbered.optional(),
+        send: sendId,
       }),
       reply: reply<SendOutcome>(),
     },
@@ -861,5 +909,7 @@ export const contract = defineContract('comments', {
     acts: actsView,
     /** A bot's picture changed from the one drawn, once GitHub was asked about it. */
     bots: botPicture,
+    /** How big an image in a post is, as main measured it, each time main reads or fetches one. */
+    measured: measuredImage,
   },
 });

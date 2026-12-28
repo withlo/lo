@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { notice } from '../../../window/commands/notices.tsx';
@@ -9,6 +9,8 @@ import type { Files, PullView } from '../../tab/window/shared.ts';
 import { PATH_LIMIT } from '../../tree/contract.ts';
 import type { ComparisonView } from '../contract.ts';
 import {
+  markedByKey,
+  oneTooMany,
   passedOver,
   toggleViewed,
   viewedFailureOf,
@@ -243,6 +245,41 @@ async function refused(path: string): Promise<string> {
   if (toggled.kind !== 'refused') throw new Error(`not refused: ${toggled.kind}`);
   return toggled.why;
 }
+
+/** `e` marks `path`, the `last` or not, at `ms`. */
+function pressed(path: string, ms: number, last = false): void {
+  vi.spyOn(performance, 'now').mockReturnValue(ms);
+  if (mark(path) !== 'viewed') toggleViewed(TAB, file(path));
+  markedByKey(TAB, { text: path }, last);
+}
+
+/** Whether `e` on `path` at `ms` is one too many. */
+function tooMany(path: string, ms: number): boolean {
+  vi.spyOn(performance, 'now').mockReturnValue(ms);
+  return oneTooMany(TAB, file(path));
+}
+
+describe('e once more after a run of them marked the last file', () => {
+  it('is one too many for a second, on that file alone, while it shows as viewed', () => {
+    onTestFinished(() => void vi.restoreAllMocks());
+    pressed('src/b.ts', 5000);
+    pressed('src/a.ts', 5900, true);
+    expect(tooMany('src/a.ts', 6899)).toBe(true);
+    expect(tooMany('src/b.ts', 6899)).toBe(false);
+    expect(tooMany('src/a.ts', 6900)).toBe(false);
+    // GitHub didn't take the mark, or it was cleared: `e` marks it again.
+    toggleViewed(TAB, file('src/a.ts'));
+    expect(tooMany('src/a.ts', 6000)).toBe(false);
+  });
+
+  it('is never one too many where the last mark wasn’t one of a run, as of a pull request’s only file', () => {
+    onTestFinished(() => void vi.restoreAllMocks());
+    pressed('src/a.ts', 5000, true);
+    expect(tooMany('src/a.ts', 5100)).toBe(false);
+    pressed('src/b.ts', 6000, true);
+    expect(tooMany('src/b.ts', 6100)).toBe(false);
+  });
+});
 
 describe('what e refuses before anything is sent', () => {
   it('marking while there’s a newer push, or a diff of an older revision, but not clearing', async () => {

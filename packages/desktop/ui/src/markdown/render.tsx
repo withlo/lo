@@ -6,17 +6,18 @@
  * main, at the address the document's `image` or `video` gives on Lo's scheme for it; without one,
  * each is a link.
  *
- * Links have no address on the page. Following one hands its target to the document, which opens
- * an `https://` page through main, moves to an anchor in itself, or gives an extension's target
- * (an overview's code or term) to whoever shows it. An anchor's name never becomes an id: the
- * document's `Anchors` give each one an id of Lo's own.
+ * Links have no address on the page, so each says where it goes in the document's tooltip
+ * (`Tips.tsx`), unless its words are that address. Following one hands its target to the document,
+ * which opens an `https://` page through main or has a plain `http://` one's address copied, as
+ * `links.ts` decides; moves to an anchor in itself; or gives an extension's target (an overview's code
+ * or term) to whoever shows it. An anchor's name never becomes an id: the document's `Anchors` give
+ * each one an id of Lo's own.
  */
 
 import {
   createContext,
   Fragment,
   useContext,
-  useEffect,
   useState,
   type KeyboardEvent,
   type MouseEvent,
@@ -38,7 +39,7 @@ import type {
   Inline,
   InlineCode,
   Kbd,
-  Link,
+  Link as LinkNode,
   List,
   Mention,
   Note,
@@ -58,16 +59,22 @@ import type {
 } from '@lo/markdown';
 import { imageSize } from '@lo/markdown';
 
-import { UNFOCUSABLE } from '../focus.ts';
+import type { CopySaid } from '../CopyButton.tsx';
 import { withoutBidi } from '../controls.ts';
 import { Icon } from '../Icon.tsx';
 import type { IconName } from '../icons.ts';
+import { Link, modified } from '../Link.tsx';
+import { TipsProvider } from '../Tips.tsx';
 import type { NodeKeys } from './keys.ts';
-import { secureLink } from './links.ts';
+import { goingTo, linkTip } from './links.ts';
+import { inDark, NoPicture, Picture, type ImageSizes } from './Picture.tsx';
 import type { Anchors } from './scope.ts';
 import { Video } from './Video.tsx';
 
-/** Where a reader followed a link: an `https://` page, a name in the document, or the extension's. */
+/**
+ * Where a reader followed a link: a page, by the `https://` address to open or the `http://` one to
+ * copy (`goingTo`), a name in the document, or the extension's.
+ */
 export type Followed<X extends Extension = Plain> =
   { kind: 'web'; url: string } | { kind: 'anchor'; name: string } | X['target'];
 
@@ -93,8 +100,8 @@ export interface MarkdownExtension<X extends Extension> {
 /** How a document draws: its anchors, where its links go, and its extension. */
 export interface Rendering<X extends Extension = Plain> {
   readonly anchors: Anchors;
-  /** A link was followed, from `from`. Web targets are only ever `https://` pages. */
-  follow(target: Followed<X>, from: Element): void;
+  /** A link was followed, from `from`. Where that copies its address, resolves with how it went. */
+  follow(target: Followed<X>, from: Element): void | Promise<CopySaid>;
   readonly extension: MarkdownExtension<X>;
   /**
    * Whether links can be followed. A copy of text from elsewhere in the document, such as a
@@ -120,6 +127,8 @@ export interface Rendering<X extends Extension = Plain> {
    * link to it. Without this, every image is a link.
    */
   readonly image?: ((node: Image, url: string) => string | undefined) | undefined;
+  /** How big images are, for those whose text doesn't say. */
+  readonly sizes?: ImageSizes | undefined;
   /**
    * Where to play a video from: an address on Lo's media scheme, which main serves, or nothing to
    * show it as a link to it. Without this, every video is a link.
@@ -158,7 +167,11 @@ export function MarkdownProvider<X extends Extension>({
   rendering: Rendering<X>;
   children: ReactNode;
 }) {
-  return <RenderingContext value={rendering}>{children}</RenderingContext>;
+  return (
+    <RenderingContext value={rendering}>
+      <TipsProvider>{children}</TipsProvider>
+    </RenderingContext>
+  );
 }
 
 /** The document's rendering, from the nearest `MarkdownProvider`. */
@@ -239,7 +252,7 @@ type PlainInline<X extends Extension> =
   | Emphasis<X>
   | Strike<X>
   | InlineCode
-  | Link<X>
+  | LinkNode<X>
   | Image
   | VideoNode
   | Break
@@ -749,7 +762,7 @@ function drawInline<X extends Extension>(node: Inline<X>, r: Rendering<X>): Reac
       return <code>{plain.value}</code>;
     case 'link': {
       const inside = drawInlines(plain.children, { ...r, linked: true });
-      const link = drawLink(plain.target, inside, r);
+      const link = drawLink(plain.target, inside, r, { words: wordsOf(plain.children) });
       // One that can't be followed is only what's in it, whose links are their own.
       return link === inside ? drawInlines(plain.children, r) : link;
     }
@@ -764,15 +777,19 @@ function drawInline<X extends Extension>(node: Inline<X>, r: Rendering<X>): Reac
       };
       const src = served(plain.url);
       if (src === undefined) return link(plain.alt === '' ? 'Image' : plain.alt);
+      const [dark, light] = [served(plain.dark), served(plain.light)];
+      // Its size is that of the one drawn, which in a theme with an address of its own isn't `url`.
+      const themed = inDark() ? dark && plain.dark : light && plain.light;
       return (
         <Picture
           key={src}
           src={src}
-          dark={served(plain.dark)}
-          light={served(plain.light)}
+          dark={dark}
+          light={light}
           alt={plain.alt}
           width={size(plain.width)}
           height={size(plain.height)}
+          known={r.sizes?.of(themed ?? plain.url)}
           failed={link(plain.alt === '' ? <NoPicture /> : plain.alt)}
         />
       );
@@ -783,14 +800,15 @@ function drawInline<X extends Extension>(node: Inline<X>, r: Rendering<X>): Reac
       const src = r.interactive && r.focusable !== false ? r.video?.(plain) : undefined;
       if (!src?.startsWith(MEDIA_SCHEME)) {
         // As a link to it, by its file's name, or as its Markdown has it, by its address.
-        return drawLink({ kind: 'web', url }, name === undefined ? url : withoutBidi(name), r);
+        const words = name === undefined ? url : withoutBidi(name);
+        return drawLink({ kind: 'web', url }, words, r, { words });
       }
       return (
         <Video
           key={src}
           src={src}
           name={name}
-          onOpen={(from) => r.follow({ kind: 'web', url }, from)}
+          onOpen={(from) => void r.follow({ kind: 'web', url }, from)}
         />
       );
     }
@@ -811,12 +829,9 @@ function drawInline<X extends Extension>(node: Inline<X>, r: Rendering<X>): Reac
     case 'footnoteReference':
       return (
         <sup>
-          {drawLink(
-            { kind: 'anchor', name: plain.name },
-            String(plain.number),
-            r,
-            `Footnote ${plain.number}`,
-          )}
+          {drawLink({ kind: 'anchor', name: plain.name }, String(plain.number), r, {
+            label: `Footnote ${plain.number}`,
+          })}
         </sup>
       );
     default:
@@ -833,69 +848,6 @@ function size(value: string | undefined): string | undefined {
   return value !== undefined && imageSize(value) === value ? value : undefined;
 }
 
-/** What makes a picture follow Lo's theme: the window's color scheme is the theme Lo shows. */
-const DARK = '(prefers-color-scheme: dark)';
-const LIGHT = '(prefers-color-scheme: light)';
-
-interface PictureProps {
-  src: string;
-  /** Where it is in the dark theme, and the light, when the text gives one for each. */
-  dark?: string | undefined;
-  light?: string | undefined;
-  alt: string;
-  /** The size the text gives it, as GitHub draws it: never wider than the text it's in. */
-  width?: string | undefined;
-  height?: string | undefined;
-  failed: ReactNode;
-}
-
-/**
- * An image main serves, inline in its text, at the size the text gives it (its height following
- * its width, unless only a height is given) and never wider than the text: loaded once it's near
- * the screen, in the theme Lo shows, and decoded off the page's thread, or `failed` in its place
- * once it can't be, until the network is back, which tries it again.
- */
-function Picture({ src, dark, light, alt, width, height, failed }: PictureProps) {
-  const [broken, setBroken] = useState(false);
-  useEffect(() => {
-    if (!broken) return undefined;
-    const retry = () => setBroken(false);
-    window.addEventListener('online', retry);
-    return () => window.removeEventListener('online', retry);
-  }, [broken]);
-  if (broken) return failed;
-  const image = (
-    <img
-      src={src}
-      alt={alt}
-      width={width}
-      height={height}
-      loading="lazy"
-      decoding="async"
-      className={`inline-block max-h-picture max-w-full align-bottom ${height !== undefined && width === undefined ? '' : 'h-auto'}`.trim()}
-      onError={() => setBroken(true)}
-    />
-  );
-  if (dark === undefined && light === undefined) return image;
-  return (
-    <picture>
-      {dark !== undefined && <source media={DARK} srcSet={dark} />}
-      {light !== undefined && <source media={LIGHT} srcSet={light} />}
-      {image}
-    </picture>
-  );
-}
-
-/** What stands for an image that failed and has no words of its own. */
-function NoPicture() {
-  return (
-    <>
-      <Icon name="image-off" size={16} className="inline-block align-text-bottom" />
-      <span className="sr-only">Image</span>
-    </>
-  );
-}
-
 /** A text's lines, with its newlines as line breaks. */
 export function textLines(value: string): ReactNode {
   if (!value.includes('\n')) return value;
@@ -907,25 +859,34 @@ export function textLines(value: string): ReactNode {
   ));
 }
 
+/** What `nodes` say, when they're only words. */
+function wordsOf<X extends Extension>(nodes: readonly Inline<X>[]): string | undefined {
+  const [only, ...rest] = nodes;
+  if (only === undefined || rest.length > 0 || !isPlainInline(only)) return undefined;
+  return only.kind === 'text' ? only.value : undefined;
+}
+
 /**
- * A link to `target` around `children`, or only `children` when it can't be followed: a page that
- * isn't `https://`, an anchor the document doesn't have, or any link in a copy of text.
+ * A link to `target` around `children`, or only `children` when it can't be followed: an address that
+ * isn't a web page's, an anchor the document doesn't have, or any link in a copy of text. `words` are
+ * what it shows, where that's words alone, and `label` what a screen reader says for it instead.
  */
 function drawLink<X extends Extension>(
   target: Target<X>,
   children: ReactNode,
   r: Rendering<X>,
-  label?: string,
+  { words, label }: { words?: string | undefined; label?: string } = {},
 ): ReactNode {
   if (!r.interactive) return children;
   if (!isPlainTarget(target))
     return r.extension.link ? r.extension.link(target, children) : children;
   const plain = target;
   if (plain.kind === 'web') {
-    const url = secureLink(plain.url);
-    if (url === undefined) return children;
+    const going = goingTo(plain.url);
+    if (going === undefined) return children;
+    const { url } = going;
     return (
-      <FollowLink target={{ kind: 'web', url }} label={label}>
+      <FollowLink target={{ kind: 'web', url }} label={label} tip={linkTip(going, words)}>
         {children}
       </FollowLink>
     );
@@ -938,48 +899,21 @@ function drawLink<X extends Extension>(
   );
 }
 
-function modified(event: KeyboardEvent): boolean {
-  return event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
-}
-
 export interface FollowLinkProps<X extends Extension> {
   target: Followed<X>;
   children: ReactNode;
   /** What a screen reader says for it, when its text doesn't say it all. */
   label?: string | undefined;
+  /** Where it goes, for its tooltip, and as its description to a screen reader. */
+  tip?: string | undefined;
   className?: string | undefined;
 }
 
 /**
- * A link with no address: a click or `⏎` hands its target to the document. With no `href`, the
- * page itself can't navigate, open a window or drag the address anywhere. Where the document's
- * links take no focus, as in a term's card, it's out of the tab order, and a click on it leaves
- * focus where it was.
+ * A `Link` whose target goes to the document, as a click or `⏎` follows it. Where the document's
+ * links take no focus, as in a term's card, nor does it.
  */
-export function FollowLink<X extends Extension>({
-  target,
-  children,
-  label,
-  className,
-}: FollowLinkProps<X>) {
+export function FollowLink<X extends Extension>({ target, ...link }: FollowLinkProps<X>) {
   const r = useRendering<X>();
-  return (
-    <a
-      role="link"
-      {...(r.focusable === false ? UNFOCUSABLE : { tabIndex: 0 })}
-      aria-label={label}
-      className={className}
-      onClick={(event) => {
-        event.preventDefault();
-        r.follow(target, event.currentTarget);
-      }}
-      onKeyDown={(event) => {
-        if (event.key !== 'Enter' || modified(event)) return;
-        event.preventDefault();
-        r.follow(target, event.currentTarget);
-      }}
-    >
-      {children}
-    </a>
-  );
+  return <Link {...link} focusable={r.focusable} onFollow={(from) => r.follow(target, from)} />;
 }

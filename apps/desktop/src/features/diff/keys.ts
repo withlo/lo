@@ -1,8 +1,9 @@
 // The diff view's keys, and the whole-file view's. Lo's jumps run in Vim, under the keys the
 // registry gives it, so counts and visual mode work; the rest act on the cursor's line, or the
 // lines `v` selected, or the header the cursor is on, or the thread under the line, and `e` on the
-// file, or in the whole-file view on the file while it shows a note. Vim's own moves and search
-// are listed too, for key help: they're never taken.
+// file, or in the whole-file view on the file while it shows a note. With the cursor scrolled out of
+// sight, those on a file (`acts`) take the one on screen, and the rest bring back what they act on
+// first. Vim's own moves and search are listed too, for key help: they're never taken.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
@@ -67,8 +68,10 @@ export default defineCommands('diff', {
     when: diff,
   },
   /**
-   * The next review thread under a line, in the files' order. Beside lines its popover is pinned,
-   * focus staying where it was, and a line's threads, in one popover, are one stop.
+   * The next review thread under a line, in the files' order, a closed file opening for it, and then
+   * those the threads panel lists that the diff doesn't show, as the panel shows them. Beside lines
+   * its popover is pinned, focus staying where it was, and a line's threads, in one popover, are one
+   * stop.
    */
   nextThread: {
     label: 'Next thread',
@@ -141,6 +144,7 @@ export default defineCommands('diff', {
     control: 'the viewed ball in a file’s header',
     keys: ['e'],
     targets: ['line', 'header'],
+    acts: 'file',
     overVim: true,
     count: 'files',
     when: normal,
@@ -183,11 +187,24 @@ export default defineCommands('diff', {
     bar: { menu: 'View', section: 'shows', order: 10 },
     toggle: 'switch',
   },
+  /**
+   * Shows 20 more of the unchanged lines at the line, from the end of them it's nearer, or of those
+   * above and below the change it's in.
+   */
   openRun: {
-    label: 'Show unchanged lines',
+    label: 'Show more unchanged lines',
     group: 'View',
     control: 'a fold of unchanged lines',
     keys: ['z o'],
+    targets: ['line'],
+    when: normal,
+  },
+  /** Shows all of them, up to the next change. */
+  openAll: {
+    label: 'Show all unchanged lines here',
+    group: 'View',
+    control: '“All” in a fold of unchanged lines',
+    keys: ['z O'],
     targets: ['line'],
     when: normal,
   },
@@ -199,17 +216,18 @@ export default defineCommands('diff', {
     when: normal,
   },
   openFile: {
-    label: 'Show all unchanged lines',
+    label: 'Show all unchanged lines in file',
     group: 'View',
     keys: ['z R'],
     targets: ['line', 'header'],
+    acts: 'file',
     when: normal,
     menu: { on: 'header', order: 12 },
   },
   /**
    * Collapses the file into its header, or expands it again; on a file too large to draw unasked,
    * or whose lines couldn't be read, shows its lines. The header's menu names what it does there.
-   * On a thread, `z a` is the thread's (`diff.toggleThread`).
+   * On a thread's card, `z a` is the thread's (`diff.toggleThread`).
    */
   toggleFile: {
     label: 'Collapse file',
@@ -217,6 +235,7 @@ export default defineCommands('diff', {
     control: 'the row under a file’s header',
     keys: ['z a'],
     targets: ['line', 'header'],
+    acts: 'file',
     when: normal,
     // Named by what it would do: the handler says "Expand" on a file collapsed.
     menu: { on: 'header', order: 10, label: 'Collapse' },
@@ -224,7 +243,7 @@ export default defineCommands('diff', {
   /**
    * Collapses the review thread the key is on, the one `]t` landed on or the only one on the
    * cursor's line, or expands it again. Its bubble's click does it to the bubble's thread. Beside
-   * lines it does nothing, saying nothing: a thread opens in its popover there.
+   * lines a thread has no card to collapse, as it opens in its popover: `z a` is the file's there.
    */
   toggleThread: {
     label: 'Collapse thread',
@@ -232,19 +251,21 @@ export default defineCommands('diff', {
     control: 'the bubble beside a thread’s last line, between lines',
     keys: ['z a'],
     targets: ['thread'],
-    when: { scope: 'diff', mode: 'normal', on: 'thread' },
+    when: { scope: 'diff', mode: 'normal', on: 'card' },
     // Named by what it would do: the handler says "Expand" on a thread collapsed.
     menu: { on: 'thread', order: 30, label: 'Collapse' },
   },
   /**
    * The file the cursor is in, whole and read-only, at the cursor's line, in the version on the
-   * cursor's side. `⌃o` comes back.
+   * cursor's side; with the cursor out of sight, the file on screen, at what's at the top of it.
+   * `⌃o` comes back.
    */
   wholeFile: {
     label: 'Open whole file',
     group: 'Code',
     keys: ['g f'],
     targets: ['line', 'header'],
+    acts: 'file',
     jump: true,
     when: normal,
     menu: { on: 'line', order: 30 },
@@ -256,6 +277,7 @@ export default defineCommands('diff', {
     control: 'the button in the whole file’s note on a large file',
     keys: ['z a'],
     targets: ['header', 'line'],
+    acts: 'file',
     when: { scope: 'file', mode: 'normal' },
   },
   /**
@@ -290,6 +312,7 @@ export default defineCommands('diff', {
     group: 'Code',
     keys: ['y p'],
     targets: ['line', 'header'],
+    acts: 'file',
     overVim: true,
     when: codeNormal,
     menu: { on: 'header', order: 20 },

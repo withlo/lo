@@ -17,8 +17,9 @@
 // starts, a box opens in its line's popover over the code, moving no line, sends there, and leaves
 // its draft's mark as it closes, which opens it again; closed by its tab, as the last letter is
 // typed, its draft is whole, and the note that says so opens it. With GitHub slow to answer, a
-// box opens at its key all the same, and gives the keys back as its comment is sent; of two sent
-// one after the other, as `app_comments_two` recorded, the second joins the review the first starts.
+// box opens at its key all the same, and gives the keys back as its comment is sent; two sent one
+// after the other, as `app_comments_two` recorded, are on their lines and in the count of the review
+// before GitHub has answered either, and the second joins the review the first starts.
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -96,6 +97,13 @@ const test = base.extend<{
   cut: string | undefined;
   /** The GraphQL operation GitHub takes a second to answer, if any. */
   slow: string | undefined;
+  /** The GraphQL operation GitHub hasn't got until the test resolves {@link gate}, if any. */
+  held: string | undefined;
+  /** The one it has done, and hasn't answered until then, if any. */
+  unanswered: string | undefined;
+  /** When it is by GitHub's clock as the test starts, where that matters. */
+  clock: string | undefined;
+  gate: PromiseWithResolvers<void>;
   github: ReplayServer;
   front: BodiesServer;
   githubOrigin: string;
@@ -104,14 +112,31 @@ const test = base.extend<{
   cassette: ['app_comments', { option: true }],
   cut: [undefined, { option: true }],
   slow: [undefined, { option: true }],
+  held: [undefined, { option: true }],
+  unanswered: [undefined, { option: true }],
+  clock: [undefined, { option: true }],
+  // oxlint-disable-next-line no-empty-pattern
+  gate: async ({}, use) => {
+    const gate = Promise.withResolvers<void>();
+    await use(gate);
+    gate.resolve();
+  },
   github: async ({ cassette }, use) => {
     const server = await serveReplay(new Reopened(cassette));
     await use(server);
     await server.close();
   },
-  front: async ({ cassette, cut, slow, github }, use) => {
+  front: async ({ cassette, cut, slow, held, unanswered, clock, gate, github }, use) => {
     const behind = new URL(github.urls.api).origin;
-    const front = await serveBodies(cassette, behind, undefined, { cut, slow });
+    const waiting = (operation: string | undefined) =>
+      operation === undefined ? undefined : { operation, until: gate.promise };
+    const front = await serveBodies(cassette, behind, undefined, {
+      cut,
+      slow,
+      held: waiting(held),
+      unanswered: waiting(unanswered),
+      clock,
+    });
     await use(front);
     await front.close();
   },
@@ -151,18 +176,31 @@ async function open(page: Page): Promise<string> {
   return reply.value;
 }
 
-/** How many threads the diff on screen draws under `line` of `path`'s newer side. */
-function threadsUnder(page: Page, path: string, line: number): Promise<number> {
+/**
+ * The threads the diff on screen draws under `line` of `path`'s newer side, by ID: GitHub's, or, for
+ * one a comment on its way starts, its send's.
+ */
+function idsUnder(page: Page, path: string, line: number): Promise<string[]> {
   return page.evaluate(
     ([file, at]) => {
       const diff = window.loDiff;
       const id = diff?.files.find((each) => each.path === file)?.id;
-      return (diff?.threads() ?? []).filter(
-        (thread) => 'line' in thread.at && thread.at.file === id && thread.at.line === at,
-      ).length;
+      return (diff?.threads() ?? [])
+        .filter((thread) => 'line' in thread.at && thread.at.file === id && thread.at.line === at)
+        .map((thread) => thread.id);
     },
     [path, line] as const,
   );
+}
+
+/** How many threads the diff on screen draws under `line` of `path`'s newer side. */
+async function threadsUnder(page: Page, path: string, line: number): Promise<number> {
+  return (await idsUnder(page, path, line)).length;
+}
+
+/** How many of those {@link threadsUnder} counts are GitHub's. */
+async function namedUnder(page: Page, path: string, line: number): Promise<number> {
+  return (await idsUnder(page, path, line)).filter((id) => !id.startsWith('sent:')).length;
 }
 
 /** Where the diff's cursor is: a file's path, and its side and line, or `header`. */
@@ -227,8 +265,8 @@ const SUMMARY = 'One question inline.';
 
 /**
  * `c` on line 2 of src/backoff.ts, the comment typed and `⌘⏎`, which starts rozed-bot's pending
- * review with it: the box goes, its room held until the reader's next key, and the thread GitHub
- * made comes under the line, pending. The thread.
+ * review with it: from the press it's a comment under the line, pending, in the box's place. Its
+ * thread.
  */
 async function addComment(page: Page): Promise<Locator> {
   await open(page);
@@ -244,13 +282,10 @@ async function addComment(page: Page): Promise<Locator> {
   await expect(box.locator('.mode-chip')).toHaveCount(0);
   await page.keyboard.type(COMMENT);
   await page.keyboard.press(`${cmd}+Enter`);
-  await expect(box).toHaveCount(0, { timeout: 20_000 });
-  // The key comes once the thread is read: one read after it would be above the screen, which a
-  // thread arriving there doesn't move.
-  await expect.poll(() => threadsUnder(page, 'src/backoff.ts', 2), { timeout: 20_000 }).toBe(2);
-  await page.keyboard.press('Shift');
+  await expect(box).toHaveCount(0);
+  await expect.poll(() => threadsUnder(page, 'src/backoff.ts', 2)).toBe(2);
   const thread = page.locator('[data-lo-diff] [role="group"]').filter({ hasText: COMMENT });
-  await expect(thread).toContainText('Pending', { timeout: 20_000 });
+  await expect(thread).toContainText('Pending');
   return thread;
 }
 
@@ -326,13 +361,15 @@ test.describe('beside lines, with a write recorded', () => {
     await page.keyboard.type(COMMENT);
     expect(await lineGap(page)).toBe(before);
     await page.keyboard.press(`${cmd}+Enter`);
-    // The box is the comment from the send, in the popover, which stays as GitHub's thread takes
-    // its place there; focus goes to the line.
-    await expect.poll(() => threadsUnder(page, 'src/backoff.ts', 2), { timeout: 20_000 }).toBe(2);
-    await expect(box).toHaveCount(0, { timeout: 20_000 });
+    // The box is the comment from the send, in the popover, which stays as GitHub's takes its place
+    // there; focus goes to the line.
+    await expect(box).toHaveCount(0);
     const made = popover.locator('[data-thread-id]').filter({ hasText: COMMENT });
-    await expect(made).toContainText('Pending', { timeout: 20_000 });
+    await expect(made).toContainText('Pending');
     await expect.poll(() => cursor(page)).toBe('src/backoff.ts new 2');
+    await expect.poll(() => namedUnder(page, 'src/backoff.ts', 2), { timeout: 20_000 }).toBe(2);
+    await expect(made).toBeVisible();
+    expect(await threadsUnder(page, 'src/backoff.ts', 2)).toBe(2);
     expect(await lineGap(page)).toBe(before);
   });
 });
@@ -357,46 +394,83 @@ test.describe('with GitHub 800 ms away', () => {
     await page.keyboard.type(SUMMARY);
     const next = boxes(page).filter({ hasText: SUMMARY });
     await expect(next.locator('.lo-diffcomposer__head')).toContainText('Line 3');
-    // The first comes meanwhile, and leaves the next as it is, still typed in.
-    await expect.poll(() => threadsUnder(page, 'src/backoff.ts', 2), { timeout: 20_000 }).toBe(2);
+    // GitHub's own takes the first's place meanwhile, and leaves the next as it is, still typed in.
+    await expect.poll(() => namedUnder(page, 'src/backoff.ts', 2), { timeout: 20_000 }).toBe(2);
     await page.keyboard.type(' Go on.');
     await expect(next).toContainText(`${SUMMARY} Go on.`);
   });
 });
 
-/** Whether it's the write of a comment into a review that's pending already. */
-function joins({ body }: SeenRequest): boolean {
-  return new TextDecoder().decode(body).includes('mutation AddPullRequestReviewThread(');
-}
+test.describe('two comments sent one after the other, GitHub yet to answer the first', () => {
+  test.use({ cassette: 'app_comments_two', held: 'AddPullRequestReview' });
 
-test.describe('two comments sent one after the other, with GitHub 800 ms away', () => {
-  test.use({ cassette: 'app_comments_two' });
-
-  test('the second joins the review the first starts, and is a comment of it as GitHub answers, before Lo reads it back', async ({
+  test('each is on its line and counted from its press, and GitHub’s take their places, in one review', async ({
     page,
-    github,
     front,
+    gate,
   }) => {
+    const count = (says: string) => page.getByRole('button', { name: says, exact: true });
+    const writes = () => front.operations.filter((name) => WRITES.has(name));
     await open(page);
     await onLineTwo(page);
-    github.delay = 800;
     await page.keyboard.press('c');
     await page.keyboard.type(COMMENT);
     await page.keyboard.press(`${cmd}+Enter`);
+    await expect(count('1 pending comment')).toBeVisible();
+    expect(await threadsUnder(page, 'src/backoff.ts', 2)).toBe(2);
     await page.keyboard.press('j');
     await page.keyboard.press('c');
     await page.keyboard.type('And the last one?');
     await page.keyboard.press(`${cmd}+Enter`);
-    // What's read once GitHub has the second comes after the test is over.
-    await expect.poll(() => github.replay.seen.some(joins), { timeout: 10_000 }).toBe(true);
-    github.delay = 15_000;
-    await expect(
-      page.getByRole('button', { name: '2 pending comments', exact: true }),
-    ).toBeVisible();
-    expect(await threadsUnder(page, 'src/backoff.ts', 2)).toBe(2);
+    await expect(count('2 pending comments')).toBeVisible();
     expect(await threadsUnder(page, 'src/backoff.ts', 3)).toBe(1);
-    const writes = front.operations.filter((name) => WRITES.has(name));
-    expect(writes).toEqual(['AddPullRequestReview', 'AddPullRequestReviewThread']);
+    // None of that waited for GitHub.
+    expect(await namedUnder(page, 'src/backoff.ts', 2)).toBe(1);
+    expect(await namedUnder(page, 'src/backoff.ts', 3)).toBe(0);
+    await expect.poll(writes).toEqual(['AddPullRequestReview']);
+    gate.resolve();
+    await expect.poll(() => namedUnder(page, 'src/backoff.ts', 3), { timeout: 20_000 }).toBe(1);
+    expect(writes()).toEqual(['AddPullRequestReview', 'AddPullRequestReviewThread']);
+    expect(await threadsUnder(page, 'src/backoff.ts', 2)).toBe(2);
+    expect(await namedUnder(page, 'src/backoff.ts', 2)).toBe(2);
+    expect(await threadsUnder(page, 'src/backoff.ts', 3)).toBe(1);
+    await expect(count('2 pending comments')).toBeVisible();
+  });
+});
+
+test.describe('a comment GitHub has made, its answer yet to come', () => {
+  test.use({
+    cassette: 'app_comments_write',
+    unanswered: 'AddPullRequestReview',
+    // A while before it was made, as recorded, so Lo sees it was made since it was sent.
+    clock: '2026-12-28T03:14:00Z',
+    readEvery: 1_000,
+  });
+
+  test('is one comment, counted once, as Lo reads it before the answer, and once that comes', async ({
+    page,
+    gate,
+  }) => {
+    const counted = page.getByRole('button', { name: '1 pending comment', exact: true });
+    const tab = await open(page);
+    const drafts = async () =>
+      JSON.stringify(
+        await page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab),
+      );
+    await onLineTwo(page);
+    await page.keyboard.press('c');
+    await page.keyboard.type(COMMENT);
+    await page.keyboard.press(`${cmd}+Enter`);
+    await expect(counted).toBeVisible();
+    // GitHub's own takes its place as Lo reads it, before the answer.
+    await expect.poll(() => namedUnder(page, 'src/backoff.ts', 2), { timeout: 20_000 }).toBe(2);
+    expect(await drafts()).toContain('"sending":"sending"');
+    expect(await threadsUnder(page, 'src/backoff.ts', 2)).toBe(2);
+    await expect(counted).toBeVisible();
+    gate.resolve();
+    await expect.poll(drafts, { timeout: 20_000 }).not.toContain('"sending":"sending"');
+    expect(await threadsUnder(page, 'src/backoff.ts', 2)).toBe(2);
+    await expect(counted).toBeVisible();
   });
 });
 
@@ -580,6 +654,8 @@ test.describe('when the connection drops once a comment has gone', () => {
         { timeout: 20_000 },
       )
       .toContain('"sending":"checking"');
+    // The comment stays where it was sent from, and says so.
+    await expect(page.getByRole('dialog', { name: /line 2/ })).toContainText('Checking…');
     expect(front.operations.filter((name) => name === 'AddPullRequestReview')).toHaveLength(1);
   });
 });
@@ -588,7 +664,7 @@ test.describe('with a comment posted at once recorded', () => {
   test.use({ cassette: 'app_comments_now' });
 
   test('`C` opens a box whose button sends the comment at once', async ({ page }) => {
-    const tab = await open(page);
+    await open(page);
     await onLineTwo(page);
     await page.keyboard.press('Shift+C');
     const box = boxes(page);
@@ -599,21 +675,9 @@ test.describe('with a comment posted at once recorded', () => {
     const primary = foot.filter({ hasText: 'Send now' });
     await page.keyboard.type('Is two the right start?');
     await primary.click();
-    // The box goes, its room held until the reader's next key, and then the thread GitHub made
-    // comes under the line, posted.
-    await expect(box).toHaveCount(0, { timeout: 20_000 });
-    // The box can go before the thread is read back: the key comes once Lo has it.
-    await expect
-      .poll(
-        async () =>
-          JSON.stringify(
-            await page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab),
-          ),
-        { timeout: 20_000 },
-      )
-      .toContain('Is two the right start?');
-    await page.keyboard.press('Shift');
-    await expect.poll(() => threadsUnder(page, 'src/backoff.ts', 2), { timeout: 20_000 }).toBe(2);
+    // It's a comment under the line from the press, posted, in the box's place, and then GitHub's.
+    await expect(box).toHaveCount(0);
+    await expect.poll(() => namedUnder(page, 'src/backoff.ts', 2), { timeout: 20_000 }).toBe(2);
     const thread = page
       .locator('[data-lo-diff] [role="group"]')
       .filter({ hasText: 'Is two the right start?' });

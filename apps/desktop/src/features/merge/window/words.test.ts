@@ -1043,8 +1043,8 @@ function shipping(change: Partial<Offer> = {}, approval: Partial<Approval> = {})
     head: 'a'.repeat(40),
     named: null,
     together: null,
-    approval: { again: false, comments: null, summary: false, alone: false, ...approval },
     commits: 'read',
+    approval: { again: false, comments: null, summary: false, alone: false, ...approval },
     ...change,
   };
 }

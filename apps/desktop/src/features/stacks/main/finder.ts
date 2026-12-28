@@ -10,6 +10,7 @@
 
 import {
   isAround,
+  isListOld,
   openPullRequest,
   overviewRefNumbers,
   PUSH_HISTORY,
@@ -48,14 +49,14 @@ import {
 
 import type { PullState } from '../../tab/contract.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
-import type { Offer, StackState, StackView } from '../contract.ts';
-import type { CommitsKnown, Forest as SharedForest } from '../service.ts';
+import type { Note, Offer, StackState, StackView } from '../contract.ts';
+import type { CommitsKnown, Forest as SharedForest, LayerAt } from '../service.ts';
 import type { Found } from './conversion.ts';
 import type { Dismissible } from './dismissed.ts';
 import { runOf, type Run } from './runs.ts';
 import { ownStart, planStart } from './starts.ts';
 import { viewOf, type Landed, type Shown, type ViewInput } from './view.ts';
-import { calloutText, reasonsText, type CalloutKind } from './words.ts';
+import { calloutText, CHECKING_STACK, reasonsText, type CalloutKind } from './words.ts';
 
 /** A pull request's tab, as the finder follows it. */
 export interface FinderTab {
@@ -397,6 +398,7 @@ export class StackFinder {
     const found = this.#forest(poller, repo);
     if (!listed || !found) return undefined;
     const { list, stacks, trunks } = found;
+    const { every: listEvery, listing } = poller.listSchedule();
     // Named as GitHub names it now, as the tabs in it have it.
     const repository =
       [...this.#followed.values()].find(
@@ -407,11 +409,14 @@ export class StackFinder {
       trunks,
       defaultBranch: list.defaultBranch,
       listedAt: listed.fetchedAt,
-      listEvery: poller.listSchedule().every,
+      listEvery,
+      listing,
       whole: !list.truncated,
       covers: (number) => isAround(list, number),
-      commits: (number) =>
-        isAround(list, number) ? commitsKnown(list, chainTo(stacks, number)) : 'reading',
+      commits: (pull, below = []) =>
+        isAround(list, pull.number) && [pull, ...below].every((each) => isListedAt(list, each))
+          ? commitsKnown(list, chainTo(stacks, pull.number))
+          : 'reading',
       conversion(number, facts) {
         const conversion = planConversion(stacks, number, facts);
         if (conversion.kind === 'plan') {
@@ -670,9 +675,14 @@ export class StackFinder {
         followed.own = own;
         owns.push([tab.id, own]);
       }
+      const again = tab.onScreen && poller && listed && this.#isReadAgain(poller, listed);
+      const more: Note[] = [
+        ...(again ? [{ kind: 'checking' as const, text: CHECKING_STACK }] : []),
+        ...(plan?.note ? [plan.note] : []),
+      ];
       const view =
-        plan?.note && out.view.kind === 'stack'
-          ? { ...out.view, notes: [...out.view.notes, plan.note] }
+        more.length > 0 && out.view.kind === 'stack'
+          ? { ...out.view, notes: [...out.view.notes, ...more] }
           : out.view;
       followed.callout = out.callout;
       const offered = this.#offered(tab, view, out.callout, plan?.offer ?? null);
@@ -709,6 +719,19 @@ export class StackFinder {
     }
     for (const [id, commit] of owns) this.#options.ownStart?.(id, commit);
     for (const [id, commit] of starts) this.#options.compareFrom(id, commit);
+  }
+
+  /**
+   * Whether `listed` is too old for a merge to go by, as when its tab is shown again after a while, so
+   * `poller` reads it again now.
+   */
+  #isReadAgain(
+    poller: FinderPoller,
+    { fetchedAt: listedAt }: Cached<OpenPullRequestList>,
+  ): boolean {
+    const { every: listEvery, listing } = poller.listSchedule();
+    if (!listing || poller.status().offline) return false;
+    return isListOld({ listedAt, listEvery }, this.#now());
   }
 
   /**
@@ -1132,6 +1155,11 @@ function onLanded({ stacks, prs }: Forest, number: number): boolean {
   return (
     layer.rule === 'baseBranch' && prs.find((pr) => pr.number === below)?.headRef !== layer.baseRef
   );
+}
+
+/** Whether `list` has pull request `number` open at commit `head`, and not as it was before a push. */
+function isListedAt(list: OpenPullRequestList, { number, head }: LayerAt): boolean {
+  return openPullRequest(list, number)?.headRefOid === head;
 }
 
 /** Layer `number` and those it sits on, down to its stack's bottom, whose commits its merge takes. */

@@ -1,14 +1,15 @@
-// Posts' HTML in the window, as main read it from GitHub for each view of a pull request's tab: in
-// the window's memory only, never kept anywhere else. Posts are asked for as they come on screen or
-// near it, a hundred at most an ask, one ask at a time for each view, so posts that come on screen
-// together go in one read. HTML is held for the version of the post it was asked for, its Markdown
+// Posts' HTML in the window, as main has it for each view of a pull request's tab. Posts are asked
+// for as they come on screen or near it, a hundred at most an ask. Main is first asked what it kept
+// of them, which it says at once, and that's held until GitHub's own answer: a read of them all, one
+// at a time for each view, so posts that come on screen together go in one, which as a rule says the
+// same, and changes nothing. HTML is held for the version of the post it was asked for, its Markdown
 // as the window has it: once the post is edited, its HTML is no longer the post's, so it shows from
 // its new Markdown, and is asked for again. An ask that fails is tried again after a wait that
 // doubles each time, as long as the posts are still wanted. Meanwhile every post that came near the
 // screen and that it holds no HTML of is missing, as those GitHub gave nothing for are, the ones not
 // asked for yet too.
 
-import { POSTS_AN_ASK, type Bodies } from '../contract.ts';
+import { POSTS_AN_ASK, type AskedPosts, type Bodies, type KeptBodies } from '../contract.ts';
 
 /** A post: a comment's, a review's or a review comment's, by its node ID, or the description. */
 export type PostRef =
@@ -37,11 +38,11 @@ function has(bodies: ViewBodies, key: string, version: string): boolean {
   return bodies.held.get(key)?.version === version || bodies.gone.get(key) === version;
 }
 
-/** Asks main for posts' HTML on view `view`. */
-export type Ask = (view: string, posts: string[], description: boolean) => Promise<Bodies>;
-
 export interface BodyStoreOptions {
-  readonly ask: Ask;
+  /** Asks main for posts' HTML as GitHub renders it now. */
+  readonly ask: (asked: AskedPosts) => Promise<Bodies>;
+  /** Asks main for what it kept of the same. */
+  readonly kept: (asked: AskedPosts) => Promise<KeptBodies>;
   /** Runs `run` after `wait` milliseconds, and returns what cancels it. */
   readonly later?: ((run: () => void, wait: number) => () => void) | undefined;
   readonly log?: ((line: string) => void) | undefined;
@@ -57,6 +58,10 @@ interface ViewBodies {
   readonly gone: Map<string, string>;
   /** Posts whose last ask failed, with the version each was asked for, until one brings them. */
   readonly failed: Map<string, string>;
+  /** Posts main is asked what it kept of, with the version of each, until it says. */
+  readonly sought: Map<string, string>;
+  /** What waits for main to say, called each time it has. */
+  readonly seekers: (() => void)[];
   /** Posts to ask for at the next ask, with the version of each. */
   readonly wanted: Map<string, string>;
   /**
@@ -75,12 +80,14 @@ interface ViewBodies {
 
 export class BodyStore {
   readonly #views = new Map<string, ViewBodies>();
-  readonly #ask: Ask;
+  readonly #ask: BodyStoreOptions['ask'];
+  readonly #kept: BodyStoreOptions['kept'];
   readonly #later: (run: () => void, wait: number) => () => void;
   readonly #log: (line: string) => void;
 
-  constructor({ ask, later, log }: BodyStoreOptions) {
+  constructor({ ask, kept, later, log }: BodyStoreOptions) {
     this.#ask = ask;
+    this.#kept = kept;
     this.#later =
       later ??
       ((run, wait) => {
@@ -108,16 +115,18 @@ export class BodyStore {
    * Whether no HTML of `post` at `version` is on its way for now, so it shows from its Markdown:
    * GitHub gave none for it, or the last ask for it failed, until it's asked for again and comes,
    * or, while asks fail, it was wanted and isn't held, though it wasn't asked for yet. One never
-   * wanted, off screen, isn't missing: its HTML comes once it's wanted, when asks work again.
+   * wanted, off screen, isn't missing: its HTML comes once it's wanted, when asks work again. Nor is
+   * one main hasn't said yet whether it kept, which takes it a moment.
    */
   missing(view: string, post: PostRef, version: string): boolean {
     const bodies = this.#views.get(view);
     if (!bodies) return false;
     const key = keyOf(post);
+    if (bodies.held.get(key)?.version === version || bodies.sought.get(key) === version) {
+      return false;
+    }
     if (bodies.gone.get(key) === version || bodies.failed.get(key) === version) return true;
-    return (
-      bodies.failures > 0 && bodies.shown.has(key) && bodies.held.get(key)?.version !== version
-    );
+    return bodies.failures > 0 && bodies.shown.has(key);
   }
 
   /**
@@ -129,9 +138,22 @@ export class BodyStore {
     const key = keyOf(post);
     bodies.shown.set(key, version);
     if (has(bodies, key, version)) return;
-    this.#queue(view, bodies, key, version);
-    // While asks fail, it's missing from now on.
-    if (bodies.failures > 0) this.#tell(bodies, [key]);
+    const seeking = bodies.sought.size > 0;
+    bodies.sought.set(key, version);
+    // A moment later, so posts shown together go together.
+    if (!seeking) this.#later(() => this.#seek(view, bodies), 0);
+  }
+
+  /**
+   * Settles once main has said what it kept of `post` at `version`, wanted on view `view`: from then
+   * it's held, if it kept it.
+   */
+  async sought(view: string, post: PostRef, version: string): Promise<void> {
+    for (;;) {
+      const bodies = this.#views.get(view);
+      if (bodies?.sought.get(keyOf(post)) !== version) return;
+      await new Promise<void>((resolve) => bodies.seekers.push(resolve));
+    }
   }
 
   /** Calls `listener` each time what the window has of `post` changes, until the returned function. */
@@ -163,6 +185,8 @@ export class BodyStore {
         held: new Map(),
         gone: new Map(),
         failed: new Map(),
+        sought: new Map(),
+        seekers: [],
         wanted: new Map(),
         shown: new Map(),
         listeners: new Map(),
@@ -176,40 +200,45 @@ export class BodyStore {
   }
 
   /**
-   * Wants `key` at `version` at the next ask, which waits a moment so posts shown together go
-   * together.
+   * Asks main what it kept of the posts sought, a hundred at most, and then of the rest. Each is
+   * asked for of GitHub after, whether or not main kept it.
    */
-  #queue(view: string, bodies: ViewBodies, key: string, version: string): void {
-    const queued = bodies.wanted.has(key);
-    bodies.wanted.set(key, version);
-    if (queued || bodies.asking || bodies.waiting) return;
-    bodies.waiting = this.#later(() => {
-      bodies.waiting = undefined;
-      this.#send(view, bodies);
-    }, 0);
+  #seek(view: string, bodies: ViewBodies): void {
+    if (this.#views.get(view) !== bodies) return;
+    const sought = firstOf(bodies.sought);
+    if (sought.size === 0) return;
+    void this.#kept(askedOf(view, sought))
+      .catch((error: unknown): KeptBodies => {
+        this.#log(`Lo couldn't look for posts' HTML it kept: ${why(error)}`);
+        return { description: null, posts: [] };
+      })
+      .then(({ description, posts }) => {
+        if (description !== null) this.#hold(bodies, sought, '#description', description);
+        for (const { id, html } of posts) this.#hold(bodies, sought, id, html);
+        const told: string[] = [];
+        for (const [key, version] of sought) {
+          // While asks fail, one main didn't keep is missing from now on.
+          if (bodies.failures > 0 || has(bodies, key, version)) told.push(key);
+          // One edited meanwhile is sought again as it is now.
+          if (bodies.sought.get(key) !== version) continue;
+          bodies.sought.delete(key);
+          bodies.wanted.set(key, version);
+        }
+        for (const seeker of bodies.seekers.splice(0)) seeker();
+        this.#tell(bodies, told);
+        if (!bodies.waiting) this.#send(view, bodies);
+        this.#seek(view, bodies);
+      });
   }
 
   /** Asks for what's wanted, a hundred posts at most, and then for the rest. */
   #send(view: string, bodies: ViewBodies): void {
     if (bodies.asking || this.#views.get(view) !== bodies) return;
-    const asked = new Map<string, string>();
-    let posts = 0;
-    for (const [key, version] of bodies.wanted) {
-      if (key !== '#description') {
-        if (posts >= POSTS_AN_ASK) continue;
-        posts += 1;
-      }
-      asked.set(key, version);
-    }
+    const asked = firstOf(bodies.wanted);
     if (asked.size === 0) return;
     for (const key of asked.keys()) bodies.wanted.delete(key);
-    const description = asked.has('#description');
     bodies.asking = true;
-    this.#ask(
-      view,
-      [...asked.keys()].filter((key) => key !== '#description'),
-      description,
-    ).then(
+    this.#ask(askedOf(view, asked)).then(
       (answer) => {
         bodies.asking = false;
         const failing = bodies.failures > 0;
@@ -230,7 +259,7 @@ export class BodyStore {
         }
         const wait = Math.min(LONGEST_WAIT, FIRST_WAIT * 2 ** (bodies.failures - 1));
         this.#log(
-          `Lo couldn't read posts' HTML, and tries again in ${wait / 1000} s: ${error instanceof Error ? error.message : String(error)}`,
+          `Lo couldn't read posts' HTML, and tries again in ${wait / 1000} s: ${why(error)}`,
         );
         if (this.#views.get(view) !== bodies) return;
         // Every post wanted and not held is missing now, those still to be asked for too.
@@ -247,17 +276,7 @@ export class BodyStore {
   #took(bodies: ViewBodies, asked: ReadonlyMap<string, string>, answer: Bodies): void {
     const changed = new Set<string>();
     const hold = (key: string, html: string | null) => {
-      const version = asked.get(key);
-      if (version === undefined) return;
-      bodies.failed.delete(key);
-      if (html === null) {
-        bodies.held.delete(key);
-        bodies.gone.set(key, version);
-      } else {
-        bodies.held.set(key, { html, version });
-        bodies.gone.delete(key);
-      }
-      changed.add(key);
+      if (this.#hold(bodies, asked, key, html)) changed.add(key);
     };
     if (asked.has('#description')) hold('#description', answer.description);
     for (const { id, html } of answer.posts) if (id !== '#description') hold(id, html);
@@ -272,6 +291,30 @@ export class BodyStore {
     this.#tell(bodies, changed);
   }
 
+  /**
+   * Holds `html` of post `key`, or that there's none, at the version it was `asked` for. Says whether
+   * it was asked for. What's held already stays the same object when it says the same.
+   */
+  #hold(
+    bodies: ViewBodies,
+    asked: ReadonlyMap<string, string>,
+    key: string,
+    html: string | null,
+  ): boolean {
+    const version = asked.get(key);
+    if (version === undefined) return false;
+    bodies.failed.delete(key);
+    if (html === null) {
+      bodies.held.delete(key);
+      bodies.gone.set(key, version);
+      return true;
+    }
+    const held = bodies.held.get(key);
+    if (held?.html !== html || held.version !== version) bodies.held.set(key, { html, version });
+    bodies.gone.delete(key);
+    return true;
+  }
+
   /** Tells what listens to each post in `keys` that what the window has of it changed. */
   #tell(bodies: ViewBodies, keys: Iterable<string>): void {
     for (const key of keys) {
@@ -284,4 +327,29 @@ export class BodyStore {
       }
     }
   }
+}
+
+/** The first of `posts`, each with its version, that one ask may name. */
+function firstOf(posts: ReadonlyMap<string, string>): Map<string, string> {
+  const first = new Map<string, string>();
+  for (const [key, version] of posts) {
+    const taken = first.size - (first.has('#description') ? 1 : 0);
+    if (key === '#description' || taken < POSTS_AN_ASK) first.set(key, version);
+  }
+  return first;
+}
+
+/** What asks for `posts`, each with its version, on view `view`. */
+function askedOf(view: string, posts: ReadonlyMap<string, string>): AskedPosts {
+  return {
+    id: view,
+    posts: [...posts].flatMap(([id, markdown]) =>
+      id === '#description' ? [] : [{ id, markdown }],
+    ),
+    description: posts.get('#description') ?? null,
+  };
+}
+
+function why(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

@@ -27,6 +27,7 @@ import type { Code } from '@lo/markdown';
 import { Collapse } from '../Collapse.tsx';
 import { heldRegistry } from '../commands/control.ts';
 import { NO_TARGET } from '../commands/targets.ts';
+import type { CopySaid } from '../CopyButton.tsx';
 import { HintButton } from '../HintButton.tsx';
 import { Icon } from '../Icon.tsx';
 import {
@@ -136,11 +137,13 @@ export interface OverviewDocumentProps {
   /** Where its images and videos load from, as `Markdown` takes them: without these, each is a link. */
   images?: MarkdownProps['images'];
   videos?: MarkdownProps['videos'];
+  /** How big its images are, for those whose text doesn't say. */
+  sizes?: MarkdownProps['sizes'];
   /**
-   * A link was followed, from `from`. A section or a term has already been brought into view,
-   * and a web target is always an `https://` page, for main to open.
+   * A link was followed, from `from`. A section or a term has already been brought into view, and
+   * a page is one for main to open, or an address to copy, as `Markdown` hands it.
    */
-  onFollow?: ((target: OverviewTarget, from: Element) => void) | undefined;
+  onFollow?: ((target: OverviewTarget, from: Element) => void | Promise<CopySaid>) | undefined;
   /**
    * What each focused block's chip offers, given the block and its number: by default, what its
    * kind can do, on whatever has focus. It's asked again whenever it's a new function, so one that
@@ -196,6 +199,7 @@ export function OverviewDocument({
   views,
   images,
   videos,
+  sizes,
   onFollow,
   hints = blockHints,
   container,
@@ -283,7 +287,7 @@ export function OverviewDocument({
         setTarget(to.key);
         reveal(root.current, glossary.termId(to.key));
       }
-      handler.current?.(to, from);
+      return handler.current?.(to, from);
     },
     [anchors, glossary, sections, places, goInto],
   );
@@ -301,8 +305,8 @@ export function OverviewDocument({
   const extension = useMemo(() => overviewExtension(views), [views]);
   const served = useServed(tree.blocks, images, videos);
   const rendering = useMemo<Rendering<Overview>>(
-    () => ({ anchors, follow, extension, interactive: true, ...served }),
-    [anchors, follow, extension, served],
+    () => ({ anchors, follow, extension, interactive: true, ...served, sizes }),
+    [anchors, follow, extension, served, sizes],
   );
   const terms = useMemo<GlossaryState>(
     () => ({ glossary, container: cards, terms: shownTerms }),

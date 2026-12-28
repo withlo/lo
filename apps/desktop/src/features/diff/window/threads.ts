@@ -10,6 +10,7 @@ import type {
   CommentLines,
   RenderPopover,
   RenderThread,
+  Strayed,
   ThreadsMode,
   ThreadView,
 } from '@lo/ui/code';
@@ -90,6 +91,22 @@ export interface Threader {
    * them: nothing while that isn't known yet (the code view's `commentLines`).
    */
   commentLines?(tab: string, file: string): CommentLines | undefined;
+  /** Whether `]t` stops at thread `thread` of tab `tab`'s diff: at every one unless it says. */
+  stopsAt?(tab: string, thread: string): boolean;
+  /** `]t` took tab `tab`'s cursor to thread `thread`, or it left the one it was on. */
+  landed?(tab: string, thread: string | undefined): void;
+  /**
+   * The reader went somewhere in tab `tab`'s diff by another way than `]t`, `by` moving the cursor
+   * there or by a jump. `]t` goes on from the cursor then.
+   */
+  strayed?(tab: string, by: Strayed): void;
+  /** The thread `]t` goes on from in tab `tab`'s diff as it's drawn anew, unless they've strayed. */
+  lastStop?(tab: string): string | undefined;
+  /**
+   * `]t`, going `forward`, or `[t` found no more threads to stop at in tab `tab`'s diff. `out` is how
+   * many it has in files that show none of their lines, which it couldn't get to.
+   */
+  spent?(tab: string, forward: boolean, out: number): void;
 }
 
 /**

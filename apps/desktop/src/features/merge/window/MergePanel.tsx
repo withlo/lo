@@ -89,6 +89,7 @@ import {
   oldWhy,
   pressLit,
   seeNewer,
+  submitThere,
   takeBack,
   type Newer,
 } from './merging.ts';
@@ -388,13 +389,14 @@ function Ended({ tab, job, titled = false }: { tab: PullTab; job: JobView; title
     const ours = refusal.kind === 'headMoved' || refusal.details !== undefined;
     // GitHub's words, where they were the reason, go behind Details.
     const raw = newer && !ours && refusal.text !== '' ? refusal.text : undefined;
+    const there = submitThere(job);
     return (
       <Problem
         layout="inline"
         title={title}
         reason={reason || undefined}
         details={detailsOf(refusal) ?? raw}
-        action={newer && showNewer(tab.id, newer)}
+        action={newer ? showNewer(tab.id, newer) : there}
       />
     );
   }
@@ -1081,6 +1083,8 @@ export function MergePanel({
               busy: lit.now.kind === 'busy',
               working: lit.now.kind === 'busy' ? lit.now.working : undefined,
               keeps: true,
+              // What it sends, drawn anew as Lo reads more.
+              asks: lit.press && JSON.stringify(lit.press),
               looks: lit.does === 'check' || lit.does === 'tryAgain',
               tone: lit.does === 'override' ? 'danger' : 'primary',
               widest,

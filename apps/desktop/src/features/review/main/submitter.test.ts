@@ -1,5 +1,6 @@
 import {
   GithubError,
+  MERGE_FACTS,
   PENDING_REVIEW,
   PullRef,
   REVIEW_THREADS,
@@ -18,17 +19,18 @@ import { migrate } from '../../../main/migrations.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { DraftsService, ReviewsService, SummaryDraft } from '../../comments/service.ts';
 import { writtenIn, type PullTabInfo } from '../../tab/service.ts';
-import { refusedAtOnce, type ShownComments, type Submission } from '../contract.ts';
+import { CATCHES_UP, refusedAtOnce, type ShownComments, type Submission } from '../contract.ts';
+import type { Approving } from '../service.ts';
 import { PressedStore } from './pressed.ts';
 import {
+  type Press,
   type ReviewNode,
   type ReviewsRead,
-  SHOWN_IN,
   submittedAmong,
   Submitter,
   type SubmitPoller,
   type SubmitterOptions,
-  unshown,
+  unseen,
 } from './submitter.ts';
 
 // The feature's migrations, named by their paths in the app, as main finds them.
@@ -102,6 +104,12 @@ interface Setup {
   turn?: 'held' | 'never';
   /** The comments your pending review holds as it's submitted, or why they can't be read. */
   holds?: string[] | Error;
+  /** Those of them Lo's threads show: every one, unless it says. */
+  listed?: string[];
+  /** How many more the review holds, which GitHub leaves out of its comments. */
+  short?: number;
+  /** How many threads and comments GitHub left out of Lo's threads. */
+  missing?: number;
   /** The comments Lo has added to it since it started. */
   added?: string[];
   /** The summaries kept on this computer, as the database keeps them through a restart. */
@@ -114,6 +122,23 @@ interface Setup {
   yours?: () => string | undefined;
   /** Whether a view may write the summary, as main's drafts say. */
   writes?: (view: string) => boolean;
+  /** The windows open: the one its reviews are pressed in, unless it says. */
+  windows?: ReadonlySet<number>;
+  /** The view on screen: its own, unless it says. */
+  front?: string | undefined;
+  /** How long GitHub takes, in milliseconds, to say which comments your pending review holds. */
+  reading?: number;
+  /** How long a review waits its turn in the account's queue, and GitHub then takes to answer it. */
+  waits?: number;
+  takes?: number;
+}
+
+/** The window reviews are pressed in here. */
+const WINDOW = 1;
+
+/** Settles once `ms` have passed: at once for none. */
+function past(ms: number): Promise<void> {
+  return ms === 0 ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** The merge's facts as read `after` some milliseconds from now, with `state` your review of `on`. */
@@ -141,12 +166,14 @@ class Pressed extends Submitter {
     this.#all = all;
   }
 
-  override submit(...[id, on, event, body, shown, going]: PressedReview) {
-    return super.submit(id, on, event, body, shown ?? this.#all, going);
+  override submit(...[id, on, event, body, how]: PressedReview) {
+    const press = { window: WINDOW, at: Date.now(), shown: this.#all, known: true };
+    return super.submit(id, on, event, body, { ...press, ...how });
   }
 
-  override approve(id: string, head: string, shown?: ShownComments, going?: () => void) {
-    return super.approve(id, head, shown ?? this.#all, going);
+  override approve(id: string, head: string, how: Partial<Approving> = {}) {
+    const press = { at: Date.now(), shown: this.#all, going: () => undefined };
+    return super.approve(id, head, { ...press, ...how });
   }
 }
 
@@ -155,8 +182,8 @@ function tooLate(): never {
   throw new GithubError({ kind: 'notSent', message: 'Too late.' });
 }
 
-type Press = Parameters<Submitter['submit']>;
-type PressedReview = [Press[0], Press[1], Press[2], Press[3], ShownComments?, Press[5]?];
+type Submits = Parameters<Submitter['submit']>;
+type PressedReview = [Submits[0], Submits[1], Submits[2], Submits[3], Partial<Press>?];
 
 function setup({
   author = 'mira-chen',
@@ -166,12 +193,20 @@ function setup({
   view = info(),
   turn,
   holds = holding((pending.kind === 'read' && pending.review?.comments.totalCount) || 0),
+  short = 0,
+  listed = holds instanceof Error ? [] : holds,
+  missing = 0,
   added = [],
   kept = new Map(),
   pressed = pressedStore(),
   latest = HEAD,
   yours = () => undefined,
   writes = () => true,
+  windows = new Set([WINDOW]),
+  front = view.id,
+  reading = 0,
+  waits = 0,
+  takes = 0,
 }: Setup = {}) {
   const sent: ReviewWrite[] = [];
   const published: Submission[] = [];
@@ -187,17 +222,22 @@ function setup({
   const details = { closed: false };
   /** The reads made due again. */
   const due: string[] = [];
+  /** How often the windows were told that a review didn't go. */
+  const told = { times: 0 };
   /** GitHub, asked for the pull request read alone, for a write, or for a review's comments. */
   const client = {
     get: () => Promise.resolve({ id: 'PR_94', head: latest, author }),
-    graphql(_document: unknown, { id }: { id: string }) {
-      if (holds instanceof Error) return Promise.reject(holds);
+    async graphqlWithErrors(_document: unknown, { id }: { id: string }) {
+      await past(reading);
+      if (holds instanceof Error) throw holds;
       if (pending.kind !== 'read' || id !== pending.review?.id) throw new Error(`Not read: ${id}`);
       const pageInfo = { hasNextPage: false, endCursor: null };
-      const nodes = holds.map((each) => ({ id: each }));
-      return Promise.resolve({
-        node: { comments: { totalCount: holds.length, pageInfo, nodes } },
-      });
+      const nodes = [
+        ...holds.map((each) => ({ id: each })),
+        ...Array.from({ length: short }, () => null),
+      ];
+      const node = { comments: { totalCount: nodes.length, pageInfo, nodes } };
+      return { data: { node }, errors: [] };
     },
   };
   const fake = {
@@ -205,6 +245,11 @@ function setup({
       details.closed
         ? undefined
         : { details: { id: 'PR_94', headRefOid: latest, author: { login: author } } },
+    cachedRead: (_pull: PullRef, { name }: { name: string }) => {
+      if (name !== REVIEW_THREADS.name) return facts(yours());
+      const nodes = listed.map((each) => ({ id: each, state: 'PENDING' }));
+      return { value: { nodes: [{ comments: { nodes } }], missing }, fetchedAt: 0 };
+    },
     readOnce: (request: (from: typeof client) => Promise<unknown>) => request(client),
     readAfresh: (_pull: PullRef, { name }: { name: string }) => due.push(name),
     pendingReview: (_pull: PullRef, first?: unknown) => {
@@ -212,7 +257,6 @@ function setup({
       return Promise.resolve(undefined);
     },
     writesHeldUntil: () => undefined,
-    cachedRead: () => facts(yours()),
   };
   const reviews: ReviewsService = {
     current: () => ({ threads: undefined, review: undefined }),
@@ -225,11 +269,14 @@ function setup({
         review: pending,
         added: new Set(added),
         async send(each, going) {
+          await past(waits);
           going?.();
           sent.push(each);
+          await past(takes);
           const answer = answers.shift();
-          if (answer === undefined) return Promise.reject(new Error('No answer left.'));
-          return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+          if (answer === undefined) throw new Error('No answer left.');
+          if (answer instanceof Error) throw answer;
+          return answer;
         },
       });
     },
@@ -251,6 +298,9 @@ function setup({
     publish: (each) => published.push(each),
     summaryChanged: (pull, login) => summaries.push(`${login} on ${pull.toString()}`),
     approvalChanged: (pull, login) => approvals.push(`${login} on ${pull.toString()}`),
+    listening: (window) => (window === undefined ? windows.size > 0 : windows.has(window)),
+    refused: () => void (told.times += 1),
+    front: () => front,
     log: () => {},
     settleAfter: 10_000,
     retryAfter: 30_000,
@@ -272,6 +322,7 @@ function setup({
     details,
     asked,
     due,
+    told,
     pressed,
   };
 }
@@ -481,32 +532,50 @@ describe('submitting', () => {
     });
   });
 
-  test('a pending comment the dialog hadn’t shown stops the review, and is read again to be shown', async () => {
+  test('a pending comment the dialog hadn’t listed stops the review, and is read again to be shown', async () => {
     // As Lo last read it your pending review had one comment, and GitHub has four by now.
     const { made, sent, state, summary, due } = setup({
       pending: pendingOn(HEAD, 1),
       holds: holding(4),
     });
     const shown = { count: 1, ids: ['PRRC_1'] };
-    await expect(made.submit('t1', HEAD, 'APPROVE', 'Fine', shown)).resolves.toEqual({
+    await expect(made.submit('t1', HEAD, 'APPROVE', 'Fine', { shown })).resolves.toEqual({
       kind: 'refused',
-      refusal: { kind: 'pendingUnseen', review: { id: 'PRR_1', commit: HEAD, comments: 4 } },
+      refusal: {
+        kind: 'pendingUnseen',
+        review: { id: 'PRR_1', commit: HEAD, comments: 4 },
+        unseen: 3,
+      },
     });
     expect(sent).toEqual([]);
     expect(state()).toBeNull();
     expect(summary()).toMatchObject({ text: 'Fine', sent: null });
     expect(due).toEqual([PENDING_REVIEW.name, REVIEW_THREADS.name]);
     // Approve and ship stops the same way.
-    await expect(made.approve('t1', HEAD, { count: 1, ids: [] })).resolves.toEqual({
+    await expect(made.approve('t1', HEAD, { shown })).resolves.toEqual({
       kind: 'refused',
-      why: 'Your pending review has 4 comments now.',
+      why: 'Your pending review has 3 comments you haven’t seen.',
+    });
+    expect(sent).toEqual([]);
+  });
+
+  test('a pending comment that was counted and not listed stops it too, in the dialog and in approve and ship', async () => {
+    const { made, sent } = setup({ pending: pendingOn(HEAD), listed: ['PRRC_1'] });
+    // As many as GitHub has, however the count came to be that.
+    const shown = { count: 2, ids: ['PRRC_1'] };
+    await expect(made.submit('t1', HEAD, 'APPROVE', 'Fine', { shown })).resolves.toMatchObject({
+      refusal: { kind: 'pendingUnseen', unseen: 1 },
+    });
+    await expect(made.approve('t1', HEAD, { shown })).resolves.toEqual({
+      kind: 'refused',
+      why: 'Your pending review has 1 comment you haven’t seen.',
     });
     expect(sent).toEqual([]);
   });
 
   test('pending comments written here since the dialog was read go with the review, and fewer than it showed do', async () => {
     const accepts: Setup = { pending: pendingOn(HEAD, 1), answers: [{ review: 'PRR_1' }] };
-    const none = { count: 0, ids: [] };
+    const none = { shown: { count: 0, ids: [] } };
     const wrote = setup({ ...accepts, holds: holding(3), added: holding(3) });
     await wrote.made.submit('t1', HEAD, 'APPROVE', 'Fine', none);
     expect(wrote.sent).toHaveLength(1);
@@ -516,8 +585,58 @@ describe('submitting', () => {
       refusal: { kind: 'pendingUnseen' },
     });
     const fewer = setup({ ...accepts, holds: ['PRRC_2'] });
-    await fewer.made.submit('t1', HEAD, 'APPROVE', '', { count: 3, ids: holding(3) });
+    await fewer.made.submit('t1', HEAD, 'APPROVE', '', { shown: { count: 3, ids: holding(3) } });
     expect(fewer.sent).toHaveLength(1);
+  });
+
+  test('one GitHub leaves out of what it gives Lo stops it too, to be submitted there, however often it’s pressed', async () => {
+    const why = 'Couldn’t read every comment in your pending review.';
+    // Out of the threads: the review has two, the dialog lists the one, and counts both.
+    const threads = setup({ pending: pendingOn(HEAD), listed: ['PRRC_1'], missing: 1 });
+    const shown = { count: 2, ids: ['PRRC_1'] };
+    const refusal = {
+      kind: 'pendingUnread',
+      review: { id: 'PRR_1', commit: HEAD, comments: 2 },
+    };
+    for (const count of [1, 2]) {
+      await expect(
+        threads.made.submit('t1', HEAD, 'APPROVE', 'Fine', { shown: { ...shown, count } }),
+      ).resolves.toEqual({ kind: 'refused', refusal });
+    }
+    await expect(threads.made.approve('t1', HEAD, { shown })).resolves.toEqual({
+      kind: 'refused',
+      why,
+      onGithub: true,
+    });
+    // Out of the review's own list, though all it gives were shown.
+    const own = setup({ pending: pendingOn(HEAD), holds: ['PRRC_1'], short: 1 });
+    await expect(own.made.submit('t1', HEAD, 'APPROVE', 'Fine', { shown })).resolves.toEqual({
+      kind: 'refused',
+      refusal,
+    });
+    const approved = own.made.approve('t1', HEAD, { shown });
+    await expect(approved).resolves.toMatchObject({ why, onGithub: true });
+    // Read again each time, so once GitHub gives them all, the dialog lists them, and it goes.
+    expect(own.due).toEqual([
+      PENDING_REVIEW.name,
+      REVIEW_THREADS.name,
+      PENDING_REVIEW.name,
+      REVIEW_THREADS.name,
+    ]);
+    expect([...threads.sent, ...own.sent]).toEqual([]);
+  });
+
+  test('threads GitHub leaves out stop nothing where the reader saw every comment, and one Lo can show is only unseen', async () => {
+    const accepts: Setup = { pending: pendingOn(HEAD), missing: 1, answers: [{ review: 'PRR_1' }] };
+    const seen = setup(accepts);
+    await seen.made.submit('t1', HEAD, 'APPROVE', 'Fine');
+    expect(seen.sent).toHaveLength(1);
+    // Lo's threads have the second by now, and the dialog comes back with it.
+    const { made } = setup(accepts);
+    const shown = { count: 1, ids: ['PRRC_1'] };
+    await expect(made.submit('t1', HEAD, 'APPROVE', 'Fine', { shown })).resolves.toMatchObject({
+      refusal: { kind: 'pendingUnseen', unseen: 1 },
+    });
   });
 
   test('a pending review whose comments can’t be read isn’t submitted', async () => {
@@ -527,6 +646,39 @@ describe('submitting', () => {
       refusal: { kind: 'pendingUnknown' },
     });
     expect(sent).toEqual([]);
+  });
+
+  test('a summary kept that the dialog hadn’t got yet stops the review, and stays, with what was typed after it', async () => {
+    const early = { known: false };
+    const refused = { kind: 'refused', refusal: { kind: 'summaryUnseen' } };
+    // Typed before the dialog heard, some of it is saved over what's kept by the press, or none is.
+    for (const saved of [undefined, 'Fi']) {
+      const kept = new Map<string, SummaryDraft>();
+      setup({ kept }).made.draft('t1', 'rozed-bot', 'Kept from before.');
+      const { made, sent, summary } = setup({ kept });
+      const hears = made.dialog('t1');
+      if (saved !== undefined) made.draft('t1', 'rozed-bot', saved);
+      const outcome = await made.submit('t1', HEAD, 'APPROVE', 'Fine', early);
+      expect(outcome).toEqual(refused);
+      expect(sent).toEqual([]);
+      expect(summary()?.text).toBe('Kept from before.\n\nFine');
+      expect((await hears).summary?.text).toBe('Kept from before.');
+      // Pressed again before the dialog heard.
+      await expect(made.submit('t1', HEAD, 'APPROVE', 'Fine', early)).resolves.toEqual(refused);
+      expect(summary()?.text).toBe('Kept from before.\n\nFine');
+    }
+  });
+
+  test('a summary the view saved itself before it heard which was kept goes, as one does where none was', async () => {
+    const typed = setup({ answers: [{ review: 'PRR_2' }] });
+    void typed.made.dialog('t1');
+    typed.made.draft('t1', 'rozed-bot', 'LG');
+    typed.made.draft('t1', 'rozed-bot', 'LGTM');
+    const none = setup({ answers: [{ review: 'PRR_2' }] });
+    for (const { made, sent } of [typed, none]) {
+      await made.submit('t1', HEAD, 'APPROVE', 'LGTM', { known: false });
+      expect(sent).toMatchObject([{ variables: { event: 'APPROVE', body: 'LGTM' } }]);
+    }
   });
 
   test('GitHub’s refusals are in the core’s words, a pause with its time, and the summary stays', async () => {
@@ -631,7 +783,7 @@ describe('a lost answer', () => {
     });
     await made.submit('t1', HEAD, 'COMMENT', 'Reads well.');
     // Until GitHub would show it, a read that doesn't says nothing of it.
-    await vi.advanceTimersByTimeAsync(SHOWN_IN - 1);
+    await vi.advanceTimersByTimeAsync(CATCHES_UP - 1);
     expect(state()).toBe('checking');
     expect(readAt).toHaveLength(2);
     await vi.advanceTimersByTimeAsync(1);
@@ -702,7 +854,7 @@ describe('a lost answer', () => {
     expect(sent).toHaveLength(1);
     // Not found once GitHub would show it, it wasn't submitted: now it can go again.
     expect(state()).toBe('checking');
-    await vi.advanceTimersByTimeAsync(SHOWN_IN - 10_000);
+    await vi.advanceTimersByTimeAsync(CATCHES_UP - 10_000);
     expect(state()).toBe('notSubmitted');
     expect(readAt).toHaveLength(4);
     // A look asked for while nothing is unknown does nothing, and says so.
@@ -761,6 +913,74 @@ describe('a lost answer', () => {
   });
 });
 
+describe('a review 30 seconds after its press', () => {
+  const hour = 3_600_000;
+  const slow: readonly (readonly [where: string, given: Setup, asleep?: number])[] = [
+    ['the computer slept between the press and its turn', { turn: 'held' }, hour],
+    ['your pending review took as long to read', { pending: pendingOn(HEAD), reading: 30_000 }],
+    ['a comment went ahead of it', { waits: 30_000 }],
+  ];
+
+  test.for(slow)('never goes, and says why, where %s', async ([, given, asleep = 0]) => {
+    vi.useFakeTimers();
+    const { made, sent, state, summary } = setup({ ...given, answers: [{ review: 'PRR_1' }] });
+    const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    vi.setSystemTime(Date.now() + asleep);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await expect(went).resolves.toEqual({ kind: 'refused', refusal: { kind: 'late' } });
+    expect(sent).toEqual([]);
+    expect(state()).toBeNull();
+    expect(summary()).toMatchObject({ text: 'Ship it.', sent: null });
+  });
+
+  test('counts from the press, whenever main has it', async () => {
+    const { made, sent } = setup({ answers: [{ review: 'PRR_1' }] });
+    const at = Date.now() - 30_000;
+    await expect(made.submit('t1', HEAD, 'APPROVE', '', { at })).resolves.toMatchObject({
+      refusal: { kind: 'late' },
+    });
+    expect(sent).toEqual([]);
+  });
+
+  test('has gone, where it left before, however long GitHub takes to answer', async () => {
+    vi.useFakeTimers();
+    for (const [answer, kind] of [
+      [{ review: 'PRR_1' }, 'submitted'],
+      [lost(), 'lost'],
+    ] as const) {
+      const { made, sent } = setup({ waits: 29_000, takes: 11_000, answers: [answer] });
+      const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+      await vi.advanceTimersByTimeAsync(40_000);
+      await expect(went).resolves.toMatchObject({ kind });
+      expect(sent).toHaveLength(1);
+      made.stop();
+    }
+  });
+});
+
+test('a verdict GitHub took has the merge status read again once that’s sure to count it, and a comment doesn’t', async () => {
+  vi.useFakeTimers();
+  for (const [event, read] of [
+    ['APPROVE', [MERGE_FACTS.name]],
+    ['COMMENT', []],
+  ] as const) {
+    const { made, due } = setup({ answers: [{ review: 'PRR_1' }] });
+    await made.submit('t1', HEAD, event, 'Fine.');
+    await vi.advanceTimersByTimeAsync(CATCHES_UP);
+    expect(due).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(due).toEqual(read);
+  }
+});
+
+/** An approval of #94 that GitHub refused with no window open, with view `front` on screen since. */
+async function refusedUnheard(front?: string): Promise<ReturnType<typeof setup>> {
+  const answers: Answer[] = [{ refusal: 'other', message: 'Repository was archived' }];
+  const given = setup({ windows: new Set(), front, answers });
+  await given.made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+  return given;
+}
+
 describe('a review pressed as Lo quits', () => {
   test('still goes, and leaves nothing for a Lo started again', async () => {
     const { made, sent, summary, pressed } = setup({
@@ -815,6 +1035,7 @@ describe('a review pressed as Lo quits', () => {
     const elsewhere = setup({ pressed, view: info({ number: 7 }) });
     elsewhere.made.resume();
     expect(elsewhere.state()).toBeNull();
+    expect(pressed.list()).toHaveLength(1);
     const again = setup({ pressed });
     again.made.resume();
     expect(again.published.at(-1)).toMatchObject({
@@ -822,6 +1043,7 @@ describe('a review pressed as Lo quits', () => {
       review: { event: 'APPROVE', on: HEAD },
       refusal: { kind: 'quit' },
     });
+    await again.made.dialog('t1');
     expect(pressed.list()).toEqual([]);
   });
 
@@ -844,6 +1066,101 @@ describe('a review pressed as Lo quits', () => {
       refusal,
     });
     expect(again.summary()).toMatchObject({ text: 'Fix it.', sent: null });
+  });
+
+  test('that GitHub refused with no window open is said by the next one, or by a Lo started again', async () => {
+    const refusal = { kind: 'github', message: 'GitHub refused it: Repository was archived.' };
+    const windows = new Set<number>();
+    const { made, pressed } = setup({
+      windows,
+      answers: [{ refusal: 'other', message: 'Repository was archived' }],
+    });
+    await made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    const stands = { review: { event: 'APPROVE', on: HEAD }, refusal };
+    expect(pressed.list()).toMatchObject([{ event: 'APPROVE', refusal }]);
+    // Followed again with no window to hear it, it's kept.
+    made.follow('t1');
+    expect(pressed.list()).toHaveLength(1);
+    windows.add(2);
+    await expect(made.dialog('t1')).resolves.toMatchObject({
+      submitting: 'notSubmitted',
+      ...stands,
+    });
+    expect(pressed.list()).toEqual([]);
+  });
+
+  test('whose window closed on its way shows as on its way in the next, which hears that it didn’t go', async () => {
+    const windows = new Set([WINDOW]);
+    const { made, published, told, pressed } = setup({
+      windows,
+      turn: 'held',
+      answers: [{ refusal: 'other', message: 'Repository was archived' }],
+    });
+    const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    windows.delete(WINDOW);
+    windows.add(2);
+    const pressing = { event: 'APPROVE', on: HEAD };
+    await expect(made.dialog('t1')).resolves.toMatchObject({
+      submitting: 'sending',
+      review: pressing,
+    });
+    await went;
+    const refusal = { kind: 'github', message: 'GitHub refused it: Repository was archived.' };
+    expect(published.at(-1)).toMatchObject({ state: 'notSubmitted', review: pressing, refusal });
+    // Kept until a window has asked, as it's told to.
+    expect(told.times).toBe(1);
+    expect(pressed.list()).toMatchObject([{ event: 'APPROVE', refusal }]);
+  });
+
+  test('whose answer was lost, and that Lo doesn’t find once its window has closed, is kept until it’s said', async () => {
+    vi.useFakeTimers();
+    const kept = new Map<string, SummaryDraft>();
+    const windows = new Set([WINDOW]);
+    const { made, published, pressed } = setup({ kept, windows, answers: [lost()] });
+    await made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    windows.clear();
+    await vi.advanceTimersByTimeAsync(CATCHES_UP);
+    const stands = {
+      state: 'notSubmitted',
+      review: { event: 'APPROVE', on: HEAD },
+      refusal: { kind: 'unanswered' },
+    };
+    expect(published.at(-1)).toMatchObject(stands);
+    expect(pressed.list()).toMatchObject([{ refusal: { kind: 'unanswered' } }]);
+    made.stop();
+    const again = setup({ kept, pressed });
+    again.made.resume();
+    expect(again.published.at(-1)).toMatchObject(stands);
+  });
+
+  test('that didn’t go is said once by the next window to ask, or by the header on screen', async () => {
+    const { made } = await refusedUnheard('t7');
+    expect(made.unsaid()).toEqual({
+      pull: { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 },
+      as: 'rozed-bot',
+      review: { event: 'APPROVE', on: HEAD },
+      refusal: { kind: 'github', message: 'GitHub refused it: Repository was archived.' },
+    });
+    expect(made.unsaid()).toBeNull();
+    // Its header says it all the same, once it's shown.
+    await expect(made.dialog('t1')).resolves.toMatchObject({ submitting: 'notSubmitted' });
+    const shown = await refusedUnheard();
+    expect(shown.made.unsaid()).toBeNull();
+    expect(shown.pressed.list()).toEqual([]);
+  });
+
+  test('is handed out alone, and those after it are kept until they’re asked for', async () => {
+    const { made, pressed } = await refusedUnheard('t7');
+    for (const number of [95, 96]) {
+      const pull = new PullRef('rozed-dev', 'e2e', number);
+      pressed.keep('rozed-bot', pull, { event: 'APPROVE', on: HEAD, pending: undefined });
+      pressed.refused('rozed-bot', pull, { kind: 'late' });
+    }
+    const said = [made.unsaid()];
+    expect(pressed.list()).toHaveLength(2);
+    said.push(made.unsaid(), made.unsaid());
+    expect(new Set(said.map((each) => each?.pull.number))).toEqual(new Set([94, 95, 96]));
+    expect(made.unsaid()).toBeNull();
   });
 
   test('is forgotten with its account', async () => {
@@ -873,16 +1190,18 @@ test('a review is found by its pending review, or else by when it was submitted,
   ).toEqual({ event: null, on: HEAD });
 });
 
-test('a comment counted on screen but not listed yet stands for one of those held', () => {
+test('a comment is unseen unless it was listed or written here, whatever was counted', () => {
   const written = new Set(['PRRC_4']);
   const of = (held: string[], count: number, ids: string[] = []) =>
-    unshown(held, { count, ids }, written);
-  expect(of(holding(3), 3)).toBe(0);
-  expect(of(holding(3), 2, ['PRRC_1'])).toBe(1);
+    unseen(held, { count, ids }, written);
+  expect(of(holding(3), 3, holding(3))).toBe(0);
+  expect(of(holding(3), 3)).toBe(3);
+  expect(of(holding(2), 3, ['PRRC_1'])).toBe(1);
   expect(of(['PRRC_9'], 1, ['PRRC_1'])).toBe(1);
-  // One written here since may be among those counted.
-  expect(of(['PRRC_1', 'PRRC_4', 'PRRC_9'], 2, ['PRRC_1'])).toBe(1);
   expect(of(['PRRC_1', 'PRRC_4'], 1, ['PRRC_1'])).toBe(0);
+  expect(of(['PRRC_1', 'PRRC_4', 'PRRC_9'], 3, ['PRRC_1'])).toBe(1);
+  // More than were counted, though each is listed by now.
+  expect(of(holding(3), 2, holding(3))).toBe(1);
 });
 
 test('a closed tab’s summary never replaces one written since', () => {
@@ -971,7 +1290,7 @@ describe('approving, as approve and ship does', () => {
 
   test('one told right before it goes that it may not approves nothing, and says why', async () => {
     const { made, sent } = setup({ answers: [{ review: 'PRR_3' }] });
-    await expect(made.approve('t1', HEAD, undefined, tooLate)).resolves.toEqual({
+    await expect(made.approve('t1', HEAD, { going: tooLate })).resolves.toEqual({
       kind: 'refused',
       why: 'Too late.',
     });
@@ -1039,7 +1358,7 @@ describe('approving, as approve and ship does', () => {
     expect(missing.readAt).toHaveLength(1);
     await expect(missing.made.approve('t1', HEAD)).resolves.toMatchObject({ kind: 'refused' });
     expect(missing.sent).toHaveLength(1);
-    await vi.advanceTimersByTimeAsync(SHOWN_IN - 10_000);
+    await vi.advanceTimersByTimeAsync(CATCHES_UP - 10_000);
     await expect(notFound).resolves.toMatchObject({ kind: 'refused' });
     await expect(missing.made.approve('t1', HEAD)).resolves.toEqual({ kind: 'approved' });
     const quitting = setup({ answers: [lost()] });
@@ -1047,6 +1366,50 @@ describe('approving, as approve and ship does', () => {
     await vi.advanceTimersByTimeAsync(0);
     quitting.made.stop();
     await expect(unknown).resolves.toMatchObject({ kind: 'unknown' });
+  });
+
+  test('one that didn’t go is for who asked to say, and nothing else says it, with no window open either', async () => {
+    vi.useFakeTimers();
+    const refusal = { refusal: 'other', message: 'Repository was archived' } as const;
+    // GitHub refused it, it was too late as it went, or no read ever shows it.
+    const cases: [Setup, Partial<Approving>, string][] = [
+      [{ answers: [refusal] }, {}, 'GitHub refused it: Repository was archived.'],
+      [{}, { going: tooLate }, 'Too late.'],
+      [{ answers: [lost()] }, {}, 'GitHub didn’t respond.'],
+    ];
+    for (const [given, how, why] of cases) {
+      const { made, published, pressed, told } = setup({ ...given, windows: new Set() });
+      const went = made.approve('t1', HEAD, how);
+      await vi.advanceTimersByTimeAsync(CATCHES_UP);
+      await expect(went).resolves.toEqual({ kind: 'refused', why });
+      expect(published.at(-1)).toMatchObject({ state: null, review: null });
+      expect(published.filter((each) => each.refusal !== null)).toEqual([]);
+      expect([pressed.list(), told.times]).toEqual([[], 0]);
+    }
+  });
+
+  test('one Lo quit before is for who asked to say, and one that may have gone is looked for', async () => {
+    vi.useFakeTimers();
+    const waiting = setup({ turn: 'never' });
+    void waiting.made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(0);
+    waiting.made.stop();
+    expect(waiting.pressed.list()).toEqual([]);
+
+    const kept = new Map<string, SummaryDraft>();
+    const gone = setup({ kept, answers: [lost()] });
+    void gone.made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(0);
+    gone.made.stop();
+    const again = setup({ kept, pressed: gone.pressed });
+    again.made.resume();
+    expect(again.made.unsure('rozed-bot', PULL)).toBe(true);
+    await vi.advanceTimersByTimeAsync(CATCHES_UP);
+    expect(again.published.at(-1)).toMatchObject({
+      state: 'notSubmitted',
+      review: { event: 'APPROVE', on: HEAD },
+      refusal: { kind: 'unanswered' },
+    });
   });
 
   test('one Lo can’t tell is looked for again once asked, and heard then', async () => {
@@ -1065,6 +1428,24 @@ describe('approving, as approve and ship does', () => {
     await vi.advanceTimersByTimeAsync(0);
     await expect(settled).resolves.toEqual({ kind: 'approved' });
     expect(sent).toHaveLength(1);
+  });
+
+  test('one looked for again from the dialog is said there where it isn’t found', async () => {
+    vi.useFakeTimers();
+    const refused = new GithubError({ kind: 'notFound', message: 'gone' });
+    const { made, published, state } = setup({
+      answers: [lost()],
+      reads: [refused, { reviews: [], ahead: 0 }],
+    });
+    void made.approve('t1', HEAD);
+    await vi.advanceTimersByTimeAsync(CATCHES_UP);
+    expect(state()).toBe('unknown');
+    expect(made.check('t1')).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(published.at(-1)).toMatchObject({
+      state: 'notSubmitted',
+      refusal: { kind: 'unanswered' },
+    });
   });
 });
 
@@ -1090,7 +1471,7 @@ describe('an approval GitHub took', () => {
     for (const [said, wait] of [
       [undefined, 1_000],
       ['APPROVED', 1_000],
-      ['APPROVED', SHOWN_IN],
+      ['APPROVED', CATCHES_UP],
       [undefined, 1_000],
     ] as const) {
       yours = said;
@@ -1123,7 +1504,7 @@ describe('an approval GitHub took', () => {
     });
     const given = (after: number) => made.given('rozed-bot', PULL, facts(undefined, { after }));
     await made.approve('t1', HEAD);
-    expect(given(SHOWN_IN)).toBe(true);
+    expect(given(CATCHES_UP)).toBe(true);
     await vi.advanceTimersByTimeAsync(0);
     expect([approvals.length, readAt.length]).toEqual([1, 0]);
     for (const [at, reads] of [
@@ -1131,14 +1512,14 @@ describe('an approval GitHub took', () => {
       [1, 1],
       [2, 2],
     ] as const) {
-      expect(given(SHOWN_IN + at)).toBe(true);
+      expect(given(CATCHES_UP + at)).toBe(true);
       await vi.advanceTimersByTimeAsync(0);
       expect([approvals.length, readAt.length]).toEqual([1, reads]);
     }
-    expect(given(SHOWN_IN + 3)).toBe(true);
+    expect(given(CATCHES_UP + 3)).toBe(true);
     await vi.advanceTimersByTimeAsync(0);
     expect(approvals).toHaveLength(2);
-    expect(given(SHOWN_IN + 4)).toBe(false);
+    expect(given(CATCHES_UP + 4)).toBe(false);
   });
 
   test('before Lo last quit counts from its start, unless a later one took its place', async () => {
@@ -1176,7 +1557,7 @@ describe('an approval GitHub took', () => {
     expect(given(facts(undefined, { on: OLDER }))).toBe(false);
     expect(given(facts(), 'elle-kzn')).toBe(false);
     // Long after, what it shows is newer, and where it shows none, GitHub may not show it yet.
-    const after = SHOWN_IN + 1_000;
+    const after = CATCHES_UP + 1_000;
     expect(said.map((each) => given(facts(each, { after })))).toEqual([true, false, false]);
   });
 
@@ -1187,7 +1568,7 @@ describe('an approval GitHub took', () => {
     const given = (after: number) =>
       made.given('rozed-bot', PULL, facts('CHANGES_REQUESTED', { after }));
     expect(given(0)).toBe(true);
-    expect(given(SHOWN_IN + 1_000)).toBe(false);
+    expect(given(CATCHES_UP + 1_000)).toBe(false);
   });
 
   test('no longer counts once a review of yours takes its place', async () => {

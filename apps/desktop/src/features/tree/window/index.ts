@@ -117,9 +117,9 @@ export default {
       },
     },
     markViewed: {
-      run: (target, count) => {
+      run: (target, count, asKey) => {
         const tab = pullOnScreen();
-        if (typeof tab !== 'string') markViewed(tab.id, target.file, count);
+        if (typeof tab !== 'string') markViewed(tab.id, target.file, count, asKey);
       },
       enabled: (target) => {
         const tab = pullOnScreen();

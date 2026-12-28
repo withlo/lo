@@ -11,6 +11,12 @@ import { defineService } from '../../main/services.ts';
 /** Whether who else holds a pull request's commits is known ({@link Forest.commits}). */
 export type CommitsKnown = 'read' | 'reading' | 'unread';
 
+/** A pull request, at the commit GitHub says it's at. */
+export interface LayerAt {
+  readonly number: number;
+  readonly head: string;
+}
+
 /** The stacks of a repository's tabs, as an account's poller lists the open pull requests around them. */
 export interface Forest {
   /**
@@ -35,6 +41,11 @@ export interface Forest {
   /** The time between those lists now, in milliseconds. */
   readonly listEvery: number;
   /**
+   * Whether Lo reads them again by itself now: not while the rate limit is very low, when it reads one
+   * only for a merge someone pressed.
+   */
+  readonly listing: boolean;
+  /**
    * Whether the list holds every one around the tabs' pull requests: false over 1,000, when some
    * are left out and a layer above one of them may sit on its branch as a root.
    */
@@ -45,11 +56,13 @@ export interface Forest {
    */
   covers(number: number): boolean;
   /**
-   * Whether Lo knows every open pull request that shares commits with pull request `number`, or with
-   * a layer below it, which its merge takes too: `read`, `reading` while GitHub is still being
-   * asked, or `unread` once it gave no full answer, so there may be one that isn't in the stack.
+   * Whether Lo knows every open pull request that shares commits with `pull`, or with a layer below
+   * it, which its merge takes too: `read`, `reading` while GitHub is still being asked, or `unread`
+   * once it gave no full answer, so there may be one that isn't in the stack. It's `reading` too from
+   * a push to `pull`, or to one of `below`, the layers GitHub says merge with it, until the stacks
+   * have it.
    */
-  commits(number: number): CommitsKnown;
+  commits(pull: LayerAt, below?: readonly LayerAt[]): CommitsKnown;
   /**
    * What `@lo/stacks`' `planConversion` says of making the chain through layer `number` a GitHub
    * stack, given `facts`, which only GitHub knows: its plan, or every reason there's none.

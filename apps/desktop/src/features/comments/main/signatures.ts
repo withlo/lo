@@ -40,6 +40,28 @@ const SIGNED = /(?<=^["']\s*)https:\/\/private-user-images\.githubusercontent\.c
 const SIGNED_IN_SET =
   /(?<=^["']|[\s,])https:\/\/private-user-images\.githubusercontent\.com\/[^\s"'<>,]+/gi;
 
+/** What's written without a space, a quote or a tag in it, as an address is, in words or in a tag. */
+const RUN = /[^\s"'<>]+/g;
+
+/** Where a host GitHub signs addresses on starts, its own or its storage's. */
+const HOST = /\bgithub(?:usercontent)?\.com\b|\bgithub-[\w.-]{1,100}\.amazonaws\.com\b/i;
+
+/** What a signed address has in its query. */
+const SIGNATURE = /[?&;](?:jwt|token|x-amz-signature)=/i;
+
+/**
+ * Whether `html` holds an address GitHub signed, wherever it is and whoever wrote it: one a post's
+ * words say, copied there from a page, is as good as GitHub's own while it lasts.
+ */
+export function holdsSigned(html: string): boolean {
+  // Most hold none, whatever addresses they have.
+  if (!SIGNATURE.test(html)) return false;
+  return (html.match(RUN) ?? []).some((run) => {
+    const host = run.search(HOST);
+    return host >= 0 && SIGNATURE.test(run.slice(host));
+  });
+}
+
 /** Reads a post's HTML again, as GitHub renders it now, or nothing when it's gone. */
 export type ReadAgain = () => Promise<string | undefined>;
 

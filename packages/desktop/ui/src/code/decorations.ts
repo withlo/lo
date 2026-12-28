@@ -16,7 +16,17 @@ import type { ThreadView } from './api.ts';
 import { bubbleOf, type Tones } from './bubbles.ts';
 import type { InlineLines } from './inline.ts';
 import type { Side } from './layout.ts';
-import { type FileLines, type Gap, inGap, type Keep, type Open, shownRuns } from './rows.ts';
+import {
+  type FileLines,
+  FOLD_STEP,
+  type Gap,
+  inGap,
+  type Keep,
+  type LineRange,
+  type Open,
+  openEnds,
+  shownRuns,
+} from './rows.ts';
 import {
   ArrivedWidget,
   type BoxHost,
@@ -187,7 +197,7 @@ export function fileBlocks(
 
   for (const run of shownRuns(diff, keep, open, gaps)) {
     const { first, last } = run[side];
-    const widget = collapsed(index, run.old.first, first, last, inGap(run, gaps), quiet);
+    const widget = collapsed(index, run, diff, inGap(run, gaps), quiet);
     out.push(
       Decoration.replace({ widget, block: true, ...tag }).range(line(first).from, line(last).to),
     );
@@ -238,7 +248,7 @@ export function inlineBlocks(
 
   for (const run of shownRuns(diff, keep, open, gaps)) {
     // An unchanged run's lines are both sides' lines at once.
-    const widget = collapsed(index, run.old.first, run.new.first, run.new.last, inGap(run, gaps));
+    const widget = collapsed(index, run, diff, inGap(run, gaps));
     out.push(
       Decoration.replace({ widget, block: true, ...tag }).range(
         at('new', run.new.first).from,
@@ -307,24 +317,25 @@ function header(
 }
 
 /**
- * Unchanged lines collapsed: `missing` when the view has them only as placeholders; `quiet` on the
- * side that draws the row's ground alone.
+ * Unchanged lines collapsed, `run` of `diff`'s: `missing` when the view has them only as
+ * placeholders; `quiet` on the side that draws the row's ground alone.
  */
 function collapsed(
   file: number,
-  key: number,
-  first: number,
-  last: number,
+  run: { old: LineRange; new: LineRange },
+  diff: FileDiff,
   missing: boolean,
   quiet = false,
 ): CollapsedWidget {
-  const count = last - first + 1;
+  const key = run.old.first;
+  const count = run.old.last - key + 1;
   return new CollapsedWidget(
     `${file}:${key}${missing ? ':missing' : ''}`,
     `${count.toLocaleString('en-US')} unchanged line${count === 1 ? '' : 's'}`,
     `c:${file}:${key}`,
     quiet,
     missing,
+    missing || count <= FOLD_STEP ? undefined : openEnds(run, diff),
   );
 }
 

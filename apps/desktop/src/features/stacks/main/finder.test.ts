@@ -231,7 +231,7 @@ class FakePoller implements FinderPoller {
  */
 function started(
   poller: FakePoller | undefined,
-  now?: () => number,
+  now: () => number = () => 0,
   overviews?: () => boolean,
   offers?: FinderOptions['offers'],
 ) {
@@ -340,6 +340,33 @@ describe('the stacks tabs show', () => {
     poller.set(E2E, { list: { ...part, partial: false, commits: { reading: [], unread: [] } } });
     await settle();
     expect(rows(finder, 't19')).toBe('none');
+  });
+
+  it('stay as they were once they’re old, saying on screen that they’re read again', async () => {
+    const found = await recorded('stacks_e2e', E2E, LAYERS);
+    const poller = new FakePoller();
+    poller.set(E2E, { list: found.list, rules: found.rules });
+    let now = 0;
+    const { finder } = started(poller, () => now);
+    finder.follow([tab(4, { onScreen: true }), tab(6)]);
+    await settle();
+    const before = finder.state('t4')?.stack;
+    const notes = (id: string) => {
+      const stack = finder.state(id)?.stack;
+      return stack?.kind === 'stack' ? stack.notes.map(({ kind }) => kind) : [];
+    };
+    const had = notes('t4');
+    // An hour later, with nothing read since.
+    now = 60 * 60_000;
+    poller.changed();
+    await settle();
+    expect(rows(finder, 't4')).toEqual([2, 3, 4, 6, 5]);
+    expect([notes('t4'), notes('t6')]).toEqual([[...had, 'checking'], had]);
+    // Nothing reads it while GitHub can't be reached.
+    poller.paused = 'offline';
+    poller.changed();
+    await settle();
+    expect(finder.state('t4')?.stack).toEqual(before);
   });
 
   it('stay as they were while who holds the commits of a layer below is read again', async () => {
@@ -453,7 +480,8 @@ describe('the stacks tabs show', () => {
     const poller = new FakePoller();
     poller.set(E2E, { list: found.list, rules: found.rules });
     let on = true;
-    const { finder } = started(poller, undefined, () => on);
+    // Long after the poller read them, so they're due again once they're on.
+    const { finder } = started(poller, Date.now, () => on);
     const marks = () => {
       const stack = finder.state('t4')?.stack;
       return stack?.kind === 'stack' && stack.rows.map((row) => row.overview);
@@ -1087,6 +1115,7 @@ describe("a repository's stacks, for the features that merge", () => {
     expect(forest).toMatchObject({
       listedAt: poller.lists.get(E2E.key)?.fetchedAt,
       listEvery: 240_000,
+      listing: true,
       whole: true,
     });
     expect(forest?.trunks[0]).toBe('main');
@@ -1129,12 +1158,17 @@ describe("a repository's stacks, for the features that merge", () => {
     const { finder } = started(poller);
     finder.follow([tab(4)]);
     await settle();
+    /** A layer, at the head it's listed at. */
+    const at = (number: number) => ({
+      number,
+      head: openPullRequest(found.list, number)?.headRefOid ?? '',
+    });
     // #2 is below #3, that below #4, and #5 and #6 are on #4 and #2.
     const known = (reading: number[], unread: number[], around = [2, 3, 4, 5, 6]) => {
       const list = { ...found.list, around, leftOut: [1], commits: { reading, unread } };
       poller.set(E2E, { list, rules: found.rules });
       const forest = finder.forest(E2E, LOGIN);
-      return [2, 3, 4].map((number) => forest?.commits(number));
+      return [2, 3, 4].map((number) => forest?.commits(at(number)));
     };
     expect(known([], [])).toEqual(['read', 'read', 'read']);
     expect(known([5, 6], [])).toEqual(['read', 'read', 'read']);
@@ -1142,6 +1176,16 @@ describe("a repository's stacks, for the features that merge", () => {
     expect(known([4], [2])).toEqual(['unread', 'unread', 'unread']);
     // Nothing is known of one whose tab just opened.
     expect(known([], [], [4])).toEqual(['reading', 'reading', 'read']);
+
+    // Nor of a push, to it or to a layer GitHub merges with it, until it's listed there.
+    const pushed = 'f'.repeat(40);
+    for (const unread of [[], [4]]) {
+      known([], unread);
+      const forest = finder.forest(E2E, LOGIN);
+      expect(forest?.commits({ number: 4, head: pushed })).toBe('reading');
+      expect(forest?.commits(at(4), [at(2), { number: 3, head: pushed }])).toBe('reading');
+      expect(forest?.commits(at(4), [at(2), at(3)])).toBe(unread.length > 0 ? 'unread' : 'read');
+    }
   });
 
   it("say what converting a layer's chain to a GitHub stack would do, or why it can't, in words", async () => {
@@ -1215,6 +1259,7 @@ describe('what GitHub keeps of a stack', () => {
       publish: (state) => stackSchema.parse(state),
       compareFrom: () => undefined,
       log: () => undefined,
+      now: () => 0,
     });
     const merged = { state: 'merged', stackSize: 2, onScreen: true } as const;
     const ended = () => {

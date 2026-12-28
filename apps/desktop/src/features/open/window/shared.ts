@@ -2,6 +2,7 @@
 // the box does, and the `lo` command, for the welcome screen's box and its row for the command;
 // and opening a web link another view follows.
 
+import type { CopySaid } from '@lo/ui';
 import { createElement, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
@@ -16,7 +17,7 @@ import { isNotPull as notPull } from './words.ts';
 export type { CommandState, Installed } from '../contract.ts';
 export type { OpenedHere as Opened } from './box.ts';
 
-/** Opens the open box, with `text` in it, or else the pull request link on the clipboard, if any. */
+/** Opens the open box, with `text` in it, or empty, listing the pull requests Lo knows. */
 export function openBox(text?: string): void {
   openTheBox(text);
 }
@@ -55,11 +56,12 @@ export function notPullWords(why: NotPull): string {
 }
 
 /**
- * Opens `url`, an `https` link followed in another view, such as a link in an overview: a pull
- * request in its tab, any other page in the browser. Says why in a notice when it opens nothing.
- * The open box is left as it is.
+ * Follows a link to `url` in another view, such as in a comment or an overview: a pull request opens
+ * in its tab, any other page in the browser, with a notice of why when nothing opens. A plain `http`
+ * address `https` can't stand in for (`goingTo`) is copied instead: it resolves with how that went,
+ * for the link to say. The open box is left as it is.
  */
-export function followLink(url: string): Promise<void> {
+export function followLink(url: string): Promise<CopySaid> | undefined {
   return follow(url);
 }
 

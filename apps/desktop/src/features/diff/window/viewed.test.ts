@@ -5,8 +5,9 @@ import type * as RevisionsShared from '../../revisions/window/shared.ts';
 import type { Drawn } from './tabs.ts';
 import { markViewed, marksFrom, nextUnviewed } from './viewed.ts';
 
-// The viewed marks, as `e` reads and toggles them, by path.
+// The viewed marks, as `e` reads and toggles them, by path, and the last one there was for it to give.
 const marks = vi.hoisted(() => new Set<string>());
+const last = vi.hoisted(() => ({ path: undefined as string | undefined }));
 vi.mock('../../revisions/window/shared.ts', async (original) => ({
   ...(await original<typeof RevisionsShared>()),
   toggleViewed: (_tab: string, file: { path: { text: string } }) => {
@@ -15,6 +16,10 @@ vi.mock('../../revisions/window/shared.ts', async (original) => ({
     return { kind: 'marking' };
   },
   passedOver: (_marks: unknown, path: { text: string }) => marks.has(path.text),
+  markedByKey: (_tab: string, path: { text: string }, ends: boolean) => {
+    last.path = ends ? path.text : undefined;
+  },
+  oneTooMany: (_tab: string, { path }: { path: { text: string } }) => last.path === path.text,
 }));
 
 const order = ['d0', 'd1', 'd2', 'd3'];
@@ -58,14 +63,13 @@ describe('what 3e marks', () => {
   });
 });
 
-/** A diff of `ids`, the file at the cursor `at`, and where each mark it heard sends the cursor. */
-function diffOf(ids: readonly string[], at: string) {
+/** A diff of `ids`, and where each mark it heard sends the cursor. */
+function diffOf(ids: readonly string[]) {
   const went: [string, boolean, string | undefined][] = [];
   const entries = ids.map((id) => ({ id, versions: { path: { text: id }, previous: null } }));
   const fake = {
     tab: 't1',
     order: ids,
-    fileAt: () => at,
     loader: { snapshot: () => ({ ready: { entries } }) },
     viewedHere: (id: string, marked: boolean, next: string | undefined) => {
       went.push([id, marked, next]);
@@ -81,12 +85,33 @@ describe('e in the diff', () => {
   it('alone, marks the file or clears its mark; with a count, even 1e, only marks', () => {
     marks.clear();
     marks.add('d1');
-    const { drawn, went } = diffOf(order, 'd1');
+    const { drawn, went } = diffOf(order);
     markViewed(drawn, line, 1);
     expect([...marks].toSorted()).toEqual(['d1', 'd2']);
     expect(went).toEqual([['d2', true, 'd3']]);
     markViewed(drawn, line);
     expect([...marks].toSorted()).toEqual(['d2']);
     expect(went.at(-1)).toEqual(['d1', false, undefined]);
+  });
+
+  it('once too often after the last file does nothing, and a click on its ball clears its mark', () => {
+    marks.clear();
+    last.path = undefined;
+    for (const id of ['d0', 'd2', 'd3']) marks.add(id);
+    const { drawn, went } = diffOf(order);
+    markViewed(drawn, line, undefined, true);
+    expect(went).toEqual([['d1', true, undefined]]);
+    markViewed(drawn, line, undefined, true);
+    expect(marks.size).toBe(order.length);
+    expect(went).toHaveLength(1);
+    markViewed(drawn, line);
+    expect(marks.has('d1')).toBe(false);
+    // Marked by a click, or by a count, it's nobody's run of presses.
+    for (const count of [undefined, 1]) {
+      last.path = undefined;
+      markViewed(drawn, line, count, count !== undefined);
+      markViewed(drawn, line, undefined, true);
+      expect(marks.has('d1')).toBe(false);
+    }
   });
 });

@@ -1,13 +1,13 @@
 // Each view's merge status, in main: what decides whether its pull request can merge, read through
 // the account's poller, which keeps it, once the view has been on screen, and followed as the
 // poller reads it again, as the threads are. The poller reads again only for the pull request on
-// screen, so a view off screen keeps its last status. Each read is mapped with the head on screen
-// (the newer side of what the view compares), the method remembered for the repository, and, where
-// the base branch's rules require the head up to date, whether the local copy's head holds the base
-// branch's tip, which stays unknown until the copy has fetched it, and is asked again later when the
-// copy couldn't tell. A status read before a read that failed, or while the poller can't read, says
-// why it may be out of date. A view that acts as nobody, or shows a run of a stack's layers, reads
-// nothing. Nothing here calls Electron.
+// screen, so a view off screen keeps its last status, and where it sits isn't worked out again.
+// Each read is mapped with the head on screen (the newer side of what the view compares), the
+// method remembered for the repository, and, where the base branch's rules require the head up to
+// date, whether the local copy's head holds the base branch's tip, which stays unknown until the
+// copy has fetched it, and is asked again later when the copy couldn't tell. A status read before a
+// read that failed, or while the poller can't read, says why it may be out of date. A view that
+// acts as nobody, or shows a run of a stack's layers, reads nothing. Nothing here calls Electron.
 
 import {
   type Cached,
@@ -472,7 +472,10 @@ export class MergeReads<P extends MergePoller> {
     if (!cached || !poller) return;
     const facts = cached.value;
     const open = facts.pullRequest.state === 'OPEN';
-    const place = open ? this.#options.placing.known(poller, followed.pull, facts) : undefined;
+    const seen = this.#options.onScreen() === followed.id;
+    const place = open
+      ? this.#options.placing.known(poller, followed.pull, facts, seen)
+      : undefined;
     // A chain's bottom layer that moves onto the root first merges under the root's rules, so whether
     // it can, and why not, are theirs too.
     const rules = typeof place?.onto === 'function' ? place.onto(facts) : facts;

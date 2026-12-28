@@ -10,7 +10,7 @@ import { z } from 'zod';
 
 import { reply } from '../../ipc/contract.ts';
 import { defineJobs } from '../../ipc/jobs.ts';
-import { ATTACHMENT_LIMIT, fileName } from './contract.ts';
+import { ATTACHMENT_LIMIT, fileName, MARKDOWN_LIMIT } from './contract.ts';
 
 /**
  * The most characters of GitHub's rendering a post's tree is made from: as many as `@lo/markdown`
@@ -18,12 +18,6 @@ import { ATTACHMENT_LIMIT, fileName } from './contract.ts';
  * Markdown, as it would past the limit.
  */
 export const HTML_LIMIT = DEFAULT_LIMITS.html;
-
-/**
- * The most characters of a post's Markdown sent: four times GitHub's limit for a body, which counts
- * characters as code points, and more than `@lo/markdown` reads of it.
- */
-export const MARKDOWN_LIMIT = 4 * DEFAULT_LIMITS.length;
 
 /** A repository as GitHub allows its owner and name. */
 const repo = z.strictObject({
@@ -43,6 +37,10 @@ export const renderInput = z.strictObject({
   page: z.string().max(8192),
 });
 export type RenderInput = z.output<typeof renderInput>;
+
+/** What `comments.written` takes: what `render` does of a post with no HTML. */
+export const writtenInput = renderInput.omit({ html: true });
+export type WrittenInput = z.output<typeof writtenInput>;
 
 /** The longest an excerpt of a comment is, in characters, its ellipsis included. */
 export const EXCERPT = 120;
@@ -102,6 +100,8 @@ export type Prepared =
 export const contract = defineJobs('comments', {
   /** A post's text as Lo's tree: from its HTML when given, else from its Markdown. */
   render: { input: renderInput, reply: reply<Rendered>() },
+  /** The text of a comment being written, or sent, as Lo's tree, from its Markdown. */
+  written: { input: writtenInput, reply: reply<Rendered>() },
   /**
    * Each comment's opening as one line of plain text, for a collapsed thread and the threads panel:
    * its words, with none of its Markdown's syntax, in the order of `bodies`.

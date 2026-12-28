@@ -41,7 +41,7 @@ import {
 } from '../src/poll/reads.ts';
 import { readPullSummary, type PullSummary } from '../src/pulls.ts';
 import type { RepoRef } from '../src/refs.ts';
-import type { CommentId, ReviewWrite } from '../src/review-writes.ts';
+import type { CommentId, ReviewWrite, Sent } from '../src/review-writes.ts';
 import type { ReviewThread, ReviewThreadList } from '../src/threads.ts';
 import type { PullRequestTimeline } from '../src/timeline.ts';
 
@@ -928,6 +928,39 @@ test('a step told right before it goes that it may not is read for and never sen
   expect(t.requests()).toEqual(log([0, 'GET /pulls/2']));
 });
 
+test('a review told right before it goes that it may not is never sent, however long it waited', async () => {
+  const t = await Polling.start('review_not_going', []);
+  const under = t.poller.writeChanging(
+    [pr(1)],
+    () => new Promise((resolve) => setTimeout(resolve, 2000)),
+    { changes: [] },
+  );
+  const why = new GithubError({ kind: 'notSent', message: 'Too late.' });
+  const asked: number[] = [];
+  const going = () => {
+    asked.push(t.now());
+    throw why;
+  };
+  const review: ReviewWrite = {
+    kind: 'review',
+    head: FULL_SHA,
+    variables: {
+      pullRequestId: 'PR_1',
+      commitOID: FULL_SHA,
+      event: 'APPROVE',
+      body: undefined,
+      threads: undefined,
+    },
+  };
+  const sent = outcome(t.poller.sendReview(pr(1), review, { going }));
+  await t.finish(under);
+  expect(await t.finish(sent)).toEqual({ ok: false, error: why });
+  // It's asked in its turn, once what went before it is over.
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).toBeGreaterThanOrEqual(2);
+  expect(t.requests()).toEqual([]);
+});
+
 test('a write waiting out a pause is never sent once polling stops', async () => {
   const r = recorded();
   const t = await Polling.start('write_waiting_stopped', [limitedComment(r), ...retargeted(r)]);
@@ -1797,9 +1830,13 @@ test.for<[string, () => ReviewWrite, (like: Interaction) => Interaction]>([
     expect(runs.threads).toBe(2);
 
     t.events();
-    expect(await t.finish(t.poller.sendReview(pr(1), write()))).toMatchObject({
-      comment: 'PRRC_9',
+    // Which comment it made is said before the reads hold it, for whoever draws them.
+    const heard: unknown[] = [];
+    const sent = t.poller.sendReview(pr(1), write(), {
+      made: (posted) => heard.push([posted.comment, comments()]),
     });
+    expect(await t.finish(sent)).toMatchObject({ comment: 'PRRC_9' });
+    expect(heard).toEqual([['PRRC_9', ['PRRC_0']]]);
     expect(comments()).toEqual(['PRRC_0', 'PRRC_9']);
     expect(t.poller.cachedRead(pr(1), PENDING_REVIEW)?.value).toEqual({
       kind: 'read',
@@ -2036,22 +2073,26 @@ test('a thread github put on a newer head reads the threads and your pending rev
     const threads = t.poller.cachedRead(pr(1), REVIEW_THREADS)?.value.nodes ?? [];
     for (const { id } of threads) shown.add(id);
   });
+  /** What was said to be made, before the reads were to hold it. */
+  const heard: unknown[] = [];
+  const made = (by: Sent) => heard.push(by.comment);
 
   // Taken back out and refused: the threads and your pending review are read again once the delete,
   // in the add's turn, is done.
-  let sent = t.poller.sendReview(pr(1), addThread(5));
+  let sent = t.poller.sendReview(pr(1), addThread(5), { made });
   await t.run();
   await t.runUntil(20);
   expect(await t.finish(sent)).toEqual({ refusal: 'headMoved', head: pushed });
   expect([runs.threads, runs.pending]).toEqual([2, 2]);
   // Left on the newer head when it couldn't be taken back: read again, so the UI shows it there.
-  sent = t.poller.sendReview(pr(1), addThread(6));
+  sent = t.poller.sendReview(pr(1), addThread(6), { made });
   await t.run();
   await t.runUntil(30);
   expect(await t.finish(sent)).toMatchObject({ comment: 'PRRC_6', landedOn: { head: pushed } });
   expect([runs.threads, runs.pending]).toEqual([3, 3]);
   // Neither showed where it wasn't meant to go, for a second or less.
   expect([...shown]).toEqual(['PRRT_0']);
+  expect(heard).toEqual([]);
   const writes = t.requests().filter(([, what]) => /^(Add|Delete|Review)/.test(what));
   expect(writes.map(([, what]) => what)).toEqual([
     'AddPullRequestReviewThread',

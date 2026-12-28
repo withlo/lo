@@ -10,6 +10,7 @@ import { createElement } from 'react';
 
 import type { WindowFeature } from '../../../window/features.ts';
 import { defineView } from '../../../window/slots.tsx';
+import { onPendingReview } from '../../comments/window/shared.ts';
 import {
   banners,
   dialogs,
@@ -31,9 +32,10 @@ import {
   leftScreen,
   openDialog,
   pullOnScreen,
+  sayUnsaid,
   summariesIn,
 } from './actions.ts';
-import { comments, main, revisions } from './main.ts';
+import { main, revisions } from './main.ts';
 import { pendingDetail } from './model.ts';
 import { OtherRevisionBanner, otherRevisionSwitch } from './OtherRevision.tsx';
 import { readNonce } from './page.ts';
@@ -95,9 +97,11 @@ export default {
     }),
   ],
   start() {
-    comments().subscribe('review', takeReview);
+    onPendingReview(takeReview);
     revisions().subscribe('comparison', takeRevisions);
     main().subscribe('submitted', heard);
+    main().subscribe('refused', sayUnsaid);
+    sayUnsaid();
     onSwitch({
       async left(view, from) {
         return { drafts: await summariesIn(view, from), pending: 0 };

@@ -26,6 +26,8 @@ import {
 
 export default defineRunner(contract, {
   render: { run: (input) => renderPost(input) },
+  // The reader waits for it as they send, or turn to Preview: a worker's load would be most of that.
+  written: { run: (input) => renderPost({ html: null, ...input }), warm: true },
   excerpts: { run: ({ bodies }) => bodies.map(excerptFrom) },
   // A large video's boxes take a while to read through.
   prepare: { run: (input) => prepareFile(input), limits: { deadline: 30_000 } },

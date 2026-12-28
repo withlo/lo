@@ -3,7 +3,7 @@
 // as main says what changed, and is drawn while it's on screen; a file opens whole from the diff,
 // the tree and the file finder.
 
-import type { FileFold } from '@lo/ui/code';
+import type { FileFold, Fold } from '@lo/ui/code';
 import type { HeaderTarget, LineTarget, NoteTarget, Place, Span, Target } from '@lo/ui/commands';
 import { handlers } from '@lo/ui/commands';
 import { createElement } from 'react';
@@ -71,11 +71,11 @@ function onScreen(): Drawn | string {
 
 /** Runs `act` on the diff on screen. */
 function withDiff<T = undefined>(
-  act: (drawn: Drawn, target: T, count: number | undefined) => unknown,
+  act: (drawn: Drawn, target: T, count: number | undefined, asKey: boolean) => unknown,
 ) {
-  return (target: T, count?: number): void => {
+  return (target: T, count?: number, asKey = false): void => {
     const drawn = onScreen();
-    if (typeof drawn !== 'string') void act(drawn, target, count);
+    if (typeof drawn !== 'string') void act(drawn, target, count, asKey);
   };
 }
 
@@ -236,8 +236,18 @@ async function wholeLink(whole: WholeOn, line: number | undefined): Promise<stri
   return whole.head === undefined ? undefined : fileLink(pull, whole.head, whole.path, line);
 }
 
+/** Whether `zo` and kin have lines to show or hide around the target, or why not. */
+function foldNow(how: 'open' | 'all' | 'close') {
+  return (target: LineTarget): true | string => {
+    const drawn = onScreen();
+    if (typeof drawn === 'string') return drawn;
+    if (drawn.view.canFold(target, how)) return true;
+    return how === 'close' ? 'No unchanged lines to hide here' : 'No hidden lines here';
+  };
+}
+
 /** Opens or closes what a target is on, the reader's own say over how its file shows. */
-function fold(how: 'open' | 'close' | 'file' | 'toggle') {
+function fold(how: Fold) {
   return (drawn: Drawn, target: LineTarget | HeaderTarget): void => {
     drawn.acted(target.kind === 'header' ? target.file : target.at.file);
     drawn.view.fold(target, how);
@@ -373,8 +383,9 @@ export default {
       enabled: drawnNow,
       checked: () => settingNow(whitespace) === 'hide',
     },
-    openRun: { run: withDiff(fold('open')), enabled: drawnNow },
-    closeRun: { run: withDiff(fold('close')), enabled: drawnNow },
+    openRun: { run: withDiff(fold('open')), enabled: foldNow('open') },
+    openAll: { run: withDiff(fold('all')), enabled: foldNow('all') },
+    closeRun: { run: withDiff(fold('close')), enabled: foldNow('close') },
     openFile: { run: withDiff(fold('file')), enabled: drawnNow },
     toggleFile: {
       run: withDiff(fold('toggle')),

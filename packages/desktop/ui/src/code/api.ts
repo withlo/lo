@@ -5,6 +5,7 @@
 import type { FileDiff, WordRange } from '@lo/diff';
 
 import type {
+  Away,
   HeaderTarget,
   KeySource,
   LineTarget,
@@ -18,6 +19,7 @@ import type {
 import type { IconName } from '../icons.ts';
 
 export type {
+  Away,
   FileDiff,
   HeaderTarget,
   KeySource,
@@ -227,6 +229,12 @@ export interface OnFile {
  */
 export interface ThreadView {
   id: string;
+  /**
+   * The id it was given with until now, if it had another, as before the reader's own is given
+   * GitHub's: drawn with that one, it stays the thread it was, and nothing of it is drawn anew but
+   * what its `version` says changed.
+   */
+  was?: string | undefined;
   /** The line it's under, or the file whose header it's under. */
   at: Place | OnFile;
   /**
@@ -434,13 +442,17 @@ export type RenderNotes = (
 /** Where a jump goes: the next change, file, thread or overview note, counted from the cursor. */
 export type JumpTo = 'change' | 'file' | 'thread' | 'note';
 
+/** How the reader went from the thread `]t` took them to: see `strayed`. */
+export type Strayed = 'moved' | 'jump';
+
 /**
- * What `fold` does at a place: `open` or `close` the unchanged lines there (`zo`, `zc`), open
- * every run of them in the `file` (`zR`), with those its lines and diff bring later, until the
- * reader closes one, or `toggle` the file (`za`): load it if it's kept out, or close it into one
- * block, or open it again.
+ * What `fold` does at a place. To the unchanged lines there, or those above and below what's shown
+ * around it: `open` 20 more (`zo`), `all` of them (`zO`), or `close` them (`zc`). To the `file`,
+ * open every run of them (`zR`), with those its lines and diff bring later, until the reader closes
+ * one; or `toggle` it (`za`): load it if it's kept out, or close it into one block, or open it
+ * again.
  */
-export type Fold = 'open' | 'close' | 'file' | 'toggle';
+export type Fold = 'open' | 'all' | 'close' | 'file' | 'toggle';
 
 /** How a comment box's text is sent: added to the pending review, or posted now. */
 export type Send = 'review' | 'now';
@@ -866,11 +878,16 @@ export interface DiffView extends KeySource {
   pinThread(id: string, focus?: boolean): boolean;
   /**
    * Moves the cursor to the line thread `id` is on, lands it, and shows the thread: beside lines,
-   * its popover pinned under the line, as `pinThread` pins it; between lines, opened, its line put
-   * at the top of the screen. Focus stays where it is. A jump the reader asked for. Says whether
-   * the view has it.
+   * its popover pinned under the line, as `pinThread` pins it; between lines, opened. Its file opens
+   * too, if it's closed, and its line lands as `]t`'s does, the thread the keys act on. Focus stays
+   * where it is. A jump the reader asked for. Says whether the view has it.
    */
   showThread(id: string): boolean;
+  /**
+   * Has `]t` go on from thread `id`, which it went to in the view this one is drawn in place of,
+   * where the cursor is in its file.
+   */
+  walkFrom(id: string): void;
   /**
    * The threads of the popover pinned, by their ids: none while it's closed or a preview, or while
    * it holds a new comment's box alone.
@@ -940,9 +957,11 @@ export interface DiffView extends KeySource {
   showInOverview(at: Place, note?: string): boolean;
   /**
    * Moves the cursor to what `at` names, and brings it on screen: a line, the last line `v`
-   * selected, a header, a file's header on the side the cursor is on, or a thread's line. Says
-   * whether it could: a file or a thread the view doesn't have, or a target of another kind, it
-   * can't. Not a jump, and focus stays where it is: `focus()` takes it there.
+   * selected, a header, a file's header on the side the cursor is on, or a thread's line. What's on
+   * screen already, with a few lines under it, stays where it is; the rest comes to where it can be
+   * read, a quarter of the way down, or for a header, to the top. Says whether it could: a file or
+   * a thread the view doesn't have, or a target of another kind, it can't. Not a jump, and focus
+   * stays where it is: `focus()` takes it there.
    */
   reveal(at: Target): boolean;
   /**
@@ -967,6 +986,11 @@ export interface DiffView extends KeySource {
    * a cursor a key or `reveal` just moved on screen, though the editor hasn't scrolled to it yet.
    */
   filesOnScreen(): readonly string[];
+  /**
+   * The file the keys act on, as the tree and the header pinned over the top show it: the one the
+   * cursor is in while its line is in sight, or else the one at the top of the screen.
+   */
+  keysFile(): string;
   /** What's at the top of the screen as the next frame shows it, as `filesOnScreen` reads it. */
   viewport(): Viewport;
   /**
@@ -990,13 +1014,25 @@ export interface DiffView extends KeySource {
   holdTop(viewport: Viewport): boolean;
   /**
    * `]c` and kin: `count` changes, files, threads or overview notes on, or back where it's
-   * negative. A note `] o` lands on opens, as a thread `] t` lands on does.
+   * negative, brought on screen as `reveal` does, a change whole and a file at the top. A note
+   * `] o` lands on opens, as a thread `] t` lands on does.
    */
   jump(to: JumpTo, count: number): void;
   /** `Tab`: the cursor goes to its row on the other side. A jump. */
   otherSide(): void;
-  /** `open` and `close` act on a line; `file` and `toggle` on a line's file, a header's or a file. */
+  /**
+   * `open`, `all` and `close` act on a line, which stays where it is on screen: on collapsed lines,
+   * the line past the end they open from does. `file` and `toggle` act on a line's file, a header's
+   * or a file.
+   */
   fold(at: Target, how: Fold): void;
+  /**
+   * Shows line `at` if its file collapses it, as a new diff can: that line and no more, however many
+   * are collapsed around it. No jump and no key: neither the cursor nor the scroll moves for it.
+   */
+  uncover(at: Place): void;
+  /** Whether there are lines for `fold` to open or close at `at`. */
+  canFold(at: Target, how: 'open' | 'all' | 'close'): boolean;
   /**
    * What `toggle` does to file `id` now: `collapse` a file drawn, `expand` one closed, `show` one
    * too large to draw unasked, whose lines aren't read or couldn't be, or nothing, as to a binary
@@ -1092,8 +1128,32 @@ export interface DiffEvents {
   cursor(at: Spot): void;
   /** Vim's mode changed in the view's code: for the status bar. */
   mode(mode: Mode): void;
-  /** The file at the top of the screen changed: the tree follows. */
+  /**
+   * The file the keys act on (`keysFile`) changed. The tree follows.
+   */
   file(id: string): void;
+  /** Whether `]t` stops at thread `id`: at every one, unless the caller says. */
+  stopsAt?(id: string): boolean;
+  /** The cursor is on thread `id`, which `]t` or `[t` took it to, or, with none, left the one it was on. */
+  landed?(id: string | undefined): void;
+  /**
+   * The reader went somewhere by another way than `]t`, which goes on from the cursor then: they
+   * `moved` the cursor there, by a click, a search, or a line key into another file; or it was a
+   * `jump`, to a change, a file or a place asked for. Until then it goes on from the last thread it
+   * went to, wherever they move the cursor in its file to read.
+   */
+  strayed?(by: Strayed): void;
+  /**
+   * `]t`, or `showThread`, goes into file `id` for a thread in it, which shows none of its lines: a
+   * caller that keeps lines of it out gives them now. The view opens it after, if it's closed.
+   */
+  entering?(id: string): void;
+  /**
+   * `]c` and kin found no more `of` what they go to, `forward` or back, so the cursor stayed. `out`
+   * is how many are out of their reach, in files that show none of their lines: threads in any that
+   * doesn't open, or for the rest, the files that way that aren't open.
+   */
+  spent?(of: JumpTo, forward: boolean, out: number): void;
   /**
    * A jump, from one spot to another: a motion that jumps (`G`, `/`, `]f`), `jump` or
    * `otherSide`. The caller records `from` in the tab's history, which `⌃o` walks back with
@@ -1321,6 +1381,15 @@ export interface FileInit {
 }
 
 /**
+ * What's at the top of what a whole-file view shows: the line there, and how far above the top its
+ * own top is, in pixels.
+ */
+export interface FileViewport {
+  line: number;
+  offset: number;
+}
+
+/**
  * A whole file, read-only: an unchanged file, a file `gf` opens, a definition's file. Its places
  * are on its file and side, and its cursor is on a line, or on its header when it has no lines.
  */
@@ -1351,6 +1420,13 @@ export interface FileView extends KeySource {
    * jump.
    */
   showLine(line: number): void;
+  /** What's at the top of what it shows. */
+  viewport(): FileViewport;
+  /**
+   * Scrolls the view's own box so the line of `viewport` is where it says, as far as the file goes,
+   * for a file the reader comes back to. Moves neither the cursor nor focus, and isn't a jump.
+   */
+  scrollTo(viewport: FileViewport): void;
   /**
    * Shows `peek` under the line at `at`, as the diff view does (`DiffView.peek`), or with `peek`
    * undefined closes it: the line stays where it is on screen, and all above it, or while it's off
@@ -1561,6 +1637,7 @@ export const viewControls = {
   comment: 'comments.comment',
   toggle: 'diff.toggleFile',
   open: 'diff.openRun',
+  openAll: 'diff.openAll',
   thread: 'diff.toggleThread',
   popover: 'comments.openThread',
   draft: 'comments.openDraft',

@@ -55,7 +55,7 @@ import {
   rangeUnder,
   sameRange,
 } from './ranges.ts';
-import { commentIn } from './threads.ts';
+import { commentIn, rangeNamed } from './threads.ts';
 import { editSlot, HeaderWidget, SpacerWidget } from './widgets.ts';
 
 /** An editor of a code view: one side's, side by side, or the one with both sides' lines. */
@@ -396,6 +396,8 @@ export interface BesideHost {
   putCursor(pane: Pane, line: number): void;
   /** Gives focus to line `at`, the cursor on it, bringing nothing on screen. */
   focusLine(at: At): void;
+  /** Whether the cursor's line is on screen behind something over it, as the popover. */
+  cursorCovered(): boolean;
   /** Files' marks changed: those of `files` in the lanes, and of `headers` in their headers. */
   marksChanged(files: Iterable<number>, headers: Iterable<number>): void;
   /** What lights the view's ranges may have changed, as the popover opened, moved or closed. */
@@ -436,6 +438,8 @@ export class Beside {
   #shownAt: PopPlace | undefined;
   /** Whether it was pinned there as that was last said. */
   #shownPinned = false;
+  /** While its comment box's lines change, that the reader's cursor is elsewhere, and stays there. */
+  #cursorStays = false;
   /** Counts the popovers asked to open once a jump's scroll is done, so only the latest opens. */
   #popping = 0;
   /** Beside lines, the comment box open in the popover, if one is. */
@@ -743,6 +747,11 @@ export class Beside {
     if (writing && !writing.sent && !writing.box.held) writing.seen = this.#threadsAt(writing.at);
   }
 
+  /** Threads go by the ids `names` has for them now: the card the pointer is on is its thread's. */
+  rename(names: ReadonlyMap<string, string>): void {
+    this.#pointedCard = rangeNamed(this.#pointedCard, names);
+  }
+
   /** What the popover shows changed, as its threads did: drawn again, and placed again. */
   refresh(): void {
     this.#pop?.refresh();
@@ -780,15 +789,21 @@ export class Beside {
 
   /**
    * Pins the popover at `at`, unless not `scroll`ed with the least scroll that shows it whole, and
-   * hands it back. The scroll of the key before comes first, as of a `j` that brings the cursor on
-   * screen, which its editor makes as it next measures: made after, it would undo this one.
+   * hands it back.
    */
   #pin(at: PopPlace, scroll = true): Popover<PopPlace> {
-    const host = this.#host;
-    if (scroll) for (const pane of host.panes()) host.viewOf(pane).lineBlockAtHeight(0);
+    if (scroll) this.#settleScroll();
     const pop = this.#popover();
     pop.pin(at, scroll);
     return pop;
+  }
+
+  /**
+   * Has the scroll of the key before come first, as of a `j` that brings the cursor on screen, which
+   * its editor makes as it next measures: made after the popover's own, it would undo that.
+   */
+  #settleScroll(): void {
+    for (const pane of this.#host.panes()) this.#host.viewOf(pane).lineBlockAtHeight(0);
   }
 
   pinned(): readonly string[] {
@@ -798,6 +813,19 @@ export class Beside {
 
   popoverPinned(): boolean {
     return this.#pop?.pinned ?? false;
+  }
+
+  /** Whether thread `id` can be seen in the popover pinned with it; nothing while none is. */
+  threadInSight(id: string): boolean | undefined {
+    return this.pinned().includes(id) ? this.#pop?.shows(id) : undefined;
+  }
+
+  /** Brings thread `id` back in sight in the popover pinned with it. Says whether one is. */
+  bringThread(id: string): boolean {
+    if (!this.pinned().includes(id)) return false;
+    this.#settleScroll();
+    this.#pop?.bring(id);
+    return true;
   }
 
   closePopover(): boolean {
@@ -1073,7 +1101,8 @@ export class Beside {
   /**
    * The popover opened at `at`, moved there, was drawn again there, or closed: its marks say so,
    * what it lights changes, and pinned there, the cursor goes to its bubble's line unless it's on
-   * its lines already. Drawn again, it leaves the cursor where the reader took it.
+   * its lines already. Drawn again, or moved with its box while the reader is elsewhere, it leaves
+   * the cursor where they took it.
    */
   #popShown(at: PopPlace | undefined): void {
     const host = this.#host;
@@ -1086,30 +1115,37 @@ export class Beside {
     const heads = new Set([was, at].flatMap((each) => (each?.line === 0 ? [each.file] : [])));
     host.marksChanged(files, heads);
     host.relight();
-    if (at && this.#shownPinned && !(wasPinned && was?.key === at.key)) this.#cursorOnto(at);
+    const moved = !(wasPinned && was?.key === at?.key);
+    if (at && this.#shownPinned && moved && !this.#cursorStays) this.#cursorOnto(at);
+  }
+
+  /** Whether the cursor is on the lines of the popover at `at`, or on the row beside one. */
+  #cursorOn(at: PopPlace): boolean {
+    const active = this.#host.activePane();
+    const { doc, selection } = this.#host.viewOf(active).state;
+    return this.#onPopLines(at, active, doc.lineAt(selection.main.head).number);
   }
 
   /** Puts the cursor on the bubble's line of the popover at `at`, unless it's on its lines. */
   #cursorOnto(at: PopPlace): void {
+    if (this.#cursorOn(at)) return;
     const host = this.#host;
-    const active = host.activePane();
-    const view = host.viewOf(active);
-    const line = view.state.doc.lineAt(view.state.selection.main.head).number;
-    if (this.#onPopLines(at, active, line)) return;
     const pane = host.popPane(at);
     host.putCursor(pane, host.docLine(pane, at));
   }
 
   /**
    * The cursor came to document line `line` of `pane`, at `at`: a pinned popover whose lines it
-   * left closes, and the popover of the line it's on is drawn ahead, to open whole.
+   * left closes, and the popover of the line it's on is drawn ahead, to open whole. One with a
+   * comment on its way stays until it's in, unless it's over the line the cursor came to.
    */
   cursorMoved(pane: Pane, line: number, at: At): void {
     const open = this.#pop?.at;
     // One holding a comment box being written stays: only the box closing closes it.
     const holds = open !== undefined && this.#box?.at.key === open.key && !this.#box.sent;
-    if (open && this.#pop?.pinned && !holds && !this.#onPopLines(open, pane, line)) {
-      this.#pop.close();
+    if (open && this.#pop?.pinned && !this.#onPopLines(open, pane, line)) {
+      if (!holds || (this.#box?.box.taken === true && this.#host.cursorCovered()))
+        this.#pop.close();
     }
     const key = at.line === 0 ? 'new:0' : `${at.side}:${at.line}`;
     const ending = this.#host.threadsIn(at.file)?.get(key);
@@ -1437,9 +1473,9 @@ export class Beside {
   /**
    * Moves the popover's comment box `box`, a new comment's on lines, to `where`, as it is: the
    * popover goes under the new last line, what it shows drawn there in place, with the box in it,
-   * and its lines, its bracket and the rows it picks follow at once. The pane scrolls the least
-   * that shows it whole. Focus in the box stays there. Says whether it moved: not a box sent, or
-   * not the popover's.
+   * and its lines, its bracket and the rows it picks follow at once, and so does the cursor if it
+   * was on its lines. The pane scrolls the least that shows it whole. Focus in the box stays there.
+   * Says whether it moved: not a box sent, or not the popover's.
    */
   moveBox(box: CommentBox, where: BoxWhere): boolean {
     const host = this.#host;
@@ -1451,6 +1487,7 @@ export class Beside {
     const { key, place, from, target } = where;
     const at: PopPlace = { ...place, key: this.#popKey(place) };
     const was = popBox.place;
+    const stays = !this.#cursorOn(popBox.at);
     const moved: PopBox = {
       ...popBox,
       key,
@@ -1462,11 +1499,16 @@ export class Beside {
       seen: this.#threadsAt(at),
     };
     this.#box = moved;
-    box.retarget(target);
-    // Its new last line stays shown while it's open, as its first did.
-    host.showLine(place);
-    host.keep(was.file);
-    pop.move(at);
+    this.#cursorStays = stays;
+    try {
+      box.retarget(target);
+      // Its new last line stays shown while it's open, as its first did.
+      host.showLine(place);
+      host.keep(was.file);
+      pop.move(at);
+    } finally {
+      this.#cursorStays = false;
+    }
     this.placeBox();
     host.marksChanged(new Set([was.file, place.file]), []);
     host.relight();

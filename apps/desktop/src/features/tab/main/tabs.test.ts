@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { openDatabase, type Database } from '../../../main/database.ts';
 import { migrate } from '../../../main/migrations.ts';
-import type { Tab, Tabs } from '../contract.ts';
+import { PLACE_LIMIT, type Tab, type Tabs } from '../contract.ts';
 import { createTabs, RECENT, type TabList } from './tabs.ts';
 
 // The feature's migrations, named by their paths in the app, as main finds them.
@@ -150,11 +150,11 @@ describe('closing a tab', () => {
     const { tabs, heard } = tabsOn(database());
     tabs.open(fd);
     tabs.close();
-    expect(tabs.list()).toEqual({ tabs: [RECENT], active: 'recent' });
+    expect(tabs.list()).toEqual({ tabs: [RECENT], active: 'recent', closed: true });
     heard.length = 0;
     tabs.close();
     tabs.close('recent');
-    expect(tabs.list()).toEqual({ tabs: [RECENT], active: 'recent' });
+    expect(tabs.list()).toEqual({ tabs: [RECENT], active: 'recent', closed: true });
     expect(heard).toEqual([]);
   });
 
@@ -162,6 +162,126 @@ describe('closing a tab', () => {
     const { tabs, heard } = three();
     tabs.close('gone');
     expect(heard).toEqual([]);
+  });
+});
+
+describe('reopening a closed tab', () => {
+  it('brings the last one closed back at its place, and then the one before it', () => {
+    const { tabs, heard } = three();
+    tabs.describe('t2', { title: 'Theme the pager', state: 'draft' });
+    tabs.close('t2');
+    tabs.close('t1');
+    expect(tabs.list().closed).toBe(true);
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['*fd#2212', 'lo#1']);
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['fd#2212', '*bat#7', 'lo#1']);
+    // With what GitHub said of it, by an id of its own, and nothing left to reopen.
+    expect(tabs.list().tabs[1]).toEqual({
+      ...bat,
+      id: 't5',
+      title: 'Theme the pager',
+      state: 'draft',
+    });
+    expect(tabs.list().closed).toBeUndefined();
+    heard.length = 0;
+    tabs.reopen();
+    expect(heard).toEqual([]);
+  });
+
+  it('passes over one that’s open again, by any name', () => {
+    const { tabs } = three();
+    tabs.remember('t1', { repository: 'sharkdp/fd-find' });
+    tabs.close('t2');
+    tabs.close('t1');
+    tabs.open({ ...fd, repo: 'fd-find' });
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['lo#1', '*bat#7', 'fd-find#2212']);
+    expect(tabs.list().closed).toBeUndefined();
+  });
+
+  it('is at the layer it showed, without its stack or a run, which are found again', () => {
+    const { tabs } = three();
+    tabs.setLayers('t1', { layers: [2212, 2213], root: 'main' });
+    tabs.layer('t1', 2213);
+    tabs.openRun('t1:2213', { layers: [2212, 2213], start: 'a'.repeat(40) });
+    tabs.close('t1');
+    tabs.reopen();
+    expect(tabs.list().tabs[0]).toEqual({ ...fd, id: 't4', layer: 2213, layers: [2213] });
+  });
+
+  it('comes back in the tab whose stack has its layer, at that layer, and no other', () => {
+    const { tabs, heard } = three();
+    tabs.layer('t1', 2213);
+    tabs.close('t1');
+    tabs.open({ ...fd, number: 2214 });
+    tabs.setLayers('t4', { layers: [2212, 2213, 2214], root: 'main' });
+    tabs.close('t2');
+    tabs.reopen();
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['bat#7', 'lo#1', '*fd#2214']);
+    expect(tabs.list().tabs[2]).toMatchObject({ id: 't4', layer: 2213 });
+    expect(tabs.list().closed).toBeUndefined();
+    heard.length = 0;
+    tabs.reopen();
+    expect(heard).toEqual([]);
+  });
+
+  it('passes over one whose layer is on screen, for the one closed before it', () => {
+    const { tabs } = three();
+    tabs.close('t2');
+    tabs.close('t1');
+    tabs.open({ ...fd, number: 2214 });
+    tabs.setLayers('t4', { layers: [2212, 2214], root: 'main' });
+    tabs.layer('t4', 2212);
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['lo#1', '*bat#7', 'fd#2214']);
+    expect(tabs.list().closed).toBeUndefined();
+  });
+
+  it('leaves out every tab a removed account had', () => {
+    const { tabs, heard } = tabsOn(database());
+    tabs.open(bat, { login: 'Ada' });
+    tabs.open(queue('main', 'ada'));
+    tabs.open(queue('main', 'tess'));
+    tabs.close('t1');
+    tabs.close('t2');
+    tabs.close('t3');
+    tabs.forgetAccount('ada');
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['*fd queue main as tess']);
+    expect(tabs.list().closed).toBeUndefined();
+    // With none left to reopen, the strip hears so.
+    tabs.close();
+    heard.length = 0;
+    tabs.forgetAccount('elle');
+    expect(heard).toEqual([]);
+    tabs.forgetAccount('Tess');
+    expect(heard.map(({ closed }) => closed)).toEqual([undefined]);
+  });
+
+  it('acts as the account its repository’s open tabs act as by then', () => {
+    const { tabs } = tabsOn(database());
+    tabs.open(fd, { login: 'ada' });
+    tabs.open({ ...fd, number: 1 }, { login: 'ada' });
+    tabs.open(queue('main', 'ada'));
+    tabs.close('t1');
+    tabs.close('t3');
+    tabs.actAs('tess', [new RepoRef('sharkdp', 'fd')]);
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['fd#1', '*fd queue main as tess']);
+    tabs.reopen();
+    expect(tabs.kept(tabs.list().active).login).toBe('tess');
+  });
+
+  it('keeps the last 25', () => {
+    const { tabs } = tabsOn(database());
+    for (let number = 1; number <= 27; number++) {
+      tabs.open({ ...fd, number });
+      tabs.close();
+    }
+    for (let count = 0; count < 30; count++) tabs.reopen();
+    expect(tabs.list().tabs).toHaveLength(25);
   });
 });
 
@@ -396,7 +516,8 @@ describe('restoring the tabs', () => {
     before.close('t3');
 
     const after = tabsOn(on).tabs;
-    expect(after.list()).toEqual(before.list());
+    // But for what was closed, which only the Lo it was closed in opens again.
+    expect({ ...after.list(), closed: true }).toEqual(before.list());
     expect(names(after.list())).toEqual(['lo#1', 'fd#2212', '*settings']);
     // Opening again finds what came back.
     expect(after.open({ kind: 'settings' })).toBe('t2');
@@ -838,6 +959,169 @@ describe('a run of layers in a pull request’s tab', () => {
     tabs.close('t1:2213-2214');
     expect(names(tabs.list())).toEqual(['bat#7', '*lo#1']);
     expect(tabs.openRun('t1', { layers: [2212, 2213], start })).toBeUndefined();
+  });
+});
+
+describe('where the reader is in a pull request’s tab', () => {
+  it('is kept for each of its views, and is back with the tabs after a restart, unless its tab was closed', () => {
+    const on = database();
+    const before = three(on).tabs;
+    before.layer('t1', 2213);
+    before.keepPlace('t1', 'overview', '1');
+    before.keepPlace('t1', 'overview', '2');
+    before.keepPlace('t1:2213', 'diff', '3');
+    before.keepPlace('t2', 'timeline', '4');
+    before.keepPlace('t2', 'views', '5');
+    before.keepPlace('t2', 'timeline', undefined);
+    expect(before.place('t1', 'overview')).toBe('2');
+    expect(before.place('t1', 'diff')).toBeUndefined();
+
+    const { tabs, heard } = tabsOn(on);
+    expect(tabs.whole()).toEqual({
+      ...tabs.list(),
+      places: { t1: { overview: '2' }, 't1:2213': { diff: '3' }, t2: { views: '5' } },
+    });
+    expect(tabs.list()).not.toHaveProperty('places');
+    expect(tabs.place('t1:2213', 'diff')).toBe('3');
+    // Kept while the reader's at work, it's no change of the tabs.
+    tabs.keepPlace('t3', 'diff', '6');
+    expect(heard).toEqual([]);
+    tabs.close('t1');
+    expect(tabs.place('t1', 'overview')).toBeUndefined();
+    expect(tabsOn(on).tabs.whole().places).toEqual({ t2: { views: '5' }, t3: { diff: '6' } });
+  });
+
+  it('goes out with the tabs once: as they’re asked for, then only as its view comes', () => {
+    const on = database();
+    const before = three(on).tabs;
+    before.layer('t1', 2214);
+    before.layer('t1', 2213);
+    for (const id of ['t1:2213', 't1:2214', 't2']) before.keepPlace(id, 'diff', '1');
+
+    const { tabs, heard } = tabsOn(on);
+    // The layer that isn't on screen has no view yet.
+    expect(tabs.whole().places).toEqual({ 't1:2213': { diff: '1' }, t2: { diff: '1' } });
+    tabs.select({ id: 't2' });
+    expect(heard.at(-1)).toEqual(tabs.list());
+    tabs.layer('t1', 2214);
+    expect(heard.at(-1)).toEqual({ ...tabs.list(), places: { 't1:2214': { diff: '1' } } });
+    tabs.select({ id: 't2' });
+    expect(heard.at(-1)).toEqual(tabs.list());
+    // A window loaded again has none of them.
+    const each = { diff: '1' };
+    expect(tabs.whole().places).toEqual({ 't1:2213': each, 't1:2214': each, t2: each });
+  });
+
+  it('comes back with a closed tab, in each layer it had a view of', () => {
+    const on = database();
+    const { tabs, heard } = three(on);
+    tabs.layer('t1', 2213);
+    tabs.keepPlace('t1', 'diff', '1');
+    tabs.keepPlace('t1:2213', 'overview', '2');
+    tabs.close('t1');
+    // Not in the open tabs', which it's no part of.
+    expect(tabs.whole().places).toBeUndefined();
+    tabs.reopen();
+    expect(heard.at(-1)).toEqual({
+      ...tabs.list(),
+      places: { t4: { diff: '1' }, 't4:2213': { overview: '2' } },
+    });
+    // The window has both by now.
+    tabs.layer('t4', 2212);
+    expect(heard.at(-1)).toEqual(tabs.list());
+    expect(tabsOn(on).tabs.place('t4', 'diff')).toBe('1');
+  });
+
+  it('comes back in the tab a closed one’s layer is shown in, but where that has one of its own', () => {
+    const { tabs, heard } = three();
+    tabs.layer('t1', 2213);
+    tabs.keepPlace('t1', 'diff', '1');
+    tabs.keepPlace('t1:2213', 'diff', '2');
+    tabs.close('t1');
+    tabs.open({ ...fd, number: 2214 });
+    tabs.setLayers('t4', { layers: [2212, 2213, 2214], root: 'main' });
+    tabs.layer('t4', 2212);
+    tabs.keepPlace('t4:2212', 'diff', '3');
+    tabs.reopen();
+    expect(heard.at(-1)).toEqual({ ...tabs.list(), places: { 't4:2213': { diff: '2' } } });
+    expect(tabs.place('t4:2212', 'diff')).toBe('3');
+  });
+
+  it('goes with a closed tab that can’t be reopened', () => {
+    const on = database();
+    const { tabs } = tabsOn(on);
+    const kept = () => on.prepare('SELECT DISTINCT tab FROM tab_places ORDER BY tab').all();
+    for (const [opening, login] of [
+      [fd, 'tess'],
+      [bat, 'ravi'],
+      [lo, 'ravi'],
+    ] as const) {
+      const id = tabs.open(opening, { login });
+      tabs.keepPlace(id, 'diff', '1');
+    }
+    tabs.close('t1');
+    tabs.close('t2');
+    expect(kept()).toEqual([{ tab: 't1' }, { tab: 't2' }, { tab: 't3' }]);
+    // Its account's removed, then more tabs are closed after it than are kept, and Lo restarts.
+    tabs.forgetAccount('tess');
+    expect(kept()).toEqual([{ tab: 't2' }, { tab: 't3' }]);
+    for (let number = 1; number <= 25; number++) {
+      tabs.open({ ...fd, number });
+      tabs.close();
+    }
+    expect(kept()).toEqual([{ tab: 't3' }]);
+    tabs.close('t3');
+    expect(kept()).toEqual([{ tab: 't3' }]);
+    tabsOn(on);
+    expect(kept()).toEqual([]);
+  });
+
+  it('is none for a run of layers, for a tab of another kind, or for one that isn’t open', () => {
+    const on = database();
+    const { tabs } = tabsOn(on);
+    tabs.open(fd);
+    tabs.open({ kind: 'settings' });
+    const run = tabs.openRun('t1', { layers: [2212, 2213], start: 'a'.repeat(40) }) ?? '';
+    for (const id of [run, 't2', 'gone']) {
+      tabs.keepPlace(id, 'diff', '1');
+      expect(tabs.place(id, 'diff')).toBeUndefined();
+    }
+    expect(tabsOn(on).tabs.whole().places).toBeUndefined();
+  });
+
+  it('goes as its tab’s account is removed, and is kept again once it acts as another', () => {
+    const on = database();
+    const { tabs } = tabsOn(on);
+    const first = tabs.open(fd, { login: 'tess' });
+    const other = tabs.open(bat, { login: 'ravi' });
+    for (const id of [first, other]) tabs.keepPlace(id, 'diff', '1');
+    tabs.forgetAccount('Tess');
+    tabs.remember(first, { login: null });
+    // What its view was drawn at goes with it too, as the window says it last.
+    tabs.keepPlace(first, 'diff', '2');
+    expect(tabs.place(first, 'diff')).toBeUndefined();
+    expect(tabsOn(on).tabs.whole().places).toEqual({ [other]: { diff: '1' } });
+    tabs.remember(first, { login: 'ravi' });
+    tabs.keepPlace(first, 'diff', '3');
+    expect(tabs.place(first, 'diff')).toBe('3');
+  });
+
+  it('is read back as carefully as any outside value', () => {
+    const on = database();
+    three(on);
+    const put = on.prepare('INSERT INTO tab_places (tab, layer, part, place) VALUES (?, ?, ?, ?)');
+    put.run('t1', 2212, 'diff', '1');
+    // A part another version of Lo keeps, one too long to have been kept, and tabs that are gone.
+    put.run('t1', 2212, 'another', '1');
+    put.run('t1', 2212, 'timeline', 'x'.repeat(PLACE_LIMIT + 1));
+    put.run('gone', 7, 'diff', '1');
+    put.run('gone too', 7, 'another', '1');
+    expect(tabsOn(on).tabs.whole().places).toEqual({ t1: { diff: '1' } });
+    expect(on.prepare('SELECT part FROM tab_places ORDER BY part').all()).toEqual([
+      { part: 'another' },
+      { part: 'diff' },
+      { part: 'timeline' },
+    ]);
   });
 });
 

@@ -129,8 +129,8 @@ function offersOf(state: Omit<MergeState, 'offers'>): Offers {
             head,
             named: null,
             together: togetherAt(state),
-            approval: APPROVAL,
             commits: state.commits,
+            approval: APPROVAL,
           })
         : status,
   };

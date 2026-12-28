@@ -237,12 +237,22 @@ export async function diskUsage(path: string): Promise<number> {
 /** The cache's folder for the toolchains language servers use, which the app downloads into. */
 export const TOOLCHAINS_FOLDER = 'toolchains';
 
+/** The cache's folder for the images in comments and people's avatars, which the app keeps there. */
+export const IMAGES_FOLDER = 'images';
+
+/** The cache's folder for comments as GitHub renders them, which the app keeps there. */
+export const POSTS_FOLDER = 'posts';
+
 /**
  * The folders in the cache its cap doesn't count, by name: the toolchains, a few large installs
- * that Settings removes. Were they counted, their gigabytes would evict the clones the cap is there
- * to keep.
+ * that Settings removes, and the images and comments, which the app keeps under caps of their own.
+ * Were they counted, they'd evict the clones the cap is there to keep, and never go themselves.
  */
-export const UNCAPPED: ReadonlySet<string> = new Set([TOOLCHAINS_FOLDER]);
+export const UNCAPPED: ReadonlySet<string> = new Set([
+  TOOLCHAINS_FOLDER,
+  IMAGES_FOLDER,
+  POSTS_FOLDER,
+]);
 
 /**
  * How much disk space the cache at `root` takes against its cap: everything in it but the folders
