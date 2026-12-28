@@ -6303,7 +6303,7 @@ describe('acting on a thread', () => {
     threadsCome(threadRow('T2', 2, taken));
     answers['comments.resolve'] = (): ActOutcome => ({
       kind: 'refused',
-      refusal: { kind: 'paused', until: new Date(2026, 10, 13, 14, 5).getTime() },
+      refusal: { kind: 'paused', until: Date.now() + 60_000 },
     });
     acts.resolve(tab(), ON_TWO);
     expect(shownRows()[0]?.resolved).toBe(false);

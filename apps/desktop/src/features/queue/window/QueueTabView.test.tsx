@@ -64,7 +64,7 @@ beforeAll(() => {
     'queue.open': () => 'pull',
     'queue.plan': () => ({ kind: 'refused', why: '' }),
     'queue.autoMergeOff': () => turningOff(),
-    'queue.unsaid': () => [],
+    'queue.unsaid': () => null,
     'tab.openExternal': () => undefined,
   });
   feature.start?.();

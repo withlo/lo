@@ -40,7 +40,8 @@ export class Pager {
   }
 }
 
-function inconsistent(message: string): GithubError {
+/** GitHub's answers don't fit together, as `message` says. */
+export function inconsistent(message: string): GithubError {
   return new GithubError({ kind: 'inconsistent', message });
 }
 

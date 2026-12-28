@@ -1290,3 +1290,26 @@ test('a read waiting out a backoff goes once another read gets an answer', async
   await t.runUntil(27);
   expect(finished).toHaveLength(1);
 });
+
+test('many threads, as the check counts them, are asked for several pages at once', async () => {
+  const r = recorded();
+  const check = withBody(at(r, 1), (body) => {
+    object(body, 'data', 'repository', 'pullRequest', 'reviewThreads')['totalCount'] = 60;
+  });
+  const threads = withBody(at(r, 1), (body) => {
+    const pageInfo = { hasNextPage: false, endCursor: null };
+    const reviewThreads = { totalCount: 60, pageInfo, nodes: [], edges: [] };
+    object(body, 'data')['repository'] = { pullRequest: { reviewThreads } };
+  });
+  const t = await Polling.start('many_threads', r.toSpliced(1, 1, check), {
+    there: (what) => (what.startsWith('ReviewThread') ? threads : undefined),
+  });
+  void t.poller.setOpen(pr(1));
+  void t.poller.reviewThreads(pr(1));
+  await t.run();
+  const asked = t.requests().map(([, what]) => what);
+  expect(asked.filter((what) => what.startsWith('ReviewThread')).toSorted()).toEqual([
+    'ReviewThreadCursors',
+    'ReviewThreads',
+  ]);
+});

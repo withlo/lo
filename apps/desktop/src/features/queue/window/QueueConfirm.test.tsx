@@ -77,7 +77,7 @@ let looking: () => Looked = () => ({ read: queueOf('q')?.read, failed: undefined
 let unheard: Unsaid[] = [];
 
 const bridge = installBridge({
-  'queue.unsaid': () => unheard,
+  'queue.unsaid': () => unheard.shift() ?? null,
   'tab.open': () => 't9',
   'queue.plan': () => planning(),
   'queue.confirm': () => confirming(),

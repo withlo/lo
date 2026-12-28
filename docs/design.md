@@ -278,8 +278,9 @@ and the whole-file view.
   screen doesn't know yet, or refreshes, comes with the rest of the tab. A read moves up or down as
   its tab is shown or hidden, but one a press waits for, such as a merge's, keeps its place wherever
   the reader goes. One several parts of Lo ask for at once is asked once, and a closed tab's are
-  cancelled. A read that has waited half a minute goes next, whatever else waits, once GraphQL's
-  time allows it.
+  cancelled. Review threads, which GitHub takes longest over, come 50 a page where there are more,
+  several pages at once. A read that has waited half a minute goes next, whatever else waits, once
+  GraphQL's time allows it.
 - **GitHub's limits.** The queue keeps to them: 100 requests at once, and 60 seconds of GraphQL's
   own time in a minute. Once GraphQL has taken 20 seconds of the last minute, its reads that nobody
   waits for hold off, at 40 so do those of the rest of the tab, and at 60 its reads go one at a
@@ -1342,7 +1343,11 @@ trust.
   to 5 seconds for the comments, reviews and merges under way. A review that still didn't go is said
   when Lo next starts, in its pull request's header, "Couldn't approve r5", with your summary in the
   dialog and why, and in a toast where that isn't on screen. A comment that didn't is there as its
-  draft.
+  draft. A resolve or a delete that GitHub doesn't show by then is said in a toast, "Couldn't
+  resolve the thread on rozed-dev/e2e#94", with why, or "Resolve not confirmed" where someone may
+  have taken it back. Its "Show thread" opens the pull request at the thread, whose card says so too
+  and offers to try again. Lo keeps each until it's said. If only the window closed, the next one
+  says it.
 - **Once merged or closed.** A merged or closed PR takes everything an open one does, as GitHub
   does, whether or not its branch is still there: comments, replies, resolves, viewed marks, a
   pending review, and a review of each kind, Approve and Request changes from anyone but its author.

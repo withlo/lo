@@ -33,6 +33,7 @@ import {
 } from '../contract.ts';
 import { holdsPullComment } from './conversation.ts';
 import { DraftStore } from './drafts.ts';
+import { PressedStore } from './pressed.ts';
 import { threadRows as threadRowsOf } from './threads.ts';
 import { holdsComment, Writer, type WriterOptions, type WriterPoller } from './writer.ts';
 
@@ -361,6 +362,7 @@ function writer(
       return open && !forgotten.has(login) ? writtenIn(open, login) : undefined;
     },
     drafts,
+    pressed: new PressedStore(database),
     publish: (each) => published.push(each),
     publishJoined: (each) =>
       joined.push({ view: each, drafts: published.at(-1)?.drafts.length ?? 0 }),
