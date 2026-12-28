@@ -923,6 +923,11 @@ const harness = {
   narrow(width: number): void {
     root().style.width = `${width}px`;
   },
+  /** The window narrows, or widens, and the view with it, to `width`. */
+  narrowWindow(width: number): void {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    harness.narrow(width);
+  },
   /**
    * The view narrows to `width` as the next key comes, before anything on the page hears of it, so
    * what the key does is done at the new width.
@@ -967,8 +972,8 @@ const harness = {
     view().setLayout(layout, { tight });
   },
   /**
-   * The layout drawn, the room for two sides the view says its box has, and each time it
-   * said that changed.
+   * The layout drawn, the room for two sides the view says its box has, and that room each time it
+   * said it or the layout changed.
    */
   drawn(): { layout: DiffLayout; room: string; said: string[] } {
     return { layout: view().probe.layout, room: view().room, said: [...rooms] };

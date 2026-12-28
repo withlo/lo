@@ -14,7 +14,7 @@ export const layout = defineSetting(
   {
     group: 'pullRequests',
     label: 'Diff layout',
-    description: 'A diff with no room to read two sides is inline.',
+    description: 'A diff that opens with no room to read two sides is inline.',
     options: { split: 'Side by side', inline: 'Inline' },
   },
 );

@@ -656,6 +656,13 @@ class View implements DiffView {
   #tight: DiffLayout = 'split';
   /** The box's room for two sides, as last measured: with none, the diff is inline. */
   #room: SideRoom = 'full';
+  /**
+   * The room the diff is laid out for, and the window's width as it was: nothing until the box is
+   * measured. While only a panel beside the diff changes the box's width, it stays.
+   */
+  #laidFor: { readonly room: SideRoom; readonly window: number } | undefined;
+  /** The frame after the window last changed width, until it comes. */
+  #resized = 0;
   /** The editor that last had focus, or the cursor was last revealed in. */
   #lastPane: Pane = 'new';
   /** The side that last had the cursor, which a header in the inline layout, on both, keeps. */
@@ -872,7 +879,7 @@ class View implements DiffView {
     this.#placed = this.#contentTop();
     this.#scrolled = this.dom.scrollTop;
     this.#boxHeight = this.dom.clientHeight;
-    if (!init.hidden) this.seen();
+    if (!init.hidden) this.#holdFirst();
     this.dom.addEventListener('scroll', this.#placeChosen, scrolls);
     this.dom.addEventListener('scroll', this.#trimRoom, scrolls);
     for (const type of INPUT) {
@@ -989,7 +996,8 @@ class View implements DiffView {
     // reader's change of layout does.
     this.#chosen = init.layout;
     this.#tight = init.tight ?? init.layout;
-    this.#room = this.#roomNow() ?? 'full';
+    this.#takeRoom(true);
+    if (init.laidFor && this.#laidFor) this.#laidFor = { ...this.#laidFor, room: init.laidFor };
     if (this.#fitted() === 'inline') this.#toggleLayout(false);
     this.#watchFile();
 
@@ -1100,6 +1108,15 @@ class View implements DiffView {
   #seenFrame = 0;
 
   seen(): void {
+    // Laid out as it was while a panel came or went, out of sight too: it comes back as it fits now.
+    if (this.#laidFor && this.#laidFor.room !== this.#room) {
+      this.#fitLayout(true, () => this.#refitLayout());
+    }
+    this.#holdFirst();
+  }
+
+  /** Its place on the page is where it is in the next frame, the first it's seen in. */
+  #holdFirst(): void {
     if (this.#seen !== 'no') return;
     this.#seen = 'next';
     // Where the content is in that frame is its place, taken before the frame's resizes are told,
@@ -1166,7 +1183,7 @@ class View implements DiffView {
    * out of the box's top, as the first file's header at the top would go: the scroll stays.
    */
   readonly #keepPlace = (): void => {
-    this.#fitLayout();
+    this.#fitLayout(false, () => this.#refitLayout());
     this.#reach();
     this.#drawSeam();
     // A scroll whose event hasn't come yet is the reader's, or the view's, not the box's.
@@ -1351,19 +1368,27 @@ class View implements DiffView {
     layout: DiffLayout,
     options: { readonly focus?: boolean; readonly tight?: DiffLayout | undefined } = {},
   ): void {
+    const tight = options.tight ?? layout;
+    // Measured again only for something else to draw: it's asked for as it's first drawn, too.
+    const drawn = layout === this.#chosen && tight === this.#tight && this.laidFor === this.#room;
+    if (drawn) return;
     this.#chosen = layout;
-    this.#tight = options.tight ?? layout;
-    if (this.#fitted() !== this.#pane) this.#toggleLayout(options.focus ?? true);
+    this.#tight = tight;
+    this.#fitLayout(true, () => this.#toggleLayout(options.focus ?? true));
   }
 
   get room(): SideRoom {
     return this.#room;
   }
 
-  /** The layout to draw: the one asked for in the room the box has, inline with room for none. */
+  get laidFor(): SideRoom {
+    return this.#laidFor?.room ?? this.#room;
+  }
+
+  /** The layout to draw: the one asked for in the room it's laid out for, inline with room for none. */
   #fitted(): DiffLayout {
     if (this.#room === 'none') return 'inline';
-    return this.#room === 'tight' ? this.#tight : this.#chosen;
+    return this.laidFor === 'tight' ? this.#tight : this.#chosen;
   }
 
   /**
@@ -1376,15 +1401,38 @@ class View implements DiffView {
   }
 
   /**
-   * As the box changes width: the diff is drawn as asked for in the room it has now, which `roomed`
-   * tells the caller. What was asked for in the others stays.
+   * Measures the box's room, which the diff is laid out for from now on as the window changes
+   * width. In a window as wide as before, a panel beside the diff took the width, or gave it back,
+   * and nothing the reader is reading changes for that. `anew` lays it out for the room it has now.
    */
-  #fitLayout(): void {
+  #takeRoom(anew: boolean): void {
     const room = this.#roomNow();
-    if (room === undefined || room === this.#room) return;
+    if (room === undefined) return;
     this.#room = room;
-    if (this.#fitted() !== this.#pane) this.#refitLayout();
-    this.#on.roomed?.(room);
+    const { innerWidth } = window;
+    const was = this.#laidFor;
+    if (was && was.window !== innerWidth) {
+      // The panels beside it may still take their widths, or go, later in this frame.
+      cancelAnimationFrame(this.#resized);
+      this.#resized = requestAnimationFrame(() => {
+        this.#resized = 0;
+      });
+    }
+    if (!anew && was && was.room !== 'none' && this.#resized === 0) return;
+    this.#laidFor = { room, window: innerWidth };
+  }
+
+  /**
+   * As the box changes width, or the reader another layout: `draw` draws the one asked for in the
+   * room it's laid out for (`#takeRoom`), if that's another, which `roomed` tells the caller. What
+   * was asked for in the others stays.
+   */
+  #fitLayout(anew: boolean, draw: () => void): void {
+    const was = this.#room;
+    this.#takeRoom(anew);
+    const fits = this.#fitted() === this.#pane;
+    if (!fits) draw();
+    if (!fits || this.#room !== was) this.#on.roomed?.(this.#room);
   }
 
   setSides(given: number | undefined): void {
@@ -3887,6 +3935,7 @@ class View implements DiffView {
     // A hold's check still to come finds it over.
     this.#holding = undefined;
     cancelAnimationFrame(this.#seenFrame);
+    cancelAnimationFrame(this.#resized);
     this.#boxWatch.disconnect();
     this.#gone.abort();
     for (const type of INPUT) {

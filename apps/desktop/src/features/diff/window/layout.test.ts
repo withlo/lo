@@ -4,7 +4,7 @@
 import type { DiffView } from '@lo/ui/code';
 import { beforeEach, expect, it, vi } from 'vitest';
 
-import { layoutIn, setLayout } from './layout.ts';
+import { setLayout } from './layout.ts';
 
 type Layout = 'split' | 'inline';
 
@@ -46,16 +46,6 @@ function viewIn(room: DiffView['room']) {
     },
   };
 }
-
-it('is the setting with room for two sides, inline where they’re tight, and always with room for none', () => {
-  expect([layoutIn('full'), layoutIn('tight'), layoutIn('none')]).toEqual([
-    'split',
-    'inline',
-    'inline',
-  ]);
-  kept.tight = 'split';
-  expect([layoutIn('tight'), layoutIn('none')]).toEqual(['split', 'inline']);
-});
 
 it('asked for where two sides are tight, changes what’s kept for there, and leaves the setting', async () => {
   const view = viewIn('tight');

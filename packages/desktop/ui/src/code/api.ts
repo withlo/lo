@@ -182,6 +182,8 @@ export interface DiffInit {
   layout: DiffLayout;
   /** How it's laid out where two sides are tight (`room`): as `layout` says, unless this does. */
   tight?: DiffLayout | undefined;
+  /** The room it's laid out for, where it takes the place of a view laid out for that (`laidFor`). */
+  laidFor?: SideRoom | undefined;
   /** The keys Vim runs Lo's motions with, and the keymap's `vim` lines, from the registry. */
   vimKeys: readonly VimKey[];
   /** The nonce the window's content security policy lets the view's style elements carry. */
@@ -791,7 +793,8 @@ export interface DiffView extends KeySource {
    * peek's line, where the cursor goes, as it does as the peek closes, and focus stays in the peek.
    * The reader changed it, so focus comes to the code, unless `focus` is false, as when the code
    * goes beside another view: then focus stays where it is. `tight` is the layout where two sides
-   * are tight, `layout` unless given, and with room for none the diff is inline (`room`).
+   * are tight, `layout` unless given, and with room for none the diff is inline. It's the room the
+   * box has now (`room`) that counts.
    */
   setLayout(
     layout: DiffLayout,
@@ -799,10 +802,16 @@ export interface DiffView extends KeySource {
   ): void;
   /**
    * The box's room for two sides: `full` from 900 px, `tight` under that, and `none` under 480, where
-   * the diff is inline whatever was asked for. As it changes, the diff is drawn as asked for in
-   * that room, keeping the line at the top of the screen where it is, and `roomed` says so.
+   * the diff is inline whatever was asked for.
    */
   readonly room: SideRoom;
+  /**
+   * The room the diff is laid out for: the box's as the window last changed width, the reader last
+   * changed the layout, or it last came on screen (`seen`). As that changes, the diff is drawn as
+   * asked for in that room, keeping the line at the top of the screen where it is, and `roomed` says
+   * so. A panel that opens, closes or is dragged beside it leaves its layout as it is.
+   */
+  readonly laidFor: SideRoom;
   /**
    * Shares the width between the sides, side by side: the old side `share` of it, or half with
    * none, as the reader keeps it for every side-by-side diff. Each side keeps its minimum, the
@@ -1109,8 +1118,8 @@ export interface DiffView extends KeySource {
    */
   otherEnd(at: Place): Place | undefined;
   /**
-   * It's on screen, drawn `hidden`: its place on the page is where it is in the next frame, the
-   * first it's seen in. Once it's been seen, nothing.
+   * It's on screen, drawn `hidden`, or back on it: it's laid out for the room its box has now
+   * (`laidFor`). As it's first seen, its place on the page is where it is in the next frame.
    */
   seen(): void;
   focus(): void;
@@ -1172,8 +1181,8 @@ export interface DiffEvents {
    */
   sides?(share: number | undefined): void;
   /**
-   * The box came to have another room for two sides (`room`), and the diff the layout asked for in
-   * it: for what offers the layout, which says which it is, or why it can't be side by side.
+   * The box came to have another room for two sides (`room`), or the diff another layout: for what
+   * offers the layout, which says which it is, or why it can't be side by side.
    */
   roomed?(room: SideRoom): void;
   /**

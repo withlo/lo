@@ -32,7 +32,7 @@ import keys from '../keys.ts';
 import { layout, whitespace } from '../settings.ts';
 import { Diff } from './Diff.tsx';
 import { drawnElsewhere, linesElsewhere } from './elsewhere.ts';
-import { layoutIn, setLayout, shownLayout } from './layout.ts';
+import { setLayout, shownLayout } from './layout.ts';
 import { changesLink, fileLink } from './links.ts';
 import { main } from './main.ts';
 import { fromMoved, movedNow } from './moved.ts';
@@ -279,11 +279,11 @@ function layoutNow(): true | string {
   return drawn.view.room !== 'none' || 'Widen the window first';
 }
 
-/** How the diff on screen is laid out in the room it has, or before it's drawn, as Settings says. */
+/** How the diff on screen is laid out, or before it's drawn, as Settings says. */
 function layoutShown(): 'split' | 'inline' {
   if (besideNow()) return 'inline';
   const drawn = onScreen();
-  return typeof drawn === 'string' ? shownLayout.shownNow() : layoutIn(drawn.view.room);
+  return typeof drawn === 'string' ? shownLayout.shownNow() : drawn.view.probe.layout;
 }
 
 /** What a copy says once it's done, or what failed, in a note: no button in view says it. */

@@ -891,8 +891,10 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
   out, while Settings' Diff layout, the preference, still changes it. From there to twice
   `lo-side-w`, what a side needs for about 45 characters of code, a diff is inline unless its reader
   asked for side by side at such a width, which the window's layout keeps and Reset layout forgets,
-  without writing the layout asked for (`diff.layout`). As a diff goes from one layout to the other
-  with its width, the line at the top of the screen stays where it is. As the seam moves, the first
+  without writing the layout asked for (`diff.layout`). Its width counts as it comes on screen, as
+  the window changes width and as its reader changes the layout, never for a panel beside it alone:
+  nothing they're reading changes for that. As a diff goes from one layout to the other with the
+  window's width, the line at the top of the screen stays where it is. As the seam moves, the first
   row under the pinned header keeps its place and the rows stay level in every frame. Sides let go
   at even keep no share, as the default.
 - Widths never animate: a width re-wraps code. A change lands in one frame, and what arrives fades

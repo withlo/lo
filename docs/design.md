@@ -615,15 +615,17 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   a diff 900 px wide. A narrower one draws inline, where two sides would wrap every few words, and
   keeps the layout chosen for when it's wide enough again. `gi` switches between the two, and in a
   diff under 900 px it asks for side by side there too, which Lo keeps for every diff that narrow,
-  across restarts. As the diff goes from one to the other with its width, the line at the top of the
-  screen stays where it is, and a thread or a comment box that's open stays open, with focus where
-  it was. `⇥` switches sides. The seam between the sides drags to share the width between them, and
-  `>`, `<` and `=` widen, narrow and even the side the cursor is on. The share is the window's, kept
-  for every diff and across restarts. Each side keeps at least 240 px or a quarter of the diff, and
-  a diff 480 px wide splits evenly. A narrower one is always inline, and Side by side and Inline
-  both refuse, saying to widen the window first: the menu dims them and the palette leaves them out.
-  As the sides change width, the first row under the file's header stays where it is, and the rows
-  stay level.
+  across restarts. A panel that opens, closes or is dragged beside the diff on screen leaves its
+  layout as it is, unless it leaves under 480 px: the layout goes by the diff's width as it comes on
+  screen, as the window changes width, and as you change the layout. As it changes with the window,
+  the line at the top of the screen stays where it is, and a thread or a comment box that's open
+  stays open, with focus where it was. `⇥` switches sides. The seam between the sides drags to share
+  the width between them, and `>`, `<` and `=` widen, narrow and even the side the cursor is on. The
+  share is the window's, kept for every diff and across restarts. Each side keeps at least 240 px or
+  a quarter of the diff, and a diff 480 px wide splits evenly. A narrower one is always inline, and
+  Side by side and Inline both refuse, saying to widen the window first: the menu dims them and the
+  palette leaves them out. As the sides change width, the first row under the file's header stays
+  where it is, and the rows stay level.
 - **Changes.** Changed words are highlighted within changed lines.
 - **Context.** Unchanged code is collapsed and expands in place: 20 lines at a time from the end you
   click, or the one the cursor is nearer, or all of it. The code at that end stays where it is on

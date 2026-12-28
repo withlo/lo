@@ -17,12 +17,6 @@ export const shownLayout = shownAtOnce(layout);
 /** What a layout is worked out from, and set on: a diff's view. */
 type View = Pick<Drawn['view'], 'room' | 'setLayout'>;
 
-/** How a diff is laid out in the `room` it has for two sides: inline with none. */
-export function layoutIn(room: View['room']): 'split' | 'inline' {
-  if (room === 'none') return 'inline';
-  return room === 'tight' ? tightNow() : shownLayout.shownNow();
-}
-
 /** Lays out the diff `view` draws as `next` in the room it has, at once, then every tab's in such. */
 export async function setLayout(view: View, next: 'split' | 'inline'): Promise<void> {
   if (view.room === 'tight') {

@@ -3,7 +3,16 @@ import { StateEffect } from '@codemirror/state';
 import { BlockInfo, EditorView } from '@codemirror/view';
 import { diffPullRequest, diffText } from '@lo/diff';
 import { getCM, Vim } from '@replit/codemirror-vim';
-import { afterEach, beforeAll, describe, expect, type Mock, test, vi } from 'vitest';
+import {
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  type Mock,
+  onTestFinished,
+  test,
+  vi,
+} from 'vitest';
 
 import { testCommands, type Ran } from '../../test/commands.ts';
 import { drawnLane } from '../../test/lanes.ts';
@@ -2616,6 +2625,17 @@ function observers() {
   };
 }
 
+/** Tells the view its box is `width` wide now, in a window `across` wide. */
+function setWidth(sizes: ReturnType<typeof observers>, width: number, across: number): void {
+  const was = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: across });
+  onTestFinished(() => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: was });
+  });
+  Object.defineProperty(scroller(), 'offsetWidth', { configurable: true, value: width });
+  sizes.resize(scroller(), 600, width);
+}
+
 describe('keys', () => {
   test("keyState says Vim's mode and whether it's in the middle of a command", () => {
     const shown = open();
@@ -3521,6 +3541,67 @@ describe('the inline layout', () => {
     shown.setLayout('split');
     expect(shown.probe.cursor()).toMatchObject({ at: onHeader('b', 'new'), pane: 'new' });
   });
+
+  test('takes the place of two sides, or gives it back, as the window changes width, and not for a panel beside the diff, but where that leaves room for one', async () => {
+    const sizes = observers();
+    const roomed = vi.fn<NonNullable<DiffEvents['roomed']>>();
+    const shown = open({ ...events(), roomed }, { tight: 'inline' });
+    for (const [width, across, layout, laidFor] of [
+      [980, 1280, 'split', 'full'],
+      // A panel opens, is dragged wider and back, and closes.
+      [640, 1280, 'split', 'full'],
+      [440, 1280, 'inline', 'full'],
+      [640, 1280, 'split', 'full'],
+      [980, 1280, 'split', 'full'],
+      // It's open as the window narrows, and then closes.
+      [600, 1240, 'inline', 'tight'],
+      [940, 1240, 'inline', 'tight'],
+      [960, 1260, 'split', 'full'],
+    ] as const) {
+      setWidth(sizes, width, across);
+      await nextFrame();
+      expect([shown.probe.layout, shown.laidFor]).toEqual([layout, laidFor]);
+    }
+    // It says so each time there's another room for two sides, or another layout.
+    expect(roomed.mock.calls.flat()).toEqual([
+      'tight',
+      'none',
+      'tight',
+      'full',
+      'tight',
+      'full',
+      'full',
+    ]);
+    // A panel that goes in the frame the window narrows in, for want of room, is part of it.
+    setWidth(sizes, 560, 1200);
+    setWidth(sizes, 900, 1200);
+    expect([shown.probe.layout, shown.laidFor]).toEqual(['split', 'full']);
+  });
+
+  test('is the one for the width a panel left, once the reader changes the layout or the diff comes back on screen', () => {
+    const sizes = observers();
+    const shown = open(events(), { tight: 'inline' });
+    setWidth(sizes, 980, 1280);
+    setWidth(sizes, 640, 1280);
+    shown.seen();
+    expect(shown.probe.layout).toBe('inline');
+    setWidth(sizes, 980, 1280);
+    expect(shown.probe.layout).toBe('inline');
+    shown.setLayout('split', { tight: 'inline' });
+    expect(shown.probe.layout).toBe('split');
+  });
+
+  test.each([
+    [undefined, 'inline'],
+    ['full', 'split'],
+  ] as const)(
+    'where two sides are tight, in place of a diff laid out for %s, is drawn %s',
+    (laidFor, layout) => {
+      const wide = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(640);
+      onTestFinished(() => wide.mockRestore());
+      expect(open(events(), { tight: 'inline', laidFor }).probe.layout).toBe(layout);
+    },
+  );
 });
 
 /** A thread under the line at `place`, from line `from` of `side`, marked as `mark` says. */
@@ -4330,8 +4411,7 @@ describe('writing beside lines', () => {
       [800, 'inline'],
       [1000, 'split'],
     ] as const) {
-      Object.defineProperty(scroller(), 'offsetWidth', { configurable: true, value: width });
-      sizes.resize(scroller(), 600, width);
+      setWidth(sizes, width, width);
       // A popover with no lines to be by goes just after.
       await Promise.resolve();
       expect(shown.probe.layout).toBe(layout);
