@@ -59,9 +59,9 @@ export default defineCommands(
       menu: { on: 'row', order: 0 },
     },
     /**
-     * Removes the entry the keyboard is on, or the one right-clicked, from the queue, once confirmed;
-     * and in the merge panel of a queued pull request, that one. The key that deletes, as an entry
-     * removed loses its place.
+     * Removes the entry the keyboard is on, or the one right-clicked, from the queue, once
+     * confirmed; and in the merge panel of a queued pull request, that one. The key that deletes, as
+     * an entry removed loses its place.
      */
     remove: {
       label: 'Remove from merge queue…',

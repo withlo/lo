@@ -4,12 +4,12 @@
 // why each it saw leave left, and tells the window what it read, in rows the window words.
 //
 // And changing the queue: `dd` takes an entry out, from the queue's tab or a queued pull request's
-// merge panel, and `J` moves it to the front. Each asks main for a plan from what it read, which main
-// keeps under a key for the reader to confirm; the window confirms the key and never sends the change
-// itself. Main checks the plan again as it's confirmed,
-// sends it once, and answers how it went. `a` on a pull request waiting to join turns its auto-merge
-// off at once (`autoMergeOff`), asking nothing, since that merges nothing. What was pressed right
-// before Lo last quit and didn't go, or isn't known to have, the window asks for as it loads (`unsaid`).
+// merge panel, and `J` moves it to the front. Each asks main for a plan from what it read, which
+// main keeps under a key for the reader to confirm; the window confirms the key and never sends the
+// change itself. Main checks the plan again as it's confirmed, sends it once, and answers how it
+// went. `a` on a pull request waiting to join turns its auto-merge off at once (`autoMergeOff`),
+// asking nothing, since that merges nothing. What was pressed right before Lo last quit and didn't
+// go, or isn't known to have, the window asks for as it loads (`unsaid`).
 
 import { z } from 'zod';
 
@@ -335,14 +335,15 @@ export const contract = defineContract('queue', {
      */
     open: { input: z.strictObject({ id: tabId, number: pullNumber }), reply: reply<string>() },
     /**
-     * Plans `kind` for pull request `number` in merge queue tab `id`'s queue, or, asked from the pull
-     * request's own tab, in `branch`'s, from a read of it no older than 40 s, read again first when
-     * there's none, and keeps it for the reader to confirm, in place of the tab's last plan; or says
-     * why there's none.
+     * Plans `kind` for pull request `number` in merge queue tab `id`'s queue, or, asked from the
+     * pull request's own tab, in `branch`'s, as the tab's account, `as`, from a read of it no older
+     * than 40 s, read again first when there's none, and keeps it for the reader to confirm, in
+     * place of the tab's last plan; or says why there's none.
      */
     plan: {
       input: z.strictObject({
         id: tabId,
+        as: account,
         number: pullNumber,
         kind: actKind,
         branch: branchName.optional(),
@@ -361,8 +362,8 @@ export const contract = defineContract('queue', {
      * Reads merge queue tab `id`'s queue and those waiting to join it again, both begun now, and
      * replies once they answer, with what the tab has read then, and why one failed, if one did:
      * what "Check again" looks at, after a change whose answer was lost. What they read comes as
-     * `queue` too, sent before the reply, which it can come after. For a pull request's own tab, the
-     * queue alone, which it was asked about.
+     * `queue` too, sent before the reply, which it can come after. For a pull request's own tab,
+     * the queue alone, which it was asked about.
      */
     look: { input: z.strictObject({ id: tabId }), reply: reply<Looked>() },
     /**

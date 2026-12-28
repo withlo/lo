@@ -2,9 +2,9 @@
 // the account a pull request's tab acts as, and reads the queue of the branch each such tab shows
 // while that tab is on screen, and why each entry it saw leave left, telling the window what it
 // read. And it changes the queue as the reader confirms (`./acts.ts`), each change in its pull
-// requests' turns among merge writes, which the merge feature hands out; a queued pull request's own
-// tab can take it out too (`./pulls.ts`). One pressed right before Lo quits is waited for, and one that
-// no window heard the end of is kept for the next that loads.
+// requests' turns among merge writes, which the merge feature hands out; a queued pull request's
+// own tab can take it out too (`./pulls.ts`). One pressed right before Lo quits is waited for, and
+// one that no window heard the end of is kept for the next that loads.
 
 import { queueView, queueWaiting, RepoRef } from '@lo/github';
 import { app, BrowserWindow } from 'electron';
@@ -47,9 +47,9 @@ export default defineFeature(contract, {
     show: ({ id, branch }) => started().show(id, branch),
     state: ({ id }) => queues?.state(id),
     open: ({ id, number }) => started().open(id, number),
-    plan({ id, number, kind, branch }) {
+    plan({ id, as, number, kind, branch }) {
       if (branch !== undefined) pulls?.ask(id, branch);
-      return acting().plan(id, number, kind);
+      return acting().plan(id, as, number, kind);
     },
     confirm: ({ key }) => acting().confirm(key),
     cancel({ key }) {
@@ -94,6 +94,7 @@ export default defineFeature(contract, {
     );
     acts = new QueueActs({
       tab: (id) => shown.found(id) ?? asked.found(id),
+      shown: (id) => shown.found(id)?.watch,
       poller: (login) => access.poller(login),
       writes: context.use(writes),
       begin: (login, repo) => access.sends.begin(login, repo),

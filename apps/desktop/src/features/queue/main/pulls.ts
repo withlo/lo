@@ -1,6 +1,7 @@
-// The merge queue a pull request is in, as its own tab asks to take it out: read as that's asked, and
-// as the change is checked or settled, as the account the tab acts as. A merge queue's own tab reads
-// its queue while it's on screen (`./watch.ts`); nothing is read here but what a change acts on.
+// The merge queue a pull request is in, as its own tab asks to take it out: read as that's asked,
+// as the change is checked, and as "Check again" looks, as the account the tab acts as. A merge
+// queue's own tab reads its queue while it's on screen (`./watch.ts`); nothing is read here but what
+// a change acts on.
 // Nothing here calls Electron.
 
 import type { QueueView } from '@lo/github';
@@ -91,7 +92,7 @@ export class PullQueues {
     return on && { tab: { id, ...on }, watch };
   }
 
-  /** Reads the queue tab `id` was asked about again, for what a change whose answer was lost did. */
+  /** Reads the queue tab `id` was asked about again, for what a change with a lost answer did. */
   async look(id: string): Promise<Looked> {
     const found = this.found(id);
     if (!found) return { read: undefined, failed: undefined };

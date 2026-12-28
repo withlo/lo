@@ -4,19 +4,18 @@
 // account's own verdict on a pull request, as its merge status has it, and whether how an approval
 // went is the merge status's to say.
 
+import { flushSync } from 'react-dom';
 import { useStore } from 'zustand';
 
 import { refuse } from '../../../window/commands/notices.tsx';
 import { activeTab, pullOf, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
 import type { MergeView, YourVerdict } from '../contract.ts';
-import { openPanel, panelTrouble } from './actions.ts';
+import { closePanel as closeView, openPanel, panelTrouble } from './actions.ts';
 import { queueOf } from './queued.ts';
 import { sentOf } from './sent.ts';
 import { shownState } from './standing.ts';
 import { merging, pullKey, statuses } from './store.ts';
 import { cantAutoMerge, failedWhy } from './words.ts';
-
-export { closePanel } from './actions.ts';
 
 /** How long Lo waits for a view to say whether it can merge before giving up: 30 s. */
 export const AUTO_MERGE_WAIT = 30_000;
@@ -136,6 +135,14 @@ export function queuedPull(): QueuedPull | string {
     login: pull.acting.login,
     position: (place?.kind === 'listed' ? place.position : state.position) ?? 0,
   };
+}
+
+/**
+ * Closes view `view`'s merge panel at once, as another feature's dialog takes its place: focus is
+ * back where it was before the panel as that dialog opens, which gives it back there.
+ */
+export function closePanel(view: string): void {
+  flushSync(() => closeView(view));
 }
 
 /** Your verdict on a pull request, as GitHub counts it, and when Lo last read it. */

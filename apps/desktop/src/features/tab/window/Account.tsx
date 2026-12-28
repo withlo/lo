@@ -138,7 +138,7 @@ function AccountsMenu({ id, owner, repo, asked }: Omit<AccountProps, 'account'>)
 /** The scopes `Esc` closes something of its own in. */
 const OWN_ESCAPE: ReadonlySet<string> = new Set(['menu', 'dialog', 'palette', 'box']);
 
-/** Whether `Esc` closes something of its own where focus is: in one of those, or a scope inside one. */
+/** Whether `Esc` closes something of its own where focus is: in one of those, or inside one. */
 function hasOwnEscape(): boolean {
   const scope = findScope(document.activeElement);
   return [scope.name, ...scopesOver(scope)].some((name) => OWN_ESCAPE.has(name));

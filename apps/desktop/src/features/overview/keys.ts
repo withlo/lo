@@ -16,8 +16,9 @@ export default defineCommands(
   'overview',
   {
     /**
-     * Shows the overview in the middle of the pull request's tab on screen: the first of the three views
-     * the header's switch lists, so the app menu has it beside the other two, checked while it shows.
+     * Shows the overview in the middle of the pull request's tab on screen: the first of the three
+     * views the header's switch lists, so the app menu has it beside the other two, checked while it
+     * shows.
      */
     show: {
       label: 'Overview',

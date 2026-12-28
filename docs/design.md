@@ -1603,12 +1603,16 @@ finding out, the main button says "Checking…". Where it can't tell, the panel 
   left the queue and is still open, it opens the PR's tab with its merge panel, whose main button
   turns auto-merge on. For an entry already queued, it says so.
 - **Checked as you confirm.** `dd` and `J` ask at once, from a read of the queue no older than 40
-  seconds and the stacks as its tab has them. As you confirm, Lo reads the queue again unless the
-  last read is that recent. It drops the question if the entry left, got a newer push or the tab
-  changed branch, asks again if the layers that leave with it changed, and refuses `J` once the
-  account is no longer an admin. The write reads the entry's stack itself, right before it goes: one
-  that isn't what the question named sends nothing, and asks again from the stack as it is. A change
-  takes its PR's turn among merge writes, so it never races a merge.
+  seconds and the stacks as its tab has them. A stack that would refuse one is read again first,
+  since the layer below may have merged. As you confirm, Lo reads the queue again unless the last
+  read is that recent. It drops the question if the entry left, got a newer push or the tab changed
+  branch, asks again if the layers that leave with it changed, and refuses `J` once the account is
+  no longer an admin. The write reads the entry's stack itself, right before it goes: one that isn't
+  what the question named sends nothing, and asks again from the stack as it is. A change takes its
+  PR's turn among merge writes, so it never races a merge.
+- **When GitHub's answer is lost.** The dialog says the change isn't confirmed, and "Check again"
+  reads the queue. An entry no longer in it was removed only where GitHub says so: Lo says "Merged
+  #264" for one that merged, and "#264 left the merge queue" where it can't tell why.
 - **Quitting.** What you confirmed right before you quit, or auto-merge turned off, gets the wait a
   merge does. What didn't go by then, or may not have, Lo says in a toast when it next starts, with
   "Open #264", and never sends it again.

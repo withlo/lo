@@ -40,6 +40,7 @@ import { closePanel, leaveCommit, openPanel } from './actions.ts';
 import feature from './index.ts';
 import { MergeHeader } from './MergeHeader.tsx';
 import { autoMergeFromPanel, canAutoMerge, canShip, refreshed, ship } from './merging.ts';
+import { closePanel as closeForDialog } from './shared.ts';
 import { merging, panels, statuses } from './store.ts';
 import { APPROVAL, HEAD, jobOf, KEYS, owedOf, stateOf, waitingOf } from './test/states.ts';
 
@@ -1127,6 +1128,21 @@ it('has the commit text typed before, and has main keep it as it’s typed', asy
   send();
   await until(() => asked('merge.confirm').length === 1);
   expect(asked('merge.confirm')).toMatchObject([{ title: 'Rate limits by cost' }]);
+});
+
+it('closes at once for a dialog that takes its place, focus back where it was before the panel', async () => {
+  const before = document.createElement('button');
+  document.body.append(before);
+  onTestFinished(() => before.remove());
+  before.focus();
+  await opened(stateOf());
+  expect(panel()?.contains(document.activeElement)).toBe(true);
+  act(() => {
+    closeForDialog(TAB.id);
+    // As that dialog opens, in the same press.
+    expect(document.activeElement).toBe(before);
+  });
+  expect(panel()).toBeNull();
 });
 
 it('draws GitHub’s text without the characters that turn it around', async () => {

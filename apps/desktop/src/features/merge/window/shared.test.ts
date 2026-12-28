@@ -1,7 +1,7 @@
 // Asking to turn on auto-merge from outside the merge panel, as the merge queue's `a` does for a pull
 // request that left the queue: it waits for the first read, then opens the panel, whose main button
-// turns it on, or says why nothing would. The pull request on screen in its merge queue, for the queue's
-// `dd` in its merge panel. And whose it is to say how an approval went.
+// turns it on, or says why nothing would. The pull request on screen in its merge queue, for the
+// queue's `dd` in its merge panel. And whose it is to say how an approval went.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

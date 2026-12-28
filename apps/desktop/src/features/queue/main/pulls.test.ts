@@ -1,6 +1,6 @@
-// The merge queue a queued pull request's own tab asks to take it out of: read as that's asked, as the
-// account the tab acts as, and again only once what it read is too old to act on; and not at all once
-// the tab closed, or while it acts as no account.
+// The merge queue a queued pull request's own tab asks to take it out of: read as that's asked, as
+// the account the tab acts as, and again only once what it read is too old to act on; and not at all
+// once the tab closed, or while it acts as no account.
 
 import { type QueueView, RepoRef } from '@lo/github';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';

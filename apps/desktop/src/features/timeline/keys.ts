@@ -15,8 +15,9 @@ export default defineCommands(
   'timeline',
   {
     /**
-     * Shows the timeline in the middle of the pull request's tab on screen: the last of the three views
-     * the header's switch lists, so the app menu has it beside the other two, checked while it shows.
+     * Shows the timeline in the middle of the pull request's tab on screen: the last of the three
+     * views the header's switch lists, so the app menu has it beside the other two, checked while it
+     * shows.
      */
     show: {
       label: 'Timeline',

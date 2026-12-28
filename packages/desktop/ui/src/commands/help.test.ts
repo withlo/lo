@@ -106,7 +106,7 @@ function keysOf(system: 'mac' | 'linux', id: string) {
 const idsOf = (groups: readonly HelpGroup[]) =>
   groups.flatMap((group) => group.rows.map((row) => row.id));
 
-/** Whether "Here" in the diff, inside the scopes `within`, lists `diff.escape`, and the palette does. */
+/** Whether "Here" in the diff, inside scopes `within`, lists `diff.escape`, and the palette does. */
 const escapesIn = (within: readonly string[]) => [
   idsOf(helpHere(registry(), 'diff', NO_TARGET, vim, within)).includes('diff.escape'),
   paletteItems(registry(), 'diff', NO_TARGET, within).some(({ id }) => id === 'diff.escape'),

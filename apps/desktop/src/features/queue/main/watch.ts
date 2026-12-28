@@ -386,8 +386,9 @@ export class QueueWatch {
   }
 
   /**
-   * The open layers of the GitHub stack pull request `number` of the queue is in, bottom up, as last
-   * read, after `since` when it's given: none for one in no stack, and nothing while that isn't read.
+   * The open layers of the GitHub stack pull request `number` of the queue is in, bottom up, as
+   * last read, after `since` when it's given: none for one in no stack, and nothing while that isn't
+   * read.
    */
   layers(number: number, since?: number): readonly number[] | undefined {
     const from = this.#aroundFrom;
