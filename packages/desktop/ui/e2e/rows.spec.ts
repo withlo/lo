@@ -39,8 +39,10 @@ test('a row says when on its first line, and under its words where they have lit
   const page = await open();
   await page.evaluate((wide) => window.rows.draw(wide), 340);
   const heads = await page.evaluate(() => window.rows.heads());
-  // An event's words run on beside its date; the edited comment's date has a line of its own.
-  expect(heads.link).toEqual({ lines: 5, when: 'first' });
+  // An event's words run to several lines, as many as the system's own font takes, beside its date;
+  // the edited comment's date has a line of its own.
+  expect(heads.link!.lines).toBeGreaterThan(2);
+  expect(heads.link!.when).toBe('first');
   expect(heads.edited!.when).toBe('under');
   // The marker's middle is by the first line's, at any width.
   for (const width of WIDTHS) {
