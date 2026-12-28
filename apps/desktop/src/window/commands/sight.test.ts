@@ -104,6 +104,7 @@ test('each key in code acts on what’s in sight, or brings it there', () => {
 const LISTS: Readonly<Record<string, (back?: () => void) => Target>> = {
   timeline: (back) => ({ kind: 'row', row: 'r', ...(back && { away: { line: back } }) }),
   queue: (back) => ({ kind: 'row', row: 'r', ...(back && { away: { line: back } }) }),
+  recent: (back) => ({ kind: 'row', row: 'r', ...(back && { away: { line: back } }) }),
   tree: (back) => ({ kind: 'file', file: 'f', ...(back && { away: { line: back } }) }),
   stack: (back) => ({ kind: 'layer', layer: 1, ...(back && { away: { line: back } }) }),
   threads: (back) => ({ kind: 'thread', thread: 't', ...(back && { away: { thread: back } }) }),
@@ -143,6 +144,7 @@ test('each key on a row of a list acts on one in sight, or brings it there', () 
   expect(Object.fromEntries(atOnce)).toEqual({
     timeline: ofPull,
     queue: ofPull,
+    recent: ofPull,
     tree: [],
     stack: ['stacks.convert'],
     threads: [],

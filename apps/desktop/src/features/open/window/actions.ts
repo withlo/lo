@@ -3,7 +3,7 @@
 
 import { NO_TARGET, type NoTarget, type RowTarget } from '@lo/ui/commands';
 
-import type { CopySaid } from '@lo/ui';
+import { bringBack, reveal, type CopySaid } from '@lo/ui';
 import type { LinkTarget } from '@lo/ui/commands';
 import { goingTo } from '@lo/ui/markdown';
 
@@ -54,10 +54,19 @@ export function shownRows(): RecentPull[] {
   return filterRecent(rows ?? [], query);
 }
 
-/** Moves the list's choice `step` rows, stopping at the ends. */
+/** Row `key`, as the list on screen draws it. */
+function rowElement(key: string): HTMLElement | undefined {
+  const list = document.querySelector('[data-lo-scope="recent"]');
+  return list?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? undefined;
+}
+
+/** Moves the list's choice `step` rows, stopping at the ends, and brings it on screen. */
 export function stepChosen(step: 1 | -1): void {
   const next = stepRow(shownRows(), recentStore.getState().chosen, step);
-  if (next) recentStore.setState({ chosen: rowKey(next) });
+  if (!next) return;
+  recentStore.setState({ chosen: rowKey(next) });
+  const row = rowElement(rowKey(next));
+  if (row) reveal(row);
 }
 
 /**
@@ -91,10 +100,17 @@ function rowAt(target: RowTarget | NoTarget): RecentPull | undefined {
     : chosenRow(shown, recentStore.getState().chosen);
 }
 
-/** What a key in the list acts on: the row chosen, or nothing while it shows none. */
+/**
+ * What a key in the list acts on: the row chosen, saying what brings that back where it's scrolled
+ * out of sight, or nothing while it shows none.
+ */
 export function chosenTarget(): RowTarget | NoTarget {
-  const row = rowAt(NO_TARGET);
-  return row ? { kind: 'row', row: rowKey(row) } : NO_TARGET;
+  const chosen = rowAt(NO_TARGET);
+  if (!chosen) return NO_TARGET;
+  const key = rowKey(chosen);
+  const row = rowElement(key);
+  const line = row && bringBack(row);
+  return { kind: 'row', row: key, ...(line && { away: { line } }) };
 }
 
 /** Whether a row's right-click menu lists what Recent does with one: on its own rows only. */
