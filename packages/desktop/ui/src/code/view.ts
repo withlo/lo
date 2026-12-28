@@ -7059,22 +7059,24 @@ class View implements DiffView {
       const from = Math.max(1, first - lines.header);
       const to = Math.min(lines.count, last - lines.header);
       if (from > to) continue;
-      out.push(
-        ...fileMarks(
-          {
-            index: file,
-            diff: this.#diffs[file],
-            moves: this.#movesIn(file),
-            side,
-            lineFrom: (number) => doc.line(lines.header + number).from,
-          },
-          from,
-          to,
-        ),
-        ...hintRanges(this.#hints.get(file)?.[side], from, to, (number, column) =>
-          columnAt(doc, lines.header + number, column),
-        ),
+      const marks = fileMarks(
+        {
+          index: file,
+          diff: this.#diffs[file],
+          moves: this.#movesIn(file),
+          side,
+          lineFrom: (number) => doc.line(lines.header + number).from,
+        },
+        from,
+        to,
       );
+      // One by one: an editor out of sight can take all of a long file as drawn, more lines than a
+      // call takes arguments.
+      for (const mark of marks) out.push(mark);
+      const hints = hintRanges(this.#hints.get(file)?.[side], from, to, (number, column) =>
+        columnAt(doc, lines.header + number, column),
+      );
+      for (const hint of hints) out.push(hint);
       const rows = this.#rows[file]!;
       const firsts = side === 'old' ? rows.oldFirst : rows.newFirst;
       const others = side === 'old' ? rows.newFirst : rows.oldFirst;
@@ -7112,22 +7114,23 @@ class View implements DiffView {
           high = Math.max(high, number);
         }
         if (low > high) continue;
-        out.push(
-          ...fileMarks(
-            {
-              index: file,
-              diff: this.#diffs[file],
-              moves: this.#movesIn(file),
-              side,
-              lineFrom: (number) => doc.line(header + at[number]!).from,
-            },
-            low,
-            high,
-          ),
-          ...hintRanges(this.#hints.get(file)?.[side], low, high, (number, column) =>
-            columnAt(doc, header + at[number]!, column),
-          ),
+        const marks = fileMarks(
+          {
+            index: file,
+            diff: this.#diffs[file],
+            moves: this.#movesIn(file),
+            side,
+            lineFrom: (number) => doc.line(header + at[number]!).from,
+          },
+          low,
+          high,
         );
+        // One by one, as for a side alone.
+        for (const mark of marks) out.push(mark);
+        const hints = hintRanges(this.#hints.get(file)?.[side], low, high, (number, column) =>
+          columnAt(doc, header + at[number]!, column),
+        );
+        for (const hint of hints) out.push(hint);
       }
     }
     return out;
