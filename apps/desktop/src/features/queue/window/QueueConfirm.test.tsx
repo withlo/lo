@@ -623,6 +623,7 @@ describe('a question that no longer stands', () => {
 
 describe('leaving the queue from a pull request’s own merge panel', () => {
   beforeEach(() => {
+    for (const { title, body } of notices()) withdraw(title, body);
     panel.closed.length = 0;
     panel.queued = {
       tab: {

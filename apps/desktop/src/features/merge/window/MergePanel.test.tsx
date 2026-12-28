@@ -91,6 +91,9 @@ const unopened = panels.get(TAB.id);
 /** How many times the pull request's own page was opened, as `gx` opens it from its tab. */
 let ownPage = 0;
 
+/** Opens the pull request's own page, as its tab does. */
+const openOwnPage = () => void (ownPage += 1);
+
 /** How main answers a press: sent, unless a test says. */
 let confirming: () => Confirmed | Promise<Confirmed> = () => ({ kind: 'sent' });
 
@@ -130,9 +133,8 @@ const bridge = installBridge({
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
   // `⌘R` is the tab's, which the panel shows on "Show r5", and so is the pull request's own page.
-  const run = () => void (ownPage += 1);
   const ofTab = commandsOf(tabKeys).map((command) =>
-    command.name === 'openOnGithub' ? { ...command, handler: { run } } : command,
+    command.name === 'openOnGithub' ? { ...command, handler: { run: openOwnPage } } : command,
   );
   holdRegistry(createRegistry([...feature.commands, ...ofTab], 'mac'));
   feature.start?.();
@@ -250,6 +252,11 @@ function escape(): void {
       new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
     );
   });
+}
+
+/** Runs command `id`, as its key does in the panel. */
+function runs(id: string): void {
+  act(() => expect(registry().run(id, NO_TARGET)).toBe(true));
 }
 
 /** A press and a click of the pointer on `at`, as one outside the panel. */
@@ -1138,13 +1145,12 @@ it('opens the page of the reason the keyboard is on with `gx`, or the pull reque
       ],
     }),
   );
-  const run = (id: string) => act(() => expect(registry().run(id, NO_TARGET)).toBe(true));
   ownPage = 0;
-  run('merge.open');
+  runs('merge.open');
   expect(asked('merge.open')).toEqual([{ id: TAB.id, url }]);
   expect(ownPage).toBe(0);
-  run('merge.down');
-  run('merge.open');
+  runs('merge.down');
+  runs('merge.open');
   expect(asked('merge.open')).toHaveLength(1);
   expect(ownPage).toBe(1);
 });

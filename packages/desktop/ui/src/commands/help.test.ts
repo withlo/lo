@@ -106,6 +106,12 @@ function keysOf(system: 'mac' | 'linux', id: string) {
 const idsOf = (groups: readonly HelpGroup[]) =>
   groups.flatMap((group) => group.rows.map((row) => row.id));
 
+/** Whether "Here" in the diff, inside the scopes `within`, lists `diff.escape`, and the palette does. */
+const escapesIn = (within: readonly string[]) => [
+  idsOf(helpHere(registry(), 'diff', NO_TARGET, vim, within)).includes('diff.escape'),
+  paletteItems(registry(), 'diff', NO_TARGET, within).some(({ id }) => id === 'diff.escape'),
+];
+
 describe('keyboard shortcuts', () => {
   it('lists the groups in their fixed order, with each command on this system', () => {
     const groups = helpAll(registry(), vim);
@@ -172,12 +178,8 @@ describe('keyboard shortcuts', () => {
   });
 
   it('leaves out one kept out of a scope around where focus is, as its key is, in the palette too', () => {
-    const inside = (within: readonly string[]) => [
-      idsOf(helpHere(registry(), 'diff', NO_TARGET, vim, within)).includes('diff.escape'),
-      paletteItems(registry(), 'diff', NO_TARGET, within).some(({ id }) => id === 'diff.escape'),
-    ];
-    expect(inside([])).toEqual([true, true]);
-    expect(inside(['window', 'menu'])).toEqual([false, false]);
+    expect(escapesIn([])).toEqual([true, true]);
+    expect(escapesIn(['window', 'menu'])).toEqual([false, false]);
   });
 
   it('gives each area a tab of the keys that work there, in the areas’ order', () => {

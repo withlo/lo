@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
-import type { MergeState, MergeView } from '../contract.ts';
+import type { MergeState, MergeView, QueuePlace } from '../contract.ts';
 import { forgetQueued, takeQueued } from './queued.ts';
 import { autoMergeAsked, queuedPull, saysApproval } from './shared.ts';
 import { merging, pullKey, statuses } from './store.ts';
@@ -89,14 +89,14 @@ describe('the pull request on screen in its merge queue', () => {
       position: 3,
     };
     expect(queuedPull()).toEqual(pull);
-    const place = {
+    const place: QueuePlace = {
       kind: 'listed',
       position: 2,
       state: 'AWAITING_CHECKS',
       timeToMerge: null,
       failed: [],
       partial: false,
-    } as const;
+    };
     takeQueued({ id: TAB.id, queue: { place, left: null } });
     expect(queuedPull()).toEqual({ ...pull, position: 2 });
   });
