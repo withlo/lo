@@ -172,6 +172,7 @@ function drawBlock(): { writing: WritingBlock; texts: string[]; marks: DraftMark
       path: PATH,
       commit: OLDER,
       from: null,
+      start: null,
       lines: { start: 3, end: 9 },
       named: { start: 3, end: 9 },
     },

@@ -51,7 +51,13 @@ function file(overrides: Partial<ThreadedFile> = {}): ThreadedFile {
   };
 }
 
-const drawn: DrawnDiff = { at: HEAD, comparison: null, compareFrom: null, files: [file()] };
+const drawn: DrawnDiff = {
+  at: HEAD,
+  comparison: null,
+  compareFrom: null,
+  start: null,
+  files: [file()],
+};
 
 /**
  * One hunk from line 3 on both sides: two unchanged lines, one deleted (old 5), two added (new 5
