@@ -17,16 +17,25 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished,
 
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import type { LocalState } from '../../tab/contract.ts';
 import type { BlockText } from '../contract.ts';
 import type { CodeRead } from './checking.ts';
 import { ExcerptBlock, WalkthroughBlock, type CodeContext } from './Code.tsx';
 import { drawing, FirstDrawContext } from './drawing.ts';
+import { writingBlocks } from './threaded.ts';
 
 const findFile = vi.hoisted(() => vi.fn<(name: string) => void>());
 
 vi.mock(import('../../tree/window/shared.ts'), async (original) => ({
   ...(await original()),
   findFile,
+}));
+/** The tab's local copy, as main last said it: read as a block is drawn again. */
+const copy = vi.hoisted(() => ({ local: undefined as LocalState | undefined }));
+
+vi.mock(import('../../tab/window/shared.ts'), async (original) => ({
+  ...(await original()),
+  useLocalCopy: () => copy.local,
 }));
 /** How many times files were diffed. */
 const diffs = vi.hoisted(() => ({ count: 0 }));
@@ -137,6 +146,7 @@ beforeAll(() => {
 beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', Observer);
   texts.clear();
+  copy.local = undefined;
   bridge.calls.length = 0;
 });
 
@@ -147,6 +157,27 @@ afterEach(() => {
 });
 
 const COMMIT = 'c'.repeat(40);
+/** Where the pull request's changes start at `COMMIT`, then once its base branch changed. */
+const START = '1'.repeat(40);
+const CHANGED = '2'.repeat(40);
+/** Where a stack's layer's own changes start, and a push after `COMMIT`. */
+const LAYER = '3'.repeat(40);
+const PUSHED = '4'.repeat(40);
+
+type Ready = Extract<LocalState, { kind: 'ready' }>;
+
+/** The local copy with `COMMIT` in it, whose changes start at `mergeBase`. */
+function ready(mergeBase: string, more: Partial<Ready> = {}): Ready {
+  return {
+    kind: 'ready',
+    head: COMMIT,
+    base: START,
+    mergeBase,
+    offline: false,
+    folder: '~/lo',
+    ...more,
+  };
+}
 
 /** Each test's own tab, so none reads a file another kept. */
 let tab = 't0';
@@ -340,6 +371,61 @@ describe('a code block', () => {
     expect(
       page.querySelector('[data-lo-code] .lo-line-add, [data-lo-code] .lo-line-del'),
     ).toBeNull();
+  });
+
+  it('reads its file again once the pull request’s changes start elsewhere, and says where its removed lines are from', async () => {
+    const was = (text: string): BlockText => ({
+      kind: 'text',
+      text: 'one\nTWO\n',
+      base: { kind: 'changed', path: 'src/a.ts', text },
+    });
+    const block = () => (
+      <ExcerptBlock node={excerpt('src/a.ts', 1, 2)} context={contextOf(RESOLVED)} />
+    );
+    const removed = () => drawnLines(page, '.lo-line-del').join();
+    const starts = () => writingBlocks(tab).map((each) => [each.block.from, each.block.start]);
+    copy.local = ready(START);
+    texts.set('src/a.ts', was('one\ntwo\n'));
+    const page = draw(block());
+    place(true);
+    await until(() => removed() === 'two');
+    expect(starts()).toEqual([[null, START]]);
+
+    // Its base branch changed, at the same head: until it's read again, the code drawn is the last
+    // start's, and says so.
+    texts.set('src/a.ts', was('one\nthree\n'));
+    copy.local = ready(CHANGED);
+    page.again(block());
+    expect(starts()).toEqual([[null, START]]);
+    await until(() => removed() === 'three');
+    expect(starts()).toEqual([[null, CHANGED]]);
+    expect(asked()).toHaveLength(2);
+  });
+
+  it('keeps a stack’s layer’s code as it is while a push is fetched, and once it’s in', async () => {
+    const from = { commit: LAYER, missing: false };
+    texts.set('src/a.ts', { kind: 'text', text: 'a\n', base: { kind: 'same' } });
+    const block = () => (
+      <ExcerptBlock node={excerpt('src/a.ts', 1, 1)} context={contextOf(RESOLVED)} />
+    );
+    copy.local = ready(LAYER, { from });
+    const page = draw(block());
+    place(true);
+    await until(() => page.querySelector('[data-lo-code="drawn"]') !== null);
+    expect(writingBlocks(tab).map((each) => each.block)).toMatchObject([
+      { from: LAYER, start: LAYER },
+    ]);
+    const view = page.querySelector('[data-lo-code] .cm-editor');
+    const push: LocalState[] = [{ kind: 'waiting' }, ready(CHANGED, { head: PUSHED, from })];
+    for (const local of push) {
+      copy.local = local;
+      page.again(block());
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
+    expect(asked()).toHaveLength(1);
+    expect(page.querySelector('[data-lo-code] .cm-editor')).toBe(view);
   });
 
   it('says why it couldn’t read its file', async () => {

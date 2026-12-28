@@ -155,10 +155,9 @@ export function quickDiff(texts: { old: string | null; new: string | null }) {
  * Holds the code of `path` at `commit`, in tab `tab`, for a block: read and diffed once for every
  * block that holds it at the same time, or that comes soon after. A small file is diffed here when
  * it's `quick`, as for a block on an overview on screen; one kept behind another view leaves it to
- * the diff's job. `from` is the commit a stack's layer's diff starts from, as the local copy last
- * said, which the code's base side starts from too: another reads it again. With `stack`, it's the
- * stack's overview's code, whose base side starts where the stack does, `from`. Each hold is let go
- * once.
+ * the diff's job. `from` is where the pull request's changes start, as the local copy last said,
+ * which the code's base side starts from too: another reads it again. With `stack`, it's the stack's
+ * overview's code, whose base side starts where the stack does, `from`. Each hold is let go once.
  */
 export function holdFile(
   tab: string,

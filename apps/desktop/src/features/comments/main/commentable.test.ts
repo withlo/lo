@@ -1,13 +1,19 @@
-import type { Repo } from '@lo/git';
+import { parseOid, type Repo } from '@lo/git';
 import type { PullFile } from '@lo/github';
 import { expect, test, vi } from 'vitest';
 
 import type { PullTabInfo } from '../../tab/service.ts';
+import type { Numbering } from '../contract.ts';
 import { CommentableReads, fromListing, type CommentablePoller } from './commentable.ts';
 
 const HEAD = 'a'.repeat(40);
 const OLDER = 'b'.repeat(40);
 const BASE = 'c'.repeat(40);
+/** Where a stack's layer's own changes start. */
+const LAYER = 'd'.repeat(40);
+
+/** What numbers the lines of the whole pull request at `HEAD`. */
+const ON: Numbering = { commit: HEAD, comparison: null, compareFrom: null, start: BASE };
 
 const PATCH = '@@ -1,3 +1,4 @@\n one\n-two\n+2\n+2b\n three';
 
@@ -65,6 +71,10 @@ function info(overrides: Partial<PullTabInfo> = {}): PullTabInfo {
 }
 
 function reads(view: PullTabInfo, comparing?: { head: string; base: string }, listing = file({})) {
+  const compared = comparing && {
+    key: 'r1..r2',
+    new: { head: parseOid(comparing.head), base: parseOid(comparing.base) },
+  };
   const listed = vi.fn<() => Promise<unknown>>(() =>
     Promise.resolve({ files: [listing], head: HEAD, cutShort: undefined }),
   );
@@ -81,7 +91,7 @@ function reads(view: PullTabInfo, comparing?: { head: string; base: string }, li
       } as unknown as CommentablePoller),
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only `patch` is read.
     clone: () => Promise.resolve({ patch } as unknown as Repo),
-    comparing: () => comparing,
+    comparing: () => compared,
     log: () => {},
   });
   return { made, listed, patch };
@@ -89,14 +99,15 @@ function reads(view: PullTabInfo, comparing?: { head: string; base: string }, li
 
 test('the local copy says which lines take a comment, from where the revision branched off, with GitHub not asked', async () => {
   const { made, listed, patch } = reads(info());
-  const said = await made.read('t1', HEAD, 'src/a.ts', null);
+  const said = await made.read('t1', ON, 'src/a.ts', null);
   expect(said).toEqual({ kind: 'diff', hunks: [{ old: 0, new: 0, kinds: ' -++ ' }] });
   expect(patch).toHaveBeenCalledWith(BASE, HEAD, expect.anything(), undefined);
   expect(listed).not.toHaveBeenCalled();
 
   // An older revision compared in the newer column diffs from where it branched off.
   const compared = reads(info(), { head: OLDER, base: '9'.repeat(40) });
-  await compared.made.read('t1', OLDER, 'src/a.ts', 'src/old.ts');
+  const between = { commit: OLDER, comparison: 'r1..r2', compareFrom: null, start: null };
+  await compared.made.read('t1', between, 'src/a.ts', 'src/old.ts');
   expect(compared.listed).not.toHaveBeenCalled();
   expect(compared.patch).toHaveBeenCalledWith(
     '9'.repeat(40),
@@ -107,15 +118,53 @@ test('the local copy says which lines take a comment, from where the revision br
 
   // An older revision whose start Lo doesn't know: GitHub lists the head's files alone.
   const older = reads(info());
-  expect(await older.made.read('t1', OLDER, 'src/a.ts', null)).toEqual({ kind: 'unknown' });
+  const unstarted = { ...ON, commit: OLDER, start: null };
+  expect(await older.made.read('t1', unstarted, 'src/a.ts', null)).toEqual({ kind: 'unknown' });
   expect(older.listed).not.toHaveBeenCalled();
+});
+
+test('a diff that starts elsewhere than the view does now is told nothing, and GitHub isn’t asked', async () => {
+  const layered = info({
+    compareFrom: LAYER,
+    local: {
+      kind: 'ready',
+      head: HEAD,
+      base: BASE,
+      mergeBase: LAYER,
+      from: { commit: LAYER, missing: false },
+      offline: false,
+      folder: '/cache/e2e.git',
+    },
+  });
+  const onLayer = { ...ON, compareFrom: LAYER, start: LAYER };
+  const compared = { head: HEAD, base: LAYER };
+  const cases: [string, ReturnType<typeof reads>, Numbering][] = [
+    ['a layer that was the whole pull request', reads(layered), ON],
+    ['the whole pull request that was a layer', reads(info()), onLayer],
+    ['a changed base', reads(info()), { ...ON, start: LAYER }],
+    ['a comparison since called off', reads(info()), { ...ON, comparison: 'r1..r2', start: null }],
+    ['another comparison', reads(info(), compared), { ...ON, comparison: 'r0..r2', start: null }],
+  ];
+  for (const [what, { made, listed, patch }, on] of cases) {
+    expect(await made.read('t1', on, 'src/a.ts', null), what).toEqual({ kind: 'unknown' });
+    expect(patch, what).not.toHaveBeenCalled();
+    expect(listed, what).not.toHaveBeenCalled();
+  }
+  // The layer's own, and the whole pull request's as a block of the overview shows it beside a
+  // comparison, are told.
+  const own = reads(layered);
+  expect(await own.made.read('t1', onLayer, 'src/a.ts', null)).toMatchObject({ kind: 'diff' });
+  expect(own.patch).toHaveBeenCalledWith(LAYER, HEAD, expect.anything(), undefined);
+  const beside = reads(info(), compared);
+  expect(await beside.made.read('t1', ON, 'src/a.ts', null)).toMatchObject({ kind: 'diff' });
+  expect(beside.patch).toHaveBeenCalledWith(BASE, HEAD, expect.anything(), undefined);
 });
 
 test('until the local copy is in, GitHub’s listing of the head’s files says, asked for once', async () => {
   const waiting = info({ local: { kind: 'waiting' } });
   const { made, listed } = reads(waiting);
   for (let times = 0; times < 2; times += 1) {
-    expect(await made.read('t1', HEAD, 'src/a.ts', null)).toEqual({
+    expect(await made.read('t1', { ...ON, start: null }, 'src/a.ts', null)).toEqual({
       kind: 'diff',
       hunks: [{ old: 0, new: 0, kinds: ' -++ ' }],
     });
@@ -123,5 +172,6 @@ test('until the local copy is in, GitHub’s listing of the head’s files says,
   expect(listed).toHaveBeenCalledOnce();
   // With no patch from GitHub either, Lo can't tell.
   const without = reads(waiting, undefined, file({ patch: undefined }));
-  expect(await without.made.read('t1', HEAD, 'src/a.ts', null)).toEqual({ kind: 'unknown' });
+  const unstarted = { ...ON, start: null };
+  expect(await without.made.read('t1', unstarted, 'src/a.ts', null)).toEqual({ kind: 'unknown' });
 });
