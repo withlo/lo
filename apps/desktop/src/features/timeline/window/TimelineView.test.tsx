@@ -302,11 +302,11 @@ test('a comment that comes while the reader types is said, and a press shows it 
 test('a comment sent from the box is the last row from the press, where `Esc` then goes, and the box is there for the next', async () => {
   onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
   const host = await drawTimeline();
-  act(() => takeTimeline(read('IC_1')));
-  await settle();
   await act(async () => {
     await command('timeline.comment').run(NO_TARGET);
   });
+  act(() => takeTimeline(read('IC_1')));
+  await settle();
   const field = editors.drawn[0]!;
   field.value = 'Ship it.';
   field.dispatchEvent(new Event('input'));

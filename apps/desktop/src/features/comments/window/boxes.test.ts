@@ -3594,7 +3594,7 @@ describe('sending', () => {
       await sent;
       expect(outbox.get(VIEW)).toEqual([]);
       const again = drawn.at(-1)!;
-      expect(again).toMatchObject({ composer: { text: draft }, options: { focus: true } });
+      expect(again.composer).toMatchObject({ text: draft, focused: 1 });
       expect(boxIn(again)).toBe(box);
       uploaded();
       await vi.waitFor(() => expect(box.state.text).toBe(`${SHOT}\nShip it?`));

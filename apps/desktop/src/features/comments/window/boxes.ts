@@ -3377,6 +3377,7 @@ function nameSend(box: Box, how: Send): string {
   box.sentAt = undefined;
   box.copy = undefined;
   box.editedAt = undefined;
+  return name;
 }
 
 /** Each box whose comment waits for a file still on its way into it, with what gives up the wait. */
