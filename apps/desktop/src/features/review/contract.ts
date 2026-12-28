@@ -130,7 +130,7 @@ export function holdsUnseen(unseen: number): string {
 }
 
 /** Why a review can't go from here: GitHub leaves out a comment that would go with it. */
-export const CANT_READ = 'Lo can’t read every comment in your pending review';
+export const CANT_READ = 'Couldn’t read every comment in your pending review';
 
 /** What the button says that opens the pull request on github.com, where that review can go. */
 export const SUBMIT_THERE = 'Submit it on GitHub';

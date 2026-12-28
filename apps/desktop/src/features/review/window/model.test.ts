@@ -184,7 +184,7 @@ test('what went wrong shows until the next review goes, and the button still sub
   );
   expect(failed({ kind: 'pendingUnread', review }).problem).toEqual({
     title: 'Couldn’t approve r3',
-    reason: 'Lo can’t read every comment in your pending review.',
+    reason: 'Couldn’t read every comment in your pending review.',
     onGithub: true,
   });
   expect(failed({ kind: 'otherRevision', reviewOn: R2 }).problem?.reason).toBe(

@@ -512,16 +512,18 @@ describe('submitting', () => {
   });
 
   test('one GitHub leaves out of what it gives Lo stops it too, to be submitted there, however often it’s pressed', async () => {
-    const kind = 'pendingUnread';
-    const why = 'Lo can’t read every comment in your pending review.';
+    const why = 'Couldn’t read every comment in your pending review.';
     // Out of the threads: the review has two, the dialog lists the one, and counts both.
     const threads = setup({ pending: pendingOn(HEAD), listed: ['PRRC_1'], missing: 1 });
     const shown = { count: 2, ids: ['PRRC_1'] };
-    const review = { id: 'PRR_1', commit: HEAD, comments: 2 };
+    const refusal = {
+      kind: 'pendingUnread',
+      review: { id: 'PRR_1', commit: HEAD, comments: 2 },
+    };
     for (const count of [1, 2]) {
       await expect(
         threads.made.submit('t1', HEAD, 'APPROVE', 'Fine', { ...shown, count }),
-      ).resolves.toEqual({ kind: 'refused', refusal: { kind, review } });
+      ).resolves.toEqual({ kind: 'refused', refusal });
     }
     await expect(threads.made.approve('t1', HEAD, 2)).resolves.toEqual({
       kind: 'refused',
@@ -532,7 +534,7 @@ describe('submitting', () => {
     const own = setup({ pending: pendingOn(HEAD), holds: ['PRRC_1'], short: 1 });
     await expect(own.made.submit('t1', HEAD, 'APPROVE', 'Fine', shown)).resolves.toEqual({
       kind: 'refused',
-      refusal: { kind, review },
+      refusal,
     });
     await expect(own.made.approve('t1', HEAD, 2)).resolves.toMatchObject({ why, onGithub: true });
     // Read again each time, so once GitHub gives them all, the dialog lists them, and it goes.

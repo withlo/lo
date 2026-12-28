@@ -750,12 +750,12 @@ export function submitThere(): void {
 function failed(pressed: Pressed, refusal: SubmitRefusal): void {
   const { view, pull, sent, label, asked } = pressed;
   setSent(view, { ...sent, stage: 'failed', refusal });
-  const held = 'review' in refusal ? refusal.review : undefined;
-  if (held && tabHolding(view)) pendings.set(view, { kind: 'pending', ...held });
+  const review = 'review' in refusal ? refusal.review : undefined;
+  if (review && tabHolding(view)) pendings.set(view, { kind: 'pending', ...review });
   if (tabHolding(view) && onScreen(pull)) {
     const tab = pullOnScreen();
     const here = typeof tab !== 'string' && tab.id === view && inputsSoFar() === asked;
-    if (held && here) openDialog(tab, sent.event, sent.on);
+    if (review && here) openDialog(tab, sent.event, sent.on);
     return;
   }
   const { reason, details, onGithub } = whyOf(refusal, label);
