@@ -1011,17 +1011,17 @@ trust.
 ### Comments
 
 - **Where.** `c` comments on the current line, and `v` then `c` on a range of lines, on either side
-  of the diff. By the mouse, a click on the `+` beside a line comments on it, a drag from the `+` on
-  the lines it crosses, Shift with the click on the lines from the cursor's, and a right-click
-  inside lines selected on those lines. `c` on a file's header, or on its row in the file tree,
-  leaves a file-level comment, its box under the header, in the header's popover beside lines.
-  GitHub takes line comments only on lines in the PR's diff, so on any other line Lo says so at
-  once, and `⏎` then comments on the file instead. The box opens at once and the next key goes in
-  it, before Lo has asked which lines take a comment: if it finds that these don't, the box says so
-  and offers the file, the text kept. On lines whose last comment is still being sent, `c` opens
-  another box. Otherwise it opens the draft kept on that line, or, where a comment there goes on the
-  file or the PR itself, the newest draft kept for it. Comments can also be written on an overview's
-  code blocks (section 8).
+  of the diff. By the mouse, a click on a line's number, or on the `+` the pointer brings beside it,
+  comments on it, a drag from there on the lines it crosses, Shift with the click on the lines from
+  the cursor's, and a right-click inside lines selected on those lines. `c` on a file's header, or
+  on its row in the file tree, leaves a file-level comment, its box under the header, in the
+  header's popover beside lines. GitHub takes line comments only on lines in the PR's diff, so on
+  any other line Lo says so at once, and `⏎` then comments on the file instead. The box opens at
+  once and the next key goes in it, before Lo has asked which lines take a comment: if it finds that
+  these don't, the box says so and offers the file, the text kept. On lines whose last comment is
+  still being sent, `c` opens another box. Otherwise it opens the draft kept on that line, or, where
+  a comment there goes on the file or the PR itself, the newest draft kept for it. Comments can also
+  be written on an overview's code blocks (section 8).
 - **In the diff.** A thread is its mark beside the code, and opens over the code in a popover under
   its last line: the pointer resting on the mark previews it, and a click, `⏎` on its line or `]t`
   pins it. A reply's, an edit's and a new comment's box open in the popover too, so no line moves

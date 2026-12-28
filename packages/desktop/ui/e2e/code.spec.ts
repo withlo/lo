@@ -1782,6 +1782,54 @@ test('`Esc` drops a drag from the `+`, which then comments on nothing; a click c
   });
 });
 
+test('a line’s number comments on it, by a click or a drag, and the `+` beside it covers neither the number nor a thread’s mark', async () => {
+  const page = await openPicking('split');
+  /** The middle of the number beside the row `text` is drawn on, after the pointer comes to it. */
+  const numberAt = async (text: string): Promise<{ x: number; y: number }> => {
+    const { y } = await rowOf(page, 'After', text);
+    const x = await page.evaluate(() => {
+      const editor = document
+        .querySelector('.cm-content[aria-label="After"]')!
+        .closest('.cm-editor');
+      const { left, width } = editor!.querySelector('.cm-lineNumbers')!.getBoundingClientRect();
+      return left + width / 2;
+    });
+    await page.mouse.move(x, y);
+    await frames(page);
+    return { x, y };
+  };
+  const plus = page.locator('.lo-gutteradd__plus');
+
+  let at = await numberAt('a 5');
+  expect((await plus.boundingBox())!.x).toBeGreaterThan(at.x);
+  await page.mouse.click(at.x, at.y);
+  expect((await picking(page)).commented).toEqual([
+    { kind: 'line', at: { file: 'a', side: 'new', line: 5 } },
+  ]);
+
+  at = await numberAt('a 7');
+  await page.mouse.down();
+  await page.mouse.move(at.x, (await rowOf(page, 'After', 'a 9')).y, { steps: 6 });
+  await frames(page);
+  expect((await picking(page)).tip).toBe('Lines 7–9');
+  await page.mouse.up();
+  expect((await picking(page)).commented.at(-1)).toEqual({
+    kind: 'line',
+    at: { file: 'a', side: 'new', from: 7, to: 9 },
+  });
+
+  // Beside a thread's mark, which takes its own clicks.
+  await page.evaluate(() => window.harness.markedThreads([{ id: 't', line: 8 }]));
+  await frames(page);
+  at = await numberAt('a 8');
+  await expect(plus).toBeHidden();
+  await page.mouse.click(at.x, at.y);
+  expect((await picking(page)).commented.at(-1)).toEqual({
+    kind: 'line',
+    at: { file: 'a', side: 'new', line: 8 },
+  });
+});
+
 test('inline, a drag from the `+` keeps to its first line’s side, the other side’s lines left out', async () => {
   const page = await openPicking('inline');
   await plusAt(page, 'Changes', 'a 6');
