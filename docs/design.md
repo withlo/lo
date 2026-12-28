@@ -1775,11 +1775,17 @@ also in a right-click menu where one makes sense.
 
 One window, with a tab per PR. A whole stack lives in one tab. Opening a link to a PR that's already
 open switches to its tab, at that layer. Drag a tab along the strip to move it, or move the tab on
-screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`. The tabs come back in that order after a restart, each PR
-where you left it, layer by layer: the view on screen; the line at the top of the diff, or of a file
-shown whole, and your cursor's; your place in the overview and on the timeline; the sections you
-folded; and the revisions you compared. An overview you haven't read opens at its top, and a push
-you haven't seen shows what changed since you last looked. A run of layers isn't kept.
+screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`; nothing else changes their order. `⌘1` to `⌘8` show the
+tab at that place in the strip as it's drawn, past those it shows the one at that place in the
+order, and `⌘9` the last. A right-click on a tab, or on its PR's header, copies the PR's link or its
+branch's name, opens it on GitHub, and closes the tab, the others, or those of merged PRs. A stack's
+tab isn't one of those, as its other layers may be open.
+
+The tabs come back in their order after a restart, each PR where you left it, layer by layer: the
+view on screen; the line at the top of the diff, or of a file shown whole, and your cursor's; your
+place in the overview and on the timeline; the sections you folded; and the revisions you compared.
+An overview you haven't read opens at its top, and a push you haven't seen shows what changed since
+you last looked. A run of layers isn't kept.
 
 `⌘⇧T` opens the tab closed last again, where it was in the strip, at the layer it showed and where
 you were in it, or shows that layer in the tab whose stack has it, and then the one closed before
