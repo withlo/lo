@@ -140,6 +140,9 @@ function boxWith(text = 'Repro: ', view = 'v1'): Attachable & { text(): string }
   };
 }
 
+/** A video, which nothing here reads. */
+const mp4 = () => new File([new Uint8Array([0, 0, 0, 0])], 'retry-storm.mp4');
+
 function png(name = 'retry-storm.png'): File {
   return new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])], name);
 }
@@ -454,6 +457,23 @@ describe('a placeholder whose upload isn’t under way', () => {
     await settle();
     expect(box.text()).toBe(`Old: ![retry-storm](${ASSET})`);
     expect(running(box)).toBe(false);
+  });
+
+  test('a video goes in a paragraph of its own, which GitHub plays one in, whatever it’s beside', async () => {
+    const box = boxWith('Repro: ');
+    attachFiles(box, [png('a.png'), png('b.png'), mp4(), png('c.png'), mp4()]);
+    const shape = () =>
+      box.text().replace(/!\[Uploading ([\w-]+\.\w+)…\]\(lo-upload:[0-9a-f]+\)/g, '<$1>');
+    expect(shape()).toBe(
+      'Repro: <a.png>\n<b.png>\n\n<retry-storm.mp4>\n\n<c.png>\n\n<retry-storm.mp4>\n\n',
+    );
+    // First in, it's set apart from the text before it too, and stays so whatever's typed beside it.
+    const alone = boxWith('Repro: ');
+    attachFiles(alone, [mp4()]);
+    expect(alone.text()).toMatch(/^Repro: \n\n!\[[^\]]+\]\([^)]+\)\n\n$/);
+    expect(inPlaceOf('Repro: P then', 'P', ASSET, true)?.insert).toBe(`\n\n${ASSET}\n\n`);
+    expect(inPlaceOf('Repro:\nP\n\nthen', 'P', ASSET, true)?.insert).toBe(`\n${ASSET}`);
+    expect(inPlaceOf('P', 'P', ASSET, true)?.insert).toBe(ASSET);
   });
 
   test('taken out while it uploaded, its row says so and offers to put it in at the cursor', async () => {

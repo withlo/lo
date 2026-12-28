@@ -52,6 +52,7 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
   activeTab: () => said.tab,
   pullOf: () => said.pull,
   usePull: () => said.pull,
+  useLogin: () => 'rozed-bot',
   runOf: () => undefined,
 }));
 

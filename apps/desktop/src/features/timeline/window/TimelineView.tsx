@@ -69,6 +69,7 @@ import {
   focusNowhereFor,
   MiddlePlaceholder,
   showMiddle,
+  useLogin,
   usePull,
   useRunLayers,
   useTabState,
@@ -447,12 +448,6 @@ function useKeptRow(
     if (key === undefined || rows.some((row) => row.key === key)) return;
     focusedRows.set(tab, landed.get(key) ?? keptRow(was, rows, key));
   }, [tab, rows, landed, list]);
-}
-
-/** The login tab `tab` acts as, if it acts as anyone. */
-function useLogin(tab: string): string | undefined {
-  const acting = usePull(tab)?.acting;
-  return acting?.kind === 'account' ? acting.login : undefined;
 }
 
 /** The first keys command `id` has now, as this system shows them, if it has any. */

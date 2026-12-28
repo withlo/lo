@@ -46,6 +46,13 @@ function linkOf(node: Record<string, unknown>): HoverLink | undefined {
       ? undefined
       : { text: alt === '' ? 'Image' : alt, url: page, image: true };
   }
+  if (kind === 'video' && typeof url === 'string') {
+    // Drawn as a link: by its file's name, or its address.
+    const page = webLink(url);
+    return page === undefined
+      ? undefined
+      : { text: typeof name === 'string' ? name : url, url: page, image: false };
+  }
   if (kind === 'mention' && typeof url === 'string' && typeof name === 'string') {
     const page = webLink(url);
     return page === undefined ? undefined : { text: `@${name}`, url: page, image: false };
@@ -111,7 +118,8 @@ function drawn(node: unknown): unknown[] {
       const text = node['text'];
       return [typeof text === 'string' ? { ...node, text: showFormat(text) } : node];
     }
-    case 'link': {
+    case 'link':
+    case 'video': {
       const link = linkOf(node);
       if (!link) return [node];
       // A link whose words are its address needs no second one.

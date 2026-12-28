@@ -30,6 +30,7 @@ import {
   alphabetical,
   blockHints,
   closeCards,
+  focusTargetOf,
   glossaryIn,
   HOVER_CLOSE_MS,
   HOVER_OPEN_MS,
@@ -67,6 +68,9 @@ function fixture(path: string): OverviewTree {
 }
 
 const HEADER = '---\nformat: 1\npr: 1\ncommit: a08fba8e2a6dd7a5b35a34d1c1efd71a59252e87\n---\n\n';
+
+/** A tab's Markdown, called `name`. */
+const tabOf = (name: string, holds: string) => `:::tab ${name}\n${holds}\n:::\n`;
 
 function overview(markdown: string): OverviewTree {
   const parsed = parseArtifact(`${HEADER}## tl;dr\n\nWhat it does.\n\n${markdown}`);
@@ -479,6 +483,50 @@ describe('blocks', () => {
       false,
       true,
     ]);
+  });
+
+  it('shows its images and videos from main, wherever they are, and as links without it', () => {
+    const video = 'https://github.com/user-attachments/assets/10f5a79c-9ad3-477f-8012-74f2521d8193';
+    const image = 'https://camo.githubusercontent.com/a.png';
+    const tree = overview(
+      [
+        video,
+        `As ![shot](${image}) shows.`,
+        `| Before |\n| - |\n| ${video} |`,
+        `:::tabs\n${tabOf('One', video)}${tabOf('Two', `![shot](${image})`)}:::`,
+      ].join('\n\n'),
+    );
+    const page = render(
+      <OverviewDocument
+        tree={tree}
+        images={(url) => `lo-image://post/tab/${encodeURIComponent(url)}`}
+        videos={(url) => `lo-media://post/tab/${encodeURIComponent(url)}`}
+      />,
+    );
+    expect(page.querySelectorAll('article video')).toHaveLength(3);
+    expect(page.querySelectorAll('article img')).toHaveLength(2);
+    expect(page.querySelector('article a')).toBeNull();
+    // The block keys stop at what plays, and not at a picture. A video that's all of a block takes
+    // its focus, and `Tab` goes to the others.
+    const [, , alone, words, table, tabs] = tree.blocks;
+    expect([alone, words, table, tabs].map((block) => block && isStop(block))).toEqual([
+      true,
+      false,
+      true,
+      true,
+    ]);
+    expect(blockHints(table!).map(({ command }) => command)).toEqual(['overview.nextLink']);
+    const stop = (at: number) => page.querySelector<HTMLElement>(`[data-lo-block="${at}"]`)!;
+    expect(focusTargetOf(stop(2)).className).toBe('video-screen');
+    expect(focusTargetOf(stop(4))).toBe(stop(4));
+    expect(linksIn(stop(4)).map((each) => each.getAttribute('aria-label'))).toEqual([
+      'Video',
+      'Turn sound on',
+      'Open on GitHub',
+    ]);
+    const without = render(<OverviewDocument tree={tree} />);
+    expect(without.querySelector('article :is(video, img)')).toBeNull();
+    expect(without.querySelectorAll('article a').length).toBeGreaterThan(3);
   });
 
   it('draws the focused block’s ring and its keys, named by what each does there, and keeps prose’s spacing around prose', () => {

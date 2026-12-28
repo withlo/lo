@@ -1567,6 +1567,27 @@ test('typing that never pauses is saved within a second', async () => {
   expect(saved()).toHaveLength(1);
 });
 
+/** `c` on line 5 of a code block, `text` typed in its box, main's answer held until it's given. */
+async function unplaced(text = 'Look here') {
+  const says: ((answer: Commentable) => void)[] = [];
+  answers['comments.commentable'] = () =>
+    new Promise<Commentable>((resolve) => {
+      says.push(resolve);
+    });
+  answers['comments.send'] = () => new Promise<SendOutcome>(() => {});
+  const { drawn, writing } = fakeBlock();
+  const open = async (what: string) => {
+    await onBlock(writing, { from: 5, to: 5 }, sameAtHead({ side: 'new', from: 5, to: 5 }));
+    const last = drawn.at(-1)!;
+    last.composer.replace(0, last.composer.text.length, what);
+    return boxIn(last);
+  };
+  const say = (answer: Commentable) => {
+    for (const each of says.splice(0)) each(answer);
+  };
+  return { box: await open(text), open, say };
+}
+
 describe('a box on a code block', () => {
   test('`c` on a block’s line opens a box under it, on those lines at the head, kept with the block', async () => {
     const { drawn, writing } = fakeBlock();
@@ -1691,28 +1712,8 @@ describe('a box on a code block', () => {
   );
 
   describe('with another comment there before main says where the first goes', () => {
-    /** `c` on line 5 of the block, `text` typed in its box, main's answer held until it's given. */
-    async function unplaced(text = 'Look here') {
-      const says: ((answer: Commentable) => void)[] = [];
-      answers['comments.commentable'] = () =>
-        new Promise<Commentable>((resolve) => {
-          says.push(resolve);
-        });
-      answers['comments.send'] = () => new Promise<SendOutcome>(() => {});
-      const { drawn, writing } = fakeBlock();
-      const open = async (what: string) => {
-        await onBlock(writing, { from: 5, to: 5 }, sameAtHead({ side: 'new', from: 5, to: 5 }));
-        const last = drawn.at(-1)!;
-        last.composer.replace(0, last.composer.text.length, what);
-        return boxIn(last);
-      };
-      const say = (answer: Commentable) => {
-        for (const each of says.splice(0)) each(answer);
-      };
-      return { box: await open(text), drawn, open, say };
-    }
-    const lines: Commentable = { kind: 'diff', hunks: [{ old: 1, new: 1, kinds: '+++++++++' }] };
-    const none: Commentable = { kind: 'diff', hunks: [{ old: 0, new: 0, kinds: '+++' }] };
+    const onThem: Commentable = { kind: 'diff', hunks: [{ old: 1, new: 1, kinds: '+++++++++' }] };
+    const onFile: Commentable = { kind: 'diff', hunks: [{ old: 0, new: 0, kinds: '+++' }] };
 
     test('a second on its line, opened as the first is sent, holds up neither', async () => {
       const { box, open, say } = await unplaced();
@@ -1720,7 +1721,7 @@ describe('a box on a code block', () => {
       void send(box, 'review');
       await marked();
       const second = await open('And here');
-      say(lines);
+      say(onThem);
       await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(1));
       expect(asked('comments.send')).toMatchObject([
         { place: onLines(null, 5), text: 'Look here' },
@@ -1737,7 +1738,7 @@ describe('a box on a code block', () => {
       void send(box, 'review');
       await marked();
       const second = await open('And here');
-      say(none);
+      say(onFile);
       await vi.waitFor(() => expect(box.state.refusal).toEqual({ kind: 'elsewhere' }));
       expect(asked('comments.send')).toEqual([]);
       await vi.waitFor(() =>

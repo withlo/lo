@@ -8,9 +8,9 @@ const APART = Symbol('apart');
 
 /**
  * A tree's text on one line, for a summary: its words with every run of space, newline or break
- * as one space, an image as its alt text, a mention as `@name`. It reads no further than `max`
- * characters, so a summary of a huge tree costs no more than a short one's, and walks the tree
- * with an explicit stack, so no tree can overflow it.
+ * as one space, an image as its alt text, a video as its name, a mention as `@name`. It reads no
+ * further than `max` characters, so a summary of a huge tree costs no more than a short one's, and
+ * walks the tree with an explicit stack, so no tree can overflow it.
  */
 export function plainText<X extends Extension = Plain>(tree: Tree<X>, max = Infinity): string {
   let text = '';
@@ -54,6 +54,9 @@ export function plainText<X extends Extension = Plain>(tree: Tree<X>, max = Infi
         break;
       case 'image':
         add(asString(field('alt')));
+        break;
+      case 'video':
+        add(asString(field('name')) || 'video');
         break;
       case 'mention':
         add(`@${asString(field('name'))}`);

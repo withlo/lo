@@ -203,6 +203,32 @@ describe('comments', () => {
 });
 
 describe('the timeline', () => {
+  test('an attachment’s bare address is a video where it’s all there is, as GitHub shows one', () => {
+    const video = { kind: 'video', url: PNG };
+    const link = web(PNG, text(PNG));
+    expect(tree(`Before\n\n${PNG}\n\n- ${PNG}\n\n| A |\n| - |\n| ${PNG} |`).blocks).toEqual([
+      { kind: 'paragraph', children: [text('Before')] },
+      { kind: 'paragraph', children: [video] },
+      expect.objectContaining({
+        items: [{ children: [{ kind: 'paragraph', children: [video] }] }],
+      }),
+      expect.objectContaining({ kind: 'table', rows: [[[video]]] }),
+    ]);
+    // With anything beside it, named, or elsewhere, it's a link.
+    const linked = tree(
+      [`See ${PNG}`, `${PNG}\nand more`, `[demo](${PNG})`, `<${PNG}>`, `https://e.com/a.mp4`].join(
+        '\n\n',
+      ),
+    );
+    expect(collect(linked, 'video')).toEqual([]);
+    expect(collect(linked, 'link')).toHaveLength(5);
+    expect(linked.blocks[0]).toEqual({ kind: 'paragraph', children: [text('See '), link] });
+    const old = 'https://user-images.githubusercontent.com/1/2-abc';
+    expect(collect(tree(`${old}.mp4\n\n${old}.png`), 'video')).toEqual([
+      { kind: 'video', url: `${old}.mp4` },
+    ]);
+  });
+
   /**
    * Images stay images only from GitHub's image hosts. Any other becomes a link to its address,
    * by reference or not, nested in a link, after a `!` of its own, with a user name, relative, on

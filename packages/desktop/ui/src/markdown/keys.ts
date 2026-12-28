@@ -98,7 +98,10 @@ function sameness(): Known {
   return known;
 }
 
-/** What a node goes by whatever's in it: a fold by its title, say, and an image by its address. */
+/**
+ * What a node goes by whatever's in it: a fold by its title, say, and an image or a video by its
+ * address.
+ */
 function nameOf(node: object): string | undefined {
   if (!isRecord(node)) return undefined;
   switch (node['kind']) {
@@ -107,7 +110,8 @@ function nameOf(node: object): string | undefined {
     case 'heading':
       return `heading ${String(node['anchor'])}`;
     case 'image':
-      return `image ${String(node['url'])}`;
+    case 'video':
+      return `${node['kind']} ${String(node['url'])}`;
     default:
       // A footnote.
       return typeof node['name'] === 'string' ? `named ${node['name']}` : undefined;
@@ -115,14 +119,14 @@ function nameOf(node: object): string | undefined {
 }
 
 /**
- * A node's kind. A fold is only ever the one with its title, and an image the one at its address:
- * what the reader did to one, or what one shows, is never another's.
+ * A node's kind. A fold is only ever the one with its title, and an image or a video the one at its
+ * address: what the reader did to one, or what one shows, is never another's.
  */
 function kindOf(node: object): string | undefined {
   if (Array.isArray(node)) return 'list';
   if (!isRecord(node)) return undefined;
   const { kind } = node;
-  if (kind === 'details' || kind === 'image') return undefined;
+  if (kind === 'details' || kind === 'image' || kind === 'video') return undefined;
   return typeof kind === 'string' ? kind : 'item';
 }
 

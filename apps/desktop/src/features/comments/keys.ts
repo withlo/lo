@@ -46,6 +46,11 @@
 // every thread, or yours. `⌘⌫` clears the filter, listing every thread. `x` resolves or
 // unresolves the thread the keyboard is on, as in the diff. `Esc` goes back to the middle view, as
 // it does anywhere.
+//
+// In a video in a post or an overview, the `video` scope: `Space` plays and pauses it, `←` and `→`
+// move it five seconds, and `⏎` shows it large over the window, where `f` fills the screen with it
+// and `Esc` closes it. The player runs them itself while focus is in it (`editor`), and every other
+// key there is the view's it's in.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
@@ -63,6 +68,10 @@ const popover: When = { scope: 'thread' };
 
 /** In the threads panel. */
 const panel: When = { scope: 'threads' };
+
+/** In a video, and in one shown large, which is over the window as a dialog is. */
+const video: When = { scope: 'video' };
+const largeVideo: When = { scope: 'dialog' };
 
 export default defineCommands(
   'comments',
@@ -535,6 +544,54 @@ export default defineCommands(
       keys: ['cmd+backspace'],
       when: panel,
     },
+    playVideo: {
+      label: 'Play or pause video',
+      control: 'Play and Pause under the video, or a click on it',
+      group: 'View',
+      keys: ['space'],
+      editor: 'first',
+      when: video,
+    },
+    videoBack: {
+      label: 'Back 5 seconds',
+      control: 'the bar under the video',
+      group: 'View',
+      keys: ['left'],
+      editor: 'first',
+      when: video,
+    },
+    videoForward: {
+      label: 'Forward 5 seconds',
+      control: 'the bar under the video',
+      group: 'View',
+      keys: ['right'],
+      editor: 'first',
+      when: video,
+    },
+    enlargeVideo: {
+      label: 'Show video large',
+      control: 'Show large under the video',
+      group: 'View',
+      keys: ['enter'],
+      editor: 'first',
+      when: video,
+    },
+    closeVideo: {
+      label: 'Close large video',
+      control: 'Close large view under the video, or a click outside it',
+      group: 'View',
+      keys: ['esc'],
+      editor: 'first',
+      when: largeVideo,
+    },
+    fillScreen: {
+      label: 'Fill the screen with video',
+      control: 'Full screen under a video shown large',
+      group: 'View',
+      keys: ['f'],
+      editor: 'first',
+      when: largeVideo,
+    },
   },
-  { scopes: ['threads', 'thread'] },
+  { scopes: ['threads', 'thread', 'video'] },
 );

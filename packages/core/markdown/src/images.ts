@@ -5,7 +5,7 @@
  * load an image, checks every address against the same list again.
  */
 
-import { isSignedAddress, lastingAddress } from './attachments.ts';
+import { isAttachment, isSignedAddress, lastingAddress, OLD_HOST } from './attachments.ts';
 import { parse } from './links.ts';
 
 export interface ImageSource {
@@ -50,6 +50,25 @@ export function imageAddress(src: string, base?: string): string | undefined {
         (url.pathname.startsWith(source.path) && url.pathname.length > source.path.length)),
   );
   return allowed ? url.href : undefined;
+}
+
+/** What a video's file is called, where its address says. */
+const VIDEO_FILE = /\.(?:mp4|mov|webm)$/i;
+
+/**
+ * `src` as an address a video may load from: an image's ({@link imageAddress}) that's an
+ * attachment's, and undefined for any other, such as a proxied one, since GitHub shows only videos
+ * attached to it. One on github.com may still turn out to be an image, as nothing in it says.
+ */
+export function videoAddress(src: string, base?: string): string | undefined {
+  const given = parse(src, base);
+  const address = parse(imageAddress(src, base) ?? '');
+  if (!given || !address || address.search !== '' || address.hash !== '') return undefined;
+  if (isAttachment(address)) {
+    return isSignedAddress(given) && !VIDEO_FILE.test(given.pathname) ? undefined : address.href;
+  }
+  const named = isSignedAddress(address) || address.hostname === OLD_HOST;
+  return named && VIDEO_FILE.test(address.pathname) ? address.href : undefined;
 }
 
 /** Whether `src` is an address an image may load from ({@link imageAddress}), as it stands. */
