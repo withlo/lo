@@ -655,7 +655,7 @@ class Mapper {
    */
   private linked(node: Element): Code | undefined {
     const links: Element[] = [];
-    const lines: ElementContent[] = [];
+    const rows: ElementContent[] = [];
     let line: number | undefined;
     const stack: ElementContent[] = node.children.toReversed();
     while (stack.length > 0) {
@@ -665,20 +665,21 @@ class Mapper {
       else if (next.tagName === 'td' && hasClass(next, 'blob-num')) {
         line ??= Number(property(next, 'dataLineNumber'));
       } else if (next.tagName === 'td' && hasClass(next, 'blob-code')) {
-        append(lines, lineOf(next));
+        append(rows, lineOf(next));
       } else {
         for (let i = next.children.length - 1; i >= 0; i--) stack.push(next.children[i]!);
       }
     }
-    if (lines.length === 0) return undefined;
-    const pre: Element = { type: 'element', tagName: 'pre', properties: {}, children: lines };
+    if (rows.length === 0) return undefined;
+    const pre: Element = { type: 'element', tagName: 'pre', properties: {}, children: rows };
     const code = this.highlight(pre, undefined);
     const [file, at] = links;
-    if (file === undefined || line === undefined || !Number.isSafeInteger(line) || line < 1) {
+    const href = file && property(file, 'href');
+    if (href === undefined || line === undefined || !Number.isSafeInteger(line) || line < 1) {
       return code;
     }
-    const target = this.builder.target(property(file, 'href') ?? '');
-    if (target?.kind === 'web') {
+    const target = this.builder.target(href);
+    if (file && target?.kind === 'web') {
       code.from = { url: target.url, file: collapse(textOf(file)).trim(), line };
       const commit = at && textOf(at).trim();
       if (commit !== undefined && /^[\da-f]{7,40}$/.test(commit)) code.from.commit = commit;
