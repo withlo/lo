@@ -504,12 +504,11 @@ has its row, the one layer, and why there are no others.
   it can't tell and takes it to hold the layer below: if it was rebased, a run of both may show
   other PRs' changes. A run is chosen in the stack tree, and opens on its diff in a view of its own,
   with a bar that names its layers and goes back to the layer it was chosen from, as `Esc` does. The
-  diff's note names the run's ends ("Every change, #4819 → #4821"), and the tab names its top layer,
-  as the heading does, since a run's diff ends at its head. A run marks no file viewed, compares no
-  revisions and has no overview, since each of those is a layer's own. It isn't restored after a
-  restart. When GitHub can't compare a run from where its bottom layer starts, the bar says only the
-  top layer's pull request shows, and that the local copy's diff replaces it once it's ready,
-  without the run's branches and file count, which describe the run.
+  tab names its top layer, as the heading does, since a run's diff ends at its head. A run marks no
+  file viewed, compares no revisions and has no overview, since each of those is a layer's own. It
+  isn't restored after a restart. When GitHub can't compare a run from where its bottom layer
+  starts, the bar says only the top layer's pull request shows, and that the local copy's diff
+  replaces it once it's ready, without the run's branches and file count, which describe the run.
 - **After a merge.** When a lower layer is squash-merged, the layer above is compared against the
   merged layer's last commit. Changes that already landed stay hidden, and the layer is marked
   "needs rebase." A layer that needs a rebase shows its stack even when it's the only layer left.
@@ -640,15 +639,22 @@ Each file is a CodeMirror side-by-side diff, and all files sit in one scroll, in
 panel shows. Lo computes the diff itself, so the same view shows GitHub's diff, the local diff,
 rebase-aware comparisons and moved code. Both sides stay aligned, including around review threads.
 
-- **Layout.** Side-by-side by default. `⇥` switches sides, and one key switches to inline. The seam
-  between the sides drags to share the width between them, and `>`, `<` and `=` widen, narrow and
-  even the side the cursor is on. The share is the window's, kept for every diff and across
-  restarts. Each side keeps at least 240 px or a quarter of the diff, and a diff 480 px wide splits
-  evenly. A narrower one draws inline, keeping the layout chosen, and side by side again as soon as
-  it's 480 px, the line at the top of the screen staying where it is; meanwhile Side by side and
-  Inline both refuse, saying to widen the window first: the menu dims them and the palette leaves
-  them out. As the sides change width, the first row under the file's header stays where it is, and
-  the rows stay level.
+- **Layout.** Side by side by default, where each side has room for about 45 characters of code: in
+  a diff 900 px wide. A narrower one draws inline, where two sides would wrap every few words, and
+  keeps the layout chosen for when it's wide enough again. `gi` switches between the two, and in a
+  diff under 900 px it asks for side by side there too, which Lo keeps for every diff that narrow,
+  across restarts, until you ask for inline, with `gi` in one or as the setting. A panel that opens
+  beside the diff can take it under 900 px, and closing it brings the two sides back. As the layout
+  changes with the width, the cursor's line stays where it is, or the line at the top of the screen
+  where the cursor is off it, and a thread or a comment box that's open stays open, with focus where
+  it was. While you drag a panel's edge or the window's, the diff turns inline once, and back only
+  as the drag ends. `⇥` switches sides. The seam between the sides drags to share the width between
+  them, and `>`, `<` and `=` widen, narrow and even the side the cursor is on. The share is the
+  window's, kept for every diff and across restarts. Each side keeps at least 240 px or a quarter of
+  the diff, and a diff 480 px wide splits evenly. A narrower one is always inline, and Side by side
+  and Inline both refuse, saying to widen the window first: the menu dims them and the palette
+  leaves them out. As the sides change width, the first row under the file's header stays where it
+  is, and the rows stay level.
 - **Drawn from its first files.** The diff shows once the files of its first screen are in: those
   you come back to or asked for, or else the first. The rest show their headers, with "Reading
   file…" under them, and fill in from where you are outward, while the comment box you're writing
@@ -722,8 +728,13 @@ for the latest, where GitHub's own diff starts, so both number the old side's li
   seen here" (the newest revision on screen when you last left the PR, saved on this computer only).
 - **Default.** A PR's tab opens on what it compared as Lo quit, unless there's a push since that you
   haven't seen, or Lo couldn't make that comparison twice in a row. Otherwise Lo compares the more
-  recent of those two markers with the latest revision. With neither marker, it shows the full diff.
-  If nothing changed since the marker, it shows the full diff with a note: "Nothing new since r4."
+  recent of those two markers with the latest revision. With neither marker, or with nothing changed
+  since it, it shows the full diff, and where the latest is the one you reviewed, the header says
+  "nothing new since your review".
+- **The note.** Over a diff of part of the PR, one line says what it compares and what to know of
+  it: "r3 → r5 · since last opened", that it compares across a rebase, why a comparison failed, or
+  one that came too late to be shown first. The full diff has none, since the PR's header says what
+  it is, so its code gets the room. Lines on screen stay where they are as the note comes and goes.
 - **Tree.** When comparing two revisions, the tree highlights only the files that changed between
   them.
 - **Overview.** The picker marks the revision the overview was written for.
@@ -1527,9 +1538,11 @@ and `k` move between the rows, `gx` opens the page of the one you're on, or the 
 none, and `]t` goes to the next unresolved conversation.
 
 A merge you sent shows there from the press: "Merging…", then "Merged into main", with "Open #4822"
-beside it for the PR above it in its stack. A queue entry is "Queued" and auto-merge "Auto-merge is
-on" at once, with a ring while GitHub takes a while. One that didn't go stays, "Couldn't merge" with
-why, until you've opened the panel, which says it in the same words, and closed it.
+beside it for the PR above it in its stack. A PR that merged or closed before you came to its tab
+has no merge status, since its state, first in the header, says so. A queue entry is "Queued" and
+auto-merge "Auto-merge is on" at once, with a ring while GitHub takes a while. One that didn't go
+stays, "Couldn't merge" with why, until you've opened the panel, which says it in the same words,
+and closed it.
 
 Lo pieces this together from several API calls, for the view on screen only: a tab that isn't shown
 reads nothing, and a tab acting as nobody, or showing a run of layers, has no status. If GitHub

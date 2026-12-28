@@ -131,8 +131,6 @@ export type RevisionsProblem = z.output<typeof revisionsProblem>;
  *   copy's commits; or without them, when none are to be had (no git, or the copy failed or waits
  *   to try again) or they're later than {@link SETTLE_LIMIT}. Until then a revision may come or go
  *   as the commits order them, so the timeline splits pushes by them only once they're settled.
- * - `nothingNewSince`: the revision a marker is on, when it's the newest and the whole pull request
- *   shows.
  * - `replay`, `conflicted` (the files the replay conflicted on) and `uncertain` (a side's base may
  *   be wrong, as after a force-push of its base branch) say how the comparison on screen was made.
  * - `problem`: what went wrong reading or comparing, if anything.
@@ -149,7 +147,6 @@ export const comparisonView = z.strictObject({
   offered: comparison.nullable(),
   waitingFor: z.enum(['local', 'git']).nullable(),
   settled: z.boolean(),
-  nothingNewSince: oid.nullable(),
   replay: replay.nullable(),
   conflicted: z.number().int().nonnegative(),
   uncertain: z.boolean(),

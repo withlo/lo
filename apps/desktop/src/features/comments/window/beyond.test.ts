@@ -126,7 +126,6 @@ function revisions(): ComparisonView {
     offered: null,
     waitingFor: screen.waitingFor,
     settled: true,
-    nothingNewSince: null,
     replay: null,
     conflicted: 0,
     uncertain: false,

@@ -28,6 +28,20 @@ export function resizing(document: Document): boolean {
   return document.documentElement.hasAttribute(RESIZING);
 }
 
+/** What waits for the edge being dragged to be let go. */
+const waiting = new Set<() => void>();
+
+/**
+ * Calls `listener` once the edge being dragged is let go, however the drag ends, after who draws the
+ * edge has heard. Returns what stops it waiting.
+ */
+export function onceLetGo(listener: () => void): () => void {
+  waiting.add(listener);
+  return () => {
+    waiting.delete(listener);
+  };
+}
+
 export interface EdgeDrag {
   /** The width the edge sizes, as drawn at the press. */
   readonly from: number;
@@ -120,6 +134,9 @@ export function dragEdge(
     } else {
       drag.onCancel();
     }
+    const heard = [...waiting];
+    waiting.clear();
+    for (const listener of heard) listener();
   };
 
   const onMove = (move: PointerEvent) => {

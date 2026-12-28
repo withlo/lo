@@ -194,8 +194,8 @@ const rests: (Place | undefined)[] = [];
 
 /** Each share the view said to keep as the edge between the sides moved, or none put back. */
 const shares: (number | undefined)[] = [];
-/** Each time the view said its box became too narrow for two sides, or wide enough again. */
-const narrows: boolean[] = [];
+/** The room for two sides the view said its box came to have, each time. */
+const rooms: string[] = [];
 
 let shown: DiffView | undefined;
 let whole: FileView | undefined;
@@ -380,7 +380,7 @@ const harness = {
         menu: ignore,
         rested: (at) => rests.push(at),
         sides: (share) => shares.push(share),
-        narrowed: (narrow) => narrows.push(narrow),
+        roomed: (room) => rooms.push(room),
       },
     );
     shown.setDiff('a', diffText(textOf(old), textOf(changed)));
@@ -990,6 +990,11 @@ const harness = {
   narrow(width: number): void {
     root().style.width = `${width}px`;
   },
+  /** The window narrows, or widens, and the view with it, to `width`. */
+  narrowWindow(width: number): void {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    harness.narrow(width);
+  },
   /**
    * The view narrows to `width` as the next key comes, before anything on the page hears of it, so
    * what the key does is done at the new width.
@@ -1026,16 +1031,19 @@ const harness = {
   cursorOnScreen(): boolean {
     return view().probe.cursor()?.onScreen ?? false;
   },
-  /** Shows the view in `layout`, as when the setting changes, with no input. */
-  layout(layout: DiffLayout): void {
-    view().setLayout(layout);
+  /**
+   * Shows the view in `layout`, and in `tight` where two sides are tight, `layout` unless given, as
+   * when the setting changes, with no input.
+   */
+  layout(layout: DiffLayout, tight?: DiffLayout): void {
+    view().setLayout(layout, { tight });
   },
   /**
-   * The layout drawn, whether the view says its box is too narrow for two sides, and each time it
-   * said that changed.
+   * The layout drawn, the room for two sides the view says its box has, and that room each time it
+   * said it or the layout changed.
    */
-  drawn(): { layout: DiffLayout; narrow: boolean; said: boolean[] } {
-    return { layout: view().probe.layout, narrow: view().narrow, said: [...narrows] };
+  drawn(): { layout: DiffLayout; room: string; said: string[] } {
+    return { layout: view().probe.layout, room: view().room, said: [...rooms] };
   },
   /** How far down the screen the top of the cursor's row is. */
   cursorTop(): number | undefined {

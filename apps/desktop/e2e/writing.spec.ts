@@ -1082,7 +1082,7 @@ test('keys stay with the diff, and with a comment half written in it, through cl
     () => toggle.click(),
     () => toggle.click(),
     async () => {
-      await page.getByRole('button', { name: /whole pull request/ }).click();
+      await page.getByRole('button', { name: /base → r\d/ }).click();
       await expect(page.getByRole('dialog', { name: 'Compare revisions' })).toBeVisible();
       await page.keyboard.press('Escape');
     },

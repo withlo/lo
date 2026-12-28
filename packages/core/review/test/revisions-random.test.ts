@@ -58,11 +58,10 @@ function problems(
   const missing = [...(named ?? [])].filter((name) => !heads.has(name));
   if (missing.length > 0) found.push(`${missing.join(', ')} named but no revision`);
   const comparison = defaultComparison(revisions, a, b);
-  if (comparison.kind === 'full') {
-    if (![undefined, head].includes(comparison.nothingNewSince)) {
-      found.push('nothing new since another revision than the head');
-    }
-  } else if (comparison.to !== head || !numberedBefore(revisions, comparison.from, comparison.to)) {
+  if (
+    comparison.kind !== 'full' &&
+    (comparison.to !== head || !numberedBefore(revisions, comparison.from, comparison.to))
+  ) {
     found.push(`compares ${comparison.from} to ${comparison.to}`);
   }
   const file = viewedFileComparison(revisions, 'DISMISSED', a, b);
