@@ -136,19 +136,23 @@ describe('a file of the overview', () => {
         await new Promise((resolve) => setTimeout(resolve, 5));
         throw refusal;
       };
-      const asOthers: Github = (request) => request(github.client);
+      const asB: Github = (request) => request(github.client);
+      // Each account has a client of its own.
+      const other = new FakeGithub();
+      other.blobs.set(id, bytes);
+      const asNobody: Github = (request) => request(other.client);
       const [a, b, sameB, nobody] = await Promise.allSettled([
         fetchBlob(asA, { kind: 'account', login: 'a' }, blobs, E2E, id),
-        fetchBlob(asOthers, { kind: 'account', login: 'b' }, blobs, E2E, id),
+        fetchBlob(asB, { kind: 'account', login: 'b' }, blobs, E2E, id),
         // The same account, whatever its case, shares b's fetch.
-        fetchBlob(asOthers, { kind: 'account', login: 'B' }, blobs, E2E, id),
-        fetchBlob(asOthers, { kind: 'anonymous' }, blobs, E2E, id),
+        fetchBlob(asB, { kind: 'account', login: 'B' }, blobs, E2E, id),
+        fetchBlob(asNobody, { kind: 'anonymous' }, blobs, E2E, id),
       ]);
       expect(a).toEqual({ status: 'rejected', reason: refusal });
       for (const each of [b, sameB, nobody])
         expect(each).toEqual({ status: 'fulfilled', value: bytes });
       // One request as b, one as nobody.
-      expect(github.paths().filter((each) => each === path)).toHaveLength(2);
+      expect([github.paths(), other.paths()]).toEqual([[path], [path]]);
     },
   );
 });

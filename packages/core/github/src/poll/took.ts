@@ -12,6 +12,8 @@ import type { ReadKind } from './reads.ts';
 export interface Took {
   readonly name: string;
   readonly change: (value: unknown) => unknown;
+  /** Whether it says the pull request merged, which nothing Lo asked for before then takes back. */
+  readonly merged?: true;
 }
 
 /** `change`, to what the read of `kind` holds. */

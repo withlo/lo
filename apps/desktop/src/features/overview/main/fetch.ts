@@ -26,10 +26,7 @@ import {
 import { entryAt, listedEntries, treeEntries } from './listing.ts';
 import type { Blobs } from './blobs.ts';
 
-/**
- * Runs `request` with the tab's GitHub client, in its turn in the account's queue, or in a turn
- * already held.
- */
+/** Runs `request` with the tab's GitHub client, each request in its place in the account's queue. */
 export type Github = <T>(request: (client: GithubClient) => Promise<T>) => Promise<T>;
 
 /** A file GitHub sent that isn't the one its ID names, or a listing that isn't GitHub's. */
@@ -66,10 +63,10 @@ export async function readsText(entries: readonly Entry[], truncated: boolean): 
 }
 
 /**
- * Reads overview commit `sha` from `repository`, which is `source`, with `github`, in a turn held
- * in the account's queue, as `acting`: its listing, by the commit's ID, and `artifact.md` into
- * `blobs`, unless the listing says not to read it. Its byline is `null`, for {@link readByline} to
- * read next. Throws what GitHub answered, or {@link Unexpected}.
+ * Reads overview commit `sha` from `repository`, which is `source`, with `github`, as `acting`: its
+ * listing, by the commit's ID, and `artifact.md` into `blobs`, unless the listing says not to read
+ * it. Its byline is `null`, for {@link readByline} to read next. Throws what GitHub answered, or
+ * {@link Unexpected}.
  */
 export async function readOverview(
   github: Github,
@@ -90,7 +87,7 @@ export async function readOverview(
     const text = entryAt(entries, 'artifact.md');
     if (text?.kind !== 'file' || text.size === null)
       throw new Unexpected('No artifact.md to read.');
-    await fetchBlob(github, acting, blobs, repository, text.id, true);
+    await fetchBlob(github, acting, blobs, repository, text.id);
   }
   return {
     id: sha,
@@ -139,13 +136,9 @@ export function askerOf(acting: Acting | undefined): string {
  * The file `id` names, from `blobs`, else fetched raw from `repository` with `github`, as
  * `acting`, and kept once it hashes to `id`. An ask as the same account, or as nobody, while the
  * same file is being fetched gets that fetch's answer, so asks at once, as the view's and its
- * check's are, cost one request, in that account's turn. One as another account fetches it itself,
- * so what GitHub tells one account, such as that it's signed out or past its rate limit, is never
- * said of another. Throws {@link Unexpected} for bytes that don't hash to `id`.
- *
- * `held` says `github` runs in a turn the caller already holds. That never waits on a fetch under
- * way, which may be waiting in the queue behind that very turn, so it fetches the file itself; the
- * fetch that waited finds it kept when its turn comes, and asks GitHub nothing.
+ * check's are, cost one request. One as another account fetches it itself, so what GitHub tells one
+ * account, such as that it's signed out or past its rate limit, is never said of another. Throws
+ * {@link Unexpected} for bytes that don't hash to `id`.
  */
 export async function fetchBlob(
   github: Github,
@@ -153,7 +146,6 @@ export async function fetchBlob(
   blobs: Blobs,
   repository: RepoRef,
   id: string,
-  held = false,
 ): Promise<Uint8Array> {
   const kept = blobs.get(id);
   if (kept) return kept;
@@ -164,7 +156,7 @@ export async function fetchBlob(
   }
   const key = `${askerOf(acting)} ${repository.key} ${id}`;
   const joined = under.get(key);
-  if (joined && !held) return joined;
+  if (joined) return joined;
   const started: Promise<Uint8Array> = fetchNew(github, blobs, repository, id).finally(() => {
     if (under.get(key) === started) under.delete(key);
   });
@@ -172,26 +164,18 @@ export async function fetchBlob(
   return started;
 }
 
-/**
- * The file `id` names, fetched raw from `repository`, and kept once it hashes to `id`; or, when it
- * was kept while this waited for its turn, as it was kept.
- */
+/** The file `id` names, fetched raw from `repository`, and kept once it hashes to `id`. */
 async function fetchNew(
   github: Github,
   blobs: Blobs,
   repository: RepoRef,
   id: string,
 ): Promise<Uint8Array> {
-  const answer = await github(async (client) => {
-    const kept = blobs.get(id);
-    if (kept) return { kept: true, bytes: kept };
-    return { kept: false, bytes: await blobBytes(client, repository, id) };
-  });
-  if (answer.kept) return answer.bytes;
-  if (!blobs.put(id, answer.bytes)) {
+  const bytes = await github((client) => blobBytes(client, repository, id));
+  if (!blobs.put(id, bytes)) {
     throw new Unexpected(`GitHub sent a file of the overview that isn’t the one its ID names.`);
   }
-  return answer.bytes;
+  return bytes;
 }
 
 /** The start of `text`, at most `limit` UTF-16 units of it, never splitting a character. */

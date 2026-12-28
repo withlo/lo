@@ -109,6 +109,19 @@ export function laneUpdate(
   });
 }
 
+/**
+ * Whether the lane draws a mark or a stem beside the line starting at `from` in `view`'s document,
+ * which that part of the lane is for.
+ */
+export function laneTaken(view: EditorView, from: number): boolean {
+  let taken = false;
+  lane.cells(view).between(from, from, () => {
+    taken = true;
+    return false;
+  });
+  return taken;
+}
+
 /** How a lane update draws its threads. */
 export interface LaneOptions {
   readonly command?: boolean | undefined;

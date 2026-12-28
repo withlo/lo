@@ -7,6 +7,7 @@ import {
   dueInFull,
   joinNewestPage,
   READ_IN_FULL_EVERY,
+  timelineAround,
   type Actor,
   type ForcePushedBranch,
   type PullRequestTimeline,
@@ -252,6 +253,36 @@ test('a new dismissal or force push of what the page doesnt hold is read in full
   // A dismissal it has already joined changes nothing more.
   const joined = timeline(late, 2, 4);
   expect(joinNewestPage(joined, page(late, 4, 0), 100)).toBeDefined();
+});
+
+test('a timeline read around a write has the comment it changed as it was known', () => {
+  const known = timeline(
+    [
+      ['a', comment('Before')],
+      ['b', review('PRR_1')],
+    ],
+    0,
+    2,
+  );
+  const read = timeline(
+    [
+      ['a', comment('After')],
+      ['b', review('PRR_1')],
+      ['c', review('PRR_2')],
+    ],
+    0,
+    3,
+  );
+  const around = timelineAround(read, known, new Set(['IC_1']));
+  expect(around.items.map(({ item }) => item)).toEqual([
+    comment('Before'),
+    review('PRR_1'),
+    review('PRR_2'),
+  ]);
+  expect(around.count).toBe(3);
+  expect(timelineAround(read, known, new Set())).toEqual(read);
+  // Gone from what was read, it's gone.
+  expect(timelineAround(timeline([], 0, 0), known, new Set(['IC_1'])).items).toEqual([]);
 });
 
 test('a page is read before its first item with a later time', () => {

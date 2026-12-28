@@ -261,10 +261,11 @@ export default defineFeature(contract, {
       if (tab.kind === 'pull') followed.follow(tab.id);
     }
   },
-  async stop() {
+  async stop({ use }) {
     shipping?.stop();
     shipping = undefined;
-    // What was confirmed goes, before anything it needs stops.
+    // What was confirmed goes, before anything it needs stops, and no poll holds it up.
+    use(github).finishing();
     await merging?.finish(quitLeft());
     for (const stop of stops.splice(0)) stop();
     watch?.stop();

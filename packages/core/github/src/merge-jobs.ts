@@ -544,7 +544,8 @@ export class MergeJobs {
  */
 function leftBy(outcome: Outcome, number: number): Took[] {
   const landed = outcome.kind === 'failed' && outcome.landed?.includes(number) === true;
-  if (outcome.kind === 'merged' || landed) return [took(MERGE_FACTS, asMerged)];
+  if (outcome.kind === 'merged' || landed)
+    return [{ ...took(MERGE_FACTS, asMerged), merged: true }];
   return outcome.kind === 'enqueued' ? [took(MERGE_FACTS, asEnqueued)] : [];
 }
 

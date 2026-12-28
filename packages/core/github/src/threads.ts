@@ -40,6 +40,22 @@ export interface ReviewThreadList {
   missing: number;
 }
 
+/**
+ * `list` with the threads a write changed as `known` has them: those whose ID, or one of whose
+ * comments', is in `written`. One only `list` has stays as it is there.
+ */
+export function threadsAround(
+  list: ReviewThreadList,
+  known: ReviewThreadList,
+  written: ReadonlySet<string>,
+): ReviewThreadList {
+  const changed = (thread: ReviewThread) =>
+    written.has(thread.id) ||
+    (thread.comments.nodes ?? []).some((comment) => comment !== null && written.has(comment.id));
+  const kept = new Map(known.nodes.filter(changed).map((thread) => [thread.id, thread]));
+  return { ...list, nodes: list.nodes.map((thread) => kept.get(thread.id) ?? thread) };
+}
+
 /** `pull`'s review threads, each with every comment. */
 export function reviewThreads(client: GithubClient, pull: PullRef): Promise<ReviewThreadList> {
   return reviewThreadsPaged(client, pull, PAGE_SIZE);
