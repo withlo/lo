@@ -320,7 +320,7 @@ const name = (actor: Actor | undefined): Part => ({ kind: 'name', name: actor?.l
 const code = (said: string): Part => ({ kind: 'code', text: said });
 
 /** `each`, as a list in a sentence: "a, b and c". */
-function listed(each: readonly (readonly Part[])[]): Part[] {
+function inList(each: readonly (readonly Part[])[]): Part[] {
   return each.flatMap((parts, at) => {
     if (at === 0) return parts;
     return [text(at === each.length - 1 ? ' and ' : ', '), ...parts];
@@ -410,7 +410,7 @@ function thingsOf(whats: readonly Part[]): Part[] {
   const seen = whats.filter((what) => what !== A_TEAM);
   const hidden = whats.length - seen.length;
   const teams = hidden === 0 ? [] : [hidden === 1 ? A_TEAM : text(`${hidden} teams`)];
-  return listed([...seen, ...teams].map((what) => [what]));
+  return inList([...seen, ...teams].map((what) => [what]));
 }
 
 /** What one person did, in the order they did it, saying each act once for all it was done to. */
@@ -422,7 +422,7 @@ function sentenceOf(acts: readonly Act[]): Part[] {
     if (last?.does === does) last.whats.push(...whats);
     else said.push({ does, ends, whats });
   }
-  return listed(
+  return inList(
     said.map(({ does, ends, whats }) => [text(does), ...thingsOf(whats), text(ends)]),
   ).filter((part) => part.kind !== 'text' || part.text !== '');
 }

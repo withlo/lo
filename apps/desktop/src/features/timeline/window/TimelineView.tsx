@@ -420,8 +420,8 @@ function useHolding(
   useLayoutEffect(() => {
     const kept = place.current;
     place.current = undefined;
-    const key = kept && (rowNamed(rows, kept.key)?.key ?? kept.key);
-    if (key !== undefined && root.current) keepPlace(root.current, { ...kept, key });
+    if (!kept || !root.current) return;
+    keepPlace(root.current, { ...kept, key: rowNamed(rows, kept.key)?.key ?? kept.key });
   }, [rows, root]);
 }
 

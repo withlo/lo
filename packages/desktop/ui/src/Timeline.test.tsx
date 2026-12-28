@@ -40,7 +40,7 @@ afterEach(() => {
 });
 
 /** Holds a registry for the rows' controls, and returns what they run. */
-function held(): Ran[] {
+function holdCommands(): Ran[] {
   const ran: Ran[] = [];
   release = holdRegistry(new Registry({ system: 'mac', commands: testCommands(ran, [terms]) }));
   return ran;
@@ -313,7 +313,7 @@ describe('Timeline', () => {
   });
 
   it('draws force-pushes one after another as one, which its chevron lists', () => {
-    const ran = held();
+    const ran = holdCommands();
     const onCompare = vi.fn<() => void>();
     const drawn = (open: boolean) => (
       <Timeline>
@@ -643,7 +643,7 @@ describe('Timeline', () => {
   });
 
   it("only uses utilities that Lo's stylesheet has, and runs the rail marker to marker", async () => {
-    held();
+    holdCommands();
     const host = render(
       <Timeline end={<TimelineEnd marker={{ login: 'a' }}>box</TimelineEnd>}>
         <TimelineDescription
