@@ -60,7 +60,7 @@ test('a row that gave something up has it back as the room beside it grows, thou
 
 test('narrowed, the header’s second row gives up its branches, then what the chip after them says besides the revisions, then cuts its author’s name, and the chip is never drawn over that', async () => {
   const page = await open();
-  const widths = Array.from({ length: 63 }, (_, step) => 1440 - step * 20);
+  const widths = Array.from({ length: 65 }, (_, step) => 1440 - step * 20);
   const seen = await page.evaluate(async (each) => {
     const frame = document.getElementById('header')!;
     const row = frame.querySelector('.give-up:not(:has(h1))')!;
