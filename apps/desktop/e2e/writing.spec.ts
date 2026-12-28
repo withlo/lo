@@ -17,7 +17,8 @@
 // starts, a box opens in its line's popover over the code, moving no line, sends there, and leaves
 // its draft's mark as it closes, which opens it again; closed by its tab, as the last letter is
 // typed, its draft is whole, and the note that says so opens it. With GitHub slow to answer, a
-// box opens at its key all the same, and gives the keys back as its comment is sent.
+// box opens at its key all the same, and gives the keys back as its comment is sent; of two sent
+// one after the other, as `app_comments_two` recorded, the second joins the review the first starts.
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -54,7 +55,11 @@ const TOKEN = 'gho_FAKE_E2E_ACCOUNT';
 const cmd = process.platform === 'darwin' ? 'Meta' : 'Control';
 
 /** The writes the recordings sent, by their GraphQL operations. */
-const WRITES = new Set(['AddPullRequestReview', 'SubmitPullRequestReview']);
+const WRITES = new Set([
+  'AddPullRequestReview',
+  'AddPullRequestReviewThread',
+  'SubmitPullRequestReview',
+]);
 
 /**
  * The cassette `name` a stage at a time, a stage ending with each write (`./staged.ts`): however
@@ -359,6 +364,42 @@ test.describe('with GitHub 800 ms away', () => {
   });
 });
 
+/** Whether it's the write of a comment into a review that's pending already. */
+function joins({ body }: SeenRequest): boolean {
+  return new TextDecoder().decode(body).includes('mutation AddPullRequestReviewThread(');
+}
+
+test.describe('two comments sent one after the other, with GitHub 800 ms away', () => {
+  test.use({ cassette: 'app_comments_two' });
+
+  test('the second joins the review the first starts, and is a comment of it as GitHub answers, before Lo reads it back', async ({
+    page,
+    github,
+    front,
+  }) => {
+    await open(page);
+    await onLineTwo(page);
+    github.delay = 800;
+    await page.keyboard.press('c');
+    await page.keyboard.type(COMMENT);
+    await page.keyboard.press(`${cmd}+Enter`);
+    await page.keyboard.press('j');
+    await page.keyboard.press('c');
+    await page.keyboard.type('And the last one?');
+    await page.keyboard.press(`${cmd}+Enter`);
+    // What's read once GitHub has the second comes after the test is over.
+    await expect.poll(() => github.replay.seen.some(joins), { timeout: 10_000 }).toBe(true);
+    github.delay = 15_000;
+    await expect(
+      page.getByRole('button', { name: '2 pending comments', exact: true }),
+    ).toBeVisible();
+    expect(await threadsUnder(page, 'src/backoff.ts', 2)).toBe(2);
+    expect(await threadsUnder(page, 'src/backoff.ts', 3)).toBe(1);
+    const writes = front.operations.filter((name) => WRITES.has(name));
+    expect(writes).toEqual(['AddPullRequestReview', 'AddPullRequestReviewThread']);
+  });
+});
+
 test.describe('as if someone else had opened the pull request', () => {
   test.use({ cassette: 'app_comments_write_others' });
 
@@ -411,13 +452,19 @@ test.describe('when Lo quits right after the press', () => {
 
 /**
  * GitHub as `app_comments_write_others` has it, which takes an approval too, keeping the commit it
- * names. The recording has no timeline or details of the pull request: GitHub fails to give them.
+ * names. The recording has no timeline or details of the pull request, nor the first push's files:
+ * GitHub fails to give them. It has no overview, however often Lo asks.
  */
 class Approvals extends Reopened {
   readonly on: unknown[] = [];
 
   override answer(request: SeenRequest): Response {
-    if (new URL(request.url).pathname !== '/graphql') return super.answer(request);
+    const { pathname } = new URL(request.url);
+    if (pathname.endsWith(`/git/trees/${COMMENTS_PULL.firstHead}`)) {
+      return Response.json({ message: 'Bad gateway' }, { status: 502 });
+    }
+    if (pathname.includes('/git/matching-refs/lo/pr/')) return Response.json([]);
+    if (pathname !== '/graphql') return super.answer(request);
     const asked: unknown = JSON.parse(new TextDecoder().decode(request.body));
     const operation = Reflect.get(Object(asked), 'operationName');
     if (operation === 'Timeline' || operation === 'PullRequestSidebar') {
@@ -474,23 +521,26 @@ pushedSince.describe('a pull request pushed to since Lo last read it', () => {
           }
           database.close();
 
+          // GitHub takes its time over every answer, so Lo opens on what it saved.
+          const answers = Promise.withResolvers<void>();
+          const back = await serveBodies(
+            'app_comments_write_others',
+            new URL(github.urls.api).origin,
+            () => answers.promise,
+            { port: Number(new URL(front.origin).port) },
+          );
           const again = await launchOffline(front.origin, remote);
-          let back: BodiesServer | undefined;
           try {
             await expect
               .poll(() => read(again.page), { timeout: 20_000 })
-              .toMatchObject({ pull: { shown: firstHead } });
+              .toMatchObject({ pull: { shown: firstHead, newer: null } });
             await again.page.keyboard.press('Shift+A');
             const box = again.page.getByTestId('submit-review');
             // By its number, once Lo has read its revisions.
             const named = /Approves the changes at (r1|df679fa)\./;
             await expect(box).toContainText(named);
 
-            const behind = new URL(github.urls.api).origin;
-            back = await serveBodies('app_comments_write_others', behind, undefined, {
-              port: Number(new URL(front.origin).port),
-            });
-            await again.page.evaluate((tab) => window.lo.invoke('tab.retry', { id: tab }), id);
+            answers.resolve();
             await expect
               .poll(() => read(again.page), { timeout: 20_000 })
               .toMatchObject({ pull: { shown: firstHead, newer: head } });
@@ -500,8 +550,9 @@ pushedSince.describe('a pull request pushed to since Lo last read it', () => {
             await expect(yours(again.page)).toHaveText('You approved r1');
             await expect.poll(() => approvals.on).toEqual([firstHead]);
           } finally {
+            answers.resolve();
             await again.app.close();
-            await back?.close();
+            await back.close();
           }
         },
       );

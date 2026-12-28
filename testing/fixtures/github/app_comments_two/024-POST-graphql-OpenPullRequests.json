@@ -1,0 +1,141 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "OpenPullRequests",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "first": 100,
+      "after": null,
+      "merged": 20
+    },
+    "query_sha256": "a7542ff223cb2a6e50a6fddbb632a27df0c23c22b62afb2c06fe408878d05861"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4646",
+      "x-ratelimit-reset": "1798431219",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "354"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 1,
+          "limit": 5000,
+          "remaining": 4646,
+          "used": 354,
+          "resetAt": "2026-12-28T04:13:39Z"
+        },
+        "repository": {
+          "defaultBranchRef": {
+            "name": "main"
+          },
+          "pullRequests": {
+            "totalCount": 2,
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": [
+              {
+                "id": "PR_kwDOVleUfc8AAAABPAr3CA",
+                "number": 95,
+                "title": "Comments fixture: rename the usage notes",
+                "isDraft": false,
+                "createdAt": "2026-11-13T20:24:41Z",
+                "updatedAt": "2026-11-13T20:24:57Z",
+                "author": {
+                  "__typename": "User",
+                  "login": "rozed-bot"
+                },
+                "baseRefName": "comments/base",
+                "baseRefOid": "821ed37fcaa08351275aa23203ed36569d0a8446",
+                "baseRef": {
+                  "target": {
+                    "__typename": "Commit",
+                    "oid": "821ed37fcaa08351275aa23203ed36569d0a8446"
+                  },
+                  "refUpdateRule": null
+                },
+                "headRefName": "comments/renamed",
+                "headRefOid": "c94f2a0782f2ca1e42a5ed0c5c04cbb4cb0e3dc1",
+                "headRef": {
+                  "refUpdateRule": null
+                },
+                "isCrossRepository": false,
+                "headRepositoryOwner": {
+                  "__typename": "Organization",
+                  "login": "rozed-dev"
+                },
+                "commits": {
+                  "nodes": [
+                    {
+                      "commit": {
+                        "oid": "c94f2a0782f2ca1e42a5ed0c5c04cbb4cb0e3dc1"
+                      }
+                    }
+                  ]
+                },
+                "stackEntry": null
+              },
+              {
+                "id": "PR_kwDOVleUfc8AAAABO_mnJQ",
+                "number": 94,
+                "title": "Comments fixture: back off between retries",
+                "isDraft": false,
+                "createdAt": "2026-11-13T18:57:42Z",
+                "updatedAt": "2026-12-28T03:19:54Z",
+                "author": {
+                  "__typename": "User",
+                  "login": "rozed-bot"
+                },
+                "baseRefName": "comments/base",
+                "baseRefOid": "821ed37fcaa08351275aa23203ed36569d0a8446",
+                "baseRef": {
+                  "target": {
+                    "__typename": "Commit",
+                    "oid": "821ed37fcaa08351275aa23203ed36569d0a8446"
+                  },
+                  "refUpdateRule": null
+                },
+                "headRefName": "comments/feature",
+                "headRefOid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c",
+                "headRef": {
+                  "refUpdateRule": null
+                },
+                "isCrossRepository": false,
+                "headRepositoryOwner": {
+                  "__typename": "Organization",
+                  "login": "rozed-dev"
+                },
+                "commits": {
+                  "nodes": [
+                    {
+                      "commit": {
+                        "oid": "df679fae278ca2498e20e066e4bbd5456aa9748b"
+                      }
+                    },
+                    {
+                      "commit": {
+                        "oid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c"
+                      }
+                    }
+                  ]
+                },
+                "stackEntry": null
+              }
+            ]
+          },
+          "mergedPullRequests": {
+            "nodes": []
+          }
+        }
+      }
+    }
+  }
+}

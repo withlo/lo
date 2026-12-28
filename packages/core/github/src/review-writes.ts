@@ -60,12 +60,18 @@ import {
   type AddPullRequestReviewThreadMutationVariables,
   type AddPullRequestReviewThreadReplyMutationVariables,
   type ReviewCommentQuery,
+  type ReviewItemFragment,
+  type ReviewRepliesFragment,
   type SubmitPullRequestReviewMutationVariables,
+  type ThreadFieldsFragment,
   type TypedDocumentString,
 } from './generated/graphql.ts';
 import { isRecord } from './graphql.ts';
 import { Fields } from './json.ts';
+import type { ViewerPendingReview } from './pending.ts';
 import type { PullRef } from './refs.ts';
+import type { ReviewThread, ReviewThreadComment } from './threads.ts';
+import { commentItem, reviewItem, type TimelineItem } from './timeline.ts';
 
 /** REST's `POST /repos/{owner}/{repo}/pulls/{number}/comments` body for a file-level comment. */
 export interface FileCommentBody {
@@ -256,6 +262,57 @@ export function validationMessage(error: unknown): string {
   return field !== undefined && code !== undefined ? `${field}: ${code}` : '';
 }
 
+/**
+ * What an accepted write's own answer says the pull request holds now, of what the write changed: as
+ * Lo's reads would say it, so nothing waits for them. Each is left out where GitHub's answer does.
+ */
+export interface Now {
+  /** Your pending review, or that there's none. */
+  readonly pending?: { readonly review: ViewerPendingReview | undefined } | undefined;
+  /** The thread it started, whole. */
+  readonly thread?: ReviewThread | undefined;
+  /** The reply it added to the thread `thread`. */
+  readonly reply?: { readonly thread: string; readonly comment: ReviewThreadComment } | undefined;
+  /** The thread it resolved or unresolved, without its comments. */
+  readonly fields?: ThreadFieldsFragment | undefined;
+  /** The comment it edited. */
+  readonly edited?: ReviewThreadComment | undefined;
+  /** The comment it deleted, in a thread or on the pull request itself, with the review it took with it. */
+  readonly deleted?: readonly string[] | undefined;
+  /** The review it submitted, whose comments are posted with it. */
+  readonly submitted?: string | undefined;
+  /** The comment or review it added to the timeline. */
+  readonly item?: TimelineItem | undefined;
+  /** The comment or review it changed in the timeline. */
+  readonly changed?: TimelineItem | undefined;
+}
+
+/** Your pending review as `review`, which holds your comments, leaves it: posted, there's none. */
+function pendingAfter({ id, state, commit, comments, body }: ReviewItemFragment): Now['pending'] {
+  // GitHub's answer to deleting a review's last comment still has it, though it goes unless it has
+  // a summary.
+  const there = state === 'PENDING' && (comments.totalCount > 0 || body.trim() !== '');
+  return { review: there ? { id, commit, comments } : undefined };
+}
+
+/**
+ * Whether GitHub's timeline leaves out `review`, posted, for having nothing to show there: neither
+ * a summary, a verdict nor a thread it started, only replies or nothing at all.
+ */
+function unlisted(review: ReviewItemFragment & ReviewRepliesFragment): boolean {
+  const replies = (review.replies.nodes ?? []).filter((comment) => comment?.replyTo != null);
+  return (
+    review.state === 'COMMENTED' &&
+    review.body.trim() === '' &&
+    replies.length === review.comments.totalCount
+  );
+}
+
+/** `review` in the timeline, unless it's pending, which nobody sees there. */
+function posted(review: ReviewItemFragment): TimelineItem | undefined {
+  return review.state === 'PENDING' ? undefined : reviewItem(review);
+}
+
 /** What GitHub made of an accepted write, by node ID: what the UI needs to follow it up. */
 export interface Sent {
   /**
@@ -289,6 +346,8 @@ export interface Sent {
    * pending review there, where its lines may hold other code, so the UI flags it.
    */
   landedOn?: { head: string | undefined } | undefined;
+  /** What the pull request holds now, by the same answer. */
+  now?: Now | undefined;
 }
 
 /**
@@ -311,7 +370,8 @@ export type CommentId =
 
 /**
  * Runs a write's GraphQL mutation: its data, or GitHub's refusal, with "not found" as `gone`, since
- * a node the write names is gone.
+ * a node the write names is gone. An error under its `now`, which only says what Lo's reads would,
+ * leaves that out: the write was done all the same.
  */
 async function mutate<TResult, TVariables>(
   client: GithubClient,
@@ -320,7 +380,12 @@ async function mutate<TResult, TVariables>(
   empty: ReviewWriteRefusal,
 ): Promise<{ data: TResult } | ReviewWriteRefusal> {
   try {
-    return { data: await client.graphql(document, variables) };
+    const { data } = await client.graphqlWithErrors(
+      document,
+      variables,
+      ({ path }) => path[1] === 'now',
+    );
+    return { data };
   } catch (error) {
     if (!(error instanceof GithubError)) throw error;
     if (error.detail.kind === 'notFound') return { refusal: 'gone' };
@@ -380,7 +445,27 @@ async function addReview(
   const threads = variables.threads;
   const thread = Array.isArray(threads) ? threads.length > 0 : threads != null;
   if (thread && comment === undefined) return { refusal: 'notInDiff' };
-  return { review: review.id, comment };
+  const now = answer.data.addPullRequestReview?.now;
+  return {
+    review: review.id,
+    comment,
+    now: now
+      ? {
+          pending: pendingAfter(now),
+          thread:
+            now.pullRequest.reviewThreads.nodes?.find((each) => firstOf(each)?.id === comment) ??
+            undefined,
+          item: posted(now),
+        }
+      : undefined,
+  };
+}
+
+/** The first comment of `thread`, if there's one. */
+function firstOf(
+  thread: { comments: { nodes: ({ id: string } | null)[] | null } } | null,
+): { id: string } | undefined {
+  return thread?.comments.nodes?.[0] ?? undefined;
 }
 
 /**
@@ -399,11 +484,22 @@ async function addThread(
   const thread = answer.data.addPullRequestReviewThread?.thread;
   if (!thread) return refusedIn(client, review, { refusal: 'notInDiff' });
   const comment = (thread.comments.nodes ?? []).find((node) => node != null);
+  const now = answer.data.addPullRequestReviewThread?.now;
+  const [first] = now?.comments.nodes ?? [];
+  let made: Now | undefined;
+  if (now && first) {
+    const { review: into, ...held } = first;
+    made = {
+      thread: { ...now, comments: { ...now.comments, nodes: [held] } },
+      pending: into ? pendingAfter(into) : undefined,
+    };
+  }
   return {
     review: comment?.pullRequestReview?.id ?? undefined,
     thread: thread.id,
     comment: comment?.id,
     commit: comment?.commit?.oid,
+    now: made,
   };
 }
 
@@ -424,11 +520,22 @@ async function reply(
   // As a thread's: a review that's no longer pending.
   if (!comment) return review === undefined ? UNEXPLAINED : refusedIn(client, review, UNEXPLAINED);
   const joined = comment.pullRequestReview?.id;
+  const now = answer.data.addPullRequestReviewThreadReply?.now;
+  let made: Now | undefined;
+  if (now) {
+    // A reply posted at once is a review too, but not one the timeline has.
+    const { review: into, ...held } = now;
+    made = {
+      reply: { thread: variables.pullRequestReviewThreadId, comment: held },
+      pending: into ? pendingAfter(into) : undefined,
+    };
+  }
   return {
     joinedPending: review === undefined && comment.state === 'PENDING' ? joined : undefined,
     review: joined,
     thread: variables.pullRequestReviewThreadId,
     comment: comment.id,
+    now: made,
   };
 }
 
@@ -470,10 +577,11 @@ async function postFileComment(
     subject_type: body.subject_type,
   });
   try {
-    const nodeId = await client.write('POST', `${pull.restPath()}/comments`, json, (posted) =>
-      new Fields(posted, 'comment').text('node_id'),
+    const nodeId = await client.write('POST', `${pull.restPath()}/comments`, json, (made) =>
+      new Fields(made, 'comment').text('node_id'),
     );
-    return { comment: nodeId };
+    // GitHub refuses it while you have a pending review, so there's none.
+    return { comment: nodeId, now: { pending: { review: undefined } } };
   } catch (error) {
     if (!(error instanceof GithubError)) throw error;
     const refusal = reviewRefusal(error.detail, UNEXPLAINED);
@@ -492,8 +600,20 @@ async function submitReview(
   });
   if ('refusal' in answer) return answer;
   const review = answer.data.submitPullRequestReview?.pullRequestReview;
-  return review ? { review: review.id } : UNEXPLAINED;
+  if (!review) return UNEXPLAINED;
+  const now = answer.data.submitPullRequestReview?.now;
+  return {
+    review: review.id,
+    now: {
+      submitted: review.id,
+      pending: { review: undefined },
+      item: now && !unlisted(now) ? posted(now) : undefined,
+    },
+  };
 }
+
+/** What a write that makes no comment or review was answered: what it left, or GitHub's refusal. */
+export type Done = { readonly now: Now | undefined } | ReviewWriteRefusal;
 
 /**
  * Resolves the review thread `thread`, or with `resolved: false` unresolves it. Never sent again by
@@ -503,28 +623,20 @@ export async function resolveThread(
   client: GithubClient,
   thread: string,
   resolved: boolean,
-): Promise<undefined | ReviewWriteRefusal> {
-  let now: boolean | undefined;
+): Promise<Done> {
+  const variables = { threadId: thread };
+  let made: { thread: { isResolved: boolean } | null; now: ThreadFieldsFragment | null } | null;
   if (resolved) {
-    const answer = await mutate(
-      client,
-      ResolveReviewThreadDocument,
-      { threadId: thread },
-      UNEXPLAINED,
-    );
+    const answer = await mutate(client, ResolveReviewThreadDocument, variables, UNEXPLAINED);
     if ('refusal' in answer) return answer;
-    now = answer.data.resolveReviewThread?.thread?.isResolved;
+    made = answer.data.resolveReviewThread;
   } else {
-    const answer = await mutate(
-      client,
-      UnresolveReviewThreadDocument,
-      { threadId: thread },
-      UNEXPLAINED,
-    );
+    const answer = await mutate(client, UnresolveReviewThreadDocument, variables, UNEXPLAINED);
     if ('refusal' in answer) return answer;
-    now = answer.data.unresolveReviewThread?.thread?.isResolved;
+    made = answer.data.unresolveReviewThread;
   }
-  return now === resolved ? undefined : UNEXPLAINED;
+  if (made?.thread?.isResolved !== resolved) return UNEXPLAINED;
+  return { now: made.now ? { fields: made.now } : undefined };
 }
 
 /** Replaces `comment`'s text with `body`. Never sent again by itself ({@link GithubError.mayHavePosted}). */
@@ -532,7 +644,7 @@ export async function editComment(
   client: GithubClient,
   comment: CommentId,
   body: string,
-): Promise<undefined | ReviewWriteRefusal> {
+): Promise<Done> {
   if (comment.kind === 'thread') {
     const answer = await mutate(
       client,
@@ -541,9 +653,9 @@ export async function editComment(
       UNEXPLAINED,
     );
     if ('refusal' in answer) return answer;
-    return answer.data.updatePullRequestReviewComment?.pullRequestReviewComment
-      ? undefined
-      : UNEXPLAINED;
+    const made = answer.data.updatePullRequestReviewComment;
+    if (!made?.pullRequestReviewComment) return UNEXPLAINED;
+    return { now: made.now ? { edited: made.now } : undefined };
   }
   const answer = await mutate(
     client,
@@ -552,17 +664,17 @@ export async function editComment(
     UNEXPLAINED,
   );
   if ('refusal' in answer) return answer;
-  return answer.data.updateIssueComment?.issueComment ? undefined : UNEXPLAINED;
+  const made = answer.data.updateIssueComment;
+  if (!made?.issueComment) return UNEXPLAINED;
+  return { now: made.now ? { changed: commentItem(made.now) } : undefined };
 }
 
 /**
  * Deletes `comment`. A thread whose last comment is deleted is gone, and so is a review without a
  * summary. Never sent again by itself ({@link GithubError.mayHavePosted}).
  */
-export async function deleteComment(
-  client: GithubClient,
-  comment: CommentId,
-): Promise<undefined | ReviewWriteRefusal> {
+export async function deleteComment(client: GithubClient, comment: CommentId): Promise<Done> {
+  const deleted = comment.id;
   if (comment.kind === 'thread') {
     const answer = await mutate(
       client,
@@ -571,11 +683,21 @@ export async function deleteComment(
       UNEXPLAINED,
     );
     if ('refusal' in answer) return answer;
-    return answer.data.deletePullRequestReviewComment ? undefined : UNEXPLAINED;
+    const made = answer.data.deletePullRequestReviewComment;
+    if (!made) return UNEXPLAINED;
+    const from = made.now;
+    if (!from) return { now: { deleted: [deleted] } };
+    if (from.state === 'PENDING')
+      return { now: { deleted: [deleted], pending: pendingAfter(from) } };
+    return {
+      now: unlisted(from)
+        ? { deleted: [deleted, from.id] }
+        : { deleted: [deleted], changed: posted(from) },
+    };
   }
   const answer = await mutate(client, DeleteIssueCommentDocument, { id: comment.id }, UNEXPLAINED);
   if ('refusal' in answer) return answer;
-  return answer.data.deleteIssueComment ? undefined : UNEXPLAINED;
+  return answer.data.deleteIssueComment ? { now: { deleted: [deleted] } } : UNEXPLAINED;
 }
 
 /**
@@ -597,14 +719,14 @@ export async function deletePendingReview(
 }
 
 /**
- * Comments `body` on the pull request whose node ID is `pullRequestId`, in its conversation. Returns
- * the comment's node ID. Never sent again by itself ({@link GithubError.mayHavePosted}).
+ * Comments `body` on the pull request whose node ID is `pullRequestId`, in its conversation. Answers
+ * with the comment's node ID. Never sent again by itself ({@link GithubError.mayHavePosted}).
  */
 export async function addConversationComment(
   client: GithubClient,
   pullRequestId: string,
   body: string,
-): Promise<string | ReviewWriteRefusal> {
+): Promise<{ readonly comment: string; readonly now: Now | undefined } | ReviewWriteRefusal> {
   const answer = await mutate(
     client,
     AddCommentDocument,
@@ -612,7 +734,11 @@ export async function addConversationComment(
     UNEXPLAINED,
   );
   if ('refusal' in answer) return answer;
-  return answer.data.addComment?.commentEdge?.node?.id ?? UNEXPLAINED;
+  const made = answer.data.addComment;
+  const comment = made?.commentEdge?.node?.id;
+  if (comment === undefined) return UNEXPLAINED;
+  const now = made?.now?.node;
+  return { comment, now: now ? { item: commentItem(now) } : undefined };
 }
 
 /** A review comment and its thread as GitHub has them now, read before an edit. */

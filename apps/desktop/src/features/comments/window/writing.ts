@@ -314,8 +314,7 @@ export const CHECK_FIRST = 'Check again first';
 
 /**
  * Why a box's text, or a change to a thread, wasn't sent; or, as Lo finds while it's written, why it
- * can't be: `unchanged`, the revision doesn't change its file, so GitHub takes no comment there; or
- * why it didn't go: `elsewhere`, it would go elsewhere than the box said as it was sent.
+ * can't be: `unchanged`, the revision doesn't change its file, so GitHub takes no comment there.
  */
 export type Refusal =
   SendRefusal | ActRefusal | { readonly kind: 'unchanged' } | { readonly kind: 'elsewhere' };
@@ -388,11 +387,16 @@ export function actText(refusal: ActRefusal, doing: Doing, login = ACCOUNT): str
   }
 }
 
-/** What a box says of why its text, a comment or an edit, wasn't sent, and what it offers to do. */
+/**
+ * What a box says of why its text, a comment or an edit, wasn't sent, and what it offers to do:
+ * `newStart`, whether the diff can start where its base branch has it start now, where a draft goes
+ * to its line.
+ */
 export function refusalNote(
   refusal: Refusal,
   doing: 'comment' | 'edit' = 'comment',
   login?: string,
+  newStart = false,
 ): BoxNote {
   switch (refusal.kind) {
     case 'notLatest':
@@ -404,7 +408,7 @@ export function refusalNote(
         refusal.gone
           ? 'The base branch changed, and this line is gone.'
           : 'The base branch changed, so this may be another line.',
-        ['onFile'],
+        [newStart && !refusal.gone ? 'loadNewer' : 'onFile'],
         COULDNT[doing],
       );
     case 'notInDiff':
@@ -495,15 +499,23 @@ export function sendingNote(sending: Sending | null, edit = false): BoxNote | un
   }
 }
 
-/** What a box's notes say, in order: a refusal, then how sending stands. */
-export function notesOf(state: {
-  readonly place?: DraftPlaceRow | undefined;
-  readonly refusal: Refusal | undefined;
-  readonly sending: Sending | null;
-}): BoxNote[] {
+/**
+ * What a box's notes say, in order: a refusal, then how sending stands. `newStart` is as
+ * {@link refusalNote} takes it.
+ */
+export function notesOf(
+  state: {
+    readonly place?: DraftPlaceRow | undefined;
+    readonly refusal: Refusal | undefined;
+    readonly sending: Sending | null;
+  },
+  newStart = false,
+): BoxNote[] {
+  const { place, refusal, sending } = state;
+  const edit = place?.kind === 'edit';
   const notes = [
-    state.refusal && refusalNote(state.refusal, state.place?.kind === 'edit' ? 'edit' : 'comment'),
-    sendingNote(state.sending, state.place?.kind === 'edit'),
+    refusal && refusalNote(refusal, edit ? 'edit' : 'comment', undefined, newStart),
+    sendingNote(sending, edit),
   ].filter((each) => each !== undefined);
   // One note for one thing: a refusal that says what the standing does is said once.
   return notes.filter((each, at) => notes.findIndex((other) => other.key === each.key) === at);
@@ -516,8 +528,8 @@ export function sentLabel(sending: Sending | null, edit: boolean): string {
 }
 
 /** What a box's notes offer to do now, in their order. */
-export function offersOf(state: Parameters<typeof notesOf>[0]): Offer[] {
-  return notesOf(state).flatMap((each) => each.offers ?? []);
+export function offersOf(...given: Parameters<typeof notesOf>): Offer[] {
+  return notesOf(...given).flatMap((each) => each.offers ?? []);
 }
 
 /** Why a thread takes no reply from `login`, the account the view writes as. */

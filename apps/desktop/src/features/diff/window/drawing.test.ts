@@ -119,6 +119,7 @@ vi.mock('./main.ts', () => ({
 
 const HEAD = 'a'.repeat(40);
 const START = 'b'.repeat(40);
+const NEXT = 'c'.repeat(40);
 const TAB: PullTab = { kind: 'pull', id: 't1', owner: 'o', repo: 'r', number: 1 };
 
 function versions(start: Start, path = 'src/a.ts'): FileVersions {
@@ -233,9 +234,17 @@ async function drawnGithub(given: LoaderWork, paths: readonly string[]): Promise
   loader.setWhitespace(true);
   loader.take(state('shown', 'github', [...paths]));
   await frames();
-  const ready = loader.snapshot().ready;
-  if (!ready) throw new Error('GitHub’s diff isn’t ready');
-  drawing = draw({
+  drawing = drawReady(loader);
+  // As the diff's component does: each new list goes to the drawing.
+  loader.subscribe(() => drawing?.update(loader.snapshot().ready?.entries ?? []));
+  return loader;
+}
+
+/** Draws what `loader` has ready. */
+function drawReady(loader: Loader): Drawing {
+  const { ready } = loader.snapshot();
+  if (!ready) throw new Error('The diff isn’t ready');
+  return draw({
     parent: document.body.appendChild(document.createElement('div')),
     tab: TAB,
     loader,
@@ -250,9 +259,6 @@ async function drawnGithub(given: LoaderWork, paths: readonly string[]): Promise
     before: undefined,
     marks: { byPath: new Map(), count: undefined },
   });
-  // As the diff's component does: each new list goes to the drawing.
-  loader.subscribe(() => drawing?.update(loader.snapshot().ready?.entries ?? []));
-  return loader;
 }
 
 /**
@@ -418,6 +424,32 @@ describe('a file under the reader that starts out otherwise in the local copy', 
     drawnFor(TAB.id)?.acted('d0');
     await frames();
     expect(told[0]).toBe('lines d0 local hidden');
+  });
+
+  it('is numbered as GitHub’s patch has it until the local copy’s lines are drawn', async () => {
+    const texts = Promise.withResolvers<undefined>();
+    const later: LoaderWork = {
+      ...work,
+      texts: async (input) => {
+        if (input.from === 'local') await texts.promise;
+        return work.texts(input);
+      },
+    };
+    const loader = await drawnGithub(later, ['src/a.ts']);
+    const drawn = () => {
+      const shown = drawnFor(TAB.id);
+      return { start: shown?.threaded?.().start, from: shown?.shownAs?.('d0')?.from };
+    };
+    // Its files are listed, their lines on their way.
+    loader.take({ ...state('shown', 'local'), start: START });
+    await frames();
+    expect(drawn()).toEqual({ start: null, from: 'github' });
+    // They've come, and the reader is looking at the file.
+    texts.resolve(undefined);
+    await frames();
+    expect(drawn()).toEqual({ start: null, from: 'github' });
+    drawnFor(TAB.id)?.acted('d0');
+    expect(drawn()).toEqual({ start: START, from: 'local' });
   });
 
   it('comes in once it’s off screen and the reader has stopped scrolling', async () => {
@@ -869,10 +901,24 @@ describe('review threads', () => {
       threadsChanged(TAB.id);
       expect(threadsTold).toHaveLength(2);
 
-      // The local copy's files, in GitHub's place, say where their changes start.
+      // The local copy's files, drawn in GitHub's place, say where their changes start.
+      keeps = true;
       loader.take({ ...state('shown', 'local', ['src/a.ts']), start: START });
       await frames();
+      threadsChanged(TAB.id);
       expect(asked.at(-1)).toMatchObject({ at: HEAD, start: START });
+
+      // Its changes come to start elsewhere: held until the next diff takes its place, it still says
+      // where its own do, and the next says where its do.
+      loader.take({ ...state('shown', 'local', ['src/a.ts']), start: NEXT });
+      threadsChanged(TAB.id);
+      expect(asked.at(-1)).toMatchObject({ start: START });
+      await frames();
+      threadsChanged(TAB.id);
+      expect(asked.at(-1)).toMatchObject({ start: START });
+      drawing?.stop();
+      drawing = drawReady(loader);
+      expect(asked.at(-1)).toMatchObject({ at: HEAD, start: NEXT });
     } finally {
       stop();
       threadsTold.length = 0;
