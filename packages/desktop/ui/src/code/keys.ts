@@ -239,7 +239,8 @@ export function installVim(): void {
   };
 }
 
-const stopped = new WeakSet<object>();
+/** The editors whose Vim stops at folds. */
+const foldStops = new WeakSet<object>();
 
 /**
  * Has Vim's `j`, `k` and kin come to lines drawn as one row, as collapsed ones are, as they come to
@@ -247,8 +248,8 @@ const stopped = new WeakSet<object>();
  * them, and up, on the last.
  */
 function stopAtFolds(view: EditorView, cm: Parameters<typeof Vim.handleKey>[0]): void {
-  if (stopped.has(cm)) return;
-  stopped.add(cm);
+  if (foldStops.has(cm)) return;
+  foldStops.add(cm);
   const find = cm.findPosV.bind(cm);
   cm.findPosV = (start, amount, unit, goal) => {
     if (unit !== 'line') return find(start, amount, unit, goal);

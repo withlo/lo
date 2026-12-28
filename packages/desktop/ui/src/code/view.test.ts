@@ -594,6 +594,13 @@ describe('jumps', () => {
   });
 });
 
+/** Line `number` of the file of 200 lines, `l`. */
+const longLine = (number: number, side: 'old' | 'new' = 'new') => onLine('l', side, number);
+
+/** What the buttons in `row` read. */
+const buttonsOf = (row: HTMLElement) =>
+  [...row.querySelectorAll('button')].map((each) => each.textContent);
+
 describe('folds', () => {
   test('open and close take the run at a place, file opens every run, toggle closes the file', () => {
     const shown = open();
@@ -621,48 +628,47 @@ describe('folds', () => {
     const show = (on = events()) =>
       open(on, { files: [{ ...file, header: { additions: 2, deletions: 2 } }] });
     const before = ['56 unchanged lines', '73 unchanged lines', '57 unchanged lines'];
-    const line = (number: number) => onLine('l', 'new', number);
 
     test('one opens 20 at a time from the end the cursor is nearer, or whole', () => {
       const shown = show();
       expect(runs()).toEqual(before);
       // Lines 64 to 136, from the top, then the foot.
-      shown.fold(line(64), 'open');
+      shown.fold(longLine(64), 'open');
       expect(runs()).toEqual([before[0], '53 unchanged lines', before[2]]);
-      expect(shown.probe.cursor()?.at).toMatchObject(line(64));
-      shown.fold(line(136), 'open');
+      expect(shown.probe.cursor()?.at).toMatchObject(longLine(64));
+      shown.fold(longLine(136), 'open');
       expect(runs()).toEqual([before[0], '33 unchanged lines', before[2]]);
-      expect(shown.probe.cursor()?.at).toMatchObject(line(136));
+      expect(shown.probe.cursor()?.at).toMatchObject(longLine(136));
       // Among those it opened, it goes on from there, and closes them all.
-      shown.fold(line(70), 'open');
+      shown.fold(longLine(70), 'open');
       expect(runs()).toEqual([before[0], '13 unchanged lines', before[2]]);
-      shown.fold(line(70), 'open');
+      shown.fold(longLine(70), 'open');
       expect(runs()).toEqual([before[0], before[2]]);
-      expect(shown.canFold(line(70), 'open')).toBe(false);
-      shown.fold(line(70), 'close');
+      expect(shown.canFold(longLine(70), 'open')).toBe(false);
+      shown.fold(longLine(70), 'close');
       expect(runs()).toEqual(before);
-      shown.fold(line(100), 'all');
+      shown.fold(longLine(100), 'all');
       expect(runs()).toEqual([before[0], before[2]]);
     });
 
     test('a file’s first lines open up from its first change, and its last down from its last', () => {
       const shown = show();
-      shown.fold(line(1), 'open');
-      shown.fold(line(200), 'open');
+      shown.fold(longLine(1), 'open');
+      shown.fold(longLine(200), 'open');
       expect(runs()).toEqual(['36 unchanged lines', before[1], '37 unchanged lines']);
-      shown.reveal(line(37));
-      expect(shown.canFold(line(37), 'close')).toBe(true);
+      shown.reveal(longLine(37));
+      expect(shown.canFold(longLine(37), 'close')).toBe(true);
     });
 
     test('from a change, both sides of it open and close', () => {
       const shown = show();
-      expect(shown.canFold(line(60), 'close')).toBe(false);
-      shown.fold(line(60), 'open');
+      expect(shown.canFold(longLine(60), 'close')).toBe(false);
+      shown.fold(longLine(60), 'open');
       expect(runs()).toEqual(['36 unchanged lines', '53 unchanged lines', before[2]]);
-      shown.fold(line(60), 'all');
+      shown.fold(longLine(60), 'all');
       expect(runs()).toEqual([before[2]]);
-      expect(shown.canFold(line(60), 'open')).toBe(true);
-      shown.fold(line(60), 'close');
+      expect(shown.canFold(longLine(60), 'open')).toBe(true);
+      shown.fold(longLine(60), 'close');
       expect(runs()).toEqual(before);
     });
 
@@ -680,21 +686,18 @@ describe('folds', () => {
       const [first, between] = [
         ...parent!.querySelectorAll<HTMLElement>('.cm-content[aria-label="Before"] .lo-collapsed'),
       ];
-      const words = (row: HTMLElement) =>
-        [...row.querySelectorAll('button')].map((each) => each.textContent);
-      expect(words(first!)).toEqual(['Last 20', 'All']);
-      expect(words(between!)).toEqual(['First 20', 'Last 20', 'All']);
+      expect(buttonsOf(first!)).toEqual(['Last 20', 'All']);
+      expect(buttonsOf(between!)).toEqual(['First 20', 'Last 20', 'All']);
       const [, last, all] = [...between!.querySelectorAll('button')];
       last!.click();
       between!.click();
       all!.click();
       between!.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
-      const old = (number: number) => onLine('l', 'old', number);
       expect(asked).toEqual([
-        [viewControls.open, expect.objectContaining(old(136))],
-        [viewControls.open, expect.objectContaining(old(64))],
-        [viewControls.openAll, expect.objectContaining(old(64))],
-        [viewControls.openAll, expect.objectContaining(old(64))],
+        [viewControls.open, expect.objectContaining(longLine(136, 'old'))],
+        [viewControls.open, expect.objectContaining(longLine(64, 'old'))],
+        [viewControls.openAll, expect.objectContaining(longLine(64, 'old'))],
+        [viewControls.openAll, expect.objectContaining(longLine(64, 'old'))],
       ]);
       release();
     });

@@ -150,9 +150,9 @@ describe('collapsedRuns with gaps', () => {
   });
 });
 
-describe('opening and closing', () => {
-  const lines = (first: number, last: number) => ({ first, last });
+const lines = (first: number, last: number) => ({ first, last });
 
+describe('opening and closing', () => {
   test('joins lines that meet or overlap, in order', () => {
     expect(opening([lines(20, 30)], lines(1, 5))).toEqual([lines(1, 5), lines(20, 30)]);
     expect(opening([lines(1, 5), lines(20, 30)], lines(6, 10))).toEqual([
@@ -185,47 +185,48 @@ describe('openEnds', () => {
   });
 });
 
+/** A run of old lines `first` to `last`, `by` lines further down on the new side. */
+const runOf = (first: number, last: number, by = 1) => ({
+  old: { first, last },
+  new: { first: first + by, last: last + by },
+});
+
 describe('shownRuns', () => {
   const old = numbered(30);
   const diff = diffText(old, old.replace('line 5\n', 'five\nmore\n').replace('line 25\n', 'x\n'));
-  const run = (first: number, last: number, by = 1) => ({
-    old: { first, last },
-    new: { first: first + by, last: last + by },
-  });
-
   test('leaves out the runs opened', () => {
-    expect(shownRuns(diff)).toEqual([run(9, 21), run(29, 30)]);
-    expect(shownRuns(diff, undefined, [{ first: 9, last: 21 }])).toEqual([run(29, 30)]);
+    expect(shownRuns(diff)).toEqual([runOf(9, 21), runOf(29, 30)]);
+    expect(shownRuns(diff, undefined, [{ first: 9, last: 21 }])).toEqual([runOf(29, 30)]);
   });
 
   test('keeps what’s left of a run opened from an end, or in its middle, but not a single line', () => {
     expect(shownRuns(diff, undefined, [{ first: 9, last: 12 }])).toEqual([
-      run(13, 21),
-      run(29, 30),
+      runOf(13, 21),
+      runOf(29, 30),
     ]);
     expect(shownRuns(diff, undefined, [{ first: 18, last: 21 }])).toEqual([
-      run(9, 17),
-      run(29, 30),
+      runOf(9, 17),
+      runOf(29, 30),
     ]);
     expect(shownRuns(diff, undefined, [{ first: 10, last: 15 }])).toEqual([
-      run(16, 21),
-      run(29, 30),
+      runOf(16, 21),
+      runOf(29, 30),
     ]);
   });
 
   test('keeps lines opened shown as a thread among them parts the run', () => {
     const open = [{ first: 9, last: 14 }];
     const keep = { old: new Set<number>(), new: new Set([13]) };
-    expect(shownRuns(diff, keep, open)).toEqual([run(15, 21), run(29, 30)]);
+    expect(shownRuns(diff, keep, open)).toEqual([runOf(15, 21), runOf(29, 30)]);
   });
 
   test('gives rows that show an opened run line by line', () => {
-    const old = numbered(12);
-    const diff = diffText(old, old.replace('line 1\n', 'one\n'));
+    const twelve = numbered(12);
+    const changed = diffText(twelve, twelve.replace('line 1\n', 'one\n'));
     const rows = fileRows(
       { header: 1, count: 12 },
       { header: 1, count: 12 },
-      { kind: 'diff', diff, open: [{ first: 5, last: 12 }] },
+      { kind: 'diff', diff: changed, open: [{ first: 5, last: 12 }] },
     );
 
     // A header on document line 1, then the file's lines: the run of lines 5 to 12 is open.

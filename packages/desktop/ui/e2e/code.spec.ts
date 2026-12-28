@@ -1354,9 +1354,9 @@ async function openFolds(layout: DiffLayout, height?: number): Promise<Page> {
 }
 
 for (const layout of ['split', 'inline'] as const) {
-  const drawn = layout === 'split' ? 'side by side' : 'inline';
+  const named = layout === 'split' ? 'side by side' : 'inline';
 
-  test(`${drawn}, a jump leaves a change on screen where it is, and puts one that isn’t a quarter of the way down, on the way back too`, async () => {
+  test(`${named}, a jump leaves a change on screen where it is, and puts one that isn’t a quarter of the way down, on the way back too`, async () => {
     const page = await open(layout);
     const jump = async (count: number) => {
       await page.evaluate((by) => window.harness.jump(by), count);
@@ -1386,7 +1386,7 @@ for (const layout of ['split', 'inline'] as const) {
     }
   });
 
-  test(`${drawn}, a fold’s lines come 20 at a time from the end the cursor is nearer, the code at that end staying where it is, and go again from the change`, async () => {
+  test(`${named}, a fold’s lines come 20 at a time from the end the cursor is nearer, the code at that end staying where it is, and go again from the change`, async () => {
     const page = await openFolds(layout, 300);
     const top = (text: string) => page.evaluate((starts) => window.harness.textTop(starts), text);
     const fold = async (how: 'open' | 'all' | 'close') => {
@@ -1418,7 +1418,7 @@ for (const layout of ['split', 'inline'] as const) {
   });
 
   for (const vim of [false, true]) {
-    test(`${drawn}, with Vim keys ${vim ? 'on' : 'off'}, \`j\` and \`k\` cross a fold as the one row it is`, async () => {
+    test(`${named}, with Vim keys ${vim ? 'on' : 'off'}, \`j\` and \`k\` cross a fold as the one row it is`, async () => {
       const page = await openFolds(layout);
       await page.evaluate((on) => {
         window.harness.vim(on);

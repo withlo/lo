@@ -2294,8 +2294,8 @@ class View implements DiffView {
 
   /** Closes `notes`. */
   #closeNotes(notes: readonly OpenNote[]): void {
-    const closing = new Set(notes);
-    this.#notes = this.#notes.filter((note) => !closing.has(note));
+    const gone = new Set(notes);
+    this.#notes = this.#notes.filter((note) => !gone.has(note));
     const files = new Set(notes.map(({ shown }) => shown.file));
     if (files.size === 0) return;
     for (const file of files) this.#laneDirty.add(file);
