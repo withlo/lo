@@ -42,6 +42,7 @@ import {
   layout,
   panelDrawn,
   setSides,
+  setTight,
   SHEET,
   sizeInView as sizeInViewOf,
   viewFocus,
@@ -380,6 +381,24 @@ export function keepSides(share: number | undefined): void {
 /** The old side's share of a side-by-side diff's width, as the window's layout keeps it now. */
 export function sidesKept(): number | undefined {
   return layout.getState().sides;
+}
+
+/**
+ * How a diff is laid out where two sides are tight, as the window's layout keeps it for every one:
+ * inline, until the reader asks for side by side there. Re-renders as it changes.
+ */
+export function useTight(): 'split' | 'inline' {
+  return useStore(layout, (saved) => (saved.tight ? 'split' : 'inline'));
+}
+
+/** How a diff is laid out where two sides are tight, as the window's layout keeps it now. */
+export function tightNow(): 'split' | 'inline' {
+  return layout.getState().tight ? 'split' : 'inline';
+}
+
+/** Keeps how a diff is laid out where two sides are tight, for every one, across restarts. */
+export function keepTight(next: 'split' | 'inline'): void {
+  setTight(next === 'split');
 }
 
 /**

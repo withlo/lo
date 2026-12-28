@@ -5499,6 +5499,15 @@ describe('beside lines', () => {
     });
   });
 
+  test('a send that may have left its thread on a newer push has it labeled, if it’s there', async () => {
+    mainHas();
+    const { box } = await opened();
+    const { answer, done } = await sendLater(box);
+    answer({ kind: 'lost', thread: 'T_1' });
+    await done;
+    expect(landed.get(VIEW).has('T_1')).toBe(true);
+  });
+
   test('a send whose answer is lost is its comment while Lo looks, then its draft’s mark, and its toast warns once', async () => {
     mainHas();
     const { drawn, box, drafts } = await opened();

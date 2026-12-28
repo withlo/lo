@@ -276,7 +276,6 @@ describe('the prompt each overview offers, and its revisions', () => {
       offered: null,
       waitingFor: null,
       settled: true,
-      nothingNewSince: null,
       replay: null,
       conflicted: 0,
       uncertain: false,

@@ -19,6 +19,7 @@ import {
   setOpen,
   setReading,
   setSides,
+  setTight,
   sizeInView,
   steppable,
   stepWidth,
@@ -273,6 +274,17 @@ describe('the window’s layout', () => {
     setSides(0.7);
     resetLayout();
     expect(layout.getState()).toEqual(FIRST_LAYOUT);
+  });
+
+  it('keeps a diff side by side where two sides are tight until it’s inline there, or put back', () => {
+    setTight(true);
+    expect(layout.getState()).toEqual({ ...FIRST_LAYOUT, tight: true });
+    expect(firstLayout()).toBe(false);
+    setTight(false);
+    expect(layout.getState()).toEqual(FIRST_LAYOUT);
+    setTight(true);
+    resetLayout();
+    expect(firstLayout()).toBe(true);
   });
 
   it('never keeps a share that isn’t a number, and keeps one within 0 to 1', () => {

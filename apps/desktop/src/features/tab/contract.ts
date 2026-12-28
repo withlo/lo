@@ -268,8 +268,9 @@ const panelLayout = z.strictObject({
  * The window's layout of a pull request's tab's row, one for every tab, which main keeps across
  * restarts: the left panel and the threads panel, each open or not and its width; whether the code
  * is beside a reading view; the reading view's share of the two views' room once its edge has been
- * dragged; and the old side's share of a side-by-side diff's width, for every one, once the edge
- * between the sides has been: each share unset while it's the default.
+ * dragged; the old side's share of a side-by-side diff's width, for every one, once the edge
+ * between the sides has been, each share unset while it's the default; and whether a diff is side by
+ * side where two sides are tight too, once the reader has asked for it there.
  */
 export const windowLayout = z.strictObject({
   left: panelLayout,
@@ -277,6 +278,7 @@ export const windowLayout = z.strictObject({
   beside: z.boolean(),
   reading: z.number().min(0).max(1).optional(),
   sides: z.number().min(0).max(1).optional(),
+  tight: z.literal(true).optional(),
 });
 export type WindowLayout = z.output<typeof windowLayout>;
 
@@ -518,8 +520,9 @@ export type Header = z.output<typeof header>;
 /**
  * How what a tab shows stands with GitHub, worst first: the account is signed out, the rate limit
  * is used up or GitHub asked Lo to slow down, GitHub gives no answer (`offline`, with its `cause`:
- * no connection at all, no answer in time, a proxy in the way, and so on), or the rate limit is
- * low, so Lo asks less often. `live` when none of these is so.
+ * no connection at all, no answer in time, a proxy in the way, and so on), GitHub has answered each
+ * check of the pull request with an error for a while (`failing`), so what's shown may be out of
+ * date, or the rate limit is low, so Lo asks less often. `live` when none of these is so.
  */
 export const connection = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('live') }),
@@ -537,6 +540,7 @@ export const connection = z.discriminatedUnion('kind', [
     cause,
     error: z.string(),
   }),
+  z.strictObject({ kind: z.literal('failing'), cause, error: z.string() }),
   z.strictObject({ kind: z.literal('limitLow'), remaining: z.number().int(), reset: time }),
 ]);
 export type Connection = z.output<typeof connection>;
@@ -603,8 +607,8 @@ export const pull = z.strictObject({
   moved: z.literal(true).optional(),
   /**
    * When GitHub last confirmed what's shown, while what's shown may be out of date: offline, signed
-   * out, the rate limit reached, or its last read failed. Nothing while it's live, or before GitHub
-   * confirmed anything.
+   * out, the rate limit reached, its checks failing, or its last read failed. Nothing while it's
+   * live, or before GitHub confirmed anything.
    */
   checked: time.optional(),
 });

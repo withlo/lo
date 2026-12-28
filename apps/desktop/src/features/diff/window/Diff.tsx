@@ -7,28 +7,19 @@
 // files, is a new view, which puts the cursor's line back where it was on the page, or else what
 // was at the top of the screen; a newer push's, on the lines they're on in it (`carried.ts`).
 // What's drawn stays while the next view's first files load, or while main waits for what they
-// need, marked as at work in the diff bar and taking no input, with the bar's line and the tree
-// held with it; a tab that comes back on screen meanwhile draws it again, from what the loader kept
+// need, taking no input, with the note over it and the tree held with it, and the status bar says
+// what it's at; a tab that comes back on screen meanwhile draws it again, from what the loader kept
 // of it. The next is drawn in a layer of its own over it, unseen until its editors have laid it
-// out, and then takes its place in one Swap, in the frame the bar's line and the tree change in: no
-// frame shows the box empty. A view is drawn before the frame it's first seen in, so a tab coming
-// back on screen shows its code at once.
+// out, and then takes its place in one Swap, in the frame the note and the tree change in: no frame
+// shows the box empty. A view is drawn before the frame it's first seen in, so a tab coming back on
+// screen shows its code at once.
 // What arrives after it's drawn goes into the view in place (`drawing.ts`). The tree follows the
 // file on screen, and asks the diff to show the files it picks. Under it, once every file it shows is
 // viewed, a line says so, with what's next (`AllViewed.tsx`).
 
-import {
-  EmptyState,
-  Glyphs,
-  HintButton,
-  Problem,
-  Spinner,
-  motionReduced,
-  swapIn,
-  whenSettled,
-} from '@lo/ui';
+import { EmptyState, Glyphs, Problem, motionReduced, swapIn, whenSettled } from '@lo/ui';
 import type { Target } from '@lo/ui/commands';
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
 import { Slot } from '../../../window/slots.tsx';
@@ -46,6 +37,7 @@ import {
   useBeside,
   usePull,
   useSides,
+  useTight,
   type PullTab,
 } from '../../tab/window/shared.ts';
 import { holdTree, orderIn, useOrderMode } from '../../tree/window/shared.ts';
@@ -62,7 +54,7 @@ import { main } from './main.ts';
 import { usePage } from './page.ts';
 import { placesFor } from './places.ts';
 import { notes } from './shared.ts';
-import { drawnFor, loaderOf, onDrawn, revealWaiting, useSnapshot } from './tabs.ts';
+import { drawnFor, loaderOf, revealWaiting, useSnapshot } from './tabs.ts';
 import { useSaysWaiting, useThreadsSettled } from './settled.ts';
 import { threader } from './threads.ts';
 import { wantedIn } from './wanted.ts';
@@ -156,6 +148,8 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const beside = useBeside(tab.id);
   const chosen = shownLayout.useShown();
   const layout = beside ? 'inline' : chosen;
+  const asked = useTight();
+  const tight = beside ? 'inline' : asked;
   const besideWas = useRef(beside);
   const whitespace = useSetting(whitespaceSetting);
   const marks = useViewedMarks(tab.id);
@@ -202,6 +196,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const latest = useRef({
     entries,
     layout,
+    tight,
     packaged,
     shown,
     marks,
@@ -213,6 +208,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   latest.current = {
     entries,
     layout,
+    tight,
     packaged,
     shown,
     marks,
@@ -236,7 +232,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // held: it hears nothing more of the loader, which has started on the next, and takes no input.
   // A tab that comes back on screen meanwhile draws the one it had again, held, from what the
   // loader kept of it. The next is drawn over it, unseen; once its editors have measured it, in the
-  // next frame, it fades in over it in one Swap, and the bar's line and the tree change with it.
+  // next frame, it fades in over it in one Swap, and the note and the tree change with it.
   const drawable = drawsView({ key, entries, nonce: nonceValue, settled });
   const want = drawable ? key : undefined;
   /** What the view on screen shows, held or not, by its key. */
@@ -274,6 +270,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
         compareFrom: kept.ready.compareFrom,
         compares: comparisonOf(kept.ready),
         layout: drawing.layout,
+        tight: drawing.tight,
         nonce: nonceValue,
         packaged: drawing.packaged,
         shown: drawing.shown,
@@ -309,6 +306,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       compareFrom: drawing.compareFrom,
       compares: drawing.compares,
       layout: drawing.layout,
+      tight: drawing.tight,
       nonce: nonceValue,
       packaged: drawing.packaged,
       shown: drawing.shown,
@@ -324,7 +322,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       return;
     }
     // Over the view on screen, unseen, until the editors have measured it in the next frame; then
-    // in its place, with the bar's line and the tree, before that frame is drawn.
+    // in its place, with the note and the tree, before that frame is drawn.
     made.layer.classList.add(...UNSEEN);
     const frame = requestAnimationFrame(() => {
       coming.current = undefined;
@@ -378,8 +376,8 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     const moved = besideWas.current !== beside;
     besideWas.current = beside;
     const focus = !moved || box.current?.contains(document.activeElement) === true;
-    view.current?.view.setLayout(layout, { focus });
-  }, [layout, beside]);
+    view.current?.view.setLayout(layout, { focus, tight });
+  }, [layout, tight, beside]);
 
   // The sides share the width as the window's layout keeps it for every side-by-side diff, changed
   // here, in another tab, or by Reset layout: in the frame it changes in.
@@ -419,19 +417,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <Slot
-        slot={notes}
-        props={{
-          tab,
-          held: holding,
-          end: (
-            <>
-              {holding && <Spinner />}
-              <ChangeJumps tab={tab.id} />
-            </>
-          ),
-        }}
-      />
+      <Slot slot={notes} props={{ tab, held: holding }} />
       {showsBox ? (
         // Each view is drawn in a layer of its own, the next over the last until it's in its place.
         // The next, drawn, can take focus as it's drawn, unseen, so the box takes input again then.
@@ -562,27 +548,6 @@ function takeAllDown(
 function keyOf(ready: Compared, entries: Parameters<typeof viewKey>[1]): string {
   const { at, comparison, compareFrom, first } = ready;
   return viewKey(`${at}|${comparison ?? ''}|${compareFrom ?? ''}|${first ?? ''}`, entries);
-}
-
-/**
- * The diff bar's buttons for the change jumps, which say why they're dimmed until the diff is
- * drawn, and are drawn again each time it is.
- */
-function ChangeJumps({ tab }: { tab: string }) {
-  const [, redraw] = useReducer((times: number) => times + 1, 0);
-  useEffect(
-    () =>
-      onDrawn((id) => {
-        if (id === tab) redraw();
-      }),
-    [tab],
-  );
-  return (
-    <span className="flex flex-none items-center gap-2">
-      <HintButton command="diff.previousChange" />
-      <HintButton command="diff.nextChange" />
-    </span>
-  );
 }
 
 /**

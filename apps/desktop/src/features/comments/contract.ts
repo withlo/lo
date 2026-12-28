@@ -505,7 +505,8 @@ export type SendRefusal =
  * and, for a line thread GitHub put on a newer push that couldn't be taken back from it
  * (`landedOn`), that push's head when GitHub named it, and, for a comment on the pull request
  * itself, the comment GitHub made, by its node ID (`comment`); `refused`, the draft kept; or
- * `lost`, when GitHub's answer was lost, and Lo checks whether it posted, as its draft says.
+ * `lost`, when GitHub's answer was lost, and Lo checks whether it posted, as its draft says, with
+ * the `thread` it may have left on a newer push.
  */
 export type SendOutcome =
   | {
@@ -517,7 +518,7 @@ export type SendOutcome =
       comment?: string | undefined;
     }
   | { kind: 'refused'; refusal: SendRefusal }
-  | { kind: 'lost' };
+  | { kind: 'lost'; thread?: string | undefined };
 
 /**
  * The most bytes a file attached to a comment may hold: GitHub's limit for a video, the largest it

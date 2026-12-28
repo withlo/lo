@@ -136,11 +136,18 @@ test('a write may have been done when its answer was lost', () => {
   expect(graphql('Resource not accessible by integration', 'FORBIDDEN').mayHavePosted()).toBe(
     false,
   );
-  expect(graphql("Field 'x' doesn't exist on type 'Mutation'").mayHavePosted()).toBe(false);
   // An error that doesn't refuse it says nothing of whether it was done.
   expect(graphql('Resource limits exceeded', 'RESOURCE_LIMITS_EXCEEDED').mayHavePosted()).toBe(
     true,
   );
+  expect(graphql('Odd').mayHavePosted()).toBe(true);
+  // One about the mutation itself comes before GitHub runs it.
+  const invalid = {
+    message: "Field 'x' doesn't exist on type 'Mutation'",
+    path: ['mutation', 'x'],
+    extensions: { code: 'undefinedField' },
+  };
+  expect(new GithubError({ kind: 'graphql', errors: [invalid] }).mayHavePosted()).toBe(false);
   // Refused, or never run.
   expect(
     new GithubError({ kind: 'rateLimited', message: 'x', secondary: true }).mayHavePosted(),

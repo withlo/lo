@@ -40,12 +40,21 @@ export type NetworkFailure = 'offline' | 'tunnel' | 'refused' | 'lost' | 'unknow
 export type ProxyFailure = 'refused' | 'signIn' | 'unsupported';
 
 /** GitHub's types of GraphQL error that refuse a write, so none of it was done. */
-const REFUSES: ReadonlySet<string> = new Set([
+const REFUSALS: ReadonlySet<string> = new Set([
   'FORBIDDEN',
   'INSUFFICIENT_SCOPES',
   'NOT_FOUND',
   'UNPROCESSABLE',
 ]);
+
+/**
+ * Whether a write that got `error` wasn't done: GitHub refused it, or never ran it, as for a field or
+ * a variable that doesn't fit its schema, which it says in `extensions` and gives no type.
+ */
+function refuses({ type, message, extensions }: GraphQLError): boolean {
+  if (type !== undefined) return REFUSALS.has(type);
+  return extensions !== undefined && !message.includes('Something went wrong');
+}
 
 /** What went wrong, with what GitHub said. */
 export type GithubErrorDetail =
@@ -260,10 +269,10 @@ export class GithubError extends Error {
    *
    * It may have whenever the request may have reached GitHub and its answer didn't reach Lo, or
    * didn't make sense: a lost answer or an unknown network failure, a server error (`5xx`), an
-   * answer Lo couldn't read, or GitHub's GraphQL saying something went wrong while running it,
-   * which a timeout inside GitHub gives, or giving an error of a type that doesn't refuse it. An
-   * answer that refuses the write, a rate limit, a refused token, single sign-on, "not found", or a
-   * connection that never opened means it wasn't done.
+   * answer Lo couldn't read, or a GraphQL error that doesn't refuse it, as when something went wrong
+   * while GitHub ran it, which a timeout inside GitHub gives. An answer that refuses the write, a
+   * rate limit, a refused token, single sign-on, "not found", or a connection that never opened means
+   * it wasn't done.
    *
    * What a write throws that isn't a `GithubError` was thrown before it went, as when Lo quits while
    * it waits its turn.
@@ -273,9 +282,7 @@ export class GithubError extends Error {
     if (detail.kind === 'network') return detail.failure === 'lost' || detail.failure === 'unknown';
     if (detail.kind === 'api') return detail.status >= 500;
     if (detail.kind === 'graphql') {
-      return detail.errors.some(({ type, message }) =>
-        type === undefined ? message.includes('Something went wrong') : !REFUSES.has(type),
-      );
+      return !detail.errors.every(refuses);
     }
     return detail.kind === 'decode';
   }
