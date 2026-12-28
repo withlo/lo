@@ -349,11 +349,15 @@ export function viewsOnScreen({ tabs: listed, active }: Tabs): Tabs {
   return { tabs: shown, active: shown[at]?.id ?? active };
 }
 
+/** A pull request a tab opens on. */
+export const pullOpening = z
+  .strictObject({ kind: z.literal('pull'), ...pullRequest })
+  .refine(isPullRequest, 'Not a pull request on github.com.');
+export type PullOpening = z.output<typeof pullOpening>;
+
 /** What a tab opens on: a pull request, or Settings. Recent opens by itself. */
 export const opening = z.discriminatedUnion('kind', [
-  z
-    .strictObject({ kind: z.literal('pull'), ...pullRequest })
-    .refine(isPullRequest, 'Not a pull request on github.com.'),
+  pullOpening,
   z.strictObject({ kind: z.literal('settings') }),
 ]);
 export type Opening = z.output<typeof opening>;
