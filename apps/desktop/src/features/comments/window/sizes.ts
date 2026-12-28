@@ -5,8 +5,9 @@ import { knowSize } from '../../../window/images.ts';
 import type { MeasuredImage } from '../contract.ts';
 import { main } from './main.ts';
 
+const know = ({ address, width, height }: MeasuredImage) => knowSize(address, { width, height });
+
 export function followSizes(): void {
-  const know = ({ address, width, height }: MeasuredImage) => knowSize(address, { width, height });
   main().subscribe('measured', know);
   main()
     .sizes()

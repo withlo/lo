@@ -6,7 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, v
 import { cleanUp, render } from '../../test/dom.ts';
 import { FakeIntersectionObserver, place } from '../../test/figures.ts';
 import { Markdown } from './index.ts';
-import type { ImageSize } from './Picture.tsx';
+import type { ImageSize, ImageSizes } from './Picture.tsx';
 
 const URL = 'https://github.com/user-attachments/assets/08c730b3-f0b0-4c7d-93a2-95f8d167d0d9';
 
@@ -23,8 +23,7 @@ afterEach(cleanUp);
  * An image in a text that says `given` of it, which is `known` to be so big, or whose addresses each
  * are.
  */
-function drawn(given: Partial<Image> = {}, known?: ImageSize | Record<string, ImageSize>) {
-  const sizes = known === undefined || 'width' in known ? undefined : known;
+function drawn(given: Partial<Image> = {}, known?: ImageSize | ImageSizes['of']) {
   const tree: Tree = {
     blocks: [
       { kind: 'paragraph', children: [{ kind: 'image', url: URL, alt: 'a screenshot', ...given }] },
@@ -36,7 +35,7 @@ function drawn(given: Partial<Image> = {}, known?: ImageSize | Record<string, Im
     <Markdown
       tree={tree}
       images={(url) => `lo-image://post/tab/${encodeURIComponent(url)}`}
-      sizes={{ of: (url) => (sizes ? sizes[url] : (known as ImageSize | undefined)) }}
+      sizes={{ of: typeof known === 'function' ? known : () => known }}
     />,
   );
   const image = () => page.querySelector('img');
@@ -107,21 +106,25 @@ describe('Picture', () => {
   it('has the box of the address it’s drawn from, not of another its text gives with it', () => {
     const dark = 'https://camo.githubusercontent.com/dark';
     const light = 'https://camo.githubusercontent.com/light';
-    const sizes = {
-      [URL]: { width: 400, height: 300 },
-      [dark]: { width: 1, height: 1 },
-      [light]: { width: 2, height: 2 },
-    };
+    const sizes = new Map([
+      [URL, { width: 400, height: 300 }],
+      [dark, { width: 1, height: 1 }],
+      [light, { width: 2, height: 2 }],
+    ]);
+    const known = (url: string) => sizes.get(url);
     const theme = { isDark: false };
     vi.stubGlobal('matchMedia', () => ({ matches: theme.isDark }));
-    onTestFinished(() => vi.stubGlobal('matchMedia', undefined));
-    expect(drawn({ dark, light }, sizes).box()).toEqual(['2', '2 by 2']);
-    expect(drawn({ dark }, sizes).box()).toEqual(['400', '400 by 300']);
+    onTestFinished(() => {
+      vi.stubGlobal('matchMedia', undefined);
+    });
+    expect(drawn({ dark, light }, known).box()).toEqual(['2', '2 by 2']);
+    expect(drawn({ dark }, known).box()).toEqual(['400', '400 by 300']);
     theme.isDark = true;
-    expect(drawn({ dark, light }, sizes).box()).toEqual(['1', '1 by 1']);
-    expect(drawn({ light }, sizes).box()).toEqual(['400', '400 by 300']);
+    expect(drawn({ dark, light }, known).box()).toEqual(['1', '1 by 1']);
+    expect(drawn({ light }, known).box()).toEqual(['400', '400 by 300']);
     // One the size of which isn't known takes its place as it comes, whatever is known of the rest.
-    expect(drawn({ dark }, { [URL]: sizes[URL]! }).box()).toEqual([null, null]);
+    sizes.delete(dark);
+    expect(drawn({ dark }, known).box()).toEqual([null, null]);
   });
 
   it('leaves its words in its box as it fails on screen, and in their own room once it’s off', () => {

@@ -1006,8 +1006,10 @@ describe('Images', () => {
 
   it('keeps an earlier run’s picture of a bot while GitHub can’t say where it is', async () => {
     const pictures = keptPictures();
-    const bots = () => Promise.resolve('https://avatars.githubusercontent.com/in/1210556');
-    await images(() => image(png()), { pictures, bots }).loader.load(bot('cursor'));
+    await images(() => image(png()), {
+      pictures,
+      bots: () => Promise.resolve('https://avatars.githubusercontent.com/in/1210556'),
+    }).loader.load(bot('cursor'));
     let asked = false;
     const { loader } = images(() => image(png()), {
       pictures,

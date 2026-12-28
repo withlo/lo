@@ -60,6 +60,12 @@ const AVATAR = avatarPlace('avatar', 'octocat', 56);
 /** `length` bytes, each `value`. */
 const bytes = (length: number, value = 0) => new Uint8Array(length).fill(value);
 
+/** Where the attachment `name` is kept, fetched as nobody. */
+const named = (name: string) => attachmentPlace(name, undefined);
+
+/** Who may read, write and open what's at `path`. */
+const mode = async (path: string) => (await lstat(path)).mode & 0o777;
+
 describe('PictureFiles', () => {
   it('keeps each picture for the next run, the last one kept at its place', async () => {
     const { pictures, again } = await kept();
@@ -83,7 +89,6 @@ describe('PictureFiles', () => {
     expect(files).toHaveLength(3);
     for (const path of files) expect(path).toMatch(one);
     expect(await readdir(outside)).toEqual(['cache']);
-    const mode = async (path: string) => (await lstat(path)).mode & 0o777;
     expect(await mode(at(AVATAR))).toBe(0o600);
     expect(await mode(join(at(AVATAR), '..'))).toBe(0o700);
     expect(await mode(join(at(AVATAR), '..', '..'))).toBe(0o700);
@@ -91,29 +96,28 @@ describe('PictureFiles', () => {
 
   it('lets go of those used least recently past its cap, and keeps none too large', async () => {
     const { pictures, at } = await kept(8 * 4096);
-    const place = (name: string) => attachmentPlace(name, undefined);
     for (const [name, blocks, used] of [
       ['a', 3, 1],
       ['b', 3, 2],
     ] as const) {
-      pictures.keep(place(name), bytes(blocks * 4096));
+      pictures.keep(named(name), bytes(blocks * 4096));
       await pictures.settled();
-      await utimes(at(place(name)), used, used);
+      await utimes(at(named(name)), used, used);
     }
     // Used now, so `b` goes first.
-    await pictures.read(place('a'));
-    pictures.keep(place('c'), bytes(4 * 4096));
+    await pictures.read(named('a'));
+    pictures.keep(named('c'), bytes(4 * 4096));
     await pictures.settled();
-    expect(await pictures.read(place('b'))).toBeUndefined();
-    for (const name of ['a', 'c']) expect(await pictures.read(place(name))).toBeDefined();
+    expect(await pictures.read(named('b'))).toBeUndefined();
+    for (const name of ['a', 'c']) expect(await pictures.read(named(name))).toBeDefined();
     expect(PICTURES_CAP).toBe(128 * 1024 * 1024);
 
     const roomy = (await kept()).pictures;
-    roomy.keep(place('most'), bytes(MAX_PICTURE));
-    roomy.keep(place('more'), bytes(MAX_PICTURE + 1));
+    roomy.keep(named('most'), bytes(MAX_PICTURE));
+    roomy.keep(named('more'), bytes(MAX_PICTURE + 1));
     await roomy.settled();
-    expect(await roomy.read(place('most'))).toHaveLength(MAX_PICTURE);
-    expect(await roomy.read(place('more'))).toBeUndefined();
+    expect(await roomy.read(named('most'))).toHaveLength(MAX_PICTURE);
+    expect(await roomy.read(named('more'))).toBeUndefined();
   });
 
   it('lets go of one picture, or of a bot’s at every size, and of no other', async () => {
@@ -207,7 +211,7 @@ describe('PictureFiles', () => {
     expect(await all()).toEqual([]);
     await fill();
     await chmod(join(folder, HUBOT.folder), 0o500);
-    await expect(pictures.clear()).rejects.toThrow();
+    await expect(pictures.clear()).rejects.toThrow('EACCES');
     const [aside = '', ...rest] = await all();
     expect(rest).toEqual([`${aside}/${HUBOT.name}`]);
     await chmod(join(folder, aside), 0o700);

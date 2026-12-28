@@ -38,6 +38,14 @@ function png(): Uint8Array<ArrayBuffer> {
   return new Uint8Array(Buffer.concat([Buffer.from([...signature, 0, 0, 0, 13]), chunk, check]));
 }
 
+/** The image at `address` in a post, asked for from a tab that acts as `login`. */
+const post = (login: string, address: string): ImageAsked => ({
+  kind: 'post',
+  view: login,
+  as: login,
+  address,
+});
+
 /** Images as main starts them, over a folder and a database of their own. */
 async function started() {
   const folder = await mkdtemp(join(tmpdir(), 'lo-images-'));
@@ -93,12 +101,6 @@ async function started() {
       measured: (image) => measured.push(image),
       log: (line) => said.push(line),
     });
-    const post = (login: string, address: string): ImageAsked => ({
-      kind: 'post',
-      view: login,
-      as: login,
-      address,
-    });
     return {
       served,
       heard,
@@ -111,7 +113,9 @@ async function started() {
         accounts.splice(accounts.indexOf(login), 1);
         for (const listener of heard) listener({ kind: 'removed', login });
       },
-      clear: () => Promise.all(clears.map((clear) => clear())),
+      async clear() {
+        for (const clear of clears) await clear();
+      },
     };
   };
   return {
@@ -121,7 +125,7 @@ async function started() {
     measured,
     said,
     /** What kind of folder each picture is in: an account's, or avatars'. */
-    async held() {
+    held: async () => {
       const names = await readdir(join(folder, 'images'), { recursive: true });
       const files = names.filter((name) => name.includes('/'));
       return files.map((name) => name.replace(/[-/].*/, '')).toSorted();

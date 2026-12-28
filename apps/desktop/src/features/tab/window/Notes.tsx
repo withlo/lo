@@ -94,6 +94,18 @@ function container(): HTMLElement | null {
   return document.getElementById('root');
 }
 
+/**
+ * Clears the cache, then has tab `id` try again whatever couldn't be cleared: the local copies go
+ * first, and may be enough.
+ */
+async function clearAndRetry(id: string): Promise<void> {
+  try {
+    await client(settings).clearCache();
+  } finally {
+    await main().retry({ id });
+  }
+}
+
 /** Does what one of the tab's buttons says, for tab `id`, and resolves with whether it could. */
 export function run(id: string, action: BannerDo): Promise<boolean> {
   const done = (() => {
@@ -118,11 +130,7 @@ export function run(id: string, action: BannerDo): Promise<boolean> {
       case 'link':
         return main().openExternal({ url: action.url });
       case 'clearCache':
-        // Tried again whatever couldn't be cleared: the local copies go first, and may be enough.
-        return client(settings)
-          .clearCache()
-          .then(() => undefined)
-          .finally(() => main().retry({ id }));
+        return clearAndRetry(id);
       case 'layer':
         return main()
           .layer({ id, number: action.number })

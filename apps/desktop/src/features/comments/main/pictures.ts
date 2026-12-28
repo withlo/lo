@@ -124,7 +124,7 @@ export class PictureFiles implements KeptPictures {
       await file.utimes(now, now);
       return bytes;
     } catch (error) {
-      if (codeOf(error) !== 'ENOENT') this.#log(`a picture wasn't read: ${describe(error)}`);
+      if (codeOf(error) !== 'ENOENT') this.#log(`a picture could not be read: ${describe(error)}`);
       return undefined;
     } finally {
       await file?.close().catch(() => undefined);
@@ -133,7 +133,7 @@ export class PictureFiles implements KeptPictures {
 
   keep({ folder, name }: Place, bytes: Uint8Array): void {
     if (bytes.length > MAX_PICTURE) return;
-    this.#quietly("a picture wasn't kept", async () => {
+    this.#quietly('a picture could not be kept', async () => {
       await mkdir(this.#root, { recursive: true, mode: 0o700 });
       const into = join(this.#root, folder);
       if (!(await this.#has(folder))) await mkdir(into, { mode: 0o700 });
@@ -151,20 +151,20 @@ export class PictureFiles implements KeptPictures {
   }
 
   forget(place: Place): void {
-    this.#quietly("a picture wasn't deleted", () =>
+    this.#quietly('a picture could not be deleted', () =>
       this.#delete(place.folder, (name) => name === place.name),
     );
   }
 
   forgetBot(slug: string): void {
     const start = `${avatarName('bot', slug)}-`;
-    this.#quietly("a bot's pictures weren't deleted", () =>
+    this.#quietly('the pictures of a bot could not be deleted', () =>
       this.#delete(AVATARS, (name) => name.startsWith(start)),
     );
   }
 
   forgetAccount(login: string): void {
-    this.#quietly("an account's pictures weren't deleted", () =>
+    this.#quietly('the pictures of an account could not be deleted', () =>
       this.#remove(accountFolder(login)),
     );
   }
@@ -182,9 +182,13 @@ export class PictureFiles implements KeptPictures {
    */
   sweep(logins: readonly string[]): void {
     const wanted = new Set([AVATARS, NOBODY, ...logins.map(accountFolder)]);
-    this.#quietly("what an earlier run left wasn't deleted", async () => {
+    this.#quietly('what an earlier run left could not be deleted', async () => {
       const left = (await this.#folders()).filter((folder) => !wanted.has(folder));
-      await forEach(left, (folder) => this.#remove(folder)).finally(() => this.#trim());
+      try {
+        await forEach(left, (folder) => this.#remove(folder));
+      } finally {
+        await this.#trim();
+      }
     });
   }
 
@@ -297,7 +301,7 @@ async function isFolder(path: string): Promise<boolean> {
     if (codeOf(error) === 'ENOENT') return false;
     throw error;
   }
-  throw new Error(`${path} isn't a folder`);
+  throw new Error(`${path} is not a folder`);
 }
 
 const codeOf = (error: unknown) =>
