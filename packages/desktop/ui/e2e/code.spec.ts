@@ -1362,6 +1362,21 @@ test('a side-by-side diff narrower than 480 px draws inline, and side by side ag
   expect((await drawnLayout(page)).said).toEqual(['none', 'tight', 'none', 'tight']);
 });
 
+test('a side-by-side diff that crosses 480 px as something in it changes leaves the comment box being written in where it is', async () => {
+  const page = await open('split', { wrapped: 300, below: 10 });
+  await page.evaluate(() => window.harness.compose(26, 'Half a thought'));
+  await frames(page);
+  const box = () => page.evaluate(() => window.harness.top('.lo-diffcomposer'));
+  const top = await box();
+  await page.evaluate(() => {
+    window.harness.narrow(400);
+    window.harness.threads([{ id: 'under', line: 28, height: 60 }], true);
+  });
+  await frames(page);
+  expect((await drawnLayout(page)).layout).toBe('inline');
+  near([await box()], [top]);
+});
+
 test('a diff asked for inline where two sides are tight is inline under 900 px and side by side from there, once a window that widens keeps its width, the line at the top of the screen staying where it is', async () => {
   const page = await open('split', { below: 10 });
   await page.evaluate(() => window.harness.layout('split', 'inline'));
