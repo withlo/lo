@@ -10,6 +10,7 @@ import { Callout, Dialog, LogoMotion, Problem, Steps, type DialogState } from '@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
+import { SUBMIT_THERE } from '../../review/contract.ts';
 import { usePull, withoutBidi } from '../../tab/window/shared.ts';
 import type { ShipPlan } from '../contract.ts';
 import { withBranch } from './chips.tsx';
@@ -23,6 +24,7 @@ import {
   seeShipNewer,
   shipAgain,
   stillFinding,
+  submitFromShip,
 } from './shipping.ts';
 import {
   newerEnd,
@@ -128,6 +130,8 @@ function againOf(again: Again, id: string, number: number, looking: boolean): Pr
       };
     case 'panel':
       return { label: 'Merge panel', run: () => panelFromShip(id, number), busy: false };
+    case 'onGithub':
+      return { label: SUBMIT_THERE, run: () => submitFromShip(again.repo, number), busy: false };
     case 'check': {
       const { key } = again.job;
       return {

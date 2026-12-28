@@ -148,6 +148,8 @@ export function createSettings(options: SettingsOptions): Settings {
   /** What was last published, as JSON, and as a value. */
   let sent: string | undefined;
   let latest: SettingsState | undefined;
+  /** How many have been published. */
+  let version = 0;
   let loaded = false;
   /** The signature of the file `raw` was read from. */
   let seen: string | undefined;
@@ -175,7 +177,7 @@ export function createSettings(options: SettingsOptions): Settings {
     repeated = new Set(read.kind === 'ok' ? read.repeated : []);
   };
 
-  const compute = (): SettingsState => {
+  const compute = (): Omit<SettingsState, 'version'> => {
     const values: Record<string, Json> = {};
     const inFile: string[] = [];
     const problems: Problem[] = [];
@@ -214,11 +216,12 @@ export function createSettings(options: SettingsOptions): Settings {
         log(`A setting's listener failed (${watcher.key}):`, error);
       }
     }
-    latest = state;
     const json = JSON.stringify(state);
     if (json === sent) return;
     sent = json;
-    options.changed(state);
+    version += 1;
+    latest = { version, ...state };
+    options.changed(latest);
   };
 
   const first = enqueue(async () => {
@@ -433,7 +436,7 @@ export function createSettings(options: SettingsOptions): Settings {
 
     async state() {
       await first;
-      return latest ?? compute();
+      return latest ?? { version, ...compute() };
     },
 
     async set(key, value) {

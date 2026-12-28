@@ -1027,6 +1027,11 @@ by its address: the empty disc, then the Swap, once.
   smaller and dimmer than code. Only a run of space three lines tall or less is hatched, so a line
   missing on one side still reads as missing, and a run is hatched or flat throughout. A side with
   none of a file's lines, as an added or deleted file's, is flat: a missing file isn't a gap.
+- **A fold opens from its ends.** Its row says how many lines it holds. A click shows 20 of them at
+  the end it's nearer, and the code at that end stays where it is on screen. Under the pointer, or
+  with the cursor on it, the row offers `First 20`, `Last 20` and `All`, the one a click runs picked
+  out. A short fold opens whole and offers none, and one at the top or the foot of a file opens from
+  the end its changes are at.
 - Long lines wrap. Wrapped lines continue four columns past the line's own indent (`--ind`).
 - Whitespace changes show by default; a re-indented line highlights only its new leading spaces.
 - Generated files, lockfiles and very large files start collapsed with a reason and a way to open
@@ -1201,9 +1206,16 @@ to GitHub's octicons: Note (`info`) in `lo-info`, Tip (`lightbulb`) in `lo-succe
 `lo-warning`, and Caution (`octagon-exclamation-point`) in `lo-danger`. The Markdown renderer draws
 them.
 
-**An image that can't be shown** leaves its words in its place, or `image-off` when it has none. In
-a link, as a badge is, they're part of that link; elsewhere, they're one to the image itself. It's
-tried again once the network is back.
+**An image has its box from the first frame,** and the box doesn't change while it's on screen. It's
+the size the text gives, or else the one the image turned out the last time it was shown, which Lo
+keeps, or 853 by 480 px for an attachment never shown. The image is fitted in it, from its top left,
+never larger than it is, and the box takes the image's own size once it's off the screen. Give
+`Markdown` its `sizes`. Only a badge that was never shown takes its place as it comes. After 300 ms,
+an image on its way has a `lo-hover` ground.
+
+**An image that can't be shown** leaves its words in its place, or `image-off` when it has none, in
+its box while that's on screen. In a link, as a badge is, they're part of that link; elsewhere,
+they're one to the image itself. It's tried again once the network is back.
 
 **A video plays in its place,** wherever Markdown is drawn, with Lo's own player (`Video`).
 

@@ -217,6 +217,24 @@
   background: linear-gradient(var(--lo-code-active-line), var(--lo-code-active-line)), var(--lo-diff-filler);
   color: var(--lo-fg);
 }
+/* What shows some of a long fold's lines, on the row under the pointer or the cursor: its first 20,
+   its last, or all. The one a click on the row does is lit. */
+.lo-collapsed__more {
+  display: flex; gap: 4px;
+  opacity: 0;
+  transition: opacity var(--lo-dur-fast) var(--lo-ease-out);
+}
+.lo-collapsed:is(:hover, .is-hover, .is-cursor) .lo-collapsed__more { opacity: 1; }
+.lo-collapsed__show {
+  height: 16px; padding: 0 6px; border: 0;
+  border-radius: var(--lo-r-xs);
+  background: none; color: var(--lo-fg-muted);
+  font: inherit;
+  cursor: default;
+}
+.lo-collapsed[data-end="first"]:not(:has(button:hover)) .lo-collapsed__show[data-end="first"],
+.lo-collapsed[data-end="last"]:not(:has(button:hover)) .lo-collapsed__show[data-end="last"],
+.lo-collapsed__show:hover { background: var(--lo-hover); color: var(--lo-fg); }
 /* Lines GitHub's diff left out: nothing can show them until the whole file comes. */
 .lo-collapsed.is-missing { color: var(--lo-fg-disabled); }
 

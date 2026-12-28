@@ -16,7 +16,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { git, gitBytes, gitProgram, packedObjects, type RepoServer } from '@lo/testing/git';
 import { expect, onTestFinished, test, vi } from 'vitest';
@@ -26,6 +26,7 @@ import {
   CHECKOUTS_UNUSED_FOR,
   GEOMETRIC_LIMIT,
   geometricSplit,
+  IMAGES_FOLDER,
   type MaintenanceTimes,
   PACK_LIMIT,
   repackArguments,
@@ -137,22 +138,25 @@ test('size counts clones and checkouts', async () => {
   expect(used).toBeGreaterThan(8 * 1024);
 });
 
-test('size and the cap leave out the toolchains, so a large one evicts no clone', async () => {
+test('size and the cap leave out the toolchains and images, so they evict no clone', async () => {
   const cache = await cacheFor(server());
   const old = await useRepo(cache, 'old');
   const used = await cache.size();
-  // A toolchain far larger than the clone, in the folder the cap leaves out.
-  const toolchain = join(cache.toolchainsFolder, 'go', '1.0.0');
-  mkdirSync(toolchain, { recursive: true });
-  writeFileSync(join(toolchain, 'go'), Buffer.alloc(4 * 1024 * 1024, 1));
+  // Each far larger than the clone, in a folder the cap leaves out.
+  const toolchain = join(cache.toolchainsFolder, 'go', '1.0.0', 'go');
+  const image = join(cache.root, IMAGES_FOLDER, 'avatars', 'an-image');
+  for (const file of [toolchain, image]) {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, Buffer.alloc(4 * 1024 * 1024, 1));
+  }
 
   expect(await cache.size()).toBe(used);
   expect(await cache.setCap(used)).toEqual([]);
   expect(existsSync(old)).toBe(true);
   expect(existsSync(checkoutOf(cache, 'old'))).toBe(true);
-  // Clearing the cache leaves it too.
+  // Clearing the cache leaves them too: the app clears the images itself.
   await cache.clear();
-  expect(existsSync(join(toolchain, 'go'))).toBe(true);
+  expect([toolchain, image].map((file) => existsSync(file))).toEqual([true, true]);
 });
 
 test('clear removes every clone and checkout', async () => {
