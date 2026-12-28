@@ -357,6 +357,9 @@ test('the diff takes every key until the comparison is there, and a comment open
     await expect(box).toBeFocused();
     await page.keyboard.type('Does an empty file ');
     await expect(held(page)).toBeVisible();
+    // Moves on, as a reader has them: the box has come with its own by now.
+    await page.evaluate(() => document.documentElement.setAttribute('data-lo-motion', 'full'));
+    await page.evaluate(watchBox);
   } finally {
     process.kill(background, 'SIGCONT');
   }
@@ -366,7 +369,40 @@ test('the diff takes every key until the comparison is there, and a comment open
   await expect(held(page)).toHaveCount(0);
   await expect(box).toHaveText('Does an empty file count as no lines, or as one that is empty?');
   await expect(box).toBeFocused();
+  // Nothing of the box moves as it goes across, nor does its ring go: it's one box throughout.
+  await expect.poll(() => page.locator('[data-lo-diff] .lo-diffview').count()).toBe(1);
+  const boxes = await page.evaluate(() => window.loBoxes ?? []);
+  expect(new Set(boxes).size, JSON.stringify([...new Set(boxes)])).toBe(1);
+  expect(boxes[0]).toMatch(/^\d+ ringed$/);
 });
+
+declare global {
+  interface Window {
+    /** Where each comment box drawn was in each frame, and whether it was ringed, by `watchBox`. */
+    loBoxes?: string[];
+  }
+}
+
+/**
+ * In the page: has each frame from now say where the comment boxes that can be seen in the diff are,
+ * in the view that goes as in the one that comes, and whether they're ringed.
+ */
+function watchBox(): void {
+  const seen: string[] = [];
+  window.loBoxes = seen;
+  const look = () => {
+    const boxes = [...document.querySelectorAll('[data-lo-diff] .lo-diffcomposer')].filter(
+      (box) => !box.closest('.opacity-0'),
+    );
+    if (boxes.length === 0) seen.push('none');
+    for (const box of boxes) {
+      const ring = box.classList.contains('is-focused') ? 'ringed' : 'bare';
+      seen.push(`${Math.round(box.getBoundingClientRect().top)} ${ring}`);
+    }
+    requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+}
 
 /** The frames a page draws, as JPEG in Base64, and what it says of the diff in each frame. */
 interface Frames {

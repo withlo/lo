@@ -337,6 +337,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     if (!parent || nonceValue === undefined || shows === undefined || !listed || !source) return;
     // One held has what's drawn now, but not the files the loader may have of the same since.
     if (now?.key === shows && now.nonce === nonceValue && (holds || !now.held)) return;
+    const written = threader()?.written?.(tab.id) ?? [];
     if (now) {
       keepPlace(tab.id, now);
       threader()?.crosses?.(tab.id, diffOf(listed.ready, listed.entries, source));
@@ -345,17 +346,18 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     }
     const { compares, entries, key } = listed;
     // Another comparison than the last view's: the cursor's file at the top, if this one has it. A
-    // newer push of the whole pull request, or its base moved: where the reader was, at the lines
-    // as it has them.
+    // newer push of the whole pull request, or its base moved, or a comment being written there:
+    // where the reader was, at the lines as it has them.
     const { place: was, compares: last }: Partial<DiffPlace> = places.get(tab.id) ?? {};
     const another = last !== undefined && last !== compares;
     const file = fileOf(was?.cursor);
     const against = another ? comparedWith(last) : undefined;
-    const pushed =
-      against !== undefined &&
-      against === comparedWith(compares) &&
-      entries.some((entry) => entry.id === file);
-    const before = pushed && was ? carried(was, (id, side) => source.shown(id)?.lines[side]) : was;
+    const goesOn =
+      another &&
+      entries.some((entry) => entry.id === file) &&
+      ((against !== undefined && against === comparedWith(compares)) ||
+        written.some((path) => fileAt(path, entries) === file));
+    const before = goesOn && was ? carried(was, (id, side) => source.shown(id)?.lines[side]) : was;
     const made = drawIn(parent, {
       tab,
       loader: source,
@@ -369,8 +371,8 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       nonce: nonceValue,
       packaged: drawing.packaged,
       shown: drawing.shown,
-      before: another && !pushed ? undefined : before,
-      onTop: another && !pushed ? file : undefined,
+      before: another && !goesOn ? undefined : before,
+      onTop: another && !goesOn ? file : undefined,
       marks: drawing.marks,
       held: holds,
       asked: now?.held ? now.asks() : undefined,
@@ -608,6 +610,8 @@ function fadeOver(made: Kept, under: Kept, going: Set<Kept>): void {
   for (const each of going) takeDown(each);
   going.clear();
   under.layer.setAttribute('aria-hidden', 'true');
+  // What it draws over its code, as a popover, is under the next too.
+  under.layer.classList.add('isolate');
   if (motionReduced()) {
     takeDown(under);
     return;

@@ -781,12 +781,12 @@ export class Beside {
 
   /**
    * Pins the popover at `at`, unless not `scroll`ed with the least scroll that shows it whole, and
-   * hands it back.
+   * hands it back. `still`, it comes with no move.
    */
-  #pin(at: PopPlace, scroll = true): Popover<PopPlace> {
+  #pin(at: PopPlace, scroll = true, still = false): Popover<PopPlace> {
     if (scroll) this.#settleScroll();
     const pop = this.#popover();
-    pop.pin(at, scroll);
+    pop.pin(at, scroll, still);
     return pop;
   }
 
@@ -1457,9 +1457,9 @@ export class Beside {
     // a draft's can be, comes out of its fold, the line staying where it is.
     host.showLine(place);
     // Opened by the reader, the pane scrolls the least that shows it whole; opened for them, as
-    // one opened as it was, nothing on screen moves.
+    // one opened as it was, nothing on screen moves, and that one is just there.
     if (pop.pinned && pop.at?.key === at.key) pop.refresh();
-    else this.#pin(at, focus && !kept);
+    else this.#pin(at, focus && !kept, kept !== undefined);
     if (this.#box !== popBox || pop.at?.key !== at.key || !box.dom.isConnected) {
       if (this.#box === popBox) this.#box = undefined;
       box.destroy();
