@@ -379,7 +379,7 @@ export function refusalNote(
     case 'baseChanged':
       return note(
         'The base branch changed, so this may be another line.',
-        ['sendAgain'],
+        ['onFile'],
         COULDNT[doing],
       );
     case 'notInDiff':

@@ -615,6 +615,18 @@ describe("a stack's layer's local copy", { timeout: 60_000 }, () => {
     local.close();
   });
 
+  it('keeps starting where its diff was drawn from once its base branch changes, until it’s shown anew', async () => {
+    const { local, last } = await readyC();
+    const onA = { baseBranch: 'stack/a', base: parseOid(STACK_PULLS.a.head) };
+    local.want({ ...C, ...onA });
+    await expect.poll(last).toMatchObject({ kind: 'ready', base: STACK_PULLS.a.head });
+    expect(last()).toMatchObject({ mergeBase: STACK_PULLS.root });
+    local.show(STACK_PULLS.b.head);
+    local.show(STACK_PULLS.c.head);
+    await expect.poll(last).toMatchObject({ kind: 'ready', mergeBase: STACK_PULLS.a.head });
+    local.close();
+  });
+
   it('fetches the commit by its ID when the copy lacks it, and starts where the head meets it', async () => {
     // A commit on #A's head that no branch or pull request holds, which no fetch of #C brings.
     const remote = writeStackRemote(folder());

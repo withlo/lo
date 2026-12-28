@@ -565,7 +565,14 @@ export class LocalCopy<R extends Clone = Repo> {
         }
       }
       if (this.#closed || this.#shown !== head || this.#from !== from) return;
-      this.#ready = { head, base, mergeBase, from: compared, folder: opened.folder };
+      // Its diff is drawn from where it started first, and stays as it is while its base branch
+      // changes under it: that's where it starts for everything that reads it, until it's shown anew.
+      const drawn = this.#ready;
+      const stays =
+        drawn?.head === head && drawn.from?.commit === from && drawn.mergeBase !== undefined;
+      this.#ready = stays
+        ? { ...drawn, base }
+        : { head, base, mergeBase, from: compared, folder: opened.folder };
     } catch (error) {
       this.#options.log(`reading ${this.#name()}: ${failureOf(error).message}`);
     }

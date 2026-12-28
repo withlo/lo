@@ -341,7 +341,7 @@ describe('a box’s notes', () => {
     expect(refusalNote({ kind: 'baseChanged' })).toMatchObject({
       title: 'Couldn’t send the comment',
       text: 'The base branch changed, so this may be another line.',
-      offers: ['sendAgain'],
+      offers: ['onFile'],
     });
     // Lines that take no comment: one line, one button, and no title.
     const outside = refusalNote({ kind: 'notInDiff' });
