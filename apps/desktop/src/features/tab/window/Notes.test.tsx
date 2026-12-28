@@ -12,13 +12,17 @@ import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from '
 import type * as Menus from '../../../window/commands/menus.tsx';
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { defineView, Slots } from '../../../window/slots.tsx';
-import type { PullView } from '../contract.ts';
+import { installBridge } from '../../../window/test/bridge.ts';
+import type { LocalState, PullView } from '../contract.ts';
 import feature from './index.ts';
 import { blocked } from './banners.ts';
-import { Banners, TabFailed, useHeaderConnection } from './Notes.tsx';
+import { Banners, LocalItem, TabFailed, useHeaderConnection } from './Notes.tsx';
 import { banners, type BannerSaid, type PullTab } from './shared.ts';
 
-vi.mock('./main.ts', () => ({ main: () => ({ reload: () => Promise.resolve() }) }));
+const { retried } = vi.hoisted(() => ({ retried: vi.fn<() => Promise<void>>() }));
+vi.mock('./main.ts', () => ({
+  main: () => ({ reload: () => Promise.resolve(), retry: retried }),
+}));
 
 // Each control whose menu a command opened, as a key does.
 const menus = vi.hoisted(() => ({ opened: [] as Element[] }));
@@ -383,6 +387,44 @@ describe('a read that fails after the view was drawn', () => {
       problem: { kind: 'failed', cause: { kind: 'offline' }, retryAt: Date.now() + 20_000 },
     };
     expect(draw(<Chip view={away} />).textContent).toBe('none');
+  });
+});
+
+describe('the local copy, on a full disk', () => {
+  const full: LocalState = { kind: 'failed', failure: 'diskFull' };
+  const item = <LocalItem tab={TAB} local={full} view={undefined} />;
+
+  /** Its details open: what they say, and their button. */
+  async function opened() {
+    const host = draw(item);
+    click(host.querySelector('button'));
+    await settle();
+    const details = () => document.querySelector('[role="dialog"]');
+    const button = () => [...(details()?.querySelectorAll('button') ?? [])].at(-1);
+    const says = () => [details()?.querySelector('strong')?.textContent, button()?.textContent];
+    return { says, press: () => click(button() ?? null) };
+  }
+
+  it('says there that the cache couldn’t be cleared, and fetches again with what could', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const cleared = { now: false };
+    installBridge({
+      'settings.clearCache': () => {
+        if (!cleared.now) throw new Error('The database is locked.');
+        return { kept: 0 };
+      },
+    });
+    retried.mockResolvedValue();
+    const { says, press } = await opened();
+    expect(says()).toEqual(['Can’t fetch the local copy', 'Clear cache']);
+    press();
+    await vi.waitFor(() => expect(says()).toEqual(['Couldn’t clear the cache', 'Try again']));
+    expect(retried).toHaveBeenCalledTimes(1);
+    expect(quiet).toHaveBeenCalledTimes(1);
+    cleared.now = true;
+    press();
+    await vi.waitFor(() => expect(says()).toEqual(['Can’t fetch the local copy', 'Clear cache']));
+    expect(retried).toHaveBeenCalledTimes(2);
   });
 });
 

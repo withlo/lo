@@ -28,19 +28,37 @@ export interface Answers {
 }
 
 /**
- * Clears what Lo keeps to open pull requests fast: the answers it saved from GitHub, what `others`
- * clear (what other features keep, such as overviews' files), and the local copies that aren't in
- * use, which it says how many it had to leave. Accounts, the pull requests opened lately and every
- * mark are elsewhere, and stay. With no cache, there are no copies to clear but the rest goes all
- * the same.
+ * Clears what Lo keeps to open pull requests fast: the local copies that aren't in use, which it
+ * says how many it had to leave, the answers it saved from GitHub, and what `others` clear (what
+ * other features keep, such as overviews' files). Accounts, the pull requests opened lately and
+ * every mark are elsewhere, and stay. With no cache, there are no copies to clear but the rest goes
+ * all the same.
+ *
+ * The copies go first: they're most of it, and deleting from the database takes room before it gives
+ * any back, which a full disk hasn't got until they're gone. Each part goes whether or not the one
+ * before could, and it fails once they all had their turn.
  */
 export async function clear(
   { cache }: Pick<Copies, 'cache'>,
   answers: Answers,
-  others: Iterable<() => void> = [],
+  others: Iterable<() => void | Promise<void>> = [],
 ): Promise<CacheCleared> {
-  answers.clearAnswers();
-  for (const each of others) each();
-  const left = cache ? await cache.clear() : [];
+  let left: readonly string[] = [];
+  const parts = [
+    async () => {
+      if (cache) left = await cache.clear();
+    },
+    () => answers.clearAnswers(),
+    ...others,
+  ];
+  const failed: unknown[] = [];
+  for (const clearPart of parts) {
+    try {
+      await clearPart();
+    } catch (error) {
+      failed.push(error);
+    }
+  }
+  if (failed.length > 0) throw new AggregateError(failed, 'some of the cache wasn’t cleared');
   return cacheCleared.parse({ kept: left.length });
 }

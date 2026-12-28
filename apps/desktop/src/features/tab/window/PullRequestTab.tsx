@@ -318,7 +318,7 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
             asked={
               choice && {
                 logins: choice.logins,
-                choose: (login) => run(tab.id, { kind: 'choose', login }),
+                choose: (login) => void run(tab.id, { kind: 'choose', login }),
               }
             }
           />

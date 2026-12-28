@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { Image, Tree } from '@lo/markdown';
 import { act } from 'react';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { cleanUp, render } from '../../test/dom.ts';
 import { FakeIntersectionObserver, place } from '../../test/figures.ts';
@@ -19,9 +19,12 @@ afterAll(() => vi.unstubAllGlobals());
 
 afterEach(cleanUp);
 
-/** An image in a text that says `given` of it, which was `last` the last time it was shown. */
-function drawn(given: Partial<Image> = {}, last?: ImageSize) {
-  const kept: [string, ImageSize][] = [];
+/**
+ * An image in a text that says `given` of it, which is `known` to be so big, or whose addresses each
+ * are.
+ */
+function drawn(given: Partial<Image> = {}, known?: ImageSize | Record<string, ImageSize>) {
+  const sizes = known === undefined || 'width' in known ? undefined : known;
   const tree: Tree = {
     blocks: [
       { kind: 'paragraph', children: [{ kind: 'image', url: URL, alt: 'a screenshot', ...given }] },
@@ -33,7 +36,7 @@ function drawn(given: Partial<Image> = {}, last?: ImageSize) {
     <Markdown
       tree={tree}
       images={(url) => `lo-image://post/tab/${encodeURIComponent(url)}`}
-      sizes={{ of: () => last, keep: (url, size) => void kept.push([url, size]) }}
+      sizes={{ of: (url) => (sizes ? sizes[url] : (known as ImageSize | undefined)) }}
     />,
   );
   const image = () => page.querySelector('img');
@@ -48,7 +51,6 @@ function drawn(given: Partial<Image> = {}, last?: ImageSize) {
     page,
     image,
     box,
-    kept,
     /** The image came, and is `width` by `height`. */
     loads: (width: number, height: number) => {
       const own = image()!;
@@ -70,7 +72,7 @@ function drawn(given: Partial<Image> = {}, last?: ImageSize) {
 }
 
 describe('Picture', () => {
-  it('has the box it had last time from the start, scaled to the width or height its text gives', () => {
+  it('has the box it’s known to fill from the start, scaled to the width or height its text gives', () => {
     const last = { width: 400, height: 300 };
     expect(drawn({}, last).box()).toEqual(['400', '400 by 300']);
     expect(drawn({ width: '100' }, last).box()).toEqual(['100', '100 by 75']);
@@ -90,11 +92,10 @@ describe('Picture', () => {
   });
 
   it('keeps its box while it’s on screen, whatever size it turns out, and takes its own once it’s off', () => {
-    const { box, kept, loads, onScreen } = drawn({ width: '200' }, { width: 853, height: 480 });
+    const { box, loads, onScreen } = drawn({ width: '200' }, { width: 853, height: 480 });
     expect(box()).toEqual(['200', '200 by 112.54']);
     onScreen(true);
     loads(1_000, 2_000);
-    expect(kept).toEqual([[URL, { width: 1_000, height: 2_000 }]]);
     onScreen(true);
     expect(box()).toEqual(['200', '200 by 112.54']);
     onScreen(false);
@@ -103,10 +104,24 @@ describe('Picture', () => {
     expect(box()).toEqual(['200', '200 by 400']);
   });
 
-  it('says nothing of the size of one its text gives both sides of', () => {
-    const { kept, loads } = drawn({ width: '10', height: '20' });
-    loads(100, 100);
-    expect(kept).toEqual([]);
+  it('has the box of the address it’s drawn from, not of another its text gives with it', () => {
+    const dark = 'https://camo.githubusercontent.com/dark';
+    const light = 'https://camo.githubusercontent.com/light';
+    const sizes = {
+      [URL]: { width: 400, height: 300 },
+      [dark]: { width: 1, height: 1 },
+      [light]: { width: 2, height: 2 },
+    };
+    const theme = { isDark: false };
+    vi.stubGlobal('matchMedia', () => ({ matches: theme.isDark }));
+    onTestFinished(() => vi.stubGlobal('matchMedia', undefined));
+    expect(drawn({ dark, light }, sizes).box()).toEqual(['2', '2 by 2']);
+    expect(drawn({ dark }, sizes).box()).toEqual(['400', '400 by 300']);
+    theme.isDark = true;
+    expect(drawn({ dark, light }, sizes).box()).toEqual(['1', '1 by 1']);
+    expect(drawn({ light }, sizes).box()).toEqual(['400', '400 by 300']);
+    // One the size of which isn't known takes its place as it comes, whatever is known of the rest.
+    expect(drawn({ dark }, { [URL]: sizes[URL]! }).box()).toEqual([null, null]);
   });
 
   it('leaves its words in its box as it fails on screen, and in their own room once it’s off', () => {

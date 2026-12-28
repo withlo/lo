@@ -7,10 +7,13 @@
 // `comments.reviews`, and the submit dialog's summary, kept with the drafts and offered as
 // `comments.drafts` (`./summary.ts`), for submitting a review; and the images in posts, and
 // avatars, which the window loads only on the image scheme, served here from GitHub's image hosts
-// (`./images.ts`), and the videos in posts, a part at a time on the media scheme (`./videos.ts`).
+// (`./images.ts`) with what's kept of them (`./wiring.ts`), and the videos in posts, a part at a
+// time on the media scheme (`./videos.ts`).
 // An image or a video in a post is fetched, and kept, as the account its pull request's tab acts
 // as, whose token goes only to GitHub's address for an attachment. And the files attached to
 // comments, uploaded as the window hands them over (`./uploads.ts`).
+
+import { join } from 'node:path';
 
 import { attachmentTarget } from '@lo/github';
 import { app, net, session } from 'electron';
@@ -38,18 +41,16 @@ import { bodies, drafts, reviews } from '../service.ts';
 import { threads as threadsSetting, vim } from '../settings.ts';
 import { openAgain } from './again.ts';
 import { readBodies } from './bodies.ts';
-import { askGitHub, BotPictures, BotTable } from './bots.ts';
 import { CommentableReads } from './commentable.ts';
 import { DraftStore } from './drafts.ts';
 import { Landing } from './landing.ts';
-import { IMAGE_LIMITS, ImageError, Images } from './images.ts';
-import { PictureTable } from './pictures.ts';
+import { IMAGE_LIMITS, ImageError } from './images.ts';
 import { Signatures } from './signatures.ts';
-import { SizeTable } from './sizes.ts';
 import { summaries } from './summary.ts';
 import { ThreadReads } from './threads.ts';
 import { Uploads } from './uploads.ts';
 import { VideoError, Videos } from './videos.ts';
+import { startImages, type ServedImages } from './wiring.ts';
 import { Writer } from './writer.ts';
 
 /**
@@ -72,7 +73,7 @@ let writer: Writer | undefined;
 let commentable: CommentableReads | undefined;
 let store: DraftStore | undefined;
 let uploads: Uploads | undefined;
-let sizes: SizeTable | undefined;
+let served: ServedImages | undefined;
 /** The addresses GitHub signed in the posts read last, for the images and videos in them. */
 const signatures = new Signatures();
 const stops: (() => void)[] = [];
@@ -118,10 +119,7 @@ export default defineFeature(contract, {
         gone: read.gone,
       };
     },
-    sizes: () => started(sizes).all(),
-    measured({ images }) {
-      started(sizes).keep(images);
-    },
+    sizes: () => started(served).sizes(),
     current: ({ id }) => ({
       ...(reads?.current(id) ?? { threads: undefined, review: undefined }),
       drafts: writer?.draftsOf(id),
@@ -168,7 +166,7 @@ export default defineFeature(contract, {
     remove: ({ id, as, thread, comment, asked }, { use }) =>
       use(tabs).sending(id, as, () => started(writer).remove(id, thread, comment, asked)),
   },
-  start({ use, publish, database }) {
+  start({ use, publish, database, cacheFolder }) {
     use(settings).declare(vim);
     use(settings).declare(threadsSetting);
     const service = use(tabs);
@@ -261,35 +259,6 @@ export default defineFeature(contract, {
     // In a test run, GitHub's image hosts are the test's server, as GitHub itself is. A packaged
     // build always fetches from the hosts.
     const { images: stand } = githubSettings({ packaged: app.isPackaged, env: process.env });
-    const keptBots = new BotTable(database);
-    const keptPictures = new PictureTable(database, { log });
-    const keptSizes = new SizeTable(database);
-    sizes = keptSizes;
-    const bots = new BotPictures({
-      ask: (login) => askGitHub(use(github), login),
-      kept: keptBots,
-      // A picture that moved is fetched anew, and drawn again, in every window.
-      changed(slug) {
-        images.forgetBot(slug);
-        publish('bots', { login: slug });
-      },
-    });
-    stops.push(
-      // An account added, or signed in again, may ask what the others couldn't.
-      use(github).onEvent((event) => {
-        if (event.kind === 'added') bots.release();
-        else if (event.kind === 'removed') {
-          images.forgetAccount(event.login);
-          keptSizes.clear();
-        }
-      }),
-      // Pictures, where bots' are, and how big images are, go with the rest of the cache.
-      use(clearing).onClear(() => {
-        keptBots.clear();
-        keptPictures.clear();
-        keptSizes.clear();
-      }),
-    );
     /** Who asks for what's attached to a post, and where it's sent. */
     const asking = {
       route: (address: URL) =>
@@ -305,13 +274,16 @@ export default defineFeature(contract, {
       },
       signatures,
     };
-    const images = new Images({
-      ...asking,
-      fetch,
-      botPicture: (login) => bots.picture(login),
-      botMissing: (login, address) => bots.missing(login, address),
-      pictures: keptPictures,
-    });
+    const { images } = (served = startImages({
+      asking: { ...asking, fetch },
+      database,
+      folder: join(cacheFolder, 'images'),
+      github: use(github),
+      clearing: use(clearing),
+      changed: (bot) => publish('bots', bot),
+      measured: (image) => publish('measured', image),
+      log,
+    }));
     const windowSession = session.fromPartition(windowPartition);
     stops.push(
       serveImages(windowSession, async (address): Promise<ServedImage | undefined> => {
@@ -359,5 +331,8 @@ export default defineFeature(contract, {
     uploads?.stop();
     uploads = undefined;
     commentable = undefined;
+    // What an account removed just now had fetched goes before Lo does.
+    await served?.stop();
+    served = undefined;
   },
 });

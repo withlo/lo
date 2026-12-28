@@ -1,76 +1,299 @@
-import { describe, expect, it } from 'vitest';
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-import { openDatabase } from '../../../main/database.ts';
-import { migrate } from '../../../main/migrations.ts';
-import { MAX_PICTURE, PICTURES_CAP, PictureTable } from './pictures.ts';
+import { afterEach, describe, expect, it } from 'vitest';
 
-const migrations = Object.fromEntries(
-  Object.entries(
-    import.meta.glob<string>('../migrations/*.sql', {
-      query: '?raw',
-      import: 'default',
-      eager: true,
-    }),
-  ).map(([path, sql]) => [path.replace(/^\.\.\//, '/src/features/comments/'), sql]),
-);
+import {
+  attachmentPlace,
+  avatarPlace,
+  MAX_PICTURE,
+  PictureFiles,
+  PICTURES_CAP,
+  type Place,
+} from './pictures.ts';
 
-function database() {
-  const opened = openDatabase(':memory:');
-  migrate(opened, migrations);
-  return opened;
+const made: string[] = [];
+
+afterEach(async () => {
+  for (const folder of made.splice(0)) await rm(folder, { recursive: true, force: true });
+});
+
+/** Pictures kept in a folder of their own, as Lo's cache folder starts: without it. */
+async function kept(cap?: number) {
+  const outside = await mkdtemp(join(tmpdir(), 'lo-pictures-'));
+  made.push(outside);
+  const folder = join(outside, 'cache', 'images');
+  const said: string[] = [];
+  const open = () => new PictureFiles({ folder, cap, log: (line) => said.push(line) });
+  const pictures = open();
+  return {
+    outside,
+    folder,
+    said,
+    pictures,
+    /** Another run's, over the same files. */
+    again: open,
+    /** Every file and folder in it, by its path there. */
+    all: async () => (await readdir(folder, { recursive: true })).toSorted(),
+    at: ({ folder: within, name }: Place) => join(folder, within, name),
+  };
 }
+
+const ADDRESS = 'https://github.com/user-attachments/assets/08c730b3-f0b0-4c7d-93a2-95f8d167d0d9';
+const OCTOCAT = attachmentPlace(ADDRESS, 'octocat');
+const HUBOT = attachmentPlace(ADDRESS, 'hubot');
+const NOBODY = attachmentPlace(ADDRESS, undefined);
+const AVATAR = avatarPlace('avatar', 'octocat', 56);
 
 /** `length` bytes, each `value`. */
 const bytes = (length: number, value = 0) => new Uint8Array(length).fill(value);
 
-describe('PictureTable', () => {
-  it('keeps each picture by its name, the last one kept, for the next run', () => {
-    const db = database();
-    const table = new PictureTable(db);
-    table.keep('a', bytes(3, 1));
-    table.keep('a', bytes(2, 2));
-    expect(new PictureTable(db).read('a')).toEqual(bytes(2, 2));
-    expect(table.read('b')).toBeUndefined();
+describe('PictureFiles', () => {
+  it('keeps each picture for the next run, the last one kept at its place', async () => {
+    const { pictures, again } = await kept();
+    pictures.keep(OCTOCAT, bytes(3, 1));
+    pictures.keep(OCTOCAT, bytes(2, 2));
+    await pictures.settled();
+    expect(await again().read(OCTOCAT)).toEqual(bytes(2, 2));
+    // What one account fetched is never another's, whatever case its login is written in.
+    expect(await pictures.read(attachmentPlace(ADDRESS, 'Octocat'))).toEqual(bytes(2, 2));
+    for (const other of [HUBOT, NOBODY, AVATAR]) expect(await pictures.read(other)).toBeUndefined();
   });
 
-  it('lets go of those used least recently past its cap, and keeps none too large', () => {
-    const clock = { now: 0 };
-    const table = new PictureTable(database(), { cap: 10, now: () => clock.now++ });
-    table.keep('a', bytes(4));
-    table.keep('b', bytes(4));
-    table.read('a');
-    table.keep('c', bytes(4));
-    table.keep('d', bytes(11));
-    const kept = ['a', 'b', 'c', 'd'].filter((name) => table.read(name) !== undefined);
-    expect(kept).toEqual(['a', 'c']);
+  it('names nothing after what it was given, and lets only its owner read it', async () => {
+    const { outside, pictures, all, at } = await kept();
+    const odd = attachmentPlace('../../../x', '../..');
+    for (const place of [odd, OCTOCAT, AVATAR]) pictures.keep(place, bytes(1));
+    await pictures.settled();
+    const hash = '[0-9a-f]{64}';
+    const one = new RegExp(`^(?:avatars/${hash}-56|account-${hash}/${hash})$`);
+    const files = (await all()).filter((path) => path.includes('/'));
+    expect(files).toHaveLength(3);
+    for (const path of files) expect(path).toMatch(one);
+    expect(await readdir(outside)).toEqual(['cache']);
+    const mode = async (path: string) => (await lstat(path)).mode & 0o777;
+    expect(await mode(at(AVATAR))).toBe(0o600);
+    expect(await mode(join(at(AVATAR), '..'))).toBe(0o700);
+    expect(await mode(join(at(AVATAR), '..', '..'))).toBe(0o700);
+  });
 
-    const roomy = new PictureTable(database());
-    roomy.keep('most', bytes(MAX_PICTURE));
-    roomy.keep('more', bytes(MAX_PICTURE + 1));
-    expect(roomy.read('most')).toHaveLength(MAX_PICTURE);
-    expect(roomy.read('more')).toBeUndefined();
+  it('lets go of those used least recently past its cap, and keeps none too large', async () => {
+    const { pictures, at } = await kept(8 * 4096);
+    const place = (name: string) => attachmentPlace(name, undefined);
+    for (const [name, blocks, used] of [
+      ['a', 3, 1],
+      ['b', 3, 2],
+    ] as const) {
+      pictures.keep(place(name), bytes(blocks * 4096));
+      await pictures.settled();
+      await utimes(at(place(name)), used, used);
+    }
+    // Used now, so `b` goes first.
+    await pictures.read(place('a'));
+    pictures.keep(place('c'), bytes(4 * 4096));
+    await pictures.settled();
+    expect(await pictures.read(place('b'))).toBeUndefined();
+    for (const name of ['a', 'c']) expect(await pictures.read(place(name))).toBeDefined();
     expect(PICTURES_CAP).toBe(128 * 1024 * 1024);
+
+    const roomy = (await kept()).pictures;
+    roomy.keep(place('most'), bytes(MAX_PICTURE));
+    roomy.keep(place('more'), bytes(MAX_PICTURE + 1));
+    await roomy.settled();
+    expect(await roomy.read(place('most'))).toHaveLength(MAX_PICTURE);
+    expect(await roomy.read(place('more'))).toBeUndefined();
   });
 
-  it('forgets those whose name starts as said, to the letter, and all as the cache is cleared', () => {
-    const table = new PictureTable(database());
-    const names = ['post @a_b 1', 'post @a_b 2', 'post @acb 1', 'post @a% 1'];
-    for (const name of names) table.keep(name, bytes(1));
-    const kept = () => names.filter((name) => table.read(name) !== undefined);
-    table.forget('post @a_b ');
-    expect(kept()).toEqual(['post @acb 1', 'post @a% 1']);
-    table.clear();
-    expect(kept()).toEqual([]);
+  it('lets go of one picture, or of a bot’s at every size, and of no other', async () => {
+    const { pictures } = await kept();
+    const small = avatarPlace('bot', 'cursor', 40);
+    const large = avatarPlace('bot', 'cursor', 400);
+    // A person may have the bot's slug as their login.
+    const person = avatarPlace('avatar', 'cursor', 40);
+    for (const place of [small, large, person, OCTOCAT]) pictures.keep(place, bytes(1));
+    const left = async () => {
+      const read = [small, large, person, OCTOCAT].map((place) => pictures.read(place));
+      return (await Promise.all(read)).map((each) => each !== undefined);
+    };
+    pictures.forget(small);
+    await pictures.settled();
+    expect(await left()).toEqual([false, true, true, true]);
+    pictures.forgetBot('Cursor');
+    await pictures.settled();
+    expect(await left()).toEqual([false, false, true, true]);
   });
 
-  it('says that the database can’t give or take a picture, and goes on without', () => {
-    const db = database();
-    const said: string[] = [];
-    const table = new PictureTable(db, { log: (line) => said.push(line) });
-    db.exec('DROP TABLE comments_pictures');
-    table.keep('a', bytes(1));
-    expect(table.read('a')).toBeUndefined();
-    table.forget('a');
-    expect(said).toHaveLength(3);
+  it('deletes an account’s folder as it’s removed, what was still being kept too, and no one else’s', async () => {
+    const { pictures, all, at } = await kept();
+    pictures.keep(HUBOT, bytes(1));
+    pictures.keep(OCTOCAT, bytes(1));
+    await pictures.settled();
+    pictures.keep(attachmentPlace('another', 'octocat'), bytes(MAX_PICTURE));
+    pictures.forgetAccount('Octocat');
+    await pictures.settled();
+    expect(await pictures.read(HUBOT)).toEqual(bytes(1));
+    expect(await all()).toEqual([HUBOT.folder, `${HUBOT.folder}/${HUBOT.name}`]);
+    expect(await readFile(at(HUBOT))).toHaveLength(1);
+  });
+
+  it('renames an account’s folder out of reach first, and the next run deletes what’s left', async () => {
+    const { folder, pictures, again, all, said } = await kept();
+    pictures.keep(OCTOCAT, bytes(1));
+    await pictures.settled();
+    // Nothing in it can be deleted, as if Lo had quit before it was.
+    await chmod(join(folder, OCTOCAT.folder), 0o500);
+    pictures.forgetAccount('octocat');
+    await pictures.settled();
+    const [aside = '', ...rest] = await all();
+    expect(aside).toMatch(/^removed-[0-9a-f-]{36}$/);
+    expect(rest).toEqual([`${aside}/${OCTOCAT.name}`]);
+    expect(said).toHaveLength(1);
+    await chmod(join(folder, aside), 0o700);
+    // Signed in again since, it has none of them back.
+    const next = again();
+    next.sweep(['octocat']);
+    await next.settled();
+    expect(await all()).toEqual([]);
+  });
+
+  it('deletes what an earlier run left of accounts that are gone, and of what it was writing', async () => {
+    const { folder, pictures, again, all } = await kept();
+    for (const place of [OCTOCAT, HUBOT, NOBODY, AVATAR]) pictures.keep(place, bytes(1));
+    await pictures.settled();
+    const part = join(folder, HUBOT.folder, `${crypto.randomUUID()}.part`);
+    await writeFile(part, 'half');
+    const next = again();
+    next.sweep(['Hubot']);
+    await next.settled();
+    const left = [HUBOT, NOBODY, AVATAR].flatMap((place) => [
+      place.folder,
+      `${place.folder}/${place.name}`,
+    ]);
+    expect(await all()).toEqual(left.toSorted());
+  });
+
+  it('trims what earlier runs kept past the cap as it starts', async () => {
+    const { pictures, folder, all } = await kept();
+    for (const place of [OCTOCAT, HUBOT, NOBODY]) pictures.keep(place, bytes(4096));
+    await pictures.settled();
+    const smaller = new PictureFiles({ folder, cap: 4096, log: () => {} });
+    smaller.sweep(['octocat', 'hubot']);
+    await smaller.settled();
+    expect((await all()).filter((path) => path.includes('/')).length).toBeLessThan(2);
+  });
+
+  it('clears them all, and says when some couldn’t be deleted, after deleting the rest', async () => {
+    const { folder, pictures, all } = await kept();
+    const fill = async () => {
+      for (const place of [OCTOCAT, HUBOT, NOBODY, AVATAR]) pictures.keep(place, bytes(1));
+      await pictures.settled();
+    };
+    // With nothing kept yet, there's nothing to clear.
+    await pictures.clear();
+    await fill();
+    await pictures.clear();
+    expect(await all()).toEqual([]);
+    await fill();
+    await chmod(join(folder, HUBOT.folder), 0o500);
+    await expect(pictures.clear()).rejects.toThrow();
+    const [aside = '', ...rest] = await all();
+    expect(rest).toEqual([`${aside}/${HUBOT.name}`]);
+    await chmod(join(folder, aside), 0o700);
+  });
+
+  it('leaves alone what it didn’t make', async () => {
+    const { folder, pictures, all } = await kept();
+    pictures.keep(OCTOCAT, bytes(1));
+    await pictures.settled();
+    await mkdir(join(folder, 'notes'));
+    // One beside its folders, and one in a folder of its own, as Finder leaves there.
+    await writeFile(join(folder, 'notes', 'a'), 'a');
+    await writeFile(join(folder, OCTOCAT.folder, '.DS_Store'), 'a');
+    pictures.sweep(['octocat']);
+    await pictures.clear();
+    const left = (await all()).map((path) => path.replace(/^removed-[0-9a-f-]{36}/, 'removed'));
+    expect(left.toSorted()).toEqual(['notes', 'notes/a', 'removed', 'removed/.DS_Store']);
+  });
+
+  it('writes, reads and deletes nothing through a link', async () => {
+    const { outside, folder, pictures, at, said } = await kept();
+    const mine = join(outside, 'mine');
+    const theirs = join(mine, OCTOCAT.name);
+    await mkdir(mine);
+    await mkdir(folder, { recursive: true });
+    await writeFile(theirs, 'mine');
+    await symlink(mine, join(folder, OCTOCAT.folder));
+    pictures.keep(attachmentPlace('another', 'octocat'), bytes(1));
+    pictures.keep(OCTOCAT, bytes(1));
+    expect(await pictures.read(OCTOCAT)).toBeUndefined();
+    pictures.forgetAccount('octocat');
+    pictures.sweep([]);
+    await pictures.clear();
+    // A file's own link goes, and what it leads to stays.
+    await mkdir(join(folder, HUBOT.folder), { recursive: true });
+    await symlink(theirs, at(HUBOT));
+    expect(await pictures.read(HUBOT)).toBeUndefined();
+    await pictures.clear();
+    // Nor is anything done in the folder they're all in, when that's a link.
+    await rm(folder, { recursive: true });
+    await symlink(mine, folder);
+    pictures.keep(NOBODY, bytes(1));
+    await expect(pictures.clear()).rejects.toThrow("isn't a folder");
+    expect(await readdir(mine)).toEqual([OCTOCAT.name]);
+    expect(await readFile(theirs, 'utf8')).toBe('mine');
+    expect(said).not.toEqual([]);
+  });
+
+  it('keeps nothing of a picture that couldn’t be written whole, and says so', async () => {
+    const { pictures, all, at, said } = await kept();
+    // It's written, and then can't have its name, which a folder has.
+    await mkdir(at(AVATAR), { recursive: true });
+    pictures.keep(AVATAR, bytes(1));
+    await pictures.settled();
+    expect(await all()).toEqual([AVATAR.folder, `${AVATAR.folder}/${AVATAR.name}`]);
+    expect(await pictures.read(AVATAR)).toBeUndefined();
+    expect(said).toHaveLength(1);
+  });
+
+  it('goes on when its folder is deleted while Lo runs, as macOS may do with a cache', async () => {
+    const { folder, pictures, all, said } = await kept();
+    pictures.keep(AVATAR, bytes(1));
+    await pictures.settled();
+    await rm(join(folder, '..'), { recursive: true });
+    expect(await pictures.read(AVATAR)).toBeUndefined();
+    pictures.forgetAccount('octocat');
+    pictures.sweep([]);
+    await pictures.clear();
+    pictures.keep(AVATAR, bytes(2));
+    await pictures.settled();
+    expect(await pictures.read(AVATAR)).toEqual(bytes(2));
+    expect(await all()).toHaveLength(2);
+    expect(said).toEqual([]);
+  });
+
+  it('goes on without a picture the disk can’t give or take, and says so', async () => {
+    const { folder, pictures, all, at, said } = await kept();
+    pictures.keep(AVATAR, bytes(1));
+    await pictures.settled();
+    await chmod(at(AVATAR), 0);
+    await chmod(join(folder, AVATAR.folder), 0o500);
+    expect(await pictures.read(AVATAR)).toBeUndefined();
+    pictures.keep(avatarPlace('avatar', 'hubot', 56), bytes(1));
+    await pictures.settled();
+    expect(said).toHaveLength(2);
+    await chmod(join(folder, AVATAR.folder), 0o700);
+    expect(await all()).toEqual([AVATAR.folder, `${AVATAR.folder}/${AVATAR.name}`]);
   });
 });

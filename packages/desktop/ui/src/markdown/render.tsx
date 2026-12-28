@@ -63,7 +63,7 @@ import { Icon } from '../Icon.tsx';
 import type { IconName } from '../icons.ts';
 import type { NodeKeys } from './keys.ts';
 import { secureLink } from './links.ts';
-import { NoPicture, Picture, type ImageSizes } from './Picture.tsx';
+import { inDark, NoPicture, Picture, type ImageSizes } from './Picture.tsx';
 import type { Anchors } from './scope.ts';
 import { Video } from './Video.tsx';
 
@@ -766,17 +766,19 @@ function drawInline<X extends Extension>(node: Inline<X>, r: Rendering<X>): Reac
       };
       const src = served(plain.url);
       if (src === undefined) return link(plain.alt === '' ? 'Image' : plain.alt);
+      const [dark, light] = [served(plain.dark), served(plain.light)];
+      // Its size is that of the one drawn, which in a theme with an address of its own isn't `url`.
+      const themed = inDark() ? dark && plain.dark : light && plain.light;
       return (
         <Picture
           key={src}
           src={src}
-          dark={served(plain.dark)}
-          light={served(plain.light)}
+          dark={dark}
+          light={light}
           alt={plain.alt}
           width={size(plain.width)}
           height={size(plain.height)}
-          last={r.sizes?.of(plain.url)}
-          onSize={(turned) => r.sizes?.keep(plain.url, turned)}
+          known={r.sizes?.of(themed ?? plain.url)}
           failed={link(plain.alt === '' ? <NoPicture /> : plain.alt)}
         />
       );

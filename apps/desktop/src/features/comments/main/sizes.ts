@@ -1,7 +1,7 @@
-// How big the images in posts turned out, as the window measured them, kept from run to run, so that
-// each has its box from the first frame the next time it's shown. It's the same for every account:
-// an image is found by its address alone, and its size says nothing else of it. Clearing the cache
-// clears the table, and so does removing an account, since nothing says which one saw an address.
+// How big the images in posts are, as main measured each while it checked it, kept from run to run,
+// so that each has its box from the first frame the next time it's shown. A size is of the address
+// its bytes came from and no other, and it's the same for every account. Clearing the cache clears
+// the table, and so does removing an account, since nothing says which one saw an address.
 
 import type { Database } from '../../../main/database.ts';
 import type { MeasuredImage } from '../contract.ts';
@@ -32,15 +32,16 @@ export class SizeTable {
       }));
   }
 
-  keep(images: readonly MeasuredImage[]): void {
+  keep({ address, width, height }: MeasuredImage): void {
     this.#database.transaction(() => {
-      const row = this.#database.prepare(
-        'INSERT INTO comments_sizes (address, width, height, at) VALUES (?, ?, ?, ?) ON CONFLICT (address) DO UPDATE SET width = excluded.width, height = excluded.height, at = excluded.at',
-      );
-      for (const { address, width, height } of images) row.run(address, width, height, this.#now());
       this.#database
         .prepare(
-          'DELETE FROM comments_sizes WHERE address NOT IN (SELECT address FROM comments_sizes ORDER BY at DESC, address LIMIT ?)',
+          'INSERT INTO comments_sizes (address, width, height, at) VALUES (?, ?, ?, ?) ON CONFLICT (address) DO UPDATE SET width = excluded.width, height = excluded.height, at = excluded.at',
+        )
+        .run(address, width, height, this.#now());
+      this.#database
+        .prepare(
+          'DELETE FROM comments_sizes WHERE address IN (SELECT address FROM comments_sizes ORDER BY at DESC, address LIMIT -1 OFFSET ?)',
         )
         .run(this.#most);
     });

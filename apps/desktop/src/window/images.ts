@@ -14,9 +14,8 @@ import {
 } from '../ipc/images.ts';
 import { postVideoAddress } from '../ipc/media.ts';
 
-/** How big each image turned out, by its lasting address. */
+/** How big each image main measured is, by its lasting address. */
 const measured = new Map<string, ImageSize>();
-let keepSize: ((address: string, size: ImageSize) => void) | undefined;
 
 /** What serves other sites' images on GitHub: badges and icons, more often than not. */
 const PROXY = 'camo.githubusercontent.com';
@@ -31,29 +30,18 @@ const ATTACHED: ImageSize = { width: 853, height: 480 };
 export const imageSizes: ImageSizes = {
   of: (address) =>
     measured.get(address) ?? (URL.parse(address)?.host === PROXY ? undefined : ATTACHED),
-  keep(address, size) {
-    const last = measured.get(address);
-    if (last?.width === size.width && last.height === size.height) return;
-    measured.set(address, size);
-    keepSize?.(address, size);
-  },
 };
 
-/** Takes the sizes kept from an earlier run, but for images measured in this one. */
-export function knowSizes(known: Iterable<readonly [address: string, size: ImageSize]>): void {
-  for (const [address, size] of known) if (!measured.has(address)) measured.set(address, size);
-}
-
-/** Calls `keep` with each image that turns out another size than the one known. */
-export function onSized(keep: (address: string, size: ImageSize) => void): void {
-  keepSize = keep;
+/** Knows from now on that the image at `address` is `size`, as main measured it. */
+export function knowSize(address: string, size: ImageSize): void {
+  measured.set(address, size);
 }
 
 /**
  * Where to load the images and videos in a text from, as `Markdown` takes them, by the address the
  * text's tree gives each: in view `view` of a pull request's tab. Main fetches them as account `as`,
  * which it acts as, or as nobody. Nothing for an address that isn't on one of GitHub's hosts for it,
- * which shows as a link instead. And how big its images were the last time each was shown.
+ * which shows as a link instead. And how big its images are, for those main has measured.
  */
 export function useServedMedia(view: string, as: string | undefined) {
   return useMemo(

@@ -66,10 +66,11 @@ export const settings = defineService<SettingsStore>('settings.file');
  */
 export interface CacheClearing {
   /**
-   * Calls `clear` each time the cache is cleared, before the local copies are. One that throws
-   * fails the clearing. Returns a function that stops it.
+   * Calls `clear` each time the cache is cleared, once the local copies are. One that throws or
+   * rejects has Lo say that the cache couldn't be cleared, after the rest of it is. Returns a
+   * function that stops it.
    */
-  onClear(clear: () => void): () => void;
+  onClear(clear: () => void | Promise<void>): () => void;
 }
 
 export const clearing = defineService<CacheClearing>('settings.clearing');

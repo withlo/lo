@@ -376,11 +376,7 @@ function startIndex(context: Context): void {
   stops.push(
     service.onPull(follow),
     context.use(comparisons).onChange(follow),
-    context.use(clearing).onClear(() => {
-      followed
-        .clear()
-        .catch((error: unknown) => log(`couldn't clear the syntax index: ${String(error)}`));
-    }),
+    context.use(clearing).onClear(() => followed.clear()),
   );
   context.git.onStatus(() => {
     for (const tab of service.list().tabs) if (tab.kind === 'pull') follow(tab.id);

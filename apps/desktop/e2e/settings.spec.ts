@@ -473,8 +473,11 @@ test.describe('with git', () => {
 
   test('Settings says how much room the local copies take, and clears them', async ({ page }) => {
     await openSettings(page);
-    // Where a bot's picture is, as a run kept it, goes with the cache.
+    // Where a bot's picture is, as a run kept it, goes with the cache, and so do the pictures.
     query("INSERT INTO comments_bots (slug, picture, at) VALUES ('cursor', '/in/1210556', 1)");
+    const avatars = join(cachePath(dataFolder()), 'images', 'avatars');
+    mkdirSync(avatars, { recursive: true });
+    writeFileSync(join(avatars, `${'0'.repeat(64)}-56`), 'a picture');
     const cache = row(page, 'settings.cache');
     await expect(cache.getByRole('meter')).toBeVisible({ timeout: 15_000 });
     await expect(cache.getByText(/of 10 GB/)).toBeVisible();
@@ -485,5 +488,6 @@ test.describe('with git', () => {
     await expect(cache.getByRole('meter')).toBeVisible();
     await expect(cache.getByRole('alert')).toHaveCount(0);
     expect(query('SELECT slug FROM comments_bots')).toEqual([]);
+    expect(existsSync(avatars)).toBe(false);
   });
 });

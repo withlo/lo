@@ -75,22 +75,7 @@ describe('clear', () => {
     expect(saved.clearAnswers).toHaveBeenCalledTimes(1);
   });
 
-  it('fails, as anything else would, when the answers can’t be cleared, leaving the copies', async () => {
-    const cache = open(5, 10);
-    await expect(
-      clear(
-        { cache },
-        {
-          clearAnswers: () => {
-            throw new Error('The database is locked.');
-          },
-        },
-      ),
-    ).rejects.toThrow('The database is locked.');
-    expect(cache.clear).not.toHaveBeenCalled();
-  });
-
-  it('clears what other features keep, before the copies, and fails when one can’t', async () => {
+  it('clears the copies first, whose room the rest may need, then the answers and what others keep', async () => {
     const cache = open(5, 10);
     const order: string[] = [];
     vi.mocked(cache.clear).mockImplementation(async () => {
@@ -98,17 +83,33 @@ describe('clear', () => {
       return [];
     });
     const saved = { clearAnswers: () => order.push('answers') };
-    await clear({ cache }, saved, [() => order.push('overviews'), () => order.push('other')]);
-    expect(order).toEqual(['answers', 'overviews', 'other', 'copies']);
+    const others = [
+      async () => {
+        await Promise.resolve();
+        order.push('images');
+      },
+      () => order.push('overviews'),
+    ];
+    await clear({ cache }, saved, others);
+    expect(order).toEqual(['copies', 'answers', 'images', 'overviews']);
+  });
 
-    const failing = open(5, 10);
-    await expect(
-      clear({ cache: failing }, answers(), [
-        () => {
-          throw new Error('The database is locked.');
+  it('clears everything it can when some can’t be, and then fails, saying what failed', async () => {
+    const copies = new Error('The disk is full.');
+    const locked = new Error('The database is locked.');
+    const cache = open(5, 10);
+    vi.mocked(cache.clear).mockRejectedValue(copies);
+    const last = vi.fn<() => void>();
+    const cleared = clear(
+      { cache },
+      {
+        clearAnswers: () => {
+          throw locked;
         },
-      ]),
-    ).rejects.toThrow('locked');
-    expect(failing.clear).not.toHaveBeenCalled();
+      },
+      [() => Promise.reject(locked), last],
+    );
+    await expect(cleared).rejects.toMatchObject({ errors: [copies, locked, locked] });
+    expect(last).toHaveBeenCalledTimes(1);
   });
 });

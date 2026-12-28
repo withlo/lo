@@ -149,9 +149,12 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
   the signed and proxied addresses GitHub renders need none. An address GitHub signed never leaves
   main: the window knows an attachment by its lasting address. An image fetched as one account is
   shown only to tabs acting as that account: its address in the window names the account, since the
-  window shows again what it has loaded without asking main. Main keeps avatars and attachments, 128
-  MB at most, so they show at once the next time and while GitHub is silent. Each attachment is kept
-  for the account that fetched it, and goes as you remove that account from Lo.
+  window shows again what it has loaded without asking main. Main keeps avatars and attachments as
+  files, 128 MB at most, so they show at once the next time and while GitHub is silent, and checks
+  each again whenever it reads one. Each attachment is kept for the account that fetched it, and
+  goes as you remove that account from Lo. Main measures each image too: how big one is drawn before
+  it's there is what main last measured at that image's own address, never what the window or a post
+  says of it, so nobody's comment can change the size of someone else's image.
 - **Videos** attached to GitHub come the same way, under the same rules, on a scheme of their own:
   what the window may load as an image it can't load as a video, nor the other way round. Main hands
   over an MP4, MOV or WebM, by its first bytes, of 100 MB at most, a part at a time as it's played.
@@ -162,9 +165,9 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
 
 ### Local data
 
-- **Database.** A SQLite file holds cached PR data, avatars, images attached to comments and how big
-  comments' images are, "last seen" revisions, the account to use per owner, recent PRs, unsent
-  comment text and the repos Lo has offered to trust once.
+- **Database.** A SQLite file holds cached PR data, how big the images in comments are, "last seen"
+  revisions, the account to use per owner, recent PRs, unsent comment text and the repos Lo has
+  offered to trust once.
 - **Settings file.** `settings.json` in `~/.config/lo/` holds the settings, among them which repos
   and PRs you trust to run language servers. The window shows that list but can't write it: only the
   main process does. It adds an entry only once its own dialog says "Trust", and the window can ask
@@ -177,6 +180,9 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
   settings a tool reads from the folders above its own, such as `~/.cargo/config.toml`, reach the
   language servers Lo runs there. The servers and toolchains Lo downloads, and the syntax index's
   store, are in that folder too.
+- **Images.** Avatars and the images attached to comments are in Lo's cache folder too, for you
+  alone to read, a folder for each account that fetched them. Their names are hashes. Removing an
+  account deletes its folder.
 
 ### Per-system code
 

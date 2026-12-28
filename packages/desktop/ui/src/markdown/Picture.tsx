@@ -3,8 +3,8 @@
  * width, unless only a height is given) and never wider than the text: loaded once it's near the
  * screen, in the theme Lo shows, and decoded off the page's thread.
  *
- * Its box is there from the first frame wherever its size is known: from the text, or from the last
- * time it was shown (`ImageSizes`). While the box is on screen it doesn't change, whatever the image
+ * Its box is there from the first frame wherever its size is known: from the text, or from an
+ * earlier time it was shown (`ImageSizes`). While the box is on screen it doesn't change, whatever the image
  * turns out to be, which is fitted in it. Once it's off the screen, it takes the image's own size,
  * and the next time it has that from the start. One of no known size, as a badge never seen, takes
  * its place as it comes.
@@ -25,10 +25,8 @@ export interface ImageSize {
 
 /** What's known of how big images are, by the address their text gives, until each has loaded. */
 export interface ImageSizes {
-  /** How big the image at `url` was last time, or is likely to be, if there's anything to go by. */
+  /** How big the image at `url` is, or is likely to be, if there's anything to go by. */
   of(url: string): ImageSize | undefined;
-  /** The image at `url` loaded, and is `size`. */
-  keep(url: string, size: ImageSize): void;
 }
 
 /** The box an image holds: its size, or `share` of the text's width at that shape. */
@@ -39,6 +37,11 @@ interface Box extends ImageSize {
 /** What makes a picture follow Lo's theme: the window's color scheme is the theme Lo shows. */
 const DARK = '(prefers-color-scheme: dark)';
 const LIGHT = '(prefers-color-scheme: light)';
+
+/** Whether Lo shows its dark theme now, so a picture with an address for it is drawn from that. */
+export function inDark(): boolean {
+  return globalThis.matchMedia?.(DARK).matches ?? false;
+}
 
 /** The tallest box, in pixels, that a failed image's words take the place of at once: about a line. */
 const LINE = 32;
@@ -52,25 +55,13 @@ export interface PictureProps {
   /** The size the text gives it, as GitHub draws it: pixels, or a percentage of the text's width. */
   width?: string | undefined;
   height?: string | undefined;
-  /** How big it was last time, for what the text doesn't say. */
-  last?: ImageSize | undefined;
-  /** It loaded, and is as big as `size`, which the text doesn't say. */
-  onSize: (size: ImageSize) => void;
+  /** How big it is, if that's known, for what the text doesn't say. */
+  known?: ImageSize | undefined;
   /** What's in its place when it can't be loaded. */
   failed: ReactNode;
 }
 
-export function Picture({
-  src,
-  dark,
-  light,
-  alt,
-  width,
-  height,
-  last,
-  onSize,
-  failed,
-}: PictureProps) {
+export function Picture({ src, dark, light, alt, width, height, known, failed }: PictureProps) {
   const element = useRef<HTMLElement>(null);
   const place = useCallback((node: HTMLElement | null) => {
     element.current = node;
@@ -78,7 +69,7 @@ export function Picture({
   const [state, setState] = useState<'coming' | 'loaded' | 'failed'>('coming');
   const sized = width !== undefined && height !== undefined;
   // The box it has, where its text doesn't give it one, and the one it takes once off the screen.
-  const [box, setBox] = useState(() => (sized ? undefined : boxOf(width, height, last)));
+  const [box, setBox] = useState(() => (sized ? undefined : boxOf(width, height, known)));
   const [next, setNext] = useState<Box>();
   // The box a failed one leaves, until that's off the screen.
   const [left, setLeft] = useState<ImageSize>();
@@ -133,11 +124,9 @@ export function Picture({
         .join(' ')}
       onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) => {
         setState('loaded');
-        if (sized || naturalWidth === 0 || naturalHeight === 0) return;
-        const size = { width: naturalWidth, height: naturalHeight };
-        onSize(size);
-        const own = boxOf(width, height, size);
-        if (box && own && (own.width !== box.width || own.height !== box.height)) setNext(own);
+        if (!box || naturalWidth === 0 || naturalHeight === 0) return;
+        const own = boxOf(width, height, { width: naturalWidth, height: naturalHeight });
+        if (own && (own.width !== box.width || own.height !== box.height)) setNext(own);
       }}
       onError={({ currentTarget }) => {
         const { width: wide, height: tall } = currentTarget.getBoundingClientRect();

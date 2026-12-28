@@ -33,7 +33,7 @@ function settingsPath(): string {
 let kept: Settings | undefined;
 
 /** What other features clear with the cache. */
-const clearers = new Set<() => void>();
+const clearers = new Set<() => void | Promise<void>>();
 
 function settings(): Settings {
   if (!kept) throw new IpcError('unavailable', 'settings.json isn’t read yet.');
