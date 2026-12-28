@@ -129,8 +129,7 @@ export default defineFeature(contract, {
       started(writer).discard(id, as, place);
     },
     openAgain: ({ id, as }, { use }) => openAgain(use(tabs), started(writer).wrote(id, as)),
-    commentable: ({ id, commit, path, previous }) =>
-      started(commentable).read(id, commit, path, previous),
+    commentable: ({ id, on, path, previous }) => started(commentable).read(id, on, path, previous),
     send: ({ id, as, place, text, how }, { use }) =>
       started(writer).keeping(id, as, place, text, () =>
         use(tabs).sending(id, as, () => started(writer).send(id, place, text, how)),
@@ -170,12 +169,12 @@ export default defineFeature(contract, {
     store = kept;
     const comparing = (id: string) => {
       const on = use(comparisons).onScreen(id);
-      return on.kind === 'revisions' ? on.comparing.new : undefined;
+      return on.kind === 'revisions' ? on.comparing : undefined;
     };
     const landing = new Landing({
       view: (id) => service.pull(id),
       clone: (id) => service.clone(id),
-      comparing,
+      comparing: (id) => comparing(id)?.new,
     });
     const writing = new Writer({
       poller: (login) => use(github).poller(login),

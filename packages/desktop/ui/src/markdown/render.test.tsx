@@ -344,18 +344,23 @@ describe('reading direction', () => {
     expect(drawn(blocks, {})).not.toContain('dir=');
   });
 
-  it('lets each paragraph take its direction from its own text, when asked', () => {
+  it('lets each paragraph and heading take its direction from its own text, when asked', () => {
     const markup = drawn(blocks, { dir: 'auto' });
-    // A paragraph of its own and one in a quote, and each item of a tight list, which holds its
-    // paragraph's text itself: all of them and nothing else, not the heading.
+    // A paragraph of its own and one in a quote, the heading, and each item of a tight list, which
+    // holds its paragraph's text itself: all of them and nothing else.
     expect(markup.match(/<p dir="auto"/g)).toHaveLength(2);
+    expect(markup.match(/<h3 [^>]*dir="auto"/g)).toHaveLength(1);
     expect(markup.match(/<li dir="auto"/g)).toHaveLength(3);
-    expect(markup.match(/dir="auto"/g)).toHaveLength(5);
+    expect(markup.match(/dir="auto"/g)).toHaveLength(6);
+    // As a post's text does.
+    expect(render(<Markdown tree={tree(blocks)} />).querySelectorAll('[dir="auto"]')).toHaveLength(
+      6,
+    );
   });
 
-  it('allows the attribute on a paragraph and a list item, and no other', () => {
+  it('allows the attribute on a paragraph, a heading and a list item, and no other', () => {
     expect(isMarkdownAttribute('p', 'dir')).toBe(true);
-    expect(isMarkdownAttribute('h1', 'dir')).toBe(false);
+    expect(isMarkdownAttribute('h1', 'dir')).toBe(true);
     expect(isMarkdownAttribute('li', 'dir')).toBe(true);
     expect(isMarkdownAttribute('td', 'dir')).toBe(false);
   });
@@ -586,6 +591,31 @@ describe('images', () => {
     expect(link?.textContent).toBe('Image');
     click(link!);
     expect(onFollow).toHaveBeenCalledWith({ kind: 'web', url }, link);
+  });
+
+  it('is part of the link it’s in once it fails, by its words or a mark', () => {
+    const onFollow = vi.fn<(target: Followed, from: Element) => void>();
+    const url = 'https://camo.githubusercontent.com/a';
+    const badge = (alt: string) =>
+      paragraph({
+        kind: 'link',
+        target: { kind: 'web', url: 'https://example.com/' },
+        children: [picture(url, alt)],
+      });
+    const page = render(
+      <Markdown tree={tree([badge(''), badge('build')])} images={served} onFollow={onFollow} />,
+    );
+    for (const image of page.querySelectorAll('img')) {
+      act(() => void image.dispatchEvent(new Event('error')));
+    }
+    const links = [...page.querySelectorAll('a')];
+    expect(links.map((link) => link.textContent)).toEqual(['Image', 'build']);
+    expect(links.map((link) => link.querySelector('svg') !== null)).toEqual([true, false]);
+    click(links[0]!);
+    expect(onFollow).toHaveBeenCalledExactlyOnceWith(
+      { kind: 'web', url: 'https://example.com/' },
+      links[0],
+    );
   });
 
   it('tries one that failed again once the network is back', () => {
