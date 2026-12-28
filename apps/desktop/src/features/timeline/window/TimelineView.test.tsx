@@ -816,6 +816,40 @@ test('comments GitHub left out are read again from their line by `⏎`, which sa
   expect(line.textContent).toBe('Can’t show 2 more commentsTry again');
 });
 
+test('opening on the review the reader was last on leaves the diff beside where it is', async () => {
+  threads = held('ready', [thread('T1', 41)]);
+  said.beside = true;
+  focusedRows.set(VIEW, 'R1');
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([review(1)])));
+  await settle();
+  const on = host.querySelector('[aria-selected="true"]');
+  expect(on?.getAttribute('data-key')).toBe('R1');
+  expect(followed).not.toHaveBeenCalled();
+  // It goes where the reader does.
+  await act(async () => {
+    await command('timeline.down').run(NO_TARGET);
+  });
+  expect(followed.mock.lastCall?.[1]).toBe('T1');
+});
+
+test('a thread that goes leaves the keyboard to the next line, and the diff beside stays', async () => {
+  threads = held('ready', [thread('T1', 41), thread('T2', 50), thread('T3', 60)]);
+  said.beside = true;
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([review(3)])));
+  await settle();
+  act(() => focusedRows.set(VIEW, 'R1/T2'));
+  expect(followed.mock.lastCall?.[1]).toBe('T2');
+  followed.mockClear();
+  const all = shownThreads.get(VIEW);
+  const left = all.lines.get('R1')!.filter((line) => line.thread !== 'T2');
+  act(() => takeReviewThreads(VIEW, { ...all, lines: new Map([['R1', left]]) }));
+  const on = host.querySelector('[aria-selected="true"]');
+  expect(on?.getAttribute('data-key')).toBe('R1/T3');
+  expect(followed).not.toHaveBeenCalled();
+});
+
 test('comments read after all take the keyboard from the line that said they couldn’t be, and the diff beside stays', async () => {
   threads = { ...held('ready', [thread('T1', 41)]), missing: 2 };
   said.beside = true;
