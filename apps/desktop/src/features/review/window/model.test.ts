@@ -257,13 +257,18 @@ test('the header says your review from the press, then as GitHub has it', () => 
   expect(says({ state: 'notSubmitted' })?.text).toBe('Couldn’t submit the review');
 });
 
+/** Your verdict as GitHub had it at `readAt`: `event` on revision `on`, or none with no revision. */
+function verdictRead(
+  on: string | null,
+  readAt: number,
+  event: 'APPROVE' | 'REQUEST_CHANGES' = 'APPROVE',
+) {
+  return { yours: on === null ? null : { event, on }, readAt };
+}
+
 test('the header goes on saying what you sent of an older revision, and that the one on screen is new', () => {
   const at = 100_000;
   const done = sent('APPROVE', { on: R2, stage: 'done', at });
-  const read = (on: string | null, readAt: number, event: 'APPROVE' | 'REQUEST_CHANGES') => ({
-    yours: on === null ? null : { event, on },
-    readAt,
-  });
   const says = (of: Partial<Parameters<typeof standingOf>[0]>) =>
     standingOf({ sent: done, state: null, on: R3, newer: true, read: undefined, ...of }, label);
   expect(says({})).toMatchObject({
@@ -275,14 +280,12 @@ test('the header goes on saying what you sent of an older revision, and that the
   // An older one on screen isn't new.
   expect(says({ newer: false })?.text).toBe('You approved r2');
   // As GitHub counts it, a while later too.
-  expect(says({ read: read(R2, at + 60_000, 'APPROVE') })?.text).toBe('You approved r2. r3 is new');
+  expect(says({ read: verdictRead(R2, at + 60_000) })?.text).toBe('You approved r2. r3 is new');
   // Not once GitHub counts it no more, as where a push dismisses an approval.
-  expect(says({ read: read(null, at + 1_000, 'APPROVE') })?.text).toBe(
-    'You approved r2. r3 is new',
-  );
-  expect(says({ read: read(null, at + 60_000, 'APPROVE') })).toBeUndefined();
+  expect(says({ read: verdictRead(null, at + 1_000) })?.text).toBe('You approved r2. r3 is new');
+  expect(says({ read: verdictRead(null, at + 60_000) })).toBeUndefined();
   // A verdict on the one on screen since says that alone.
-  expect(says({ read: read(R3, at + 1_000, 'REQUEST_CHANGES') })?.text).toBe(
+  expect(says({ read: verdictRead(R3, at + 1_000, 'REQUEST_CHANGES') })?.text).toBe(
     'You requested changes on r3',
   );
 });
