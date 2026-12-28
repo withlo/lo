@@ -803,7 +803,7 @@ const EARLY: ReadKind<number> = {
   ...BESIDE,
   watched: [...BESIDE.watched, '/updatedAt'],
   early: true,
-  behind: (value, check) => value < check.comments.totalCount,
+  predates: (value, check) => value < check.comments.totalCount,
 };
 
 /** How GitHub answers {@link besideCheck}'s requests, and how Lo asks. */

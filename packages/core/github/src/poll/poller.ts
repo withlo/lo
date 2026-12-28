@@ -488,11 +488,11 @@ interface Kind {
   around: ((value: unknown, known: unknown, written: ReadonlySet<string>) => unknown) | undefined;
   agrees: ((value: unknown, check: PullRequestCheck) => boolean) | undefined;
   early: boolean;
-  behind: ((value: unknown, check: PullRequestCheck) => boolean) | undefined;
+  predates: ((value: unknown, check: PullRequestCheck) => boolean) | undefined;
 }
 
 function erase<T>(kind: ReadKind<T>): Kind {
-  const { complete, settled, around, agrees, early = false, behind } = kind;
+  const { complete, settled, around, agrees, early = false, predates } = kind;
   return {
     name: kind.name,
     watched: kind.watched,
@@ -503,7 +503,7 @@ function erase<T>(kind: ReadKind<T>): Kind {
       ((value, known, written) => around(unchecked<T>(value), unchecked<T>(known), written)),
     agrees: agrees && ((value, check) => agrees(unchecked<T>(value), check)),
     early,
-    behind: behind && ((value, check) => behind(unchecked<T>(value), check)),
+    predates: predates && ((value, check) => predates(unchecked<T>(value), check)),
   };
 }
 
@@ -575,7 +575,7 @@ interface ReadState {
   tried: number | undefined;
   /** When it's due again after a write it shows, whatever its stamp. */
   againAt: number | undefined;
-  /** When it's read again after a run that was behind, and so wasn't taken ({@link ReadKind.behind}). */
+  /** When it's read again after a run that wasn't taken ({@link ReadKind.predates}). */
   laterAt: number | undefined;
   /** Whether its next run is given nothing Lo has, so it reads everything again. A run that started since clears it. */
   afresh: boolean;
@@ -3887,12 +3887,12 @@ export class Poller {
         }
         value = layOver(since, value);
         const { latestCheck: check } = state;
-        const behind =
+        const predates =
           check !== undefined &&
           outcome.stamp === stamp(check, read.kind.watched) &&
-          read.kind.behind?.(value, check) === true;
+          read.kind.predates?.(value, check) === true;
         // A first one is taken as it is, and one asked for again: someone may wait on it.
-        if (behind && read.laterAt === undefined && !isSuperseded(read)) {
+        if (predates && read.laterAt === undefined && !isSuperseded(read)) {
           read.laterAt = this.#config.monotonic() + CHANGE_LANDS_WITHIN;
           return writes;
         }

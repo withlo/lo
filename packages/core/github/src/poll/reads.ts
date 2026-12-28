@@ -65,7 +65,7 @@ export interface ReadKind<T> {
    * behind gives. It would take away what was read early, so what's there stays, and it's read once
    * more a little later. Whatever that one says is taken.
    */
-  readonly behind?: ((value: T, check: PullRequestCheck) => boolean) | undefined;
+  readonly predates?: ((value: T, check: PullRequestCheck) => boolean) | undefined;
 }
 
 /** A kind of read, whatever it reads: what names it. */
@@ -272,7 +272,7 @@ export const TIMELINE: ReadKind<PullRequestTimeline> = {
   watched: ['/timelineEvents', '/statusCheckRollup', '/lastEditedAt', '/updatedAt'],
   around: timelineAround,
   early: true,
-  behind: ({ shownUpdatedAt }, { timelineEvents }) => shownUpdatedAt < timelineEvents.updatedAt,
+  predates: ({ shownUpdatedAt }, { timelineEvents }) => shownUpdatedAt < timelineEvents.updatedAt,
   agrees: ({ description, items, shownUpdatedAt }, check) =>
     shownUpdatedAt === check.timelineEvents.updatedAt &&
     description.lastEditedAt === (check.lastEditedAt ?? undefined) &&
