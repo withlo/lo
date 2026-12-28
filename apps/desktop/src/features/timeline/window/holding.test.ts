@@ -78,6 +78,26 @@ function posted(had: number, until = 1_000): Claim {
   return { write: { kind: 'posted', text: 'Ship it.' }, until, had };
 }
 
+/** An approval of rozed-bot's, as review `id`. */
+function review(id: string): Item {
+  return {
+    kind: 'review',
+    review: {
+      id,
+      author: { login: 'rozed-bot', type: 'User' },
+      body: '',
+      state: 'APPROVED',
+      createdAt: AT,
+      submittedAt: AT,
+      lastEditedAt: undefined,
+      url: `https://github.com/rozed-dev/e2e/pull/94#${id}`,
+      hidden: false,
+      commit: 'a'.repeat(40),
+      comments: 0,
+    },
+  };
+}
+
 /** A comment of rozed-bot's, as the timeline's rows have it. */
 function row(changes: Partial<Extract<Row, { kind: 'comment' }>> = {}): Row {
   return {
@@ -139,22 +159,6 @@ describe('holding', () => {
       until: 1_000,
       had: 0,
     };
-    const review = (id: string): Item => ({
-      kind: 'review',
-      review: {
-        id,
-        author: { login: 'rozed-bot', type: 'User' },
-        body: '',
-        state: 'APPROVED',
-        createdAt: AT,
-        submittedAt: AT,
-        lastEditedAt: undefined,
-        url: `https://github.com/rozed-dev/e2e/pull/94#${id}`,
-        hidden: false,
-        commit: 'a'.repeat(40),
-        comments: 0,
-      },
-    });
     expect(shows(timeline([review('PRR_0')]), reviewed)).toBe(false);
     expect(shows(timeline([review('PRR_0'), review('PRR_1')]), reviewed)).toBe(true);
   });
