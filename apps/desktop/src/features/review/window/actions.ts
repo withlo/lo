@@ -34,6 +34,7 @@ import {
   uploadsIn,
 } from '../../comments/window/shared.ts';
 import { shipShowing, yourVerdict } from '../../merge/window/shared.ts';
+import { showRevision as shows } from '../../revisions/window/shared.ts';
 import {
   activeTab,
   namedIn,
@@ -59,7 +60,7 @@ import {
   type SubmitRefusal,
   type Submitting,
 } from '../contract.ts';
-import { comments, main, revisions as revisionsClient, tabs } from './main.ts';
+import { comments, main } from './main.ts';
 import {
   couldntSubmit,
   headOnScreen,
@@ -920,17 +921,12 @@ export function heard(submission: Submission): void {
 }
 
 /**
- * Shows revision `head` of view `view`'s pull request, whole, as "Show r3" does. The dialog stays
+ * Shows revision `head` of view `view`'s pull request, as "Show r3" does. The dialog stays
  * until it's shown, and says so if it can't be.
  */
 export function showRevision(view: string, head: string): void {
   changeDialog(view, { unshown: undefined });
-  const pull = pullOf(view);
-  const asked =
-    pull?.newer?.toLowerCase() === head.toLowerCase()
-      ? tabs().reload({ id: view })
-      : revisionsClient().compare({ id: view, from: null, to: head });
-  asked.then(
+  shows(view, head).then(
     () => changeDialog(view, { on: head.toLowerCase() }),
     (error: unknown) => changeDialog(view, { unshown: { head, details: messageOf(error) } }),
   );

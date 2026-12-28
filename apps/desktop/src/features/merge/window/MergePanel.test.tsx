@@ -95,6 +95,11 @@ const bridge = installBridge({
   'merge.typed': () => kept,
   'merge.keepTyped': () => undefined,
   'tab.open': () => 't2',
+  // What the tab's own banner asks for.
+  'tab.reload': () => {
+    on.shown = on.newer ?? on.shown;
+    on.newer = null;
+  },
   'merge.askAgain': () => false,
   'merge.moveLayers': () => ({ kind: 'sent' }),
   'merge.dismiss': () => undefined,
@@ -110,6 +115,7 @@ beforeEach(() => {
   confirming = () => ({ kind: 'sent' });
   holding = () => ({ kind: 'held', key: HELD });
   kept = undefined;
+  on.shown = HEAD;
   on.newer = null;
   bridge.calls.length = 0;
   merging.setState({
@@ -558,6 +564,23 @@ it('merges nothing once a newer push is on GitHub, and offers to show it', async
   expect(asked('merge.confirm')).toHaveLength(0);
   expect(asked('merge.hold')).toHaveLength(0);
   expect(button('Show r5')?.getAttribute('aria-busy')).toBeNull();
+});
+
+it('shows the newer push from the panel, which then merges it', async () => {
+  on.newer = NEWER;
+  await opened(stateOf());
+  act(() => button('Show r5')?.click());
+  await until(() => panel() === null);
+  await until(() => on.shown === NEWER);
+  // Main reads the pull request again, at the head on screen.
+  says(stateOf({ head: NEWER }));
+  act(() => openPanel());
+  await until(() => panel() !== null);
+  await later();
+  expect(panel()?.textContent).toContain('r5 into main');
+  expect(panel()?.querySelector('[role="alert"]')).toBeNull();
+  send();
+  await until(() => asked('merge.confirm').length === 1);
 });
 
 it('follows a stack’s merge layer by layer, opened again while it runs', async () => {

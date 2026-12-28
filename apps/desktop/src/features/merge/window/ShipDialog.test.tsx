@@ -655,6 +655,6 @@ it('a newer push before approving says the revision is out of date, and offers t
   expect(shipping.getState().dialog).toBeUndefined();
   expect(bridge.calls).toContainEqual([
     'revisions.compare',
-    { id: plan.id, from: HEAD, to: NEWER },
+    { id: plan.id, from: null, to: NEWER },
   ]);
 });

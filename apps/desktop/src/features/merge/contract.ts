@@ -998,8 +998,8 @@ export const contract = defineContract('merge', {
      * choose one, and a squash's `title` and `message` as they typed them, empty for GitHub's own.
      * It goes only if all the offer names still holds, from what Lo has read, and waits for no
      * read; else nothing is sent. While Lo is reading some of it again, with nothing known to have
-     * changed, it's held, as `hold` does. A merge past the rules goes only with `typed`, the pull
-     * request's number as the reader typed it, and is never held.
+     * changed, it's held, as `hold` does, under a key of its own. A merge past the rules goes only
+     * with `typed`, the pull request's number as the reader typed it, and is never held.
      */
     confirm: {
       input: z.strictObject({

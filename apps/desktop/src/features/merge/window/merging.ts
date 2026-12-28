@@ -16,8 +16,7 @@ import {
   withdraw,
 } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
-import { contract as revisionsContract } from '../../revisions/contract.ts';
-import { revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
+import { revisionLabel, revisionsOf, showRevision } from '../../revisions/window/shared.ts';
 import { contract as tabContract } from '../../tab/contract.ts';
 import {
   activeTab,
@@ -506,16 +505,24 @@ export function newerLabel(id: string, newer: Newer): string {
 }
 
 /**
- * Shows what the newer push changed in view `id`: from the head on screen to the newer one. Its
- * button waits, busy, until Lo has read the newer push, and does nothing before.
+ * Shows the newer push in view `id`, as its tab's own banner does, so it's what merges next. Its button
+ * waits, busy, until Lo has read the newer push, and does nothing before.
  */
-export function seeNewer(id: string, newer: Newer): void {
-  const { to } = newer;
-  if (to === undefined) return;
+export function seeNewer(id: string, { to }: Newer): void {
+  if (to !== undefined) seeRevision(id, to);
+}
+
+/** Shows what the push `newer` changed in view `id`, of the revision the reader approved. */
+export function seeChanges(id: string, { from, to }: Newer): void {
+  if (to !== undefined) seeRevision(id, to, from);
+}
+
+/** Shows revision `head` in view `id`, against `from` if it's given, in place of its merge panel. */
+function seeRevision(id: string, head: string, from?: string): void {
   closePanel(id);
-  client(revisionsContract)
-    .compare({ id, from: newer.from, to })
-    .catch((error: unknown) => console.error('Lo couldn’t show the newer revision:', error));
+  showRevision(id, head, from).catch((error: unknown) =>
+    console.error('Lo couldn’t show the newer revision:', error),
+  );
 }
 
 /** What was said of how each merge ended, by its key, in the header or a toast. */
