@@ -1,11 +1,10 @@
 // Which overview workflow a repository has: the one that adds the terms that wait for a pull request
 // to its definitions as that merges. The window asks only where a merged pull request's terms didn't
-// join, to say whether the workflow is out of date or missing. So its file is read then, as the
-// tab's account, and once for each repository until Lo quits. Nothing here calls Electron.
+// join, to say whether the workflow is out of date or missing. That's rare, so its file is read each
+// time, and one put right is never said to be wrong. Nothing here calls Electron.
 
 import { workflowFile, type GithubClient, type RepoRef, type WorkflowFile } from '@lo/github';
 
-import type { Acting } from '../../tab/contract.ts';
 import type { RepoWorkflow } from '../contract.ts';
 
 /**
@@ -35,37 +34,20 @@ export function workflowIn(file: WorkflowFile): RepoWorkflow {
   }
 }
 
-export interface WorkflowsOptions {
-  /** Runs `request` as `acting`, in its account's queue. */
-  github: <T>(acting: Acting, request: (client: GithubClient) => Promise<T>) => Promise<T>;
-  log: (line: string) => void;
-}
+/** The reads on their way, by their repository's key: two tabs that ask at once share one. */
+const reading = new Map<string, Promise<RepoWorkflow>>();
 
-/** Each repository's overview workflow, as it was the first time the window asked. */
-export class Workflows {
-  readonly #options: WorkflowsOptions;
-  readonly #known = new Map<string, Promise<RepoWorkflow>>();
-
-  constructor(options: WorkflowsOptions) {
-    this.#options = options;
-  }
-
-  /** `repository`'s, read as `acting`, unless it's known. One that can't be read is asked again. */
-  of(acting: Acting, repository: RepoRef): Promise<RepoWorkflow> {
-    const { key } = repository;
-    const known = this.#known.get(key);
-    if (known) return known;
-    const { github, log } = this.#options;
-    const reading = github(acting, (client) => workflowFile(client, repository)).then(
-      workflowIn,
-      (error: unknown): RepoWorkflow => {
-        this.#known.delete(key);
-        const why = error instanceof Error ? error.message : String(error);
-        log(`reading ${repository.toString()}'s overview workflow: ${why}`);
-        return { kind: 'unknown' };
-      },
-    );
-    this.#known.set(key, reading);
-    return reading;
-  }
+/** Which `repository` has now, read with `read`, which runs a request as the tab's account. */
+export function workflowOf(
+  repository: RepoRef,
+  read: (request: (client: GithubClient) => Promise<WorkflowFile>) => Promise<WorkflowFile>,
+): Promise<RepoWorkflow> {
+  const { key } = repository;
+  const under = reading.get(key);
+  if (under) return under;
+  const now = read((client) => workflowFile(client, repository))
+    .then(workflowIn)
+    .finally(() => reading.delete(key));
+  reading.set(key, now);
+  return now;
 }

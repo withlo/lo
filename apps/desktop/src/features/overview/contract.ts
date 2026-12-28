@@ -381,7 +381,7 @@ export type EditOutcome =
  *
  * - `none`: it has none;
  * - `installed`: the one the overview skill's installer writes, which runs the checker's `version`;
- * - `unknown`: Lo can't tell, as for one a team wrote for itself, or one it couldn't read.
+ * - `unknown`: Lo can't tell, as for one a team wrote for itself.
  */
 export type RepoWorkflow =
   { kind: 'none' } | { kind: 'installed'; version: string } | { kind: 'unknown' };
@@ -754,8 +754,8 @@ export const contract = defineContract('overview', {
     retryStore: { input: byId, reply: reply<void>() },
     /**
      * Which overview workflow the tab's repository has, for why terms that waited for a merged pull
-     * request didn't join the definitions. Read once for each repository until Lo quits, as the
-     * tab's account. Refused as `refused` without one.
+     * request didn't join the definitions. Read from GitHub each time, as the tab's account, and
+     * refused as `refused` without one.
      */
     workflow: { input: byId, reply: reply<RepoWorkflow>() },
     /**

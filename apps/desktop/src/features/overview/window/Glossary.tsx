@@ -112,7 +112,8 @@ export function useOverviewTerms(
   const off = useOffline(tab);
   const { terms, subject } = definitions ?? {};
   const open = subject?.state !== undefined && isOpen(subject.state);
-  const workflow = useWorkflow(tab, (definitions?.late ?? 0) > 0);
+  const checkedAt = terms?.kind === 'read' ? terms.checkedAt : null;
+  const workflow = useWorkflow(tab, (definitions?.late ?? 0) > 0, checkedAt);
   const wrong = workflow && workflowWords(workflow, CHECKER_VERSION);
   const note = useMemo(
     () =>
@@ -582,9 +583,14 @@ function StoreNote({ tab, why, waits }: { tab: string; why: StoreFailure; waits:
 /**
  * Which overview workflow tab `tab`'s repo has, once main says: asked only where some of the pull
  * request's terms didn't join the glossary, `late`, and the account can push, so it can merge what
- * would put it right.
+ * would put it right. Asked again each time the glossary is read, at `checkedAt`, as someone may have
+ * by then, and nothing's known where it can't be read.
  */
-function useWorkflow(tab: string, late: boolean): RepoWorkflow | undefined {
+function useWorkflow(
+  tab: string,
+  late: boolean,
+  checkedAt: number | null,
+): RepoWorkflow | undefined {
   const push = useTabState(storeStates, tab, (state) => state?.push === true);
   const [said, setSaid] = useState<{ tab: string; workflow: RepoWorkflow }>();
   const asks = late && push;
@@ -596,13 +602,14 @@ function useWorkflow(tab: string, late: boolean): RepoWorkflow | undefined {
       .then((workflow) => {
         if (live) setSaid({ tab, workflow });
       })
-      .catch((error: unknown) =>
-        console.error("Lo couldn't ask about the repo's overview workflow:", error),
-      );
+      .catch((error: unknown) => {
+        console.error("Lo couldn't read the repo's overview workflow:", error);
+        if (live) setSaid(undefined);
+      });
     return () => {
       live = false;
     };
-  }, [tab, asks]);
+  }, [tab, asks, checkedAt]);
   return asks && said?.tab === tab ? said.workflow : undefined;
 }
 
