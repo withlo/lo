@@ -13,7 +13,7 @@ import type { Sidebar, SidebarView, Timeline, TimelineView } from '../contract.t
 import { atOnce, CLAIM_FOR, type Claim, holding, stillToCome } from './holding.ts';
 import { main, revisions } from './main.ts';
 import { type Changes, changesOf, type News, newsOf, ownIn } from './news.ts';
-import { type Row, type RowsContext, rowsOf } from './rows.ts';
+import { keysIn, type Row, type RowsContext, rowsOf } from './rows.ts';
 import { loginOf } from './yours.ts';
 
 /** What main last sent of each view's timeline. */
@@ -130,10 +130,13 @@ function showIfStill(id: string): void {
 function noteNew(before: TimelineView | undefined, view: TimelineView): void {
   // What the first read brings, a page at a time, isn't new.
   if (before?.status !== 'ready' || !before.timeline || !view.timeline) return;
-  const had = new Set(rowsIn(before).map((row) => row.key));
+  const had = new Set(rowsIn(before).flatMap(keysIn));
   const rows = rowsIn(view);
   const own = ownIn(rows, loginOf(view.id));
-  const came = rows.flatMap(({ key }) => (had.has(key) || own.has(key) ? [] : [key]));
+  // One that joins others in a row makes that row new again.
+  const came = rows.flatMap((row) =>
+    own.has(row.key) || keysIn(row).every((key) => had.has(key)) ? [] : [row.key],
+  );
   if (came.length > 0) unseen.update(view.id, (keys) => new Set([...keys, ...came]));
 }
 

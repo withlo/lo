@@ -36,17 +36,13 @@ beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 });
 
-let release: (() => void) | undefined;
-afterEach(() => {
-  cleanUp();
-  release?.();
-  release = undefined;
-});
+afterEach(cleanUp);
 
-/** Holds a registry for the rows' controls, and returns what they run. */
+/** Holds a registry for the timeline's controls until the test ends, and returns what they run. */
 function holdCommands(): Ran[] {
   const ran: Ran[] = [];
-  release = holdRegistry(new Registry({ system: 'mac', commands: testCommands(ran, [terms]) }));
+  const registry = new Registry({ system: 'mac', commands: testCommands(ran, [terms]) });
+  onTestFinished(holdRegistry(registry));
   return ran;
 }
 
@@ -78,8 +74,11 @@ function button(within: Element, label: string): HTMLButtonElement {
 /** A timeline whose button for what's new says `says`. */
 function news(says: string | undefined, chip = true) {
   return (
-    <Timeline news={<TimelineNews command="overview.nextBlock" says={says} chip={chip} />}>
-      <TimelineEvent glyph="tag" when="now">
+    <Timeline
+      links={LINKS}
+      news={<TimelineNews command="overview.nextBlock" says={says} chip={chip} />}
+    >
+      <TimelineEvent glyph="tag" when="now" at={AT}>
         added
       </TimelineEvent>
     </Timeline>
@@ -769,8 +768,7 @@ describe('Timeline', () => {
   });
 
   it('says what’s new on a button that goes to it, heard once however its count changes', () => {
-    const ran: Ran[] = [];
-    onTestFinished(holdRegistry(new Registry({ system: 'mac', commands: testCommands(ran) })));
+    const ran = holdCommands();
 
     const host = render(news(undefined));
     // There from the start, so what comes in it is heard.
@@ -797,8 +795,7 @@ describe('Timeline', () => {
   });
 
   it('says what’s new beside the box at the end while the rows’ end is out of sight above it', () => {
-    const ran: Ran[] = [];
-    onTestFinished(holdRegistry(new Registry({ system: 'mac', commands: testCommands(ran) })));
+    const ran = holdCommands();
     const host = render(
       <Timeline
         links={LINKS}
@@ -812,7 +809,7 @@ describe('Timeline', () => {
           </TimelineEnd>
         }
       >
-        <TimelineEvent glyph="tag" when="now">
+        <TimelineEvent glyph="tag" when="now" at={AT}>
           added
         </TimelineEvent>
       </Timeline>,
@@ -829,7 +826,7 @@ describe('Timeline', () => {
   });
 
   it("only uses utilities that Lo's stylesheet has, and runs the rail marker to marker", async () => {
-    onTestFinished(holdRegistry(new Registry({ system: 'mac', commands: testCommands() })));
+    holdCommands();
     const said = { command: 'overview.nextBlock', says: '1 new comment' };
     const host = render(
       <Timeline

@@ -89,6 +89,7 @@ function comment(key: string, login = 'ravi-k', body = 'Looks right.'): Row {
     id: key,
     author: { login, type: 'User' },
     at: '2026-11-13T12:00:00Z',
+    edited: undefined,
     body,
     url: `https://github.com/rozed-dev/e2e/pull/94#${key}`,
     byAuthor: false,

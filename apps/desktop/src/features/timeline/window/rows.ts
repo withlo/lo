@@ -994,6 +994,11 @@ export function rowsOf(timeline: Timeline, repository: string, context: RowsCont
   return rows;
 }
 
+/** The keys `row` goes by: its own, and those of the others it stands for. */
+export function keysIn(row: Row): string[] {
+  return [row.key, ...('also' in row ? row.also : [])];
+}
+
 /**
  * The row of `rows` that stands for the item `key` names, by itself or with others: what was a row
  * of its own can be in one with others since, as older events are read.
