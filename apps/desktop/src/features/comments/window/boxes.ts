@@ -122,7 +122,9 @@ import {
   type DraftRow,
   type DraftsView,
   type JoinedView,
+  type Numbered,
   type Numbering,
+  onOldSide,
   refusedAtOnce,
   type SendOutcome,
   type Sending,
@@ -570,6 +572,11 @@ export class Box {
   retries = 0;
   /** Where it would rather be drawn. */
   home: Home = IN_DIFF;
+  /**
+   * What numbers its lines on the diff's old side: what it was drawn from as the reader chose them,
+   * or what main last said of its draft. The diff may start elsewhere since.
+   */
+  numbered: Numbered | undefined;
   /** Where its composer is drawn, while it has one. */
   drawnIn: 'diff' | 'block' | 'timeline' | undefined;
   /** The code block its composer is drawn in, while it's in one: of blocks drawn the same, its own. */
@@ -845,7 +852,7 @@ function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow |
   // What leaves a place its box moved from says nothing of its text.
   const settle = placeKey(place) === box.key ? box.asksSave() : undefined;
   const saved = main()
-    .draft({ id: view, as: login, place, text, home })
+    .draft({ id: view, as: login, place, text, home, on: numbersOf(place, box.numbered) })
     .then(
       () => {
         settle?.(true);
@@ -858,6 +865,11 @@ function save(box: Box, place: DraftPlaceRow, text: string, home: DraftHomeRow |
       },
     );
   if (settle) box.saved = saved;
+}
+
+/** What main is told numbers the lines of a comment at `place`: only those on the old side. */
+function numbersOf(place: DraftPlaceRow, numbered: Numbered | undefined): Numbered | undefined {
+  return onOldSide(place) ? numbered : undefined;
 }
 
 /** The boxes a switch of their view's account closed. */
@@ -895,7 +907,7 @@ let savingAgain: ReturnType<typeof setTimeout> | undefined;
 
 /** Keeps the text of `box`, closed with its tab, or as its view's account was switched, as `login`'s. */
 function keepUnsaved(box: Box, login: string): void {
-  const { view, home } = box;
+  const { view, home, numbered } = box;
   const { place, primary, text, where } = box.state;
   const pull = box.closedOn ?? pullNamed(view);
   // Nothing typed is left of it.
@@ -903,7 +915,7 @@ function keepUnsaved(box: Box, login: string): void {
   const own = unsaved.get(pullKey(pull)) ?? new Map<string, Unsaved>();
   unsaved.set(pullKey(pull), own);
   const key = `${login.toLowerCase()} ${placeKey(place)}`;
-  own.set(key, { view, login, place, home, primary, text, where });
+  own.set(key, { view, login, place, numbered, home, primary, text, where });
   // Switched back, or open again, already.
   for (const open of views.keys()) {
     if (!takeUnsaved(open)) continue;
@@ -945,8 +957,9 @@ function saveUnsaved(): void {
   for (const [pull, own] of unsaved) {
     for (const [key, each] of own) {
       const { view, login, place, text, home } = each;
+      const on = numbersOf(place, each.numbered);
       main()
-        .draft({ id: view, as: login, place, text, home: homeRow(home) })
+        .draft({ id: view, as: login, place, text, home: homeRow(home), on })
         .then(
           () => {
             if (own.get(key) === each) own.delete(key);
@@ -1027,6 +1040,16 @@ function numberingOf({ at, comparison, compareFrom, start }: DrawnDiff): Numberi
 function numberingOn(block: DrawnBlock, head: string): Numbering {
   const start = block.commit.toLowerCase() === head.toLowerCase() ? block.start : null;
   return { commit: head, comparison: null, compareFrom: block.from, start };
+}
+
+/** What numbers the lines at `place`, chosen in `diff` or on code block `block`, as it's drawn. */
+function numberingAt(
+  place: DraftPlaceRow,
+  diff: WritingDiff | undefined,
+  block: WritingBlock | undefined,
+): Numbering | undefined {
+  if (diff) return numberingOf(diff.drawn());
+  return block && place.kind === 'thread' ? numberingOn(block.block, place.commit) : undefined;
 }
 
 /**
@@ -1753,8 +1776,10 @@ export function takeDrafts(given: DraftsView): void {
   const first = !heard.has(view);
   heard.set(view, given.moves ?? 0);
   takeUnsaved(view);
-  const left = (given.moved ?? []).filter(({ from, to }) => takeMoved(view, from, to));
   const rows = new Map(given.drafts.map((row) => [placeKey(row.place), row]));
+  const left = (given.moved ?? []).filter(({ from, to }) =>
+    takeMoved(view, from, to, rows.get(placeKey(to))?.old),
+  );
   // A draft dropped here is gone, whatever main sent before it heard; once it says so, it's done.
   const dropping = dropped.get(view);
   for (const key of dropping ?? []) {
@@ -1835,16 +1860,22 @@ export function takeDrafts(given: DraftsView): void {
 
 /**
  * The box of view `view`'s draft at `from` goes with it to `to`, where main found its lines as the
- * diff numbers them now: an open one under them, as it is, or drawn again there once they are. One
- * the reader has begun there meanwhile, which main hadn't heard of, is another comment there. Says
- * whether main may make it a draft at `from` again meanwhile, from what was typed before the window
- * heard: that goes.
+ * diff numbers them now, as `numbered` says: an open one under them, as it is, or drawn again there
+ * once they are. One the reader has begun there meanwhile, which main hadn't heard of, is another
+ * comment there. Says whether main may make it a draft at `from` again meanwhile, from what was
+ * typed before the window heard: that goes.
  */
-function takeMoved(view: string, from: DraftPlaceRow, to: DraftPlaceRow): boolean {
+function takeMoved(
+  view: string,
+  from: DraftPlaceRow,
+  to: DraftPlaceRow,
+  numbered: Numbered | undefined,
+): boolean {
   const own = boxesOf(view);
   const [old, key] = [placeKey(from), placeKey(to)];
   // Its lines are known again, though they may have the numbers they had.
   const sure = own.get(old);
+  if (sure) sure.numbered = numbered;
   if (sure?.state.refusal?.kind === 'baseChanged') sure.set({ refusal: undefined });
   if (key === old) return false;
   // What's there from here on is this draft, whichever was dropped there before.
@@ -1893,6 +1924,8 @@ function takeMoved(view: string, from: DraftPlaceRow, to: DraftPlaceRow): boolea
  * draft's text too.
  */
 function takeRow(box: Box, row: DraftRow): void {
+  // What was typed or moved since is the window's to say.
+  if (!box.unsaved) box.numbered = row.old;
   box.sentMark = row.sent !== null;
   box.writtenAt = Math.max(box.writtenAt, row.savedAt);
   // When it went, by GitHub's clock, once main knows: a send here, or one before, as after a restart.
@@ -1954,10 +1987,13 @@ export function openAt(
   let box = own.get(key);
   if (!box) {
     box = new Box(view, place, how, draft);
+    box.numbered = numberingAt(place, diff, block);
     own.set(key, box);
     dropped.get(view)?.delete(key);
   } else {
     const blank = !box.composer && box.state.text.trim() === '';
+    // With nothing in it, it's on the line it was asked for on, as that's drawn now.
+    if (blank) box.numbered = numberingAt(place, diff, block);
     box.set({ primary: how, ...(blank ? { text: draft } : {}) });
   }
   // Opened here by the reader: it's kept nowhere else.
@@ -2430,6 +2466,8 @@ function drawnThere({ box, home }: BlockRelining, at: BlockSpan): string | undef
 /** Where a comment written on a code block's lines goes, as `c` on them places it. */
 interface BlockGoes {
   readonly place: DraftPlaceRow;
+  /** What numbers its lines. */
+  readonly numbered: Numbering;
   /** Its draft's home: the lines, and why the comment isn't on them where it isn't. */
   readonly home: DraftHomeRow;
 }
@@ -2452,7 +2490,8 @@ function blockGoes(
     goes.kind === 'pull'
       ? ON_PULL
       : placeOf(head, onHead.path, goes.kind === 'lines' ? goes.lines : undefined);
-  return { place, home: { ...home, at, why: whyOf(goes), head: head.toLowerCase() } };
+  const numbered = numberingOn(writing.block, head);
+  return { place, numbered, home: { ...home, at, why: whyOf(goes), head: head.toLowerCase() } };
 }
 
 /**
@@ -2679,7 +2718,7 @@ function headName(view: string): string | undefined {
  * its place, its head's words, and its draft, saved there before it leaves its old place, its home
  * the new lines. A screen reader hears the new words.
  */
-function landOnBlock(box: Box, { place, home }: BlockGoes): void {
+function landOnBlock(box: Box, { place, numbered, home }: BlockGoes): void {
   const { view, composer } = box;
   placings.delete(box);
   const was = box.state.place;
@@ -2698,6 +2737,7 @@ function landOnBlock(box: Box, { place, home }: BlockGoes): void {
     own.set(key, box);
   }
   box.home = { kind: 'block', block: home };
+  box.numbered = numbered;
   box.set({ place, where: whereOf(view, home, place) });
   // Its draft is saved at its new place, then leaves its old one, which main may still name until
   // it hears. Where its place stays, its text is saved even when there's none, so a draft it
@@ -2799,6 +2839,7 @@ function moveTo(relining: Relining, lines: Lines): void {
   own.delete(old);
   box.key = key;
   own.set(key, box);
+  box.numbered = numberingOf(drawn);
   box.set({ place });
   box.dropSave();
   if (before !== undefined) {
@@ -3066,7 +3107,15 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
     const sent: Promise<SendOutcome | ActOutcome> =
       place.kind === 'edit'
         ? main().edit({ id: view, as, place, text })
-        : main().send({ id: view, as, place, text, how, moves: heard.get(view) || undefined });
+        : main().send({
+            id: view,
+            as,
+            place,
+            text,
+            how,
+            moves: heard.get(view) || undefined,
+            on: numbersOf(place, box.numbered),
+          });
     handed();
     const outcome = await sent;
     answeredYet = true;
@@ -3685,7 +3734,7 @@ function drop(box: Box): void {
   const text = box.composer?.text ?? box.state.text;
   if (text.trim() !== '') {
     const { place, primary, where } = box.state;
-    remember({ view, place, home: box.home, primary, text, where });
+    remember({ view, place, numbered: box.numbered, home: box.home, primary, text, where });
   }
   endUploads(box);
   boxesOf(view).delete(key);
@@ -3702,6 +3751,8 @@ function drop(box: Box): void {
 export interface Discarded {
   readonly view: string;
   readonly place: DraftPlaceRow;
+  /** What numbers its lines on the diff's old side. */
+  readonly numbered: Numbered | undefined;
   readonly home: Home;
   readonly primary: Send;
   readonly text: string;
@@ -3764,12 +3815,13 @@ export function undiscard(): void {
  * Puts `draft` back in its place's box, open as its view next opens its boxes, and has it saved. One
  * there since keeps what was typed in it, with the draft's text after.
  */
-function putBack({ view, place, home, primary, text, where }: Discarded): Box {
+function putBack({ view, place, numbered, home, primary, text, where }: Discarded): Box {
   const own = boxesOf(view);
   const key = placeKey(place);
   let box = own.get(key);
   if (!box) {
     box = new Box(view, place, primary, text);
+    box.numbered = numbered;
     box.home = home;
     box.set({ where });
     own.set(key, box);

@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 
 import { openDatabase } from '../../../main/database.ts';
 import { migrate } from '../../../main/migrations.ts';
-import type { DraftPlaceRow, ThreadPlaceRow } from '../contract.ts';
+import type { DraftPlaceRow, OldSide, ThreadPlaceRow } from '../contract.ts';
 import { DraftStore, placeJson, SUMMARY } from './drafts.ts';
 
 // The feature's migrations, named by their paths in the app, as main finds them.
@@ -140,7 +140,7 @@ test('drafts on an older revision move to the newer one where their file is the 
   );
 });
 
-test('a draft keeps what its old side was numbered in as it was started, through a restart', () => {
+test('a draft keeps what its old side was last said to be numbered in, through a restart', () => {
   const db = database();
   const store = new DraftStore(db);
   const place: ThreadPlaceRow = {
@@ -153,9 +153,13 @@ test('a draft keeps what its old side was numbered in as it was started, through
     { at: 'c'.repeat(40), base: null },
     { at: 'd'.repeat(40), base: 'e'.repeat(40) },
   ];
-  store.save('rozed-bot', PULL, place, 'Why', null, then);
-  store.save('rozed-bot', PULL, place, 'Why?', null, now);
+  store.save('rozed-bot', PULL, place, 'Why', null, now);
+  store.save('rozed-bot', PULL, place, 'Why?', null, then);
   const kept = () => new DraftStore(db).get('rozed-bot', PULL, place)?.old;
+  expect(kept()).toEqual(then);
+  // One that can't say leaves it as it was.
+  store.save('rozed-bot', PULL, place, 'Why?', null, { at: null, base: null, unsure: true });
+  store.save('rozed-bot', PULL, place, 'Why?');
   expect(kept()).toEqual(then);
   store.renumber('rozed-bot', PULL, [{ from: place, to: place }], now, 't1');
   expect(kept()).toEqual(now);
@@ -166,6 +170,36 @@ test('a draft keeps what its old side was numbered in as it was started, through
   // One this version can't read is none.
   db.prepare('UPDATE comments_drafts SET old_side = ?').run('{"at":4}');
   expect(kept()).toBeNull();
+});
+
+test('a draft whose lines got other numbers is found by those it was written with', () => {
+  const store = new DraftStore(database());
+  const at = (number: number): ThreadPlaceRow => ({
+    kind: 'thread',
+    commit: R1,
+    path: 'a.ts',
+    lines: { start: null, end: { side: 'LEFT', number } },
+  });
+  const from = (digit: string): OldSide => ({ at: digit.repeat(40), base: null });
+  const [one, two, three] = [from('c'), from('d'), from('e')];
+  const goes = (was: number, to: number, now = two) =>
+    store.renumber('rozed-bot', PULL, [{ from: at(was), to: at(to) }], now, 't1');
+  const where = (line: number, old = one) => store.whereNow('rozed-bot', PULL, at(line), old);
+  store.save('rozed-bot', PULL, at(4), 'Why?', null, one);
+  expect(where(4)).toEqual(at(4));
+  goes(4, 6);
+  expect(where(4)).toEqual(at(6));
+  // Line 4 as it's numbered now is another line, with no draft yet.
+  expect(where(4, two)).toEqual(at(4));
+  // Followed however often it went, and back again.
+  goes(6, 9, three);
+  expect(where(4)).toEqual(at(9));
+  expect(where(6, two)).toEqual(at(9));
+  goes(9, 4, one);
+  expect(where(6, two)).toEqual(at(4));
+  expect(where(4)).toEqual(at(4));
+  store.take('rozed-bot', PULL, at(4));
+  expect(where(6, two)).toEqual(at(6));
 });
 
 test('comments at one place, each written while the last was sent, are drafts of their own', () => {

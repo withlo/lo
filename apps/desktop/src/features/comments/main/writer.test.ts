@@ -24,13 +24,15 @@ import {
   type DraftRow,
   type DraftsView,
   type JoinedView,
+  type Numbering,
+  type OldSide,
   refusedAtOnce,
   type SendOutcome,
   type ThreadPlaceRow,
 } from '../contract.ts';
 import { holdsPullComment } from './conversation.ts';
 import { DraftStore } from './drafts.ts';
-import type { OldSide } from './landing.ts';
+
 import { threadRows as threadRowsOf } from './threads.ts';
 import { holdsComment, Writer, type WriterOptions, type WriterPoller } from './writer.ts';
 
@@ -358,6 +360,7 @@ function writer(
       typeof landing === 'function'
         ? {
             oldSide: () => undefined,
+            asWritten: () => ({ at: null, base: null }),
             same: (id, place, _old, to) => landing(id, place, to.head),
             renumbered: () => Promise.resolve(undefined),
           }
@@ -379,12 +382,18 @@ function writer(
 /**
  * A writer whose view draws its diff from `drawn.from`, where GitHub has the pull request on
  * `fake.shown.base`: the old side's lines are the same only while they're one. From one to the
- * other, a line is `drawn.down` lines further down, or gone where that's nothing.
+ * other, a line is `drawn.down` lines further down, or gone where that's nothing. A comment written
+ * with nothing said of its numbers is on the lines as they're drawn.
  */
 function based(fake: ReturnType<typeof poller>, database = fresh(), oldSide?: () => OldSide) {
   const drawn: { from: string; down: number | undefined } = { from: STARTS[0], down: 2 };
+  const now = oldSide ?? (() => ({ at: drawn.from, base: null }));
   const landing: WriterOptions['landing'] = {
-    oldSide: oldSide ?? (() => ({ at: drawn.from, base: null })),
+    oldSide: now,
+    asWritten(_id, _commit, on) {
+      if (!on) return now();
+      return 'at' in on ? on : { at: on.start, base: null };
+    },
     same: (_id, _place, old, to) => Promise.resolve(old?.at ? old.at === to.base : undefined),
     renumbered(_id, place, old, now) {
       const { lines } = place;
@@ -919,9 +928,10 @@ describe('sending', () => {
       const fake = poller([]);
       const { made, last } = based(fake, database);
       await made.headShown('t1');
-      expect(await made.send('t1', removed, 'Why?', 'review')).toEqual(refused);
+      expect(last()).toMatchObject([{ place: removed, text: 'Why?', old: unsure }]);
+      expect(await made.send('t1', removed, 'Why?', 'review', 0, unsure)).toEqual(refused);
       expect(fake.sent).toEqual([]);
-      expect(last()).toMatchObject([{ place: removed, text: 'Why?' }]);
+      expect(last()).toMatchObject([{ place: removed, text: 'Why?', old: unsure }]);
     });
 
     test('nor once it changed while Lo was closed, nor ever where its line is gone', async () => {
@@ -932,15 +942,78 @@ describe('sending', () => {
       const { drawn, made, last } = based(fake, database);
       Object.assign(drawn, { from: STARTS[1], down: undefined });
       const gone = { kind: 'refused', refusal: { kind: 'baseChanged', gone: true } };
-      expect(await made.send('t1', removed, 'Why?', 'review')).toEqual(gone);
+      const { old } = made.draftsOf('t1').drafts[0]!;
+      expect(await made.send('t1', removed, 'Why?', 'review', 0, old)).toEqual(gone);
       await made.headShown('t1');
-      expect(await made.send('t1', removed, 'Why?', 'review')).toEqual(gone);
+      expect(await made.send('t1', removed, 'Why?', 'review', 0, old)).toEqual(gone);
       expect(last()).toMatchObject([{ place: removed, text: 'Why?' }]);
       // Back two lines further down by when it's looked for again, it goes from there.
       const again = based(fake, database);
       again.drawn.from = STARTS[1];
       await again.made.headShown('t1');
       expect(await again.made.send('t1', at(7), 'Why?', 'review')).toMatchObject({ kind: 'sent' });
+    });
+
+    describe('chosen before the diff came to start elsewhere, and saved after', () => {
+      /** What the window drew {@link removed} from as it was chosen. */
+      const on: Numbering = {
+        commit: HEAD,
+        comparison: null,
+        compareFrom: null,
+        start: STARTS[0],
+      };
+
+      test('it’s kept as it was numbered then, and goes to its line with all that’s typed', async () => {
+        const fake = poller([{ review: 'PRR_1', comment: 'C_1' }]);
+        const { drawn, made, last, published } = based(fake);
+        drawn.from = fake.shown.base = STARTS[1];
+        await made.headShown('t1');
+        made.save('t1', 'rozed-bot', removed, 'Why', null, on);
+        expect(last()).toMatchObject([{ place: removed, old: { at: STARTS[0] } }]);
+        await vi.waitFor(() => expect(last()).toMatchObject([{ place: at(7), text: 'Why' }]));
+        expect(published.at(-1)).toMatchObject({
+          drafts: [{ old: { at: STARTS[1] } }],
+          moved: [{ from: at(5), to: at(7) }],
+        });
+        // Typed before the window heard: it's the same draft, wherever it is by now.
+        made.save('t1', 'rozed-bot', removed, 'Why?', null, on);
+        expect(last()).toMatchObject([{ place: at(7), text: 'Why?', old: { at: STARTS[1] } }]);
+        // Line 5 as the diff has it now is another line, and another comment's.
+        const now = { ...on, start: STARTS[1] };
+        made.save('t1', 'rozed-bot', removed, 'And this?', null, now);
+        expect(last().map(({ place, text }) => [place, text])).toEqual([
+          [at(5), 'And this?'],
+          [at(7), 'Why?'],
+        ]);
+        const sent = await made.send('t1', at(7), 'Why?', 'review', 1, now);
+        expect(sent).toMatchObject({ kind: 'sent' });
+        expect(fake.sent).toMatchObject([{ variables: { threads: [{ line: 7, side: 'LEFT' }] } }]);
+      });
+
+      test('sent so before it was ever saved, it goes nowhere with its text kept, and then from its line', async () => {
+        const fake = poller([{ review: 'PRR_1', comment: 'C_1' }]);
+        const { drawn, made, last } = based(fake);
+        drawn.from = fake.shown.base = STARTS[1];
+        await made.headShown('t1');
+        expect(await made.send('t1', removed, 'Why?', 'review', 0, on)).toEqual(refused);
+        expect(fake.sent).toEqual([]);
+        await vi.waitFor(() =>
+          expect(last()).toMatchObject([{ place: at(7), text: 'Why?', sending: null }]),
+        );
+        const { old } = last()[0]!;
+        expect(await made.send('t1', at(7), 'Why?', 'review', 1, old)).toMatchObject({
+          kind: 'sent',
+        });
+      });
+
+      test('it goes from there while GitHub still has it there', async () => {
+        const fake = poller([{ review: 'PRR_1', comment: 'C_1' }]);
+        const { drawn, made } = based(fake);
+        drawn.from = STARTS[1];
+        const sent = await made.send('t1', removed, 'Why?', 'review', 0, on);
+        expect(sent).toMatchObject({ kind: 'sent' });
+        expect(fake.sent).toMatchObject([{ variables: { threads: [{ line: 5, side: 'LEFT' }] } }]);
+      });
     });
 
     test('one an earlier Lo kept is on the lines it’s shown on, and goes at the first press', async () => {

@@ -127,17 +127,23 @@ export default defineFeature(contract, {
     reread({ id }) {
       reads?.reread(id);
     },
-    draft({ id, as, place, text, home }) {
-      started(writer).save(id, as, place, text, home);
+    draft({ id, as, place, text, home, on }) {
+      started(writer).save(id, as, place, text, home, on);
     },
     discard({ id, as, place }) {
       started(writer).discard(id, as, place);
     },
     openAgain: ({ id, as }, { use }) => openAgain(use(tabs), started(writer).wrote(id, as)),
     commentable: ({ id, on, path, previous }) => started(commentable).read(id, on, path, previous),
-    send: ({ id, as, place, text, how, moves }, { use }) =>
-      started(writer).keeping(id, as, place, text, () =>
-        use(tabs).sending(id, as, () => started(writer).send(id, place, text, how, moves)),
+    send: ({ id, as, place, text, how, moves, on }, { use }) =>
+      started(writer).keeping(
+        id,
+        as,
+        place,
+        text,
+        () =>
+          use(tabs).sending(id, as, () => started(writer).send(id, place, text, how, moves, on)),
+        on,
       ),
     check({ id, place }) {
       started(writer).check(id, place);
@@ -179,7 +185,7 @@ export default defineFeature(contract, {
     const landing = new Landing({
       view: (id) => service.pull(id),
       clone: (id) => service.clone(id),
-      comparing: (id) => comparing(id)?.new,
+      comparing,
     });
     const writing = new Writer({
       poller: (login) => use(github).poller(login),
@@ -238,7 +244,7 @@ export default defineFeature(contract, {
       }),
       service.onTabs(() => {
         commentable?.forgetClosed();
-        landing.forgetClosed();
+        landing.closed();
       }),
       use(github).onEvent((event) => {
         if (event.kind === 'removed') writing.forget(event.login);

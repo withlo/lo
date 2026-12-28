@@ -1306,6 +1306,30 @@ describe('drafts', () => {
     }
   });
 
+  test('on a removed line, it says what numbered that as it was chosen, then as main found it since', async () => {
+    const { drawn, shown } = fakeDiff();
+    await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'old', line: 5 } }, 'review');
+    const box = boxIn(drawn[0]!);
+    // The diff comes to start elsewhere before anything of it is saved.
+    shown.start = LAYER;
+    drawn[0]!.composer.replace(0, 0, 'Why?');
+    box.saveNow();
+    expect(asked('comments.draft').at(-1)).toMatchObject({ place: onOldLine(5), on: NUMBERED });
+    drawn[0]!.composer.move = () => true;
+    const old = { at: LAYER, base: null };
+    takeDrafts({
+      id: VIEW,
+      login: 'rozed-bot',
+      drafts: [row(onOldLine(7), 'Why?', { old })],
+      moved: [{ from: onOldLine(5), to: onOldLine(7) }],
+      moves: 1,
+    });
+    answers['comments.send'] = () => new Promise<SendOutcome>(() => {});
+    void send(box, 'review');
+    await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(1));
+    expect(asked('comments.send')[0]).toMatchObject({ place: onOldLine(7), moves: 1, on: old });
+  });
+
   describe('whose lines main found elsewhere in the diff', () => {
     const moved = [{ from: onOldLine(5), to: onOldLine(7) }];
     const says = (text: string) =>
@@ -1913,7 +1937,11 @@ describe('a box on a code block', () => {
       const box = boxIn(drawn[0]!);
       await relined();
       expect(box.state.place).toEqual(place);
-      shut(drawn[0]!, false);
+      drawn[0]!.composer.replace(0, 0, 'Why?');
+      box.saveNow();
+      const on = start === START ? NUMBERED : undefined;
+      expect(asked('comments.draft').at(-1)).toMatchObject({ place, on });
+      shut(drawn[0]!, true);
     }
   });
 

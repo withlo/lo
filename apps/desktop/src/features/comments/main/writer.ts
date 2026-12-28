@@ -74,6 +74,8 @@ import type {
   DraftsView,
   EditPlaceRow,
   JoinedView,
+  Numbered,
+  OldSide,
   SendOutcome,
   SendRefusal,
   Sending,
@@ -91,7 +93,7 @@ import {
   readPullComment,
 } from './conversation.ts';
 import { type DraftMove, type DraftStore, type Kept, placeJson, rowPlace } from './drafts.ts';
-import { type Destination, type Landing, type OldSide, onOldSide } from './landing.ts';
+import { type Destination, type Landing, sameOldSide } from './landing.ts';
 import { threadRows } from './threads.ts';
 
 /** What the writer uses of an account's poller. */
@@ -128,7 +130,7 @@ export interface WriterOptions {
    */
   readonly publishJoined?: (view: JoinedView) => void;
   /** Whether a new thread goes on the lines it was written on, as {@link Landing} tells. */
-  readonly landing?: Pick<Landing, 'oldSide' | 'same' | 'renumbered'>;
+  readonly landing?: Pick<Landing, 'oldSide' | 'asWritten' | 'same' | 'renumbered'>;
   readonly log: (line: string) => void;
   readonly now?: () => number;
   /** How long after sending a comment whose answer was lost Lo waits before it looks for it. */
@@ -456,7 +458,9 @@ export class Writer {
   /**
    * Keeps `text` as the draft at `place` on view `id` of the account that wrote it, `as`, as typed:
    * blank removes it. `home`, when it's given, is the overview's code block its box was written on,
-   * or none. Refused where another view has written it since this one closed: what's there is newer.
+   * or none. `on` is what the window says numbers its lines, on the diff's old side: where the view
+   * starts elsewhere by now, it goes to its lines there. Refused where another view has written it
+   * since this one closed: what's there is newer.
    */
   save(
     id: string,
@@ -464,27 +468,54 @@ export class Writer {
     place: DraftPlaceRow,
     text: string,
     home?: DraftHomeRow | null,
+    on?: Numbered,
   ): void {
-    const { login, pull } = this.#writes(id, as, place);
-    const key = this.#key({ login, pull }, place);
+    const { login, pull } = this.wrote(id, as);
+    const { drafts } = this.#options;
+    const old = this.#asWritten(id, place, on);
+    // Its lines may have got other numbers since, which the window has yet to hear: it goes on there.
+    const at = text.trim() === '' ? place : drafts.whereNow(login, pull, place, old);
+    this.#writes(id, as, at);
+    const key = this.#key({ login, pull }, at);
     // What's typed after it didn't post says nothing more of it. Whether one Lo can't tell of
     // posted still stands.
     if (this.#sending.get(key) === 'notPosted') this.#sending.delete(key);
-    const old = this.#oldSide(id, place);
-    if (this.#options.drafts.save(login, pull, place, text, home, old)) {
-      this.#changed({ login, pull });
-    }
-  }
-
-  /** What the lines of a comment at `place` on the old side are numbered in, as view `id` shows it. */
-  #oldSide(id: string, place: DraftPlaceRow): OldSide | null {
-    if (place.kind !== 'thread' || !onOldSide(place)) return null;
-    return this.#options.landing?.oldSide(id, place.commit) ?? null;
+    const kept = at === place ? old : (drafts.get(login, pull, at)?.old ?? null);
+    if (drafts.save(login, pull, at, text, home, kept)) this.#changed({ login, pull });
+    this.#toItsLines(id, at, kept);
   }
 
   /**
-   * Runs `send`, of the text at `place` on view `id` written as `as`, and keeps it as `as`'s draft
-   * where it's refused before it began, as once the view acts as another account.
+   * What the lines of a comment at `place` on the old side are numbered in, as view `id` drew them
+   * when they were chosen, by what the window says, `on`.
+   */
+  #asWritten(id: string, place: DraftPlaceRow, on: Numbered | undefined): OldSide | null {
+    if (!onOldSide(place)) return null;
+    return this.#options.landing?.asWritten(id, place.commit, on) ?? null;
+  }
+
+  /**
+   * Has the draft at `place` in view `id`, its old side numbered in `old`, go to its lines as the
+   * view numbers them now, where that's otherwise: it was written as the diff started elsewhere.
+   */
+  #toItsLines(id: string, place: DraftPlaceRow, old: OldSide | null): void {
+    if (!onOldSide(place) || !old || old.unsure) return;
+    const now = this.#options.landing?.oldSide(id, place.commit);
+    if (now && !sameOldSide(now, old)) this.#look(id);
+  }
+
+  /** Looks again where view `id`'s drafts go. */
+  #look(id: string): void {
+    this.#shown.delete(id);
+    this.headShown(id).catch((error: unknown) => {
+      this.#options.log(`looking where a draft goes: ${describe(error)}`);
+    });
+  }
+
+  /**
+   * Runs `send`, of the text at `place` on view `id` written as `as`, its lines on the old side
+   * numbered as `on` says, and keeps it as `as`'s draft where it's refused before it began, as once
+   * the view acts as another account.
    */
   async keeping<T>(
     id: string,
@@ -492,11 +523,14 @@ export class Writer {
     place: DraftPlaceRow,
     text: string,
     send: () => Promise<T>,
+    on?: Numbered,
   ): Promise<T> {
     try {
       return await send();
     } catch (error) {
-      if (error instanceof IpcError && error.code === 'account') this.save(id, as, place, text);
+      if (error instanceof IpcError && error.code === 'account') {
+        this.save(id, as, place, text, undefined, on);
+      }
       throw error;
     }
   }
@@ -517,7 +551,8 @@ export class Writer {
    * once the last write to its pull request has its answer. The text is kept as the draft until
    * GitHub takes it. `heard` is how many of the drafts' moves the window had heard of as it was
    * pressed: one whose draft has gone from `place` since goes nowhere, as `place` names other lines
-   * now.
+   * now. `on` is what the window says numbers its lines, on the diff's old side: it goes only where
+   * GitHub has the same ones.
    */
   send(
     id: string,
@@ -525,6 +560,7 @@ export class Writer {
     text: string,
     how: 'review' | 'now',
     heard = 0,
+    on?: Numbered,
   ): Promise<SendOutcome> {
     const info = this.#options.view(id);
     if (!info) throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
@@ -548,11 +584,12 @@ export class Writer {
     // From here the drafts say it's on its way, then that it isn't, before any answer: the
     // window holds what comes after the answer. The refusals above come first (`refusedAtOnce`).
     this.#options.drafts.writes(target.login, target.pull, place, id);
-    const old = this.#oldSide(id, place);
+    const old = this.#asWritten(id, place, on);
     this.#options.drafts.save(target.login, target.pull, place, text, undefined, old);
     const pull = target.pull.key;
     this.#sending.set(key, this.#lastWrite.has(pull) ? 'waiting' : 'sending');
     this.#changed(target);
+    this.#toItsLines(id, place, old);
     // Its tab may close before its turn comes, and the poller lets go of the pull request then.
     const known = this.#detailsOf(target).catch((): undefined => undefined);
     return this.#inTurn(pull, () =>
@@ -1760,10 +1797,7 @@ export class Writer {
       const at = this.#targetOf(id);
       if (at && !(sameLogin(at.login, login) && at.pull.equals(pull))) continue;
       this.#passed.delete(id);
-      this.#shown.delete(id);
-      this.headShown(id).catch((error: unknown) => {
-        this.#options.log(`looking where a draft goes: ${describe(error)}`);
-      });
+      this.#look(id);
     }
   }
 
@@ -1825,6 +1859,7 @@ export class Writer {
           : Math.max(0, Math.round(kept.sentAt + ahead)),
       base: kept.base,
       home: kept.home,
+      ...(kept.old ? { old: kept.old } : {}),
     };
   }
 

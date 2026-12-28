@@ -10,7 +10,6 @@
 
 import { PullRef } from '@lo/github';
 import { Drafts, type DraftPlace, type ThreadDraftPlace } from '@lo/review';
-import { z } from 'zod';
 
 import type { Database } from '../../../main/database.ts';
 import {
@@ -18,9 +17,12 @@ import {
   draftPlace,
   type DraftHomeRow,
   type DraftPlaceRow,
+  oldSide,
+  type OldSide,
+  onOldSide,
   type ThreadPlaceRow,
 } from '../contract.ts';
-import { type OldSide, onOldSide } from './landing.ts';
+import { sameOldSide } from './landing.ts';
 
 /** The submit dialog's summary: one a pull request, for each account. */
 export interface SummaryPlace {
@@ -116,12 +118,6 @@ function readHome(json: unknown): DraftHomeRow | null {
   }
 }
 
-const oldSide = z.strictObject({
-  at: z.string().nullable(),
-  base: z.string().nullable(),
-  unsure: z.literal(true).optional(),
-});
-
 /** What a draft's old side was numbered in, as the database keeps it, or none it can read. */
 function readOldSide(json: unknown): OldSide | null {
   if (typeof json !== 'string') return null;
@@ -205,6 +201,14 @@ export class DraftStore {
   /** Which of the {@link moves} last took a draft from each place, as {@link #writers} has them. */
   readonly #left = new Map<string, number>();
   #moves = 0;
+  /**
+   * Where the draft at each place, as {@link #writers} has them, last went as its lines got other
+   * numbers, with what numbered them there and what does now.
+   */
+  readonly #renumbered = new Map<
+    string,
+    { readonly was: OldSide | null; readonly to: ThreadPlaceRow; readonly now: OldSide }
+  >();
 
   /** The drafts in `database`, each marked restored. */
   constructor(database: Database, now: () => number = Date.now) {
@@ -287,6 +291,27 @@ export class DraftStore {
     return (this.#left.get(`${keyOf(account, pull)}|${placeJson(place)}`) ?? 0) > heard;
   }
 
+  /**
+   * Where the draft written at `place`, its old side numbered in `old`, is by now: elsewhere where
+   * its lines have got other numbers since, which its window may have yet to hear.
+   */
+  whereNow(
+    account: string,
+    pull: PullRef,
+    place: DraftPlaceRow,
+    old: OldSide | null,
+  ): DraftPlaceRow {
+    const here = this.get(account, pull, place);
+    if (here && sameOldSide(here.old, old)) return place;
+    let [at, numbered] = [place, old];
+    for (;;) {
+      const went = this.#renumbered.get(`${keyOf(account, pull)}|${placeJson(at)}`);
+      if (!went || !sameOldSide(went.was, numbered)) break;
+      [at, numbered] = [went.to, went.now];
+    }
+    return this.get(account, pull, at) ? at : place;
+  }
+
   /** View `view` moves `kept`, whose old side is numbered in `old` there, to `to`. */
   #move(
     account: string,
@@ -324,8 +349,8 @@ export class DraftStore {
    * its answer lost, which keeps it until that's settled, or it's an edit's, which keeps the text it
    * started from until it's sent or discarded. `home`, when it's given, is the code block its box
    * was written on, or none; otherwise it keeps the one it has. `old` is what the old side's lines
-   * are numbered in where it's written, for a comment there: a draft keeps what it started with.
-   * Says whether anything changed.
+   * are numbered in where it's written, for a comment there: a draft keeps what it had where that
+   * says nothing. Says whether anything changed.
    */
   save(
     account: string,
@@ -340,7 +365,9 @@ export class DraftStore {
     if (text.trim() === '' && was?.sent == null && was?.base == null)
       return this.take(account, pull, place) !== undefined;
     const kept = home === undefined ? (was?.home ?? null) : home;
-    if (was?.text === text && JSON.stringify(was.home) === JSON.stringify(kept)) return false;
+    const numbered = was && (old === null || old.unsure) ? was.old : old;
+    const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    if (was?.text === text && same(was.home, kept) && same(was.old, numbered)) return false;
     this.#put(account, pull, json, {
       place,
       text,
@@ -350,7 +377,7 @@ export class DraftStore {
       sentAt: was?.sentAt ?? null,
       base: was?.base ?? null,
       home: kept,
-      old: was ? was.old : old,
+      old: numbered,
     });
     return true;
   }
@@ -383,6 +410,9 @@ export class DraftStore {
       taken.add(placeJson(to));
       this.#move(account, pull, kept, to, old, view);
       moved.push({ from, to });
+      const key = keyOf(account, pull);
+      this.#renumbered.delete(`${key}|${placeJson(to)}`);
+      this.#renumbered.set(`${key}|${placeJson(from)}`, { was: kept.old, to, now: old });
     }
     return moved;
   }
