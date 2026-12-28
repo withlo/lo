@@ -9,7 +9,8 @@
     "./display": "./src/display.ts",
     "./git": "./src/git/index.ts",
     "./github": "./src/github/index.ts",
-    "./lsp": "./lsp/index.ts"
+    "./lsp": "./lsp/index.ts",
+    "./turns": "./src/turns.ts"
   },
   "scripts": {
     "codegen": "node scripts/derive-answers.ts",
