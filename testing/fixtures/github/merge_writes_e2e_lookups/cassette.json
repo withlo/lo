@@ -11,6 +11,11 @@
     "GET https://api.github.com/repos/rozed-dev/e2e/pulls/29": "2026-12-27T23:20:11Z",
     "GET https://api.github.com/repos/rozed-dev/e2e/pulls/40": "2026-12-27T23:20:13Z",
     "GET https://api.github.com/repos/rozed-dev/e2e/pulls/41": "2026-12-27T23:20:14Z",
-    "GET https://api.github.com/repos/rozed-dev/e2e/pulls/44": "2026-12-27T23:20:15Z"
+    "GET https://api.github.com/repos/rozed-dev/e2e/pulls/44": "2026-12-27T23:20:15Z",
+    "GET https://api.github.com/repos/rozed-dev/e2e/pulls?head=rozed-dev%3Ae9b%2Fbase&state=open&per_page=100": "2026-12-28T06:32:45Z",
+    "GET https://api.github.com/repos/rozed-dev/e2e/pulls?head=rozed-dev%3Ae4%2Fgated&state=open&per_page=100": "2026-12-28T06:32:46Z",
+    "GET https://api.github.com/repos/rozed-dev/e2e/pulls?head=rozed-dev%3Ae4%2Fqueued&state=open&per_page=100": "2026-12-28T06:32:47Z",
+    "GET https://api.github.com/repos/rozed-dev/e2e/branches/e4/gated": "2026-12-28T06:32:50Z",
+    "GET https://api.github.com/repos/rozed-dev/e2e/branches/e4/queued": "2026-12-28T06:32:51Z"
   }
 }

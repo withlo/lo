@@ -8,7 +8,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { cassette, fixturesDir, queryHash } from '@lo/testing';
+import { cassette, fixturesDir, queryHash, WHOLE_LIST } from '@lo/testing';
 import {
   buildSchema,
   Kind,
@@ -162,10 +162,13 @@ test('every query a cassette recorded is one of the query files', () => {
   let recorded = 0;
   for (const name of readdirSync(fixturesDir)) {
     for (const { file, interaction } of cassette(name).interactions) {
-      const hash = interaction.request.query_sha256;
-      if (hash === undefined) continue;
+      const { request } = interaction;
+      const hash = request.query_sha256;
+      // Lo no longer asks for a repository's whole list: what it asks is answered out of those
+      // recorded.
+      if (hash === undefined || request.operation === WHOLE_LIST) continue;
       recorded += 1;
-      if (!hashes.has(hash)) stale.push(`${name}/${file}: ${interaction.request.operation ?? ''}`);
+      if (!hashes.has(hash)) stale.push(`${name}/${file}: ${request.operation ?? ''}`);
     }
   }
   expect(recorded).toBeGreaterThan(100);
