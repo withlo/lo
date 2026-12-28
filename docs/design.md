@@ -1196,21 +1196,22 @@ trust.
   the next frame, from what Lo has already, and the revision it names stays on screen: a newer one
   GitHub answers with meanwhile is offered as any push is.
 - **After the press.** The dialog closes at once, and the header says your verdict in Approve…'s
-  place, "You approved r5", with a ring once GitHub takes more than a moment. From then its comments
-  are posted, your pending review is counted no more, and the review is in the timeline, with the
-  same ring where its time goes. If it didn't go, they're pending again, and the timeline is as it
-  was. The review goes at the revision that was on screen, though you load another, leave the tab or
-  close it, and with a newer one on screen by then, the header says so too: "You approved r5. r6 is
-  new". A press made before Lo has read your pending review, or the summary it keeps, goes as well.
-  If there turns out to be nothing to send, or a summary you hadn't seen, the dialog comes back and
-  says so. Submitting your pending review publishes every comment in it, so right before, Lo reads
-  which it holds: with one the dialog hadn't listed, as one you wrote on github.com, nothing goes,
-  and the dialog comes back with your summary, to list that one too. Ones you wrote in Lo since go.
-  A pull request's tabs share one summary. If it fails, the header says so and opens the dialog
-  again, your summary in it, with why, until GitHub shows that verdict as yours, as when you give it
-  on github.com. Away from that header, or once its tab closes or its repo's account is switched
-  with GitHub's answer lost, a toast says how it went. Refused once Lo's window has closed, it's
-  said in the header when you open the window again.
+  place, "You approved r5", with a ring once GitHub takes more than a moment. The review goes at the
+  revision that was on screen, though you load another, leave the tab or close it, and with a newer
+  one on screen by then, the header says so too: "You approved r5. r6 is new". A press made before
+  Lo has read your pending review, or the summary it keeps, goes as well. If there turns out to be
+  nothing to send, or a summary you hadn't seen, the dialog comes back and says so. Submitting your
+  pending review publishes every comment in it, so right before, Lo reads which it holds: with one
+  the dialog hadn't listed, as one you wrote on github.com, nothing goes, and the dialog comes back
+  with your summary, to list that one too. Ones you wrote in Lo since go. A pull request's tabs
+  share one summary. If it fails, the header says so and opens the dialog again, your summary in it,
+  with why, until GitHub shows that verdict as yours, as when you give it on github.com. Away from
+  that header, or once its tab closes or its repo's account is switched with GitHub's answer lost, a
+  toast says how it went. Refused once Lo's window has closed, it's said in the header when you open
+  the window again.
+- **Shown everywhere.** From the press the review's comments are posted, nothing counts them as
+  pending, and the review is in the timeline, with a ring where its time goes while GitHub takes
+  more than a moment. If it didn't go, they're pending again, and it's gone from the timeline.
 - **Quitting.** What you pressed goes: the window closes at once, Lo stops polling, and it waits up
   to 5 seconds for the comments, reviews and merges under way. A review that still didn't go is said
   in its pull request's header when Lo next starts, "Couldn't approve r5", with your summary in the

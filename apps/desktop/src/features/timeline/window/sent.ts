@@ -90,9 +90,10 @@ function copyOf(timeline: Timeline, sent: SentReview, login: string): string | u
   const { id, pending, event, on, text, wentAt } = sent;
   const by = login.toLowerCase();
   const found = timeline.items.find(({ item }) => {
-    if (item.kind !== 'review' || item.review.submittedAt === undefined) return false;
+    if (item.kind !== 'review') return false;
     const { review } = item;
-    if (review.state === 'PENDING') return false;
+    const { submittedAt } = review;
+    if (submittedAt === undefined || review.state === 'PENDING') return false;
     if (id !== undefined) return review.id === id;
     if (review.id === pending) return true;
     return (
@@ -100,7 +101,7 @@ function copyOf(timeline: Timeline, sent: SentReview, login: string): string | u
       review.state === VERDICTS[event].state &&
       review.commit?.toLowerCase() === on &&
       plain(review.body) === plain(text) &&
-      Date.parse(review.submittedAt) >= wentAt - CLOCK_SLACK
+      Date.parse(submittedAt) >= wentAt - CLOCK_SLACK
     );
   });
   return found?.item.kind === 'review' ? found.item.review.id : undefined;
