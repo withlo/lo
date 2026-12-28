@@ -48,6 +48,7 @@ import { Slot } from '../../../window/slots.tsx';
 import { FindIn } from '../../find/window/shared.ts';
 import {
   comparedIn,
+  failsRevision,
   onShowNow,
   revisionLabel,
   showsNow,
@@ -196,13 +197,15 @@ function waitsFor(
 
 /**
  * Whether the reader asked for something in tab `tab` that the diff on screen, as `loader` kept it,
- * doesn't have: a thread, or a place in another comparison, which the next is to show.
+ * doesn't have: a thread, or a place in another comparison, which the next is to show. A place the
+ * code beside a reading view only follows to isn't asked for.
  */
 function askedOfNext(tab: string, loader: Loader): boolean {
   const wanted = wantedIn(tab);
   if (wanted?.kind === 'thread') return threader()?.has?.(tab, wanted.thread) !== true;
+  if (!wanted || wanted.follows) return false;
   const { held } = loader.snapshot();
-  return held !== undefined && wanted?.left === drawnName(held.at, held.comparison);
+  return held !== undefined && wanted.left === drawnName(held.at, held.comparison);
 }
 
 /** A diff with no files. */
@@ -424,6 +427,13 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const files = useMemo(
     () => (ready && !ready.partial ? ready.entries.map(({ versions }) => versions) : undefined),
     [ready],
+  );
+  // What can't be drawn is said in the diff's place, and to whoever asked for its revision.
+  const failed = said?.kind === 'failed' && !showsBox && shown ? said.text : undefined;
+  const failedAt = snapshot.state?.at;
+  useLayoutEffect(
+    () => (failed !== undefined && failedAt ? failsRevision(tab.id, failedAt, failed) : undefined),
+    [tab.id, failed, failedAt],
   );
   useLayoutEffect(() => {
     if (showsBox) return;

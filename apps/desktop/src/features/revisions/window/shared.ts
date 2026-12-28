@@ -22,7 +22,17 @@ import { compareFailed } from './failed.ts';
 import { afterHold as heldAfter, holdLimit as heldFor } from './hold.ts';
 import { main } from './main.ts';
 import { problemWords } from './model.ts';
-import { alike, catchUp, compares, comparing, drawn, drawsNext, marked, views } from './store.ts';
+import {
+  alike,
+  catchUp,
+  compares,
+  comparing,
+  drawn,
+  drawsNext,
+  marked,
+  undrawn,
+  views,
+} from './store.ts';
 import {
   countIn,
   failureIn,
@@ -280,6 +290,18 @@ export function showsRevision(tab: string, head: string, comparison: string | nu
 }
 
 /**
+ * Tab `tab`'s diff on screen can't draw the revision with head `head`, and says `why` in its place,
+ * until the function it returns is called.
+ */
+export function failsRevision(tab: string, head: string, why: string): () => void {
+  const fails = { head, why };
+  undrawn.set(tab, fails);
+  return () => {
+    if (undrawn.get(tab) === fails) undrawn.set(tab, undefined);
+  };
+}
+
+/**
  * Whether tab `tab`'s diff on screen draws what main has it compare, as far as that's known: not
  * once main is on what takes its place.
  */
@@ -478,7 +500,8 @@ function drawnAfter(tab: string, was: string): Promise<string | undefined> {
  * push changed. One pushed again since gives way to the newest. It comes as soon as it's ready, and
  * a comment being written in the diff on screen that it would wait for is kept as a draft, unless the
  * reader goes on with that, or anything else, first. Says which it shows, once the diff on screen
- * draws it: none if that goes first.
+ * draws it: none if that goes first. Where the diff says there that it can't draw it, it fails with
+ * why.
  */
 export async function showRevision(
   tab: string,
@@ -487,15 +510,19 @@ export async function showRevision(
 ): Promise<string | undefined> {
   awaited.get(tab)?.();
   const was = headDrawn(tab);
-  // With no diff on screen, there's none to wait for.
-  if (was === undefined) return loads(tab, head, from);
-  const inputs = inputsSoFar();
+  const inputs = was === undefined ? undefined : inputsSoFar();
   const shows = await loads(tab, head, from);
   if (was === shows) return shows;
-  if (headDrawn(tab) !== was) return headDrawn(tab);
-  const drawnNow = drawnAfter(tab, was);
-  if (inputsSoFar() === inputs) showNow(tab, shows);
-  return drawnNow;
+  let now = headDrawn(tab);
+  // With no diff on screen, there's none to wait for.
+  if (was !== undefined && now === was) {
+    const next = drawnAfter(tab, was);
+    if (inputsSoFar() === inputs) showNow(tab, shows);
+    now = await next;
+  }
+  const fails = undrawn.get(tab);
+  if (now === undefined && fails?.head === shows) throw new Error(fails.why);
+  return was === undefined ? shows : now;
 }
 
 /** Has main show revision `head` in tab `tab`, as {@link showRevision} says. Says which it shows. */

@@ -103,6 +103,7 @@ import {
   setSubmitting,
   submitting,
   takeStanding,
+  type Dialog,
   type Sent,
   type Wrote,
 } from './store.ts';
@@ -1111,14 +1112,18 @@ export function heard(submission: Submission): void {
 /**
  * Shows revision `head` of view `view`'s pull request, as "Show r3" does, or the newest where there's
  * been another push since. The dialog stays on its own until one is on screen, then names that, and
- * says so if it can't be shown.
+ * says so if it can't be shown. One opened again meanwhile didn't ask, and goes on as it is.
  */
 export function showRevision(view: string, head: string): void {
   changeDialog(view, { unshown: undefined });
+  const asked = reviewStore.getState().dialog?.round;
+  const answer = (change: Partial<Dialog>) => {
+    if (reviewStore.getState().dialog?.round === asked) changeDialog(view, change);
+  };
   shows(view, head).then(
     (on) => {
-      if (on !== undefined) changeDialog(view, { on });
+      if (on !== undefined) answer({ on });
     },
-    (error: unknown) => changeDialog(view, { unshown: { head, details: messageOf(error) } }),
+    (error: unknown) => answer({ unshown: { head, details: messageOf(error) } }),
   );
 }

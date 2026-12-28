@@ -136,13 +136,23 @@ export function filesOn(id: string): Loader {
 }
 
 /**
- * Whether tab `id`'s diff on screen gives way to one of other lines: of another head, or of another
- * comparison. One held that only starts elsewhere has the same lines on its newer side.
+ * The files tab `id`'s diff draws: those on screen, or, behind another middle view, those it goes on
+ * with though the tab's loader is on what's next, which it shows as it comes back. None for one
+ * that's neither.
+ */
+export function filesDrawn(id: string): Loader | undefined {
+  return drawnFor(id)?.loader ?? loaderOf(id).held();
+}
+
+/**
+ * Whether tab `id`'s diff, on screen or behind another middle view, gives way to one of other lines:
+ * of another head, or of another comparison. One held that only starts elsewhere has the same lines
+ * on its newer side.
  */
 export function givesWay(id: string): boolean {
-  const now = drawnFor(id);
-  if (!now?.held) return false;
-  const { ready } = now.loader.snapshot();
+  const files = filesDrawn(id);
+  if (!files || files === loaderOf(id)) return false;
+  const { ready } = files.snapshot();
   const { state } = loaderOf(id).snapshot();
   return ready?.at !== state?.at || ready?.comparison !== state?.comparison;
 }

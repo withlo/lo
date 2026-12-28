@@ -358,7 +358,7 @@ function onScreen(host: HTMLElement) {
     held: box?.hasAttribute('data-lo-held') ?? false,
     head: headOnScreen(TAB.id),
     line: target.kind === 'line' && 'line' in target.at ? target.at.line : undefined,
-    bar: host.querySelector('[role="status"]')?.textContent,
+    note: host.querySelector('[role="status"]')?.textContent,
   };
 }
 
@@ -519,7 +519,7 @@ test('a comment typed as the push takes over loses no letter, on the line it was
   expect(keptAway.get(TAB.id)).toEqual([]);
 });
 
-test('a comment on lines the push doesn’t have holds it back, which the bar says, until it’s closed', async () => {
+test('a comment on lines the push doesn’t have holds it back, which the note says, until it’s closed', async () => {
   const { host, draw } = await opened();
   await commentOn(0, 20);
   type('Why?');
@@ -530,7 +530,7 @@ test('a comment on lines the push doesn’t have holds it back, which the bar sa
   expect(boxes(host)).toEqual([{ text: 'Why? Go on.', focused: true }]);
   await vi.waitFor(async () => {
     await settled();
-    expect(onScreen(host).bar).toBe('r5 waits for your comment');
+    expect(onScreen(host).note).toBe('r5 waits for your comment');
   });
   // Another tab and back, it waits still, as it was.
   draw(false);
@@ -680,7 +680,7 @@ test('push after push while a comment is being written, only the last comes, onc
   }
   await vi.waitFor(async () => {
     await settled();
-    expect(onScreen(host).bar).toBe('r7 waits for your comment');
+    expect(onScreen(host).note).toBe('r7 waits for your comment');
   });
   expect(boxes(host)).toEqual([{ text: 'Why? And? And? And?', focused: true }]);
   pressIn(document.activeElement, { key: 'Escape' });
@@ -733,6 +733,47 @@ test('a place of the revision on screen shows there, and the push goes on waitin
   expect(onScreen(host)).toMatchObject({ head: R5, line: 28 });
 });
 
+test('a place asked for behind another view shows in the diff it’s of, though a push waits for a comment', async () => {
+  const { host, draw } = await opened();
+  await commentOn(0, 20);
+  type('Why?');
+  loads()();
+  await settled();
+  const from = (line: number, commit?: string) => {
+    draw(false);
+    act(() =>
+      showPlace(TAB.id, 'src/a.ts', line, undefined, 'new', 'go', commit ? { commit } : undefined),
+    );
+    draw(true);
+    return settled();
+  };
+  await from(30, R4);
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4, line: 30 });
+  expect(keptAway.get(TAB.id)).toEqual([]);
+  // As the overview has it, or a file shown whole: of what comes next.
+  await from(25);
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5, line: 25 });
+  expect(keptAway.get(TAB.id)).toHaveLength(1);
+});
+
+test('the diff beside a reading view follows it to the same code, and the push goes on waiting for the comment', async () => {
+  const { host } = await opened();
+  await commentOn(0, 20);
+  type('Why?');
+  loads()();
+  await settled();
+  const follow = (line: number) => {
+    act(() => showPlace(TAB.id, 'src/a.ts', line, undefined, 'new', 'follow'));
+    return settled();
+  };
+  // The push's line 33 is line 30 of the one on screen, and its line 2 isn't there.
+  for (const line of [33, 2]) {
+    await follow(line);
+    expect(onScreen(host)).toMatchObject({ held: true, head: R4, line: 30 });
+  }
+  expect(boxes(host)).toMatchObject([{ text: 'Why?' }]);
+});
+
 test('a comment sent goes on holding the push back until GitHub answers, and one refused is in its box again', async () => {
   let answer!: (outcome: SendOutcome) => void;
   answers['comments.send'] = () => new Promise<SendOutcome>((resolve) => (answer = resolve));
@@ -774,6 +815,35 @@ test('a push that can’t be read says so once no comment is being written', asy
   await settled();
   expect(host.querySelector('[data-lo-diff]')).toBeNull();
   expect(keptAway.get(TAB.id)).toHaveLength(1);
+});
+
+test('a push that can’t be read is never said to show, however often it’s asked for', async () => {
+  const { host, draw } = await opened();
+  await commentOn(1, 20);
+  type('Why?');
+  act(() => mainAt(R5, null));
+  act(() => mainAt(R5, null, { kind: 'local' }));
+  await settled();
+  const asked = async () => {
+    let said: unknown;
+    act(
+      () =>
+        void showRevision(TAB.id, R5).then(
+          (head) => (said = head),
+          (error: unknown) => (said = error),
+        ),
+    );
+    await settled();
+    return said;
+  };
+  const first = await asked();
+  expect(first).toBeInstanceOf(Error);
+  // What it says is what the diff's place says.
+  expect(host.textContent).toContain(first instanceof Error && first.message);
+  expect(await asked()).toEqual(first);
+  // From another view it's what main shows.
+  draw(false);
+  expect(await asked()).toBe(R5);
 });
 
 test('review threads stay where they are in the diff on screen, and in the push once that’s drawn', async () => {

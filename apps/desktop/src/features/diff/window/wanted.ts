@@ -25,7 +25,8 @@ export type Wanted =
       readonly kind: 'place';
       readonly target: Target;
       readonly left: string;
-      readonly focus: boolean;
+      /** Whether the code beside a reading view only follows there, and focus stays where it is. */
+      readonly follows: boolean;
     };
 
 /** What each tab's diff waits to show, and what stops it waiting. */
@@ -75,11 +76,12 @@ export function wantThread(tab: string, thread: string, focus = false): void {
 }
 
 /**
- * Has tab `tab`'s diff show `target`, with the cursor on it, and focus in it unless `focus` is
- * false, once a diff of another head or comparison than `left`, the one on screen now, is drawn.
+ * Has tab `tab`'s diff show `target`, with the cursor on it, and focus in it unless it only
+ * `follows` what has focus in a reading view, once a diff of another head or comparison than `left`,
+ * the one on screen now, is drawn.
  */
-export function wantPlace(tab: string, target: Target, left: string, focus = true): void {
-  want(tab, { kind: 'place', target, left, focus });
+export function wantPlace(tab: string, target: Target, left: string, follows = false): void {
+  want(tab, { kind: 'place', target, left, follows });
 }
 
 /** What tab `tab`'s diff waits to show, if anything. */

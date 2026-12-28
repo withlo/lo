@@ -27,6 +27,13 @@ export interface Drawn {
 export const drawn = tabState<Drawn | undefined>(() => undefined);
 
 /**
+ * The head each tab's diff can't draw, and why, while it's on screen and says so in the diff's place.
+ */
+export const undrawn = tabState<{ readonly head: string; readonly why: string } | undefined>(
+  () => undefined,
+);
+
+/**
  * What the comparisons of revisions each tab's diff last drew compare, by their keys, newest first:
  * as main said it when each was first drawn, since it may be on another as one is shown again.
  */

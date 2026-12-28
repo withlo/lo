@@ -18,7 +18,7 @@ describe('what the diff waits to show', () => {
       kind: 'place',
       target: PLACE,
       left: 'h|',
-      focus: true,
+      follows: false,
     });
     wantThread('tab', 'T2');
     expect(wantedIn('tab')).toEqual({ kind: 'thread', thread: 'T2', focus: false });

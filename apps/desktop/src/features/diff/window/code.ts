@@ -11,6 +11,7 @@ import { comparedHere } from '../../revisions/window/shared.ts';
 import { tabState } from '../../tab/window/shared.ts';
 import { pathOf } from '../../tree/window/shared.ts';
 import type { FileVersions } from '../contract.ts';
+import type { Loader } from './loader.ts';
 import { drawnFor, filesOn } from './tabs.ts';
 import { changeAt, changedIn, known, opened, pathIn, reads, wholeDrawn } from './whole.ts';
 
@@ -53,14 +54,23 @@ export function onCodeRest(
   };
 }
 
-/** The commit side `side` of tab `tab`'s diff shows, as it's drawn, if it's known yet. */
-export function commitOf(tab: string, side: Side): string | undefined {
-  const { state } = filesOn(tab).snapshot();
+/**
+ * The commit side `side` of tab `tab`'s diff shows, as it's drawn, if it's known yet: of `files`,
+ * those its keys act on unless others are given.
+ */
+export function commitOf(
+  tab: string,
+  side: Side,
+  files: Loader = filesOn(tab),
+): string | undefined {
+  const { state } = files.snapshot();
   if (!state?.at) return undefined;
   if (side === 'new') return state.at;
-  // Two revisions compared: the older one's head. From the base, the head's start isn't the
-  // window's to know.
-  if (state.comparison !== null) return comparedHere(tab)?.from ?? undefined;
+  // Two revisions compared: the older one's head, as far as that's known of those `files`. From the
+  // base, the head's start isn't the window's to know.
+  if (state.comparison !== null) {
+    return files === filesOn(tab) ? (comparedHere(tab)?.from ?? undefined) : undefined;
+  }
   return state.start ?? undefined;
 }
 

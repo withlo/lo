@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { carried, lineNow, nearby } from './carried.ts';
+import { carried, lineNow, lineStill, nearby } from './carried.ts';
 import type { Place } from './drawing.ts';
 
 const WAS = [
@@ -76,6 +76,22 @@ describe('a line a push may have moved', () => {
 function at(line: number) {
   return { kind: 'line', at: { file: 'f', side: 'new', line } } as const;
 }
+
+describe('a line another revision may have', () => {
+  /** Line `line` of `WAS`, as `lines` have it. */
+  const still = (line: number, lines: readonly string[]) => lineStill(nearby(WAS, line)!, lines);
+
+  it('is there with some of what was around it', () => {
+    expect(still(8, WAS)).toBe(8);
+    expect(still(8, ['// new', ...WAS.slice(0, 8)])).toBe(9);
+  });
+
+  it('isn’t where it was rewritten, or alone among other code', () => {
+    expect(still(8, WAS.with(7, '  return 3;'))).toBeUndefined();
+    expect(still(8, ['if (x) {', '  return 2;', '} else {'])).toBeUndefined();
+    expect(still(8, [])).toBeUndefined();
+  });
+});
 
 describe('where the reader was, in a newer revision', () => {
   const place: Place = {

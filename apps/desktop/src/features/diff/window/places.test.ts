@@ -61,6 +61,8 @@ vi.mock('./tabs.ts', async (original) => ({
   ...(await original<typeof Tabs>()),
   loaderOf: () => seen.loader,
   drawnFor: () => seen.drawn,
+  filesDrawn: () => undefined,
+  givesWay: () => false,
   revealWhenDrawn: (_tab: string, reveal: unknown) => {
     seen.reveals.push(reveal);
   },

@@ -38,6 +38,53 @@ export function nearby(lines: readonly string[] | undefined, line: number): Near
   return { line, lines: lines.slice(from, line + AROUND).map(hashOf), at: line - 1 - from };
 }
 
+/** Whether `was` and all that was around it are where they were in `lines`. */
+function stayed(was: Nearby, lines: readonly string[]): boolean {
+  return was.lines.every((hash, place) => {
+    const line = lines[was.line - 1 - was.at + place];
+    return line !== undefined && hashOf(line) === hash;
+  });
+}
+
+/** A line found again among others, and how many of those that were around it still are, it included. */
+interface Found {
+  readonly line: number;
+  readonly alike: number;
+}
+
+/**
+ * The line `offset` lines from `was`, of those around it, among the lines whose hashes are `hashes`:
+ * of those that say the same, the one with the most of the same lines around it, and of those as
+ * alike, the nearest to where it was.
+ */
+function findAmong(was: Nearby, hashes: readonly number[], offset: number): Found | undefined {
+  const hash = was.lines[was.at + offset];
+  if (hash === undefined) return undefined;
+  let best: (Found & { away: number }) | undefined;
+  for (const [index, each] of hashes.entries()) {
+    if (each !== hash) continue;
+    let alike = 0;
+    for (const [place, other] of was.lines.entries()) {
+      if (hashes[index + place - (was.at + offset)] === other) alike += 1;
+    }
+    const away = Math.abs(index + 1 - (was.line + offset));
+    if (!best || alike > best.alike || (alike === best.alike && away < best.away)) {
+      best = { line: index + 1, alike, away };
+    }
+  }
+  return best;
+}
+
+/**
+ * The number of the line of `lines` that is `was`, where they have the same code: the line itself,
+ * with one of those around it at least, if it had any.
+ */
+export function lineStill(was: Nearby, lines: readonly string[]): number | undefined {
+  if (stayed(was, lines)) return was.line;
+  const found = findAmong(was, lines.map(hashOf), 0);
+  return found && found.alike > 1 ? found.line : undefined;
+}
+
 /**
  * The number of the line of `lines` that `was` is now: of those that say the same, the one with the
  * most of the same lines around it, and of those as alike, the nearest to where it was. Where it's
@@ -46,31 +93,13 @@ export function nearby(lines: readonly string[] | undefined, line: number): Near
  */
 export function lineNow(was: Nearby, lines: readonly string[]): number | undefined {
   if (lines.length === 0) return undefined;
-  /** Whether the line that was `place`th of those around it is where it was. */
-  const stayed = (hash: number, place: number): boolean => {
-    const line = lines[was.line - 1 - was.at + place];
-    return line !== undefined && hashOf(line) === hash;
-  };
   // Left alone, as most files are, it's where it was, and the others needn't be read.
-  if (was.lines.every(stayed)) return Math.min(was.line, lines.length);
+  if (stayed(was, lines)) return Math.min(was.line, lines.length);
   const hashes = lines.map(hashOf);
   const within = (line: number) => Math.min(Math.max(line, 1), lines.length);
   /** The line `offset` lines from it in what was around it, as `lines` have it now. */
   const find = (offset: number): number | undefined => {
-    const hash = was.lines[was.at + offset];
-    if (hash === undefined) return undefined;
-    let best: { line: number; alike: number; away: number } | undefined;
-    for (const [index, each] of hashes.entries()) {
-      if (each !== hash) continue;
-      let alike = 0;
-      for (const [place, other] of was.lines.entries()) {
-        if (hashes[index + place - (was.at + offset)] === other) alike += 1;
-      }
-      const away = Math.abs(index + 1 - (was.line + offset));
-      if (!best || alike > best.alike || (alike === best.alike && away < best.away)) {
-        best = { line: index + 1, alike, away };
-      }
-    }
+    const best = findAmong(was, hashes, offset);
     if (!best) return undefined;
     // A blank line, or a brace alone, is everywhere: by itself it says nothing of where this was.
     return best.alike > 1 || lines[best.line - 1]!.trim().length > 1 ? best.line : undefined;

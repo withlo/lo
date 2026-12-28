@@ -296,6 +296,29 @@ describe('a push that comes on screen behind the dialog', () => {
     expect(subjectOf('v0')?.on).toBe(PUSHED);
   });
 
+  test('isn’t in a dialog opened since another asked for it', async () => {
+    const shows: ((head: string) => void)[] = [];
+    const fails: ((error: Error) => void)[] = [];
+    answers['tab.reload'] = () =>
+      new Promise<string>((resolve, reject) => {
+        shows.push(resolve);
+        fails.push(reject);
+      });
+    for (const answer of [
+      () => shows.at(-1)?.(PUSHED),
+      () => fails.at(-1)?.(new Error('GitHub hasn’t given it yet.')),
+    ]) {
+      open('APPROVE');
+      showRevision('v0', PUSHED);
+      closeDialog();
+      open('APPROVE');
+      answer();
+      await answered();
+      expect(dialog()).toMatchObject({ on: HEAD });
+      expect(dialog()?.unshown).toBeUndefined();
+    }
+  });
+
   test('is the one main shows, where there’s been another push since the reader asked', async () => {
     const newest = 'c'.repeat(40);
     answers['tab.reload'] = () => newest;

@@ -23,12 +23,13 @@ import { besideNow, focusInView, showMiddle } from '../../tab/window/shared.ts';
 import { fileKey, type TreePath } from '../../tree/contract.ts';
 import { onShowFile, pathOf } from '../../tree/window/shared.ts';
 import type { Version } from '../contract.ts';
-import { type Excerpt, lineNow, type Nearby, nearbyIn } from './carried.ts';
+import { type Excerpt, lineNow, lineStill, type Nearby, nearby, nearbyIn } from './carried.ts';
 import { commitOf } from './code.ts';
-import { keyOf } from './loader.ts';
+import { keyOf, type Loader } from './loader.ts';
 import {
   type Drawn,
   drawnFor,
+  filesDrawn,
   filesOn,
   givesWay,
   loaderOf,
@@ -293,12 +294,49 @@ export function showPlace(
   waiting.set(tab, stop);
 }
 
-/** Whether a line of what `of` says is of what side `side` of tab `tab`'s diff on screen shows. */
+/**
+ * Whether a line of what `of` says is of what side `side` of tab `tab`'s diff shows, or shows again
+ * as it comes back from behind another middle view, whatever's next.
+ */
 function showsNow(tab: string, side: Side, of: LineOf | undefined): boolean {
-  return of !== undefined && drawnFor(tab) !== undefined && commitOf(tab, side) === of.commit;
+  const files = of && filesDrawn(tab);
+  return files !== undefined && commitOf(tab, side, files) === of?.commit;
 }
 
-/** Shows the place {@link showPlace} asks for, once the diff's files are known. */
+/**
+ * Shows place `at` of tab `tab`'s diff `drawn`, a line or a file's top, with the cursor on it, and
+ * focus in it unless `how` is to follow. With code beside a reading view, it Lands.
+ */
+function showIn(drawn: Drawn, at: Target, how: ShowHow): void {
+  // The file's lines are under its header: brought on screen by the least scroll, it'd be at the
+  // foot of it.
+  if (at.kind === 'file') drawn.toTop(at.file);
+  else drawn.view.reveal(at);
+  if (besideNow()) drawn.view.land(at);
+  if (how === 'go') drawn.view.focus();
+}
+
+/**
+ * Where `files`, those of a diff that gives way, have the code at `target` of the next one: its file,
+ * or the line that's `was` there, on the same side. None where they don't have it, or can't tell.
+ */
+function sameIn(files: Loader, target: Target, was: Nearby | undefined): Target | undefined {
+  const at = placeOf(target);
+  // A file's id is the same in both.
+  const has = files.snapshot().ready?.entries.some((entry) => entry.id === at?.file);
+  if (!at || !has) return undefined;
+  if (target.kind === 'file') return target;
+  const lines = files.shown(at.file)?.lines[at.side];
+  const line = was && lines && lineStill(was, lines);
+  return line === undefined ? undefined : { kind: 'line', at: { ...at, line } };
+}
+
+/**
+ * Shows the place {@link showPlace} asks for, once the diff's files are known. One that isn't of the
+ * diff drawn, which gives way to the next, shows once that's drawn. To follow there, it shows in the
+ * one drawn meanwhile, where that has the same code, and otherwise that stays as it is: it doesn't
+ * give way any sooner for it.
+ */
 function place(
   tab: string,
   path: string,
@@ -309,37 +347,38 @@ function place(
   of: LineOf | undefined,
 ): void {
   const now = showsNow(tab, side, of);
-  const loader = now ? filesOn(tab) : loaderOf(tab);
+  const onto = filesDrawn(tab);
+  const loader = (now ? onto : undefined) ?? loaderOf(tab);
   const change = changeAt(loader.snapshot().state?.files, path, side);
-  const focus = how === 'go';
   const near = now || asked === undefined ? undefined : nearbyIn(of?.around, asked);
   // Its number in what's shown, as far as that's read: the same, of a commit that's shown.
-  const lines = change && near && loader.shown(loader.ids.of(keyOf(change)))?.lines[side];
+  const lines = change && loader.shown(loader.ids.of(keyOf(change)))?.lines[side];
   const line = (lines && near && lineNow(near, lines)) ?? asked;
   if (change) {
     const file = loader.ids.of(keyOf(change));
     // A file the pull request deletes has no head's side, nor one it adds a base's.
     const there = side === 'new' ? change.change !== 'deleted' : change.change !== 'added';
-    const target: Target =
+    let target: Target =
       line === undefined || !there
         ? { kind: 'file', file }
         : { kind: 'line', at: { file, side, line } };
     const drawn = drawnFor(tab);
-    if (drawn && givesWay(tab) && !now) {
-      // It's a place in the next diff, whose lines may have other numbers than those on screen.
-      wantPlace(tab, target, nameOf(drawn), focus);
-      return;
+    if (!now && givesWay(tab)) {
+      // It's a place in the next diff, whose lines may have other numbers than those drawn now.
+      const was = line === undefined ? undefined : nearby(lines, line);
+      const same = how === 'follow' && onto ? sameIn(onto, target, was) : undefined;
+      if (!same) {
+        wantPlace(tab, target, nameOf(onto), how === 'follow');
+        if (!drawn) showMiddle(tab, DIFF_VIEW);
+        return;
+      }
+      target = same;
     }
     if (drawn) {
-      // The file's lines are under its header: brought on screen by the least scroll, it'd be at the
-      // foot of it.
-      if (target.kind === 'file') drawn.toTop(file);
-      else drawn.view.reveal(target);
-      if (besideNow()) drawn.view.land(target);
-      if (focus) drawn.view.focus();
+      showIn(drawn, target, how);
       return;
     }
-    revealWhenDrawn(tab, { target, focus, top: target.kind === 'file' });
+    revealWhenDrawn(tab, { target, focus: how === 'go', top: target.kind === 'file' });
     showMiddle(tab, DIFF_VIEW);
     return;
   }
@@ -355,15 +394,15 @@ function place(
       at: line === undefined ? undefined : { kind: 'line', at: { file, side: 'new', line } },
       near: asked === undefined ? undefined : nearbyIn(of?.around, asked),
       marked,
-      focus,
+      focus: how === 'go',
     },
     how,
   );
 }
 
-/** Names the diff drawn, for what's to show in the next one in its place. */
-function nameOf(drawn: Drawn): string {
-  const { ready } = drawn.loader.snapshot();
+/** Names the diff that draws `files`, for what's to show in the next one in its place. */
+function nameOf(files: Loader | undefined): string {
+  const ready = files?.snapshot().ready;
   return drawnName(ready?.at, ready?.comparison);
 }
 
@@ -421,8 +460,7 @@ function revealInDiff(tab: string, target: Target, within: string | undefined): 
     if (typeof asked !== 'string') return false;
     // The one on screen has the place, whatever's drawn next.
     if (drawn ? other : asked === 'coming') {
-      const ready = loaderOf(tab).snapshot().ready;
-      wantPlace(tab, target, drawn ? nameOf(drawn) : drawnName(ready?.at, ready?.comparison));
+      wantPlace(tab, target, nameOf(filesOn(tab)));
       if (!drawn) showMiddle(tab, DIFF_VIEW);
       return true;
     }

@@ -881,7 +881,7 @@ export function draw(options: DrawOptions): Drawing {
     if (wanted.target.kind === 'file') toTop(wanted.target.file);
     else view.reveal(wanted.target);
     if (besideNow()) view.land(wanted.target);
-    if (wanted.focus) view.focus();
+    if (!wanted.follows) view.focus();
   };
   // Each file's diff and highlighting came with it, or its failure.
   view.setMoves(shownMoves);
