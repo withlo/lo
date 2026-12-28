@@ -133,12 +133,12 @@ function threadsWith(replies: number, ...threads: string[]): ReviewThreads {
   };
 }
 
-/** The review `R1`, which left `comments` comments in threads. */
-function review(comments: number): Item {
+/** The review `id`, which left `comments` comments in threads. */
+function review(comments: number, id = 'R1'): Item {
   return {
     kind: 'review',
     review: {
-      id: 'R1',
+      id,
       author: { login: 'ravi-k', type: 'User' },
       body: '',
       state: 'COMMENTED',
@@ -181,6 +181,16 @@ describe('holding', () => {
     expect(shows(timeline([...whole, said('IC_3', 'Ship it.')]), claimed)).toBe(true);
     // Without the item it came after, it counts the comments with its text.
     expect(shows(timeline([said('IC_1', 'Ship it.')]), claimed)).toBe(true);
+  });
+
+  test('a review the reader submitted shows once the timeline holds it, by its ID', () => {
+    const reviewed: Claim = {
+      write: { kind: 'reviewed', review: 'PRR_1' },
+      until: 1_000,
+      had: 0,
+    };
+    expect(shows(timeline([review(0, 'PRR_0')]), reviewed)).toBe(false);
+    expect(shows(timeline([review(0, 'PRR_0'), review(0, 'PRR_1')]), reviewed)).toBe(true);
   });
 
   test('an edit shows with its text, and a delete once the comment is gone', () => {

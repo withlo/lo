@@ -16,6 +16,7 @@ import {
   readTimelineOnScreen,
   takeBack,
 } from '../../comments/window/shared.ts';
+import { onReviewTaken, readReviewsListed } from '../../review/window/shared.ts';
 import {
   middle,
   namedIn,
@@ -40,6 +41,7 @@ import {
   revealHidden,
   resolveName,
   resolveRow,
+  ringOpened,
   stillHidden,
   stopWithFocus,
   toggleName,
@@ -56,6 +58,7 @@ import {
   claim,
   newsIn,
   readTimeline,
+  reviewsListed,
   shownTimelines,
   takeRevisions,
   takeSidebar,
@@ -104,7 +107,10 @@ function whyNot(tab: PullTab, row: Row, change: 'edit' | 'delete'): string | und
 const inDiff = onRow((row) => (hasCode(row) ? undefined : 'No comments from this event'), enterRow);
 
 /** `⏎` on a row, which is Show in diff on those. */
-const entered = onRow(whyNotEnter, enterRow);
+const entered = onRow(whyNotEnter, (row, timeline) => {
+  enterRow(row, timeline);
+  ringOpened(row, timeline);
+});
 
 /**
  * Show in diff, and `⏎` on the timeline: on a link or button in a row that has focus, the key is
@@ -168,7 +174,10 @@ export default {
       labelled: resolveName,
     },
     expand: {
-      ...onRow(whyNotExpand, (row, timeline) => toggleRow(timeline, row)),
+      ...onRow(whyNotExpand, (row, timeline) => {
+        toggleRow(timeline, row);
+        ringOpened(row, timeline);
+      }),
       named: toggleName,
       labelled: toggleName,
     },
@@ -209,6 +218,7 @@ export default {
     });
     // What the reader's own write changed shows at once, as it comes.
     onCommentWritten(claim);
+    onReviewTaken((view, review) => claim(view, { kind: 'reviewed', review }));
     // What the timeline on screen holds as a comment is sent from its box, or edited there, tells
     // what GitHub shows of that from what it did before.
     readTimelineOnScreen({
@@ -222,6 +232,8 @@ export default {
         return shown ? pullComment(shown, comment)?.body : undefined;
       },
     });
+    // A review the reader submits is told from those by what the timeline had before it.
+    readReviewsListed(reviewsListed);
     main().subscribe('sidebar', takeSidebar);
     revisions().subscribe('comparison', takeRevisions);
   },

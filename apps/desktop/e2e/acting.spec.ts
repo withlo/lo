@@ -273,19 +273,20 @@ async function actOnThreads(page: Page, mode: 'beside' | 'between'): Promise<voi
     await expect(fifth).toHaveAttribute('data-thread-state', 'resolved');
     await page.keyboard.press('x');
     await expect(fifth).toHaveAttribute('data-thread-state', 'unresolved', { timeout: 20_000 });
-    // The card shows what was asked at once, its button at rest once GitHub answers, named for
-    // what it does next: `x` again is for after that. Between lines it opens, as it's unresolved.
-    const working = fifth.locator('button[aria-busy="true"]');
+    // The card shows what was asked at once, its button named for what it does next. Between lines
+    // it opens, as it's unresolved.
     if (!beside) {
       await expect(fifth.getByRole('button', { name: 'Collapse thread' })).toBeVisible({
         timeout: 20_000,
       });
     }
-    await expect(working).toHaveCount(0, { timeout: 20_000 });
     await expect(fifth.getByRole('button', { name: 'Resolve', exact: true })).toBeVisible();
-    await page.keyboard.press('x');
-    await expect(fifth).toHaveAttribute('data-thread-state', 'resolved', { timeout: 20_000 });
-    await expect(working).toHaveCount(0, { timeout: 20_000 });
+    // Until GitHub has answered, `x` again only says the first is on its way.
+    await expect(async () => {
+      await page.keyboard.press('x');
+      await expect(fifth).toHaveAttribute('data-thread-state', 'resolved', { timeout: 500 });
+    }).toPass({ timeout: 20_000 });
+    await expect(fifth.locator('button[aria-busy="true"]')).toHaveCount(0, { timeout: 20_000 });
   });
 }
 

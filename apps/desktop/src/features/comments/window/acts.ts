@@ -7,12 +7,12 @@
 // diff on screen, as from a block between lines with the code beside. Asked for on a block while
 // the diff isn't on screen and the block can't write it, it says to go to the diff first, and opens
 // nothing.
-// A write main sends claims its thread in the diff, so what it changes there comes at once. A
-// change shows on its thread's card from the moment it's asked for, with its control at work until
-// GitHub answers, and on until the view's threads show it: the card never goes back to what it was
-// in between. One that didn't go, or may not have, puts the card back and says so on it, and puts
-// the dot on the thread's mark while it does. Where the card isn't on screen to say it, as beside
-// lines once its popover has closed, a toast says it too, whose "Show thread" shows the card.
+// A change shows as done from the press, wherever its thread is drawn or counted (`./asked.ts`): its
+// card is resolved, or its comment gone, and nothing waits for GitHub's answer. It's the reader's
+// doing, so what it changes in the diff comes at once. One that was refused, didn't go, or may not
+// have, puts the card back and says so on it, with why, and puts the dot on the thread's mark while
+// it does. Where the card isn't on screen to say it, as beside lines once its popover has closed, a
+// toast says it too, whose "Show thread" shows the card: one for all those alike, saying how many.
 
 import { sameLogin } from '@lo/github';
 import { deleteFacts, newestYours, changeRefusal, type ThreadComment } from '@lo/review';
@@ -20,11 +20,11 @@ import type { ThreadView } from '@lo/ui/code';
 import type { HeaderTarget, LineTarget, ThreadTarget } from '@lo/ui/commands';
 
 import { Answers, type Asked } from '../../../window/answers.ts';
-import { notify, refuse } from '../../../window/commands/notices.tsx';
+import { notices, notify, refuse, withdraw } from '../../../window/commands/notices.tsx';
 import { inputsSoFar } from '../../../window/inputs.ts';
 import { diffOnScreen, goToThread, writingDiff } from '../../diff/window/shared.ts';
 import { writingBlockAsked } from '../../overview/window/shared.ts';
-import { activeTab, showTabOf, tabState, type PullTab } from '../../tab/window/shared.ts';
+import { activeTab, namedIn, showTabOf, tabState, type PullTab } from '../../tab/window/shared.ts';
 import {
   type ActOutcome,
   type ActRefusal,
@@ -32,8 +32,10 @@ import {
   type ActsView,
   type DraftPlaceRow,
   refusedAtOnce,
+  type ReviewView,
   type ThreadRow,
 } from '../contract.ts';
+import { type Act, acting, showsDone, underWay } from './asked.ts';
 import {
   canWrite,
   claimBriefly,
@@ -55,24 +57,12 @@ import { commentNamed, isGoing, isSaving, threadNamed } from './outbox.ts';
 import { showThread } from './panel.ts';
 import { threadOf } from './placing.ts';
 import { tell } from './Said.tsx';
-import { held, shownAt } from './threads.ts';
+import { held, layActs, reviewSaid, rowsSaid, shownAt } from './threads.ts';
 import { wrotePull } from './written.ts';
-import { actText, noReply, SIGN_IN, type Doing } from './writing.ts';
+import { actReason, actText, AT_WORK, noReply, SIGN_IN, type Doing } from './writing.ts';
 
 /** Why a thread can't be acted on in the diff on screen. */
 const NOT_HERE = 'This thread isn’t in this diff';
-
-/** Why nothing can be done yet to a comment of yours, or the thread it starts, on its way to GitHub. */
-const ON_ITS_WAY = 'Sending…';
-
-/** Why a comment of yours can't be changed yet: an edit of it is on its way to GitHub. */
-const SAVING = 'Saving…';
-
-/**
- * How each view's changes to its threads stand, as main last sent them, by thread, or by comment
- * for a comment on the pull request itself.
- */
-export const acting = tabState<ReadonlyMap<string, ActRow>>(() => new Map());
 
 /** The changes whose note the reader closed, by view: each by {@link noteKey}. */
 export const closedActs = tabState<ReadonlySet<string>>(() => new Set());
@@ -90,113 +80,59 @@ export function noteKey(row: ActRow): string {
   return `${actKey(row)}|${row.change}|${row.stands}`;
 }
 
-/**
- * How long the control of a change GitHub took stays at work while the view's threads don't show
- * the change. The card shows what was asked for longer: until the threads are read again.
- */
-export const SETTLE_WAIT = 10_000;
-
-/**
- * The changes GitHub took that their view's threads didn't show within the wait, by
- * {@link actKey}: each card still shows what was asked, its control its own again, until the
- * threads are read again. Going back to what the threads said before would show what GitHub no
- * longer holds.
- */
-export const unshown = tabState<ReadonlySet<string>>(() => new Set());
-
-/**
- * The changes main is done with that their view's threads don't show yet, by view and by
- * {@link actKey}: each stays in {@link acting} as it stood, its control at work, until the threads
- * show it, or the wait ends.
- */
-const settling = new Map<string, Map<string, ReturnType<typeof setTimeout>>>();
-
-/** Whether view `view`'s threads show what `row` asked for: so does a thread that's gone. */
-function shows(view: string, row: ActRow): boolean {
-  if (row.thread === null) return true;
-  const thread = held.get(view).threads?.threads.find((each) => each.id === row.thread);
-  return thread === undefined || showsDone(row, thread);
+/** Whether what main last sent of view `view` shows what `act` asked for, as far as its threads say. */
+function shows(view: string, act: ActRow): boolean {
+  return (
+    act.thread !== null &&
+    showsDone(
+      act,
+      rowsSaid(view).find(({ id }) => id === act.thread),
+    )
+  );
 }
 
-/** Whether `thread` shows what `row` asked of it. */
-function showsDone(row: ActRow, thread: ThreadRow): boolean {
-  return row.change === 'delete'
-    ? !thread.comments.some((each) => each.id === row.comment)
-    : thread.resolved === (row.change === 'resolve');
-}
-
-/** What a change's control says while it's at work, which a screen reader hears as it starts. */
-const AT_WORK: Readonly<Record<ActRow['change'], string>> = {
-  resolve: 'Resolving…',
-  unresolve: 'Unresolving…',
-  delete: 'Deleting…',
-};
-
-/** What a screen reader hears once a change shows on its card. */
+/** What a screen reader hears as a change shows. */
 const DID: Readonly<Record<ActRow['change'], string>> = {
   resolve: 'Resolved thread',
   unresolve: 'Unresolved thread',
   delete: 'Deleted comment',
 };
 
-/** Stops the wait for view `view`'s change `key` to show, and says whether there was one. */
-function endWait(view: string, key: string): boolean {
-  const waits = settling.get(view);
-  const timer = waits?.get(key);
-  if (!waits || timer === undefined) return false;
-  clearTimeout(timer);
-  waits.delete(key);
-  if (waits.size === 0) settling.delete(view);
-  return true;
+/**
+ * View `view`'s change `key` stands as `act` from here on, or, with nothing, is done with or lifted:
+ * its thread is drawn as that has it, as the reader's doing.
+ */
+function put(view: string, key: string, act: Act | undefined): void {
+  const was = acting.get(view);
+  const about = act ?? was.get(key);
+  if (!about) return;
+  claim(view, about);
+  const now = new Map(was);
+  if (act) now.set(key, act);
+  else now.delete(key);
+  layActs(view, now);
 }
 
-/** View `view`'s change `key` is no longer one the threads didn't show in time. */
-function forget(view: string, key: string): void {
-  if (!unshown.get(view).has(key)) return;
-  unshown.update(view, (was) => new Set([...was].filter((each) => each !== key)));
-}
-
-/** View `view`'s change `key` is done with: its card is what its threads say. */
-function settled(view: string, key: string, did: boolean): void {
-  const waiting = endWait(view, key);
-  const kept = unshown.get(view).has(key);
-  if (!waiting && !kept) return;
-  forget(view, key);
-  const row = acting.get(view).get(key);
-  if (!row) return;
+/** What `act` changes of its thread in view `view`'s diff next is the reader's doing. */
+function claim(view: string, { thread, at }: Act): void {
   const diff = writingDiff(view);
-  if (diff && row.thread !== null) claimBriefly(diff, row.thread);
-  acting.update(view, (was) => new Map([...was].filter(([each]) => each !== key)));
-  if (did) tell(DID[row.change]);
+  if (diff && thread !== null) claimBriefly(diff, thread, at);
 }
 
 /**
- * The wait for view `view`'s change `key` to show ended: its control is its own again, and its
- * card shows what was asked until the threads are read again.
+ * Shows `asked` as done in view `view` from now on, until main's answer, for which it gives what
+ * tells the ask from others. `countedIn` is the pending review that counts a comment deleted.
  */
-function waited(view: string, key: string): void {
-  if (!endWait(view, key)) return;
-  const row = acting.get(view).get(key);
-  if (!row) return;
-  const diff = writingDiff(view);
-  if (diff && row.thread !== null) claimBriefly(diff, row.thread);
-  unshown.update(view, (was) => new Set([...was, key]));
-  tell(DID[row.change]);
-}
-
-/**
- * View `view`'s threads were read again: a change GitHub took that they now show is done with, and
- * its card's control is its own again. One they didn't show in time is done with whatever they
- * say now.
- */
-export function settleActs(view: string): void {
-  // Settling one takes it out of what this goes through, which a `Map` allows.
-  for (const key of settling.get(view)?.keys() ?? []) {
-    const row = acting.get(view).get(key);
-    if (!row || shows(view, row)) settled(view, key, true);
-  }
-  // Said already, as its wait ended.
-  for (const key of unshown.get(view)) settled(view, key, false);
+function begin(view: string, asked: Omit<ActRow, 'stands'>, countedIn?: ReviewView): Asked {
+  const key = actKey(asked);
+  const at = asked.thread === null ? undefined : shownAt(view, asked.thread);
+  put(view, key, { ...asked, stands: 'sending', since: Date.now(), open: true, at, countedIn });
+  // Its own note is still to come, whichever before it was closed.
+  const closed = [...closedActs.get(view)];
+  const others = closed.filter((each) => !each.startsWith(`${key}|`));
+  if (others.length < closed.length) closedActs.set(view, new Set(others));
+  tell(DID[asked.change]);
+  return answersOf(view).ask(key);
 }
 
 /** What main sent of changes asked as an account a view doesn't act as yet, or no longer does. */
@@ -208,13 +144,10 @@ const early = new Map<string, ActsView>();
  * account again.
  */
 export function leaveActs(view: string): void {
-  for (const timer of settling.get(view)?.values() ?? []) clearTimeout(timer);
-  settling.delete(view);
   answers.delete(view);
-  unshown.set(view, new Set());
   threw.set(view, new Map());
   closedActs.set(view, new Set());
-  acting.set(view, new Map());
+  layActs(view, new Map());
 }
 
 /** View `view` was switched to another account: what main sent of its changes already comes. */
@@ -233,26 +166,7 @@ export function actsAsAnother(view: string, as: string): boolean {
 export function keepActsOf(kept: ReadonlySet<string>): void {
   for (const view of early.keys()) if (!kept.has(view)) early.delete(view);
   for (const view of answers.keys()) if (!kept.has(view)) answers.delete(view);
-  for (const [view, waits] of settling) {
-    if (kept.has(view)) continue;
-    for (const timer of waits.values()) clearTimeout(timer);
-    settling.delete(view);
-  }
   for (const view of marked.keys()) if (!kept.has(view)) marked.delete(view);
-}
-
-/**
- * A change of view `view`'s ended with nothing done, as one GitHub refused: its card goes back at
- * once, with nothing to wait for, however main's acts last said it stood.
- */
-function endAct(view: string, key: string): void {
-  endWait(view, key);
-  forget(view, key);
-  const row = acting.get(view).get(key);
-  if (!row) return;
-  const diff = writingDiff(view);
-  if (diff && row.thread !== null) claimBriefly(diff, row.thread);
-  acting.update(view, (was) => new Map([...was].filter(([each]) => each !== key)));
 }
 
 /**
@@ -277,26 +191,79 @@ function onItsWay(row: ActRow | undefined): boolean {
   return row?.stands === 'waiting' || row?.stands === 'sending';
 }
 
+/** The refusals nothing changes by asking again. */
+const FOR_GOOD: ReadonlySet<ActRefusal['kind']> = new Set([
+  'theirs',
+  'notAllowed',
+  'cantResolve',
+  'run',
+]);
+
 /**
- * Main answered the change asked of view `view`'s thread, or of its comment on the pull request
- * itself (`onPull`), `key`, as `outcome` says. Refused once on its way, the card goes back at once,
- * and what main's acts said of it on its way, still to come, changes nothing: it would show the
- * change at work, then done. So for a delete on the pull request done, which its answer says, and
- * the timeline shows. A change to a thread GitHub took shows on its card as main's acts go on to
- * say, until its threads show it, however late they come.
+ * Main answered the change `asked` of view `view`, asked as account `as`, as `outcome` says.
+ * Refused, it's taken back: its thread is what GitHub has again, and its card says why. Done, it's
+ * in main's threads, or stays as asked until they come, and one to a comment on the pull request
+ * itself for good. Its answer lost, main looks for it, and its acts say what it finds. What those
+ * said of a change on its way, still to come, changes nothing. Says whether the view has the change
+ * to say it of: not once its tab closed, nor once the thread is gone.
  */
-function answered(view: string, asked: Asked, outcome: ActOutcome, onPull: boolean): void {
-  const turnedDown = outcome.kind === 'refused' && !refusedAtOnce(outcome.refusal);
-  const done = outcome.kind === 'done' && onPull;
-  answersOf(view).answered(asked, turnedDown || done);
-  if (turnedDown || done) endAct(view, asked.key);
+function answered(view: string, asked: Asked, outcome: ActOutcome, as: string): boolean {
+  const { key } = asked;
+  const atOnce = outcome.kind === 'refused' && refusedAtOnce(outcome.refusal);
+  answersOf(view).answered(asked, outcome.kind !== 'lost' && !atOnce);
+  const act = acting.get(view).get(key);
+  if (!act) return false;
+  switch (outcome.kind) {
+    case 'refused': {
+      const { refusal } = outcome;
+      if (refusal.kind === 'gone') {
+        put(view, key, undefined);
+        return false;
+      }
+      const why = actReason(refusal, act.change, as);
+      const again = !FOR_GOOD.has(refusal.kind);
+      const back: Act = { ...act, open: false, stands: 'notDone', refused: { why, again } };
+      put(view, key, back);
+      sayBack(view, back);
+      break;
+    }
+    case 'done':
+      put(view, key, shows(view, act) ? undefined : { ...act, open: false, done: true });
+      break;
+    case 'lost':
+      put(view, key, { ...act, open: false, stands: 'checking' });
+      break;
+    default:
+      outcome satisfies never;
+  }
+  return true;
+}
+
+/** `row`, a change as main says it stands now, where the window had it as `before`, if at all. */
+function actFrom(row: ActRow, before: Act | undefined): Act {
+  // Another asked of the same thread is a change of its own.
+  const same = underWay(before) && before.done !== true && underWay(row);
+  return same && before.change === row.change
+    ? { ...before, ...row }
+    : { ...row, since: before?.stands === row.stands ? before.since : Date.now() };
+}
+
+/**
+ * What's left of `before`, a change of view `view`'s that main says nothing more of. One asked from
+ * here goes with main's answer. One refused stays, for its card to say so. One whose answer was lost
+ * went, as main found, and stays as asked until the threads read again show it. Another is in main's
+ * threads by now, or didn't go.
+ */
+function leftOf(view: string, before: Act): Act | undefined {
+  if (before.open === true || before.done === true) return before;
+  if (before.refused !== undefined) return shows(view, before) ? undefined : before;
+  if (before.stands !== 'checking' || shows(view, before)) return undefined;
+  return { ...before, done: true };
 }
 
 /**
  * Takes how view's changes to its threads stand, as main sent it. A card that changes because of
- * it is the reader's doing: it's their write. A change main is done with, which was on its way,
- * stays as it stood until the view's threads show it ({@link settleActs}): main is done as GitHub
- * answers, and the threads are read again only after.
+ * it is the reader's doing: it's their write.
  */
 export function takeActs(view: ActsView): void {
   const me = loginOf(view.id);
@@ -306,62 +273,36 @@ export function takeActs(view: ActsView): void {
   }
   early.delete(view.id);
   const was = acting.get(view.id);
-  const now = new Map(view.acts.map((row) => [actKey(row), row]));
+  const said = new Map(view.acts.map((row) => [actKey(row), row]));
   // What main sent before its answer to a change asked here, coming after it, changes nothing of
   // the change, until what main sent with its answer comes.
-  const older = answers.get(view.id)?.take((key) => onItsWay(now.get(key))) ?? new Set();
-  for (const key of older) {
-    const kept = was.get(key);
-    if (kept) now.set(key, kept);
-    else now.delete(key);
-  }
-  const waits = settling.get(view.id);
-  for (const [key, before] of was) {
-    if (older.has(key)) continue;
-    const timer = waits?.get(key);
-    if (now.has(key)) {
-      // Asked again: it's main's to say how it stands.
-      endWait(view.id, key);
-      forget(view.id, key);
-      continue;
-    }
-    if (timer !== undefined || unshown.get(view.id).has(key)) {
-      now.set(key, before);
-      continue;
-    }
-    if (!underWay(before)) continue;
-    if (shows(view.id, before)) {
-      // A delete on the pull request itself that main answered says it went as its answer comes.
-      // One whose answer was lost, that a look found went, says so here.
-      if (before.thread !== null || before.stands === 'checking') tell(DID[before.change]);
-      continue;
-    }
-    now.set(key, before);
-    const own = settling.get(view.id) ?? new Map<string, ReturnType<typeof setTimeout>>();
-    settling.set(view.id, own);
-    own.set(
-      key,
-      setTimeout(() => waited(view.id, key), SETTLE_WAIT),
-    );
-  }
-  const diff = writingDiff(view.id);
-  for (const key of new Set([...was.keys(), ...now.keys()])) {
+  const older = answers.get(view.id)?.take((key) => onItsWay(said.get(key))) ?? new Set();
+  const now = new Map<string, Act>();
+  for (const [key, row] of said) {
     const before = was.get(key);
-    const after = now.get(key);
-    const thread = (before ?? after)?.thread;
-    if (before?.stands === after?.stands) continue;
-    if (diff && thread != null) claimBriefly(diff, thread);
-    // Said as it comes: the card's control and its note are drawn with their words on them. A
-    // change the reader saw go that didn't, or may not have, with its card off screen, in a toast.
-    if (underWay(after) && !underWay(before)) tell(AT_WORK[after.change]);
-    else if (after && !underWay(after)) {
-      const note = noteOf(after, false, false);
-      if (note && !(underWay(before) && toastAct(view.id, after, note))) {
-        tell(`${note.title}. ${note.text}`);
-      }
-    }
+    // What it says of one asked here since is of the one before.
+    if (older.has(key) || (before?.open === true && !underWay(row))) continue;
+    now.set(key, actFrom(row, before));
   }
-  acting.set(view.id, now);
+  for (const [key, before] of was) {
+    if (now.has(key)) continue;
+    const left = older.has(key) ? before : leftOf(view.id, before);
+    if (left) now.set(key, left);
+  }
+  const moved = [...new Set([...was.keys(), ...now.keys()])].flatMap((key) => {
+    const [before, after] = [was.get(key), now.get(key)];
+    const about = after ?? before;
+    return about && before?.stands !== after?.stands ? [{ about, before, after }] : [];
+  });
+  for (const { about } of moved) claim(view.id, about);
+  layActs(view.id, now);
+  // Said as it comes: the card's note is drawn with its words on it. A change the reader saw go
+  // that didn't, or may not have, with its card off screen, in a toast.
+  for (const { before, after } of moved) {
+    if (!after) continue;
+    if (underWay(before)) sayBack(view.id, after);
+    else hear(noteOf(after, false, false));
+  }
   // A closed note's change is closed while it stands as it did.
   const live = new Set([...now.values()].map(noteKey));
   const closed = closedActs.get(view.id);
@@ -383,17 +324,20 @@ export interface ActNote {
   readonly text: string;
   /**
    * What it offers: to `try` again a change known not to have gone, or only to `check` again
-   * whether one went that nobody knows about.
+   * whether one went that nobody knows about. Nothing where asking again could do no good.
    */
-  readonly again: 'try' | 'check';
+  readonly again?: 'try' | 'check' | undefined;
 }
+
+/** A change as its card tells of it: with why, where it was refused. */
+type Told = ActRow & Pick<Act, 'refused'>;
 
 /**
  * What a thread's card says of the change asked of it, if anything: that it didn't go, or may not
  * have, until the reader dismisses the note. Nothing once the thread shows what was asked anyway.
  */
 export function actNote(
-  row: ActRow | undefined,
+  row: Told | undefined,
   thread: ThreadRow,
   isClosed: boolean,
 ): ActNote | undefined {
@@ -401,68 +345,57 @@ export function actNote(
   return noteOf(row, showsDone(row, thread), isClosed);
 }
 
-/** Whether a change asked for is still on its way, or Lo is looking whether it went. */
-export function underWay(row: ActRow | undefined): row is ActRow {
-  return row !== undefined && UNDER_WAY.has(row.stands);
-}
-
-/**
- * The change last asked of view `view`'s thread or comment `key`, while its card shows what that
- * asked and not what the threads say: `atWork` until GitHub took it and the threads showed it, or
- * the wait for them ended.
- */
-export function askedOf(
-  view: string,
-  key: string,
-): { readonly row: ActRow; readonly atWork: boolean } | undefined {
-  const row = acting.get(view).get(key);
-  return underWay(row) ? { row, atWork: !unshown.get(view).has(key) } : undefined;
-}
-
-/** What's at work on view `view`'s thread or comment `key`, as its control says it, if anything. */
+/** What's on its way of view `view`'s thread or comment `key`, which refuses another, if anything. */
 export function atWork(view: string, key: string): string | undefined {
-  const asked = askedOf(view, key);
-  return asked?.atWork ? AT_WORK[asked.row.change] : undefined;
+  const act = acting.get(view).get(key);
+  return underWay(act) && act.done !== true ? AT_WORK[act.change] : undefined;
 }
 
-/** Whether thread `row` of view `view` shows as resolved: as last asked, while its card shows that. */
-export function resolvedNow(view: string, row: ThreadRow): boolean {
-  const asked = askedOf(view, row.id)?.row;
-  return asked && asked.change !== 'delete' ? asked.change === 'resolve' : row.resolved;
-}
+/** Why a thread can't be resolved yet: the review its comments came in is on its way. */
+const SUBMITTING = 'Submitting…';
 
-const UNDER_WAY: ReadonlySet<ActRow['stands']> = new Set(['waiting', 'sending', 'checking']);
-
-/** What a note is titled once a change is known not to have gone. */
-const NOT_DONE: Readonly<Record<ActRow['change'], string>> = {
-  resolve: 'Couldn’t resolve the thread',
-  unresolve: 'Couldn’t unresolve the thread',
-  delete: 'Couldn’t delete the comment',
+/** What a note is titled once a change is known not to have gone, or a toast once `count` are. */
+const NOT_DONE: Readonly<Record<ActRow['change'], (count?: number) => string>> = {
+  resolve: (count = 1) => `Couldn’t resolve ${count === 1 ? 'the thread' : `${count} threads`}`,
+  unresolve: (count = 1) => `Couldn’t unresolve ${count === 1 ? 'the thread' : `${count} threads`}`,
+  delete: (count = 1) => `Couldn’t delete ${count === 1 ? 'the comment' : `${count} comments`}`,
 };
 
 /** What a card says when an edit of one of its comments couldn't start. */
 export const COULDNT_EDIT = 'Couldn’t edit the comment';
 
-/** What a note is titled while nobody knows whether a change went. */
-const NOT_CONFIRMED: Readonly<Record<ActRow['change'], string>> = {
-  resolve: 'Resolve not confirmed',
-  unresolve: 'Unresolve not confirmed',
-  delete: 'Delete not confirmed',
+/** What a change nobody knows went is, after what it was. */
+const UNCONFIRMED = ' not confirmed';
+
+/** What a note is titled while nobody knows whether a change went, or a toast whether `count` did. */
+const NOT_CONFIRMED: Readonly<Record<ActRow['change'], (count?: number) => string>> = {
+  resolve: (count = 1) => (count === 1 ? 'Resolve' : `${count} resolves`) + UNCONFIRMED,
+  unresolve: (count = 1) => (count === 1 ? 'Unresolve' : `${count} unresolves`) + UNCONFIRMED,
+  delete: (count = 1) => (count === 1 ? 'Delete' : `${count} deletes`) + UNCONFIRMED,
 };
 
+/** What `count` changes that stand as `row` does are titled, on its card or in a toast. */
+function titleOf(row: ActRow, count?: number): string {
+  return (row.stands === 'notDone' ? NOT_DONE : NOT_CONFIRMED)[row.change](count);
+}
+
 /**
- * What a card says of the change `row` asked of it, if anything: nothing while it's on its way,
- * when its control says so itself, nor once the card shows it done (`asked`), or the reader
- * dismissed the note. One known not to have gone offers to try it again; one nobody knows about,
- * to look again whether it went, as a comment's does.
+ * What a card says of the change `row` asked of it, if anything: nothing while it's on its way, when
+ * the card shows it as done, nor once it's done (`asked`), or the reader dismissed the note. One
+ * known not to have gone offers to try it again, unless it was refused for good; one nobody knows
+ * about, to look again whether it went, as a comment's does.
  */
-export function noteOf(row: ActRow, asked: boolean, isClosed: boolean): ActNote | undefined {
-  if (isClosed || asked || UNDER_WAY.has(row.stands)) return undefined;
-  const known = row.stands === 'notDone';
+export function noteOf(row: Told, asked: boolean, isClosed: boolean): ActNote | undefined {
+  if (isClosed || asked || underWay(row)) return undefined;
+  const title = titleOf(row);
+  if (row.refused) {
+    const { why, again } = row.refused;
+    return { title, text: why, again: again ? 'try' : undefined };
+  }
   return {
-    title: (known ? NOT_DONE : NOT_CONFIRMED)[row.change],
+    title,
     text: 'GitHub didn’t respond.',
-    again: known ? 'try' : 'check',
+    again: row.stands === 'notDone' ? 'try' : 'check',
   };
 }
 
@@ -533,14 +466,24 @@ export function followFailures(changed: (view: string) => void): void {
 const SHOW_THREAD = 'Show thread';
 
 /**
- * Whether view `view`'s thread `thread` has its card on screen, to say what came of a change asked
- * of it: in the tab on screen, wherever a code view draws it, under its line, in a popover pinned
- * or previewed, or in an overview's code block.
+ * Whether what `selector` finds is on screen in view `view`, to say what came of a change: a
+ * thread's card, wherever a code view draws it, under its line, in a popover pinned or previewed, or
+ * in an overview's code block; or the note on a comment in the timeline.
  */
-function cardShown(view: string, thread: string): boolean {
+function shownIn(view: string, selector: string): boolean {
   if (activeTab()?.id !== view) return false;
-  const cards = document.querySelectorAll(`[data-thread-id="${CSS.escape(thread)}"]`);
-  return [...cards].some(seen);
+  return [...document.querySelectorAll(selector)].some(seen);
+}
+
+/** The cards of thread `thread`, as the page has them. */
+function cardsOf(thread: string): string {
+  return `[data-thread-id="${CSS.escape(thread)}"]`;
+}
+
+/** Whether what `act` was asked of in view `view` is on screen, to say what came of it. */
+function saysSo(view: string, { thread, comment }: ActRow): boolean {
+  const note = `[data-lo-act-note="${CSS.escape(comment ?? '')}"]`;
+  return shownIn(view, thread === null ? note : cardsOf(thread));
 }
 
 /**
@@ -566,36 +509,122 @@ function seen(element: Element): boolean {
   return true;
 }
 
-/**
- * Says in a toast what failed of a change asked of view `view`'s thread `thread`, where its card
- * isn't on screen to say it: its words as the card has them, at danger tone, or warning where
- * nobody knows whether it went. Its "Show thread" shows the card, which offers what to do: nothing
- * is asked of GitHub from the toast. Says whether it did.
- */
-function toastAway(
-  view: string,
-  thread: string,
-  note: { title: string; text: string; details?: string; again: 'try' | 'check' },
-): boolean {
-  if (cardShown(view, thread)) return false;
-  notify(note.title, note.text, {
-    action: { label: SHOW_THREAD, onClick: () => showActed(view, thread) },
-    details: note.details,
-    tone: note.again === 'check' ? 'warning' : 'danger',
-  });
-  return true;
+/** The pull request a toast is of: its view, and what it's `named`, where Lo knows it. */
+interface Of {
+  readonly id: string;
+  readonly named?: Pick<PullTab, 'owner' | 'repo' | 'number'> | undefined;
 }
 
 /**
- * A toast for `row`, a change of view `view`'s that didn't go, or may not have, where its thread's
- * card says so and isn't on screen. Says whether it did.
+ * `title` as a toast says it, naming its pull request where another tab, or layer, is on screen: by
+ * its number there, with its repo where what's on screen is of another.
  */
-function toastAct(view: string, row: ActRow, note: ActNote): boolean {
-  if (row.thread === null) return false;
-  const thread = held.get(view).threads?.threads.find((each) => each.id === row.thread);
-  return thread !== undefined && actNote(row, thread, false) !== undefined
-    ? toastAway(view, row.thread, note)
-    : false;
+function titledOf({ id, named }: Of, title: string): string {
+  const tab = activeTab();
+  if (!named || tab?.id === id) return title;
+  const { owner, repo, number } = named;
+  const here = tab?.kind === 'pull' && tab.owner === owner && tab.repo === repo;
+  return here ? `${title} on #${number}` : `${title} on ${owner}/${repo}#${number}`;
+}
+
+/** A toast's button that shows view `view`'s thread `thread`, whose card offers what to do. */
+function showing(view: string, thread: string) {
+  return { label: SHOW_THREAD, onClick: () => showActed(view, thread) };
+}
+
+/** What one toast says of changes alike, while it shows. */
+interface Away {
+  /** What they're alike in: their view, what was asked, and what came of it. */
+  readonly alike: string;
+  /** What each was asked of, by {@link actKey}, the first first. */
+  readonly keys: readonly string[];
+  readonly title: string;
+  readonly text: string;
+}
+
+/** The toasts of changes, those gone since among them until the next. */
+let aways: readonly Away[] = [];
+
+/**
+ * Says `text` in a toast of `row`, a change that didn't go, or may not have, asked on the pull
+ * request `of`, at danger tone, or warning where nobody knows whether it went. Those alike are one
+ * toast, which says how many, leaving out those `over` since. Its "Show thread" shows the first's
+ * card, where there's one to `show`: nothing is asked of GitHub from the toast.
+ */
+function toastAway(
+  of: Of,
+  row: ActRow,
+  text: string,
+  show: boolean,
+  over: (key: string) => boolean = () => false,
+): void {
+  const now = notices();
+  aways = aways.filter((each) =>
+    now.some(({ title, body }) => title === each.title && body === each.text),
+  );
+  const alike = [of.id, show, row.thread === null, row.change, row.stands, text].join('|');
+  const was = aways.find((each) => each.alike === alike);
+  if (was) withdraw(was.title, was.text);
+  const left = was?.keys.filter((key) => !over(key)) ?? [];
+  const keys = [...new Set([...left, actKey(row)])];
+  const [first = actKey(row)] = keys;
+  const title = titledOf(of, titleOf(row, keys.length));
+  aways = [...aways.filter((each) => each !== was), { alike, keys, title, text }];
+  notify(title, text, {
+    action: show ? showing(of.id, first) : undefined,
+    tone: row.stands === 'notDone' ? 'danger' : 'warning',
+  });
+}
+
+/**
+ * Says in a toast that `asked`, a change of tab `tab`'s asked as account `as`, was refused, where
+ * nothing in the tab will: its thread is gone, its tab closed, or it acts as another account since.
+ */
+function refusedAway(
+  tab: PullTab,
+  { thread, comment, change }: Omit<ActRow, 'stands'>,
+  refusal: ActRefusal,
+  as: string,
+): void {
+  const row = { thread, comment, change, stands: 'notDone' as const };
+  toastAway({ id: tab.id, named: tab }, row, actReason(refusal, change, as), false);
+}
+
+/** Has a screen reader say `note`, which a card shows from the start with its words on it. */
+function hear(note: ActNote | undefined): void {
+  if (note) tell(`${note.title}. ${note.text}`);
+}
+
+/**
+ * How long a comment that comes back has to be drawn before Lo looks whether it's on screen, in
+ * milliseconds.
+ */
+const DRAWN_AGAIN = 100;
+
+/**
+ * Says that `act`, a change of view `view`'s the reader saw go, didn't, or may not have, once what
+ * it was asked of is drawn as it was: on its card, which a screen reader hears, or in a toast where
+ * the card isn't on screen. Nothing where the thread shows what was asked anyway.
+ */
+function sayBack(view: string, act: Act): void {
+  // Asked again since, or dismissed with its tab.
+  const isOver = (key: string) => {
+    const now = acting.get(view).get(key);
+    return !now || now.change !== act.change || now.stands !== act.stands;
+  };
+  const say = () => {
+    if (isOver(actKey(act))) return;
+    const row = held.get(view).threads?.threads.find(({ id }) => id === act.thread);
+    const note = act.thread === null ? noteOf(act, false, false) : row && actNote(act, row, false);
+    if (!note) return;
+    if (saysSo(view, act)) hear(note);
+    else {
+      const of = { id: view, named: namedIn(view) };
+      toastAway(of, act, note.text, act.thread !== null, isOver);
+    }
+  };
+  if (act.change === 'delete') setTimeout(say, DRAWN_AGAIN);
+  else say();
 }
 
 /**
@@ -624,7 +653,7 @@ export type ThreadKeyTarget = LineTarget | HeaderTarget | ThreadTarget;
  */
 export function threadFor(view: string, target: ThreadKeyTarget): ThreadRow | string {
   const row = drawnFor(view, target);
-  return typeof row !== 'string' && isGoing(row.id) ? ON_ITS_WAY : row;
+  return typeof row !== 'string' && isGoing(row.id) ? AT_WORK.comment : row;
 }
 
 /** The thread `target` names, as {@link threadFor} finds it, even one whose comment is on its way. */
@@ -785,9 +814,13 @@ export function failed(
   const details = error instanceof Error ? error.message : String(error);
   threw.update(view, (was) => new Map(was).set(key, { title, details, again, run }));
   // A thread's card that isn't on screen can't say it.
-  if (held.get(view).threads?.threads.some((each) => each.id === key)) {
-    toastAway(view, key, { title, text: '', details, again });
-  }
+  const inThread = held.get(view).threads?.threads.some((each) => each.id === key);
+  if (inThread !== true || shownIn(view, cardsOf(key))) return;
+  notify(titledOf({ id: view, named: namedIn(view) }, title), '', {
+    action: showing(view, key),
+    details,
+    tone: again === 'check' ? 'warning' : 'danger',
+  });
 }
 
 /**
@@ -809,10 +842,7 @@ export function unfailed(view: string, key: string): void {
   });
 }
 
-/**
- * `x`: resolves the thread, or unresolves it once it's resolved, where GitHub lets you. It's
- * claimed in the diff, so it changes there at once.
- */
+/** `x`: resolves the thread, or unresolves it once it's resolved, where GitHub lets you. */
 export function resolve(tab: PullTab, target: ThreadKeyTarget): void {
   const row = found(tab, target);
   if (row) void resolveThread(tab, row);
@@ -821,19 +851,25 @@ export function resolve(tab: PullTab, target: ThreadKeyTarget): void {
 /** Resolves thread `row` of tab `tab`, or unresolves it once it's resolved: `x` on it anywhere. */
 export async function resolveThread(tab: PullTab, row: ThreadRow): Promise<void> {
   const view = tab.id;
-  // One at a time: while a change to it is at work, its control says so, and takes nothing.
-  if (atWork(view, row.id) !== undefined) return;
-  // From what its card shows: what was last asked, where the threads don't show that yet.
-  const asked = askedOf(view, row.id)?.row;
-  const resolved = !resolvedNow(view, row);
+  // One at a time.
+  const busy = atWork(view, row.id);
+  if (busy !== undefined) {
+    refuse(busy);
+    return;
+  }
+  const resolved = !row.resolved;
   const doing = resolved ? 'resolve' : 'unresolve';
   if (pendingOnly(row)) {
     refuse('Submit your review to resolve this thread');
     return;
   }
-  // What the threads say you can do is of the thread as it was before a change they don't show.
-  const stale = asked !== undefined && asked.change !== 'delete';
-  if (!stale && !(resolved ? row.viewerCanResolve : row.viewerCanUnresolve)) {
+  // Its review is on its way.
+  const read = rowsSaid(view).find(({ id }) => id === row.id);
+  if (read && pendingOnly(read)) {
+    refuse(SUBMITTING);
+    return;
+  }
+  if (!(resolved ? row.viewerCanResolve : row.viewerCanUnresolve)) {
     refused({ kind: 'cantResolve', resolved }, doing, loginOf(view));
     return;
   }
@@ -848,30 +884,26 @@ export async function resolveThread(tab: PullTab, row: ThreadRow): Promise<void>
     return;
   }
   unfailed(view, row.id);
-  const release = writingDiff(view)?.claimThread(row.id) ?? (() => {});
-  const ask = answersOf(view).ask(row.id);
+  const asked = { thread: row.id, comment: null, change: doing } as const;
+  const ask = begin(view, asked);
   let answeredYet = false;
   try {
     const outcome = await main().resolve({ id: view, as, thread: row.id, resolved });
     answeredYet = true;
     // An answer that comes once the view acts as another account is of none of its changes.
-    if (!actsAsAnother(view, as)) answered(view, ask, outcome, false);
-    if (outcome.kind === 'refused') {
-      release();
-      refused(outcome.refusal, doing, as);
-    }
+    const kept = !actsAsAnother(view, as) && answered(view, ask, outcome, as);
+    if (!kept && outcome.kind === 'refused') refusedAway(tab, asked, outcome.refusal, as);
   } catch (error) {
-    release();
     if (actsAsAnother(view, as)) {
-      failedBefore(NOT_DONE[doing], error);
+      failedBefore(NOT_DONE[doing](), error);
       return;
     }
     if (!answeredYet) answersOf(view).answered(ask, false);
-    endAct(view, row.id);
-    failed(view, row.id, NOT_DONE[doing], error, () => {
+    put(view, row.id, undefined);
+    failed(view, row.id, NOT_DONE[doing](), error, () => {
       const now = threadFor(view, { kind: 'thread', thread: row.id });
       if (typeof now === 'string') refuse(now);
-      else if (resolvedNow(view, now) !== resolved) void resolveThread(tab, now);
+      else if (now.resolved !== resolved) void resolveThread(tab, now);
     });
   }
 }
@@ -901,8 +933,8 @@ function chosenIn(
   }
   if (!('refusal' in chosen)) {
     if (change === 'edit' && waitsForFile(view, chosen.id)) return chosen;
-    if (isGoing(chosen.id)) return ON_ITS_WAY;
-    return isSaving(view, chosen.id) ? SAVING : chosen;
+    if (isGoing(chosen.id)) return AT_WORK.comment;
+    return isSaving(view, chosen.id) ? AT_WORK.edit : chosen;
   }
   switch (chosen.refusal) {
     case 'noneOfYours':
@@ -1041,8 +1073,13 @@ export function subscribeAsking(listener: () => void): () => void {
  */
 export function remove(tab: PullTab, target: ThreadKeyTarget, comment?: string): void {
   const row = found(tab, target);
-  // One at a time: while a change to the thread is at work, its control says so.
-  if (!row || atWork(tab.id, row.id) !== undefined) return;
+  if (!row) return;
+  // One at a time.
+  const busy = atWork(tab.id, row.id);
+  if (busy !== undefined) {
+    refuse(busy);
+    return;
+  }
   const chosen = yours(tab.id, row, 'delete', comment);
   if (!chosen) return;
   // Nothing would go: it's refused now, not after the question.
@@ -1076,16 +1113,13 @@ export function cancelDelete(): void {
 }
 
 /**
- * The question's Delete: deletes the comment, if GitHub still has it as the question showed it.
- * Its thread is claimed in the diff, so it changes there at once; a comment on the pull request
- * itself, in the timeline.
+ * Deletes the comment `asked` is about, if GitHub still has it as the question showed it, once the
+ * reader has said so and the question has closed. It's gone at once, and its thread with it when it
+ * was the only one.
  */
-export async function confirmDelete(): Promise<void> {
-  const asked = asking;
-  if (!asked) return;
-  setAsking(undefined);
+export async function confirmDelete(asked: DeleteAsking): Promise<void> {
   const { tab, as, thread, comment, body, pending, onlyComment } = asked;
-  // One at a time: a change asked of it since the question opened is still at work.
+  // One at a time: a change asked of it since the question opened is still on its way.
   const busy = atWork(tab.id, thread ?? comment);
   if (busy !== undefined) {
     refuse(busy);
@@ -1098,9 +1132,9 @@ export async function confirmDelete(): Promise<void> {
   }
   const key = thread ?? comment;
   unfailed(tab.id, key);
-  const release =
-    thread === null ? () => {} : (writingDiff(tab.id)?.claimThread(thread) ?? (() => {}));
-  const ask = answersOf(tab.id).ask(key);
+  const counted = pending ? reviewSaid(tab.id) : undefined;
+  const deleting = { thread, comment, change: 'delete' } as const;
+  const ask = begin(tab.id, deleting, counted);
   let answeredYet = false;
   try {
     const outcome = await main().remove({
@@ -1111,24 +1145,20 @@ export async function confirmDelete(): Promise<void> {
       asked: { body, pending, onlyComment },
     });
     answeredYet = true;
-    if (!actsAsAnother(tab.id, as)) answered(tab.id, ask, outcome, thread === null);
-    if (outcome.kind === 'refused') {
-      release();
-      refused(outcome.refusal, 'delete', as);
-    } else if (outcome.kind === 'done' && thread === null) {
-      tell(DID.delete);
+    const kept = !actsAsAnother(tab.id, as) && answered(tab.id, ask, outcome, as);
+    if (!kept && outcome.kind === 'refused') refusedAway(tab, deleting, outcome.refusal, as);
+    if (outcome.kind === 'done' && thread === null) {
       wrotePull(tab.id, { kind: 'deleted', comment });
     }
   } catch (error) {
-    release();
     if (actsAsAnother(tab.id, as)) {
-      failedBefore(NOT_DONE.delete, error);
+      failedBefore(NOT_DONE.delete(), error);
       return;
     }
     if (!answeredYet) answersOf(tab.id).answered(ask, false);
-    endAct(tab.id, key);
+    put(tab.id, key, undefined);
     // Asked again, it asks first again.
-    failed(tab.id, thread ?? comment, NOT_DONE.delete, error, () => {
+    failed(tab.id, thread ?? comment, NOT_DONE.delete(), error, () => {
       if (thread !== null) remove(tab, { kind: 'thread', thread }, comment);
       else setAsking({ ...asked, tab, as: loginOf(tab.id) ?? as });
     });
@@ -1137,7 +1167,7 @@ export async function confirmDelete(): Promise<void> {
 
 /**
  * Looks again whether the change `row` names went, as its note's "Check again" does: nothing is
- * sent again, and the card's control is at work meanwhile.
+ * sent again, and the card shows it as asked meanwhile.
  */
 export function checkAgain(tab: PullTab, row: ActRow): void {
   const key = actKey(row);
@@ -1146,15 +1176,17 @@ export function checkAgain(tab: PullTab, row: ActRow): void {
   main()
     .checkAct({ id: tab.id, node: key })
     .catch((error: unknown) => {
-      const title = NOT_CONFIRMED[row.change];
+      const title = NOT_CONFIRMED[row.change]();
       if (as !== undefined && actsAsAnother(tab.id, as)) failedBefore(title, error);
       else failed(tab.id, key, title, error, () => checkAgain(tab, row), 'check');
     });
 }
 
-/** Asks for the change `row` names again, as its note's "Try again" does. */
+/**
+ * Asks for the change `row` names again, as its note's "Try again" does: the note goes as it's asked
+ * for, and stays where it can't be, as while offline.
+ */
 export function tryAgain(tab: PullTab, row: ActRow): void {
-  closeAct(tab.id, row);
   if (row.thread === null) return;
   const thread = { kind: 'thread' as const, thread: row.thread };
   if (row.change === 'delete') {

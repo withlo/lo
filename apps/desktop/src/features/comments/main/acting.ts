@@ -55,7 +55,7 @@ export function commentNow(read: ReviewCommentRead): CommentNow | undefined {
 
 /**
  * Reads the comment `comment` in the thread `thread` as GitHub has it now: nothing when it's gone,
- * which GitHub answers as "not found".
+ * or out of the account's sight, which GitHub answers alike as "not found".
  */
 export async function readComment(
   client: GithubClient,

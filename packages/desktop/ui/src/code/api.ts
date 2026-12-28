@@ -1096,9 +1096,10 @@ export interface DiffView extends KeySource {
    * changes of size, are their doing, as what comes under a sent comment box's line is. It comes
    * at once, and keeps the line where it is. That lasts until something comes there, the line goes
    * off screen, or the function returned is called, as when the write changed nothing. A thread the
-   * view doesn't have gets a function that does nothing.
+   * view doesn't draw is claimed `at` where it comes, as one deleted that's back since its delete
+   * failed; without that, it gets a function that does nothing.
    */
-  claimThread(id: string): () => void;
+  claimThread(id: string, at?: ThreadView['at']): () => void;
   /**
    * Shows `peek` under the line at `at`, with `frame` drawn around its code as it opens, or shows
    * what the peek there shows now, its frame kept; or, with `peek` undefined, closes the peek
@@ -1620,6 +1621,8 @@ export interface ExcerptView extends KeySource {
    * which a code view far from the window, whose lines it hasn't measured, may not be yet.
    */
   height(): number;
+  /** Whether its lines are all it draws: no thread, comment box or room one left is under them. */
+  linesOnly(): boolean;
   destroy(): void;
 }
 

@@ -1457,16 +1457,13 @@ test('an edit reads the threads again or the whole timeline', async () => {
 
 test('a write to a thread the check doesnt read reads the threads again', async () => {
   const r = recorded();
-  const resolved = (thread: string) =>
+  const answers = [
     mutation(
       at(r, 1),
       'ResolveReviewThread',
-      { threadId: thread },
-      { data: { resolveReviewThread: { thread: { id: thread, isResolved: true } } } },
-    );
-  const answers = [
-    resolved('PRRT_0'),
-    resolved('PRRT_100'),
+      { threadId: 'PRRT_100' },
+      { data: { resolveReviewThread: { thread: { id: 'PRRT_100', isResolved: true } } } },
+    ),
     mutation(
       at(r, 1),
       'DeletePullRequestReviewComment',
@@ -1492,15 +1489,7 @@ test('a write to a thread the check doesnt read reads the threads again', async 
   ];
   const { t, runs } = await reviewing('threads_past_the_check', answers, reviewThreads(101));
 
-  // The check reads the first 100 threads' state, so resolving one of them is left to it, which
-  // this replay doesn't change.
-  let resolve = t.poller.resolveThread(pr(1), 'PRRT_0', true);
-  await t.run();
-  await t.runUntil(20);
-  await t.finish(resolve);
-  expect(runs.threads).toBe(1);
-  // Past them, the threads are read again.
-  resolve = t.poller.resolveThread(pr(1), 'PRRT_100', true);
+  const resolve = t.poller.resolveThread(pr(1), 'PRRT_100', true);
   await t.run();
   await t.runUntil(30);
   await t.finish(resolve);
@@ -1884,6 +1873,30 @@ test('what a write answered is read again once, though the check after it says n
   expect(states()).toEqual([false]);
   await t.runUntil(100);
   expect([runs.threads, runs.pending]).toEqual([2, 1]);
+});
+
+test('a resolve github answers without its thread has it resolved, for the reader to take back', async () => {
+  const path = ['resolveReviewThread', 'now'];
+  const resolved = mutation(
+    at(recorded(), 1),
+    'ResolveReviewThread',
+    { threadId: 'PRRT_0' },
+    {
+      data: { resolveReviewThread: { thread: { id: 'PRRT_0', isResolved: true }, now: null } },
+      errors: [{ type: 'INTERNAL', path, message: 'Something went wrong.' }],
+    },
+  );
+  const { t, runs } = await reviewing('resolve_unsaid', [resolved], reviewThreads(1), {
+    delay: slowCheck,
+  });
+  expect(await t.finish(t.poller.resolveThread(pr(1), 'PRRT_0', true))).toBeUndefined();
+  expect(t.poller.cachedRead(pr(1), REVIEW_THREADS)?.value.nodes).toMatchObject([
+    { isResolved: true, viewerCanResolve: false, viewerCanUnresolve: true },
+  ]);
+  expect(runs.threads).toBe(1);
+  // Read again since, it's as GitHub has it.
+  await t.runUntil(20);
+  expect(runs.threads).toBe(2);
 });
 
 /** What a listener throws for a view that's gone. */

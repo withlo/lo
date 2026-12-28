@@ -9,7 +9,7 @@ import { cleanUp, click, render, rerender, tipOf } from '../test/dom.ts';
 import { missingRules } from '../test/classes.ts';
 import { exactly } from './formats.ts';
 import { LOADING_DELAY_MS } from './Loading.tsx';
-import { Thread, type ThreadComment, type ThreadProps } from './Thread.tsx';
+import { type Resolving, Thread, type ThreadComment, type ThreadProps } from './Thread.tsx';
 import { ringComment, ThreadPopover } from './ThreadPopover.tsx';
 
 beforeAll(() => {
@@ -150,29 +150,51 @@ describe('Thread', () => {
     );
     const [unresolve] = buttons(host, 'Unresolve');
     // Its key's chip, and what it says while GitHub hasn't answered.
-    expect(unresolve?.textContent).toBe('UnresolvexResolving…');
+    expect(unresolve?.textContent).toBe('UnresolvexUnresolve');
     expect(unresolve?.getAttribute('aria-busy')).toBeNull();
     click(unresolve!);
     expect(onResolve).toHaveBeenCalledOnce();
     expect(buttons(host, 'Resolve')).toHaveLength(0);
   });
 
-  it('shows what was asked for at once, with the control at work until GitHub answers', () => {
+  it('shows what was asked for at once, and a spinner on its control once the answer takes a moment', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const onResolve = vi.fn<() => void>();
-    const host = render(
-      <Thread
-        {...PROPS}
-        resolved
-        resolving
-        canResolve
-        keys={{ resolve: ['x'] }}
-        onResolve={onResolve}
-      />,
+    const asked = (resolved: boolean, resolving?: Resolving, open = true) => (
+      <Thread {...PROPS} {...{ resolved, resolving, open, onResolve }} canResolve />
     );
+    const host = render(asked(true, { since: Date.now() }));
+    const spins = () => host.querySelector('.spinner') !== null;
+    expect(host.textContent).toContain('Resolved');
+    expect(spins()).toBe(false);
+    act(() => void vi.advanceTimersByTime(LOADING_DELAY_MS));
+    expect(spins()).toBe(true);
     const [unresolve] = buttons(host, 'Unresolve');
     expect(unresolve?.getAttribute('aria-busy')).toBe('true');
     click(unresolve!);
     expect(onResolve).not.toHaveBeenCalled();
+    // Collapsed, its line has it.
+    rerender(host, asked(true, { since: Date.now() }, false));
+    act(() => void vi.advanceTimersByTime(LOADING_DELAY_MS));
+    expect(spins()).toBe(true);
+    rerender(host, asked(true));
+    expect(spins()).toBe(false);
+    // The next one asked is a wait of its own.
+    rerender(host, asked(false, { since: Date.now() }));
+    expect(spins()).toBe(false);
+    act(() => void vi.advanceTimersByTime(LOADING_DELAY_MS));
+    expect(spins()).toBe(true);
+    // Its answer lost, it says what Lo does about it, open or not.
+    const looked = { since: Date.now(), checking: true };
+    rerender(host, asked(true, looked));
+    const [looking] = buttons(host, 'Unresolve');
+    expect(looking?.textContent).toContain('Checking…');
+    expect(looking?.getAttribute('aria-label')).toBe('Checking…');
+    rerender(host, asked(true, looked, false));
+    expect(host.textContent).toContain('Checking…');
   });
 
   it('marks the open card as the scope its repeated controls’ key chips show in', () => {
@@ -318,15 +340,6 @@ describe('Thread', () => {
     ).toEqual([]);
   });
 
-  it('says a delete is at work in place of its comment’s `⋯`', () => {
-    const host = render(
-      <Thread {...PROPS} comments={[MIRA, { ...MINE, id: 'm1' }]} menu deleting="m1" />,
-    );
-    const mine = host.querySelector('[data-comment="m1"]')!;
-    expect(mine.querySelector('button')).toBeNull();
-    expect(mine.textContent).toContain('Deleting…');
-  });
-
   it('offers a reply where it can be made, and shows an open reply box in its place', () => {
     const onReply = vi.fn<() => void>();
     const host = render(<Thread {...PROPS} canReply keys={{ reply: ['r'] }} onReply={onReply} />);
@@ -381,8 +394,8 @@ describe('Thread', () => {
 
   it('gives up what a narrow comment head draws, in order, until the name is whole', () => {
     // The name takes 120 px. Each step given up gives it more room: none, the "Author" tag, then
-    // the words of a delete at work, which is enough.
-    const room = [40, 90, 130, 160];
+    // its time, which is enough.
+    const room = [40, 90, 130];
     Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
       configurable: true,
       get(this: HTMLElement) {
@@ -396,12 +409,10 @@ describe('Thread', () => {
       },
     });
     try {
-      const host = render(
-        <Thread {...PROPS} comments={[{ ...MINE, byAuthor: true }]} menu deleting="c3" />,
-      );
+      const host = render(<Thread {...PROPS} comments={[{ ...MINE, byAuthor: true }]} menu />);
       // The comment's head, by its author's name, which it keeps whole.
       const head = host.querySelector('.font-semibold[data-fit]')?.parentElement?.parentElement;
-      expect(head?.getAttribute('data-gave-up')).toBe('tag labels');
+      expect(head?.getAttribute('data-gave-up')).toBe('tag time');
     } finally {
       delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
       delete (HTMLElement.prototype as { scrollWidth?: number }).scrollWidth;

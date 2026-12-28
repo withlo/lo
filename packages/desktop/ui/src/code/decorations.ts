@@ -36,7 +36,7 @@ import {
   type HeaderInfo,
   type HeaderPart,
   type HeaderProblem,
-  type HeaderRing,
+  type HeaderCursor,
   HeaderWidget,
   MovedLabelWidget,
   type PeekHost,
@@ -120,8 +120,8 @@ export interface Common {
   gaps: readonly Gap[];
   /** Why the file's lines aren't drawn as a diff, when they aren't. */
   note?: FileNote | undefined;
-  /** The file whose header the keyboard is on, which every header reads. */
-  ring: HeaderRing;
+  /** The file whose header the cursor is on, which every header reads. */
+  cursor: HeaderCursor;
   /** The file's `Problem`, as the caller drew it, first under its header. */
   problem?: HeaderProblem | undefined;
   /** The colour each bubble was drawn in last: the file's threads' bubble tints as it changes. */
@@ -307,7 +307,7 @@ function header(
     input.index,
     input.file,
     part,
-    input.ring,
+    input.cursor,
     row,
     under,
     problem,

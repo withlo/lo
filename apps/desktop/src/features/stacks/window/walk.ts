@@ -29,7 +29,7 @@ import {
   showOwnOverview,
   showStackOverview,
 } from '../../overview/window/shared.ts';
-import { contract as tabContract } from '../../tab/contract.ts';
+import { headingIn, contract as tabContract } from '../../tab/contract.ts';
 import {
   activeTab,
   onActiveTab,
@@ -91,7 +91,8 @@ export function takeRefocus(): boolean {
 
 /**
  * Shows layer `number` in pull request's tab `tab`, named by its view on screen: its view of that
- * layer, made the first time. Focus in the stack's tree stays there, on the layer shown.
+ * layer, made the first time, which shows the title and state the layer's row in the tree has until
+ * GitHub says them. Focus in the stack's tree stays there, on the layer shown.
  */
 export function showLayer(tab: PullTab, number: number): Promise<string | undefined> {
   // A run on screen is left for any of its layers, its top one too. The layer's view shows its
@@ -102,8 +103,10 @@ export function showLayer(tab: PullTab, number: number): Promise<string | undefi
   }
   const tree = treeOnScreen();
   refocus = tree !== undefined && tree.contains(document.activeElement);
+  const row = rowsOf(stacks.get(tab.id)).find((each) => each.number === number);
+  const heading = row && headingIn(row);
   return tabs()
-    .layer({ id: tab.id, number })
+    .layer({ id: tab.id, number, ...(heading === undefined ? {} : { heading }) })
     .then((id) => {
       if (id !== undefined) showOwnOverview(id);
       return id;
@@ -317,11 +320,11 @@ export function showTarget(target: Target): void {
 }
 
 /**
- * Says why `layers` don't show as one diff: main's reason, which may name a branch, in a toast, as
- * why nothing happened; or, for anything else, that they couldn't be shown, under the tree.
+ * Says why `layers` don't show as one diff: main's reason, which may name a branch, as why nothing
+ * happened; or, for anything else, that they couldn't be shown, under the tree.
  */
 function failed(error: unknown, tab: PullTab, layers: readonly number[]): void {
-  // Main said why it showed nothing: a refusal, said once in a toast.
+  // Main said why it showed nothing: a refusal, said once.
   if (error instanceof IpcError) {
     refuse(withoutBidi(error.message));
     return;

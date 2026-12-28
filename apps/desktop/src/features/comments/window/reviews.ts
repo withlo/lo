@@ -9,7 +9,6 @@ import { catchUpRevisions, revisionLabel, useRevisions } from '../../revisions/w
 import { useTabState } from '../../tab/window/shared.ts';
 import { useFileOrder, useFilesListed } from '../../tree/window/shared.ts';
 import type { ThreadCommentRow, ThreadRow } from '../contract.ts';
-import { acting, resolvedNow, unshown } from './acts.ts';
 import { excerptOf, useExcerpts } from './excerpts.ts';
 import { byFile } from './list.ts';
 import { refOf, type RevisionLabel } from './marks.ts';
@@ -68,8 +67,6 @@ interface LineOptions {
   readonly label: RevisionLabel;
   /** A comment's opening as one line of plain text, from its Markdown. */
   readonly excerpt: (markdown: string) => string;
-  /** Whether a thread shows as resolved. */
-  readonly resolved: (row: ThreadRow) => boolean;
 }
 
 /** Each review's first comment in thread `row`, by the review's ID. */
@@ -100,7 +97,7 @@ function answersTo(row: ThreadRow, comment: ThreadCommentRow): readonly ThreadCo
  */
 export function reviewLines(
   rows: readonly ThreadRow[],
-  { order, label, excerpt, resolved }: LineOptions,
+  { order, label, excerpt }: LineOptions,
 ): Map<string, ReviewLine[]> {
   const lines = new Map<string, ReviewLine[]>();
   for (const row of byFile(rows, order).flatMap((file) => file.rows)) {
@@ -117,7 +114,7 @@ export function reviewLines(
         // GitHub shows a deleted account as "ghost".
         last: replies.length === 0 ? undefined : (replies.at(-1)?.author ?? 'ghost'),
         pending: row.comments.filter((each) => each.state === 'PENDING').length,
-        resolved: resolved(row),
+        resolved: row.resolved,
         outdated: row.outdated,
       };
       const others = lines.get(review);
@@ -154,9 +151,6 @@ export function useReviewThreads(view: string): ReviewThreads {
   const order = useFileOrder(view);
   const ordered = useFilesListed(view);
   const revisions = useRevisions(view);
-  // What a change the reader asked of a thread makes of it.
-  const changes = useTabState(acting, view);
-  const kept = useTabState(unshown, view);
   useEffect(() => {
     // Main said nothing of them yet, as for a view just opened on its timeline.
     if (listed.get(view) === undefined) catchUp(view);
@@ -178,12 +172,11 @@ export function useReviewThreads(view: string): ReviewThreads {
         order,
         label: (head) => revisionLabel(revisions, head),
         excerpt: excerptOf,
-        resolved: (row) => resolvedNow(view, row),
       }),
       replies: repliesIn(threads.threads),
       ordered,
       amends: threads.amends,
     };
-    // `read`, `changes` and `kept` say when what they stand for is to be read again.
-  }, [view, threads, order, ordered, revisions, read, changes, kept]);
+    // `read` says when the openings are to be read again.
+  }, [threads, order, ordered, revisions, read]);
 }

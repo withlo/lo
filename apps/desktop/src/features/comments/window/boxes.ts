@@ -49,6 +49,7 @@ import type {
   Send,
   SendKey,
   Span,
+  ThreadView,
 } from '@lo/ui/code';
 import {
   type BoxTarget,
@@ -1998,8 +1999,8 @@ export function catchUpDrafts(view: string): void {
   if (caught.has(view)) return;
   caught.add(view);
   main()
-    .current({ id: view })
-    .then(({ drafts }) => {
+    .currentDrafts({ id: view })
+    .then((drafts) => {
       // Unless the drafts came meanwhile. A box drawn before main said anything, as the timeline's
       // own is, takes its draft's text.
       if (drafts && !heard.has(view)) takeDrafts(drafts);
@@ -3028,7 +3029,7 @@ function settleLater(relining: BlockRelining, from: Omit<Placing, 'done'>): void
       const text = box.composer?.text ?? box.state.text;
       if (text.trim() !== '') save(box, box.state.place, text, settled);
       markDrafts(view);
-      if (why) refuse(why);
+      if (why) remark(why);
     })
     .catch((error: unknown) => {
       console.error("Lo couldn't change a comment's lines:", error);
@@ -3098,7 +3099,7 @@ function landOnBlock(box: Box, { place, numbered, home }: BlockGoes): void {
 
 /**
  * Changes box `box`'s lines `how`, as its lines button's menu and its keys do: see
- * {@link moveTo}. Where they can't change that way, the key's toast says why.
+ * {@link moveTo}. Where they can't change that way, it says why.
  */
 export function changeLines(box: Box, how: LinesChange): void {
   if (box.drawnIn === 'block') {
@@ -3182,7 +3183,7 @@ async function onceTaken(box: Box): Promise<Relining | BlockRelining | string> {
 /**
  * The reader dragged an end of box `box`'s lines in the gutter, to make them `at`: they're the
  * lines a comment on `at` goes on, as GitHub takes it, where they can be; else the box stays where
- * it was, and a toast says why.
+ * it was, and it says why.
  */
 export function dragLines(box: Box, at: Place | Span): void {
   if (box.drawnIn === 'block') {
@@ -5082,10 +5083,10 @@ function threadOf(view: string, id: string): string | undefined {
 /**
  * Has what next comes under thread `thread` in `diff` be the reader's doing, for as long as a card
  * takes to be drawn again: what comes in the second frame from now, after the next has laid it out
- * and measured it.
+ * and measured it. One the diff doesn't draw comes back `at` where it was.
  */
-export function claimBriefly(diff: WritingDiff, thread: string): void {
-  const release = diff.claimThread(thread);
+export function claimBriefly(diff: WritingDiff, thread: string, at?: ThreadView['at']): void {
+  const release = diff.claimThread(thread, at);
   requestAnimationFrame(() => requestAnimationFrame(release));
 }
 
