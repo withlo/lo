@@ -31,7 +31,6 @@ import {
 
 import { registry, useKeys } from '../../../window/commands/registry.ts';
 import { useSignedIn } from '../../accounts/window/shared.ts';
-import { threadsChanged } from '../../diff/window/shared.ts';
 import { catchUpRevisions, useRevisions } from '../../revisions/window/shared.ts';
 import { usePull, useRun, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import { useFileOrder } from '../../tree/window/shared.ts';
@@ -218,7 +217,7 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
 
   useEffect(() => {
     // A view shown before main said anything of its threads asks main once.
-    if (held.get(view).threads === undefined) catchUp(view, () => threadsChanged(view));
+    if (held.get(view).threads === undefined) catchUp(view);
     catchUpRevisions(view);
   }, [view]);
 

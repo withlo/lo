@@ -202,11 +202,12 @@ mark isn't an icon.
 - A button at work is `busy`, not disabled: see [Waiting](#waiting).
 - A control whose face doesn't say what it is, such as an icon button, names itself and its key in a
   tooltip: `hint` and `hintKeys` on `Button`, or `Tooltip` around anything else. A tooltip shows
-  after 500 ms, or at once when another was just showing (one `TooltipGroup` goes around the window,
-  in `window/root.tsx`). It never carries an error, a state or anything that's the only place to
-  learn something, but where a link goes (see [Comments](#comments)) and exactly when "3 d ago" was
-  (`Time`). Focus shows one only where a key moved it there, as `Tab` does: a control that Lo gave
-  focus, as a trigger has it when its popover closes, shows its hint under the pointer alone.
+  after 500 ms, or at once when another was just showing. The window has one listener for all of
+  them (`pointed.ts`), so a control costs nothing more for having one. It never carries an error, a
+  state or anything that's the only place to learn something, but where a link goes (see
+  [Comments](#comments)) and exactly when "3 d ago" was (`Time`). Focus shows one only where a key
+  moved it there, as `Tab` does: a control that Lo gave focus, as a trigger has it when its popover
+  closes, shows its hint under the pointer alone.
 - **A tooltip says more than its control.** A control whose words are all its tooltip would say,
   with no key and no reason, has none: under the pointer it reads as a second copy of the control.
   Its hint is `null` while its words show, as `CommandButton`'s is for a command with no key, and a
