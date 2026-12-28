@@ -31,6 +31,7 @@ import {
   refusedAtOnce,
   type UnsaidAct,
 } from '../contract.ts';
+import type { GoesWith } from '../service.ts';
 import { asAsked, changeRefused } from './acting.ts';
 import { DraftStore } from './drafts.ts';
 import { PressedStore } from './pressed.ts';
@@ -807,6 +808,137 @@ function failing(write: 'keep' | 'drop'): () => void {
   onTestFinished(() => spy.mockRestore());
   return () => spy.mockRestore();
 }
+
+/** What a review that shows `ids` goes with, each time that's told. */
+function follows(made: Writer, ...ids: string[]): GoesWith[] {
+  const target = { login: 'rozed-bot', pull: PULL };
+  const heard = [made.goesWith(target, ids, (now) => heard.push(now)).now];
+  return heard;
+}
+
+describe('what a review pressed goes with, of the changes asked before it', () => {
+  const asked = { body: 'Start higher?', pending: true, onlyComment: true };
+  const held = { left: 1, checking: 0, unsent: 0, unconfirmed: 0 };
+  const checked = { ...held, checking: 1 };
+  const answered = { ...held, left: 0 };
+
+  test('is an edit of a comment it shows, until a read has it, and one that wasn’t taken wasn’t sent', async () => {
+    vi.useFakeTimers();
+    for (const [now, over] of [
+      ['Mine.', answered],
+      ['Start higher?', { ...answered, unsent: 1 }],
+    ] as const) {
+      const fake = poller([lost()]);
+      const { made } = writer(fake);
+      await made.editing('t1', EDIT, 'Start higher?');
+      fake.comments.set(MINE, { body: 'Start higher?', state: 'PENDING' });
+      expect(follows(made, MINE)).toEqual([answered]);
+      const editing = made.edit('t1', EDIT, 'Mine.');
+      const heard = follows(made, MINE);
+      expect(follows(made, 'PRRC_2')).toEqual([answered]);
+      expect(await editing).toEqual({ kind: 'lost' });
+      expect(heard).toEqual([held, checked]);
+      fake.comments.set(MINE, { body: now, state: 'PENDING' });
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(heard).toEqual([held, checked, over]);
+    }
+  });
+
+  test('is the delete of a pending comment it doesn’t show, until that’s known, whatever came of it', async () => {
+    vi.useFakeTimers();
+    for (const went of [true, false]) {
+      const fake = poller([lost()]);
+      fake.comments.set(MINE, { body: 'Start higher?', state: 'PENDING' });
+      const { made } = writer(fake);
+      const removing = made.remove('t1', THREAD, MINE, asked, page());
+      const heard = follows(made);
+      expect(await removing).toEqual({ kind: 'lost' });
+      if (went) fake.comments.delete(MINE);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(heard[0]).toEqual(held);
+      expect(heard).toContainEqual(checked);
+      expect(heard.at(-1)).toEqual(answered);
+    }
+  });
+
+  test('is one nobody can tell of, which it doesn’t go past', async () => {
+    vi.useFakeTimers();
+    const fake = poller([lost()]);
+    fake.comments.set(MINE, { body: 'Start higher?', state: 'PENDING' });
+    const { made, stands } = writer(fake);
+    await made.remove('t1', THREAD, MINE, asked, page());
+    const heard = follows(made);
+    fake.threads.now = new GithubError({ kind: 'network', failure: 'offline', message: 'down' });
+    await vi.advanceTimersByTimeAsync(69_000);
+    expect(heard.at(-1)).toEqual(checked);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(heard.at(-1)).toEqual({ ...answered, unconfirmed: 1 });
+    expect(stands()).toMatchObject([{ change: 'delete', stands: 'unknown' }]);
+    // By then it's on its card, for the next one to show.
+    expect(follows(made, MINE)).toEqual([answered]);
+  });
+
+  test('isn’t the delete of a posted comment, nor a resolve', async () => {
+    vi.useFakeTimers();
+    const fake = poller([lost(), lost()]);
+    fake.comments.set(MINE, { body: 'Start higher?' });
+    const { made } = writer(fake);
+    await made.remove('t1', THREAD, MINE, { ...asked, pending: false }, page());
+    await made.resolve('t1', 'PRRT_2', true, page());
+    expect(follows(made, MINE)).toEqual([answered]);
+  });
+
+  test('is a delete an earlier run sent, which Lo looks for as it starts', async () => {
+    vi.useFakeTimers();
+    const fake = poller([]);
+    fake.comments.set(MINE, { body: 'Start higher?', state: 'PENDING' });
+    const over = keptBy({ comment: MINE, change: 'delete' }, Date.now());
+    const { made } = writer(fake, info(), over);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(follows(made)).toEqual([checked]);
+  });
+});
+
+test('a comment Lo looks for as it’s deleted is back on its card from the first look that doesn’t find it gone', async () => {
+  vi.useFakeTimers();
+  const asked = { body: 'Start higher?', pending: false, onlyComment: true };
+  for (const down of [true, false]) {
+    const fake = poller([lost()]);
+    fake.comments.set(MINE, { body: 'Start higher?' });
+    if (down)
+      fake.threads.now = new GithubError({ kind: 'network', failure: 'offline', message: 'down' });
+    const { made, stands } = writer(fake);
+    await made.remove('t1', THREAD, MINE, asked, page());
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(stands()).toMatchObject([{ stands: 'checking', back: undefined }]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(stands()).toMatchObject([{ stands: 'checking', back: true }]);
+    // What Lo finds from there settles it all the same.
+    fake.threads.now = { nodes: [], missing: 0 };
+    fake.comments.delete(MINE);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(stands()).toEqual([]);
+  }
+});
+
+test('a delete nobody could tell of has its comment on its card as it’s looked for again, and a resolve has none', async () => {
+  vi.useFakeTimers();
+  const asked = { body: 'Start higher?', pending: false, onlyComment: true };
+  const fake = poller([lost(), lost()]);
+  fake.comments.set(MINE, { body: 'Start higher?' });
+  const { made, stands } = writer(fake);
+  await made.remove('t1', THREAD, MINE, asked, page());
+  await made.resolve('t1', 'PRRT_2', true, page());
+  fake.pull.seen = false;
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(stands()).toMatchObject([{ stands: 'unknown' }, { stands: 'unknown' }]);
+  made.checkAct('t1', THREAD, page());
+  made.checkAct('t1', 'PRRT_2', page());
+  expect(stands()).toMatchObject([
+    { change: 'delete', stands: 'checking', back: true },
+    { change: 'resolve', stands: 'checking', back: undefined },
+  ]);
+});
 
 describe('a change whose window has gone', () => {
   const asked = { body: 'Start higher?', pending: false, onlyComment: true };

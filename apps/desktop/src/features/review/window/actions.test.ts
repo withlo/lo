@@ -17,13 +17,14 @@ import type * as MergeShared from '../../merge/window/shared.ts';
 import { showsRevision } from '../../revisions/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
-import type { KeptReview, ReviewEventRow, Submission } from '../contract.ts';
+import type { KeptReview, ReviewEventRow, Submission, SubmitOutcome } from '../contract.ts';
 import {
   approvable,
   checkAgain,
   closeDialog,
   handingFrom,
   heard,
+  leave,
   leaveAccount,
   leaveDialog,
   leaveSummary,
@@ -135,6 +136,9 @@ const sent = () =>
 /** What main was asked to keep as the summary, in turn. */
 const drafts = () =>
   bridge.calls.filter(([channel]) => channel === 'review.draft').map(([, input]) => input);
+
+/** The reviews main was asked to take back. */
+const takesBack = () => bridge.calls.filter(([channel]) => channel === 'review.takeBack');
 
 /** The pages opened in the browser. */
 const opened = () => bridge.calls.filter(([channel]) => channel === 'tab.openExternal');
@@ -898,6 +902,121 @@ test('its answer lost, the pending review stays gone while Lo looks, and once it
   expect(written.posted.at(-1)).toEqual({ id: 'PRR_1', stands: 'checking' });
   heard(standing('notSubmitted'));
   expect(written.posted.at(-1)).toBeUndefined();
+});
+
+describe('a review that waits for a comment in it', () => {
+  let answer = Promise.withResolvers<SubmitOutcome>();
+
+  /** Approves, and main says the review waits. */
+  function waits(): void {
+    answer = Promise.withResolvers();
+    answers['review.submit'] = () => answer.promise;
+    answers['review.takeBack'] = () => true;
+    pendings.set('v0', PENDING);
+    open('APPROVE');
+    submit();
+    heard(standing('sending'));
+    heard(standing('waiting'));
+  }
+
+  test('has its comments pending meanwhile, and nothing drawn as submitted, and goes once main says', async () => {
+    waits();
+    expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', stage: 'going' });
+    expect(sentReview(sents.get('v0'), 'waiting')).toBeUndefined();
+    heard(standing('sending'));
+    expect(sentReview(sents.get('v0'), 'sending')).toMatchObject({ state: 'sending' });
+    answer.resolve({ kind: 'submitted', event: 'APPROVE', id: 'PRR_1' });
+    await answered();
+    heard({ ...standing(null), submitted: { event: 'APPROVE', on: HEAD, id: 'PRR_1' } });
+    expect(stood()).toEqual(['going', 'waiting', 'taken']);
+    expect(sents.get('v0')).toMatchObject({ stage: 'done' });
+    expect(takesBack()).toEqual([]);
+  });
+
+  test('opened again, its dialog is as it was pressed, and only leaving it takes the review back, at once', async () => {
+    waits();
+    view.now = { shown: 'b'.repeat(40) };
+    openDialog(TAB, 'COMMENT');
+    expect(dialog()).toMatchObject({ event: 'APPROVE', on: HEAD, text: 'Ship it.' });
+    expect(stepNow()).toMatchObject({ busy: true, takes: false });
+    // A click outside, or another tab, leaves it be.
+    closeDialog();
+    expect(submitting.get('v0')).toBe('waiting');
+    openDialog(TAB, 'APPROVE');
+    leave();
+    expect(dialog()).toBeUndefined();
+    expect([sents.get('v0'), submitting.get('v0')]).toEqual([undefined, null]);
+    expect(written.posted.at(-1)).toBeUndefined();
+    expect(takesBack()).toEqual([['review.takeBack', { id: 'v0' }]]);
+    heard(standing(null));
+    answer.resolve({ kind: 'takenBack' });
+    await answered();
+    expect([sents.get('v0'), submitting.get('v0')]).toEqual([undefined, null]);
+    expect(toasts()).toEqual([]);
+    // Its summary stays, for the next.
+    openDialog(TAB, 'APPROVE');
+    expect(dialog()?.text).toBe('Ship it.');
+    leave();
+    expect(takesBack()).toHaveLength(1);
+  });
+
+  test('that left just as it’s taken back says it did', async () => {
+    waits();
+    openDialog(TAB, 'APPROVE');
+    leave();
+    // Main had it on its way by then.
+    const review = { event: 'APPROVE', on: HEAD } as const;
+    heard({ ...standing('sending'), review });
+    expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', stage: 'going' });
+    heard({ ...standing(null), submitted: { ...review, id: 'PRR_1' } });
+    answer.resolve({ kind: 'submitted', event: 'APPROVE', id: 'PRR_1' });
+    await answered();
+    expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', stage: 'done' });
+    expect(summaryBox('v0').state.text).toBe('');
+  });
+
+  test.each([
+    ['comes back in its dialog where the comment wasn’t sent', () => undefined, 'APPROVE'],
+    [
+      'stays closed then for a reader who has gone on to something else',
+      () => window.dispatchEvent(new Event('pointerdown')),
+      undefined,
+    ],
+  ])('%s', async (_, does, event) => {
+    const refusal = { kind: 'comments', why: 'unsent', count: 1 } as const;
+    inputsSoFar();
+    waits();
+    does();
+    heard(standing(null));
+    // Nor is it said to have gone meanwhile.
+    expect(submitting.get('v0')).toBe('waiting');
+    answer.resolve({ kind: 'refused', refusal });
+    await answered();
+    expect(submitting.get('v0')).toBeNull();
+    expect(sents.get('v0')).toMatchObject({ stage: 'failed', refusal });
+    expect(dialog()?.event).toBe(event);
+    expect(stepNow()?.takes).toBe(event && true);
+  });
+
+  test('says nothing more once its account is removed', async () => {
+    waits();
+    heard(standing(null));
+    answer.resolve({ kind: 'takenBack' });
+    await answered();
+    expect(sents.get('v0')).toBeUndefined();
+    expect(toasts()).toEqual([]);
+  });
+
+  test('pressed in another window waits in this one’s header too, and is over as main says', () => {
+    const review = { event: 'REQUEST_CHANGES', on: HEAD } as const;
+    heard({ ...standing('waiting'), review });
+    expect(sents.get('v0')).toMatchObject({ ...review, stage: 'going', followed: true });
+    openDialog(TAB, 'APPROVE');
+    expect(dialog()?.event).toBe('REQUEST_CHANGES');
+    closeDialog();
+    heard(standing(null));
+    expect(sents.get('v0')).toBeUndefined();
+  });
 });
 
 /** A thread of your pending review, its comment there a reply where `reply`. */

@@ -108,7 +108,8 @@ export default defineFeature(contract, {
     // For the submit dialog: your pending review, a turn among the writes, and its summary.
     provides(reviews, {
       current: (id) => reads?.current(id) ?? { threads: undefined, review: undefined },
-      inTurn: (id, write) => started(writer).inTurn(id, write),
+      inTurn: (...asked) => started(writer).inTurn(...asked),
+      goesWith: (login, pull, ...asked) => started(writer).goesWith({ login, pull }, ...asked),
       uploading: (login, pull) => started(store).reviewWaits(login, pull),
     }),
     provides(

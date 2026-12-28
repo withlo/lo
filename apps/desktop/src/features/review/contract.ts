@@ -19,12 +19,14 @@ export const reviewEvent = z.enum(['COMMENT', 'APPROVE', 'REQUEST_CHANGES']);
 export type ReviewEventRow = z.output<typeof reviewEvent>;
 
 /**
- * Where submitting from a view stands, while it does: `sending`, while it waits its turn or for
- * GitHub's answer; `checking`, once GitHub's answer was lost, until a read of your reviews says
- * whether it was submitted; `notSubmitted`, when it found it wasn't; `unknown`, when it couldn't
- * tell, until a look the reader asks for (`check`) does.
+ * Where submitting from a view stands, while it does: `waiting`, while Lo looks for a comment that
+ * goes with it whose answer was lost, or an edit or a delete, before which nothing goes, and it can
+ * still be taken back (`takeBack`); `sending`, while it waits its turn or for GitHub's answer;
+ * `checking`, once GitHub's answer was lost, until a read of your reviews says whether it was
+ * submitted; `notSubmitted`, when it found it wasn't; `unknown`, when it couldn't tell, until a look
+ * the reader asks for (`check`) does.
  */
-export const submitting = z.enum(['sending', 'checking', 'notSubmitted', 'unknown']);
+export const submitting = z.enum(['waiting', 'sending', 'checking', 'notSubmitted', 'unknown']);
 export type Submitting = z.output<typeof submitting>;
 
 /** Your pending review as GitHub has it now, for the dialog that comes back to show. */
@@ -47,6 +49,7 @@ const heldReview = z.strictObject({
  *   list all that would go: until it gives them all, only github.com can submit it;
  * - `summaryUnseen`: Lo keeps a summary the dialog hadn't got yet as it was pressed;
  * - `uploading`: a comment you pressed to go in it waits for a file in it to upload;
+ * - `comments`: `count` comments the dialog listed can't go with it, for `why` ({@link howComments});
  * - `ownPullRequest`: you opened it, and GitHub takes only comments from its author;
  * - `approved`: it would approve again, saying nothing more, what GitHub just took your approval of;
  * - `paused`: GitHub asked Lo to hold off writing until `until`;
@@ -72,6 +75,11 @@ export const submitRefusal = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('pendingUnread'), review: heldReview }),
   z.strictObject({ kind: z.literal('summaryUnseen') }),
   z.strictObject({ kind: z.literal('uploading') }),
+  z.strictObject({
+    kind: z.literal('comments'),
+    why: z.enum(['checking', 'unsent', 'unconfirmed']),
+    count: z.number().int().positive(),
+  }),
   z.strictObject({ kind: z.literal('ownPullRequest') }),
   z.strictObject({ kind: z.literal('approved') }),
   z.strictObject({ kind: z.literal('paused'), until: z.number() }),
@@ -143,6 +151,17 @@ export const IN_A_LAYER = 'Show a single layer to submit a review';
 /** Why your review can't go yet: a file in what goes with it is on its way in. */
 export const UPLOADING = 'A file is still uploading';
 
+/**
+ * What's so of `count` comments, or edits or deletes, that a review listed: they weren't sent; whether
+ * they were isn't known (`unconfirmed`); or it isn't known yet, while Lo looks (`checking`).
+ */
+export function howComments(why: 'checking' | 'unsent' | 'unconfirmed', count: number): string {
+  const one = count === 1;
+  const comments = one ? '1 comment' : `${count} comments`;
+  if (why === 'unsent') return `${comments} ${one ? 'wasn’t' : 'weren’t'} sent`;
+  return `${comments} ${one ? 'isn’t' : 'aren’t'} confirmed${why === 'checking' ? ' yet' : ''}`;
+}
+
 /** Why another approval doesn't go, right after one of the same revision. */
 export const APPROVED = 'You already approved this revision';
 
@@ -154,6 +173,12 @@ export const LATE = 'It took too long to send';
  * sent sooner that doesn't show the review, or what it changed, says nothing of whether GitHub has it.
  */
 export const CATCHES_UP = 30_000;
+
+/**
+ * How many times Lo looks for what was sent and never answered for, where it can't tell, before it says
+ * so, and "Check again" looks once more.
+ */
+export const LOOKS = 3;
 
 /** Why a review waits for another press: Lo keeps a summary the dialog hadn't got yet. */
 export const SUMMARY_UNSEEN = 'You have a draft summary you haven’t seen';
@@ -208,6 +233,7 @@ export function refusedAtOnce(refusal: SubmitRefusal): boolean {
     case 'ownPullRequest':
     case 'approved':
     case 'paused':
+    case 'comments':
     case 'quit':
     case 'late':
     case 'unanswered':
@@ -232,12 +258,13 @@ export interface UnsaidReview {
 
 /**
  * What came of submitting: `submitted`, with its verdict, and its node ID, if GitHub said;
- * `refused`, the summary kept; or `lost`, when GitHub's answer was lost, and Lo checks whether it was
- * submitted, as `submitted` says.
+ * `refused`, the summary kept; `takenBack`, as the reader asked (`takeBack`); or `lost`, when GitHub's
+ * answer was lost, and Lo checks whether it was submitted, as `submitted` says.
  */
 export type SubmitOutcome =
   | { kind: 'submitted'; event: ReviewEventRow; id: string | null }
   | { kind: 'refused'; refusal: SubmitRefusal }
+  | { kind: 'takenBack' }
   | { kind: 'lost' };
 
 export const contract = defineContract('review', {
@@ -279,13 +306,14 @@ export const contract = defineContract('review', {
      * a review with no comments. It goes though the view's tab closes before its turn comes. The
      * summary is kept until GitHub takes it. `shown` is what the dialog showed of your pending
      * review as it was pressed, which submitting publishes whole: with a comment in it that was
-     * neither shown nor written here since, it's refused. So it is where the dialog hadn't got the
-     * summary main keeps (`known`), and there's one this view didn't write: that one is never
-     * replaced unseen, and `body` is kept after it. It goes once the last write to the pull request
-     * has its answer, unless that's 30 seconds or more after `at`, when it was pressed, by this
-     * computer's clock: it's refused then (`late`). It's never sent again by itself: once GitHub's
-     * answer is lost, it's refused until Lo knows it wasn't submitted. Refused as `account`, and
-     * nothing is sent, once the view acts as another account.
+     * neither shown nor written here since, it's refused, and so it is without one that was shown
+     * (`comments`): while Lo looks for one, it waits. So it is where the dialog hadn't got the summary
+     * main keeps (`known`), and there's one this view didn't write: that one is never replaced unseen,
+     * and `body` is kept after it. It goes once the last write to the pull request has its answer,
+     * unless that's 30 seconds or more after `at`, when it was pressed, or after what it waited for,
+     * by this computer's clock: it's refused then (`late`). It's never sent again by itself: once
+     * GitHub's answer is lost, it's refused until Lo knows it wasn't submitted. Refused as `account`,
+     * and nothing is sent, once the view acts as another account.
      */
     submit: {
       input: z.strictObject({
@@ -300,6 +328,11 @@ export const contract = defineContract('review', {
       }),
       reply: reply<SubmitOutcome>(),
     },
+    /**
+     * Takes back the review pressed on view `id`'s pull request, while it's `waiting`: it never goes,
+     * and its summary stays. Replies whether there was one: any other is on its way, or over.
+     */
+    takeBack: { input: z.strictObject({ id: tabId }), reply: reply<boolean>() },
     /**
      * Looks again whether the review sent from view `id`'s pull request, whose answer was lost, was
      * submitted, once Lo couldn't tell (`unknown`): submitting is `checking` until a read of your

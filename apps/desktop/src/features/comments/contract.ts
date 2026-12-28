@@ -112,6 +112,19 @@ export const BODY_LIMIT = 262_144;
  */
 const sendId = z.uuid();
 
+/** What starts the ID a comment is drawn under until GitHub's is known: none of GitHub's has a `:`. */
+const SENT = 'sent:';
+
+/** The ID the comment of send `send`, and the thread it starts, are drawn under until GitHub's. */
+export function sentId(send: string): string {
+  return `${SENT}${send}`;
+}
+
+/** Whether `id`, a thread's, a comment's or a pending review's, is one GitHub hasn't given yet. */
+export function isGoing(id: string): boolean {
+  return id.startsWith(SENT);
+}
+
 /**
  * A comment in a review thread, as `@lo/review`'s `ThreadComment` has it, with `null` for what
  * GitHub didn't give, and its author's kind of account (`__typename`), which says whether it has an
@@ -680,7 +693,9 @@ export type Change = z.output<typeof change>;
  * couldn't read whether it did. One refused, whoever asked hears of from the answer, and it goes;
  * where they had gone by then, as Lo quit or its window closed, it's `notDone` too, with why
  * (`refusal`). One sent before Lo last quit, which ended the wait for its answer (`earlier`), may
- * have gone and been taken back since: where its thread doesn't show it now, it's `notShown`.
+ * have gone and been taken back since: where its thread doesn't show it now, it's `notShown`. A
+ * comment to delete that GitHub still had as Lo looked, or couldn't say it hadn't, is `back` on its
+ * card while it's `checking`.
  */
 export const actRow = z.strictObject({
   thread: nodeId.nullable(),
@@ -689,6 +704,7 @@ export const actRow = z.strictObject({
   stands: z.enum(['waiting', 'sending', 'checking', 'notDone', 'notShown', 'unknown']),
   refusal: actRefusal.optional(),
   earlier: z.boolean().optional(),
+  back: z.boolean().optional(),
 });
 export type ActRow = z.output<typeof actRow>;
 

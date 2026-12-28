@@ -13,7 +13,7 @@ import type * as TabShared from '../../tab/window/shared.ts';
 import type { ReviewEventRow } from '../contract.ts';
 import { summaryBox } from './actions.ts';
 import feature from './index.ts';
-import { pendings, reviewStore, sents } from './store.ts';
+import { pendings, reviewStore, sents, submitting } from './store.ts';
 import { SubmitDialog } from './SubmitDialog.tsx';
 
 const HEAD = 'a'.repeat(40);
@@ -37,6 +37,7 @@ vi.mock('./Summary.tsx', () => ({ Summary: () => null }));
 const bridge = installBridge({
   'review.submit': () => new Promise(() => undefined),
   'review.names': () => undefined,
+  'review.takeBack': () => true,
   'tab.openExternal': () => undefined,
 });
 
@@ -49,6 +50,7 @@ afterEach(() => {
   act(() => {
     reviewStore.setState({ dialog: undefined });
     sents.set('v0', undefined);
+    submitting.set('v0', null);
   });
 });
 
@@ -187,6 +189,28 @@ test('one Lo can’t read every comment of can be submitted on GitHub from besid
   expect(bridge.calls).toEqual([
     ['tab.openExternal', { url: 'https://github.com/rozed-dev/e2e/pull/94' }],
   ]);
+});
+
+test.each([
+  [
+    'Cancel',
+    () => act(() => dialog()?.querySelector<HTMLButtonElement>('[data-lo-leave]')?.click()),
+  ],
+  ['`Esc`', () => press('Escape')],
+])('while it waits for a comment, %s takes it back, and a click outside doesn’t', (_, leaves) => {
+  render('APPROVE');
+  bridge.calls.length = 0;
+  act(() => {
+    sents.set('v0', { event: 'APPROVE', on: HEAD, pending: 'PRR_1', stage: 'going' });
+    submitting.set('v0', 'waiting');
+  });
+  expect(buttons()).toEqual(['Cancel', 'Checking…']);
+  press('Enter', { metaKey: true });
+  expect(bridge.calls).toEqual([]);
+  leaves();
+  expect(reviewStore.getState().dialog).toBeUndefined();
+  expect(sents.get('v0')).toBeUndefined();
+  expect(bridge.calls).toEqual([['review.takeBack', { id: 'v0' }]]);
 });
 
 test('a press that can’t go says why in the dialog', () => {

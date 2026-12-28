@@ -7,14 +7,18 @@
 // the view's tab closes.
 
 import { tabState } from '../../tab/window/shared.ts';
-import type {
-  DraftPlaceRow,
-  ReviewView,
-  ThreadCommentRow,
-  ThreadPlaceRow,
-  ThreadRow,
-  ThreadsView,
+import {
+  type DraftPlaceRow,
+  isGoing,
+  type ReviewView,
+  sentId,
+  type ThreadCommentRow,
+  type ThreadPlaceRow,
+  type ThreadRow,
+  type ThreadsView,
 } from '../contract.ts';
+
+export { isGoing, sentId };
 
 /**
  * Where a comment in a thread is sent, on lines or a file, which starts one, or in one; or which of
@@ -62,19 +66,6 @@ export const outbox = tabState<readonly Going[]>(() => []);
 
 /** How long one GitHub took waits for main's threads to hold it before it's let go. */
 export const SENT_KEPT = 5 * 60_000;
-
-/** What starts the ID a comment is drawn under until GitHub's is known: none of GitHub's has a `:`. */
-const SENT = 'sent:';
-
-/** The ID the comment of send `send`, and the thread it starts, are drawn under until GitHub's. */
-export function sentId(send: string): string {
-  return `${SENT}${send}`;
-}
-
-/** Whether `id`, a thread's, a comment's or a pending review's, is one GitHub hasn't given yet. */
-export function isGoing(id: string): boolean {
-  return id.startsWith(SENT);
-}
 
 /** The ID thread `row` was drawn under before GitHub's was known, where it was drawn before. */
 export function drawnBefore({ comments: [first] }: ThreadRow): string | undefined {

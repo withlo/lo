@@ -4,7 +4,8 @@
 // chosen. Pressed, it closes, and the header says how the review stands. It opens again on one that
 // didn't go, with why over its verdict, and "Submit it on GitHub" where that's what is left, or, once
 // GitHub's answer was lost and Lo can't tell whether it was submitted, with "Check again", which only
-// looks. What can't go dims the button, or the verdict, with why.
+// looks. One that waits for a comment in it is taken back by the button that leaves; a click outside
+// leaves it waiting. What can't go dims the button, or the verdict, with why.
 
 import { Button, Dialog, Problem, SegmentedControl } from '@lo/ui';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -21,6 +22,7 @@ import {
   closeDialog,
   isHeld,
   keptOn,
+  leave,
   named,
   runPrimary,
   showRevision,
@@ -127,8 +129,10 @@ export function SubmitDialog() {
   return (
     <Dialog
       open={open !== undefined}
-      onOpenChange={(next) => {
-        if (!next) closeDialog();
+      onOpenChange={(next, by) => {
+        if (next) return;
+        if (by === 'leave') leave();
+        else closeDialog();
       }}
       title={TITLE}
       description={subject && open && subtitleOf(subject, open.number, label)}

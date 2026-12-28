@@ -4,7 +4,8 @@
 // sent submit nothing more, and nothing goes while GitHub can't be reached, a file attached to the
 // summary is on its way in or its text holds a placeholder whose upload isn't, or Lo waits to know
 // whether a review whose answer was lost was submitted, which "Check again" only looks for. Pressed
-// before Lo has read what goes with it, it goes, and main settles whether it can.
+// before Lo has read what goes with it, it goes, and main settles whether it can. While it waits for a
+// comment in it that Lo looks for, the dialog, opened again, takes it back.
 //
 // Pressed, the dialog closes and the review goes, whatever happens to its tab: the header says how
 // it stands from there, and a toast does wherever that header isn't on screen. What goes is what the
@@ -309,11 +310,12 @@ function openerOf(event: ReviewEventRow): Element | null {
  * Opens the submit dialog on view `tab`, its verdict `event`: `A` and the header's "Approve…" on
  * Approve, and `⌘⏎`, "Submit review…" and the status item on Comment, so a comment typed in haste
  * never approves. It's there at once, with the summary as it stands, for the revision on screen, or
- * for `on`, the one a review that comes back was for.
+ * for `on`, the one a review that comes back was for. On one that waits to go, it shows that.
  */
 export function openDialog(tab: PullTab, event: ReviewEventRow, on = shownOn(tab.id)): void {
   const view = tab.id;
   if (reviewStore.getState().dialog) return;
+  const waits = submitting.get(view) === 'waiting' ? sents.get(view) : undefined;
   const box = summaryBox(view);
   box.view = view;
   reviewStore.setState({
@@ -323,8 +325,8 @@ export function openDialog(tab: PullTab, event: ReviewEventRow, on = shownOn(tab
       over: openerOf(event),
       round: (round += 1),
       as: box.login,
-      on,
-      event,
+      on: waits?.on ?? on,
+      event: waits?.event ?? event,
       text: box.state.text,
       tried: false,
     },
@@ -476,6 +478,23 @@ export function saveNow(): void {
 export function closeDialog(): void {
   saveNow();
   reviewStore.setState({ dialog: undefined });
+}
+
+/**
+ * The dialog's reader leaves it: the review it shows, while that waits to go, is taken back in the
+ * same frame, with its summary kept, and what's said of it goes. One that left just then says so
+ * itself.
+ */
+export function leave(): void {
+  const { dialog } = reviewStore.getState();
+  closeDialog();
+  if (!dialog || submitting.get(dialog.view) !== 'waiting') return;
+  const { view } = dialog;
+  setSent(view, undefined);
+  setSubmitting(view, null);
+  main()
+    .takeBack({ id: view })
+    .catch((error: unknown) => console.error("Lo couldn't take a review back:", error));
 }
 
 /**
@@ -634,6 +653,8 @@ function saidWith(outcome: SubmitOutcome): { state: Submitting | null } | undefi
   switch (outcome.kind) {
     case 'submitted':
       return { state: null };
+    case 'takenBack':
+      return { state: null };
     case 'refused':
       return refusedAtOnce(outcome.refusal) ? undefined : { state: null };
     case 'lost':
@@ -778,7 +799,8 @@ async function send(pressed: Pressed): Promise<void> {
   // stands as main said with it, which may come later.
   const said = saidWith(outcome);
   const open = tabHolding(view) !== undefined;
-  if (answers.answered(asked, said !== undefined) && said && open) {
+  const late = answers.answered(asked, said !== undefined) || submitting.get(view) === 'waiting';
+  if (late && said && open) {
     setSubmitting(view, said.state);
     remember(view, false);
   }
@@ -789,6 +811,10 @@ async function send(pressed: Pressed): Promise<void> {
       break;
     case 'refused':
       failed(pressed, outcome.refusal);
+      break;
+    case 'takenBack':
+      // As its account was removed: the reader who takes it back has seen it go.
+      if (sents.get(view) === sent) setSent(view, undefined);
       break;
     case 'lost':
       if (open) stands(view, { ...sent, stage: 'lost' });
@@ -880,12 +906,14 @@ async function sayNext(): Promise<boolean> {
 
 /**
  * Whether a review didn't go for what its dialog hadn't got yet: more comments of your pending
- * review, or that Lo can't list them all, a summary kept, or that there was nothing to send.
+ * review, that Lo can't list them all, or that one it listed isn't in it, a summary kept, or that
+ * there was nothing to send.
  */
 function unread({ kind }: SubmitRefusal): boolean {
   return (
     kind === 'pendingUnseen' ||
     kind === 'pendingUnread' ||
+    kind === 'comments' ||
     kind === 'summaryUnseen' ||
     kind === 'nothingToSubmit'
   );
@@ -1087,7 +1115,7 @@ export function heard(submission: Submission): void {
   const pull = { repo, number };
   // What main said before its answer to a review submitted from here, coming after the answer,
   // changes nothing.
-  const older = submits.get(id).take(() => state === 'sending');
+  const older = submits.get(id).take(() => state === 'sending' || state === 'waiting');
   if (older.has(id)) return;
   const was = submitting.get(id);
   if (submitted) {

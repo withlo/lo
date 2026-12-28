@@ -92,12 +92,15 @@ import {
   type SendOutcome,
   type SendRefusal,
   type Sending,
+  isGoing,
+  sentId,
   type ThreadCommentRow,
   type ThreadPlaceRow,
   type ThreadRow,
   type UnsaidAct,
 } from '../contract.ts';
-import { CATCHES_UP } from '../../review/contract.ts';
+import { CATCHES_UP, LOOKS } from '../../review/contract.ts';
+import type { GoesWith } from '../service.ts';
 import { actRefusal, asAsked, changeRefused, inThread, readComment } from './acting.ts';
 import {
   holdsPullComment,
@@ -255,6 +258,15 @@ export interface Turn extends Target {
   send(write: ReviewWrite, going?: () => void): Promise<Sent | ReviewWriteRefusal>;
 }
 
+/** What a review pressed goes with, of what GitHub hadn't answered for by then. */
+interface ReviewPressed {
+  /** What it still hasn't, by the keys of the drafts, and of the deletes. */
+  readonly left: Set<string>;
+  unsent: number;
+  unconfirmed: number;
+  readonly heard: (now: GoesWith) => void;
+}
+
 /** Where a draft on its way is sent from, which its line may leave meanwhile, and its sending's key. */
 interface Going<P extends DraftPlaceRow = DraftPlaceRow> {
   key: string;
@@ -281,6 +293,13 @@ const REMOVED: ActRefusal = { kind: 'github', message: 'The account was removed.
 
 /** How long Lo reads GitHub before it says what an earlier run of it never sent, at most. */
 const FIRST_LOOK = 10_000;
+
+/** How a comment, an edit or a delete stands that GitHub hasn't answered for, as far as Lo knows. */
+const UNSETTLED: ReadonlySet<string | undefined> = new Set<Sending & ActRow['stands']>([
+  'waiting',
+  'sending',
+  'checking',
+]);
 
 /** Whether a change asked, as it stands, is over: neither on its way nor looked for. */
 function isOver({ stands }: ActRow): boolean {
@@ -552,6 +571,13 @@ export class Writer {
   readonly #lostAt = new Map<string, number>();
   /** The comments in threads not answered for, by their drafts' keys, until each is settled. */
   readonly #unanswered = new Map<string, Unanswered>();
+  /** What each review pressed that hasn't left yet goes with ({@link Writer.goesWith}). */
+  readonly #reviews = new Set<ReviewPressed>();
+  /**
+   * The comments of your pending review whose delete was asked since Lo started, by node ID: one still
+   * there goes with a review only where the reader saw it was.
+   */
+  readonly #unwanted = new Set<string>();
   /** The threads just sent on removed lines, by ID: from which view, where, and by which base. */
   readonly #byBase = new Map<
     string,
@@ -861,6 +887,7 @@ export class Writer {
     const had = this.#sending.delete(key);
     this.#forgetSend(target, key);
     if (this.#options.drafts.take(target.login, target.pull, place) || had) this.#changed(target);
+    this.#tellReviews(key, 'unsent');
   }
 
   /**
@@ -1097,6 +1124,7 @@ export class Writer {
     asked: DeleteAsked,
     page?: Page,
   ): Promise<ActOutcome> {
+    if (asked.pending) this.#unwanted.add(comment);
     return this.#act(id, { thread, comment, change: 'delete' }, page, async (target, poller) => {
       const { login, pull } = target;
       const held = heldComment(poller, pull, thread, comment);
@@ -1181,16 +1209,18 @@ export class Writer {
 
   /**
    * Runs `write` as the next write to view `id`'s pull request, as its account, once the last one
-   * has its answer, as a review submitted does: comments sent meanwhile wait for it, and the next
-   * write plans from your pending review as what it sent left it. Throws an `IpcError` for no such
-   * view, or one that can't write.
+   * has its answer, and `until` has settled, as a review submitted does: comments sent meanwhile
+   * wait for it, and the next write plans from your pending review as what it sent left it. Where
+   * `until` fails, so does this, with nothing run. Throws an `IpcError` for no such view, or one that
+   * can't write.
    */
-  inTurn<T>(id: string, write: (turn: Turn) => Promise<T>): Promise<T> {
+  inTurn<T>(id: string, write: (turn: Turn) => Promise<T>, until?: Promise<unknown>): Promise<T> {
     const target = this.#writing(id);
     const { login, pull } = target;
     const key = pull.key;
     const before = this.#lastWrite.get(key);
     const run = (before ?? Promise.resolve()).then(async () => {
+      if (until) await until;
       const poller = await this.#options.poller(login);
       const review = await this.#reviewRead(poller, target);
       return write({
@@ -1198,7 +1228,7 @@ export class Writer {
         pull,
         poller,
         review,
-        added: this.#added,
+        added: new Set([...this.#added].filter((each) => !this.#unwanted.has(each))),
         send: (each, going) => this.#sendReview(poller, target, each, { going }),
       });
     });
@@ -1212,6 +1242,69 @@ export class Writer {
       if (this.#lastWrite.get(key) === settled) this.#lastWrite.delete(key);
     });
     return run;
+  }
+
+  /**
+   * Follows what a review of `target`'s pressed now goes with, of what GitHub hasn't answered for: the
+   * pending comments shown by `ids` that are on their way, the edits of any, and the deletes of others.
+   * `heard` hears each time that changes, until `stop`; `now` is how it stands as this returns. One
+   * that's shown on its way and isn't any more, as where GitHub refused it just then, wasn't sent.
+   */
+  goesWith(
+    { login, pull }: Target,
+    ids: readonly string[],
+    heard: (now: GoesWith) => void,
+  ): { readonly now: GoesWith; readonly stop: () => void } {
+    const target = { login, pull };
+    const shown = new Set(ids);
+    const review: ReviewPressed = { left: new Set(), unsent: 0, unconfirmed: 0, heard };
+    const { left } = review;
+    const sends = new Map([...this.#sends].map(([key, send]) => [sentId(send), key]));
+    const made = new Set([...this.#made.values()].map(sentId));
+    for (const id of shown) {
+      if (!isGoing(id) || made.has(id)) continue;
+      const key = sends.get(id) ?? '';
+      const stands = this.#sending.get(key);
+      if (UNSETTLED.has(stands)) left.add(key);
+      else if (stands === 'unknown') review.unconfirmed += 1;
+      else review.unsent += 1;
+    }
+    for (const kept of this.#options.drafts.of(login, pull)) {
+      const { place } = kept;
+      const key = this.#key(target, place);
+      const edits = place.kind === 'edit' && shown.has(place.comment);
+      if (edits && UNSETTLED.has(this.#standing(key, kept))) left.add(key);
+    }
+    for (const [key, { target: of, row }] of this.#acts) {
+      if (row.change !== 'delete' || row.comment === null || keyOf(of) !== keyOf(target)) continue;
+      // Of one an earlier Lo asked, nothing says whether it's pending.
+      const pending = this.#unwanted.has(row.comment) || row.earlier === true;
+      if (pending && UNSETTLED.has(row.stands)) left.add(key);
+    }
+    this.#reviews.add(review);
+    return {
+      now: this.#standsFor(review),
+      stop: () => {
+        this.#reviews.delete(review);
+      },
+    };
+  }
+
+  /** How what a review pressed goes with stands now. */
+  #standsFor({ left, unsent, unconfirmed }: ReviewPressed): GoesWith {
+    const looked = (key: string) =>
+      (this.#sending.get(key) ?? this.#acts.get(key)?.row.stands) === 'checking';
+    return { left: left.size, checking: [...left].filter(looked).length, unsent, unconfirmed };
+  }
+
+  /** Tells the reviews pressed that go with what's at `key` how it stands now, or that it's `over`. */
+  #tellReviews(key: string, over?: 'settled' | 'unsent' | 'unconfirmed'): void {
+    for (const review of this.#reviews) {
+      if (!review.left.has(key)) continue;
+      if (over) review.left.delete(key);
+      if (over && over !== 'settled') review[over] += 1;
+      review.heard(this.#standsFor(review));
+    }
   }
 
   /**
@@ -1314,6 +1407,11 @@ export class Writer {
         by: this.#sends.get(was),
       };
     });
+    // Each leaves its place before any takes another's.
+    const reviews = [...this.#reviews].map(({ left }) => ({
+      left,
+      now: stands.flatMap(({ was, now }) => (left.delete(was) ? [now] : [])),
+    }));
     for (const { was } of stands) {
       this.#sending.delete(was);
       this.#sends.delete(was);
@@ -1322,6 +1420,7 @@ export class Writer {
       if (as) this.#sending.set(now, as);
       if (by !== undefined) this.#sends.set(now, by);
     }
+    for (const { left, now } of reviews) for (const key of now) left.add(key);
   }
 
   /**
@@ -1404,6 +1503,10 @@ export class Writer {
       }
     }
     for (const key of this.#lostAt.keys()) if (key.startsWith(own)) this.#lostAt.delete(key);
+    // One on its way says itself how it went.
+    for (const key of [...this.#reviews].flatMap(({ left }) => [...left])) {
+      if (key.startsWith(own) && !this.#sending.has(key)) this.#tellReviews(key, 'settled');
+    }
     for (const id of this.#views) this.#publish(id);
   }
 
@@ -2023,18 +2126,20 @@ export class Writer {
     const { thread, comment, change, earlier } = row;
     // Whoever asks has read it on its card.
     this.#unsaidActs.delete(key);
-    // Sent long enough ago that a read made now says.
-    this.#actLost(target, { thread, comment, change }, { sentAt: 0, page, earlier });
+    // Sent long enough ago that a read made now says. A comment it's to delete is on its card.
+    const back = change === 'delete' || undefined;
+    this.#actLost(target, { thread, comment, change }, { sentAt: 0, page, earlier, back });
   }
 
   /**
    * GitHub's answer to `asked`, sent at `sentAt`, was lost: it's `checking` until a read shows it
    * went, or one made long enough after the answer was lost says it didn't
    * ({@link Writer.#lookAfter}). Done, the threads have it before it's said to be, since what's asked
-   * next goes by them, and are read again; otherwise it's `notDone`, or `unknown` when GitHub refuses
-   * the read, which a view of it on `page`, where it was pressed, hears as it comes. A resolve sent
-   * `earlier`, before Lo started, may have gone and been taken back since: where the thread doesn't
-   * show it, it's `notShown`. Nothing's sent again.
+   * next goes by them, and are read again; otherwise it's `notDone`, or `unknown` when Lo can't tell,
+   * which a view of it on `page`, where it was pressed, hears as it comes. A resolve sent `earlier`,
+   * before Lo started, may have gone and been taken back since: where the thread doesn't show it, it's
+   * `notShown`. A comment to delete is `back` on its card from the first look that doesn't find it
+   * gone. Nothing's sent again.
    */
   #actLost(
     target: Target,
@@ -2043,11 +2148,17 @@ export class Writer {
       sentAt,
       page,
       earlier,
-    }: { sentAt: number; page?: Page | undefined; earlier?: boolean | undefined },
+      back,
+    }: {
+      sentAt: number;
+      page?: Page | undefined;
+      earlier?: boolean | undefined;
+      back?: boolean | undefined;
+    },
   ): void {
     const { login, pull } = target;
     const key = this.#actKey(target, actKey(asked));
-    const checking: ActRow = { ...asked, stands: 'checking' };
+    let checking: ActRow = { ...asked, stands: 'checking', earlier, back };
     this.#setAct(target, key, checking);
     // Asked again meanwhile: what's found says nothing of it.
     const still = () => !this.#stopped && this.#acts.get(key)?.row === checking;
@@ -2075,13 +2186,18 @@ export class Writer {
       } else ended(earlier === true && comment === null ? 'notShown' : 'notDone');
       return undefined;
     };
+    const missed = (): void => {
+      if (asked.change !== 'delete' || checking.back === true) return;
+      checking = { ...checking, back: true };
+      this.#setAct(target, key, checking);
+    };
     const held = (poller: WriterPoller): void => {
       // The threads say what a thread is now, and a deleted comment only by leaving it out.
       const row = threadsOf(poller, pull)?.get(thread ?? '');
       const done = comment === null && row?.resolved === (asked.change === 'resolve');
       if (done) this.#actDone(target, asked);
     };
-    this.#lookAfter(target, key, sentAt, still, { held, look }, (error) => {
+    this.#lookAfter(target, key, sentAt, still, { held, look, missed }, (error) => {
       this.#options.log(`looking whether a change to a thread went: ${describe(error)}`);
       ended('unknown');
     });
@@ -2093,6 +2209,9 @@ export class Writer {
     if (row) this.#acts.set(key, { target, row });
     else if (!this.#acts.delete(key)) return;
     for (const id of this.#viewsOf(target)) this.#publishActs(id);
+    // A delete that didn't go is no reason to hold a review: what's still there then says itself.
+    const over = row?.stands === 'unknown' ? 'unconfirmed' : 'settled';
+    this.#tellReviews(key, UNSETTLED.has(row?.stands) ? undefined : over);
   }
 
   #actKey(target: Target, node: string): string {
@@ -2202,7 +2321,7 @@ export class Writer {
    */
   #posted(target: Target, key: string, place: DraftPlaceRow, text: string): void {
     this.#safely(() => this.#options.drafts.took(target.login, target.pull, place, text));
-    this.#safely(() => this.#settled(target, key, null));
+    this.#safely(() => this.#settled(target, key, null, 'settled'));
   }
 
   /**
@@ -2241,7 +2360,8 @@ export class Writer {
    * shows it settles it: it posted. Once the wait after it was sent has passed, Lo reads the threads
    * afresh, then, and looks for it, or for an edit, reads the comment, as {@link Writer.#lookAfter}
    * does: only a read long enough after the answer was lost says it didn't post. When the read can't
-   * be made, as while offline, it stays `checking` and Lo tries again in a while. A comment sent `how`
+   * be made, as while offline, it stays `checking` and Lo tries again in a while, {@link LOOKS} times
+   * in all, and then it's `unknown`. A comment sent `how`
    * to post at once that's found in your pending review says so, as its answer would have; one marked
    * sent before Lo started has no `how`, and says nothing.
    *
@@ -2271,6 +2391,7 @@ export class Writer {
     // One sent before Lo started has no name: the window draws it by one from here.
     if (place.kind !== 'edit' && !this.#sends.has(key)) this.#sends.set(key, crypto.randomUUID());
     this.#changed(target);
+    this.#tellReviews(key);
     // Discarded, or sent again, meanwhile: what's found says nothing of it.
     const still = () =>
       !this.#stopped && this.#options.drafts.get(login, pull, place)?.sentAt === sentAt;
@@ -2386,8 +2507,10 @@ export class Writer {
    * That's nearly always enough. But the system, or a proxy, goes on delivering what Lo wrote to a
    * connection it has given up on: on a network that stalled just then, GitHub can take it later still.
    * For a write sent before Lo started that's when Lo started: nothing of the last one's was on its way
-   * by then. When GitHub can't be read, as while offline, Lo looks again in a while too; when it refuses
-   * the read, `unknown` settles it. `held`, if there's one, settles it sooner, where what the poller
+   * by then. When GitHub can't be read, as while offline, or a `sure` read leaves something out, Lo
+   * looks again in a while too. Once {@link LOOKS} looks couldn't tell, or GitHub refuses the read,
+   * `unknown` settles it. `missed`, if there's one, hears each look that doesn't. `held`, if there's
+   * one, settles it sooner, where what the poller
    * reads meanwhile of the pull request shows it went, by GitHub's clock, `ahead` of this computer's:
    * that it doesn't yet says nothing. Nothing more once `still` says it's no longer wanted, or Lo stops.
    */
@@ -2399,9 +2522,11 @@ export class Writer {
     {
       held,
       look,
+      missed,
     }: {
       held?: ((poller: WriterPoller, ahead: number) => void) | undefined;
       look: (poller: WriterPoller, sure: boolean) => Promise<'again' | undefined>;
+      missed?: (() => void) | undefined;
     },
     unknown: (error: unknown) => void,
   ): void {
@@ -2410,23 +2535,30 @@ export class Writer {
     const catchesUp = this.#options.catchesUp ?? CATCHES_UP;
     const lostAt = this.#lostAt.get(key) ?? performance.now();
     this.#lostAt.set(key, lostAt);
+    let couldnt = 0;
     const once = async (): Promise<void> => {
       if (!still()) return;
       const unsureFor = lostAt + catchesUp - performance.now();
-      let again;
+      let why: unknown;
       try {
-        again = await look(await this.#options.poller(login), unsureFor <= 0);
+        const again = await look(await this.#options.poller(login), unsureFor <= 0);
+        if (again !== 'again' || !still()) return;
+        if (unsureFor <= 0) why = new Error('GitHub’s answer left something out.');
       } catch (error) {
         if (!still()) return;
-        if (!(error instanceof GithubError) || error.isWaitable()) {
-          later(retryAfter);
+        if (error instanceof GithubError && !error.isWaitable()) {
+          unknown(error);
           return;
         }
-        unknown(error);
+        why = error;
+      }
+      if (why !== undefined) couldnt += 1;
+      if (couldnt >= LOOKS) {
+        unknown(why);
         return;
       }
-      if (again !== 'again' || !still()) return;
-      later(unsureFor > 0 ? Math.min(settleAfter, unsureFor) : retryAfter);
+      missed?.();
+      later(why === undefined ? Math.min(settleAfter, unsureFor) : retryAfter);
     };
     const later = (wait: number): void => {
       if (this.#stopped) return;
@@ -2527,13 +2659,20 @@ export class Writer {
     return this.#sending.get(key) ?? (kept?.sent == null ? undefined : 'checking');
   }
 
-  /** Sending the draft at `key` stands as `now`, or not at all. */
-  #settled(target: Target, key: string, now: Sending | null): void {
+  /** Sending the draft at `key` stands as `now`, or not at all: it's `over`, as a review hears. */
+  #settled(
+    target: Target,
+    key: string,
+    now: Sending | null,
+    over: 'settled' | 'unsent' | 'unconfirmed' = now === 'unknown' ? 'unconfirmed' : 'unsent',
+  ): void {
     if (now === null) this.#sending.delete(key);
     else this.#sending.set(key, now);
     // One Lo can't tell of may still be found.
     if (now !== 'unknown') this.#forgetSend(target, key);
+    // Its box says it before the review that goes with it does.
     this.#changed(target);
+    this.#tellReviews(key, over);
     this.#rename(target.pull.key);
     // The views that passed over it on its way look where it goes, now it isn't. A look adds its view
     // again where another draft is still on its way.

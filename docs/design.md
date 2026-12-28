@@ -1287,20 +1287,20 @@ trust.
   comments to find out whether it posted, after a restart too, and until it knows, the comment can't
   be sent again. Lo never sends it again by itself. The same goes for a lost answer to an edit, a
   resolve or a delete: Lo reads the comment or the thread again after a while to see whether it
-  went, and if it can't tell, says so and offers to check again. Meanwhile an edit or a resolve says
-  "Checking…", and a comment you deleted stays gone, with nothing said. When someone pushes as a
-  comment on lines goes into your pending review, GitHub puts it on the new push, so Lo deletes it
-  again and keeps your text. If the delete's answer is lost, the text stays until Lo reads that the
-  comment is still there. A comment on lines is sent only where they're the lines it was written on.
-  When you load a newer push, or the base branch changes under the same commits, Lo looks at the
-  file on each side the comment is on, and where that differs or Lo can't tell, it sends nothing,
-  keeps the text and says why. Its "Show latest" starts the diff from the new base, where a draft on
-  the old side is on its lines, and one whose lines are gone says so and offers the file. The window
-  says which diff each of those lines was chosen in, so a draft first saved after the diff came to
-  start elsewhere is on its lines too. A comment that GitHub puts on a later revision than the one
-  it was written on, as it does with one on a whole file that joins your pending review, is labeled
-  with that revision: "On r5". One on a removed line, sent as the base branch changed, is labeled
-  "May be on another line", unless it's the same line in the new base.
+  went. If three looks can't tell, it says so and offers to check again. Meanwhile an edit or a
+  resolve says "Checking…", and a comment you deleted stays gone, with nothing said. When someone
+  pushes as a comment on lines goes into your pending review, GitHub puts it on the new push, so Lo
+  deletes it again and keeps your text. If the delete's answer is lost, the text stays until Lo
+  reads that the comment is still there. A comment on lines is sent only where they're the lines it
+  was written on. When you load a newer push, or the base branch changes under the same commits, Lo
+  looks at the file on each side the comment is on, and where that differs or Lo can't tell, it
+  sends nothing, keeps the text and says why. Its "Show latest" starts the diff from the new base,
+  where a draft on the old side is on its lines, and one whose lines are gone says so and offers the
+  file. The window says which diff each of those lines was chosen in, so a draft first saved after
+  the diff came to start elsewhere is on its lines too. A comment that GitHub puts on a later
+  revision than the one it was written on, as it does with one on a whole file that joins your
+  pending review, is labeled with that revision: "On r5". One on a removed line, sent as the base
+  branch changed, is labeled "May be on another line", unless it's the same line in the new base.
 - **Suggestions.** `s` opens the comment box with the selected lines in a `suggestion` block, ready
   to edit. It works on the new side only, because GitHub can only apply suggestions there. Applying
   them happens on GitHub. A thread shows a suggested change as the diff shows a change: the lines it
@@ -1363,6 +1363,16 @@ trust.
   repo's account is switched with GitHub's answer lost, a toast says how it went. If the window
   closes while a review is on its way, the next one shows it so, and says if it didn't go, or if Lo
   can't tell: in the header, or in a toast where that isn't on screen.
+- **A comment Lo still looks for.** A review goes with what its dialog counted, or not at all. While
+  Lo looks for a comment in it whose answer was lost, or an edit of one, the review waits, and the
+  header says "Checking… then approves r5". Once the comment is found, the review goes by itself, on
+  the revision it was pressed on. If the comment wasn't sent, or Lo can't tell, the review doesn't
+  go either, and the dialog comes back with why: "1 comment wasn't sent." The delete of a pending
+  comment holds a review the same way, so one you deleted is never published unseen. `Esc` in the
+  dialog, opened again meanwhile, or its Cancel, takes the press back; a click outside leaves it
+  waiting. What you write meanwhile goes after it. It has 30 seconds from the answer it waited for,
+  and two minutes in all. Quitting takes it back too, and Lo says so when it next starts. Approve
+  and merge doesn't wait: it approves nothing, and says why.
 - **Shown everywhere.** From the press the review's comments are posted, nothing counts them as
   pending, and the review is in the timeline, with a ring where its time goes while GitHub takes
   more than a moment. What goes with it is what was pending at the press: a comment sent since is on

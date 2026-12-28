@@ -29,8 +29,10 @@ import {
   type OldSide,
   refusedAtOnce,
   type SendOutcome,
+  sentId,
   type ThreadPlaceRow,
 } from '../contract.ts';
+import type { GoesWith } from '../service.ts';
 import { holdsPullComment } from './conversation.ts';
 import { DraftStore } from './drafts.ts';
 import { PressedStore } from './pressed.ts';
@@ -224,10 +226,11 @@ function poller(
       }
       const now = await threads.now;
       if (now instanceof Error) return Promise.reject(now);
+      const nodes = [...now.nodes, ...Array.from({ length: now.missing }, () => null)];
       const reviewThreads = {
-        totalCount: now.nodes.length,
+        totalCount: nodes.length,
         pageInfo: { hasNextPage: false, endCursor: null },
-        nodes: now.nodes,
+        nodes,
       };
       return Promise.resolve({
         data: { repository: { pullRequest: { reviewThreads } } },
@@ -495,6 +498,171 @@ test('a review told right before it goes, in its turn, that it may not isn’t s
   };
   await expect(made.inTurn('t1', (turn) => turn.send(review, tooLate))).rejects.toBe(why);
   expect(fake.sent).toEqual([]);
+});
+
+/** What a review that shows `ids` goes with, each time that's told, from the press on. */
+function follows(made: Writer, ids: readonly string[]) {
+  const target = { login: 'rozed-bot', pull: PULL };
+  const { now, stop } = made.goesWith(target, ids, (each) => heard.push(each));
+  const heard: GoesWith[] = [now];
+  return { heard, stop };
+}
+
+/** How what a review goes with stands, all of it answered for but what `but` says. */
+function goes(but: Partial<GoesWith> = {}): GoesWith {
+  return { left: 0, checking: 0, unsent: 0, unconfirmed: 0, ...but };
+}
+
+const SEND = '00000000-0000-4000-8000-000000000001';
+
+/** Sends `text` in your pending review as send {@link SEND}, and a review that shows it is pressed. */
+function pressedWith(answers: Answer[], text = 'Lost?', at: ThreadPlaceRow = onLine()) {
+  vi.useFakeTimers();
+  const fake = poller(answers);
+  const wrote = writer(fake);
+  const sending = wrote.made.send('t1', at, text, 'review', { send: SEND });
+  return { fake, ...wrote, sending, ...follows(wrote.made, [sentId(SEND), 'C_other']) };
+}
+
+describe('what a review pressed goes with', () => {
+  test('is each comment it shows that’s on its way, until GitHub has it', async () => {
+    const { made, sending, heard } = pressedWith([{ review: 'PRR_1', comment: 'C_1' }]);
+    expect(heard).toEqual([goes({ left: 1 })]);
+    // One added since isn't.
+    void made.send('t1', ON_FILE, 'Since.', 'review');
+    await sending;
+    expect(heard).toEqual([goes({ left: 1 }), goes()]);
+    // Pressed again before the threads name it by GitHub's ID, it's answered for.
+    expect(follows(made, [sentId(SEND)]).heard).toEqual([goes()]);
+    expect(follows(made, ['C_1', 'C_other']).heard).toEqual([goes()]);
+  });
+
+  test('is told as its answer is lost, and as a read has it', async () => {
+    const { fake, made, heard } = pressedWith([lost()]);
+    await vi.advanceTimersByTimeAsync(0);
+    const checked = goes({ left: 1, checking: 1 });
+    expect(heard).toEqual([goes({ left: 1 }), checked]);
+    // A review pressed by now waits as well.
+    const later = follows(made, [sentId(SEND)]);
+    expect(later.heard).toEqual([checked]);
+    later.stop();
+    fake.threads.now = { nodes: [node('src/backoff.ts', 'Lost?')], missing: 0 };
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(heard).toEqual([goes({ left: 1 }), checked, goes()]);
+    expect(later.heard).toHaveLength(1);
+  });
+
+  test('wasn’t sent where a read says so, GitHub refused it, or it was discarded meanwhile', async () => {
+    const unsent = goes({ unsent: 1 });
+    const absent = pressedWith([lost()]);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(absent.heard.at(-1)).toEqual(unsent);
+    const refused = pressedWith([{ refusal: 'other', message: 'No.' }]);
+    await refused.sending;
+    expect(refused.heard).toEqual([goes({ left: 1 }), unsent]);
+    // Pressed by a dialog that hadn't heard yet, it's the same.
+    expect(follows(refused.made, [sentId(SEND)]).heard).toEqual([unsent]);
+    const discarded = pressedWith([lost()]);
+    await vi.advanceTimersByTimeAsync(0);
+    discarded.made.discard('t1', 'rozed-bot', onLine());
+    expect(discarded.heard.at(-1)).toEqual(unsent);
+  });
+
+  test('can’t be told of once Lo has looked three times, nor for a review pressed then', async () => {
+    const { fake, made, heard, last } = pressedWith([lost()]);
+    fake.threads.now = new GithubError({ kind: 'network', failure: 'offline', message: 'down' });
+    await vi.advanceTimersByTimeAsync(69_000);
+    expect(heard.at(-1)).toEqual(goes({ left: 1, checking: 1 }));
+    expect(last()).toMatchObject([{ sending: 'checking' }]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const unconfirmed = goes({ unconfirmed: 1 });
+    expect(heard.at(-1)).toEqual(unconfirmed);
+    expect(last()).toMatchObject([{ sending: 'unknown', sent: 'Lost?' }]);
+    expect(fake.readAt).toHaveLength(3);
+    expect(follows(made, [sentId(SEND)]).heard).toEqual([unconfirmed]);
+    // Looked for again as the reader asks, it holds a review pressed meanwhile.
+    fake.threads.now = { nodes: [node('src/backoff.ts', 'Lost?')], missing: 0 };
+    made.check('t1', onLine());
+    const again = follows(made, [sentId(SEND)]);
+    expect(again.heard).toEqual([goes({ left: 1, checking: 1 })]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(again.heard.at(-1)).toEqual(goes());
+  });
+
+  test('looks three times again for one asked about again', async () => {
+    const { fake, made, last } = pressedWith([lost()]);
+    fake.threads.now = new GithubError({ kind: 'network', failure: 'offline', message: 'down' });
+    await vi.advanceTimersByTimeAsync(70_000);
+    made.check('t1', onLine());
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(last()).toMatchObject([{ sending: 'checking' }]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(last()).toMatchObject([{ sending: 'unknown' }]);
+    expect(fake.readAt).toHaveLength(6);
+  });
+
+  test('can’t be told of either where GitHub leaves something out of three reads that would say', async () => {
+    const { fake, last } = pressedWith([lost()]);
+    fake.threads.now = { nodes: [], missing: 1 };
+    // A read before GitHub would show it counts for nothing.
+    await vi.advanceTimersByTimeAsync(89_000);
+    expect(last()).toMatchObject([{ sending: 'checking' }]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(last()).toMatchObject([{ sending: 'unknown' }]);
+  });
+
+  test('is followed as its draft moves with a push', async () => {
+    vi.useFakeTimers();
+    const old = 'e'.repeat(40);
+    const answer = Promise.withResolvers<Sent>();
+    const fake = poller([answer.promise, { refusal: 'other', message: 'No.' }]);
+    const view = info({ shown: old });
+    const { made } = writer(fake, new Map([['t1', view]]), fresh(), () => Promise.resolve(true));
+    void made.send('t1', { ...onLine(), commit: old }, 'One.', 'review', { send: SEND });
+    const { heard } = follows(made, [sentId(SEND)]);
+    await vi.advanceTimersByTimeAsync(0);
+    Object.assign(view, { shown: HEAD });
+    await made.headShown('t1');
+    answer.reject(lost());
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(heard.at(-1)).toEqual(goes({ unsent: 1 }));
+    expect(heard).toHaveLength(3);
+  });
+
+  test('is nothing more once its account is removed', async () => {
+    const { made, heard } = pressedWith([lost()]);
+    await vi.advanceTimersByTimeAsync(0);
+    made.forget('Rozed-Bot');
+    expect(heard.at(-1)).toEqual(goes());
+  });
+});
+
+test('a turn waits for what it’s told to, with what’s pressed since behind it, and is over where that fails', async () => {
+  const fake = poller([
+    { review: 'PRR_1', comment: 'C_1' },
+    { review: 'PRR_1', comment: 'C_2' },
+  ]);
+  const { made } = writer(fake);
+  for (const settles of [true, false]) {
+    const { promise: until, resolve, reject } = Promise.withResolvers<void>();
+    const ran: number[] = [];
+    const run = (): Promise<void> => {
+      ran.push(fake.sent.length);
+      return Promise.resolve();
+    };
+    const turn = made.inTurn('t1', run, until);
+    const sending = made.send('t1', settles ? onLine() : ON_FILE, 'Since.', 'review');
+    await new Promise((settle) => setTimeout(settle, 0));
+    const before = settles ? 0 : 1;
+    expect([ran.length, fake.sent.length]).toEqual([0, before]);
+    const why = new Error('Taken back.');
+    if (settles) resolve();
+    else reject(why);
+    const [came] = await Promise.allSettled([turn, sending]);
+    expect(came.status).toBe(settles ? 'fulfilled' : 'rejected');
+    expect(ran).toEqual(settles ? [0] : []);
+    expect(fake.sent.length).toBeGreaterThan(before);
+  }
 });
 
 describe('sending', () => {
