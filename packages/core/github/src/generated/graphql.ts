@@ -437,7 +437,7 @@ export type AddPullRequestReviewMutationVariables = Exact<{
 }>;
 
 
-export type AddPullRequestReviewMutation = { addPullRequestReview: { pullRequestReview: { id: string, state: PullRequestReviewState, comments: { nodes: Array<{ id: string } | null> | null } } | null, now: { id: string, body: string, state: PullRequestReviewState, createdAt: string, submittedAt: string | null, lastEditedAt: string | null, url: string, isMinimized: boolean, pullRequest: { reviewThreads: { nodes: Array<{ id: string, path: string, subjectType: PullRequestReviewThreadSubjectType, diffSide: DiffSide, startDiffSide: DiffSide | null, line: number | null, startLine: number | null, originalLine: number | null, originalStartLine: number | null, isOutdated: boolean, isResolved: boolean, viewerCanReply: boolean, viewerCanResolve: boolean, viewerCanUnresolve: boolean, comments: { totalCount: number, pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, body: string, state: PullRequestReviewCommentState, createdAt: string, url: string, isMinimized: boolean, minimizedReason: string | null, viewerCanUpdate: boolean, viewerCanDelete: boolean, author:
+export type AddPullRequestReviewMutation = { addPullRequestReview: { pullRequestReview: { id: string, state: PullRequestReviewState, comments: { nodes: Array<{ id: string } | null> | null } } | null, now: { id: string, body: string, state: PullRequestReviewState, createdAt: string, submittedAt: string | null, lastEditedAt: string | null, url: string, isMinimized: boolean, pullRequest: { baseRefOid: string, reviewThreads: { nodes: Array<{ id: string, path: string, subjectType: PullRequestReviewThreadSubjectType, diffSide: DiffSide, startDiffSide: DiffSide | null, line: number | null, startLine: number | null, originalLine: number | null, originalStartLine: number | null, isOutdated: boolean, isResolved: boolean, viewerCanReply: boolean, viewerCanResolve: boolean, viewerCanUnresolve: boolean, comments: { totalCount: number, pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, body: string, state: PullRequestReviewCommentState, createdAt: string, url: string, isMinimized: boolean, minimizedReason: string | null, viewerCanUpdate: boolean, viewerCanDelete: boolean, author:
                   | { __typename: 'Bot', login: string }
                   | { __typename: 'EnterpriseUserAccount', login: string }
                   | { __typename: 'Mannequin', login: string }
@@ -463,7 +463,7 @@ export type AddPullRequestReviewThreadMutationVariables = Exact<{
 }>;
 
 
-export type AddPullRequestReviewThreadMutation = { addPullRequestReviewThread: { thread: { id: string, comments: { nodes: Array<{ id: string, commit: { oid: string } | null, pullRequestReview: { id: string } | null } | null> | null } } | null, now: { id: string, path: string, subjectType: PullRequestReviewThreadSubjectType, diffSide: DiffSide, startDiffSide: DiffSide | null, line: number | null, startLine: number | null, originalLine: number | null, originalStartLine: number | null, isOutdated: boolean, isResolved: boolean, viewerCanReply: boolean, viewerCanResolve: boolean, viewerCanUnresolve: boolean, comments: { totalCount: number, pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, body: string, state: PullRequestReviewCommentState, createdAt: string, url: string, isMinimized: boolean, minimizedReason: string | null, viewerCanUpdate: boolean, viewerCanDelete: boolean, review: { id: string, body: string, state: PullRequestReviewState, createdAt: string, submittedAt: string | null, lastEditedAt: string | null, url: string, isMinimized: boolean, author:
+export type AddPullRequestReviewThreadMutation = { addPullRequestReviewThread: { thread: { id: string, comments: { nodes: Array<{ id: string, commit: { oid: string } | null, pullRequestReview: { id: string } | null } | null> | null } } | null, now: { id: string, path: string, subjectType: PullRequestReviewThreadSubjectType, diffSide: DiffSide, startDiffSide: DiffSide | null, line: number | null, startLine: number | null, originalLine: number | null, originalStartLine: number | null, isOutdated: boolean, isResolved: boolean, viewerCanReply: boolean, viewerCanResolve: boolean, viewerCanUnresolve: boolean, pullRequest: { baseRefOid: string }, comments: { totalCount: number, pageInfo: { hasNextPage: boolean, endCursor: string | null }, nodes: Array<{ id: string, body: string, state: PullRequestReviewCommentState, createdAt: string, url: string, isMinimized: boolean, minimizedReason: string | null, viewerCanUpdate: boolean, viewerCanDelete: boolean, review: { id: string, body: string, state: PullRequestReviewState, createdAt: string, submittedAt: string | null, lastEditedAt: string | null, url: string, isMinimized: boolean, author:
               | { __typename: 'Bot', login: string }
               | { __typename: 'EnterpriseUserAccount', login: string }
               | { __typename: 'Mannequin', login: string }
@@ -6910,6 +6910,7 @@ export const AddPullRequestReviewDocument = new TypedDocumentString(`
     now: pullRequestReview {
       ...ReviewItem
       pullRequest {
+        baseRefOid
         reviewThreads(last: 3) {
           nodes {
             ...ThreadFields
@@ -7010,6 +7011,9 @@ export const AddPullRequestReviewThreadDocument = new TypedDocumentString(`
     }
     now: thread {
       ...ThreadFields
+      pullRequest {
+        baseRefOid
+      }
       comments(first: 1) {
         totalCount
         pageInfo {
