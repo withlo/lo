@@ -791,6 +791,21 @@ describe('a change whose window has gone', () => {
     }
   });
 
+  test('that Lo stopping kept from going hadn’t gone, whatever cut it short', async () => {
+    const answer = Promise.withResolvers<undefined>();
+    const fake = poller([answer.promise]);
+    const { made, database } = writer(fake);
+    const pressed = page();
+    const going = made.resolve('t1', THREAD, true, pressed);
+    await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
+    // Its page is there still, but Lo has stopped telling it anything.
+    made.stop();
+    answer.reject(new GithubError({ kind: 'notSent', message: 'Stopped.' }));
+    expect(await going).toEqual({ kind: 'refused', refusal: { kind: 'quit' } });
+    const quit = { refusal: { kind: 'quit' } } as const;
+    expect(writer(poller([]), info(), database).made.unsaidActs()).toEqual([left(quit)]);
+  });
+
   test('refused with nobody there to hear why is said by the next window, and with its page there by its answer alone', async () => {
     const paused = { refusal: 'paused', until: 1234 } as const;
     const refusal = { kind: 'paused', until: 1234 } as const;
