@@ -478,7 +478,7 @@ describe('the notes', () => {
       const { view } = viewOf(input(found, 4, { forest: stacksOf(list, found.rules), list }));
       return view.kind === 'stack' ? view.notes : undefined;
     };
-    const busy = [{ kind: 'busy', text: 'Some pull requests in this stack aren’t shown' }];
+    const busy = [{ kind: 'busy', text: 'Some pull requests in this stack may not be shown' }];
     expect(notes({ truncated: true })).toEqual(busy);
     expect(notes({ leftOut: [3] })).toEqual(busy);
     expect(notes({ leftOut: [7] })).toEqual([]);

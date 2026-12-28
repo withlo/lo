@@ -403,6 +403,7 @@ describe('where a pull request sits is unknown', () => {
         open(5, 'd', 'h'),
       ],
       around: [1, 2, 3, 4, 5],
+      partial: false,
       truncated: false,
       leftOut: [],
       commits: { reading: [], unread: [] },

@@ -21,6 +21,7 @@ import {
   branchesToCheck,
   checkTrunks,
   commitHolders,
+  COMMITS_A_STEP,
   headInBase,
   MAX_BRANCH_LOOKUPS,
   MAX_BRANCHES_CHECKED,
@@ -63,8 +64,6 @@ const MAX_BESIDE = 30;
 const MAX_PAGED = 100;
 /** How many commits Lo knows the holders of before it asks only about those a merge may take. */
 const MAX_COMMITS = 200;
-/** How many commits one request asks who holds, as `commitHolders` sends them. */
-const COMMITS_A_REQUEST = 20;
 /** How many of the points a read may take are left for the pull request on screen. */
 const FOR_THE_FRONT = 100;
 
@@ -212,7 +211,7 @@ export async function readNeighbours(
     pending.add(done);
   };
   const askSlow = ({ holders, commits }: SlowAsks, front: boolean) => {
-    if (commits.size > 0 && affords(Math.ceil(commits.size / COMMITS_A_REQUEST), front)) {
+    if (commits.size > 0 && affords(Math.ceil(commits.size / COMMITS_A_STEP), front)) {
       walk.waitsFor(commits.keys());
       beside(
         pullCommits(client, [...commits.keys()]).then(({ pulls, cost }) => {
@@ -222,7 +221,7 @@ export async function readNeighbours(
       );
     }
     for (const [after, asks] of Map.groupBy(holders.values(), (each) => each.after)) {
-      if (!affords(Math.ceil(asks.length / COMMITS_A_REQUEST), front)) continue;
+      if (!affords(Math.ceil(asks.length / COMMITS_A_STEP), front)) continue;
       walk.waitsFor(asks.map(commitKey));
       const ids = asks.map(({ id }) => id);
       beside(
@@ -692,7 +691,7 @@ class Walk {
       if (!seed || !(this.#pulls.has(seed.id) || this.#isMissing(seed.id))) return false;
       return number === this.#front?.number || !rest.around.has(number);
     });
-    return { ...list, around, leftOut: inOrder([...list.leftOut, ...rest.around]) };
+    return { ...list, around, partial: true };
   }
 
   /**
@@ -906,6 +905,7 @@ class Walk {
     return {
       list: {
         around: this.#seeds.map(({ number }) => number),
+        partial: false,
         pullRequests: [...open.values()].toSorted(byCreation),
         truncated: false,
         leftOut: [],
@@ -964,6 +964,7 @@ class Walk {
 /** A list of nothing. */
 const EMPTY: OpenPullRequestList = {
   around: [],
+  partial: false,
   pullRequests: [],
   truncated: false,
   leftOut: [],

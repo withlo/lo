@@ -520,7 +520,7 @@ test('three hundred on one branch take a fraction of an hour’s points', async 
   const { list } = await github.read([1, 150]);
   expect(list.pullRequests).toHaveLength(301);
   expect(list.commits.unread).toEqual([]);
-  expect(github.points).toBeLessThan(60);
+  expect(github.points).toBeLessThan(80);
   // An hour in which one of them is pushed to every two minutes, and is read again each time.
   for (let number = 2; number < 32; number++) {
     const pushed = openPr(number, 'develop', `x${number}`, [`own${number}`, `more${number}`]);

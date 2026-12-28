@@ -613,8 +613,6 @@ interface RepoState {
   failures: number;
   retryAt: number | undefined;
   list: Cached<OpenPullRequestList> | undefined;
-  /** Whether `list` is only what a poll had found so far, which the cache doesn't have. */
-  partial: boolean;
   /** What the last poll that was answered keeps for the next one ({@link Neighbours.kept}). */
   kept: unknown;
   /** The points its polls took in the last hour, each with when, by the monotonic clock. */
@@ -1054,7 +1052,6 @@ export class Poller {
         failures: 0,
         retryAt: undefined,
         list: undefined,
-        partial: false,
         kept: undefined,
         spent: [],
         rules: undefined,
@@ -2731,14 +2728,14 @@ export class Poller {
    * list; or whoever looks at the open pull request, whose stack isn't known yet or which they
    * refreshed, behind the rest of what's on screen.
    */
-  #listPriority({ repo, schedule, needed, list, around, partial }: RepoState): ReadPriority {
+  #listPriority({ repo, schedule, needed, list, around }: RepoState): ReadPriority {
     if (needed > schedule.served) return 'foreground';
     if (!this.#open?.repo.equals(repo)) return 'background';
     const { number } = this.#open;
     // One from the cache is from before Lo started.
     const known =
       list !== undefined &&
-      (around.size > 0 || partial) &&
+      (around.size > 0 || list.value.partial) &&
       isAround(list.value, number) &&
       !list.value.commits.reading.includes(number);
     return known && !schedule.isForced() ? 'background' : 'next';
@@ -3016,7 +3013,6 @@ export class Poller {
       this.#emit({ kind: 'trunkRules', repo });
     }
     state.list = { value: list, fetchedAt: at };
-    state.partial = true;
     this.#emit({ kind: 'openPullRequests', repo, list });
     this.#wake();
     this.#changed();
@@ -3404,9 +3400,8 @@ export class Poller {
         // As of when their read started, not once the last of it was done. Unchanged, it stays the one
         // it was, so nothing worked out from it is worked out again.
         state.list = { value: same ?? list, fetchedAt: sent.wall };
-        if (same === undefined || state.partial) put(LIST, list);
+        if (same === undefined) put(LIST, list);
         else touch(LIST);
-        state.partial = false;
         if (same === undefined) this.#emit({ kind: 'openPullRequests', repo: target, list });
         return writes;
       }

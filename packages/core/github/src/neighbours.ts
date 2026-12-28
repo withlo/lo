@@ -26,6 +26,8 @@ export type OpenPullRequest = OpenPullRequestFieldsFragment;
 export interface OpenPullRequestList {
   /** The numbers of the pull requests it was read around, whether or not they're open. */
   around: number[];
+  /** Whether it's only what a read under way has found so far. */
+  partial: boolean;
   pullRequests: OpenPullRequest[];
   /**
    * Whether more than {@link MAX_OPEN_PULL_REQUESTS} are around them, so some of a stack may be
@@ -88,7 +90,7 @@ export function openPullRequest(
  */
 export function isAround(list: OpenPullRequestList, number: number): boolean {
   if (list.around.includes(number)) return true;
-  if (list.truncated || list.leftOut.length > 0) return false;
+  if (list.partial || list.truncated || list.leftOut.length > 0) return false;
   return openPullRequest(list, number) !== undefined;
 }
 
@@ -196,8 +198,11 @@ const PULLS_A_STEP = 20;
 const PAGE = 10;
 /** How many each page after the first has. */
 const NEXT_PAGE = 100;
-/** How many commits one request asks who holds. */
-const COMMITS_A_STEP = 20;
+/**
+ * How many commits one request asks who holds. In a repository as large as microsoft/vscode, GitHub
+ * takes a third of a second over each, and gives a request ten seconds.
+ */
+export const COMMITS_A_STEP = 10;
 /** How many it asks about again, those GitHub gave no answer of: it may have run out of time. */
 const COMMITS_A_RETRY = 5;
 /** How many pull requests' commits one request reads. */

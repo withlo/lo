@@ -385,12 +385,27 @@ When you open a PR, Lo reads what's around it, not the repo's whole list, which 
 takes GitHub ten seconds and more. It asks for the PRs onto the PR's branch and from its base
 branch, those that share its commits, its GitHub stack's other layers and the merged ones it was on.
 Then it asks the same of those, all at once, a step at a time until nothing new turns up. A PR in no
-stack takes one request, however large the repo is. As Lo polls, it asks about the whole stack in
-one.
+stack takes two requests, however large the repo is.
+
+Who else holds a commit takes GitHub longest, a third of a second for each in a large repo, so
+nothing waits for it. The stack of the PR on screen shows as soon as its branches give it, and Lo
+asks for its commits first and alone. A merge takes the commits of the PR and of every layer below
+it, so for those Lo asks about every commit, up to the 200 GitHub lists, and reads every page of who
+holds one. What GitHub leaves out or fails to answer it's asked for again at once. After that it's
+not known, which Lo never takes for "nobody": the tree says some PRs may not be shown, and the merge
+panel that the merge may include other PRs' commits (section 11).
+
+As Lo polls, it asks GitHub for the repo's PRs that changed last and for its GitHub stacks, both
+free while nothing changed, and reads again only what did, as far as it's around its tabs. When more
+changed than that list holds, as while the computer slept, everything is read again. A push straight
+to a branch no PR comes from shows in neither, so Lo learns of one with the next read of a PR on it,
+or a refresh. Finding one repo's stacks takes a tenth of an hour's rate limit at most, the PR on
+screen first, and what that leaves out counts as not known.
 
 Everything the PR sits on and everything on it is read. The rest of the tree, the PRs on those same
-lower layers, is read further out up to 30 of them. An unprotected `develop` with a release PR open
-can hold hundreds.
+lower layers, is read further out up to 30 of them, and who holds the commits of all but the PR and
+what's below it up to 200 commits. An unprotected `develop` with a release PR open can hold
+hundreds.
 
 ### After a merge
 
@@ -1343,15 +1358,18 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   screen, so GitHub refuses any other, and it refuses rules that aren't met, for admins too. But
   GitHub merges into whatever the base branch is by then, and takes any layer that joined below, and
   says neither. So right before each merge, in the same turn, Lo reads the PR's base branch and its
-  GitHub stack. If either isn't what the confirmation named, or the base branch is now another open
-  PR's, it sends nothing and says so. An admin override also reads the rules in that turn, since
-  GitHub then checks none of them. All it goes by is as new as the base branch by then: what Lo
-  can't tell of it, such as whether the PR holds a commit just pushed there, counts as a rule not
-  met. If it would skip anything the confirmation didn't list, or no longer skips something it did,
-  nothing goes and Lo asks again with the new list. Lo never merges through GitHub's older
-  `PUT /pulls/{number}/merge`, which lets an admin past rules that aren't met, without asking, where
-  a branch protection exempts admins, nor through GraphQL's `mergePullRequest`, untried there. The
-  GitHub client refuses to send either, and `lo/no-older-merge` says so where one is written.
+  GitHub stack, and unless it goes into the default branch, whether a PR is open from that branch.
+  If either isn't what the confirmation named, or the base branch is now another open PR's, it sends
+  nothing and says so. A long-lived branch, such as a `develop` with its release PR open, takes
+  merges all the same, but only while GitHub still says its rules protect it. An admin override also
+  reads the rules in that turn, since GitHub then checks none of them. All it goes by is as new as
+  the base branch by then: what Lo can't tell of it, such as whether the PR holds a commit just
+  pushed there, counts as a rule not met. If it would skip anything the confirmation didn't list, or
+  no longer skips something it did, nothing goes and Lo asks again with the new list. Lo never
+  merges through GitHub's older `PUT /pulls/{number}/merge`, which lets an admin past rules that
+  aren't met, without asking, where a branch protection exempts admins, nor through GraphQL's
+  `mergePullRequest`, untried there. The GitHub client refuses to send either, and
+  `lo/no-older-merge` says so where one is written.
 - **Sending.** One merge write goes to a PR at a time, across tabs and accounts: a merge, a queue
   entry, auto-merge, a removal from the queue and approve and ship take turns. A merge goes on if
   you close its dialog or tab, and a toast says when it's done ("Merged #4821 into main"). A refusal
@@ -1664,7 +1682,8 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
 ### Stacks
 
 - **Busy stacks.** Lo reads up to 1,000 open PRs around the ones in its tabs. A note says some of
-  the stack isn't shown when there are more, or when its lower layers hold more PRs than Lo follows.
+  the stack may not be shown when there are more, when its lower layers hold more PRs than Lo
+  follows, or when GitHub didn't say who else holds a layer's commits.
 - **The layer below is gone.** When GitHub no longer has the commit a layer starts at, the layer is
   compared with its base branch, and its stack says why.
 - **Merged layers can't be looked up.** The stack keeps the layers it has, and says so with "Try

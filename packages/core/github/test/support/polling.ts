@@ -217,6 +217,7 @@ export const readSeeds: ReadNeighbours = async (client, repo, ask) => {
   spend(step.cost);
   const list = {
     around: seeds.map(({ number }) => number),
+    partial: false,
     pullRequests: step.pulls.flatMap(({ pull }) => (pull.kind === 'open' ? [pull.pr] : [])),
     truncated: false,
     leftOut: [],

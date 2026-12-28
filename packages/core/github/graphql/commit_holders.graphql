@@ -5,7 +5,7 @@
 #
 # GitHub names them oldest first, twenty here, and says when there are more, which come after $after.
 # A commit may take it a third of a second, and ten seconds is all it gives a request, so this is asked
-# only of the pull requests that need it, twenty commits a request, for 1 point.
+# only of the pull requests that need it, ten commits a request, for 1 point.
 query CommitHolders($owner: String!, $name: String!, $ids: [ID!]!, $after: String) {
   rateLimit {
     cost

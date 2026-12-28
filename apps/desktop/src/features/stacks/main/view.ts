@@ -42,7 +42,7 @@ import { heldBy, heldFrom, startFrom, type Held } from './runs.ts';
 import { calloutKind, calloutText, CHECKING_MERGED, numbers, type CalloutKind } from './words.ts';
 
 /** What the tree says when Lo doesn't read every pull request around the one on screen. */
-const SOME_LEFT_OUT = 'Some pull requests in this stack aren’t shown';
+const SOME_LEFT_OUT = 'Some pull requests in this stack may not be shown';
 /** What the tree says when merged pull requests couldn't be looked up. */
 const MERGED_FAILED = 'Couldn’t check merged pull requests';
 

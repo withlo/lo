@@ -178,10 +178,11 @@ test('who holds a commit is every pull request of the repository that does, but 
   const ids = Array.from({ length: 25 }, (_, index) => `C${index}`);
   const { pages, cost } = await commitHolders(client, REPO, ids, 'before');
   expect(asked.map((each) => [each.ids.length, each.after])).toEqual([
-    [20, 'before'],
+    [10, 'before'],
+    [10, 'before'],
     [5, 'before'],
   ]);
-  expect(cost).toBe(2);
+  expect(cost).toBe(3);
   expect(pages.size).toBe(25);
   expect(pages.get('C24')).toMatchObject({
     holders: [
@@ -196,7 +197,7 @@ test('who holds a commit is every pull request of the repository that does, but 
 
 test('commits GitHub gives no full answer of are asked for again in fives, and then unread', async () => {
   const ids = Array.from({ length: 12 }, (_, index) => `C${index}`);
-  // It finds the holders of twelve commits too much to ask, and never those of `C3` or all of `C7`'s.
+  // It finds the holders of ten commits too much to ask, and never those of `C3` or all of `C7`'s.
   const { client, asked } = asking((variables) =>
     variables.ids.length > 5
       ? undefined
@@ -207,7 +208,7 @@ test('commits GitHub gives no full answer of are asked for again in fives, and t
         ),
   );
   const { pages } = await commitHolders(client, REPO, ids);
-  expect(asked.map((each) => each.ids.length)).toEqual([12, 5, 5, 2]);
+  expect(asked.map((each) => each.ids.length)).toEqual([10, 2, 5, 5]);
   expect(ids.filter((id) => pages.get(id)?.unread !== false)).toEqual(['C3', 'C7']);
   // What it did give of them is kept.
   expect(pages.get('C7')?.holders).toHaveLength(1);
@@ -284,6 +285,7 @@ test('a list is whole for the pull requests it was read around, and for the rest
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only its number is read.
   const list = {
     around: [1],
+    partial: false,
     pullRequests: [{ number: 2 }],
     truncated: false,
     leftOut: [],
@@ -293,4 +295,5 @@ test('a list is whole for the pull requests it was read around, and for the rest
   expect(whole({})).toEqual([true, true, false]);
   expect(whole({ leftOut: [2] })).toEqual([true, false, false]);
   expect(whole({ truncated: true })).toEqual([true, false, false]);
+  expect(whole({ partial: true })).toEqual([true, false, false]);
 });
