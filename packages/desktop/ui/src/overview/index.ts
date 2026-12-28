@@ -63,6 +63,7 @@ export {
   CodeNote,
   CodeSkeleton,
   Illustration,
+  linesDrawnAs,
   PathName,
   type CodeBlockVariant,
 } from './CodeBlock.tsx';

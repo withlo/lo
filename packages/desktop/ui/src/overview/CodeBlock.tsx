@@ -156,6 +156,16 @@ export function CodeBody({
 }
 
 /**
+ * How lines of code in `body`, a {@link CodeBody}, are drawn, in words: their face, their size and
+ * height, and how many of the screen's pixels one of the page's is, which zooming the window changes.
+ */
+export function linesDrawnAs(body: Element): string {
+  const line = body.querySelector('.lo-codeblock__space .cm-line');
+  const { fontFamily, fontSize, lineHeight } = getComputedStyle(line ?? body);
+  return [fontFamily, fontSize, lineHeight, window.devicePixelRatio].join(' ');
+}
+
+/**
  * A code block's code while the local copy comes: a bar on each of its `rows` lines, laid out as
  * code is, in the room the code takes, which the code takes the place of. The block is busy until
  * then, so a screen reader waits for the code rather than reading the wait.

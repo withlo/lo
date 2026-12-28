@@ -1935,6 +1935,11 @@ class Excerpt implements ExcerptView {
     return around + view.contentDOM.getBoundingClientRect().height;
   }
 
+  linesOnly(): boolean {
+    const threads = this.#mode === 'between' ? this.#threads.size : 0;
+    return threads + this.#boxes.size === 0 && !this.#holding;
+  }
+
   destroy(): void {
     // A drag under way is dropped, and nothing comes of it.
     const drag = this.#drag;
