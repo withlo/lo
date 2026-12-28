@@ -90,7 +90,10 @@ function where(command: Command): string {
   if (modes.length > 0 && inCode) text += `; in code views, only in ${listed(modes)} mode`;
   if (when?.on !== undefined) text += `; only on a ${when.on}`;
   if (command.vim === 'motion') text += "; in code views with Vim keys on, Vim's motion";
-  if (command.editor) text += "; the editor's own key, which the keymap file can't change";
+  if (command.editor !== undefined) {
+    const whose = command.editor === 'first' ? 'player' : 'editor';
+    text += `; the ${whose}'s own key, which the keymap file can't change`;
+  }
   return text;
 }
 
@@ -126,15 +129,26 @@ function noKey(command: Command): string {
 
 /**
  * What follows a group's table when some of its keys are an editor's own: the comment box's, which
- * its CodeMirror runs, apart from the registry.
+ * its CodeMirror runs, apart from the registry, or a video's, which its player does.
  */
 function editorNote(rows: readonly Command[]): string[] {
-  if (!rows.some((command) => command.editor)) return [];
+  const box = rows.some((command) => command.editor === true);
+  const player = rows.some((command) => command.editor === 'first');
   return [
-    "The comment box's editor runs these keys itself, so Lo's key engine never does: the command palette and menus don't offer them, and neither the keymap file nor a `vim` line in it can change them. A `bind` that names one, or would take its keys in a comment box, is reported, and an `unbind` with no command leaves them as they are.",
-    '',
-    "`⌘⏎` adds the comment to your review in a box on a line, a file or a thread's reply. In the box for a comment on the pull request itself, which joins no review, it posts the comment; in a box that edits one of your comments it saves the edit; and in the review summary's box it submits the review. `⌥⏎` posts a comment, or a reply, right away, outside your pending review, and posts or saves in the pull request's own box and an edit's, as `⌘⏎` does. `Esc` closes the box and keeps the draft. With Vim keys on, `Esc` leaves insert mode first, which is Vim's, and closes the box once it's in normal mode. In the box's preview, or on its frame, `Esc` closes it at once, from any mode.",
-    '',
+    ...(box
+      ? [
+          "The comment box's editor runs these keys itself, so Lo's key engine never does: the command palette and menus don't offer them, and neither the keymap file nor a `vim` line in it can change them. A `bind` that names one, or would take its keys in a comment box, is reported, and an `unbind` with no command leaves them as they are.",
+          '',
+          "`⌘⏎` adds the comment to your review in a box on a line, a file or a thread's reply. In the box for a comment on the pull request itself, which joins no review, it posts the comment; in a box that edits one of your comments it saves the edit; and in the review summary's box it submits the review. `⌥⏎` posts a comment, or a reply, right away, outside your pending review, and posts or saves in the pull request's own box and an edit's, as `⌘⏎` does. `Esc` closes the box and keeps the draft. With Vim keys on, `Esc` leaves insert mode first, which is Vim's, and closes the box once it's in normal mode. In the box's preview, or on its frame, `Esc` closes it at once, from any mode.",
+          '',
+        ]
+      : []),
+    ...(player
+      ? [
+          "A video's player runs its keys itself while focus is in it, before Lo's key engine: the command palette and menus don't offer them, and the keymap file can't change them, but can give the same keys to other commands. Every other key is the view's the video is in. Shown large, a video covers the window, and a key that isn't its own does nothing.",
+          '',
+        ]
+      : []),
   ];
 }
 

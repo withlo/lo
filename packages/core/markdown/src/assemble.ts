@@ -31,6 +31,7 @@ const LEAVES = new Set([
   'text',
   'inlineCode',
   'image',
+  'video',
   'break',
   'mention',
   'footnoteReference',

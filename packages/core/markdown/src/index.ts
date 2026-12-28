@@ -15,6 +15,7 @@ export {
   imageSources,
   isImageAddress,
   MAX_IMAGE_SIZE,
+  videoAddress,
   type ImageSource,
 } from './images.ts';
 export {

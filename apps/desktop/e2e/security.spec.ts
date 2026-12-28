@@ -1,5 +1,5 @@
 import { createSocket } from 'node:dgram';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
@@ -52,7 +52,7 @@ async function inSandbox(app: ElectronApplication, pid: number): Promise<boolean
 function policy(nonce: string): string {
   return (
     `default-src 'none'; script-src 'self'; style-src 'self' 'nonce-${nonce}'; ` +
-    "img-src 'self' lo-image:; font-src 'self'; connect-src 'self'; object-src 'none'; " +
+    "img-src 'self' lo-image:; media-src lo-media:; font-src 'self'; connect-src 'self'; object-src 'none'; " +
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
   );
 }
@@ -71,6 +71,33 @@ async function loaded(page: Page, addresses: readonly string[]): Promise<string[
               );
               image.addEventListener('error', () => resolve('refused'));
               image.src = src;
+            }),
+        ),
+      ),
+    addresses,
+  );
+}
+
+/**
+ * What became of each video the page loaded: its size and how long it is once it said so and moved
+ * to its last second, or `refused`.
+ */
+async function played(page: Page, addresses: readonly string[]): Promise<string[]> {
+  return page.evaluate(
+    (all) =>
+      Promise.all(
+        all.map(
+          (src) =>
+            new Promise<string>((resolve) => {
+              const video = document.createElement('video');
+              video.addEventListener('loadedmetadata', () => {
+                video.currentTime = video.duration - 1;
+              });
+              video.addEventListener('seeked', () =>
+                resolve(`${video.videoWidth}x${video.videoHeight} ${Math.round(video.duration)} s`),
+              );
+              video.addEventListener('error', () => resolve('refused'));
+              video.src = src;
             }),
         ),
       ),
@@ -662,17 +689,46 @@ const TOKEN = 'gho_FAKE_E2E_ACCOUNT';
 const ATTACHMENT =
   'https://github.com/user-attachments/assets/08c730b3-f0b0-4c7d-93a2-95f8d167d0d9';
 
-/** Where the window loads a post's image in `view` from. */
-const postImage = (view: string, address: string) =>
-  `lo-image://post/${encodeURIComponent(view)}/${encodeURIComponent(address)}`;
+/** A video attached to a post, and where GitHub's store has it: a WebM of 3 seconds, 64 by 48. */
+const RECORDING = 'https://github.com/user-attachments/assets/5d9e1b7a-3c42-4f0e-8a6d-b1c7e2f4a093';
+const STORED = 'https://github-production-user-asset-6210df.s3.amazonaws.com/1/2-a.webm';
 
-/** Lo as rozed-bot, on a GitHub that answers for #80 and for the images `images_e2e` recorded. */
+/**
+ * Where the window loads a post's image, or plays its video, in `view` from: a view that acts as
+ * rozed-bot, or as nobody.
+ */
+const inPost = (scheme: string, view: string, address: string) =>
+  `${scheme}://post/${encodeURIComponent(view)}/${encodeURIComponent(address)}${view === 'nobody' ? '' : '?as=rozed-bot'}`;
+const postImage = (view: string, address: string) => inPost('lo-image', view, address);
+const postVideo = (view: string, address: string) => inPost('lo-media', view, address);
+
+/**
+ * Lo as rozed-bot, on a GitHub that answers for #80, for the images `images_e2e` recorded, and for
+ * {@link RECORDING}.
+ */
 const onGithub = test.extend<{ github: ReplayServer }>({
   // Playwright reads a fixture's dependencies from its first parameter, which must be a pattern.
   // oxlint-disable-next-line no-empty-pattern
   github: async ({}, use) => {
     const interactions = ['app_e2e', 'images_e2e'].flatMap((name) =>
       cassette(name).interactions.map(({ interaction }) => interaction),
+    );
+    const video = readFileSync(
+      join(import.meta.dirname, '../../../testing/fixtures/videos/plain.webm'),
+    );
+    interactions.push(
+      {
+        request: { method: 'GET', url: RECORDING },
+        response: { status: 302, headers: { location: STORED } },
+      },
+      {
+        request: { method: 'GET', url: STORED },
+        response: {
+          status: 200,
+          headers: { 'content-type': 'video/webm', 'content-length': String(video.length) },
+          body_base64: video.toString('base64'),
+        },
+      },
     );
     const server = await serveReplay(new Replay('app_e2e with images_e2e', interactions));
     await use(server);
@@ -692,23 +748,37 @@ const onGithub = test.extend<{ github: ReplayServer }>({
   },
 });
 
+/** Opens #80 in a tab that acts as rozed-bot, and says which view it is. */
+async function openPull(page: Page): Promise<string> {
+  await expect
+    .poll(async () => JSON.stringify(await page.evaluate(() => window.lo.invoke('accounts.list'))))
+    .toContain('rozed-bot');
+  const reply = await page.evaluate(
+    (number) =>
+      window.lo.invoke('tab.open', { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number }),
+    APP_PULL.number,
+  );
+  if (!reply.ok || typeof reply.value !== 'string') throw new Error(JSON.stringify(reply));
+  // An attachment in its posts is then fetched as rozed-bot.
+  await expect(page.getByRole('button', { name: 'as rozed-bot' })).toBeVisible();
+  return reply.value;
+}
+
+/** Each request to where images and videos are: its host, and whom it was sent as. */
+const attached = (github: ReplayServer) =>
+  github.replay.seen
+    .filter(
+      ({ url }) => !/^https:\/\/(api\.|uploads\.)?github\.com\/(?!user-attachments\/)/.test(url),
+    )
+    // But for the picture of who wrote the overview, which the window may not have drawn yet.
+    .filter(({ url }) => url !== 'https://avatars.githubusercontent.com/rozed-bot?s=40')
+    .map(({ url, headers }) => `${new URL(url).host} ${headers.get('authorization') ?? 'nobody'}`)
+    .toSorted();
+
 onGithub(
   "images load only from main, from GitHub's image hosts, with the token for an attachment alone",
   async ({ page, github }) => {
-    await expect
-      .poll(async () =>
-        JSON.stringify(await page.evaluate(() => window.lo.invoke('accounts.list'))),
-      )
-      .toContain('rozed-bot');
-    const reply = await page.evaluate(
-      (number) =>
-        window.lo.invoke('tab.open', { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number }),
-      APP_PULL.number,
-    );
-    if (!reply.ok || typeof reply.value !== 'string') throw new Error(JSON.stringify(reply));
-    const view = reply.value;
-    // The tab acts as rozed-bot, so an attachment in its posts is fetched as rozed-bot.
-    await expect(page.getByRole('button', { name: 'as rozed-bot' })).toBeVisible();
+    const view = await openPull(page);
 
     const origin = new URL(github.urls.api).origin;
     expect(
@@ -721,8 +791,11 @@ onGithub(
         'lo-image://elsewhere/a.png',
         `${origin}/images/avatars.githubusercontent.com/rozed-bot?s=56`,
         'https://avatars.githubusercontent.com/rozed-bot?s=56',
+        // Nor what the tab would load as another account, or as nobody, which it doesn't act as.
+        postImage(view, ATTACHMENT).replace('as=rozed-bot', 'as=octocat'),
+        postImage(view, ATTACHMENT).replace('?as=rozed-bot', ''),
       ]),
-    ).toEqual(['2x2', '420x420', ...Array<string>(6).fill('refused')]);
+    ).toEqual(['2x2', '420x420', ...Array<string>(8).fill('refused')]);
     // A view acting as nobody, as one Lo doesn't know does, never gets the image fetched as
     // rozed-bot: main asks GitHub again, without a token. GitHub refuses that for an attachment in
     // a private repository; the stand-in answers whoever asks.
@@ -730,21 +803,72 @@ onGithub(
 
     // Main asked for the attachment with the tab's token, and for where it led, and the avatar,
     // without it; then for the attachment as nobody. Nothing else reached an image host.
-    const images = github.replay.seen
-      .filter(
-        ({ url }) => !/^https:\/\/(api\.|uploads\.)?github\.com\/(?!user-attachments\/)/.test(url),
-      )
-      // But for the picture of who wrote the overview, which the window may not have drawn yet.
-      .filter(({ url }) => url !== 'https://avatars.githubusercontent.com/rozed-bot?s=40')
-      .map(({ url, headers }) => `${new URL(url).host} ${headers.get('authorization') ?? 'nobody'}`)
-      .toSorted();
-    expect(images).toEqual([
+    expect(attached(github)).toEqual([
       'avatars.githubusercontent.com nobody',
       'github-production-user-asset-6210df.s3.amazonaws.com nobody',
       'github-production-user-asset-6210df.s3.amazonaws.com nobody',
       'github.com nobody',
       `github.com token ${TOKEN}`,
     ]);
+  },
+);
+
+onGithub(
+  'a video plays only from main, only as a video, and the page never reads its file',
+  async ({ page, github }) => {
+    const view = await openPull(page);
+    const video = postVideo(view, RECORDING);
+    expect(
+      await played(page, [
+        video,
+        postVideo(view, 'https://example.com/a.mp4'),
+        postVideo(view, 'https://camo.githubusercontent.com/a.mp4'),
+        'lo-media://avatar/rozed-bot?s=56',
+        `${video}&s=1`,
+        video.replace('as=rozed-bot', 'as=octocat'),
+        video.replace('?as=rozed-bot', ''),
+        postImage(view, RECORDING),
+        STORED,
+        // An image isn't one.
+        postVideo(view, ATTACHMENT),
+      ]),
+    ).toEqual(['64x48 3 s', ...Array<string>(9).fill('refused')]);
+    // Nor is a video an image, by either's address.
+    expect(await loaded(page, [video, postImage(view, RECORDING)])).toEqual(['refused', 'refused']);
+    // The token went to the attachments' addresses alone.
+    expect(attached(github).filter((sent) => sent.includes(TOKEN))).toEqual(
+      attached(github).filter((sent) => sent.startsWith('github.com ')),
+    );
+
+    // Asked for as a file another origin may read, it doesn't load at all; and a picture it draws
+    // can't be read.
+    const read = await page.evaluate(
+      (src) =>
+        Promise.all(
+          [true, false].map(
+            (isShared) =>
+              new Promise<string>((resolve) => {
+                const asked = document.createElement('video');
+                if (isShared) asked.crossOrigin = 'anonymous';
+                asked.addEventListener('error', () => resolve('refused'));
+                asked.addEventListener('loadeddata', () => {
+                  const context = document.createElement('canvas').getContext('2d')!;
+                  context.drawImage(asked, 0, 0);
+                  try {
+                    context.getImageData(0, 0, 1, 1);
+                    resolve('read');
+                  } catch (error) {
+                    resolve(error instanceof DOMException ? error.name : String(error));
+                  }
+                });
+                asked.preload = 'auto';
+                asked.src = src;
+              }),
+          ),
+        ),
+      video,
+    );
+    expect(read).toEqual(['refused', 'SecurityError']);
   },
 );
 
@@ -795,50 +919,65 @@ test.describe('with the content security policy bypassed', () => {
     expect(request.failure()?.errorText).toBe('net::ERR_BLOCKED_BY_CLIENT');
   });
 
-  test('the window asks main for an image only as an image', async ({ page }) => {
-    // With the policy bypassed, only the window's request filter stands between the page and
-    // main's images: it cancels an image's address asked for as a script or a style sheet, as it
-    // cancels a request outside Lo's files, before main sees it.
-    const src = 'lo-image://avatar/rozed-bot?s=56';
-    const failed: { url: string; error: string | undefined }[] = [];
+  test('the window asks main for an image only as an image, and for a video only as one', async ({
+    page,
+  }) => {
+    // With the policy bypassed, only the window's request filter stands between the page and what
+    // main serves: it cancels an image's address asked for as a script, a style sheet or a video,
+    // and a video's as any but a video, as it cancels a request outside Lo's files, before main
+    // sees it.
+    const image = 'lo-image://avatar/rozed-bot?s=56';
+    const video = postVideo('nobody', RECORDING);
+    const failed: string[] = [];
     page.on('requestfailed', (request) =>
-      failed.push({ url: request.url(), error: request.failure()?.errorText }),
+      failed.push(`${request.url()} ${request.failure()?.errorText ?? ''}`),
     );
+    const asked = [
+      ['script', image],
+      ['link', image],
+      ['video', image],
+      ['script', video],
+      ['link', video],
+      ['img', video],
+    ] as const;
     const outcomes = await page.evaluate(
-      (address) =>
+      (all) =>
         Promise.all(
-          [document.createElement('script'), document.createElement('link')].map(
-            (element) =>
+          all.map(
+            ([name, address]) =>
               new Promise<string>((resolve) => {
-                element.addEventListener('load', () => resolve('loaded'));
+                const element = document.createElement(name);
+                for (const type of ['load', 'loadedmetadata']) {
+                  element.addEventListener(type, () => resolve('loaded'));
+                }
                 element.addEventListener('error', () => resolve('refused'));
-                if (element instanceof HTMLScriptElement) element.src = address;
-                else {
+                if (element instanceof HTMLLinkElement) {
                   element.rel = 'stylesheet';
                   element.href = address;
-                }
+                } else element.src = address;
                 document.head.append(element);
               }),
           ),
         ),
-      src,
+      asked,
     );
-    expect(outcomes).toEqual(['refused', 'refused']);
+    expect(outcomes).toEqual(asked.map(() => 'refused'));
     await expect
-      .poll(() => failed)
-      .toEqual([
-        { url: src, error: 'net::ERR_BLOCKED_BY_CLIENT' },
-        { url: src, error: 'net::ERR_BLOCKED_BY_CLIENT' },
-      ]);
-    // The scheme isn't one `fetch` may ask at all, whatever the filter would say.
+      .poll(() => failed.toSorted())
+      .toEqual(asked.map(([, address]) => `${address} net::ERR_BLOCKED_BY_CLIENT`).toSorted());
+    // Neither scheme is one `fetch` may ask at all, whatever the filter would say.
     const read = await page.evaluate(
-      (address) =>
-        fetch(address).then(
-          () => 'read',
-          () => 'refused',
+      (all) =>
+        Promise.all(
+          all.map((address) =>
+            fetch(address).then(
+              () => 'read',
+              () => 'refused',
+            ),
+          ),
         ),
-      src,
+      [image, video],
     );
-    expect(read).toBe('refused');
+    expect(read).toEqual(['refused', 'refused']);
   });
 });

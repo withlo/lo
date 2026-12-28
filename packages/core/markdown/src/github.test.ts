@@ -191,6 +191,22 @@ describe('the timeline', () => {
   });
 });
 
+/** GitHub's drawing of the video at `src`, as captured. */
+const attached = (
+  src: string,
+  name = 'screen.mp4',
+) => `<details open="" class="details-reset border rounded-2">
+  <summary class="tmp-px-3 py-2">
+    <svg aria-hidden="true" height="16" viewBox="0 0 16 16" class="octicon octicon-device-camera-video"><path d="M16 3.75v8.5Z"></path></svg>
+    <span class="m-1">${name}</span>
+    <span class="dropdown-caret"></span>
+  </summary>
+
+  <video src="${src}" data-canonical-src="${src}" controls="controls" muted="muted" class="d-block rounded-bottom-2 border-top width-fit" style="max-height:640px; min-height: 200px">
+
+  </video>
+</details>`;
+
 describe("GitHub's rendering", () => {
   const constructs = tree(fixture('constructs.html'));
 
@@ -426,6 +442,44 @@ describe("GitHub's rendering", () => {
         ],
       },
     ]);
+  });
+
+  test('videos, in the fold GitHub draws each in, wherever it is', () => {
+    const uuid = '10f5a79c-9ad3-477f-8012-74f2521d8193';
+    const url = `https://github.com/user-attachments/assets/${uuid}`;
+    const signed = `https://private-user-images.githubusercontent.com/353226052/761278237-${uuid}.mp4?jwt=x`;
+    const video = { kind: 'video', url, name: 'screen.mp4' };
+    expect(tree(`<p>Before:</p>${attached(signed)}<p>After</p>`).blocks).toEqual([
+      { kind: 'paragraph', children: [text('Before:')] },
+      { kind: 'paragraph', children: [video] },
+      { kind: 'paragraph', children: [text('After')] },
+    ]);
+    const table = tree(`<table><tr><th>A</th></tr><tr><td>${attached(url)}</td></tr></table>`);
+    expect(table.blocks).toEqual([
+      { kind: 'table', align: ['none'], head: [[text('A')]], rows: [[[video]]] },
+    ]);
+    // In a fold the writer made, it's in that fold; one of theirs with more in it stays theirs.
+    expect(
+      tree(`<details><summary>Recording</summary>${attached(signed)}</details>`).blocks,
+    ).toMatchObject([{ kind: 'details', open: false, children: [{ children: [video] }] }]);
+    expect(
+      tree(`<details class="details-reset"><summary>Mine</summary><p>Text</p></details>`).blocks,
+    ).toMatchObject([{ kind: 'details', summary: [text('Mine')] }]);
+    // One elsewhere is a link by its name, and one alone has none.
+    const elsewhere = 'https://example.com/a.mp4';
+    expect(tree(attached(elsewhere)).blocks).toEqual([
+      { kind: 'paragraph', children: [web(elsewhere, text('screen.mp4'))] },
+    ]);
+    expect(tree(`<p><video src="${url}"></video></p>`).blocks).toEqual([
+      { kind: 'paragraph', children: [{ kind: 'video', url }] },
+    ]);
+    // They count toward the limit on images.
+    const many = githubTree(
+      { html: attached(url).repeat(3), markdown: '' },
+      { page: PAGE, limits: { images: 2 } },
+    );
+    expect(collect(many, 'video')).toHaveLength(2);
+    expect(collect(many, 'link')).toHaveLength(1);
   });
 
   test('emoji as their text', () => {

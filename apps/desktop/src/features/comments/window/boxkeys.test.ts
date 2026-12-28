@@ -170,7 +170,7 @@ describe('the keys the box’s editor runs', () => {
   test('every key declared as the editor’s is covered here', () => {
     const declared: Record<string, Declaration> = keys.commands;
     const flagged = Object.entries(declared)
-      .filter(([, command]) => command.editor)
+      .filter(([, command]) => command.editor === true)
       .map(([name]) => name);
     expect(flagged.toSorted()).toEqual([...named, 'close'].toSorted());
   });
