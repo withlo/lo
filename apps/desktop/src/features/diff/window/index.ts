@@ -31,6 +31,8 @@ import type { FileVersions } from '../contract.ts';
 import keys from '../keys.ts';
 import { layout, whitespace } from '../settings.ts';
 import { Diff } from './Diff.tsx';
+import { nearby } from './carried.ts';
+import { spotOf } from './drawing.ts';
 import { drawnElsewhere, linesElsewhere } from './elsewhere.ts';
 import { followLayout, setLayout, shownLayout } from './layout.ts';
 import { changesLink, fileLink } from './links.ts';
@@ -365,8 +367,8 @@ export default {
       checked: () => layoutShown() === 'inline',
     },
     whitespace: {
-      run: withDiff(async ({ loader }) => {
-        await changeSetting(whitespace, loader.whitespaceShown() ? 'hide' : 'show');
+      run: withDiff(async ({ tab }) => {
+        await changeSetting(whitespace, loaderOf(tab).whitespaceShown() ? 'hide' : 'show');
       }),
       enabled: drawnNow,
       checked: () => settingNow(whitespace) === 'hide',
@@ -401,7 +403,11 @@ export default {
         if (!path) return;
         const side = target.kind === 'header' ? target.side : target.at.side;
         const at: Target = target.kind === 'header' ? target : { kind: 'line', at: target.at };
-        openWhole(tab.id, { key, path, version: side, at, focus: true });
+        // It opens at what main shows, which may be a newer push than the diff on screen's.
+        const spot = spotOf(at);
+        const lines = drawn.shownAs?.(file)?.lines[side];
+        const near = spot?.kind === 'line' ? nearby(lines, spot.at.line) : undefined;
+        openWhole(tab.id, { key, path, version: side, at, near, focus: true });
       }),
       enabled: drawnNow,
     },

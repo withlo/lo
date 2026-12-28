@@ -359,6 +359,7 @@ export function goToAnswer(open: OpenPeek | string = peekOnScreen()): void {
   const answer = open.found.answers[open.shown];
   // One outside the repository has nowhere to go.
   if (!answer || isOutside(answer)) return;
+  const code = open.codes.get(open.shown);
   closePeek(open);
   showPlace(
     open.tab,
@@ -366,6 +367,8 @@ export function goToAnswer(open: OpenPeek | string = peekOnScreen()): void {
     answer.line,
     { from: answer.line, to: answer.line },
     answer.side,
+    'go',
+    { commit: open.commit, around: code && { from: code.first, lines: code.lines } },
   );
 }
 
@@ -498,7 +501,16 @@ export function goToReference(tab: string, index: number): void {
   const answer = list?.found.answers[index];
   if (!list || !answer) return;
   listed.set(tab, { ...list, focused: index, current: index });
-  showPlace(tab, answer.path, answer.line, undefined, answer.side);
+  const text = list.texts.get(index);
+  const around = answer.lines
+    ? { from: answer.lines.from, lines: answer.lines.text }
+    : text === undefined
+      ? undefined
+      : { from: answer.line, lines: [text] };
+  showPlace(tab, answer.path, answer.line, undefined, answer.side, 'go', {
+    commit: list.commit,
+    around,
+  });
 }
 
 /** `⏎` in the references panel: the reference the keyboard is on. */

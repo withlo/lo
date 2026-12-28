@@ -31,7 +31,7 @@ function setUp() {
   return { background, published, index };
 }
 
-function ready(repo: FakeRepo, offline = false): ViewInput {
+function ready(repo: FakeRepo, offline = false): ViewInput & { readonly kind: 'ready' } {
   return {
     kind: 'ready',
     clone: () => Promise.resolve(repo),
@@ -69,8 +69,8 @@ describe('the syntax index', () => {
       at: BUILT_AT,
     });
     // Both sides' trees, known by ID, for the answers.
-    expect(index.sides('t1')?.new.tree).toBeDefined();
-    expect(index.sides('t1')?.old?.tree).toBeDefined();
+    expect(index.sides('t1', commitOf('head'))?.new.tree).toBeDefined();
+    expect(index.sides('t1', commitOf('base'))?.old?.tree).toBeDefined();
   });
 
   it('says what’s left for want of the network, and builds it once the view is back online', async () => {
@@ -109,7 +109,31 @@ describe('the syntax index', () => {
     );
     index.follow('t1', undefined);
     expect(index.state('t1')).toBe(undefined);
-    expect(index.sides('t1')).toBe(undefined);
+    expect(index.sides('t1', commitOf('head'))).toBe(undefined);
+  });
+
+  it('answers about what a view showed before too, and about nothing it never showed', async () => {
+    const repo = fakeRepo({ commits });
+    const { index } = setUp();
+    const shows = (head: string): ViewInput => ({ ...ready(repo), new: commitOf(head) });
+    const asked = (commit: string) => index.sides('t1', commitOf(commit))?.new.commit;
+    index.follow('t1', { kind: 'waiting' });
+    index.follow('t1', shows('head'));
+    // Pushed to, and the local copy has yet to fetch it.
+    index.follow('t1', { kind: 'waiting' });
+    expect(asked('head')).toBe(commitOf('head'));
+    expect(asked('base')).toBe(commitOf('head'));
+    expect(asked('push')).toBeUndefined();
+    index.follow('t1', shows('push'));
+    expect(asked('head')).toBe(commitOf('head'));
+    // The start of both is taken for that of what's shown now, as is a commit it doesn't know.
+    expect(asked('base')).toBe(commitOf('push'));
+    expect(asked('another')).toBe(commitOf('push'));
+    for (let at = 0; at < 10; at++) index.follow('t1', shows(`push ${at}`));
+    expect(asked('push')).toBe(commitOf('push'));
+    expect(asked('head')).toBe(commitOf('push 9'));
+    index.follow('t1', undefined);
+    expect(asked('push')).toBeUndefined();
   });
 
   it('has clearing the cache fail when what it read can’t be let go of, and reads it again', async () => {

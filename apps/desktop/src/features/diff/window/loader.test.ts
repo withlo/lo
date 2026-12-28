@@ -8,6 +8,7 @@ import { Loader, problemSays, type LoaderWork, type Sink } from './loader.ts';
 
 const HEAD = 'a'.repeat(40);
 const NEXT = 'b'.repeat(40);
+const LATER = 'e'.repeat(40);
 
 function versions(path: string, start: Start = 'shown', size = 10): FileVersions {
   return {
@@ -736,7 +737,7 @@ describe('a tab’s diff in the window', () => {
     expect(loader.shown('d0')).toBe(undefined);
   });
 
-  it('keeps what was ready at the last head until the next is, for its view to stay', async () => {
+  it('keeps what was ready at the last head for its view to stay, and once that’s gone lets it go', async () => {
     const files = [versions('a.ts')];
     const { done, list } = work();
     list(files);
@@ -746,24 +747,85 @@ describe('a tab’s diff in the window', () => {
     await settle(loader);
     const drawn = loader.snapshot().ready;
     const lines = loader.shown('d0');
+    const was = loader.snapshot().state;
     expect(lines).toBeDefined();
 
     // A newer push: nothing's ready yet, and what was stays, for the view drawn of it.
     list([...files, versions('b.ts')]);
     loader.take(state(null, null, NEXT));
     expect(loader.snapshot()).toMatchObject({ ready: undefined, held: drawn });
-    // A copy of it to draw again, which has its lines worked out and loads nothing.
-    const copy = loader.heldCopy();
-    expect(copy?.snapshot().ready).toBe(drawn);
+    // A copy of it to go on with, or draw again, which has its lines worked out and loads nothing.
+    const copy = loader.held();
+    expect(copy?.snapshot()).toMatchObject({ ready: drawn, state: was });
     expect(copy?.shown('d0')).toBe(lines);
     expect(copy?.ids).toBe(loader.ids);
 
-    // Once the next is ready, it goes.
+    // Once the next is ready, with no view of it on screen, it goes.
     loader.take(state([...files, versions('b.ts')], 'local', NEXT));
     await settle(loader);
     expect(loader.snapshot().ready?.at).toBe(NEXT);
     expect(loader.snapshot().held).toBeUndefined();
-    expect(loader.heldCopy()).toBeUndefined();
+    expect(loader.held()).toBeUndefined();
+  });
+
+  it('keeps what a view on screen shows until the next is drawn, whatever comes after that', async () => {
+    const files = [versions('a.ts')];
+    const { done, list } = work();
+    list(files);
+    const loader = new Loader(done);
+    loader.setWhitespace(true);
+    loader.take(state(files));
+    await settle(loader);
+    const drawn = loader.snapshot().ready;
+    const letGo = loader.attach(sink(loader).made);
+
+    loader.take(state(files, 'local', NEXT));
+    const copy = loader.held();
+    letGo();
+    const { made, heard } = sink(loader);
+    copy?.attach(made);
+    await settle(loader);
+    // Ready, and waiting: the view on screen is still of what was, and hears nothing of this.
+    expect(loader.snapshot()).toMatchObject({ ready: { at: NEXT }, held: drawn });
+    expect(loader.held()).toBe(copy);
+    expect(heard).toEqual([]);
+
+    // Another push meanwhile takes the place of the one that waited, not of what's on screen.
+    loader.take(state(files, 'local', LATER));
+    await settle(loader);
+    expect(loader.snapshot()).toMatchObject({ ready: { at: LATER }, held: drawn });
+
+    loader.attach(sink(loader).made);
+    expect(loader.snapshot().held).toBeUndefined();
+    expect(loader.held()).toBeUndefined();
+  });
+
+  it('says which files’ lines are on their way', async () => {
+    const { done, list } = work();
+    const files = [versions('a.ts'), versions('b.ts', 'large'), versions('c.ts')];
+    list(files);
+    let release: (() => void) | undefined;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const loader = new Loader({
+      ...done,
+      async texts(input) {
+        await wait;
+        return done.texts(input);
+      },
+    });
+    loader.setWhitespace(true);
+    loader.take(state(files));
+    expect(['d0', 'd1', 'd2', 'd9'].map((id) => loader.awaits(id))).toEqual([
+      true,
+      false,
+      true,
+      false,
+    ]);
+    release?.();
+    await settle(loader);
+    expect(loader.awaits('d0')).toBe(false);
   });
 
   it('starts again, never in place, when a stack’s layer is compared with another commit', async () => {
@@ -833,7 +895,7 @@ describe('a tab’s diff in the window', () => {
     ]);
     expect(loader.snapshot()).toMatchObject({
       ready: { start: second, first: second },
-      held: undefined,
+      held: drawn,
     });
     expect(loader.shown(loader.ids.of('z.ts'))?.lines.new).toEqual(['z.ts', 'new']);
     // No file's lines went into the view drawn before.

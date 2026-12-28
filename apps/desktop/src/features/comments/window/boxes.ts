@@ -80,9 +80,10 @@ import { inputsSoFar } from '../../../window/inputs.ts';
 import { savesIn } from '../../../window/saving.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/contract.ts';
 import {
+  boxesChanged,
   diffOnScreen,
   diffStateOf,
-  onDiffDrawn,
+  onDiffShown,
   showDiff,
   writingDiff,
   type DrawnDiff,
@@ -105,7 +106,7 @@ import {
   type DrawnBlock,
   type WritingBlock,
 } from '../../overview/window/shared.ts';
-import { showRevision } from '../../revisions/window/shared.ts';
+import { showNow, showRevision } from '../../revisions/window/shared.ts';
 import {
   activeTab,
   insteadShown,
@@ -154,7 +155,16 @@ import {
 } from './onpull.ts';
 import { asKept, editsOver, hasText, type Outgoing, sentId, textIn } from './outbox.ts';
 import { drawWritten, TreeAhead, wroteText } from './store.ts';
-import { held, layComment, liftComment, liftComments, rowsSaid, shownAt } from './threads.ts';
+import {
+  comparedBy,
+  held,
+  layComment,
+  liftComment,
+  liftComments,
+  placeIn,
+  rowsSaid,
+  shownAt,
+} from './threads.ts';
 import {
   attachFiles,
   clearStranded,
@@ -634,6 +644,8 @@ export class Box {
   saved: Promise<Saved> = Promise.resolve('saved');
   /** Its editor is taking main's text, not the reader's typing, which isn't saved again. */
   taking = false;
+  /** Whether an input method has a word half written in it, which moving its editor would lose. */
+  composing = false;
   /**
    * What takes focus once the box goes while it had it, where the view it's drawn in doesn't take
    * it back itself, as the timeline's list does.
@@ -697,6 +709,13 @@ export class Box {
     this.#notePull();
     for (const listener of this.#listeners) listener();
     told(this, was);
+    boxesChanged(this.view);
+  }
+
+  /** The word an input method was halfway through is in. */
+  composed(): void {
+    this.composing = false;
+    boxesChanged(this.view);
   }
 
   /** Focus left it for `to`, if for anything. */
@@ -1099,7 +1118,14 @@ export function offline(view: string): string | undefined {
 /** The screen a view's diff shows, as its threads are placed on it, for a file of it. */
 function screenFor(view: string, diff: WritingDiff, since: boolean) {
   const drawn = diff.drawn();
-  const screen = screenOf(drawn, held.get(view).threads?.compared ?? null);
+  return screenIn(view, drawn, since);
+}
+
+/**
+ * The screen `drawn` shows in view `view`, for a file of it, from a revision of its own if `since`.
+ */
+function screenIn(view: string, drawn: DrawnDiff, since: boolean) {
+  const screen = screenOf(drawn, comparedBy(view, drawn));
   return since ? { ...screen, left: { kind: 'replayed' as const, head: drawn.at } } : screen;
 }
 
@@ -1527,23 +1553,31 @@ function drew(box: Box, composer: Composer, where: 'diff' | 'block', block?: Wri
  * header, or in its thread, as {@link boxAt} places it. Nowhere where the diff can't place it.
  */
 function inDiffAt(box: Box, diff: WritingDiff): ReturnType<typeof boxAt> {
-  const drawn = diff.drawn();
-  const { place } = box.state;
+  return placedOn(box, diff.drawn(), (thread) => shownAt(box.view, thread) !== undefined);
+}
+
+/**
+ * Where box `box` goes in `drawn`, a diff that has the threads `placed` says, as {@link boxAt} has
+ * it.
+ */
+function placedOn(
+  box: Box,
+  drawn: DrawnDiff,
+  placed: (thread: string) => boolean,
+  place = box.state.place,
+): ReturnType<typeof boxAt> {
   const file =
     place.kind === 'thread'
       ? drawn.files.find((each) => githubPath(each) === place.path)
       : undefined;
-  const screen = screenFor(box.view, diff, file?.since ?? false);
-  return boxAt(drawn, screen, place, (thread) => shownAt(box.view, thread) !== undefined);
+  return boxAt(drawn, screenIn(box.view, drawn, file?.since ?? false), place, placed);
 }
 
 /**
- * Where box `box`, on lines, goes in `diff` where the diff doesn't place it on them: under their
- * file's header, if the diff is of the revision they're at and has the file.
+ * Where a box at `place`, on lines, goes in the diff `drawn` where that doesn't place it on them:
+ * under their file's header, if it's of the revision they're at and has the file.
  */
-function headerAt(box: Box, diff: WritingDiff): ReturnType<typeof boxAt> {
-  const drawn = diff.drawn();
-  const { place } = box.state;
+function headerAt(place: DraftPlaceRow, drawn: DrawnDiff): ReturnType<typeof boxAt> {
   if (place.kind !== 'thread' || place.commit.toLowerCase() !== drawn.at.toLowerCase()) {
     return undefined;
   }
@@ -1595,7 +1629,7 @@ function placeKept(
 ): 'diff' | 'waits' | 'block' | 'nowhere' | 'gone' {
   const sending = sendingNow(box.state);
   const line = inDiffAt(box, diff);
-  const header = sending ? undefined : headerAt(box, diff);
+  const header = sending ? undefined : headerAt(box.state.place, diff.drawn());
   const at = line ?? header;
   if (at) {
     if (showKept(box, kept, diff, at.at)) {
@@ -1769,7 +1803,10 @@ export function restore(view: string): void {
       continue;
     }
     if (box.kept) {
-      if (seeksLines(box, diff)) continue;
+      if (seeksLines(box, diff.drawn())) {
+        seekLines(box, diff.drawn());
+        continue;
+      }
       const went = placeKept(box, box.kept, diff);
       if (went === 'block') moved = true;
       else if (went === 'gone') {
@@ -1813,35 +1850,147 @@ function numberedNow(view: string, place: ThreadPlaceRow, on: Numbered): Promise
 type Renumbered = { readonly place: ThreadPlaceRow; readonly old: Numbered } | null;
 
 /**
- * Whether box `box`, kept as `diff` was drawn anew, waits for main to say where its lines are: it's
- * on the old side, which `diff` numbers otherwise, and has nothing typed in it, so main has no draft
- * of it to move as it moves the others. It opens there once main says, and closes where its lines
- * are no longer there.
+ * Whether box `box`, open in a diff as `drawn`, another, is ready to take its place, or kept as
+ * that was drawn, needs main to say where its lines are: it's on the old side, which `drawn`
+ * numbers otherwise, and has nothing typed in it, so main has no draft of it to move as it moves
+ * the others. {@link seekLines} asks.
  */
-function seeksLines(box: Box, diff: WritingDiff): boolean {
+function seeksLines(box: Box, { at, start }: DrawnDiff): boolean {
   if (seeking.has(box)) return true;
-  const { view, numbered: was } = box;
+  const { numbered: was } = box;
   const { place, text } = box.state;
-  const { at, start } = diff.drawn();
   if (!was || !onOldSide(place) || text.trim() !== '') return false;
   if (place.commit.toLowerCase() !== at.toLowerCase()) return false;
-  if (start === null || startOf(was) === start || askedFor.diff.get(box) === start) return false;
+  return start !== null && startOf(was) !== start && askedFor.diff.get(box) !== start;
+}
+
+/**
+ * Asks main where the lines of box `box` are as `drawn` numbers them, if it needs them
+ * ({@link seeksLines}) and hasn't asked. Once main says, the box opens there, and where its lines
+ * are no longer there, one kept closes, and one open stays as it is.
+ */
+function seekLines(box: Box, drawn: DrawnDiff): void {
+  const { view, numbered: was } = box;
+  const { place } = box.state;
+  if (seeking.has(box) || !seeksLines(box, drawn) || !was || !onOldSide(place)) return;
+  if (drawn.start === null) return;
   seeking.add(box);
-  askedFor.diff.set(box, start);
+  askedFor.diff.set(box, drawn.start);
   numberedNow(view, place, was)
     .then((now) => {
       seeking.delete(box);
-      // It closed, or its tab did, meanwhile.
-      if (boxesOf(view).get(box.key) !== box || box.composer) return;
+      // It closed, or its tab did, meanwhile, or it was written in: main moves its draft.
+      if (boxesOf(view).get(box.key) !== box || (box.composer && hasWords(box))) return;
       if (now === null) {
-        dropEmpty(box);
+        if (!box.composer) dropEmpty(box);
         return;
       }
       putAt(box, now.place, now.old);
-      restoreSoon(view);
+      if (!box.composer) restoreSoon(view);
     })
-    .catch((error: unknown) => console.error("Lo couldn't open a comment box again:", error));
-  return true;
+    .catch((error: unknown) => console.error("Lo couldn't open a comment box again:", error))
+    .finally(() => boxesChanged(view));
+}
+
+/**
+ * Whether `next`, the diff ready to take the place of view `view`'s on screen, has no place for a
+ * box the reader is writing in there: one with focus, or with words in it, on lines `next` doesn't
+ * have, or numbers otherwise until main has said where they are, or in a thread it doesn't show.
+ * Nor while an input method is halfway through a word in it. Nor for one whose comment is on its
+ * way from there, until it's known how that went: GitHub may not take it, and its box opens again.
+ */
+export function keepsDiff(view: string, next: DrawnDiff): boolean {
+  let threads: ReadonlySet<string> | undefined;
+  const placed = (thread: string) => {
+    threads ??= new Set(placeIn(view, next).threads.map(({ id }) => id));
+    return threads.has(thread);
+  };
+  const goesThere = (box: Box, place = box.state.place) =>
+    (placedOn(box, next, placed, place) ?? headerAt(place, next)) !== undefined;
+  if (sentFromDiff(view).some((box) => !goesThere(box))) return true;
+  return inDiffNow(view).some((box) => {
+    if (sendingNow(box.state) || !(box.state.focused || hasWords(box))) return false;
+    if (box.composing || seeksLines(box, next) || numbersElse(box, next)) return true;
+    return !goesThere(box, samePlaceIn(box, next));
+  });
+}
+
+/** View `view`'s boxes closed in its diff as their comments went, while nobody knows how that went. */
+function sentFromDiff(view: string): Box[] {
+  return [...(views.get(view)?.values() ?? [])].filter(
+    (box) => box.laid && box.drawnIn === 'diff' && sendingNow(box.state),
+  );
+}
+
+/**
+ * Where box `box` is in `next`, another revision's diff than the one on screen: with nothing typed
+ * in it, so that main has no draft of it to move, on the same lines of that revision, where it
+ * leaves the file as it was.
+ */
+function samePlaceIn(box: Box, next: DrawnDiff): DraftPlaceRow {
+  const { place, text } = box.state;
+  if (text.trim() !== '' || place.kind !== 'thread') return place;
+  const fileIn = (drawn: DrawnDiff | undefined) =>
+    drawn?.files.find((each) => !each.since && githubPath(each) === place.path)?.blobs;
+  const was = fileIn(writingDiff(box.view)?.drawn());
+  const now = fileIn(next);
+  const same = was?.new !== undefined && was.new === now?.new && was.old === now.old;
+  return same ? { ...place, commit: next.at } : place;
+}
+
+/**
+ * Asks main where the lines are, as `next` numbers them, of the box the reader is in in view
+ * `view`'s diff, which `next` is ready to take the place of: until main says, it keeps it
+ * ({@link keepsDiff}).
+ */
+export function seekForNext(view: string, next: DrawnDiff): void {
+  for (const box of inDiffNow(view)) {
+    if (box.state.focused && !sendingNow(box.state)) seekLines(box, next);
+  }
+}
+
+/** View `view`'s boxes open in its diff on screen, or kept as that went from the screen. */
+function inDiffNow(view: string): Box[] {
+  return [...(views.get(view)?.values() ?? [])].filter(
+    (box) => box.open && (box.composer ? box.drawnIn === 'diff' : box.kept !== undefined),
+  );
+}
+
+/**
+ * Whether box `box`, on the old side, has its lines numbered otherwise than `drawn` numbers that:
+ * one with words in it goes there once main has moved its draft.
+ */
+function numbersElse({ numbered, state: { place } }: Box, { at, start }: DrawnDiff): boolean {
+  if (!numbered || !onOldSide(place) || place.commit.toLowerCase() !== at.toLowerCase())
+    return false;
+  const was = startOf(numbered);
+  return was !== null && start !== null && was !== start;
+}
+
+/** The paths of the files that the boxes open in view `view`'s diff are on. */
+export function filesWritten(view: string): string[] {
+  return inDiffNow(view).flatMap((box) => pathOf(view, box.state.place) ?? []);
+}
+
+/** The path of the file a box at `place` in view `view` is on, if it's on one. */
+function pathOf(view: string, place: DraftPlaceRow): string | undefined {
+  const thread = inThread(place);
+  if (thread !== undefined) return rowsOf(view).find((row) => row.id === thread)?.path;
+  return place.kind === 'thread' ? place.path : undefined;
+}
+
+/**
+ * View `view`'s diff on screen gives way to `next`, drawn right after this in the same task: each
+ * box open in it is kept as it is, and opens there, as {@link takenDown} has it. Nothing is typed
+ * between.
+ */
+export function crossBoxes(view: string, next: DrawnDiff): void {
+  for (const box of inDiffNow(view)) {
+    if (!box.composer) continue;
+    const place = samePlaceIn(box, next);
+    if (place !== box.state.place) putAt(box, place, numberingOf(next));
+    takenDown(box, box.composer);
+  }
 }
 
 /** Box `box`, with nothing typed in it, goes: its lines are no longer there. */
@@ -2222,9 +2371,9 @@ function takeMoved(
   if (keptAway.get(view).some((each) => each.box === box.id)) say(view, [box]);
   if (!composer || box.drawnIn !== 'diff') return again;
   const diff = writingDiff(view);
-  // The one it's in stays on screen, taking no input, until the one drawn anew takes its place, where
-  // the box opens as it was.
-  if (!diff) return again;
+  // The one it's in stays on screen until the one it goes to takes its place, where the box opens
+  // as it was.
+  if (!diff || diff.held) return again;
   const at = boxAt(diff.drawn(), screenFor(view, diff, false), to)?.at;
   if (at && 'side' in at && composer.move(at)) return again;
   box.composer = undefined;
@@ -2623,7 +2772,7 @@ export function takeOffer(tab: PullTab): boolean {
  */
 function onceDrawn(view: string, then: () => void): () => void {
   const asked = inputsSoFar();
-  const stop = onDiffDrawn((drawn) => {
+  const stop = onDiffShown((drawn) => {
     if (drawn !== view) return;
     stop();
     // It's said before the diff has its threads, and with them what draws a box over the code.
@@ -4010,10 +4159,7 @@ export function fileSought(view: string): string | undefined {
     again?.asked === now
       ? again.place
       : [...(views.get(view)?.values() ?? [])].find(waits)?.state.place;
-  if (!place) return undefined;
-  const thread = inThread(place);
-  if (thread !== undefined) return rowsOf(view).find((row) => row.id === thread)?.path;
-  return place.kind === 'thread' ? place.path : undefined;
+  return place && pathOf(view, place);
 }
 
 /**
@@ -4298,11 +4444,17 @@ export function act(box: Box, offer: Offer): void {
         .check({ id: view, place: box.state.place })
         .catch((error: unknown) => console.error("Lo couldn't check a comment:", error));
       return;
-    case 'loadNewer':
+    case 'loadNewer': {
+      const inputs = inputsSoFar();
       tabs()
         .reload({ id: view })
+        .then((head) => {
+          // Loaded already, it may be waiting for this comment, which the reader may have gone on with.
+          if (head !== undefined && inputsSoFar() === inputs) showNow(view, head);
+        })
         .catch((error: unknown) => console.error("Lo couldn't load the newer push:", error));
       return;
+    }
     case 'showLatest': {
       const { refusal } = box.state;
       const head = refusal?.kind === 'notLatest' ? refusal.head : undefined;
@@ -4949,6 +5101,7 @@ export function leftTimeline(box: Box, composer: Composer): void {
 function replyingChanged(view: string): void {
   timelineChanged(view);
   marksSoon(view);
+  boxesChanged(view);
   const now = new Set<string>();
   // Each comment an edit box is open on, with its thread.
   const edits = new Map<string, string>();
@@ -5102,6 +5255,7 @@ export function claimBriefly(diff: WritingDiff, thread: string, at?: ThreadView[
 export function takenDown(box: Box, composer: Composer): void {
   if (box.composer !== composer) return;
   box.composer = undefined;
+  box.composing = false;
   // A block goes as its overview changes: its boxes open where they open now, once it's gone. One
   // whose comment is on its way says how that went in a toast, unless it's drawn again first.
   if (box.drawnIn === 'block') queueMicrotask(() => reopen(box.view));
