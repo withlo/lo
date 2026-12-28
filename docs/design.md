@@ -320,7 +320,9 @@ and the whole-file view.
   that isn't the newest, it shows the newest, as the panel's "Show r5" does. A base branch that
   changed so the diff starts elsewhere is offered the same way: "The base branch changed", with
   "Show latest". Its requests wait for the rate limit as polls do, and the tab's mark in the strip
-  turns until they're in, and for 400 ms at least, so a quick answer still shows it.
+  turns until they're in, and for 400 ms at least, so a quick answer still shows it. One that can't
+  reach GitHub says so in the header as it fails. Lo's own polls wait 25 s to, so a blip says
+  nothing.
 
 ### The local copy
 

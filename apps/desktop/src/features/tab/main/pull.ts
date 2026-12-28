@@ -235,6 +235,8 @@ export class PullTab {
   #anonymousOfflineSince: number | undefined;
   /** Says the connection again once being offline has lasted. */
   #offlineTimer: ReturnType<typeof setTimeout> | undefined;
+  /** When a refresh the reader asked for last found GitHub out of reach, which it says at once. */
+  #foundOut = -Infinity;
   /**
    * The head and base the poller's cache had, from before Lo started: what the tab shows until
    * GitHub answers, since a push since would make it an old head.
@@ -404,10 +406,18 @@ export class PullTab {
    * pull requests its stack's tree is drawn from. The head on screen stays, and so does where its
    * diff starts: a newer push shows as one, and a changed base branch too, for the window to load.
    * What failed is tried again, as Try again does, and a tab still opening goes on opening. Settles
-   * once that's all in, or can't be read now.
+   * once that's all in, or can't be read now: with GitHub out of reach, the tab says so at once.
    */
-  async refresh({ front = [], list = false }: PullRefresh = {}): Promise<void> {
+  async refresh(options: PullRefresh = {}): Promise<void> {
     if (this.#closed) return;
+    await this.#readAgain(options);
+    const out = this.#anonymousOfflineSince ?? this.#poller?.status().offline?.since;
+    if (out === undefined) return;
+    this.#foundOut = Date.now();
+    this.#publish();
+  }
+
+  async #readAgain({ front = [], list = false }: PullRefresh): Promise<void> {
     if (this.#problem !== undefined || this.#acting === undefined) {
       this.retry();
       await this.#opening;
@@ -1619,10 +1629,11 @@ export class PullTab {
   }
 
   /**
-   * Whether GitHub has been out of reach long enough, since `since`, to say so. Until it has, the
-   * tab says it again once it has.
+   * Whether GitHub has been out of reach long enough, since `since`, to say so, or a refresh the
+   * reader asked for has found it so since. Until it has, the tab says it again once it has.
    */
   #lasted(since: number): boolean {
+    if (since <= this.#foundOut) return true;
     const after = this.#options.offlineAfter ?? OFFLINE_AFTER;
     const left = since + after - Date.now();
     if (left <= 0) return true;
