@@ -344,10 +344,12 @@ export interface Sent {
   commit?: string | undefined;
   /**
    * For a line thread GitHub put on another head than the one planned, or on one it didn't name,
-   * that Lo couldn't take back out: `head` is the one it's on, when GitHub named it. It's in your
-   * pending review there, where its lines may hold other code, so the UI flags it.
+   * that Lo didn't take back out: `head` is the one it's on, when GitHub named it. It's in your
+   * pending review there, where its lines may hold other code, so the UI flags it. `unsure` when its
+   * delete was sent and may have been done: it's there or it isn't, so its text is kept until a read
+   * says.
    */
-  landedOn?: { head: string | undefined } | undefined;
+  landedOn?: { head: string | undefined; unsure: boolean } | undefined;
   /** What the pull request holds now, by the same answer. */
   now?: Now | undefined;
 }
