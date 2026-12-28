@@ -63,7 +63,7 @@ export type { BoxKey } from './boxkeys.ts';
 export type { PullComment } from './conversation.ts';
 export type { PostProps, PostPull } from './Post.tsx';
 export type { PreviewProps } from './Preview.tsx';
-export type { Attachable, UploadsHold } from './uploads.ts';
+export type { Attachable, Saved, UploadsHold } from './uploads.ts';
 export type { BoxUploads } from './Attached.tsx';
 export type { PullBoxProps, PullEditProps, PullNoteProps } from './TimelineBox.tsx';
 export type { PullWrite } from './written.ts';

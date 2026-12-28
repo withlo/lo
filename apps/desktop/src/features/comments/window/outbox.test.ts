@@ -47,9 +47,9 @@ function going(send: string, over: Partial<Going> = {}): Going {
   };
 }
 
-/** Send `send`, a reply in thread `thread`. */
-function reply(send: string, thread: string, over: Partial<Going> = {}): Going {
-  return going(send, { place: { kind: 'reply', thread }, ...over });
+/** Send `send`, a reply in thread `to`. */
+function reply(send: string, to: string, over: Partial<Going> = {}): Going {
+  return going(send, { place: { kind: 'reply', thread: to }, ...over });
 }
 
 /** Thread `id` as main sends it, its comments as `[id, the send that made it]`. */

@@ -1838,8 +1838,8 @@ test.for<[string, () => ReviewWrite, (like: Interaction) => Interaction]>([
     t.events();
     // Which comment it made is said before the reads hold it, for whoever draws them.
     const heard: unknown[] = [];
-    const sent = t.poller.sendReview(pr(1), write(), ({ comment }) => {
-      heard.push([comment, comments()]);
+    const sent = t.poller.sendReview(pr(1), write(), (made) => {
+      heard.push([made.comment, comments()]);
     });
     expect(await t.finish(sent)).toMatchObject({ comment: 'PRRC_9' });
     expect(heard).toEqual([['PRRC_9', ['PRRC_0']]]);
@@ -2081,7 +2081,7 @@ test('a thread github put on a newer head reads the threads and your pending rev
   });
   /** What was said to be made, before the reads were to hold it. */
   const heard: unknown[] = [];
-  const made = ({ comment }: Sent) => heard.push(comment);
+  const made = (by: Sent) => heard.push(by.comment);
 
   // Taken back out and refused: the threads and your pending review are read again once the delete,
   // in the add's turn, is done.

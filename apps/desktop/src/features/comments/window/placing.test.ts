@@ -82,18 +82,21 @@ test('a thread goes under its line, open while unresolved, and its file counts i
   expect(placed.byKey.get('a.ts')).toEqual({ total: 2, unresolved: 1 });
 });
 
+/** The ids `rows` are placed by, each with the one it was drawn under before. */
+function idsPlaced(rows: ThreadRow[]) {
+  return placeThreads(rows, drawn([file()]), null).threads.map(({ id, was }) => [id, was]);
+}
+
 test('a thread one of yours started says the ID it was drawn under until GitHub gave it its own', () => {
   const [first] = row().comments;
   const mine = { ...first!, id: sentId('s1'), sent: 's1' };
-  const ids = (rows: ThreadRow[]) =>
-    placeThreads(rows, drawn([file()]), null).threads.map(({ id, was }) => [id, was]);
   const going = row({ id: sentId('s1'), comments: [mine] });
-  expect(ids([row(), going])).toEqual([
+  expect(idsPlaced([row(), going])).toEqual([
     ['T1', undefined],
     [sentId('s1'), undefined],
   ]);
   const made = row({ id: 'T9', comments: [{ ...mine, id: 'C9' }] });
-  expect(ids([row(), made])).toEqual([
+  expect(idsPlaced([row(), made])).toEqual([
     ['T1', undefined],
     ['T9', sentId('s1')],
   ]);

@@ -42,6 +42,20 @@ const MINE: ThreadComment = {
 
 const PROPS: ThreadProps = { comments: [MIRA, RAVI], resolved: false, open: true };
 
+/** Mira's thread with one of yours after hers, `mine` of it otherwise. */
+function withMine(mine: Partial<ThreadComment>) {
+  return <Thread {...PROPS} comments={[MIRA, { ...MINE, ...mine }]} canReply canResolve menu />;
+}
+
+/** What `host` draws beside its comments' times, but for the ids it gives what it draws. */
+function besideTime(host: HTMLElement): string {
+  const copy = document.createElement('div');
+  copy.innerHTML = host.innerHTML;
+  for (const each of copy.querySelectorAll('[data-gives="time"]')) each.remove();
+  for (const each of copy.querySelectorAll('[id]')) each.removeAttribute('id');
+  return copy.innerHTML;
+}
+
 /** How many steps the row `element` is in has given up. */
 function given(element: Element): number {
   const row = element.closest('[data-gave-up]');
@@ -157,10 +171,7 @@ describe('Thread', () => {
     onTestFinished(() => {
       vi.useRealTimers();
     });
-    const thread = (mine: Partial<ThreadComment>) => (
-      <Thread {...PROPS} comments={[MIRA, { ...MINE, ...mine }]} canReply canResolve menu />
-    );
-    const host = render(thread({ id: 'sent:1', going: { since: Date.now() } }));
+    const host = render(withMine({ id: 'sent:1', going: { since: Date.now() } }));
     const time = () => host.querySelector('[data-comment^="sent:"] [data-gives="time"]');
     // Nothing yet, in the room its time will take.
     expect(time()?.querySelector('.invisible')?.textContent).toBe('just now');
@@ -169,25 +180,17 @@ describe('Thread', () => {
     expect(time()?.querySelector('.spinner')).not.toBeNull();
     expect(time()?.querySelector('.sr-only')?.textContent).toBe('Sending…');
     // Its answer lost, it says what Lo does about it.
-    rerender(host, thread({ id: 'sent:1', going: { since: Date.now(), checking: true } }));
+    rerender(host, withMine({ id: 'sent:1', going: { since: Date.now(), checking: true } }));
     expect(time()?.textContent).toBe('Checking…');
     expect(host.querySelector('.spinner')).toBeNull();
     // Nothing else of it is another's: its thread's head, its text and its `⋯`.
-    const rest = (of: HTMLElement) => {
-      const copy = of.cloneNode(true) as HTMLElement;
-      for (const each of copy.querySelectorAll('[data-gives="time"]')) each.remove();
-      return copy.innerHTML;
-    };
-    expect(rest(host)).toBe(rest(render(thread({ id: 'sent:1' }))));
+    expect(besideTime(host)).toBe(besideTime(render(withMine({ id: 'sent:1' }))));
   });
 
   it('keeps a comment’s elements as GitHub names it, and shows its time', () => {
-    const thread = (mine: Partial<ThreadComment>) => (
-      <Thread {...PROPS} comments={[MIRA, { ...MINE, ...mine }]} menu />
-    );
-    const host = render(thread({ id: 'sent:1', was: 'sent:1', going: { since: 0 } }));
+    const host = render(withMine({ id: 'sent:1', was: 'sent:1', going: { since: 0 } }));
     const drawn = host.querySelector('[data-comment="sent:1"]');
-    rerender(host, thread({ was: 'sent:1' }));
+    rerender(host, withMine({ was: 'sent:1' }));
     expect(host.querySelector('[data-comment="c3"]')).toBe(drawn);
     expect(drawn?.querySelector('[data-gives="time"]')?.textContent).toBe('just now');
   });
