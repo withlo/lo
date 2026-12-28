@@ -2143,10 +2143,10 @@ const OF_A_PUSH = new Set<string>(['headMoved', 'notLatest'] satisfies Refusal['
 /**
  * The box of view `view`'s draft at `from` goes with it to `to`, where main found its lines on a
  * newer push, or as the diff numbers them now, `row` there: an open one under them, as it is, or
- * drawn again there once they are. One the reader has begun there meanwhile, which main hadn't heard of, is another comment
- * there. Says whether main may make it a draft at `from` again meanwhile, from what was typed before
- * the window heard: that goes, but where `taken`, as another draft is there now, which this one went
- * after.
+ * drawn again there once they are. One the reader has begun there meanwhile, which main hadn't heard
+ * of, is another comment there. Says whether main may make it a draft at `from` again meanwhile, from
+ * what was typed before the window heard: that goes, but where `taken`, as another draft is there
+ * now, which this one went after.
  */
 function takeMoved(
   view: string,
