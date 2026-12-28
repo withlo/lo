@@ -14,7 +14,7 @@
 // on screen. The commit's text as the reader typed it is kept.
 
 import { commandsOf, holdRegistry } from '@lo/ui/commands';
-import { act, type ReactNode } from 'react';
+import { act, type ReactNode, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -82,20 +82,22 @@ vi.mock('../../revisions/window/shared.ts', async (original) => ({
 /** Whether a comment that goes in your pending review waits for a file to upload, and who hears it. */
 const written = vi.hoisted(() => ({ uploading: false, heard: new Set<() => void>() }));
 
-vi.mock('../../comments/window/shared.ts', async (original) => {
-  const { useSyncExternalStore } = await import('react');
-  const subscribe = (listener: () => void) => {
-    written.heard.add(listener);
-    return () => written.heard.delete(listener);
-  };
-  const reviewUploading = () => written.uploading;
-  return {
-    ...(await original<typeof CommentsShared>()),
-    pendingIn: (view: string, login: string) => [`PRRC_1 of ${login} in ${view}`],
-    reviewUploading,
-    useReviewUploading: () => useSyncExternalStore(subscribe, reviewUploading),
-  };
-});
+/** Tells `listener` as that changes, until the returned function. */
+function hearUploads(listener: () => void): () => void {
+  written.heard.add(listener);
+  return () => written.heard.delete(listener);
+}
+
+function isUploading(): boolean {
+  return written.uploading;
+}
+
+vi.mock('../../comments/window/shared.ts', async (original) => ({
+  ...(await original<typeof CommentsShared>()),
+  pendingIn: (view: string, login: string) => [`PRRC_1 of ${login} in ${view}`],
+  reviewUploading: isUploading,
+  useReviewUploading: () => useSyncExternalStore(hearUploads, isUploading),
+}));
 
 /** The panel as a tab has it before it's opened. */
 const unopened = panels.get(TAB.id);
