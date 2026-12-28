@@ -699,6 +699,11 @@ export class CommentBox implements BoxHost, KeySource {
     });
   }
 
+  /** Whether its text can't be changed: held, or taken to be sent, as from the press that sends it. */
+  get taken(): boolean {
+    return this.#holding || this.#frozen;
+  }
+
   /** Holds the text as it is, or lets it go, as `Composer.hold` says. */
   hold(on: boolean, text: HeldText): void {
     if (on === this.#holding) return;
@@ -724,11 +729,13 @@ export class CommentBox implements BoxHost, KeySource {
   /** Takes the text as it is, to be sent, or lets it go, as `Composer.freeze` says. */
   freeze(on: boolean): void {
     if (on === this.#frozen) return;
-    const focused = this.dom.contains(this.dom.ownerDocument.activeElement);
+    if (on) {
+      // First, since the caller, hearing of either, says again that it isn't sent, which lets it go.
+      leaveToNormal(this.view);
+      if (this.dom.contains(this.dom.ownerDocument.activeElement)) this.#leave?.(this);
+    }
     this.#frozen = on;
-    if (on) leaveToNormal(this.view);
     this.view.dispatch({ effects: this.#held.reconfigure(on ? readOnly() : []) });
-    if (on && focused) this.#leave?.(this);
   }
 
   /** Whether any of the box is on screen, as far as its pane shows. */

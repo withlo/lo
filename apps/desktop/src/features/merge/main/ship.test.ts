@@ -626,16 +626,20 @@ describe('running', () => {
     expect(sent).toEqual([]);
   });
 
-  it('stops before approving when the approval is refused', async () => {
-    const { shipping, plan, settled, sent } = setup({
-      approve: () => Promise.resolve({ kind: 'refused', why: 'No.' }),
-    });
-    await shipping.confirm((await plan()).key);
-    await expect(settled()).resolves.toMatchObject({
-      approved: false,
-      phase: { kind: 'stopped', at: 'approve' },
-    });
-    expect(sent).toEqual([]);
+  it('stops before approving when the approval is refused, and says so where only GitHub can take it', async () => {
+    const no: Approved = { kind: 'refused', why: 'No.' };
+    for (const [answer, kind] of [
+      [no, 'notApproved'],
+      [{ ...no, onGithub: true }, 'pendingUnread'],
+    ] as const) {
+      const { shipping, plan, settled, sent } = setup({ approve: () => Promise.resolve(answer) });
+      await shipping.confirm((await plan()).key);
+      await expect(settled()).resolves.toMatchObject({
+        approved: false,
+        phase: { kind: 'stopped', at: 'approve', refusal: { kind, text: 'No.' } },
+      });
+      expect(sent).toEqual([]);
+    }
   });
 
   it('when Lo can’t tell whether GitHub took the approval, reads the pull request to settle it', async () => {
