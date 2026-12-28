@@ -539,8 +539,8 @@ export function createTabs(options: TabListOptions): TabList {
 
     step(id, by, strip) {
       const moving = id === undefined ? list().active : tabOf(id);
-      const shown = openIn(strip);
-      return moveTo(moving, Math.max(0, shown.indexOf(moving) + by), shown);
+      const among = openIn(strip);
+      return moveTo(moving, Math.max(0, among.indexOf(moving) + by), among);
     },
 
     describe(id, { title, state: pullState }) {

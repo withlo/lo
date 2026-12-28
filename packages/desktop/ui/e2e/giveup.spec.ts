@@ -72,7 +72,7 @@ test('the header’s second row cuts its author’s name once its branches have 
     const name = row.querySelector('strong')!.getBoundingClientRect();
     return [name.right, row.nextElementSibling!.getBoundingClientRect().left];
   });
-  expect(author).toBeLessThanOrEqual(after!);
+  expect(author).toBeLessThanOrEqual(after);
 });
 
 /** The first row of the header in its own frame, which holds the merge status. */

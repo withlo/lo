@@ -63,9 +63,8 @@ describe('showing a tab', () => {
     expect(showable(state, { step: 1 })).toBe(true);
     expect(showable(state, { step: -1, strip: ['fd', 'bat'] })).toBe(true);
     // One from further along is the strip's last: a step goes round to its first.
-    expect(chosenTab([fd, bat, settings], 'settings', { step: 1, strip: ['fd', 'settings'] })).toBe(
-      fd,
-    );
+    const further = { ...state, active: 'settings' };
+    expect(chosenTab(further, { step: 1, strip: ['fd', 'settings'] })).toBe(fd);
     // One tab: nowhere to step to.
     expect(showable({ tabs: [fd], active: 'fd' }, { step: 1 })).toBe('');
   });

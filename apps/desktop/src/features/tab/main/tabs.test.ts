@@ -308,17 +308,18 @@ describe('showing a tab', () => {
 
   it('steps round the ends of the tabs the strip shows, while others are folded', () => {
     const { tabs } = three();
+    const strip = ['t1', 't2'];
     tabs.select({ position: 2 });
-    tabs.select({ step: 1, within: 2 });
+    tabs.select({ step: 1, strip });
     expect(tabs.list().active).toBe('t1');
-    tabs.select({ step: -1, within: 2 });
+    tabs.select({ step: -1, strip });
     expect(tabs.list().active).toBe('t2');
     // From a tab folded away, to the first or the last shown.
     tabs.select({ last: true });
-    tabs.select({ step: 1, within: 2 });
+    tabs.select({ step: 1, strip });
     expect(tabs.list().active).toBe('t1');
     tabs.select({ last: true });
-    tabs.select({ step: -1, within: 2 });
+    tabs.select({ step: -1, strip });
     expect(tabs.list().active).toBe('t2');
   });
 
