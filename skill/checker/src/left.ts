@@ -36,8 +36,14 @@ export interface LeftPull {
   fork?: number | undefined;
   /** Whether it had merged. */
   merged: boolean;
-  /** How many runs have looked at it. */
-  looks: number;
+  /** The runs that have looked at it and weren't done with it, if any have. */
+  tried?: Tried | undefined;
+}
+
+/** How many runs have looked at a pull request, and when the first of them did. */
+export interface Tried {
+  times: number;
+  first: string;
 }
 
 /** What's left, and when to look for more from. */
@@ -135,11 +141,21 @@ function parseLeft(file: FileAnswer): Left | undefined {
 }
 
 /** The pull request `given` says is left, or undefined when it says none. */
-function pullIn({ pr, at: time, fork, merged, looks }: Record<string, unknown>) {
-  const at = timeOf(time);
+function pullIn(given: Record<string, unknown>): LeftPull | undefined {
+  const { pr, fork, merged } = given;
+  const at = timeOf(given['at']);
   if (!isCount(pr) || pr === 0 || at === undefined || typeof merged !== 'boolean') return undefined;
-  if (!isCount(looks) || !(fork === undefined || isCount(fork))) return undefined;
-  return { pr, at, ...(fork !== undefined && { fork }), merged, looks };
+  if (!(fork === undefined || isCount(fork))) return undefined;
+  const tried = triedIn(given['tried']);
+  if (!tried && given['tried'] !== undefined) return undefined;
+  return { pr, at, ...(fork !== undefined && { fork }), merged, ...(tried && { tried }) };
+}
+
+function triedIn(given: unknown): Tried | undefined {
+  if (!isRecord(given)) return undefined;
+  const { times } = given;
+  const first = timeOf(given['first']);
+  return isCount(times) && first !== undefined ? { times, first } : undefined;
 }
 
 function isCount(value: unknown): value is number {
@@ -148,24 +164,29 @@ function isCount(value: unknown): value is number {
 
 /**
  * `pulls` in the order a run does them, the oldest first. First those of the repository's own
- * branches no run has looked at, which no fork can add to. Then, turn about, one of a fork's that
- * none has, and one that some have, so that neither those that fail each time nor new ones keep the
+ * branches no run has tried, which no fork can add to. Then, turn about, one of a fork's that none
+ * has, and one that some have, so that neither those that fail each time nor new ones keep the
  * others waiting.
  *
  * Of the forks', the one that has waited longest goes first: whatever a fork adds or updates comes
- * after it, so each run does one that none did before, and in the end every one. Then those that
- * merged go before the rest, each fork's first before any fork's second.
+ * after it, so in the end every one is done. Then those that merged go before the rest, each fork's
+ * first before any fork's second. Of those tried before, the repository's own go first, then each
+ * fork's in turn too, so that no fork's, however many or slow, keep another's from a second try.
  */
 export function inOrder(pulls: readonly LeftPull[]): LeftPull[] {
   const oldest = pulls.toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  const fresh = oldest.filter(({ looks }) => looks === 0);
+  const fresh = oldest.filter(({ tried }) => !tried);
+  const failed = oldest.filter(({ tried }) => tried);
   const [longest, ...others] = fresh.filter(({ fork }) => fork !== undefined);
   const theirs = [
     ...(longest ? [longest] : []),
     ...inTurn(others.filter(({ merged }) => merged)),
     ...inTurn(others.filter(({ merged }) => !merged)),
   ];
-  const again = oldest.filter(({ looks }) => looks > 0).toSorted((a, b) => a.looks - b.looks);
+  const again = [
+    ...failed.filter(({ fork }) => fork === undefined),
+    ...inTurn(failed.filter(({ fork }) => fork !== undefined)),
+  ];
   const order = fresh.filter(({ fork }) => fork === undefined);
   for (let at = 0; at < Math.max(theirs.length, again.length); at++) {
     order.push(...theirs.slice(at, at + 1), ...again.slice(at, at + 1));

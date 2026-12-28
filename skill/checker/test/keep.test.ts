@@ -217,7 +217,7 @@ async function late(step: 'fetchIfThere' | 'walk') {
 describe('the time a pull request’s fork has', () => {
   test('is one for all of it: past it, neither what was fetched nor what’s under it is checked', async () => {
     const said =
-      "warning: them/repo took more than 7 s, so what's left of #5's overview isn't copied until #5 is next updated.";
+      "warning: them/repo took more than 7 s, so what's left of #5's overview isn't copied.";
     expect(await late('fetchIfThere')).toBe(said);
     expect(await late('walk')).toBe(said);
   });

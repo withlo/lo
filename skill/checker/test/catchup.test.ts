@@ -6,8 +6,6 @@
  * repository and the fork, and a fake GitHub for GitHub's answers.
  */
 
-import { join } from 'node:path';
-
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
 import { parseStore, type Store } from '@lo/artifact';
@@ -20,6 +18,7 @@ import { inOrder, LEFT_REF, type LeftPull } from '../src/left.ts';
 import {
   BASE_ID,
   fakeGitHub,
+  FORK_ID,
   fromFork,
   keptLog,
   openWorkspace,
@@ -40,6 +39,9 @@ afterAll(() => root.remove());
 
 const NOW = new Date('2026-12-28T12:00:00Z');
 const HOUR = 60 * 60_000;
+
+/** Where there's no repository, as for a fork that can't be read. */
+const NOWHERE = '/no-such-folder/fork.git';
 
 /** #`number`, from a branch of the base repository, with `more`. */
 function own(number: number, more: Partial<PullRequest> = {}): PullRequest {
@@ -163,9 +165,14 @@ function slow(fork: string, minutes: number, began = NOW.getTime()) {
   };
 }
 
-/** #`pr`, which some run left, updated `hours` after {@link NOW}, not merged nor looked at yet. */
+/** #`pr`, which some run left, updated `hours` after {@link NOW}, not merged nor tried yet. */
 function waits(pr: number, hours: number, more: Partial<LeftPull> = {}): LeftPull {
-  return { pr, at: at(hours), merged: false, looks: 0, ...more };
+  return { pr, at: at(hours), merged: false, ...more };
+}
+
+/** That runs have tried a pull request `times` times, the first an hour ago. */
+function after(times: number): Pick<LeftPull, 'tried'> {
+  return { tried: { times, first: at(-1) } };
 }
 
 /** The pull requests from forks a run looked at, by what it said, in order. */
@@ -244,6 +251,13 @@ describe('what was updated since the last run', () => {
       { 'left.json': '{' },
       { 'left.json': JSON.stringify({ format: 2, since: at(-1), left: [] }) },
       { 'left.json': JSON.stringify({ format: 1, since: at(-1), left: [{ pr: 'x' }] }) },
+      {
+        'left.json': JSON.stringify({
+          format: 1,
+          since: at(-1),
+          left: [{ ...waits(6, -1), tried: 2 }],
+        }),
+      },
       { 'README.md': 'Mine.\n' },
     ];
     for (const files of unread) {
@@ -386,12 +400,14 @@ describe('what a run leaves', () => {
   });
 });
 
-test('the order: the repository’s own, the fork’s that has waited longest, then forks in turn, merged first, with those looked at before between them', () => {
+test('the order: the repository’s own, the fork’s that has waited longest, then forks in turn, merged first, with those tried before between them, in turn too', () => {
   const pulls = [
     waits(1, 0, { merged: true }),
     waits(2, -1, { merged: true }),
-    waits(3, -20, { merged: true, looks: 1 }),
-    waits(4, -30, { fork: 50, merged: true, looks: 4 }),
+    waits(3, -20, { merged: true, ...after(4) }),
+    waits(4, -30, { fork: 50, merged: true, ...after(1) }),
+    waits(12, -25, { fork: 50, ...after(1) }),
+    waits(13, -10, { fork: 60, ...after(2) }),
     waits(5, -9, { fork: 50 }),
     waits(6, -8, { fork: 50 }),
     waits(7, -7, { fork: 50 }),
@@ -400,7 +416,7 @@ test('the order: the repository’s own, the fork’s that has waited longest, t
     waits(10, -4, { fork: 50, merged: true }),
     waits(11, -3, { fork: 60, merged: true }),
   ];
-  expect(inOrder(pulls).map(({ pr }) => pr)).toEqual([2, 1, 5, 3, 9, 4, 11, 10, 6, 8, 7]);
+  expect(inOrder(pulls).map(({ pr }) => pr)).toEqual([2, 1, 5, 3, 9, 4, 11, 13, 10, 12, 6, 8, 7]);
 });
 
 describe('a pull request that can’t be caught up', () => {
@@ -432,39 +448,117 @@ describe('a pull request that can’t be caught up', () => {
     expect(left().pulls).toEqual([7]);
   });
 
-  test('never fails the run for what its fork does', async () => {
-    const { fork, run, kept, left } = setUp(storeJson());
+  test('is left to the next run where its fork can’t be read, which fails nothing', async () => {
+    const { fork, run, kept, left, suggested } = setUp(storeJson());
     repos.push(fork, changing(6, 'Theirs.'), 'refs/lo/pr/6');
+    repos.push(fork, changing(8, 'Late.'), 'refs/lo/pr/8');
     const pulls = [
       fromFork(8, { head: { id: 108, name: 'gone/repo' }, ...mergedAt(at(-1)) }),
       fromFork(6, mergedAt()),
     ];
-    const gone = { url: join(root.dir, 'no-such-fork.git') };
     const { failed, lines } = await run(pulls, {
-      fork: (name) => (name === 'gone/repo' ? gone : { url: fork }),
+      fork: (name) => ({ url: name === 'gone/repo' ? NOWHERE : fork }),
     });
     expect(failed).toBeUndefined();
     expect(lines.filter((line) => line.startsWith('warning: '))).toEqual([
       expect.stringMatching(/^warning: gone\/repo couldn't be read/),
     ]);
+    expect(lines).toContain("info: The next run tries #8's fork again.");
     expect(kept()).toEqual([6]);
+    expect(left().pulls).toEqual([8]);
+    await run(pulls, { now: () => new Date(at(5)) });
+    expect(kept()).toEqual([6, 8]);
+    expect(suggested()).toEqual(['Theirs.', 'Late.']);
     expect(left().pulls).toEqual([]);
   });
 
-  test('is done with once its fork’s time is up, until it’s updated again', async () => {
-    const { fork, run, kept, suggested, left } = setUp(storeJson());
-    repos.push(fork, changing(6, 'Theirs.'), 'refs/lo/pr/6');
-    const merged = mergedAt(at(-1));
-    const late = await run([fromFork(6, { ...merged, updatedAt: at(-1) })], { forkLimit: 0 });
+  test('is given up, and that’s said, once its fork was tried three times and for a day', async () => {
+    for (const hours of [
+      [0, 0.25, 0.5, 23, 24],
+      [0, 48, 49],
+    ]) {
+      const { run, left } = setUp();
+      const pulls = [fromFork(8, { updatedAt: at(-1) })];
+      const said: string[] = [];
+      for (const hour of hours) {
+        const more = { fork: () => ({ url: NOWHERE }), now: () => new Date(at(hour)) };
+        said.push((await run(pulls, more)).lines.at(-1)!);
+        expect(left().pulls).toEqual(hour === hours.at(-1) ? [] : [8]);
+      }
+      expect(said).toEqual([
+        ...hours.slice(1).map(() => "info: The next run tries #8's fork again."),
+        `warning: #8 has been tried ${hours.length} times since ${NOW.toISOString()}, so its fork isn't tried again until #8 is updated.`,
+      ]);
+    }
+  });
+
+  test('is done with once its fork’s time is up while it’s open, until it’s updated, and is left to the next run once it merged', async () => {
+    const { fork, run, kept, left } = setUp();
+    for (const pr of [6, 8]) repos.push(fork, changing(pr, 'Theirs.'), `refs/lo/pr/${pr}`);
+    const merged = fromFork(6, { ...mergedAt(at(-2)), updatedAt: at(-2) });
+    const late = await run([merged, fromFork(8, { updatedAt: at(-2) })], { forkLimit: 0 });
     expect(late.failed).toBeUndefined();
     expect(late.lines).toContainEqual(expect.stringMatching(/^warning: .* took more than 0 s/));
-    expect(left().pulls).toEqual([]);
     expect(kept()).toEqual([]);
-    // Long after it merged.
-    const later = { now: () => new Date(at(50)) };
-    await run([fromFork(6, { ...merged, updatedAt: at(49) })], later);
+    expect(left().pulls).toEqual([6]);
+    const updated = fromFork(8, { ...mergedAt(at(6)), updatedAt: at(6) });
+    await run([merged, fromFork(8, { updatedAt: at(-2) })], { now: () => new Date(at(5)) });
     expect(kept()).toEqual([6]);
-    expect(suggested()).toEqual(['Theirs.']);
+    await run([merged, updated], { now: () => new Date(at(7)) });
+    expect(kept()).toEqual([6, 8]);
+    expect(left().pulls).toEqual([]);
+  });
+
+  test('has its second try after the repository’s own, and after one from each other fork', async () => {
+    const { base, fork, run, suggested, left } = setUp(storeJson());
+    repos.push(base, changing(7, 'Ours.'), 'refs/lo/pr/7');
+    const stranger = [10, 11, 12, 13];
+    const earlier = [
+      waits(7, -2, { merged: true, ...after(2) }),
+      waits(9, -3, { fork: FORK_ID, ...after(3) }),
+      ...stranger.map((pr) => waits(pr, -8, { fork: 50, ...after(1) })),
+    ];
+    const json = JSON.stringify({ format: 1, since: at(-1), left: earlier });
+    repos.push(base, repos.commit({ 'left.json': json }), LEFT_REF);
+    const updatedAt = at(-8);
+    const pulls = [
+      own(7, { ...mergedAt(at(-2)), updatedAt }),
+      fromFork(9, { updatedAt }),
+      ...stranger.map((pr) => fromFork(pr, { head: { id: 50, name: 'stranger/repo' }, updatedAt })),
+    ];
+    // Time for two from forks.
+    const { lines } = await run(pulls, slow(fork, 4));
+    expect(suggested()).toEqual(['Ours.']);
+    expect(lookedAt(lines)).toEqual([10, 9]);
+    expect(left().pulls).toEqual([11, 12, 13]);
+  });
+
+  test('fails the run the first time it’s tried, where its overview was pushed after it merged', async () => {
+    const { base, run, suggested } = setUp(storeJson());
+    const pulls = [own(7, mergedAt())];
+    await run(pulls);
+    repos.push(base, changing(7, 'Ours.'), 'refs/lo/pr/7');
+    const failures: boolean[] = [];
+    for (const hours of [0.25, 0.5]) {
+      const more = { now: () => new Date(at(hours)), says: { commitLogin: refuses } };
+      failures.push((await run(pulls, more)).failed !== undefined);
+    }
+    expect(failures).toEqual([true, false]);
+    await run(pulls, { now: () => new Date(at(0.75)) });
+    expect(suggested()).toEqual(['Ours.']);
+  });
+
+  test('goes after everything else where the last run may have done it, and is left like any other', async () => {
+    const { base, fork, run, kept, left, suggested } = setUp(storeJson());
+    const pulls = [own(7, mergedAt()), fromFork(8, { updatedAt: at(0.25) })];
+    await run(pulls.slice(0, 1));
+    repos.push(base, changing(7, 'Ours.'), 'refs/lo/pr/7');
+    repos.push(fork, changing(8, 'Theirs.'), 'refs/lo/pr/8');
+    await run(pulls, slow(fork, BUDGET / 60_000 + 1, Date.parse(at(0.5))));
+    expect(kept()).toEqual([8]);
+    expect(left().pulls).toEqual([7]);
+    await run(pulls, { now: () => new Date(at(1)) });
+    expect(suggested()).toEqual(['Ours.']);
   });
 
   test('fails it where GitHub refuses the definitions, but not for a fork’s suggestions', async () => {

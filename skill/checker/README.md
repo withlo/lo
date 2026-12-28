@@ -138,7 +138,7 @@ it:
 What a run misses, the next one catches up: waiting terms however old, and every other pull request
 updated since the last run began, or in the last 90 days the first time. A run begins with nothing
 more after 6 minutes. It writes what it leaves to `refs/lo/left` in the repository, and the next one
-goes on from there, so a first run with a lot to do takes several, or a few by hand. Three things to
+goes on from there, so a first run with a lot to do takes several, or a few by hand. Four things to
 know:
 
 - What merges into another branch, is merged by a workflow with its own token, or lands with
@@ -146,8 +146,12 @@ know:
   run the workflow by hand.
 - When a fork is deleted after its pull request closed without merging, and before the next push to
   the default branch, what wasn't copied of its overview yet is lost.
-- All there is to do for one pull request's fork has a minute together. Past it, that's said in the
-  run's log, and the workflow tries again once the pull request is updated.
+- The first run to begin more than an hour after a pull request merged is the last to look for its
+  overview. For one pushed after that, run the workflow by hand with the pull request's number.
+- All there is to do for one pull request's fork has a minute together. When a fork takes longer, or
+  can't be read, as when GitHub limits fetches for a while, the run's log says so, and the next runs
+  try it again, three times at least and for a day, then not until the pull request is updated. One
+  that's still open and took more than its minute waits for that at once.
 
 The workflow's token can write the repository's contents, and read its pull requests. A fork can
 neither change the workflow's file nor start it. The workflow never checks out a pull request or

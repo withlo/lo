@@ -36,6 +36,18 @@ export class WorkflowError extends Error {
   override name = 'WorkflowError';
 }
 
+/** A fork's repository couldn't be read, and why, in words. */
+class Unread extends Error {
+  override name = 'Unread';
+}
+
+/**
+ * How reading a pull request's fork went: `read`, whatever it held, or with none to read; `unread`,
+ * for one that couldn't be, which may be GitHub's doing for a while; or `late`, for one that took
+ * more than its time.
+ */
+export type ForkRead = 'read' | 'unread' | 'late';
+
 /** What `keep` and `fold` work with, for one pull request. */
 export interface WorkflowOptions {
   /** The pull request. */
@@ -68,19 +80,19 @@ export async function pullOf({
 }
 
 /**
- * Copies the overview of `pull`, the pull request `options` name, and its stack's, from its fork.
- * What goes wrong with the fork, one that's gone, fails or takes too long, is a warning: only the
- * base repository or GitHub failing throws.
+ * Copies the overview of `pull`, the pull request `options` name, and its stack's, from its fork,
+ * and returns how reading that went. A fork that couldn't be read, or took too long, is a warning:
+ * only the base repository or GitHub's API failing throws.
  */
-export async function keep(options: WorkflowOptions, pull: PullRequest): Promise<void> {
+export async function keep(options: WorkflowOptions, pull: PullRequest): Promise<ForkRead> {
   const { pr, log, forkLimit = FORK_LIMIT } = options;
   if (!pull.head) {
     log.info(`#${pr}'s fork was deleted, so there's no overview of it to copy.`);
-    return;
+    return 'read';
   }
   if (pull.head.id === pull.base.id) {
     log.info(`#${pr} isn't from a fork, so there's no overview to copy.`);
-    return;
+    return 'read';
   }
   const fork = { ...pull.head, remote: options.fork(pull.head.name) };
   log.info(`#${pr} is from ${fork.name}.`);
@@ -88,11 +100,17 @@ export async function keep(options: WorkflowOptions, pull: PullRequest): Promise
   try {
     workspace = await options.workspace.another(AbortSignal.timeout(forkLimit));
     await copies({ ...options, workspace }, fork);
+    return 'read';
   } catch (error) {
+    if (error instanceof Unread) {
+      log.warning(error.message);
+      return 'unread';
+    }
     if (!(error instanceof Stopped)) throw error;
     log.warning(
-      `${fork.name} took more than ${forkLimit / 1000} s, so what's left of #${pr}'s overview isn't copied until #${pr} is next updated.`,
+      `${fork.name} took more than ${forkLimit / 1000} s, so what's left of #${pr}'s overview isn't copied.`,
     );
+    return 'late';
   } finally {
     workspace?.close();
   }
@@ -135,7 +153,7 @@ interface Read {
 /**
  * Reads the fork's overview of `owner`, at `from`, and checks it, and what it adds to `kept`, the
  * copy at `to`, if there's one. Says why it isn't copied when it can't be, or needn't. Nothing when
- * the fork has none, or can't be read.
+ * the fork has none.
  */
 async function theirsOf(
   { log, workspace }: WorkflowOptions,
@@ -193,7 +211,7 @@ async function theirsOf(
 /**
  * Copies the fork's overview of `owner` to the base repository's copy of it, when it's one Lo
  * shows, and the copy moves forward to it. Returns how the fork's overview was judged, if it has
- * one.
+ * one. Throws {@link Unread} when the fork can't be read.
  */
 async function copy(
   options: WorkflowOptions,
@@ -209,11 +227,12 @@ async function copy(
   try {
     read = await theirsOf(options, fork, owner, { from, to, kept });
   } catch (error) {
-    // One that's gone, is private, sends what git refuses, or that fails some way of its own: never
-    // the run's failure.
+    // One that's private, that sends what git refuses, or that GitHub won't let be read for now: what
+    // git says doesn't tell which.
     if (error instanceof Stopped) throw error;
-    log.warning(`${fork.name} couldn't be read, so its ${from} isn't copied. ${messageOf(error)}`);
-    return undefined;
+    throw new Unread(
+      `${fork.name} couldn't be read, so its ${from} isn't copied. ${messageOf(error)}`,
+    );
   }
   if (!read?.forward) return read?.judged;
   const { tip, judged } = read;

@@ -14,10 +14,11 @@
  * suggested.
  *
  * It begins with none after {@link BUDGET}, and what goes wrong with one is said, and holds back no
- * other. What's left either way is written down for the next run, and while there's any, each run
- * does some that none before it did, whatever any fork does ({@link inOrder}). What goes wrong
- * fails the run at its end, the first time a run looks at that pull request. What a fork does never
- * does.
+ * other. What's left either way is written down for the next run, and each goes on from the ones
+ * that have waited longest, so every one is done in the end, whatever any fork does
+ * ({@link inOrder}). What goes wrong fails the run at its end, but not again for a pull request that
+ * was left for it. A fork that can't be read never does: GitHub may refuse them all for a while, so
+ * it's tried again, and given up only after {@link TRIES} tries and {@link TRIED_FOR}.
  */
 
 import { keptRefOf, refOf } from './commit.ts';
@@ -32,10 +33,11 @@ import {
 import { GitError } from './git.ts';
 import { GitHubError, messageOf, RateLimitError, type PullRequest } from './github.ts';
 import { keep, pullOf, WorkflowError } from './keep.ts';
-import { inOrder, readLeft, writeLeft, type Left, type LeftPull } from './left.ts';
+import { inOrder, readLeft, writeLeft, type Left, type LeftPull, type Tried } from './left.ts';
 
-/** A minute, in milliseconds. */
+/** A minute and a day, in milliseconds. */
 const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
 
 /** How long before the last run began this one looks from: an hour. */
 export const OVERLAP = 60 * MINUTE;
@@ -45,6 +47,10 @@ export const FIRST = 90;
 
 /** How long one run has to begin with another pull request, once it knows which there are. */
 export const BUDGET = 6 * MINUTE;
+
+/** How many runs try a fork that can't be read, at least, and for how long, before it's given up. */
+const TRIES = 3;
+const TRIED_FOR = DAY;
 
 /** What `catch-up` works with. */
 export interface CatchUpOptions extends Omit<FoldOptions, 'pr' | 'refs'> {
@@ -97,14 +103,17 @@ async function catchUpAll(options: CatchUpOptions): Promise<void> {
   }
 
   const { tip, left } = await readLeft(options);
-  const since = left?.since ?? new Date(began - FIRST * 24 * 60 * MINUTE);
+  const since = left?.since ?? new Date(began - FIRST * DAY);
   const listed = await github.updated(base.name, since);
   log.info(
     `${count(listed.length)} updated since ${since.toISOString()}. Earlier runs left ${count(left?.pulls.length ?? 0)}.`,
   );
   const refs = await github.refs(base.name);
   const work = workIn(listed, since, left, refs);
-  const order = inOrder([...work.values()].map((each) => each.left));
+  // What the last run may have done already goes after everything else.
+  const order = [false, true].flatMap((repeat) =>
+    inOrder([...work.values()].flatMap((each) => (each.repeat === repeat ? [each.left] : []))),
+  );
   const looking = now().getTime();
   let stopped: string | undefined;
   let done = 0;
@@ -113,19 +122,23 @@ async function catchUpAll(options: CatchUpOptions): Promise<void> {
       stopped = `This run has taken ${BUDGET / MINUTE} minutes.`;
       break;
     }
-    const { pr, looks } = each;
+    const { pr } = each;
     const one = work.get(pr)!;
+    const { times, first } = each.tried ?? { times: 0, first: now().toISOString() };
+    const tried = { times: times + 1, first };
+    const isLast = tried.times >= TRIES && now().getTime() - Date.parse(first) >= TRIED_FOR;
+    const last = isLast ? tried : undefined;
     try {
-      if (await lookAt({ ...options, pr, refs }, one, stored)) work.delete(pr);
-      else one.left = { ...each, looks: looks + 1 };
+      if (await lookAt({ ...options, pr, refs }, one, { stored, last })) work.delete(pr);
+      else one.left = { ...each, tried };
     } catch (error) {
       if (error instanceof RateLimitError) {
         stopped = error.message;
         break;
       }
-      one.left = { ...each, looks: looks + 1 };
+      one.left = { ...each, tried };
       const said = `#${pr} couldn't be caught up. ${whyOf(error)}`;
-      if (looks > 0) log.warning(said);
+      if (each.tried) log.warning(said);
       else {
         failed += 1;
         log.error(said);
@@ -156,6 +169,11 @@ interface Work {
    * Whether a run before suggested from it: it ended before this one looks from, its overview here.
    */
   suggested: boolean;
+  /**
+   * Whether it was updated in the hour before the last run began, so that run may have done it. It
+   * didn't leave it, so nothing says it was tried.
+   */
+  repeat: boolean;
 }
 
 /**
@@ -170,7 +188,9 @@ function workIn(
   refs: ReadonlySet<string>,
 ): Map<number, Work> {
   const work = new Map<number, Work>();
-  for (const each of left?.pulls ?? []) work.set(each.pr, { left: each, suggested: false });
+  for (const each of left?.pulls ?? []) {
+    work.set(each.pr, { left: each, suggested: false, repeat: false });
+  }
   // An update before the last run began was there for it to see.
   const seen = left ? since.getTime() + OVERLAP : 0;
   for (const pull of listed) {
@@ -190,9 +210,10 @@ function workIn(
       at: known?.at ?? updatedAt,
       ...(isForked(pull) && { fork: head?.id ?? 0 }),
       merged,
-      looks: known?.looks ?? (Date.parse(updatedAt) < seen ? 1 : 0),
+      ...(known?.tried && { tried: known.tried }),
     };
-    work.set(pr, { left: found, pull, suggested });
+    const repeat = !known && Date.parse(updatedAt) < seen;
+    work.set(pr, { left: found, pull, suggested, repeat });
   }
   return work;
 }
@@ -200,12 +221,13 @@ function workIn(
 /**
  * Copies the overview of the pull request `options` name from its fork, if it's from one, and
  * suggests the changes it marks, if it merged and the repository has definitions, which `stored`
- * says, or that Lo can't read them. Returns whether that's all there is to do for it.
+ * says, or that Lo can't read them. Returns whether that's all there is to do for it. A fork that
+ * can't be read is given up on its `last` try, which says how many there were.
  */
 async function lookAt(
   options: FoldOptions,
   { pull: listed, suggested }: Work,
-  stored: boolean | undefined,
+  { stored, last }: { stored: boolean | undefined; last: Tried | undefined },
 ): Promise<boolean> {
   const { pr, base, github, log } = options;
   const pull = listed ?? (await github.pull(base.name, pr));
@@ -214,8 +236,21 @@ async function lookAt(
     return true;
   }
   const forked = isForked(pull);
-  if (forked) await keep(options, pull);
-  if (pull.state !== 'merged' || suggested) return true;
+  const merged = pull.state === 'merged';
+  const read = forked ? await keep(options, pull) : 'read';
+  if (read === 'late' && !merged) {
+    // Merging it updates it too.
+    log.info(`#${pr}'s fork is tried again once #${pr} is updated.`);
+  } else if (read !== 'read') {
+    if (!last) {
+      log.info(`The next run tries #${pr}'s fork again.`);
+      return false;
+    }
+    log.warning(
+      `#${pr} has been tried ${last.times} times since ${last.first}, so its fork isn't tried again until #${pr} is updated.`,
+    );
+  }
+  if (!merged || suggested) return true;
   if (!stored) return stored !== undefined;
   try {
     await suggestChanges(options, pull);

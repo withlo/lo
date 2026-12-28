@@ -980,12 +980,16 @@ repositories, as data. It doesn't run on `pull_request_target`, which GitHub blo
   90 days the first time. What merges into another branch waits for the next push to the default
   one.
 - **What it leaves.** It begins with no other PR after 6 minutes, and writes what's left, or went
-  wrong, to `refs/lo/left` in the base repo, which only it writes, for the next run. While there's
-  any, each run does some PR no run did before, whatever forks do: the repo's own first, then the
-  fork's that has waited longest, then a PR from each fork in turn, merged ones before open ones.
-  Between them it tries again what went wrong, so that holds back no other.
+  wrong, to `refs/lo/left` in the base repo, which only it writes, for the next run. Each run does
+  the repo's own first, then the fork's that has waited longest, so every one is done in the end,
+  whatever forks do, then a PR from each fork in turn, merged ones before open ones. Between them it
+  tries again what went wrong, the repo's own and then each fork's in turn, so that holds back no
+  other. What the last run may have done already, in the hour before it began, goes last.
 - **What fails it.** GitHub or the base repo failing for a PR, at the run's end, the first time. A
-  fork that's gone, fails or takes over a minute for one PR is said in the log, and fails nothing.
+  fork that can't be read or takes over a minute for one PR is said in the log, and fails nothing.
+  GitHub may refuse to have forks read for a while, so the next runs try it again, and give it up
+  until the PR is updated only after three tries and a day. An open PR whose fork took over a minute
+  waits for that at once.
 - **Forks' overviews.** For a PR from a fork, it copies the fork's overview, and the stack overview
   it names, to `refs/lo/kept/pr/<number>` and `refs/lo/kept/stack/<id>` in the base repo, when it's
   one Lo shows. A copy only moves forward. Lo reads it when the base repo and the fork have none.
