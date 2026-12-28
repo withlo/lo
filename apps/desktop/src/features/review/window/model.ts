@@ -8,10 +8,12 @@ import { lineRefText, REVIEW_EVENTS, YourReview, type ReviewRefusal } from '@lo/
 import { ago, clock } from '@lo/ui';
 
 import type { PendingReviewRow, ThreadRow } from '../../comments/contract.ts';
-import type { YourVerdict } from '../../merge/contract.ts';
+import type { VerdictRead } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import {
+  holdsNow,
   IN_A_LAYER,
+  QUIT,
   SIGN_IN,
   type ReviewEventRow,
   type SubmitRefusal,
@@ -75,8 +77,8 @@ export function ownPull(author: string | null | undefined, login: string | undef
 
 /** A comment of your pending review, as the dialog lists it. */
 export interface PendingComment {
-  /** Its thread and its place in it, which tell it from the others. */
-  readonly key: string;
+  /** Its node ID. */
+  readonly id: string;
   /** Its file's name. */
   readonly file: string;
   /** Where in the file: `line 41`, `line 30, removed`, or nothing for a comment on the file. */
@@ -114,7 +116,7 @@ export function pendingComments(
       comment.state === 'PENDING' && comment.author !== null && sameLogin(comment.author, login)
         ? [
             {
-              key: `${thread.id} ${index}`,
+              id: comment.id,
               file: thread.path.slice(thread.path.lastIndexOf('/') + 1),
               line: lineOf(thread),
               reply: index > 0,
@@ -317,7 +319,9 @@ export function reasonOf(
     case 'run':
       return IN_A_LAYER;
     case 'pendingUnseen':
-      return `It would submit ${counted(refusal.comments, 'pending comment')} too`;
+      return holdsNow(refusal.review.comments);
+    case 'quit':
+      return QUIT;
     case 'pendingUnknown':
     case 'busy':
     case 'github':
@@ -538,6 +542,22 @@ export const SAYS_COMMENTED = 4_000;
 const CATCHES_UP = 15_000;
 
 /**
+ * The review last `sent`, and how submitting stands, `state`, while they still say something: one
+ * that didn't go, as far as Lo knew, says nothing more once GitHub shows its verdict as yours,
+ * which it didn't at the press, as when it's given on github.com instead.
+ */
+export function stillSaid<S extends Submitting | null>(
+  sent: Sent | undefined,
+  state: S,
+  read: VerdictRead | undefined,
+): { readonly sent: Sent | undefined; readonly state: S | null } {
+  if (sent?.stage !== 'failed') return { sent, state };
+  const { event, on, had } = sent;
+  const says = (yours: Sent['had']) => yours?.event === event && yours.on === on;
+  return says(read?.yours) && !says(had) ? { sent: undefined, state: null } : { sent, state };
+}
+
+/**
  * How your review of the revision on screen, `on`, stands: as the review last `sent` from here does,
  * at once, and then as GitHub says in the merge status, `read`. Nothing where you haven't given a
  * verdict on it.
@@ -552,7 +572,7 @@ export function standingOf(
     readonly sent: Sent | undefined;
     readonly state: Submitting | null;
     readonly on: string | undefined;
-    readonly read: { readonly yours: YourVerdict | null; readonly readAt: number } | undefined;
+    readonly read: VerdictRead | undefined;
   },
   label: (head: string) => string,
 ): Standing | undefined {

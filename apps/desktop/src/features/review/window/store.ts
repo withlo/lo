@@ -5,6 +5,7 @@
 import { createStore } from 'zustand/vanilla';
 
 import type { PendingReviewRow, ReviewView } from '../../comments/contract.ts';
+import type { YourVerdict } from '../../merge/contract.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import { tabState } from '../../tab/window/shared.ts';
 import type {
@@ -33,6 +34,7 @@ export const dismissed = tabState<ReadonlySet<string>>(() => new Set());
  * pending review that went with it, by its ID. The header says it from the press. `going` until
  * main answers; `done`, since `at`, once GitHub took it; `failed`, with why where it was refused,
  * when it didn't go; and `lost` once GitHub's answer was, when how submitting stands says the rest.
+ * `had` is your verdict as GitHub had it at the press.
  */
 export interface Sent {
   readonly event: ReviewEventRow;
@@ -41,6 +43,7 @@ export interface Sent {
   readonly stage: 'going' | 'done' | 'failed' | 'lost';
   readonly at?: number | undefined;
   readonly refusal?: SubmitRefusal | undefined;
+  readonly had?: YourVerdict | null | undefined;
 }
 
 export const sents = tabState<Sent | undefined>(() => undefined);
@@ -104,10 +107,21 @@ export function takeRevisions(view: ComparisonView): void {
   if (revisions.get(view.id) !== view) revisions.set(view.id, view);
 }
 
-/** Takes how submitting from a view stands. */
-export function takeSubmission(submission: Submission): void {
-  if (submitting.get(submission.id) !== submission.state) {
-    submitting.set(submission.id, submission.state);
+/**
+ * Takes how submitting from view `view` stands, and the review that's of, where this window sent
+ * none from it: one pressed in another tab of the pull request, or before Lo last quit.
+ */
+export function takeStanding(
+  view: string,
+  { state, review, refusal }: Pick<Submission, 'state' | 'review' | 'refusal'>,
+): void {
+  if (submitting.get(view) !== state) submitting.set(view, state);
+  if (!review || sents.get(view)) return;
+  const sent = { ...review, pending: undefined };
+  if (state === 'notSubmitted') {
+    sents.set(view, { ...sent, stage: 'failed', refusal: refusal ?? undefined });
+  } else if (state === 'checking' || state === 'unknown') {
+    sents.set(view, { ...sent, stage: 'lost' });
   }
 }
 

@@ -206,7 +206,7 @@ export default defineFeature(contract, {
       begin: (login, repo) => use(github).sends.begin(login, repo),
       merging: made,
       summary: (id) => reviewing.summary(id),
-      approve: (id, head, lost) => reviewing.approve(id, head, lost),
+      approve: (id, head, shown, lost) => reviewing.approve(id, head, shown, lost),
       keep: (shipped) => watching.keep(shipped),
       publish: (ship) => publish('ships', ship),
       log,

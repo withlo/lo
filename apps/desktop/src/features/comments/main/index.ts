@@ -50,6 +50,12 @@ const fetch = netFetch((options) => net.request(options), { limit: IMAGE_LIMITS.
 
 const log = (line: string) => console.error(`comments: ${line}`);
 
+/**
+ * How long Lo waits, as it quits, for the writes pressed before: a moment less than a feature may
+ * take to stop, so it stops as it should.
+ */
+const QUIT_WAIT = 4_500;
+
 let stopServing: (() => void) | undefined;
 let reads: ThreadReads | undefined;
 let writer: Writer | undefined;
@@ -290,7 +296,9 @@ export default defineFeature(contract, {
       },
     );
   },
-  stop() {
+  async stop() {
+    // What was pressed goes, before anything it needs stops.
+    await writer?.finish(QUIT_WAIT);
     for (const stop of stops.splice(0)) stop();
     reads?.stop();
     reads = undefined;

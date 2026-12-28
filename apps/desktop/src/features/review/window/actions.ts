@@ -29,10 +29,11 @@ import {
   leaveUploads,
   leavingFrom,
   takeUploads,
+  threadsOf,
   uploadsHold,
   uploadsIn,
 } from '../../comments/window/shared.ts';
-import { shipShowing } from '../../merge/window/shared.ts';
+import { shipShowing, yourVerdict } from '../../merge/window/shared.ts';
 import {
   activeTab,
   namedIn,
@@ -52,6 +53,7 @@ import {
   SIGN_IN,
   type KeptReview,
   type ReviewEventRow,
+  type ShownComments,
   type Submission,
   type SubmitOutcome,
   type SubmitRefusal,
@@ -69,8 +71,11 @@ import {
   ownPull,
   pausedReason,
   pausedUntil,
+  pendingComments,
+  pendingCount,
   revisionLabel,
   stepOf,
+  stillSaid,
   toastOf,
   whyOf,
   type Step,
@@ -80,11 +85,12 @@ import {
   changeDialog,
   kepts,
   pendingNow,
+  pendings,
   reviewStore,
   revisions,
   sents,
   submitting,
-  takeSubmission,
+  takeStanding,
   type Sent,
 } from './store.ts';
 
@@ -122,6 +128,11 @@ class SummaryBox implements Attachable {
   taking = false;
   /** Main has said what it keeps, which is in it. */
   known = false;
+  /**
+   * The review sent with it whose answer was lost, while Lo looks for it: its verdict, where Lo
+   * knows it. It outlives the tab too, so a toast says it once no header does.
+   */
+  lost: { readonly event: ReviewEventRow | undefined } | undefined;
   #text = '';
 
   constructor(view: string) {
@@ -177,6 +188,12 @@ function loginOf(view: string): string | undefined {
 
 /** Each view's summary. */
 const summaries = new Map<string, SummaryBox>();
+
+/** Has view `view`'s summary know whether Lo looks for the review sent with it. */
+function remember(view: string): void {
+  const looks = submitting.get(view) === 'checking';
+  summaryBox(view).lost = looks ? { event: sents.get(view)?.event } : undefined;
+}
 
 /** View `view`'s summary, as a comment box files are attached to: each account has its own. */
 export function summaryBox(view: string): SummaryBox {
@@ -285,6 +302,15 @@ export function openDialog(tab: PullTab, event: ReviewEventRow): void {
   readKept(view, true);
 }
 
+/** Has revision `on`, which the dialog on view `view` names, stay on screen while it's read. */
+export function keepOnScreen(view: string, on: string): void {
+  main()
+    .names({ id: view, on })
+    .catch((error: unknown) => {
+      console.error("Lo couldn't keep the revision under review on screen:", error);
+    });
+}
+
 /** What main keeps for the dialog on view `view` of `login`'s, as it last said, for its pull request. */
 export function keptOn(view: string, login: string | undefined): KeptReview | undefined {
   const kept = kepts.get(view);
@@ -303,8 +329,9 @@ export function readKept(view: string, opens = false): void {
       // Its tab closed meanwhile.
       if (!tabHolding(view)) return;
       // What main said on its topic meanwhile is newer.
-      if (submitting.get(view) === stood && stood !== kept.submitting) {
-        submitting.set(view, kept.submitting);
+      if (submitting.get(view) === stood) {
+        takeStanding(view, { ...kept, state: kept.submitting });
+        remember(view);
       }
       // A file on its way into it since its last tab closed changes it: it's read as it opens.
       if (opens || !uploadsIn(kept.summary?.text ?? '')) takeKept(view, kept);
@@ -437,11 +464,19 @@ export function leftScreen(now: { readonly id: string } | undefined): void {
   if (dialog && dialog.view !== now?.id) closeDialog();
 }
 
-/** View `view`'s tab closed: its dialog closes too, and its summary's files go on into the draft. */
+/**
+ * View `view`'s tab closed: its dialog closes too, and its summary's files go on into the draft. A
+ * review Lo still looks for is said in a toast, since nobody hears how it settles.
+ */
 export function leaveSummary(view: string): void {
   leaveDialog(view);
   const box = letGo(view);
-  if (box) leaveUploads(box);
+  if (!box) return;
+  leaveUploads(box);
+  const { lost, pull, login } = box;
+  if (!lost || !pull || login === undefined) return;
+  const { owner, repo, number } = pull;
+  toldAway({ view, pull: { repo: `${owner}/${repo}`, number }, as: login }, lost.event, 'unknown');
 }
 
 /** Chooses verdict `event`. */
@@ -492,8 +527,7 @@ export function stepNow(now = Date.now()): Step | undefined {
       event,
       text,
       kept: summaryBox(view).known,
-      sent: sents.get(view),
-      state: submitting.get(view),
+      ...stillSaid(sents.get(view), submitting.get(view), yourVerdict(view)),
       checking: dialog.checking === true,
       blocked: whyNot(now),
     },
@@ -542,18 +576,29 @@ interface Pressed {
   readonly text: string;
   /** Its verdict and revision. */
   readonly sent: Sent;
-  /** Your pending review wasn't read yet, so the dialog showed none of what's in it. */
-  readonly unseen: boolean;
+  /** The pending comments the dialog showed. */
+  readonly shown: ShownComments;
+  /** What the reader had done by then ({@link inputsSoFar}). */
+  readonly asked: number;
   /** How its revision is named, as it was on screen. */
   readonly label: (head: string) => string;
 }
 
-/** Views with a review pressed that waits for main to have a comment sent just before it. */
-const handing = new Map<string, Promise<unknown>>();
+/**
+ * Views with a review pressed that waits for main to have a comment sent just before it: what
+ * settles once main has the review, and what hands it over now.
+ */
+const handing = new Map<string, { readonly handed: Promise<unknown>; readonly go: () => void }>();
 
 /** What view `view`'s closing waits for, so a review pressed just before still goes. */
 export function handingFrom(view: string): Promise<unknown> | undefined {
-  return handing.get(view);
+  return handing.get(view)?.handed;
+}
+
+/** The window goes: what waits to be saved is saved, and what was pressed goes, waiting no more. */
+export function leaveWindow(): void {
+  saveNow();
+  for (const { go } of handing.values()) go();
 }
 
 /**
@@ -579,34 +624,47 @@ export function submit(): void {
     on,
     pending: pending.kind === 'pending' ? pending.id : undefined,
     stage: 'going',
+    had: yourVerdict(view)?.yours,
   };
+  const shown = shownIn(view, as);
   sents.set(view, sent);
   reviewStore.setState({ dialog: undefined });
   const pull = { repo: `${tab.owner}/${tab.repo}`, number: dialog.number };
-  const unseen = pending.kind === 'loading' || pending.kind === 'unknown';
-  const pressed: Pressed = { view, pull, as, text, sent, unseen, label: labelIn(view) };
+  const asked = inputsSoFar();
+  const label = labelIn(view);
+  const pressed: Pressed = { view, pull, as, text, sent, shown, asked, label };
   const before = leavingFrom(view);
   if (!before) {
     void send(pressed);
     return;
   }
   // The comment sent just before it goes first, so a pending one goes with it.
-  const handed = Promise.allSettled([before]).then(() => {
+  let gone = false;
+  const go = () => {
+    if (gone) return;
+    gone = true;
     handing.delete(view);
     void send(pressed);
-  });
-  handing.set(view, handed);
+  };
+  handing.set(view, { handed: Promise.allSettled([before]).then(go), go });
+}
+
+/** The pending comments of `as`'s the dialog on view `view` shows, as it counts and lists them. */
+function shownIn(view: string, as: string): ShownComments {
+  const count = pendingCount(pendingNow(view) ?? { kind: 'loading' });
+  const listed = count === 0 ? [] : pendingComments(threadsOf(view), as);
+  return { count, ids: listed.map(({ id }) => id) };
 }
 
 /** Hands main the review `pressed`, at once, and takes what comes of it. */
 async function send(pressed: Pressed): Promise<void> {
-  const { view, pull, as, text, sent, unseen } = pressed;
+  const { view, pull, as, text, sent, shown } = pressed;
   const answers = submits.get(view);
   const asked = answers.ask(view);
   const { event, on } = sent;
   let outcome: SubmitOutcome;
   try {
-    outcome = await main().submit({ id: view, as, on, event, body: text, unseen });
+    outcome = await main().submit({ id: view, as, on, event, body: text, shown });
   } catch (error) {
     answers.answered(asked, false);
     outcome = { kind: 'refused', refusal: { kind: 'github', message: messageOf(error) } };
@@ -619,6 +677,7 @@ async function send(pressed: Pressed): Promise<void> {
   const open = tabHolding(view) !== undefined;
   if (answers.answered(asked, said !== undefined) && said && open) {
     submitting.set(view, said.state);
+    remember(view);
   }
   switch (outcome.kind) {
     case 'submitted':
@@ -652,11 +711,23 @@ function setSent(view: string, sent: Sent): void {
   if (tabHolding(view)) sents.set(view, sent);
 }
 
-/** The review `pressed` didn't go, for `refusal`: its header says so, or a toast, away from it. */
+/**
+ * The review `pressed` didn't go, for `refusal`: its header says so, or a toast, away from it. For
+ * pending comments the dialog hadn't shown, the dialog comes back with them, for another press,
+ * unless the reader has gone on to something else since.
+ */
 function failed(pressed: Pressed, refusal: SubmitRefusal): void {
-  const { view, pull, sent, label } = pressed;
+  const { view, pull, sent, label, asked } = pressed;
   setSent(view, { ...sent, stage: 'failed', refusal });
-  if (tabHolding(view) && onScreen(pull)) return;
+  if (refusal.kind === 'pendingUnseen' && tabHolding(view)) {
+    pendings.set(view, { kind: 'pending', ...refusal.review });
+  }
+  if (tabHolding(view) && onScreen(pull)) {
+    const tab = pullOnScreen();
+    const here = typeof tab !== 'string' && tab.id === view && inputsSoFar() === asked;
+    if (refusal.kind === 'pendingUnseen' && here) openDialog(tab, sent.event);
+    return;
+  }
   const { reason, details } = whyOf(refusal, label);
   tell(pressed, sent.event, couldntSubmit(sent.event, pull.number), reason ?? '', { details });
 }
@@ -812,13 +883,15 @@ function landed(
  * of, is said in a toast where its header isn't on screen.
  */
 export function heard(submission: Submission): void {
-  const { id, state, submitted, ...pull } = submission;
+  const { id, state, submitted, repo, number } = submission;
+  const pull = { repo, number };
   // What main said before its answer to a review submitted from here, coming after the answer,
   // changes nothing.
   const older = submits.get(id).take(() => state === 'sending');
   if (older.has(id)) return;
   const was = submitting.get(id);
-  takeSubmission(submission);
+  takeStanding(id, submission);
+  remember(id);
   if (state !== 'checking') changeDialog(id, { checking: false });
   if (submitted) {
     landed(id, pull, submitted);

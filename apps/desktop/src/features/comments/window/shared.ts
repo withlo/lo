@@ -82,6 +82,11 @@ export function useThreads(view: string): readonly ThreadRow[] {
   return useTabState(held, view, (now) => now.threads?.threads) ?? NO_THREADS;
 }
 
+/** View `view`'s threads now, as main last sent them. */
+export function threadsOf(view: string): readonly ThreadRow[] {
+  return held.get(view).threads?.threads ?? NO_THREADS;
+}
+
 const NO_THREADS: readonly ThreadRow[] = [];
 
 /**

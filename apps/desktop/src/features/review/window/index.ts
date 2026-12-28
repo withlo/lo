@@ -27,10 +27,10 @@ import {
   heard,
   leaveAccount,
   leaveSummary,
+  leaveWindow,
   leftScreen,
   openDialog,
   pullOnScreen,
-  saveNow,
   summariesIn,
 } from './actions.ts';
 import { comments, main, revisions } from './main.ts';
@@ -108,7 +108,7 @@ export default {
     onClosing(handingFrom);
     onActiveTab(leftScreen);
     void readNonce();
-    // What waits to be saved is saved as the window goes.
-    window.addEventListener('pagehide', saveNow);
+    // What waits to be saved is saved as the window goes, and what was pressed goes.
+    window.addEventListener('pagehide', leaveWindow);
   },
 } satisfies WindowFeature;

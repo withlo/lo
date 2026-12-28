@@ -30,6 +30,7 @@ import {
   revisionLabel,
   SAYS_COMMENTED,
   standingOf,
+  stillSaid,
   type Standing,
 } from './model.ts';
 import { catchUp, pendingNow, pendings, revisions, sents, submitting } from './store.ts';
@@ -86,8 +87,7 @@ function useStanding(view: string): Standing | undefined {
   );
   return standingOf(
     {
-      sent: said ? undefined : sent,
-      state,
+      ...stillSaid(said ? undefined : sent, state, read),
       on: (headOnScreen(comparison) ?? pull?.shown ?? undefined)?.toLowerCase(),
       read,
     },

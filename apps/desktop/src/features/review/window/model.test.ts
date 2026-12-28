@@ -12,6 +12,7 @@ import {
   showFor,
   standingOf,
   stepOf,
+  stillSaid,
   subtitleOf,
   toastOf,
   verdictLine,
@@ -61,16 +62,16 @@ test('every verdict is offered, and on your own pull request Approve and Request
   const theirs = subject();
   expect(subtitleOf(theirs, 4821, label)).toBe('e2e #4821 · r3');
   expect(verdictsOf(theirs, label)).toEqual([
-    { value: 'COMMENT', label: 'Comment', off: undefined },
     { value: 'APPROVE', label: 'Approve', off: undefined },
+    { value: 'COMMENT', label: 'Comment', off: undefined },
     { value: 'REQUEST_CHANGES', label: 'Request changes', off: undefined },
   ]);
   expect(verdictLine(theirs, 'APPROVE', label)).toBe('Approves the changes at r3.');
   const mine = subject({ own: true, pending: { kind: 'none' } });
   const own = 'Authors can’t approve their own pull request';
   expect(verdictsOf(mine, label).map(({ off }) => off)).toEqual([
-    undefined,
     own,
+    undefined,
     'Authors can’t request changes on their own pull request',
   ]);
   expect(verdictLine(mine, 'APPROVE', label)).toBe(`${own}.`);
@@ -78,11 +79,11 @@ test('every verdict is offered, and on your own pull request Approve and Request
 
 /** The verdict after each, or with -1 before it. */
 const round = (of: Subject | undefined, by: 1 | -1) =>
-  (['COMMENT', 'APPROVE', 'REQUEST_CHANGES'] as const).map((each) => nextVerdict(of, each, by));
+  (['APPROVE', 'COMMENT', 'REQUEST_CHANGES'] as const).map((each) => nextVerdict(of, each, by));
 
-test('`⇥` goes round the verdicts that can be chosen', () => {
-  expect(round(subject(), 1)).toEqual(['APPROVE', 'REQUEST_CHANGES', 'COMMENT']);
-  expect(round(undefined, -1)).toEqual(['REQUEST_CHANGES', 'COMMENT', 'APPROVE']);
+test('`⇥` goes round the verdicts that can be chosen, and never from Comment to Approve', () => {
+  expect(round(subject(), 1)).toEqual(['COMMENT', 'REQUEST_CHANGES', 'APPROVE']);
+  expect(round(undefined, -1)).toEqual(['REQUEST_CHANGES', 'APPROVE', 'COMMENT']);
   // Your own takes a comment alone.
   expect(round(subject({ own: true }), 1)).toEqual(['COMMENT', 'COMMENT', 'COMMENT']);
 });
@@ -90,13 +91,13 @@ test('`⇥` goes round the verdicts that can be chosen', () => {
 test('a pending review on another revision dims Approve and Request changes, with "Show r2" while GitHub has it', () => {
   const other = subject({ pending: pendingOn(R2) });
   expect(verdictsOf(other, label).map(({ off }) => off)).toEqual([
-    undefined,
     'Your pending review is on r2',
+    undefined,
     'Your pending review is on r2',
   ]);
   expect(showFor(other)).toBe(R2);
   const gone = subject({ pending: pendingOn(null) });
-  expect(verdictsOf(gone, label)[1]?.off).toBe('Its revision is no longer on GitHub');
+  expect(verdictsOf(gone, label)[0]?.off).toBe('Its revision is no longer on GitHub');
   expect(showFor(gone)).toBeUndefined();
   expect(showFor(subject())).toBeUndefined();
 });
@@ -177,8 +178,9 @@ test('what went wrong shows until the next review goes, and the button still sub
     },
   });
   expect(failed({ kind: 'pendingUnknown' }).problem?.reason).toBe('GitHub didn’t respond.');
-  expect(failed({ kind: 'pendingUnseen', comments: 1 }).problem?.reason).toBe(
-    'It would submit 1 pending comment too.',
+  const review = { id: 'PRR_1', commit: R3, comments: 1 };
+  expect(failed({ kind: 'pendingUnseen', review }).problem?.reason).toBe(
+    'Your pending review has 1 comment now.',
   );
   expect(failed({ kind: 'otherRevision', reviewOn: R2 }).problem?.reason).toBe(
     'Your pending review is on r2.',
@@ -257,6 +259,27 @@ test('the header says your review from the press, then as GitHub has it', () => 
   });
   expect(says({ sent: lost, state: 'unknown' })).toMatchObject({ kind: 'unknown', going: false });
   expect(says({ state: 'notSubmitted' })?.text).toBe('Couldn’t submit the review');
+});
+
+test('what didn’t go says nothing more, in the header or the dialog, once GitHub shows it as yours since', () => {
+  const shows = (event: 'APPROVE' | 'REQUEST_CHANGES' | null, on = R3) => ({
+    yours: event && { event, on },
+    readAt: 100_000,
+  });
+  const failed = sent('APPROVE', { stage: 'failed', had: { event: 'APPROVE', on: R2 } });
+  const given = shows('APPROVE');
+  const now = stillSaid(failed, 'notSubmitted', given);
+  expect(standingOf({ ...now, on: R3, read: given }, label)).toMatchObject({
+    kind: 'yours',
+    text: 'You approved r3',
+  });
+  expect(stepOf(input(now), label).problem).toBeUndefined();
+  for (const each of [undefined, shows(null), shows('APPROVE', R2), shows('REQUEST_CHANGES')]) {
+    expect(stillSaid(failed, null, each)).toEqual({ sent: failed, state: null });
+  }
+  // One GitHub had already, as when another with a summary didn't go, still didn't.
+  const twice = { ...failed, had: given.yours };
+  expect(stillSaid(twice, null, given)).toEqual({ sent: twice, state: null });
 });
 
 /** A comment in a thread, by rozed-bot unless it says. */

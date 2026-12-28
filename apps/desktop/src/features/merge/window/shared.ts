@@ -100,15 +100,24 @@ export function askAutoMerge(id: string, number: number): () => void {
   return stop;
 }
 
-/** Your verdict on view `view`'s pull request, as GitHub counts it, and when Lo last read it. */
-export function useYourVerdict(
-  view: string,
-): { readonly yours: YourVerdict | null; readonly readAt: number } | undefined {
-  const state = useStore(statuses, ({ views }) => {
-    const now = views.get(view);
-    return now?.kind === 'known' ? now.state : undefined;
-  });
-  return state && { yours: state.yours, readAt: state.readAt };
+/** Your verdict on a pull request, as GitHub counts it, and when Lo last read it. */
+export interface VerdictRead {
+  readonly yours: YourVerdict | null;
+  readonly readAt: number;
+}
+
+/** Your verdict on view `view`'s pull request. */
+export function useYourVerdict(view: string): VerdictRead | undefined {
+  return verdictIn(useStore(statuses, ({ views }) => views.get(view)));
+}
+
+/** Your verdict on view `view`'s pull request now, as {@link useYourVerdict} has it. */
+export function yourVerdict(view: string): VerdictRead | undefined {
+  return verdictIn(statuses.getState().views.get(view));
+}
+
+function verdictIn(now: MergeView | undefined): VerdictRead | undefined {
+  return now?.kind === 'known' ? { yours: now.state.yours, readAt: now.state.readAt } : undefined;
 }
 
 /**

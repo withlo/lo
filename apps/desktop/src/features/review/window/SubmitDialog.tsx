@@ -13,12 +13,14 @@ import { useStore } from 'zustand';
 import { loginImage } from '../../../window/images.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
 import { useThreads } from '../../comments/window/shared.ts';
+import { useYourVerdict } from '../../merge/window/shared.ts';
 import { usePull, useTabState } from '../../tab/window/shared.ts';
 import type { ReviewEventRow } from '../contract.ts';
 import {
   choose,
   closeDialog,
   isHeld,
+  keepOnScreen,
   keptOn,
   runPrimary,
   showRevision,
@@ -56,7 +58,7 @@ function Pending({ count, comments }: { count: number; comments: readonly Pendin
       {comments.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-4 p-0">
           {comments.map((comment) => (
-            <li key={comment.key} className="flex min-w-0 items-baseline gap-8 text-small">
+            <li key={comment.id} className="flex min-w-0 items-baseline gap-8 text-small">
               <span className="flex-none code-small">
                 {comment.line === undefined ? comment.file : `${comment.file} · ${comment.line}`}
               </span>
@@ -86,12 +88,13 @@ function usePauseEnd(paused: number | null | undefined): void {
 export function SubmitDialog() {
   const open = useStore(reviewStore, (state) => state.dialog);
   const view = open?.view ?? '';
-  // Read for their changes: how submitting stands, what goes with it, the revisions' labels, and
-  // the pull request, whose connection comes and goes.
+  // Read for their changes: how submitting stands, what goes with it, the revisions' labels, your
+  // verdict on GitHub, and the pull request, whose connection comes and goes.
   useTabState(submitting, view);
   useTabState(sents, view);
   useTabState(pendings, view);
   const comparison = useTabState(revisions, view);
+  useYourVerdict(view);
   usePull(view);
   const threads = useThreads(view);
   usePauseEnd(useTabState(kepts, view)?.pausedUntil);
@@ -101,6 +104,10 @@ export function SubmitDialog() {
 
   const step = stepNow();
   const subject = open && subjectOf(open.view);
+  const on = subject?.on;
+  useEffect(() => {
+    if (view !== '' && on !== undefined) keepOnScreen(view, on);
+  }, [view, on]);
   const event: ReviewEventRow = open?.event ?? 'COMMENT';
   const login = open?.as;
   // Who it's from is worth saying only where it could be someone else.

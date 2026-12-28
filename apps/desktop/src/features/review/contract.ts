@@ -27,9 +27,58 @@ export const submitting = z.enum(['sending', 'checking', 'notSubmitted', 'unknow
 export type Submitting = z.output<typeof submitting>;
 
 /**
+ * Why a review wasn't submitted:
+ *
+ * - `otherRevision`: your pending review is on another revision, `reviewOn` (`null` once GitHub no
+ *   longer has it), so it can only go as a comment from the one on screen;
+ * - `nothingToSubmit`: a comment or a request for changes with no summary and no pending comment;
+ * - `pendingUnknown`: Lo couldn't tell whether you have a pending review, or what it holds;
+ * - `pendingUnseen`: your pending review, as GitHub has it, `review`, holds comments the dialog
+ *   hadn't shown and that weren't written here since, as ones written on github.com;
+ * - `ownPullRequest`: you opened it, and GitHub takes only comments from its author;
+ * - `paused`: GitHub asked Lo to hold off writing until `until`;
+ * - `busy`: one is being sent, Lo is checking whether one whose answer was lost was submitted, or
+ *   couldn't tell (`unknown`), which only a look that finds it wasn't submitted moves on from;
+ * - `signIn`: the view acts as nobody; `run`: it shows a run of a stack's layers;
+ * - `quit`: Lo quit before it could be sent, as one started again says;
+ * - `github`: anything else GitHub refused, or that went wrong, as GitHub or the error said it,
+ *   for Details.
+ */
+export const submitRefusal = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('otherRevision'), reviewOn: z.string().nullable() }),
+  z.strictObject({ kind: z.literal('nothingToSubmit') }),
+  z.strictObject({ kind: z.literal('pendingUnknown') }),
+  z.strictObject({
+    kind: z.literal('pendingUnseen'),
+    review: z.strictObject({
+      id: z.string().min(1).max(256),
+      commit: oid.nullable(),
+      comments: z.number().int().nonnegative(),
+    }),
+  }),
+  z.strictObject({ kind: z.literal('ownPullRequest') }),
+  z.strictObject({ kind: z.literal('paused'), until: z.number() }),
+  z.strictObject({
+    kind: z.literal('busy'),
+    why: z.enum(['sending', 'checking', 'unknown']),
+  }),
+  z.strictObject({ kind: z.literal('signIn') }),
+  z.strictObject({ kind: z.literal('run') }),
+  z.strictObject({ kind: z.literal('quit') }),
+  z.strictObject({ kind: z.literal('github'), message: z.string() }),
+]);
+export type SubmitRefusal = z.output<typeof submitRefusal>;
+
+/** A review as it was pressed: its verdict, and the revision it's `on`. */
+export const pressedReview = z.strictObject({ event: reviewEvent, on: oid });
+export type PressedReviewRow = z.output<typeof pressedReview>;
+
+/**
  * How submitting from a view stands, sent each time it changes, with the view's pull request's
- * number, and, once a review is submitted, what it was: its verdict, or `null` for a review found
- * among yours whose verdict Lo can't name, and the revision it's `on`, if Lo knows.
+ * number: while it does, the `review` that's of, if Lo knows, and for one that wasn't submitted,
+ * why, where that wasn't its lost answer; and, once a review is submitted, what it was: its
+ * verdict, or `null` for a review found among yours whose verdict Lo can't name, and the revision
+ * it's `on`, if Lo knows.
  */
 export const submission = z.strictObject({
   id: tabId,
@@ -41,9 +90,21 @@ export const submission = z.strictObject({
     .positive()
     .max(2 ** 31 - 1),
   state: submitting.nullable(),
+  review: pressedReview.nullable(),
+  refusal: submitRefusal.nullable(),
   submitted: z.strictObject({ event: reviewEvent.nullable(), on: oid.nullable() }).nullable(),
 });
 export type Submission = z.output<typeof submission>;
+
+/**
+ * The comments of your pending review a dialog showed as going with a review: how many, and the
+ * node IDs of those it listed, fewer than it counted while the threads aren't all read.
+ */
+export const shownComments = z.strictObject({
+  count: z.number().int().nonnegative(),
+  ids: z.array(z.string().min(1).max(256)).max(10_000),
+});
+export type ShownComments = z.output<typeof shownComments>;
 
 /** Why a view acting as nobody can't submit, as the dialog and the header say it. */
 export const SIGN_IN = 'Sign in to submit a review';
@@ -51,46 +112,28 @@ export const SIGN_IN = 'Sign in to submit a review';
 /** Why a run of a stack's layers can't take a review: each layer takes its own. */
 export const IN_A_LAYER = 'Show a single layer to submit a review';
 
+/** Why a review pressed before Lo last quit didn't go. */
+export const QUIT = 'It wasn’t sent before Lo quit';
+
+/** Why a review waits for another press: your pending review holds more than was on screen. */
+export function holdsNow(comments: number): string {
+  return `Your pending review has ${comments} ${comments === 1 ? 'comment' : 'comments'} now`;
+}
+
 /**
  * What main keeps for the submit dialog on a view: the account it's from (`login`); the `summary`
- * kept from before, if any, and whether it was kept before Lo started; how `submitting` stands; and
- * until when GitHub asked Lo to hold off writing, if it has. The rest, the window has already.
+ * kept from before, if any, and whether it was kept before Lo started; how `submitting` stands, of
+ * which `review`, and its `refusal`, as {@link submission} says them; and until when GitHub asked Lo
+ * to hold off writing, if it has. The rest, the window has already.
  */
 export interface KeptReview {
   login: string;
   summary: { text: string; savedAt: number; restored: boolean } | null;
   submitting: Submitting | null;
+  review: PressedReviewRow | null;
+  refusal: SubmitRefusal | null;
   pausedUntil: number | null;
 }
-
-/**
- * Why a review wasn't submitted:
- *
- * - `otherRevision`: your pending review is on another revision, `reviewOn` (`null` once GitHub no
- *   longer has it), so it can only go as a comment from the one on screen;
- * - `nothingToSubmit`: a comment or a request for changes with no summary and no pending comment;
- * - `pendingUnknown`: Lo couldn't tell whether you have a pending review;
- * - `pendingUnseen`: it would have submitted `comments` pending comments the dialog hadn't shown, as
- *   it was pressed before Lo had read your pending review;
- * - `ownPullRequest`: you opened it, and GitHub takes only comments from its author;
- * - `paused`: GitHub asked Lo to hold off writing until `until`;
- * - `busy`: one is being sent, Lo is checking whether one whose answer was lost was submitted, or
- *   couldn't tell (`unknown`), which only a look that finds it wasn't submitted moves on from;
- * - `signIn`: the view acts as nobody; `run`: it shows a run of a stack's layers;
- * - `github`: anything else GitHub refused, or that went wrong, as GitHub or the error said it,
- *   for Details.
- */
-export type SubmitRefusal =
-  | { kind: 'otherRevision'; reviewOn: string | null }
-  | { kind: 'nothingToSubmit' }
-  | { kind: 'pendingUnknown' }
-  | { kind: 'pendingUnseen'; comments: number }
-  | { kind: 'ownPullRequest' }
-  | { kind: 'paused'; until: number }
-  | { kind: 'busy'; why: 'sending' | 'checking' | 'unknown' }
-  | { kind: 'signIn' }
-  | { kind: 'run' }
-  | { kind: 'github'; message: string };
 
 /**
  * Whether main gave `refusal` at once, before it said on `submitted` that the review was on its
@@ -110,6 +153,7 @@ export function refusedAtOnce(refusal: SubmitRefusal): boolean {
     case 'pendingUnseen':
     case 'ownPullRequest':
     case 'paused':
+    case 'quit':
     case 'github':
       return false;
     default:
@@ -132,13 +176,19 @@ export const contract = defineContract('review', {
     /**
      * What main keeps for the submit dialog on view `id`: at once, from nothing on GitHub. As it
      * `opens`, your pending review is read ahead of the tab's other reads, if it hasn't been, and
-     * the comments feature says it. Fails as `missing` for no such view, and as `refused`, saying why, for one that acts
-     * as nobody or shows a run of a stack's layers.
+     * the comments feature says it. Fails as `missing` for no such view, and as `refused`, saying
+     * why, for one that acts as nobody or shows a run of a stack's layers.
      */
     dialog: {
       input: z.strictObject({ id: tabId, opens: z.boolean() }),
       reply: reply<KeptReview>(),
     },
+    /**
+     * The dialog on view `id` names `on`, the revision on screen: it stays on screen, though Lo had
+     * it only from before and GitHub answers with a newer one, which is offered as any push is. So
+     * what the reader is about to review never changes under them.
+     */
+    names: { input: z.strictObject({ id: tabId, on: oid }), reply: reply<void>() },
     /**
      * Keeps `text` as the summary on view `id`'s pull request, for the account that wrote it, `as`,
      * which the view acts as, or did: blank text removes it. A view whose tab has closed keeps it
@@ -158,8 +208,9 @@ export const contract = defineContract('review', {
      * Submits your review of view `id`'s pull request at `on`, the revision on screen as it was
      * pressed, as its account, `as`: your pending review with `event` and `body` as its summary, or
      * a review with no comments. It goes though the view's tab closes before its turn comes. The
-     * summary is kept until GitHub takes it. `unseen` says your pending review wasn't read yet, so
-     * the reader wasn't shown what's in it: with comments in it, it's refused. It goes once the last write to the pull request has its
+     * summary is kept until GitHub takes it. `shown` is what the dialog showed of your pending
+     * review, which submitting publishes whole: with a comment in it that was neither shown nor
+     * written here since, it's refused. It goes once the last write to the pull request has its
      * answer, and is never sent again by itself: once GitHub's answer is lost, it's refused until Lo
      * knows it wasn't submitted. Refused as `account`, and nothing is sent, once the view acts as
      * another account.
@@ -171,7 +222,7 @@ export const contract = defineContract('review', {
         on: oid,
         event: reviewEvent,
         body: z.string().max(BODY_LIMIT),
-        unseen: z.boolean(),
+        shown: shownComments,
       }),
       reply: reply<SubmitOutcome>(),
     },

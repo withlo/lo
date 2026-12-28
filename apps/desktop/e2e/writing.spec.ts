@@ -39,6 +39,7 @@ import {
   DIFF_FIRST_VIM,
   expect,
   KEYCHAIN,
+  sendAgain,
   test as base,
 } from './app.ts';
 import { type BodiesServer, serveBodies } from './bodies.ts';
@@ -85,6 +86,8 @@ const test = base.extend<{
   cassette: string;
   /** The GraphQL operation whose connection drops once GitHub has its request, if any. */
   cut: string | undefined;
+  /** The GraphQL operation GitHub takes a second to answer, if any. */
+  slow: string | undefined;
   github: ReplayServer;
   front: BodiesServer;
   githubOrigin: string;
@@ -92,13 +95,15 @@ const test = base.extend<{
 }>({
   cassette: ['app_comments', { option: true }],
   cut: [undefined, { option: true }],
+  slow: [undefined, { option: true }],
   github: async ({ cassette }, use) => {
     const server = await serveReplay(staged(cassette));
     await use(server);
     await server.close();
   },
-  front: async ({ cassette, cut, github }, use) => {
-    const front = await serveBodies(cassette, new URL(github.urls.api).origin, undefined, { cut });
+  front: async ({ cassette, cut, slow, github }, use) => {
+    const behind = new URL(github.urls.api).origin;
+    const front = await serveBodies(cassette, behind, undefined, { cut, slow });
     await use(front);
     await front.close();
   },
@@ -247,7 +252,7 @@ async function addComment(page: Page): Promise<Locator> {
  */
 async function openSubmit(page: Page): Promise<Locator> {
   await expect(page.getByRole('button', { name: '1 pending comment', exact: true })).toBeVisible();
-  await page.keyboard.press(`${cmd}+Enter`);
+  await sendAgain(page);
   const dialog = page.getByTestId('submit-review');
   await expect(dialog).toBeVisible();
   // The summary is the comment box, headed with what it is.
@@ -343,7 +348,7 @@ test.describe('as if someone else had opened the pull request', () => {
       'true',
     );
     await page.keyboard.press('Tab');
-    await expect(dialog.getByRole('button', { name: /^Request changes/ })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: /^Comment/ })).toBeVisible();
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press(`${cmd}+Enter`);
     await expect(dialog).toBeHidden();
@@ -351,6 +356,26 @@ test.describe('as if someone else had opened the pull request', () => {
     // Its comment goes with it, and the count of them with that.
     await expect(page.getByRole('button', { name: /pending comment/ })).toHaveCount(0);
     await expect(page.locator('.toast')).toHaveCount(0);
+  });
+});
+
+test.describe('when Lo quits right after the press', () => {
+  // What the pending review holds is read before it's submitted.
+  test.use({ cassette: 'app_comments_write_others', slow: 'PendingComments' });
+
+  test('the approval still goes, once', async ({ app, page, front }) => {
+    await addComment(page);
+    await expect(
+      page.getByRole('button', { name: '1 pending comment', exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press('Shift+A');
+    await page.keyboard.type(SUMMARY);
+    await page.keyboard.press(`${cmd}+Enter`);
+    await expect(yours(page)).toHaveText(/^You approved r\d+$/);
+    const submissions = () => front.operations.filter((name) => name === 'SubmitPullRequestReview');
+    expect(submissions()).toHaveLength(0);
+    await app.close();
+    expect(submissions()).toHaveLength(1);
   });
 });
 

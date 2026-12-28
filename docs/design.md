@@ -1086,17 +1086,25 @@ trust.
 - **Submitting.** `A` approves, and `⌘⏎` reviews. Both open the submit dialog under the header's
   button for them, "Approve…" or "Submit review…": `A` on Approve, and `⌘⏎` always on Comment, so
   words typed in haste never approve. It has the revision, the verdict, a summary box, your pending
-  comments, and the account you're acting as where you have more than one. `⇥` is the next verdict,
-  from the summary too, and the main button is named for the one chosen. On your own PRs only
-  Comment can be chosen, since GitHub allows nothing else there. The dialog is there whole in the
-  next frame, from what Lo has already.
+  comments, and the account you're acting as where you have more than one. The verdicts are Approve,
+  Comment and Request changes. `⇥` is the next one, from the summary too, so a stray `⇥` from
+  Comment never lands on Approve, and the main button is named for the one chosen. On your own PRs
+  only Comment can be chosen, since GitHub allows nothing else there. The dialog is there whole in
+  the next frame, from what Lo has already, and the revision it names stays on screen: a newer one
+  GitHub answers with meanwhile is offered as any push is.
 - **After the press.** The dialog closes at once, and the header says your verdict in Approve…'s
   place, "You approved r5", with a ring once GitHub takes more than a moment. The review goes at the
-  revision that was on screen, though you load another, leave the tab or close it. Pressed before Lo
-  had read your pending review, it goes only if that has no comments, which the dialog couldn't have
-  listed, or only ones you wrote in Lo since. A pull request's tabs share one summary. If it fails,
-  the header says so and opens the dialog again, your summary in it, with why; away from that
-  header, a toast says how it went.
+  revision that was on screen, though you load another, leave the tab or close it. Submitting your
+  pending review publishes every comment in it, so right before, Lo reads which it holds: with one
+  the dialog hadn't shown, as one you wrote on github.com, nothing goes, and the dialog comes back
+  with your summary and the new count. Ones you wrote in Lo since go. A pull request's tabs share
+  one summary. If it fails, the header says so and opens the dialog again, your summary in it, with
+  why, until GitHub shows that verdict as yours, as when you give it on github.com. Away from that
+  header, or once its tab closes with GitHub's answer lost, a toast says how it went.
+- **Quitting.** What you pressed goes: the window closes at once, and Lo waits up to 5 seconds for
+  the comments and reviews under way. A review that still didn't go is said in its pull request's
+  header when Lo next starts, "Couldn't approve r5", with your summary in the dialog and why. A
+  comment that didn't is there as its draft.
 - **Once merged or closed.** A merged or closed PR takes everything an open one does, as GitHub
   does, whether or not its branch is still there: comments, replies, resolves, viewed marks, a
   pending review, and a review of each kind, Approve and Request changes from anyone but its author.
@@ -1411,8 +1419,10 @@ so marks and formatting have no use there. The merge panel and the merge queue a
 anywhere in what holds it. In a pull request's tab with nothing in front, it opens your review. In
 every dialog it presses the main button and `Esc` leaves. Only a fresh press sends, never a held
 key, and only what was on screen as it was pressed: one made while a dialog still checks waits for
-the check, and goes only if nothing it showed has changed. Plain `⏎` opens, goes to or picks
-something, and never sends.
+the check, and goes only if nothing it showed has changed. Pressed twice in a moment it counts once,
+so a doubled `⌘⏎` never sends what the first one opened, as a double click doesn't; opened by
+another key, as with `A ⌘⏎` or `m ⌘⏎`, it goes as fast as you type it. Plain `⏎` opens, goes to or
+picks something, and never sends.
 
 Copying is always `y` plus a letter; there's no single-key `y`. `⌃o` returns from anywhere a key
 took you: from the code back to the overview block, from a definition or the other end of moved code

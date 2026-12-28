@@ -34,10 +34,14 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
 // The summary's editor is the comment box's, tested with it.
 vi.mock('./Summary.tsx', () => ({ Summary: () => null }));
 
+const bridge = installBridge({
+  'review.submit': () => new Promise(() => undefined),
+  'review.names': () => undefined,
+});
+
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
   createRegistry(feature.commands, 'mac');
-  installBridge({ 'review.submit': () => new Promise(() => undefined) });
 });
 
 afterEach(() => {
@@ -47,8 +51,11 @@ afterEach(() => {
   });
 });
 
-/** Draws the dialog on `event`, on a pull request `by` someone, with `comments` pending. */
-function render(event: ReviewEventRow, by = 'mira-chen', comments = 2): void {
+/**
+ * Draws the dialog on `event`, on a pull request `by` someone, with `comments` pending, as the key
+ * `opener` opens it.
+ */
+function render(event: ReviewEventRow, by = 'mira-chen', comments = 2, opener = OPEN): void {
   author.now = by;
   const host = document.createElement('div');
   host.id = 'root';
@@ -78,7 +85,11 @@ function render(event: ReviewEventRow, by = 'mira-chen', comments = 2): void {
     });
     root.render(<SubmitDialog />);
   });
+  press(...opener);
 }
+
+/** `A`, which opens it. */
+const OPEN: [string, KeyboardEventInit?] = ['A', { shiftKey: true }];
 
 const dialog = () => document.querySelector<HTMLElement>('[data-testid="submit-review"]');
 const verdicts = () => [...(dialog()?.querySelectorAll('[role="radio"]') ?? [])];
@@ -102,18 +113,19 @@ const status = () => dialog()?.querySelector('[role="status"]')?.textContent;
 test('someone else’s pull request offers every verdict, and `⇥` goes round them, naming the button', () => {
   render('COMMENT');
   expect(verdicts().map((each) => each.textContent)).toEqual([
-    'Comment',
     'Approve',
+    'Comment',
     'Request changes',
   ]);
   expect(dialog()?.textContent).toContain('e2e #94 · aaaaaaa');
   expect(dialog()?.textContent).toContain('2 pending comments');
   expect(buttons()).toEqual(['Cancel', 'Comment']);
   press('Tab');
+  expect(buttons()).toEqual(['Cancel', 'Request changes']);
+  press('Tab');
   expect(buttons()).toEqual(['Cancel', 'Approve']);
   expect(dialog()?.textContent).toContain('Approves the changes at aaaaaaa.');
   press('Tab');
-  expect(buttons()).toEqual(['Cancel', 'Request changes']);
   press('Tab', { shiftKey: true });
   expect(buttons()).toEqual(['Cancel', 'Approve']);
   press('Enter', { metaKey: true });
@@ -121,11 +133,25 @@ test('someone else’s pull request offers every verdict, and `⇥` goes round t
   expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', on: HEAD, stage: 'going' });
 });
 
+test('the revision it names stays on screen, so what’s reviewed never changes under the reader', () => {
+  bridge.calls.length = 0;
+  render('APPROVE');
+  expect(bridge.calls).toEqual([['review.names', { id: 'v0', on: HEAD }]]);
+});
+
+test('`⌘⏎` that opened it, pressed again at once, submits nothing', () => {
+  // Held a moment more, so the dialog, drawn by then, hears of it.
+  render('COMMENT', 'mira-chen', 2, ['Enter', { metaKey: true, repeat: true }]);
+  press('Enter', { metaKey: true });
+  expect(reviewStore.getState().dialog).toBeDefined();
+  expect(sents.get('v0')).toBeUndefined();
+});
+
 test('on your own pull request, Approve and Request changes are dimmed with why', () => {
   render('COMMENT', 'Rozed-Bot');
   expect(verdicts().map((each) => each.getAttribute('aria-description'))).toEqual([
-    null,
     'Authors can’t approve their own pull request',
+    null,
     'Authors can’t request changes on their own pull request',
   ]);
 });
