@@ -92,8 +92,8 @@ const REPO_ID = 'R_kgDOe2e';
 /** What `updateRefs` takes for a ref that isn't there. */
 const NONE = '0'.repeat(40);
 
-/** The timeline's reads, which the cassettes here don't hold. */
-const TIMELINE = /\bquery (Timeline|PullRequestSidebar)\b/;
+/** The timeline's reads, its description's HTML among them, which the cassettes here don't hold. */
+const TIMELINE = /\bquery (Timeline|PullRequestSidebar|RenderedBodies)\b/;
 
 /** The pictures of the people the tests make up, whom the cassettes here don't hold. */
 const PICTURES = /^\/images\/avatars\.githubusercontent\.com\/(?!rozed-bot$)/;

@@ -4,7 +4,7 @@
 
 import { mayHoldHtml } from '@lo/markdown';
 
-import { MARKDOWN_LIMIT } from '../contract.ts';
+import { MARKDOWN_LIMIT, READY_WITHIN } from '../contract.ts';
 import { HTML_LIMIT, type Rendered } from '../jobs.ts';
 import { BodyStore, type PostRef } from './bodies.ts';
 import { commentsJobs, main } from './main.ts';
@@ -208,9 +208,6 @@ export class TreeAhead {
     if (this.#next !== next) void this.#make();
   }
 }
-
-/** How long posts are waited for before they're drawn as they are, in milliseconds. */
-export const READY_WITHIN = 100;
 
 /**
  * Makes ready to draw the `posts` view `view` opens on, on pull request `pull`: the tree of each,

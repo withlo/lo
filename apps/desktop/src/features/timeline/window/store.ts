@@ -422,16 +422,18 @@ const asked = tabState<Ask | undefined>(() => undefined);
 
 /**
  * The timeline of `tab` is shown: what was read ahead of it goes on screen, and the rest as it comes.
- * One that failed meanwhile is read again, and shows as main has it then.
+ * One that failed meanwhile is read again, and shows as main has it then. While there's nothing of it
+ * yet, main hears that it's on screen, and reads what its description is drawn from beside it.
  */
 export function showTimeline(tab: PullTab): void {
   const { id } = tab;
   const before = asked.get(id);
   if (before?.shown) return;
-  asked.set(id, { tab, waited: true, shown: true });
+  const ask: Ask = { tab, waited: true, shown: true };
+  asked.set(id, ask);
   const view = timelines.get(id);
   const failed = view?.status === 'failed';
-  if (!before?.waited || failed) askMain(id, true, before === undefined);
+  if (!before?.waited || !view?.timeline) askMain(ask, before === undefined);
   if (!view || failed) return;
   if (view.timeline && !shownTimelines.get(id)?.timeline) makeReady(view, tab);
   else showHeld(id);
@@ -445,17 +447,18 @@ export function readTimeline(tab: PullTab, waited: boolean): void {
   const { id } = tab;
   const before = asked.get(id);
   if (before && (before.waited || !waited)) return;
-  asked.set(id, { tab, waited, shown: false });
-  askMain(id, waited, before === undefined);
+  const ask: Ask = { tab, waited, shown: false };
+  asked.set(id, ask);
+  askMain(ask, before === undefined);
 }
 
 /**
- * Asks main for view `id`'s timeline, which it reads the first time, and answers with what it has,
- * which fills in what it hasn't sent yet; the tab's revisions likewise, the `first` time.
+ * Asks main for a tab's timeline, which it reads the first time, and answers with what it has, which
+ * fills in what it hasn't sent yet; the tab's revisions likewise, the `first` time.
  */
-function askMain(id: string, waited: boolean, first: boolean): void {
+function askMain({ tab: { id }, waited, shown }: Ask, first: boolean): void {
   main()
-    .show({ id, waited })
+    .show({ id, waited, shown })
     .then(({ timeline, sidebar }) => {
       const has = timelines.get(id);
       if (has === undefined) takeTimeline(timeline);

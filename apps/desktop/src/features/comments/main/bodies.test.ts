@@ -2,7 +2,7 @@ import { GithubError, PullRef, type Poller, type RenderedBodies } from '@lo/gith
 import { describe, expect, it, vi } from 'vitest';
 
 import type { PullTabInfo } from '../../tab/service.ts';
-import { keptBodies, readBodies } from './bodies.ts';
+import { Ahead, AHEAD_FOR, AHEAD_WITHIN, keptBodies, readAhead, readBodies } from './bodies.ts';
 import { postPlace, type Place } from './kept.ts';
 import { Renderings } from './renderings.ts';
 import { SIGNED_FOR, Signatures } from './signatures.ts';
@@ -37,7 +37,7 @@ function sourcesOf(tab: PullTabInfo | undefined, read: () => Promise<RenderedBod
   );
   const signatures = new Signatures();
   const renderings = new Renderings(files());
-  const sources = { pull: () => tab, poller, signatures, renderings };
+  const sources = { pull: () => tab, poller, signatures, renderings, ahead: new Ahead() };
   return { sources, poller, renderedBodies, signatures, renderings };
 }
 
@@ -278,5 +278,107 @@ describe('keptBodies', () => {
       failing(new GithubError({ kind: 'notFound', message: 'Not Found' })),
     ).rejects.toThrow('Not Found');
     expect(await left()).toEqual([undefined]);
+  });
+});
+
+describe('readAhead', () => {
+  const hi = { posts: [], description: 'Hi' };
+  const described = async (sources: Parameters<typeof keptBodies>[0]) =>
+    (await keptBodies(sources, 't1', hi)).description;
+
+  it('has a description’s HTML to give once its Markdown is in, at lasting addresses, for the first who ask', async () => {
+    const uuid = '08c730b3-f0b0-4c7d-93a2-95f8d167d0d9';
+    const signed = `https://private-user-images.githubusercontent.com/1/761278237-${uuid}.png?jwt=a.b.c`;
+    const { sources, renderedBodies, signatures } = sourcesOf(info(), () =>
+      Promise.resolve({ ...READ, description: `<img src="${signed}">` }),
+    );
+    await readAhead(sources, 't1');
+    expect(renderedBodies.mock.calls).toEqual([
+      [new PullRef('rozed-dev', 'e2e', 23), [], { description: true }],
+    ]);
+    const lasting = `https://github.com/user-attachments/assets/${uuid}`;
+    expect(await described(sources)).toBe(`<img src="${lasting}">`);
+    expect(signatures.find('rozed-bot', lasting)?.href).toBe(signed);
+    // By now the window has asked for it as it is.
+    expect(await described(sources)).toBeUndefined();
+  });
+
+  it('gives it to no other account or pull request', async () => {
+    const { sources } = sourcesOf(info(), readIt);
+    await readAhead(sources, 't1');
+    const on = (tab: PullTabInfo) => described({ ...sources, pull: () => tab });
+    expect(await on(info({ number: 24 }))).toBeUndefined();
+    expect(await on(info({ acting: { kind: 'account', login: 'rozed' } }))).toBeUndefined();
+    expect(await on(info())).toBe('<p>Hi</p>');
+  });
+
+  it('reads none that was kept, nor for a tab that acts as nobody or a run', async () => {
+    const { sources, renderedBodies } = sourcesOf(info(), readIt);
+    await readBodies(sources, 't1', { posts: [], description: 'What it said before' });
+    renderedBodies.mockClear();
+    await readAhead(sources, 't1');
+    for (const tab of [info({ acting: { kind: 'anonymous' } }), info({ run: [23, 24] })]) {
+      await readAhead({ ...sources, pull: () => tab }, 't1');
+    }
+    expect(renderedBodies).not.toHaveBeenCalled();
+  });
+
+  it('gives nothing where the read fails', async () => {
+    const { sources } = sourcesOf(info(), () => Promise.reject(new Error('Bad Gateway')));
+    await readAhead(sources, 't1');
+    expect(await described(sources)).toBeUndefined();
+  });
+
+  it('is waited for a moment while it’s on its way where the description may hold HTML, and never elsewhere', async () => {
+    vi.useFakeTimers();
+    try {
+      const { sources } = sourcesOf(
+        info(),
+        () => new Promise((resolve) => setTimeout(() => resolve(READ), 1000)),
+      );
+      /** What it gives of a description of `markdown` asked for `before` ms before it's in, `after` ms later. */
+      const given = async (markdown: string, before: number, after: number) => {
+        await readAhead(sources, 't1');
+        await vi.advanceTimersByTimeAsync(1000 - before);
+        let said: string | undefined = 'nothing yet';
+        void keptBodies(sources, 't1', { posts: [], description: markdown }).then((kept) => {
+          said = kept.description;
+        });
+        await vi.advanceTimersByTimeAsync(after);
+        return said;
+      };
+      expect(await given('<b>Hi</b>', AHEAD_WITHIN / 2, AHEAD_WITHIN / 2)).toBe('<p>Hi</p>');
+      expect(await given('<b>Hi</b>', 1000, AHEAD_WITHIN)).toBeUndefined();
+      expect(await given('Hi', 1000, 0)).toBeUndefined();
+      expect(await given('Hi', 0, 0)).toBe('<p>Hi</p>');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is held a minute, since the description may be edited', async () => {
+    vi.useFakeTimers();
+    try {
+      const { sources } = sourcesOf(info(), readIt);
+      for (const [after, html] of [
+        [AHEAD_FOR, '<p>Hi</p>'],
+        [AHEAD_FOR + 1, undefined],
+      ] as const) {
+        await readAhead(sources, 't1');
+        vi.advanceTimersByTime(after);
+        expect(await described(sources)).toBe(html);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('holds the last few', async () => {
+    const { sources } = sourcesOf(undefined, readIt);
+    const on = (number: number) => ({ ...sources, pull: () => info({ number }) });
+    for (const number of [1, 2, 3, 4, 5]) await readAhead(on(number), 't1');
+    expect(await described(on(1))).toBeUndefined();
+    expect(await described(on(2))).toBe('<p>Hi</p>');
+    expect(await described(on(5))).toBe('<p>Hi</p>');
   });
 });
