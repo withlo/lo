@@ -18,6 +18,7 @@ import { installBridge } from '../../../window/test/bridge.ts';
 import type { ThreadRow, ThreadsView } from '../../comments/contract.ts';
 import type * as Comments from '../../comments/window/shared.ts';
 import type * as Diff from '../../diff/window/shared.ts';
+import type { SentReview } from '../../review/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import type { Item, Timeline, TimelineView } from '../contract.ts';
@@ -126,6 +127,20 @@ vi.mock('../../tab/window/shared.ts', async (original) => ({
   usePull: () => said.pull,
   useLogin: () => 'rozed-bot',
   runOf: () => undefined,
+}));
+
+/** The review submitted from the view, if one was, and those the timeline said it shows. */
+const reviews = vi.hoisted(() => ({
+  sent: undefined as SentReview | undefined,
+  settled: [] as number[],
+}));
+vi.mock('../../review/window/shared.ts', () => ({
+  useSentReview: () => reviews.sent,
+  settleReview: (_view: string, wentAt: number) => {
+    reviews.settled.push(wentAt);
+  },
+  onReviewTaken: () => () => {},
+  readReviewsListed: () => {},
 }));
 
 /**
@@ -635,6 +650,116 @@ test('a comment sent from the box is the last row from the press, where `Esc` th
   expect(list.getAttribute('aria-activedescendant')).toBe(last.id);
 });
 
+/** The reader approved from here, with `change`, and what GitHub's copy of that is. */
+function approving(change: Partial<SentReview>): TimelineView {
+  const wentAt = Date.now();
+  const approval: SentReview = {
+    event: 'APPROVE',
+    on: HEAD,
+    text: 'Ship it.',
+    comments: 0,
+    wentAt,
+    state: 'sending',
+    at: undefined,
+    id: undefined,
+    pending: undefined,
+    listed: new Set(),
+    ...change,
+  };
+  reviews.sent = approval;
+  onTestFinished(() => {
+    reviews.sent = undefined;
+  });
+  const at = new Date(wentAt + 500).toISOString();
+  const copy: Item = {
+    kind: 'review',
+    review: {
+      id: 'PRR_1',
+      author: { login: 'rozed-bot', type: 'User' },
+      body: approval.text,
+      state: 'APPROVED',
+      createdAt: at,
+      submittedAt: at,
+      lastEditedAt: undefined,
+      url: 'https://github.com/rozed-dev/e2e/pull/94#pullrequestreview-1',
+      hidden: false,
+      commit: HEAD,
+      comments: approval.comments,
+    },
+  };
+  return readWith([
+    { cursor: 'IC_1', item: comment('IC_1') },
+    { cursor: 'answered:PRR_1', item: copy },
+  ]);
+}
+
+/** The events drawn, and the one the keyboard is on. */
+function events(host: HTMLElement) {
+  const rows = [...host.querySelectorAll<HTMLElement>('[role="option"]')];
+  return { rows, on: rows.find((row) => row.getAttribute('aria-selected') === 'true') };
+}
+
+/** `j`, `times` times. */
+async function goDown(times: number): Promise<void> {
+  for (let row = 0; row < times; row += 1) {
+    await act(async () => {
+      await command('timeline.down').run(NO_TARGET);
+    });
+  }
+}
+
+test('a review submitted is the last row from the press, and GitHub’s copy takes its place, with the keyboard', async () => {
+  onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
+  const taken = approving({});
+  const host = await drawTimeline();
+  act(() => takeTimeline(read('IC_1')));
+  await settle();
+  const last = () => host.querySelector<HTMLElement>('ol > li:last-child')!;
+  expect(last().textContent).toContain('rozed-bot approved these changes');
+  expect(last().textContent).toContain('Submitting…');
+  expect(last().textContent).toContain('Ship it.');
+  const { wentAt } = reviews.sent!;
+  expect(reviews.settled).not.toContain(wentAt);
+  await goDown(2);
+  expect(events(host).on).toBe(last());
+
+  act(() => takeTimeline(taken));
+  await settle();
+  expect(events(host).rows).toHaveLength(3);
+  expect(last().dataset['key']).toBe('PRR_1');
+  expect(events(host).on).toBe(last());
+  expect(last().textContent).not.toContain('Submitting…');
+  expect(reviews.settled).toContain(wentAt);
+});
+
+test('a review submitted has its comments’ threads under it from the press, and GitHub’s copy moves none, nor the keyboard on one', async () => {
+  onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
+  threads = held('ready', [thread('T1', 41, 'PRR_1'), thread('T2', 60, 'PRR_1')]);
+  said.beside = true;
+  const taken = approving({ pending: 'PRR_1', comments: 2 });
+  const host = await drawTimeline();
+  act(() => takeTimeline(read('IC_1')));
+  await settle();
+  const before = events(host).rows;
+  expect(before.slice(3).map((row) => row.textContent)).toEqual([
+    'retry.ts · line 41',
+    'retry.ts · line 60',
+  ]);
+  await goDown(4);
+  expect(events(host).on).toBe(before[4]);
+  expect(followed.mock.lastCall?.[1]).toBe('T2');
+  followed.mockClear();
+
+  act(() => takeTimeline(taken));
+  await settle();
+  const { rows } = events(host);
+  expect(rows).toHaveLength(5);
+  expect(rows.every((row, at) => row === before[at])).toBe(true);
+  expect(before[2]!.textContent).not.toContain('Submitting…');
+  expect(events(host).on).toBe(before[4]);
+  expect(followed).not.toHaveBeenCalled();
+});
+
 test('an edited comment says its new words from the press, and no rendering of them is asked for until GitHub has them', async () => {
   onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
   github.text = 'Old words.';
@@ -772,8 +897,8 @@ function review(comments: number, id = 'R1'): Timeline['items'][number] {
   };
 }
 
-/** A thread `R1` started, whose comment has no words to wait for. */
-function thread(id: string, line: number): ThreadRow {
+/** A thread review `by` started, whose comment has no words to wait for. */
+function thread(id: string, line: number, by = 'R1'): ThreadRow {
   return {
     id,
     path: 'src/net/retry.ts',
@@ -800,7 +925,7 @@ function thread(id: string, line: number): ThreadRow {
         hidden: null,
         viewerCanUpdate: false,
         viewerCanDelete: false,
-        review: 'R1',
+        review: by,
       },
     ],
     viewerCanReply: true,

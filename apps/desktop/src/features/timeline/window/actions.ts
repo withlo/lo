@@ -404,7 +404,8 @@ export function linkOf(tab: PullTab, row: Row): string {
     case 'thread':
     case 'moreThreads':
     case 'unread':
-      return row.url;
+      // A review just submitted has none yet.
+      return row.url === '' ? pullPage(tab) : row.url;
     case 'push':
       return pullPage(tab, `/commits/${row.commits.at(-1)?.oid ?? ''}`);
     case 'checks':

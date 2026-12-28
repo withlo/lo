@@ -95,6 +95,7 @@ import {
   withoutBidi,
   type PullTab,
 } from '../../tab/window/shared.ts';
+import { settleReview, useSentReview } from '../../review/window/shared.ts';
 import type { TimelineView } from '../contract.ts';
 import {
   canExpand,
@@ -132,6 +133,7 @@ import {
   GHOST,
   isBot,
   keepSame,
+  numberOf,
   rowFor,
   rowNamed,
   type ForcePush,
@@ -139,7 +141,7 @@ import {
   type Person,
   type Row,
 } from './rows.ts';
-import { sentRows } from './sent.ts';
+import { reviewKey, sentRows } from './sent.ts';
 import {
   comparisons,
   expandedRows,
@@ -428,7 +430,7 @@ function TimelineOf({ tab, shown }: { tab: PullTab; shown: boolean }) {
 /** The rows of tab `tab`'s timeline, with what the reader's writes on the pull request change. */
 interface WithSent {
   readonly rows: readonly Row[];
-  /** The row of GitHub's copy that took each sent comment's place, by the sent row's key. */
+  /** The row of GitHub's copy that took each sent one's place, by the sent row's key. */
   readonly landed: ReadonlyMap<string, string>;
 }
 
@@ -436,9 +438,10 @@ const NONE_LANDED: WithSent['landed'] = new Map();
 
 /**
  * `made`, tab `tab`'s rows from the timeline on screen, `timeline`, with the reader's comments sent
- * from the box at its end that it doesn't show yet as its last rows, and their comments there with
- * the text of edits it doesn't show yet: each until it shows GitHub's copy, which takes its place
- * with nothing moving. Those they deleted are gone. `author` opened the pull request.
+ * from the box at its end, and the review they submitted, that it doesn't show yet as its last rows,
+ * and their comments there with the text of edits it doesn't show yet: each until it shows GitHub's
+ * copy, which takes its place with nothing moving. Those they deleted are gone. `author` opened the
+ * pull request.
  */
 function useSent(
   tab: string,
@@ -447,17 +450,22 @@ function useSent(
   author: string | undefined,
 ): WithSent {
   const sent = useSentOnPull(tab);
+  const review = useSentReview(tab);
+  const revision = useTabState(comparisons, tab, (now) => review && numberOf(now, review.on));
   const login = useLogin(tab);
   const added = useMemo(() => {
-    if (sent.length === 0) return undefined;
+    if (sent.length === 0 && !review) return undefined;
     const me = login === undefined ? undefined : { login, type: 'User' };
     const byAuthor = login !== undefined && login.toLowerCase() === author?.toLowerCase();
-    return sentRows(sent, timeline, made, me, byAuthor);
-  }, [sent, timeline, made, login, author]);
+    const submitted = review && { review, revision };
+    return sentRows(sent, timeline, made, me, byAuthor, submitted);
+  }, [sent, review, revision, timeline, made, login, author]);
   // The ones it shows are let go.
   useLayoutEffect(() => {
-    if (added) settleSent(tab, added.shown);
-  }, [tab, added]);
+    if (!added) return;
+    settleSent(tab, added.shown);
+    if (review && added.shown.has(reviewKey(review))) settleReview(tab, review.wentAt);
+  }, [tab, added, review]);
   const deleted = useDeletedOnPull(tab);
   return useMemo(() => {
     const left =
@@ -725,7 +733,7 @@ function Rows({
   rows: readonly Row[];
   /** What stands in the rows' place while they're read, or couldn't be. */
   lead: ReactNode;
-  /** The row of GitHub's copy that took each sent comment's place, by the sent row's key. */
+  /** The row of GitHub's copy that took each sent one's place, by the sent row's key. */
   landed: ReadonlyMap<string, string>;
 }) {
   const root = useRef<HTMLDivElement>(null);
@@ -792,17 +800,20 @@ function Rows({
   // has the diff follow it: focus stays on the timeline, and history records nothing. Not where it's
   // put as its row goes, nor on the row it was on as the timeline opens, since neither is anything
   // the reader asked to see.
-  const followed = useRef(kept);
+  const followed = useRef(on);
   useEffect(() => {
-    const row = rows.find((each) => each.key === kept);
-    if (!row || kept === followed.current) return;
-    followed.current = kept;
-    const isPut = kept === put.current;
+    const row = rows.find((each) => each.key === on);
+    const was = followed.current;
+    if (!row || on === was) return;
+    followed.current = on;
+    const isPut = on === put.current;
     if (isPut) put.current = undefined;
-    if (!shown || isPut || !besideNow()) return;
+    // GitHub's copy of the row it was on is the same event.
+    const isCopy = was !== undefined && landed.get(was) === on;
+    if (!shown || isPut || isCopy || !besideNow()) return;
     if (!root.current?.contains(document.activeElement)) return;
     if (hasCode(row)) showRowInDiff(tab, row, 'follow');
-  }, [tab, shown, kept, rows]);
+  }, [tab, shown, on, rows, landed]);
   // While it's on screen, the keys act on it, on the row the keyboard is on.
   useLayoutEffect(() => (shown ? setDrawn(drawn) : undefined), [shown, drawn]);
   useEffect(() => {
@@ -1193,12 +1204,15 @@ const RowOf = memo(function RowOf({
           {...attributes}
           {...authorOf(row.author, 'sm')}
           {...writtenAt(row, now)}
+          going={row.sent?.going}
           verdict={row.verdict}
           dismissed={row.dismissed}
           revision={revisionOf(row.revision)}
           hidden={hidden}
           body={
-            row.body.trim() === '' ? undefined : (
+            row.body.trim() === '' ? undefined : row.sent ? (
+              <Preview view={tab} text={row.body} pull={pull} flush sent />
+            ) : (
               <Post
                 view={tab}
                 post={{ kind: 'post', id: row.id }}

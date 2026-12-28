@@ -32,7 +32,7 @@ import {
 } from './acts.ts';
 import { acting, underWay } from './asked.ts';
 import { sentId } from './outbox.ts';
-import { held, takeReview, takeThreads } from './threads.ts';
+import { held, layPosting, takeReview, takeThreads } from './threads.ts';
 
 const said = vi.hoisted(() => ({
   toasts: [] as { title: string; body: string; more: Parameters<typeof Notices.notify>[2] }[],
@@ -718,6 +718,17 @@ describe('a change shows as done from the press', () => {
     await back;
     expect(shownT1()).toEqual(row());
     expect(said.refused).toHaveLength(2);
+  });
+
+  test('a resolve in a thread your review is on its way with waits for it, saying so', async () => {
+    const mine = comment({ state: 'PENDING', review: 'PRR_1' });
+    mainHas(row({ comments: [mine], viewerCanResolve: false }));
+    await resolveThread(TAB, shownT1()!);
+    layPosting(VIEW, { id: 'PRR_1', stands: 'going' });
+    onTestFinished(() => layPosting(VIEW, undefined));
+    await resolveThread(TAB, shownT1()!);
+    expect(said.refused).toEqual(['Submit your review to resolve this thread', 'Submitting…']);
+    expect(said.resolves).toBe(0);
   });
 
   test('taken before main’s threads have it, it shows until they’re read again, whatever they say then', async () => {

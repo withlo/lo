@@ -16,6 +16,7 @@ import {
   readTimelineOnScreen,
   takeBack,
 } from '../../comments/window/shared.ts';
+import { onReviewTaken, readReviewsListed } from '../../review/window/shared.ts';
 import { middle, showingMiddle, type PullTab } from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
 import {
@@ -48,6 +49,7 @@ import { beforeOf } from './sent.ts';
 import {
   claim,
   newsIn,
+  reviewsListed,
   shownTimelines,
   takeRevisions,
   takeSidebar,
@@ -193,6 +195,7 @@ export default {
     main().subscribe('timeline', takeTimeline);
     // What the reader's own write changed shows at once, as it comes.
     onCommentWritten(claim);
+    onReviewTaken((view, review) => claim(view, { kind: 'reviewed', review }));
     // What the timeline on screen holds as a comment is sent from its box, or edited there, tells
     // what GitHub shows of that from what it did before.
     readTimelineOnScreen({
@@ -206,6 +209,8 @@ export default {
         return shown ? pullComment(shown, comment)?.body : undefined;
       },
     });
+    // A review the reader submits is told from those by what the timeline had before it.
+    readReviewsListed(reviewsListed);
     main().subscribe('sidebar', takeSidebar);
     revisions().subscribe('comparison', takeRevisions);
   },

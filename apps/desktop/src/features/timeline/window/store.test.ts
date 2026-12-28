@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 // A timeline's first rows wait for the posts among them to be ready to draw, so none changes its size
-// once it's drawn.
+// once it's drawn. And which reviews it has, as one is submitted.
 
 import { beforeEach, expect, test, vi } from 'vitest';
 
 import { installBridge } from '../../../window/test/bridge.ts';
 import type * as Comments from '../../comments/window/shared.ts';
-import type { TimelineView } from '../contract.ts';
-import { places, showTimeline, shownTimelines, takeTimeline } from './store.ts';
+import type { Item, TimelineView } from '../contract.ts';
+import { places, reviewsListed, showTimeline, shownTimelines, takeTimeline } from './store.ts';
 
 /** The posts asked to be made ready, and what says they are. */
 const posts = vi.hoisted(() => ({ asked: [] as string[][], ready: (): void => undefined }));
@@ -96,4 +96,38 @@ test('the posts made ready are those the timeline opens on, on both sides of whe
   places.set(id, { key: '20', offset: 300 });
   takeTimeline(view);
   expect(posts.asked).toEqual([said.slice(12, 28)]);
+});
+
+/** An approval of mona's, as review `name`. */
+function review(name: string): { cursor: string; item: Item } {
+  return {
+    cursor: name,
+    item: {
+      kind: 'review',
+      review: {
+        id: name,
+        author: { login: 'mona', type: 'User' },
+        body: '',
+        state: 'APPROVED',
+        createdAt: at,
+        submittedAt: at,
+        lastEditedAt: undefined,
+        url: `https://github.com/rozed-dev/e2e/pull/94#${name}`,
+        hidden: false,
+        commit: undefined,
+        comments: 0,
+      },
+    },
+  };
+}
+
+test('the reviews a timeline has are known once it’s all read, those it holds for the reader too', () => {
+  expect(reviewsListed(id)).toBeUndefined();
+  const all = read('Plain words.', ['Looks right.']);
+  const timeline = { ...all.timeline!, items: [review('PRR_1'), ...all.timeline!.items] };
+  // Its newest page, while the older ones are read.
+  takeTimeline({ ...all, status: 'loading', timeline });
+  expect(reviewsListed(id)).toBeUndefined();
+  takeTimeline({ ...all, timeline: { ...timeline, items: [review('PRR_0'), ...timeline.items] } });
+  expect([...reviewsListed(id)!]).toEqual(['PRR_0', 'PRR_1']);
 });

@@ -66,9 +66,10 @@ import {
 import { chooseVimKeys as chooseVim } from './vim.ts';
 import { onPull, type OnPull, type OnScreen, readOnScreenWith, settleOnPull } from './onpull.ts';
 import type { ReviewView, ThreadRow } from '../contract.ts';
-import { isReviewNamed, outbox, reviewWaits } from './outbox.ts';
+import { isGoing, outbox, reviewWaits } from './outbox.ts';
 import { readyPosts as ready } from './store.ts';
-import { held, onReview, pendingOf, threadOfReview } from './threads.ts';
+import type { Submitted } from './posting.ts';
+import { held, layPosting, onReview, pendingOf, threadOfReview } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
 
 export type { PostRef } from './bodies.ts';
@@ -84,9 +85,9 @@ export type { Reply, ReviewLine, ReviewThreads } from './reviews.ts';
 export type { OnPull, SentBefore } from './onpull.ts';
 
 /**
- * The review thread review `review`'s first comment is in, by the review's ID, in pull request's
- * tab `tab`, among the threads main has sent. None while the threads aren't read, or when none of
- * their comments came with it.
+ * The review thread review `review`'s first comment is in, by the review's ID, or the one it was
+ * counted under until GitHub gave it its own, in pull request's tab `tab`, among the threads main has
+ * sent. None while the threads aren't read, or when none of their comments came with it.
  */
 export function firstThreadOf(tab: string, review: string): string | undefined {
   return threadOfReview(held.get(tab).threads?.threads ?? [], review);
@@ -172,11 +173,17 @@ export function onPendingReview(listener: (review: ReviewView) => void): () => v
 }
 
 /**
- * Whether the pending review main sent as `view` is the one counted under `id` until GitHub named
- * it, while the comment that started it was on its way.
+ * Your pending review on view `view`, which you submitted, stands as `sent`: the comments it had at
+ * the press are posted from then on, and it's counted no more, unless nobody knows whether it went.
+ * With nothing, it didn't: its comments are pending again, as they are on GitHub.
  */
-export function isPendingNamed(view: ReviewView, id: string): boolean {
-  return isReviewNamed(view, id);
+export function submitPending(view: string, sent: Submitted | undefined): void {
+  layPosting(view, sent);
+}
+
+/** Whether `id` is what a pending review is counted under until GitHub names it. */
+export function isUnnamed(id: string): boolean {
+  return isGoing(id);
 }
 
 /**

@@ -921,6 +921,11 @@ export interface TimelineReviewProps extends TimelineRowAttributes, RowMenu, Pos
   unread?: { count: number; trying?: boolean | undefined; onRetry: () => void } | undefined;
   focused?: boolean | undefined;
   railEnds?: boolean | undefined;
+  /**
+   * For one of yours on its way to GitHub, how it stands, in its time's place until GitHub has it.
+   * Nothing else of it is drawn otherwise.
+   */
+  going?: CommentGoing | undefined;
 }
 
 /**
@@ -944,6 +949,7 @@ export function TimelineReview({
   unread,
   focused,
   menu = false,
+  going,
   ...row
 }: TimelineReviewProps) {
   const { words, glyph, tone } = VERDICTS[verdict];
@@ -968,7 +974,11 @@ export function TimelineReview({
           </span>
           {dismissed && <Tag>Dismissed</Tag>}
           <span className="ms-auto flex items-center gap-x-8">
-            <When when={when} at={at} edited={edited} />
+            {going === undefined ? (
+              <When when={when} at={at} edited={edited} />
+            ) : (
+              <CommentTime when={when} at={at} going={going} />
+            )}
             {menu && <MoreButton shy />}
           </span>
         </div>
