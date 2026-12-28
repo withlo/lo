@@ -1601,10 +1601,10 @@ export class Merging {
       return isAuto(plan.kind) ? this.#sendAuto(kept, poller) : this.#send(kept, poller);
     } catch (error) {
       this.#options.log(`${pull.toString()}: ${describe(error)}`);
-      const begun = this.#sent.get(pull.key);
-      if (begun && begun !== before) {
-        begun.turn?.give();
-        begun.chain?.run.stop();
+      const sent = this.#sent.get(pull.key);
+      if (sent && sent !== before) {
+        sent.turn?.give();
+        sent.chain?.run.stop();
         this.#sent.delete(pull.key);
         this.#record(() => this.#options.pressed.drop(plan.key));
       }
