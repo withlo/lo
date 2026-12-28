@@ -249,15 +249,20 @@ export function approveAndShip(snapshot: MergeSnapshot): ApproveAndShip {
   return { kind: 'plan', plan };
 }
 
+/** Whether `review` is `login`'s approval of `head`. */
+function isApprovalOf(review: Review, login: string, head: string): boolean {
+  return (
+    sameLogin(review.author, login) &&
+    review.state === 'APPROVED' &&
+    review.commit !== undefined &&
+    sameCommit(review.commit, head)
+  );
+}
+
 /** Whether the snapshot shows your approval of `head`: your latest review approves it. */
 export function showsYourApproval(snapshot: MergeSnapshot, head: string): boolean {
-  return latestReviews(snapshot).some(
-    (review) =>
-      sameLogin(review.author, snapshot.viewer.login) &&
-      review.state === 'APPROVED' &&
-      review.commit !== undefined &&
-      sameCommit(review.commit, head),
-  );
+  const { login } = snapshot.viewer;
+  return latestReviews(snapshot).some((review) => isApprovalOf(review, login, head));
 }
 
 /**
@@ -476,7 +481,22 @@ function githubLetsItMerge(snapshot: MergeSnapshot): boolean {
 }
 
 /**
- * The snapshot as Lo expects GitHub to report it after you approve the head on screen.
+ * The snapshot once GitHub took your approval of its head, which it may be from before of: as it is
+ * where it shows the approval, and nothing in the way that may be from before it, and else as GitHub
+ * should have it by then.
+ */
+export function onceYouApproved(snapshot: MergeSnapshot): MergeSnapshot {
+  const { head, viewer, reviews } = snapshot;
+  if (showsYourApproval(snapshot, head) && !blockers(snapshot).some(mayPredateYourApproval)) {
+    return snapshot;
+  }
+  // Shown and not counted yet, it would read as an approval that a rule doesn't take.
+  const before = reviews.filter((review) => !isApprovalOf(review, viewer.login, head));
+  return withYourApproval({ ...snapshot, reviews: before });
+}
+
+/**
+ * The snapshot as Lo expects GitHub to report it after you approve its head.
  *
  * - Your approval replaces your latest review, and GitHub drops the request for your review.
  * - It covers the code-owner requests for you and for your teams, when it counts.
@@ -494,7 +514,7 @@ function withYourApproval(snapshot: MergeSnapshot): MergeSnapshot {
   const approval: Review = {
     author: viewer.login,
     state: 'APPROVED',
-    commit: snapshot.headOnScreen,
+    commit: snapshot.head,
     counts: viewer.approvalCounts,
     onBehalfOf: viewer.approvalCounts ? viewer.teams : [],
   };

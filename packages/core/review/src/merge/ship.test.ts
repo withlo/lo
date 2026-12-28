@@ -20,6 +20,7 @@ import {
   approveAndShip,
   approves,
   countsYourApproval,
+  onceYouApproved,
   showsYourApproval,
   type Approval,
   type ApproveAndShip,
@@ -812,6 +813,30 @@ test('something else holding it up is no reason to wait for your approval to cou
 
   expect(countsYourApproval(failed, HEAD)).toBe(true);
   expect(countsYourApproval(merged, HEAD)).toBe(true);
+});
+
+test('an approval github took counts from then on, whatever it says of it yet', () => {
+  const requiredChecks = [check('build', 'running')];
+  const running = autoMerge([failing('build', 'running')]);
+  const cases: [MergeSnapshot, Ship][] = [
+    [reviewing(), SQUASH],
+    [reviewing({ requiredChecks }), running],
+    // Another approval is still missing: that's what holds it up.
+    [needingAnotherApproval(), autoMerge([approvals(1)])],
+  ];
+  for (const [before, follows] of cases) {
+    // Not shown yet, or shown and not counted.
+    for (const given of [before, approved(before, 'REVIEW_REQUIRED', 'BLOCKED')]) {
+      const { approval, follows: next } = thePlan(onceYouApproved(given));
+      expect([approval, next]).toEqual([ALREADY, follows]);
+    }
+  }
+  // Once GitHub counts it, all of it is GitHub's own.
+  const counted = [
+    approved(reviewing(), 'APPROVED', 'CLEAN'),
+    approved(reviewing({ requiredChecks }), 'APPROVED', 'BLOCKED'),
+  ];
+  for (const given of counted) expect(onceYouApproved(given)).toBe(given);
 });
 
 test('a merge state lo doesnt know never merges', () => {

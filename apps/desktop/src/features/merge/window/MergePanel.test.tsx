@@ -19,6 +19,7 @@ import { beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { notices, withdraw } from '../../../window/commands/notices.tsx';
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import type * as CommentsShared from '../../comments/window/shared.ts';
 import type * as RevisionsShared from '../../revisions/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
@@ -73,6 +74,11 @@ vi.mock('../../revisions/window/shared.ts', async (original) => ({
   ...(await original<typeof RevisionsShared>()),
   revisionLabel: (_view: unknown, head: string) => (head.startsWith('b') ? 'r5' : 'r3'),
   headOnScreen: () => on.compared ?? on.shown,
+}));
+
+vi.mock('../../comments/window/shared.ts', async (original) => ({
+  ...(await original<typeof CommentsShared>()),
+  pendingIn: (view: string, login: string) => [`PRRC_1 of ${login} in ${view}`],
 }));
 
 /** The panel as a tab has it before it's opened. */
@@ -777,8 +783,9 @@ it('approves first once asked, listing each step, and the header says how both g
   send();
   expect(working()).toBe('Approving…');
   await until(() => panel() === null);
+  const pending = ['PRRC_1 of rozed-bot in t1'];
   expect(asked('merge.confirm')).toEqual([
-    { key: KEYS.ship, method: 'SQUASH', title: '', message: '' },
+    { key: KEYS.ship, method: 'SQUASH', title: '', message: '', pending },
   ]);
 
   const job = jobOf({ kind: 'sending' }, { key: KEYS.ship, approval: 'now' });
@@ -804,8 +811,9 @@ it('holds a press to approve first made while Lo still reads where it sits, once
   expect(panel()?.textContent).toContain('Approve r3.');
   await later();
   send();
+  const pending = ['PRRC_1 of rozed-bot in t1'];
   expect(asked('merge.hold')).toMatchObject([
-    { id: TAB.id, shown: { kind: 'merge', head: HEAD, approval: APPROVAL } },
+    { id: TAB.id, shown: { kind: 'merge', head: HEAD, approval: APPROVAL }, pending },
   ]);
   const waits = jobOf({ kind: 'checking' }, { key: HELD, approval: 'waits' });
   goes(waits);

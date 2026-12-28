@@ -5,7 +5,7 @@
 // it, and again when the reader asks. Other features approve the same way, through
 // `review.submissions`, as approve and ship does before it merges.
 
-import { YourReviewsDocument } from '@lo/github';
+import { type PullRef, YourReviewsDocument } from '@lo/github';
 
 import { defineFeature } from '../../../main/features.ts';
 import { provides } from '../../../main/services.ts';
@@ -21,8 +21,8 @@ const log = (line: string) => console.error(`review: ${line}`);
 
 let submitter: Submitter | undefined;
 const stops: (() => void)[] = [];
-/** Who hears that another summary would go with an approval. */
-const summaryHeard = new Set<Parameters<Submissions['onSummary']>[0]>();
+/** Who hears that what an approval would take with it, or whether one was given, changed. */
+const changeHeard = new Set<Parameters<Submissions['onChange']>[0]>();
 
 /** What `start` made, for a handler: the window asks nothing before main has started. */
 function started(): Submitter {
@@ -35,10 +35,12 @@ export default defineFeature(contract, {
   provide: () => [
     provides(submissions, {
       summary: (id) => submitter?.summaryOf(id) ?? 'none',
-      onSummary(heard) {
-        summaryHeard.add(heard);
-        return () => summaryHeard.delete(heard);
+      onChange(heard) {
+        changeHeard.add(heard);
+        return () => changeHeard.delete(heard);
       },
+      given: (login, pull, read) => submitter?.given(login, pull, read) ?? false,
+      unsure: (login, pull) => submitter?.unsure(login, pull) ?? false,
       approve: (...asking) => started().approve(...asking),
       settled: (login, pull) => started().settled(login, pull),
       look: (login, pull) => submitter?.look(login, pull) ?? false,
@@ -61,6 +63,9 @@ export default defineFeature(contract, {
   },
   start({ use, publish, database }) {
     const service = use(tabs);
+    const changed = (pull: PullRef, login: string) => {
+      for (const heard of changeHeard) heard(pull, login);
+    };
     const made = new Submitter({
       view: (id) => service.pull(id),
       written: (id, login) => service.written(id, login),
@@ -99,9 +104,8 @@ export default defineFeature(contract, {
         };
       },
       publish: (submission) => publish('submitted', submission),
-      summaryChanged(pull, login) {
-        for (const heard of summaryHeard) heard(pull, login);
-      },
+      summaryChanged: changed,
+      approvalChanged: changed,
       log,
     });
     submitter = made;

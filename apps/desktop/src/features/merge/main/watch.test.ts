@@ -436,6 +436,8 @@ async function realWatch() {
     undo: (login, repo) => sends.begin(login, repo, { offScreen: true }),
     approvals: {
       summary: () => 'none',
+      given: () => false,
+      unsure: () => false,
       approve: () => Promise.reject(new Error('not here')),
       settled: () => Promise.reject(new Error('not here')),
       look: () => false,

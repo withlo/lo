@@ -3,7 +3,7 @@
 // the pull request, comments included, and an answer that's lost is settled by reading your
 // reviews, never by sending it again.
 
-import type { PullRef } from '@lo/github';
+import type { Cached, MergeFacts, PullRef } from '@lo/github';
 
 import { defineService } from '../../main/services.ts';
 import type { ShownComments } from './contract.ts';
@@ -34,8 +34,18 @@ export type SummaryKept = 'none' | 'text' | 'uploading';
 export interface Submissions {
   /** What would go with an approval from view `id` as its summary. */
   summary(id: string): SummaryKept;
-  /** Calls `heard` as that changes for `login` on `pull`, until the returned function is called. */
-  onSummary(heard: (pull: PullRef, login: string) => void): () => void;
+  /**
+   * Calls `heard` as that, what's {@link Submissions.given} or whether one is {@link Submissions.unsure}
+   * changes for `login` on `pull`, until the returned function is called.
+   */
+  onChange(heard: (pull: PullRef, login: string) => void): () => void;
+  /**
+   * Whether GitHub took an approval of `pull`'s head from `login` that `read`, what its merge needs as
+   * Lo last read it, may be from before of: it doesn't show it, nor any review of yours since.
+   */
+  given(login: string, pull: PullRef, read: Cached<MergeFacts>): boolean;
+  /** Whether Lo can't tell yet whether GitHub took the last review `login` sent to `pull`. */
+  unsure(login: string, pull: PullRef): boolean;
   /**
    * Approves `head`, the revision on screen in view `id` as it's pressed, as the view's account: your
    * pending review, submitted as the approval, when it's recorded on `head`, else an approval with
@@ -44,7 +54,7 @@ export interface Submissions {
    * your pending review holds only comments the reader was `shown`, or wrote here since. Resolves once
    * Lo knows how it went: when GitHub's answer is lost, once a read of your reviews says, or that Lo
    * can't tell. `going` is called right before it goes, and it's refused, with nothing sent, where
-   * that throws: with its message as why.
+   * that throws: with its message as why. A head the account just approved isn't approved again.
    */
   approve(id: string, head: string, shown: ShownComments, going?: () => void): Promise<Approved>;
   /** How the review `login` sent to `pull`, whose answer was lost, settles as an approval, once it does. */

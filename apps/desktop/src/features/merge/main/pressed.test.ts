@@ -27,7 +27,13 @@ const PLAN: SentPlan = {
 it('keeps one merge a pull request, the last confirmed, from its press on', () => {
   const store = new PressedStore(database());
   store.keep(PLAN);
-  const none = { unsent: false, uuid: undefined, refusal: undefined, together: undefined };
+  const none = {
+    approved: false,
+    unsent: false,
+    uuid: undefined,
+    refusal: undefined,
+    together: undefined,
+  };
   expect(store.list()).toEqual([{ ...none, plan: PLAN }]);
   const together: Progress = {
     kind: 'stack',
@@ -54,6 +60,19 @@ it('keeps one merge a pull request, the last confirmed, from its press on', () =
   expect(store.list()).toEqual([{ ...none, plan: next }]);
   store.unsent(next.key);
   expect(store.list()).toEqual([{ ...none, plan: next, unsent: true }]);
+});
+
+it('keeps that the approval that goes first was taken, before the rest goes and after', () => {
+  const store = new PressedStore(database());
+  // Nothing's kept of one forgotten meanwhile, as with its account.
+  store.approved(PLAN);
+  expect(store.list()).toEqual([]);
+  store.keep(PLAN);
+  store.unsent(PLAN.key);
+  store.approved(PLAN);
+  expect(store.list()).toMatchObject([{ plan: PLAN, approved: true, unsent: true }]);
+  store.keep(PLAN, true);
+  expect(store.list()).toMatchObject([{ plan: PLAN, approved: true, unsent: false }]);
 });
 
 it('keeps why one didn’t go', () => {

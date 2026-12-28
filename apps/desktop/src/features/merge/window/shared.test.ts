@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { MergeState } from '../contract.ts';
 import { autoMergeAsked, saysApproval } from './shared.ts';
 import { merging, pullKey } from './store.ts';
-import { HEAD, jobOf, waitingOf } from './test/states.ts';
+import { HEAD, jobOf, KEYS, waitingOf } from './test/states.ts';
 
 /** A pull request into a branch with a merge queue, waiting on its checks, with `change`. */
 function state(change: Partial<MergeState> = {}): MergeState {
@@ -50,11 +50,22 @@ function sent(change: Parameters<typeof jobOf>[1]): void {
   merging.setState({ jobs: new Map([[pullKey('rozed-dev', 'e2e', 138), job]]) });
 }
 
-it('leaves how an approval went to the merge status only where a merge follows it', () => {
+it('leaves how an approval goes to the merge status only where a merge follows it, until that’s known', () => {
   expect(says()).toBe(false);
   sent({});
   expect(says(HEAD)).toBe(false);
-  sent({ approval: 'now' });
-  expect([says(), says(HEAD), says('b'.repeat(40))]).toEqual([true, true, false]);
+  for (const approval of ['now', 'unknown'] as const) {
+    sent({ approval });
+    expect([says(), says(HEAD), says('b'.repeat(40))]).toEqual([true, true, false]);
+  }
+  // Dismissed, the merge status says no more of it.
+  merging.setState({ seen: new Set([KEYS.merge]) });
+  expect(says(HEAD)).toBe(false);
+  merging.setState({ seen: new Set() });
+  // Over, a later review of that revision is another one.
+  for (const approval of ['waits', 'done', 'failed'] as const) {
+    sent({ approval });
+    expect([says(), says(HEAD)]).toEqual([false, false]);
+  }
   merging.setState({ jobs: new Map() });
 });

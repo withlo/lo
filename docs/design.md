@@ -1430,11 +1430,21 @@ plain one.
   whatever comes of the rest: "Couldn't merge", with "Approved." before why. A press made while Lo
   is still reading where the PR sits is held as a merge's is, once the panel has listed what it
   approves. If it never goes, nothing was approved: "Not approved", with why.
+- **How long the rest has.** It goes no later than 30 seconds after the press, by the clock, held or
+  not, so nothing merges as a computer that slept wakes, or long after you went on. Past that the
+  header says "Not merged", with "Approved. It took too long.", and the merge waits for a press of
+  its own.
+- **Never twice.** From the moment GitHub has taken your approval, Lo counts it, though what it
+  reads may not show it for a while: the panel offers what's left, a merge or auto-merge. Nothing
+  approves that revision again, until GitHub shows your approval as dismissed. Only the review
+  dialog does, with a summary or comments to go with it.
 - **An approval Lo can't tell of.** Its answer lost, Lo reads your reviews, and sends nothing more
   until it knows. Where it can't tell after a minute, the header says "Approval not confirmed", and
-  "Check again" only looks. If it finds your approval, the merge still waits for a press of its own.
+  "Check again" only looks, and nothing in the panel approves. If it finds your approval, the merge
+  still waits for a press of its own.
 - **Quitting.** Lo waits for it as for a merge. An approval that didn't go is said in the header
-  when Lo next starts, as any review is, and so is a merge that didn't.
+  when Lo next starts, as any review is, and so is a merge that didn't, with "Approved." before why
+  if that went.
 - **The watch.** GitHub keeps auto-merge on after a push, and unless the base branch wants a new
   approval, the push merges with your approval. So Lo watches auto-merge it turned on with your
   approval. The watch survives a restart, and reads the PR every 2 minutes, or 5 while Lo isn't in

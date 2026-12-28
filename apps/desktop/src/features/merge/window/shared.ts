@@ -119,11 +119,15 @@ function verdictIn(now: MergeView | undefined): VerdictRead | undefined {
 
 /**
  * Whether the merge status says how your approval of `head` on pull request `number` of `repo`,
- * owner/repo, went: one that a merge follows, which it says with what came of that, so nothing else
- * says it again. Any approval of the last merge write, without a `head`.
+ * owner/repo, goes: one a merge follows, until it's known to have gone, or not, and unless the reader
+ * dismissed that it isn't. It says it with what comes of the merge, so nothing else says it again. Any
+ * approval of the last merge write, without a `head`.
  */
 export function saysApproval(repo: string, number: number, head: string | undefined): boolean {
   const [owner = '', name = ''] = repo.split('/');
-  const job = merging.getState().jobs.get(pullKey(owner, name, number));
-  return job?.approval !== undefined && (head === undefined || job.head === head);
+  const { jobs, seen } = merging.getState();
+  const job = jobs.get(pullKey(owner, name, number));
+  if (!job || seen.has(job.key)) return false;
+  if (job.approval !== 'now' && job.approval !== 'unknown') return false;
+  return head === undefined || job.head === head;
 }

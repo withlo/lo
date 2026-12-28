@@ -141,6 +141,8 @@ function reads(
     view?: PullTabInfo | undefined;
     onScreen?: string | undefined;
     holds?: (tip: string, head: string) => boolean | undefined;
+    /** Whether GitHub took an approval of the head that a read may be from before of: no. */
+    given?: MergeReadsOptions<MergePoller>['given'];
     /** Where each pull request sits: not known yet by default. */
     known?: Placing['known'];
     /** What the merge panel offers: nothing by default. */
@@ -162,6 +164,7 @@ function reads(
       asked.push(`${tip}:${head}`);
       return Promise.resolve(options.holds?.(tip, head));
     },
+    given: options.given ?? (() => false),
     placing: { known: options.known ?? UNPLACED.known },
     offers: options.offers ?? (() => NO_OFFERS),
     publish: (status) => sent.push(status),
@@ -229,6 +232,49 @@ test('a first read that fails says why, and a later failure keeps what was read'
   await settled();
   kept.fake.fail();
   expect(kept.followed.current('t1').kind).toBe('known');
+});
+
+test('an approval GitHub took counts as soon as Lo is told, without a read', async () => {
+  const rule = {
+    requiredApprovals: 1,
+    codeOwnerReview: false,
+    conversationResolution: false,
+    dismissStaleReviews: false,
+    lastPushApproval: false,
+    allowedMethods: undefined,
+    requiredReviewers: false,
+    extraApprovalForCopilot: false,
+  };
+  const owed = factsOf(
+    {
+      author: 'mira-chen',
+      viewerDidAuthor: false,
+      mergeState: 'BLOCKED',
+      reviewDecision: 'REVIEW_REQUIRED',
+    },
+    { rules: { ...noBranchRules('main'), rules: [{ kind: 'pullRequest', rule }] } },
+  );
+  const taken: string[] = [];
+  const poller = fakePoller(owed);
+  const { followed, fake } = reads({
+    poller,
+    given: (login, pull, { value }) => value === owed && taken.includes(`${login} ${pull.key}`),
+  });
+  followed.follow('t1');
+  await settled();
+  const now = () => {
+    const view = followed.current('t1');
+    return view.kind === 'known' ? view.state : undefined;
+  };
+  expect(now()).toMatchObject({ verdict: 'waiting', yours: null });
+  taken.push(`rozed-bot ${PULL.key}`);
+  followed.placed(PULL, 'rozed-bot');
+  expect(now()).toMatchObject({
+    verdict: 'ready',
+    yours: { event: 'APPROVE', on: HEAD },
+    approvedBy: ['rozed-bot'],
+  });
+  expect(fake.asked).toHaveLength(1);
 });
 
 /** #138 blocked, into a base whose rules want the head up to date with it. */

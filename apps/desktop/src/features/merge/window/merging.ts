@@ -16,6 +16,7 @@ import {
   withdraw,
 } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
+import { pendingIn } from '../../comments/window/shared.ts';
 import {
   headOnScreen,
   revisionLabel,
@@ -165,14 +166,16 @@ function went(job: JobView | undefined): boolean {
 /** Asks main to send `press`, made in view `id`, or to hold it while Lo still reads what it takes. */
 function ask(id: string, { asked, key, shown, typed }: Press): Promise<Confirmed> {
   const { title, message } = panels.get(id);
+  // What goes with the approval, as it was on screen.
+  const pending = shown.approval && pendingIn(id, shown.login);
   if (key !== undefined) {
     const { method } = shown;
-    return main().confirm({ key, method, title, message, ...(typed !== undefined && { typed }) });
+    return main().confirm({ key, method, title, message, typed, pending });
   }
   const { kind } = shown;
   // Never offered without its rules, which its number is typed under.
   if (kind === 'override') throw new Error(`Nothing to confirm for ${asked}.`);
-  return main().hold({ id, shown: { ...shown, kind }, title, message });
+  return main().hold({ id, shown: { ...shown, kind }, title, message, pending });
 }
 
 /**

@@ -54,7 +54,7 @@ import {
 import { chooseVimKeys as chooseVim } from './vim.ts';
 import { onPull, readBeforeWith, settleOnPull, type OnPull, type SentBefore } from './onpull.ts';
 import type { ThreadRow } from '../contract.ts';
-import { held, threadOfReview } from './threads.ts';
+import { held, pendingOf, threadOfReview } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
 
 export type { PostRef } from './bodies.ts';
@@ -88,6 +88,14 @@ export function threadsOf(view: string): readonly ThreadRow[] {
 }
 
 const NO_THREADS: readonly ThreadRow[] = [];
+
+/**
+ * The node IDs of `login`'s pending comments in view `view`'s threads, as Lo last read them: what goes
+ * with a review submitted from what's on screen.
+ */
+export function pendingIn(view: string, login: string): string[] {
+  return pendingOf(threadsOf(view), login);
+}
 
 /**
  * What handing main a comment just sent from view `view` waits for, or nothing, as it mostly is: a

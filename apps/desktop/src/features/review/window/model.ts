@@ -11,6 +11,7 @@ import type { PendingReviewRow, ThreadRow } from '../../comments/contract.ts';
 import type { VerdictRead } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import {
+  APPROVED,
   holdsNow,
   IN_A_LAYER,
   QUIT,
@@ -312,6 +313,8 @@ export function reasonOf(
       return 'Write a summary or a comment first';
     case 'ownPullRequest':
       return OWN;
+    case 'approved':
+      return APPROVED;
     case 'paused':
       return refusal.until > now ? pausedReason(refusal.until) : undefined;
     case 'signIn':

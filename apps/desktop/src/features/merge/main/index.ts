@@ -110,9 +110,10 @@ export default defineFeature(contract, {
     forgetLeft({ id }) {
       queues?.forgetLeft(id);
     },
-    confirm: ({ key, method, title, message, typed }) =>
-      merges().confirm(key, { method, title, message }, typed),
-    hold: ({ id, shown, title, message }) => merges().hold(id, shown, { title, message }),
+    confirm: ({ key, method, title, message, typed, pending }) =>
+      merges().confirm(key, { method, title, message }, { typed, pending }),
+    hold: ({ id, shown, title, message, pending }) =>
+      merges().hold(id, shown, { title, message }, pending),
     letGo({ key }) {
       merging?.letGo(key);
     },
@@ -162,6 +163,7 @@ export default defineFeature(contract, {
       return { login: view.acting.login, owner, repo, number: view.number };
     });
     texts = commits;
+    const reviewing = use(submissions);
     const followed = new MergeReads({
       poller: (login) => use(github).poller(login),
       view: (id) => service.pull(id),
@@ -172,6 +174,7 @@ export default defineFeature(contract, {
         const clone = service.clone(id);
         return clone === undefined ? undefined : holdsIn(await clone, tip, head);
       },
+      given: (login, pull, read) => reviewing.given(login, pull, read),
       placing: places,
       offers: (view, poller, facts, place) =>
         merging?.offers(view, poller, facts, place) ?? NO_OFFERS,
@@ -186,7 +189,6 @@ export default defineFeature(contract, {
     const following = new MergeJobs();
     jobs = following;
     const pressed = new PressedStore(database);
-    const reviewing = use(submissions);
     const made = new Merging({
       poller: (login) => use(github).poller(login),
       view: (id) => service.pull(id),
@@ -235,8 +237,9 @@ export default defineFeature(contract, {
         pressed.forget(event.login);
         commits.forget(event.login);
       }),
-      // What approving takes with it, which the panel names, as it's typed.
-      reviewing.onSummary((pull, login) => followed.placed(pull, login)),
+      // What approving takes with it, which the panel names, as it's typed, and that it's approved, as
+      // soon as GitHub took it.
+      reviewing.onChange((pull, login) => followed.placed(pull, login)),
       // A conversion to a GitHub stack doesn't change the base branches of what Lo is merging.
       stacks.holdConversions((repo, prs) => turns.busy(repo, prs)),
       service.onPull((id) => {

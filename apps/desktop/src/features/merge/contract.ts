@@ -699,6 +699,9 @@ export const refusal = z.strictObject({
 });
 export type Refusal = z.output<typeof refusal>;
 
+/** The node IDs of your pending comments on screen, as an approval that goes first takes them with it. */
+const pendingIds = z.array(z.string().min(1).max(256)).max(10_000).optional();
+
 /** What the reader's press came to: sent, or held, or something changed, or refused. */
 export const confirmed = z.discriminatedUnion('kind', [
   /** It went to GitHub, and `jobs` says how it goes. */
@@ -915,7 +918,8 @@ export const contract = defineContract('merge', {
      * It goes only if all the offer names still holds, from what Lo has read, and waits for no
      * read; else nothing is sent. While Lo is reading some of it again, with nothing known to have
      * changed, it's held, as `hold` does, under a key of its own. A merge past the rules goes only
-     * with `typed`, the pull request's number as the reader typed it, and is never held.
+     * with `typed`, the pull request's number as the reader typed it, and is never held. An approval
+     * that goes first takes the `pending` comments on screen with it.
      */
     confirm: {
       input: z.strictObject({
@@ -924,6 +928,7 @@ export const contract = defineContract('merge', {
         title: z.string().max(1024),
         message: z.string().max(65_536),
         typed: z.string().max(64).optional(),
+        pending: pendingIds,
       }),
       reply: reply<Confirmed>(),
     },
@@ -939,6 +944,7 @@ export const contract = defineContract('merge', {
         shown,
         title: z.string().max(1024),
         message: z.string().max(65_536),
+        pending: pendingIds,
       }),
       reply: reply<Extract<Confirmed, { kind: 'held' | 'refused' }>>(),
     },
