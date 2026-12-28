@@ -1,6 +1,7 @@
 // The overview commit each pull request's ref last held, in the database, as main read it: its
 // byline and listing, so a pull request's overview shows at once when its tab opens, offline too,
-// from these and the files kept by their IDs. Each is kept with whether its pull request was
+// from these and the files kept by their IDs; or that it held none, so the tab opens at once on
+// what it opens on without one. Each is kept with whether its pull request was
 // closed or merged, and the IDs of the files it holds that Lo reads, so the files of a closed pull
 // request's overview are never forgotten to make room: once GitHub has none, it's what shows. A
 // stack's overview is kept the same way, by its stack's id, in a table of its own, and is never
@@ -42,17 +43,18 @@ export class SavedRefs {
   }
 
   /**
-   * The commit `pull`'s overview ref held when Lo last read it, if it held one. One that no longer
-   * reads as the window takes it, as from another build of Lo, is forgotten.
+   * The commit `pull`'s overview ref held when Lo last read it, `null` if it held none, or nothing
+   * if Lo hasn't read it. One that no longer reads as the window takes it, as from another build of
+   * Lo, is forgotten.
    */
-  get(pull: PullKey): OverviewCommit | undefined {
+  get(pull: PullKey): OverviewCommit | null | undefined {
     const row = this.#database
       .prepare(`SELECT overview FROM ${this.#table} WHERE repository = ? AND number = ?`)
       .get(pull.repository, pull.number);
     if (row === undefined) return undefined;
-    let parsed: OverviewCommit | undefined;
+    let parsed: OverviewCommit | null | undefined;
     try {
-      parsed = overviewCommit.parse(JSON.parse(String(row.overview)));
+      parsed = overviewCommit.nullable().parse(JSON.parse(String(row.overview)));
     } catch {
       parsed = undefined;
     }
@@ -66,10 +68,11 @@ export class SavedRefs {
   }
 
   /**
-   * Keeps `commit` as what `pull`'s overview ref holds, with the files it holds that Lo reads, and
-   * whether the pull request is `closed` or merged, as far as that's known: otherwise as it was.
+   * Keeps `commit` as what `pull`'s overview ref holds, `null` for none, with the files it holds
+   * that Lo reads, and whether the pull request is `closed` or merged, as far as that's known:
+   * otherwise as it was.
    */
-  set(pull: PullKey, commit: OverviewCommit, closed?: boolean): void {
+  set(pull: PullKey, commit: OverviewCommit | null, closed?: boolean): void {
     // A stack is never closed.
     const flag = closed === undefined || this.#table !== 'overview_refs' ? null : closed ? 1 : 0;
     this.#database.transaction(() => {
@@ -133,8 +136,8 @@ export class SavedRefs {
     });
   }
 
-  /** Keeps the IDs of the files `commit`, `pull`'s kept overview, holds that Lo reads. */
-  #hold(pull: PullKey, commit: OverviewCommit): void {
+  /** Keeps the IDs of the files `commit`, `pull`'s kept overview, holds that Lo reads, if any. */
+  #hold(pull: PullKey, commit: OverviewCommit | null): void {
     // A stack's are never held.
     if (this.#table !== 'overview_refs') return;
     this.#database
@@ -143,7 +146,7 @@ export class SavedRefs {
     const insert = this.#database.prepare(
       'INSERT OR IGNORE INTO overview_ref_files (repository, number, id) VALUES (?, ?, ?)',
     );
-    for (const entry of commit.entries) {
+    for (const entry of commit?.entries ?? []) {
       if (entry.kind === 'file' && isReadable(entry.path)) {
         insert.run(pull.repository, pull.number, entry.id);
       }

@@ -748,7 +748,8 @@ function mayPass(error: GithubError): boolean {
 
 /**
  * What decides whether `pull` can merge, read as the account whose login is `login`, with its base
- * branch's rules. `known`, read before, gives the rules' ETag, so unchanged rules are free.
+ * branch's rules. `known`, read before, gives the rules' ETag, so unchanged rules are free. With
+ * `branch`, the base branch as Lo has it, the rules are asked for with the rest, not after it.
  *
  * - A field GitHub leaves out with an error is noted in {@link MergeFacts.leftOut}, and the read
  *   isn't complete.
@@ -762,8 +763,13 @@ export async function readMergeFacts(
   pull: PullRef,
   login: string,
   known?: MergeFacts,
+  branch?: string,
 ): Promise<MergeFacts> {
   const { owner, name } = pull.repo;
+  const early =
+    branch === undefined ? undefined : branchRules(client, pull.repo, branch, known?.rules);
+  // It's heard below, once the base branch is known to be that one still.
+  early?.catch(() => undefined);
   const { data, errors } = await client.graphqlWithErrors(
     MergeSnapshotDocument,
     { owner, name, number: pull.number, login },
@@ -774,13 +780,15 @@ export async function readMergeFacts(
   const { facts, next } = fromData(repository, pullRequest, login);
   noteErrors(facts, errors);
   if (next !== undefined) await readOtherChecks(client, pull, facts, next);
-  const branch = rulesBase(facts);
+  const base = rulesBase(facts);
   try {
-    facts.rules = await branchRules(client, pull.repo, branch, known?.rules);
+    facts.rules = await (early !== undefined && base === branch
+      ? early
+      : branchRules(client, pull.repo, base, known?.rules));
   } catch (error) {
     if (!(error instanceof GithubError) || error.stopsTheRead()) throw error;
     if (mayPass(error)) add(facts.leftOut, 'rules');
-    facts.rules = { ...noBranchRules(branch), unavailable: error.message };
+    facts.rules = { ...noBranchRules(base), unavailable: error.message };
   }
   return facts;
 }

@@ -8,8 +8,8 @@ import type { PendingReviewRead } from '../pending.ts';
 import { PUSH_HISTORY_WATCHED, pushHistoryIsComplete, type PushHistory } from '../push-history.ts';
 import type { PullRequestSidebar } from '../sidebar.ts';
 import { STACK_LAYERS_WATCHED, stackLayersComplete, type StackLayerList } from '../stack-layers.ts';
-import type { ReviewThreadList } from '../threads.ts';
-import type { PullRequestTimeline } from '../timeline.ts';
+import { threadsAround, type ReviewThreadList } from '../threads.ts';
+import { timelineAround, type PullRequestTimeline } from '../timeline.ts';
 
 /**
  * Something about a pull request that the poller reads, keeps under `name`, and reads again while
@@ -32,12 +32,21 @@ export interface ReadKind<T> {
    */
   readonly complete?: ((value: T) => boolean) | undefined;
   /**
-   * Whether `value`, as GitHub gave it at `fetchedAt`, in milliseconds since the Unix epoch, is one
+   * Whether `value`, as GitHub had it at `fetchedAt`, in milliseconds since the Unix epoch, is one
    * that rarely changes any more, so the 5-minute refresh leaves it: only a field it watches, or
    * asking for it again, has it read again. No value is without it.
    */
   readonly settled?: ((value: T, fetchedAt: number) => boolean) | undefined;
+  /**
+   * What a run sent before a write ended read, `value`, with what the write changed as `known` has
+   * it, since the run may have read that as it was before: the nodes whose IDs are `written`.
+   * Without it, nothing of such a run is kept.
+   */
+  readonly around?: ((value: T, known: T, written: ReadonlySet<string>) => T) | undefined;
 }
+
+/** A kind of read, whatever it reads: what names it. */
+export type AnyReadKind = Omit<ReadKind<never>, 'around'>;
 
 /**
  * The values of the fields `watched` names in `check`. A field the check doesn't have reads apart
@@ -149,6 +158,7 @@ export const REVIEW_THREADS: ReadKind<ReviewThreadList> = {
   name: 'ReviewThreads',
   watched: ['/headRefOid', '/reviewThreads', '/viewerPendingReview'],
   complete: (threads) => threads.missing === 0,
+  around: threadsAround,
 };
 
 /**
@@ -175,6 +185,7 @@ export const PENDING_REVIEW: ReadKind<PendingReviewRead> = {
 export const TIMELINE: ReadKind<PullRequestTimeline> = {
   name: 'Timeline',
   watched: ['/timelineEvents', '/statusCheckRollup', '/lastEditedAt', '/updatedAt'],
+  around: timelineAround,
 };
 
 /**

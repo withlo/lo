@@ -10,7 +10,7 @@
 // merge main planned in its place. How a merge confirmed before Lo last quit ended is said as Lo
 // starts: a toast says one that's done, and one that needs the reader where its tab isn't on screen.
 
-import { announce, notify, withdraw } from '../../../window/commands/notices.tsx';
+import { announce, notify, refuse, withdraw } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
 import { contract as revisionsContract } from '../../revisions/contract.ts';
 import { contract as tabContract } from '../../tab/contract.ts';
@@ -638,6 +638,29 @@ export function askAgain(key: string): Promise<void> {
       pending.stop();
       markChecking(key, false);
     });
+}
+
+/**
+ * "Move #4822": moves the layers `job` left where they were onto its base branch, as the account view
+ * `id` acts as, which must be the one that merged it. How it goes shows as the merge's does; why it
+ * can't is said at once.
+ */
+export function moveLayers(id: string, job: JobView): void {
+  const acting = pullOf(id)?.acting;
+  if (acting?.kind !== 'account') {
+    refuse('Sign in to merge');
+    return;
+  }
+  // How this ends is said too.
+  toasted.delete(job.key);
+  main()
+    .moveLayers({ key: job.key, as: acting.login })
+    .then((answer) => {
+      if (answer.kind !== 'refused') return;
+      const why = withoutBidi(refusalText(answer.refusal));
+      refuse(why === '' ? `Couldn’t move the layers above #${job.number}` : why);
+    })
+    .catch((error: unknown) => console.error('Lo couldn’t move the layers:', error));
 }
 
 /** How long "Check again" waits to hear how the last merge ended before its button is its own. */

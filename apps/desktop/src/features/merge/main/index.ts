@@ -11,10 +11,10 @@
 // merges through the same jobs; and the watch over auto-merge it turned on after your approval
 // (`./watch.ts`), kept in `merge_shipped` for a Lo started again. A merge whose end the window hasn't
 // heard is kept too, in `merge_pressed` (`./pressed.ts`): quitting waits a while for it, and a Lo
-// started again says how it ended.
+// started again says how it ended, and what it left.
 
 import { MergeJobs, PullRef, squashText, type Poller } from '@lo/github';
-import { app } from 'electron';
+import { app, BrowserWindow } from 'electron';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { openPage } from '../../../main/browser.ts';
@@ -123,6 +123,7 @@ export default defineFeature(contract, {
     },
     sent: () => merging?.list() ?? [],
     askAgain: ({ key }) => merges().askAgain(key),
+    moveLayers: ({ key, as }) => merges().moveLayers(key, as),
     dismiss({ key }) {
       merging?.dismiss(key);
     },
@@ -197,6 +198,7 @@ export default defineFeature(contract, {
       jobs: following,
       pressed,
       publish: (job) => publish('jobs', job),
+      listening: () => BrowserWindow.getAllWindows().length > 0,
       log,
     });
     merging = made;
@@ -261,10 +263,11 @@ export default defineFeature(contract, {
       if (tab.kind === 'pull') followed.follow(tab.id);
     }
   },
-  async stop() {
+  async stop({ use }) {
     shipping?.stop();
     shipping = undefined;
-    // What was confirmed goes, before anything it needs stops.
+    // What was confirmed goes, before anything it needs stops, and no poll holds it up.
+    use(github).finishing();
     await merging?.finish(quitLeft());
     for (const stop of stops.splice(0)) stop();
     watch?.stop();

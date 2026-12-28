@@ -13,6 +13,8 @@ import {
   etag,
   forPull,
   lastModified,
+  hold,
+  living,
   log,
   NOON,
   object,
@@ -27,8 +29,11 @@ import {
   wall,
   withBody,
   type Logged,
+  type PullThere,
 } from './support/polling.ts';
-import { readPullSummary, type PullSummary } from '../src/pulls.ts';
+import { MERGE_FACTS } from '../src/poll/reads.ts';
+import { took } from '../src/poll/took.ts';
+import { pullMerged, readPullSummary, type PullSummary } from '../src/pulls.ts';
 import { unresolvedThreads } from '../src/queries.ts';
 
 beforeEach(useFakeClock);
@@ -54,13 +59,13 @@ test('the first poll fetches everything and later ones only ask', async () => {
       [0, 'TrunkRules'],
     ),
   );
-  expect(t.events()).toEqual([
-    'summary #1: feat: stack layer A',
+  expect(t.events().toSorted()).toEqual([
     'check #1',
     'details #1: feat: stack layer A',
-    'summary #2: feat: stack layer B',
-    'rulesets of rozed-dev/playground',
     'open PRs of rozed-dev/playground: 2',
+    'rulesets of rozed-dev/playground',
+    'summary #1: feat: stack layer A',
+    'summary #2: feat: stack layer B',
   ]);
 
   // The open PR every 20 s: a free conditional GET and the 1-point check. Everything else every
@@ -71,7 +76,7 @@ test('the first poll fetches everything and later ones only ask', async () => {
     expected.push([secs, 'GET /pulls/1 (since)'], [secs, 'PullRequestCheck']);
   }
   expected.push([120, 'GET /pulls/2 (since)'], [120, 'GET /pulls?state=open&per_page=100 (etag)']);
-  expect(t.requests()).toEqual(expected);
+  expect(t.requests()).toEqual(log(...expected));
   expect(t.events()).toEqual([]);
 
   // The open PR is asked about changes since GitHub last updated it.
@@ -411,21 +416,18 @@ test('opening a pr while its watched poll is in flight polls it at once', async 
   void t.poller.setOpen(pr(2));
   await t.run();
   await t.runUntil(openedAt + 5);
-  // As soon as the watched GET is back: the open PR's poll, with its details.
+  // The open PR's poll asks for its check now, and its GET is the watched one under way; then its
+  // details.
   expect(t.requests().filter(([, what]) => !what.includes('/pulls?'))).toEqual(
-    log(
-      [openedAt + 1, 'GET /pulls/2 (since)'],
-      [openedAt + 2, 'PullRequestCheck'],
-      [openedAt + 3, 'PullRequest'],
-    ),
+    log([openedAt, 'PullRequestCheck'], [openedAt + 1, 'PullRequest']),
   );
   expect(t.events()).toEqual(['check #2', 'details #2: layer B']);
 });
 
 /**
  * A tab opening a pull request reads it itself, for what its local copy is fetched by: its first
- * poll waits for that read, with nothing going before it, and takes the summary from it, so the
- * pull request is read once. The next poll asks again as ever.
+ * poll takes the summary from that read, so the pull request is read once, and asks for its check
+ * meanwhile. The next poll asks again as ever.
  */
 test('the summary a tab read as it opened a pr is its first polls', async () => {
   const t = await Polling.start('opened_read', recorded(), { delay: 1000 });
@@ -439,12 +441,11 @@ test('the summary a tab read as it opened a pr is its first polls', async () => 
   void t.poller.setOpen(pr(1), reading.promise);
   await t.run();
   await t.runUntil(4);
-  // Nothing goes before it, the repository's poll included.
-  expect(t.requests()).toEqual([]);
+  expect(asked()).toEqual(['PullRequestCheck']);
   reading.resolve(readPullSummary(at(recorded(), 0).response.body));
   await t.run();
   await t.runUntil(8);
-  expect(asked()).toEqual(['PullRequestCheck', 'PullRequest']);
+  expect(asked()).toEqual(['PullRequest']);
   expect(t.events().filter((event) => event.endsWith('#1') || event.includes('#1:'))).toEqual([
     'summary #1: feat: stack layer A',
     'check #1',
@@ -467,11 +468,11 @@ test('a tabs read of a pr opened that failed leaves the first poll to read it', 
   void t.poller.setOpen(pr(1), reading.promise);
   await t.run();
   await t.runUntil(2);
-  expect(t.requests()).toEqual([]);
+  expect(asked()).toEqual(['PullRequestCheck']);
   reading.resolve(undefined);
   await t.run();
   await t.runUntil(8);
-  expect(asked()).toEqual(['GET /pulls/1', 'PullRequestCheck', 'PullRequest']);
+  expect(asked()).toEqual(['GET /pulls/1', 'PullRequest']);
 });
 
 /**
@@ -498,12 +499,12 @@ test('the summary a tab read stands in for a polls GET only for a few seconds', 
 
 /** One poll of everything at `secs`: the open PR, the other PR and the repository. */
 function everything(secs: number): Logged[] {
-  return [
+  return log(
     [secs, 'GET /pulls/1 (since)'],
     [secs, 'PullRequestCheck'],
     [secs, 'GET /pulls/2 (since)'],
     [secs, 'GET /pulls?state=open&per_page=100 (etag)'],
-  ];
+  );
 }
 
 test('in the background everything polls every five minutes', async () => {
@@ -576,11 +577,9 @@ test('the open pr polls most often in front and less often behind another window
   t.poller.setPresence('shown');
   await t.run();
   await t.runUntil(220);
-  expect(t.requests()).toEqual([
-    ...openPolls(200),
-    [200, 'GET /pulls?state=open&per_page=100 (etag)'],
-    ...openPolls(220),
-  ]);
+  expect(t.requests()).toEqual(
+    log(...openPolls(200, 220), [200, 'GET /pulls?state=open&per_page=100 (etag)']),
+  );
 });
 
 test('reopening shows the cache at once and its first poll is free', async () => {
@@ -776,10 +775,209 @@ test("a repository's open pull requests are stamped when their read starts", asy
   void t.poller.watch(pr(2));
   void t.poller.setOpen(pr(1));
   await t.runUntil(10);
-  expect(t.requests().slice(-3)).toEqual(
-    log([0, 'GET /pulls?state=open&per_page=100'], [0, 'OpenPullRequests'], [2, 'TrunkRules']),
+  expect(t.requests()).toEqual(
+    expect.arrayContaining(
+      log([0, 'GET /pulls?state=open&per_page=100'], [0, 'OpenPullRequests'], [2, 'TrunkRules']),
+    ),
   );
   // Their pages took 2 s and the rulesets 5 s more: the list is as old as the start of its read.
   expect(t.poller.openPullRequests(PLAYGROUND)?.fetchedAt).toBe(wall(0));
   expect(t.poller.trunkRules(PLAYGROUND)?.fetchedAt).toBe(wall(7));
 });
+
+/**
+ * Every head the poller gave of #1 as it went to `until`, `merged` where it said so, each time that
+ * changed: its check's, summary's and details'.
+ */
+async function headsUntil(t: Polling, until: number): Promise<string[]> {
+  const heads: string[] = [];
+  const add = (head: string, merged: boolean) => heads.push(merged ? `${head}, merged` : head);
+  const stop = t.poller.onEvent((event) => {
+    if (event.kind === 'summary') add(event.summary.head.sha, pullMerged(event.summary));
+    if (event.kind === 'check') add(event.check.headRefOid, event.check.state === 'MERGED');
+    if (event.kind === 'details') add(event.details.headRefOid, event.details.state === 'MERGED');
+  });
+  await t.runUntil(until);
+  stop();
+  return heads.filter((head, index) => head !== heads[index - 1]);
+}
+
+test('the details of a pr that has none go ahead of the rest of its tab, and later with it', async () => {
+  const r = recorded();
+  const pull = { head: 'one', title: 'Title' };
+  const t = await Polling.start('first_details', r, { there: living(r, pull) });
+  // Enough is under way that only what the screen waits on has a place.
+  const release = await hold(t.poller, 4);
+  void t.poller.setOpen(pr(1));
+  await t.run();
+  expect(t.requests()).toContainEqual([0, 'PullRequest']);
+  pull.title = 'Another';
+  await t.runUntil(25);
+  expect(t.requests().map(([, what]) => what)).not.toContain('PullRequest');
+  release();
+  await t.runUntil(26);
+  expect(t.poller.pullRequest(pr(1))?.details.title).toBe('Another');
+});
+
+test('the poll of the pr on screen goes ahead of the rest of its tab', async () => {
+  const r = recorded();
+  const there = living(r, { head: 'one', title: 'Title' });
+  const t = await Polling.start('poll_on_screen', r, { there });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(5);
+  t.requests();
+  // Enough is under way that only what the screen waits on has a place.
+  const release = await hold(t.poller, 4);
+  await t.runUntil(20);
+  expect(t.requests()).toEqual(log([20, 'GET /pulls/1 (since)'], [20, 'PullRequestCheck']));
+  release();
+});
+
+/** What someone else does to #1 that nothing undoes, and how {@link headsUntil} says it. */
+const FOR_GOOD = [
+  { what: 'a push', done: { head: 'two' }, says: 'two' },
+  { what: 'a merge', done: { merged: true }, says: 'one, merged' },
+];
+
+test.for(FOR_GOOD)('details asked for before $what don’t undo it', async ({ done, says }) => {
+  const pull = { head: 'one', title: 'Title' };
+  const t = await Polling.start('push_over_details', recorded(), {
+    delay: (what) => (what === 'PullRequest' ? 4000 : 500),
+    there: living(recorded(), pull),
+  });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(5);
+  // Its details are asked for at 5.5 s, before it's done at 6, and come at 9.5.
+  pull.title = 'Another';
+  void t.poller.refresh(pr(1));
+  await t.runUntil(6);
+  Object.assign(pull, done);
+  const comes = headsUntil(t, 20);
+  t.poller.setPresence('away');
+  t.poller.setPresence('front');
+  expect(await comes).toEqual([says]);
+  expect(t.poller.pullRequest(pr(1))?.details.title).toBe('Another');
+});
+
+test('a check asked for before Lo’s own merge ended is asked for again at once', async () => {
+  const pull = { head: 'one', title: 'Title', merged: false };
+  const t = await Polling.start('own_merge_over_check', recorded(), {
+    delay: (what) => (what === 'PullRequestCheck' ? 3000 : 500),
+    there: living(recorded(), pull),
+  });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(5);
+  void t.poller.refresh(pr(1));
+  await t.runUntil(6);
+  // GitHub says how the merge Lo sent ended while the check from before it is under way.
+  pull.merged = true;
+  t.poller.took(pr(1), [{ ...took(MERGE_FACTS, (facts) => facts), merged: true }]);
+  t.requests();
+  const heads = await headsUntil(t, 14);
+  expect(heads).toEqual(['one, merged']);
+  expect(t.requests().filter(([, what]) => what === 'PullRequestCheck')).toEqual([
+    [8, 'PullRequestCheck'],
+  ]);
+});
+
+/** #1 as a tab's own read of it finds it while GitHub has it as `pull`. */
+function readAs(r: readonly Interaction[], pull: PullThere): PullSummary {
+  return readPullSummary(living(r, pull)('GET /pulls/1')?.response.body);
+}
+
+/** The same, at `head`. */
+const readAt = (r: readonly Interaction[], head: string) => readAs(r, { head, title: 'Title' });
+
+test('details from before a push the tab’s read brought are asked for again at once', async () => {
+  const r = recorded();
+  const pull = { head: 'one', title: 'Title' };
+  let checked = 500;
+  const t = await Polling.start('push_over_first_details', r, {
+    delay: (what) => (what === 'PullRequest' ? 4000 : what === 'PullRequestCheck' ? checked : 500),
+    there: living(r, pull),
+  });
+  // Its details are asked for at 0.5 s, and come at 4.5.
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(1);
+  // Left and opened again after a push, which the tab's own read has at once, and the check, slow by
+  // now, only at 11 s.
+  pull.head = 'two';
+  checked = 10_000;
+  void t.poller.setOpen(undefined);
+  void t.poller.setOpen(pr(1), Promise.resolve(readAt(r, 'two')));
+  t.requests();
+  await t.runUntil(10);
+  expect(t.requests().filter(([, what]) => what === 'PullRequest')).toEqual([[4, 'PullRequest']]);
+  expect(t.poller.pullRequest(pr(1))?.details.headRefOid).toBe('two');
+});
+
+test.for(FOR_GOOD)(
+  'a check asked for before $what the tab’s read brought doesn’t undo it',
+  async (each) => {
+    const r = recorded();
+    const pull = { head: 'one', title: 'Title' };
+    const t = await Polling.start('push_over_check', r, {
+      delay: (what) => (what === 'PullRequestCheck' ? 3000 : 500),
+      there: living(r, pull),
+    });
+    const reading = new Promise<PullSummary>((resolve) =>
+      setTimeout(() => resolve(readAs(r, pull)), 1000),
+    );
+    void t.poller.setOpen(pr(1), reading);
+    await t.run();
+    Object.assign(pull, each.done);
+    expect(await headsUntil(t, 20)).toEqual([each.says]);
+    expect(t.poller.check(pr(1))?.headRefOid).toBe(pull.head);
+  },
+);
+
+test('a tab’s read from before a push a poll brought is put right, as the tab took it', async () => {
+  const r = recorded();
+  const t = await Polling.start('push_over_reading', r, {
+    delay: 3000,
+    there: living(r, { head: 'two', title: 'Title' }),
+  });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(1);
+  // Left and opened again while its first poll is under way, which has the push at 3 s. The tab's
+  // own read, which hasn't, comes at 5.
+  void t.poller.setOpen(undefined);
+  const reading = new Promise<PullSummary>((resolve) =>
+    setTimeout(() => resolve(readAt(r, 'one')), 4000),
+  );
+  void t.poller.setOpen(pr(1), reading);
+  await t.runUntil(4.5);
+  expect(t.poller.summary(pr(1))?.head.sha).toBe('two');
+  t.events();
+  expect(await headsUntil(t, 5)).toEqual(['two']);
+  expect(await headsUntil(t, 20)).not.toContain('one');
+  expect(t.poller.summary(pr(1))?.head.sha).toBe('two');
+});
+
+test.for(FOR_GOOD)(
+  'a poll of a pr behind from before $what its tab showed doesn’t undo it',
+  async (each) => {
+    const r = recorded();
+    const pull = { head: 'one', title: 'Title' };
+    const t = await Polling.start('push_over_watched', r, {
+      delay: (what) => (what === 'GET /pulls/1' ? 5000 : 500),
+      there: living(r, pull),
+    });
+    void t.poller.watch(pr(1));
+    await t.runUntil(1);
+    // Opened and left again while that's under way, its own read had it.
+    Object.assign(pull, each.done);
+    void t.poller.setOpen(pr(1), Promise.resolve(readAs(r, pull)));
+    await t.runUntil(3);
+    void t.poller.setOpen(undefined);
+    t.requests();
+    expect(await headsUntil(t, 20)).not.toContain('one');
+    const summary = t.poller.summary(pr(1));
+    expect(summary && [summary.head.sha, pullMerged(summary)]).toEqual([
+      pull.head,
+      'merged' in each.done,
+    ]);
+    // It's polled again at once, rather than two minutes later.
+    expect(t.requests()).toContainEqual([5, 'GET /pulls/1 (since)']);
+  },
+);

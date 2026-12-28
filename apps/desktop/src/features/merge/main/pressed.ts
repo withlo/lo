@@ -1,9 +1,10 @@
-// `merge_pressed`: each merge confirmed whose end Lo doesn't know yet, for a Lo started again.
+// `merge_pressed`: each merge confirmed whose end Lo doesn't know, or hasn't said, yet, for a Lo
+// started again.
 
 import type { z } from 'zod';
 
 import type { Database } from '../../../main/database.ts';
-import { plan, refusal, writeKind, type Refusal } from '../contract.ts';
+import { plan, progress, refusal, writeKind, type Progress, type Refusal } from '../contract.ts';
 
 /** A merge write's plan: as confirmed, or one made for auto-merge turned off, which has none. */
 export const sentPlan = plan.extend({ kind: writeKind });
@@ -12,12 +13,14 @@ export type SentPlan = z.output<typeof sentPlan>;
 /** A merge confirmed, as Lo keeps it. */
 export interface PressedMerge {
   readonly plan: SentPlan;
-  /** Whether the write itself went, or was about to: from then on it may be on GitHub. */
-  readonly sent: boolean;
+  /** Whether Lo knows it never went. Where it doesn't, it may be on GitHub. */
+  readonly unsent: boolean;
   /** What GitHub calls it, once it took it. */
   readonly uuid: string | undefined;
   /** Why it didn't go, where nobody was told. */
   readonly refusal: Refusal | undefined;
+  /** How the layers that go with it stood when Lo last heard: a stack's, or a chain's moves. */
+  readonly together: Progress | undefined;
 }
 
 export class PressedStore {
@@ -29,40 +32,41 @@ export class PressedStore {
 
   list(): PressedMerge[] {
     return this.#database
-      .prepare('SELECT plan, sent, uuid, refusal FROM merge_pressed')
+      .prepare('SELECT plan, unsent, uuid, refusal, together FROM merge_pressed')
       .all()
       .flatMap((row): PressedMerge[] => {
         // One kept by a later Lo that this one can't read stays for it.
         const kept = sentPlan.safeParse(read(row['plan']));
         if (!kept.success) return [];
-        const { sent, uuid } = row;
+        const { unsent, uuid } = row;
         return [
           {
             plan: kept.data,
-            sent: sent === 1,
+            unsent: unsent === 1,
             uuid: typeof uuid === 'string' ? uuid : undefined,
             refusal: refusal.safeParse(read(row['refusal'])).data,
+            together: progress.safeParse(read(row['together'])).data,
           },
         ];
       });
   }
 
-  /** Keeps what `confirmed` asks for, not sent yet, in place of its pull request's last. */
+  /** Keeps what `confirmed` asks for, right before it's sent, in place of its pull request's last. */
   keep(confirmed: SentPlan): void {
     const { owner, repo, number, login, key } = confirmed;
     this.#database
       .prepare(
         `INSERT INTO merge_pressed (owner, repo, number, login, key, plan) VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT (owner, repo, number) DO UPDATE SET
-           login = excluded.login, key = excluded.key, plan = excluded.plan, sent = 0,
-           uuid = NULL, refusal = NULL`,
+           login = excluded.login, key = excluded.key, plan = excluded.plan, unsent = 0,
+           uuid = NULL, refusal = NULL, together = NULL`,
       )
       .run(owner, repo, number, login, key, JSON.stringify(confirmed));
   }
 
-  /** The write of the merge named `key` goes now. */
-  going(key: string): void {
-    this.#database.prepare('UPDATE merge_pressed SET sent = 1 WHERE key = ?').run(key);
+  /** The merge named `key` never went, and won't. */
+  unsent(key: string): void {
+    this.#database.prepare('UPDATE merge_pressed SET unsent = 1 WHERE key = ?').run(key);
   }
 
   /** GitHub took the merge named `key`, and calls it `uuid`. */
@@ -75,6 +79,13 @@ export class PressedStore {
     this.#database
       .prepare('UPDATE merge_pressed SET refusal = ? WHERE key = ?')
       .run(JSON.stringify(why), key);
+  }
+
+  /** The layers that go with the merge named `key` stand as `now` says. */
+  progress(key: string, now: Progress): void {
+    this.#database
+      .prepare('UPDATE merge_pressed SET together = ? WHERE key = ?')
+      .run(JSON.stringify(now), key);
   }
 
   /** How the merge named `key` ended is known, and said. */

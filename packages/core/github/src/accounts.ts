@@ -477,8 +477,7 @@ export class Accounts {
   /**
    * Picks the account to open `repo` with: the one that can see it; if several can, the one
    * remembered for it, its own before its owner's; else ask. The accounts are checked at once,
-   * each waiting at its gate when `gateFor` gives one (its poller's queue, so a check waits behind
-   * that account's polls rather than adding to them).
+   * each waiting at its gate when `gateFor` gives one, as for its place in its poller's queue.
    *
    * The choices are read under the name GitHub gives the repository now, from its `full_name`, so
    * a link to a renamed or transferred repository uses its current owner's choice.

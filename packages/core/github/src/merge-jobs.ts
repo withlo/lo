@@ -33,6 +33,7 @@ import {
   statusName,
   type AsyncMerge,
   type AsyncMergeDetails,
+  type MergeChecks,
   type MergeRefusal,
   type MergeRequest,
   type Submitted,
@@ -247,16 +248,17 @@ export class MergeJobs {
 
   /**
    * Asks GitHub to merge `pull` as `request` says, as `poller`'s account, in its queue, and follows
-   * the merge until it ends; `going` is called right before the merge itself goes. Refused while a
-   * job for `pull` is running, and once the jobs are stopped; an ended one is replaced.
+   * the merge until it ends; `going` is called right before the merge itself goes, and `bypass` is
+   * what one past the rules was confirmed for. Refused while a job for `pull` is running, and once
+   * the jobs are stopped; an ended one is replaced.
    */
   merge(
     poller: MergePoller,
     pull: PullRef,
     request: MergeRequest,
-    going?: () => void,
+    checks: MergeChecks = {},
   ): Unstarted | undefined {
-    return this.#start(poller, pull, request, { going });
+    return this.#start(poller, pull, request, checks);
   }
 
   /**
@@ -278,11 +280,12 @@ export class MergeJobs {
     poller: MergePoller,
     pull: PullRef,
     request: MergeRequest,
-    { uuid, going }: { uuid?: string; going?: (() => void) | undefined },
+    taken: MergeChecks | { readonly uuid: string },
   ): Unstarted | undefined {
     if (this.#stopping.signal.aborted) return { refusal: 'stopped' };
     const known = this.#jobs.get(pull.key);
     if (known && isRunning(known.job)) return { refusal: 'alreadyMerging' };
+    const uuid = 'uuid' in taken ? taken.uuid : undefined;
     const held: Held = {
       pullRef: pull,
       poller,
@@ -299,7 +302,7 @@ export class MergeJobs {
     };
     this.#jobs.set(pull.key, held);
     this.#emit(pull, false);
-    void this.#follow(held, uuid === undefined ? { request, going } : undefined);
+    void this.#follow(held, 'uuid' in taken ? undefined : { request, checks: taken });
     return undefined;
   }
 
@@ -363,16 +366,19 @@ export class MergeJobs {
    */
   async #follow(
     held: Held,
-    sending: { request: MergeRequest; going: (() => void) | undefined } | undefined,
+    sending: { request: MergeRequest; checks: MergeChecks } | undefined,
   ): Promise<void> {
     const { poller, pullRef: pull } = held;
     const { signal } = this.#stopping;
     let ending: Outcome | undefined;
     if (sending) {
-      const { request, going } = sending;
+      const { request, checks } = sending;
       let submitted: { ok: true; value: Submitted | MergeRefusal } | { ok: false; error: unknown };
       try {
-        submitted = { ok: true, value: await poller.mergeAsync(pull, request, { signal, going }) };
+        submitted = {
+          ok: true,
+          value: await poller.mergeAsync(pull, request, { ...checks, signal }),
+        };
       } catch (error) {
         submitted = { ok: false, error };
       }
@@ -538,7 +544,8 @@ export class MergeJobs {
  */
 function leftBy(outcome: Outcome, number: number): Took[] {
   const landed = outcome.kind === 'failed' && outcome.landed?.includes(number) === true;
-  if (outcome.kind === 'merged' || landed) return [took(MERGE_FACTS, asMerged)];
+  if (outcome.kind === 'merged' || landed)
+    return [{ ...took(MERGE_FACTS, asMerged), merged: true }];
   return outcome.kind === 'enqueued' ? [took(MERGE_FACTS, asEnqueued)] : [];
 }
 

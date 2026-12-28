@@ -16,13 +16,11 @@
 // The tab opens on its overview when it has one to show, deciding within a bound, so what that
 // waits for goes first: as the tab is shown, the ref is read at once, in the pull request's own
 // repository before the tab knows where its head is, ahead of the account's polls and other
-// background reads. The reads that wait on each other (the ref, the commit's listing, its text, the
-// first figures the text names and its byline) take one turn in the account's queue, so nothing
-// else goes between them, and nothing in that turn waits on a read queued behind it. The overview
-// is sent to the window once its text is read; its first figures come next, for the window's
-// first frame, and its byline after them. A byline that fails is read again by itself, after a
-// wait that grows with each failure, and never counts as the ref's failure. Nothing here calls
-// Electron.
+// background reads. Each read that follows waits on the one before: the commit's listing, its text,
+// the first figures the text names and its byline. The overview is sent to the window once its text
+// is read; its first figures come next, for the window's first frame, and its byline after them. A
+// byline that fails is read again by itself, after a wait that grows with each failure, and never
+// counts as the ref's failure. Nothing here calls Electron.
 
 import { ARTIFACT, namedFigures } from '@lo/artifact';
 import {
@@ -80,8 +78,8 @@ export const BACKGROUND_EVERY = 5 * 60_000;
 /** What a tab's overview reads with. */
 export interface OverviewReads {
   /**
-   * Runs `request` with GitHub's client for `acting`, in its turn: ahead of background reads while
-   * it's a `foreground` one.
+   * Runs `request` with GitHub's client for `acting`, each request of it in its place in the
+   * account's queue, as `priority` says.
    */
   github<T>(
     acting: Acting,
@@ -110,8 +108,8 @@ export interface OverviewTabOptions {
   readonly now?: (() => number) | undefined;
   /**
    * Called after each read of the ref that went through while there's an overview to show, for
-   * what's read with it, after it, such as the repository's definitions: in a turn as `priority`
-   * says, and `shown` when the tab was just shown, or Retry pressed.
+   * what's read with it, after it, such as the repository's definitions: as soon as `priority` says,
+   * and `shown` when the tab was just shown, or Retry pressed.
    */
   readonly onRead?: ((priority: ReadPriorityNow, shown: boolean) => void) | undefined;
   /** Called after each read of the ref that failed, with why, for what's read with the overview. */
@@ -438,16 +436,20 @@ export class OverviewTab {
     }
   }
 
-  /** What was kept of the pull request's overview, on screen at once if nothing is yet. */
+  /**
+   * What was kept of the pull request's overview, on screen at once if nothing is yet; or that it
+   * had none, which the window goes by until GitHub says otherwise.
+   */
   #takeSaved(): void {
     const pull = this.#pull;
     if (!pull || this.#shown) return;
-    let kept: OverviewCommit | undefined;
+    let kept: OverviewCommit | null | undefined;
     try {
       kept = this.#options.reads.saved.get(this.#key(pull));
     } catch (error) {
       this.#options.log(`reading what was kept of the overview: ${describe(error)}`);
     }
+    if (kept === null) this.#found = 'none';
     if (kept) {
       this.#shown = kept;
       this.#saved = true;
@@ -490,7 +492,10 @@ export class OverviewTab {
     // way: the next goes ahead too.
     const awaited = this.#awaited;
     this.#awaited = false;
-    const priority = (): ReadPriority => (awaited && this.#onScreen ? 'foreground' : 'background');
+    const priority = (): ReadPriority => {
+      if (!this.#onScreen) return 'background';
+      return awaited ? 'foreground' : 'next';
+    };
     this.#reading = this.#readNow(priority, early).then((through) => {
       this.#reading = undefined;
       // What's read with the overview needs one to show, and GitHub within reach.
@@ -520,17 +525,16 @@ export class OverviewTab {
     const pull = this.#pull;
     const acting = this.#acting;
     if (!pull || !acting) return false;
-    // Each read waits on the one before, so they go in one turn in the account's queue.
-    const inTurn = (work: (github: Github) => Promise<boolean>) =>
-      this.#options.reads.github(acting, (client) => work((request) => request(client)), priority);
+    const github: Github = (request) => this.#options.reads.github(acting, request, priority);
     this.#asking = 0;
     try {
-      if (!(await inTurn((github) => this.#readRef(github, acting, pull, true)))) {
-        // The fork is for the tab's head to say, which the tab reads in the same queue: it's
-        // waited for between turns, never in one.
+      if (!(await this.#readRef(github, acting, pull, true))) {
+        // The fork is for the tab's head to say.
         await this.#headKnowable();
         if (this.#closed) return false;
-        await inTurn((github) => this.#readRef(github, acting, pull, false));
+        // In the repository itself, there's nowhere else to look.
+        if (this.#forked) await this.#readRef(github, acting, pull, false);
+        else this.#takeNone('none', pull);
       }
       if (this.#closed) return false;
       this.#failures = 0;
@@ -658,9 +662,7 @@ export class OverviewTab {
   ): Promise<void> {
     const { saved } = this.#options.reads;
     if (found.kind !== 'commit') {
-      this.#found = found.kind === 'none' ? 'none' : 'notCommit';
-      this.#newer = undefined;
-      this.#keepCopy(pull);
+      this.#takeNone(found.kind === 'none' ? 'none' : 'notCommit', pull);
       return;
     }
     this.#found = 'commit';
@@ -679,6 +681,8 @@ export class OverviewTab {
       if (newer.byline === null) await this.#readByline(newer, github, pull);
       return;
     }
+    // There's one: a tab that opens on it waits for it, however long the rest takes.
+    if (!this.#shown) this.#publish();
     const listed = await readOverview(
       github,
       acting,
@@ -701,6 +705,13 @@ export class OverviewTab {
     this.#publish();
     await this.#readFirstFigures(listed, github, acting);
     if (!this.#closed) await this.#readByline(listed, github, pull);
+  }
+
+  /** Takes that there's no overview: nothing where it's read from, or something else (`notCommit`). */
+  #takeNone(found: 'none' | 'notCommit', pull: { repository: RepoRef; number: number }): void {
+    this.#found = found;
+    this.#newer = undefined;
+    this.#keepCopy(pull);
   }
 
   /**
@@ -728,7 +739,7 @@ export class OverviewTab {
   /**
    * None of the places the overview is read from holds one: what's on screen stays, a saved copy,
    * and so does what was kept of it, unless its text is no longer kept, which leaves nothing to
-   * show again.
+   * show again. With nothing to show, that there's none is kept.
    */
   #keepCopy(pull: { repository: RepoRef; number: number }): void {
     const { saved, blobs } = this.#options.reads;
@@ -739,13 +750,12 @@ export class OverviewTab {
       this.#shown = undefined;
       this.#saved = false;
     }
-    saved.forget(this.#key(pull));
+    saved.set(this.#key(pull), null, this.#ended);
   }
 
   /**
-   * Reads the first figures `commit`'s text names, which a first screen may show, into the store,
-   * so the window's first frame has them: in the turn held, never waiting on a read behind it. One
-   * that fails is left for the window to ask for.
+   * Reads the first figures `commit`'s text names, which a first screen may show, into the store at
+   * once, so the window's first frame has them. One that fails is left for the window to ask for.
    */
   async #readFirstFigures(commit: OverviewCommit, github: Github, acting: Acting): Promise<void> {
     const { blobs } = this.#options.reads;
@@ -753,16 +763,16 @@ export class OverviewTab {
     const bytes = text?.kind === 'file' ? blobs.get(text.id) : undefined;
     if (!bytes) return;
     const repository = new RepoRef(commit.repository.owner, commit.repository.name);
-    for (const path of namedFigures(new TextDecoder().decode(bytes), FIRST_FIGURES)) {
+    const read = async (path: string) => {
       const entry = isReadable(path) ? entryAt(commit.entries, path) : undefined;
-      if (entry?.kind !== 'file' || entry.size === null || sizeOnly(entry.size)) continue;
+      if (entry?.kind !== 'file' || entry.size === null || sizeOnly(entry.size)) return;
       try {
-        await fetchBlob(github, acting, blobs, repository, entry.id, true);
+        await fetchBlob(github, acting, blobs, repository, entry.id);
       } catch (error) {
         this.#options.log(`reading ${path} of the overview: ${describe(error)}`);
       }
-      if (this.#closed) return;
-    }
+    };
+    await Promise.all(namedFigures(new TextDecoder().decode(bytes), FIRST_FIGURES).map(read));
   }
 
   /**

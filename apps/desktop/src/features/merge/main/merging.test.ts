@@ -121,6 +121,10 @@ interface Setup {
   letGo?: boolean;
   /** How many reads of the merge facts the poller doesn't keep fail, as offline: none. */
   readsFail?: number;
+  /** The rules as a merge past them reads them in its own turn: as last read. */
+  rules?: MergeFacts;
+  /** The base branch each layer has on GitHub, by its number, which its row's plan says otherwise. */
+  bases?: Record<number, string>;
   /** The database, one an earlier Lo kept its merges in, say: a new one. */
   kept?: Database;
   /** Whether a write waits for its turn, and goes only if it's not given up on by then. */
@@ -190,6 +194,8 @@ function setup(options: Setup = {}) {
   let readId = 1;
   let readKept = true;
   let closed = false;
+  /** Whether its window is open. */
+  let window = true;
   /** How many times the merge facts were read without being kept. */
   let once = 0;
   /** How many times the merge facts were asked to be read again. */
@@ -214,9 +220,15 @@ function setup(options: Setup = {}) {
         json: (parse: (json: unknown) => unknown) => parse([]),
       });
     },
-    // GitHub's Stacks API.
+    // GitHub's Stacks API, and a layer's base branch.
     get: async (path: string, parse: (json: unknown) => unknown) => {
       reads.push(path);
+      const pull = /\/pulls\/(\d+)$/.exec(path)?.[1];
+      if (pull !== undefined) {
+        const ref = options.bases?.[Number(pull)];
+        if (ref === undefined) throw new GithubError({ kind: 'notFound', message: 'Not Found' });
+        return { base: { ref }, state: 'open' };
+      }
       await placeHeld();
       if (options.stacksFail) throw options.stacksFail;
       if (!('stacks' in options) || options.stacks === undefined) {
@@ -319,6 +331,12 @@ function setup(options: Setup = {}) {
     readOnce: (request) => request(client),
     mergeAsync(_pull, request, how) {
       if (options.queued) return givenUp(how, () => (gaveUp += 1));
+      const rules = options.rules ?? cached.value;
+      if (request.bypassRules && how?.bypass?.names(rules) !== true) {
+        // The poller keeps the rules as the write read them.
+        cached = { ...cached, value: rules };
+        return Promise.resolve({ refusal: 'bypassChanged' });
+      }
       how?.going?.();
       sent.push(request);
       if (options.letGo) readKept = false;
@@ -421,6 +439,7 @@ function setup(options: Setup = {}) {
     jobs,
     pressed,
     publish: (job) => published.push(job),
+    listening: () => window,
     log: () => undefined,
     now: () => NOW,
     readWait: options.readWait ?? 50,
@@ -508,6 +527,10 @@ function setup(options: Setup = {}) {
       },
       closed: () => {
         closed = true;
+      },
+      /** Its window opens, or closes. */
+      window: (open: boolean) => {
+        window = open;
       },
       /** The tab closes, and the poller lets its read go; or it opens again and reads. */
       tabRead: (kept: boolean) => {
@@ -1384,6 +1407,39 @@ describe('a merge past the rules', () => {
     expect(run.confirm(next, SQUASH, '138')).toEqual({ kind: 'sent' });
   });
 
+  it('goes nowhere, and is offered anew, when a rule Lo hadn’t read yet joined what it would skip', async () => {
+    const now = factsOf({ ...REVIEW_OWED, checksPending: true, checks: WAITING.checks ?? [] });
+    const run = setup({ facts: factsOf(REVIEW_OWED), rules: now });
+    expect(run.confirm(await run.offer('override'), SQUASH, '138')).toEqual({ kind: 'sent' });
+    expect((await run.ended('refused')).state).toMatchObject({
+      refusal: { kind: 'bypassChanged', text: 'The rules it bypasses have changed.' },
+    });
+    expect(run.sent).toEqual([]);
+    const next = await run.offer('override');
+    expect(next.named?.blockers.map((blocker) => blocker.kind)).toEqual(['approvals', 'check']);
+    // What it names now goes, with the number typed again.
+    expect(run.confirm(next)).toMatchObject({ refusal: { kind: 'typed' } });
+    expect(run.confirm(next, SQUASH, '138')).toEqual({ kind: 'sent' });
+    await run.ended('merged');
+    expect(run.sent).toHaveLength(1);
+  });
+
+  it('is refused once the account may not bypass them, or not with its method', async () => {
+    const facts = factsOf(REVIEW_OWED);
+    const since = [
+      factsOf({ ...REVIEW_OWED, viewerCanMergeAsAdmin: false }),
+      { ...facts, repository: { ...facts.repository, squashMergeAllowed: false } },
+    ];
+    for (const now of since) {
+      const run = setup({ facts, rules: now });
+      run.confirm(await run.offer('override'), SQUASH, '138');
+      expect((await run.ended('refused')).state).toMatchObject({
+        refusal: { kind: 'bypassChanged' },
+      });
+      expect(run.sent).toEqual([]);
+    }
+  });
+
   it('isn’t offered to an account GitHub doesn’t let bypass them', async () => {
     const run = setup({ facts: factsOf({ ...REVIEW_OWED, viewerCanMergeAsAdmin: false }) });
     expect((await run.offers()).override).toBeNull();
@@ -2164,6 +2220,9 @@ describe('quitting', () => {
   /** How long Lo waits as it quits, where nothing here takes as long. */
   const LONG = 5_000;
 
+  /** What's kept of a merge that may have gone, besides its plan, before anything is heard of it. */
+  const KEPT = { unsent: false, uuid: undefined, refusal: undefined, together: undefined };
+
   it('waits for a merge just confirmed to end, and keeps nothing of one that merged', async () => {
     const kept = database();
     const run = setup({ kept, results: [answer('pending'), answer('merged')] });
@@ -2185,9 +2244,7 @@ describe('quitting', () => {
     await run.ended('pending');
     const left = await quit(run, 20);
     expect(left.waited).toBeGreaterThanOrEqual(15);
-    expect(left.kept).toMatchObject([
-      { plan: { key: plan.key }, sent: true, uuid: UUID, refusal: undefined },
-    ]);
+    expect(left.kept).toMatchObject([{ ...KEPT, plan: { key: plan.key }, uuid: UUID }]);
 
     let answered: ((merge: AsyncMerge) => void) | undefined;
     const next = startedAgain({ kept });
@@ -2235,9 +2292,7 @@ describe('quitting', () => {
     const plan = await run.offer();
     run.confirm(plan);
     const left = await quit(run, 20);
-    expect(left.kept).toMatchObject([
-      { plan: { key: plan.key }, sent: true, uuid: undefined, refusal: undefined },
-    ]);
+    expect(left.kept).toMatchObject([{ ...KEPT, plan: { key: plan.key } }]);
 
     // Merged meanwhile.
     const merged = setup({ kept, facts: factsOf({ state: 'MERGED' }) });
@@ -2286,7 +2341,9 @@ describe('quitting', () => {
     await vi.waitFor(() =>
       expect(run.published.at(-1)?.state).toMatchObject({ kind: 'unknown', shows: 'open' }),
     );
-    expect((await quit(run, LONG)).kept).toMatchObject([{ plan: { key: plan.key }, sent: true }]);
+    expect((await quit(run, LONG)).kept).toMatchObject([
+      { plan: { key: plan.key }, unsent: false },
+    ]);
 
     const next = startedAgain({ kept, facts: factsOf({ state: 'MERGED' }) });
     await next.ended('merged');
@@ -2319,9 +2376,7 @@ describe('quitting', () => {
     const plan = await run.offer();
     run.confirm(plan);
     const left = await quit(run, 1);
-    expect(left.kept).toMatchObject([
-      { plan: { key: plan.key }, sent: false, uuid: undefined, refusal: undefined },
-    ]);
+    expect(left.kept).toMatchObject([{ ...KEPT, plan: { key: plan.key }, unsent: true }]);
 
     const next = startedAgain({ kept });
     expect(await next.ended('refused')).toMatchObject({
@@ -2332,6 +2387,191 @@ describe('quitting', () => {
     expect(next.sent).toEqual([]);
     expect(next.pressed.list()).toEqual([]);
     expect(next.turns.busy(PULL.repo, [138])).toEqual([]);
+  });
+
+  it('says it can’t tell of one Lo never got to write down the end of, though it may not have gone', async () => {
+    const kept = database();
+    const run = setup({ kept, queued: true });
+    run.confirm(await run.offer());
+    // Lo was killed: nothing says whether it went.
+    const next = startedAgain({ kept });
+    expect((await next.ended('unknown')).state).toMatchObject({ shows: 'open' });
+    expect(next.sent).toEqual([]);
+  });
+
+  it('says next time why GitHub refused one after its window closed, quit a while later', async () => {
+    const kept = database();
+    let refuse: ((refusal: MergeRefusal) => void) | undefined;
+    const run = setup({
+      kept,
+      submitted: () => new Promise<MergeRefusal>((resolve) => (refuse = resolve)),
+    });
+    run.merging.list();
+    run.confirm(await run.offer());
+    run.set.window(false);
+    refuse?.({ refusal: 'headMoved' });
+    await run.ended('refused');
+    expect((await quit(run, LONG)).kept).toMatchObject([{ refusal: { kind: 'headMoved' } }]);
+    const next = startedAgain({ kept });
+    expect((await next.ended('refused')).state).toMatchObject({ refusal: { kind: 'headMoved' } });
+
+    // A window that opens again hears it.
+    const again = setup({ submitted: () => Promise.resolve({ refusal: 'headMoved' }) });
+    again.merging.list();
+    const plan = await again.offer();
+    again.set.window(false);
+    again.confirm(plan);
+    await again.ended('refused');
+    expect(again.pressed.list()).toHaveLength(1);
+    again.set.window(true);
+    expect(again.merging.list()).toMatchObject([{ state: { kind: 'refused' } }]);
+    expect(again.pressed.list()).toEqual([]);
+  });
+
+  describe('with a stack GitHub merged only the bottom of', () => {
+    const partly = [layer(137, 'e'.repeat(40), true), layer(138, HEAD)];
+    const FAILED = answer('failed', { message: 'Checks failed.' });
+    const bases = { 138: 'merge/8/stack-1' };
+
+    it('says which layers landed with why the rest didn’t, heard with no window open', async () => {
+      const kept = database();
+      const run = stacked({ kept, bases, results: [answer('pending'), FAILED] });
+      const plan = await run.offer();
+      run.confirm(plan);
+      run.api.stack.pull_requests = partly;
+      expect((await quit(run, LONG)).kept).toMatchObject([{ together: { landed: [137] } }]);
+      const next = startedAgain({ kept });
+      expect(await next.ended('refused')).toMatchObject({
+        key: plan.key,
+        together: { kind: 'stack', landed: [137] },
+      });
+      expect(next.asked).toEqual([]);
+      expect(next.pressed.list()).toEqual([]);
+    });
+
+    it('asks GitHub again how it went where what landed wasn’t read by then, and reads it', async () => {
+      const kept = database();
+      // What landed can't be read as Lo quits.
+      const run = stacked({ kept, results: [FAILED] });
+      run.confirm(await run.offer());
+      const left = await quit(run, LONG);
+      expect(left.kept).toMatchObject([{ uuid: UUID, together: { landed: null } }]);
+
+      const next = stacked({ kept, bases, results: [FAILED] });
+      next.api.stack.pull_requests = partly;
+      next.merging.list();
+      next.merging.resume();
+      expect(await next.ended('refused')).toMatchObject({ together: { landed: [137] } });
+      expect(next.asked).toEqual([UUID]);
+      expect(next.sent).toEqual([]);
+    });
+  });
+
+  describe('with a chain', () => {
+    it('names the layers a merge left where they were, and moves them once asked', async () => {
+      const kept = database();
+      const run = queuedChain({ kept });
+      const plan = await run.offer();
+      run.confirm(plan);
+      await phase(run, 'waiting');
+      expect((await quit(run, LONG)).kept).toMatchObject([{ plan, unsent: false }]);
+
+      const next = chained({
+        kept,
+        results: [answer('merged')],
+        bases: { 139: 'merge/5/squash' },
+      });
+      next.merging.list();
+      next.merging.resume();
+      expect(await next.ended('merged')).toMatchObject({
+        earlier: true,
+        together: {
+          phase: 'stopped',
+          moves: [{ move: { pr: 139 }, status: 'skipped' }],
+          text: '#138 merged.',
+        },
+      });
+      // Nothing says it merged before Lo has looked at the layers, and nothing moves by itself.
+      expect(next.published.map(({ state }) => state.kind)).toEqual(['pending', 'merged']);
+      expect(next.moves).toEqual([]);
+      expect(next.pressed.list()).toEqual([]);
+
+      // Only as the account it merged as, and once another write lets go of the layer.
+      expect(next.merging.moveLayers(plan.key, 'mira-chen')).toMatchObject({
+        refusal: { kind: 'account' },
+      });
+      const other = next.turns.take(PULL.repo, [139]);
+      expect(next.merging.moveLayers(plan.key, 'rozed-bot')).toMatchObject({
+        refusal: { kind: 'busy' },
+      });
+      if ('give' in other) other.give();
+      expect(next.merging.moveLayers(plan.key, 'rozed-bot')).toEqual({ kind: 'sent' });
+      // Pressed twice, it moves once.
+      expect(next.merging.moveLayers(plan.key, 'rozed-bot')).toMatchObject({ kind: 'refused' });
+      expect(next.turns.busy(PULL.repo, [139])).toEqual([139]);
+      // A Lo that quits by now says which are left.
+      expect(next.pressed.list()).toMatchObject([{ plan, unsent: false }]);
+      await phase(next, 'done');
+      expect(next.pressed.list()).toEqual([]);
+      expect(next.moves.map((move) => move.pr)).toEqual([139]);
+      expect(next.published.at(-1)?.together).toMatchObject({ text: 'Moved #139 onto main' });
+      expect(next.turns.busy(PULL.repo, [138, 139])).toEqual([]);
+      expect(next.under()).toEqual([]);
+    });
+
+    it('says only that it merged where GitHub moved the layers itself', async () => {
+      const kept = database();
+      const run = chained({ kept, results: [answer('pending')] });
+      run.confirm(await run.offer());
+      await run.ended('pending');
+      await quit(run, 1);
+      const next = chained({ kept, bases: { 139: 'main' } });
+      next.merging.list();
+      next.merging.resume();
+      expect((await next.ended('merged')).together).toMatchObject({
+        phase: 'done',
+        moves: [{ status: 'unchanged' }],
+        text: null,
+      });
+      expect(next.moves).toEqual([]);
+    });
+
+    it('names a base branch Lo moved before a merge that never went', async () => {
+      const kept = database();
+      const run = onMerged({ kept, queued: true });
+      run.confirm(await run.offer());
+      await phase(run, 'merging');
+      expect((await quit(run, 1)).kept).toMatchObject([{ unsent: true }]);
+      const next = startedAgain({ kept });
+      expect(await next.ended('refused')).toMatchObject({
+        state: { refusal: { text: 'It wasn’t sent before Lo quit.' } },
+        together: { phase: 'stopped', text: '#138’s base branch is now main.' },
+      });
+      expect(next.moves).toEqual([]);
+    });
+
+    it('looks whether its base branch moved where Lo quit before it heard', async () => {
+      const kept = database();
+      const quitting = async () => {
+        const run = onMerged({ kept, moved: silent });
+        run.confirm(await run.offer());
+        await phase(run, 'before');
+        await quit(run, 1);
+      };
+      await quitting();
+      const there = startedAgain({ kept, bases: { 138: 'main' } });
+      expect((await there.ended('refused')).together).toMatchObject({
+        text: '#138’s base branch is now main.',
+      });
+      await quitting();
+      const still = startedAgain({ kept, bases: { 138: 'm137' } });
+      expect((await still.ended('refused')).together).toMatchObject({ text: null });
+      await quitting();
+      const unread = startedAgain({ kept });
+      expect((await unread.ended('refused')).together).toMatchObject({
+        text: 'Its base branch move isn’t confirmed.',
+      });
+    });
   });
 
   it('says next time why GitHub refused one as Lo quit, which no window heard', async () => {
@@ -2353,6 +2593,7 @@ describe('quitting', () => {
 
     // Heard by its window, it isn't said again.
     const heard = setup({ submitted: () => Promise.resolve({ refusal: 'headMoved' }) });
+    heard.merging.list();
     heard.confirm(await heard.offer());
     await heard.ended('refused');
     expect((await quit(heard, LONG)).kept).toEqual([]);
@@ -2364,7 +2605,7 @@ describe('quitting', () => {
     run.confirm(first);
     expect(run.confirm(await run.offer())).toMatchObject({ kind: 'refused' });
     const left = await quit(run, 1);
-    expect(left.kept).toMatchObject([{ plan: { key: first.key }, sent: true }]);
+    expect(left.kept).toMatchObject([{ plan: { key: first.key }, unsent: false }]);
   });
 
   it('takes auto-merge up the same way: never sent, or settled by whether it’s on', async () => {

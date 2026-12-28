@@ -39,7 +39,7 @@ export type TextsClone = Pick<
   | 'readBlob'
 >;
 
-/** The local copy once it's there: the head it was fetched for, the base branch's tip, and where they branched. */
+/** The local copy once it's there: the head on screen, the base branch's commit, and where they branched. */
 export type ReadyLocal = Extract<LocalState, { kind: 'ready' }>;
 
 /** What the downloads are, in the clone's progress and log. */

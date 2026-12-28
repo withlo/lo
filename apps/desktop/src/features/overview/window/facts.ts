@@ -16,7 +16,8 @@ export type Checked = Extract<CheckedOverview, { kind: 'checked' }>;
 /**
  * A tab's overview, as far as the window knows:
  *
- * - `reading`: main hasn't said what the ref holds yet, and kept nothing from before;
+ * - `reading`: main hasn't said what the ref holds yet, and kept nothing from before; or it holds
+ *   one, which main is reading (`coming`);
  * - `none`: the ref holds no overview: nothing, or something other than a commit (`notCommit`);
  * - `failed`: main couldn't read the ref, and has nothing to show;
  * - `checking`: main read the overview, and the window hasn't checked it yet;
@@ -25,7 +26,7 @@ export type Checked = Extract<CheckedOverview, { kind: 'checked' }>;
  * - `shown`: it shows, as its check left it.
  */
 export type Standing =
-  | { kind: 'reading' }
+  | { kind: 'reading'; coming: boolean }
   | { kind: 'none'; notCommit: boolean }
   | { kind: 'failed'; problem: Problem }
   | { kind: 'checking'; commit: OverviewCommit }
@@ -81,7 +82,7 @@ export function standingOf(
     if (state?.found === 'none') return { kind: 'none', notCommit: false };
     if (state?.found === 'notCommit') return { kind: 'none', notCommit: true };
     if (state?.problem) return { kind: 'failed', problem: state.problem };
-    return { kind: 'reading' };
+    return { kind: 'reading', coming: state?.found === 'commit' };
   }
   // A result for another commit is the last one's, and says nothing of this one yet.
   if (result?.commit.id !== commit.id || result.commit.source !== commit.source) {
@@ -111,16 +112,19 @@ export function standingOf(
 
 /**
  * What the tab can tell from `standing` about opening on the overview: nothing yet (`unknown`),
- * that it shows (`shown`), or that it doesn't (`other`): there's none, it can't be shown, or it
- * couldn't be read. A check that failed says nothing yet: it's tried again when main next speaks,
- * as when main can hand over the overview's files only once it knows the tab's account.
+ * that there's one, still being read or checked (`coming`), that it shows (`shown`), or that it
+ * doesn't (`other`): there's none, it can't be shown, or it couldn't be read. A check that failed
+ * says nothing yet: it's tried again when main next speaks, as when main can hand over the
+ * overview's files only once it knows the tab's account.
  */
-export type Known = 'unknown' | 'shown' | 'other';
+export type Known = 'unknown' | 'coming' | 'shown' | 'other';
 
 export function knownOf(standing: Standing): Known {
   switch (standing.kind) {
     case 'reading':
+      return standing.coming ? 'coming' : 'unknown';
     case 'checking':
+      return 'coming';
     case 'unchecked':
       return 'unknown';
     case 'shown':
@@ -170,15 +174,18 @@ export function markOf(standing: Standing, newest: string | undefined): MarkKind
   }
 }
 
-/** What the view switch's mark says, to a screen reader and on hover. */
-export function markWords(mark: MarkKind): string {
+/**
+ * What the view switch's mark says, to a screen reader and on hover, `ready` for an overview that
+ * came after the tab went to another view for want of it.
+ */
+export function markWords(mark: MarkKind, ready = false): string {
   switch (mark) {
     case 'none':
       return 'No overview yet';
     case 'current':
-      return 'Overview';
+      return ready ? 'Overview ready' : 'Overview';
     case 'stale':
-      return 'Overview · out of date';
+      return ready ? 'Overview ready · out of date' : 'Overview · out of date';
     case 'error':
       return 'Overview · can’t show';
     default:

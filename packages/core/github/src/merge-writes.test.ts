@@ -123,7 +123,7 @@ test('a read behind a refusal keeps its kind', () => {
   expect(isRefusal(unchecked)).toBe(true);
   expect(unchecked).not.toBeInstanceOf(Error);
   expect(describeMergeRefusal(unchecked)).toMatch(
-    /^Lo couldn't read the pull request's stack, so it didn't merge: /,
+    /^Lo couldn't read what would merge, so it didn't merge: /,
   );
   // Any other refusal is its own: it holds no read.
   expect(readBehind({ refusal: 'draft' })).toBeUndefined();

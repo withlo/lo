@@ -132,6 +132,7 @@ export function refusalOf(refusal: MergeRefusal, login: string): ActWhy {
     case 'autoMergeNotAllowed':
     case 'baseChanged':
     case 'baseChangedMidway':
+    case 'bypassChanged':
     case 'canMergeNow':
     case 'closed':
     case 'conflict':

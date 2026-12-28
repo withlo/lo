@@ -1,4 +1,10 @@
-import { GithubClient, GithubError, Token, type PollStatus, type ReadPriority } from '@lo/github';
+import {
+  GithubClient,
+  GithubError,
+  Token,
+  type PollStatus,
+  type ReadPriorityNow,
+} from '@lo/github';
 import { describe, expect, it } from 'vitest';
 
 import { openDatabase } from '../../../main/database.ts';
@@ -491,7 +497,7 @@ function accounts(
     failed?: PollStatus;
   } = {},
 ) {
-  const reads: { login: string; priority: ReadPriority | undefined }[] = [];
+  const reads: { login: string; priority: ReadPriorityNow | undefined }[] = [];
   const answer =
     options.answer ?? (() => Response.json({ type: 'Bot', avatar_url: CURSOR }, { status: 200 }));
   const client = new GithubClient({

@@ -46,6 +46,7 @@ import {
   confirmMerge,
   jobsByKey,
   leaveDialog,
+  moveLayers,
   newerLabel,
   newerOf,
   openPull,
@@ -63,7 +64,9 @@ import {
   doneLine,
   layerLine,
   layersOf,
+  leftLayers,
   methodLabel,
+  moveLabel,
   numbers,
   onceLine,
   outcomeDetail,
@@ -624,9 +627,15 @@ function sentShown(plan: MergePlan, job: JobView | undefined, note: string | und
     primary,
   });
   const reason = outcomeDetail(job);
-  // A chain's run that stopped after its merge went: nothing to send again.
+  // A chain's run that stopped after its merge went: nothing to send again but the moves it left.
   if (chain?.phase === 'stopped' && (state.kind === 'merged' || state.kind === 'enqueued')) {
-    return failed({ title: outcomeTitle(job) ?? failedTitle(plan), reason }, undefined);
+    const left = leftLayers(job).length > 0;
+    return failed(
+      { title: outcomeTitle(job) ?? failedTitle(plan), reason },
+      left
+        ? { label: moveLabel(job), run: () => moveLayers(plan.id, job), busy: false }
+        : undefined,
+    );
   }
   // A chain's bottom layer in the merge queue: what was asked is done, and the layers above move
   // once it merges, while Lo is open, which may be a while. The dialog can be left meanwhile.

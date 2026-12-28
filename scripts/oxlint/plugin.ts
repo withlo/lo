@@ -24,6 +24,8 @@
  *
  * `lo/no-inline-icon` refuses an icon drawn as an `<svg>` of its own, or from `lucide` outside the
  * list of Lo's icons: see {@link noInlineIcon}.
+ *
+ * `lo/no-older-merge` refuses GitHub's older merge endpoint and mutation: see {@link noOlderMerge}.
  */
 
 import { join, relative } from 'node:path';
@@ -711,6 +713,48 @@ export const noInlineIcon = {
   },
 };
 
+export const OLDER_MERGE_MESSAGE =
+  'GitHub’s `PUT /pulls/{number}/merge` lets an admin past rules that aren’t met, where a branch protection exempts admins, and says nothing. What its `mergePullRequest` mutation does then is untried. Merge through `mergeAsync`, which refuses them unless the reader chose to bypass.';
+
+/** A path that ends in `/merge`, as `/pulls/47/merge` does. */
+const OLDER_MERGE_PATH = /\/merge(?:\?|$)/;
+
+/** The ref GitHub keeps a pull request's test merge at, `refs/pull/47/merge`, which isn't one. */
+const MERGE_REF = /\bpull\/[^/]+\/merge$/;
+
+/** GraphQL's mutation that merges at once. It always takes an input, so naming it alone is fine. */
+const OLDER_MERGE_MUTATION = /\bmergePullRequest\s*\(/;
+
+/**
+ * `lo/no-older-merge` refuses writing the path of `PUT /pulls/{number}/merge`, whole or as what
+ * follows a pull request's own path, and a query with the `mergePullRequest` mutation. Lo merges only
+ * through `merge-async`, which holds an admin to the rules as anyone else (`docs/design.md`, "As it's
+ * sent").
+ */
+export const noOlderMerge = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'Disallow the merges GitHub may let an admin past unmet rules with.' },
+  },
+  create(context: Context) {
+    const check = (node: AstNode, text: string): void => {
+      const path = OLDER_MERGE_PATH.test(text) && !MERGE_REF.test(text);
+      if (path || OLDER_MERGE_MUTATION.test(text)) {
+        context.report({ node, message: OLDER_MERGE_MESSAGE });
+      }
+    };
+    return {
+      Literal(node: AstNode): void {
+        const value: unknown = Reflect.get(node, 'value');
+        if (typeof value === 'string') check(node, value);
+      },
+      TemplateLiteral(node: AstNode): void {
+        check(node, templateTexts(node).join('*'));
+      },
+    };
+  },
+};
+
 export default {
   meta: { name: 'lo' },
   rules: {
@@ -720,5 +764,6 @@ export default {
     'no-native-title': noNativeTitle,
     'no-straight-apostrophe': noStraightApostrophe,
     'no-inline-icon': noInlineIcon,
+    'no-older-merge': noOlderMerge,
   },
 };

@@ -244,7 +244,7 @@ export class RevisionsTab {
       status: this.#status,
       revisions: revisions ? this.#rows(revisions, history) : [],
       base: history
-        ? { branch: history.baseBranch, tip: local?.kind === 'ready' ? local.base : null }
+        ? { branch: history.baseBranch, commit: local?.kind === 'ready' ? local.base : null }
         : null,
       markers: {
         review: review !== undefined && revisions?.find(review) ? review : null,
@@ -430,6 +430,8 @@ export class RevisionsTab {
           return { kind: 'done' };
         },
         {
+          // The files' marks come with the details.
+          changes: ['details'],
           whilePaused: (until): Marked => ({
             kind: 'paused',
             until: Math.max(0, Math.round(until)),

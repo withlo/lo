@@ -10,6 +10,7 @@ import {
   decodedDetails,
   detailsTitled,
   forPull,
+  hold,
   log,
   LOGIN,
   outcome,
@@ -280,6 +281,130 @@ test('a secondary limit waits as long as github asks then backs off', async () =
   );
 });
 
+test('requests refused together are one refusal, then go one at a time, what the screen shows first', async () => {
+  const r = recorded();
+  const refused = answer(
+    at(r, 0),
+    403,
+    [['retry-after', '60']],
+    '{"message":"You have exceeded a secondary rate limit."}',
+  ).response;
+  const check = { ...at(r, 1), response: refused };
+  const interactions = [{ ...at(r, 0), response: refused }, check, ...recorded()];
+  const t = await Polling.start('secondary_together', interactions, { delay: 1000 });
+  void t.poller.watch(pr(2));
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(60);
+  // The poll of #1 was refused twice, and #2's, under way too, wasn't.
+  const together = [
+    [0, 'GET /pulls/1'],
+    [0, 'GET /pulls/2'],
+    [0, 'PullRequestCheck'],
+  ] as const;
+  expect(t.requests()).toEqual(together);
+  expect(t.status().rateLimit).toEqual({
+    kind: 'paused',
+    until: wall(61),
+    reason: { kind: 'secondary' },
+  });
+  await t.runUntil(80);
+  expect(t.requests()).toEqual([
+    [61, 'GET /pulls/1'],
+    [62, 'PullRequestCheck'],
+    [63, 'GET /pulls?state=open&per_page=100'],
+    [64, 'PullRequest'],
+    [65, 'OpenPullRequests'],
+    [66, 'TrunkRules'],
+  ]);
+  // Ten minutes after the pause, several go at once again.
+  await t.runUntil(700);
+  t.requests();
+  void t.poller.setOpen(pr(2));
+  void t.poller.setOpen(pr(1));
+  await t.run();
+  expect(t.requests().length).toBeGreaterThan(1);
+});
+
+/** GitHub's refusal for its secondary limits, asking for a wait of `secs`, or saying nothing of one. */
+function secondary(r: readonly Interaction[], secs?: number): Interaction {
+  const headers: [string, string][] = secs === undefined ? [] : [['retry-after', String(secs)]];
+  return answer(at(r, 0), 403, headers, '{"message":"You have exceeded a secondary rate limit."}');
+}
+
+test('requests refused together count as one refusal, and an answer among them doesn’t count it out', async () => {
+  const r = recorded();
+  // #1's poll is refused twice at 1 s, #2's answers at 2 s, and #1's is refused again at 61 s.
+  const t = await Polling.start('secondary_counted', r, {
+    delay: (what) => (what === 'GET /pulls/2' ? 2000 : 1000),
+    there: (what) =>
+      what === 'GET /pulls/1' || what === 'PullRequestCheck' ? secondary(r) : undefined,
+  });
+  void t.poller.watch(pr(2));
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(3);
+  // A minute, then two: the second in a row, not the third, nor the first again.
+  expect(t.status().rateLimit).toMatchObject({ kind: 'paused', until: wall(61) });
+  expect(t.poller.summary(pr(2))).toBeDefined();
+  await t.runUntil(63);
+  expect(t.status().rateLimit).toMatchObject({ kind: 'paused', until: wall(182) });
+});
+
+/** GitHub's refusal of a check for a used up limit that resets `reset` seconds after the start. */
+function graphqlUsedUp(r: readonly Interaction[], reset: number): Interaction {
+  const body =
+    '{"data":null,"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded for user ID 1."}]}';
+  return answer(at(r, 1), 200, rateLimit('graphql', 0, reset), body);
+}
+
+test.for([
+  // Without a reset to come, a used up limit waits a minute: GitHub asked for a quarter of an hour.
+  { first: 'pull', secs: 900, reset: -10, until: 901, reason: { kind: 'secondary' } },
+  { first: 'check', secs: 900, reset: -10, until: 902, reason: { kind: 'secondary' } },
+  {
+    first: 'check',
+    secs: 60,
+    reset: 600,
+    until: 600,
+    reason: { kind: 'usedUp', resource: 'graphql' },
+  },
+])(
+  'of refusals together, the longest wait holds: $first first, $secs s and a reset at $reset',
+  async ({ first, secs, reset, until, reason }) => {
+    const r = recorded();
+    const t = await Polling.start('refusals_together', r, {
+      delay: (what) => ((what === 'PullRequestCheck') === (first === 'check') ? 1000 : 2000),
+      there: (what) =>
+        ({ 'GET /pulls/1': secondary(r, secs), PullRequestCheck: graphqlUsedUp(r, reset) })[what],
+    });
+    void t.poller.setOpen(pr(1));
+    await t.runUntil(3);
+    expect(t.status().rateLimit).toEqual({ kind: 'paused', until: wall(until), reason });
+  },
+);
+
+test('of two secondary refusals together, the longest wait holds', async () => {
+  const r = recorded();
+  let refuses = true;
+  const t = await Polling.start('secondary_longest', r, {
+    delay: (what) => (what === 'PullRequestCheck' ? 2000 : 1000),
+    there: (what) =>
+      refuses
+        ? { 'GET /pulls/1': secondary(r, 900), PullRequestCheck: secondary(r, 60) }[what]
+        : undefined,
+  });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(3);
+  expect(t.status().rateLimit).toMatchObject({ kind: 'paused', until: wall(901) });
+  // And for ten minutes after that one, requests go one at a time.
+  refuses = false;
+  t.requests();
+  await t.runUntil(903);
+  expect(t.requests()).toEqual([
+    [901, 'GET /pulls/1'],
+    [902, 'PullRequestCheck'],
+  ]);
+});
+
 test('a secondary limits wait is timed from the refusal whatever the wall clock says', async () => {
   const r = recorded();
   const message = '{"message":"You have exceeded a secondary rate limit."}';
@@ -417,13 +542,11 @@ test('offline it backs off and answers from the cache with its age', async () =>
   await t.runUntil(900);
   expect(t.requests()).toEqual(
     log(
-      [0, 'GET /pulls/1'],
-      [20, 'GET /pulls/1'],
-      [60, 'GET /pulls/1'],
-      [140, 'GET /pulls/1'],
-      [300, 'GET /pulls/1'],
-      [600, 'GET /pulls/1'],
-      [900, 'GET /pulls/1'],
+      [0, 'GET /pulls?state=open&per_page=100'],
+      ...[0, 20, 60, 140, 300, 600, 900].flatMap((secs): Logged[] => [
+        [secs, 'GET /pulls/1'],
+        [secs, 'PullRequestCheck'],
+      ]),
     ),
   );
   expect(t.status().offline?.retryAt).toBe(wall(1200));
@@ -446,11 +569,58 @@ test('offline it backs off and answers from the cache with its age', async () =>
   expect([current?.fetchedAt, current?.offlineAge]).toEqual([wall(1200), undefined]);
 });
 
+test('requests under way together as the network goes are one failure, and then one poll tries', async () => {
+  const t = await Polling.start('offline_together', recorded(), { delay: 1000 });
+  for (const number of [2, 3, 4]) void t.poller.watch(pr(number));
+  void t.poller.setOpen(pr(1));
+  t.http.offline = true;
+  await t.runUntil(5);
+  // All of them failed: the first wait, not one doubled by each.
+  expect(t.requests().length).toBeGreaterThan(1);
+  expect(t.status().offline?.retryAt).toBe(wall(21));
+  await t.runUntil(22);
+  expect(t.requests()).toEqual(log([21, 'GET /pulls/1'], [21, 'PullRequestCheck']));
+  expect(t.status().offline?.retryAt).toBe(wall(62));
+});
+
 test('a request GitHub never answers backs off as no answer in time, not as no connection', async () => {
   const t = await Polling.start('no_answer', recorded(), { delay: 60_000 });
   void t.poller.setOpen(pr(1));
   await t.runUntil(15);
   expect(t.status().offline).toMatchObject({ since: wall(15), cause: { kind: 'timeout' } });
+});
+
+/** Asks GitHub `requests` things at once as someone at the screen waits on them, given up on after 14 s. */
+async function lost(t: Polling, requests: number): Promise<void> {
+  const release = await hold(t.poller, requests, true);
+  setTimeout(release, 14_000);
+}
+
+test('a retry goes when Lo says it will, however many requests GitHub never answered', async () => {
+  // Nothing comes back, from the 30th second on.
+  let hangs = false;
+  const t = await Polling.start('no_answer_retries', recorded(), {
+    delay: () => (hangs ? 60_000 : undefined),
+  });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(30);
+  t.requests();
+  hangs = true;
+  /** What the banner said a second before each try. */
+  const promised: (number | undefined)[] = [];
+  const tried: number[] = [];
+  for (let secs = 31; secs < 400; secs += 1) {
+    const said = t.status().offline?.retryAt;
+    // Other features ask too: enough that only what someone waits on goes.
+    if (secs % 60 === 0) void lost(t, 4);
+    await t.runUntil(secs);
+    if (t.requests().length === 0) continue;
+    tried.push(secs);
+    promised.push(said);
+  }
+  expect(tried.length).toBeGreaterThan(3);
+  // The first is the poll that found nothing answers.
+  expect(promised.slice(1)).toEqual(tried.slice(1).map(wall));
 });
 
 test('offline says when the next try really is', async () => {
@@ -520,8 +690,8 @@ test('opening a pr while offline tries at once', async () => {
 });
 
 /**
- * A read someone on screen waits on goes ahead of what's due, but never of a poll that's tried at
- * once, as coming back to the foreground forces one, whatever the backoff: it waits for that poll.
+ * Coming back to the foreground tries the open pull request at once, whatever the backoff, which a
+ * read someone on screen waits on waits out: it goes once that answers.
  */
 test('coming back to the foreground while offline tries at once, a read waited on or not', async () => {
   const t = await Polling.start('offline_waited', recorded());
@@ -555,6 +725,11 @@ test('coming back to the foreground while offline tries at once, a read waited o
   expect(runs).toBe(1);
 });
 
+/** The open pull request's poll, #1's, tried at `secs`. */
+function triedAt(secs: number): Logged[] {
+  return log([secs, 'GET /pulls/1 (since)'], [secs, 'PullRequestCheck']);
+}
+
 /**
  * #1 open, polled at 0 s, then out of reach from 10 s: the poll at 20 s fails, and Lo's own next
  * try is at 40 s.
@@ -586,16 +761,18 @@ test('switching tabs while offline tries each at once, and doesn’t put Lo’s 
   expect(t.requests()).toEqual(
     log(
       [22, 'GET /pulls/2'],
-      [24, 'GET /pulls/1 (since)'],
+      [22, 'PullRequestCheck'],
+      ...triedAt(24),
       [26, 'GET /pulls/2'],
-      [28, 'GET /pulls/1 (since)'],
+      [26, 'PullRequestCheck'],
+      ...triedAt(28),
     ),
   );
   expect(t.status().offline?.retryAt).toBe(wall(40));
   await t.runUntil(39);
   expect(t.requests()).toEqual([]);
   await t.runUntil(40);
-  expect(t.requests()).toEqual(log([40, 'GET /pulls/1 (since)']));
+  expect(t.requests()).toEqual(triedAt(40));
 });
 
 test('coming back on screen while offline tries at once, and doesn’t put Lo’s own next try off', async () => {
@@ -606,19 +783,12 @@ test('coming back on screen while offline tries at once, and doesn’t put Lo’
     t.poller.setPresence('front');
     await t.run();
   }
-  expect(t.requests()).toEqual(
-    log(
-      [22, 'GET /pulls/1 (since)'],
-      [24, 'GET /pulls/1 (since)'],
-      [26, 'GET /pulls/1 (since)'],
-      [28, 'GET /pulls/1 (since)'],
-    ),
-  );
+  expect(t.requests()).toEqual([22, 24, 26, 28].flatMap(triedAt));
   expect(t.status().offline?.retryAt).toBe(wall(40));
   await t.runUntil(39);
   expect(t.requests()).toEqual([]);
   await t.runUntil(40);
-  expect(t.requests()).toEqual(log([40, 'GET /pulls/1 (since)']));
+  expect(t.requests()).toEqual(triedAt(40));
 });
 
 test('coming back on screen once Lo’s own next try is due is that try, and nothing more goes', async () => {
@@ -630,12 +800,12 @@ test('coming back on screen once Lo’s own next try is due is that try, and not
   t.poller.setPresence('front');
   await t.run();
   // It's the try that was due: it counts, the next waits twice as long, and none follows at once.
-  expect(t.requests()).toEqual(log([100, 'GET /pulls/1 (since)']));
+  expect(t.requests()).toEqual(triedAt(100));
   expect(t.status().offline?.retryAt).toBe(wall(140));
   await t.runUntil(139);
   expect(t.requests()).toEqual([]);
   await t.runUntil(140);
-  expect(t.requests()).toEqual(log([140, 'GET /pulls/1 (since)']));
+  expect(t.requests()).toEqual(triedAt(140));
 });
 
 const BAD_CREDENTIALS =

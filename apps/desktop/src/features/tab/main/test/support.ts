@@ -83,6 +83,8 @@ export interface ReplayGithubOptions {
   readonly fetch?: typeof globalThis.fetch;
   /** An account's own `fetch`, by login, where it isn't {@link fetch}. */
   readonly fetches?: Readonly<Record<string, typeof globalThis.fetch>>;
+  /** What each read outside its polls that an account's poller makes waits for, and fails as. */
+  readonly beforeRead?: () => Promise<void>;
 }
 
 /**
@@ -139,6 +141,13 @@ export function replayGithub(cassette: string, options: ReplayGithubOptions = {}
                 stop();
               };
             };
+          }
+          if (property === 'readOnce') {
+            const readOnce: Poller['readOnce'] = async (...read) => {
+              await options.beforeRead?.();
+              return target.readOnce(...read);
+            };
+            return readOnce;
           }
           const value: unknown = Reflect.get(target, property, target);
           return typeof value === 'function' ? value.bind(target) : value;

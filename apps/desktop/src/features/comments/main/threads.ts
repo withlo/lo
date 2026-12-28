@@ -353,7 +353,7 @@ export class ThreadReads {
     };
     const { pull } = followed;
     // The diff's first draw waits on the first read of the view's threads while it's on screen, so
-    // that read goes ahead of polls and of the tab's other reads in the account's queue.
+    // that read goes ahead of the rest in the account's queue.
     const waiting = (): ReadPriority =>
       this.#current(followed) && this.#options.onScreen() === followed.id
         ? 'foreground'

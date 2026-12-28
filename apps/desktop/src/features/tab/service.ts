@@ -59,6 +59,8 @@ export interface PullTabInfo {
   readonly shown: string | undefined;
   /** GitHub's newest head, as far as the tab knows: the head on screen, or a newer push. */
   readonly latest: string | undefined;
+  /** The base branch's commit GitHub compares that head with, once it has said. */
+  readonly base?: string | undefined;
   /**
    * Whether the head on screen is the one Lo saved, shown until GitHub says which head the pull
    * request is at now, which replaces it.

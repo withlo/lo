@@ -686,8 +686,9 @@ export type MoveStatus = z.output<typeof moveStatus>;
  * - `chain`: `phase`, moving its bottom layer onto the root, merging it, waiting for GitHub to say
  *   it merged, as after a queue entry or a lost answer, moving the layers on it, or over, done or
  *   stopped; each base branch change, `before` the merge or after it, with what GitHub said of one
- *   that didn't go; the layers on it, as the merge's `together` names them; and `text`, what it
- *   waits for or why it stopped, or where the layers went.
+ *   that didn't go, `skipped` where Lo never sent it; the layers on it, as the merge's `together`
+ *   names them; and `text`, what it waits for or why it stopped, or, once the reader had the layers
+ *   it left moved, where they went.
  */
 export const progress = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -984,6 +985,15 @@ export const contract = defineContract('merge', {
      * `jobs` has said is pending again by then, though that can come after the reply.
      */
     askAgain: { input: byKey, reply: reply<boolean>() },
+    /**
+     * Moves the layers that the chain's merge from the plan named `key` left where they were, as Lo
+     * quit or as one didn't go, onto the base branch, as `as`, the account it merged as; `jobs` then
+     * says how it goes.
+     */
+    moveLayers: {
+      input: z.strictObject({ key: planKey, as: account }),
+      reply: reply<Exclude<Confirmed, { kind: 'again' }>>(),
+    },
     /** Forgets the merge from the plan named `key` once it has ended, as when the reader has seen how. */
     dismiss: { input: byKey, reply: reply<void>() },
     /**
