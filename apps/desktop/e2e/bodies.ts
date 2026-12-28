@@ -64,6 +64,8 @@ export interface BodiesOptions {
   readonly cut?: string | undefined;
   /** The GraphQL operation answered a second late, for what a reader does before it's in. */
   readonly slow?: string | undefined;
+  /** The port it's on, for one that comes back where another was: a free one unless asked. */
+  readonly port?: number | undefined;
 }
 
 /**
@@ -132,7 +134,7 @@ export async function serveBodies(
   // Cutting a write's connection, the connections stay open between requests, as GitHub's do, so
   // a network stack that sends a request again when its reused connection drops has one to reuse.
   if (options.cut !== undefined) front.keepAliveTimeout = 60_000;
-  await new Promise<void>((resolve) => front.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => front.listen(options.port ?? 0, '127.0.0.1', resolve));
   const address = front.address();
   if (address === null || typeof address === 'string') throw new Error('no port');
   return {

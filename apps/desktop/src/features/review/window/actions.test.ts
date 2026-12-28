@@ -222,13 +222,13 @@ describe('a push that comes on screen behind the dialog', () => {
   });
 
   test('is, once the reader has the dialog show it', async () => {
-    let shows = () => undefined as void;
+    let shows: (() => void) | undefined;
     answers['revisions.compare'] = () => new Promise<void>((resolve) => (shows = resolve));
     open('APPROVE');
     showRevision('v0', PUSHED);
     await answered();
     expect(subjectOf('v0')?.on).toBe(HEAD);
-    shows();
+    shows?.();
     await answered();
     expect(subjectOf('v0')?.on).toBe(PUSHED);
   });

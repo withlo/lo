@@ -19,6 +19,8 @@
 // typed, its draft is whole, and the note that says so opens it.
 
 import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { cassette as recorded, type SeenRequest } from '@lo/testing';
 import { COMMENTS_PULL, writeCommentsRemote } from '@lo/testing/git';
@@ -61,21 +63,21 @@ const WRITES = new Set(['AddPullRequestReview', 'SubmitPullRequestReview']);
  * submissions answer from the start, whichever verdict Lo sends: `app_comments_write_others`
  * answers those the recording never sent after everything it recorded.
  */
-function staged(name: string): Staged {
-  const submissions = recorded(name)
-    .interactions.map(({ interaction }) => interaction)
-    .filter(({ request }) => request.operation === 'SubmitPullRequestReview');
-  return new Reopened(name, ({ operation }) => WRITES.has(operation ?? ''), {
-    first: submissions,
-    sooner: true,
-  });
-}
-
-/**
- * A staged cassette that answers the open pull requests whole when they're listed again with their
- * ETag, as a tab opens a second time: the recordings list them once.
- */
 class Reopened extends Staged {
+  constructor(name: string) {
+    const submissions = recorded(name)
+      .interactions.map(({ interaction }) => interaction)
+      .filter(({ request }) => request.operation === 'SubmitPullRequestReview');
+    super(name, ({ operation }) => WRITES.has(operation ?? ''), {
+      first: submissions,
+      sooner: true,
+    });
+  }
+
+  /**
+   * The open pull requests are answered whole when they're listed again with their ETag, as a tab
+   * opens a second time: the recordings list them once.
+   */
   override answer(request: SeenRequest): Response {
     if (new URL(request.url).pathname.endsWith('/pulls')) request.headers.delete('if-none-match');
     return super.answer(request);
@@ -97,7 +99,7 @@ const test = base.extend<{
   cut: [undefined, { option: true }],
   slow: [undefined, { option: true }],
   github: async ({ cassette }, use) => {
-    const server = await serveReplay(staged(cassette));
+    const server = await serveReplay(new Reopened(cassette));
     await use(server);
     await server.close();
   },
@@ -377,6 +379,106 @@ test.describe('when Lo quits right after the press', () => {
     await app.close();
     expect(submissions()).toHaveLength(1);
   });
+});
+
+/**
+ * GitHub as `app_comments_write_others` has it, which takes an approval too, keeping the commit it
+ * names. The recording has no timeline or details of the pull request: GitHub fails to give them.
+ */
+class Approvals extends Reopened {
+  readonly on: unknown[] = [];
+
+  override answer(request: SeenRequest): Response {
+    if (new URL(request.url).pathname !== '/graphql') return super.answer(request);
+    const asked: unknown = JSON.parse(new TextDecoder().decode(request.body));
+    const operation = Reflect.get(Object(asked), 'operationName');
+    if (operation === 'Timeline' || operation === 'PullRequestSidebar') {
+      return Response.json({ message: 'Bad gateway' }, { status: 502 });
+    }
+    if (operation !== 'AddPullRequestReview') return super.answer(request);
+    this.on.push(Reflect.get(Object(Reflect.get(Object(asked), 'variables')), 'commitOID'));
+    const pullRequestReview = { id: 'PRR_new', state: 'APPROVED', comments: { nodes: [] } };
+    return Response.json({ data: { addPullRequestReview: { pullRequestReview } } });
+  }
+}
+
+const pushedSince = test.extend<{ approvals: Approvals }>({
+  // oxlint-disable-next-line no-empty-pattern
+  approvals: async ({}, use) => {
+    await use(new Approvals('app_comments_write_others'));
+  },
+  github: async ({ approvals }, use) => {
+    const server = await serveReplay(approvals);
+    await use(server);
+    await server.close();
+  },
+});
+
+pushedSince.describe('a pull request pushed to since Lo last read it', () => {
+  for (const view of ['Overview', 'Timeline']) {
+    pushedSince.describe(`on its ${view.toLowerCase()}`, () => {
+      pushedSince.use({
+        cassette: 'app_comments_write_others',
+        settings: `{ "tab.open": "${view.toLowerCase()}" }\n`,
+      });
+
+      pushedSince(
+        'the review box, opened before GitHub answers, approves the revision it names, which stays on screen',
+        async ({ app, page, front, github, approvals, remote }) => {
+          const { head, firstHead } = COMMENTS_PULL;
+          const id = await open(page);
+          const read = (from: Page) =>
+            from.evaluate(async (tab) => {
+              const reply = await window.lo.invoke('tab.state', { id: tab });
+              return reply.ok ? reply.value : undefined;
+            }, id);
+          await expect
+            .poll(() => read(page), { timeout: 20_000 })
+            .toMatchObject({ local: { state: { kind: 'ready', head } }, pull: { shown: head } });
+          await app.close();
+          await front.close();
+          // What Lo saved is from before the last push.
+          const database = new DatabaseSync(join(dataFolder(), 'lo.db'));
+          for (const name of ['headRefOid', 'sha']) {
+            database
+              .prepare('UPDATE accounts_answers SET value = replace(value, ?, ?), stamp = NULL')
+              .run(`"${name}":"${head}"`, `"${name}":"${firstHead}"`);
+          }
+          database.close();
+
+          const again = await launchOffline(front.origin, remote);
+          let back: BodiesServer | undefined;
+          try {
+            await expect
+              .poll(() => read(again.page), { timeout: 20_000 })
+              .toMatchObject({ pull: { shown: firstHead } });
+            await again.page.keyboard.press('Shift+A');
+            const box = again.page.getByTestId('submit-review');
+            // By its number, once Lo has read its revisions.
+            const named = /Approves the changes at (r1|df679fa)\./;
+            await expect(box).toContainText(named);
+
+            const behind = new URL(github.urls.api).origin;
+            back = await serveBodies('app_comments_write_others', behind, undefined, {
+              port: Number(new URL(front.origin).port),
+            });
+            await again.page.evaluate((tab) => window.lo.invoke('tab.retry', { id: tab }), id);
+            await expect
+              .poll(() => read(again.page), { timeout: 20_000 })
+              .toMatchObject({ pull: { shown: firstHead, newer: head } });
+            await expect(box).toContainText(named);
+            await again.page.keyboard.press(`${cmd}+Enter`);
+            await expect(box).toBeHidden();
+            await expect(yours(again.page)).toHaveText('You approved r1');
+            await expect.poll(() => approvals.on).toEqual([firstHead]);
+          } finally {
+            await again.app.close();
+            await back?.close();
+          }
+        },
+      );
+    });
+  }
 });
 
 test.describe('when the connection drops once a comment has gone', () => {

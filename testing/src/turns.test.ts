@@ -31,12 +31,12 @@ test('runs what a test asks for with what it gives it, once nothing else is runn
 
 test('closes the app once nothing else is running, and only once however often it’s asked', async () => {
   const order: string[] = [];
-  let gone = () => undefined as void;
+  let gone: (() => void) | undefined;
   const main = {
     app: {
       quit: () => {
         order.push('quit');
-        gone();
+        gone?.();
       },
     },
   };
