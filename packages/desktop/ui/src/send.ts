@@ -54,16 +54,29 @@ export interface SendState {
    * nothing.
    */
   readonly asks?: string | undefined;
+  /**
+   * Every press counts, for what was on screen as it was made, while that's checked and once it has
+   * changed too: `run`, as it was drawn then, sends just that or says why not. Nothing waits here.
+   */
+  readonly keeps?: boolean | undefined;
+}
+
+/** How a press was made, for {@link Send.press}. */
+export interface Pressed {
+  /** By the pointer, on a button that comes up under it, where the click that brings it up was made. */
+  readonly click?: boolean | undefined;
+  /** It follows another like it: a double click's second, in the same place, or a key after itself. */
+  readonly double?: boolean | undefined;
 }
 
 export interface Send {
   /**
-   * A fresh press of the key or the button, made at `at`, on the clock events are stamped by.
-   * `double` for a click that follows another in the same place, as a double click's second does,
-   * or a key that follows itself: it counts only once what it presses, as it is now, has been
-   * there a moment ({@link SEEN}).
+   * A fresh press of the key or the button, made at `at`, on the clock events are stamped by. One that
+   * follows another like it counts only once what it presses, as it is now, has been there a moment
+   * ({@link SEEN}). On a button that comes up under the pointer (`click`), any click counts only once
+   * the button has, and a double click never: both were meant for what brought it up.
    */
-  readonly press: (at: number, double?: boolean) => void;
+  readonly press: (at: number, how?: Pressed) => void;
   /** Whether a press waits for the check. */
   readonly waiting: boolean;
 }
@@ -87,18 +100,20 @@ function now(): number {
  */
 export function useSend(state: SendState | undefined): Send {
   /**
-   * What's on screen, since when a press is for it, and what was there before it; and when what it
-   * does came to be as it is.
+   * What's on screen, since when a press is for it, and what was there before it; and when it came
+   * up, and what it does came to be as it is.
    */
   const shown = useRef<{
     state: SendState | undefined;
     since: number;
     was: SendState | undefined;
+    came: number;
     act: number;
   }>({
     state: undefined,
     since: Number.POSITIVE_INFINITY,
     was: undefined,
+    came: Number.POSITIVE_INFINITY,
     act: Number.POSITIVE_INFINITY,
   });
   const [waiting, setWaiting] = useState(false);
@@ -125,16 +140,25 @@ export function useSend(state: SendState | undefined): Send {
     const drawn = state ? now() : Number.POSITIVE_INFINITY;
     const since = state ? (answering() ?? drawn) : drawn;
     const known = state && before?.what === state.what && before.asks === state.asks;
-    shown.current = { state, since, was: before, act: known ? shown.current.act : drawn };
+    const { came, act } = shown.current;
+    shown.current = {
+      state,
+      since,
+      was: before,
+      came: state && before ? came : drawn,
+      act: known ? act : drawn,
+    };
   });
   useEffect(settle);
   const press = useCallback(
-    (at: number, double = false) => {
-      const { state: is, since, was, act } = shown.current;
-      if (double && at - act < SEEN) return;
+    (at: number, { click = false, double = false }: Pressed = {}) => {
+      const { state: is, since, was, came, act } = shown.current;
+      if (click ? double || at - came < SEEN : double && at - act < SEEN) return;
       const seen = at < since ? was : is;
       if (!is || !seen) return;
-      if (seen.busy) {
+      if (seen.keeps) {
+        seen.run();
+      } else if (seen.busy) {
         if (seen.asks === undefined) return;
         asked.current = seen;
         setWaiting(true);

@@ -32,7 +32,7 @@ import { afterPush, mergeSnapshot, type ShippedAutoMerge } from '@lo/review';
 
 import { githubCause, type Cause } from '../../../ipc/cause.ts';
 import type { Database } from '../../../main/database.ts';
-import type { Confirmed, Method, Watched } from '../contract.ts';
+import type { Method, Watched, Went } from '../contract.ts';
 import { REFUSALS } from '../service.ts';
 import { readsHeldUntil, type AutoAnswer, type MergingPoller, type WatchRead } from './merging.ts';
 
@@ -181,7 +181,7 @@ export interface WatchOptions {
     poller: WatchPoller,
     heard: (answer: AutoAnswer) => void,
     read: WatchRead,
-  ) => Exclude<Confirmed, { kind: 'again' }>;
+  ) => Went;
   /** Says what the watch did about a push. */
   readonly publish: (watched: Watched) => void;
   /** Says that what it last said of `pull` is over. */

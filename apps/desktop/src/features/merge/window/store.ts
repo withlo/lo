@@ -1,13 +1,14 @@
 // What the window knows of each view's merge status, as main last said, and of its merge panel:
 // whether it's open, the reason the keyboard is on, the method chosen, the squash commit's text as
-// GitHub would start it and as the reader typed it. What's typed is kept until the tab closes, or
-// the merge it went with merged. And of merging: each merge Lo sent, by its pull request, as main
-// last said, and what the auto-merge watch last said of each pull request.
+// GitHub would start it and as the reader typed it, which main keeps too. And of merging: each merge
+// Lo sent, by its pull request, as main last said, and what the auto-merge watch last said of each pull
+// request.
 // Only this feature writes here.
 
 import { createStore } from 'zustand/vanilla';
 
 import { tabState } from '../../tab/window/shared.ts';
+import type { Bypass } from './bypass.ts';
 import type {
   JobView,
   MergeStatusView,
@@ -66,16 +67,23 @@ export interface Panel {
   /** The squash commit's title and message as the reader typed them: empty leaves GitHub's. */
   readonly title: string;
   readonly message: string;
+  /** The account whose they are, once what main kept of them has been read. */
+  readonly typedAs: string | undefined;
   readonly squash: Squash;
   /**
    * The pull request's number as typed to merge past the rules, once "Bypass rules…" was pressed,
    * which gave way to its field.
    */
-  readonly bypass: string | undefined;
+  readonly bypass: Bypass | undefined;
   /** It approves the revision on screen first, as `⌘⇧⏎` and its "Approve and merge…" ask. */
   readonly ship: boolean;
-  /** What it was asked to do is with main, which hasn't said yet whether it went. */
-  readonly sending: boolean;
+  /**
+   * What it was asked to do is with main, which hasn't said yet whether it went, or whether it's held
+   * until Lo has read what it takes.
+   */
+  readonly sending: 'confirm' | 'hold' | undefined;
+  /** The press made in it that main holds, by its key: once that goes, it closes. */
+  readonly held: string | undefined;
   /** What had changed of what was pressed for, so nothing went, until it's pressed again or closes. */
   readonly note: string | undefined;
   /**
@@ -99,10 +107,12 @@ export const panels = tabState<Panel>(() => ({
   method: undefined,
   title: '',
   message: '',
+  typedAs: undefined,
   squash: { kind: 'none' },
   bypass: undefined,
   ship: false,
-  sending: false,
+  sending: undefined,
+  held: undefined,
   note: undefined,
   trouble: undefined,
 }));
@@ -115,11 +125,6 @@ export function placementIn(view: MergeView | undefined): Placement | undefined 
 /** Where view `id`'s pull request sits, as text, which changes only as its status says so anew. */
 export function placeIn(id: string, { views }: StatusState): string {
   return JSON.stringify(placementIn(views.get(id)) ?? null);
-}
-
-/** Whether Lo is still working out where a pull request sits, so what merges with it isn't known. */
-export function placing(placement: Placement | undefined): boolean {
-  return placement === undefined || (placement.kind === 'refused' && placement.again);
 }
 
 export interface MergingState {

@@ -10,6 +10,7 @@ import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import type { ElectronApplication, Page } from '@playwright/test';
 
 import { buildCommit } from '../scripts/commit.ts';
+import { HEAVIEST } from '../src/features/comments/main/svg/test/heaviest.ts';
 import { appFolder, expect, HELD_LONG, KEYCHAIN, test, VIM_KEYS } from './app.ts';
 
 declare global {
@@ -703,8 +704,38 @@ const postImage = (view: string, address: string) => inPost('lo-image', view, ad
 const postVideo = (view: string, address: string) => inPost('lo-media', view, address);
 
 /**
+ * SVG files a post's images may lead to, on GitHub's image host. Each says it's 20 by 10, and all
+ * but the first hold what Lo draws no part of.
+ */
+const SVGS = {
+  badge: '<rect width="20" height="10" fill="#4b0"/><text y="9" font-size="9">ok</text>',
+  script: `<script>document.documentElement.setAttribute('width', '40')</script><rect/>`,
+  event: '<rect width="20" height="10" onload="document.documentElement.remove()"/>',
+  style: '<style>@import url(https://example.com/a.css);</style><rect/>',
+  elsewhere: '<image href="https://example.com/a.png" width="20" height="10"/>',
+  html: '<foreignObject width="20" height="10"><p xmlns="http://www.w3.org/1999/xhtml">a</p></foreignObject>',
+  // A line as wide as 90 pictures, in dashes of nothing: a window takes ten seconds for it.
+  dashes: `<path d="M0 0H20" stroke="red" stroke-width="900" stroke-dasharray="0 .0025" stroke-linecap="round"/>`,
+  // Ten of ten of ten, eight times over: no window ever finishes drawing it.
+  endless: Array.from(
+    { length: 9 },
+    (_, at) =>
+      `<g id="g${at}">${at === 0 ? '<rect/>' : `<use href="#g${at - 1}"/>`.repeat(10)}</g>`,
+  ).join(''),
+  deep: `${'<g>'.repeat(5000)}${'</g>'.repeat(5000)}`,
+};
+const svgAt = (name: string) => `https://camo.githubusercontent.com/${name}`;
+
+/** The heaviest files Lo draws, each at fifty addresses. */
+const HEAVY = Object.entries(HEAVIEST).map(([name, file], kind) => ({
+  name,
+  file,
+  addresses: Array.from({ length: 50 }, (_, at) => svgAt(`heavy/${kind}/${at}`)),
+}));
+
+/**
  * Lo as rozed-bot, on a GitHub that answers for #80, for the images `images_e2e` recorded, and for
- * {@link RECORDING}.
+ * {@link RECORDING}, {@link SVGS} and {@link HEAVY}.
  */
 const onGithub = test.extend<{ github: ReplayServer }>({
   // Playwright reads a fixture's dependencies from its first parameter, which must be a pattern.
@@ -730,6 +761,19 @@ const onGithub = test.extend<{ github: ReplayServer }>({
         },
       },
     );
+    const files = Object.entries(SVGS).map(([name, inside]) => ({
+      url: svgAt(name),
+      body_text: `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10">${inside}</svg>`,
+    }));
+    for (const { file, addresses } of HEAVY) {
+      files.push(...addresses.map((url) => ({ url, body_text: file })));
+    }
+    for (const { url, body_text } of files) {
+      interactions.push({
+        request: { method: 'GET', url },
+        response: { status: 200, headers: { 'content-type': 'image/svg+xml' }, body_text },
+      });
+    }
     const server = await serveReplay(new Replay('app_e2e with images_e2e', interactions));
     await use(server);
     await server.close();
@@ -869,6 +913,54 @@ onGithub(
       video,
     );
     expect(read).toEqual(['refused', 'SecurityError']);
+  },
+);
+
+onGithub(
+  'an SVG as plain as a badge is drawn, and one that would run, load or hold more isn’t',
+  async ({ page }) => {
+    const asked: string[] = [];
+    page.on('request', (request) => asked.push(request.url()));
+    const addresses = Object.keys(SVGS).map((name) => postImage('nobody', svgAt(name)));
+    expect(await loaded(page, addresses)).toEqual([
+      '20x10',
+      ...Array<string>(addresses.length - 1).fill('refused'),
+    ]);
+    // Nor did the window ask for anything that one names.
+    expect(asked.filter((url) => !url.startsWith('lo-image://post/'))).toEqual([]);
+  },
+);
+
+onGithub(
+  'a post of fifty of the heaviest SVGs Lo draws never hangs its window',
+  async ({ page }) => {
+    for (const { name, addresses } of HEAVY) {
+      const took = await test.step(name, () =>
+        page.evaluate(
+          async (all) => {
+            const post = document.createElement('div');
+            post.style.cssText = 'position: fixed; inset: 0; z-index: 1; overflow: auto';
+            const images = all.map((src) => Object.assign(new Image(), { src }));
+            post.append(...images);
+            document.body.append(post);
+            // Which fails for one that Lo refuses.
+            await Promise.all(images.map((image) => image.decode()));
+            // From its start to its end, a screen of it to a frame.
+            const from = performance.now();
+            for (let top = 0; top < post.scrollHeight; top += post.clientHeight) {
+              post.scrollTop = top;
+              await new Promise(requestAnimationFrame);
+            }
+            const until = performance.now();
+            post.remove();
+            return until - from;
+          },
+          addresses.map((address) => postImage('nobody', address)),
+        ),
+      );
+      // Far more than it takes: this catches a file that hangs the window, and measures none.
+      expect.soft(took, `${name}: how long going through it took, in ms`).toBeLessThan(5_000);
+    }
   },
 );
 

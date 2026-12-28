@@ -494,6 +494,59 @@ test('a status says where an open pull request sits once Lo knows, and again as 
   expect(said()).toBeNull();
 });
 
+/** `facts` under the rules of main, which has a merge queue. */
+function ontoQueue(facts: MergeFacts): MergeFacts {
+  return {
+    ...facts,
+    pullRequest: {
+      ...facts.pullRequest,
+      base: 'main',
+      queueRequired: true,
+      queueMethod: 'SQUASH',
+    },
+    rules: noBranchRules('main'),
+  };
+}
+
+test('a chain’s bottom layer that moves onto the root first is judged by the root’s rules, or says why not', async () => {
+  let onto: Place['onto'] = ontoQueue;
+  const chain: Place['taking'] = {
+    kind: 'chain',
+    plan: {
+      pr: 138,
+      into: 'main',
+      retargetBefore: { pr: 138, from: 'm137', to: 'main' },
+      retargetAfter: [],
+      needsRebase: [],
+    },
+    reasons: [],
+  };
+  const moving = reads({
+    poller: fakePoller(factsOf({ base: 'm137' }, { rules: noBranchRules('m137') })),
+    known: () => ({ where: { kind: 'chainBottom', above: [] }, taking: chain, onto }),
+  });
+  moving.followed.follow('t1');
+  await settled();
+  const said = () => {
+    const view = moving.followed.current('t1');
+    return view.kind === 'known' ? view.state : undefined;
+  };
+  // It merges into main, whose queue picks the method, not m137, which has none.
+  expect(said()).toMatchObject({
+    base: 'main',
+    action: { kind: 'enqueue', method: 'SQUASH' },
+    place: { kind: 'chain', into: 'main' },
+  });
+  // The root's rules can't be read: nothing says it can merge, and there's a reason.
+  onto = { why: '', details: '' };
+  moving.fake.trunks();
+  expect(said()?.place).toEqual({
+    kind: 'refused',
+    why: 'GitHub returned an error.',
+    again: false,
+  });
+});
+
 test('a status carries what its panel offers, from what was read and where it sits, and again as that changes', async () => {
   const place: Place = {
     where: { kind: 'alone' },
@@ -522,14 +575,17 @@ test('a status carries what its panel offers, from what was read and where it si
   offers = {
     ...NO_OFFERS,
     merge: {
-      key: '11111111-2222-3333-4444-555555555555',
-      login: 'rozed-bot',
-      kind: 'merge',
-      method: 'SQUASH',
-      base: 'main',
-      head: HEAD,
-      named: null,
-      together: null,
+      kind: 'goes',
+      offer: {
+        key: '11111111-2222-3333-4444-555555555555',
+        login: 'rozed-bot',
+        kind: 'merge',
+        method: 'SQUASH',
+        base: 'main',
+        head: HEAD,
+        named: null,
+        together: null,
+      },
     },
   };
   // As once one was sent, whose key is spent.

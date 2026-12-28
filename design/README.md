@@ -110,7 +110,8 @@ Dark (Lo Glow Dark) is the default. Every color comes from `tokens.json` through
   meta and tree rows, `text-micro` (11/14) for counts and tags, `text-label` (11/14, 600, uppercase,
   `--lo-track-label`) for panel labels.
 - Titles take the wordmark's weight: `text-title` (18/24, 700) for the PR title, `text-heading`
-  (24/30, 800) for the welcome's step headings, with `--lo-track-tight`.
+  (24/30, 800) for the welcome's step headings, with `--lo-track-tight`. What a PR title has between
+  backticks is set as code.
 - Reading text has its own scale: `read-body` (15/24), `read-lead` (17/27, the tl;dr), `read-h2`
   (22/28, 800), `read-h3` (16/22, 700), `read-comment` (13.5/21). Keep reading lines under
   `--lo-read-measure` (680 px). The measure is for text, not for what holds it: a code block in a
@@ -124,6 +125,11 @@ Dark (Lo Glow Dark) is the default. Every color comes from `tokens.json` through
   heading. An alert's title is 8 px over the block after it, the title of what follows rather than a
   block of its own. `lo-prose` alone is the overview's, a document with room around its sections,
   and never right for a comment.
+- What a comment holds is as plain as on github.com, and no taller. A list's bullets go by its level
+  in the comment, 4 px apart. A task is a checkbox, empty or ticked, in its bullet's place, with its
+  words' lines under one another. A table is as wide as its words need, its headings as they're
+  written. An alert is as wide as the comment. A fold is one line of the text, 28 px, with its
+  chevron and what it holds on the text's edge. A word longer than its line breaks where it must.
 - A column's width follows the pane it's in, never the window: size it from its own box
   (`@container`), not a media query or `vw`, since panes resize.
 - Code is `--lo-code-size` on a fixed `--lo-code-line` (12.5/20) so both sides of a diff share one
@@ -149,7 +155,8 @@ Dark (Lo Glow Dark) is the default. Every color comes from `tokens.json` through
   segmented controls, chips and avatars.
 - State is drawn with balls: an empty ring is "not yet", a filled ball is "done" or "here". The
   viewed mark, the stack rail, the overview marker, the outline and the status bar's items all use
-  them. A spinner is a ball at work. Don't swap them for checkboxes or bars.
+  them. A spinner is a ball at work. Don't swap them for checkboxes or bars. A task in someone's
+  Markdown is theirs, not a state of Lo's, so it's a checkbox.
 - Don't add colored left-border stripes to cards, gradients, or shadows on things that don't float.
 
 ## Icons
@@ -614,37 +621,42 @@ that floats.
   button from anywhere in it: a fresh press only, for what was on screen as it was made. Plain `⏎`
   presses nothing. A caller adds no key of its own for either button. A button that deletes is
   `danger`, in every dialog. The body stays put through all four. The button that leaves reads
-  "Cancel" until something is sent, "Close" after a failure and "Done" once it has worked; the main
-  button reads its `label`, then `working`, then "Try again", or the action's `again` ("Check again"
-  for a result that isn't known), and isn't there at all for `again: null`, where there's nothing to
-  do but close. Its fill is its `tone` only while it can be pressed for its action or does it: "Try
-  again" and "Done" are always the standard primary. What went wrong goes in `problem`, above the
-  foot. From the moment something is sent until GitHub answers, it's `working`, and nothing leaves
-  it: Cancel is dimmed, with `stays` as its tooltip, and `Esc` and a click outside refuse. An
-  action's `busy` is at work while it can still be left, as while it's checked before it's sent, or
-  while "Check again" looks. With `asks`, what a press sends as the dialog says it, a press made
-  while it's checked counts: the button says `pressed` ("Merging…") at once, and it goes as the
-  check ends if `asks` is still the same. `widest` holds the room of its widest label from the first
-  draw, and `other` is a button before the one that leaves ("Open #265"). Dimmed, with why
-  (`disabled`), it calls the action's `onRefused` when it's pressed, or its key is: a dialog with
-  fields marks those that stop it (`invalid`), and focuses the first. `landing` is where focus goes
-  as it closes, where what had it is gone, as a row it deleted is. A `Problem` in the body is red
-  once the action failed, and amber where the action is `unconfirmed`: what was sent may have gone
-  through and Lo can't tell, as when GitHub's answer was lost, so nothing is known to have failed.
-  Set it where that's so, never by the button's words: "Check again" also looks again for something
-  missing, as GitHub CLI, which has failed. `ProblemTone` gives the body's `Problem` the dialog's
-  tone, and a foot of its own sets the tone on its `Problem`. A dialog whose list changes as it's
-  used, as Keyboard shortcuts' does as you type, takes `tall`: it stays at the height a dialog can
-  be, and its list scrolls inside, so it never changes height. One that's part of the view, as
-  Submit review is, hangs from the header control that opens it (`over`): no scrim, the view behind
-  it live, and its buttons in its head, the main one over that control, so a second click in the
-  same place presses it. A double click doesn't, nor `⌘⏎` doubled where it opened the dialog: the
-  second comes before what the first brought up could be read. What comes in later grows it downward
-  and moves no button, and its `Problem` is first in its body, beside them. It comes with the Pop
-  move. `onStep` is what `⇥` and `⇧⇥` choose next, from a text field in it too, as a review's
-  verdict; there `⌘]` and `⌘[` indent. Every question Lo asks is a `Dialog` but one: whether to
-  trust a repo is main's own native dialog, since what runs in the window could answer a question
-  the window draws.
+  "Cancel" until something is sent, "Close" after a failure or beside an action that only `looks`,
+  as "Check again" does, and "Done" once it has worked; the main button reads its `label`, then
+  `working`, then "Try again", or the action's `again` ("Check again" for a result that isn't
+  known), and isn't there at all for `again: null`, where there's nothing to do but close. Its fill
+  is its `tone` only while it can be pressed for its action or does it: "Try again" and "Done" are
+  always the standard primary. What went wrong goes in `problem`, above the foot. From the moment
+  something is sent until GitHub answers, it's `working`, and nothing leaves it: Cancel is dimmed,
+  with `stays` as its tooltip, and `Esc` and a click outside refuse. An action's `busy` is at work
+  while it can still be left, as while it's checked before it's sent, or while "Check again" looks.
+  With `asks`, what a press sends as the dialog says it, a press made while it's checked counts: the
+  button says `pressed` ("Merging…") at once, and it goes as the check ends if `asks` is still the
+  same. With `keeps` instead, every press runs `onRun` as it was drawn at the press, checked or not,
+  for a caller that holds it itself, as the merge panel does. `onOpenChange` hears how the dialog
+  was left: by `Esc` and the button that leaves, or a press outside, which takes nothing back.
+  `widest` holds the room of its widest label from the first draw, and `other` is a button before
+  the one that leaves ("Open #265"). Dimmed, with why (`disabled`), it calls the action's
+  `onRefused` when it's pressed, or its key is: a dialog with fields marks those that stop it
+  (`invalid`), and focuses the first. `landing` is where focus goes as it closes, where what had it
+  is gone, as a row it deleted is. A `Problem` in the body is red once the action failed, and amber
+  where the action is `unconfirmed`: what was sent may have gone through and Lo can't tell, as when
+  GitHub's answer was lost, so nothing is known to have failed. Set it where that's so, never by the
+  button's words: "Check again" also looks again for something missing, as GitHub CLI, which has
+  failed. `ProblemTone` gives the body's `Problem` the dialog's tone, and a foot of its own sets the
+  tone on its `Problem`. A dialog whose list changes as it's used, as Keyboard shortcuts' does as
+  you type, takes `tall`: it stays at the height a dialog can be, and its list scrolls inside, so it
+  never changes height. One that's part of the view, as Submit review is, hangs from the header
+  control that opens it (`over`): no scrim, the view behind it live, and its buttons beside its
+  title, the main one over that control, so a second click in the same place presses it. A double
+  click doesn't, however slow, nor any click within 350 ms of it coming up, nor `⌘⏎` doubled where
+  it opened the dialog: the second comes before what the first brought up could be read. Its
+  `description` is the line over both, so what the main button acts on is read before it, and keeps
+  its height with nothing to say. What comes in later grows it downward and moves no button, and its
+  `Problem` is first in its body, beside them. It comes with the Pop move. `onStep` is what `⇥` and
+  `⇧⇥` choose next, from a text field in it too, as a review's verdict; there `⌘]` and `⌘[` indent.
+  Every question Lo asks is a `Dialog` but one: whether to trust a repo is main's own native dialog,
+  since what runs in the window could answer a question the window draws.
 - **`Popover`** is a small panel beside what it's about: a status item's details, a picker. Give it
   its `trigger`, or an `anchor` when a key opens it. One that opens unasked, as an offer, takes
   `takeFocus={false}`, so focus stays where the reader is until they go to it.
@@ -1178,6 +1190,10 @@ to GitHub's octicons: Note (`info`) in `lo-info`, Tip (`lightbulb`) in `lo-succe
 (`message-square-exclamation-point`) in `lo-important`, Warning (`triangle-exclamation-point`) in
 `lo-warning`, and Caution (`octagon-exclamation-point`) in `lo-danger`. The Markdown renderer draws
 them.
+
+**An image that can't be shown** leaves its words in its place, or `image-off` when it has none. In
+a link, as a badge is, they're part of that link; elsewhere, they're one to the image itself. It's
+tried again once the network is back.
 
 **A video plays in its place,** wherever Markdown is drawn, with Lo's own player (`Video`).
 

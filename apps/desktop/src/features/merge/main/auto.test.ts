@@ -1,4 +1,4 @@
-// What `a` and `⌥⏎` do in the merge panel, from what GitHub said: auto-merge on when only waits
+// What `a` and a merge past the rules do in the merge panel, from what GitHub said: auto-merge on when only waits
 // block, off when it's on, and a merge past the rules for an account that may, when rules are in
 // the way; either goes only where a merge's write can name it, alone or a GitHub stack's bottom.
 // Approving and merging goes when there's something of yours to approve and a merge can follow it,
@@ -63,7 +63,7 @@ test('`a` with auto-merge on turns it off, when GitHub lets the account', () => 
   expect(stateFor(on).auto).toEqual({ kind: 'notPossible', reason: 'cantTurnOff' });
 });
 
-test('`⌥⏎` merges past the rules for an account that may bypass them, when rules are in the way', () => {
+test('a merge past the rules is there for an account that may bypass them, when rules are in the way', () => {
   const owed: Pull = { mergeState: 'BLOCKED', reviewDecision: 'REVIEW_REQUIRED' };
   expect(stateFor({ ...owed, viewerCanMergeAsAdmin: true }).override).toEqual({ kind: 'override' });
   expect(stateFor(owed).override).toEqual({ kind: 'notPossible', reason: 'noPermission' });
@@ -187,9 +187,12 @@ test('approving and merging says where it can’t go, and nothing while Lo still
     { kind: 'refused', why: 'Merge #136 first' },
   );
   expect(shipFor({}, bottom)).toEqual({ kind: 'where', why: 'Merge #136 first' });
-  const notYet = { kind: 'unknown', why: { kind: 'unread' }, text: '', listAgain: false } as const;
-  const unread = at(notYet, { kind: 'refused', why: '', again: true });
-  for (const pull of [{}, waits]) expect(shipFor(pull, unread)).toEqual({ kind: 'ship' });
+  // While it's read, however far that has got, what the panel offers says so.
+  for (const text of ['', 'Checking 4 base branches']) {
+    const notYet = { kind: 'unknown', why: { kind: 'lookups' }, text, listAgain: false } as const;
+    const reading = at(notYet, { kind: 'refused', why: text, reading: true, again: true });
+    for (const pull of [{}, waits]) expect(shipFor(pull, reading)).toEqual({ kind: 'ship' });
+  }
   expect(shipFor({}, at({ kind: 'alone' }, { kind: 'alone' }))).toEqual({ kind: 'ship' });
 });
 

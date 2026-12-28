@@ -265,9 +265,15 @@ test('asks again a while after GitHub wouldn’t say', async () => {
   expect(await run.place(IN_STACK)).toMatchObject({ kind: 'stack' });
 });
 
-test('before the open pull requests are listed there’s nothing to say, and nothing to ask', async () => {
+test('before the open pull requests are listed there’s nothing to ask, and it’s said once that takes too long', async () => {
   const run = setup({ forest: undefined });
-  expect(await run.place(factsOf())).toEqual({ kind: 'refused', why: '', again: true });
+  // Lo is still reading them.
+  expect(run.placing.known(run.poller, PULL, factsOf())).toBeUndefined();
+  expect(await run.place(factsOf())).toEqual({
+    kind: 'refused',
+    why: 'Couldn’t check what it’s stacked on.',
+    again: false,
+  });
   expect(run.asked).toEqual([]);
   run.set.forest(forestOf('main'));
   expect(await run.place(factsOf())).toEqual({ kind: 'alone' });

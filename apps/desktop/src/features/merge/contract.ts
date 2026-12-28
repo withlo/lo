@@ -247,8 +247,8 @@ export type YourVerdict = z.output<typeof yourVerdict>;
  *   makes before it merges any of it;
  * - `chain`: the bottom layer of a chain that can't be a GitHub stack, for `reasons`: it merges
  *   into `into` alone, and then Lo moves the `above` layers on it onto `into`;
- * - `refused`: Lo doesn't merge it from here, for `why`; `again` when Lo is listing the open pull
- *   requests again, which may settle it, so asking again soon may say otherwise.
+ * - `refused`: Lo doesn't merge it from here, for `why`; `again` while Lo is still reading what may
+ *   settle it.
  */
 export const placement = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('alone') }),
@@ -429,15 +429,50 @@ export const offer = plan.pick({
 export type Offer = z.output<typeof offer>;
 
 /**
- * What the merge panel offers now, each a plan to confirm, or none where Lo doesn't do it, as
- * `action`, `auto`, `override` and `ship` say, or hasn't worked out yet what it takes: a merge, or an
- * entry into the merge queue; auto-merge on; a merge past the rules; and an approval first.
+ * What the panel said a press sends while Lo was still reading what that takes: everything it named.
+ * It goes only if that's all there is to it once Lo has read the rest.
+ */
+export const shown = offer.omit({ key: true }).extend({
+  // A merge past the rules has its list read in full before its button lights.
+  kind: planKind.exclude(['override']),
+});
+export type Shown = z.output<typeof shown>;
+
+/**
+ * One of the merge panel's writes, as it stands now: a plan to confirm, or why there's none, which is
+ * never left unsaid:
+ *
+ * - `goes`: `offer`, to confirm by its key;
+ * - `reading`: Lo is reading what it takes, as `what` says where that takes long; `alone` is what
+ *   approve and ship does if it takes nothing else, once Lo knows what it approves, which the status
+ *   doesn't say;
+ * - `old`: the revision on screen, `shown`, isn't the pull request's newest, `newest`;
+ * - `no`: Lo doesn't do it from here, for `why`;
+ * - `status`: it can't be done, as the status's `action`, `auto`, `override` or `ship` says, or
+ *   `incomplete`.
+ */
+export const offering = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('goes'), offer }),
+  z.strictObject({
+    kind: z.literal('reading'),
+    what: words.nullable(),
+    alone: shown.optional(),
+  }),
+  z.strictObject({ kind: z.literal('old'), shown: oid, newest: oid }),
+  z.strictObject({ kind: z.literal('no'), why: words.min(1) }),
+  z.strictObject({ kind: z.literal('status') }),
+]);
+export type Offering = z.output<typeof offering>;
+
+/**
+ * What the merge panel offers now: a merge, or an entry into the merge queue; auto-merge on; a merge
+ * past the rules; and an approval first.
  */
 export const offers = z.strictObject({
-  merge: offer.nullable(),
-  autoMerge: offer.nullable(),
-  override: offer.nullable(),
-  ship: offer.nullable(),
+  merge: offering,
+  autoMerge: offering,
+  override: offering,
+  ship: offering,
 });
 export type Offers = z.output<typeof offers>;
 
@@ -534,6 +569,12 @@ export type MergeView = z.output<typeof mergeView>;
 /** A view's merge status, each time it changes. */
 export const status = z.strictObject({ id: tabId, view: mergeView });
 export type MergeStatusView = z.output<typeof status>;
+
+/** A squash commit's title and message as the reader typed them, empty for GitHub's own. */
+export interface TypedText {
+  readonly title: string;
+  readonly message: string;
+}
 
 /** A squash commit's title and message as GitHub would start them, at `head`. */
 export interface SquashText {
@@ -658,10 +699,12 @@ export const refusal = z.strictObject({
 });
 export type Refusal = z.output<typeof refusal>;
 
-/** What the reader's press came to: sent, or something changed, or refused. */
+/** What the reader's press came to: sent, or held, or something changed, or refused. */
 export const confirmed = z.discriminatedUnion('kind', [
   /** It went to GitHub, and `jobs` says how it goes. */
   z.strictObject({ kind: z.literal('sent') }),
+  /** Lo is still reading what it takes: it's held, named `key`, and `jobs` says what comes of it. */
+  z.strictObject({ kind: z.literal('held'), key: planKey }),
   /**
    * Something the panel named had changed as it was pressed, as `why` says, so nothing went: the
    * status says how it stands now, and offers it anew.
@@ -670,6 +713,9 @@ export const confirmed = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('refused'), refusal }),
 ]);
 export type Confirmed = z.output<typeof confirmed>;
+
+/** What a write that's sent at once came to: it went, or why it didn't. */
+export type Went = Extract<Confirmed, { kind: 'sent' | 'refused' }>;
 
 /**
  * Why Lo can't tell how a merge ended: its answer was lost (`noAnswer`); GitHub no longer answers
@@ -683,6 +729,9 @@ export type Unsure = z.output<typeof unsure>;
 /**
  * Where a merge stands:
  *
+ * - `checking`: it was pressed while Lo was still reading what it takes, and goes once that's read, if
+ *   it's what the panel showed;
+ * - `notSent`: pressed so, it never went, and won't, for `why`: empty where the reader took it back;
  * - `sending`: Lo is sending it;
  * - `pending`: GitHub took it and is running it; `trouble` is why Lo's last question about it got
  *   no answer, while waiting may fix it;
@@ -695,6 +744,8 @@ export type Unsure = z.output<typeof unsure>;
  *   is what GitHub showed of the pull request since, `open` while it doesn't settle it.
  */
 export const jobState = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('checking') }),
+  z.strictObject({ kind: z.literal('notSent'), why: words }),
   z.strictObject({ kind: z.literal('sending') }),
   z.strictObject({ kind: z.literal('pending'), trouble: words.nullable() }),
   z.strictObject({ kind: z.literal('merged') }),
@@ -799,10 +850,11 @@ export const job = z.strictObject({
   /** It was confirmed before Lo last quit, and how it ended wasn't said yet. */
   earlier: z.literal(true).optional(),
   /**
-   * How the approval that goes first stands, for approve and ship: on its way, taken, refused, or
-   * Lo can't tell. Until it's taken nothing else goes, and `state` is the approval's.
+   * How the approval that goes first stands, for approve and ship: not sent, as the press is held or
+   * never went (`waits`), on its way, taken, refused, or Lo can't tell. Until it's taken nothing else
+   * goes, and `state` is the approval's.
    */
-  approval: z.enum(['now', 'done', 'failed', 'unknown']).optional(),
+  approval: z.enum(['waits', 'now', 'done', 'failed', 'unknown']).optional(),
 });
 export type JobView = z.output<typeof job>;
 
@@ -861,8 +913,9 @@ export const contract = defineContract('merge', {
      * Sends the merge the offer named `key` is, once, with the reader's `method`, where they may
      * choose one, and a squash's `title` and `message` as they typed them, empty for GitHub's own.
      * It goes only if all the offer names still holds, from what Lo has read, and waits for no
-     * read; else nothing is sent. A merge past the rules goes only with `typed`, the pull request's
-     * number as the reader typed it.
+     * read; else nothing is sent. While Lo is reading some of it again, with nothing known to have
+     * changed, it's held, as `hold` does. A merge past the rules goes only with `typed`, the pull
+     * request's number as the reader typed it, and is never held.
      */
     confirm: {
       input: z.strictObject({
@@ -875,13 +928,44 @@ export const contract = defineContract('merge', {
       reply: reply<Confirmed>(),
     },
     /**
+     * Holds a press in view `id`'s panel, made while Lo was still reading what it takes: `shown`, all
+     * the panel said of it, with a squash's `title` and `message` as the reader typed them. `jobs`
+     * says it's `checking`, then sends it, once, if what Lo reads is what was shown; and otherwise that
+     * it was `notSent`, and why, as when Lo can't read it in time. A pull request has one at a time.
+     */
+    hold: {
+      input: z.strictObject({
+        id: tabId,
+        shown,
+        title: z.string().max(1024),
+        message: z.string().max(65_536),
+      }),
+      reply: reply<Extract<Confirmed, { kind: 'held' | 'refused' }>>(),
+    },
+    /** Takes back the held press named `key`, which then never goes: nothing once it's sent. */
+    letGo: { input: byKey, reply: reply<void>() },
+    /**
+     * The squash commit's title and message typed for view `id`'s pull request and not merged with yet,
+     * as they were last kept, or nothing.
+     */
+    typed: { input: z.strictObject({ id: tabId }), reply: reply<TypedText | undefined>() },
+    /** Keeps them, a restart included, until the pull request merges: nothing once both are empty. */
+    keepTyped: {
+      input: z.strictObject({
+        id: tabId,
+        title: z.string().max(1024),
+        message: z.string().max(65_536),
+      }),
+      reply: reply<void>(),
+    },
+    /**
      * Turns off auto-merge for view `id`'s pull request at once, as its account, `as`, asking
      * nothing, since that merges nothing: sent, as `jobs` then says, or refused, as once the view
      * acts as another account.
      */
     autoMergeOff: {
       input: z.strictObject({ id: tabId, as: account }),
-      reply: reply<Exclude<Confirmed, { kind: 'again' }>>(),
+      reply: reply<Went>(),
     },
     /** Every merge Lo sent that it still follows or hasn't been told to forget, as `jobs` has them. */
     sent: { input: z.strictObject({}), reply: reply<JobView[]>() },
@@ -900,7 +984,7 @@ export const contract = defineContract('merge', {
      */
     moveLayers: {
       input: z.strictObject({ key: planKey, as: account }),
-      reply: reply<Exclude<Confirmed, { kind: 'again' }>>(),
+      reply: reply<Went>(),
     },
     /** Forgets the merge from the plan named `key` once it has ended, as when the reader has seen how. */
     dismiss: { input: byKey, reply: reply<void>() },

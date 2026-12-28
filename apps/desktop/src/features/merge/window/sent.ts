@@ -1,13 +1,13 @@
-// The last merge write Lo sent of a pull request, as its header and its merge panel say it: whether
-// it's still on its way, or how it ended needs the reader, who has seen it once the panel that says
-// it closes.
+// The last merge write Lo sent of a pull request, or a press it holds, as its header and its merge panel
+// say it: whether it's still on its way, or how it ended needs the reader, who has seen it once the panel
+// that says it closes; and whether a pull request's header is on screen to say so.
 
 import { namedIn } from '../../tab/window/shared.ts';
 import type { JobView, MergeState, MergeView } from '../contract.ts';
 import { main } from './main.ts';
 import type { Sent } from './standing.ts';
 import { jobOf, merging, statuses } from './store.ts';
-import { leftLayers, outcomeTitle } from './words.ts';
+import { leftLayers, outcomeTitle, takenBack } from './words.ts';
 
 /**
  * The views' statuses as main said what each write it sent came to: main says so on `jobs` as GitHub
@@ -34,6 +34,8 @@ function says(state: MergeState, job: JobView): boolean {
       return state.autoMerge !== null;
     case 'autoMergeOff':
       return state.autoMerge === null;
+    case 'checking':
+    case 'notSent':
     case 'sending':
     case 'pending':
     case 'merged':
@@ -65,15 +67,29 @@ export function sentOf(tab: {
   const job = jobOf(tab);
   if (!job) return undefined;
   const { kind } = job.state;
+  const fresh = !merging.getState().seen.has(job.key);
   return {
     job,
+    held: kind === 'checking',
     going: kind === 'sending' || kind === 'pending' || unread(tab.id, job),
     // The auto-merge watch's banner says what came of its own.
-    needs:
-      outcomeTitle(job) !== undefined &&
-      job.watch !== true &&
-      !merging.getState().seen.has(job.key),
+    needs: outcomeTitle(job) !== undefined && job.watch !== true && fresh,
+    back: takenBack(job) && fresh,
   };
+}
+
+/** The views whose header has their merge status on screen. */
+const headers = new Set<string>();
+
+/** Notes that view `id`'s header has its merge status on screen, until the function returned is called. */
+export function headerDrawn(id: string): () => void {
+  headers.add(id);
+  return () => headers.delete(id);
+}
+
+/** Whether view `id`'s merge status is on screen, in its header, to say how its merge goes. */
+export function headerSays(id: string): boolean {
+  return headers.has(id);
 }
 
 /** Notes that the reader has seen how the merge named `key` ended, so nothing says it again. */

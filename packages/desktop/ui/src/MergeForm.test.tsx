@@ -78,6 +78,34 @@ it('lets a key focus the commit’s fields, and hands on the keys pressed in the
   expect(onKeyDown.mock.calls.map(([event]) => event.key)).toEqual(['Escape', 'Escape']);
 });
 
+it('keeps what it was pressed with: another method can’t be chosen, nor its text changed', () => {
+  const change = vi.fn<(method: string) => void>();
+  const host = render(
+    <>
+      <MergeMethods
+        methods={[
+          { value: 'squash', label: 'Squash' },
+          { value: 'rebase', label: 'Rebase' },
+        ]}
+        value="squash"
+        onChange={change}
+        disabled
+      />
+      <CommitText
+        title={{ value: 'A title', onChange: () => undefined }}
+        message={{ value: 'A message', onChange: () => undefined }}
+        readOnly
+      />
+    </>,
+  );
+  const [squash, rebase] = host.querySelectorAll('[role="radio"]');
+  click(rebase!);
+  expect(change).not.toHaveBeenCalled();
+  expect(squash?.getAttribute('aria-checked')).toBe('true');
+  expect(host.querySelector('input')?.readOnly).toBe(true);
+  expect(host.querySelector('textarea')?.readOnly).toBe(true);
+});
+
 it("only uses utilities that Lo's stylesheet has", async () => {
   render(
     <>
@@ -85,6 +113,7 @@ it("only uses utilities that Lo's stylesheet has", async () => {
       <CommitText
         title={{ value: '', onChange: () => undefined }}
         message={{ value: '', onChange: () => undefined }}
+        readOnly
       />
     </>,
   );

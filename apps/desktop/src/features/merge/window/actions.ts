@@ -11,13 +11,14 @@ import { focusMiddle, registry } from '../../../window/commands/registry.ts';
 import { activeTab, namedIn, pullOf, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
 import type { MergeState } from '../contract.ts';
 import { main } from './main.ts';
+import { listOf } from './bypass.ts';
 import { panelRows, shownRows } from './places.ts';
 import { askedOf } from './lit.ts';
 import { queueOf } from './queued.ts';
 import { seenIn, sentOf } from './sent.ts';
 import { shownState } from './standing.ts';
 import { panels, statuses, type PanelTrouble } from './store.ts';
-import { leftLayers, rowPage, steppedMethod, type Row, type Who } from './words.ts';
+import { leftLayers, offerIn, rowPage, steppedMethod, type Row, type Who } from './words.ts';
 
 /** Why the panel's own commands can't run while it's closed. */
 export const PANEL_FIRST = 'Open the merge panel first';
@@ -123,8 +124,18 @@ export function isOpen(): true | string {
 export function openPanel(id?: string, number = 0, at?: number): void {
   const found = id === undefined ? onScreen() : statusOf(id, number);
   if (typeof found === 'string') return;
+  const ship = approvesFirst(found.id);
+  panels.update(found.id, (panel) => ({ ...panel, open: true, at, ship }));
   const [first] = found.state ? reasonsOf(found.id, found.state) : [];
-  panels.update(found.id, (panel) => ({ ...panel, open: true, at, focused: first?.key }));
+  panels.update(found.id, (panel) => ({ ...panel, focused: first?.key }));
+}
+
+/** Whether what was pressed for view `id` approves first, and is held, or never went: its panel opens on that. */
+function approvesFirst(id: string): boolean {
+  const pull = namedIn(id);
+  const sent = pull && sentOf({ ...pull, id });
+  if (!sent || !(sent.held || sent.needs)) return false;
+  return sent.job.approval === 'waits' || sent.job.approval === 'failed';
 }
 
 /**
@@ -146,6 +157,7 @@ export function closePanel(id: string): void {
   panels.update(id, (panel) => ({
     ...panel,
     open: false,
+    held: undefined,
     bypass: undefined,
     ship: false,
     note: undefined,
@@ -156,9 +168,12 @@ export function closePanel(id: string): void {
 
 /** "Bypass rules…" in view `id`'s merge panel: its field, for the number, comes up in its place. */
 export function startBypass(id: string): void {
+  const open = opened();
+  const offering = open?.id === id ? open.state.offers.override : undefined;
+  const list = listOf(offering && offerIn(offering));
   panels.update(id, (panel) => ({
     ...panel,
-    bypass: '',
+    bypass: { typed: '', list, before: undefined },
     ship: false,
     note: undefined,
     trouble: undefined,
@@ -249,11 +264,19 @@ export function canStep(): true | string {
   return opened() ? true : PANEL_FIRST;
 }
 
+/** Whether view `id`'s pull request has a press that's held until Lo has read what it takes. */
+function heldIn(id: string): boolean {
+  const pull = namedIn(id);
+  return pull !== undefined && sentOf({ ...pull, id })?.held === true;
+}
+
 /** Chooses the method `step` places on from the one shown. */
 export function stepMethod(step: 1 | -1): void {
   const open = opened();
   if (!open) return;
   const panel = panels.get(open.id);
+  // It was pressed with the one shown.
+  if (panel.sending !== undefined || heldIn(open.id)) return;
   const method = steppedMethod(open.state, panel.method, askedOf(open.state, panel), step);
   if (method !== undefined) panels.update(open.id, (now) => ({ ...now, method }));
 }

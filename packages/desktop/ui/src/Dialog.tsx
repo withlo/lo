@@ -16,7 +16,7 @@ import { Key } from './Key.tsx';
 import { motionReduced, useHeld, useOnClose } from './motion.ts';
 import { Problem, ProblemTone, type ProblemProps } from './Problem.tsx';
 import { useReturnFocus } from './returnFocus.ts';
-import { isSend, pressesAgain, sendKey, useSend } from './send.ts';
+import { isSend, pressesAgain, sendKey, useSend, type Send } from './send.ts';
 
 /** How wide a dialog is: `sm` for a question, `md` for a form, `lg` for something to read. */
 export type DialogSize = 'sm' | 'md' | 'lg';
@@ -76,6 +76,17 @@ export interface DialogAction {
   /** What the button says once it's pressed while it's checked: "Merging…". */
   pressed?: string | undefined;
   /**
+   * Every press runs it, for what it was as the press was made: `onRun` as it was drawn then, which
+   * sends just that or says why not. So one made while it's checked (`busy`), or heard once it has
+   * changed, is never dropped here. A press while it's being done is `onRun`'s to leave alone.
+   */
+  keeps?: boolean | undefined;
+  /**
+   * It only looks, as "Check again" does at what was sent before: there's nothing to cancel, so the
+   * button that leaves says `Close`.
+   */
+  looks?: boolean | undefined;
+  /**
    * The widest of what it may say, for a button whose label changes from step to step, "Merge #264"
    * to "Check again": it holds that room from its first draw, so it never changes width.
    */
@@ -91,12 +102,16 @@ export interface DialogOther {
 export interface DialogProps {
   open: boolean;
   /**
-   * `Esc`, or a click outside it, asks for it to close. While its `state` is `working` it isn't
-   * asked: what's being done can't be left, as its Cancel says.
+   * `Esc`, or a click outside it, asks for it to close: `by` says which, `leave` for `Esc` and the
+   * button that leaves, whose word is Cancel until something is sent. While its `state` is `working`
+   * it isn't asked: what's being done can't be left, as its Cancel says.
    */
-  onOpenChange: (open: boolean) => void;
+  onOpenChange: (open: boolean, by: 'leave' | 'outside') => void;
   title: ReactNode;
-  /** A line under the title. */
+  /**
+   * A line under the title; over it, in a dialog that hangs from the header, as what its main button
+   * acts on is read before the button. That line keeps its height whatever it says.
+   */
   description?: ReactNode;
   /** What it asks or shows. */
   children?: ReactNode;
@@ -116,8 +131,9 @@ export interface DialogProps {
   state?: DialogState | undefined;
   /**
    * What it does. With one, the dialog draws its own foot: the button that leaves, then this one.
-   * The button that leaves reads `Cancel` until something is sent, `Close` after a failure, and
-   * `Done` once it has worked. Without one, a dialog that hangs from the header has only `Close`.
+   * The button that leaves reads `Cancel` until something is sent, `Close` after a failure or where
+   * the action only `looks`, and `Done` once it has worked. Without one, a dialog that hangs from the
+   * header has only `Close`.
    */
   action?: DialogAction | undefined;
   /** What went wrong, shown above the foot while `state` is `failed`. The title isn't said again. */
@@ -142,9 +158,9 @@ export interface DialogProps {
   /**
    * The control in the header it opens from, for a dialog that's part of the view, as Submit review
    * is. It hangs from there, over the view, which isn't dimmed and still scrolls, and a press on the
-   * view closes it. Its buttons are in its head, the main one over that control, so a second click
-   * in the same place presses it; and what comes in later grows the dialog downward and moves
-   * neither.
+   * view closes it. Its buttons are beside its title, the main one over that control, so a second
+   * click in the same place presses it, and its description has the line over both to itself. What
+   * comes in later grows the dialog downward and moves none of them.
    */
   over?: Element | null | undefined;
   /**
@@ -190,13 +206,10 @@ const popup = cva(
   },
 );
 
-/** Its title and the line under it, with, hung from the header, its buttons beside them. */
-const head = cva('flex flex-none', {
+/** Its title and its line, with, hung from the header, its buttons beside the title. */
+const head = cva('flex-none', {
   variants: {
-    hangs: {
-      true: 'items-center gap-8 ps-20 pe-12 pt-12 pb-4',
-      false: 'items-start gap-12 px-20 pt-16 pb-4',
-    },
+    hangs: { true: 'ps-20 pe-12 pt-12 pb-4', false: 'px-20 pt-16 pb-4' },
   },
 });
 
@@ -213,26 +226,36 @@ const viewport = cva('fixed inset-0 z-dialog flex items-start pb-16', {
 /** The room round the buttons in the head of a dialog that hangs from the header: `py-12 pe-12`. */
 const HEAD_ROOM = 12;
 
+/** What its line takes over them: `h-20 mb-4`. */
+const LINE_ROOM = 24;
+
 /**
- * Puts what the viewport `room` holds where its head's main button covers `over`: its top in line with
- * that control's, and its end too, or, clicked `at` a place its end leaves out, its middle there. It's
- * put there as it opens, and as the window changes size, so nothing else the header does moves it.
+ * Puts what the viewport `room` holds where its head's main button, or the one that leaves where it
+ * has no other, covers `over`: its top in line with that control's, and its end too, or, clicked `at`
+ * a place its end leaves out, its middle there. Its line, if it's `lined`, is over the button. It's put
+ * there as it opens, and as the window changes size, so nothing else the header does moves it.
  */
-function hang(room: HTMLElement, over: Element, at: number | undefined): void {
+function hang(room: HTMLElement, over: Element, at: number | undefined, lined: boolean): void {
   const { top, right } = over.getBoundingClientRect();
   const width = room.ownerDocument.documentElement.clientWidth;
-  const main = room.querySelector<HTMLElement>('[data-lo-main]')?.offsetWidth ?? 0;
+  const button = (which: string) => room.querySelector<HTMLElement>(`[data-lo-${which}]`);
+  const main = (button('main') ?? button('leave'))?.offsetWidth ?? 0;
   const end = at === undefined ? right : Math.min(right, at + main / 2);
-  room.style.paddingTop = `${Math.max(0, top - HEAD_ROOM)}px`;
+  room.style.paddingTop = `${Math.max(0, top - HEAD_ROOM - (lined ? LINE_ROOM : 0))}px`;
   room.style.paddingRight = `${Math.max(0, width - end - HEAD_ROOM)}px`;
 }
 
 /** Keeps the dialog's viewport, which the ref returned takes, where it hangs from `over` ({@link hang}). */
-function usePlace(open: boolean, over: Element | null | undefined, at: number | undefined) {
+function usePlace(
+  open: boolean,
+  over: Element | null | undefined,
+  at: number | undefined,
+  lined: boolean,
+) {
   const room = useRef<HTMLDivElement | null>(null);
   const place = useCallback(() => {
-    if (room.current && over?.isConnected) hang(room.current, over, at);
-  }, [over, at]);
+    if (room.current && over?.isConnected) hang(room.current, over, at, lined);
+  }, [over, at, lined]);
   // Again as it's asked for again while it leaves, when it's already drawn.
   useLayoutEffect(() => {
     if (!open) return undefined;
@@ -329,8 +352,9 @@ export function Dialog(props: DialogProps) {
           what: `${state ?? 'ask'} ${mainLabel(action, state)}`,
           busy: !done && busy,
           asks: action.asks,
+          keeps: action.keeps,
           run: () => {
-            if (done) onOpenChange(false);
+            if (done) onOpenChange(false, 'leave');
             else if (action.disabled === undefined) action.onRun();
             else action.onRefused?.();
           },
@@ -362,12 +386,13 @@ export function Dialog(props: DialogProps) {
       if (!sends && !pressesAgain(event)) return;
       event.preventDefault();
       event.stopPropagation();
-      if (sends && !event.repeat) press(event.timeStamp, Number.isFinite(after));
+      if (sends && !event.repeat) press(event.timeStamp, { double: Number.isFinite(after) });
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
   }, [open, press]);
-  const place = usePlace(open, over, at);
+  const lined = description !== undefined;
+  const place = usePlace(open, over, at, lined);
   // Asked for again as it leaves, it's the panel it was, which has given focus back.
   useLayoutEffect(() => {
     if (open) takeFocus(panel.current);
@@ -382,12 +407,13 @@ export function Dialog(props: DialogProps) {
       {other && <Button onClick={other.onRun}>{other.label}</Button>}
       {state !== 'done' && (
         <Button
+          data-lo-leave=""
           // Dimmed while it works, with why as its tooltip.
           disabled={state === 'working'}
           hint={state === 'working' ? (stays ?? WAIT) : null}
-          onClick={() => onOpenChange(false)}
+          onClick={() => onOpenChange(false, 'leave')}
         >
-          {state === 'failed' || !action ? 'Close' : 'Cancel'}
+          {state === 'failed' || !action || action.looks ? 'Close' : 'Cancel'}
           <Key keys={LEAVE} decorative />
         </Button>
       )}
@@ -397,10 +423,18 @@ export function Dialog(props: DialogProps) {
           state={state}
           busy={busy}
           waiting={send.waiting}
+          lands={hangs}
           onPress={press}
         />
       )}
     </>
+  );
+  const line = lined && (
+    <Base.Description
+      className={`m-0 text-fg-muted text-small ${hangs ? 'mb-4 flex h-20 items-center' : 'mt-2'}`}
+    >
+      {description}
+    </Base.Description>
   );
   return (
     <Base.Root
@@ -412,7 +446,7 @@ export function Dialog(props: DialogProps) {
           details.cancel();
           return;
         }
-        onOpenChange(next);
+        onOpenChange(next, details.reason === 'escape-key' ? 'leave' : 'outside');
       }}
     >
       <Base.Portal container={container}>
@@ -432,15 +466,12 @@ export function Dialog(props: DialogProps) {
             className={popup({ size: size ?? 'md', tall: tall === true, hangs })}
           >
             <div className={head({ hangs })}>
-              <div className="min-w-0">
-                <Base.Title className="m-0 text-title">{title}</Base.Title>
-                {description !== undefined && (
-                  <Base.Description className="m-0 mt-2 text-fg-muted text-small">
-                    {description}
-                  </Base.Description>
-                )}
+              {hangs && line}
+              <div className={hangs ? 'flex items-center gap-8' : undefined}>
+                <Base.Title className="m-0 min-w-0 text-title">{title}</Base.Title>
+                {hangs && buttons}
               </div>
-              {hangs && buttons}
+              {!hangs && line}
             </div>
             {/* It takes what height the panel has to spare, so while the panel moves to a new
                 height the foot stays on its bottom edge. */}
@@ -488,6 +519,7 @@ function MainButton({
   state,
   busy,
   waiting,
+  lands,
   onPress,
 }: {
   action: DialogAction;
@@ -495,7 +527,9 @@ function MainButton({
   busy: boolean;
   /** Pressed while it's checked, it goes as the check ends. */
   waiting: boolean;
-  onPress: (at: number, double: boolean) => void;
+  /** It comes up under the pointer, over what was clicked. */
+  lands: boolean;
+  onPress: Send['press'];
 }) {
   const failed = state === 'failed';
   const done = state === 'done';
@@ -523,8 +557,10 @@ function MainButton({
       aria-keyshortcuts={shortcut}
       hint={off ?? null}
       onMouseDown={(event) => event.preventDefault()}
-      // Before the button, which drops a click while it's busy.
-      onClickCapture={(event) => onPress(event.timeStamp, event.detail > 1)}
+      // Before the button, which drops a click while it's busy. A key pressed on it is no click.
+      onClickCapture={(event) =>
+        onPress(event.timeStamp, { click: lands && event.detail > 0, double: event.detail > 1 })
+      }
     >
       {label}
       <Key keys={keys} decorative />

@@ -457,15 +457,18 @@ export class MergeReads<P extends MergePoller> {
     const { facts: cached, poller } = followed;
     if (!cached || !poller) return;
     const facts = cached.value;
+    const open = facts.pullRequest.state === 'OPEN';
+    const place = open ? this.#options.placing.known(poller, followed.pull, facts) : undefined;
+    // A chain's bottom layer that moves onto the root first merges under the root's rules, so whether
+    // it can, and why not, are theirs too.
+    const rules = typeof place?.onto === 'function' ? place.onto(facts) : facts;
     const local: Local = {
       headOnScreen: this.#options.headOnScreen(followed.id) ?? '',
       preferredMethod: this.#options.method(followed.pull.repo),
-      headContainsBase: this.#holds(followed, info, facts),
+      headContainsBase: this.#holds(followed, info, rules),
     };
-    const open = facts.pullRequest.state === 'OPEN';
-    const place = open ? this.#options.placing.known(poller, followed.pull, facts) : undefined;
     const state = stateOf({
-      facts,
+      facts: rules,
       local,
       readAt: cached.fetchedAt,
       stale: followed.failedAgain,

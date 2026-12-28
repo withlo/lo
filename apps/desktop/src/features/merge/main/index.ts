@@ -11,7 +11,8 @@
 // auto-merge turned on after your approval (`./watch.ts`), kept in `merge_shipped` for a Lo started
 // again. A merge whose end the window hasn't
 // heard is kept too, in `merge_pressed` (`./pressed.ts`): quitting waits a while for it, and a Lo
-// started again says how it ended, and what it left.
+// started again says how it ended, and what it left. The squash commit's text the reader typed is kept
+// until the pull request merges, in `merge_typed` (`./typed.ts`).
 
 import { MergeJobs, PullRef, squashText, type Poller } from '@lo/github';
 import { app, BrowserWindow } from 'electron';
@@ -39,6 +40,7 @@ import { QueueReads } from './queued.ts';
 import { MergeReads } from './reads.ts';
 import { NO_OFFERS } from './status.ts';
 import { MergeTurns } from './turns.ts';
+import { TypedStore } from './typed.ts';
 import { ShippedStore, ShipWatch } from './watch.ts';
 
 const log = (line: string) => console.error(`merge: ${line}`);
@@ -49,6 +51,7 @@ let merging: Merging | undefined;
 let placing: Placing | undefined;
 let jobs: MergeJobs | undefined;
 let watch: ShipWatch | undefined;
+let texts: TypedStore | undefined;
 /** The turns of merge writes to pull requests, which other features take too. */
 const turns = new MergeTurns();
 const stops: (() => void)[] = [];
@@ -109,6 +112,14 @@ export default defineFeature(contract, {
     },
     confirm: ({ key, method, title, message, typed }) =>
       merges().confirm(key, { method, title, message }, typed),
+    hold: ({ id, shown, title, message }) => merges().hold(id, shown, { title, message }),
+    letGo({ key }) {
+      merging?.letGo(key);
+    },
+    typed: ({ id }) => texts?.get(id),
+    keepTyped({ id, title, message }) {
+      texts?.set(id, { title, message });
+    },
     autoMergeOff: ({ id, as }) => merges().autoMergeOff(id, as),
     sent: () => merging?.list() ?? [],
     askAgain: ({ key }) => merges().askAgain(key),
@@ -144,6 +155,13 @@ export default defineFeature(contract, {
       log,
     });
     placing = places;
+    const commits = new TypedStore(database, (id) => {
+      const view = service.pull(id);
+      if (view?.acting?.kind !== 'account') return undefined;
+      const { owner, name: repo } = view.repository;
+      return { login: view.acting.login, owner, repo, number: view.number };
+    });
+    texts = commits;
     const followed = new MergeReads({
       poller: (login) => use(github).poller(login),
       view: (id) => service.pull(id),
@@ -160,6 +178,7 @@ export default defineFeature(contract, {
       publish(status) {
         publish('status', status);
         inQueue.heard(status);
+        commits.heardStatus(status);
       },
       log,
     });
@@ -187,7 +206,10 @@ export default defineFeature(contract, {
       keep: (shipped) => watch?.keep(shipped) ?? (() => undefined),
       jobs: following,
       pressed,
-      publish: (job) => publish('jobs', job),
+      publish(job) {
+        commits.heardJob(job);
+        publish('jobs', job);
+      },
       listening: () => BrowserWindow.getAllWindows().length > 0,
       log,
     });
@@ -209,7 +231,9 @@ export default defineFeature(contract, {
     watching.start();
     stops.push(
       use(github).onEvent((event) => {
-        if (event.kind === 'removed') pressed.forget(event.login);
+        if (event.kind !== 'removed') return;
+        pressed.forget(event.login);
+        commits.forget(event.login);
       }),
       // What approving takes with it, which the panel names, as it's typed.
       reviewing.onSummary((pull, login) => followed.placed(pull, login)),
@@ -253,5 +277,6 @@ export default defineFeature(contract, {
     placing = undefined;
     queues?.stop();
     queues = undefined;
+    texts = undefined;
   },
 });

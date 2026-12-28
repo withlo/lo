@@ -52,7 +52,7 @@ function file(overrides: Partial<ThreadedFile> = {}): ThreadedFile {
 
 /** The whole pull request's diff at the head, of `files`. */
 function drawn(files: ThreadedFile[], overrides: Partial<DrawnDiff> = {}): DrawnDiff {
-  return { at: HEAD, comparison: null, compareFrom: null, files, ...overrides };
+  return { at: HEAD, comparison: null, compareFrom: null, start: null, files, ...overrides };
 }
 
 test('a thread goes under its line, open while unresolved, and its file counts it', () => {

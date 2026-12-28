@@ -64,7 +64,7 @@ export function Shipping({
   number,
   revision,
 }: {
-  offer: Offer;
+  offer: Omit<Offer, 'key'>;
   number: number;
   revision: string;
 }): ReactNode {
@@ -159,6 +159,10 @@ function mergeStep(
   progress: Extract<Progress, { kind: 'chain' }>,
 ): Pick<StepItem, 'state' | 'detail'> {
   switch (job.state.kind) {
+    case 'checking':
+      return { state: 'todo' };
+    case 'notSent':
+      return { state: 'stopped', detail: 'Not merged' };
     case 'sending':
       return { state: progress.phase === 'before' ? 'todo' : 'now' };
     case 'pending':
@@ -206,12 +210,20 @@ function chainProgress(job: JobView, progress: Extract<Progress, { kind: 'chain'
   ];
 }
 
-/** A stack's layers as its merge goes, as GitHub's Stacks API last said. */
-function stackProgress(job: JobView, progress: Extract<Progress, { kind: 'stack' }>): LayerRow[] {
+/**
+ * A stack's layers as its merge goes, as GitHub's Stacks API last said, the pull request's own by the
+ * `own` title its tab has.
+ */
+function stackProgress(
+  job: JobView,
+  progress: Extract<Progress, { kind: 'stack' }>,
+  own: string,
+): LayerRow[] {
   const going = job.state.kind === 'sending' || job.state.kind === 'pending';
   const first = progress.layers.find((layer) => layer.state !== 'merged');
   return progress.layers.map((layer) => {
-    const { number, title } = layer;
+    const { number } = layer;
+    const title = number === job.number ? own : layer.title;
     switch (layer.state) {
       case 'merged':
         return { number, title, state: 'done', detail: 'Merged' };
@@ -249,8 +261,19 @@ function shipProgress(job: JobView, revision: string): StepItem[] {
   return [approve, { key, title: withBranch(title, branch), state: waits ? 'todo' : 'now' }];
 }
 
-/** How what the merge `job` of `revision` takes with it goes, if it takes anything. */
-export function Going({ job, revision }: { job: JobView; revision: string }): ReactNode {
+/**
+ * How what the merge `job` of `revision` of the pull request `title` takes with it goes, if it takes
+ * anything.
+ */
+export function Going({
+  job,
+  title,
+  revision,
+}: {
+  job: JobView;
+  title: string;
+  revision: string;
+}): ReactNode {
   const { together: progress } = job;
   if (job.approval) return <Steps label="Steps" steps={shipProgress(job, revision)} />;
   switch (progress?.kind) {
@@ -260,7 +283,7 @@ export function Going({ job, revision }: { job: JobView; revision: string }): Re
       const above = aboveLine(progress.above, job.base, job.state.kind === 'merged');
       return (
         <>
-          <LayerList label="Layers" layers={stackProgress(job, progress)} />
+          <LayerList label="Layers" layers={stackProgress(job, progress, title)} />
           {above !== undefined && <Note text={above} base={job.base} />}
         </>
       );

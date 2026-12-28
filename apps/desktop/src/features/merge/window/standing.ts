@@ -1,16 +1,18 @@
 // How a merge write Lo sent changes what the header and the merge panel say, from the press: a merge
 // is "Merging…" until GitHub has answered, and a queue entry, and auto-merge on or off, are already
 // what was asked for, with a ring while GitHub takes a while. With your approval first, all of them
-// are "Approving…" until GitHub has taken it. One that didn't go, or whose end isn't
-// known, stays said until the reader has seen why. Nothing here draws or reads a store.
+// are "Approving…" until GitHub has taken it. One that's held until Lo has read what it takes is
+// "Checking…". One that didn't go, or whose end isn't known, stays said until the reader has seen why.
+// Nothing here draws or reads a store.
 
-import type { InQueue, JobView, MergeState, MergeView } from '../contract.ts';
+import type { InQueue, JobView, MergeState, MergeView, Offers } from '../contract.ts';
 import {
   APPROVING,
+  approvalFailed,
   headerLine,
   leftLayers,
+  notSentTitle,
   numbers,
-  outcomeDetail,
   outcomeTitle,
   troubleLine,
   type HeaderLine,
@@ -19,11 +21,23 @@ import {
 /** The last merge write Lo sent of a pull request, as its header has it. */
 export interface Sent {
   readonly job: JobView;
+  /** It's held until Lo has read what it takes: nothing has been sent, and it can be taken back. */
+  readonly held: boolean;
   /** It's on its way, or GitHub answered and the merge status hasn't been read since. */
   readonly going: boolean;
   /** How it ended needs the reader, who hasn't seen it yet. */
   readonly needs: boolean;
+  /** The reader has just taken it back. */
+  readonly back: boolean;
 }
+
+/** What the panel offers while a write is on its way: Lo reads the pull request again once it lands. */
+const LATER: Offers = {
+  merge: { kind: 'reading', what: null },
+  autoMerge: { kind: 'reading', what: null },
+  override: { kind: 'reading', what: null },
+  ship: { kind: 'reading', what: null },
+};
 
 /** Whether `job` merges by itself, rather than changing how its pull request stands. */
 export function merges(job: Pick<JobView, 'kind'>): boolean {
@@ -37,17 +51,16 @@ export function approving(job: Pick<JobView, 'approval'>): boolean {
 
 /** `state` once GitHub has done what `job`, on its way, asks: in the queue, or auto-merge on or off. */
 export function asAsked(state: MergeState, job: JobView): MergeState {
-  const offers = { merge: null, autoMerge: null, override: null, ship: null };
   // Nothing but the approval has gone.
-  if (approving(job)) return { ...state, offers };
+  if (approving(job)) return { ...state, offers: LATER };
   switch (job.kind) {
     case 'merge':
     case 'override':
-      return { ...state, offers };
+      return { ...state, offers: LATER };
     case 'enqueue':
       return {
         ...state,
-        offers,
+        offers: LATER,
         verdict: 'queued',
         position: null,
         action: { kind: 'notPossible', reason: 'queued' },
@@ -58,13 +71,13 @@ export function asAsked(state: MergeState, job: JobView): MergeState {
     case 'whenReady':
       return {
         ...state,
-        offers,
+        offers: LATER,
         verdict: 'waiting',
         autoMerge: { method: job.method, by: job.login },
         auto: { kind: 'off' },
       };
     case 'autoMergeOff':
-      return { ...state, offers, autoMerge: null, auto: { kind: 'on' } };
+      return { ...state, offers: LATER, autoMerge: null, auto: { kind: 'on' } };
     default:
       job.kind satisfies never;
       return state;
@@ -78,8 +91,13 @@ export function shownState(state: MergeState, sent: Sent | undefined): MergeStat
 
 /** The verdict of a merge write that needs the reader, which the header has room for. */
 function needsVerdict(job: JobView): string {
+  if (job.state.kind === 'notSent') {
+    if (job.approval === 'waits') return 'Not approved';
+    if (merges(job)) return 'Not merged';
+    return job.kind === 'enqueue' ? 'Not added to merge queue' : notSentTitle(job);
+  }
   if (job.state.kind === 'refused' && job.together?.kind !== 'stack') {
-    if (job.approval === 'failed') return 'Couldn’t approve';
+    if (approvalFailed(job)) return 'Couldn’t approve';
     switch (job.kind) {
       case 'merge':
       case 'override':
@@ -99,6 +117,28 @@ function needsVerdict(job: JobView): string {
   return outcomeTitle(job) ?? 'Merge not confirmed';
 }
 
+/** What the header says after "Checking…" for the press `job`, held: what it does next. */
+function heldDetail({ kind, base, approval, already }: JobView): string {
+  // The merge queue or auto-merge has it already.
+  if (approval && already) return 'then approves';
+  const then = approval ? 'then approves and' : 'then';
+  switch (kind) {
+    case 'merge':
+    case 'override':
+      return `${then} merges into ${base}`;
+    case 'enqueue':
+      return `${then} joins the merge queue for ${base}`;
+    case 'autoMerge':
+    case 'whenReady':
+      return `${then} turns on auto-merge`;
+    case 'autoMergeOff':
+      return `${then} turns off auto-merge`;
+    default:
+      kind satisfies never;
+      return `${then} merges into ${base}`;
+  }
+}
+
 /** The header's line once the pull request merged, with what `sent` still moves, or left. */
 function mergedLine(base: string | undefined, sent: Sent | undefined): HeaderLine {
   const line: HeaderLine = {
@@ -111,7 +151,8 @@ function mergedLine(base: string | undefined, sent: Sent | undefined): HeaderLin
   if (!sent || together?.kind !== 'chain') return line;
   if (together.phase === 'moving') {
     const layers = together.moves.filter(({ before }) => !before).map(({ move }) => move.pr);
-    return { ...line, detail: `moving ${numbers(layers)} onto ${sent.job.base}`, busy: true };
+    const detail = `moving ${numbers(layers)} onto ${sent.job.base}`;
+    return { ...line, detail, opens: true, busy: true };
   }
   if (!sent.needs || leftLayers(sent.job).length === 0) return line;
   return { ...line, detail: outcomeTitle(sent.job), opens: true };
@@ -121,12 +162,14 @@ function mergedLine(base: string | undefined, sent: Sent | undefined): HeaderLin
  * The header's line for a pull request whose merge status is `view`, with its place in a merge queue
  * as `queue` last read it, and the last merge write Lo sent of it. It's merged or closed as soon as
  * the pull request `ended` so, by its header or that write, before its merge status is read again.
+ * Where that write needs the reader, `why` is the reason the panel gives.
  */
 export function standingLine(
   view: MergeView | undefined,
   queue: InQueue | undefined,
   sent: Sent | undefined,
   ended: 'merged' | 'closed' | undefined,
+  why: string,
 ): HeaderLine | undefined {
   const line = headerLine(view, queue);
   if (!line) return undefined;
@@ -136,6 +179,14 @@ export function standingLine(
   }
   if (ended === 'closed') {
     return { kind: 'closed', verdict: 'Closed', detail: undefined, opens: false };
+  }
+  if (sent?.held) {
+    const detail = heldDetail(sent.job);
+    return { kind: 'waiting', verdict: 'Checking…', detail, opens: true, busy: true };
+  }
+  if (sent?.back) {
+    const verdict = needsVerdict(sent.job);
+    return { kind: 'waiting', verdict, detail: undefined, opens: true };
   }
   if (sent?.going) {
     const { job } = sent;
@@ -157,11 +208,11 @@ export function standingLine(
     const { job } = sent;
     // What did go is said before why the rest didn't.
     const approved = job.state.kind === 'refused' && job.approval === 'done' ? 'Approved. ' : '';
-    const why = `${approved}${outcomeDetail(job)}`.trimEnd();
+    const detail = `${approved}${why}`.trimEnd();
     return {
       kind: job.state.kind === 'refused' ? 'blocked' : 'waiting',
       verdict: needsVerdict(job),
-      detail: why === '' ? undefined : why,
+      detail: detail === '' ? undefined : detail,
       opens: true,
     };
   }

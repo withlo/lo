@@ -1,10 +1,10 @@
-// What `a`, `⌥⏎` and `⌘⇧⏎` do in the merge panel, decided from what GitHub said, as `@lo/review`'s
-// `mergeAction` decides what `⌘⏎` does. `a` turns auto-merge on when only waits stand in the way, or
-// a block Lo can't explain, which may be one: GitHub then merges the pull request, or on a branch
-// with a merge queue adds it to the queue, once they clear. With auto-merge on, `a` turns it off.
-// `⌥⏎` merges past the base branch's rules, for an account GitHub lets bypass them, when they're
-// what's in the way: not a draft, nor conflicts, which no rule makes, and not from a GitHub stack's
-// layer above its bottom one. Either is a merge's write, so it goes where a merge does: alone, or
+// What `a`, `⌘⇧⏎` and "Bypass rules…" do in the merge panel, decided from what GitHub said, as
+// `@lo/review`'s `mergeAction` decides what `⌘⏎` does. `a` turns auto-merge on when only waits stand in
+// the way, or a block Lo can't explain, which may be one: GitHub then merges the pull request, or on a
+// branch with a merge queue adds it to the queue, once they clear. With auto-merge on, `a` turns it off.
+// "Bypass rules…" merges past the base branch's rules, for an account GitHub lets bypass them, when
+// they're what's in the way: not a draft, nor conflicts, which no rule makes, and not from a GitHub
+// stack's layer above its bottom one. Either is a merge's write, so it goes where a merge does: alone, or
 // from a GitHub stack's bottom layer, never with layers below it, which its write can't name.
 // `⌘⇧⏎` approves the revision on screen first, and then does what GitHub should allow by then, as
 // `@lo/review`'s `approveAndShip` says. You approve only what's on screen, so it merges no layer below
@@ -29,6 +29,7 @@ import type {
   OverrideAction,
   PlanKind,
   ShipAction,
+  WriteKind,
 } from '../contract.ts';
 import type { Place } from './placing.ts';
 import { convertFirst, numbers } from './together.ts';
@@ -39,7 +40,7 @@ function noAuto(reason: Extract<AutoAction, { kind: 'notPossible' }>['reason']):
   return { kind: 'notPossible', reason };
 }
 
-/** Why `⌥⏎` can't merge past the rules now, as its action. */
+/** Why a merge past the rules doesn't go now, as its action. */
 function noOverride(
   reason: Extract<OverrideAction, { kind: 'notPossible' }>['reason'],
 ): OverrideAction {
@@ -80,7 +81,7 @@ export function aboveStackBottom(facts: MergeFacts): boolean {
 }
 
 /**
- * Whether `⌥⏎` merges the pull request `snapshot` holds past its base branch's rules now: never
+ * Whether the pull request `snapshot` holds can merge past its base branch's rules now: never
  * from a GitHub stack's layer above its bottom one (`aboveBottom`).
  */
 export function overrideActionOf(snapshot: MergeSnapshot, aboveBottom: boolean): OverrideAction {
@@ -168,9 +169,24 @@ export function shipActionOf(
   if (!approves(approval)) return no(approval.kind === 'ownPullRequest' ? 'own' : 'approved');
   if (follows.kind === 'stop') return no(follows.stop.kind);
   const then = followsOf(follows, approved);
-  const why = then && place && shipFrom(place, number, then);
-  // With nothing to say yet, Lo is still finding out.
-  return why === undefined || why === '' ? { kind: 'ship' } : { kind: 'where', why };
+  // While Lo is still reading where it sits, what the panel offers says so.
+  if (!then || !place || stillReading(place, isAuto(then.kind))) return { kind: 'ship' };
+  const why = shipFrom(place, number, then);
+  return why === undefined ? { kind: 'ship' } : { kind: 'where', why };
+}
+
+/** Whether `kind` turns auto-merge on, straight in or into the queue once ready. */
+export function isAuto(kind: WriteKind): kind is 'autoMerge' | 'whenReady' {
+  return kind === 'autoMerge' || kind === 'whenReady';
+}
+
+/**
+ * Whether Lo is still reading how a merge goes from `place`: all it takes with it, or where it sits, for
+ * a write that goes `alone`.
+ */
+export function stillReading({ where, taking }: Place, alone: boolean): boolean {
+  const reading = taking.kind === 'refused' && taking.reading === true;
+  return reading && (!alone || where.kind === 'unknown');
 }
 
 /**
@@ -184,7 +200,7 @@ export function shipFrom(
   { kind, already }: Pick<Follows, 'kind' | 'already'>,
 ): string | undefined {
   if (already) return undefined;
-  if (kind === 'autoMerge' || kind === 'whenReady') return aloneOrBottom(where, number, false);
+  if (isAuto(kind)) return aloneOrBottom(where, number, false);
   switch (taking.kind) {
     case 'alone':
       return undefined;

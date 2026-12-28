@@ -2,9 +2,10 @@
 // `testing/fixtures/merge.sh`'s pull requests in rozed-dev/e2e, as `app_merge_write` recorded from
 // the app with writes. The merge panel says who merges, how, into what and which revision, and `⌘⏎`
 // in it merges, once however long it's held, with the method shown and the squash commit's title as
-// typed; so does a second click where the first opened it. The panel closes, and the header says
-// "Merging…", then "Merged". A head that moved just before the press is merged by nobody: GitHub
-// fails it, the header says so, and the panel offers the newer revision (`app_merge_write_moved`).
+// typed; so does a second click where the first opened it, and a double click never. The panel closes,
+// and the header says "Merging…", then "Merged". A head that moved just before the press is merged by
+// nobody: GitHub fails it, the header says so, and the panel offers the newer revision
+// (`app_merge_write_moved`).
 // With GitHub's answer lost (`app_merge_write_lost`), Lo reads the pull request to tell, and never
 // sends the merge again, nor does a Lo started again after it quit right after the press. Into
 // `e4/queued`, `⌘⏎` adds it to the merge queue, and the header says where it is there
@@ -142,7 +143,7 @@ test('`⌘⏎` in the panel merges with the title typed, once though it’s held
 }) => {
   const { number, head } = pulls.squash;
   await panelOf(page, number);
-  await expect(panel(page)).toContainText('into merge/5/base as rozed-bot · r1');
+  await expect(panel(page)).toContainText('r1 into merge/5/base as rozed-bot');
   await roundTo(page, 'Squash');
   await page.keyboard.press('e');
   await page.keyboard.type('Squash two commits, from Lo');
@@ -174,8 +175,13 @@ test('a second click where the first opened the panel merges, with the method it
   const box = await status(page).boundingBox();
   if (!box) throw new Error('the header shows no merge status');
   const [x, y] = [box.x + 24, box.y + box.height / 2];
-  await page.mouse.click(x, y);
+  // A double click only opens it.
+  await page.mouse.dblclick(x, y);
+  await expect(panel(page)).toBeVisible();
   await roundTo(page, 'Rebase');
+  expect(mergesOf(github, number)).toEqual([]);
+  // A click counts once the panel has been up 350 ms.
+  await page.waitForTimeout(400);
   await page.mouse.click(x, y);
   await merged(page, number, 'merge/5/base');
   expect(mergesOf(github, number)).toMatchObject([{ merge_method: 'rebase' }]);

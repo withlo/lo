@@ -81,6 +81,7 @@ import {
   onDiffDrawn,
   showDiff,
   writingDiff,
+  type DrawnDiff,
   type WritingDiff,
 } from '../../diff/window/shared.ts';
 import {
@@ -97,6 +98,7 @@ import {
   showOverview,
   writingBlock,
   writingBlocks,
+  type DrawnBlock,
   type WritingBlock,
 } from '../../overview/window/shared.ts';
 import { contract as revisionsContract } from '../../revisions/contract.ts';
@@ -120,6 +122,7 @@ import {
   type DraftRow,
   type DraftsView,
   type JoinedView,
+  type Numbering,
   refusedAtOnce,
   type SendOutcome,
   type Sending,
@@ -765,7 +768,7 @@ interface Asked {
   when?: number;
 }
 
-/** What main said of the comments each file takes, by view, commit and path. */
+/** What main said of the comments each file takes, by view, what numbers its lines, and path. */
 const commentables = new Map<string, Asked>();
 
 /** How long a drag from the `+` waits to ask main again while it can't tell, in milliseconds. */
@@ -992,23 +995,63 @@ function screenFor(view: string, diff: WritingDiff, since: boolean) {
   return since ? { ...screen, left: { kind: 'replayed' as const, head: drawn.at } } : screen;
 }
 
+/** What numbers the lines of a diff, as it's drawn. */
+function numberingOf({ at, comparison, compareFrom, start }: DrawnDiff): Numbering {
+  return { commit: at, comparison, compareFrom, start };
+}
+
 /**
- * Which comments GitHub takes on a file at a revision, as main says, asked once a view: asked again
- * while main can't tell.
+ * What numbers the lines of code block `block` at `head`, the head on screen, where they are there:
+ * its older side's only where that's the commit it shows, as they're mapped to no other.
+ */
+function numberingOn(block: DrawnBlock, head: string): Numbering {
+  const start = block.commit.toLowerCase() === head.toLowerCase() ? block.start : null;
+  return { commit: head, comparison: null, compareFrom: block.from, start };
+}
+
+/**
+ * Whether lines numbered as `was` says keep their numbers as `now` says: not in another revision,
+ * nor once its changes start elsewhere. The local copy's files say where GitHub's, whose place they
+ * take, start.
+ */
+function sameNumbers(was: Numbering, now: Numbering): boolean {
+  return (
+    now.commit === was.commit &&
+    now.comparison === was.comparison &&
+    now.compareFrom === was.compareFrom &&
+    (was.start === null || now.start === was.start)
+  );
+}
+
+/** Whether view `view`'s diff is on screen, its lines still numbered as `was` says. */
+function numbersAs(view: string, was: Numbering): boolean {
+  const diff = writingDiff(view);
+  return diff !== undefined && sameNumbers(was, numberingOf(diff.drawn()));
+}
+
+/** What's kept of the comments a file of view `view` takes, its lines numbered as `on` says, by. */
+function askedKey(view: string, on: Numbering, path: string, previous: string | null): string {
+  const { commit, comparison, compareFrom, start } = on;
+  return JSON.stringify([view, commit, comparison, compareFrom, start, path, previous]);
+}
+
+/**
+ * Which comments GitHub takes on a file whose lines are numbered as `on` says, as main says, asked
+ * once a view: asked again while main can't tell.
  */
 function commentableOf(
   view: string,
-  commit: string,
+  on: Numbering,
   path: string,
   previous: string | null,
 ): Promise<Commentable> {
-  const key = JSON.stringify([view, commit, path, previous]);
+  const key = askedKey(view, on, path, previous);
   const known = commentables.get(key);
   if (known && known.answer?.kind !== 'unknown') return known.asked;
   const entry: Asked = {
     view,
     asked: main()
-      .commentable({ id: view, commit, path, previous })
+      .commentable({ id: view, on, path, previous })
       .catch((error: unknown): Commentable => {
         console.error("Lo couldn't read which lines take a comment:", error);
         return { kind: 'unknown' };
@@ -1024,21 +1067,21 @@ function commentableOf(
 }
 
 /**
- * What main last said of which comments a file takes at a revision, once it has, asked as
- * `commentableOf` asks; while it can't tell, as before its copy of the pull request is in, nothing,
- * and asked again a second after it last said so.
+ * What main last said of which comments a file takes, its lines numbered as `on` says, once it has,
+ * asked as `commentableOf` asks; while it can't tell, as before its copy of the pull request is in,
+ * nothing, and asked again a second after it last said so.
  */
 function commentableNow(
   view: string,
-  commit: string,
+  on: Numbering,
   path: string,
   previous: string | null,
 ): Commentable | undefined {
-  const known = commentables.get(JSON.stringify([view, commit, path, previous]));
+  const known = commentables.get(askedKey(view, on, path, previous));
   const answer = known?.answer;
   if (answer && answer.kind !== 'unknown') return answer;
   if (!known || (answer && performance.now() - (known.when ?? 0) >= ASK_AGAIN_MS)) {
-    void commentableOf(view, commit, path, previous);
+    void commentableOf(view, on, path, previous);
   }
   return undefined;
 }
@@ -1058,7 +1101,7 @@ export function linesTaken(view: string, id: string): CommentLines | undefined {
   const file = drawn.files.find((each) => each.id === id);
   const path = file && githubPath(file);
   if (!file || path === undefined) return NO_LINES_TAKEN;
-  const answer = commentableNow(view, drawn.at, path, previousOf(file));
+  const answer = commentableNow(view, numberingOf(drawn), path, previousOf(file));
   if (!answer) return undefined;
   const takes = commentableOn(screenFor(view, diff, file.since), answer);
   return {
@@ -2063,8 +2106,9 @@ export async function comment(
   const path = file && githubPath(file);
   if (!file || path === undefined) return;
   const screen = screenFor(view, diff, file.since);
-  const asked = commentableOf(view, drawn.at, path, previousOf(file));
-  const known = commentableNow(view, drawn.at, path, previousOf(file));
+  const numbering = numberingOf(drawn);
+  const asked = commentableOf(view, numbering, path, previousOf(file));
+  const known = commentableNow(view, numbering, path, previousOf(file));
   const seen = known ? undefined : diff.hunks(file.id);
   let takes = known
     ? commentableOn(screen, known)
@@ -2072,15 +2116,19 @@ export async function comment(
   if (!takes && !known && target.kind !== 'header') {
     // Its lines aren't in yet, so the diff can't say either.
     const commentable = await asked;
-    // The reader moved on meanwhile: to another tab, or the diff drawn again.
-    if (writingDiff(view)?.drawn().at !== drawn.at) return;
+    // The reader moved on meanwhile, to another tab, or the diff to another push or start.
+    if (!numbersAs(view, numbering)) return;
     takes = commentableOn(screen, commentable);
   }
   /** Opens a box at `place`, which main may yet say takes no comment, or the draft `meant`. */
   const open = (place: DraftPlaceRow, draft = '', meant?: Box): Box | undefined => {
     const box = openAt(view, diff, IN_DIFF, place, how, draft, undefined, undefined, meant);
     if (box && !known) {
-      void asked.then((commentable) => checkTaken(box, commentableOn(screen, commentable)));
+      void asked.then((commentable) => {
+        // The lines main answered of may have other numbers by now.
+        if (writingDiff(view) && !numbersAs(view, numbering)) return;
+        checkTaken(box, commentableOn(screen, commentable));
+      });
     }
     return box;
   };
@@ -2114,7 +2162,7 @@ export async function comment(
     if (known || !seen) return;
     const inputs = inputsSoFar();
     const commentable = await asked;
-    if (inputsSoFar() !== inputs || writingDiff(view)?.drawn().at !== drawn.at) return;
+    if (inputsSoFar() !== inputs || !numbersAs(view, numbering)) return;
     if (!linesAt(commentableOn(screen, commentable), target.at)) return;
     withdraw(said, '');
     offered = undefined;
@@ -2260,7 +2308,7 @@ function reliningOf(box: Box): Relining | BlockRelining | string {
   if (place.commit.toLowerCase() !== drawn.at.toLowerCase()) return '';
   const file = drawn.files.find((each) => githubPath(each) === place.path);
   if (!file) return '';
-  const answer = commentableNow(view, drawn.at, place.path, previousOf(file));
+  const answer = commentableNow(view, numberingOf(drawn), place.path, previousOf(file));
   // Main hasn't said which lines take a comment, or can't tell.
   if (!answer) return '';
   const takes = commentableOn(screenFor(view, diff, file.since), answer);
@@ -2394,13 +2442,14 @@ function blockGoesNow(relining: BlockRelining, at: BlockSpan): BlockGoes | undef
   if (!onHead) return undefined;
   // A file gone at the head is named by its path in the base, as GitHub names one it deletes.
   const previous = onHead.kind === 'gone' ? null : previousAt(view, onHead.path);
-  const commentable = commentableNow(view, head, onHead.path, previous);
+  const numbering = numberingOn(relining.writing.block, head);
+  const commentable = commentableNow(view, numbering, onHead.path, previous);
   return commentable && blockGoes(relining, at, head, onHead, commentable);
 }
 
 /**
  * Where a comment on lines `at` of the block in `relining` goes, once Lo has worked it out: none
- * where another push came meanwhile.
+ * where another push came meanwhile, or the block's changes came to start elsewhere.
  */
 async function blockGoesLater(
   relining: BlockRelining,
@@ -2412,8 +2461,11 @@ async function blockGoesLater(
   if (head === undefined) return undefined;
   const onHead = await commentOnHead(view, home.commit, home.path, at);
   const previous = onHead.kind === 'gone' ? null : previousAt(view, onHead.path);
-  const commentable = await commentableOf(view, head, onHead.path, previous);
+  const numbering = numberingOn(relining.writing.block, head);
+  const commentable = await commentableOf(view, numbering, onHead.path, previous);
   if (pullOf(view)?.shown !== head) return undefined;
+  const now = blockDrawn(view, keyOfBlock(home), relining.writing);
+  if (now && !sameNumbers(numbering, numberingOn(now.block, head))) return undefined;
   return blockGoes(relining, at, head, onHead, commentable);
 }
 
@@ -4537,7 +4589,7 @@ export async function commentOnBlock(tab: PullTab, target: Target, how: Send): P
   const previous = onHead.kind === 'gone' ? null : previousAt(view, onHead.path);
   // The box is open before main says which lines there take a comment, as if these do, and its
   // comment goes where main says once it has.
-  const known = commentableNow(view, head, onHead.path, previous);
+  const known = commentableNow(view, numberingOn(block, head), onHead.path, previous);
   const screen = block.from === null ? Screen.full(head) : Screen.replayed(block.from, head);
   const takes = commentableOn(screen, known ?? takesThese(onHead));
   const goes = blockComment(onHead, takes);
