@@ -1,7 +1,8 @@
 // Which lines GitHub takes a comment on, in main: a file's hunks in the pull request's diff at the
 // revision in the newer column, which `@lo/review`'s `CommentableLines` reads in the window. They
-// come from the local copy, which asks nobody, from where that revision branched off, as GitHub
-// diffs a pull request. Until it's there, they come from GitHub's patch of the file, when that
+// come from the local copy, which asks nobody, from where that revision's changes start on screen:
+// where they start elsewhere, a removed line has another number, so main answers only for the start
+// it's asked about. Until the copy is there, they come from GitHub's patch of the file, when that
 // revision is the latest head, from the read of its files the diff makes too, once for each view
 // and head. With neither, Lo can't tell. Nothing here calls Electron.
 
@@ -10,8 +11,9 @@ import { parseOid } from '@lo/git';
 import { fileHead, type Hunk, parsePatch, type Poller, type PullFile, PullRef } from '@lo/github';
 
 import { IpcError } from '../../../ipc/contract.ts';
+import type { Comparing } from '../../revisions/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
-import type { Commentable, HunkRow } from '../contract.ts';
+import type { Commentable, HunkRow, Numbering } from '../contract.ts';
 
 /** The most pages of a pull request's files read: GitHub lists no more than 3,000. */
 const MAX_PAGES = 30;
@@ -27,11 +29,8 @@ export interface CommentableOptions {
   readonly poller: (login: string) => Promise<CommentablePoller>;
   /** View `id`'s local copy, once it's been fetched. */
   readonly clone: (id: string) => Promise<Repo> | undefined;
-  /**
-   * The revision in view `id`'s newer column, and where it branched off, while two revisions are
-   * compared: nothing for the whole pull request.
-   */
-  readonly comparing: (id: string) => { head: string; base: string } | undefined;
+  /** The two revisions view `id` compares: nothing for the whole pull request. */
+  readonly comparing: (id: string) => Pick<Comparing, 'key' | 'new'> | undefined;
   readonly log: (line: string) => void;
 }
 
@@ -87,12 +86,12 @@ export class CommentableReads {
   }
 
   /**
-   * Which comments GitHub takes on the file at `path` (`previous` in the base) at revision
-   * `commit`, as view `id` shows it.
+   * Which comments GitHub takes on the file at `path` (`previous` in the base), as view `id` shows
+   * it, its lines numbered as `on` says.
    */
   async read(
     id: string,
-    commit: string,
+    on: Numbering,
     path: string,
     previous: string | null,
   ): Promise<Commentable> {
@@ -101,8 +100,11 @@ export class CommentableReads {
     if (info.run) throw new IpcError('refused', 'A run of layers takes no comments.');
     if (info.acting?.kind !== 'account') throw new IpcError('refused', 'Sign in to comment.');
     const { login } = info.acting;
-    const local = await this.#local(id, info, commit, path, previous);
+    const local = await this.#local(id, info, on, path, previous);
     if (local.kind !== 'unknown') return local;
+    // GitHub's patch doesn't say where it starts, so it's only for a diff that can't say either.
+    if (on.comparison !== null || on.start !== null) return local;
+    const { commit } = on;
     const pull = new PullRef(info.repository.owner, info.repository.name, info.number);
     const poller = await this.#options.poller(login);
     const latest = poller.pullRequest(pull)?.details.headRefOid ?? info.latest;
@@ -144,20 +146,32 @@ export class CommentableReads {
     return listing;
   }
 
-  /** The file's hunks from the local copy, from where revision `commit` branched off. */
+  /**
+   * Where the changes view `id` shows start, if that's where `on`'s do: nothing before Lo knows, nor
+   * once the view starts elsewhere, or compares other revisions.
+   */
+  #startOf(id: string, { shown, local }: PullTabInfo, on: Numbering): string | undefined {
+    if (on.comparison !== null) {
+      const comparing = this.#options.comparing(id);
+      const same = comparing?.key === on.comparison && comparing.new.head === on.commit;
+      return same ? comparing.new.base : undefined;
+    }
+    if (on.commit !== shown || local.kind !== 'ready') return undefined;
+    if ((local.from?.commit ?? null) !== on.compareFrom) return undefined;
+    if (on.start !== null && on.start !== local.mergeBase) return undefined;
+    return local.mergeBase ?? undefined;
+  }
+
+  /** The file's hunks from the local copy, its lines numbered as `on` says. */
   async #local(
     id: string,
     info: PullTabInfo,
-    commit: string,
+    on: Numbering,
     path: string,
     previous: string | null,
   ): Promise<Commentable> {
-    const comparing = this.#options.comparing(id);
-    let base: string | undefined;
-    if (comparing?.head === commit) base = comparing.base;
-    else if (commit === info.shown && info.local.kind === 'ready') {
-      base = info.local.mergeBase ?? undefined;
-    }
+    const { commit } = on;
+    const base = this.#startOf(id, info, on);
     const opening = this.#options.clone(id);
     if (base === undefined || !opening) return { kind: 'unknown' };
     try {

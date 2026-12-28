@@ -46,6 +46,7 @@ function block(overrides: Partial<DrawnBlock> = {}): DrawnBlock {
     path: 'src/cost.ts',
     commit: HEAD,
     from: null,
+    start: null,
     lines: { start: 3, end: 6 },
     named: { start: 3, end: 6 },
     ...overrides,
