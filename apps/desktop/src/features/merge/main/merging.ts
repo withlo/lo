@@ -119,7 +119,7 @@ import { clock, explained, rawOf, type Asker } from './causes.ts';
 import { ChainRun, type Looked } from './chains.ts';
 import type { Place, Placing, PlacingPoller } from './placing.ts';
 import type { PressedMerge, PressedStore, SentPlan } from './pressed.ts';
-import { namedOf } from './status.ts';
+import { bypassedOf, namedOf } from './status.ts';
 import { convertFirst, namesOf, togetherChanged, togetherOf, type Taking } from './together.ts';
 import type { MergeTurns } from './turns.ts';
 
@@ -177,10 +177,10 @@ export interface MergingOptions {
   /** The head on screen in view `id`: the newer side of what it compares. */
   readonly headOnScreen: (id: string) => string | undefined;
   /**
-   * Whether view `id`'s head holds its base branch's tip, as its merge status last had it from the
-   * local copy: nothing when it can't tell, or the rules don't ask.
+   * Whether the head of `facts`, read of view `id`'s pull request, holds its base branch's tip, both as
+   * they are there, from the local copy: nothing until it has said so of those two.
    */
-  readonly headContainsBase: (id: string) => boolean | undefined;
+  readonly headContainsBase: (id: string, facts: MergeFacts) => boolean | undefined;
   /** The merge method last used in `repo`, if Lo remembers one. */
   readonly method: (repo: RepoRef) => Method | undefined;
   /** Remembers `method` as the one last used in `repo`. */
@@ -905,10 +905,8 @@ export class Merging {
     const named = namesOf(shown.number, shown.together);
     const [busy] = this.#options.turns.busy(pull.repo, named);
     if (busy !== undefined) return refused(own('busy', busyText(busy, shown.number)));
-    const converting = this.#options.converting(pull.repo);
-    if (converting?.prs.some((pr) => named.includes(pr))) {
-      return refused(own('converting', 'GitHub is still changing this stack'));
-    }
+    const converting = this.#convertingOne(pull.repo, named);
+    if (converting) return refused(converting);
     const kept = { plan: { ...now, key }, pull };
     const sent = isAuto(now.kind) ? this.#sendAuto(kept, poller) : this.#send(kept, poller);
     // It goes once: what the panel offers after it has a key of its own.
@@ -1124,6 +1122,8 @@ export class Merging {
     const off = offOf(poller);
     if (off) return refused(offRefusal(off, plan.login));
     const layers = namesOf(plan.number, plan.together).slice(1);
+    const converting = this.#convertingOne(pull.repo, layers);
+    if (converting) return refused(converting);
     const turn = this.#options.turns.take(pull.repo, layers);
     if ('busy' in turn) return refused(own('busy', busyText(turn.busy, plan.number)));
     const before = chain.turn;
@@ -1256,13 +1256,14 @@ export class Merging {
     const snapshot = mergeSnapshot(facts, {
       headOnScreen: head,
       preferredMethod: this.#options.method(new PullRef(owner, repo, number).repo),
-      headContainsBase: this.#options.headContainsBase(id),
+      headContainsBase: this.#options.headContainsBase(id, facts),
     });
     const way = wayOf(snapshot, asked, choice.method, aboveStackBottom(facts));
     if (!way) return undefined;
     // Only what the reader typed goes, and only for a squash straight in: an empty field leaves
     // GitHub's own.
     const squash = asked !== 'autoMerge' && way.kind !== 'enqueue' && way.method === 'SQUASH';
+    const named = asked === 'override' ? bypassedOf : namedOf;
     return {
       key: this.#newKey(),
       id,
@@ -1275,9 +1276,16 @@ export class Merging {
       head,
       title: squash ? choice.title.trim() : '',
       message: squash ? choice.message.trim() : '',
-      named: asked === 'merge' ? null : namedOf(snapshot, facts, { owner, repo, number }),
+      named: asked === 'merge' ? null : named(snapshot, facts, { owner, repo, number }),
       together,
     };
+  }
+
+  /** Why nothing is written to `prs` while one of them is being made part of a GitHub stack. */
+  #convertingOne(repo: RepoRef, prs: readonly number[]): Refusal | undefined {
+    const converting = this.#options.converting(repo);
+    if (!converting?.prs.some((pr) => prs.includes(pr))) return undefined;
+    return own('converting', 'GitHub is still changing this stack');
   }
 
   /**
@@ -1648,11 +1656,11 @@ export class Merging {
 
   /**
    * What `kept`'s merge past the rules checks in its own turn, right before it goes: that the rules it
-   * would bypass by then, of the head on screen and with its method, are the ones it named.
+   * would bypass by then, of the head on screen and with its method, are the ones it named. All it goes
+   * by is as new as the base branch it merges into: what Lo knew of an older tip says nothing of it.
    */
   #bypassOf({ plan, pull }: Kept, poller: MergingPoller): Bypass {
     const { id, head, login, method, named, owner, repo, number } = plan;
-    const headContainsBase = this.#options.headContainsBase(id);
     return {
       login,
       known: poller.cachedRead(pull, MERGE_FACTS)?.value,
@@ -1660,13 +1668,13 @@ export class Merging {
         const snapshot = mergeSnapshot(now, {
           headOnScreen: head,
           preferredMethod: method ?? undefined,
-          headContainsBase,
+          headContainsBase: this.#options.headContainsBase(id, now),
         });
         return (
           overrideActionOf(snapshot, aboveStackBottom(now)).kind === 'override' &&
           method !== null &&
           methodList(allowedMethods(snapshot)).includes(method) &&
-          sameNamed(named, namedOf(snapshot, now, { owner, repo, number }))
+          sameNamed(named, bypassedOf(snapshot, now, { owner, repo, number }))
         );
       },
     };

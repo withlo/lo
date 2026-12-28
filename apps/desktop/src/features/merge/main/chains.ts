@@ -198,11 +198,17 @@ export class ChainRun {
 
   /**
    * GitHub says the bottom layer merged, or a read shows it: the layers on it move onto the root,
-   * once, however many times it's heard.
+   * once, however many times it's heard. Heard once Lo had stopped waiting for it, they stay until the
+   * reader asks ({@link ChainRun.move}).
    */
   merged(): void {
-    if (this.#over || this.#moving) return;
+    if (this.#moving) return;
     this.#moving = true;
+    if (this.#over) {
+      this.#text = `#${this.#options.number} merged.`;
+      this.#changed();
+      return;
+    }
     void (this.#looks ? this.#lookAfter() : this.#moveAfter());
   }
 

@@ -12,6 +12,7 @@ import {
 } from './errors.ts';
 import { decodeGraphQL, isBelow, type GraphQLError, type GraphQLResponse } from './graphql.ts';
 import { unchecked, type Read } from './json.ts';
+import { refuseOlderMerge } from './older-merge.ts';
 import { abandoned, untilGivenUp } from './poll/queue.ts';
 import { RateLimits } from './rate-limit.ts';
 import type { Token } from './token.ts';
@@ -583,6 +584,7 @@ export class GithubClient {
     body: string | Uint8Array | undefined,
     options: SendOptions,
   ): Promise<RestResponse> {
+    refuseOlderMerge(method, url, body);
     let headers: Headers;
     try {
       headers = new Headers({

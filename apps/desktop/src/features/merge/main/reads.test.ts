@@ -288,6 +288,25 @@ test('where the rules want the head up to date, the local copy says whether it i
   expect(loose.asked).toEqual([]);
 });
 
+test('what the local copy said of a base branch’s tip says nothing of the next one', async () => {
+  const strict = strictFacts();
+  const views = reads({ poller: fakePoller(strict), holds: () => true });
+  views.followed.follow('t1');
+  await settled();
+  expect(views.followed.headContainsBase('t1', strict)).toBe(true);
+  // Someone merged into the base, or pushed to the pull request, since.
+  const { pullRequest } = strict;
+  for (const moved of [
+    { baseTip: 'f'.repeat(40) },
+    { head: 'e'.repeat(40) },
+    { baseTip: undefined },
+  ]) {
+    const now = { ...strict, pullRequest: { ...pullRequest, ...moved } };
+    expect(views.followed.headContainsBase('t1', now)).toBeUndefined();
+  }
+  expect(views.followed.headContainsBase('t2', strict)).toBeUndefined();
+});
+
 test('only the pages a view’s status links open', async () => {
   const blocked = factsOf({
     mergeState: 'BLOCKED',

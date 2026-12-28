@@ -93,8 +93,10 @@ Dark (Lo Glow Dark) is the default. Every color comes from `tokens.json` through
   `lo-state-merged`, which stays a token of its own, as `lo-state-open` matches `lo-success`.
 - Diff: whole lines use `lo-diff-add-bg` / `lo-diff-del-bg`; changed words inside them
   `lo-diff-add-word` / `lo-diff-del-word`; signs and gutters `lo-diff-add-fg` / `lo-diff-del-fg`.
-  Moved code uses the `lo-diff-moved-*` tokens, never green or red: a near-neutral ground, with the
-  label over the block carrying the meaning, so it never reads as a selection.
+  The grounds are translucent, since an editor draws its selection under its text, so one shows
+  through them as on any other code. They're for the code's ground alone: on another they'd read as
+  another color. Moved code uses the `lo-diff-moved-*` tokens, never green or red: a near-neutral
+  ground, with the label over the block carrying the meaning, so it never reads as a selection.
 - Syntax uses the `lo-syn-*` tokens only, named after tree-sitter captures. Parameters, comments and
   `this` are italic; nothing else is.
 
@@ -1026,13 +1028,15 @@ by its address: the empty disc, then the Swap, once.
   its ball is the amber ring, unchecked, and "Changed since viewed" is written beside it in the
   header, in amber, so the third state is in words and not only in the ball. The tooltip stays the
   command.
-- **A `+` follows the pointer down the gutter** beside each line that takes a comment. A click
-  comments on that line, as `c` does. It sits over the start of the line's number, clear of the
-  overview markers, takes no room and moves nothing, and it's gone over a header, a thread or a box.
-  It's an outline until it's pressed, when it fills: the accent is spent on the press, not the
-  hover. On a line that takes no comment it's dimmed from the first frame. A drag from it comments
-  on the lines it crosses, which take the picked ground (`lo-code-line-selected`) as it goes, with
-  the folds and empty space between them.
+- **A `+` follows the pointer down the gutter** beside each line that takes a comment. It sits in
+  the threads' lane, where the comment's mark will be, so it covers no number, takes no room and
+  moves nothing, and it's gone over a header, a thread or a box. **The line's number is its control
+  too:** a click anywhere from the number to the `+` comments on that line, as `c` does, and that
+  much of the gutter tints under the pointer (`lo-hover`). A line whose lane already holds a mark
+  shows no `+`, and its number comments all the same. The `+` is an outline until it's pressed, when
+  it fills: the accent is spent on the press, not the hover. On a line that takes no comment it's
+  dimmed from the first frame. A drag from it comments on the lines it crosses, which take the
+  picked ground (`lo-code-line-selected`) as it goes, with the folds and empty space between them.
 - **What you open is in view when it opens.** A comment box, a thread or a peek that opens scrolls
   its pane the least that shows all of it, at once, with `reveal` (`block: 'nearest'`), and never
   with `scrollIntoView`. One taller than its pane shows from its top. A comment box does this itself

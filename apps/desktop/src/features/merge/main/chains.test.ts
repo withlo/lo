@@ -200,6 +200,14 @@ describe('a chain’s merge a layer at a time', () => {
     });
     expect(never.reads()).toBe(15);
     expect(never.sent).toEqual([]);
+
+    // Heard to have merged after that, it still moves nothing until it's asked to.
+    never.chain.merged();
+    expect(never.chain.view()).toMatchObject({ phase: 'stopped', text: '#5 merged.' });
+    expect(never.sent).toEqual([]);
+    expect(never.chain.move()).toBe(true);
+    expect((await never.over()).phase).toBe('done');
+    expect(never.sent).toEqual([6, 7]);
   });
 
   it('after another lost answer, as GitHub was asked again, reads for 15 minutes from then', async () => {

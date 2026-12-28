@@ -2,12 +2,12 @@
 // method auto-merge goes by, and only `https://` pages linked.
 
 import { noBranchRules } from '@lo/github';
-import type { Local } from '@lo/review';
+import { mergeSnapshot, type Local } from '@lo/review';
 import { expect, test } from 'vitest';
 
 import { mergeState, mergeView } from '../contract.ts';
 import type { Place } from './placing.ts';
-import { pageOf, pagesOf, stateOf } from './status.ts';
+import { bypassedOf, namedOf, pageOf, pagesOf, stateOf } from './status.ts';
 import { factsOf, HEAD } from './test/facts.ts';
 
 const LOCAL: Local = {
@@ -269,4 +269,42 @@ test('the approvals it needs say whether the base’s rules want a code owner’
     codeOwners: [],
     codeOwnerRule: false,
   });
+});
+
+test('a merge past the rules names each one Lo can’t tell is met', () => {
+  const owed = {
+    mergeState: 'BLOCKED',
+    reviewDecision: 'REVIEW_REQUIRED',
+    checks: [
+      { kind: 'checkRun', name: 'ci', status: 'COMPLETED', conclusion: 'SUCCESS', url: undefined },
+    ],
+  } satisfies Parameters<typeof factsOf>[0];
+  const facts = factsOf(owed, {
+    rules: {
+      ...noBranchRules('main'),
+      rules: [
+        {
+          kind: 'requiredStatusChecks',
+          rule: { strict: true, checks: [{ name: 'ci', app: undefined }] },
+        },
+      ],
+    },
+  });
+  const kinds = (headContainsBase: boolean | undefined, read = facts) => {
+    const snapshot = mergeSnapshot(read, { ...LOCAL, headContainsBase });
+    return {
+      merge: namedOf(snapshot, read, PULL).blockers.map((blocker) => blocker.kind),
+      past: bypassedOf(snapshot, read, PULL).blockers.map((blocker) => blocker.kind),
+    };
+  };
+  expect(kinds(true)).toEqual({ merge: ['approvals'], past: ['approvals'] });
+  expect(kinds(false).past.toSorted()).toEqual(['approvals', 'outOfDate']);
+  expect(kinds(undefined).past.toSorted()).toEqual(['approvals', 'outOfDate']);
+  expect(kinds(undefined).merge).toEqual(['approvals']);
+
+  // A merge queue brings the head up to date itself, so only a merge straight past it names that.
+  const queued = factsOf({ ...owed, queueRequired: true }, { rules: facts.rules });
+  const into = kinds(undefined, queued);
+  expect(into.merge).toEqual(['approvals']);
+  expect(into.past.toSorted()).toEqual(['approvals', 'outOfDate']);
 });

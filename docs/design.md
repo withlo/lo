@@ -1046,17 +1046,17 @@ trust.
 ### Comments
 
 - **Where.** `c` comments on the current line, and `v` then `c` on a range of lines, on either side
-  of the diff. By the mouse, a click on the `+` beside a line comments on it, a drag from the `+` on
-  the lines it crosses, Shift with the click on the lines from the cursor's, and a right-click
-  inside lines selected on those lines. `c` on a file's header, or on its row in the file tree,
-  leaves a file-level comment, its box under the header, in the header's popover beside lines.
-  GitHub takes line comments only on lines in the PR's diff, so on any other line Lo says so at
-  once, and `⏎` then comments on the file instead. The box opens at once and the next key goes in
-  it, before Lo has asked which lines take a comment: if it finds that these don't, the box says so
-  and offers the file, the text kept. On lines whose last comment is still being sent, `c` opens
-  another box. Otherwise it opens the draft kept on that line, or, where a comment there goes on the
-  file or the PR itself, the newest draft kept for it. Comments can also be written on an overview's
-  code blocks (section 8).
+  of the diff. By the mouse, a click on a line's number, or on the `+` the pointer brings beside it,
+  comments on it, a drag from there on the lines it crosses, Shift with the click on the lines from
+  the cursor's, and a right-click inside lines selected on those lines. `c` on a file's header, or
+  on its row in the file tree, leaves a file-level comment, its box under the header, in the
+  header's popover beside lines. GitHub takes line comments only on lines in the PR's diff, so on
+  any other line Lo says so at once, and `⏎` then comments on the file instead. The box opens at
+  once and the next key goes in it, before Lo has asked which lines take a comment: if it finds that
+  these don't, the box says so and offers the file, the text kept. On lines whose last comment is
+  still being sent, `c` opens another box. Otherwise it opens the draft kept on that line, or, where
+  a comment there goes on the file or the PR itself, the newest draft kept for it. Comments can also
+  be written on an overview's code blocks (section 8).
 - **In the diff.** A thread is its mark beside the code, and opens over the code in a popover under
   its last line: the pointer resting on the mark previews it, and a click, `⏎` on its line or `]t`
   pins it. A reply's, an edit's and a new comment's box open in the popover too, so no line moves
@@ -1338,11 +1338,13 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   says neither. So right before each merge, in the same turn, Lo reads the PR's base branch and its
   GitHub stack. If either isn't what the panel named, or the base branch is now another open PR's,
   it sends nothing and says so. An admin override also reads the rules in that turn, since GitHub
-  then checks none of them. If it would skip anything the panel didn't list, or no longer skips
-  something it did, nothing goes and the panel asks again with the new list. Lo never merges through
-  GitHub's older `PUT /pulls/{number}/merge`, which lets an admin past rules that aren't met,
-  without asking, where a branch protection exempts admins, nor through GraphQL's
-  `mergePullRequest`, untried there. `lo/no-older-merge` refuses both.
+  then checks none of them. All it goes by is as new as the base branch by then: what Lo can't tell
+  of it, such as whether the PR holds a commit just pushed there, counts as a rule not met. If it
+  would skip anything the panel didn't list, or no longer skips something it did, nothing goes and
+  the panel asks again with the new list. Lo never merges through GitHub's older
+  `PUT /pulls/{number}/merge`, which lets an admin past rules that aren't met, without asking, where
+  a branch protection exempts admins, nor through GraphQL's `mergePullRequest`, untried there. The
+  GitHub client refuses to send either, and `lo/no-older-merge` says so where one is written.
 - **Sending.** One merge write goes to a PR at a time, across tabs and accounts: a merge, a queue
   entry, auto-merge, a removal from the queue and approve and ship take turns. A merge goes on
   whatever tab is on screen. On its own tab the header says how it goes, and the panel, opened
@@ -1417,10 +1419,11 @@ rebase," and after a merge commit, which keeps the layers' commits, it doesn't. 
 every move, and the header says "Merged · moving #4822 onto main" while they go. Lo makes the moves
 only while it's open, once GitHub says the PR merged. After a queue entry it reads the PR until it
 merges, for up to 6 hours, or until it leaves the queue, and after a lost answer for up to 15
-minutes from the last one. Each move reads the base branch first, and doesn't move one someone else
-moved. The first move that fails stops the rest and says what moved, and Lo puts nothing back. A
-layer above the bottom is refused, naming the layer to merge first, and so is a bottom layer that
-needs a rebase.
+minutes from the last one. If a later read shows that it merged after all, the layers stay where
+they are until you choose "Move #4822". Each move reads the base branch first, and doesn't move one
+someone else moved. The first move that fails stops the rest and says what moved, and Lo puts
+nothing back. A layer above the bottom is refused, naming the layer to merge first, and so is a
+bottom layer that needs a rebase.
 
 Lo merges a PR only once it knows where it sits, from the stack list (section 4) and, for a GitHub
 stack, GitHub's own answer. It works that out with the merge status, and again as the stacks, the

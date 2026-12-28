@@ -114,8 +114,8 @@ export interface ShippingOptions {
   readonly view: (id: string) => PullTabInfo | undefined;
   /** The head on screen in view `id`: the newer side of what it compares. */
   readonly headOnScreen: (id: string) => string | undefined;
-  /** Whether view `id`'s head holds its base branch's tip, as its merge status last had it. */
-  readonly headContainsBase: (id: string) => boolean | undefined;
+  /** Whether the head of `facts`, read of view `id`'s pull request, holds its base branch's tip there. */
+  readonly headContainsBase: (id: string, facts: MergeFacts) => boolean | undefined;
   /** The merge method last used in `repo`, if Lo remembers one. */
   readonly method: (repo: RepoRef) => Method | undefined;
   /** The conversion to a GitHub stack changing `repo`'s base branches, if one is. */
@@ -727,7 +727,7 @@ export class Shipping {
     return mergeSnapshot(facts, {
       headOnScreen: head,
       preferredMethod: this.#options.method(pull.repo),
-      headContainsBase: this.#options.headContainsBase(id),
+      headContainsBase: this.#options.headContainsBase(id, facts),
     });
   }
 

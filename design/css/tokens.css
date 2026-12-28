@@ -89,17 +89,17 @@
   --lo-change-renamed: #a5c5e9; /* The R mark on renamed files. */
   --lo-change-generated: #8a8780; /* Generated files and lockfiles. */
   --lo-diff-add-fg: #51c672; /* The + sign and line numbers on added lines. */
-  --lo-diff-add-bg: #132419; /* Whole added lines. */
-  --lo-diff-add-word: #0d3921; /* Changed words inside added lines. */
+  --lo-diff-add-bg: #08740226; /* Whole added lines, over the code's ground. Translucent, so a selection shows through. */
+  --lo-diff-add-word: #01623057; /* Changed words inside added lines, over the line's ground. Translucent, as it is. */
   --lo-diff-add-gutter: #17301f; /* Line-number gutter on added lines. */
   --lo-diff-del-fg: #ea6a66; /* The − sign and line numbers on removed lines. */
-  --lo-diff-del-bg: #2f1919; /* Whole removed lines. */
-  --lo-diff-del-word: #4d1f22; /* Changed words inside removed lines. */
+  --lo-diff-del-bg: #c32a0226; /* Whole removed lines, over the code's ground. Translucent, so a selection shows through. */
+  --lo-diff-del-word: #ea3e5129; /* Changed words inside removed lines, over the line's ground. Translucent, as it is. */
   --lo-diff-del-gutter: #3a1e1e; /* Line-number gutter on removed lines. */
   --lo-diff-moved-fg: #a5c5e9; /* Moved-code labels, the move sign and its line numbers. */
-  --lo-diff-moved-bg: #1a1e27; /* Lines of a moved block. */
+  --lo-diff-moved-bg: #374c6026; /* Lines of a moved block. */
   --lo-diff-moved-border: #2e445c; /* Top edge of a moved block's label. */
-  --lo-diff-moved-edit: #2a4466; /* Edits inside a moved block, the only part highlighted. */
+  --lo-diff-moved-edit: #4c94eb52; /* Edits inside a moved block, the only part highlighted. */
   --lo-diff-hunk-bg: #191f27; /* GitHub hunk headers (@@ … @@), before the local copy is ready. */
   --lo-diff-hunk-fg: #9598a5; /* Text of hunk headers and collapsed ranges. */
   --lo-diff-filler: #fbf8f204; /* The flat ground of what isn't code in a diff: aligned empty space, folds, the row under a file's header. */
@@ -262,17 +262,17 @@
   --lo-change-renamed: #0664b2;
   --lo-change-generated: #716d66;
   --lo-diff-add-fg: #0a7e3a;
-  --lo-diff-add-bg: #dff8e6;
-  --lo-diff-add-word: #bceecc;
+  --lo-diff-add-bg: #3ff8a126;
+  --lo-diff-add-word: #1dc1562e;
   --lo-diff-add-gutter: #cff2da;
   --lo-diff-del-fg: #ba3538;
-  --lo-diff-del-bg: #ffebea;
-  --lo-diff-del-word: #ffd3d2;
+  --lo-diff-del-bg: #ffa1bc26;
+  --lo-diff-del-word: #ff565529;
   --lo-diff-del-gutter: #ffdddb;
   --lo-diff-moved-fg: #0664b2;
-  --lo-diff-moved-bg: #eef0f2;
+  --lo-diff-moved-bg: #a4c2f226;
   --lo-diff-moved-border: #bad4f2;
-  --lo-diff-moved-edit: #c3d8f1;
+  --lo-diff-moved-edit: #1778ed33;
   --lo-diff-hunk-bg: #e3ecf7;
   --lo-diff-hunk-fg: #706961;
   --lo-diff-filler: #15161d06;
