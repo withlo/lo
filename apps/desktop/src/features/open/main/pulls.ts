@@ -4,11 +4,11 @@
 import {
   causeOf,
   pullRequestSearch,
-  RepoRef,
   sameLogin,
   saidBy,
   searchPullRequests,
   type FoundPullRequest,
+  type RepoRef,
 } from '@lo/github';
 
 import { detailsOf, githubCause } from '../../../ipc/cause.ts';

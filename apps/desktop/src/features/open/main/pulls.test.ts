@@ -85,6 +85,17 @@ function finds(...numbers: number[]): () => Response {
   return () => Response.json({ data: { rateLimit: null, search: { nodes } } });
 }
 
+/** What GitHub replies to a token it no longer takes. */
+function refused(): Response {
+  return Response.json({ message: 'Bad credentials' }, { status: 401 });
+}
+
+/** What an account that opened one of rozed-dev/`repo`'s lately asks for "retry". */
+function query(repo: string): string {
+  const named = new RepoRef('rozed-dev', repo).toString();
+  return `is:pr in:title "retry" (repo:${named} OR involves:@me) sort:updated-desc`;
+}
+
 describe('searching for a pull request', () => {
   it('asks as each account signed in, where it opened one lately, and lists each it finds once', async () => {
     const { github, queries } = githubOf({ ada: finds(5, 6), bob: finds(6, 7) }, [
@@ -103,13 +114,10 @@ describe('searching for a pull request', () => {
       author: null,
     });
     expect(failed).toBeNull();
-    const query = (repo: string) =>
-      `is:pr in:title "retry" (repo:${new RepoRef('rozed-dev', repo).toString()} OR involves:@me) sort:updated-desc`;
     expect(queries).toEqual({ ada: query('e2e'), bob: query('fd') });
   });
 
   it('lists what one account finds though another’s search fails, and says why', async () => {
-    const refused = () => Response.json({ message: 'Bad credentials' }, { status: 401 });
     const { github } = githubOf({ ada: refused, bob: finds(7) });
     const { pulls, failed } = await search('retry', github, log);
     expect(pulls.map(({ number }) => number)).toEqual([7]);

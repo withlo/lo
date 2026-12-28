@@ -6,6 +6,23 @@ import { blockedWords, wayLabel, webWords } from './words.ts';
 
 const pull = { owner: 'rozed-dev', repo: 'e2e', number: 9999 };
 
+/** What the button for `why` says, if it has one. */
+function label(why: Blocked): string | undefined {
+  const { way } = blockedWords(why, pull);
+  return way && wayLabel(way);
+}
+
+/** A pull request its organization hasn't approved Lo for, or as `more` says. */
+function refused(more: Partial<Extract<Blocked, { kind: 'refused' }>>): Blocked {
+  return {
+    kind: 'refused',
+    cause: { kind: 'unapproved', org: 'rozed-dev' },
+    links: [],
+    openAnyway: false,
+    ...more,
+  };
+}
+
 describe('blockedWords', () => {
   it('says when GitHub’s rate limit resets, with nothing to press, however it stopped the box', () => {
     const resets = new Date(2026, 10, 22, 14, 5).getTime();
@@ -37,18 +54,6 @@ describe('blockedWords', () => {
   });
 
   it('has the way on for each reason, as its button names it', () => {
-    /** What the button for `why` says, if it has one. */
-    const label = (why: Blocked): string | undefined => {
-      const { way } = blockedWords(why, pull);
-      return way && wayLabel(way);
-    };
-    const refused = (more: Partial<Extract<Blocked, { kind: 'refused' }>>): Blocked => ({
-      kind: 'refused',
-      cause: { kind: 'unapproved', org: 'rozed-dev' },
-      links: [],
-      openAnyway: false,
-      ...more,
-    });
     const ask = { label: 'Request approval on GitHub', url: 'https://github.com/settings' };
     expect(label(refused({ links: [ask], openAnyway: true }))).toBe('Request approval on GitHub');
     expect(label(refused({ openAnyway: true }))).toBe('Open anyway');

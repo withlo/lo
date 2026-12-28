@@ -127,6 +127,11 @@ async function pauseAfter(text: string): Promise<void> {
   await settle();
 }
 
+/** The numbers of the pull requests GitHub's search has found. */
+function numbers(): number[] {
+  return boxStore.getState().found.map(({ number }) => number);
+}
+
 describe('the open box', () => {
   it('lists the clipboard’s pull request and those opened lately together, once both are read', async () => {
     const copied = { comes: (_link: string): void => undefined };
@@ -203,7 +208,6 @@ describe('the open box', () => {
     await pauseAfter('r');
     expect(asked('open.search')).toEqual([]);
     await pauseAfter('retry');
-    const numbers = () => boxStore.getState().found.map(({ number }) => number);
     expect(numbers()).toEqual([5, 6]);
     await pauseAfter('retry b');
     expect(searching(typedNow(), boxStore.getState())).toBe(true);

@@ -46,7 +46,7 @@ function recent(repo: string, number: number, openedAt: number, title?: string):
 }
 
 /** A pull request's details, one of its two files viewed, as the poller reads them. */
-function details(given: Pick<PullRequest, 'id' | 'title'>): PullRequest {
+function detailsOf(given: Pick<PullRequest, 'id' | 'title'>): PullRequest {
   return {
     ...given,
     number: 1,
@@ -291,10 +291,10 @@ describe('AnswerCache', () => {
 
     const { pull: one } = recent('playground', 1, 0);
     const { pull: two } = recent('playground', 2, 0);
-    answers.describeRecent('bot', one, details({ id: 'PR_1', title: 'One' }), 1000);
-    answers.describeRecent('bot', two, details({ id: 'PR_2', title: 'Two' }), 2000);
+    answers.describeRecent('bot', one, detailsOf({ id: 'PR_1', title: 'One' }), 1000);
+    answers.describeRecent('bot', two, detailsOf({ id: 'PR_2', title: 'Two' }), 2000);
     // Not as another account has it.
-    answers.describeRecent('other', two, details({ id: 'PR_3', title: 'Three' }), 3000);
+    answers.describeRecent('other', two, detailsOf({ id: 'PR_3', title: 'Three' }), 3000);
     const stands = { state: 'OPEN', isDraft: true, author: 'octocat', viewed: 1, files: 2 };
     expect(answers.recent()).toMatchObject([
       { title: 'Two', stands },

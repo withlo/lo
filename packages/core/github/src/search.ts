@@ -79,7 +79,7 @@ export async function searchPullRequests(
     1,
   );
   return (data.search.nodes ?? []).flatMap((node) => {
-    if (node?.__typename !== 'PullRequest') return [];
+    if (!node || !('isDraft' in node)) return [];
     const repo = RepoRef.parse(node.repository.nameWithOwner);
     if (!repo) return [];
     const { number, title, state, isDraft, author } = node;
@@ -102,7 +102,7 @@ export async function readPullRequestStates(
   );
   const standings = new Map<string, PullRequestStanding>();
   for (const node of data.nodes) {
-    if (node?.__typename !== 'PullRequest') continue;
+    if (!node || !('isDraft' in node)) continue;
     const { id, title, state, isDraft } = node;
     standings.set(id, { title, state, isDraft });
   }

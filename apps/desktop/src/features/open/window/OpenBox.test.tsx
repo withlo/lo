@@ -91,13 +91,13 @@ async function render(text: string): Promise<HTMLInputElement> {
 
 /** Presses the button named `label` in the box, as a click that gives it focus first. */
 async function press(label: string): Promise<void> {
-  const found = [...document.querySelectorAll('[data-lo-scope="palette"] button')].find((each) =>
+  const button = [...document.querySelectorAll('[data-lo-scope="palette"] button')].find((each) =>
     each.textContent.startsWith(label),
   );
-  if (!(found instanceof HTMLButtonElement)) throw new Error(`No button "${label}".`);
-  found.focus();
-  expect(document.activeElement).toBe(found);
-  act(() => found.click());
+  if (!(button instanceof HTMLButtonElement)) throw new Error(`No button "${label}".`);
+  button.focus();
+  expect(document.activeElement).toBe(button);
+  act(() => button.click());
   await settle();
 }
 
