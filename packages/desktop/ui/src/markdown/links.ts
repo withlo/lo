@@ -74,18 +74,35 @@ function isPublic(host: string): boolean {
 /** The most characters shown of an address after its host. */
 const REST = 60;
 
+/** The most shown of a file's page after its host: its path is a name the reader looks for. */
+const FILE_REST = 240;
+
+/** `url` with its host whole and no more than `most` characters after it. */
+function shortened(url: string, most: number): string {
+  const slash = url.indexOf('/', url.indexOf('//') + 2);
+  const host = slash === -1 ? url : url.slice(0, slash);
+  const rest = url.slice(host.length);
+  return rest.length > most ? `${host}${rest.slice(0, most)}…` : url;
+}
+
 /**
  * What a link's tooltip says: the address it opens, or that it copies one. Nothing where `words`,
  * what the link shows, are that address already. Its host is always whole, as `URL` writes it, so one
  * that imitates another reads as punycode, and only what's after it is cut.
  */
 export function linkTip({ kind, url }: Going, words?: string): string | undefined {
-  const slash = url.indexOf('/', url.indexOf('//') + 2);
-  const host = slash === -1 ? url : url.slice(0, slash);
-  const rest = url.slice(host.length);
-  const shown = rest.length > REST ? `${host}${rest.slice(0, REST)}…` : `${host}${rest}`;
+  const shown = shortened(url, REST);
   if (kind === 'copies') return `Copies ${shown}`;
   return words !== undefined && bare(words) === bare(url) ? undefined : shown;
+}
+
+/**
+ * What the tooltip of a link by a file's name, which can be cut, says: as `linkTip` does, with the
+ * file's path whole, and its commit's ID short.
+ */
+export function fileTip(going: Going): string | undefined {
+  if (going.kind === 'copies') return linkTip(going);
+  return shortened(going.url.replace(/(?<=\/blob\/[\da-f]{7})[\da-f]{33}(?=\/)/, ''), FILE_REST);
 }
 
 /** `address` as people write one: with no `https://`, and no slash at its end. */

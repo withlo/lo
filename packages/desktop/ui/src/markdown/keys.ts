@@ -99,8 +99,8 @@ function sameness(): Known {
 }
 
 /**
- * What a node goes by whatever's in it: a fold by its title, say, and an image or a video by its
- * address.
+ * What a node goes by whatever else is in it: a fold by its title, say, code by its text, and an
+ * image or a video by its address.
  */
 function nameOf(node: object): string | undefined {
   if (!isRecord(node)) return undefined;
@@ -109,6 +109,9 @@ function nameOf(node: object): string | undefined {
       return `details ${JSON.stringify(node['summary'])}`;
     case 'heading':
       return `heading ${String(node['anchor'])}`;
+    // GitHub's rendering says what its words are, and the Markdown doesn't.
+    case 'code':
+      return `code ${String(node['text'])}`;
     case 'image':
     case 'video':
       return `${node['kind']} ${String(node['url'])}`;

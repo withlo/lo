@@ -20,6 +20,8 @@ interface Ports {
 declare global {
   interface Window {
     backgroundPorts?: Ports;
+    /** Lets the files {@link holdFiles} holds back come. */
+    letFilesCome?: () => void;
   }
 }
 
@@ -55,6 +57,38 @@ export async function catchPorts(app: ElectronApplication, page: Page): Promise<
   });
   await page.reload();
   await expect.poll(() => portCount(page)).toBe(1);
+}
+
+/**
+ * Loads the page again, holding back what the window asks of a diff's files past its first screen's,
+ * which are the ones it has highlighted as they're diffed, until the function returned is called.
+ */
+export async function holdFiles(
+  app: ElectronApplication,
+  page: Page,
+): Promise<() => Promise<void>> {
+  await app.context().addInitScript(() => {
+    const held: (() => void)[] = [];
+    let come = false;
+    window.letFilesCome = () => {
+      come = true;
+      for (const send of held.splice(0)) send();
+    };
+    // Before the window's own listener, which sends its jobs through this.
+    window.addEventListener('message', (event: MessageEvent<{ type?: string; state?: string }>) => {
+      const [port] = event.ports;
+      const connected = event.data.type === 'lo:background' && event.data.state === 'connected';
+      if (event.source !== window || !connected || !port) return;
+      const send = port.postMessage.bind(port);
+      port.postMessage = (message: { job?: string; input?: { highlight?: boolean } }) => {
+        const waits = !come && message.job === 'diff.files' && message.input?.highlight === true;
+        if (waits) held.push(() => send(message));
+        else send(message);
+      };
+    });
+  });
+  await page.reload();
+  return () => page.evaluate(() => window.letFilesCome?.());
 }
 
 export const portCount = (page: Page) => page.evaluate(() => window.backgroundPorts?.ports.length);

@@ -9,13 +9,13 @@
 
 import { createElement } from 'react';
 import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
 
 import type { Overview, OverviewBlock } from '@lo/artifact';
 import type { DrawNote } from '@lo/ui/code';
 import { generationOf, type Followed } from '@lo/ui/markdown';
 import { OverviewNote } from '@lo/ui/overview';
 
+import { rootIn } from '../../../window/root.tsx';
 import { explainedChanged, setExplainer, type ExplainedLines } from '../../diff/window/shared.ts';
 import { followLink } from '../../open/window/shared.ts';
 import { pullOf } from '../../tab/window/shared.ts';
@@ -77,10 +77,9 @@ function drawerOf(explanation: Explanation): DrawNote {
  */
 export function drawNote(blocks: readonly OverviewBlock[]): DrawNote {
   return (into) => {
-    const root = createRoot(into);
+    const root = rootIn(into);
     flushSync(() => root.render(createElement(OverviewNote, { blocks, onFollow: followWeb })));
-    // Not while React may be rendering, as when the diff takes notes down in an effect.
-    return () => queueMicrotask(() => root.unmount());
+    return root.remove;
   };
 }
 
