@@ -75,6 +75,7 @@ export type {
   SideEdge,
   Span,
   Spot,
+  Strayed,
   Target,
   ThreadContent,
   ThreadMark,

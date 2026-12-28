@@ -240,7 +240,7 @@ function start(): void {
       const opened = openDatabase(join(app.getPath('userData'), 'lo.db'));
       database = opened;
       migrate(opened, migrations);
-      stopFeatures = serveFeatures(features, services, opened, git, dev);
+      stopFeatures = serveFeatures(features, services, opened, git, cacheRoot, dev);
       background = startBackground(backgroundOptions);
       windowSession = secured;
       // Once the window is up, Lo looks for git, then opens its cache and cleans it up: none of

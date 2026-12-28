@@ -7,7 +7,8 @@
 // line where it is, the sides level, unless it would end below the foot of the screen: then the
 // least scroll shows it whole. A word is found where it's drawn, and under the pointer. Beside
 // lines, threads, their popover and a comment box in it lay out no row other than the same diff
-// does without them.
+// does without them. A jump lands where what it goes to can be read, a fold opens with the code at
+// that end where it was, and `j` and `k` cross one as the one row it is.
 
 import { readFileSync } from 'node:fs';
 
@@ -23,8 +24,11 @@ const STYLE = [
   readFileSync(new URL('../src/code/view.css', import.meta.url), 'utf8'),
   // The tokens the page's own measures need: the room a box brought on screen keeps under it, the
   // height of the file's header pinned over the top, the narrowest a side is drawn, and how wide an
-  // edge's grip is.
-  `:root { --lo-sp-8: 8px; --lo-file-header-h: ${PINNED}px; --lo-side-min-w: 240px; --lo-splitter-w: 8px; }`,
+  // edge's grip is. And that header is over the threads' popover, which is over the code.
+  `:root { --lo-sp-8: 8px; --lo-file-header-h: ${PINNED}px; --lo-side-min-w: 240px; --lo-splitter-w: 8px; --lo-z-sticky: 10; }`,
+  '.lo-diffpin { z-index: var(--lo-z-sticky); }',
+  // Boxes are as tall as the window's styles have them, the room a jump makes under the last file in it.
+  '* { box-sizing: border-box; }',
   'body { margin: 0; } #root { width: 1000px; height: 600px; } .card { background: #ddd; }',
 ].join('\n');
 
@@ -496,8 +500,9 @@ for (const layout of ['split', 'inline'] as const) {
         held,
       );
       await frames(page);
-      // The last line on screen with an unchanged line after it, which `j` goes to.
-      const lines = await onScreen(page);
+      // The last line with an unchanged line after it, which `j` goes to, and room enough under it
+      // for a jump there to move nothing.
+      const lines = (await onScreen(page)).slice(0, -3);
       const cursor = lines.findLast(({ line }) => lines.some((next) => next.line === line + 1))!;
       await page.evaluate((line) => window.harness.cursor(line), cursor.line);
       await frames(page);
@@ -1004,6 +1009,24 @@ test('the next file’s header pushes the pinned row up as it comes under it, an
   expect(await pinned()).toEqual({ path: 'src/c.ts', transform: '' });
 });
 
+test('beside a deleted file’s lines, with the cursor two files down, a key on a file acts on the one the pinned header and the tree name', async () => {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  await page.evaluate(() => window.harness.openDeleted());
+  await frames(page);
+  const on = () => page.evaluate(() => window.harness.keysOn());
+  expect(await on()).toEqual({ key: 'c', tree: 'c', away: undefined });
+  // `src/a.ts`'s removed lines to 400 px down, with nothing beside them, and `src/b.ts` from there.
+  await page.mouse.move(150, 300);
+  await page.mouse.wheel(0, -5000);
+  await frames(page);
+  await page.evaluate(() => window.harness.headerAt('src/b.ts', 400));
+  await frames(page);
+  expect((await page.evaluate(() => window.harness.pinned()))?.path).toBe('src/a.ts');
+  expect(await on()).toEqual({ key: 'a', tree: 'a', away: 'a' });
+});
+
 /** Each box on `page`: its width, and whether what's drawn at either end of its middle is the box. */
 function boxesOn(page: Page) {
   return page.evaluate(() =>
@@ -1142,17 +1165,24 @@ test('beside lines, a box being written in stays on screen as threads land over 
 });
 
 for (const layout of ['split', 'inline'] as const) {
-  test(`${layout}, threads going beside lines and back between them keep the cursor's row where it is, though what was at the top of the screen was being held there`, async () => {
+  test(`${layout}, threads going beside lines and back between them keep the cursor's row where it is, though what was at the top of the screen was being held there, and a thread’s card is drawn a moment late`, async () => {
     const page = await open(layout);
-    // A tall thread under line 22, between line 20 at the top of the screen and the cursor's line.
+    // Two threads between line 20 at the top of the screen and the cursor's line: a tall one, and
+    // one whose card comes two frames after it's asked for.
     await page.evaluate(() => {
       window.harness.threadsMode('between');
-      window.harness.threads([{ id: 'tall', line: 22, height: 156 }], true);
+      window.harness.threads(
+        [
+          { id: 'tall', line: 22, height: 156 },
+          { id: 'late', line: 23, height: 48, late: true },
+        ],
+        true,
+      );
       window.harness.cursor(30);
     });
-    await frames(page);
+    await page.evaluate(() => window.waits.frames('the late card and what it moves', 10));
     const row = await lineTop(page, 30);
-    expect(row).toBeGreaterThan(156);
+    expect(row).toBeGreaterThan(156 + 48);
     for (const mode of ['beside', 'between'] as const) {
       // Line 20 held at the top, as when a file's lines land from the local copy, as threads go.
       const held = await page.evaluate((next) => {
@@ -1338,6 +1368,147 @@ for (const [from, to] of [
   });
 }
 
+/** The page with a file whose changes have folds around them, as `harness.openFolds` draws it. */
+async function openFolds(layout: DiffLayout, height?: number): Promise<Page> {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  await page.evaluate(
+    ({ shown, tall }) => {
+      if (tall !== undefined) window.harness.setHeight(tall);
+      window.harness.openFolds(shown);
+    },
+    { shown: layout, tall: height },
+  );
+  await frames(page);
+  return page;
+}
+
+for (const layout of ['split', 'inline'] as const) {
+  const named = layout === 'split' ? 'side by side' : 'inline';
+
+  test(`${named}, a jump leaves a change on screen where it is, and puts one that isn’t a quarter of the way down, on the way back too`, async () => {
+    const page = await open(layout);
+    const jump = async (count: number) => {
+      await page.evaluate((by) => window.harness.jump(by), count);
+      await frames(page);
+    };
+    await page.evaluate(() => window.harness.cursor(23));
+    const before = await onScreen(page);
+    // Line 25's change, a few rows down the screen.
+    await jump(1);
+    expect(await page.evaluate(() => window.harness.cursorLine())).toBe(25);
+    await still(page, before);
+    const height = await screenHeight(page);
+    for (const [by, line] of [
+      [30, 145],
+      [-20, 65],
+    ] as const) {
+      await jump(by);
+      expect(await page.evaluate(() => window.harness.cursorLine())).toBe(line);
+      // Inline, the change starts with its removed line, a row above the added one.
+      const removed = layout === 'inline' ? 20 : 0;
+      const top = await page.evaluate(
+        (text) => window.harness.textTop(text),
+        `line ${line}, changed`,
+      );
+      expect(Math.abs(top! - removed - height / 4)).toBeLessThan(4);
+      expect(await page.evaluate(() => window.harness.misalignment())).toBeLessThan(1);
+    }
+  });
+
+  test(`${named}, a fold’s lines come 20 at a time from the end the cursor is nearer, the code at that end staying where it is, and go again from the change`, async () => {
+    const page = await openFolds(layout, 300);
+    const top = (text: string) => page.evaluate((starts) => window.harness.textTop(starts), text);
+    const fold = async (how: 'open' | 'all' | 'close') => {
+      await page.evaluate((as) => window.harness.fold(as), how);
+      await frames(page);
+      expect(await page.evaluate(() => window.harness.misalignment())).toBeLessThan(1);
+    };
+    // On the change, both folds beside it open, and it stays.
+    await page.evaluate(() => window.harness.cursor(60));
+    await frames(page);
+    const change = await top('a 60, changed');
+    await fold('open');
+    near([await top('a 60, changed')], [change]);
+    expect(await top('a 56')).toBeDefined();
+    await fold('close');
+    near([await top('a 60, changed')], [change]);
+    expect(await top('a 56')).toBeUndefined();
+
+    // On the fold under it, from above: its first lines come under line 63, which stays.
+    for (const key of ['j', 'j', 'j', 'j']) await page.keyboard.press(key);
+    await frames(page);
+    const above = await top('a 63');
+    await fold('open');
+    near([await top('a 63')], [above]);
+    expect(await top('a 64')).toBeDefined();
+    await fold('close');
+    near([await top('a 63')], [above]);
+    expect(await top('a 64')).toBeUndefined();
+  });
+
+  for (const vim of [false, true]) {
+    test(`${named}, with Vim keys ${vim ? 'on' : 'off'}, \`j\` and \`k\` cross a fold as the one row it is`, async () => {
+      const page = await openFolds(layout);
+      await page.evaluate((on) => {
+        window.harness.vim(on);
+        window.harness.cursor(63);
+      }, vim);
+      const line = () => page.evaluate(() => window.harness.cursorLine());
+      const passed: (number | undefined)[] = [await line()];
+      for (const key of ['j', 'j', 'k', 'k']) {
+        await page.keyboard.press(key);
+        passed.push(await line());
+      }
+      // The fold holds lines 64 to 136: the cursor is at whichever of its ends it came by.
+      expect(passed).toEqual([63, 64, 137, 136, 63]);
+    });
+  }
+}
+
+test('with Vim keys on, `H` and `L` go to the first and last lines on screen, which stays where it is', async () => {
+  const page = await open('split', { below: 10 });
+  await page.evaluate(() => {
+    window.harness.vim(true);
+    window.harness.cursor(30);
+  });
+  await frames(page);
+  const before = await onScreen(page);
+  for (const key of ['Shift+H', 'Shift+L', 'Shift+H']) {
+    await page.keyboard.press(key);
+    await frames(page);
+    await still(page, before);
+  }
+});
+
+test('in a whole file, a jump leaves a line on screen where it is, and puts one that isn’t a quarter of the way down', async () => {
+  const page = await openWhole();
+  const jump = async (line: number) => {
+    await page.evaluate((to) => window.harness.fileCursor(to), line);
+    await frames(page);
+  };
+  const before = await onScreen(page);
+  await jump(30);
+  await still(page, before);
+  const height = await screenHeight(page);
+  for (const line of [200, 60]) {
+    await jump(line);
+    expect(Math.abs((await lineTop(page, line))! - height / 4)).toBeLessThan(4);
+  }
+});
+
+test('a jump to a file puts its header at the top, the last one’s too, though little is under it', async () => {
+  const page = await openFolds('split');
+  await page.evaluate(() => window.harness.cursor(60));
+  await page.evaluate(() => window.harness.jump(1, 'file'));
+  await frames(page);
+  const top = await page.evaluate(() =>
+    window.harness.top('.cm-content[aria-label="After"] [data-path="src/b.ts"]'),
+  );
+  expect(Math.abs(top!)).toBeLessThan(1);
+});
+
 test('a jump’s line stays where the jump put it as the diff crosses 480 px', async () => {
   const page = await open('split', { below: 10 });
   for (const width of [400, 720]) {
@@ -1350,17 +1521,18 @@ test('a jump’s line stays where the jump put it as the diff crosses 480 px', a
   }
 });
 
-test('a jump to a change after a scroll put a line at the top leaves the jump’s screen as the diff crosses 480 px, not the line the scroll put there', async () => {
+test('a jump to a change after a scroll put a line at the top leaves the change where it is as the diff crosses 480 px, not the line the scroll put there', async () => {
   // Line 20 is put at the top, as the file tree puts a file's top there; then a jump from the menu
   // bar goes 30 changes on, off the screen.
   const page = await open('split');
   await page.evaluate(() => window.harness.jump(30));
   await frames(page);
-  const [first] = await onScreen(page);
-  expect(first!.line).toBeGreaterThan(60);
+  const change = () => page.evaluate(() => window.harness.cursorTop());
+  const before = await change();
+  expect(await page.evaluate(() => window.harness.cursorLine())).toBeGreaterThan(60);
   await page.evaluate(() => window.harness.narrow(400));
   await frames(page);
-  near([await lineTop(page, first!.line)], [first!.top]);
+  near([await change()], [before]);
 });
 
 test('a diff asked for side by side while too narrow stays inline until it’s 480 px, and one asked for inline stays inline', async () => {
@@ -1928,6 +2100,163 @@ test('Shift alone leaves the `+` where it is, and a key a command takes after it
   await expect(add).toBeHidden();
 });
 
+/** What's out of sight of what a key at the cursor acts on, if anything is, as the view says. */
+function awayIn(page: Page) {
+  return page.evaluate(() => window.harness.away());
+}
+
+/** Scrolls the page by `by`, with the wheel, the pointer `y` down it. */
+async function wheelBy(page: Page, by: number, y = 100): Promise<void> {
+  await page.mouse.move(150, y);
+  await page.mouse.wheel(0, by);
+  await frames(page);
+}
+
+/** Brings the cursor's line, or its thread, back in sight, as the first press of a key on it does. */
+async function bringBack(page: Page, what: 'line' | 'thread'): Promise<void> {
+  await page.evaluate((back) => window.harness.bringBack(back), what);
+  await frames(page);
+}
+
+test('with the cursor scrolled out of sight, `c` brings its line back, and comments only once it’s on screen, whatever of its thread’s card is', async () => {
+  const page = await openPicking('split');
+  const wheel = async () => {
+    await wheelBy(page, 260);
+    expect(await page.evaluate(() => window.harness.cursorOnScreen())).toBe(false);
+  };
+  const comment = async () => {
+    await page.keyboard.press('c');
+    await frames(page);
+    return (await picking(page)).commented.length;
+  };
+  await page.evaluate(() => {
+    window.harness.setHeight(200);
+    window.harness.cursor(7);
+  });
+  await frames(page);
+  await wheel();
+  expect(await comment()).toBe(0);
+  expect(await page.evaluate(() => window.harness.cursorOnScreen())).toBe(true);
+  expect(await comment()).toBe(1);
+  // Under a thread taller than the screen, the line is gone and its card isn't.
+  await page.evaluate(() => window.harness.threads([{ id: 't', line: 7, height: 900 }], true));
+  await drawn(page, ['t']);
+  await wheel();
+  expect(await awayIn(page)).toEqual({ line: true, thread: false, file: 'a' });
+  expect(await comment()).toBe(1);
+  expect(await page.evaluate(() => window.harness.cursorOnScreen())).toBe(true);
+  expect(await comment()).toBe(2);
+});
+
+test('a thread is in sight while some of its own card can be seen, not only the header it’s under pinned over the last of it', async () => {
+  const page = await openPicking('split');
+  await page.evaluate(() => {
+    window.harness.setHeight(200);
+    window.harness.threads([{ id: 't', height: 120 }], true);
+    window.harness.showThread('t');
+  });
+  await drawn(page, ['t']);
+  expect(await awayIn(page)).toBeUndefined();
+  // The card's last few pixels are under the pinned header.
+  await wheelBy(page, 125);
+  expect((await page.evaluate(() => window.harness.pinned()))?.path).toBe('src/a.ts');
+  expect(await awayIn(page)).toEqual({ line: false, thread: true, file: undefined });
+  await bringBack(page, 'thread');
+  expect(await awayIn(page)).toBeUndefined();
+  // Behind something over the diff, neither can be seen. The file is still the one on screen.
+  await page.evaluate(() => window.harness.cover(true));
+  expect(await awayIn(page)).toEqual({ line: true, thread: true, file: undefined });
+  await page.evaluate(() => window.harness.cover(false));
+  expect(await awayIn(page)).toBeUndefined();
+});
+
+test('beside lines, with a file’s last line gone and its thread’s popover hanging over the next file, each key goes by what it acts on: the line, the thread, or the file the tree names', async () => {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  await page.evaluate(() => {
+    window.harness.setHeight(300);
+    window.harness.openDeleted();
+    window.harness.threadsMode('beside');
+    window.harness.markedThreads([{ id: 't', file: 'b', line: 60 }]);
+  });
+  await frames(page);
+  await page.evaluate(() => window.harness.showThread('t'));
+  await expect(page.locator('.lo-threadpop [data-thread-id="t"]')).toBeVisible();
+  await frames(page);
+  expect(await awayIn(page)).toBeUndefined();
+  await page.evaluate(() => window.harness.headerAt('src/c.ts', -2));
+  await frames(page);
+  await expect(page.locator('.lo-threadpop [data-thread-id="t"]')).toBeInViewport();
+  expect(await awayIn(page)).toEqual({ line: true, thread: false, file: 'c' });
+  expect(await page.evaluate(() => window.harness.keysOn())).toEqual({
+    key: 'c',
+    tree: 'c',
+    away: 'c',
+  });
+  // Off the screen as well, each comes back for its own key.
+  await wheelBy(page, 400);
+  expect(await awayIn(page)).toEqual({ line: true, thread: true, file: 'c' });
+  await bringBack(page, 'thread');
+  expect((await awayIn(page))?.thread ?? false).toBe(false);
+  await wheelBy(page, 600);
+  await bringBack(page, 'line');
+  expect(await awayIn(page)).toBeUndefined();
+});
+
+test('asked while a jump’s line is on its way, the view says it’s in sight, and scrolls nothing before the frame that shows it', async () => {
+  const page = await open('split', { height: 300 });
+  const asked = await page.evaluate(() => {
+    const box = document.querySelector('.lo-diffview')!;
+    window.harness.cursor(200);
+    const before = box.scrollTop;
+    return { away: window.harness.away(), scrolled: box.scrollTop - before };
+  });
+  expect(asked).toEqual({ away: undefined, scrolled: 0 });
+  await frames(page);
+  expect(await page.evaluate(() => window.harness.cursorOnScreen())).toBe(true);
+});
+
+test('in a whole file, a key on the cursor’s line brings it back first when it can’t be seen', async () => {
+  const page = await openWhole(200);
+  await page.evaluate(() => window.harness.fileCursor(26));
+  await frames(page);
+  expect(await awayIn(page)).toBeUndefined();
+  await wheelBy(page, 400);
+  expect(await awayIn(page)).toEqual({ line: true, thread: false, file: undefined });
+  await bringBack(page, 'line');
+  expect(await lineTop(page, 26)).toBeGreaterThanOrEqual(0);
+  expect(await awayIn(page)).toBeUndefined();
+  await page.evaluate(() => window.harness.cover(true));
+  expect(await awayIn(page)).toEqual({ line: true, thread: false, file: undefined });
+});
+
+for (const mode of ['beside', 'between'] as const) {
+  test(`${mode} lines, in a block of code on a page that scrolls, a line and its thread are each in sight by themselves, and come back by themselves`, async () => {
+    app = await launch(await harness());
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => 'harness' in window);
+    await page.evaluate((threads) => window.harness.openExcerpt(threads), mode);
+    await frames(page);
+    expect(await awayIn(page)).toBeUndefined();
+    // The line goes off the top of the screen, and the thread, under it, a scroll later: the pointer
+    // is under them, so the wheel is the page's.
+    const under = await page.evaluate(() => {
+      const card = document.querySelector('.card')!.getBoundingClientRect();
+      return card.top - document.getElementById('root')!.getBoundingClientRect().top;
+    });
+    await wheelBy(page, Math.round(under + 40), 580);
+    expect(await awayIn(page)).toEqual({ line: true, thread: false, file: undefined });
+    await wheelBy(page, 200, 580);
+    expect(await awayIn(page)).toEqual({ line: true, thread: true, file: undefined });
+    await bringBack(page, 'thread');
+    expect((await awayIn(page))?.thread ?? false).toBe(false);
+    await wheelBy(page, 600, 580);
+    await bringBack(page, 'line');
+    expect((await awayIn(page))?.line ?? false).toBe(false);
+  });
+}
+
 test('inline, Shift with a click on the `+` of a line no range from the cursor’s line can end on comments on that line alone', async () => {
   const page = await openPicking('inline');
   // The cursor on removed line 6; the `+` beside the line added for it, under it.
@@ -2307,4 +2636,17 @@ test('let go over the end of a box’s bracket it dragged, that end shows no tip
   await page.mouse.move(last.x + 80, last.y);
   await page.mouse.move(last.x, last.y);
   await expect(tip).toHaveText('Last lineCtrl+Alt+↓Ctrl+Alt+↑');
+});
+
+test('taken down as it scrolls, as a comparison is as the next takes its place, the scroll said after finds nothing to fail on', async () => {
+  // Every file closed, so nothing drawn is a line of text.
+  const page = await openFolds('split', 60);
+  await page.evaluate(() => window.harness.closeFiles('a', 'b'));
+  await page.evaluate(() => window.harness.headerAt('src/a.ts', -20));
+  await frames(page);
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.evaluate(() => window.harness.destroyScrolling(10));
+  await page.evaluate(() => window.waits.frames('the scroll to be said', 3));
+  expect(errors).toEqual([]);
 });
