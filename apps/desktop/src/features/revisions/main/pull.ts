@@ -43,6 +43,7 @@ import {
   viewedFileComparison,
   writeFailed,
 } from '@lo/review';
+import { z } from 'zod';
 
 import { detailsOf, githubCause } from '../../../ipc/cause.ts';
 import { IpcError } from '../../../ipc/contract.ts';
@@ -62,6 +63,9 @@ import {
 } from '../contract.ts';
 import type { Comparing, OnScreen, Side, Since, SinceGroup } from '../service.ts';
 import type { Marks, ViewedRecord } from './marks.ts';
+
+/** What a tab compares, as it's kept: `failed` once it couldn't be compared at the last start. */
+const keptComparison = comparison.extend({ failed: z.literal(true).optional() });
 
 /** Why two revisions can't be compared, with what Git or the system said, if anything. */
 class Uncompared extends Error {
@@ -195,11 +199,16 @@ export class RevisionsTab {
   #was: Compared | undefined;
   /** What's kept now: that, or what it compares since. */
   #kept: Compared | undefined;
+  /** What's kept now, as it's stored. */
+  #keptAs: string | undefined;
   /**
    * Whether what's kept stays though it isn't compared: it came too late to be drawn first, so it's
    * offered, or couldn't be compared this once.
    */
   #staysKept = false;
+  /** Whether what's kept couldn't be compared at the last start that tried, and at this one. */
+  #failedBefore = false;
+  #failedNow = false;
   /** Whether the reader has picked what to compare, which the default never replaces. */
   #picked = false;
   /** Whether the default comparison has been decided. */
@@ -646,18 +655,22 @@ export class RevisionsTab {
     this.#started = true;
     this.#openedAt = this.#info?.saved === true ? shown : undefined;
     this.#lastSeen = this.#leftOff(pull, login);
-    this.#was = this.#keptComparison();
+    const kept = this.#keptComparison();
+    this.#was = kept && { from: kept.from, to: kept.to };
     this.#kept = this.#was;
+    this.#keptAs = kept && JSON.stringify(kept);
     this.#staysKept = false;
+    this.#failedBefore = kept?.failed === true;
+    this.#failedNow = false;
     if (this.#hold(shown)) this.#options.changed();
     void this.#watch(pull, login);
   }
 
   /** The comparison kept of the tab, if it reads. */
-  #keptComparison(): Compared | undefined {
+  #keptComparison(): z.output<typeof keptComparison> | undefined {
     try {
       const kept = this.#options.kept.get();
-      return kept === undefined ? undefined : comparison.safeParse(JSON.parse(kept)).data;
+      return kept === undefined ? undefined : keptComparison.safeParse(JSON.parse(kept)).data;
     } catch (error) {
       this.#options.log(`reading what the tab compared: ${describe(error)}`);
       return undefined;
@@ -667,15 +680,26 @@ export class RevisionsTab {
   /**
    * Keeps what's compared for the next time Lo starts, once it's decided and nothing waits for it. One
    * that's only offered, or that couldn't be compared this once, stays kept until the reader picks
-   * another.
+   * another; one that couldn't be at two starts in a row is forgotten. A failure counts once GitHub
+   * has answered: before, it may be for want of a connection.
    */
   #keep(): void {
     if (!this.#defaulted || this.#holding) return;
+    const counts = this.#failedNow && this.#info?.saved !== true;
+    if (counts && this.#failedBefore) this.#staysKept = false;
     const now = this.#chosen ?? (this.#staysKept ? (this.#offered ?? this.#kept) : undefined);
-    if (same(now, this.#kept)) return;
+    let failed = counts || this.#failedBefore;
+    if (!same(now, this.#kept)) {
+      this.#failedBefore = false;
+      this.#failedNow = false;
+      failed = false;
+    }
     this.#kept = now;
+    const as = now && JSON.stringify(failed ? { ...now, failed: true } : now);
+    if (as === this.#keptAs) return;
+    this.#keptAs = as;
     try {
-      this.#options.kept.set(now && JSON.stringify(now));
+      this.#options.kept.set(as);
     } catch (error) {
       this.#options.log(`keeping what the tab compares: ${describe(error)}`);
     }
@@ -1147,6 +1171,8 @@ export class RevisionsTab {
   #shownMoved(before: string, after: string): void {
     this.#nothingNewSince = undefined;
     const offered = this.#offered;
+    // One that couldn't be compared was up to the head before.
+    if (!offered) this.#staysKept = false;
     if (offered?.to === before) {
       this.#offered = offered.from === after ? undefined : { from: offered.from, to: after };
     }
@@ -1467,6 +1493,10 @@ export class RevisionsTab {
         );
         return;
       }
+      if (same(chosen, this.#kept)) {
+        this.#failedBefore = false;
+        this.#failedNow = false;
+      }
       this.#replay = compared.replay.kind;
       this.#conflicted = compared.files.filter((file) => file.resolution !== undefined).length;
       this.#publish();
@@ -1493,7 +1523,10 @@ export class RevisionsTab {
     );
     // What may work the next time stays kept for it.
     const passing = why.kind === 'local' || why.kind === 'notFetched' || why.kind === 'unknown';
-    if (passing && same(chosen, this.#kept)) this.#staysKept = true;
+    if (passing && same(chosen, this.#kept)) {
+      this.#staysKept = true;
+      this.#failedNow = why.kind !== 'local';
+    }
     if (same(this.#chosen, chosen)) this.#chosen = undefined;
     const hadReady = this.#ready !== undefined;
     this.#ready = undefined;
