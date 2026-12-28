@@ -197,6 +197,7 @@ function readAt(head: string): MergeState {
     stall: null,
     off: null,
     place: { kind: 'alone' },
+    commits: 'read',
     offers: NO_OFFERS,
   };
 }

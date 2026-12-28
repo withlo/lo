@@ -130,6 +130,37 @@ test('answers a query from what the pull request holds, and with nothing for the
   });
 });
 
+test('lists the pull requests onto a branch or from it, and gives one by its ID', async () => {
+  const { ask } = await serve();
+  const answer = await ask(
+    `query Around($ids: [ID!]!) {
+      repository(owner: "acme", name: "app") {
+        onto: pullRequests(first: 5, states: [OPEN], baseRefName: "main", headRefName: null) {
+          nodes { number }
+        }
+        from: pullRequests(first: 5, states: [OPEN], headRefName: "change") { nodes { number } }
+        others: pullRequests(first: 5, states: [OPEN], baseRefName: "change") { nodes { number } }
+      }
+      nodes(ids: $ids) { __typename id ... on PullRequest { number } }
+    }`,
+    { ids: ['PR_acme_app_7', 'comment-1', 'gone'] },
+  );
+  expect(answer).toEqual({
+    data: {
+      repository: {
+        onto: { nodes: [{ number: 7 }] },
+        from: { nodes: [{ number: 7 }] },
+        others: { nodes: [] },
+      },
+      nodes: [
+        { __typename: 'PullRequest', id: 'PR_acme_app_7', number: 7 },
+        { __typename: 'IssueComment', id: 'comment-1' },
+        null,
+      ],
+    },
+  });
+});
+
 test('answers a read of what hasn’t changed with a 304', async () => {
   const { rest, server } = await serve();
   const first = await rest('/repos/acme/app/pulls/7');

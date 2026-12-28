@@ -125,7 +125,7 @@ function answerOfPages(pathname: string, body: string): Response | undefined {
   if (/\bquery TermsAccess\b/.test(body)) {
     return Response.json({ data: { repository: { id: 'R_1', viewerPermission: 'WRITE' } } });
   }
-  const operation = /\bquery (QueueView|QueueWaiting)\b/.exec(body)?.[1];
+  const operation = /\bquery (QueueView|QueueWaiting|QueueAround)\b/.exec(body)?.[1];
   const recorded = QUEUE.findLast(
     ({ request }) => operation !== undefined && request.operation === operation,
   );

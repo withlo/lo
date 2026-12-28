@@ -55,6 +55,7 @@ function later<T>() {
 /** A pull request's REST summary, on `base`. */
 function summary(number: number, base: string): PullSummary {
   return {
+    id: `P${number}`,
     number,
     title: `#${number}`,
     state: 'open',
@@ -62,6 +63,8 @@ function summary(number: number, base: string): PullSummary {
     updated_at: '2026-11-12T00:00:00Z',
     head: { ref: `h${number}`, sha: 'a'.repeat(40) },
     base: { ref: base, sha: 'b'.repeat(40) },
+    fromFork: false,
+    defaultBranch: 'main',
   };
 }
 
