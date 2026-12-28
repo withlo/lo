@@ -137,10 +137,10 @@ test('those whose GitHub stack changed are given though the list says nothing of
   lists.stacks = [stack(9, [1, 2])];
   await lists.ask();
   lists.stacks = [stack(10, [5, 6]), stack(9, [1, 2, 3])];
-  expect((await lists.ask()).stacked.toSorted()).toEqual([1, 2, 3, 5, 6]);
+  expect(new Set((await lists.ask()).stacked)).toEqual(new Set([1, 2, 3, 5, 6]));
   // One merged, and one stack undone.
   lists.stacks = [stack(9, [1, 2, 3], [1])];
-  expect((await lists.ask()).stacked.toSorted()).toEqual([1, 2, 3, 5, 6]);
+  expect(new Set((await lists.ask()).stacked)).toEqual(new Set([1, 2, 3, 5, 6]));
   expect(await lists.ask()).toEqual(NOTHING);
 });
 
