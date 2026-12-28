@@ -1222,8 +1222,18 @@ test.describe('with an overview, a thread, and a comment box in each view', () =
       const overview = page.locator('[data-lo-middle-view="overview.view"]');
       const block = codeBlock(page, 'src/cost.ts');
       await expect(block.locator('[data-lo-code="drawn"]')).toBeAttached({ timeout: 30_000 });
-      expect(await selectedIn(overview.locator('.lo-prose p'))).toEqual(['lo', 'lo']);
+      // Words, a link in them and a file's path have a color each, and keep it.
+      const prose = overview.locator('.lo-prose p');
+      const three = [prose, prose.locator('a'), block.locator('.lo-codeblock__path')];
+      const colors = three.map((words) =>
+        words.first().evaluate((element) => getComputedStyle(element).color),
+      );
+      expect(new Set(await Promise.all(colors)).size).toBe(3);
+      for (const words of three) expect(await selectedIn(words)).toEqual(['lo', 'lo']);
       expect(await selectedIn(block.locator('.cm-line'))).toEqual(['none', 'none']);
+      const keyword = block.locator('.cm-line .lo-syn-keyword');
+      await expect(keyword.first()).toBeAttached();
+      expect(await selectedIn(keyword)).toEqual(['none', 'none']);
 
       await showView(page, 'Timeline');
       const written = page.locator('[data-lo-middle-view="timeline.view"] .lo-diffcomposer');
@@ -1233,8 +1243,9 @@ test.describe('with an overview, a thread, and a comment box in each view', () =
       await showView(page, 'Diff');
       await expect.poll(() => placed(page), { timeout: 20_000 }).toEqual(['src/cost.ts new 5']);
       await settled(page);
-      const words = card(page, 'GitHub rounds each 100 nodes up').locator('p');
-      expect(await selectedIn(words)).toEqual(['lo', 'lo']);
+      const comment = card(page, 'GitHub rounds each 100 nodes up');
+      expect(await selectedIn(comment.locator('p'))).toEqual(['lo', 'lo']);
+      expect(await selectedIn(comment.locator('time'))).toEqual(['lo', 'lo']);
       expect(await selectedIn(page.locator('.lo-diffview .cm-line'))).toEqual(['none', 'none']);
 
       // A box between two of the diff's lines is an editor in another, with focus.
