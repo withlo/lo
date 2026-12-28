@@ -22,7 +22,7 @@ import type { BlockText } from '../contract.ts';
 import type { CodeRead } from './checking.ts';
 import { ExcerptBlock, WalkthroughBlock, type CodeContext } from './Code.tsx';
 import { drawing, FirstDrawContext } from './drawing.ts';
-import { writingBlocks } from './threaded.ts';
+import { writingBlocksOf } from './threaded.ts';
 
 const findFile = vi.hoisted(() => vi.fn<(name: string) => void>());
 
@@ -232,6 +232,25 @@ function excerpt(path: string, start: number, end: number): Excerpt {
   return { kind: 'excerpt', target };
 }
 
+/** The first `lines` lines of `src/a.ts`, as a block. */
+function blockOf(lines: number): ReactNode {
+  return <ExcerptBlock node={excerpt('src/a.ts', 1, lines)} context={contextOf(RESOLVED)} />;
+}
+
+/** `src/a.ts`, whose second line was `was` where the pull request's changes start. */
+function changedFrom(was: string): BlockText {
+  return {
+    kind: 'text',
+    text: 'one\nTWO\n',
+    base: { kind: 'changed', path: 'src/a.ts', text: `one\n${was}\n` },
+  };
+}
+
+/** Where each block drawn starts from, as a comment on it names its lines. */
+function startsOf(): [string | null, string | null][] {
+  return writingBlocksOf(tab).map(({ block }) => [block.from, block.start]);
+}
+
 /** What the blocks asked main for. */
 const asked = () => bridge.calls.filter(([channel]) => channel === 'overview.texts');
 
@@ -374,52 +393,38 @@ describe('a code block', () => {
   });
 
   it('reads its file again once the pull request’s changes start elsewhere, and says where its removed lines are from', async () => {
-    const was = (text: string): BlockText => ({
-      kind: 'text',
-      text: 'one\nTWO\n',
-      base: { kind: 'changed', path: 'src/a.ts', text },
-    });
-    const block = () => (
-      <ExcerptBlock node={excerpt('src/a.ts', 1, 2)} context={contextOf(RESOLVED)} />
-    );
-    const removed = () => drawnLines(page, '.lo-line-del').join();
-    const starts = () => writingBlocks(tab).map((each) => [each.block.from, each.block.start]);
     copy.local = ready(START);
-    texts.set('src/a.ts', was('one\ntwo\n'));
-    const page = draw(block());
+    texts.set('src/a.ts', changedFrom('two'));
+    const page = draw(blockOf(2));
+    const removed = () => drawnLines(page, '.lo-line-del').join();
     place(true);
     await until(() => removed() === 'two');
-    expect(starts()).toEqual([[null, START]]);
+    expect(startsOf()).toEqual([[null, START]]);
 
     // Its base branch changed, at the same head: until it's read again, the code drawn is the last
     // start's, and says so.
-    texts.set('src/a.ts', was('one\nthree\n'));
+    texts.set('src/a.ts', changedFrom('three'));
     copy.local = ready(CHANGED);
-    page.again(block());
-    expect(starts()).toEqual([[null, START]]);
+    page.again(blockOf(2));
+    expect(startsOf()).toEqual([[null, START]]);
     await until(() => removed() === 'three');
-    expect(starts()).toEqual([[null, CHANGED]]);
+    expect(startsOf()).toEqual([[null, CHANGED]]);
     expect(asked()).toHaveLength(2);
   });
 
   it('keeps a stack’s layer’s code as it is while a push is fetched, and once it’s in', async () => {
     const from = { commit: LAYER, missing: false };
     texts.set('src/a.ts', { kind: 'text', text: 'a\n', base: { kind: 'same' } });
-    const block = () => (
-      <ExcerptBlock node={excerpt('src/a.ts', 1, 1)} context={contextOf(RESOLVED)} />
-    );
     copy.local = ready(LAYER, { from });
-    const page = draw(block());
+    const page = draw(blockOf(1));
     place(true);
     await until(() => page.querySelector('[data-lo-code="drawn"]') !== null);
-    expect(writingBlocks(tab).map((each) => each.block)).toMatchObject([
-      { from: LAYER, start: LAYER },
-    ]);
+    expect(startsOf()).toEqual([[LAYER, LAYER]]);
     const view = page.querySelector('[data-lo-code] .cm-editor');
     const push: LocalState[] = [{ kind: 'waiting' }, ready(CHANGED, { head: PUSHED, from })];
     for (const local of push) {
       copy.local = local;
-      page.again(block());
+      page.again(blockOf(1));
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
       });

@@ -123,39 +123,42 @@ test('the local copy says which lines take a comment, from where the revision br
   expect(older.listed).not.toHaveBeenCalled();
 });
 
-test('a diff that starts elsewhere than the view does now is told nothing, and GitHub isn’t asked', async () => {
-  const layered = info({
-    compareFrom: LAYER,
-    local: {
-      kind: 'ready',
-      head: HEAD,
-      base: BASE,
-      mergeBase: LAYER,
-      from: { commit: LAYER, missing: false },
-      offline: false,
-      folder: '/cache/e2e.git',
-    },
-  });
-  const onLayer = { ...ON, compareFrom: LAYER, start: LAYER };
-  const compared = { head: HEAD, base: LAYER };
-  const cases: [string, ReturnType<typeof reads>, Numbering][] = [
-    ['a layer that was the whole pull request', reads(layered), ON],
-    ['the whole pull request that was a layer', reads(info()), onLayer],
-    ['a changed base', reads(info()), { ...ON, start: LAYER }],
-    ['a comparison since called off', reads(info()), { ...ON, comparison: 'r1..r2', start: null }],
-    ['another comparison', reads(info(), compared), { ...ON, comparison: 'r0..r2', start: null }],
-  ];
-  for (const [what, { made, listed, patch }, on] of cases) {
-    expect(await made.read('t1', on, 'src/a.ts', null), what).toEqual({ kind: 'unknown' });
-    expect(patch, what).not.toHaveBeenCalled();
-    expect(listed, what).not.toHaveBeenCalled();
-  }
-  // The layer's own, and the whole pull request's as a block of the overview shows it beside a
-  // comparison, are told.
-  const own = reads(layered);
-  expect(await own.made.read('t1', onLayer, 'src/a.ts', null)).toMatchObject({ kind: 'diff' });
+/** A stack's layer's own changes on screen, and what numbers their lines. */
+const LAYERED = info({
+  compareFrom: LAYER,
+  local: {
+    kind: 'ready',
+    head: HEAD,
+    base: BASE,
+    mergeBase: LAYER,
+    from: { commit: LAYER, missing: false },
+    offline: false,
+    folder: '/cache/e2e.git',
+  },
+});
+const ON_LAYER: Numbering = { ...ON, compareFrom: LAYER, start: LAYER };
+
+/** Two revisions compared, `r1..r2`. */
+const COMPARED = { head: HEAD, base: LAYER };
+
+test.each<[string, PullTabInfo, typeof COMPARED | undefined, Numbering]>([
+  ['a layer that was the whole pull request', LAYERED, undefined, ON],
+  ['the whole pull request that was a layer', info(), undefined, ON_LAYER],
+  ['a changed base', info(), undefined, { ...ON, start: LAYER }],
+  ['no comparison', info(), undefined, { ...ON, comparison: 'r1..r2', start: null }],
+  ['another comparison', info(), COMPARED, { ...ON, comparison: 'r0..r2', start: null }],
+])('with %s on screen by now, Lo can’t tell, and doesn’t ask GitHub', async (_, view, two, on) => {
+  const { made, listed, patch } = reads(view, two);
+  expect(await made.read('t1', on, 'src/a.ts', null)).toEqual({ kind: 'unknown' });
+  expect(patch).not.toHaveBeenCalled();
+  expect(listed).not.toHaveBeenCalled();
+});
+
+test('a layer’s own lines are told, and the whole pull request’s in a block beside a comparison', async () => {
+  const own = reads(LAYERED);
+  expect(await own.made.read('t1', ON_LAYER, 'src/a.ts', null)).toMatchObject({ kind: 'diff' });
   expect(own.patch).toHaveBeenCalledWith(LAYER, HEAD, expect.anything(), undefined);
-  const beside = reads(info(), compared);
+  const beside = reads(info(), COMPARED);
   expect(await beside.made.read('t1', ON, 'src/a.ts', null)).toMatchObject({ kind: 'diff' });
   expect(beside.patch).toHaveBeenCalledWith(BASE, HEAD, expect.anything(), undefined);
 });

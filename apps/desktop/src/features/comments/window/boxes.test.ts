@@ -111,6 +111,7 @@ import {
   focusInTimeline,
   leftTimeline,
   linesChange,
+  linesTaken,
   changingLines,
   movingToFile,
   noteFocusIn,
@@ -1838,25 +1839,24 @@ describe('a box on a code block', () => {
   });
 
   test('`c` on a removed line of a block is on that line, wherever the block’s changes start by then', async () => {
-    const hunks = { [LAYER]: '  +++  ', [START]: '  -++  ' };
+    const line = { from: 5, to: 5, side: 'old' } as const;
     answers['comments.commentable'] = (input) => {
       const start: unknown = Reflect.get(Object(Reflect.get(Object(input), 'on')), 'start');
-      const kinds = start === START || start === LAYER ? hunks[start] : '';
+      const kinds = start === START ? '  -++  ' : '  +++  ';
       return { kind: 'diff', hunks: [{ old: 2, new: 2, kinds }] };
     };
-    const places = async (start: string) => {
+    // Unchanged from the layer below, it's on the newer side there, three lines down.
+    for (const [start, place] of [
+      [LAYER, onLines(null, 8)],
+      [START, onOldLine(5)],
+    ] as const) {
       const { drawn, writing } = fakeBlock(HEAD, 'x0', start);
-      const line = { from: 5, to: 5, side: 'old' } as const;
       await onBlock(writing, line, sameAtHead(line));
       const box = boxIn(drawn[0]!);
       await relined();
-      const { place } = box.state;
+      expect(box.state.place).toEqual(place);
       shut(drawn[0]!, false);
-      return place;
-    };
-    // Unchanged from there, it's on the newer side, three lines down.
-    expect(await places(LAYER)).toEqual(onLines(null, 8));
-    expect(await places(START)).toEqual(onOldLine(5));
+    }
   });
 
   test.each<[string, Commentable, string, DraftPlaceRow]>([
