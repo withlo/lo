@@ -1826,7 +1826,7 @@ class Excerpt implements ExcerptView {
   #away(): Away | undefined {
     const view = this.#view;
     const { number, from } = view.state.doc.lineAt(view.state.selection.main.head);
-    if (!this.#drawn() || this.#lineOnScreen(number)) return undefined;
+    if (!this.#showing() || this.#lineOnScreen(number)) return undefined;
     return {
       file: this.#targetAt(number),
       show: () => {
@@ -1838,7 +1838,7 @@ class Excerpt implements ExcerptView {
   }
 
   /** Whether the block is laid out, not hidden with the view it's in. */
-  #drawn(): boolean {
+  #showing(): boolean {
     return this.dom.isConnected && this.dom.getClientRects().length > 0;
   }
 
