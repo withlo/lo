@@ -1,7 +1,7 @@
 // What the merge feature's window offers the others: the merge panel, open on auto-merge, for a pull
-// request asked about elsewhere, as the merge queue's `a` does for one that left the queue; and the
-// account's own verdict on a pull request, as its merge status has it, and whether how an approval
-// went is the merge status's to say.
+// request asked about elsewhere, as the merge queue's `a` does for one that left the queue; and, as a
+// pull request's merge status has them, the branch it merges into and whether that has a merge queue,
+// the account's own verdict on it, and whether how an approval went is the merge status's to say.
 
 import { useStore } from 'zustand';
 
@@ -95,6 +95,19 @@ export function askAutoMerge(id: string, number: number): () => void {
   }, AUTO_MERGE_WAIT);
   look();
   return stop;
+}
+
+/**
+ * The branch view `view`'s pull request merges into, a GitHub stack's base for a layer of one, and
+ * whether it has a merge queue. Nothing until its merge status is read.
+ */
+export function mergesInto(
+  view: string,
+): { readonly branch: string; readonly queue: boolean } | undefined {
+  const now = statuses.getState().views.get(view);
+  return now?.kind === 'known'
+    ? { branch: now.state.base, queue: now.state.queue.required }
+    : undefined;
 }
 
 /** Your verdict on a pull request, as GitHub counts it, and when Lo last read it. */
