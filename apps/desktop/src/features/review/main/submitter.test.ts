@@ -30,7 +30,7 @@ import {
   Submitter,
   type SubmitPoller,
   type SubmitterOptions,
-  unshown,
+  unseen,
 } from './submitter.ts';
 
 // The feature's migrations, named by their paths in the app, as main finds them.
@@ -104,6 +104,12 @@ interface Setup {
   turn?: 'held' | 'never';
   /** The comments your pending review holds as it's submitted, or why they can't be read. */
   holds?: string[] | Error;
+  /** Those of them Lo's threads show: every one, unless it says. */
+  listed?: string[];
+  /** How many more the review holds, which GitHub leaves out of its comments. */
+  short?: number;
+  /** How many threads and comments GitHub left out of Lo's threads. */
+  missing?: number;
   /** The comments Lo has added to it since it started. */
   added?: string[];
   /** The summaries kept on this computer, as the database keeps them through a restart. */
@@ -187,6 +193,9 @@ function setup({
   view = info(),
   turn,
   holds = holding((pending.kind === 'read' && pending.review?.comments.totalCount) || 0),
+  short = 0,
+  listed = holds instanceof Error ? [] : holds,
+  missing = 0,
   added = [],
   kept = new Map(),
   pressed = pressedStore(),
@@ -218,13 +227,17 @@ function setup({
   /** GitHub, asked for the pull request read alone, for a write, or for a review's comments. */
   const client = {
     get: () => Promise.resolve({ id: 'PR_94', head: latest, author }),
-    async graphql(_document: unknown, { id }: { id: string }) {
+    async graphqlWithErrors(_document: unknown, { id }: { id: string }) {
       await past(reading);
       if (holds instanceof Error) throw holds;
       if (pending.kind !== 'read' || id !== pending.review?.id) throw new Error(`Not read: ${id}`);
       const pageInfo = { hasNextPage: false, endCursor: null };
-      const nodes = holds.map((each) => ({ id: each }));
-      return { node: { comments: { totalCount: holds.length, pageInfo, nodes } } };
+      const nodes = [
+        ...holds.map((each) => ({ id: each })),
+        ...Array.from({ length: short }, () => null),
+      ];
+      const node = { comments: { totalCount: nodes.length, pageInfo, nodes } };
+      return { data: { node }, errors: [] };
     },
   };
   const fake = {
@@ -232,6 +245,11 @@ function setup({
       details.closed
         ? undefined
         : { details: { id: 'PR_94', headRefOid: latest, author: { login: author } } },
+    cachedRead: (_pull: PullRef, { name }: { name: string }) => {
+      if (name !== REVIEW_THREADS.name) return facts(yours());
+      const nodes = listed.map((each) => ({ id: each, state: 'PENDING' }));
+      return { value: { nodes: [{ comments: { nodes } }], missing }, fetchedAt: 0 };
+    },
     readOnce: (request: (from: typeof client) => Promise<unknown>) => request(client),
     readAfresh: (_pull: PullRef, { name }: { name: string }) => due.push(name),
     pendingReview: (_pull: PullRef, first?: unknown) => {
@@ -239,7 +257,6 @@ function setup({
       return Promise.resolve(undefined);
     },
     writesHeldUntil: () => undefined,
-    cachedRead: () => facts(yours()),
   };
   const reviews: ReviewsService = {
     current: () => ({ threads: undefined, review: undefined }),
@@ -515,7 +532,7 @@ describe('submitting', () => {
     });
   });
 
-  test('a pending comment the dialog hadn’t shown stops the review, and is read again to be shown', async () => {
+  test('a pending comment the dialog hadn’t listed stops the review, and is read again to be shown', async () => {
     // As Lo last read it your pending review had one comment, and GitHub has four by now.
     const { made, sent, state, summary, due } = setup({
       pending: pendingOn(HEAD, 1),
@@ -524,16 +541,34 @@ describe('submitting', () => {
     const shown = { count: 1, ids: ['PRRC_1'] };
     await expect(made.submit('t1', HEAD, 'APPROVE', 'Fine', { shown })).resolves.toEqual({
       kind: 'refused',
-      refusal: { kind: 'pendingUnseen', review: { id: 'PRR_1', commit: HEAD, comments: 4 } },
+      refusal: {
+        kind: 'pendingUnseen',
+        review: { id: 'PRR_1', commit: HEAD, comments: 4 },
+        unseen: 3,
+      },
     });
     expect(sent).toEqual([]);
     expect(state()).toBeNull();
     expect(summary()).toMatchObject({ text: 'Fine', sent: null });
     expect(due).toEqual([PENDING_REVIEW.name, REVIEW_THREADS.name]);
     // Approve and ship stops the same way.
-    await expect(made.approve('t1', HEAD, { shown: { count: 1, ids: [] } })).resolves.toEqual({
+    await expect(made.approve('t1', HEAD, { shown })).resolves.toEqual({
       kind: 'refused',
-      why: 'Your pending review has 4 comments now.',
+      why: 'Your pending review has 3 comments you haven’t seen.',
+    });
+    expect(sent).toEqual([]);
+  });
+
+  test('a pending comment that was counted and not listed stops it too, in the dialog and in approve and ship', async () => {
+    const { made, sent } = setup({ pending: pendingOn(HEAD), listed: ['PRRC_1'] });
+    // As many as GitHub has, however the count came to be that.
+    const shown = { count: 2, ids: ['PRRC_1'] };
+    await expect(made.submit('t1', HEAD, 'APPROVE', 'Fine', { shown })).resolves.toMatchObject({
+      refusal: { kind: 'pendingUnseen', unseen: 1 },
+    });
+    await expect(made.approve('t1', HEAD, { shown })).resolves.toEqual({
+      kind: 'refused',
+      why: 'Your pending review has 1 comment you haven’t seen.',
     });
     expect(sent).toEqual([]);
   });
@@ -552,6 +587,56 @@ describe('submitting', () => {
     const fewer = setup({ ...accepts, holds: ['PRRC_2'] });
     await fewer.made.submit('t1', HEAD, 'APPROVE', '', { shown: { count: 3, ids: holding(3) } });
     expect(fewer.sent).toHaveLength(1);
+  });
+
+  test('one GitHub leaves out of what it gives Lo stops it too, to be submitted there, however often it’s pressed', async () => {
+    const why = 'Couldn’t read every comment in your pending review.';
+    // Out of the threads: the review has two, the dialog lists the one, and counts both.
+    const threads = setup({ pending: pendingOn(HEAD), listed: ['PRRC_1'], missing: 1 });
+    const shown = { count: 2, ids: ['PRRC_1'] };
+    const refusal = {
+      kind: 'pendingUnread',
+      review: { id: 'PRR_1', commit: HEAD, comments: 2 },
+    };
+    for (const count of [1, 2]) {
+      await expect(
+        threads.made.submit('t1', HEAD, 'APPROVE', 'Fine', { shown: { ...shown, count } }),
+      ).resolves.toEqual({ kind: 'refused', refusal });
+    }
+    await expect(threads.made.approve('t1', HEAD, { shown })).resolves.toEqual({
+      kind: 'refused',
+      why,
+      onGithub: true,
+    });
+    // Out of the review's own list, though all it gives were shown.
+    const own = setup({ pending: pendingOn(HEAD), holds: ['PRRC_1'], short: 1 });
+    await expect(own.made.submit('t1', HEAD, 'APPROVE', 'Fine', { shown })).resolves.toEqual({
+      kind: 'refused',
+      refusal,
+    });
+    const approved = own.made.approve('t1', HEAD, { shown });
+    await expect(approved).resolves.toMatchObject({ why, onGithub: true });
+    // Read again each time, so once GitHub gives them all, the dialog lists them, and it goes.
+    expect(own.due).toEqual([
+      PENDING_REVIEW.name,
+      REVIEW_THREADS.name,
+      PENDING_REVIEW.name,
+      REVIEW_THREADS.name,
+    ]);
+    expect([...threads.sent, ...own.sent]).toEqual([]);
+  });
+
+  test('threads GitHub leaves out stop nothing where the reader saw every comment, and one Lo can show is only unseen', async () => {
+    const accepts: Setup = { pending: pendingOn(HEAD), missing: 1, answers: [{ review: 'PRR_1' }] };
+    const seen = setup(accepts);
+    await seen.made.submit('t1', HEAD, 'APPROVE', 'Fine');
+    expect(seen.sent).toHaveLength(1);
+    // Lo's threads have the second by now, and the dialog comes back with it.
+    const { made } = setup(accepts);
+    const shown = { count: 1, ids: ['PRRC_1'] };
+    await expect(made.submit('t1', HEAD, 'APPROVE', 'Fine', { shown })).resolves.toMatchObject({
+      refusal: { kind: 'pendingUnseen', unseen: 1 },
+    });
   });
 
   test('a pending review whose comments can’t be read isn’t submitted', async () => {
@@ -1105,16 +1190,18 @@ test('a review is found by its pending review, or else by when it was submitted,
   ).toEqual({ event: null, on: HEAD });
 });
 
-test('a comment counted on screen but not listed yet stands for one of those held', () => {
+test('a comment is unseen unless it was listed or written here, whatever was counted', () => {
   const written = new Set(['PRRC_4']);
   const of = (held: string[], count: number, ids: string[] = []) =>
-    unshown(held, { count, ids }, written);
-  expect(of(holding(3), 3)).toBe(0);
-  expect(of(holding(3), 2, ['PRRC_1'])).toBe(1);
+    unseen(held, { count, ids }, written);
+  expect(of(holding(3), 3, holding(3))).toBe(0);
+  expect(of(holding(3), 3)).toBe(3);
+  expect(of(holding(2), 3, ['PRRC_1'])).toBe(1);
   expect(of(['PRRC_9'], 1, ['PRRC_1'])).toBe(1);
-  // One written here since may be among those counted.
-  expect(of(['PRRC_1', 'PRRC_4', 'PRRC_9'], 2, ['PRRC_1'])).toBe(1);
   expect(of(['PRRC_1', 'PRRC_4'], 1, ['PRRC_1'])).toBe(0);
+  expect(of(['PRRC_1', 'PRRC_4', 'PRRC_9'], 3, ['PRRC_1'])).toBe(1);
+  // More than were counted, though each is listed by now.
+  expect(of(holding(3), 2, holding(3))).toBe(1);
 });
 
 test('a closed tab’s summary never replaces one written since', () => {

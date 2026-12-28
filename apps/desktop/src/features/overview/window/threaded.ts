@@ -84,6 +84,8 @@ export interface WritingBlock {
    * line, as a click on the mark does. Says whether there was one.
    */
   openDraft(at: Place | { readonly thread: string }): boolean;
+  /** The threads of its popover pinned, by their ids: none while it's closed or a preview. */
+  pinned(): readonly string[];
 }
 
 /** What places and draws the review threads on overview blocks, and opens the boxes there. */
@@ -239,6 +241,7 @@ export function drawBlock(block: DrawnBlock, view: ExcerptView, element: HTMLEle
     setDrafts: (drafts) => view.setDrafts(drafts),
     lines: (side) => view.lines(side),
     openDraft: (at) => view.openDraft(at),
+    pinned: () => view.pinned(),
   };
   const entry: Drawn = { writing, view, element };
   drawnBlocks.set(block.file, entry);

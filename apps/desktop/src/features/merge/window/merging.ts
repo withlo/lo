@@ -17,6 +17,7 @@ import {
 } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
 import { pendingIn } from '../../comments/window/shared.ts';
+import { SUBMIT_THERE } from '../../review/contract.ts';
 import {
   headOnScreen,
   revisionLabel,
@@ -27,6 +28,7 @@ import { contract as tabContract } from '../../tab/contract.ts';
 import {
   activeTab,
   onActiveTab,
+  openPullOnGithub,
   pullOf,
   sendsOff,
   withoutBidi,
@@ -593,9 +595,24 @@ export function heardJob(job: JobView, quiet = false): void {
 }
 
 /**
- * Says how `job` ended, `line`: its pull request's header does while that's on screen; where it isn't,
- * as with another tab, or a run of layers, a toast does, with a button that opens it for one that needs
- * the reader. The auto-merge watch's banner says what it did.
+ * "Submit it on GitHub", which opens `job`'s pull request there, where the approval it starts with
+ * can only go from there: your pending review holds a comment Lo can't read.
+ */
+export function submitThere({
+  owner,
+  repo,
+  number,
+  state,
+}: JobView): { label: string; onClick: () => void } | undefined {
+  if (state.kind !== 'refused' || state.refusal.kind !== 'pendingUnread') return undefined;
+  return { label: SUBMIT_THERE, onClick: () => openPullOnGithub(`${owner}/${repo}`, number) };
+}
+
+/**
+ * Says how `job` ended, `line`: its pull request's header does while that's on screen; where it
+ * isn't, as with another tab, or a run of layers, a toast does, with a button that opens it for one
+ * that needs the reader, or that submits its approval on GitHub ({@link submitThere}). The
+ * auto-merge watch's banner says what it did.
  */
 function say(job: JobView, line: string): void {
   const done = doneLine(job) !== undefined;
@@ -631,7 +648,7 @@ function say(job: JobView, line: string): void {
   notify(title, why, {
     tone: state.kind === 'refused' ? 'danger' : 'warning',
     details: state.kind === 'refused' ? detailsOf(state.refusal) : undefined,
-    action: {
+    action: submitThere(job) ?? {
       label: `Open #${job.number}`,
       onClick: () => {
         withdraw(title, why);

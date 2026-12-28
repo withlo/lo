@@ -79,6 +79,7 @@ import {
   oldWhy,
   pressLit,
   seeNewer,
+  submitThere,
   takeBack,
   type Newer,
 } from './merging.ts';
@@ -325,13 +326,14 @@ function Ended({ tab, job }: { tab: PullTab; job: JobView }) {
     const ours = refusal.kind === 'headMoved' || refusal.details !== undefined;
     // GitHub's words, where they were the reason, go behind Details.
     const raw = newer && !ours && refusal.text !== '' ? refusal.text : undefined;
+    const there = submitThere(job);
     return (
       <Problem
         layout="inline"
         title={title}
         reason={reason || undefined}
         details={detailsOf(refusal) ?? raw}
-        action={newer && showNewer(tab.id, newer)}
+        action={newer ? showNewer(tab.id, newer) : there}
       />
     );
   }

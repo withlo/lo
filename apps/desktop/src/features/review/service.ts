@@ -24,9 +24,10 @@ export type Approved =
   | { readonly kind: 'approved' }
   /**
    * It wasn't approved: Lo didn't send it, GitHub refused it, or a read of your reviews found it
-   * wasn't submitted. `why` says so, in a sentence.
+   * wasn't submitted. `why` says so, in a sentence. `onGithub` where it can be on github.com, and
+   * not from here: your pending review holds a comment Lo can't read.
    */
-  | { readonly kind: 'refused'; readonly why: string }
+  | { readonly kind: 'refused'; readonly why: string; readonly onGithub?: true }
   /**
    * GitHub's answer was lost, and Lo can't tell whether it took the approval, or was stopped before
    * it could: `why`, in a sentence. Nothing more is sent until Lo knows, as {@link Submissions.settled}

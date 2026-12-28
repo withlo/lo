@@ -10,7 +10,7 @@ import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } fr
 
 import { IpcError } from '../../../ipc/contract.ts';
 import type { Bodies } from '../contract.ts';
-import { HTML_LIMIT, type RenderInput, type Rendered } from '../jobs.ts';
+import { HTML_LIMIT, type RenderInput, type Rendered, type WrittenInput } from '../jobs.ts';
 import { FIRST_WAIT } from './bodies.ts';
 import { FIRST_RETRY, Post, RETRIES } from './Post.tsx';
 import { keepOnly, keepWrittenTree, wroteText } from './store.ts';
@@ -26,24 +26,28 @@ const fake = vi.hoisted(() => ({
   held: undefined as Promise<void> | undefined,
 }));
 
+/** Makes a post's tree as the background process does. */
+async function render(input: RenderInput): Promise<Rendered> {
+  fake.renders.push(input);
+  const error = fake.failing?.(input);
+  if (error) throw error;
+  if (fake.held) await fake.held;
+  const options = { repo: { owner: 'rozed-dev', name: 'e2e' }, page: input.page };
+  const tree =
+    input.html === null
+      ? markdownTree(input.markdown, options)
+      : githubTree({ html: input.html, markdown: input.markdown }, options);
+  return { tree };
+}
+
 vi.mock('./main.ts', () => ({
   main: () => ({
     bodies: ({ posts }: { posts: string[] }) =>
       fake.ask?.(posts) ?? new Promise<Bodies>(() => undefined),
   }),
   commentsJobs: () => ({
-    render: async (input: RenderInput): Promise<Rendered> => {
-      fake.renders.push(input);
-      const error = fake.failing?.(input);
-      if (error) throw error;
-      if (fake.held) await fake.held;
-      const options = { repo: { owner: 'rozed-dev', name: 'e2e' }, page: input.page };
-      const tree =
-        input.html === null
-          ? markdownTree(input.markdown, options)
-          : githubTree({ html: input.html, markdown: input.markdown }, options);
-      return { tree };
-    },
+    render,
+    written: (input: WrittenInput) => render({ html: null, ...input }),
   }),
 }));
 

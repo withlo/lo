@@ -331,6 +331,17 @@ test('one whose tab is on screen without its header, as on a run of layers, says
   ]);
 });
 
+test('an approval that can only go from GitHub has a button that opens it there on its toast', () => {
+  shown(RECENT);
+  const text = 'Couldn’t read every comment in your pending review.';
+  const refusal = { kind: 'pendingUnread', text, rules: [], until: null, newer: null };
+  const key = '00000000-0000-4000-8000-000000000021';
+  heardJob({ ...job(key, 'merge', { kind: 'refused', refusal }), approval: 'failed' });
+  expect(notices()).toMatchObject([
+    { title: 'Couldn’t approve #225', body: text, action: { label: 'Submit it on GitHub' } },
+  ]);
+});
+
 test('a press that was held and never went says so out of sight, but not one the reader took back', () => {
   shown(RECENT);
   const key = '00000000-0000-4000-8000-000000000018';

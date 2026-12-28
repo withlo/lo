@@ -2,9 +2,9 @@
 // opens it, its verdict, summary and the pending comments that go with it under its buttons, there
 // whole from its first frame. `⇥` is the next verdict, and the main button is named for the one
 // chosen. Pressed, it closes, and the header says how the review stands. It opens again on one that
-// didn't go, with why over its verdict, or, once GitHub's answer was lost and Lo can't tell whether
-// it was submitted, with "Check again", which only looks. What can't go dims the button, or the
-// verdict, with why.
+// didn't go, with why over its verdict, and "Submit it on GitHub" where that's what is left, or, once
+// GitHub's answer was lost and Lo can't tell whether it was submitted, with "Check again", which only
+// looks. What can't go dims the button, or the verdict, with why.
 
 import { Button, Dialog, Problem, SegmentedControl } from '@lo/ui';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -15,7 +15,7 @@ import { useAccounts } from '../../accounts/window/shared.ts';
 import { useThreads } from '../../comments/window/shared.ts';
 import { useYourVerdict } from '../../merge/window/shared.ts';
 import { usePull, useTabState } from '../../tab/window/shared.ts';
-import type { ReviewEventRow } from '../contract.ts';
+import { SUBMIT_THERE, type ReviewEventRow } from '../contract.ts';
 import {
   choose,
   closeDialog,
@@ -27,6 +27,7 @@ import {
   stepNow,
   stepVerdict,
   subjectOf,
+  submitThere,
   TITLE,
   tried,
 } from './actions.ts';
@@ -48,6 +49,9 @@ import { Summary } from './Summary.tsx';
 
 /** `⇥`, which chooses the next verdict, as every system shows it. */
 const NEXT = ['⇥'];
+
+/** The other way on, where Lo can't read all that would go. */
+const THERE = [{ label: SUBMIT_THERE, onClick: submitThere }];
 
 /** The comments of your pending review that go with it, each with where it is and its opening. */
 function Pending({ count, comments }: { count: number; comments: readonly PendingComment[] }) {
@@ -151,7 +155,9 @@ export function SubmitDialog() {
           widest: 'Request changes',
         }
       }
-      problem={step?.problem}
+      problem={
+        step?.problem && { ...step.problem, others: step.problem.onGithub ? THERE : undefined }
+      }
       initialFocus={editor}
       container={document.getElementById('root')}
       testId="submit-review"

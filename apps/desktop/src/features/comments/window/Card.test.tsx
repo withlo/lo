@@ -12,6 +12,7 @@ import type { PullTab } from '../../tab/window/shared.ts';
 import type { ThreadCommentRow, ThreadRow, ThreadsView } from '../contract.ts';
 import { editing, replying } from './boxes.ts';
 import { Card, ThreadCard } from './Card.tsx';
+import { type Going, outbox, sentId, threadsWith } from './outbox.ts';
 import { held } from './threads.ts';
 
 vi.mock('../../../window/commands/registry.ts', () => ({
@@ -356,6 +357,74 @@ test('a card says the lines it’s on in its head where it’s on more than one,
   shown(row({ startLine: 3, startSide: 'RIGHT', originalStartLine: 3 }));
   expect(head(false)).toContain('Lines 3–5');
   expect(head(true)).toContain('Lines 3–5');
+});
+
+test('a comment on its way is the card it will be, which is that card still once GitHub has it', () => {
+  installBridge();
+  const tab: PullTab = {
+    id: 'view-going',
+    kind: 'pull',
+    owner: 'rozed-dev',
+    repo: 'e2e',
+    number: 94,
+  };
+  const going: Going = {
+    send: 's1',
+    place: {
+      kind: 'thread',
+      path: 'src/backoff.ts',
+      commit: 'a'.repeat(40),
+      lines: { start: null, end: { side: 'RIGHT', number: 5 } },
+    },
+    text: 'Is doubling enough?',
+    author: 'rozed-bot',
+    on: null,
+    pending: false,
+    state: 'sending',
+    at: Date.now(),
+  };
+  /** Main's threads are `rows`, with `sent` on its way. */
+  const shown = (rows: ThreadRow[], ...sent: Going[]) => {
+    const threads: ThreadsView = {
+      id: tab.id,
+      status: 'ready',
+      threads: threadsWith(rows, sent),
+      missing: 0,
+      compared: null,
+      problem: null,
+    };
+    outbox.set(tab.id, sent);
+    held.set(tab.id, { threads });
+  };
+  shown([], going);
+  const element = document.createElement('div');
+  document.body.append(element);
+  const root = createRoot(element);
+  onTestFinished(() => {
+    act(() => root.unmount());
+    element.remove();
+    shown([]);
+  });
+  const draw = (id: string) =>
+    act(() => root.render(<Card tab={tab} id={id} open onToggle={() => undefined} />));
+  const comments = () => [...element.querySelectorAll<HTMLElement>('[data-comment]')];
+  draw(sentId('s1'));
+  const [drew] = comments();
+  expect(drew?.dataset['comment']).toBe(sentId('s1'));
+  expect(drew?.textContent).toContain('Sending…');
+  // Its answer lost, Lo looks for it.
+  act(() => shown([], { ...going, state: 'checking' }));
+  expect(drew?.textContent).toContain('Checking…');
+  // GitHub took it: its time shows from its answer on, before main's threads have it.
+  act(() => shown([], { ...going, state: 'sent' }));
+  expect(drew?.textContent).toMatch(/just now/);
+  // Then it's GitHub's, under its ID, before the code view draws the card under it and after.
+  const own = comment({ id: 'C9', body: going.text, sent: 's1' });
+  act(() => shown([row({ id: 'T9', comments: [own] })]));
+  expect(comments()).toEqual([drew]);
+  expect(drew?.dataset['comment']).toBe('C9');
+  draw('T9');
+  expect(comments()).toEqual([drew]);
 });
 
 test('when a comment was written, in the largest whole unit only', () => {

@@ -2623,15 +2623,21 @@ describe('approve and ship', () => {
 
   it('stops at an approval that isn’t taken, saying why, and sends nothing', async () => {
     const why = 'Authors can’t approve their own pull request.';
+    let onGithub: { onGithub?: true } = {};
     const run = setup({
       facts: reviewing(),
-      approve: () => Promise.resolve({ kind: 'refused', why }),
+      approve: () => Promise.resolve({ kind: 'refused', why, ...onGithub }),
     });
     run.confirm(await run.offer('ship'));
     expect(await run.ended('refused')).toMatchObject({
       approval: 'failed',
       state: { refusal: { kind: 'notApproved', text: why } },
     });
+    // Where only github.com can take it, that's said too.
+    onGithub = { onGithub: true };
+    run.confirm(await run.offer('ship'));
+    const there = { state: { refusal: { kind: 'pendingUnread', text: why } } };
+    await vi.waitFor(() => expect(run.published.at(-1)).toMatchObject(there));
     expect(run.sent).toEqual([]);
     expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
     // Nothing was approved, so it can be pressed again.
