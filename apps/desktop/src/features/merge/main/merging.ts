@@ -1198,7 +1198,7 @@ export class Merging {
   /** Plans no more and sends nothing more; the jobs stop on their own. */
   stop(): void {
     this.#stopped = true;
-    this.#leaving.abort(new Error('Lo is quitting.'));
+    this.#leaving.abort();
     this.#stopJobs();
     this.#stopTurns();
     this.#kept.clear();

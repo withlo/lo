@@ -6,8 +6,8 @@
 // says so, with "Done". A head that moved just before the press is merged by nobody: GitHub fails
 // it, and the dialog says so and offers the newer revision (`app_merge_write_moved`). With GitHub's
 // answer lost (`app_merge_write_lost`), Lo reads the pull request to tell, and never sends the merge
-// again. Into `e4/queued`, `⌘⏎` adds it to the merge queue, and the header says where it is there
-// (`app_merge_enqueue_listed`).
+// again, nor does a Lo started again after it quit right after the press. Into `e4/queued`, `⌘⏎`
+// adds it to the merge queue, and the header says where it is there (`app_merge_enqueue_listed`).
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +17,16 @@ import { MERGE_PULLS, writeMergeRemote } from '@lo/testing/git';
 import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import type { Page } from '@playwright/test';
 
-import { appFolder, DIFF_FIRST, expect, KEYCHAIN, sendAgain, test as base } from './app.ts';
+import {
+  appFolder,
+  dataFolder,
+  DIFF_FIRST,
+  expect,
+  KEYCHAIN,
+  sendAgain,
+  startLo,
+  test as base,
+} from './app.ts';
 
 /** The generation `app_merge_write` was recorded on. */
 const { pulls } = MERGE_PULLS[5];
@@ -62,8 +71,8 @@ const test = base.extend<{ cassette: string; github: ReplayServer; remote: strin
 // Their pull requests have no overview, and the cassette doesn’t answer for their timelines.
 test.use({ settings: DIFF_FIRST });
 
-/** Opens pull request `number`'s tab once rozed-bot's account is added, and its merge panel. */
-async function panelOf(page: Page, number: number, ready = 'Ready to merge'): Promise<void> {
+/** Opens pull request `number`'s tab once rozed-bot's account is added, and its merge panel: its id. */
+async function panelOf(page: Page, number: number, ready = 'Ready to merge'): Promise<string> {
   await expect
     .poll(async () => JSON.stringify(await page.evaluate(() => window.lo.invoke('accounts.list'))))
     .toContain('rozed-bot');
@@ -72,10 +81,11 @@ async function panelOf(page: Page, number: number, ready = 'Ready to merge'): Pr
       window.lo.invoke('tab.open', { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: pr }),
     number,
   );
-  if (!reply.ok) throw new Error(JSON.stringify(reply));
+  if (!reply.ok || typeof reply.value !== 'string') throw new Error(JSON.stringify(reply));
   await expect(status(page)).toContainText(ready);
   await page.keyboard.press('m');
   await expect(panel(page)).toBeVisible();
+  return reply.value;
 }
 
 /** The header's merge status, while it opens the panel. */
@@ -119,6 +129,13 @@ async function done(page: Page, line: string): Promise<void> {
 /** Whether `request` reads what decides a merge: the merge facts' query. */
 function readsFacts({ body }: { body: Uint8Array }): boolean {
   return new TextDecoder().decode(body).includes('query MergeSnapshot');
+}
+
+/** How many times Lo asked `github` to merge pull request `number`. */
+function mergesOf(github: ReplayServer, number: number): number {
+  return github.replay.seen.filter(
+    ({ method, url }) => method === 'PUT' && url.endsWith(`/pulls/${number}/merge-async`),
+  ).length;
 }
 
 /** Steps the panel's method round to `method`, whichever it opened on. */
@@ -239,10 +256,37 @@ test.describe('with GitHub’s answer to the merge lost', () => {
       .click();
     await expect.poll(reads).toBeGreaterThan(before);
     await expect(alert).toContainText(`#${number} is still open.`);
-    const merges = github.replay.seen.filter(
-      ({ method, url }) => method === 'PUT' && url.endsWith(`/pulls/${number}/merge-async`),
-    );
-    expect(merges).toHaveLength(1);
+    expect(mergesOf(github, number)).toBe(1);
+  });
+
+  test('Lo quit right after the press, its tab closed, still sends it, once, and says at its next start that it can’t tell', async ({
+    app,
+    page,
+    github,
+    launch,
+    settings,
+    motion,
+    holdLimit,
+  }) => {
+    const { number } = pulls.moved;
+    const id = await panelOf(page, number);
+    await page.keyboard.press('ControlOrMeta+Enter');
+    await asks(page, `Merge #${number}`);
+    await sendAgain(page);
+    await page.evaluate((tab) => window.lo.invoke('tab.close', { id: tab }), id);
+    await app.close();
+    expect(mergesOf(github, number)).toBe(1);
+
+    const start = { launch, settings, motion, holdLimit, keymap: undefined, readEvery: undefined };
+    const again = await startLo(start, dataFolder());
+    try {
+      const note = said(await again.firstWindow(), 'Merge not confirmed');
+      await expect(note).toContainText(`#${number} is still open.`);
+      await expect(note.getByRole('button', { name: `Open #${number}` })).toBeVisible();
+      expect(mergesOf(github, number)).toBe(1);
+    } finally {
+      await again.close();
+    }
   });
 });
 

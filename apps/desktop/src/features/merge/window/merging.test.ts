@@ -100,8 +100,8 @@ beforeEach(() => {
 
 test('turning auto-merge off, sent, is at work until main says the write it sent, however late', async () => {
   let done = false;
-  const turned = turnOffAutoMerge(TAB).then((sent) => {
-    done = sent;
+  const turned = turnOffAutoMerge(TAB).then((went) => {
+    done = went;
   });
   await answered();
   // Main's answer came first: what it said as it answered is still to come.
@@ -166,7 +166,7 @@ function earlier(key: string, state: JobView['state']): JobView {
 /** Brings `tab` on screen, as main says. */
 function shown(tab: Tab): void {
   screen.tab = tab;
-  for (const listener of [...screen.heard]) listener(tab);
+  for (const listener of screen.heard) listener(tab);
 }
 
 const RECENT: Tab = { id: 'recent', kind: 'recent' };

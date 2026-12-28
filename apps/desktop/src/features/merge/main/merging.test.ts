@@ -2268,28 +2268,32 @@ describe('a chain’s bottom layer on a merged pull request’s branch', () => {
   });
 });
 
+/** Quits `run`'s Lo, which waits `wait` ms at most: how long it waited, and what it left. */
+async function quit(run: Run, wait: number): Promise<{ waited: number; kept: PressedMerge[] }> {
+  const from = performance.now();
+  await run.merging.finish(wait);
+  const waited = performance.now() - from;
+  run.merging.stop();
+  run.jobs.stop();
+  // What waited for its turn hears it's over.
+  await moment();
+  return { waited, kept: run.pressed.list() };
+}
+
+/** A Lo started again on what the one before kept, whose window has asked for its merges. */
+function startedAgain(options: Setup & { kept: Database }): Run {
+  const run = setup(options);
+  run.merging.resume();
+  run.merging.list();
+  return run;
+}
+
+/** GitHub never answers. */
+function silent(): Promise<never> {
+  return new Promise(() => undefined);
+}
+
 describe('quitting', () => {
-  /** Quits `run`'s Lo, which waits `wait` ms at most: how long it waited, and what it left. */
-  async function quit(run: Run, wait: number): Promise<{ waited: number; kept: PressedMerge[] }> {
-    const from = performance.now();
-    await run.merging.finish(wait);
-    const waited = performance.now() - from;
-    run.merging.stop();
-    run.jobs.stop();
-    // What waited for its turn hears it's over.
-    await moment();
-    return { waited, kept: run.pressed.list() };
-  }
-
-  /** A Lo started again on what the one before kept, whose window has asked for its merges. */
-  function again(options: Setup & { kept: Database }): Run {
-    const run = setup(options);
-    run.merging.resume();
-    run.merging.list();
-    return run;
-  }
-
-  const silent = () => new Promise<never>(() => undefined);
   /** How long Lo waits as it quits, where nothing here takes as long. */
   const LONG = 5_000;
 
@@ -2317,8 +2321,8 @@ describe('quitting', () => {
     expect(left.waited).toBeGreaterThanOrEqual(15);
     expect(left.kept).toEqual([{ plan, sent: true, uuid: UUID, refusal: undefined }]);
 
-    let answered: (merge: AsyncMerge) => void = () => undefined;
-    const next = again({ kept });
+    let answered: ((merge: AsyncMerge) => void) | undefined;
+    const next = startedAgain({ kept });
     next.poller.mergeAsyncResult = (_pull, uuid) => {
       next.asked.push(uuid);
       return new Promise((resolve) => (answered = resolve));
@@ -2326,7 +2330,7 @@ describe('quitting', () => {
     await vi.waitFor(() => expect(next.asked).toEqual([UUID]));
     // Its turn is held until it ends, so no other write of it goes.
     expect(next.turns.busy(PULL.repo, [138])).toEqual([138]);
-    answered(answer('merged'));
+    answered?.(answer('merged'));
     expect(await next.ended('merged')).toMatchObject({ key: plan.key, earlier: true });
     expect(next.sent).toEqual([]);
     expect(next.turns.busy(PULL.repo, [138])).toEqual([]);
@@ -2368,7 +2372,7 @@ describe('quitting', () => {
     await early.ended('unknown');
     await quit(early, 1);
 
-    const next = again({ kept });
+    const next = startedAgain({ kept });
     expect((await next.ended('unknown')).state).toMatchObject({
       why: 'stopped',
       text: 'GitHub hadn’t responded when Lo quit.',
@@ -2408,7 +2412,7 @@ describe('quitting', () => {
     const left = await quit(run, 1);
     expect(left.kept).toEqual([{ plan, sent: false, uuid: undefined, refusal: undefined }]);
 
-    const next = again({ kept });
+    const next = startedAgain({ kept });
     expect(await next.ended('refused')).toMatchObject({
       key: plan.key,
       earlier: true,
@@ -2421,18 +2425,18 @@ describe('quitting', () => {
 
   it('says next time why GitHub refused one as Lo quit, which no window heard', async () => {
     const kept = database();
-    let refuse: (refusal: MergeRefusal) => void = () => undefined;
+    let refuse: ((refusal: MergeRefusal) => void) | undefined;
     const run = setup({
       kept,
       submitted: () => new Promise<MergeRefusal>((resolve) => (refuse = resolve)),
     });
     const plan = planOf(await run.merging.plan(ID, SQUASH));
     await run.merging.confirm(plan.key);
-    setTimeout(() => refuse({ refusal: 'headMoved' }), 5);
+    setTimeout(() => refuse?.({ refusal: 'headMoved' }), 5);
     const left = await quit(run, LONG);
     expect(left.waited).toBeLessThan(LONG);
     expect(left.kept).toMatchObject([{ plan, refusal: { kind: 'headMoved' } }]);
-    const next = again({ kept });
+    const next = startedAgain({ kept });
     expect((await next.ended('refused')).state).toMatchObject({ refusal: { kind: 'headMoved' } });
     expect(next.pressed.list()).toEqual([]);
 
@@ -2463,7 +2467,7 @@ describe('quitting', () => {
     expect(await late.confirmed).toMatchObject({ kind: 'refused' });
     expect(late.run.sent).toEqual([]);
     expect(left.kept).toMatchObject([{ plan: late.plan, sent: false, refusal: { kind: 'quit' } }]);
-    expect((await again({ kept }).ended('refused')).state).toMatchObject({
+    expect((await startedAgain({ kept }).ended('refused')).state).toMatchObject({
       refusal: { text: 'It wasn’t sent before Lo quit.' },
     });
   });
@@ -2495,7 +2499,7 @@ describe('quitting', () => {
     };
     const kept = database();
     await quit(await turnOn({ kept, queued: true }), 1);
-    expect(await again({ kept, facts: blocked }).ended('refused')).toMatchObject({
+    expect(await startedAgain({ kept, facts: blocked }).ended('refused')).toMatchObject({
       kind: 'autoMerge',
       state: { refusal: { text: 'It wasn’t sent before Lo quit.' } },
     });
@@ -2505,7 +2509,7 @@ describe('quitting', () => {
       reviewDecision: 'REVIEW_REQUIRED',
       autoMerge: { method: 'SQUASH', enabledBy: 'rozed-bot' },
     });
-    const next = again({ kept, facts: on });
+    const next = startedAgain({ kept, facts: on });
     await next.ended('autoMergeOn');
     expect(next.auto).toEqual([]);
     expect(next.pressed.list()).toEqual([]);
@@ -2514,7 +2518,7 @@ describe('quitting', () => {
     const off = setup({ kept, facts: on, autoOff: silent });
     await off.merging.autoMergeOff(ID, 'rozed-bot');
     await quit(off, 1);
-    await again({ kept, facts: blocked }).ended('autoMergeOff');
+    await startedAgain({ kept, facts: blocked }).ended('autoMergeOff');
   });
 
   it('keeps nothing of one the reader dismissed, or of an account removed', async () => {
