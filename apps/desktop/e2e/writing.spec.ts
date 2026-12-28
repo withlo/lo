@@ -39,11 +39,13 @@ import {
 import {
   appEnvironment,
   appFolder,
+  crash,
   dataFolder,
   DIFF_FIRST,
   DIFF_FIRST_BETWEEN,
   DIFF_FIRST_VIM,
   expect,
+  inWindow,
   KEYCHAIN,
   sendAgain,
   test as base,
@@ -588,39 +590,6 @@ test.describe('when the connection drops once a comment has gone', () => {
     expect(front.operations.filter((name) => name === 'AddPullRequestReview')).toHaveLength(1);
   });
 });
-
-/** Kills the page in Lo's window, and waits for it to load again, which nothing here asks for. */
-async function crash(app: ElectronApplication): Promise<void> {
-  const now = () =>
-    app.evaluate(({ BrowserWindow }) => {
-      const contents = BrowserWindow.getAllWindows()[0]!.webContents;
-      const pid = contents.getOSProcessId();
-      return { pid, crashed: contents.isCrashed(), loading: contents.isLoading() };
-    });
-  const { pid } = await now();
-  process.kill(pid, 'SIGKILL');
-  await expect
-    .poll(
-      async () => {
-        const { pid: running, ...rest } = await now();
-        return { ...rest, another: running !== pid };
-      },
-      { timeout: 20_000 },
-    )
-    .toEqual({ crashed: false, loading: false, another: true });
-}
-
-/**
- * What `ask` gives in the page Lo's window has now, asked through main: Playwright doesn't know the
- * page a crash brings back.
- */
-function inWindow(app: ElectronApplication, ask: () => unknown): Promise<unknown> {
-  return app.evaluate(async ({ BrowserWindow }, code) => {
-    const answer: unknown =
-      await BrowserWindow.getAllWindows()[0]!.webContents.executeJavaScript(code);
-    return answer;
-  }, `(${ask.toString()})()`);
-}
 
 /** In the page: how many threads line 2 of src/backoff.ts has, and how many boxes are open. */
 function onLineTwoNow(): { threads: number; boxes: number } {
