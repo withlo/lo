@@ -3273,6 +3273,7 @@ class View implements DiffView {
         this.#lastPane = pane;
       },
       focusLine: (at) => this.#focusLine(at),
+      cursorCovered: () => this.#cursorCovered(),
       marksChanged: (files, headers) => {
         for (const file of files) this.#laneDirty.add(file);
         for (const file of headers) this.#refresh(file);
