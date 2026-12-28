@@ -404,6 +404,44 @@ describe('Palette', () => {
     expect(onRun).toHaveBeenCalledWith(items[1]);
   });
 
+  it('draws the rows near the highlighted one and the last one scrolled to, of many', async () => {
+    const many = Array.from({ length: 100 }, (_, index) => ({
+      id: `${index}`,
+      label: `#${index}`,
+    }));
+    const { page, onRun, onHighlight } = palette(undefined, undefined, many);
+    const rows = () => [...page.querySelectorAll('[role="option"]')];
+    expect(rows()).toHaveLength(24);
+    // It says where each is among them all.
+    expect(rows()[1]?.getAttribute('aria-posinset')).toBe('2');
+    expect(rows()[1]?.getAttribute('aria-setsize')).toBe('100');
+    const input = page.querySelector('input')!;
+    await vi.waitFor(() => expect(document.activeElement).toBe(input));
+    for (let at = 1; at <= 30; at++) press(input, 'ArrowDown');
+    expect(onHighlight).toHaveBeenLastCalledWith(many[30]);
+    expect(rows()).toHaveLength(48);
+
+    // Scrolled until twelve that aren't drawn yet would show, each 34 high.
+    const list = page.querySelector<HTMLElement>('[role="listbox"]')!;
+    const rest = list.querySelector('[aria-hidden]')!;
+    list.getBoundingClientRect = () => new DOMRect(0, 0, 600, 440);
+    rest.getBoundingClientRect = () => new DOMRect(0, 440 - 12 * 34, 600, 52 * 34);
+    act(() => list.dispatchEvent(new Event('scroll')));
+    expect(rows()).toHaveLength(84);
+
+    // From the first, the arrow goes round to the last, 2,000 down the list, which goes to it.
+    list.style.overflowY = 'auto';
+    Object.defineProperty(list, 'scrollHeight', { value: 3_412 });
+    Object.defineProperty(list, 'clientHeight', { value: 440 });
+    list.getBoundingClientRect = () => new DOMRect(0, -2_000, 600, 440);
+    for (let at = 30; at >= 0; at--) press(input, 'ArrowUp');
+    expect(list.scrollTop).toBe(2_000 - 440);
+    expect(rows()).toHaveLength(100);
+    expect(rows()[99]?.hasAttribute('data-highlighted')).toBe(true);
+    press(input, 'Enter');
+    expect(onRun).toHaveBeenCalledWith(many[99]);
+  });
+
   it('names its list, so a screen reader can say what it is', () => {
     const { page } = palette();
     const list = page.querySelector('[role="listbox"]');
