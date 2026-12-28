@@ -25,6 +25,7 @@ import {
   type PeekView,
   type Place,
 } from './api.ts';
+import { longFirst } from './hang.ts';
 import { lineStarts, tokenClass, tokensFrom } from './highlight.ts';
 
 /** How many lines show above the answer's, where the code has them, as a doc comment above it. */
@@ -470,6 +471,11 @@ function spans(
     for (let at = name.from; at < Math.min(name.to, text.length); at++) {
       classes[at] = `${classes[at]} lo-diffpeek__name`.trim();
     }
+  }
+  // A tab's stops are eight columns apart, as a page has them.
+  const first = longFirst(text, 8);
+  if (first) {
+    for (let at = first.from; at < first.to; at++) classes[at] = `${classes[at]} lo-first`.trim();
   }
   const out: Node[] = [];
   let from = 0;
