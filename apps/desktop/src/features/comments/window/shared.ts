@@ -53,8 +53,9 @@ import {
 } from './uploads.ts';
 import { chooseVimKeys as chooseVim } from './vim.ts';
 import { onPull, readBeforeWith, settleOnPull, type OnPull, type SentBefore } from './onpull.ts';
-import type { ThreadRow } from '../contract.ts';
-import { held, threadOfReview } from './threads.ts';
+import type { ReviewView, ThreadRow } from '../contract.ts';
+import { isReviewNamed } from './outbox.ts';
+import { held, onReview, threadOfReview } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
 
 export type { PostRef } from './bodies.ts';
@@ -77,17 +78,36 @@ export function firstThreadOf(tab: string, review: string): string | undefined {
   return threadOfReview(held.get(tab).threads?.threads ?? [], review);
 }
 
-/** View `view`'s review threads as main last sent them, again as they change: none before. */
+/**
+ * View `view`'s review threads as main last sent them, with the comments sent from here that main's
+ * don't hold yet, again as they change: none before.
+ */
 export function useThreads(view: string): readonly ThreadRow[] {
   return useTabState(held, view, (now) => now.threads?.threads) ?? NO_THREADS;
 }
 
-/** View `view`'s threads now, as main last sent them. */
+/** View `view`'s threads now, as {@link useThreads} has them. */
 export function threadsOf(view: string): readonly ThreadRow[] {
   return held.get(view).threads?.threads ?? NO_THREADS;
 }
 
 const NO_THREADS: readonly ThreadRow[] = [];
+
+/**
+ * Tells `listener` of your pending review on each view as it changes, until the returned function:
+ * as main last read it, with the comments you sent into it from here counted from the press.
+ */
+export function onPendingReview(listener: (review: ReviewView) => void): () => void {
+  return onReview(listener);
+}
+
+/**
+ * Whether the pending review main sent as `view` is the one counted under `id` until GitHub named
+ * it, while the comment that started it was on its way.
+ */
+export function isPendingNamed(view: ReviewView, id: string): boolean {
+  return isReviewNamed(view, id);
+}
 
 /**
  * What handing main a comment just sent from view `view` waits for, or nothing, as it mostly is: a

@@ -32,6 +32,7 @@ import { fileOrder, showFile } from '../../tree/window/shared.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
 import { excerptOf } from './excerpts.ts';
 import { focusedIn, nextFilter, rowKeys, stepRow, threadGroups } from './list.ts';
+import { isGoing, threadNamed } from './outbox.ts';
 import { screenOf, threadOf } from './placing.ts';
 import { held, listed } from './threads.ts';
 
@@ -60,6 +61,19 @@ export const focusedRows = tabState<string | undefined>(() => undefined);
 
 /** The thread each view's panel last showed in the diff: the one on screen. */
 export const shownRows = tabState<string | undefined>(() => undefined);
+
+/**
+ * View `view`'s threads are `rows` now: a thread the reader's comment started, that the panel's
+ * keyboard was on or that it last showed while the comment was on its way, goes by the ID GitHub
+ * gave it.
+ */
+export function renameRows(view: string, rows: readonly ThreadRow[]): void {
+  for (const state of [focusedRows, shownRows]) {
+    const id = state.get(view);
+    const now = id !== undefined && isGoing(id) ? threadNamed(rows, id)?.id : undefined;
+    if (now !== undefined && now !== id) state.set(view, now);
+  }
+}
 
 /**
  * How many times the keyboard moved in each view's panel: the list scrolls the thread it's on
@@ -251,7 +265,7 @@ export const GONE = 'That thread was deleted elsewhere';
 
 /** Thread `id` in the threads main sent, or why there's none to act on. */
 export function threadIn(threads: ThreadsView | undefined, id: string): ThreadRow | string {
-  return threads?.threads.find((row) => row.id === id) ?? GONE;
+  return threadNamed(threads?.threads ?? [], id) ?? GONE;
 }
 
 /** `⏎` in the panel, or Show in diff from the palette. */
@@ -277,8 +291,8 @@ export function showThread(tab: PullTab, id: string): void {
     refuse(row);
     return;
   }
-  focusedRows.set(tab.id, id);
-  shownRows.set(tab.id, id);
+  focusedRows.set(tab.id, row.id);
+  shownRows.set(tab.id, row.id);
   const here = onScreenNow(tab.id, row);
   // Before the diff is drawn, it shows the thread once it is, if it has it.
   const plan =

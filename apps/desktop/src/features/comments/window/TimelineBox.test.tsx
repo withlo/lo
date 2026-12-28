@@ -201,6 +201,7 @@ function drawBlock(): { writing: WritingBlock; texts: string[]; marks: DraftMark
     },
     lines: () => [],
     openDraft: () => false,
+    pinned: () => [],
   };
   overview.blocks.set(KEY, writing);
   return { writing, texts, marks };

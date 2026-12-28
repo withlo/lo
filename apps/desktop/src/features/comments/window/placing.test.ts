@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 
 import type { DrawnDiff, ThreadedFile } from '../../diff/window/shared.ts';
 import type { ThreadRow } from '../contract.ts';
+import { sentId } from './outbox.ts';
 import { placeThreads, screenOf, versionOf } from './placing.ts';
 
 const HEAD = 'h'.repeat(40);
@@ -79,6 +80,23 @@ test('a thread goes under its line, open while unresolved, and its file counts i
   ]);
   expect(placed.counts.get('d0')).toEqual({ threads: 2, unresolved: 1, comments: 2 });
   expect(placed.byKey.get('a.ts')).toEqual({ total: 2, unresolved: 1 });
+});
+
+test('a thread one of yours started says the ID it was drawn under until GitHub gave it its own', () => {
+  const [first] = row().comments;
+  const mine = { ...first!, id: sentId('s1'), sent: 's1' };
+  const ids = (rows: ThreadRow[]) =>
+    placeThreads(rows, drawn([file()]), null).threads.map(({ id, was }) => [id, was]);
+  const going = row({ id: sentId('s1'), comments: [mine] });
+  expect(ids([row(), going])).toEqual([
+    ['T1', undefined],
+    [sentId('s1'), undefined],
+  ]);
+  const made = row({ id: 'T9', comments: [{ ...mine, id: 'C9' }] });
+  expect(ids([row(), made])).toEqual([
+    ['T1', undefined],
+    ['T9', sentId('s1')],
+  ]);
 });
 
 test('a file’s thread goes under its header; an outdated one, and one on no file shown, are left out', () => {

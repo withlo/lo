@@ -55,7 +55,7 @@ import {
   rangeUnder,
   sameRange,
 } from './ranges.ts';
-import { commentIn } from './threads.ts';
+import { commentIn, rangeNamed } from './threads.ts';
 import { editSlot, HeaderWidget, SpacerWidget } from './widgets.ts';
 
 /** An editor of a code view: one side's, side by side, or the one with both sides' lines. */
@@ -741,6 +741,11 @@ export class Beside {
     // Once it's sent, what comes is its own.
     const writing = this.#box;
     if (writing && !writing.sent && !writing.box.held) writing.seen = this.#threadsAt(writing.at);
+  }
+
+  /** Threads go by the ids `names` has for them now: the card the pointer is on is its thread's. */
+  rename(names: ReadonlyMap<string, string>): void {
+    this.#pointedCard = rangeNamed(this.#pointedCard, names);
   }
 
   /** What the popover shows changed, as its threads did: drawn again, and placed again. */

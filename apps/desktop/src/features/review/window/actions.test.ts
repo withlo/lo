@@ -39,7 +39,15 @@ import {
   summaryBox,
   typed,
 } from './actions.ts';
-import { kepts, pendingNow, pendings, reviewStore, sents, submitting } from './store.ts';
+import {
+  kepts,
+  pendingNow,
+  pendings,
+  reviewStore,
+  sents,
+  submitting,
+  takeReview,
+} from './store.ts';
 
 const HEAD = 'a'.repeat(40);
 const TAB: PullTab = { id: 'v0', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 };
@@ -461,6 +469,31 @@ test('the pending review goes from the counts at the press, and is back if the r
   // Until main has read that it's gone.
   expect(pendingNow('v0')).toEqual({ kind: 'none' });
   said('COMMENT');
+});
+
+test('a pending review whose first comment is on its way goes with the review by either ID, and is back as GitHub names it', async () => {
+  let answer!: (outcome: unknown) => void;
+  answers['review.submit'] = () =>
+    new Promise((resolve) => {
+      answer = resolve;
+    });
+  takeReview({
+    id: 'v0',
+    review: { kind: 'pending', id: 'sent:s1', commit: HEAD, comments: 1 },
+  });
+  open('COMMENT');
+  submit();
+  await answered();
+  expect(pendingNow('v0')).toEqual({ kind: 'none' });
+  // GitHub made it as that comment got there, before the review did.
+  const review: PendingReviewRow = { kind: 'pending', id: 'PRR_1', commit: HEAD, comments: 1 };
+  takeReview({ id: 'v0', review, sent: ['s1'] });
+  expect(pendingNow('v0')).toEqual({ kind: 'none' });
+  answer({ kind: 'refused', refusal: { kind: 'github', message: 'Unprocessable.' } });
+  await answered();
+  expect(pendingNow('v0')).toEqual(review);
+  heard(standing('sending'));
+  heard(standing(null));
 });
 
 test('the dialog opens with the summary main keeps, untouched, or before what was typed by then', async () => {

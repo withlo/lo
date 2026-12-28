@@ -164,144 +164,120 @@ test('a path wraps only after a slash, and inside a name only where the name is 
 });
 
 /**
- * The head rows of the comment on its way in `sent` and of the thread that lands in `landed`, each
- * frame made each of `widths` wide in turn: how wide and tall, and what each gave up.
+ * The head row of the thread in `frame`, made each of `widths` wide in turn: how wide and tall, and
+ * what it gave up.
  */
-function heads(page: Page, sent: string, landed: string, widths: readonly number[]) {
+function heads(page: Page, frame: string, widths: readonly number[]) {
   return page.evaluate(
-    async ({ frames, each }) => {
-      const rows = frames.map((frame) => document.querySelector<HTMLElement>(frame)!);
-      const found: { width: number; sent: Head; landed: Head }[] = [];
+    async ({ selector, each }) => {
+      const box = document.querySelector<HTMLElement>(selector)!;
+      const found: { width: number; height: number; gaveUp: string }[] = [];
       for (const width of each) {
-        for (const frame of rows) frame.style.width = `${width}px`;
+        box.style.width = `${width}px`;
         // One frame: a popover's head fits itself in its own resize observer, made before this one.
-        await window.waits.resized(`${frames.join(' and ')} laid out ${width} px wide`, rows[0]!);
-        // Each one's head row, the one row drawn with a border under it.
-        const [mine, theirs] = rows.map((frame) => {
-          const head = frame.querySelector('.border-b')!;
-          const { width: wide, height } = head.getBoundingClientRect();
-          return { width: wide, height, gaveUp: head.getAttribute('data-gave-up') ?? '' };
-        });
-        found.push({ width, sent: mine!, landed: theirs! });
+        await window.waits.resized(`${selector} laid out ${width} px wide`, box);
+        // The one row drawn with a border under it.
+        const head = box.querySelector('.border-b')!;
+        const { height } = head.getBoundingClientRect();
+        found.push({ width, height, gaveUp: head.getAttribute('data-gave-up') ?? '' });
       }
       return found;
     },
-    { frames: [sent, landed], each: widths },
+    { selector: frame, each: widths },
   );
 }
 
-interface Head {
-  readonly width: number;
-  readonly height: number;
-  readonly gaveUp: string;
-}
+test('a comment on its way is laid out as GitHub’s is, its spinner in the room its time takes', async () => {
+  const page = await open();
+  const parts = (frame: string) =>
+    page.locator(frame).evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const inside = ['[data-comment]', '[data-gives="time"]', '.read-comment', '.border-b'];
+      return inside.map((selector) => {
+        const part = element.querySelector(selector)!.getBoundingClientRect();
+        return [part.left - box.left, part.top - box.top, part.width, part.height].map((each) =>
+          Math.round(each),
+        );
+      });
+    });
+  await expect(page.locator('#sent .spinner')).toBeVisible();
+  await expect(page.locator('#landed .spinner')).toHaveCount(0);
+  expect(await parts('#sent')).toEqual(await parts('#landed'));
+});
 
-test('a new thread’s comment on its way has the one-line head row its card will, giving up what it does at every width, so nothing moves as the card lands', async () => {
+test('a card’s head that says its lines stays one line at every width, giving up its count, then Resolve’s words', async () => {
   const page = await open();
   const widths = Array.from({ length: 16 }, (_, step) => 280 + step * 16);
-  const seen = await heads(page, '#sent', '#landed', widths);
-  for (const { width, sent, landed } of seen) {
-    expect(sent, `${width} px`).toEqual(landed);
-  }
-  // Narrow, it gives up its count, then Resolve's words, and stays one line; wide, nothing.
-  expect(seen[0]!.sent.gaveUp).toBe('keys detail labels');
-  expect(seen.at(-1)!.sent.gaveUp).toBe('');
-  expect(new Set(seen.map(({ sent }) => sent.height)).size).toBe(1);
+  const seen = await heads(page, '#landed', widths);
+  expect(seen[0]!.gaveUp).toBe('keys detail labels');
+  expect(seen.at(-1)!.gaveUp).toBe('');
+  expect(new Set(seen.map(({ height }) => height)).size).toBe(1);
 });
 
 /**
- * Each of `frames`' thread head rows, each frame made each of `widths` wide in turn: what it gave
- * up, whether what its words hold lies within their box, and whether any of it is drawn, and so
- * hit, under its buttons.
+ * The head row of the thread in `frame`, made each of `widths` wide in turn: what it gave up,
+ * whether what its words hold lies within their box, and whether any of it is drawn, and so hit,
+ * under its buttons.
  */
-function spills(page: Page, frames: readonly string[], widths: readonly number[]) {
+function spills(page: Page, frame: string, widths: readonly number[]) {
   return page.evaluate(
-    async ({ selectors, each }) => {
-      const rows = selectors.map((frame) => document.querySelector<HTMLElement>(frame)!);
-      const found: {
-        width: number;
-        frame: string;
-        gaveUp: string;
-        inside: boolean;
-        under: boolean;
-      }[] = [];
+    async ({ selector, each }) => {
+      const frameBox = document.querySelector<HTMLElement>(selector)!;
+      const found: { width: number; gaveUp: string; inside: boolean; under: boolean }[] = [];
       for (const width of each) {
-        for (const frame of rows) frame.style.width = `${width}px`;
-        await window.waits.resized(
-          `${selectors.join(' and ')} laid out ${width} px wide`,
-          rows[0]!,
+        frameBox.style.width = `${width}px`;
+        await window.waits.resized(`${selector} laid out ${width} px wide`, frameBox);
+        const head = frameBox.querySelector<HTMLElement>('.border-b')!;
+        // On screen, where what's drawn there can be hit.
+        head.scrollIntoView({ block: 'center' });
+        const words = head.firstElementChild!;
+        const buttons = head.lastElementChild!.getBoundingClientRect();
+        const box = words.getBoundingClientRect();
+        const inside = [...words.children].every(
+          (part) => part.getBoundingClientRect().right <= box.right + 0.5,
         );
-        for (const [index, frame] of rows.entries()) {
-          const head = frame.querySelector<HTMLElement>('.border-b')!;
-          // On screen, where what's drawn there can be hit.
-          head.scrollIntoView({ block: 'center' });
-          const words = head.firstElementChild!;
-          const buttons = head.lastElementChild!.getBoundingClientRect();
-          const box = words.getBoundingClientRect();
-          const inside = [...words.children].every(
-            (part) => part.getBoundingClientRect().right <= box.right + 0.5,
-          );
-          let under = false;
-          for (let x = buttons.left + 1; x < buttons.right; x += 4) {
-            const hit = document.elementsFromPoint(x, buttons.top + buttons.height / 2);
-            if (!hit.some((element) => head.contains(element))) throw new Error('Not on screen');
-            if (hit.some((element) => words.contains(element))) under = true;
-          }
-          found.push({
-            width,
-            frame: selectors[index]!,
-            gaveUp: head.getAttribute('data-gave-up') ?? '',
-            inside,
-            under,
-          });
+        let under = false;
+        for (let x = buttons.left + 1; x < buttons.right; x += 4) {
+          const hit = document.elementsFromPoint(x, buttons.top + buttons.height / 2);
+          if (!hit.some((element) => head.contains(element))) throw new Error('Not on screen');
+          if (hit.some((element) => words.contains(element))) under = true;
         }
+        found.push({ width, gaveUp: head.getAttribute('data-gave-up') ?? '', inside, under });
       }
       return found;
     },
-    { selectors: frames, each: widths },
+    { selector: frame, each: widths },
   );
 }
 
-test('a card’s head with no lines to say gives up its count, then Resolve’s words, as soon as its words don’t fit, as its comment on its way does, and never draws them under its buttons', async () => {
+test('a card’s head with no lines to say gives up its count, then Resolve’s words, as soon as its words don’t fit, and never draws them under its buttons', async () => {
   const page = await open();
   const widths = Array.from({ length: 21 }, (_, step) => 200 + step * 16);
-  const seen = await heads(page, '#sentone', '#landedone', widths);
-  for (const { width, sent, landed } of seen) {
-    expect(sent, `${width} px`).toEqual(landed);
-  }
-  expect(seen[0]!.sent.gaveUp).toBe('keys detail labels');
-  expect(seen.at(-1)!.sent.gaveUp).toBe('');
-  expect(new Set(seen.map(({ sent }) => sent.height)).size).toBe(1);
-  for (const { width, frame, gaveUp, inside, under } of await spills(
-    page,
-    ['#sentone', '#landedone'],
-    widths,
-  )) {
+  const seen = await heads(page, '#landedone', widths);
+  expect(seen[0]!.gaveUp).toBe('keys detail labels');
+  expect(seen.at(-1)!.gaveUp).toBe('');
+  expect(new Set(seen.map(({ height }) => height)).size).toBe(1);
+  for (const { width, gaveUp, inside, under } of await spills(page, '#landedone', widths)) {
     // Until it has nothing left to give up, what it says is whole in its room.
-    if (gaveUp !== 'keys detail labels') expect(inside, `${frame} at ${width} px`).toBe(true);
-    expect(under, `${frame} at ${width} px`).toBe(false);
+    if (gaveUp !== 'keys detail labels') expect(inside, `${width} px`).toBe(true);
+    expect(under, `${width} px`).toBe(false);
   }
 });
 
 test('a card’s head with more to say than it has room for, once it has given up all it can, cuts its words at their end rather than drawing them under its buttons', async () => {
   const page = await open();
   const widths = Array.from({ length: 14 }, (_, step) => 200 + step * 16);
-  const seen = await spills(page, ['#crowded'], widths);
+  const seen = await spills(page, '#crowded', widths);
   expect(seen[0]!.gaveUp).toBe('keys detail labels');
   for (const { width, under } of seen) expect(under, `${width} px`).toBe(false);
 });
 
-test('beside the lines, a new thread’s comment on its way has the one-line head its popover will, giving up what it does at every width', async () => {
+test('beside the lines, a popover’s head stays one line at every width, giving up its count last', async () => {
   const page = await open();
   const widths = Array.from({ length: 21 }, (_, step) => 200 + step * 16);
-  const seen = await heads(page, '#sentpop', '#landedpop', widths);
-  for (const { width, sent, landed } of seen) {
-    expect(sent, `${width} px`).toEqual(landed);
-  }
-  // Narrow, it gives up Resolve's words and its count, as the popover's head does, and stays one
-  // line.
-  expect(seen[0]!.sent.gaveUp).toContain('detail');
-  expect(new Set(seen.map(({ sent }) => sent.height)).size).toBe(1);
+  const seen = await heads(page, '#landedpop', widths);
+  expect(seen[0]!.gaveUp).toContain('detail');
+  expect(new Set(seen.map(({ height }) => height)).size).toBe(1);
 });
 
 test('the card under the pointer shows its head’s `⋯`, and a comment’s only with the pointer on that comment', async () => {

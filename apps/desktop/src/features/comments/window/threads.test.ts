@@ -3,9 +3,21 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { ThreadCommentRow, ThreadRow, ThreadsView } from '../contract.ts';
+import type { ReviewView, ThreadCommentRow, ThreadRow, ThreadsView } from '../contract.ts';
 import { excerptOf } from './excerpts.ts';
-import { held, listed, takeThreads, threadOfReview } from './threads.ts';
+import { type Going, sentId } from './outbox.ts';
+import {
+  drawThreadsWith,
+  held,
+  layComment,
+  liftComment,
+  liftComments,
+  listed,
+  onReview,
+  takeReview,
+  takeThreads,
+  threadOfReview,
+} from './threads.ts';
 
 /** The reads of openings the background process was asked for, to answer when a test says. */
 const reads: { bodies: string[]; answer: () => void; fail: () => void }[] = [];
@@ -182,6 +194,126 @@ describe('the threads a panel lists', () => {
     takeThreads(bare);
     expect(listed.get(id)).toBe(bare);
     expect(reads).toHaveLength(0);
+  });
+});
+
+/** A comment sent as send `send` on line 5 of `src/a.ts`, on its way. */
+function going(send: string, over: Partial<Going> = {}): Going {
+  const end = { side: 'RIGHT', number: 5 } as const;
+  return {
+    send,
+    place: {
+      kind: 'thread',
+      path: 'src/a.ts',
+      commit: 'h'.repeat(40),
+      lines: { start: null, end },
+    },
+    text: 'Mine',
+    author: 'mira-chen',
+    on: 'h'.repeat(40),
+    pending: true,
+    state: 'sending',
+    at: Date.parse('2026-11-13T12:00:00Z'),
+    ...over,
+  };
+}
+
+/** The thread GitHub made of send `send`. */
+function takenAs(id: string, send: string): ThreadRow {
+  return { ...thread(id, 'Mine'), comments: [{ ...comment('Mine'), sent: send }] };
+}
+
+function pending(id: string, comments: number, sent?: string[]): ReviewView {
+  return { id, review: { kind: 'pending', id: 'R1', commit: null, comments }, sent };
+}
+
+/** The IDs of the threads the window shows of view `id`. */
+function shown(id: string): string[] | undefined {
+  return held.get(id).threads?.threads.map((each) => each.id);
+}
+
+describe('threads with a comment the reader sent', () => {
+  let drawn: string[] = [];
+
+  beforeEach(() => {
+    drawn = [];
+    drawThreadsWith((id) => drawn.push(id));
+  });
+
+  it('hold it from the press, drawn at once, and GitHub’s own in its place, never both', () => {
+    const id = fresh();
+    takeThreads(view(id, [thread('T1', '')]));
+    takeReview(pending(id, 1));
+    layComment(id, going('one'));
+    expect(drawn).toEqual([id]);
+    expect(shown(id)).toEqual(['T1', sentId('one')]);
+    expect(held.get(id).review?.review).toMatchObject({ comments: 2 });
+    // Main's threads come from before it, then with it, and its review after.
+    takeThreads(view(id, [thread('T1', ''), thread('T2', '')]));
+    expect(shown(id)).toEqual(['T1', 'T2', sentId('one')]);
+    const read = view(id, [thread('T1', ''), thread('T2', ''), takenAs('T3', 'one')]);
+    takeThreads(read);
+    expect(held.get(id).threads).toBe(read);
+    expect(held.get(id).review?.review).toMatchObject({ comments: 2 });
+    const counted = pending(id, 2, ['one']);
+    takeReview(counted);
+    expect(held.get(id).review).toBe(counted);
+    // Its answer is heard last: nothing's drawn for it.
+    layComment(id, going('one', { state: 'sent' }));
+    expect(drawn).toEqual([id]);
+    // Deleted since, it stays deleted.
+    takeThreads(view(id, [thread('T1', '')]));
+    expect(shown(id)).toEqual(['T1']);
+  });
+
+  it('are the same while how it stands says nothing new of them', () => {
+    const id = fresh();
+    takeThreads(view(id, []));
+    layComment(id, going('one'));
+    const was = held.get(id).threads;
+    layComment(id, going('one'));
+    expect(held.get(id).threads).toBe(was);
+    expect(drawn).toEqual([id]);
+  });
+
+  it('hold it once they’re first read, sent before that', () => {
+    const id = fresh();
+    layComment(id, going('one'));
+    expect(held.get(id).threads).toBeUndefined();
+    takeThreads(view(id, [thread('T1', '')]));
+    expect(shown(id)).toEqual(['T1', sentId('one')]);
+  });
+
+  it('hold it no more once it didn’t go, or its account is left', () => {
+    const id = fresh();
+    const read = view(id, [thread('T1', '')]);
+    takeThreads(read);
+    takeReview({ id, review: { kind: 'none' } });
+    layComment(id, going('one'));
+    layComment(id, going('two'));
+    liftComment(id, 'one');
+    expect(shown(id)).toEqual(['T1', sentId('two')]);
+    expect(held.get(id).review?.review).toMatchObject({ id: sentId('two'), comments: 1 });
+    liftComments(id);
+    expect(held.get(id).threads).toBe(read);
+    expect(held.get(id).review?.review).toEqual({ kind: 'none' });
+    expect(drawn).toEqual([id, id, id, id]);
+  });
+
+  it('tell of the pending review as it counts what’s sent, once for each change', () => {
+    const id = fresh();
+    const heard: (number | undefined)[] = [];
+    const stop = onReview(({ review }) =>
+      heard.push(review.kind === 'pending' ? review.comments : undefined),
+    );
+    takeReview({ id, review: { kind: 'none' } });
+    layComment(id, going('one'));
+    // A thread changing says nothing of the review.
+    takeThreads(view(id, [thread('T1', '')]));
+    takeReview(pending(id, 1, ['one']));
+    stop();
+    takeReview(pending(id, 5));
+    expect(heard).toEqual([undefined, 1, 1]);
   });
 });
 

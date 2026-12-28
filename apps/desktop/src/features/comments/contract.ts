@@ -375,8 +375,9 @@ const moves = z.number().int().nonnegative().optional();
 
 /**
  * The drafts of a view's account on its pull request, sent each time they change, with those that
- * just moved, `from` a place `to` another: where their lines are now that the diff starts elsewhere,
- * or after the draft another name of the repository has at `from`. A box open on one goes with it.
+ * just moved, `from` a place `to` another: to a newer push, where their lines are now that the diff
+ * starts elsewhere, or after the draft another name of the repository has at `from`. Its box goes
+ * with it, open or not, with all it holds.
  * `moves` counts the drafts that had gone to another place by then, since Lo started, for a send to
  * say what the window had heard of.
  */

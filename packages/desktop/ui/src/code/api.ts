@@ -227,6 +227,12 @@ export interface OnFile {
  */
 export interface ThreadView {
   id: string;
+  /**
+   * The id it was given with until now, if it had another, as before the reader's own is given
+   * GitHub's: drawn with that one, it stays the thread it was, and nothing of it is drawn anew but
+   * what its `version` says changed.
+   */
+  was?: string | undefined;
   /** The line it's under, or the file whose header it's under. */
   at: Place | OnFile;
   /**

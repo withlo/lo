@@ -722,8 +722,10 @@ function onScreen({ repo, number }: Pressed['pull']): boolean {
   );
 }
 
+/** View `view`'s review stands as `sent` says, the pending review with it by the ID it has by now. */
 function setSent(view: string, sent: Sent): void {
-  if (tabHolding(view)) sents.set(view, sent);
+  if (!tabHolding(view)) return;
+  sents.set(view, { ...sent, pending: sents.get(view)?.pending ?? sent.pending });
 }
 
 /**

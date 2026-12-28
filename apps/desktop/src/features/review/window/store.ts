@@ -5,6 +5,7 @@
 import { createStore } from 'zustand/vanilla';
 
 import type { PendingReviewRow, ReviewView } from '../../comments/contract.ts';
+import { isPendingNamed } from '../../comments/window/shared.ts';
 import type { YourVerdict } from '../../merge/contract.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import { tabState } from '../../tab/window/shared.ts';
@@ -17,7 +18,10 @@ import type {
 } from '../contract.ts';
 import { comments, revisions as revisionsClient } from './main.ts';
 
-/** Your pending review on each view, as main last sent it. */
+/**
+ * Your pending review on each view, as main last sent it, with the comments you sent into it since:
+ * one they start goes by an ID of Lo's until GitHub gives it its own.
+ */
 export const pendings = tabState<PendingReviewRow | undefined>(() => undefined);
 
 /** Each view's revisions and what it compares, as main last sent them, for their labels. */
@@ -103,8 +107,21 @@ export function changeDialog(view: string, change: Partial<Dialog>): void {
   reviewStore.setState({ dialog: { ...dialog, ...change } });
 }
 
-/** Takes your pending review main sent. */
+/**
+ * Takes your pending review as it is now. The one a review going from here goes with is told by the
+ * ID GitHub gave it, once that's known.
+ */
 export function takeReview(view: ReviewView): void {
+  const sent = sents.get(view.id);
+  const names = sent?.stage === 'going' || sent?.stage === 'lost' ? sent.pending : undefined;
+  if (
+    sent &&
+    names !== undefined &&
+    view.review.kind === 'pending' &&
+    isPendingNamed(view, names)
+  ) {
+    sents.set(view.id, { ...sent, pending: view.review.id });
+  }
   if (pendings.get(view.id) !== view.review) pendings.set(view.id, view.review);
 }
 

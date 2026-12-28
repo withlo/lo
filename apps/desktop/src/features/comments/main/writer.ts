@@ -1049,7 +1049,7 @@ export class Writer {
       landing.oldSide(id, head),
     );
     this.#goWith(target, moved);
-    if (moved.length > 0) this.#changed(target);
+    if (moved.length > 0) this.#changed(target, moved);
   }
 
   /** How sending each draft of `target`'s that moved, as `moved` says, stands goes with it. */
@@ -2071,7 +2071,7 @@ export class Writer {
   #writes(id: string, as: string, place: DraftPlaceRow): Written {
     const written = this.wrote(id, as);
     if (this.#options.drafts.writes(written.login, written.pull, place, id)) return written;
-    throw new IpcError('refused', 'It was written in another tab since.');
+    throw new IpcError('refused', 'The draft was changed in another tab.');
   }
 
   /** {@link Writer.#targetOf}, or the refusal of a view that can't write. */

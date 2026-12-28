@@ -1129,27 +1129,31 @@ trust.
   line you're on.
 - **Writing.** The comment box is a CodeMirror editor with Markdown highlighting, Vim keys and a
   preview toggle. Its head says where the comment goes and which account it's from, and its foot has
-  Vim's mode and the buttons that send: `⌘⏎` presses the filled one, and `⌥⏎` the other. While a
-  comment is sent, its text can't be changed, and focus goes back to its line, so the next key acts
-  on the code. Its popover stays until GitHub has the comment, and then closes if you've left the
-  line. A box you're writing in stays where it is as comments come and go above it. If it isn't
-  sent, focus comes back to the box only if you've done nothing since, and if the box is out of
-  sight, a toast says so and shows it. One sent before Lo has read the PR waits for that. One write
-  to a PR goes at a time, so a second comment waits for the first's answer, and joins the review
-  that says is pending. When GitHub's answer is lost, the comment is settled by the first read that
-  shows it. If none has after a while, Lo reads your comments to find out whether it posted, after a
-  restart too, and until it knows, the comment can't be sent again. Lo never sends it again by
-  itself. The same goes for a lost answer to an edit, a resolve or a delete: Lo reads the comment or
-  the thread again after a while to see whether it went, says it's checking meanwhile, and if it
-  can't tell, says so and offers to try again. A comment on lines is sent only where they're the
-  lines it was written on. When you load a newer push, or the base branch changes under the same
-  commits, Lo looks at the file on each side the comment is on, and where that differs or Lo can't
-  tell, it sends nothing, keeps the text and says why. Its "Show latest" starts the diff from the
-  new base, where a draft on the old side is on its lines, and one whose lines are gone says so and
-  offers the file. The window says which diff each of those lines was chosen in, so a draft first
-  saved after the diff came to start elsewhere is on its lines too. A comment that GitHub puts on a
-  later revision than the one it was written on, as it does with one on a whole file that joins your
-  pending review, is labeled with that revision: "On r5".
+  Vim's mode and the buttons that send: `⌘⏎` presses the filled one, and `⌥⏎` the other. A comment
+  you send on lines or a file, or in a thread, is the comment it is from the press: in its thread,
+  the threads panel and every count, in your pending review where it goes in it, with a small ring
+  where its time will be once GitHub takes more than a moment. Its box closes at once, and focus
+  goes back to its line, so the next key acts on the code. Beside lines the popover shows its thread
+  until you leave the line. Nothing can be done to a comment until GitHub has it. A box you're
+  writing in stays where it is as comments come and go above it. If a comment isn't sent, it goes,
+  and its box opens again with its text and why. Focus comes back to the box only if you've done
+  nothing since, and if the box is out of sight, a toast says so and shows it. One sent before Lo
+  has read the PR waits for that. One write to a PR goes at a time, so a second comment waits for
+  the first's answer, and joins the review that says is pending. When GitHub's answer is lost, the
+  comment is settled by the first read that shows it. If none has after a while, Lo reads your
+  comments to find out whether it posted, after a restart too, and until it knows, the comment can't
+  be sent again. Lo never sends it again by itself. The same goes for a lost answer to an edit, a
+  resolve or a delete: Lo reads the comment or the thread again after a while to see whether it
+  went, says it's checking meanwhile, and if it can't tell, says so and offers to try again. A
+  comment on lines is sent only where they're the lines it was written on. When you load a newer
+  push, or the base branch changes under the same commits, Lo looks at the file on each side the
+  comment is on, and where that differs or Lo can't tell, it sends nothing, keeps the text and says
+  why. Its "Show latest" starts the diff from the new base, where a draft on the old side is on its
+  lines, and one whose lines are gone says so and offers the file. The window says which diff each
+  of those lines was chosen in, so a draft first saved after the diff came to start elsewhere is on
+  its lines too. A comment that GitHub puts on a later revision than the one it was written on, as
+  it does with one on a whole file that joins your pending review, is labeled with that revision:
+  "On r5".
 - **Suggestions.** `s` opens the comment box with the selected lines in a `suggestion` block, ready
   to edit. It works on the new side only, because GitHub can only apply suggestions there. Applying
   them happens on GitHub. A thread shows a suggested change as the diff shows a change: the lines it

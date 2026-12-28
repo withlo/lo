@@ -7,6 +7,7 @@ import { useGiveUp } from './giveUp.ts';
 import { Icon } from './Icon.tsx';
 import type { IconName } from './icons.ts';
 import { Key, keyAria } from './Key.tsx';
+import { useWaited } from './Loading.tsx';
 import { MoreButton } from './MoreButton.tsx';
 import { Spinner } from './Spinner.tsx';
 import { Tag, type TagTone } from './Tag.tsx';
@@ -17,12 +18,22 @@ import { Tooltip } from './Tooltip.tsx';
 export interface ThreadComment {
   /** What identifies it, as its element's `data-comment` names it to a right-click. */
   id: string;
+  /**
+   * The `id` it was drawn with until now, for one of yours that GitHub has only now named: it's the
+   * comment it was, whose elements stay.
+   */
+  was?: string | undefined;
   /** Who wrote it, by login. */
   author: string;
   /** The address of their picture. */
   image?: string | undefined;
   /** How long ago, as the card says it: "2 d ago". */
   when: string;
+  /**
+   * For one of yours on its way to GitHub, how it stands, in its time's place until GitHub has it.
+   * Nothing else of it is drawn otherwise.
+   */
+  going?: CommentGoing | undefined;
   /**
    * It's yours: it says so, and has its own `⋯`, whose menu edits or deletes it, where the thread
    * has a menu. No one else's does.
@@ -34,6 +45,14 @@ export interface ThreadComment {
   pending?: boolean | undefined;
   /** The comment's text, already drawn: rendered Markdown, images and all. */
   body: ReactNode;
+}
+
+/** How a comment on its way to GitHub stands. */
+export interface CommentGoing {
+  /** When it was sent, as `Date.now()` gives it: a quick answer shows no wait. */
+  since: number;
+  /** Its answer was lost, and Lo is looking for it: it may be there. */
+  checking?: boolean | undefined;
 }
 
 /** A short label beside a thread's state, such as "On r5". */
@@ -187,37 +206,16 @@ const Iconic = createContext(false);
 export const CLOSE_THREAD = 'Close thread';
 
 export interface SentPostProps {
-  /**
-   * The state of the thread it starts, for a new thread's comment: "Unresolved", or "Pending" for
-   * one added to a review. Its card then has the head row that thread's will, so nothing moves as
-   * the thread takes the card's place. A reply's or an edit's has none.
-   */
-  state?: 'Unresolved' | 'Pending' | undefined;
-  /**
-   * With `state`, what the thread will be on, in that head row, as its card will say it: in a
-   * popover always, and on a card where it's on more than one line.
-   */
-  lines?: string | undefined;
-  /**
-   * With `state`, its thread will be drawn in a popover beside the lines, whose head row stays one
-   * line and gives up what doesn't fit: its head row does the same.
-   */
-  popover?: boolean | undefined;
   /** Who it's from: the account that wrote it, where that's known. */
   author?: string | undefined;
   image?: string | undefined;
-  /** What's being done with it, where its time will be: "Sending…", or "Saving…" for an edit. */
+  /** What's being done with it, where its time will be. */
   label?: string | undefined;
-  /** Its author opened the pull request, which its card will say. */
+  /** Its author opened the pull request, which its card says. */
   byAuthor?: boolean | undefined;
   /**
-   * The thread's row that offers a reply comes under it, as it will under the comment in the card
-   * that takes its place, for a new thread's comment and a reply. It takes nothing until then.
-   */
-  reply?: boolean | undefined;
-  /**
-   * Its text alone, as an edit's in a card whose own head says who wrote it and that it's being
-   * saved: no head, no avatar and no room of its own around it.
+   * Its text alone, in a card whose own head says who wrote it and that it's being saved: no head,
+   * no avatar and no room of its own around it.
    */
   bare?: boolean | undefined;
   /** The text as it will read, already drawn. */
@@ -225,21 +223,16 @@ export interface SentPostProps {
 }
 
 /**
- * A comment the reader has sent that GitHub hasn't answered for yet, drawn as it will be on its
- * card, with "Sending…" where its time will be, under the head row of the thread it starts, if it
- * starts one, and over the row that offers a reply, where the card will have one. The comment box
- * draws it in its own place from the moment it's sent, so the text never leaves the screen; the
- * card takes its place when it arrives, with nothing moving.
+ * An edit the reader has saved that GitHub hasn't answered for yet, drawn as its comment will be on
+ * its card, with "Saving…" where its time will be. The comment box draws it in its own place from
+ * the moment it's saved, so the text never leaves the screen; the card takes its place when it
+ * arrives, with nothing moving. A comment that's sent is its thread's own from the start (`going`).
  */
 export function SentPost({
-  state,
-  lines,
-  popover = false,
   author,
   image,
-  label = 'Sending…',
+  label = 'Saving…',
   byAuthor = false,
-  reply = false,
   bare = false,
   body,
 }: SentPostProps) {
@@ -250,8 +243,8 @@ export function SentPost({
       </div>
     );
   }
-  const post = (
-    // Whoever sends it says so to a screen reader: drawn with its words, this would say nothing.
+  return (
+    // Whoever saves it says so to a screen reader: drawn with its words, this would say nothing.
     <div data-sent="" className="flex gap-8 px-12 py-8">
       {author !== undefined && <Avatar login={author} image={image} size="sm" />}
       <div className="min-w-0 flex-1">
@@ -272,96 +265,76 @@ export function SentPost({
       </div>
     </div>
   );
-  // The room of the buttons its thread's head will have, so its words wrap, or give up, where its
-  // thread's will.
-  const room = state !== undefined && (
-    <ControlsRoom resolve={state === 'Unresolved'} popover={popover} />
-  );
-  return (
-    <>
-      {state !== undefined && (
-        <ThreadHead popover={popover}>
-          <HeadWords>
-            <Tag tone="warning">{state}</Tag>
-            {lines !== undefined && (
-              <span data-fit className="min-w-cut truncate">
-                {lines}
-              </span>
-            )}
-            <span data-gives="detail" className="lo-num flex-none">
-              1 comment
-            </span>
-          </HeadWords>
-          {room}
-        </ThreadHead>
-      )}
-      {post}
-      {reply && <ReplyRow />}
-    </>
-  );
-}
-
-/**
- * The room a new thread's head will give its buttons, out of sight and reach, for its comment on
- * its way: Resolve, unless it's in a review, then `⋯`, then Collapse on a card, or Close's room in a
- * popover. Resolve gives up its words for its icon as the head narrows, as the thread's does.
- */
-function ControlsRoom({ resolve, popover }: { resolve: boolean; popover: boolean }) {
-  return (
-    <span aria-hidden="true" inert className="invisible flex flex-none items-center gap-2">
-      {resolve && <ResolveButton resolved={false} />}
-      <MoreButton />
-      {popover ? (
-        <span className="w-control-h-sm flex-none" />
-      ) : (
-        <Button variant="ghost" size="sm" icon aria-label="Collapse thread">
-          <Chevron up />
-        </Button>
-      )}
-    </span>
-  );
 }
 
 interface ReplyRowProps {
   /** Its keys, as this system shows them: shown while it has focus. */
   keys?: readonly string[] | undefined;
-  /** Pressed. Without it, the row only holds its place, as under a comment being sent: inert. */
   onReply?: (() => void) | undefined;
 }
 
 /**
  * The row at the foot of a thread's open card that offers a reply: a field-like button, "Reply",
- * which opens the reply's box in the row's place. Without `onReply` it's the same row, inert, as
- * under a comment on its way, whose card will have it.
+ * which opens the reply's box in the row's place.
  */
 function ReplyRow({ keys, onReply }: ReplyRowProps) {
-  const face =
-    'flex h-control-h w-full items-center gap-8 rounded-sm border border-border bg-bg-well px-8 text-start text-fg-subtle text-ui';
   return (
     <div className="border-t border-border-subtle py-8 ps-40 pe-12">
-      {onReply === undefined ? (
-        <div inert aria-hidden="true" className={face}>
+      {/* Its key: the field says "Reply" already. */}
+      <Tooltip label={keys === undefined ? null : 'Reply'} keys={keys}>
+        <button
+          type="button"
+          {...keyAria(keys, undefined)}
+          className="flex h-control-h w-full items-center gap-8 rounded-sm border border-border bg-bg-well px-8 text-start text-fg-subtle text-ui hover:border-border-strong focus-visible:shadow-ring"
+          onClick={onReply}
+        >
           Reply
-        </div>
-      ) : (
-        // Its key: the field says "Reply" already.
-        <Tooltip label={keys === undefined ? null : 'Reply'} keys={keys}>
-          <button
-            type="button"
-            {...keyAria(keys, undefined)}
-            className={`${face} hover:border-border-strong focus-visible:shadow-ring`}
-            onClick={onReply}
-          >
-            Reply
-            {keys && (
-              <span className="ms-auto">
-                <Key keys={keys} when="focus" quiet decorative />
-              </span>
-            )}
-          </button>
-        </Tooltip>
-      )}
+          {keys && (
+            <span className="ms-auto">
+              <Key keys={keys} when="focus" quiet decorative />
+            </span>
+          )}
+        </button>
+      </Tooltip>
     </div>
+  );
+}
+
+/**
+ * When a comment was written, or, for one of yours on its way to GitHub, how it stands: nothing for
+ * its first moment, then a spinner in the room its time takes, so nothing moves as its time comes;
+ * and "Checking…" once its answer was lost.
+ */
+function When({ when, going }: Pick<ThreadComment, 'when' | 'going'>) {
+  if (going === undefined || going.checking === true) {
+    return (
+      <span data-gives="time" className="lo-num flex-none">
+        {going === undefined ? when : 'Checking…'}
+      </span>
+    );
+  }
+  return (
+    <span data-gives="time" className="lo-num relative flex-none">
+      <span aria-hidden="true" className="invisible">
+        {when}
+      </span>
+      <OnItsWay since={going.since} />
+    </span>
+  );
+}
+
+/** What stands in a comment's time's room while it's on its way, once that has taken a moment. */
+function OnItsWay({ since }: Pick<CommentGoing, 'since'>) {
+  const waited = useWaited(since);
+  return (
+    <>
+      <span className="sr-only">Sending…</span>
+      {waited && (
+        <span className="absolute inset-y-0 start-0 inline-flex items-center">
+          <Spinner />
+        </span>
+      )}
+    </>
   );
 }
 
@@ -686,10 +659,10 @@ export function Thread({
       </ThreadHead>
       {comments.map((comment, index) =>
         editing?.has(comment.id) ? (
-          <EditSlot key={comment.id} comment={comment.id} first={index === 0} />
+          <EditSlot key={comment.was ?? comment.id} comment={comment.id} first={index === 0} />
         ) : (
           <div
-            key={comment.id}
+            key={comment.was ?? comment.id}
             data-comment={comment.id}
             // Your comment's `⋯` shows under the pointer, with focus in it, and, on a card the
             // keyboard is on, on the comment its keys act on, your newest.
@@ -712,9 +685,7 @@ export function Thread({
                     {comment.author}
                     {comment.mine && <span className="font-normal text-fg-muted"> (you)</span>}
                   </span>
-                  <span data-gives="time" className="lo-num flex-none">
-                    {comment.when}
-                  </span>
+                  <When when={comment.when} going={comment.going} />
                   {comment.byAuthor && (
                     <span data-gives="tag" className="inline-flex flex-none">
                       <Tag>Author</Tag>
@@ -740,7 +711,7 @@ export function Thread({
           </div>
         ),
       )}
-      {showReply && <ReplyRow keys={keys.reply} onReply={onReply ?? (() => {})} />}
+      {showReply && <ReplyRow keys={keys.reply} onReply={onReply} />}
       {reply !== undefined && (
         <div className="border-t border-border-subtle px-12 py-8">{reply}</div>
       )}

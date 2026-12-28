@@ -1876,6 +1876,41 @@ describe('threads', () => {
     expect(landed).toEqual(['one', 'two', 'on b', 'also on b', 'two']);
   });
 
+  test('a thread given another id is the thread it was: its card, and what ]t landed on', () => {
+    const shown = open();
+    const { render, asked } = plain();
+    const [mine, ours] = [thread('mine', at('a', 'new', 4)), onFile('ours', 'b')];
+    shown.setThreads([thread('one', at('a', 'new', 4)), mine, ours], render);
+    shown.reveal(onLine('a', 'new', 1));
+    shown.jump('thread', 2);
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', thread: 'mine' });
+    const cards = [...parent!.querySelectorAll('[data-thread-id]')];
+    asked.length = 0;
+    shown.setThreads(
+      [
+        thread('one', at('a', 'new', 4)),
+        { ...mine, id: 'theirs', was: 'mine' },
+        { ...ours, id: 'yours', was: 'ours' },
+      ],
+      render,
+    );
+    expect(drawnThreads()).toEqual(['one', 'theirs', 'yours']);
+    expect([...parent!.querySelectorAll('[data-thread-id]')]).toEqual(cards);
+    expect(asked.toSorted()).toEqual(['update theirs', 'update yours']);
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', thread: 'theirs' });
+    expect(shown.threadsDrawn({ file: 'b' })).toEqual(['yours']);
+  });
+
+  test('a thread on screen given another id has it at once, and nothing waits to come', () => {
+    const shown = open();
+    const { render } = plain();
+    const mine = thread('mine', at('a', 'new', 4));
+    shown.setThreads([mine], render);
+    onScreen(['line 4'], ['mine']);
+    shown.setThreads([{ ...mine, id: 'theirs', was: 'mine' }], render);
+    expect(drawnThreads()).toEqual(['theirs']);
+  });
+
   test('the only thread under the cursor’s line shows the keyboard is on it, while the code has focus', async () => {
     const shown = open();
     const keyed: [string, boolean][] = [];
@@ -3570,6 +3605,22 @@ describe('threads beside lines', () => {
     expect(layer().hidden).toBe(true);
     expect(editor.querySelectorAll('.is-lit, .lo-lit')).toHaveLength(0);
     expect(newBubble().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  test('given another id, a pinned thread stays pinned, its lines lit and its mark where it was', () => {
+    const shown = open(events(), { threads: 'beside' });
+    const { render, drawn } = popped();
+    const mine = ranged('mine', at('a', 'new', 8), { side: 'new', line: 6 });
+    shown.setThreads([mine], plain().render, { popover: render });
+    shown.pinThread('mine');
+    const marks = lane('After');
+    shown.setThreads([{ ...mine, id: 'theirs', was: 'mine' }], plain().render);
+    expect(shown.pinned()).toEqual(['theirs']);
+    expect(drawn.at(-1)).toBe('theirs pinned');
+    expect(layer().hidden).toBe(false);
+    expect(litLines('After')).toEqual(['line 6', 'line 7', 'line 8']);
+    expect(lane('After')).toEqual(marks);
+    expect(shown.pinThread('mine')).toBe(false);
   });
 
   test('the folds and empty space between a lit range’s lines take its ground, beside them too', () => {
