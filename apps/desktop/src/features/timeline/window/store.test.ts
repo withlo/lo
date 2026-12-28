@@ -12,11 +12,14 @@ import type { PullTab } from '../../tab/window/shared.ts';
 import type { Item, TimelineView } from '../contract.ts';
 import {
   claim,
+  look,
   places,
   readTimeline,
   reviewsListed,
   showTimeline,
   shownTimelines,
+  sidebars,
+  takeSidebar,
   takeTimeline,
   unseen,
 } from './store.ts';
@@ -223,6 +226,20 @@ test('one read while its tab finds out what to open on is made ready at once', (
   readTimeline(tab(), true);
   takeTimeline(read('Plain words.'));
   expect(posts.asked).toEqual([['Plain words.']]);
+});
+
+test('where the reader is gets taken before what goes beside the description comes, which makes it taller', () => {
+  const taken: unknown[] = [];
+  const away = look(id, {
+    take: () => taken.push(sidebars.get(id)),
+    still: () => true,
+    seen: () => [],
+  });
+  const sidebar = { isDraft: true, labels: [], requested: [], reviews: [], assignees: [] };
+  takeSidebar({ id, sidebar });
+  expect(taken).toEqual([undefined]);
+  expect(sidebars.get(id)).toBe(sidebar);
+  away();
 });
 
 test('the reviews a timeline has are known once it’s all read, those it holds for the reader too', () => {
