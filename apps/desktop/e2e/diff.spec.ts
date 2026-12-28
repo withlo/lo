@@ -354,7 +354,7 @@ async function focusDiff(page: Page): Promise<void> {
   await expect.poll(async () => (await cursor(page))?.header).toBe(true);
 }
 
-test('draws every changed file in the left panel’s order, each as it starts out, with no styles refused, and focus moving has little drawn anew', async ({
+test('draws every changed file in the left panel’s order, each as it starts out, with no styles refused, and little styled twice', async ({
   page,
 }) => {
   const refused: string[] = [];
@@ -415,6 +415,20 @@ test('draws every changed file in the left panel’s order, each as it starts ou
   );
   expect(count).toBeGreaterThan(0);
   expect(count).toBeLessThan(elements / 2);
+
+  // Everything in the left panel's style worked out again, as when a view is shown: each element's
+  // once, but for a few. A `::selection` that names more has its own, and both highlights', worked
+  // out with it: four for each.
+  const panel = page.locator('[data-lo-left]');
+  const inside = await panel.evaluate((each) => each.querySelectorAll('*').length + 1);
+  const anew = await styled(page, () =>
+    panel.evaluate((each: HTMLElement) => {
+      each.style.setProperty('--lo-probe', '1');
+      return each.offsetHeight;
+    }),
+  );
+  expect(anew).toBeGreaterThanOrEqual(inside);
+  expect(anew).toBeLessThan(inside * 3);
 });
 
 test('answers its keys: files, changes, sides, layout, whitespace and folds, Esc on an overview’s note, and copying', async ({
