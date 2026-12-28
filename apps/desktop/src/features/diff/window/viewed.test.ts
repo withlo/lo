@@ -5,8 +5,9 @@ import type * as RevisionsShared from '../../revisions/window/shared.ts';
 import type { Drawn } from './tabs.ts';
 import { markViewed, marksFrom, nextUnviewed } from './viewed.ts';
 
-// The viewed marks, as `e` reads and toggles them, by path.
+// The viewed marks, as `e` reads and toggles them, by path, and the last one there was to give.
 const marks = vi.hoisted(() => new Set<string>());
+const last = vi.hoisted(() => ({ path: undefined as string | undefined }));
 vi.mock('../../revisions/window/shared.ts', async (original) => ({
   ...(await original<typeof RevisionsShared>()),
   toggleViewed: (_tab: string, file: { path: { text: string } }) => {
@@ -15,6 +16,10 @@ vi.mock('../../revisions/window/shared.ts', async (original) => ({
     return { kind: 'marking' };
   },
   passedOver: (_marks: unknown, path: { text: string }) => marks.has(path.text),
+  markedLast: (_tab: string, path: { text: string }) => {
+    last.path = path.text;
+  },
+  oneTooMany: (_tab: string, { path }: { path: { text: string } }) => last.path === path.text,
 }));
 
 const order = ['d0', 'd1', 'd2', 'd3'];
@@ -87,5 +92,19 @@ describe('e in the diff', () => {
     markViewed(drawn, line);
     expect([...marks].toSorted()).toEqual(['d2']);
     expect(went.at(-1)).toEqual(['d1', false, undefined]);
+  });
+
+  it('once too often after the last file does nothing, however the last was marked', () => {
+    for (const count of [undefined, 1]) {
+      marks.clear();
+      last.path = undefined;
+      for (const id of ['d0', 'd2', 'd3']) marks.add(id);
+      const { drawn, went } = diffOf(order);
+      markViewed(drawn, line, count);
+      expect(went).toEqual([['d1', true, undefined]]);
+      markViewed(drawn, line);
+      expect(marks.size).toBe(order.length);
+      expect(went).toHaveLength(1);
+    }
   });
 });

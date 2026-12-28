@@ -34,6 +34,7 @@ import {
   type Toggled,
 } from './viewed.ts';
 
+export { markedLast, oneTooMany } from './viewed.ts';
 export type { Mark, MarkFailure, ShownMarks, Toggled } from './viewed.ts';
 export type { Compared, ComparisonView } from '../contract.ts';
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { notice } from '../../../window/commands/notices.tsx';
@@ -9,6 +9,8 @@ import type { Files, PullView } from '../../tab/window/shared.ts';
 import { PATH_LIMIT } from '../../tree/contract.ts';
 import type { ComparisonView } from '../contract.ts';
 import {
+  markedLast,
+  oneTooMany,
   passedOver,
   toggleViewed,
   viewedFailureOf,
@@ -243,6 +245,25 @@ async function refused(path: string): Promise<string> {
   if (toggled.kind !== 'refused') throw new Error(`not refused: ${toggled.kind}`);
   return toggled.why;
 }
+
+describe('e once more right after it marked the last file', () => {
+  it('is one too many for a second, on that file alone, while it shows as viewed', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(5000);
+    onTestFinished(() => now.mockRestore());
+    expect(oneTooMany(TAB, file('src/b.ts'))).toBe(false);
+    toggleViewed(TAB, file('src/a.ts'));
+    markedLast(TAB, { text: 'src/a.ts' });
+    now.mockReturnValue(5999);
+    expect(oneTooMany(TAB, file('src/a.ts'))).toBe(true);
+    expect(oneTooMany(TAB, file('src/b.ts'))).toBe(false);
+    // GitHub didn't take the mark: `e` marks it again.
+    toggleViewed(TAB, file('src/a.ts'));
+    expect(oneTooMany(TAB, file('src/a.ts'))).toBe(false);
+    toggleViewed(TAB, file('src/a.ts'));
+    now.mockReturnValue(6000);
+    expect(oneTooMany(TAB, file('src/a.ts'))).toBe(false);
+  });
+});
 
 describe('what e refuses before anything is sent', () => {
   it('marking while there’s a newer push, or a diff of an older revision, but not clearing', async () => {

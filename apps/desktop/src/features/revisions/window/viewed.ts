@@ -170,6 +170,40 @@ function textOf(path: TreePath): string | undefined {
     : undefined;
 }
 
+/**
+ * How long after `e` marks the last file another on it is one more of the same presses, in
+ * milliseconds, and not the reader taking the mark back.
+ */
+const ONE_MORE = 1000;
+
+/** The file `e` marked last in each tab with none left to mark after it, and when. */
+const lasts = tabState<{ readonly path: string; readonly at: number } | undefined>(() => undefined);
+
+/**
+ * Notes that `e` just marked the file at `path` of `tab`'s, with none left to mark after it, for
+ * {@link oneTooMany}.
+ */
+export function markedLast(tab: string, path: TreePath): void {
+  lasts.set(tab, { path: path.text, at: performance.now() });
+}
+
+/**
+ * Whether `e` on the changed file at `path` of `tab`'s, or `previous` for a rename, is one press too
+ * many, right after it marked that one, the last: the keyboard is on it still, and a press meant to
+ * go on would take its mark back. It then does nothing.
+ */
+export function oneTooMany(
+  tab: string,
+  { path, previous }: { readonly path: TreePath; readonly previous: TreePath | null },
+): boolean {
+  const last = lasts.get(tab);
+  return (
+    last?.path === path.text &&
+    performance.now() - last.at < ONE_MORE &&
+    markIn(shownMarks.get(tab), path, previous) === 'viewed'
+  );
+}
+
 /** What `e` did: started marking a file viewed, or clearing its mark, or why it couldn't. */
 export type Toggled =
   | { readonly kind: 'marking' }

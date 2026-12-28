@@ -69,8 +69,9 @@ vi.mock('./main.ts', async () => {
   return { main: () => connected };
 });
 
-// The viewed marks, as `e` reads and toggles them, by path.
+// The viewed marks, as `e` reads and toggles them, by path, and the last one there was to give.
 const marks = vi.hoisted(() => new Set<string>());
+const last = vi.hoisted(() => ({ path: undefined as string | undefined }));
 vi.mock('../../revisions/window/shared.ts', async (original) => ({
   ...(await original<typeof RevisionsShared>()),
   toggleViewed: (_tab: string, file: { path: { text: string } }) => {
@@ -79,6 +80,10 @@ vi.mock('../../revisions/window/shared.ts', async (original) => ({
     return { kind: 'marking' };
   },
   passedOver: (_marks: unknown, path: { text: string }) => marks.has(path.text),
+  markedLast: (_tab: string, path: { text: string }) => {
+    last.path = path.text;
+  },
+  oneTooMany: (_tab: string, { path }: { path: { text: string } }) => last.path === path.text,
 }));
 
 beforeAll(() => {
@@ -357,6 +362,19 @@ describe('the tree’s keys', () => {
     expect(marks.size).toBe(2);
     act(() => markViewed(TAB.id, 'src/format.ts'));
     expect(marks.has('src/format.ts')).toBe(false);
+  });
+
+  it('e once too often after the last file does nothing', () => {
+    render();
+    for (const { path } of LOCAL.changes ?? []) marks.add(path.text);
+    onTestFinished(() => marks.clear());
+    marks.delete('src/format.ts');
+    act(() => markViewed(TAB.id, 'src/format.ts'));
+    act(() => markViewed(TAB.id, 'src/format.ts'));
+    expect(marks.has('src/format.ts')).toBe(true);
+    // On another file it clears its mark, as ever.
+    act(() => markViewed(TAB.id, 'src/parser.ts'));
+    expect(marks.has('src/parser.ts')).toBe(false);
   });
 
   it('open and close every folder, the keyboard going to the outermost one', () => {

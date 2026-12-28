@@ -1,14 +1,17 @@
 // `e` in the diff: marks the file the diff shows viewed, or clears its mark, through the revisions
 // feature. Marking closes the file and goes on to the next one that isn't viewed, in the order the
 // diff shows them, round the end; clearing opens it again. With a count, `3e` marks three files
-// and clears none. A failed write takes back the mark alone, never where the cursor went or what's
-// on screen, and its file's header says what failed. Where `e` can't mark a file, its viewed
-// control is dimmed, and says why.
+// and clears none. With none left, the cursor stays on the last one marked, and `e` once more right
+// then does nothing, so the presses that marked them all don't take the last mark back. A failed
+// write takes back the mark alone, never where the cursor went or what's on screen, and its file's
+// header says what failed. Where `e` can't mark a file, its viewed control is dimmed, and says why.
 
 import type { HeaderTarget, LineTarget } from '@lo/ui/code';
 
 import type { FileVersions } from '../contract.ts';
 import {
+  markedLast,
+  oneTooMany,
   passedOver,
   toggleViewed,
   viewedMarkOf,
@@ -79,6 +82,7 @@ export function markViewed(drawn: Drawn, target: LineTarget | HeaderTarget, coun
     return;
   }
   const { path, previous } = entry.versions;
+  if (oneTooMany(drawn.tab, { path, previous })) return;
   const toggled = toggleViewed(drawn.tab, { path, previous });
   switch (toggled.kind) {
     case 'refused':
@@ -93,6 +97,7 @@ export function markViewed(drawn: Drawn, target: LineTarget | HeaderTarget, coun
         const versions = entries.get(other)?.versions;
         return versions === undefined || passedOver(marks, versions.path, versions.previous);
       });
+      if (next === undefined) markedLast(drawn.tab, path);
       drawn.viewedHere(id, true, next);
       return;
     }
@@ -139,6 +144,8 @@ function markMany(
     if (!versions) return;
     const toggled = toggleViewed(drawn.tab, { path: versions.path, previous: versions.previous });
     if (toggled.kind !== 'marking') return;
-    drawn.viewedHere(each, true, marking[index + 1] ?? next);
+    const after = marking[index + 1] ?? next;
+    if (after === undefined) markedLast(drawn.tab, versions.path);
+    drawn.viewedHere(each, true, after);
   }
 }
