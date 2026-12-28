@@ -222,13 +222,13 @@ class Made {
     await this.ready(request);
     const left = this.ids.filter((id) => after === null || id > after);
     const given = left.slice(0, first);
-    const reviewThreads = {
+    const threads = {
       totalCount: this.ids.length,
       pageInfo: { hasNextPage: left.length > first, endCursor: given.at(-1) ?? null },
       nodes: given.map((id) => ({ id, comments: commentsOf(id) })),
       edges: given.map((cursor) => ({ cursor })),
     };
-    const repository = { pullRequest: { reviewThreads } };
+    const repository = { pullRequest: { reviewThreads: threads } };
     return Response.json({ data: { rateLimit: null, repository } });
   };
 }

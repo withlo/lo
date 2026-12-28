@@ -1493,7 +1493,7 @@ test('a read waiting out a backoff goes once another read gets an answer', async
 
 test('threads past the first hundred are asked for as the first check counts them', async () => {
   const r = recorded();
-  const counted = withBody(at(r, 1), (body) => {
+  const check = withBody(at(r, 1), (body) => {
     object(body, 'data', 'repository', 'pullRequest', 'reviewThreads')['totalCount'] = 160;
   });
   const threads = withBody(at(r, 1), (body) => {
@@ -1501,7 +1501,7 @@ test('threads past the first hundred are asked for as the first check counts the
     const reviewThreads = { totalCount: 160, pageInfo, nodes: [], edges: [] };
     object(body, 'data')['repository'] = { pullRequest: { reviewThreads } };
   });
-  const t = await Polling.start('many_threads', r.toSpliced(1, 1, counted), {
+  const t = await Polling.start('many_threads', r.toSpliced(1, 1, check), {
     delay: (what) => (what === 'ReviewThreads' ? 5000 : 1000),
     there: (what) => (what.startsWith('ReviewThread') ? threads : undefined),
   });
