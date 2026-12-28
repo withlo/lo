@@ -149,20 +149,20 @@ const STATES = { APPROVE: 'APPROVED', REQUEST_CHANGES: 'CHANGES_REQUESTED' } as 
  */
 function submittedAs(submitted: Interaction, event: keyof typeof STATES): Interaction {
   const { request, response } = submitted;
-  const review = at(response.body, 'data', 'submitPullRequestReview', 'pullRequestReview');
-  if (!isObject(review) || !isObject(request.variables)) {
+  const answer = at(response.body, 'data', 'submitPullRequestReview');
+  if (!isObject(answer) || !isObject(request.variables)) {
     throw new Error('the recorded submission names no review');
   }
+  // The review, each time the answer has it.
+  const submitPullRequestReview = Object.fromEntries(
+    Object.entries(answer).map(([name, review]) => [
+      name,
+      isObject(review) ? { ...review, state: STATES[event] } : review,
+    ]),
+  );
   return {
     request: { ...request, variables: { ...request.variables, event } },
-    response: {
-      ...response,
-      body: {
-        data: {
-          submitPullRequestReview: { pullRequestReview: { ...review, state: STATES[event] } },
-        },
-      },
-    },
+    response: { ...response, body: { data: { submitPullRequestReview } } },
   };
 }
 
@@ -609,7 +609,9 @@ function approvalAnswer(recorded: readonly Interaction[], number: number): Inter
   const posted = cassette('app_comments_now').interactions.find(({ interaction }) =>
     graphql('AddPullRequestReview')(interaction),
   )?.interaction;
-  if (!posted) throw new Error('app_comments_now posted no review');
+  const now = at(posted?.response.body, 'data', 'addPullRequestReview', 'now');
+  if (!posted || !isObject(now)) throw new Error('app_comments_now posted no review');
+  const review = { id: 'PRR_kwDOVleUfc8AAAABdErIvA', state: 'APPROVED' };
   return {
     request: {
       ...posted.request,
@@ -620,10 +622,14 @@ function approvalAnswer(recorded: readonly Interaction[], number: number): Inter
       body: {
         data: {
           addPullRequestReview: {
-            pullRequestReview: {
-              id: 'PRR_kwDOVleUfc8AAAABdErIvA',
-              state: 'APPROVED',
-              comments: { nodes: [] },
+            pullRequestReview: { ...review, comments: { nodes: [] } },
+            now: {
+              ...now,
+              ...review,
+              url: `https://github.com/rozed-dev/e2e/pull/${number}#pullrequestreview-6246025404`,
+              commit: { oid: head },
+              comments: { totalCount: 0 },
+              pullRequest: { reviewThreads: { nodes: [] } },
             },
           },
         },

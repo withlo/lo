@@ -8,17 +8,17 @@
       "commitOID": "5a48d2255817f0f19dfdfc3168925f0cdb85c630",
       "event": "COMMENT"
     },
-    "query_sha256": "78f1afd1a88b5ede43e01820453e20b6d2fd270b8b98c80c72d3ca7a388a763a"
+    "query_sha256": "34b02eccbd82b962fe9338f3e3993b4fee9def1b41bc556477d15d3fde87f6eb"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4969",
-      "x-ratelimit-reset": "1795760687",
+      "x-ratelimit-remaining": "4931",
+      "x-ratelimit-reset": "1798416780",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "31"
+      "x-ratelimit-used": "69"
     },
     "body": {
       "data": {

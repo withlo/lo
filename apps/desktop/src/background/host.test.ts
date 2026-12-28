@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { answer, host as portHost, type Execute } from './host.ts';
+import { answer, atWork, host as portHost, type Execute } from './host.ts';
 import { defaultLimits } from './runners.ts';
 import sampleRunner from './test/jobs.ts';
 
@@ -41,6 +41,20 @@ describe('a port’s jobs', () => {
       error: { code: 'cancelled', message: 'gone' },
     });
   });
+});
+
+it('says it’s busy from the first message to the last answer, however many come between', () => {
+  const told: string[] = [];
+  const work = atWork((now) => told.push(now));
+  const [first, second] = [work(), work()];
+  first();
+  const third = work();
+  second();
+  expect(told).toEqual(['busy']);
+  third();
+  expect(told).toEqual(['busy', 'idle']);
+  work()();
+  expect(told).toEqual(['busy', 'idle', 'busy', 'idle']);
 });
 
 describe('answer', () => {

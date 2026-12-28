@@ -17,19 +17,19 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4957",
-      "x-ratelimit-reset": "1794633503",
+      "x-ratelimit-remaining": "4872",
+      "x-ratelimit-reset": "1798431207",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "43"
+      "x-ratelimit-used": "128"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 4957,
-          "used": 43,
-          "resetAt": "2026-11-14T05:18:23Z"
+          "remaining": 4872,
+          "used": 128,
+          "resetAt": "2026-12-28T04:13:27Z"
         },
         "repository": {
           "pullRequest": {
@@ -41,10 +41,10 @@
             "createdAt": "2026-11-13T18:57:42Z",
             "lastEditedAt": null,
             "timelineEvents": {
-              "updatedAt": "2026-11-14T01:51:19Z"
+              "updatedAt": "2026-12-28T03:19:35Z"
             },
             "timelineItems": {
-              "filteredCount": 22,
+              "filteredCount": 29,
               "pageInfo": {
                 "hasPreviousPage": false,
                 "startCursor": "Y3Vyc29yOnYyOpPPAAABodTQjcAH2gAzNTMwMTE4NDI5MzpkZjY3OWZhZTI3OGNhMjQ5OGUyMGUwNjZlNGJiZDU0NTZhYTk3NDhi"
@@ -535,6 +535,157 @@
                         "nameWithOwner": "withlo/lo"
                       }
                     }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABodhcXDACqzIyMDUyNjExNDIx",
+                  "node": {
+                    "__typename": "CrossReferencedEvent",
+                    "actor": {
+                      "__typename": "User",
+                      "login": "scornz"
+                    },
+                    "createdAt": "2026-11-14T04:41:34Z",
+                    "willCloseTarget": false,
+                    "source": {
+                      "__typename": "PullRequest",
+                      "number": 154,
+                      "title": "feat(desktop): comment in the timeline, and edit or delete your comments there",
+                      "url": "https://github.com/withlo/lo/pull/154",
+                      "repository": {
+                        "nameWithOwner": "withlo/lo"
+                      }
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABodiuh1gFqjU5MDIxNDk4Mjk=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABX8uoxQ",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "ACC4 summary: two notes inline.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-11-14T06:08:01Z",
+                    "submittedAt": "2026-11-14T06:11:19Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/94#pullrequestreview-5902149829",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c"
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABodjLgVACqzIyMDY5MTUxMjE0",
+                  "node": {
+                    "__typename": "CrossReferencedEvent",
+                    "actor": {
+                      "__typename": "User",
+                      "login": "scornz"
+                    },
+                    "createdAt": "2026-11-14T06:42:58Z",
+                    "willCloseTarget": false,
+                    "source": {
+                      "__typename": "PullRequest",
+                      "number": 158,
+                      "title": "fix(ui): let late threads come at the next input, and a reply grow into its box's room",
+                      "url": "https://github.com/withlo/lo/pull/158",
+                      "repository": {
+                        "nameWithOwner": "withlo/lo"
+                      }
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABohkIHaACqzI1MjU3Nzc2MDAz",
+                  "node": {
+                    "__typename": "CrossReferencedEvent",
+                    "actor": {
+                      "__typename": "User",
+                      "login": "scornz"
+                    },
+                    "createdAt": "2026-11-26T18:04:52Z",
+                    "willCloseTarget": false,
+                    "source": {
+                      "__typename": "PullRequest",
+                      "number": 309,
+                      "title": "feat(desktop): open review threads in a popover beside lines, behind a setting",
+                      "url": "https://github.com/withlo/lo/pull/309",
+                      "repository": {
+                        "nameWithOwner": "withlo/lo"
+                      }
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABohuGUIgCqzI1MzY4NDA4NDQ2",
+                  "node": {
+                    "__typename": "CrossReferencedEvent",
+                    "actor": {
+                      "__typename": "User",
+                      "login": "scornz"
+                    },
+                    "createdAt": "2026-11-27T05:41:57Z",
+                    "willCloseTarget": false,
+                    "source": {
+                      "__typename": "PullRequest",
+                      "number": 325,
+                      "title": "fix(desktop): show a review's comments in the diff by the review each comment names",
+                      "url": "https://github.com/withlo/lo/pull/325",
+                      "repository": {
+                        "nameWithOwner": "withlo/lo"
+                      }
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABorqluigFqjY1MjU1NDgyMDc=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABhPP2rw",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "One question inline.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-12-28T03:15:37Z",
+                    "submittedAt": "2026-12-28T03:15:53Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/94#pullrequestreview-6525548207",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "cd44b64496be1a5e43c30aa48c8ed98edbbd7b3c"
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABorqpHVgAqjgxMzc3NDYzNDE=",
+                  "node": {
+                    "__typename": "IssueComment",
+                    "id": "IC_kwDOVleUfc8AAAAB5QwnpQ",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Posted from the timeline’s box. Then edited.",
+                    "createdAt": "2026-12-28T03:19:35Z",
+                    "lastEditedAt": "2026-12-28T03:19:43Z",
+                    "url": "https://github.com/rozed-dev/e2e/pull/94#issuecomment-8137746341",
+                    "isMinimized": false,
+                    "minimizedReason": null,
+                    "viewerCanUpdate": true,
+                    "viewerCanDelete": true
                   }
                 }
               ]

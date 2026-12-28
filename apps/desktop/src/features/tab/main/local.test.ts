@@ -482,6 +482,36 @@ describe('a local copy', { timeout: 60_000 }, () => {
     local.close();
   });
 
+  it('says where GitHub’s base has it start once another fetch brings that', async () => {
+    // GitHub's base, the head's own first commit, which nothing serves yet.
+    const remote = writeAppRemote(folder());
+    const bare = join(new URL(remote).pathname, 'rozed-dev', 'e2e.git');
+    const other = join(new URL(writeAppRemote(folder())).pathname, 'rozed-dev', 'e2e.git');
+    const onto = git(
+      other,
+      'commit-tree',
+      `${APP_PULL.head}^{tree}`,
+      '-p',
+      APP_PULL.head,
+      '-m',
+      'on',
+    );
+    const { local, last } = copyIn(await testGit(remote));
+    const refs = { ...REFS, base: parseOid(onto) };
+    local.want(refs);
+    local.show(on(refs));
+    await expect
+      .poll(last, { timeout: 40_000 })
+      .toMatchObject({ kind: 'ready', base: APP_PULL.base, mergeBase: APP_PULL.base });
+    git(bare, 'fetch', other, onto);
+    git(bare, 'update-ref', 'refs/kept/base', onto);
+    await (await local.clone)!.fetchCommit(parseOid(onto));
+    expect(last()).not.toHaveProperty('newStart');
+    local.want(refs);
+    await expect.poll(last).toMatchObject({ mergeBase: APP_PULL.base, newStart: APP_PULL.head });
+    local.close();
+  });
+
   it('fetches a merged pull request’s base by its ID when its branch no longer holds it', async () => {
     // The base branch fast-forwarded to the head, and GitHub's base, a commit after the one the
     // pull request branched from, kept only by a ref no fetch of the branch brings.
@@ -766,6 +796,41 @@ describe("a stack's layer's local copy", { timeout: 60_000 }, () => {
     local.show(on(ON_A, { head: STACK_PULLS.b.head }));
     local.show(on(ON_A));
     await expect.poll(last).toMatchObject({ kind: 'ready', mergeBase: STACK_PULLS.a.head });
+    expect(last()).not.toHaveProperty('newStart');
+    local.close();
+  });
+
+  it('says where it would start once its base branch changes, and starts there once asked', async () => {
+    const { local, last } = await readyC();
+    // Nothing to take yet.
+    local.take();
+    expect(last()).toMatchObject({ mergeBase: STACK_PULLS.root });
+    local.want(ON_A);
+    local.show(on(ON_A));
+    await local.caughtUp();
+    expect(last()).toMatchObject({
+      mergeBase: STACK_PULLS.root,
+      newStart: STACK_PULLS.a.head,
+    });
+    // Put back on the branch it was on, it starts where it does.
+    local.want(C);
+    local.show(on(C));
+    await local.caughtUp();
+    expect(last()).toMatchObject({ mergeBase: STACK_PULLS.root });
+    expect(last()).not.toHaveProperty('newStart');
+
+    local.want(ON_A);
+    local.show(on(ON_A));
+    await local.caughtUp();
+    local.take();
+    expect(last()).toEqual({
+      kind: 'ready',
+      head: STACK_PULLS.c.head,
+      base: STACK_PULLS.a.head,
+      mergeBase: STACK_PULLS.a.head,
+      offline: false,
+      folder: CLONE,
+    });
     local.close();
   });
 

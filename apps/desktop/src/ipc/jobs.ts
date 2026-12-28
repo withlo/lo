@@ -79,6 +79,12 @@ export type JobReply = { id: number } & (
   { ok: true; value: unknown } | { ok: false; error: Failure }
 );
 
+/**
+ * What the process tells main of itself, for main to measure its memory while it works: `busy` as
+ * the first message to answer comes, before it's looked at, and `idle` once all are answered.
+ */
+export type Working = 'busy' | 'idle';
+
 /** The channel main tells the window about the background process on, through the preload. */
 export const handOver = 'lo:background';
 

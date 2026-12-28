@@ -1,8 +1,12 @@
 # Changes the text of a comment on a pull request itself.
+# `now` is what Lo's reads would say of it, as in add_pull_request_review.graphql.
 mutation UpdateIssueComment($id: ID!, $body: String!) {
   updateIssueComment(input: { id: $id, body: $body }) {
     issueComment {
       id
+    }
+    now: issueComment {
+      ...CommentItem
     }
   }
 }
