@@ -5724,18 +5724,15 @@ describe('files attached', () => {
     answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'notInDiff' } });
   });
 
-  test('nothing is sent while one is on its way in, by `⌘⏎` or a button, and it goes once it’s in', async () => {
-    const { drawn, box } = await opened();
-    drawn[0]!.on.files?.([png()]);
-    await vi.waitFor(() => expect(uploadIds()).toHaveLength(1));
+  test('pressed twice while its file is on its way in, by `⌘⏎` and a button, a comment goes once, with it', async () => {
+    const { drawn, box, uploaded } = await uploading();
+    answers['comments.send'] = () => TAKEN;
     drawn[0]!.on.submit('main');
     await send(box, 'now');
     expect(asked('comments.send')).toEqual([]);
-    uploads[0]!({ kind: 'uploaded', markdown: '![shot](https://example.com/a.png)', viaGh: false });
-    await vi.waitFor(async () => {
-      await send(box, 'review');
-      expect(asked('comments.send')).toHaveLength(1);
-    });
+    uploaded();
+    await vi.waitFor(() => expect(asked('comments.send')).not.toEqual([]));
+    expect(asked('comments.send')).toMatchObject([{ text: `${SHOT}\nShip it?`, how: 'review' }]);
   });
 
   test('a restored draft holding a placeholder whose upload isn’t under way is sent without it', async () => {
