@@ -75,7 +75,7 @@ describe('a target out of sight', () => {
     const made = setup({ commands: testCommands(ran, [commands]) });
     const view = new FakeView();
     view.target = target;
-    const away = { file: place(90), show: vi.fn(() => void (view.away = undefined)) };
+    const away = { file: place(90), show: vi.fn<() => void>(() => void (view.away = undefined)) };
     view.away = away;
     return { ...made, ran, view, away, at: scope('diff', view) };
   }

@@ -407,11 +407,11 @@ const harness = {
    * out of sight, the one it says such a key takes, in the scene with a deleted file.
    */
   keysOn(): { key: string; tree: string | undefined; away: string | undefined } {
-    const file = view().keyState().away?.file;
+    const spot = view().keyState().away?.file;
     return {
       key: view().keysFile(),
       tree: followed,
-      away: file && (file.kind === 'header' ? file.file : file.at.file),
+      away: spot && (spot.kind === 'header' ? spot.file : spot.at.file),
     };
   },
   /**

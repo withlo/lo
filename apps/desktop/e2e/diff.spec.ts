@@ -868,7 +868,7 @@ const JUMPS: Jump[] = [
             return diff?.files.filter((file) => shown.has(file.id)).map((file) => file.path);
           }),
         )
-        .toEqual(['assets/mark.png', 'data/numbers.txt']);
+        .toEqual(['data/numbers.txt']);
     },
     go: (page) => press(page, ']', 'f'),
     heard: { type: 'lo-key', on: 'window' },

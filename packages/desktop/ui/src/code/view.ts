@@ -1014,6 +1014,8 @@ class View implements DiffView {
    * back up, the line stays where it is on the page, as everything does.
    */
   #jumped: { at: Spot; page: number; offset: number } | undefined;
+  /** Whether a jump's line has yet to come on screen, as it does as the editor next measures. */
+  #bringing = false;
   /** Counts the lines put back, so only the latest is held. */
   #holds = 0;
   /**
@@ -3387,6 +3389,11 @@ class View implements DiffView {
         yMargin: Math.max(0, down - HEADER_HEIGHT),
       }),
     });
+    this.#bringing = true;
+    // After the editor has measured, which it was asked to first.
+    requestAnimationFrame(() => {
+      this.#bringing = false;
+    });
     this.#hold({ at: this.#spot(first), offset: -down }, down === 0);
     // Where it leaves the cursor is where it stays: brought back on screen, it would take the line
     // away again each frame the hold puts it back.
@@ -4699,7 +4706,8 @@ class View implements DiffView {
    * file on screen, by what's at its top, and what brings the cursor back.
    */
   #away(target: LineTarget | HeaderTarget): Away | undefined {
-    if (!this.#showing() || this.#cursorFile() !== undefined) return undefined;
+    // One a jump takes the cursor to is on its way: asked now, it'd come before the frame it's due in.
+    if (!this.#showing() || this.#bringing || this.#cursorFile() !== undefined) return undefined;
     // One a key just moved comes on screen as its editor measures.
     this.#measured();
     if (this.#cursorFile() !== undefined || this.#threadShown(target.thread)) return undefined;

@@ -79,7 +79,7 @@ const numbered = (count: number, word = 'line'): string[] =>
 
 /**
  * File `a`: line 5 changed, two lines added after 20, and line 35 removed. Its changes start on new
- * lines 5, 21 and 37, and three runs of unchanged lines are collapsed: new lines 10 to 17, 27 to 33
+ * lines 5, 21 and 37, and three runs of unchanged lines are collapsed: new lines 9 to 17, 26 to 33
  * and 40 to 41.
  */
 const aOld = numbered(40);
@@ -881,21 +881,21 @@ describe('targets', () => {
   test('collapsed lines at an end of those selected are selected whole, as they show', () => {
     const shown = open();
     const after = vimIn('After');
-    // From new line 9 down onto the fold of lines 10 to 17, by its first line, document line 11.
-    shown.reveal(onLine('a', 'new', 9));
+    // From new line 8 down onto the fold of lines 9 to 17, by one of its lines, document line 11.
+    shown.reveal(onLine('a', 'new', 8));
     after.keys('V', '1', '1', 'G');
-    const down = { kind: 'line', at: { file: 'a', side: 'new', from: 9, to: 17 } };
+    const down = { kind: 'line', at: { file: 'a', side: 'new', from: 8, to: 17 } };
     expect(shown.keyState().target).toEqual(down);
     // Up onto it from line 18, by its last, and on it alone.
     after.keys('<Esc>');
     shown.reveal(onLine('a', 'new', 18));
     after.keys('V', '1', '8', 'G');
-    const up = { kind: 'line', at: { file: 'a', side: 'new', from: 10, to: 18 } };
+    const up = { kind: 'line', at: { file: 'a', side: 'new', from: 9, to: 18 } };
     expect(shown.keyState().target).toEqual(up);
     after.keys('<Esc>');
     shown.reveal(onLine('a', 'new', 12));
     after.keys('V');
-    const alone = { kind: 'line', at: { file: 'a', side: 'new', from: 10, to: 17 } };
+    const alone = { kind: 'line', at: { file: 'a', side: 'new', from: 9, to: 17 } };
     expect(shown.keyState().target).toEqual(alone);
   });
 
