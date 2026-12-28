@@ -495,7 +495,7 @@ describe('a local copy', { timeout: 60_000 }, () => {
     const { local, last } = copyIn(await testGit(remote));
     const refs = { ...REFS, base: parseOid(onto) };
     local.want(refs);
-    local.show(APP_PULL.head);
+    local.show(on(refs));
     await expect
       .poll(last, { timeout: 40_000 })
       .toMatchObject({ kind: 'ready', base: APP_PULL.base, mergeBase: APP_PULL.base });
@@ -769,9 +769,10 @@ describe("a stack's layer's local copy", { timeout: 60_000 }, () => {
   it('says where it would start once its base branch changes, and starts there once asked', async () => {
     const { local, last } = await readyC();
     // Nothing to take yet.
-    local.restart();
+    local.take();
     expect(last()).toMatchObject({ mergeBase: STACK_PULLS.root });
-    local.want({ ...C, baseBranch: 'stack/a', base: parseOid(STACK_PULLS.a.head) });
+    local.want(ON_A);
+    local.show(on(ON_A));
     await local.caughtUp();
     expect(last()).toMatchObject({
       mergeBase: STACK_PULLS.root,
@@ -779,13 +780,15 @@ describe("a stack's layer's local copy", { timeout: 60_000 }, () => {
     });
     // Put back on the branch it was on, it starts where it does.
     local.want(C);
+    local.show(on(C));
     await local.caughtUp();
     expect(last()).toMatchObject({ mergeBase: STACK_PULLS.root });
     expect(last()).not.toHaveProperty('newStart');
 
-    local.want({ ...C, baseBranch: 'stack/a', base: parseOid(STACK_PULLS.a.head) });
+    local.want(ON_A);
+    local.show(on(ON_A));
     await local.caughtUp();
-    local.restart();
+    local.take();
     expect(last()).toEqual({
       kind: 'ready',
       head: STACK_PULLS.c.head,
