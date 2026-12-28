@@ -1659,6 +1659,12 @@
   justify-content: flex-end;
   min-height: var(--lo-sp-24);
 }
+/* An end that says no time is by the words' first line still, as text there would be. */
+@utility row-head-alone {
+  &::before {
+    content: '\200b';
+  }
+}
 @utility tl-marked {
   gap: var(--lo-sp-12);
   @container (width < 480px) {

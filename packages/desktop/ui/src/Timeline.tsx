@@ -509,7 +509,7 @@ function HeadEnd({
 }) {
   return (
     <span
-      className={`row-head-end gap-x-8 text-small ${children === undefined ? 'self-start' : ''} ${className}`}
+      className={`row-head-end gap-x-8 text-small ${children === undefined ? 'row-head-alone' : ''} ${className}`}
     >
       {children !== undefined && <span className="me-auto">{children}</span>}
       {menu && <MoreButton shy />}
@@ -1013,7 +1013,10 @@ export function TimelineReview({
           </span>
           <span className="row-head-text row-head-words">
             <TimelineName bot={bot}>{author}</TimelineName> {words}
-            {revision !== undefined && ` · ${revision}`}
+            {/* Never on a line of its own. */}
+            {revision !== undefined && (
+              <span className="whitespace-nowrap">{` · ${revision}`}</span>
+            )}
             {dismissed && <LineTag>Dismissed</LineTag>}
           </span>
           <HeadEnd menu={menu}>
