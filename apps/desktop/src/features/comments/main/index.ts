@@ -12,7 +12,6 @@
 // as, whose token goes only to GitHub's address for an attachment. And the files attached to
 // comments, uploaded as the window hands them over (`./uploads.ts`).
 
-import { parseOid } from '@lo/git';
 import { attachmentTarget } from '@lo/github';
 import { app, net, session } from 'electron';
 
@@ -41,6 +40,7 @@ import { readBodies } from './bodies.ts';
 import { askGitHub, BotPictures, BotTable } from './bots.ts';
 import { CommentableReads } from './commentable.ts';
 import { DraftStore } from './drafts.ts';
+import { Landing } from './landing.ts';
 import { IMAGE_LIMITS, ImageError, Images } from './images.ts';
 import { Signatures } from './signatures.ts';
 import { summaries } from './summary.ts';
@@ -63,6 +63,12 @@ const log = (line: string) => console.error(`comments: ${line}`);
 
 /** Why a video didn't play: a video error names a host at most, and anything else is Lo's mistake. */
 const whyNot = (error: unknown) => (error instanceof VideoError ? error.message : String(error));
+
+/**
+ * How long Lo waits, as it quits, for the writes pressed before: a moment less than a feature may
+ * take to stop, so it stops as it should.
+ */
+const QUIT_WAIT = 4_500;
 
 let reads: ThreadReads | undefined;
 let writer: Writer | undefined;
@@ -167,6 +173,15 @@ export default defineFeature(contract, {
     const service = use(tabs);
     const kept = new DraftStore(database);
     store = kept;
+    const comparing = (id: string) => {
+      const on = use(comparisons).onScreen(id);
+      return on.kind === 'revisions' ? on.comparing.new : undefined;
+    };
+    const landing = new Landing({
+      view: (id) => service.pull(id),
+      clone: (id) => service.clone(id),
+      comparing,
+    });
     const writing = new Writer({
       poller: (login) => use(github).poller(login),
       view: (id) => service.pull(id),
@@ -175,16 +190,7 @@ export default defineFeature(contract, {
       publish: (view) => publish('drafts', view),
       publishActs: (view) => publish('acts', view),
       publishJoined: (view) => publish('joined', view),
-      async unchanged(id, from, to, path) {
-        const repo = await service.clone(id);
-        if (!repo) return false;
-        const patch = await repo.patch(
-          parseOid(from),
-          parseOid(to),
-          new TextEncoder().encode(path),
-        );
-        return !patch.binary && patch.hunks.length === 0;
-      },
+      landing,
       log: (line) => log(`writing: ${line}`),
       ahead: async (login) => (await use(github).client(login)).githubAhead(),
     });
@@ -201,10 +207,7 @@ export default defineFeature(contract, {
       view: (id) => service.pull(id),
       poller: (login) => use(github).poller(login),
       clone: (id) => service.clone(id),
-      comparing(id) {
-        const on = use(comparisons).onScreen(id);
-        return on.kind === 'revisions' ? on.comparing.new : undefined;
-      },
+      comparing,
       log: (line) => log(`commentable lines: ${line}`),
     });
     const threads = new ThreadReads({
@@ -225,6 +228,7 @@ export default defineFeature(contract, {
     });
     reads = threads;
     const followWriting = (id: string) => {
+      landing.heard(id);
       writing.follow(id);
       void writing.headShown(id);
     };
@@ -233,7 +237,10 @@ export default defineFeature(contract, {
         threads.follow(id);
         followWriting(id);
       }),
-      service.onTabs(() => commentable?.forgetClosed()),
+      service.onTabs(() => {
+        commentable?.forgetClosed();
+        landing.forgetClosed();
+      }),
       use(github).onEvent((event) => {
         if (event.kind === 'removed') writing.forget(event.login);
       }),
@@ -241,7 +248,9 @@ export default defineFeature(contract, {
       service.onTabs(({ active }) => {
         if (active !== undefined) threads.follow(active);
       }),
-      use(comparisons).onChange((id) => threads.compared(id)),
+      use(comparisons).onChange((id) => {
+        threads.compared(id);
+      }),
     );
     for (const tab of service.list().tabs) {
       if (tab.kind !== 'pull') continue;
@@ -324,7 +333,10 @@ export default defineFeature(contract, {
       }),
     );
   },
-  stop() {
+  async stop({ use }) {
+    // What was pressed goes, before anything it needs stops, and no poll holds it up.
+    use(github).finishing();
+    await writer?.finish(QUIT_WAIT);
     for (const stop of stops.splice(0)) stop();
     reads?.stop();
     reads = undefined;

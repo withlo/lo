@@ -75,8 +75,13 @@ const shown = (commit: OverviewCommit, header = HEAD): CheckedOverview =>
 
 describe('what a tab’s overview is', () => {
   it('is being read until main says what the ref holds, and none when it holds none', () => {
-    expect(standingOf(undefined, undefined)).toEqual({ kind: 'reading' });
-    expect(standingOf(stateOf(), undefined)).toEqual({ kind: 'reading' });
+    expect(standingOf(undefined, undefined)).toEqual({ kind: 'reading', coming: false });
+    expect(standingOf(stateOf(), undefined)).toEqual({ kind: 'reading', coming: false });
+    // The ref holds one, which main is still reading.
+    expect(standingOf(stateOf({ found: 'commit' }), undefined)).toEqual({
+      kind: 'reading',
+      coming: true,
+    });
     expect(standingOf(stateOf({ found: 'none' }), undefined)).toEqual({
       kind: 'none',
       notCommit: false,
@@ -130,8 +135,9 @@ describe('what a tab’s overview is', () => {
 
   it('says whether it shows, for opening on it', () => {
     const commit = commitOf();
-    expect(knownOf({ kind: 'reading' })).toBe('unknown');
-    expect(knownOf({ kind: 'checking', commit })).toBe('unknown');
+    expect(knownOf({ kind: 'reading', coming: false })).toBe('unknown');
+    expect(knownOf({ kind: 'reading', coming: true })).toBe('coming');
+    expect(knownOf({ kind: 'checking', commit })).toBe('coming');
     expect(knownOf(standingOf(stateOf({ found: 'commit', overview: commit }), shown(commit)))).toBe(
       'shown',
     );
@@ -202,7 +208,7 @@ describe('the view switch’s mark', () => {
   const state = stateOf({ found: 'commit', overview: commit });
 
   it('is none while Lo finds out, a ring when there’s none, and red when it can’t be shown', () => {
-    expect(markOf({ kind: 'reading' }, undefined)).toBeUndefined();
+    expect(markOf({ kind: 'reading', coming: true }, undefined)).toBeUndefined();
     expect(markOf({ kind: 'checking', commit }, undefined)).toBeUndefined();
     expect(markOf({ kind: 'none', notCommit: false }, undefined)).toBe('none');
     expect(markOf({ kind: 'newer', commit, format: 2 }, undefined)).toBe('error');
@@ -216,6 +222,9 @@ describe('the view switch’s mark', () => {
     expect(markWords('stale')).toBe('Overview · out of date');
     expect(markWords('error')).toBe('Overview · can’t show');
     expect(markWords('none')).toBe('No overview yet');
+    // One that came after the tab went to another view for want of it.
+    expect(markWords('current', true)).toBe('Overview ready');
+    expect(markWords('stale', true)).toBe('Overview ready · out of date');
   });
 });
 
@@ -236,7 +245,7 @@ describe('the prompt each overview offers, and its revisions', () => {
       }),
     ).toBe('shrink');
     expect(promptKindOf({ kind: 'newer', commit, format: 2 })).toBeUndefined();
-    expect(promptKindOf({ kind: 'reading' })).toBeUndefined();
+    expect(promptKindOf({ kind: 'reading', coming: false })).toBeUndefined();
   });
 
   it('labels a revision by its number, and no commit that isn’t a revision’s head', () => {

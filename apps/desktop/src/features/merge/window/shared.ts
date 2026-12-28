@@ -1,10 +1,13 @@
 // What the merge feature's window offers the others: asking to turn auto-merge on for a pull request
 // from outside its merge panel, as the merge queue's `a` does for one that left the queue, through
-// the panel's own confirmation, so the same checks guard it.
+// the panel's own confirmation, so the same checks guard it; and the account's own verdict on a pull
+// request, as its merge status has it.
+
+import { useStore } from 'zustand';
 
 import { refuse } from '../../../window/commands/notices.tsx';
 import { activeTab, withoutBidi } from '../../tab/window/shared.ts';
-import type { MergeView } from '../contract.ts';
+import type { MergeView, YourVerdict } from '../contract.ts';
 import { openPanel, panelTrouble } from './actions.ts';
 import { autoMergeFromPanel } from './merging.ts';
 import { shipping, statuses } from './store.ts';
@@ -95,6 +98,26 @@ export function askAutoMerge(id: string, number: number): () => void {
   }, AUTO_MERGE_WAIT);
   look();
   return stop;
+}
+
+/** Your verdict on a pull request, as GitHub counts it, and when Lo last read it. */
+export interface VerdictRead {
+  readonly yours: YourVerdict | null;
+  readonly readAt: number;
+}
+
+/** Your verdict on view `view`'s pull request. */
+export function useYourVerdict(view: string): VerdictRead | undefined {
+  return verdictIn(useStore(statuses, ({ views }) => views.get(view)));
+}
+
+/** Your verdict on view `view`'s pull request now, as {@link useYourVerdict} has it. */
+export function yourVerdict(view: string): VerdictRead | undefined {
+  return verdictIn(statuses.getState().views.get(view));
+}
+
+function verdictIn(now: MergeView | undefined): VerdictRead | undefined {
+  return now?.kind === 'known' ? { yours: now.state.yours, readAt: now.state.readAt } : undefined;
 }
 
 /**

@@ -8,7 +8,6 @@
 import { changeRefusal } from '@lo/review';
 
 import { refuse } from '../../../window/commands/notices.tsx';
-import { inputsSoFar } from '../../../window/inputs.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { EditPlaceRow } from '../contract.ts';
 import { actsAsAnother, COULDNT_EDIT, failed, failedBefore, setAsking, unfailed } from './acts.ts';
@@ -16,14 +15,16 @@ import {
   bringToTimeline,
   canWrite,
   dropStartedEdit,
+  focusInTimeline,
   hasBox,
   knowPull,
   loginOf,
   offline,
   openInTimeline,
+  timelineBox,
 } from './boxes.ts';
 import { main } from './main.ts';
-import { actText } from './writing.ts';
+import { actText, ON_PULL } from './writing.ts';
 
 /** A comment on the pull request itself, as the timeline shows it. */
 export interface PullComment {
@@ -146,29 +147,9 @@ export function removeOnPull(tab: PullTab, comment: PullComment): void {
   });
 }
 
-/** What puts focus in each view's box at the end of its timeline, while the timeline draws it. */
-const focusers = new Map<string, () => void>();
-
 /**
- * The views whose box was asked for focus before their timeline drew it, by how much the reader had
- * done then: it takes focus as it comes, if they've done nothing since.
- */
-const awaited = new Map<string, number>();
-
-/** Says what puts focus in view `view`'s box at its timeline's end, until the returned function. */
-export function setPullBoxFocus(view: string, focus: () => void): () => void {
-  focusers.set(view, focus);
-  const asked = awaited.get(view);
-  awaited.delete(view);
-  if (asked !== undefined && asked === inputsSoFar()) queueMicrotask(focus);
-  return () => {
-    if (focusers.get(view) === focus) focusers.delete(view);
-  };
-}
-
-/**
- * `c` in tab `tab`'s timeline: focus in the box at its end, brought on screen, or as the timeline
- * draws it. Says why not, when it can't take a comment.
+ * `c` in tab `tab`'s timeline: focus in the box at its end, brought on screen, which the timeline
+ * draws for it where it hasn't read its rows yet. Says why not, when it can't take a comment.
  */
 export function focusPullBox(tab: PullTab): void {
   const can = canWrite(tab.id);
@@ -177,8 +158,7 @@ export function focusPullBox(tab: PullTab): void {
     return;
   }
   // The draft is under the code block it was written on: it comes here, and takes focus as it does.
-  if (bringToTimeline(tab.id)) return;
-  const focus = focusers.get(tab.id);
-  if (focus) focus();
-  else awaited.set(tab.id, inputsSoFar());
+  bringToTimeline(tab.id);
+  const box = timelineBox(tab.id, ON_PULL);
+  if (box) focusInTimeline(box);
 }

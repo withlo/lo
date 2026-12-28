@@ -92,6 +92,8 @@ export interface GithubAccess {
    * foreground. Throws for an account Lo doesn't have.
    */
   poller(login: string): Promise<Poller>;
+  /** Has every account's poller only finish what was pressed, as Lo quits ({@link Poller.finishing}). */
+  finishing(): void;
   /**
    * The account to open `repo` with: the one that can see it, or the one remembered for it, or a
    * question for the user. Each account's check waits its turn in its poller's queue.

@@ -2,11 +2,11 @@
 // repository, a fork's pull request's included, read through GitHub's REST API as the tab's
 // account, with each answer's ETag, so a read that finds nothing changed costs nothing. For a
 // commit Lo hasn't read, the top of its tree and then `terms.json`, raw, by its ID, kept once it
-// hashes to it: all in one turn in the account's queue, and never a file larger than the store may
-// be. One read serves every tab of the repository that acts as the same account.
+// hashes to it, and never a file larger than the store may be. One read serves every tab of the
+// repository that acts as the same account.
 //
-// They're read with a tab's overview, while it has one to show, in a turn after the overview's read
-// went through, never ahead of what a view waits on, so nothing the overview shows waits for them:
+// They're read with a tab's overview, while it has one to show, after the overview's read went
+// through, never ahead of what a view waits on, so nothing the overview shows waits for them:
 // as the tab is shown, if they weren't read in the last 30 s, and every 5 minutes while it's on
 // screen, never sooner than GitHub's `x-poll-interval` asks of polling or a failure's wait. While
 // the tab is on screen, they're also read by themselves, three times at most for a pull request that
@@ -646,7 +646,7 @@ export class Stores {
     const { acting, repository } = entry;
     if (!acting) return;
     try {
-      await this.#reads.github(acting, (client) => this.#turn(entry, client, force), priority);
+      await this.#reads.github(acting, (client) => this.#readAll(entry, client, force), priority);
       entry.failures = 0;
       entry.problem = undefined;
       entry.readable = true;
@@ -667,11 +667,11 @@ export class Stores {
   }
 
   /**
-   * Reads the ref, and for a commit not read yet, its `terms.json`, in a turn held; and with a
-   * commit, or no ref, which the first term makes, whether the account may change them, if that's
-   * not known, or `force` asks again.
+   * Reads the ref, and for a commit not read yet, its `terms.json`; and with a commit, or no ref,
+   * which the first term makes, whether the account may change them, if that's not known, or `force`
+   * asks again.
    */
-  async #turn(entry: RepoStore, client: GithubClient, force: boolean): Promise<void> {
+  async #readAll(entry: RepoStore, client: GithubClient, force: boolean): Promise<void> {
     const since = this.#writes;
     const ref = await this.#ask(entry, client);
     const asked = this.#now();
@@ -688,8 +688,7 @@ export class Stores {
   }
 
   /**
-   * What the ref, `ref`, holds, for the turn to take: nothing where what's kept is it already, as
-   * read just now.
+   * What the ref, `ref`, holds, to take: nothing where what's kept is it already, as read just now.
    */
   async #read(
     entry: RepoStore,
@@ -919,9 +918,9 @@ export class TabStore {
   }
 
   /**
-   * Reads them, if they're due, in a turn as `priority`, the overview's read's, says, though never
-   * ahead of what a view waits on: one the overview's took at once goes next. `shown` as the tab is
-   * shown, which reads ones older than 30 s.
+   * Reads them, if they're due, as soon as `priority`, the overview's read's, says, though never
+   * ahead of what a view waits on: where the overview's was waited on, these go next. `shown` as the
+   * tab is shown, which reads ones older than 30 s.
    */
   read(priority: ReadPriorityNow, shown: boolean): void {
     const [acting, repository] = [this.#acting, this.#repository];
@@ -1007,8 +1006,8 @@ export class TabStore {
   }
 
   /**
-   * Reads them, if they're due, as what the tab waits on, as a glossary's tab does: in a turn ahead
-   * of reads in the background. `shown` as the tab is shown, which reads ones older than 30 s.
+   * Reads them, if they're due, as what the tab waits on, as a glossary's tab does. `shown` as the
+   * tab is shown, which reads ones older than 30 s.
    */
   readShown(shown: boolean): void {
     const [acting, repository] = [this.#acting, this.#repository];

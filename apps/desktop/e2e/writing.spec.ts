@@ -9,15 +9,19 @@
 // with GitHub out of reach, it's back, unfocused, saying so; offline, nothing sends, and it stays
 // until it's discarded. With Vim keys on, a box has Vim's modes, and says which. With the comment
 // pending, `⌘⏎` opens the submit dialog, whose summary is the comment box's, headed "Summary"; on
-// rozed-bot's own pull request Approve and Request changes are dimmed, and "Submit review" submits
-// the review as `app_comments_write` recorded; Approve can be chosen, and goes, on
-// `app_comments_write_others`, derived from it as if someone else had opened the pull request
-// (`testing/src/derivations.ts`), and the dialog stays to show it's done. Beside lines, as Lo
+// rozed-bot's own pull request Approve and Request changes are dimmed, and the review goes as
+// `app_comments_write` recorded, the dialog closing at the press. On `app_comments_write_others`,
+// derived from it as if someone else had opened the pull request (`testing/src/derivations.ts`),
+// `A` opens the dialog on Approve, what's typed right after goes in it, and the header says the
+// approval; so does a second click in the same place as the first. Beside lines, as Lo
 // starts, a box opens in its line's popover over the code, moving no line, sends there, and leaves
 // its draft's mark as it closes, which opens it again; closed by its tab, as the last letter is
-// typed, its draft is whole, and the note that says so opens it.
+// typed, its draft is whole, and the note that says so opens it. With GitHub slow to answer, a
+// box opens at its key all the same, and gives the keys back as its comment is sent.
 
 import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 import { cassette as recorded, type SeenRequest } from '@lo/testing';
 import { COMMENTS_PULL, writeCommentsRemote } from '@lo/testing/git';
@@ -38,6 +42,7 @@ import {
   DIFF_FIRST_VIM,
   expect,
   KEYCHAIN,
+  sendAgain,
   test as base,
 } from './app.ts';
 import { type BodiesServer, serveBodies } from './bodies.ts';
@@ -59,21 +64,21 @@ const WRITES = new Set(['AddPullRequestReview', 'SubmitPullRequestReview']);
  * submissions answer from the start, whichever verdict Lo sends: `app_comments_write_others`
  * answers those the recording never sent after everything it recorded.
  */
-function staged(name: string): Staged {
-  const submissions = recorded(name)
-    .interactions.map(({ interaction }) => interaction)
-    .filter(({ request }) => request.operation === 'SubmitPullRequestReview');
-  return new Reopened(name, ({ operation }) => WRITES.has(operation ?? ''), {
-    first: submissions,
-    sooner: true,
-  });
-}
-
-/**
- * A staged cassette that answers the open pull requests whole when they're listed again with their
- * ETag, as a tab opens a second time: the recordings list them once.
- */
 class Reopened extends Staged {
+  constructor(name: string) {
+    const submissions = recorded(name)
+      .interactions.map(({ interaction }) => interaction)
+      .filter(({ request }) => request.operation === 'SubmitPullRequestReview');
+    super(name, ({ operation }) => WRITES.has(operation ?? ''), {
+      first: submissions,
+      sooner: true,
+    });
+  }
+
+  /**
+   * The open pull requests are answered whole when they're listed again with their ETag, as a tab
+   * opens a second time: the recordings list them once.
+   */
   override answer(request: SeenRequest): Response {
     if (new URL(request.url).pathname.endsWith('/pulls')) request.headers.delete('if-none-match');
     return super.answer(request);
@@ -84,6 +89,8 @@ const test = base.extend<{
   cassette: string;
   /** The GraphQL operation whose connection drops once GitHub has its request, if any. */
   cut: string | undefined;
+  /** The GraphQL operation GitHub takes a second to answer, if any. */
+  slow: string | undefined;
   github: ReplayServer;
   front: BodiesServer;
   githubOrigin: string;
@@ -91,13 +98,15 @@ const test = base.extend<{
 }>({
   cassette: ['app_comments', { option: true }],
   cut: [undefined, { option: true }],
+  slow: [undefined, { option: true }],
   github: async ({ cassette }, use) => {
-    const server = await serveReplay(staged(cassette));
+    const server = await serveReplay(new Reopened(cassette));
     await use(server);
     await server.close();
   },
-  front: async ({ cassette, cut, github }, use) => {
-    const front = await serveBodies(cassette, new URL(github.urls.api).origin, undefined, { cut });
+  front: async ({ cassette, cut, slow, github }, use) => {
+    const behind = new URL(github.urls.api).origin;
+    const front = await serveBodies(cassette, behind, undefined, { cut, slow });
     await use(front);
     await front.close();
   },
@@ -246,7 +255,7 @@ async function addComment(page: Page): Promise<Locator> {
  */
 async function openSubmit(page: Page): Promise<Locator> {
   await expect(page.getByRole('button', { name: '1 pending comment', exact: true })).toBeVisible();
-  await page.keyboard.press(`${cmd}+Enter`);
+  await sendAgain(page);
   const dialog = page.getByTestId('submit-review');
   await expect(dialog).toBeVisible();
   // The summary is the comment box, headed with what it is.
@@ -256,6 +265,11 @@ async function openSubmit(page: Page): Promise<Locator> {
   // The summary's editor takes focus once it's made, in insert mode.
   await expect(dialog.getByRole('textbox', { name: 'Summary' })).toBeFocused();
   return dialog;
+}
+
+/** Your review as the header says it, in the place of what approves. */
+function yours(page: Page): Locator {
+  return page.locator('header [data-review-opens="APPROVE"]');
 }
 
 test.describe('between lines, with a write recorded', () => {
@@ -276,13 +290,14 @@ test.describe('between lines, with a write recorded', () => {
       for (const name of [/^Approve/, /^Request changes/]) {
         await expect(dialog.getByRole('radio', { name })).toHaveAttribute('aria-disabled', 'true');
       }
-      await expect(dialog.getByRole('button', { name: /^Submit review/ })).toBeVisible();
+      await expect(dialog.getByRole('button', { name: /^Comment/ })).toBeVisible();
+      await expect(page.locator('header').getByRole('button', { name: /^Approve/ })).toHaveCount(0);
     });
-    await test.step('the summary typed, `⌘⏎` submits the review, and the comment is no longer pending', async () => {
+    await test.step('the summary typed, `⌘⏎` submits the review, the header says so, and the comment is no longer pending', async () => {
       await page.keyboard.type(SUMMARY);
       await page.keyboard.press(`${cmd}+Enter`);
-      await expect(toast(page, 'Commented on #94')).toBeVisible({ timeout: 20_000 });
       await expect(page.getByTestId('submit-review')).toBeHidden();
+      await expect(yours(page)).toHaveText(/^You commented on r\d+$/);
       await expect(thread).not.toContainText('Pending', { timeout: 20_000 });
     });
   });
@@ -317,31 +332,181 @@ test.describe('beside lines, with a write recorded', () => {
   });
 });
 
+test.describe('with GitHub 800 ms away', () => {
+  test.use({ cassette: 'app_comments_write' });
+
+  test('two comments typed in a row: each box opens at its key and takes every key after it, and `⌘⏎` doubled only sends', async ({
+    page,
+    github,
+  }) => {
+    await open(page);
+    await onLineTwo(page);
+    github.delay = 800;
+    await page.keyboard.press('c');
+    await page.keyboard.type(COMMENT);
+    await expect(boxes(page)).toContainText(COMMENT);
+    await page.keyboard.press(`${cmd}+Enter`);
+    await page.keyboard.press(`${cmd}+Enter`);
+    await page.keyboard.press('j');
+    await page.keyboard.press('c');
+    await page.keyboard.type(SUMMARY);
+    const next = boxes(page).filter({ hasText: SUMMARY });
+    await expect(next.locator('.lo-diffcomposer__head')).toContainText('Line 3');
+    // The first comes meanwhile, and leaves the next as it is, still typed in.
+    await expect.poll(() => threadsUnder(page, 'src/backoff.ts', 2), { timeout: 20_000 }).toBe(2);
+    await page.keyboard.type(' Go on.');
+    await expect(next).toContainText(`${SUMMARY} Go on.`);
+  });
+});
+
 test.describe('as if someone else had opened the pull request', () => {
   test.use({ cassette: 'app_comments_write_others' });
 
-  test('the submit dialog offers every verdict, and an approval ends in it, done', async ({
+  test('`A` opens the submit dialog on Approve, takes what’s typed right after, and the header says the approval at the press', async ({
     page,
   }) => {
     await addComment(page);
-    const dialog = await openSubmit(page);
-    await expect(dialog.getByRole('radio')).toHaveText([
-      /^Comment/,
-      /^Approve/,
-      /^Request changes/,
-    ]);
+    await expect(
+      page.getByRole('button', { name: '1 pending comment', exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press('Shift+A');
     await page.keyboard.type(SUMMARY);
-    await dialog.getByRole('radio', { name: /Approve/ }).click();
-    await dialog.getByRole('button', { name: /^Submit review/ }).click();
-    // The dialog stays to say what it did, with "Done", and no toast says it again.
-    await expect(dialog.getByRole('status').filter({ hasText: 'Approved #94' })).toBeVisible({
-      timeout: 20_000,
-    });
-    await expect(dialog.getByRole('button', { name: /^Done/ })).toBeVisible();
-    await expect(page.locator('.toast', { hasText: 'Approved #94' })).toHaveCount(0);
+    const dialog = page.getByTestId('submit-review');
+    await expect(dialog.getByRole('textbox', { name: 'Summary' })).toHaveText(SUMMARY);
+    await expect(dialog.getByRole('radio', { name: 'Approve' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button', { name: /^Comment/ })).toBeVisible();
+    await page.keyboard.press('Shift+Tab');
     await page.keyboard.press(`${cmd}+Enter`);
     await expect(dialog).toBeHidden();
+    await expect(yours(page)).toHaveText(/^You approved r\d+$/);
+    // Its comment goes with it, and the count of them with that.
+    await expect(page.getByRole('button', { name: /pending comment/ })).toHaveCount(0);
+    await expect(page.locator('.toast')).toHaveCount(0);
   });
+});
+
+test.describe('when Lo quits right after the press', () => {
+  // What the pending review holds is read before it's submitted.
+  test.use({ cassette: 'app_comments_write_others', slow: 'PendingComments' });
+
+  test('the approval still goes, once', async ({ app, page, front }) => {
+    await addComment(page);
+    await expect(
+      page.getByRole('button', { name: '1 pending comment', exact: true }),
+    ).toBeVisible();
+    await page.keyboard.press('Shift+A');
+    await page.keyboard.type(SUMMARY);
+    await page.keyboard.press(`${cmd}+Enter`);
+    await expect(yours(page)).toHaveText(/^You approved r\d+$/);
+    const submissions = () => front.operations.filter((name) => name === 'SubmitPullRequestReview');
+    expect(submissions()).toHaveLength(0);
+    await app.close();
+    expect(submissions()).toHaveLength(1);
+  });
+});
+
+/**
+ * GitHub as `app_comments_write_others` has it, which takes an approval too, keeping the commit it
+ * names. The recording has no timeline or details of the pull request: GitHub fails to give them.
+ */
+class Approvals extends Reopened {
+  readonly on: unknown[] = [];
+
+  override answer(request: SeenRequest): Response {
+    if (new URL(request.url).pathname !== '/graphql') return super.answer(request);
+    const asked: unknown = JSON.parse(new TextDecoder().decode(request.body));
+    const operation = Reflect.get(Object(asked), 'operationName');
+    if (operation === 'Timeline' || operation === 'PullRequestSidebar') {
+      return Response.json({ message: 'Bad gateway' }, { status: 502 });
+    }
+    if (operation !== 'AddPullRequestReview') return super.answer(request);
+    this.on.push(Reflect.get(Object(Reflect.get(Object(asked), 'variables')), 'commitOID'));
+    const pullRequestReview = { id: 'PRR_new', state: 'APPROVED', comments: { nodes: [] } };
+    return Response.json({ data: { addPullRequestReview: { pullRequestReview } } });
+  }
+}
+
+const pushedSince = test.extend<{ approvals: Approvals }>({
+  // oxlint-disable-next-line no-empty-pattern
+  approvals: async ({}, use) => {
+    await use(new Approvals('app_comments_write_others'));
+  },
+  github: async ({ approvals }, use) => {
+    const server = await serveReplay(approvals);
+    await use(server);
+    await server.close();
+  },
+});
+
+pushedSince.describe('a pull request pushed to since Lo last read it', () => {
+  for (const view of ['Overview', 'Timeline']) {
+    pushedSince.describe(`on its ${view.toLowerCase()}`, () => {
+      pushedSince.use({
+        cassette: 'app_comments_write_others',
+        settings: `{ "tab.open": "${view.toLowerCase()}" }\n`,
+      });
+
+      pushedSince(
+        'the review box, opened before GitHub answers, approves the revision it names, which stays on screen',
+        async ({ app, page, front, github, approvals, remote }) => {
+          const { head, firstHead } = COMMENTS_PULL;
+          const id = await open(page);
+          const read = (from: Page) =>
+            from.evaluate(async (tab) => {
+              const reply = await window.lo.invoke('tab.state', { id: tab });
+              return reply.ok ? reply.value : undefined;
+            }, id);
+          await expect
+            .poll(() => read(page), { timeout: 20_000 })
+            .toMatchObject({ local: { state: { kind: 'ready', head } }, pull: { shown: head } });
+          await app.close();
+          await front.close();
+          // What Lo saved is from before the last push.
+          const database = new DatabaseSync(join(dataFolder(), 'lo.db'));
+          for (const name of ['headRefOid', 'sha']) {
+            database
+              .prepare('UPDATE accounts_answers SET value = replace(value, ?, ?), stamp = NULL')
+              .run(`"${name}":"${head}"`, `"${name}":"${firstHead}"`);
+          }
+          database.close();
+
+          const again = await launchOffline(front.origin, remote);
+          let back: BodiesServer | undefined;
+          try {
+            await expect
+              .poll(() => read(again.page), { timeout: 20_000 })
+              .toMatchObject({ pull: { shown: firstHead } });
+            await again.page.keyboard.press('Shift+A');
+            const box = again.page.getByTestId('submit-review');
+            // By its number, once Lo has read its revisions.
+            const named = /Approves the changes at (r1|df679fa)\./;
+            await expect(box).toContainText(named);
+
+            const behind = new URL(github.urls.api).origin;
+            back = await serveBodies('app_comments_write_others', behind, undefined, {
+              port: Number(new URL(front.origin).port),
+            });
+            await again.page.evaluate((tab) => window.lo.invoke('tab.retry', { id: tab }), id);
+            await expect
+              .poll(() => read(again.page), { timeout: 20_000 })
+              .toMatchObject({ pull: { shown: firstHead, newer: head } });
+            await expect(box).toContainText(named);
+            await again.page.keyboard.press(`${cmd}+Enter`);
+            await expect(box).toBeHidden();
+            await expect(yours(again.page)).toHaveText('You approved r1');
+            await expect.poll(() => approvals.on).toEqual([firstHead]);
+          } finally {
+            await again.app.close();
+            await back?.close();
+          }
+        },
+      );
+    });
+  }
 });
 
 test.describe('when the connection drops once a comment has gone', () => {

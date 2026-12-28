@@ -196,11 +196,7 @@ describe('TimelineTab', () => {
     const read = vi.mocked(polled.poller.timeline).mock.calls[0]?.[1];
     const beside = vi.mocked(polled.poller.pullRequestSidebar).mock.calls[0]?.[1];
     const pushes = vi.mocked(polled.poller.pushHistory).mock.calls[0]?.[1];
-    expect([now(read), now(beside), now(pushes)]).toEqual([
-      'foreground',
-      'foreground',
-      'background',
-    ]);
+    expect([now(read), now(beside), now(pushes)]).toEqual(['foreground', 'foreground', 'next']);
     // The rows split pushes by revision: the push history goes once they can draw, as the newest
     // page of a long timeline comes, ahead of its older pages, or once the timeline is in.
     const onNewest = vi.mocked(polled.poller.timeline).mock.calls[0]?.[2];

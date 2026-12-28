@@ -599,9 +599,11 @@ export type Compared = z.output<typeof compared>;
  * - `noGit` when Lo has no git it can run, with why, and how to get one;
  * - `fetching`, on the `attempt`th try, with how far git has got as it says it (`progress`),
  *   once it has said;
- * - `ready`, with the head on screen, the base branch's tip it was fetched with, and where the
- *   pull request's changes start: where the two branched, or, for a stack's layer the stacks
- *   feature compares with another commit, `from`, where the head and that commit meet;
+ * - `ready`, with the head on screen, the base branch's commit GitHub has it on (or, where the copy
+ *   can't get that, the branch's tip it was fetched with), and where the pull request's changes
+ *   start: where the two branched, or, for a stack's layer the stacks feature compares with another
+ *   commit, `from`, where the head and that commit meet. It stays there while the head is on
+ *   screen, as its diff does, though the base branch may change;
  *   `offline` when GitHub couldn't be reached, so it's what was fetched before; and `folder`,
  *   where the clone is on this computer, as a person writes it, `~` for the home folder;
  * - `retrying` after a failure Lo tries again after by itself, at `retryAt`;

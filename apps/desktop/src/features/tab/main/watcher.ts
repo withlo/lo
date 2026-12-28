@@ -214,6 +214,11 @@ export class Watcher {
     this.#tabs.get(id)?.drawn(head);
   }
 
+  /** The reader of a view has `head` in front of them, which stays on screen if it's there now. */
+  stay(id: string, head: string): void {
+    this.#tabs.get(id)?.stay(head);
+  }
+
   /**
    * Compares view `id` with `commit`, a stack's layer's start, or with its base branch. A run of
    * layers starts where its tab says.

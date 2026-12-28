@@ -3,6 +3,7 @@
 import { keyLabels } from '@lo/ui/commands';
 
 import { registry } from '../../../window/commands/registry.ts';
+import type { Without } from './opening.ts';
 
 /** The first key the command `id` has now, the keymap's included, if it has one. */
 export function keyOf(id: string): string[] | undefined {
@@ -13,16 +14,8 @@ export function keyOf(id: string): string[] | undefined {
 /** The overview's middle view, among the tab's. */
 export const OVERVIEW_VIEW = 'overview.view';
 
-/**
- * The key that steps from the middle view `from` to `to` in one press, `` ` `` or `~`, among
- * `ids`, the tab's middle views in order; `` ` `` when neither does.
- */
-export function stepKeyOf(ids: readonly string[], from: string | undefined, to: string): string {
-  const count = ids.length;
-  const at = from === undefined ? -1 : ids.indexOf(from);
-  const goal = ids.indexOf(to);
-  if (count > 1 && at >= 0 && goal >= 0 && (at - goal + count) % count === 1) {
-    return 'tab.previousView';
-  }
-  return 'tab.nextView';
-}
+/** The middle views a tab opens on without an overview to show, among the tab's. */
+export const WITHOUT_VIEW: Readonly<Record<Without, string>> = {
+  timeline: 'timeline.view',
+  diff: 'diff.view',
+};

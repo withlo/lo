@@ -59,6 +59,8 @@ export interface PullTabInfo {
   readonly shown: string | undefined;
   /** GitHub's newest head, as far as the tab knows: the head on screen, or a newer push. */
   readonly latest: string | undefined;
+  /** The base branch's commit GitHub compares that head with, once it has said. */
+  readonly base?: string | undefined;
   /**
    * Whether the head on screen is the one Lo saved, shown until GitHub says which head the pull
    * request is at now, which replaces it.
@@ -173,6 +175,11 @@ export interface TabService {
    * as a newer push instead, so the diff never moves under the reader.
    */
   drawn(id: string, head: string): void;
+  /**
+   * Says a view's reader has `head` in front of them, as a review box names it: if that's the head
+   * on screen, it stays there, as one its diff is drawn at does ({@link TabService.drawn}).
+   */
+  stay(id: string, head: string): void;
   /**
    * Begins sending something as `login` from tab `id`, or view `id`, or a run of several: it's under
    * way until the function returned is called, and the tab's repository's account can't be switched

@@ -544,6 +544,31 @@ for (const layout of ['split', 'inline'] as const) {
       expect(Math.abs(after! - before!)).toBeLessThan(1);
     });
 
+    test('a thread that goes from above the screen leaves a comment box being written in where it is, with no line on screen above it', async () => {
+      const page = await open(layout);
+      const lines = await onScreen(page);
+      const above = lines[2]!.line;
+      const under = lines[10]!.line;
+      const height = await page.evaluate(() => window.innerHeight);
+      const tall = { id: 'tall', line: under, height };
+      await page.evaluate(
+        (at) =>
+          window.harness.threads([{ id: 'going', line: at.above, height: 120 }, at.tall], true),
+        { above, tall },
+      );
+      await drawn(page, ['going', 'tall']);
+      await page.evaluate((line) => window.harness.compose(line), under);
+      await frames(page);
+      const before = await page.evaluate(() => window.harness.top('.lo-diffcomposer'));
+      expect(before).toBeGreaterThan(0);
+      expect(before).toBeLessThan(height);
+
+      await page.evaluate((thread) => window.harness.threads([thread]), tall);
+      await frames(page);
+      const after = await page.evaluate(() => window.harness.top('.lo-diffcomposer'));
+      expect(Math.abs(after! - before!)).toBeLessThan(1);
+    });
+
     test('a click on a thread lets a thread waiting above it come, and the one clicked stays under the pointer', async () => {
       const page = await open(layout);
       const lines = await onScreen(page);
@@ -1057,6 +1082,52 @@ for (const layout of ['split', 'inline'] as const) {
     expect(await rows()).not.toEqual(bare);
   });
 }
+
+test('beside lines, a box being written in stays on screen as threads land over it, in a popover with room to grow and in one as tall as it gets', async () => {
+  const page = await open('split');
+  await page.evaluate(() => window.harness.threadsMode('beside'));
+  const land = async (count: number) => {
+    await page.evaluate(
+      (ids) => window.harness.markedThreads(ids.map((id) => ({ id, line: 50 }))),
+      Array.from({ length: count }, (_, index) => `t${index}`),
+    );
+    await frames(page);
+  };
+  // How far the box's foot is under the feet of its popover and of the diff, whichever is more.
+  const under = () =>
+    page.evaluate(() => {
+      const [box, pop, diff] = [
+        '.lo-threadpop .lo-diffcomposer',
+        '.lo-threadpop',
+        '.lo-diffview',
+      ].map((within) => document.querySelector(within)!.getBoundingClientRect().bottom);
+      return box! - Math.min(pop!, diff!);
+    });
+  await land(1);
+  await page.evaluate(() => window.harness.compose(50, 'The next one'));
+  await frames(page);
+  expect(await under()).toBeLessThan(1);
+  // Before the reader's first key in it too.
+  await land(2);
+  expect(await under()).toBeLessThan(1);
+  for (const count of [3, 5, 6]) {
+    await page.keyboard.type('.');
+    // The editor brings its caret on screen first, as a key does.
+    await frames(page);
+    await land(count);
+    expect(await under()).toBeLessThan(1);
+  }
+  // Scrolled away from, it stays where the reader left it.
+  const box = (await page.locator('.lo-threadpop .lo-diffcomposer').boundingBox())!;
+  await page.mouse.move(box.x + 20, box.y + 5);
+  await page.mouse.wheel(0, -2000);
+  await frames(page);
+  expect(await under()).toBeGreaterThan(1);
+  const top = () => page.evaluate(() => document.querySelector('[data-thread-pop]')!.scrollTop);
+  const left = await top();
+  await land(7);
+  expect(await top()).toBe(left);
+});
 
 for (const layout of ['split', 'inline'] as const) {
   test(`${layout}, threads going beside lines and back between them keep the cursor's row where it is, though what was at the top of the screen was being held there`, async () => {
@@ -1711,6 +1782,54 @@ test('`Esc` drops a drag from the `+`, which then comments on nothing; a click c
   });
 });
 
+test('a line’s number comments on it, by a click or a drag, and the `+` beside it covers neither the number nor a thread’s mark', async () => {
+  const page = await openPicking('split');
+  /** The middle of the number beside the row `text` is drawn on, after the pointer comes to it. */
+  const numberAt = async (text: string): Promise<{ x: number; y: number }> => {
+    const { y } = await rowOf(page, 'After', text);
+    const x = await page.evaluate(() => {
+      const editor = document
+        .querySelector('.cm-content[aria-label="After"]')!
+        .closest('.cm-editor');
+      const { left, width } = editor!.querySelector('.cm-lineNumbers')!.getBoundingClientRect();
+      return left + width / 2;
+    });
+    await page.mouse.move(x, y);
+    await frames(page);
+    return { x, y };
+  };
+  const plus = page.locator('.lo-gutteradd__plus');
+
+  let at = await numberAt('a 5');
+  expect((await plus.boundingBox())!.x).toBeGreaterThan(at.x);
+  await page.mouse.click(at.x, at.y);
+  expect((await picking(page)).commented).toEqual([
+    { kind: 'line', at: { file: 'a', side: 'new', line: 5 } },
+  ]);
+
+  at = await numberAt('a 7');
+  await page.mouse.down();
+  await page.mouse.move(at.x, (await rowOf(page, 'After', 'a 9')).y, { steps: 6 });
+  await frames(page);
+  expect((await picking(page)).tip).toBe('Lines 7–9');
+  await page.mouse.up();
+  expect((await picking(page)).commented.at(-1)).toEqual({
+    kind: 'line',
+    at: { file: 'a', side: 'new', from: 7, to: 9 },
+  });
+
+  // Beside a thread's mark, which takes its own clicks.
+  await page.evaluate(() => window.harness.markedThreads([{ id: 't', line: 8 }]));
+  await frames(page);
+  at = await numberAt('a 8');
+  await expect(plus).toBeHidden();
+  await page.mouse.click(at.x, at.y);
+  expect((await picking(page)).commented.at(-1)).toMatchObject({
+    kind: 'line',
+    at: { file: 'a', side: 'new', line: 8 },
+  });
+});
+
 test('inline, a drag from the `+` keeps to its first line’s side, the other side’s lines left out', async () => {
   const page = await openPicking('inline');
   await plusAt(page, 'Changes', 'a 6');
@@ -2132,16 +2251,15 @@ for (const [layout, mode] of [
 }
 
 for (const mode of ['beside', 'between'] as const) {
-  test(`${mode} lines, \`Esc\` in a box held as its comment is sent, after its lines changed, takes focus to its new last line`, async () => {
+  test(`${mode} lines, a box held as its comment is sent, after its lines changed, gives focus to its new last line`, async () => {
     const page = await openPicking('split');
     await page.evaluate((shown) => window.harness.composeLines(5, 7, shown, 'Kept text'), mode);
     await frames(page);
     await page.evaluate(() => window.harness.moveLines(5, 9));
     await frames(page);
     await page.locator('.lo-diffcomposer .cm-content').focus();
-    await page.evaluate(() => window.harness.holdLines(true));
     expect((await boxBy(page, 'After', 'a 9')).focused).toBe(true);
-    await page.keyboard.press('Escape');
+    await page.evaluate(() => window.harness.holdLines(true));
     expect(await page.evaluate(() => window.harness.focused())).toBe('After');
     const line = await page.evaluate(() => {
       const node = document.getSelection()?.anchorNode;

@@ -15,7 +15,9 @@ instead of the network, two ways:
   swapped out: the same replayer behind an HTTP server on `127.0.0.1` and a free port. Give the app
   `server.urls` as GitHub's API, website and uploads addresses, and `await server.close()` when the
   test ends. It serves GitHub's image hosts too, each under `/images/<host>/` (`IMAGE_HOSTS`), and
-  hands their redirects back as they were recorded, for the app to read against the host.
+  hands their redirects back as they were recorded, for the app to read against the host. Set
+  `server.delay` for answers that take that many milliseconds, to test what the reader sees while
+  GitHub is slow.
 
 A request is matched by its key:
 
@@ -91,7 +93,7 @@ A REST read is added with `--rest <path>`, such as `/repos/rozed-dev/e2e/rules/b
 GitHub's first answer, and its `304` to the read again with the first's `ETag`, as a poll reads it.
 For a read the cassette holds but never asked again, such as one Lo now reads again on a refresh, it
 adds only GitHub's `304` to the read with the `ETag` of the last answer held, and refuses when
-GitHub's answer has moved on.
+GitHub's answer has moved on. For a read of what isn't there, it adds GitHub's `404` alone.
 
 ### What GitHub can't be made to answer
 

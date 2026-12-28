@@ -10,6 +10,7 @@ import {
 } from 'react';
 
 import { Button } from './Button.tsx';
+import { SEEN, sinceSame } from './commands/press.ts';
 import { handOffFocus, useTakeFocus, type FocusTarget } from './focus.ts';
 import { Key } from './Key.tsx';
 import { motionReduced, useHeld, useOnClose } from './motion.ts';
@@ -136,6 +137,19 @@ export interface DialogProps {
   foot?: ReactNode;
   /** What has focus once it opens, such as its field. Without one it's the dialog itself. */
   initialFocus?: RefObject<HTMLElement | null> | undefined;
+  /**
+   * The control in the header it opens from, for a dialog that's part of the view, as Submit review
+   * is. It hangs from there, over the view, which isn't dimmed and still scrolls, and a press on the
+   * view closes it. Its buttons are in its head, the main one over that control, so a second click
+   * in the same place presses it; and what comes in later grows the dialog downward and moves
+   * neither.
+   */
+  over?: Element | null | undefined;
+  /**
+   * The next choice in it, or with -1 the one before, for `⇥` and `⇧⇥` from anywhere in it, a text
+   * field included: a review's verdict. Without one they move focus, as in any form.
+   */
+  onStep?: ((by: 1 | -1) => void) | undefined;
   /** Where the dialog is put in the page: an element inside `.lo-app`. */
   container?: HTMLElement | null | undefined;
   /**
@@ -155,15 +169,76 @@ export interface DialogProps {
 }
 
 const popup = cva(
-  'move-sheet flex max-h-full max-w-full flex-col overflow-hidden rounded-lg bg-bg-overlay text-fg shadow-dialog text-ui',
+  'flex max-h-full max-w-full flex-col overflow-hidden rounded-lg bg-bg-overlay text-fg text-ui',
   {
     variants: {
+      hangs: {
+        true: 'move-pop pointer-events-auto shadow-pop move-pop-down',
+        false: 'move-sheet shadow-dialog',
+      },
       size: { sm: 'w-dialog-w-sm', md: 'w-dialog-w', lg: 'w-dialog-w-lg' },
       // The room the viewport leaves under its top edge.
       tall: { true: 'h-full', false: '' },
     },
   },
 );
+
+/** Its title and the line under it, with, hung from the header, its buttons beside them. */
+const head = cva('flex flex-none', {
+  variants: {
+    hangs: {
+      true: 'items-center gap-8 ps-20 pe-12 pt-12 pb-4',
+      false: 'items-start gap-12 px-20 pt-16 pb-4',
+    },
+  },
+});
+
+const viewport = cva('fixed inset-0 z-dialog flex items-start pb-16', {
+  variants: {
+    // Hung from the header, only the panel takes the pointer: the view around it is live.
+    hangs: {
+      true: 'pointer-events-none justify-end ps-8',
+      false: 'justify-center px-16 pt-dialog-top',
+    },
+  },
+});
+
+/** The room round the buttons in the head of a dialog that hangs from the header: `py-12 pe-12`. */
+const HEAD_ROOM = 12;
+
+/**
+ * Puts what the viewport `room` holds where its head's main button covers `over`: its top and its end in line
+ * with that control's. It's put there as it opens, and as the window changes size, so nothing else
+ * the header does moves it.
+ */
+function hang(room: HTMLElement, over: Element): void {
+  const { top, right } = over.getBoundingClientRect();
+  const width = room.ownerDocument.documentElement.clientWidth;
+  room.style.paddingTop = `${Math.max(0, top - HEAD_ROOM)}px`;
+  room.style.paddingRight = `${Math.max(0, width - right - HEAD_ROOM)}px`;
+}
+
+/** Keeps the dialog's viewport, which the ref returned takes, where it hangs from `over` ({@link hang}). */
+function usePlace(open: boolean, over: Element | null | undefined) {
+  const room = useRef<HTMLDivElement | null>(null);
+  const place = useCallback(() => {
+    if (room.current && over?.isConnected) hang(room.current, over);
+  }, [over]);
+  // Again as it's asked for again while it leaves, when it's already drawn.
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [open, place]);
+  return useCallback(
+    (element: HTMLDivElement | null) => {
+      room.current = element;
+      place();
+    },
+    [place],
+  );
+}
 
 /**
  * A focused decision over a dimmed window, such as signing in. It says exactly what will happen
@@ -178,7 +253,7 @@ const popup = cva(
  * with the Sheet move, and gives focus back the moment it's asked to close.
  */
 export function Dialog(props: DialogProps) {
-  const { open, onOpenChange, initialFocus, container, landing, onClosed, testId } = props;
+  const { open, onOpenChange, initialFocus, container, landing, onClosed, onStep, testId } = props;
   // What it shows stays as it was while it leaves.
   const {
     title,
@@ -193,7 +268,9 @@ export function Dialog(props: DialogProps) {
     stays,
     foot,
     other,
+    over,
   } = useHeld(open, props);
+  const hangs = over != null;
   const returnFocus = useReturnFocus(open);
   const panel = useRef<HTMLDivElement | null>(null);
   useOnClose(open, () => {
@@ -250,25 +327,72 @@ export function Dialog(props: DialogProps) {
       : undefined,
   );
   const { press } = send;
+  const step = useRef(onStep);
+  useLayoutEffect(() => {
+    step.current = onStep;
+  });
   useEffect(() => {
     if (!open) return undefined;
     // Before what has focus in it hears the key, such as an editor, which has its own for `⌘⏎`. A
     // menu or a popover over it has its own keys.
     const onKey = (event: KeyboardEvent) => {
+      const after = sinceSame(event);
       const { target } = event;
       const inside = target instanceof Node && panel.current?.contains(target) === true;
       if (!inside && target !== document.body) return;
+      const by = step.current && stepOf(event);
+      if (by !== undefined) {
+        event.preventDefault();
+        event.stopPropagation();
+        step.current?.(by);
+        return;
+      }
       const sends = isSend(event);
       if (!sends && !pressesAgain(event)) return;
       event.preventDefault();
       event.stopPropagation();
-      if (sends && !event.repeat) press(event.timeStamp);
+      // Doubled, it's the press that brought the dialog up, or that it has had already.
+      if (sends && !event.repeat && after >= SEEN) press(event.timeStamp, Number.isFinite(after));
     };
     document.addEventListener('keydown', onKey, true);
     return () => document.removeEventListener('keydown', onKey, true);
   }, [open, press]);
+  const place = usePlace(open, over);
+  // Asked for again as it leaves, it's the panel it was, which has given focus back.
+  useLayoutEffect(() => {
+    if (open) takeFocus(panel.current);
+  }, [open, takeFocus]);
+  const failed = foot === undefined && state === 'failed' && problem !== undefined && (
+    <Problem {...problem} layout="inline" />
+  );
+  const buttons = foot === undefined && action !== undefined && (
+    <>
+      {note}
+      <DialogSpacer />
+      {other && <Button onClick={other.onRun}>{other.label}</Button>}
+      {state !== 'done' && (
+        <Button
+          // Dimmed while it works, with why as its tooltip.
+          disabled={state === 'working'}
+          hint={state === 'working' ? (stays ?? WAIT) : null}
+          onClick={() => onOpenChange(false)}
+        >
+          {state === 'failed' ? 'Close' : 'Cancel'}
+          <Key keys={LEAVE} decorative />
+        </Button>
+      )}
+      <MainButton
+        action={action}
+        state={state}
+        busy={busy}
+        waiting={send.waiting}
+        onPress={press}
+      />
+    </>
+  );
   return (
     <Base.Root
+      modal={!hangs}
       open={open}
       onOpenChange={(next, details) => {
         // Esc and a click outside refuse while it works, as its Cancel does.
@@ -280,8 +404,8 @@ export function Dialog(props: DialogProps) {
       }}
     >
       <Base.Portal container={container}>
-        <Base.Backdrop className="move-scrim fixed inset-0 z-dialog bg-scrim" />
-        <Base.Viewport className="fixed inset-0 z-dialog flex items-start justify-center px-16 pt-dialog-top pb-16">
+        {!hangs && <Base.Backdrop className="move-scrim fixed inset-0 z-dialog bg-scrim" />}
+        <Base.Viewport ref={place} className={viewport({ hangs })}>
           <Base.Popup
             ref={mounted}
             // Base UI would move focus again a frame on, scrolling the body to it.
@@ -293,9 +417,9 @@ export function Dialog(props: DialogProps) {
             data-lo-scope="dialog"
             data-lo-over=""
             data-testid={testId}
-            className={popup({ size: size ?? 'md', tall: tall === true })}
+            className={popup({ size: size ?? 'md', tall: tall === true, hangs })}
           >
-            <div className="flex flex-none items-start gap-12 px-20 pt-16 pb-4">
+            <div className={head({ hangs })}>
               <div className="min-w-0">
                 <Base.Title className="m-0 text-title">{title}</Base.Title>
                 {description !== undefined && (
@@ -304,6 +428,7 @@ export function Dialog(props: DialogProps) {
                   </Base.Description>
                 )}
               </div>
+              {hangs && buttons}
             </div>
             {/* It takes what height the panel has to spare, so while the panel moves to a new
                 height the foot stays on its bottom edge. */}
@@ -312,46 +437,25 @@ export function Dialog(props: DialogProps) {
               className="flex min-h-0 flex-auto flex-col gap-12 overflow-auto px-20 pt-12 pb-16"
             >
               <ProblemTone value={unsure ? 'warn' : 'danger'}>
+                {/* Beside the buttons, wherever they are. */}
+                {hangs && failed}
                 {children}
-                {foot === undefined && state === 'failed' && problem !== undefined && (
-                  <Problem {...problem} layout="inline" />
-                )}
+                {!hangs && failed}
               </ProblemTone>
             </div>
-            {foot !== undefined ? (
-              <Foot>{foot}</Foot>
-            ) : (
-              action !== undefined && (
-                <Foot>
-                  {note}
-                  <DialogSpacer />
-                  {other && <Button onClick={other.onRun}>{other.label}</Button>}
-                  {state !== 'done' && (
-                    <Button
-                      // Dimmed while it works, with why as its tooltip.
-                      disabled={state === 'working'}
-                      hint={state === 'working' ? (stays ?? WAIT) : null}
-                      onClick={() => onOpenChange(false)}
-                    >
-                      {state === 'failed' ? 'Close' : 'Cancel'}
-                      <Key keys={LEAVE} decorative />
-                    </Button>
-                  )}
-                  <MainButton
-                    action={action}
-                    state={state}
-                    busy={busy}
-                    waiting={send.waiting}
-                    onPress={press}
-                  />
-                </Foot>
-              )
-            )}
+            {(foot ?? (!hangs && buttons)) && <Foot>{foot ?? buttons}</Foot>}
           </Base.Popup>
         </Base.Viewport>
       </Base.Portal>
     </Base.Root>
   );
+}
+
+/** Which way a `⇥` or `⇧⇥` alone steps, or nothing for any other key, or one that composes. */
+function stepOf(event: KeyboardEvent): 1 | -1 | undefined {
+  if (event.key !== 'Tab' || event.isComposing) return undefined;
+  if (event.metaKey || event.ctrlKey || event.altKey) return undefined;
+  return event.shiftKey ? -1 : 1;
 }
 
 /** What the main button says while it can be pressed. */
@@ -379,7 +483,7 @@ function MainButton({
   busy: boolean;
   /** Pressed while it's checked, it goes as the check ends. */
   waiting: boolean;
-  onPress: (at: number) => void;
+  onPress: (at: number, double: boolean) => void;
 }) {
   const failed = state === 'failed';
   const done = state === 'done';
@@ -392,17 +496,21 @@ function MainButton({
       variant={failed || done ? 'primary' : (action.tone ?? 'primary')}
       busy={done ? undefined : busy}
       working={done ? undefined : waiting ? (action.pressed ?? action.working) : action.working}
-      widest={action.widest}
+      widest={
+        action.widest === undefined ? undefined : (
+          <>
+            {action.widest}
+            <Key keys={keys} decorative />
+          </>
+        )
+      }
       aria-disabled={off === undefined ? undefined : true}
       aria-description={off}
       aria-keyshortcuts={shortcut}
       hint={off ?? null}
       onMouseDown={(event) => event.preventDefault()}
       // Before the button, which drops a click while it's busy.
-      onClickCapture={(event) => {
-        // Not a double click's second, which would press what came up in its place unseen.
-        if (event.detail <= 1) onPress(event.timeStamp);
-      }}
+      onClickCapture={(event) => onPress(event.timeStamp, event.detail > 1)}
     >
       {mainLabel(action, state)}
       <Key keys={keys} decorative />

@@ -28,6 +28,7 @@ import { FILES_PER_JOB, type FileResult } from '../jobs.ts';
 import { layout } from '../settings.ts';
 import { codeViewsOf, onCodeRest as onRest, type CodeViewKind, type CodeViews } from './code.ts';
 import { changed, explainWith, type Explainer } from './explained.ts';
+import { type HunkShown, hunksShown } from './hunks.ts';
 import { addCodeElsewhere, type CodeElsewhere } from './elsewhere.ts';
 import { diffJobs } from './main.ts';
 import {
@@ -226,6 +227,12 @@ export interface WritingDiff {
   /** The text of a span's lines, as `yy` copies them. */
   lines(span: Span): readonly string[];
   /**
+   * File `id`'s rows as a patch's hunks have them, once its lines are in: the pull request's own
+   * hunks, as near as Lo's diff comes to GitHub's, or every row of the file, as where it's compared
+   * with something else than the pull request's base, or hides changes.
+   */
+  hunks(id: string): readonly HunkShown[] | undefined;
+  /**
    * Opens a comment box with `draft` in it, under a line, the last line of a span, a thread, or a
    * file's header, with `frame` drawn around its editor, and focuses it unless `focus` is false. A
    * box already open there is the one it gives. It throws for a line the diff doesn't draw, as in
@@ -291,6 +298,18 @@ export function writingDiff(tab: string): WritingDiff | undefined {
   return {
     drawn: threaded,
     lines: (span) => view.lines(span),
+    hunks(id) {
+      const shown = drawn.loader.shown(id);
+      if (!shown) return undefined;
+      const { comparison, compareFrom, files } = threaded();
+      const own =
+        comparison === null &&
+        compareFrom === null &&
+        files.find((each) => each.id === id)?.since === false &&
+        shown.whitespace &&
+        !shown.diff.approximate;
+      return hunksShown(shown.diff, !own);
+    },
     compose: (at, draft, on, frame, options) => view.compose(at, draft, on, frame, options),
     toTop: (id) => drawn.toTop(id),
     vim: (typed) => view.passKeys(typed),

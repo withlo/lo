@@ -38,6 +38,9 @@ export function onScreen(): DrawnTimeline | string {
   return drawn.get(tab.id) ?? 'Go to the timeline first';
 }
 
+/** What the timeline says while it's read, and a key for its events then. */
+export const READING = 'Reading timeline…';
+
 /** The row the keyboard is on in `timeline`: the first, until the reader moves. */
 export function focusedRow(timeline: DrawnTimeline): Row | undefined {
   const key = focusedRows.get(timeline.tab.id);

@@ -245,6 +245,8 @@ export class PullTab {
    * begun at another count takes nothing in, however late it comes.
    */
   #turn = 0;
+  /** Gives up its read of the pull request with its poller, as it lets go of that ({@link #detach}). */
+  #reads = new AbortController();
   /** The accounts it acted as before it was given another ({@link actAs}), or worked out another. */
   #acted: readonly string[] = [];
   /** Whether it shows what it read as another account, until it's read as the one it acts as now. */
@@ -379,17 +381,21 @@ export class PullTab {
     this.#publish();
   }
 
-  /**
-   * The diff is drawn at `head`. If that's the head on screen, it stays: a head taken only from the
-   * cache is no longer replaced by GitHub's first answer, which shows as a newer push instead.
-   */
+  /** The diff is drawn at `head`, which stays on screen if it's there now. */
   drawn(head: string): void {
     if (this.#closed || head !== this.#shown) return;
     this.#drawnAt = head;
-    if (!this.#provisional) {
-      this.#tellInfo();
-      return;
-    }
+    if (this.#provisional) this.stay(head);
+    else this.#tellInfo();
+  }
+
+  /**
+   * The reader has `head` in front of them. If that's the head on screen, it stays: a head taken
+   * only from the cache is no longer replaced by GitHub's first answer, which shows as a newer push
+   * instead.
+   */
+  stay(head: string): void {
+    if (this.#closed || head !== this.#shown || !this.#provisional) return;
     this.#provisional = false;
     this.#publish();
   }
@@ -629,6 +635,7 @@ export class PullTab {
       stackSize: this.#stackSize,
       shown: this.#started ? this.#shown : undefined,
       latest: this.#started ? this.#latest : undefined,
+      base: this.#started ? this.#base?.sha : undefined,
       provisional: this.#provisional,
       local: this.#localState(),
       compareFrom: this.#compareFrom,
@@ -895,6 +902,8 @@ export class PullTab {
 
   #detach(): void {
     for (const unsubscribe of this.#unsubscribe.splice(0)) unsubscribe();
+    this.#reads.abort(new Error('the tab closed, or acts as another account'));
+    this.#reads = new AbortController();
     const poller = this.#poller;
     this.#poller = undefined;
     if (poller) {
@@ -933,19 +942,14 @@ export class PullTab {
     try {
       let opened: Opened;
       if (acting.kind === 'account') {
-        const client = await github.client(acting.login);
-        const queue = this.#poller?.queue;
         const waited = (): ReadPriority => (this.#active ? 'foreground' : 'background');
-        // The open pull request's first poll waits for the read as the tab opens: it never gives
-        // way to what that poll leads.
-        opened = queue
-          ? await queue.read(
-              () => readPull(client, this.pull),
-              undefined,
+        opened = this.#poller
+          ? await this.#poller.readOnce(
+              (client) => readPull(client, this.pull),
+              this.#reads.signal,
               waited,
-              after === undefined,
             )
-          : await readPull(client, this.pull);
+          : await readPull(await github.client(acting.login), this.pull);
       } else {
         opened = await readPull(github.anonymous, this.pull);
       }

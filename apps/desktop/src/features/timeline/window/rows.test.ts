@@ -53,7 +53,7 @@ function revisions(...rows: RevisionRow[]): ComparisonView {
     id: 'tab-1',
     status: 'ready',
     revisions: rows,
-    base: { branch: 'main', tip: null },
+    base: { branch: 'main', commit: null },
     markers: { review: null, lastSeen: null },
     shown: null,
     comparison: null,

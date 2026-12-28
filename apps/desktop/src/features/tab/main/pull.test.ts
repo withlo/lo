@@ -102,20 +102,17 @@ async function saved(stale: boolean) {
   return { cache, git };
 }
 
-/** A tab restored on `cache`, whose first ask for the account's client fails with `error`. */
+/** A tab restored on `cache`, whose first read of the pull request fails with `error`. */
 function restored(cache: MemoryPollCache, git: Awaited<ReturnType<typeof testGit>>, error: Error) {
-  const replay = replayGithub('app_e2e', { cache });
   let calls = 0;
-  const github: TabGithub = {
-    ...replay.github,
-    client: (login) => {
-      calls += 1;
-      return calls === 1 ? Promise.reject(error) : replay.github.client(login);
-    },
+  const beforeRead = () => {
+    calls += 1;
+    return calls === 1 ? Promise.reject(error) : Promise.resolve();
   };
+  const { github } = replayGithub('app_e2e', { cache, beforeRead });
   const opened = tabFor({ github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e' });
   opened.tab.show();
-  return { ...opened, calls: () => calls };
+  return opened;
 }
 
 /** `text`, asked by the name the e2e repository's owner had before, as GitHub answers it now. */
@@ -264,6 +261,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     // Its head isn't in a fork, as GitHub says, and it's open.
     expect(tab.info().head).toEqual({ fork: null, forked: false });
     expect(tab.info().state).toBe('open');
+    expect(tab.info().base).toBe(APP_PULL.base);
     // What it fetched with is kept with the tab, as is what the strip shows.
     expect(kept).toContainEqual({ login: 'rozed-bot' });
     expect(kept).toContainEqual({ repository: 'rozed-dev/e2e' });
@@ -308,6 +306,26 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     await expect.poll(() => poller.pullRequest(tab.pull), { timeout: 20_000 }).toBeDefined();
     expect(asked).toHaveLength(1);
     tab.close();
+  });
+
+  it('gives up its read of the pull request as it closes', async () => {
+    const replayed = replayFetch('app_e2e');
+    let reading: AbortSignal | undefined;
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (!url.pathname.endsWith(`/pulls/${APP_PULL.number}`)) return replayed(input, init);
+      const signal = init?.signal ?? undefined;
+      reading = signal;
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('cancelled')));
+      });
+    };
+    const { github } = replayGithub('app_e2e', { fetch });
+    const { tab } = tabFor({ github, git: await testGit() });
+    tab.show();
+    await expect.poll(() => reading?.aborted).toBe(false);
+    tab.close();
+    await expect.poll(() => reading?.aborted).toBe(true);
   });
 
   it("says a pull request GitHub doesn't have can't be opened, and fetches nothing", async () => {
@@ -612,17 +630,15 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
   });
 
   describe('when the first read of it fails', () => {
-    it('shows what it fetched before when the token is refused, and reads again once it works', async () => {
+    it('shows what it fetched before when the token is refused', async () => {
       const { cache, git } = await saved(false);
       const refused = new GithubError({ kind: 'unauthorized', message: 'Bad credentials' });
-      const { tab, sent, calls } = restored(cache, git, refused);
+      const { tab, sent } = restored(cache, git, refused);
 
       await expect.poll(() => sent.pull?.shown, { timeout: 10_000 }).toBe(APP_PULL.head);
       await expect
         .poll(() => sent.local, { timeout: 40_000 })
         .toMatchObject({ kind: 'ready', head: APP_PULL.head });
-      // Read again after a wait, which works now.
-      await expect.poll(calls, { timeout: 20_000 }).toBeGreaterThan(1);
       await expect.poll(() => sent.pull?.header?.author, { timeout: 10_000 }).toBe('rozed-bot');
       expect(sent.pull).toMatchObject({ shown: APP_PULL.head, newer: null, problem: null });
       tab.close();
@@ -753,37 +769,49 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     tab.close();
   });
 
-  it('keeps a head from the cache on screen once its diff is drawn, and offers GitHub’s as a newer push', async () => {
-    const { cache, git } = await saved(true);
-    const gate = gated('app_e2e');
-    const replay = replayGithub('app_e2e', { cache, fetch: gate.fetch });
-    let calls = 0;
-    const github: TabGithub = {
-      ...replay.github,
-      client: (login) => {
+  it.each([
+    ['its diff is drawn', 'drawn'],
+    ['a review box names it', 'stay'],
+  ] as const)(
+    'keeps a head from the cache on screen once %s, and offers GitHub’s as a newer push',
+    async (_, how) => {
+      const { cache, git } = await saved(true);
+      const gate = gated('app_e2e');
+      let calls = 0;
+      const beforeRead = () => {
         calls += 1;
-        return calls === 1 ? Promise.reject(unanswered()) : replay.github.client(login);
-      },
-    };
-    const { tab, sent } = tabFor({ github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e' });
-    tab.show();
+        return calls === 1 ? Promise.reject(unanswered()) : Promise.resolve();
+      };
+      const { github } = replayGithub('app_e2e', { cache, fetch: gate.fetch, beforeRead });
+      const { tab, sent } = tabFor({
+        github,
+        git,
+        login: 'rozed-bot',
+        repository: 'rozed-dev/e2e',
+      });
+      tab.show();
 
-    // GitHub can't be asked yet: the cache's older head stands in, and the diff is drawn at it.
-    await expect.poll(() => sent.pull?.shown, { timeout: 20_000 }).toBe(APP_PULL.firstHead);
-    tab.drawn(APP_PULL.firstHead);
-    gate.open();
+      // GitHub can't be asked yet: the cache's older head stands in, and the reader has it in front
+      // of them.
+      await expect.poll(() => sent.pull?.shown, { timeout: 20_000 }).toBe(APP_PULL.firstHead);
+      tab[how](APP_PULL.firstHead);
+      gate.open();
 
-    // GitHub's answer no longer replaces it: it's a newer push to load.
-    await expect.poll(() => sent.pull?.newer, { timeout: 40_000 }).toBe(APP_PULL.head);
-    expect(sent.pull?.shown).toBe(APP_PULL.firstHead);
-    expect(sent.pulls.some(({ shown }) => shown === APP_PULL.head)).toBe(false);
-    tab.close();
-  });
+      // GitHub's answer no longer replaces it: it's a newer push to load.
+      await expect.poll(() => sent.pull?.newer, { timeout: 40_000 }).toBe(APP_PULL.head);
+      expect(sent.pull?.shown).toBe(APP_PULL.firstHead);
+      expect(sent.pulls.some(({ shown }) => shown === APP_PULL.head)).toBe(false);
+      tab.close();
+    },
+  );
 
   it('shows the head a poll brought before it was shown, when it opens while GitHub can’t be reached', async () => {
     // GitHub never answers this test: the poll below is the only head it hears of.
-    const replay = replayGithub('app_e2e', { fetch: gated('app_e2e').fetch });
-    const github: TabGithub = { ...replay.github, client: () => Promise.reject(unanswered()) };
+    const replay = replayGithub('app_e2e', {
+      fetch: gated('app_e2e').fetch,
+      beforeRead: () => Promise.reject(unanswered()),
+    });
+    const { github } = replay;
     const git = await testGit();
     const { tab, sent } = tabFor({ github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e' });
     await tab.watch();
@@ -837,20 +865,16 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       cache: new MemoryPollCache(),
     });
     onTestFinished(() => poller.stop());
-    let reads = 0;
+    const readOnce = vi.spyOn(poller, 'readOnce');
     const github: TabGithub = {
       ...replayGithub('app_e2e').github,
-      client: () => {
-        reads += 1;
-        return Promise.resolve(client);
-      },
       poller: () => Promise.resolve(poller),
     };
     const git = await testGit();
     const { tab, sent } = tabFor({ github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e' });
     tab.show();
 
-    await expect.poll(() => reads, { timeout: 10_000 }).toBe(1);
+    await expect.poll(() => readOnce, { timeout: 10_000 }).toHaveBeenCalledTimes(1);
     await expect.poll(() => poller.status().signedOut, { timeout: 10_000 }).toBe(true);
     // With nothing kept to show, it can't open, and says why in its view's place.
     await expect
@@ -864,13 +888,13 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     expect(sent.pull?.loading).toBe(false);
     // Past the first wait a read of its own would have taken, nothing more is asked.
     await new Promise((resolve) => setTimeout(resolve, 6_500));
-    expect(reads).toBe(1);
+    expect(readOnce).toHaveBeenCalledTimes(1);
 
     // Signed in again: the tab reads at once, and again as the poller hears the pull request.
     answering = true;
     signedOut = false;
     for (const listener of listeners) listener();
-    await expect.poll(() => reads, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
+    await expect.poll(() => readOnce.mock.calls.length, { timeout: 10_000 }).toBeGreaterThan(1);
     await expect.poll(() => sent.pull?.header?.author, { timeout: 20_000 }).toBe('rozed-bot');
     expect(sent.pull?.problem).toBe(null);
     tab.close();
@@ -1032,12 +1056,9 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     const LOGINS = ['rozed-bot', 'elle-kzn'];
 
     /** GitHub with two accounts that can see the pull request, and a tab opened as the first. */
-    async function opened(
-      overrides: (github: TabGithub) => Partial<TabGithub> = () => ({}),
-      fetches: Readonly<Record<string, typeof globalThis.fetch>> = {},
-    ) {
+    async function opened(fetches: Readonly<Record<string, typeof globalThis.fetch>> = {}) {
       const replay = replayGithub('app_e2e', { logins: LOGINS, fetches });
-      const github: TabGithub = { ...replay.github, ...overrides(replay.github) };
+      const { github } = replay;
       const git = await testGit();
       const made = tabFor({ github, git, login: 'rozed-bot', repository: 'rozed-dev/e2e' });
       const elle = replay.pollers.get('elle-kzn');
@@ -1089,21 +1110,12 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     it('takes in nothing begun as the account before, however late it comes', async () => {
       const answer = Promise.withResolvers<Response>();
       const asked = Promise.withResolvers<void>();
-      const { tab, sent, elle } = await opened((github) => ({
-        client: (login) =>
-          login === 'rozed-bot'
-            ? Promise.resolve(
-                new GithubClient({
-                  fetch: () => {
-                    asked.resolve();
-                    return answer.promise;
-                  },
-                  urls: GITHUB,
-                  token: new Token(TOKEN),
-                }),
-              )
-            : github.client(login),
-      }));
+      const { tab, sent, elle } = await opened({
+        'rozed-bot': async () => {
+          asked.resolve();
+          return (await answer.promise).clone();
+        },
+      });
       tab.show();
       await asked.promise;
 
@@ -1188,7 +1200,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     });
 
     it('says why, as any read that fails does, when the account turns out not to see it', async () => {
-      const { tab, sent, elle } = await opened(undefined, { 'elle-kzn': hidden });
+      const { tab, sent, elle } = await opened({ 'elle-kzn': hidden });
       tab.show();
       await expect.poll(() => sent.pull?.header?.title, { timeout: 20_000 }).toBe(TITLE);
       tab.actAs(elle);

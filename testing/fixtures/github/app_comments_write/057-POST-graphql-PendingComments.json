@@ -1,0 +1,46 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "PendingComments",
+    "variables": {
+      "id": "PRR_kwDOVleUfc8AAAABX66xPg",
+      "first": 100,
+      "after": null
+    },
+    "query_sha256": "11078e51307219b42012e997643167cb884804af50959ba2e1ff5252fdb37158"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4155",
+      "x-ratelimit-reset": "1798416780",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "845"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 1,
+          "limit": 5000,
+          "remaining": 4155,
+          "used": 845,
+          "resetAt": "2026-12-28T00:13:00Z"
+        },
+        "node": {
+          "__typename": "PullRequestReview",
+          "comments": {
+            "totalCount": 0,
+            "pageInfo": {
+              "hasNextPage": false,
+              "endCursor": null
+            },
+            "nodes": []
+          }
+        }
+      }
+    }
+  }
+}

@@ -359,18 +359,16 @@ export class TimelineTab {
       changes();
     };
     this.#restate();
-    // The reader waits on the first reads while the tab is on screen, so they go ahead of polls in
-    // the account's queue, in the order of the reads' names: what goes beside the description,
-    // which is quick, then the review threads the diff waits on, then the timeline. The rows split
-    // pushes where a revision ends, so the push history the revisions feature reads goes ahead of
-    // polls too, once the rows can draw: as soon as the timeline's newest page is in, ahead of its
-    // older pages.
+    // The reader waits on the first reads while the tab is on screen, so they go ahead of the rest in
+    // the account's queue. The rows split pushes where a revision ends, so the push history the
+    // revisions feature reads does too once the rows can draw: as soon as the timeline's newest page
+    // is in, ahead of its older pages.
     const shown = (): boolean => this.#current(pull, login) && this.#options.onScreen() === this.id;
     const waiting = (): ReadPriority => (shown() ? 'foreground' : 'background');
-    const after = (): ReadPriority =>
-      shown() && (this.#timeline !== undefined || this.#newest !== undefined)
-        ? 'foreground'
-        : 'background';
+    const after = (): ReadPriority => {
+      if (!shown()) return 'background';
+      return (this.#timeline ?? this.#newest) ? 'foreground' : 'next';
+    };
     poller.pushHistory(pull, after).catch((error: unknown) => {
       this.#options.log(`reading the push history: ${describe(error)}`);
     });
