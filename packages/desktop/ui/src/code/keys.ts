@@ -94,11 +94,11 @@ const busy = new WeakSet<EditorView>();
 const AROUND = new Set(['{', '}', '(', ')', '%', 'H', 'M', 'L']);
 
 /** The key Vim is handling in each editor: of a command of several, the last. */
-const handled = new WeakMap<EditorView, string>();
+const handling = new WeakMap<EditorView, string>();
 
 /** Whether the jump Vim makes in `view` now reads about where the cursor is, rather than leaves it. */
 export function readsAround(view: EditorView): boolean {
-  return AROUND.has(handled.get(view) ?? '');
+  return AROUND.has(handling.get(view) ?? '');
 }
 
 /** Whether Vim is in the middle of handling a key in `view`, after which it settles. */
@@ -251,7 +251,7 @@ export function installVim(): void {
     const view = viewOf(cm);
     const editor = view && editors.get(view);
     if (!view || !editor) return handleKey(cm, key, origin);
-    handled.set(view, key);
+    handling.set(view, key);
     if (busy.has(view)) return handleKey(cm, key, origin);
     stopAtFolds(view, cm);
     busy.add(view);
@@ -259,7 +259,7 @@ export function installVim(): void {
       return refuseEdits(view, cm, () => handleKey(cm, key, origin));
     } finally {
       busy.delete(view);
-      handled.delete(view);
+      handling.delete(view);
       editor.settled();
     }
   };
