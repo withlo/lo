@@ -1168,9 +1168,9 @@ trust.
   why, until GitHub shows that verdict as yours, as when you give it on github.com. Away from that
   header, or once its tab closes with GitHub's answer lost, a toast says how it went.
 - **Quitting.** What you pressed goes: the window closes at once, Lo stops polling, and it waits up
-  to 5 seconds for the comments and reviews under way. A review that still didn't go is said in its
-  pull request's header when Lo next starts, "Couldn't approve r5", with your summary in the dialog
-  and why. A comment that didn't is there as its draft.
+  to 5 seconds for the comments, reviews and merges under way. A review that still didn't go is said
+  in its pull request's header when Lo next starts, "Couldn't approve r5", with your summary in the
+  dialog and why. A comment that didn't is there as its draft.
 - **Once merged or closed.** A merged or closed PR takes everything an open one does, as GitHub
   does, whether or not its branch is still there: comments, replies, resolves, viewed marks, a
   pending review, and a review of each kind, Approve and Request changes from anyone but its author.
@@ -1321,19 +1321,38 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   the panel. Pressed while Lo still checks, it goes once the check ends, if the merge is the one the
   confirmation showed. If the check finds more to say, such as layers that merge with it, it shows
   that and waits for another press.
-- **Before it's sent.** Lo checks again as you confirm. It sends only if you're still signed in as
-  the account, what it read of the PR is whole, at the head on screen and no more than 7 minutes
-  old, that head is GitHub's, it knows where the PR sits, nothing else is merging it, no conversion
-  to a GitHub stack is running on its path, and it's online and not asked to hold off. A merge takes
-  with it only the layers the confirmation named, and auto-merge and a merge past the rules go only
-  for a PR alone or a GitHub stack's bottom layer. Otherwise Lo reads again where a read can help.
-  If anything the confirmation named has changed, it asks again with the new facts, and if not, it
-  sends nothing and says why. `Esc` while it checks sends nothing. The merge carries the head on
-  screen, so GitHub merges only that head.
+- **Before it's sent.** As you confirm, Lo checks what it has read, and waits for no other read: you
+  still act as the account, and it's signed in, what it read of the PR is whole and at the head on
+  screen, nothing else is merging it, no conversion to a GitHub stack is running on its path, and Lo
+  is online and not asked to hold off. If anything the confirmation named has changed, it asks again
+  with the new facts, and otherwise it sends or says why not. `Esc` while it checks sends nothing. A
+  merge takes with it only the layers the confirmation named, and auto-merge and a merge past the
+  rules go only for a PR alone or a GitHub stack's bottom layer.
+- **As it's sent.** What changed on GitHub since, the merge itself finds. It carries the head on
+  screen, so GitHub refuses any other, and it refuses rules that aren't met, for admins too. But
+  GitHub merges into whatever the base branch is by then, and takes any layer that joined below, and
+  says neither. So right before each merge, in the same turn, Lo reads the PR's base branch and its
+  GitHub stack. If either isn't what the confirmation named, or the base branch is now another open
+  PR's, it sends nothing and says so. An admin override also reads the rules in that turn, since
+  GitHub then checks none of them. All it goes by is as new as the base branch by then: what Lo
+  can't tell of it, such as whether the PR holds a commit just pushed there, counts as a rule not
+  met. If it would skip anything the confirmation didn't list, or no longer skips something it did,
+  nothing goes and Lo asks again with the new list. Lo never merges through GitHub's older
+  `PUT /pulls/{number}/merge`, which lets an admin past rules that aren't met, without asking, where
+  a branch protection exempts admins, nor through GraphQL's `mergePullRequest`, untried there. The
+  GitHub client refuses to send either, and `lo/no-older-merge` says so where one is written.
 - **Sending.** One merge write goes to a PR at a time, across tabs and accounts: a merge, a queue
   entry, auto-merge, a removal from the queue and approve and ship take turns. A merge goes on if
   you close its dialog or tab, and a toast says when it's done ("Merged #4821 into main"). A refusal
   shows in the dialog while it's open, and otherwise in a banner on the tab with "Merge panel" `m`.
+- **Quitting.** A merge you confirmed right before you quit gets the wait a comment does (section
+  8), and so do a queue entry and auto-merge turned on or off. What Lo doesn't know by then, or no
+  window was open to say, it says when it next starts, in a toast, or on the PR's tab if that's on
+  screen: "Merged #4821", "Merged #4820 only" for a stack that landed in part, "Couldn't merge
+  #4821" with why, or "Merge not confirmed". It looks at GitHub first, by the ID GitHub gave the
+  merge, or by reading the PR, and never sends the merge again. It says "It wasn't sent before Lo
+  quit." only of a merge it held back itself. A chain's layers above don't move once Lo has quit:
+  those GitHub didn't move itself are named, "#4822 wasn't moved onto main", with "Move #4822".
 - **Branches.** Lo never deletes branches. The repo's own auto-delete setting applies.
 - **Out-of-date branches.** Lo shows that a branch is out of date but doesn't offer GitHub's "Update
   branch," because that adds a commit to the PR. The author or agent updates it.
@@ -1393,15 +1412,16 @@ then points each layer on it at the root branch. After a squash or a rebase it m
 rebase," and after a merge commit, which keeps the layers' commits, it doesn't. The confirmation
 lists every move. Lo makes the moves only while it's open, once GitHub says the PR merged. After a
 queue entry it reads the PR until it merges, for up to 6 hours, or until it leaves the queue, and
-after a lost answer for up to 15 minutes from the last one. Each move reads the base branch first,
-and doesn't move one someone else moved. The first move that fails stops the rest and says what
-moved, and Lo puts nothing back. A layer above the bottom is refused, naming the layer to merge
-first, and so is a bottom layer that needs a rebase.
+after a lost answer for up to 15 minutes from the last one. If a later read shows that it merged
+after all, the layers stay where they are until you choose "Move #4822". Each move reads the base
+branch first, and doesn't move one someone else moved. The first move that fails stops the rest and
+says what moved, and Lo puts nothing back. A layer above the bottom is refused, naming the layer to
+merge first, and so is a bottom layer that needs a rebase.
 
 Lo merges a PR only once it knows where it sits, from the stack list (section 4) and, for a GitHub
-stack, GitHub's own answer. Until then the panel says why and asks again by itself. It asks afresh
-each time it opens and as the stack's layers move, and `⌘⏎` asks once more before it refuses, so a
-chain that changed since never leaves `⌘⏎` doing nothing.
+stack, GitHub's own answer. It works that out with the merge status, and again as the stacks, the
+stack's layers or the PR's base branch change, so the panel says it as it opens. While Lo is still
+finding out, the main button says "Checking…". Where it can't tell, the panel says why.
 
 ### The merge queue
 
@@ -1584,6 +1604,7 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   approved.
 - **Merges** also carry the commit you were looking at. If someone pushed after it, GitHub refuses
   the merge, and Lo shows the new revision with the changes since the one you saw ("See r5 → r6").
+  GitHub doesn't check the branch, so Lo does, right before it sends the merge.
 - **Approve and ship** checks for a newer push before it does anything, and if there is one it stops
   before approving.
 

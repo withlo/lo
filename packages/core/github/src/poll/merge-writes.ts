@@ -40,10 +40,12 @@ import {
   type AsyncMerge,
   type AutoMergeRequest,
   type AutoMergeState,
+  type Bypass,
   type ConversionStep,
   type Dequeued,
   type GithubStack,
   type Jumped,
+  type MergeChecks,
   type MergeRefusal,
   type MergeRequest,
   type QueueEntry,
@@ -51,11 +53,13 @@ import {
   type StepDone,
   type Submitted,
 } from '../merge-writes.ts';
+import { asDequeued, withAutoMerge } from '../merge.ts';
 import type { PullSummary } from '../pulls.ts';
 import { PullRef, type RepoRef, type Target } from '../refs.ts';
 import type { WriteOptions } from './poller.ts';
-import type { ReadPriority } from './queue.ts';
+import { abandoned, type ReadPriority } from './queue.ts';
 import { MERGE_FACTS } from './reads.ts';
+import { took, type Took } from './took.ts';
 
 /** What these writes need of the poller. */
 export interface MergeWriter {
@@ -70,6 +74,37 @@ export interface MergeWriter {
     priority?: ReadPriority,
   ): Promise<T>;
   readonly writeSpacing: number;
+  /** Lays what a write read or was told over the reads kept for `pull`. */
+  took(pull: PullRef, changes: readonly Took[]): void;
+}
+
+/** What a merge write that may outlast Lo takes. */
+export interface MergeSendOptions extends MergeChecks {
+  /** Given up on through it before the write itself goes, the write is never sent. */
+  readonly signal?: AbortSignal | undefined;
+}
+
+/**
+ * What a merge of `pull` past the rules checks right before it goes: where it would bypass others
+ * than was confirmed, the merge facts kept are the ones it read, so what asks again names those.
+ */
+function checked(writer: MergeWriter, pull: PullRef, bypass: Bypass): Bypass {
+  return {
+    ...bypass,
+    names(now) {
+      const same = bypass.names(now);
+      if (!same) writer.took(pull, [took(MERGE_FACTS, () => now)]);
+      return same;
+    },
+  };
+}
+
+/** What the write calls right before it goes: it doesn't, once it's given up on. */
+function goes({ signal, going }: MergeSendOptions): () => void {
+  return () => {
+    if (signal?.aborted) throw abandoned(signal);
+    going?.();
+  };
 }
 
 /**
@@ -86,6 +121,14 @@ function paused(until: number): MergeRefusal {
   return { refusal: 'paused', until };
 }
 
+/** What GitHub's `answer` to turning auto-merge on or off leaves: nothing for a refusal. */
+function autoMergeLeft(answer: AutoMergeState | MergeRefusal): Took[] {
+  if ('refusal' in answer) return [];
+  const { autoMerge, inQueue } = answer;
+  const on = autoMerge && { method: autoMerge.method ?? '', enabledBy: autoMerge.enabledBy };
+  return [took(MERGE_FACTS, (facts) => withAutoMerge(facts, on, inQueue))];
+}
+
 /** What a write to a GitHub stack, or to a base branch, changes: the repository's list of open pull requests, and each pull request named. */
 function stackTargets(repo: RepoRef, prs: readonly number[]): Target[] {
   return [repo, ...prs.map((number) => PullRef.of(repo, number))];
@@ -94,19 +137,21 @@ function stackTargets(repo: RepoRef, prs: readonly number[]): Target[] {
 /**
  * Asks GitHub to merge `pull` as `request` says, in the background. The answer names the UUID to
  * follow with {@link mergeAsyncResultOf}: only `MergeJobs` sends one, running one merge per pull
- * request and following it. One given up on through `signal` while it waits for its turn is never
- * sent. Never sent again by itself.
+ * request and following it. One given up on through `signal` before it goes is never sent; `going`
+ * is called right before it does. Never sent again by itself.
  */
 export function mergeAsyncOn(
   writer: MergeWriter,
   pull: PullRef,
   request: MergeRequest,
-  signal?: AbortSignal,
+  options: MergeSendOptions = {},
 ): Promise<Submitted | MergeRefusal> {
-  return writer.writeChanging([pull], (client) => mergeAsync(client, pull, request), {
+  const { bypass } = options;
+  const checks = { going: goes(options), bypass: bypass && checked(writer, pull, bypass) };
+  return writer.writeChanging([pull], (client) => mergeAsync(client, pull, request, checks), {
     changes: ALL,
     whilePaused: paused,
-    signal,
+    signal: options.signal,
   });
 }
 
@@ -158,7 +203,11 @@ export function dequeueOn(
   return writer.writeChanging(
     [pull],
     (client) => dequeueNamed(client, pull, pullRequestId, branch, above),
-    { changes: ALL, whilePaused: paused },
+    {
+      changes: ALL,
+      whilePaused: paused,
+      took: (answer) => ('refusal' in answer ? [] : [took(MERGE_FACTS, asDequeued)]),
+    },
   );
 }
 
@@ -191,11 +240,14 @@ export function enableAutoMergeOn(
   pull: PullRef,
   pullRequestId: string,
   request: AutoMergeRequest,
+  options: MergeSendOptions = {},
 ): Promise<AutoMergeState | MergeRefusal> {
+  const { signal } = options;
+  const going = goes(options);
   return writer.writeChanging(
     [pull],
-    (client) => enableAutoMerge(client, pull, pullRequestId, request),
-    { changes: ALL, again: () => FACTS, whilePaused: paused },
+    (client) => enableAutoMerge(client, pull, pullRequestId, request, going),
+    { changes: ALL, again: () => FACTS, whilePaused: paused, took: autoMergeLeft, signal },
   );
 }
 
@@ -204,12 +256,18 @@ export function disableAutoMergeOn(
   writer: MergeWriter,
   pull: PullRef,
   pullRequestId: string,
+  options: MergeSendOptions = {},
 ): Promise<AutoMergeState | MergeRefusal> {
-  return writer.writeChanging([pull], (client) => disableAutoMerge(client, pullRequestId), {
-    changes: ALL,
-    again: () => FACTS,
-    whilePaused: paused,
-  });
+  const { signal } = options;
+  const going = goes(options);
+  return writer.writeChanging(
+    [pull],
+    (client) => {
+      going();
+      return disableAutoMerge(client, pullRequestId);
+    },
+    { changes: ALL, again: () => FACTS, whilePaused: paused, took: autoMergeLeft, signal },
+  );
 }
 
 /**

@@ -15,16 +15,26 @@
 
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { beforeAll, beforeEach, expect, it, onTestFinished } from 'vitest';
+import { beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { notice, notices, withdraw } from '../../../window/commands/notices.tsx';
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import type * as TabShared from '../../tab/window/shared.ts';
+import type { PullView } from '../../tab/window/shared.ts';
 import type { JobView, MergePlan, Named, Progress, Refusal, Together } from '../contract.ts';
 import feature from './index.ts';
 import { MergeConfirm } from './MergeConfirm.tsx';
 import { heardJob, leaveMerging, newerFrom, typeNumber } from './merging.ts';
+import { OutcomeBanner } from './OutcomeBanner.tsx';
 import { merging, statuses, type MergeDialog } from './store.ts';
+
+/** The pull request's view, once a test gives it one. */
+const view = vi.hoisted(() => ({ now: undefined as Pick<PullView, 'acting'> | undefined }));
+vi.mock('../../tab/window/shared.ts', async (original) => {
+  const shared = await original<typeof TabShared>();
+  return { ...shared, pullOf: (id: string) => view.now ?? shared.pullOf(id) };
+});
 
 const HEAD = 'a'.repeat(40);
 
@@ -39,6 +49,7 @@ const bridge = installBridge({
   'merge.confirm': () => confirming(),
   'merge.cancel': () => undefined,
   'merge.askAgain': () => undefined,
+  'merge.moveLayers': () => ({ kind: 'sent' }),
   'merge.dismiss': () => undefined,
   'merge.sent': () => [],
   'tab.open': () => 't2',
@@ -51,6 +62,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   confirming = () => ({ kind: 'sent' });
+  view.now = undefined;
   bridge.calls.length = 0;
   merging.setState({ dialog: undefined, jobs: new Map(), seen: new Set(), checking: new Set() });
   statuses.setState({ views: new Map() });
@@ -940,7 +952,7 @@ it('lists a chain’s merge a layer at a time, then each move as it goes, and sa
   act(() =>
     heardJob({
       ...jobOf(plan, { kind: 'merged' }),
-      together: chainProgress('done', 'done', '#139 now points at main and needs a rebase.'),
+      together: chainProgress('done', 'done'),
     }),
   );
   expect(merging.getState().dialog?.kind).toBe('sent');
@@ -985,6 +997,28 @@ it('lets a chain’s merge whose answer was lost be left while Lo reads how it w
   expect(merging.getState().dialog).toBeUndefined();
 });
 
+it('has a chain’s run that stopped after its merge move the layers it left, and says where they went', async () => {
+  const plan = planOf({ key: '00000000-0000-4000-8000-000000000006', together: CHAIN });
+  view.now = { acting: { kind: 'account', login: 'rozed-bot' } };
+  draw(<MergeConfirm />);
+  act(() => merging.setState({ dialog: sentOf(plan) }));
+  const merged = jobOf(plan, { kind: 'merged' });
+  act(() => heardJob({ ...merged, together: chainProgress('stopped', 'failed') }));
+  await until(() => problem() !== undefined);
+  expect(problem()?.title).toBe('Couldn’t move the layers above #138');
+  expect(foot()).toEqual(['Close', 'Move #139']);
+  press('Move #139');
+  await later();
+  expect(bridge.calls.at(-1)).toEqual(['merge.moveLayers', { key: plan.key, as: 'rozed-bot' }]);
+  act(() => heardJob({ ...merged, together: chainProgress('moving', 'now') }));
+  expect(problem()).toBeUndefined();
+  act(() =>
+    heardJob({ ...merged, together: chainProgress('done', 'done', 'Moved #139 onto main') }),
+  );
+  expect(doneSaid()).toBe('Moved #139 onto main');
+  expect(foot()).toEqual(['Done']);
+});
+
 it('leaves a chain’s run that stopped after its merge to the tab’s banner, not a toast, with the dialog closed', () => {
   const plan = planOf({ key: '00000000-0000-4000-8000-000000000002', together: CHAIN });
   act(() =>
@@ -998,6 +1032,13 @@ it('leaves a chain’s run that stopped after its merge to the tab’s banner, n
     }),
   );
   expect(notices()).toEqual([]);
-  // Not seen, so its banner says it.
+  // Not seen, so its banner says it, with what moves the layer.
   expect(merging.getState().seen.has(plan.key)).toBe(false);
+  view.now = { acting: { kind: 'account', login: 'rozed-bot' } };
+  const tab = { id: 't1', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 138 } as const;
+  const page = draw(<OutcomeBanner tab={tab} />);
+  expect(page.textContent).toContain('Couldn’t move the layers above #138');
+  const move = [...page.querySelectorAll('button')].find((each) => spoken(each) === 'Move #139');
+  act(() => move!.click());
+  expect(bridge.calls.at(-1)).toEqual(['merge.moveLayers', { key: plan.key, as: 'rozed-bot' }]);
 });

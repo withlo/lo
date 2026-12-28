@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "https://api.github.com/repos/rozed-dev/e2e/stacks?pull_request=89",
+    "if_none_match": "W/\"c317794b17dd29c5664cf7b2174cfd68bb6f5e563f29d8a807d17ce59f49859c\""
+  },
+  "response": {
+    "status": 304,
+    "headers": {
+      "etag": "\"c317794b17dd29c5664cf7b2174cfd68bb6f5e563f29d8a807d17ce59f49859c\"",
+      "x-github-api-version-selected": "2022-11-28",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4651",
+      "x-ratelimit-reset": "1798416622",
+      "x-ratelimit-resource": "core",
+      "x-ratelimit-used": "349"
+    }
+  }
+}

@@ -96,6 +96,7 @@ import {
   type ReadPriorityNow,
 } from './queue.ts';
 import { SharedPullFiles, type FilesAsker } from './shared-files.ts';
+import type { Took } from './took.ts';
 import {
   addToStackIn,
   createStackIn,
@@ -109,6 +110,7 @@ import {
   retargetIn,
   runConversionStepIn,
   unstackIn,
+  type MergeSendOptions,
 } from './merge-writes.ts';
 import {
   addConversationCommentOn,
@@ -274,6 +276,12 @@ export interface WriteOptions<T> {
    * so a push, or someone else's comment, shows as soon as it would have.
    */
   changes: Changes;
+  /**
+   * What its answer says of the reads {@link Poller.readCached} keeps for each pull request it
+   * names, which hold it, and say so, before the write answers. It's laid over what a run sent
+   * before the write ended brings too, so nothing the answer said is lost to one.
+   */
+  took?: ((answer: T) => readonly Took[]) | undefined;
   /**
    * The reads {@link Poller.readCached} keeps to make due at once afterwards, for each pull request
    * the write changes, given its result.
@@ -462,6 +470,19 @@ function erase<T>(kind: ReadKind<T>): Kind {
   };
 }
 
+/**
+ * What a write changed of what a read reads: the items there, by their IDs, or anything; or, once
+ * its answer said it, the change itself ({@link WriteOptions.took}).
+ */
+type Wrote = readonly string[] | 'anything' | Took['change'];
+
+/** `value`, which may be from before `writes`, with what their answers said of it, in order. */
+function layOver(writes: readonly Wrote[], value: unknown): unknown {
+  return writes.reduce<unknown>((held, wrote) => {
+    return typeof wrote === 'function' ? wrote(held) : held;
+  }, value);
+}
+
 /** A read's run: what it reads with `client`, given what it read before, `known`. */
 type ReadFn = (client: GithubClient, known: unknown) => Promise<unknown>;
 
@@ -487,11 +508,11 @@ interface ReadState {
   /** How many times it was made due at once whatever its stamp. A run that started before the last time doesn't stamp its value, so it's read again. */
   generation: number;
   /**
-   * What each write that changed what it reads changed of it, in order: the items there, by their
-   * IDs, or anything. What a run sent before the last of them answers may be from before the write,
-   * so none of that is put in place of the value's.
+   * What each write that changed what it reads changed of it, in order. What a run sent before the
+   * last of them answers may be from before the write, so none of that is put in place of the
+   * value's.
    */
-  readonly writes: (readonly string[] | 'anything')[];
+  readonly writes: Wrote[];
   /** How many of them the run that gave the value was sent after. */
   after: number;
   /**
@@ -1452,7 +1473,7 @@ export class Poller {
       read.value === undefined &&
       this.#pulls.get(pull.key)?.reads.get(kind.name) === read
     ) {
-      read.value = entry.value;
+      read.value = layOver(read.writes, entry.value);
       // Asked to read it again meanwhile, as a refresh does, it's read whatever the stamp says.
       read.stamp = read.generation === generation ? entry.stamp : undefined;
       read.fetchedAt = entry.fetchedAt;
@@ -1580,12 +1601,15 @@ export class Poller {
       TIMELINE,
       (client, known) => {
         newestIn = false;
+        const writes = this.#pulls.get(pull.key)?.reads.get(TIMELINE.name)?.writes ?? [];
+        const written = writes.length;
         return readTimeline(client, pull, {
           known,
           now: new Date(this.#config.now()),
           onNewest: (newest) => {
             newestIn = true;
-            onNewest?.(newest);
+            const laid = layOver(writes.slice(written), newest);
+            onNewest?.(unchecked<PullRequestTimeline>(laid));
           },
         });
       },
@@ -1846,9 +1870,10 @@ export class Poller {
 
   /**
    * Notes that `changes` of `target` changed just now, for whatever is being read of them: it may
-   * have been read before that, so what it answers isn't put in place of what's shown.
+   * have been read before that, so what it answers isn't put in place of what's shown. What the
+   * write's answer said of its reads, `took`, each of them holds from here on.
    */
-  #wrote(target: Target, changes: Changes): void {
+  #wrote(target: Target, changes: Changes, took: readonly Took[] = []): void {
     if (target instanceof RepoRef) {
       const repo = this.#repos.get(target.key);
       if (repo) repo.written += 1;
@@ -1861,6 +1886,7 @@ export class Poller {
       for (const [name, read] of state.reads) {
         this.#readChanged(target, read, changedOf(changes, name));
       }
+      for (const each of took) this.#lay(state, each);
     }
     const layers = changedOf(changes, STACK_LAYERS.name);
     for (const { state: other, read } of layers === undefined ? [] : this.#showing(target)) {
@@ -1884,6 +1910,25 @@ export class Poller {
     if (what !== 'anything' && read.kind.around) return;
     this.#overtook(read, run.sent);
     this.#letGo((each) => each === run);
+  }
+
+  /** Lays `change`, what a write's answer said of the read `name` of `state`'s pull request, over what it holds. */
+  #lay(state: PullState, { name, change, merged }: Took): void {
+    const { pull, reads } = state;
+    if (merged) state.merged ??= this.#config.monotonic();
+    const read = reads.get(name);
+    if (!read) return;
+    read.writes.push(change);
+    if (read.value === undefined || read.fetchedAt === undefined) return;
+    const value = change(read.value);
+    if (value === read.value) return;
+    read.value = value;
+    // Without a stamp, so it's read again after a restart.
+    const entry = { value, fetchedAt: read.fetchedAt };
+    this.#cache.put(this.#login, pull.key, [{ name, entry }]).catch((error: unknown) => {
+      this.#log(`writing the cache: ${String(error)}`);
+    });
+    this.#emit({ kind: 'read', pull, name });
   }
 
   /**
@@ -1951,9 +1996,9 @@ export class Poller {
     request: (client: GithubClient) => Promise<T>,
     options: WriteOptions<T>,
   ): Promise<Settled<T>> {
-    const { changes, again, whilePaused, content, signal, followUp } = options;
-    const wrote = () => {
-      for (const target of targets) this.#wrote(target, changes);
+    const { changes, took, again, whilePaused, content, signal, followUp } = options;
+    const wrote = (said?: readonly Took[]) => {
+      for (const target of targets) this.#wrote(target, changes, said);
     };
     let result: Settled<T> | undefined;
     while (result === undefined) {
@@ -1982,10 +2027,12 @@ export class Poller {
           if (this.writesHeldUntil() !== undefined) return undefined;
           // Right before it goes: nothing waits between this and the request.
           this.#guard?.check(this.#login, repos);
+          // What it reads before it goes is as of now, not what a read under way brings.
+          client.readAnew();
           const answer = await settle(request(sending));
           // Noted and taken in within the turn, so nothing read before the write lands meanwhile, and
           // the write after it sees what this one's answer said.
-          wrote();
+          wrote(answer.ok ? took?.(answer.value) : undefined);
           this.#answeredWith(client, answer);
           this.#heardWrite(client, answer, content ?? false);
           if (answer.ok && followUp) {
@@ -2007,6 +2054,17 @@ export class Poller {
     }
     await Promise.all(targets.map((target) => this.#invalidate(target)));
     return result;
+  }
+
+  /**
+   * Lays `changes` over what's kept of `pull`, as a write's own answer does ({@link WriteOptions.took}):
+   * for a write that ends later, as an async merge does, once a read says how.
+   */
+  took(pull: PullRef, changes: readonly Took[]): void {
+    const state = this.#pulls.get(pull.key);
+    if (!state) return;
+    for (const each of changes) this.#lay(state, each);
+    this.#wake();
   }
 
   /**
@@ -2306,14 +2364,14 @@ export class Poller {
 
   /**
    * Asks GitHub to merge `pull` in the background ({@link mergeAsyncOn}). Only `MergeJobs` sends
-   * one. One given up on through `signal` while it waits for its turn is never sent.
+   * one.
    */
   mergeAsync(
     pull: PullRef,
     request: MergeRequest,
-    signal?: AbortSignal,
+    options?: MergeSendOptions,
   ): Promise<Submitted | MergeRefusal> {
-    return mergeAsyncOn(this, pull, request, signal);
+    return mergeAsyncOn(this, pull, request, options);
   }
 
   /** Where an async merge stands: a read in the account's queue ({@link mergeAsyncResultOf}). */
@@ -2351,13 +2409,18 @@ export class Poller {
     pull: PullRef,
     pullRequestId: string,
     request: AutoMergeRequest,
+    options?: MergeSendOptions,
   ): Promise<AutoMergeState | MergeRefusal> {
-    return enableAutoMergeOn(this, pull, pullRequestId, request);
+    return enableAutoMergeOn(this, pull, pullRequestId, request, options);
   }
 
   /** Turns auto-merge off for `pull` ({@link disableAutoMergeOn}). */
-  disableAutoMerge(pull: PullRef, pullRequestId: string): Promise<AutoMergeState | MergeRefusal> {
-    return disableAutoMergeOn(this, pull, pullRequestId);
+  disableAutoMerge(
+    pull: PullRef,
+    pullRequestId: string,
+    options?: MergeSendOptions,
+  ): Promise<AutoMergeState | MergeRefusal> {
+    return disableAutoMergeOn(this, pull, pullRequestId, options);
   }
 
   /**
@@ -3357,8 +3420,10 @@ export class Poller {
           // One of a list lands only after writes that say which items they changed: any other lets
           // go of it as it ends.
           if (!around) return writes;
-          value = around(value, read.value, new Set(since.flat()));
+          const items = since.flatMap((each) => (typeof each === 'function' ? [] : each));
+          value = around(value, read.value, new Set(items));
         }
+        value = layOver(since, value);
         const changed = read.value === undefined || !sameJson(read.value, value);
         // A value that isn't complete is kept without a stamp, so it's read again once its wait is
         // over. So is one whose read started before it was asked to read again, which it then does

@@ -2,10 +2,11 @@
 // layer or a layer above it, from its repository's stacks as the stacks feature has them. Lo merges
 // a pull request only once it knows, and it knows only while the list of open pull requests the
 // stacks were found among is recent, holds every open pull request, and holds this one where
-// GitHub's latest merge facts put it: the stacks are listed less often than the facts are read. A
-// pull request opened since the list, from a branch its merge would go into, would sit below it, so
-// those branches are asked about afresh. So is whether its own root branch is a merged pull
-// request's, while the repository's lookups of those go on. Nothing here calls Electron or GitHub.
+// GitHub's latest merge facts put it: the stacks are listed less often than the facts are read.
+// Whether its own root branch is a merged pull request's is asked by itself while the repository's
+// lookups of those go on. A pull request opened since the list, from a branch its merge would go
+// into, would sit below it: the merge's own turn asks GitHub about that. Nothing here calls Electron
+// or GitHub.
 
 import {
   MAX_OPEN_PULL_REQUESTS,
@@ -70,20 +71,6 @@ export function placedBy(facts: MergeFacts): Placed {
   };
 }
 
-/**
- * The open pull requests from a branch, as `@lo/github`'s `openPullsFromHead` reads them, which can
- * be passed in as they come.
- */
-export interface OpenFromHead {
-  readonly pullRequests: readonly {
-    readonly number: number;
-    /** Whether its head branch is in the repository itself: a fork's is never a base branch. */
-    readonly sameRepository: boolean;
-  }[];
-  /** Whether GitHub gave only some of them: over 100, or some it answered as nothing. */
-  readonly cutShort: boolean;
-}
-
 /** What {@link where} is worked out from. */
 export interface WhereView {
   /** The pull request on screen. */
@@ -98,13 +85,6 @@ export interface WhereView {
    */
   readonly forest:
     Pick<Forest, 'stacks' | 'trunks' | 'listedAt' | 'listEvery' | 'whole'> | undefined;
-  /**
-   * The open pull requests from each branch it, or the stack it merges with, merges into, read from
-   * GitHub when it's to merge, so one opened since the list was read isn't missed: its base branch
-   * and its stack's root, and its GitHub stack's base. A trunk needs none, since no pull request
-   * sits on a layer below one.
-   */
-  readonly openFrom: ReadonlyMap<string, OpenFromHead>;
   /**
    * Whether a merged pull request came from a branch, for each that was looked up: with the
    * account's list of open pull requests, or by itself since it's to merge. A stack whose root has
@@ -186,16 +166,7 @@ export type Unsure =
    * Its stack sits on `branch`, which isn't a trunk, and may be a merged pull request's: that
    * wasn't looked up ({@link WhereView.mergedFrom}).
    */
-  | { readonly kind: 'unlooked'; readonly branch: string }
-  /**
-   * Its merge would go into `branch`, which isn't a trunk, and the open pull requests from it
-   * haven't been read since it was asked to merge ({@link WhereView.openFrom}).
-   */
-  | { readonly kind: 'unconfirmed'; readonly branch: string }
-  /** GitHub gave only some of the open pull requests from `branch`, a branch its merge goes into. */
-  | { readonly kind: 'cutShort'; readonly branch: string }
-  /** Pull request `pr` comes from `branch`, a branch its merge goes into, but isn't in the list. */
-  | { readonly kind: 'unlistedBelow'; readonly pr: number; readonly branch: string };
+  | { readonly kind: 'unlooked'; readonly branch: string };
 
 /** Where the pull request `view` shows sits, or why Lo can't tell. */
 export function where(view: WhereView): Where {
@@ -230,62 +201,12 @@ export function where(view: WhereView): Where {
     if (merged === undefined) return unknown({ kind: 'unlooked', branch: stack.root }, view);
     if (merged) return unknown({ kind: 'lookups' }, view);
   }
-  const found = readAfresh(view, stacks, trunks, layer) ?? placed(stacks, layer);
+  const found = placed(stacks, layer);
   // What merges with a GitHub stack's layer is GitHub's to say. A chain's merge, a layer at a time,
   // is planned only once every lookup is in, since a merged layer may link more above it.
   const chain =
     entry === undefined && (found.kind === 'chainBottom' || found.kind === 'chainAbove');
   return unlooked && chain ? unknown({ kind: 'lookups' }, view) : found;
-}
-
-/**
- * What the open pull requests read afresh from the branches `layer`'s merge would go into say, when
- * that isn't what the list says: that they weren't read, or only in part; that one opened since the
- * list sits below it; or that one the list has sits below where the list sits a layer on a branch.
- * Nothing when they agree.
- */
-function readAfresh(
-  view: WhereView,
-  stacks: Stacks,
-  trunks: readonly string[],
-  layer: Layer,
-): Where | undefined {
-  // It, and its GitHub stack's bottom layer, which a stack merges into the base of.
-  const entry = layer.nativeStack;
-  const bottom = entry && githubBottom(stacks, layer, entry);
-  const layers = [layer, ...(bottom && bottom !== layer ? [bottom] : [])];
-  // The branches the list says nothing comes from: a stack's root, and a layer's base it sits on.
-  const roots = layers.flatMap((each) => [
-    stackOf(stacks, each.number)?.root ?? each.baseRef,
-    ...(each.parent.kind === 'branch' ? [each.baseRef] : []),
-  ]);
-  const into = [...new Set([...layers.map((each) => each.baseRef), ...roots])].filter(
-    (branch) => !trunks.includes(branch),
-  );
-  const from = new Map<string, number[]>();
-  for (const branch of into) {
-    const read = view.openFrom.get(branch);
-    if (!read) return unknown({ kind: 'unconfirmed', branch }, view);
-    if (read.cutShort) return unknown({ kind: 'cutShort', branch }, view);
-    const numbers = read.pullRequests
-      .filter((pr) => pr.sameRepository && pr.number !== layer.number)
-      .map((pr) => pr.number)
-      .toSorted((a, b) => b - a);
-    const pr = numbers.find((number) => !layerOf(stacks, number));
-    if (pr !== undefined) return unknown({ kind: 'unlistedBelow', pr, branch }, view);
-    from.set(branch, numbers);
-  }
-  const own = stackOf(stacks, layer.number)?.layers ?? [layer.number];
-  for (const branch of new Set(roots)) {
-    // It sits on the newest, as finding stacks would put it, and as far down as the list goes.
-    const [newest] = from.get(branch) ?? [];
-    if (newest === undefined) continue;
-    if (own.includes(newest)) {
-      return unknown({ kind: 'cycle', prs: [own[0] ?? layer.number, newest] }, view);
-    }
-    return { kind: 'chainAbove', bottom: stackOf(stacks, newest)?.layers[0] ?? newest };
-  }
-  return undefined;
 }
 
 /** The open layers of the GitHub stack `entry` names below its place, bottom first. */
@@ -363,15 +284,12 @@ function settlesByListing(why: Unsure): boolean {
     case 'missing':
     case 'moved':
     case 'lookups':
-    case 'unlistedBelow':
       return true;
-    // Still being listed; nothing settles it; a loop stays one; they wait for their own reads.
+    // Still being listed; nothing settles it; a loop stays one; it waits for its own read.
     case 'unread':
     case 'tooMany':
     case 'cycle':
     case 'unlooked':
-    case 'unconfirmed':
-    case 'cutShort':
       return false;
     default:
       throw new Error(`a reason Lo doesn’t know: ${JSON.stringify(why satisfies never)}`);
@@ -388,8 +306,6 @@ function unsureText(why: Unsure, { number, repo, facts, toLookUp }: WhereView): 
     case 'stale':
     case 'missing':
     case 'unlooked':
-    case 'unconfirmed':
-    case 'unlistedBelow':
       return '';
     case 'tooMany':
       return `${repo} has over ${counted(MAX_OPEN_PULL_REQUESTS)} open pull requests.`;
@@ -402,8 +318,6 @@ function unsureText(why: Unsure, { number, repo, facts, toLookUp }: WhereView): 
       if (count === undefined || count === 0) return 'Checking stack…';
       return `Checking stack · ${counted(count)} ${count === 1 ? 'branch' : 'branches'} left`;
     }
-    case 'cutShort':
-      return `GitHub lists only some pull requests from ${why.branch}.`;
     default:
       throw new Error(`a reason Lo doesn’t know: ${JSON.stringify(why satisfies never)}`);
   }

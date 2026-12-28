@@ -54,7 +54,6 @@ import {
   overrideFromPanel,
 } from './merging.ts';
 import { OutcomeBanner, outcomeSwitch } from './OutcomeBanner.tsx';
-import { followStacks } from './placing.ts';
 import { forgetQueued, takeQueued } from './queued.ts';
 import { ShipDialog } from './ShipDialog.tsx';
 import {
@@ -151,9 +150,6 @@ export default {
     main().subscribe('ships', heardShip);
     main().subscribe('watched', heardWatched);
     main().subscribe('watchedOver', watchedOver);
-    // Where a pull request sits among its stack's layers, which the merge panel asks again as they
-    // move.
-    followStacks();
     followShipJobs();
     onClosed(forgetStatus);
     onClosed(forgetQueued);

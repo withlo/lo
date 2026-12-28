@@ -10,7 +10,10 @@
  * (`docs/design.md`, "Acting on what you saw"). GitHub merges a GitHub stack's open layers below the
  * one asked for in the same request, checking only that one's head, so a merge of a stack's layer
  * names every layer below with its head as seen, and Lo reads the stack before every merge: it
- * refuses one that would merge a layer it doesn't name ({@link withLayersBelow}).
+ * refuses one that would merge a layer it doesn't name ({@link withLayersBelow}). GitHub also merges
+ * into whatever the base branch is as the merge goes, which no merge or auto-merge can say it
+ * expects, so Lo reads that too, in the same turn, and refuses when it isn't the one confirmed
+ * ({@link Into}).
  *
  * GitHub's refusals, and Lo's, come back as values ({@link MergeRefusal}), whose sentences
  * ({@link describeMergeRefusal}) the UI can show as they are. Anything else that goes wrong throws a
@@ -36,6 +39,7 @@ import {
 } from './generated/graphql.ts';
 import { isBelow } from './graphql.ts';
 import { Fields } from './json.ts';
+import { mergeFactsComplete, openPullsFromHead, readMergeFacts, type MergeFacts } from './merge.ts';
 import { readPullSummary, type PullSummary } from './pulls.ts';
 import { PullRef, type RepoRef } from './refs.ts';
 import { validationMessage } from './review-writes.ts';
@@ -106,10 +110,15 @@ export type MergeRefusal =
    */
   | { refusal: 'stackNeedsRebase'; message: string }
   /**
-   * Lo couldn't read whether the pull request is in a GitHub stack, or its layers' heads, so it
-   * didn't send the merge. `read` is why.
+   * Lo couldn't read what the merge would do, the pull request's GitHub stack, its base branch or,
+   * for a merge past the rules, the rules it would bypass, so it didn't send it. `read` is why.
    */
   | { refusal: 'unchecked'; read: GithubErrorDetail }
+  /**
+   * The rules a merge past the rules would bypass aren't the ones it was confirmed for, so Lo didn't
+   * send it: GitHub checks none of them then.
+   */
+  | { refusal: 'bypassChanged' }
   /**
    * A head Lo was asked to expect, `sha`, isn't a full commit SHA, such as one not read yet. Lo
    * didn't send it: GitHub reads a missing head as whatever the head is then.
@@ -156,8 +165,21 @@ export type MergeRefusal =
   | { refusal: 'notAChain' }
   /** GitHub is changing the stack for another request: the Stacks API's `409`. It can be sent again once that's finished. */
   | { refusal: 'stackBusy' }
-  /** The base branch isn't the one the plan expected, but `now`: it was changed elsewhere since Lo read it. Lo leaves it as it is. */
+  /**
+   * The base branch isn't the one the plan expected, but `now`: it was changed elsewhere since Lo
+   * read it. Lo leaves it as it is, and merges nothing into it.
+   */
   | { refusal: 'baseChanged'; now: string }
+  /**
+   * The base branch changed as GitHub ran the merge, which merged nothing: an async merge `failed`,
+   * "The target branch of this pull request changed during merge. Please retry the merge."
+   */
+  | { refusal: 'baseChangedMidway' }
+  /**
+   * The base branch is open pull request `pr`'s, opened or moved there since Lo last listed them: it
+   * merges first, so Lo didn't merge into its branch.
+   */
+  | { refusal: 'onAnother'; pr: number }
   /**
    * GitHub asked Lo to hold off writing, by a rate limit or by turning a write away as sent too
    * fast, so Lo didn't send it. It can be asked for again from `until`, a wall-clock time in
@@ -215,7 +237,9 @@ export function describeMergeRefusal(refusal: MergeRefusal): string {
     case 'stackNeedsRebase':
       return "The stack needs a rebase: a layer isn't based on the head of the one below";
     case 'unchecked':
-      return `Lo couldn't read the pull request's stack, so it didn't merge: ${new GithubError(refusal.read).message}`;
+      return `Lo couldn't read what would merge, so it didn't merge: ${new GithubError(refusal.read).message}`;
+    case 'bypassChanged':
+      return 'The rules it bypasses have changed';
     case 'notACommit':
       return `${JSON.stringify(refusal.sha)} isn't a full commit SHA, so Lo didn't send it`;
     case 'rules':
@@ -244,6 +268,10 @@ export function describeMergeRefusal(refusal: MergeRefusal): string {
       return 'GitHub is changing this stack for another request';
     case 'baseChanged':
       return `The pull request's base branch is now ${refusal.now}, changed since Lo read it`;
+    case 'baseChangedMidway':
+      return "The pull request's base branch changed as GitHub merged it";
+    case 'onAnother':
+      return `The pull request's base branch is #${refusal.pr}'s, which merges first`;
     case 'paused':
       return "GitHub asked Lo to hold off writing for a while, so Lo didn't send it";
     case 'other':
@@ -293,6 +321,7 @@ const MESSAGES: readonly [string, (message: string) => MergeRefusal][] = [
   ['stack is currently being modified', () => ({ refusal: 'stackBusy' })],
   ['pull requests must form a stack', () => ({ refusal: 'notAChain' })],
   ['stack needs to be rebased', (message) => ({ refusal: 'stackNeedsRebase', message })],
+  ['the target branch of this pull request changed', () => ({ refusal: 'baseChangedMidway' })],
 ];
 
 /**
@@ -415,6 +444,33 @@ function expectCommit(sha: string): NotACommit | undefined {
 }
 
 /**
+ * The branch a merge goes into, as its confirmation named it: the pull request's base branch, or its
+ * GitHub stack's. GitHub merges into the base branch as it is when the merge goes, whatever it was
+ * when Lo showed it, so Lo reads it right before.
+ */
+export interface Into {
+  readonly branch: string;
+  /**
+   * Whether it's a long-lived branch, as the default branch is. Any other may be a pull request's
+   * own, which merges first, so Lo also asks whether one is open from it.
+   */
+  readonly trunk: boolean;
+}
+
+/**
+ * What Lo checks of a merge past the base branch's rules right before it goes, since GitHub then
+ * says nothing of them: that it bypasses what its confirmation named, and nothing else.
+ */
+export interface Bypass {
+  /** The login of the account it goes as, whose reviews and rights count. */
+  readonly login: string;
+  /** What decided the merge as Lo last read it, whose rules cost nothing to read again unchanged. */
+  readonly known: MergeFacts | undefined;
+  /** Whether a merge past the rules as `now` has them bypasses what was confirmed. */
+  readonly names: (now: MergeFacts) => boolean;
+}
+
+/**
  * What an async merge asks for: `PUT /repos/{owner}/{repo}/pulls/{number}/merge-async`. Its heads
  * are full commit SHAs, checked when it's made, and it always names its way in: Lo never sends
  * GitHub's `default`, so GitHub never takes the other way without saying so. Make one with
@@ -423,6 +479,8 @@ function expectCommit(sha: string): NotACommit | undefined {
 export interface MergeRequest {
   /** The head on screen it expects. */
   readonly sha: string;
+  /** The branch it expects to merge into. */
+  readonly into: Into;
   /** The method, for a direct merge. A queue's settings choose its own. */
   readonly method: PullRequestMergeMethod | undefined;
   /** REST's `merge_action`: straight into the base branch, or into its merge queue. */
@@ -430,25 +488,27 @@ export interface MergeRequest {
   /** The merge commit's title and message, such as an edited squash commit's, for a direct merge. */
   readonly commitTitle: string | undefined;
   readonly commitMessage: string | undefined;
-  /** Whether it merges past the branch's rules, for those allowed to. */
+  /** Whether it merges past the branch's rules, for those allowed to: sent only with a {@link Bypass}. */
   readonly bypassRules: boolean;
   /** For a GitHub stack's merge, the open layers below and their heads as shown, bottom to top. */
   readonly layersBelow: readonly { readonly pr: number; readonly head: string }[];
 }
 
 /**
- * Merges `sha`, the head on screen, straight into the base branch with `method`. GitHub merges only
+ * Merges `sha`, the head on screen, straight `into` the base branch with `method`. GitHub merges only
  * while it's the pull request's head, and cancels the merge if someone pushes before it runs. In a
  * GitHub stack with open layers below the pull request, GitHub merges them too, so the request must
  * name them ({@link withLayersBelow}), or Lo refuses it.
  */
 export function directMerge(
   sha: string,
+  into: Into,
   method: PullRequestMergeMethod,
 ): MergeRequest | NotACommit {
   return (
     expectCommit(sha) ?? {
       sha,
+      into,
       method,
       action: 'direct_merge',
       commitTitle: undefined,
@@ -459,22 +519,23 @@ export function directMerge(
   );
 }
 
-/** Adds `sha`, the head on screen, to the base branch's merge queue, whose settings choose the method and message. */
-export function queueMerge(sha: string): MergeRequest | NotACommit {
-  const request = directMerge(sha, 'MERGE');
+/** Adds `sha`, the head on screen, to the merge queue of `into`, whose settings choose the method and message. */
+export function queueMerge(sha: string, into: Into): MergeRequest | NotACommit {
+  const request = directMerge(sha, into, 'MERGE');
   return isRefusal(request) ? request : { ...request, method: undefined, action: 'merge_queue' };
 }
 
 /**
  * Merges `sha` straight in with `method`, past the branch's rules, for those allowed to
- * (`docs/design.md`, "Admin override"). In a GitHub stack, only the bottom layer can merge this way,
- * so it can't name layers below.
+ * (`docs/design.md`, "Admin override"). It goes only with the {@link Bypass} it was confirmed for. In
+ * a GitHub stack, only the bottom layer can merge this way, so it can't name layers below.
  */
 export function adminOverride(
   sha: string,
+  into: Into,
   method: PullRequestMergeMethod,
 ): MergeRequest | NotACommit {
-  const request = directMerge(sha, method);
+  const request = directMerge(sha, into, method);
   return isRefusal(request) ? request : { ...request, bypassRules: true };
 }
 
@@ -641,6 +702,8 @@ export interface Dequeued {
 export interface AutoMergeRequest {
   /** The head on screen, a full commit SHA. GitHub refuses when it's no longer the head. */
   expectedHead: string;
+  /** The branch it expects to merge into. */
+  into: Into;
   /** The method. On a branch with a merge queue, the queue's is used instead. */
   method: PullRequestMergeMethod;
   /** The commit's title and message; GitHub's are used without them, and always on a branch with a merge queue. */
@@ -754,23 +817,40 @@ function repoPath(repo: RepoRef): string {
   return `/repos/${repo.owner}/${repo.name}`;
 }
 
+/** What a merge takes besides its request, which is plain data. */
+export interface MergeChecks {
+  /** Called right before the merge itself goes, once what's read first is in. */
+  readonly going?: (() => void) | undefined;
+  /** What a merge past the rules was confirmed for: without it, it doesn't go. */
+  readonly bypass?: Bypass | undefined;
+}
+
 /**
  * Asks GitHub to merge `pull` as `request` says, in the background
  * (`PUT /repos/{owner}/{repo}/pulls/{number}/merge-async`). Follow the answer's UUID with
  * {@link mergeAsyncResult}, as `MergeJobs` does.
  *
- * It reads the GitHub stack holding `pull` first, and refuses, sending nothing, when the open layers
- * below aren't the ones `request` names, at the heads it names: GitHub would merge them too.
+ * It reads the GitHub stack holding `pull` and its base branch first, at once, and refuses, sending
+ * nothing, when the open layers below aren't the ones `request` names, at the heads it names, since
+ * GitHub would merge them too, or when the base branch isn't the one it names. A merge past the
+ * rules reads those too, at once with the rest, and is refused unless they're the ones `bypass` names.
  * GitHub's state checks refuse at once with a `400`; its branch rules only when the merge runs, so
- * those come back as a `failed` status. Never sent again by itself ({@link GithubError.mayHavePosted}).
+ * those come back as a `failed` status, for an admin too: `PUT /pulls/{number}/merge` lets one past a
+ * classic protection that exempts admins, and this doesn't unless `request` says to bypass it. `going` is called right before the merge itself goes: what
+ * comes before it only reads. Never sent again by itself ({@link GithubError.mayHavePosted}).
  */
 export async function mergeAsync(
   client: GithubClient,
   pull: PullRef,
   request: MergeRequest,
+  { going, bypass }: MergeChecks = {},
 ): Promise<Submitted | MergeRefusal> {
-  const checked = await checkLayers(client, pull, request.layersBelow, request.sha, via(request));
+  const { layersBelow, sha, into, bypassRules } = request;
+  if (bypassRules && !bypass) return { refusal: 'bypassChanged' };
+  const rules = bypassRules ? bypass : undefined;
+  const checked = await checkMerge(client, pull, layersBelow, sha, via(request), into, rules);
   if (checked) return checked;
+  going?.();
   let response;
   try {
     response = await client.send('PUT', `${pull.restPath()}/merge-async`, {
@@ -817,31 +897,100 @@ export async function mergeAsync(
   return { kind: 'done', answer };
 }
 
+/** What `read` gives, or the refusal of a merge Lo can't check without it. */
+async function checkedWith<T>(read: Promise<T>): Promise<T | MergeRefusal> {
+  try {
+    return await read;
+  } catch (error) {
+    if (error instanceof GithubError) return { refusal: 'unchecked', read: error.detail };
+    throw error;
+  }
+}
+
+/** The open GitHub stack among `holding` that has `top` as an open layer. */
+function stackOver(
+  holding: readonly GithubStack[] | undefined,
+  top: number,
+): GithubStack | undefined {
+  return holding?.find((found) => openLayers(found).some((layer) => layer.number === top));
+}
+
 /**
- * Checks that the GitHub stack holding `pull`, if any, has below it exactly the open layers
- * `expected` names, at the heads it names, and `pull` at `head`. A pull request in no open stack,
- * or in a repository without the Stacks API, passes when `expected` names no layer. `via` is the way
- * the write would take unnamed layers with it. A refusal here sends nothing.
+ * Checks that what a merge would do is what was confirmed: the layers it takes with it, as
+ * {@link layersRefusal} says; the branch it goes into, the GitHub stack's or the pull request's
+ * own base, which is `into`'s and, unless that's a trunk, no open pull request's own; and for a merge
+ * past the rules, `bypass`, the rules. Everything it asks GitHub, it asks at once. A refusal here
+ * sends nothing.
  */
-async function checkLayers(
+async function checkMerge(
   client: GithubClient,
   pull: PullRef,
   expected: readonly { pr: number; head: string }[],
   head: string,
   way: Via,
+  into: Into,
+  bypass?: Bypass,
 ): Promise<MergeRefusal | undefined> {
-  const top = pull.number;
-  const changed = (): MergeRefusal | undefined =>
-    expected.length > 0 ? { refusal: 'stackChanged' } : undefined;
-  let holding: GithubStack[] | undefined;
-  try {
-    holding = await stacksHolding(client, pull.repo, top);
-  } catch (error) {
-    if (error instanceof GithubError) return { refusal: 'unchecked', read: error.detail };
-    throw error;
+  const reads = await checkedWith(
+    Promise.all([
+      stacksHolding(client, pull.repo, pull.number),
+      client.get(pull.restPath(), readPullSummary),
+      into.trunk ? undefined : openPullsFromHead(client, pull.repo, into.branch),
+      bypass && readMergeFacts(client, pull, bypass.login, bypass.known, into.branch),
+    ]),
+  );
+  if (isRefusal(reads)) return reads;
+  const [holding, summary, from, facts] = reads;
+  const stack = stackOver(holding, pull.number);
+  const refused = layersRefusal(stack, pull.number, expected, head, way);
+  if (refused) return refused;
+  const now = stack?.base.ref ?? summary.base.ref;
+  if (now !== into.branch) return { refusal: 'baseChanged', now };
+  const other = from?.pullRequests.find(
+    (each) => each.sameRepository && each.number !== pull.number,
+  );
+  if (other) return { refusal: 'onAnother', pr: other.number };
+  return bypass && facts && bypassRefusal(bypass, facts, head);
+}
+
+/** Why a merge past the rules as `facts` have them isn't the one `bypass` was confirmed for, at `head`. */
+function bypassRefusal(bypass: Bypass, facts: MergeFacts, head: string): MergeRefusal | undefined {
+  if (facts.pullRequest.head.toLowerCase() !== head.toLowerCase()) return { refusal: 'headMoved' };
+  // What GitHub left out may be a rule.
+  if (!mergeFactsComplete(facts)) {
+    const message = 'GitHub left out part of what decides the merge';
+    return { refusal: 'unchecked', read: { kind: 'inconsistent', message } };
   }
-  const stack = holding?.find((found) => openLayers(found).some((layer) => layer.number === top));
-  if (!stack) return changed();
+  return bypass.names(facts) ? undefined : { refusal: 'bypassChanged' };
+}
+
+/** {@link checkMerge}, for a write whose base branch isn't the reader's to confirm, as the queue's. */
+async function checkLayers(
+  client: GithubClient,
+  pull: PullRef,
+  head: string,
+  way: Via,
+): Promise<MergeRefusal | undefined> {
+  const holding = await checkedWith(stacksHolding(client, pull.repo, pull.number));
+  if (isRefusal(holding)) return holding;
+  return layersRefusal(stackOver(holding, pull.number), pull.number, [], head, way);
+}
+
+/**
+ * Why a merge of `top` doesn't take with it exactly what was confirmed: `stack`, the GitHub stack
+ * holding it, if any, has below it other open layers than `expected` names, or at other heads, or
+ * has `top` at another than `head`. A pull request in no open stack, or in a repository without the
+ * Stacks API, passes when `expected` names no layer. `way` is how the write would take unnamed
+ * layers with it.
+ */
+function layersRefusal(
+  stack: GithubStack | undefined,
+  top: number,
+  expected: readonly { pr: number; head: string }[],
+  head: string,
+  way: Via,
+): MergeRefusal | undefined {
+  if (!stack) return expected.length > 0 ? { refusal: 'stackChanged' } : undefined;
   const open = openLayers(stack);
   const at = open.findIndex((layer) => layer.number === top);
   const below = open.slice(0, at);
@@ -956,7 +1105,7 @@ export async function enqueue(
   jumping: boolean,
 ): Promise<QueueEntry | MergeRefusal> {
   const refused =
-    expectCommit(expectedHead) ?? (await checkLayers(client, pull, [], expectedHead, 'queue'));
+    expectCommit(expectedHead) ?? (await checkLayers(client, pull, expectedHead, 'queue'));
   return refused ?? sendEnqueue(client, pullRequestId, expectedHead, jumping);
 }
 
@@ -1178,19 +1327,23 @@ function autoMergeState(pull: AutoMergeAnswer): AutoMergeState {
 /**
  * Turns on auto-merge for `pull`, whose node ID is `pullRequestId`, as `request` says. When
  * auto-merge merges a GitHub stack's layer, the layers below may merge with it, and this write can't
- * name them, so it reads the stack holding `pull` first and refuses a layer with open layers below.
- * Never sent again by itself ({@link GithubError.mayHavePosted}).
+ * name them, so it reads the stack holding `pull` first and refuses a layer with open layers below;
+ * and it reads the base branch, and refuses when it isn't the one `request` names. `going` is
+ * called right before the write itself goes. Never sent again by itself
+ * ({@link GithubError.mayHavePosted}).
  */
 export async function enableAutoMerge(
   client: GithubClient,
   pull: PullRef,
   pullRequestId: string,
   request: AutoMergeRequest,
+  going?: () => void,
 ): Promise<AutoMergeState | MergeRefusal> {
   const refused =
     expectCommit(request.expectedHead) ??
-    (await checkLayers(client, pull, [], request.expectedHead, 'autoMerge'));
+    (await checkMerge(client, pull, [], request.expectedHead, 'autoMerge', request.into));
   if (refused) return refused;
+  going?.();
   const answer = await mergeMutation(client, EnablePullRequestAutoMergeDocument, {
     pullRequestId,
     mergeMethod: request.method,

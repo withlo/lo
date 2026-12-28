@@ -13,10 +13,13 @@ import { isObject, type Interaction } from '@lo/testing';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { GithubError, type GithubErrorDetail } from '../src/errors.ts';
+import { unchecked } from '../src/json.ts';
 import type { JobChanged, JobState, Outcome, Unknown } from '../src/merge-jobs.ts';
+import type { MergeFacts } from '../src/merge.ts';
 import {
   directMerge,
   isRefusal,
+  stacksHolding,
   withLayersBelow,
   type MergeRefusal,
   type MergeRequest,
@@ -26,6 +29,7 @@ import {
   Harness,
   layersBelow,
   list,
+  INTO,
   LOOKUP,
   lookups,
   made,
@@ -349,16 +353,16 @@ test('a merge still pending after ten minutes is left unknown', async () => {
   await harness.runUntil(11 * 60 + 30);
   const get = recorded.get();
   expect(harness.requests()).toEqual([
+    [660, get],
     [661, get],
     [663, get],
-    [667, get],
   ]);
   expect(harness.state(pull)).toMatchObject({ kind: 'done', outcome: { kind: 'merged' } });
 });
 
 /** A squash merge of `pr` at its head. */
 function squash(pr: Pr): MergeRequest {
-  return made(directMerge(pr.head, 'SQUASH'));
+  return made(directMerge(pr.head, INTO, 'SQUASH'));
 }
 
 test('a merge github refuses or fails ends its job saying why', async () => {
@@ -430,7 +434,7 @@ test('a merge already running elsewhere is followed and reported as that merge',
   const harness = await Harness.create('merge_jobs_running', left);
   const pull = pullOf(moved);
 
-  await harness.merge(pull, made(directMerge(moved.head, 'MERGE')));
+  await harness.merge(pull, made(directMerge(moved.head, INTO, 'MERGE')));
   await harness.runUntil(10);
   const { uuid, running, state } = harness.job(pull);
   // What the 409 said is kept once the merge has ended, though answers since don't say it.
@@ -476,7 +480,7 @@ test('another merges head and method are kept and its failure isnt ours', async 
   const harness = await Harness.create('merge_jobs_another_merge', answers);
   const pull = pullOf(moved);
 
-  await harness.merge(pull, made(directMerge(moved.head, 'SQUASH')));
+  await harness.merge(pull, made(directMerge(moved.head, INTO, 'SQUASH')));
   await harness.runUntil(10);
   const job = harness.job(pull);
   const kept = required(job.running);
@@ -509,8 +513,8 @@ test('a status lo doesnt know keeps the uuid to ask again', async () => {
   expect(harness.requests()).toEqual([
     [0, LOOKUP],
     [0, recorded.put()],
+    [0, get],
     [1, get],
-    [3, get],
   ]);
   expect(harness.state(pull)).toMatchObject({ kind: 'done', outcome: { kind: 'merged' } });
 });
@@ -572,7 +576,7 @@ test('a failed stack merge says what landed', async () => {
   }
   const pull = pullOf(top);
   const merge = made(
-    withLayersBelow(made(directMerge(top.head, 'SQUASH')), layersBelow(setup.stack)),
+    withLayersBelow(made(directMerge(top.head, INTO, 'SQUASH')), layersBelow(setup.stack)),
   );
   const find = (matches: (interaction: Interaction) => boolean): Interaction =>
     structuredClone(required(interactions.find(matches)));
@@ -628,6 +632,29 @@ test('a failed stack merge says what landed', async () => {
   expect(partly.why.refusal).toBe('rules');
   expect(partly.landed).toEqual([bottom.number]);
   expect(partly.landed).not.toContain(middle.number);
+
+  // A read of the stack that began while the merge ran, and says nothing landed, doesn't answer it.
+  const before = structuredClone(lookup);
+  harness = await Harness.create('merge_jobs_stack_failed_reading', [
+    lookup,
+    put,
+    pending,
+    failed,
+    before,
+    openTop,
+    after,
+  ]);
+  await harness.merge(pull, merge);
+  await harness.runUntil(1);
+  harness.slow(LOOKUP, 30_000);
+  const reading = harness.poller.readOnce((client) =>
+    stacksHolding(client, pull.repo, pull.number),
+  );
+  await harness.runUntil(80);
+  const [whileRunning] = (await reading) ?? [];
+  expect(whileRunning?.pull_requests.filter((layer) => layer.merged_at !== undefined)).toEqual([]);
+  expect(harness.requests().filter(([, sent]) => sent === LOOKUP)).toHaveLength(3);
+  expect(outcome(harness.state(pull), 'failed').landed).toEqual([bottom.number]);
 });
 
 test('stopping ends every running job and asks nothing more', async () => {
@@ -734,6 +761,73 @@ test('a merge waiting through the second after a retarget when the jobs stop is 
   expect(unknown(harness.state(pull), 'stopped')).toEqual({ kind: 'stopped' });
 });
 
+test('what a merge changed is there before anyone hears it ended, its layers below too', async () => {
+  const { setup, interactions } = recording('merge_writes_e2e_stack_merge');
+  const top = required(setup.stack.at(-1));
+  const pull = pullOf(top);
+  const layers = layersBelow(setup.stack);
+  const merge = made(withLayersBelow(made(directMerge(top.head, INTO, 'SQUASH')), layers));
+  const harness = await Harness.create('merge_jobs_took', interactions);
+  const open = unchecked<MergeFacts>({ pullRequest: { state: 'OPEN', inQueue: false } });
+  const states: [number, string][] = [];
+  vi.spyOn(harness.poller, 'took').mockImplementation(({ number }, changes) => {
+    for (const { change, merged } of changes) {
+      expect(merged, 'nothing from before says it’s open again').toBe(true);
+      states.push([number, unchecked<MergeFacts>(change(open)).pullRequest.state]);
+    }
+  });
+  const heard: number[] = [];
+  harness.jobs.onChange(({ done }) => {
+    if (done) heard.push(states.length);
+  });
+
+  await harness.merge(pull, merge);
+  await harness.runUntil(120);
+  expect(harness.state(pull)).toMatchObject({ kind: 'done', outcome: { kind: 'merged' } });
+  const merged = [top.number, ...layers.map(({ pr }) => pr)].map((number) => [number, 'MERGED']);
+  expect(states).toEqual(merged);
+  expect(heard).toEqual([merged.length]);
+});
+
+test('a merge says it goes right before it does, once its stack lookup is answered', async () => {
+  const recorded = new Recorded();
+  const harness = await Harness.create('merge_jobs_going', [recorded.sent, recorded.merged]);
+  const pull = recorded.pull();
+  harness.slow(LOOKUP, 2000);
+  const before: [number, string][][] = [];
+
+  const going = () => before.push(harness.requests());
+  expect(await harness.merge(pull, recorded.request(), going)).toBeUndefined();
+  await harness.runUntil(4);
+  expect(before).toEqual([[[0, LOOKUP]]]);
+  expect(harness.requests()).toEqual([
+    [2, recorded.put()],
+    [3, recorded.get()],
+  ]);
+});
+
+test('a lo started again follows a merge github took, and sends nothing', async () => {
+  const recorded = new Recorded();
+  const harness = await Harness.create('merge_jobs_resumed', [recorded.pending, recorded.merged]);
+  const pull = recorded.pull();
+  const resume = () =>
+    harness.jobs.resume(harness.poller, pull, recorded.request(), recorded.uuid());
+
+  expect(resume()).toBeUndefined();
+  expect(harness.state(pull)).toEqual({ kind: 'pending', trouble: undefined });
+  // One job at a time for a pull request, as for a merge sent.
+  expect(resume()).toEqual({ refusal: 'alreadyMerging' });
+  expect(await harness.merge(pull, recorded.request())).toEqual({ refusal: 'alreadyMerging' });
+  await harness.runUntil(5);
+  expect(outcome(harness.state(pull), 'merged').sha).toBe(recorded.sha());
+  expect(harness.requests()).toEqual([
+    [0, recorded.get()],
+    [1, recorded.get()],
+  ]);
+  harness.jobs.stop();
+  expect(resume()).toEqual({ refusal: 'stopped' });
+});
+
 test('a merge stopped between its stack lookup and the merge is never sent', async () => {
   const recorded = new Recorded();
   const harness = await Harness.create('merge_jobs_stopped_after_lookup', [
@@ -742,13 +836,15 @@ test('a merge stopped between its stack lookup and the merge is never sent', asy
   ]);
   const pull = recorded.pull();
   harness.slow(LOOKUP, 2000);
+  const going = vi.fn<() => void>();
 
-  expect(await harness.merge(pull, recorded.request())).toBeUndefined();
+  expect(await harness.merge(pull, recorded.request(), going)).toBeUndefined();
   await vi.advanceTimersByTimeAsync(1000);
   harness.jobs.stop();
   await harness.runUntil(10);
   // The lookup was sent and answered; the merge after it in the same turn wasn't.
   expect(harness.requests()).toEqual([[0, LOOKUP]]);
+  expect(going).not.toHaveBeenCalled();
   expect(unknown(harness.state(pull), 'stopped')).toEqual({ kind: 'stopped' });
 });
 

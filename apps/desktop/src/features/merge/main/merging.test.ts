@@ -3,7 +3,8 @@
 // press refuses, reads again or asks again; a merge write to a pull request waits for the one
 // under way, whatever its account; a `409` is followed, never sent again; a lost answer is settled
 // by a read; and the method is remembered once GitHub takes it. Auto-merge, on and off, and a merge
-// past the rules take the same turns, and a lost answer about either is settled by a read too.
+// past the rules take the same turns, and a lost answer about either is settled by a read too. As
+// Lo quits it waits for them, and a Lo started again says what's still to be said, sending nothing.
 
 import {
   GithubError,
@@ -19,6 +20,7 @@ import {
   type MergeFacts,
   type MergeRefusal,
   type MergeRequest,
+  type MergeSendOptions,
   type OpenPullRequestList,
   type PollEvent,
   type PullSummary,
@@ -34,6 +36,7 @@ import {
 import { findStacks, type PullRequest } from '@lo/stacks';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { Database } from '../../../main/database.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { Forest } from '../../stacks/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
@@ -45,11 +48,16 @@ import {
   type MergePlan,
   type Planned,
 } from '../contract.ts';
-import { FRESH_FOR, Merging, type MergingPoller } from './merging.ts';
-import { factsOf, HEAD } from './test/facts.ts';
+import { Merging, type MergingPoller } from './merging.ts';
+import { Placing } from './placing.ts';
+import { PressedStore, type PressedMerge } from './pressed.ts';
+import { database } from './test/database.ts';
+import { BASE_TIP, factsOf, HEAD } from './test/facts.ts';
+import { forestOf, LISTED_AT } from './test/forest.ts';
+import { placementOf } from './together.ts';
 import { MergeTurns } from './turns.ts';
 
-const NOW = 1_800_000_000_000;
+const NOW = LISTED_AT;
 const NEWER = 'c'.repeat(40);
 const ID = 'tab-1';
 const PULL = new PullRef('rozed-dev', 'e2e', 138);
@@ -70,34 +78,6 @@ function listOf(titles: Readonly<Record<number, string>>): OpenPullRequestList {
   return { pullRequests } as unknown as OpenPullRequestList;
 }
 
-/** The list a forest is found from: #138 alone on `base`, and anything `more` adds. */
-function forestOf(base: string, more: PullRequest[] = []): Forest {
-  const pulls: PullRequest[] = [
-    {
-      number: 138,
-      state: { kind: 'open' },
-      baseRef: base,
-      baseTip: undefined,
-      headRef: 'merge/5/squash',
-      headInBaseRepo: true,
-      headOid: HEAD,
-      commits: [],
-      createdAt: 1,
-      nativeStack: undefined,
-    },
-    ...more,
-  ];
-  const trunks = ['main', 'e4/queued'];
-  return {
-    stacks: { ...findStacks(pulls, trunks), gaps: [] },
-    trunks,
-    listedAt: NOW,
-    listEvery: 120_000,
-    whole: true,
-    conversion: () => ({ kind: 'notOffered', reasons: [], words: [] }),
-  };
-}
-
 interface Setup {
   facts?: MergeFacts;
   fetchedAt?: number;
@@ -105,15 +85,13 @@ interface Setup {
   submitted?: () => Promise<Submitted | MergeRefusal>;
   /** What GitHub answers each time it's asked how the merge goes, the last again. */
   results?: AsyncMerge[];
-  /** The facts a read at the press gives. */
+  /** The facts a read again gives. */
   reread?: MergeFacts;
   forest?: Forest | undefined;
-  /** The open pull requests from a branch, as GitHub answers at the press. */
-  fromHead?: unknown[];
   latest?: string;
   acting?: PullTabInfo['acting'];
   method?: Method;
-  /** How long a read at the press, and a list again, may take: 50 ms and 1 ms. */
+  /** How long a read again, and a list again, may take: 50 ms and 1 ms. */
   readWait?: number;
   listWait?: number;
   /** What GitHub's Stacks API answers for the stacks holding #138: a 404 for `undefined`. */
@@ -136,8 +114,20 @@ interface Setup {
   chainEvery?: number;
   /** Whether its repository's account is being switched: no run of writes begins. */
   switching?: boolean;
+  /** Whether its tab acts as another account by the time its merge goes, so its reads aren't kept. */
+  letGo?: boolean;
   /** How many reads of the merge facts the poller doesn't keep fail, as offline: none. */
   readsFail?: number;
+  /** The rules as a merge past them reads them in its own turn: as last read. */
+  rules?: MergeFacts;
+  /** The base branch's tip the local copy says the head on screen holds: it can't tell of any. */
+  holds?: string;
+  /** The base branch each layer has on GitHub, by its number, which its row's plan says otherwise. */
+  bases?: Record<number, string>;
+  /** The database, one an earlier Lo kept its merges in, say: a new one. */
+  kept?: Database;
+  /** Whether a write waits for its turn, and goes only if it's not given up on by then. */
+  queued?: boolean;
   /** What GitHub answers to turning auto-merge on, and off. */
   autoOn?: () => Promise<AutoMergeState | MergeRefusal>;
   autoOff?: () => Promise<AutoMergeState | MergeRefusal>;
@@ -168,6 +158,8 @@ function setup(options: Setup = {}) {
   };
   const listeners = new Set<(event: PollEvent) => void>();
   const sent: MergeRequest[] = [];
+  /** The UUIDs GitHub was asked about. */
+  const asked: string[] = [];
   /** Each auto-merge write, with the pull request's node ID and what it asked. */
   const auto: [string, string, AutoMergeRequest | undefined][] = [];
   const reads: string[] = [];
@@ -186,13 +178,11 @@ function setup(options: Setup = {}) {
   let held: number | undefined;
   let marks = 0;
   /** What a wait holds back, once a test holds it: the poller, the reads, or GitHub's answer. */
-  const gates = { poller: false, reads: false, fromHead: false };
+  const gates = { poller: false, reads: false, place: false };
   let pollerGiven: (() => void) | undefined;
-  let fromHeadGiven: (() => void) | undefined;
-  /** The signals the reads at the press were given, to give them up. */
-  const signals: (AbortSignal | undefined)[] = [];
-  /** Whether the list of open pull requests is older than it's read every, so Lo lists it again. */
-  let stale = false;
+  let placeGiven: (() => void) | undefined;
+  /** How many times the open pull requests were asked to be listed again. */
+  let listedAgain = 0;
   /** Reads of the merge facts the poller doesn't keep, held back until they're let go. */
   let heldReads: (() => void)[] = [];
   /** What GitHub refuses such reads with, if it does. */
@@ -203,31 +193,47 @@ function setup(options: Setup = {}) {
   let readId = 1;
   let readKept = true;
   let closed = false;
+  /** Whether its window is open. */
+  let window = true;
   /** How many times the merge facts were read without being kept. */
   let once = 0;
   /** How many times the merge facts were asked to be read again. */
   let factsReadAgain = 0;
+  /** How many writes were given up on before their turn came. */
+  let gaveUp = 0;
   const results = options.results ?? [answer('merged', { sha: 'd'.repeat(40) })];
   const moves: Retarget[] = [];
   /** The branches whose rules were read, for a chain's bottom layer that moves onto one first. */
   const onto: string[] = [];
+  /** Waits while a test holds what says where the pull request sits. */
+  const placeHeld = () =>
+    gates.place ? new Promise<void>((resolve) => (placeGiven = resolve)) : undefined;
   const stand = {
-    send: async (_method: string, path: string) => {
+    // No read waits here for another to answer it.
+    readAnew: () => undefined,
+    // The rulesets of the branch a chain's bottom layer moves onto first: none.
+    send: (_method: string, path: string) => {
       reads.push(path);
-      if (gates.fromHead) await new Promise<void>((resolve) => (fromHeadGiven = resolve));
-      return {
+      return Promise.resolve({
         header: () => undefined,
-        json: (parse: (json: unknown) => unknown) => parse(options.fromHead ?? []),
-      };
+        json: (parse: (json: unknown) => unknown) => parse([]),
+      });
     },
-    // GitHub's Stacks API.
-    get: (path: string, parse: (json: unknown) => unknown) => {
+    // GitHub's Stacks API, and a layer's base branch.
+    get: async (path: string, parse: (json: unknown) => unknown) => {
       reads.push(path);
-      if (options.stacksFail) return Promise.reject(options.stacksFail);
-      if (!('stacks' in options) || options.stacks === undefined) {
-        return Promise.reject(new GithubError({ kind: 'notFound', message: 'Not Found' }));
+      const pull = /\/pulls\/(\d+)$/.exec(path)?.[1];
+      if (pull !== undefined) {
+        const ref = options.bases?.[Number(pull)];
+        if (ref === undefined) throw new GithubError({ kind: 'notFound', message: 'Not Found' });
+        return { base: { ref }, state: 'open' };
       }
-      return Promise.resolve(parse(options.stacks));
+      await placeHeld();
+      if (options.stacksFail) throw options.stacksFail;
+      if (!('stacks' in options) || options.stacks === undefined) {
+        throw new GithubError({ kind: 'notFound', message: 'Not Found' });
+      }
+      return parse(options.stacks);
     },
     // The rules of the branch a chain's bottom layer moves onto first, unprotected; or a read of
     // #138's state, as a chain's merge waits for it.
@@ -240,6 +246,7 @@ function setup(options: Setup = {}) {
       // The merged pull requests from a branch, asked ten branches at a time.
       if (typeof variables['b0'] === 'string') {
         reads.push(`merged from ${variables['b0']}`);
+        await placeHeld();
         const from = (nodes: Setup['mergedFrom'] = []) => ({ nodes });
         const lists = Array.from({ length: 10 }, (_, at) => [
           `b${at}`,
@@ -257,7 +264,7 @@ function setup(options: Setup = {}) {
       };
     },
   };
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what `openPullsFromHead` uses.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what the reads here use.
   const client = stand as unknown as GithubClient;
   const poller: MergingPoller = {
     login: 'rozed-bot',
@@ -303,7 +310,9 @@ function setup(options: Setup = {}) {
     },
     status: () => status,
     writesHeldUntil: () => held,
-    listAgain: () => undefined,
+    listAgain: () => {
+      listedAgain += 1;
+    },
     openPullRequests: () =>
       options.titles && {
         value: listOf(options.titles),
@@ -318,21 +327,27 @@ function setup(options: Setup = {}) {
         Promise.resolve({ kind: 'retargeted', pull: {} as unknown as PullSummary })
       );
     },
-    readOnce: (request, signal) => {
-      signals.push(signal);
-      return new Promise((resolve, reject) => {
-        signal?.addEventListener('abort', () => reject(new Error('given up')));
-        request(client).then(resolve, reject);
-      });
-    },
-    mergeAsync(_pull, request) {
+    readOnce: (request) => request(client),
+    mergeAsync(_pull, request, how) {
+      if (options.queued) return givenUp(how, () => (gaveUp += 1));
+      const rules = options.rules ?? cached.value;
+      if (request.bypassRules && how?.bypass?.names(rules) !== true) {
+        // The poller keeps the rules as the write read them.
+        cached = { ...cached, value: rules };
+        return Promise.resolve({ refusal: 'bypassChanged' });
+      }
+      how?.going?.();
       sent.push(request);
+      if (options.letGo) readKept = false;
       return (
         options.submitted?.() ??
         Promise.resolve({ kind: 'accepted', uuid: UUID, answer: answer('pending', { uuid: UUID }) })
       );
     },
-    mergeAsyncResult: () => Promise.resolve(results.length > 1 ? results.shift()! : results[0]!),
+    mergeAsyncResult: (_pull, uuid) => {
+      asked.push(uuid);
+      return Promise.resolve(results.length > 1 ? results.shift()! : results[0]!);
+    },
     pullRequest: () =>
       readKept
         ? // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only its node ID is read.
@@ -342,15 +357,20 @@ function setup(options: Setup = {}) {
             offlineAge: undefined,
           } as unknown as PullRequestAnswer)
         : undefined,
-    enableAutoMerge(_pull, id, request) {
+    enableAutoMerge(_pull, id, request, how) {
+      if (options.queued) return givenUp(how, () => (gaveUp += 1));
+      how?.going?.();
       auto.push(['on', id, request]);
       return options.autoOn?.() ?? Promise.resolve(autoState(request.method));
     },
-    disableAutoMerge(_pull, id) {
+    disableAutoMerge(_pull, id, how) {
+      if (options.queued) return givenUp(how, () => (gaveUp += 1));
+      how?.going?.();
       auto.push(['off', id, undefined]);
       return options.autoOff?.() ?? Promise.resolve(autoState(undefined));
     },
     changed: () => Promise.resolve(),
+    took: () => undefined,
   };
   function emit(event: PollEvent) {
     for (const listener of listeners) listener(event);
@@ -370,6 +390,7 @@ function setup(options: Setup = {}) {
     drawn: true,
     run: undefined,
   };
+  const pressed = new PressedStore(options.kept ?? database());
   const turns = new MergeTurns();
   const jobs = new MergeJobs({
     firstWait: 1,
@@ -380,6 +401,21 @@ function setup(options: Setup = {}) {
   jobsMade.push(jobs);
   let converting: number[] = [];
   let forestNow: Forest | undefined | 'default' = 'forest' in options ? options.forest : 'default';
+  /** The stacks found while #138 merges into `base`, the same until something changes. */
+  let found: { base: string; forest: Forest } | undefined;
+  const forest = () => {
+    const { base } = cached.value.pullRequest;
+    if (forestNow !== 'default') return forestNow;
+    if (found?.base !== base) found = { base, forest: forestOf(base) };
+    return found.forest;
+  };
+  const placing = new Placing({
+    forest,
+    changed: () => undefined,
+    log: () => undefined,
+    now: () => NOW,
+    listWait: options.listWait ?? 1,
+  });
   const merging = new Merging({
     poller: async () => {
       if (gates.poller) await new Promise<void>((resolve) => (pollerGiven = resolve));
@@ -387,25 +423,23 @@ function setup(options: Setup = {}) {
     },
     view: (id) => (id === ID && !closed ? view : undefined),
     headOnScreen: () => HEAD,
-    headContainsBase: () => undefined,
+    headContainsBase: (_id, { pullRequest }) =>
+      options.holds !== undefined && pullRequest.baseTip === options.holds ? true : undefined,
     method: () => options.method,
     remember: (repo: RepoRef, method) => remembered.push([repo.toString(), method]),
-    forest: () =>
-      stale
-        ? { ...forestOf(cached.value.pullRequest.base), listedAt: 0 }
-        : forestNow === 'default'
-          ? forestOf(cached.value.pullRequest.base)
-          : forestNow,
+    forest,
+    placing,
     converting: () => (converting.length > 0 ? { kind: 'running', prs: converting } : undefined),
     turns,
     begin: begin('run'),
     undo: begin('undo'),
     jobs,
+    pressed,
     publish: (job) => published.push(job),
+    listening: () => window,
     log: () => undefined,
     now: () => NOW,
     readWait: options.readWait ?? 50,
-    listWait: options.listWait ?? 1,
     chainEvery: options.chainEvery ?? 1,
   });
   merges.push(merging);
@@ -413,7 +447,10 @@ function setup(options: Setup = {}) {
     merging,
     poller,
     turns,
+    jobs,
+    pressed,
     sent,
+    asked,
     auto,
     under: () => [...under],
     moves,
@@ -422,10 +459,15 @@ function setup(options: Setup = {}) {
     published,
     remembered,
     emit,
-    signals,
+    /** Where the pull request sits, as its merge panel says it. */
+    place: async () => placementOf((await placing.of(poller, PULL, cached.value)).taking),
+    /** How many times the open pull requests were asked to be listed again. */
+    listedAgain: () => listedAgain,
     /** How many times the merge facts were read without being kept. */
     once: () => once,
-    /** Holds back each wait at the press until it's let go: the account's poller, a read again, or GitHub's list of open pull requests from a branch. */
+    /** How many writes were given up on before their turn came. */
+    gaveUp: () => gaveUp,
+    /** Holds back each wait until it's let go: the account's poller, a read again, or what says where the pull request sits. */
     hold: {
       poller: () => {
         gates.poller = true;
@@ -433,20 +475,16 @@ function setup(options: Setup = {}) {
       reads: () => {
         gates.reads = true;
       },
-      fromHead: () => {
-        gates.fromHead = true;
+      place: () => {
+        gates.place = true;
       },
-    },
-    /** Lets the held read of the open pull requests from a branch go, holding the next. */
-    step() {
-      fromHeadGiven?.();
     },
     /** Lets every held wait go on. */
     release() {
       gates.poller = false;
-      gates.fromHead = false;
+      gates.place = false;
       pollerGiven?.();
-      fromHeadGiven?.();
+      placeGiven?.();
       if (gates.reads) {
         gates.reads = false;
         cached = { value: options.reread ?? cached.value, fetchedAt: NOW };
@@ -456,9 +494,6 @@ function setup(options: Setup = {}) {
       }
     },
     set: {
-      stale: () => {
-        stale = true;
-      },
       /** A poll lands, and the poller keeps what it read. */
       facts: (facts: MergeFacts) => {
         cached = { value: facts, fetchedAt: NOW };
@@ -466,6 +501,10 @@ function setup(options: Setup = {}) {
       },
       closed: () => {
         closed = true;
+      },
+      /** Its window opens, or closes. */
+      window: (open: boolean) => {
+        window = open;
       },
       /** The tab closes, and the poller lets its read go; or it opens again and reads. */
       tabRead: (kept: boolean) => {
@@ -501,8 +540,14 @@ function setup(options: Setup = {}) {
       converting: (prs: number[] = [138]) => {
         converting = prs;
       },
-      forest: (forest: Forest) => {
-        forestNow = forest;
+      forest: (next: Forest) => {
+        forestNow = next;
+      },
+      /** The open pull requests are listed again, which has Lo work out where each sits again. */
+      relisted: () => {
+        const now = forest();
+        if (now === undefined) throw new Error('no forest');
+        forestNow = { ...now, stacks: { ...now.stacks } };
       },
     },
     /** How many times the merge facts were asked to be read again. */
@@ -530,6 +575,16 @@ function lost(): Promise<never> {
   return Promise.reject(
     new GithubError({ kind: 'network', failure: 'lost', message: 'read ECONNRESET' }),
   );
+}
+
+/** A write that waits for its turn until it's given up on, which is then never sent. */
+function givenUp(how: MergeSendOptions | undefined, heard?: () => void): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    how?.signal?.addEventListener('abort', () => {
+      heard?.();
+      reject(new Error('Lo is quitting.'));
+    });
+  });
 }
 
 /** A moment, for what's under way to reach the wait it's held at. */
@@ -623,55 +678,31 @@ describe('a merge', () => {
     expect(run.remembered).toEqual([]);
   });
 
-  it('asks GitHub which open pull requests come from a base that isn’t a trunk, and refuses one that sits on another', async () => {
-    const alone = setup({ facts: factsOf({ base: 'merge/5/base' }) });
-    planOf(await alone.merging.plan(ID, SQUASH));
-    expect(alone.reads).toEqual([
-      '/repos/rozed-dev/e2e/pulls?head=rozed-dev%3Amerge%2F5%2Fbase&state=open&per_page=100',
-    ]);
-
-    // #137 comes from the base, so #138 sits on it, though Lo's list doesn't say so.
-    const below = setup({
-      facts: factsOf({ base: 'merge/5/base' }),
-      fromHead: [
-        {
-          number: 137,
-          base: { ref: 'main', repo: { full_name: 'rozed-dev/e2e' } },
-          head: { ref: 'merge/5/base', repo: { full_name: 'rozed-dev/e2e' } },
-        },
-      ],
-    });
-    // The list is read again, and the primary reads "Checking…" meanwhile: nothing to say.
-    expect(await below.merging.plan(ID, SQUASH)).toEqual({ kind: 'refused', why: '', again: true });
+  it('names the branch it goes into, and whether that’s a trunk, for its write to check', async () => {
+    const bases: [string, boolean][] = [
+      ['main', true],
+      // One that may be an open pull request's own, which merges first.
+      ['merge/5/base', false],
+    ];
+    for (const [branch, trunk] of bases) {
+      const run = setup({ facts: factsOf({ base: branch }) });
+      const plan = planOf(await run.merging.plan(ID, SQUASH));
+      expect(await run.merging.confirm(plan.key)).toEqual({ kind: 'sent' });
+      expect(run.sent[0]?.into).toEqual({ branch, trunk });
+    }
   });
 
-  it('looks its own base up by itself while the repository’s lookups of merged pull requests go on', async () => {
-    const listed = forestOf('merge/5/base');
-    const forest: Forest = {
-      ...listed,
-      stacks: { ...listed.stacks, gaps: [{ kind: 'mergedPullRequests' }] },
-    };
-    const facts = factsOf({ base: 'merge/5/base' });
-    const alone = setup({
-      facts,
-      forest,
-      // A fork's branch of that name is another branch.
-      mergedFrom: [{ number: 120, headRefName: 'merge/5/base', isCrossRepository: true }],
-    });
-    expect(await alone.merging.place(ID)).toEqual({ kind: 'alone' });
-    expect(alone.reads.toSorted()).toEqual([
-      '/repos/rozed-dev/e2e/pulls?head=rozed-dev%3Amerge%2F5%2Fbase&state=open&per_page=100',
-      'merged from merge/5/base',
-    ]);
-
-    // On a merged pull request's branch, merged into it would take that one's place: it waits for
-    // the lookups, which say where it sits.
-    const dead = setup({
-      facts,
-      forest,
-      mergedFrom: [{ number: 121, headRefName: 'merge/5/base', isCrossRepository: false }],
-    });
-    expect(await dead.merging.place(ID)).toMatchObject({ kind: 'refused', again: true });
+  it('has where it sits worked out again once its write finds it elsewhere', async () => {
+    const run = stacked({ submitted: () => Promise.resolve({ refusal: 'stackChanged' }) });
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    await run.merging.confirm(plan.key);
+    expect((await run.ended('refused')).state).toMatchObject({ refusal: { kind: 'stackChanged' } });
+    expect(run.listedAgain()).toBe(1);
+    const asked = run.reads.length;
+    // The stack is read again for the next plan.
+    run.api.stack.pull_requests.push(run.api.layer(139, 'f'.repeat(40)));
+    expect(planOf(await run.merging.plan(ID, SQUASH)).together).toMatchObject({ above: [139] });
+    expect(run.reads.length).toBeGreaterThan(asked);
   });
 });
 
@@ -688,7 +719,9 @@ describe('at the press', () => {
         (run) => run.turns.take(PULL.repo, [138]),
       ],
       ['newerPush', () => undefined, { latest: NEWER }],
-      ['checks', () => undefined, { facts: factsOf({}, { cutShort: ['checks'] }) }],
+      ['checks', (run) => run.set.facts(factsOf({}, { cutShort: ['checks'] }))],
+      // GitHub left part of what decides the merge out.
+      ['incomplete', (run) => run.set.facts(factsOf({}, { leftOut: ['pullRequest.reviews'] }))],
     ];
     for (const [kind, change, options] of cases) {
       const run = setup(options);
@@ -726,38 +759,37 @@ describe('at the press', () => {
     });
   });
 
-  it('reads again what’s older than 7 minutes, and sends once that holds', async () => {
-    const run = setup({ fetchedAt: NOW - FRESH_FOR - 1, reread: factsOf() });
+  it('asks GitHub nothing, however long ago it was read', async () => {
+    const run = stacked({ fetchedAt: NOW - 60 * 60_000 });
     const plan = planOf(await run.merging.plan(ID, SQUASH));
+    // Anything it asked wouldn't be answered.
+    run.hold.reads();
+    run.hold.place();
     expect(await run.merging.confirm(plan.key)).toEqual({ kind: 'sent' });
-    expect(run.sent).toHaveLength(1);
+    expect([run.once(), run.sent.length]).toEqual([0, 1]);
   });
 
-  it('refuses when the read again shows a newer push, or GitHub left part of it out', async () => {
-    const moved = setup({ fetchedAt: 0, reread: factsOf({ head: NEWER }) });
-    const plan = planOf(await moved.merging.plan(ID, SQUASH));
-    expect(await moved.merging.confirm(plan.key)).toMatchObject({
+  it('plans nothing from a read GitHub left part out of, and has it read again', async () => {
+    const run = setup({ facts: factsOf({}, { leftOut: ['pullRequest.reviews'] }) });
+    expect(await run.merging.plan(ID, SQUASH)).toEqual({ kind: 'refused', why: '', again: true });
+    expect(run.factsReadAgain()).toBe(1);
+  });
+
+  it('refuses once a poll shows a newer push', async () => {
+    const run = setup();
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    run.set.facts(factsOf({ head: NEWER }));
+    expect(await run.merging.confirm(plan.key)).toMatchObject({
       refusal: { kind: 'newerPush', newer: { from: HEAD, to: NEWER } },
     });
-
-    const partly = setup({
-      fetchedAt: 0,
-      reread: factsOf({}, { leftOut: ['pullRequest.reviews'] }),
-    });
-    const again = planOf(await partly.merging.plan(ID, SQUASH));
-    expect(await partly.merging.confirm(again.key)).toMatchObject({
-      refusal: { kind: 'incomplete' },
-    });
-    expect([...moved.sent, ...partly.sent]).toEqual([]);
+    expect(run.sent).toEqual([]);
   });
 
   it('asks again with a new plan when what it named changed', async () => {
     const facts = factsOf();
-    const run = setup({
-      fetchedAt: 0,
-      reread: { ...facts, repository: { ...facts.repository, squashMergeAllowed: false } },
-    });
+    const run = setup();
     const plan = planOf(await run.merging.plan(ID, SQUASH));
+    run.set.facts({ ...facts, repository: { ...facts.repository, squashMergeAllowed: false } });
     const confirmed = await run.merging.confirm(plan.key);
     if (confirmed.kind !== 'again') throw new Error(JSON.stringify(confirmed));
     expect(confirmed.plan.key).not.toBe(plan.key);
@@ -767,19 +799,19 @@ describe('at the press', () => {
     expect(await run.merging.confirm(confirmed.plan.key)).toEqual({ kind: 'sent' });
   });
 
-  it('sends nothing once cancelled during any wait at the press, and gives up its reads', async () => {
-    const waits: [string, (run: Run) => void, Setup?][] = [
+  it('sends nothing once cancelled during any wait at the press', async () => {
+    const waits: [string, (run: Run) => void][] = [
       ['the account’s poller', (run) => run.hold.poller()],
-      ['a read again', (run) => run.hold.reads(), { fetchedAt: 0, readWait: 60_000 }],
       [
-        'the open pull requests from its base',
-        (run) => run.hold.fromHead(),
-        { facts: factsOf({ base: 'merge/5/base' }) },
+        'where it sits, as the stacks changed',
+        (run) => {
+          run.hold.place();
+          run.set.relisted();
+        },
       ],
-      ['the list again', (run) => run.set.stale(), { listWait: 60_000 }],
     ];
-    for (const [wait, hold, options] of waits) {
-      const run = setup(options);
+    for (const [wait, hold] of waits) {
+      const run = stacked();
       const plan = planOf(await run.merging.plan(ID, SQUASH));
       hold(run);
       const confirming = run.merging.confirm(plan.key);
@@ -789,17 +821,10 @@ describe('at the press', () => {
       // What it waited for comes after all.
       run.release();
       await moment();
-      const given = run.signals.filter((signal) => signal !== undefined);
-      expect({
-        wait,
-        confirmed,
-        sent: run.sent,
-        given: given.every(({ aborted }) => aborted),
-      }).toEqual({
+      expect({ wait, confirmed, sent: run.sent }).toEqual({
         wait,
         confirmed: { kind: 'refused', refusal: expect.objectContaining({ kind: 'cancelled' }) },
         sent: [],
-        given: true,
       });
       // Nor does the plan go later.
       expect(await run.merging.confirm(plan.key)).toMatchObject({ refusal: { kind: 'used' } });
@@ -816,10 +841,11 @@ describe('at the press', () => {
       ['paused', (run) => run.set.paused(NOW + 60_000)],
     ];
     for (const [kind, change] of changes) {
-      const run = setup({ fetchedAt: 0, readWait: 60_000 });
+      const run = stacked();
       const plan = planOf(await run.merging.plan(ID, SQUASH));
-      // It changes while GitHub answers the read at the press.
-      run.hold.reads();
+      // It changes while Lo works out again where it sits.
+      run.hold.place();
+      run.set.relisted();
       const confirming = run.merging.confirm(plan.key);
       await moment();
       change(run);
@@ -855,13 +881,6 @@ describe('at the press', () => {
           nativeStack: undefined,
         },
       ]),
-      fromHead: [
-        {
-          number: 137,
-          base: { ref: 'main', repo: { full_name: 'rozed-dev/e2e' } },
-          head: { ref: 'merge/5/chain-1', repo: { full_name: 'rozed-dev/e2e' } },
-        },
-      ],
     });
     expect(await above.merging.plan(ID, SQUASH)).toEqual({
       kind: 'refused',
@@ -994,11 +1013,9 @@ describe('how it ends', () => {
   it('reads again after a wait when the read that would settle a lost answer fails', async () => {
     vi.useFakeTimers();
     try {
-      const run = setup({ submitted: lost, readsFail: 2 });
+      const run = setup({ submitted: lost, letGo: true, readsFail: 2 });
       const plan = planOf(await run.merging.plan(ID, SQUASH));
       expect(await run.merging.confirm(plan.key)).toEqual({ kind: 'sent' });
-      // Its tab acts as another account.
-      run.set.tabRead(false);
       await vi.advanceTimersByTimeAsync(100);
       expect(run.published.at(-1)?.state.kind).toBe('unknown');
       expect(run.turns.busy(PULL.repo, [138])).toEqual([138]);
@@ -1031,12 +1048,10 @@ describe('how it ends', () => {
         [{ kind: 'unauthorized', message: '' }, 'rozed-bot is signed out.'],
       ] as const;
       for (const [detail, text] of refusals) {
-        const run = setup({ submitted: lost });
+        const run = setup({ submitted: lost, letGo: true });
         const plan = planOf(await run.merging.plan(ID, SQUASH));
         run.set.refuses(new GithubError(detail));
         expect(await run.merging.confirm(plan.key)).toEqual({ kind: 'sent' });
-        // Its tab acts as another account.
-        run.set.tabRead(false);
         await vi.advanceTimersByTimeAsync(100);
         // Once may be a slip.
         expect(run.once()).toBe(1);
@@ -1070,12 +1085,11 @@ describe('how it ends', () => {
   it('goes on reading to settle a lost answer when GitHub refuses the account but once', async () => {
     vi.useFakeTimers();
     try {
-      const run = setup({ submitted: lost });
+      const run = setup({ submitted: lost, letGo: true });
       const plan = planOf(await run.merging.plan(ID, SQUASH));
       const hidden = new GithubError({ kind: 'notFound', message: 'Not Found' });
       run.set.refuses(hidden);
       await run.merging.confirm(plan.key);
-      run.set.tabRead(false);
       await vi.advanceTimersByTimeAsync(100);
       run.set.refuses(new GithubError({ kind: 'api', status: 502, message: '', errors: [] }));
       await vi.advanceTimersByTimeAsync(10_000);
@@ -1095,11 +1109,10 @@ describe('how it ends', () => {
   it('forgets a lost answer it gives up on that the reader dismissed', async () => {
     vi.useFakeTimers();
     try {
-      const run = setup({ submitted: lost });
+      const run = setup({ submitted: lost, letGo: true });
       const plan = planOf(await run.merging.plan(ID, SQUASH));
       run.set.refuses(new GithubError({ kind: 'notFound', message: 'Not Found' }));
       await run.merging.confirm(plan.key);
-      run.set.tabRead(false);
       await vi.advanceTimersByTimeAsync(100);
       run.merging.dismiss(plan.key);
       const said = run.published.length;
@@ -1211,7 +1224,13 @@ describe('auto-merge', () => {
     const plan = planOf(await run.merging.plan(ID, { ...SQUASH, asked: 'autoMerge' }));
     expect(plan).toMatchObject({ kind: 'autoMerge', method: 'SQUASH', head: HEAD, base: 'main' });
     expect(await run.merging.confirm(plan.key)).toEqual({ kind: 'sent' });
-    expect(run.auto).toEqual([['on', 'PR_138', { expectedHead: HEAD, method: 'SQUASH' }]]);
+    expect(run.auto).toEqual([
+      [
+        'on',
+        'PR_138',
+        { expectedHead: HEAD, into: { branch: 'main', trunk: true }, method: 'SQUASH' },
+      ],
+    ]);
     expect(await run.ended('autoMergeOn')).toMatchObject({ key: plan.key, number: 138 });
     expect(run.sent).toEqual([]);
     // Its turn is given back once GitHub answered.
@@ -1288,12 +1307,9 @@ describe('auto-merge', () => {
   });
 
   it('asks again, sending nothing, when what it waits for changed by the press', async () => {
-    const run = setup({
-      facts: factsOf(WAITING),
-      fetchedAt: 0,
-      reread: factsOf({ ...WAITING, reviewDecision: 'REVIEW_REQUIRED' }),
-    });
+    const run = setup({ facts: factsOf(WAITING) });
     const plan = planOf(await run.merging.plan(ID, { ...SQUASH, asked: 'autoMerge' }));
+    run.set.facts(factsOf({ ...WAITING, reviewDecision: 'REVIEW_REQUIRED' }));
     expect(plan.named?.blockers.map((blocker) => blocker.kind)).toEqual(['check']);
     const confirmed = await run.merging.confirm(plan.key);
     if (confirmed.kind !== 'again') throw new Error(JSON.stringify(confirmed));
@@ -1359,6 +1375,12 @@ describe('auto-merge', () => {
     off?.(autoState(undefined));
     await run.ended('autoMergeOff');
     expect(run.under()).toEqual([]);
+
+    // The watch keeps its own, so a Lo started again says nothing of it here.
+    const kept = database();
+    const unheard = setup({ kept, facts: factsOf(AUTO_ON), autoOff: silent });
+    unheard.merging.turnOffWatched(PULL, 'rozed-bot', unheard.poller, () => undefined, READ);
+    expect(kept.prepare('SELECT key FROM merge_pressed').all()).toEqual([]);
 
     const switching = setup({ facts: factsOf(AUTO_ON), switching: true });
     expect(
@@ -1443,14 +1465,11 @@ describe('a merge past the rules', () => {
   });
 
   it('asks again, sending nothing, when a rule it would skip appeared by the press', async () => {
-    const run = setup({
-      facts: factsOf(REVIEW_OWED),
-      fetchedAt: 0,
-      reread: factsOf({ ...REVIEW_OWED, checksPending: true, checks: WAITING.checks ?? [] }),
-    });
+    const run = setup({ facts: factsOf(REVIEW_OWED) });
     const plan = planOf(
       await run.merging.plan(ID, { method: 'SQUASH', title: '', message: '', asked: 'override' }),
     );
+    run.set.facts(factsOf({ ...REVIEW_OWED, checksPending: true, checks: WAITING.checks ?? [] }));
     expect(plan.named?.blockers.map((blocker) => blocker.kind)).toEqual(['approvals']);
     const confirmed = await run.merging.confirm(plan.key, '138');
     if (confirmed.kind !== 'again') throw new Error(JSON.stringify(confirmed));
@@ -1465,6 +1484,85 @@ describe('a merge past the rules', () => {
       refusal: { kind: 'typed' },
     });
     expect(await run.merging.confirm(confirmed.plan.key, '138')).toEqual({ kind: 'sent' });
+  });
+
+  it('asks again, sending nothing, when a rule Lo hadn’t read yet joined what it would skip', async () => {
+    const now = factsOf({ ...REVIEW_OWED, checksPending: true, checks: WAITING.checks ?? [] });
+    const run = setup({ facts: factsOf(REVIEW_OWED), rules: now });
+    const plan = planOf(
+      await run.merging.plan(ID, { ...SQUASH, title: 'Typed', asked: 'override' }),
+    );
+    expect(await run.merging.confirm(plan.key, '138')).toEqual({ kind: 'sent' });
+    const { state } = await run.ended('refused');
+    if (state.kind !== 'refused') throw new Error(state.kind);
+    expect(state.refusal.text).toBe('The rules it bypasses have changed.');
+    expect(run.sent).toEqual([]);
+    const { offer } = state.refusal;
+    expect(offer).toMatchObject({ kind: 'override', title: 'Typed' });
+    expect(offer?.named?.blockers.map((blocker) => blocker.kind)).toEqual(['approvals', 'check']);
+    // What it names now goes, with the number typed again.
+    expect(await run.merging.confirm(offer!.key)).toMatchObject({ refusal: { kind: 'typed' } });
+    expect(await run.merging.confirm(offer!.key, '138')).toEqual({ kind: 'sent' });
+    await run.ended('merged');
+    expect(run.sent).toHaveLength(1);
+  });
+
+  it('asks again, sending nothing, when someone merged into a base the head has to hold', async () => {
+    const strict: Partial<MergeFacts> = {
+      rules: {
+        ...noBranchRules('main'),
+        rules: [
+          {
+            kind: 'requiredStatusChecks',
+            rule: { strict: true, checks: [{ name: 'ci', app: undefined }] },
+          },
+        ],
+      },
+    };
+    const passed = {
+      kind: 'checkRun',
+      name: 'ci',
+      status: 'COMPLETED',
+      conclusion: 'SUCCESS',
+      url: undefined,
+    } as const;
+    const owed = { ...REVIEW_OWED, checks: [passed] };
+    // GitHub says `BLOCKED` before and after: only the base branch's tip is another.
+    const now = factsOf({ ...owed, baseTip: 'f'.repeat(40) }, strict);
+    const run = setup({ facts: factsOf(owed, strict), rules: now, holds: BASE_TIP });
+    const plan = planOf(await run.merging.plan(ID, { ...SQUASH, asked: 'override' }));
+    expect(plan.named?.blockers.map((blocker) => blocker.kind)).toEqual(['approvals']);
+    expect(await run.merging.confirm(plan.key, '138')).toEqual({ kind: 'sent' });
+    const { state } = await run.ended('refused');
+    if (state.kind !== 'refused') throw new Error(state.kind);
+    expect(state.refusal).toMatchObject({ kind: 'bypassChanged' });
+    expect(run.sent).toEqual([]);
+    const { offer } = state.refusal;
+    expect(offer?.named?.blockers.map((blocker) => blocker.kind).toSorted()).toEqual([
+      'approvals',
+      'outOfDate',
+    ]);
+    // Said so, it goes, with the number typed again.
+    expect(await run.merging.confirm(offer!.key, '138')).toEqual({ kind: 'sent' });
+    await run.ended('merged');
+    expect(run.sent).toHaveLength(1);
+  });
+
+  it('is refused, offering nothing, once the account may not bypass them, or not with its method', async () => {
+    const facts = factsOf(REVIEW_OWED);
+    const since = [
+      factsOf({ ...REVIEW_OWED, viewerCanMergeAsAdmin: false }),
+      { ...facts, repository: { ...facts.repository, squashMergeAllowed: false } },
+    ];
+    for (const now of since) {
+      const run = setup({ facts, rules: now });
+      const plan = planOf(await run.merging.plan(ID, { ...SQUASH, asked: 'override' }));
+      await run.merging.confirm(plan.key, '138');
+      expect((await run.ended('refused')).state).toMatchObject({
+        refusal: { kind: 'bypassChanged' },
+      });
+      expect(run.sent).toEqual([]);
+    }
   });
 
   it('isn’t planned for an account GitHub doesn’t let bypass them', async () => {
@@ -1499,6 +1597,27 @@ describe('auto-merge and a merge past the rules', () => {
   ]);
   const BOTTOM = 'Layers above #138 would lose their base branch';
 
+  /** A base branch that isn't a trunk, which Lo looks up by itself while the lookups go on. */
+  const OWN_BASE = 'merge/5/base';
+
+  /** `asked` for `pull` on {@link OWN_BASE}, pressed, and Lo asking GitHub again where it sits. */
+  async function askingWhere(asked: 'autoMerge' | 'override', pull: (typeof KINDS)[number][1]) {
+    const listed = forestOf(OWN_BASE);
+    const run = setup({
+      facts: factsOf({ ...pull, base: OWN_BASE }),
+      forest: {
+        ...listed,
+        stacks: { ...listed.stacks, gaps: [{ kind: 'mergedPullRequests' }] },
+      },
+    });
+    const plan = planOf(await run.merging.plan(ID, { ...SQUASH, asked }));
+    run.hold.place();
+    run.set.relisted();
+    const confirming = run.merging.confirm(plan.key, '138');
+    await moment();
+    return { run, confirming };
+  }
+
   it('go only once Lo knows where the pull request sits, and never from a chain’s bottom layer', async () => {
     for (const [asked, pull] of KINDS) {
       const choice = { ...SQUASH, asked };
@@ -1529,16 +1648,12 @@ describe('auto-merge and a merge past the rules', () => {
 
   it('ask again, sending nothing, when what they name changed while Lo asked where it sits', async () => {
     for (const [asked, pull] of KINDS) {
-      const base = { ...pull, base: 'merge/5/base' };
-      const run = setup({ facts: factsOf(base) });
-      const plan = planOf(await run.merging.plan(ID, { ...SQUASH, asked }));
-      run.hold.fromHead();
-      const confirming = run.merging.confirm(plan.key, '138');
-      await moment();
+      const { run, confirming } = await askingWhere(asked, pull);
       // A poll lands meanwhile: a review is owed, and a check started.
       run.set.facts(
         factsOf({
-          ...base,
+          ...pull,
+          base: OWN_BASE,
           reviewDecision: 'REVIEW_REQUIRED',
           checksPending: true,
           checks: WAITING.checks ?? [],
@@ -1559,12 +1674,7 @@ describe('auto-merge and a merge past the rules', () => {
   });
 
   it('weigh a read that lands while Lo asks where it sits only for what they name', async () => {
-    const base = { ...WAITING, base: 'merge/5/base' };
-    const run = setup({ facts: factsOf(base) });
-    const plan = planOf(await run.merging.plan(ID, { ...SQUASH, asked: 'autoMerge' }));
-    run.hold.fromHead();
-    const confirming = run.merging.confirm(plan.key);
-    await moment();
+    const { run, confirming } = await askingWhere('autoMerge', WAITING);
     // A poll lands meanwhile: a check auto-merge doesn't wait for passed.
     const lint = {
       ...WAITING.checks![0]!,
@@ -1572,33 +1682,13 @@ describe('auto-merge and a merge past the rules', () => {
       status: 'COMPLETED',
       conclusion: 'SUCCESS',
     };
-    run.set.facts(factsOf({ ...base, checks: [...(WAITING.checks ?? []), lint] }));
+    run.set.facts(
+      factsOf({ ...WAITING, base: OWN_BASE, checks: [...(WAITING.checks ?? []), lint] }),
+    );
     run.release();
     expect(await confirming).toEqual({ kind: 'sent' });
-    // Lo asked where it sits at the plan and once at the press: the read cost no round.
+    // Lo asked where it sits at the plan and once at the press.
     expect(run.reads).toHaveLength(2);
-  });
-
-  it('refuse, sending nothing, when what they name keeps changing while Lo asks where it sits', async () => {
-    const base = { ...WAITING, base: 'merge/5/base' };
-    const run = setup({ facts: factsOf(base) });
-    const plan = planOf(await run.merging.plan(ID, { ...SQUASH, asked: 'autoMerge' }));
-    run.hold.fromHead();
-    const confirming = run.merging.confirm(plan.key);
-    // A review is asked for, given, then asked for again, each while Lo asks where it sits.
-    for (const reviewDecision of ['REVIEW_REQUIRED', 'APPROVED', 'REVIEW_REQUIRED'] as const) {
-      await moment();
-      run.set.facts(factsOf({ ...base, reviewDecision }));
-      run.step();
-    }
-    expect(await confirming).toMatchObject({
-      kind: 'refused',
-      refusal: {
-        kind: 'changing',
-        text: '#138 changed while it was checked.',
-      },
-    });
-    expect(run.auto).toEqual([]);
   });
 });
 
@@ -1665,13 +1755,6 @@ function stacked(more: Setup = {}) {
       },
     ),
     forest: { ...forest, stacks: { ...findStacks(pulls, forest.trunks), gaps: [] } },
-    fromHead: [
-      {
-        number: 137,
-        base: { ref: 'main', repo: { full_name: 'rozed-dev/e2e' } },
-        head: { ref: 'merge/8/stack-1', repo: { full_name: 'rozed-dev/e2e' } },
-      },
-    ],
     stacks: [stack],
     titles: { 137: 'Fixture M8: stack, first layer' },
     ...more,
@@ -1683,7 +1766,7 @@ function stacked(more: Setup = {}) {
 describe('a stack’s merge', () => {
   it('names the layers below with the heads GitHub’s Stacks API gave, holding each one’s turn', async () => {
     const run = stacked({ submitted: () => new Promise(() => undefined) });
-    expect(await run.merging.place(ID)).toEqual({ kind: 'stack', stack: 90, below: [137] });
+    expect(await run.place()).toEqual({ kind: 'stack', stack: 90, below: [137] });
     const plan = planOf(await run.merging.plan(ID, SQUASH));
     expect(plan).toMatchObject({
       base: 'main',
@@ -1720,11 +1803,12 @@ describe('a stack’s merge', () => {
     expect(run.turns.busy(PULL.repo, [137, 138])).toEqual([]);
   });
 
-  it('asks again at the press when GitHub’s stack changed since the plan, sending nothing', async () => {
+  it('asks again at the press once Lo has seen that GitHub’s stack changed since the plan, sending nothing', async () => {
     const run = stacked();
     const plan = planOf(await run.merging.plan(ID, SQUASH));
     // #139 joined the stack above it since the confirmation showed.
     run.api.stack.pull_requests.push(run.api.layer(139, 'f'.repeat(40)));
+    run.set.relisted();
     const confirmed = await run.merging.confirm(plan.key);
     expect(confirmed).toMatchObject({
       kind: 'again',
@@ -1737,6 +1821,7 @@ describe('a stack’s merge', () => {
     const pushed = stacked();
     const before = planOf(await pushed.merging.plan(ID, SQUASH));
     pushed.api.stack.pull_requests[0] = pushed.api.layer(137, 'f'.repeat(40));
+    pushed.set.relisted();
     expect(await pushed.merging.confirm(before.key)).toMatchObject({
       kind: 'again',
       why: 'The layers that merge have changed.',
@@ -1786,6 +1871,7 @@ describe('a stack’s merge', () => {
     const plan = planOf(await run.merging.plan(ID, SQUASH));
     // #137 was moved onto release since: what decides the merge named main's rules.
     run.api.stack.base.ref = 'release';
+    run.set.relisted();
     expect(await run.merging.confirm(plan.key)).toMatchObject({
       kind: 'refused',
       refusal: {
@@ -1952,7 +2038,7 @@ describe('a chain’s merge a layer at a time', () => {
             resolve({ kind: 'accepted', uuid: UUID, answer: answer('pending', { uuid: UUID }) });
         }),
     });
-    expect(await run.merging.place(ID)).toEqual({
+    expect(await run.place()).toEqual({
       kind: 'chain',
       into: 'main',
       above: [139],
@@ -2045,7 +2131,7 @@ describe('a chain’s merge a layer at a time', () => {
         offer,
       }),
     });
-    expect(await run.merging.place(ID)).toEqual({ kind: 'convert', offer });
+    expect(await run.place()).toEqual({ kind: 'convert', offer });
     expect(await run.merging.plan(ID, SQUASH)).toEqual({
       kind: 'refused',
       why: 'Convert to GitHub stack first',
@@ -2172,6 +2258,32 @@ describe('a chain’s merge that waits', () => {
     expect(run.turns.busy(PULL.repo, [139])).toEqual([139]);
   });
 
+  it('offers to move the layer on it where a read shows it merged after Lo stopped waiting', async () => {
+    const run = chained({ submitted: lost, looked: () => Promise.reject(new Error('offline')) });
+    let past = 0;
+    const from = Date.now();
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => Date.now() - from + past);
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    await run.merging.confirm(plan.key);
+    await phase(run, 'waiting');
+    past = 16 * 60_000;
+    await phase(run, 'stopped');
+    clock.mockRestore();
+    expect(run.merging.moveLayers(plan.key, 'rozed-bot')).toMatchObject({ kind: 'refused' });
+
+    run.set.facts(factsOf({ state: 'MERGED' }));
+    expect(await run.ended('merged')).toMatchObject({
+      together: { phase: 'stopped', moves: [{ status: 'skipped' }], text: '#138 merged.' },
+    });
+    // Nothing moves by itself, this long after the press.
+    await moment();
+    expect(run.moves).toEqual([]);
+    expect(run.merging.moveLayers(plan.key, 'rozed-bot')).toEqual({ kind: 'sent' });
+    await phase(run, 'done');
+    expect(run.moves.map((move) => move.pr)).toEqual([139]);
+    expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
+  });
+
   it('goes on after the reader closes its dialog, until it has moved the layer on it', async () => {
     const run = queuedChain();
     const plan = planOf(await run.merging.plan(ID, SQUASH));
@@ -2265,8 +2377,8 @@ describe('a chain’s bottom layer on a merged pull request’s branch', () => {
     });
     expect(run.onto).toEqual(['main']);
     expect(await run.merging.confirm(plan.key)).toEqual({ kind: 'sent' });
-    // The root's rules are read again at the press.
-    expect(run.onto).toEqual(['main', 'main']);
+    // The press reads nothing again.
+    expect(run.onto).toEqual(['main']);
     await vi.waitFor(() =>
       expect(run.published.at(-1)?.together).toMatchObject({ kind: 'chain', phase: 'done' }),
     );
@@ -2299,5 +2411,568 @@ describe('a chain’s bottom layer on a merged pull request’s branch', () => {
     expect(run.moves.map((move) => move.pr)).toEqual([138]);
     expect(run.published.at(-1)?.state).toMatchObject({ kind: 'refused' });
     expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
+  });
+});
+
+/** Quits `run`'s Lo, which waits `wait` ms at most: how long it waited, and what it left. */
+async function quit(run: Run, wait: number): Promise<{ waited: number; kept: PressedMerge[] }> {
+  const from = performance.now();
+  await run.merging.finish(wait);
+  const waited = performance.now() - from;
+  run.merging.stop();
+  run.jobs.stop();
+  // What waited for its turn hears it's over.
+  await moment();
+  return { waited, kept: run.pressed.list() };
+}
+
+/** A Lo started again on what the one before kept, whose window has asked for its merges. */
+function startedAgain(options: Setup & { kept: Database }): Run {
+  const run = setup(options);
+  run.merging.resume();
+  run.merging.list();
+  return run;
+}
+
+/** GitHub never answers. */
+function silent(): Promise<never> {
+  return new Promise(() => undefined);
+}
+
+describe('quitting', () => {
+  /** How long Lo waits as it quits, where nothing here takes as long. */
+  const LONG = 5_000;
+
+  /** What's kept of a merge that may have gone, besides its plan, before anything is heard of it. */
+  const KEPT = { unsent: false, uuid: undefined, refusal: undefined, together: undefined };
+
+  it('waits for a merge just confirmed to end, and keeps nothing of one that merged', async () => {
+    const kept = database();
+    const run = setup({ kept, results: [answer('pending'), answer('merged')] });
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    const confirmed = run.merging.confirm(plan.key);
+    const left = await quit(run, LONG);
+    expect(await confirmed).toEqual({ kind: 'sent' });
+    expect(run.published.at(-1)?.state.kind).toBe('merged');
+    expect(left.waited).toBeLessThan(LONG);
+    expect(left.kept).toEqual([]);
+    // With nothing under way there's nothing to wait for.
+    expect((await quit(setup(), LONG)).waited).toBeLessThan(50);
+  });
+
+  it('waits no longer than it may, and follows a merge GitHub took once it starts again', async () => {
+    const kept = database();
+    const run = setup({ kept, results: [answer('pending')] });
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    await run.merging.confirm(plan.key);
+    await run.ended('pending');
+    const left = await quit(run, 20);
+    expect(left.waited).toBeGreaterThanOrEqual(15);
+    expect(left.kept).toEqual([{ ...KEPT, plan, uuid: UUID }]);
+
+    let answered: ((merge: AsyncMerge) => void) | undefined;
+    const next = startedAgain({ kept });
+    next.poller.mergeAsyncResult = (_pull, uuid) => {
+      next.asked.push(uuid);
+      return new Promise((resolve) => (answered = resolve));
+    };
+    await vi.waitFor(() => expect(next.asked).toEqual([UUID]));
+    // Its turn is held until it ends, so no other write of it goes.
+    expect(next.turns.busy(PULL.repo, [138])).toEqual([138]);
+    answered?.(answer('merged'));
+    expect(await next.ended('merged')).toMatchObject({ key: plan.key, earlier: true });
+    expect(next.sent).toEqual([]);
+    expect(next.turns.busy(PULL.repo, [138])).toEqual([]);
+    expect(next.pressed.list()).toEqual([]);
+  });
+
+  it('looks at the pull request for one GitHub still can’t say the end of, and says nothing before', async () => {
+    const kept = database();
+    const run = setup({ kept, results: [answer('pending')] });
+    await run.merging.confirm(planOf(await run.merging.plan(ID, SQUASH)).key);
+    await run.ended('pending');
+    await quit(run, 1);
+
+    const next = setup({
+      kept,
+      facts: factsOf({ state: 'MERGED' }),
+      results: [answer({ unknown: 'held' })],
+    });
+    next.hold.reads();
+    next.merging.list();
+    next.merging.resume();
+    await vi.waitFor(() => expect(next.asked).toEqual([UUID]));
+    await moment();
+    expect(next.published.map(({ state }) => state.kind)).not.toContain('unknown');
+    next.release();
+    await next.ended('merged');
+    expect(next.published.map(({ state }) => state.kind)).not.toContain('unknown');
+    expect(next.pressed.list()).toEqual([]);
+  });
+
+  it('looks at the pull request for one whose answer never came, and says nothing of it before', async () => {
+    const kept = database();
+    const run = setup({ kept, submitted: silent });
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    await run.merging.confirm(plan.key);
+    const left = await quit(run, 20);
+    expect(left.kept).toEqual([{ ...KEPT, plan }]);
+
+    // Merged meanwhile.
+    const merged = setup({ kept, facts: factsOf({ state: 'MERGED' }) });
+    merged.hold.reads();
+    merged.merging.resume();
+    await moment();
+    expect(merged.merging.list()).toEqual([]);
+    expect(merged.published).toEqual([]);
+    expect(merged.turns.busy(PULL.repo, [138])).toEqual([138]);
+    merged.release();
+    await merged.ended('merged');
+    expect(merged.sent).toEqual([]);
+    expect(merged.published).toHaveLength(1);
+    expect(merged.pressed.list()).toEqual([]);
+  });
+
+  it('says it can’t tell of one GitHub still shows open, once, and sends nothing again', async () => {
+    const kept = database();
+    const run = setup({ kept, submitted: silent });
+    await run.merging.confirm(planOf(await run.merging.plan(ID, SQUASH)).key);
+    await quit(run, 1);
+
+    // Its window isn't there yet as the read comes back: a Lo that quits by then says it next time.
+    const early = setup({ kept });
+    early.merging.resume();
+    await early.ended('unknown');
+    await quit(early, 1);
+
+    const next = startedAgain({ kept });
+    expect((await next.ended('unknown')).state).toMatchObject({
+      why: 'stopped',
+      text: 'GitHub hadn’t responded when Lo quit.',
+      shows: 'open',
+    });
+    expect(next.sent).toEqual([]);
+    expect(next.pressed.list()).toEqual([]);
+    // Another merge of it may go now.
+    expect(next.turns.busy(PULL.repo, [138])).toEqual([]);
+  });
+
+  it('looks once more for one it already couldn’t tell the end of', async () => {
+    const kept = database();
+    const run = setup({ kept, submitted: lost });
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    await run.merging.confirm(plan.key);
+    await vi.waitFor(() =>
+      expect(run.published.at(-1)?.state).toMatchObject({ kind: 'unknown', shows: 'open' }),
+    );
+    expect((await quit(run, LONG)).kept).toMatchObject([{ plan, unsent: false }]);
+
+    const next = startedAgain({ kept, facts: factsOf({ state: 'MERGED' }) });
+    await next.ended('merged');
+    expect(next.pressed.list()).toEqual([]);
+  });
+
+  it('says so while GitHub can’t be reached, and how it ended once it can', async () => {
+    const kept = database();
+    const run = setup({ kept, submitted: silent });
+    await run.merging.confirm(planOf(await run.merging.plan(ID, SQUASH)).key);
+    await quit(run, 1);
+
+    const next = setup({ kept, readsFail: 1 });
+    next.set.tabRead(false);
+    next.merging.list();
+    next.merging.resume();
+    expect((await next.ended('unknown')).state).toMatchObject({ shows: null });
+    // Kept for the next start still: nothing has said how it ended.
+    expect(next.pressed.list()).toHaveLength(1);
+    // A tab of it reads it once GitHub can be reached.
+    next.set.facts(factsOf({ state: 'MERGED' }));
+    next.set.tabRead(true);
+    await next.ended('merged');
+    expect(next.pressed.list()).toEqual([]);
+  });
+
+  it('gives up a merge still waiting for its turn, and says it never went', async () => {
+    const kept = database();
+    const run = setup({ kept, queued: true });
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    await run.merging.confirm(plan.key);
+    const left = await quit(run, 1);
+    expect(left.kept).toEqual([{ ...KEPT, plan, unsent: true }]);
+
+    const next = startedAgain({ kept });
+    expect(await next.ended('refused')).toMatchObject({
+      key: plan.key,
+      earlier: true,
+      state: { refusal: { text: 'It wasn’t sent before Lo quit.' } },
+    });
+    expect(next.sent).toEqual([]);
+    expect(next.pressed.list()).toEqual([]);
+    expect(next.turns.busy(PULL.repo, [138])).toEqual([]);
+  });
+
+  it('says it can’t tell of one Lo never got to write down the end of, though it may not have gone', async () => {
+    const kept = database();
+    const run = setup({ kept, queued: true });
+    await run.merging.confirm(planOf(await run.merging.plan(ID, SQUASH)).key);
+    // Lo was killed: nothing says whether it went.
+    const next = startedAgain({ kept });
+    expect((await next.ended('unknown')).state).toMatchObject({ shows: 'open' });
+    expect(next.sent).toEqual([]);
+  });
+
+  it('says next time why GitHub refused one after its window closed, quit a while later', async () => {
+    const kept = database();
+    let refuse: ((refusal: MergeRefusal) => void) | undefined;
+    const run = setup({
+      kept,
+      submitted: () => new Promise<MergeRefusal>((resolve) => (refuse = resolve)),
+    });
+    run.merging.list();
+    await run.merging.confirm(planOf(await run.merging.plan(ID, SQUASH)).key);
+    run.set.window(false);
+    refuse?.({ refusal: 'headMoved' });
+    await run.ended('refused');
+    expect((await quit(run, LONG)).kept).toMatchObject([{ refusal: { kind: 'headMoved' } }]);
+    const next = startedAgain({ kept });
+    expect((await next.ended('refused')).state).toMatchObject({ refusal: { kind: 'headMoved' } });
+
+    // A window that opens again hears it.
+    const again = setup({ submitted: () => Promise.resolve({ refusal: 'headMoved' }) });
+    again.merging.list();
+    const plan = planOf(await again.merging.plan(ID, SQUASH));
+    again.set.window(false);
+    await again.merging.confirm(plan.key);
+    await again.ended('refused');
+    expect(again.pressed.list()).toHaveLength(1);
+    again.set.window(true);
+    expect(again.merging.list()).toMatchObject([{ state: { kind: 'refused' } }]);
+    expect(again.pressed.list()).toEqual([]);
+  });
+
+  describe('with a stack GitHub merged only the bottom of', () => {
+    const partly = [layer(137, 'e'.repeat(40), true), layer(138, HEAD)];
+    const FAILED = answer('failed', { message: 'Checks failed.' });
+    const bases = { 138: 'merge/8/stack-1' };
+
+    it('says which layers landed with why the rest didn’t, heard with no window open', async () => {
+      const kept = database();
+      const run = stacked({ kept, bases, results: [answer('pending'), FAILED] });
+      const plan = planOf(await run.merging.plan(ID, SQUASH));
+      await run.merging.confirm(plan.key);
+      run.api.stack.pull_requests = partly;
+      expect((await quit(run, LONG)).kept).toMatchObject([{ together: { landed: [137] } }]);
+      const next = startedAgain({ kept });
+      expect(await next.ended('refused')).toMatchObject({
+        key: plan.key,
+        together: { kind: 'stack', landed: [137] },
+      });
+      expect(next.asked).toEqual([]);
+      expect(next.pressed.list()).toEqual([]);
+    });
+
+    it('asks GitHub again how it went where what landed wasn’t read by then, and reads it', async () => {
+      const kept = database();
+      // What landed can't be read as Lo quits.
+      const run = stacked({ kept, results: [FAILED] });
+      await run.merging.confirm(planOf(await run.merging.plan(ID, SQUASH)).key);
+      const left = await quit(run, LONG);
+      expect(left.kept).toMatchObject([{ uuid: UUID, together: { landed: null } }]);
+
+      const next = stacked({ kept, bases, results: [FAILED] });
+      next.api.stack.pull_requests = partly;
+      next.merging.list();
+      next.merging.resume();
+      expect(await next.ended('refused')).toMatchObject({ together: { landed: [137] } });
+      expect(next.asked).toEqual([UUID]);
+      expect(next.sent).toEqual([]);
+    });
+  });
+
+  describe('with a chain', () => {
+    it('names the layers a merge left where they were, and moves them once asked', async () => {
+      const kept = database();
+      const run = queuedChain({ kept });
+      const plan = planOf(await run.merging.plan(ID, SQUASH));
+      await run.merging.confirm(plan.key);
+      await phase(run, 'waiting');
+      expect((await quit(run, LONG)).kept).toMatchObject([{ plan, unsent: false }]);
+
+      const next = chained({
+        kept,
+        results: [answer('merged')],
+        bases: { 139: 'merge/5/squash' },
+      });
+      next.merging.list();
+      next.merging.resume();
+      expect(await next.ended('merged')).toMatchObject({
+        earlier: true,
+        together: {
+          phase: 'stopped',
+          moves: [{ move: { pr: 139 }, status: 'skipped' }],
+          text: '#138 merged.',
+        },
+      });
+      // Nothing says it merged before Lo has looked at the layers, and nothing moves by itself.
+      expect(next.published.map(({ state }) => state.kind)).toEqual(['pending', 'merged']);
+      expect(next.moves).toEqual([]);
+      expect(next.pressed.list()).toEqual([]);
+
+      // Only as the account it merged as, and once another write lets go of the layer.
+      expect(next.merging.moveLayers(plan.key, 'mira-chen')).toMatchObject({
+        refusal: { kind: 'account' },
+      });
+      const other = next.turns.take(PULL.repo, [139]);
+      expect(next.merging.moveLayers(plan.key, 'rozed-bot')).toMatchObject({
+        refusal: { kind: 'busy' },
+      });
+      if ('give' in other) other.give();
+      expect(next.merging.moveLayers(plan.key, 'rozed-bot')).toEqual({ kind: 'sent' });
+      // Pressed twice, it moves once.
+      expect(next.merging.moveLayers(plan.key, 'rozed-bot')).toMatchObject({ kind: 'refused' });
+      expect(next.turns.busy(PULL.repo, [139])).toEqual([139]);
+      // A Lo that quits by now says which are left.
+      expect(next.pressed.list()).toMatchObject([{ plan, unsent: false }]);
+      await phase(next, 'done');
+      expect(next.pressed.list()).toEqual([]);
+      expect(next.moves.map((move) => move.pr)).toEqual([139]);
+      expect(next.published.at(-1)?.together).toMatchObject({ text: 'Moved #139 onto main' });
+      expect(next.turns.busy(PULL.repo, [138, 139])).toEqual([]);
+      expect(next.under()).toEqual([]);
+    });
+
+    it('moves none while GitHub makes one of them part of a stack', async () => {
+      const kept = database();
+      const run = queuedChain({ kept });
+      const plan = planOf(await run.merging.plan(ID, SQUASH));
+      await run.merging.confirm(plan.key);
+      await phase(run, 'waiting');
+      await quit(run, LONG);
+      const next = chained({ kept, results: [answer('merged')], bases: { 139: 'merge/5/squash' } });
+      next.merging.list();
+      next.merging.resume();
+      await next.ended('merged');
+
+      next.set.converting([139, 140]);
+      expect(next.merging.moveLayers(plan.key, 'rozed-bot')).toMatchObject({
+        refusal: { kind: 'converting' },
+      });
+      expect(next.turns.busy(PULL.repo, [139])).toEqual([]);
+      expect(next.moves).toEqual([]);
+      // Once that's over, they move as asked.
+      next.set.converting([]);
+      expect(next.merging.moveLayers(plan.key, 'rozed-bot')).toEqual({ kind: 'sent' });
+      await phase(next, 'done');
+      expect(next.moves.map((move) => move.pr)).toEqual([139]);
+    });
+
+    it('says only that it merged where GitHub moved the layers itself', async () => {
+      const kept = database();
+      const run = chained({ kept, results: [answer('pending')] });
+      await run.merging.confirm(planOf(await run.merging.plan(ID, SQUASH)).key);
+      await run.ended('pending');
+      await quit(run, 1);
+      const next = chained({ kept, bases: { 139: 'main' } });
+      next.merging.list();
+      next.merging.resume();
+      expect((await next.ended('merged')).together).toMatchObject({
+        phase: 'done',
+        moves: [{ status: 'unchanged' }],
+        text: null,
+      });
+      expect(next.moves).toEqual([]);
+    });
+
+    it('names a base branch Lo moved before a merge that never went', async () => {
+      const kept = database();
+      const run = onMerged({ kept, queued: true });
+      await run.merging.confirm(planOf(await run.merging.plan(ID, SQUASH)).key);
+      await phase(run, 'merging');
+      expect((await quit(run, 1)).kept).toMatchObject([{ unsent: true }]);
+      const next = startedAgain({ kept });
+      expect(await next.ended('refused')).toMatchObject({
+        state: { refusal: { text: 'It wasn’t sent before Lo quit.' } },
+        together: { phase: 'stopped', text: '#138’s base branch is now main.' },
+      });
+      expect(next.moves).toEqual([]);
+    });
+
+    it('looks whether its base branch moved where Lo quit before it heard', async () => {
+      const kept = database();
+      const quitting = async () => {
+        const run = onMerged({ kept, moved: silent });
+        await run.merging.confirm(planOf(await run.merging.plan(ID, SQUASH)).key);
+        await phase(run, 'before');
+        await quit(run, 1);
+      };
+      await quitting();
+      const there = startedAgain({ kept, bases: { 138: 'main' } });
+      expect((await there.ended('refused')).together).toMatchObject({
+        text: '#138’s base branch is now main.',
+      });
+      await quitting();
+      const still = startedAgain({ kept, bases: { 138: 'm137' } });
+      expect((await still.ended('refused')).together).toMatchObject({ text: null });
+      await quitting();
+      const unread = startedAgain({ kept });
+      expect((await unread.ended('refused')).together).toMatchObject({
+        text: 'Its base branch move isn’t confirmed.',
+      });
+    });
+  });
+
+  it('says next time why GitHub refused one as Lo quit, which no window heard', async () => {
+    const kept = database();
+    let refuse: ((refusal: MergeRefusal) => void) | undefined;
+    const run = setup({
+      kept,
+      submitted: () => new Promise<MergeRefusal>((resolve) => (refuse = resolve)),
+    });
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    await run.merging.confirm(plan.key);
+    setTimeout(() => refuse?.({ refusal: 'headMoved' }), 5);
+    const left = await quit(run, LONG);
+    expect(left.waited).toBeLessThan(LONG);
+    expect(left.kept).toMatchObject([{ plan, refusal: { kind: 'headMoved' } }]);
+    const next = startedAgain({ kept });
+    expect((await next.ended('refused')).state).toMatchObject({ refusal: { kind: 'headMoved' } });
+    expect(next.pressed.list()).toEqual([]);
+
+    // Heard by its window, it isn't said again.
+    const heard = setup({ submitted: () => Promise.resolve({ refusal: 'headMoved' }) });
+    heard.merging.list();
+    await heard.merging.confirm(planOf(await heard.merging.plan(ID, SQUASH)).key);
+    await heard.ended('refused');
+    expect((await quit(heard, LONG)).kept).toEqual([]);
+  });
+
+  it('waits for one still being checked, and says it never went when that takes too long', async () => {
+    const kept = database();
+    const checks = async () => {
+      const run = setup({ kept });
+      const plan = planOf(await run.merging.plan(ID, SQUASH));
+      run.hold.poller();
+      const confirmed = run.merging.confirm(plan.key);
+      await moment();
+      return { run, plan, confirmed };
+    };
+    const done = await checks();
+    setTimeout(() => done.run.release(), 5);
+    expect((await quit(done.run, LONG)).kept).toEqual([]);
+    expect(done.run.sent).toHaveLength(1);
+
+    const late = await checks();
+    const left = await quit(late.run, 1);
+    expect(await late.confirmed).toMatchObject({ kind: 'refused' });
+    expect(late.run.sent).toEqual([]);
+    expect(left.kept).toMatchObject([{ plan: late.plan, refusal: { kind: 'quit' } }]);
+    expect((await startedAgain({ kept }).ended('refused')).state).toMatchObject({
+      refusal: { text: 'It wasn’t sent before Lo quit.' },
+    });
+  });
+
+  it('keeps one on its way over another press of its pull request, refused for it', async () => {
+    const run = setup({ submitted: silent });
+    const first = planOf(await run.merging.plan(ID, SQUASH));
+    await run.merging.confirm(first.key);
+    const second = planOf(await run.merging.plan(ID, SQUASH));
+    run.hold.poller();
+    const confirmed = run.merging.confirm(second.key);
+    await moment();
+    setTimeout(() => run.release(), 5);
+    const left = await quit(run, 20);
+    expect(await confirmed).toMatchObject({ kind: 'refused' });
+    expect(left.kept).toMatchObject([{ plan: { key: first.key }, unsent: false }]);
+  });
+
+  it('says next time what changed as one was checked, which it would have asked about', async () => {
+    const kept = database();
+    const run = setup({ kept });
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    run.hold.poller();
+    const confirmed = run.merging.confirm(plan.key);
+    await moment();
+    run.set.facts(factsOf({ base: 'release' }));
+    setTimeout(() => run.release(), 5);
+    const left = await quit(run, LONG);
+    expect(await confirmed).toMatchObject({ kind: 'again' });
+    expect(run.sent).toEqual([]);
+    expect(left.kept).toMatchObject([
+      { plan, refusal: { text: '#138’s base branch is now release.' } },
+    ]);
+  });
+
+  it('takes auto-merge up the same way: never sent, or settled by whether it’s on', async () => {
+    const blocked = factsOf({ reviewDecision: 'REVIEW_REQUIRED' });
+    const turnOn = async (options: Setup) => {
+      const run = setup({ facts: blocked, ...options });
+      const plan = planOf(await run.merging.plan(ID, { ...SQUASH, asked: 'autoMerge' }));
+      await run.merging.confirm(plan.key);
+      return run;
+    };
+    const kept = database();
+    const waits = await turnOn({ kept, queued: true });
+    const reads = waits.once();
+    await quit(waits, 1);
+    // Its turn never comes now, and nothing more is read of it.
+    expect(waits.gaveUp()).toBe(1);
+    expect(waits.once()).toBe(reads);
+    expect(await startedAgain({ kept, facts: blocked }).ended('refused')).toMatchObject({
+      kind: 'autoMerge',
+      state: { refusal: { text: 'It wasn’t sent before Lo quit.' } },
+    });
+
+    await quit(await turnOn({ kept, autoOn: silent }), 1);
+    const on = factsOf({
+      reviewDecision: 'REVIEW_REQUIRED',
+      autoMerge: { method: 'SQUASH', enabledBy: 'rozed-bot' },
+    });
+    const next = startedAgain({ kept, facts: on });
+    await next.ended('autoMergeOn');
+    expect(next.auto).toEqual([]);
+    expect(next.pressed.list()).toEqual([]);
+
+    // Turned off, and quit before GitHub said.
+    const off = setup({ kept, facts: on, autoOff: silent });
+    await off.merging.autoMergeOff(ID, 'rozed-bot');
+    await quit(off, 1);
+    await startedAgain({ kept, facts: blocked }).ended('autoMergeOff');
+  });
+
+  it('keeps nothing of one the reader dismissed, or of an account removed', async () => {
+    const kept = database();
+    const run = setup({ kept, submitted: lost });
+    const plan = planOf(await run.merging.plan(ID, SQUASH));
+    run.hold.reads();
+    await run.merging.confirm(plan.key);
+    await run.ended('unknown');
+    expect(run.pressed.list()).toHaveLength(1);
+    run.merging.dismiss(plan.key);
+    expect(run.pressed.list()).toEqual([]);
+
+    run.pressed.keep(plan);
+    run.pressed.forget('someone-else');
+    expect(run.pressed.list()).toHaveLength(1);
+    run.pressed.forget('Rozed-Bot');
+    expect(run.pressed.list()).toEqual([]);
+  });
+
+  it('waits for a chain to move the layers on it, but not for a queue to merge it', async () => {
+    let moved: ((done: StepDone) => void) | undefined;
+    const run = chained({ moved: () => new Promise((resolve) => (moved = resolve)) });
+    await run.merging.confirm(planOf(await run.merging.plan(ID, SQUASH)).key);
+    await phase(run, 'moving');
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the run reads only its kind.
+    setTimeout(() => moved?.({ kind: 'retargeted', pull: {} as unknown as PullSummary }), 5);
+    expect((await quit(run, LONG)).waited).toBeLessThan(LONG);
+    expect(run.published.at(-1)?.together).toMatchObject({
+      phase: 'done',
+      moves: [{ status: 'done' }],
+    });
+
+    const queued = queuedChain();
+    await queued.merging.confirm(planOf(await queued.merging.plan(ID, SQUASH)).key);
+    await phase(queued, 'waiting');
+    expect((await quit(queued, LONG)).waited).toBeLessThan(50);
   });
 });

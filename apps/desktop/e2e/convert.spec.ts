@@ -34,7 +34,8 @@ const RETARGET = 'PATCH /repos/rozed-dev/e2e/pulls/';
  * read: GitHub's comparison of #C's head with #B's, since #C's diff starts at #B's head, and until
  * the local copy is ready it's that comparison; and #B's overview's commit, its tree and its files,
  * which the stack's tree reads for the stack overview it names. A comparison of two commits doesn't
- * change, and nor does what a commit holds.
+ * change, and nor does what a commit holds. Its merge facts have #C where it was before Lo moved it,
+ * so Lo lists the open pull requests again, to see where it sits, and hears that they're the same.
  */
 function convertAnswers(): Interaction[] {
   const recorded = cassette('app_stack_convert').interactions.map(({ interaction }) => interaction);
@@ -48,7 +49,14 @@ function convertAnswers(): Interaction[] {
         /\/commits\/[0-9a-f]{40}$/.test(path)
       );
     });
-  return [...recorded, ...later];
+  const listed = recorded.findLast(({ request }) => request.url.includes('/pulls?state=open'));
+  const { etag, ...headers } = listed?.response.headers ?? {};
+  if (!listed || etag === undefined) throw new Error('app_stack_convert lists no pull requests');
+  const unchanged: Interaction = {
+    request: { ...listed.request, if_none_match: etag },
+    response: { status: 304, headers: { ...headers, etag } },
+  };
+  return [...recorded, unchanged, ...later];
 }
 
 /**
