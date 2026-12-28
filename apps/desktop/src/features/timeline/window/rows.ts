@@ -1044,7 +1044,7 @@ function saysSame(was: Row, row: Row): boolean {
   const had = new Map<string, unknown>(Object.entries(was));
   const fields: [string, unknown][] = Object.entries(row);
   return (
-    had.size === fields.length && fields.every(([name, value]) => shallow(had.get(name), value))
+    had.size === fields.length && fields.every(([field, value]) => shallow(had.get(field), value))
   );
 }
 

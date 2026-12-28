@@ -715,10 +715,8 @@ test('`⏎` on the line that stands for the rest of a review’s threads shows t
 
 test('comments GitHub left out are read again from their line by `⏎`, which says so meanwhile', async () => {
   threads = { ...held('ready', [thread('T1', 41)]), missing: 2 };
-  let answer = (): void => {};
-  rereading = new Promise((resolve) => {
-    answer = resolve;
-  });
+  const answer = Promise.withResolvers<void>();
+  rereading = answer.promise;
   const host = await drawTimeline();
   act(() => takeTimeline(readWith([review(3)])));
   await settle();
@@ -732,7 +730,7 @@ test('comments GitHub left out are read again from their line by `⏎`, which sa
   expect(bridge.calls).toContainEqual(['comments.reread', { id: VIEW }]);
   expect(line.textContent).toBe('Can’t show 2 more commentsTrying…');
   expect(enter.enabled?.(target)).toBe('Reading comments…');
-  answer();
+  answer.resolve();
   await settle();
   expect(line.textContent).toBe('Can’t show 2 more commentsTry again');
 });
