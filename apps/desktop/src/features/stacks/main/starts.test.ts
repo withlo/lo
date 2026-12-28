@@ -256,11 +256,14 @@ describe('where a layer’s diff drawn from what Lo saved starts', () => {
 
   it('waits for what came of the layer below, once the list no longer has it', async () => {
     const { list, rules } = await recorded('app_stack', E2E);
-    const listed = pastTheMerged(list);
+    const landed = list.merged.find(({ number }) => number === 86);
+    const below = landed?.headRefName;
+    // GitHub moved #87 onto the branch #86 was squash-merged into, as it does once #86's is deleted.
+    const base = landed?.baseRefName ?? '';
+    const listed = changePull(pastTheMerged(list), 87, (pr) => ({ ...pr, baseRefName: base }));
     // #86 merged long enough ago that it isn't one of the last few merged, which the list has.
     const later = { ...listed, merged: listed.merged.filter(({ number }) => number !== 86) };
-    const below = listed.merged.find(({ number }) => number === 86)?.headRefName;
-    const start = again('stack/m');
+    const start = again(base);
     // Saved at its own start, or on the branch below, drawn or not: it doesn't grow by #86's changes.
     for (const compareFrom of [M, undefined]) {
       for (const drawn of [false, true]) {

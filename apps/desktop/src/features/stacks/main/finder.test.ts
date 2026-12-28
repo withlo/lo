@@ -753,12 +753,14 @@ describe('where the layer on screen starts', () => {
     const merged = list.merged.filter(({ number }) => number === 86);
     const branch = merged[0]?.headRefName ?? '';
     const from = merged[0]?.headRefOid ?? '';
-    // stack/m has moved on since #86 merged into it, and #87 still holds #86's commits.
+    const base = merged[0]?.baseRefName ?? '';
+    // GitHub moved #87 onto the branch #86 merged into, and it still holds #86's commits.
     const later = changePull(
       { ...list, merged: list.merged.filter(({ number }) => number !== 86) },
       87,
       (pr) => ({
         ...pr,
+        baseRefName: base,
         baseRef: pr.baseRef && {
           ...pr.baseRef,
           target: { __typename: 'Commit', oid: 'f'.repeat(40) },
@@ -775,7 +777,7 @@ describe('where the layer on screen starts', () => {
       drawn: true,
       compareFrom: from,
       below: branch,
-      start: { kind: 'again', base: 'stack/m', at: 0 },
+      start: { kind: 'again', base, at: 0 },
     });
     finder.follow([layer]);
     await settle();
