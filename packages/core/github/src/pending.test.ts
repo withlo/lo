@@ -173,15 +173,31 @@ function page(ids: string[], endCursor: string | null): Json {
   };
 }
 
+/** The page of `nodes`, the last of the four comments a review holds, with an error about `path`. */
+function short(nodes: Json, path: Json[]): Json {
+  return {
+    data: {
+      node: {
+        __typename: 'PullRequestReview',
+        comments: { totalCount: 4, pageInfo: { hasNextPage: false, endCursor: null }, nodes },
+      },
+    },
+    errors: [{ path, message: 'Something went wrong' }],
+  };
+}
+
 test('the comments a review holds are read a page at a time, all of them', async () => {
   const client = paging([
     { after: null, body: page(['PRRC_1', 'PRRC_2'], 'two') },
     { after: 'two', body: page(['PRRC_3'], null) },
   ]);
-  expect(await pendingComments(client, 'PRR_1', 2)).toEqual(['PRRC_1', 'PRRC_2', 'PRRC_3']);
+  expect(await pendingComments(client, 'PRR_1', 2)).toEqual({
+    ids: ['PRRC_1', 'PRRC_2', 'PRRC_3'],
+    missing: 0,
+  });
 });
 
-test('a review github no longer has holds no comments, and one it leaves a comment out of is not read', async () => {
+test('a review github no longer has holds no comments', async () => {
   const gone = {
     data: { node: null },
     errors: [
@@ -192,20 +208,24 @@ test('a review github no longer has holds no comments, and one it leaves a comme
       },
     ],
   };
-  expect(await pendingComments(paging([{ after: null, body: gone }]), 'PRR_1', 2)).toEqual([]);
-  // Submitting the review would publish that one too.
-  const short = {
-    data: {
-      node: {
-        __typename: 'PullRequestReview',
-        comments: {
-          totalCount: 2,
-          pageInfo: { hasNextPage: false, endCursor: null },
-          nodes: [{ id: 'PRRC_1' }, null],
-        },
-      },
-    },
-  };
-  const error = await failure(pendingComments(paging([{ after: null, body: short }]), 'PRR_1', 2));
-  expect(error.detail.kind).toBe('decode');
+  expect(await pendingComments(paging([{ after: null, body: gone }]), 'PRR_1', 2)).toEqual({
+    ids: [],
+    missing: 0,
+  });
+});
+
+test('the comments github leaves out of a review are counted, one or a whole page, and any other error fails the read', async () => {
+  const comments = ['node', 'comments'];
+  const first = { after: null, body: page(['PRRC_1', 'PRRC_2'], 'two') };
+  const read = (body: Json) => pendingComments(paging([first, { after: 'two', body }]), 'PRR_1', 2);
+  expect(await read(short([null, { id: 'PRRC_4' }], [...comments, 'nodes', 0]))).toEqual({
+    ids: ['PRRC_1', 'PRRC_2', 'PRRC_4'],
+    missing: 1,
+  });
+  expect(await read(short(null, [...comments, 'nodes']))).toEqual({
+    ids: ['PRRC_1', 'PRRC_2'],
+    missing: 2,
+  });
+  const error = await failure(read(short(null, comments)));
+  expect(error.detail.kind).toBe('graphql');
 });

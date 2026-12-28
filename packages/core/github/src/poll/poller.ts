@@ -112,6 +112,7 @@ import {
   editCommentOn,
   resolveThreadOn,
   sendReview,
+  type SendHooks,
 } from './review-writes.ts';
 import {
   MERGE_FACTS,
@@ -2349,13 +2350,16 @@ export class Poller {
     }, signal);
   }
 
-  /** Sends `write`, which `@lo/review`'s pending review planned for `pull`, reading back what the check can't see ({@link sendReview}). */
+  /**
+   * Sends `write`, which `@lo/review`'s pending review planned for `pull`, reading back what the
+   * check can't see ({@link sendReview}), and telling `hooks` as it goes and as GitHub has made it.
+   */
   sendReview(
     pull: PullRef,
     write: ReviewWrite,
-    going?: () => void,
+    hooks?: SendHooks,
   ): Promise<Sent | ReviewWriteRefusal> {
-    return sendReview(this, pull, write, going);
+    return sendReview(this, pull, write, hooks);
   }
 
   /** Resolves or unresolves a review thread on `pull` ({@link resolveThreadOn}). */

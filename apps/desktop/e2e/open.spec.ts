@@ -1,7 +1,7 @@
-// Opening pull requests in the app, on the replay server: the open box (`⌘L`) with what it opens
-// and as whom, a public pull request read only without signing in, links from other apps (`lo://`,
-// a second launch's arguments, the arguments Lo starts with), the Recent list and its keys, and
-// the `lo` command, installed and run.
+// Opening pull requests in the app, on the replay server: the open box (`⌘L`) with what it lists,
+// what it opens and as whom, a public pull request read only without signing in, links from other
+// apps (`lo://`, a second launch's arguments, the arguments Lo starts with), the Recent list and its
+// keys, a closed tab opened again, and the `lo` command, installed and run.
 
 import { execFile } from 'node:child_process';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -91,7 +91,7 @@ async function type(page: Page, text: string): Promise<void> {
   await input(page).fill(text);
 }
 
-test('says what a link it doesn’t open is, and sends a web link to the browser; and ⌘L opens a pull request link as the account that can see it', async ({
+test('says what a link it doesn’t open is, and sends a web link to the browser; and ⌘L opens a pull request by its link or its number, as the account that can see it', async ({
   page,
 }) => {
   await accountIn(page);
@@ -104,43 +104,53 @@ test('says what a link it doesn’t open is, and sends a web link to the browser
     await expect(box(page)).toBeHidden();
     await expect.poll(browsed).toEqual(['https://github.com/rozed-dev/e2e/issues/12']);
 
-    await type(page, 'rozed-dev/e2e#80');
+    await type(page, 'lo://github.com/rozed-dev/e2e/issues/12');
     await expect(box(page)).toContainText('Not a pull request link');
     await page.keyboard.press('Enter');
     await expect(box(page)).toBeVisible();
 
-    // With nothing under its field, the box is as tall as the field.
+    // With nothing typed and nothing opened lately, the box is as tall as its field.
     await input(page).fill('');
     const field = await input(page).evaluate((element) => element.clientHeight);
     await expect.poll(() => box(page).evaluate((element) => element.clientHeight)).toBe(field);
 
     await input(page).fill('https://github.com/rozed-dev/gone/pull/1');
+    // Its row stays, with why it can't be opened under it.
+    const listed = box(page).getByRole('option');
+    await expect(listed.first()).toContainText('gone #1');
     await expect(box(page)).toContainText('Can’t open rozed-dev/gone#1');
     await expect(box(page)).toContainText('It doesn’t exist, or none of your accounts can see it.');
-    await expect(box(page).getByRole('button', { name: 'Add account…' })).toBeVisible();
+    // What helps has rows of its own, and `⏎` on the pull request's does none of it.
+    await expect(listed).toHaveCount(3);
+    await expect(listed.nth(1)).toHaveText('Add account…');
+    await expect(listed.nth(2)).toHaveText('Open on GitHub');
+    await page.keyboard.press('Enter');
+    await expect(box(page)).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(box(page)).toBeHidden();
     expect(browsed()).toHaveLength(1);
   });
 
-  await test.step('⌘L opens a pull request link as the account that can see it', async () => {
+  await test.step('⌘L opens a pull request by its link or its number, as the account that can see it', async () => {
     await type(page, `${E2E}/files#diff-1`);
     const row = box(page).getByRole('option');
     await expect(row).toContainText('e2e #80');
     await expect(row).toContainText(TITLE);
-    await expect(row).toContainText('rozed-bot');
-    // `⏎` names the pull request it opens, beside the state's pill.
+    // `⏎` names the pull request it opens.
     await expect(box(page)).toContainText('Open #80');
     await page.keyboard.press('Enter');
 
     await expect(box(page)).toBeHidden();
     await expect(heading(page)).toHaveText(TITLE);
     await expect(header(page).getByRole('button', { name: 'as rozed-bot' })).toBeVisible();
-    // `⌘O` opens it too on macOS, and the link to an open pull request shows its tab.
-    await page.keyboard.press(mac ? 'Meta+O' : 'Control+L');
-    await input(page).fill(E2E);
-    await expect(box(page).getByRole('option')).toContainText('rozed-bot');
+    // `⌘T` opens it too on macOS. A number is a pull request of the repository on screen, and one
+    // that's open already shows its tab.
+    await page.keyboard.press(mac ? 'Meta+T' : 'Control+L');
+    await input(page).fill('80');
+    await expect(row.first()).toContainText('e2e #80');
+    await expect(row.first()).toContainText(TITLE);
     await page.keyboard.press('Enter');
+    await expect(box(page)).toBeHidden();
     await expect(page.getByRole('tablist', { name: 'Tabs' }).getByRole('tab')).toHaveCount(1);
   });
 });
@@ -252,7 +262,7 @@ test('lists the pull requests opened lately, filters them and opens one by its k
   await accountIn(page);
   await expect(page.getByText('No pull requests yet')).toBeVisible();
   await type(page, E2E);
-  await expect(box(page).getByRole('option')).toContainText('rozed-bot');
+  await expect(box(page).getByRole('option')).toContainText(TITLE);
   await page.keyboard.press('Enter');
   await expect(heading(page)).toHaveText(TITLE);
   // Its poller has read it, which keeps it among the recent ones, with its title.
@@ -271,7 +281,7 @@ test('lists the pull requests opened lately, filters them and opens one by its k
   await expect(list.getByRole('option')).toHaveCount(1);
   await expect(list.getByRole('option')).toContainText('rozed-dev/e2e #80');
   await expect(list.getByRole('option')).toContainText(TITLE);
-  await expect(list.getByRole('option')).toContainText('rozed-bot');
+  await expect(list.getByRole('option').getByRole('img', { name: 'Open' })).toBeVisible();
   await expect(list).toBeFocused();
 
   await page.keyboard.press('/');
@@ -307,9 +317,27 @@ test('lists the pull requests opened lately, filters them and opens one by its k
   await page.keyboard.press('Enter');
   await expect(heading(page)).toHaveText(TITLE);
   await expect(header(page).getByRole('button', { name: 'as rozed-bot' })).toBeVisible();
+
+  // Closed, `⌘⇧T` opens it again.
+  await page.keyboard.press(cmd('W'));
+  await expect(list).toBeVisible();
+  await page.keyboard.press(cmd('Shift+T'));
+  await expect(heading(page)).toHaveText(TITLE);
+
+  // The open box finds it by the words of its title, though GitHub can't be asked for others, which
+  // the box says under it.
+  await page.keyboard.press(cmd('W'));
+  await expect(list).toBeVisible();
+  await type(page, 'tests END-to-end');
+  await expect(box(page)).toContainText('Couldn’t search GitHub');
+  const found = box(page).getByRole('option');
+  await expect(found.first()).toContainText('e2e #80');
+  await expect(found.last()).toHaveText('Search GitHub for “tests END-to-end”');
+  await page.keyboard.press('Enter');
+  await expect(heading(page)).toHaveText(TITLE);
 });
 
-test('fills the box from the clipboard, and never takes anything else on it', async ({
+test('the box lists the pull request the clipboard links to, and never takes anything else on it', async ({
   app,
   page,
 }) => {
@@ -319,7 +347,13 @@ test('fills the box from the clipboard, and never takes anything else on it', as
   await app.evaluate(({ clipboard }) => clipboard.writeText('a secret, not a link'));
   await page.keyboard.press(cmd('L'));
   await expect(box(page)).toBeVisible();
+  // The box asks main for a pull request's link, and main says there's none.
+  expect(await page.evaluate(() => window.lo.invoke('open.clipboard'))).toEqual({
+    ok: true,
+    value: null,
+  });
   await expect(input(page)).toHaveValue('');
+  await expect(box(page).getByRole('option')).toHaveCount(0);
   await page.keyboard.press('Escape');
   // Once the box has closed: keys under it are its own until then.
   await expect(box(page)).toBeHidden();
@@ -329,9 +363,10 @@ test('fills the box from the clipboard, and never takes anything else on it', as
     E2E,
   );
   await page.keyboard.press(cmd('L'));
-  await expect(input(page)).toHaveValue(E2E);
-  await expect(box(page)).toContainText('From clipboard');
-  await expect(box(page).getByRole('option')).toContainText('rozed-bot');
+  const row = box(page).getByRole('option');
+  // Its name alone: GitHub isn't asked about it before it opens.
+  await expect(row).toHaveText('e2e #80From clipboard');
+  await expect(input(page)).toHaveValue('');
   await page.keyboard.press('Escape');
 
   // `⌘V` in Recent opens it.
