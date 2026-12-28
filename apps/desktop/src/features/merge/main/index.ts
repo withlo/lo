@@ -15,7 +15,7 @@
 // until the pull request merges, in `merge_typed` (`./typed.ts`).
 
 import { MergeJobs, PullRef, squashText, type Poller } from '@lo/github';
-import { app, BrowserWindow } from 'electron';
+import { app } from 'electron';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { openPage } from '../../../main/browser.ts';
@@ -132,7 +132,7 @@ export default defineFeature(contract, {
     cancel({ key }) {
       shipping?.cancel(key);
     },
-    sent: () => merging?.list() ?? [],
+    sent: (_input, _context, { page }) => merging?.list(page) ?? [],
     askAgain: ({ key }) => merges().askAgain(key),
     moveLayers: ({ key, as }) => merges().moveLayers(key, as),
     dismiss({ key }) {
@@ -142,7 +142,7 @@ export default defineFeature(contract, {
       watch?.dismiss(key);
     },
     ship: ({ id, afresh }) => ships().plan(id, afresh === true),
-    shipConfirm: ({ key }) => ships().confirm(key),
+    shipConfirm: ({ key }, _context, { page }) => ships().confirm(key, page),
   },
   start({ use, publish, database }) {
     const service = use(tabs);
@@ -220,7 +220,6 @@ export default defineFeature(contract, {
         commits.heardJob(job);
         publish('jobs', job);
       },
-      listening: () => BrowserWindow.getAllWindows().length > 0,
       log,
     });
     merging = made;
@@ -249,7 +248,7 @@ export default defineFeature(contract, {
       begin: (login, repo) => use(github).sends.begin(login, repo),
       merging: made,
       summary: (id) => reviewing.summary(id),
-      approve: (id, head, shown, lost) => reviewing.approve(id, head, shown, lost),
+      approve: (id, head, shown, page, lost) => reviewing.approve(id, head, shown, page, lost),
       keep: (shipped) => watching.keep(shipped),
       publish: (ship) => publish('ships', ship),
       log,

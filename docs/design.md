@@ -1763,7 +1763,8 @@ outlive the window.
 
 - **It crashes.** It's back by itself, with the same tabs, view and line, and every draft in its
   box. A line says so: "Lo’s window crashed and reloaded". What you sent before it went, such as a
-  comment or a merge, goes to GitHub all the same, once.
+  comment or a merge, goes to GitHub all the same, once. A review or merge that then doesn't go is
+  said once in the window that's back.
 - **It hangs.** Lo asks whether to reload it, in the system's own dialog, and takes the question
   back if it answers. It never reloads it by itself, since it may only be slow.
 - **It stops again on the same PR within a minute.** That PR comes back without its posts' pictures

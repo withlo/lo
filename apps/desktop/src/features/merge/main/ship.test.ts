@@ -22,6 +22,8 @@ import {
 } from '@lo/github';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { Page } from '../../../main/pages.ts';
+import { TestWindow } from '../../../main/test/window.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { ShownComments } from '../../review/contract.ts';
 import type { Approved, SummaryKept } from '../../review/service.ts';
@@ -192,6 +194,8 @@ function setup(options: Setup = {}) {
   let converting: number[] = [];
   const turns = new MergeTurns();
   const approvals: [string, string, ShownComments][] = [];
+  /** The page each approval was asked for in. */
+  const pages: (Page | undefined)[] = [];
   const sent: MergePlan[] = [];
   const kept: Shipped[] = [];
   const heardKept: AutoAnswer[] = [];
@@ -218,7 +222,6 @@ function setup(options: Setup = {}) {
     jobs,
     pressed: new PressedStore(database()),
     publish: () => undefined,
-    listening: () => true,
     log: () => undefined,
     now: () => Date.now(),
     readWait: 50,
@@ -256,8 +259,9 @@ function setup(options: Setup = {}) {
       },
     },
     summary: () => options.summary ?? 'none',
-    approve(id, head, shown, heard) {
+    approve(id, head, shown, page, heard) {
       approvals.push([id, head, shown]);
+      pages.push(page);
       return options.approve?.(id, head, heard) ?? Promise.resolve({ kind: 'approved' });
     },
     keep(shipped) {
@@ -295,6 +299,7 @@ function setup(options: Setup = {}) {
     shipping,
     turns,
     approvals,
+    pages,
     sent,
     kept,
     heardKept,
@@ -567,16 +572,19 @@ describe('the press', () => {
 
 describe('running', () => {
   it('approves the revision on screen, then merges it as confirmed once GitHub shows the approval', async () => {
-    const { shipping, plan, settled, approvals, sent, published, kept } = setup({
+    const { shipping, plan, settled, approvals, pages, sent, published, kept } = setup({
       reads: [waiting(), waiting(), approved()],
     });
     const { key } = await plan();
-    await shipping.confirm(key);
+    const page = new TestWindow().page();
+    await shipping.confirm(key, page);
     await expect(settled()).resolves.toMatchObject({
       approved: true,
       phase: { kind: 'sending', step: { kind: 'merge', method: 'SQUASH' } },
     });
     expect(approvals).toEqual([[ID, HEAD, { count: 0, ids: [] }]]);
+    // The page that confirmed it says why, where the approval doesn't go.
+    expect(pages).toEqual([page]);
     expect(sent).toEqual([
       expect.objectContaining({ kind: 'merge', method: 'SQUASH', head: HEAD, number: 138 }),
     ]);

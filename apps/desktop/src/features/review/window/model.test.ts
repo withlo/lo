@@ -178,6 +178,7 @@ test('what went wrong shows until the next review goes, and the button still sub
     'You have a draft summary you haven’t seen.',
   );
   expect(failed({ kind: 'late' }).problem?.reason).toBe('It took too long to send.');
+  expect(failed({ kind: 'moved' }).problem?.reason).toBe('The revision has changed.');
   // Its answer lost, and found not to have gone.
   expect(failed({ kind: 'unanswered' }).problem?.reason).toBe('GitHub didn’t respond.');
   expect(failed(undefined).problem?.reason).toBe('GitHub didn’t respond.');

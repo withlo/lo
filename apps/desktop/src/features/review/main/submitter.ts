@@ -15,9 +15,9 @@
 // knows it wasn't submitted, nothing more is sent. Nothing is ever sent again by itself.
 // As Lo quits, what was pressed still goes, for as long as the comments feature waits for the writes
 // under way. Each review pressed is kept until it settles (`./pressed.ts`), and one that didn't go
-// until a window has been told: the one that pressed it hears from its answer, and once that has
-// closed, the next one asks as it opens (`Submitter.unsaid`), in a later run of Lo too. Nothing here
-// calls Electron.
+// until a page has been told: the one that pressed it hears from its answer, and once that has gone
+// with its window, or crashed, the next one asks as it loads (`Submitter.unsaid`), in a later run of
+// Lo too. Nothing here calls Electron.
 
 import {
   GithubError,
@@ -43,6 +43,7 @@ import {
 } from '@lo/review';
 
 import { IpcError } from '../../../ipc/contract.ts';
+import type { Page } from '../../../main/pages.ts';
 import type { DraftsService, ReviewsService, WriteTurn } from '../../comments/service.ts';
 import type { PullTabInfo, Written } from '../../tab/service.ts';
 import {
@@ -50,6 +51,7 @@ import {
   holdsNow,
   IN_A_LAYER,
   LATE,
+  MOVED,
   QUIT,
   SIGN_IN,
   SUMMARY_UNSEEN,
@@ -109,8 +111,6 @@ export interface SubmitterOptions {
   /** `login`'s latest reviews on `pull`, read afresh from GitHub. */
   readonly readReviews: (login: string, pull: PullRef) => Promise<ReviewsRead>;
   readonly publish: (submission: Submission) => void;
-  /** Whether `window` is still open, as Electron numbers windows, or, for nothing, any window. */
-  readonly listening: (window: number | undefined) => boolean;
   /** A review didn't go, and nobody was told: the windows ask which ({@link Submitter.unsaid}). */
   readonly refused: () => void;
   /** The view on screen. */
@@ -175,8 +175,8 @@ interface Target {
 
 /** How a review was pressed in the dialog, beside what it says. */
 export interface Press {
-  /** The window it was pressed in, which says what comes of it, as Electron numbers windows. */
-  readonly window: number | undefined;
+  /** The page it was pressed in, which says what comes of it. */
+  readonly page: Page | undefined;
   /** When, by this computer's clock. */
   readonly at: number;
   /** The comments of your pending review the dialog showed. */
@@ -258,6 +258,8 @@ export function approvalRefusal(refusal: SubmitRefusal): string {
       return `${QUIT}.`;
     case 'late':
       return `${LATE}.`;
+    case 'moved':
+      return `${MOVED}.`;
     case 'unanswered':
       return NO_ANSWER;
     case 'github':
@@ -344,10 +346,10 @@ export class Submitter {
   /** What each review pressed is, by account and pull request, while submitting it stands. */
   readonly #pressed = new Map<string, PressedReview>();
   /**
-   * The window each was pressed in, or nothing where any window says what comes of it, by account and
-   * pull request: none for one pressed before Lo started.
+   * The page each was pressed in, which says what comes of it, by account and pull request: none
+   * for one pressed before Lo started.
    */
-  readonly #askers = new Map<string, number | undefined>();
+  readonly #askers = new Map<string, Page | undefined>();
   /**
    * What was kept as each view first wrote a summary since it last asked for one, by the view: a press
    * before it heard the answer never replaces that, but what it wrote itself it does.
@@ -541,14 +543,14 @@ export class Submitter {
       const both = has ? unseen : `${unseen}\n\n${body}`;
       this.#options.drafts.saveSummary(login, pull, both);
       const refusal: SubmitRefusal = { kind: 'summaryUnseen' };
-      if (!this.#options.listening(press.window)) {
-        this.#press(target, { event, on: at, pending: undefined }, press.window);
+      if (press.page?.listening() !== true) {
+        this.#press(target, { event, on: at, pending: undefined }, press.page);
         this.#refused(target, refusal);
       }
       return { kind: 'refused', refusal };
     }
     this.#options.drafts.saveSummary(login, pull, body);
-    this.#press(target, { event, on: at, pending: undefined }, press.window);
+    this.#press(target, { event, on: at, pending: undefined }, press.page);
     this.#settled(target, 'sending', null);
     // Its tab may close before its turn comes, and the poller lets go of the pull request then.
     const identity = this.#pullOf(target);
@@ -570,7 +572,7 @@ export class Submitter {
         // From here it may be on GitHub, until GitHub says otherwise: a restart keeps that.
         const sentAt = this.#now();
         this.#options.drafts.markSummarySent(login, pull, body, sentAt);
-        this.#press(target, { event, on: at, pending: review.pending?.id }, press.window);
+        this.#press(target, { event, on: at, pending: review.pending?.id }, press.page);
         let sent;
         try {
           sent = await turn.send(planned, () => this.#goesInTime(press.at));
@@ -628,13 +630,15 @@ export class Submitter {
    * while `head` is the revision on screen and GitHub's head as Lo last read it, with no pending
    * comment that was neither `shown` nor written here since, and never while a review is being
    * submitted, or one whose answer was lost isn't settled. A summary holding a file that may still
-   * be on its way in isn't sent from here. When GitHub's answer is lost, `lost` hears so at once,
-   * and it resolves once a read of your reviews says how it went, as submitting does.
+   * be on its way in isn't sent from here. `page`, which asked for it, says what comes of it, as it
+   * does of a review pressed in it. When GitHub's answer is lost, `lost` hears so at once, and it
+   * resolves once a read of your reviews says how it went, as submitting does.
    */
   async approve(
     id: string,
     head: string,
     shown: ShownComments,
+    page: Page | undefined,
     lost?: () => void,
   ): Promise<Approved> {
     const info = this.#options.view(id);
@@ -654,28 +658,27 @@ export class Submitter {
       return notApproved('A file in your summary is still uploading.');
     }
     const asked = head.toLowerCase();
-    this.#press(target, { event: 'APPROVE', on: asked, pending: undefined });
+    this.#press(target, { event: 'APPROVE', on: asked, pending: undefined }, page);
     this.#settled(target, 'sending', null);
     let settling: Promise<Approved> | undefined;
     try {
       const sent = await this.#options.reviews.inTurn(id, async (turn): Promise<Approved> => {
         const poller = await this.#options.poller(login);
         const details = poller.pullRequest(pull)?.details;
-        const not = (approved: Approved, refusal?: SubmitRefusal): Approved => {
+        const not = (approved: Approved, refusal: SubmitRefusal): Approved => {
           this.#refused(target, refusal);
           return approved;
         };
         const refuse = (refusal: SubmitRefusal) =>
           not(notApproved(approvalRefusal(refusal)), refusal);
-        if (!details) return not(notApproved(READING));
+        if (!details) return not(notApproved(READING), { kind: 'pendingUnknown' });
         if (sameLogin(details.author?.login, login)) {
           return refuse({ kind: 'ownPullRequest' });
         }
         const latest = details.headRefOid.toLowerCase();
-        if (latest !== asked) return not({ kind: 'moved', head: latest });
-        if ((this.#options.onScreen(id) ?? '').toLowerCase() !== asked) {
-          return not(notApproved('The revision has changed.'));
-        }
+        if (latest !== asked) return not({ kind: 'moved', head: latest }, { kind: 'moved' });
+        const shows = (this.#options.onScreen(id) ?? '').toLowerCase();
+        if (shows !== asked) return refuse({ kind: 'moved' });
         const review = yourReview(details.id, turn.review ?? { kind: 'unknown', why: 'not read' });
         const planned = review.submit('APPROVE', body, false, asked, details.headRefOid);
         if ('refusal' in planned) return refuse(planRefusal(planned));
@@ -684,7 +687,7 @@ export class Submitter {
         // From here it may be on GitHub, until GitHub says otherwise: a restart keeps that.
         const sentAt = this.#now();
         this.#options.drafts.markSummarySent(login, pull, body, sentAt);
-        this.#press(target, { event: 'APPROVE', on: asked, pending: review.pending?.id });
+        this.#press(target, { event: 'APPROVE', on: asked, pending: review.pending?.id }, page);
         let answer;
         try {
           answer = await turn.send(planned);
@@ -826,23 +829,17 @@ export class Submitter {
   }
 
   /**
-   * The review pressed on `target` didn't go, for `refusal`, if whoever asked for it hasn't said why
-   * themselves, which the window that pressed it hears from its answer. Once that has closed, another
-   * says it, or, as Lo quits, a Lo started again.
+   * The review pressed on `target` didn't go, for `refusal`, which the page that pressed it hears
+   * from its answer. Once that has gone, another says it, or, as Lo quits, a Lo started again.
    */
-  #refused(target: Target, refusal: SubmitRefusal | undefined): void {
-    const why = this.#stopped ? (refusal ?? QUITTING) : refusal;
-    if (why === undefined || (!this.#stopped && this.#hears(target))) {
-      this.#settled(target, null, null);
-      return;
-    }
-    this.#keep(target, why);
+  #refused(target: Target, refusal: SubmitRefusal): void {
+    if (this.#stopped || !this.#hears(target)) this.#keep(target, refusal);
+    else this.#settled(target, null, null);
   }
 
-  /** Whether who pressed the review on `target` is there to say what comes of it. */
+  /** Whether the page that pressed the review on `target` is there to say what comes of it. */
   #hears(target: Target): boolean {
-    const key = keyOf(target);
-    return this.#askers.has(key) && this.#options.listening(this.#askers.get(key));
+    return this.#askers.get(keyOf(target))?.listening() === true;
   }
 
   /** Keeps why the review pressed on `target` didn't go until a window has been told. */
@@ -855,13 +852,13 @@ export class Submitter {
   }
 
   /**
-   * Keeps `review`, as it was pressed on `target`, until it settles: in `window`, which says what comes
-   * of it, or, without one, any does.
+   * Keeps `review`, as it was pressed on `target`, until it settles: in `page`, which says what
+   * comes of it.
    */
-  #press(target: Target, review: PressedReview, window?: number): void {
+  #press(target: Target, review: PressedReview, page: Page | undefined): void {
     const key = keyOf(target);
     this.#pressed.set(key, review);
-    this.#askers.set(key, window);
+    this.#askers.set(key, page);
     this.#refusals.delete(key);
     this.#options.pressed.keep(target.login, target.pull, review);
   }

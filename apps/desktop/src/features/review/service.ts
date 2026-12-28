@@ -3,6 +3,7 @@
 // the pull request, comments included, and an answer that's lost is settled by reading your
 // reviews, never by sending it again.
 
+import type { Page } from '../../main/pages.ts';
 import { defineService } from '../../main/services.ts';
 import type { ShownComments } from './contract.ts';
 
@@ -40,9 +41,16 @@ export interface Submissions {
    * and only while `head` is both the revision on screen and GitHub's head, and your pending review
    * holds only comments the reader was `shown`, or wrote here since. Resolves once Lo knows how it
    * went: when GitHub's answer is lost, once a read of your reviews says, or that Lo can't tell.
-   * `lost`, if given, hears at once when it's lost, before that read.
+   * `page`, which asked for it, says what comes of it; once that has gone, why it didn't go is kept
+   * until another has said so. `lost`, if given, hears at once when it's lost, before that read.
    */
-  approve(id: string, head: string, shown: ShownComments, lost?: () => void): Promise<Approved>;
+  approve(
+    id: string,
+    head: string,
+    shown: ShownComments,
+    page: Page | undefined,
+    lost?: () => void,
+  ): Promise<Approved>;
 }
 
 export const submissions = defineService<Submissions>('review.submissions');

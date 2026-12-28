@@ -15,6 +15,7 @@ import {
   holdsNow,
   IN_A_LAYER,
   LATE,
+  MOVED,
   QUIT,
   SIGN_IN,
   SUMMARY_UNSEEN,
@@ -336,6 +337,8 @@ export function reasonOf(
       return QUIT;
     case 'late':
       return LATE;
+    case 'moved':
+      return MOVED;
     case 'unanswered':
     case 'pendingUnknown':
     case 'busy':

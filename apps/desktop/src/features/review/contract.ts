@@ -4,8 +4,8 @@
 // closes. When GitHub's answer is lost, main reads your reviews to find out whether it was
 // submitted, and looks again when the reader asks (`check`), and says how that stands on
 // `submitted`, as it says of every review submitted. Nothing is ever sent again until Lo knows it
-// wasn't submitted. One that didn't go once the window that pressed it had closed is kept until a
-// window says it (`unsaid`).
+// wasn't submitted. One that didn't go once the window that pressed it had closed, or its page had
+// crashed, is kept until a window says it (`unsaid`).
 
 import { z } from 'zod';
 
@@ -44,6 +44,7 @@ export type Submitting = z.output<typeof submitting>;
  * - `signIn`: the view acts as nobody; `run`: it shows a run of a stack's layers;
  * - `quit`: Lo quit before it could be sent, as one started again says;
  * - `late`: it hadn't left within 30 seconds of its press, so it never went;
+ * - `moved`: an approval's revision was no longer the latest, or the one on screen, by its turn;
  * - `unanswered`: GitHub's answer was lost, and a look for it since, once the window that pressed it
  *   had closed, didn't find it;
  * - `github`: anything else GitHub refused, or that went wrong, as GitHub or the error said it,
@@ -72,6 +73,7 @@ export const submitRefusal = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('run') }),
   z.strictObject({ kind: z.literal('quit') }),
   z.strictObject({ kind: z.literal('late') }),
+  z.strictObject({ kind: z.literal('moved') }),
   z.strictObject({ kind: z.literal('unanswered') }),
   z.strictObject({ kind: z.literal('github'), message: z.string() }),
 ]);
@@ -126,6 +128,9 @@ export const QUIT = 'It wasn’t sent before Lo quit';
 /** Why a review pressed too long ago didn't go. */
 export const LATE = 'It took too long to send';
 
+/** Why an approval didn't go once another revision than the one it was pressed on was there. */
+export const MOVED = 'The revision has changed';
+
 /**
  * How long after GitHub took a verdict what it says of what the merge needs may still be from before
  * it, in milliseconds: from then on, what it says of your verdict is so.
@@ -176,6 +181,7 @@ export function refusedAtOnce(refusal: SubmitRefusal): boolean {
     case 'paused':
     case 'quit':
     case 'late':
+    case 'moved':
     case 'unanswered':
     case 'github':
       return false;
@@ -186,8 +192,8 @@ export function refusedAtOnce(refusal: SubmitRefusal): boolean {
 }
 
 /**
- * A review that didn't go, as `refusal` says, once the window that pressed it had closed, or Lo had
- * quit: whose it was (`as`), of which pull request, and what it was.
+ * A review that didn't go, as `refusal` says, once the page that pressed it had gone, or Lo had quit:
+ * whose it was (`as`), of which pull request, and what it was.
  */
 export interface UnsaidReview {
   pull: PullOpening;
@@ -293,7 +299,7 @@ export const contract = defineContract('review', {
   topics: {
     /** How submitting from a view stands, and each review submitted, as it changes. */
     submitted: submission,
-    /** A review didn't go, and the window that pressed it has closed: `unsaid` says which. */
+    /** A review didn't go, and the page that pressed it has gone: `unsaid` says which. */
     refused: z.strictObject({}),
   },
 });

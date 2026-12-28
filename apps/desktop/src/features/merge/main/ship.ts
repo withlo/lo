@@ -53,6 +53,7 @@ import {
   type Stop,
 } from '@lo/review';
 
+import type { Page } from '../../../main/pages.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { ShownComments } from '../../review/contract.ts';
 import type { Approved, SummaryKept } from '../../review/service.ts';
@@ -136,13 +137,14 @@ export interface ShippingOptions {
   readonly summary: (id: string) => SummaryKept;
   /**
    * Approves `head` in view `id`, through the review feature, with the pending comments the
-   * confirmation has `shown`; `lost` hears at once when GitHub's answer is lost, before a read of
-   * your reviews settles it.
+   * confirmation has `shown`; `page`, where it was confirmed, says what comes of it, and `lost`
+   * hears at once when GitHub's answer is lost, before a read of your reviews settles it.
    */
   readonly approve: (
     id: string,
     head: string,
     shown: ShownComments,
+    page: Page | undefined,
     lost: () => void,
   ) => Promise<Approved>;
   /**
@@ -229,6 +231,8 @@ interface Run {
   phase: ShipPhase | undefined;
   /** Whether GitHub refused auto-merge since the pull request can merge as it is, once. */
   again: boolean;
+  /** Where it was confirmed. */
+  page: Page | undefined;
 }
 
 function describe(error: unknown): string {
@@ -558,7 +562,7 @@ export class Shipping {
    * again: else asks again with a new plan, when something it named changed, or refuses, sending
    * nothing. Once it starts, `ships` says how it goes.
    */
-  async confirm(key: string): Promise<ShipConfirmed> {
+  async confirm(key: string, page?: Page): Promise<ShipConfirmed> {
     const kept = this.#kept.get(key);
     if (!kept) {
       // Confirmed already, the primary is busy; a plan Lo no longer has has no known cause.
@@ -589,6 +593,7 @@ export class Shipping {
         run.over?.();
         return refused(this.#stopped ? own('stopped', '') : own('cancelled', ''));
       }
+      run.page = page;
       this.#runs.add(run);
       void this.#run(run);
       return { kind: 'started' };
@@ -817,6 +822,7 @@ export class Shipping {
         unsure: undefined,
         phase: undefined,
         again: false,
+        page: undefined,
       },
     };
   }
@@ -949,7 +955,7 @@ export class Shipping {
         if (this.#stopped) unsettled('late');
         else if (!this.#options.view(id)) unsettled('closed');
       };
-      this.#options.approve(id, head, shown, lost).then(
+      this.#options.approve(id, head, shown, run.page, lost).then(
         (answer) => {
           done();
           resolve(answer);

@@ -97,6 +97,7 @@ import {
 } from '@lo/review';
 
 import { githubCause } from '../../../ipc/cause.ts';
+import type { Page } from '../../../main/pages.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { Converting, Forest } from '../../stacks/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
@@ -224,8 +225,6 @@ export interface MergingOptions {
   >;
   /** Sends a merge to the window, each time it changes. */
   readonly publish: (job: JobView) => void;
-  /** Whether a window is open, which hears what's published. */
-  readonly listening: () => boolean;
   readonly log: (line: string) => void;
   /** The time, in milliseconds since the Unix epoch. */
   readonly now?: () => number;
@@ -811,8 +810,8 @@ export class Merging {
   readonly #stopTurns: () => void;
   /** Gives up, as Lo quits, what waits its turn to go. */
   readonly #leaving = new AbortController();
-  /** Whether the window asked for the merges Lo sent, as it does as it loads: it hears the rest. */
-  #heardBy = false;
+  /** The pages that asked for the merges Lo sent, as each does as it loads: they hear the rest. */
+  readonly #heardBy = new Set<Page>();
   /** Ends the wait for what's under way as Lo quits, once there is one. */
   #waited: (() => void) | undefined;
   #stopped = false;
@@ -1284,9 +1283,10 @@ export class Merging {
     this.#byKey(key)?.end?.({ kind: 'notSent', why: '' });
   }
 
-  /** Whether a window hears what's published: one has asked for the merges Lo sent, and is open. */
+  /** Whether a page hears what's published: one that asked for the merges Lo sent, and is there. */
   #told(): boolean {
-    return this.#heardBy && this.#options.listening();
+    for (const page of this.#heardBy) if (!page.listening()) this.#heardBy.delete(page);
+    return this.#heardBy.size > 0;
   }
 
   /** Keeps for a Lo started again what `write` does: the merge itself goes on without it. */
@@ -1434,9 +1434,9 @@ export class Merging {
     return isAuto(plan.kind) ? this.#sendAuto(kept, poller, heard) : this.#send(kept, poller);
   }
 
-  /** Every merge Lo sent that it still has, as the window shows them, and it hears the rest. */
-  list(): JobView[] {
-    this.#heardBy = true;
+  /** Every merge Lo sent that it still has, for `page` to show, which hears the rest. */
+  list(page?: Page): JobView[] {
+    if (page) this.#heardBy.add(page);
     return [...this.#sent.values()].flatMap((sent) => {
       if (sent.dismissed) return [];
       const view = this.#viewOf(sent);

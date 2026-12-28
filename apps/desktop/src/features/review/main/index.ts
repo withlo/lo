@@ -6,7 +6,6 @@
 // `review.submissions`, as approve and ship does before it merges.
 
 import { PullRef, YourReviewsDocument } from '@lo/github';
-import { BrowserWindow } from 'electron';
 
 import { defineFeature } from '../../../main/features.ts';
 import { provides } from '../../../main/services.ts';
@@ -35,9 +34,9 @@ export default defineFeature(contract, {
   provide: () => [
     provides(submissions, {
       summary: (id) => submitter?.summaryOf(id) ?? 'none',
-      approve: (id, head, shown, lost) =>
+      approve: (id, head, shown, page, lost) =>
         submitter
-          ? submitter.approve(id, head, shown, lost)
+          ? submitter.approve(id, head, shown, page, lost)
           : Promise.resolve({ kind: 'refused', why: 'Lo is quitting.' }),
     }),
   ],
@@ -50,10 +49,10 @@ export default defineFeature(contract, {
       started().draft(id, as, text);
     },
     kept: ({ id, as }) => started().kept(id, as),
-    submit: ({ id, as, on, event, body, ...pressed }, { use }, { windowId: window }) =>
+    submit: ({ id, as, on, event, body, ...pressed }, { use }, { page }) =>
       started().keeping(id, as, body, () =>
         use(tabs).sending(id, as, () =>
-          started().submit(id, on, event, body, { ...pressed, window }),
+          started().submit(id, on, event, body, { ...pressed, page }),
         ),
       ),
     check: ({ id }) => started().check(id),
@@ -105,11 +104,6 @@ export default defineFeature(contract, {
         };
       },
       publish: (submission) => publish('submitted', submission),
-      listening(window) {
-        if (window === undefined) return BrowserWindow.getAllWindows().length > 0;
-        const open = BrowserWindow.fromId(window);
-        return open !== null && !open.webContents.isCrashed();
-      },
       refused: () => publish('refused', {}),
       front: () => service.list().active,
       log,
