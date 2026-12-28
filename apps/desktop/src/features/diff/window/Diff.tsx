@@ -7,19 +7,20 @@
 // files, is a new view, which puts the cursor's line back where it was on the page, or else what
 // was at the top of the screen; a newer push's, on the lines they're on in it (`carried.ts`).
 // What's drawn stays while the next view's first files load, or while main waits for what they
-// need, marked as at work in the diff bar, with the bar's line and the tree held with it: it goes on
-// from what the loader kept of it, taking every key, click and scroll as it did, and a tab that comes
-// back on screen meanwhile draws it again. The next is drawn in a layer of its own over it, unseen
-// until its editors have laid it out, and then takes its place in one Swap, in the frame the bar's
-// line and the tree change in: no frame shows the box empty. It takes over all at once as it's drawn:
-// where the reader is by then, the comment boxes open, as they are, and focus, so a key acts once, on
-// one of the two, and an open box loses no letter. It waits for the lines of the files the reader is
-// at, and for a comment being written on lines it doesn't have, until that's sent or closed or the
-// reader asks for it, as `⌘R` does, or for something only it has, as a thread: the bar says so. A view is drawn before the frame it's first seen
-// in, so a tab coming back on screen shows its code at once.
-// What arrives after it's drawn goes into the view in place (`drawing.ts`). The tree follows the
-// file on screen, and asks the diff to show the files it picks. Under it, once every file it shows is
-// viewed, a line says so, with what's next (`AllViewed.tsx`).
+// need, marked as at work in the diff bar, with the bar's line and the tree held with it: it goes
+// on from what the loader kept of it, taking every key, click and scroll as it did, and a tab that
+// comes back on screen meanwhile draws it again. The next is drawn in a layer of its own over it,
+// unseen until its editors have laid it out, and then takes its place in one Swap, in the frame the
+// bar's line and the tree change in: no frame shows the box empty. It takes over all at once as
+// it's drawn: where the reader is by then, the comment boxes open, as they are, and focus, so a key
+// acts once, on one of the two, and an open box loses no letter. It waits for the lines of the
+// files the reader is at, and for a comment being written on lines it doesn't have, until that's
+// sent or closed or the reader asks for it, as `⌘R` does, or for something only it has, as a
+// thread: the bar says so. A view is drawn before the frame it's first seen in, so a tab coming
+// back on screen shows its code at once. What arrives after it's drawn goes into the view in place
+// (`drawing.ts`). The tree follows the file on screen, and asks the diff to show the files it
+// picks. Under it, once every file it shows is viewed, a line says so, with what's next
+// (`AllViewed.tsx`).
 
 import {
   Button,
@@ -106,9 +107,9 @@ interface Listed {
 }
 
 /**
- * The files `ready` of tab `tab` as they're drawn, in the panel's order in `mode`, worked out from the
- * files themselves as the panel works it out from its own, which it has a while after. That stays
- * until the reader orders the files another way.
+ * The files `ready` of tab `tab` as they're drawn, in the panel's order in `mode`, worked out from
+ * the files themselves as the panel works it out from its own, which it has a while after. That
+ * stays until the reader orders the files another way.
  */
 function listedIn(tab: string, ready: Ready, mode: OrderMode, ids: FileIds): Listed {
   const compares = comparisonOf(ready);
@@ -149,8 +150,8 @@ function fileAt(path: string | undefined, entries: readonly Entry[]): string | u
 /**
  * The files of `entries` the reader comes to in tab `tab`'s diff, the one at the top of the screen
  * first: that of a thread, a place or a comment box asked for, and, unless the view that shows them
- * is `drawn`, where they are, or were as it went from the screen, and those of the comment boxes open
- * in it, which open in the next as it's drawn.
+ * is `drawn`, where they are, or were as it went from the screen, and those of the comment boxes
+ * open in it, which open in the next as it's drawn.
  */
 function comesTo(tab: string, entries: readonly Entry[], drawn: boolean): string[] {
   const wanted = wantedIn(tab);
@@ -173,11 +174,11 @@ function comesTo(tab: string, entries: readonly Entry[], drawn: boolean): string
 }
 
 /**
- * What tab `tab`'s next diff, whose files `next` are ready in `loader`, waits for before it takes the
- * place of the one on screen: `lines`, those of a file the reader is at, on their way, or `comment`,
- * one being written on lines it doesn't have, unless the reader asked for something only the next has,
- * which would wait for the comment as that waits for them. With no `next`, there's none to draw, as
- * where it can't be read, and the comment holds what says so.
+ * What tab `tab`'s next diff, whose files `next` are ready in `loader`, waits for before it takes
+ * the place of the one on screen: `lines`, those of a file the reader is at, on their way, or
+ * `comment`, one being written on lines it doesn't have, unless the reader asked for something only
+ * the next has, which would wait for the comment as that waits for them. With no `next`, there's
+ * none to draw, as where it can't be read, and the comment holds what says so.
  */
 function waitsFor(
   tab: string,
@@ -297,6 +298,10 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
         ? waitsFor(tab.id, loader, want === undefined ? undefined : next)
         : undefined,
   );
+  // Once it's drawn, another like it waits again.
+  useEffect(() => {
+    if (again === undefined) setAsked(undefined);
+  }, [again]);
   // While the next isn't ready, or waits, the view on screen goes on, held.
   const goes = waits === undefined ? want : undefined;
   const holds = goes === undefined && again !== undefined && nonceValue !== undefined;
@@ -305,8 +310,9 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // Drawn before the frame it's first seen in. Until there's a view to draw, the one drawn stays,
   // held, on what the loader kept of it as it started on the next. A tab that comes back on screen
   // meanwhile draws the one it had again. The next is drawn over it, unseen, and takes over at once
-  // where the reader is, the comment boxes open in it, and focus; once its editors have measured it,
-  // in the next frame, it fades in over it in one Swap, and the bar's line and the tree change with it.
+  // where the reader is, the comment boxes open in it, and focus; once its editors have measured
+  // it, in the next frame, it fades in over it in one Swap, and the bar's line and the tree change
+  // with it.
   useLayoutEffect(() => {
     const parent = box.current;
     /** The view the reader is in. */
@@ -393,8 +399,8 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   }, [tab.id, waiting]);
 
   // The box stays while a view is drawn in it, held or not, until there's nothing to draw and the
-  // loader has said why: a wait for what's next, such as the local copy, leaves the view held, and so
-  // does a comment being written in it.
+  // loader has said why: a wait for what's next, such as the local copy, leaves the view held, and
+  // so does a comment being written in it.
   const showsBox =
     waits === 'comment' ||
     keepsBox({ drawable, held: stale, said: said?.text, waiting: snapshot.state?.waiting });
@@ -566,7 +572,10 @@ function drawIn(
   return Object.assign(drawing, { layer, compares, key, nonce, held, stopped: false });
 }
 
-/** Keeps where the reader is in tab `tab`'s view `made`, if there's one, for the next to come back to. */
+/**
+ * Keeps where the reader is in tab `tab`'s view `made`, if there's one, for the next to come back
+ * to.
+ */
 function keepPlace(tab: string, made: Kept | undefined): void {
   if (made && !made.stopped) places.set(tab, { place: made.place(), compares: made.compares });
 }

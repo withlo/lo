@@ -14,6 +14,7 @@ import { installBridge } from '../../../window/test/bridge.ts';
 import type { PendingReviewRow } from '../../comments/contract.ts';
 import type * as CommentsShared from '../../comments/window/shared.ts';
 import type * as MergeShared from '../../merge/window/shared.ts';
+import { showsRevision } from '../../revisions/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { KeptReview, ReviewEventRow, Submission } from '../contract.ts';
@@ -232,6 +233,17 @@ describe('a push that comes on screen behind the dialog', () => {
     await answered();
     expect(sent()).toMatchObject([{ event: 'APPROVE', on: HEAD }]);
     expect(sents.get('v0')?.on).toBe(HEAD);
+    said('APPROVE');
+  });
+
+  test('nor is it what’s approved while it loads, though the tab is on it: the diff draws the one before', async () => {
+    onTestFinished(showsRevision('v0', HEAD, null));
+    view.now = { shown: PUSHED };
+    open('APPROVE');
+    expect(subjectOf('v0')?.on).toBe(HEAD);
+    submit();
+    await answered();
+    expect(sent()).toMatchObject([{ event: 'APPROVE', on: HEAD }]);
     said('APPROVE');
   });
 

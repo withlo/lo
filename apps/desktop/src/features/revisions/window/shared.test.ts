@@ -141,7 +141,7 @@ describe('the diff on screen, while the next one loads', () => {
     views.set(id, view({ id }));
     const gone = showsRevision(id, HEAD, null);
     expect(drawsCompared(id)).toBe(true);
-    views.set(id, view({ id, shown: LATEST }));
+    views.set(id, view({ id, shown: LATEST, comparison: { from: null, to: LATEST } }));
     expect(headOnScreen(id)).toBe(HEAD);
     expect(headDrawn(id)).toBe(HEAD);
     expect(comparedHere(id)).toEqual({ from: null, to: HEAD });

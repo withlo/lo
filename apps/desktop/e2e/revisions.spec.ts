@@ -1,8 +1,9 @@
 // A pull request's revisions in the app: Lo started on the replay server, as rozed-bot, opens
 // rozed-dev/e2e#80, whose second push rebased its first onto a newer base. The header's button and
 // the revision picker (`gv`) compare any two revisions, across the rebase, and the diff and the tree
-// follow; a tab the reader left at the first push opens on what changed since; and a revision
-// GitHub no longer has, which Lo never fetched, shows as no longer available.
+// follow, the diff on screen taking every key until the next is there; a tab the reader left at the
+// first push opens on what changed since; and a revision GitHub no longer has, which Lo never
+// fetched, shows as no longer available.
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -273,9 +274,8 @@ test('the comparison takes the held diff’s place in one Swap, with the bar’s
       ),
     ).toMatchObject({ ok: true });
     await expect(held(page).locator('.lo-diffview')).toBeVisible();
-    // The tree holds the rows it drew, taking no input, while the diff holds its view.
+    // The tree goes on with the rows it drew while the diff holds its view.
     await expect(tree).toHaveAttribute('aria-busy', 'true');
-    await expect(tree).toHaveAttribute('inert', '');
     expect(await tree.getByRole('treeitem').allTextContents()).toEqual(rows);
     // Each frame drawn from here on, and what the page says of the bar's line, the tree and the
     // diff in each.
@@ -307,6 +307,65 @@ test('the comparison takes the held diff’s place in one Swap, with the bar’s
   expect(painted.length).toBeGreaterThan(5);
   const ink = await inkIn(app, painted, box, width);
   expect(ink.filter((share) => share < 0.01)).toEqual([]);
+});
+
+/** In the page: where the diff's cursor is, a file's path, and its side and line, or `header`. */
+function cursorNow(): string | undefined {
+  const diff = window.loDiff;
+  const spot = diff?.probe.cursor()?.at;
+  if (!spot) return undefined;
+  const file = spot.kind === 'line' ? spot.at.file : spot.file;
+  const path = diff?.files.find((each) => each.id === file)?.path;
+  return spot.kind === 'line' ? `${path} ${spot.at.side} ${spot.at.line}` : `${path} header`;
+}
+
+test('the diff takes every key until the comparison is there, and a comment open goes across with each letter', async ({
+  app,
+  page,
+}) => {
+  const id = await shown(page);
+  await expect.poll(() => diffFiles(page)).toHaveLength(7);
+  // To the first line src/parser.ts changes, which the comparison has too.
+  await keysToDiff(page);
+  await expect(async () => {
+    await page.keyboard.press(']');
+    await page.keyboard.press('f');
+    expect(await page.evaluate(cursorNow)).toBe('src/parser.ts header');
+  }).toPass({ timeout: 20_000 });
+  await page.keyboard.press(']');
+  await page.keyboard.press('c');
+  await expect.poll(() => page.evaluate(cursorNow)).toBe('src/parser.ts new 7');
+  const background = await app.evaluate(
+    ({ app: main }) => main.getAppMetrics().find((metric) => metric.name === 'Lo background')?.pid,
+  );
+  if (background === undefined) throw new Error('Lo has no background process.');
+  process.kill(background, 'SIGSTOP');
+  const box = page.locator('[data-lo-diff] .lo-diffcomposer .cm-content');
+  try {
+    expect(
+      await page.evaluate(
+        ([tab, from, to]) => window.lo.invoke('revisions.compare', { id: tab, from, to }),
+        [id, APP_PULL.firstHead, APP_PULL.head],
+      ),
+    ).toMatchObject({ ok: true });
+    await expect(held(page)).toBeVisible();
+    await page.keyboard.press('j');
+    await expect.poll(() => page.evaluate(cursorNow)).toBe('src/parser.ts new 8');
+    await page.keyboard.press('k');
+    await expect.poll(() => page.evaluate(cursorNow)).toBe('src/parser.ts new 7');
+    await page.keyboard.press('c');
+    await expect(box).toBeFocused();
+    await page.keyboard.type('Does an empty file ');
+    await expect(held(page)).toBeVisible();
+  } finally {
+    process.kill(background, 'SIGCONT');
+  }
+  // Typed on as the comparison takes the diff's place.
+  await page.keyboard.type('count as no lines, or as one that is empty?', { delay: 40 });
+  await expect.poll(() => diffFiles(page), { timeout: 20_000 }).toEqual(['src/parser.ts']);
+  await expect(held(page)).toHaveCount(0);
+  await expect(box).toHaveText('Does an empty file count as no lines, or as one that is empty?');
+  await expect(box).toBeFocused();
 });
 
 /** The frames a page draws, as JPEG in Base64, and what it says of the diff in each frame. */

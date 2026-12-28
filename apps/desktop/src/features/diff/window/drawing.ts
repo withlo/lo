@@ -8,8 +8,8 @@
 // reader moves the cursor, opens or closes it. `e` closes a file the reader marks viewed at once,
 // and puts the next file's header where the reader expects it. Review threads go under their lines
 // as the threader places them, now and each time they change, and each file's header counts what
-// its hold. While the loader is on what's next, the view goes on as it is, on what the loader kept of
-// its files (`hold`): it takes every key, click and scroll until the next takes its place.
+// its hold. While the loader is on what's next, the view goes on as it is, on what the loader kept
+// of its files (`hold`): it takes every key, click and scroll until the next takes its place.
 
 import {
   createDiffView,
@@ -148,8 +148,8 @@ export interface Drawing {
    */
   hold(copy: Loader): void;
   /**
-   * The large files the reader asked to load whose lines aren't in: of a view held, the next one's to
-   * load.
+   * The large files the reader asked to load whose lines aren't in: of a view held, the next one's
+   * to load.
    */
   asks(): readonly string[];
   /**
@@ -854,10 +854,10 @@ export function draw(options: DrawOptions): Drawing {
   /**
    * What the diff waits to show, once this view is on screen and can: a thread another feature
    * asked for, once it has it, shown as a jump to it shows it, with focus staying where it is, or in
-   * the code where a link from a view asked for it; or a place asked for in front of another diff than
-   * this one, as one in the tab's history, in another comparison, with the cursor on it, and focus in
-   * it where that was asked for. With code beside a reading view, the line Lands. A thread shown in a
-   * view held is shown in the next too.
+   * the code where a link from a view asked for it; or a place asked for in front of another diff
+   * than this one, as one in the tab's history, in another comparison, with the cursor on it, and
+   * focus in it where that was asked for. With code beside a reading view, the line Lands. A thread
+   * shown in a view held is shown in the next too.
    */
   let shownHeld: Wanted | undefined;
   const showWanted = () => {
@@ -1170,8 +1170,8 @@ function threadFile({ id, key, versions }: Entry, since: boolean): ThreadedFile 
 }
 
 /**
- * The diff a view of `entries`, the files `ready` in `loader`, would draw now, as threads and comment
- * boxes are placed on it.
+ * The diff a view of `entries`, the files `ready` in `loader`, would draw now, as threads and
+ * comment boxes are placed on it.
  */
 export function diffOf(ready: Ready, entries: readonly Entry[], loader: Loader): DrawnDiff {
   const files = entries.map((entry) => {

@@ -1997,7 +1997,9 @@ async function drawnAnew(
   return { box, now };
 }
 
-/** What the next diff, ready to take the place of the one on screen, draws: a fake one's, changed. */
+/**
+ * What the next diff, ready to take the place of the one on screen, draws: a fake one's, changed.
+ */
 function nextDiff(change: Partial<DrawnDiff>): DrawnDiff {
   return { ...fakeShown(), ...change };
 }

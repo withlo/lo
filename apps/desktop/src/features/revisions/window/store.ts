@@ -1,6 +1,6 @@
 // Each pull request's tab's revisions in the window: what main last sent, what the tab's diff on
-// screen shows of them, and the revision picker, while it's open: the row the keyboard is on and the
-// two ends. Each is kept with its tab and goes when the tab closes.
+// screen shows of them, and the revision picker, while it's open: the row the keyboard is on and
+// the two ends. Each is kept with its tab and goes when the tab closes.
 
 import { tabState } from '../../tab/window/shared.ts';
 import type { Compared, ComparisonView } from '../contract.ts';
@@ -21,14 +21,14 @@ export interface Drawn {
 }
 
 /**
- * What each tab's diff shows, while it's on screen: what the reader sees, though main is on what comes
- * next, whose diff takes the place of the one drawn once it's ready.
+ * What each tab's diff shows, while it's on screen: what the reader sees, though main is on what
+ * comes next, whose diff takes the place of the one drawn once it's ready.
  */
 export const drawn = tabState<Drawn | undefined>(() => undefined);
 
 /**
- * What the comparisons of revisions each tab's diff last drew compare, by their keys, newest first: as
- * main said it when each was first drawn, since it may be on another as one is shown again.
+ * What the comparisons of revisions each tab's diff last drew compare, by their keys, newest first:
+ * as main said it when each was first drawn, since it may be on another as one is shown again.
  */
 export const compares = tabState<readonly { readonly key: string; readonly compared: Compared }[]>(
   () => [],

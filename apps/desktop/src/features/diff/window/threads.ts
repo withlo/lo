@@ -85,8 +85,8 @@ export interface Threader {
    */
   keeps?(tab: string, next: DrawnDiff): boolean;
   /**
-   * Tab `tab`'s diff on screen gives way to another, drawn right after this: the comment boxes open in
-   * it open there as they are.
+   * Tab `tab`'s diff on screen gives way to another, drawn right after this: the comment boxes open
+   * in it open there as they are.
    */
   crosses?(tab: string): void;
   /**
@@ -206,7 +206,9 @@ export function boxesChanged(tab: string): void {
   for (const listener of boxListeners.get(tab) ?? []) listener();
 }
 
-/** Calls `listener` each time tab `tab`'s comment boxes change. Returns a function that stops it. */
+/**
+ * Calls `listener` each time tab `tab`'s comment boxes change. Returns a function that stops it.
+ */
 export function onBoxes(tab: string, listener: () => void): () => void {
   return listenIn(boxListeners, tab, listener);
 }

@@ -225,8 +225,8 @@ export function threadsChanged(tab: string): void {
 }
 
 /**
- * Says the comment boxes open in pull request's tab `tab`'s diff changed: another diff that waits for
- * one before it takes the place of the one on screen looks again.
+ * Says the comment boxes open in pull request's tab `tab`'s diff changed: another diff that waits
+ * for one before it takes the place of the one on screen looks again.
  */
 export function boxesChanged(tab: string): void {
   changedBoxes(tab);
@@ -352,17 +352,17 @@ export function writingDiff(tab: string): WritingDiff | undefined {
 }
 
 /**
- * Calls `listener` with a pull request's tab's id each time its diff is drawn, or shown again, one that
- * gives way to another on its way too. Returns a function that stops it.
+ * Calls `listener` with a pull request's tab's id each time its diff is drawn, or shown again, one
+ * that gives way to another on its way too. Returns a function that stops it.
  */
 export function onDiffShown(listener: (tab: string) => void): () => void {
   return onDrawn(listener);
 }
 
 /**
- * Calls `listener` with a pull request's tab's id each time its diff is drawn, or shown again, of what
- * the tab compares now: not one that gives way to another on its way, as {@link onDiffShown} tells of
- * too. Returns a function that stops it.
+ * Calls `listener` with a pull request's tab's id each time its diff is drawn, or shown again, of
+ * what the tab compares now: not one that gives way to another on its way, as {@link onDiffShown}
+ * tells of too. Returns a function that stops it.
  */
 export function onDiffDrawn(listener: (tab: string) => void): () => void {
   return onDrawn((tab) => {

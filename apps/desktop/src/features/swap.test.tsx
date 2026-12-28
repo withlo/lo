@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-// A newer push loaded under the reader, with the diff, the tree, the revisions and the comments as they
-// are in the window: the diff on screen goes on taking everything until the next takes its place, all
-// at once, where the reader is by then, and a comment being written goes on in it, or holds it back.
+// A newer push loaded under the reader, with the diff, the tree, the revisions and the comments as
+// they are in the window: the diff on screen goes on taking everything until the next takes its
+// place, all at once, where the reader is by then, and a comment being written goes on in it, or
+// holds it back.
 
 import { diffText } from '@lo/diff';
 import { act } from 'react';
@@ -17,7 +18,7 @@ import { reply } from './comments/window/acts.ts';
 import { comment, keptAway } from './comments/window/boxes.ts';
 import comments from './comments/window/index.ts';
 import { shownAt } from './comments/window/threads.ts';
-import type { DiffState, FileText, FileVersions } from './diff/contract.ts';
+import { contract, type DiffState, type FileText, type FileVersions } from './diff/contract.ts';
 import type { FileJob, FileResult } from './diff/jobs.ts';
 import { Diff } from './diff/window/Diff.tsx';
 import diff from './diff/window/index.ts';
@@ -73,15 +74,16 @@ let number = 0;
 let turn = 0;
 let TAB: PullTab;
 
-const answers: Record<string, (input: never) => unknown> = {
+const answers: Record<string, (input: unknown) => unknown> = {
   'app.info': () => ({ nonce: '', packaged: true }),
   'diff.versions': () => undefined,
   'diff.drawn': () => undefined,
   'diff.shown': () => undefined,
-  async 'diff.texts'({ at, files }: { at: string; files: number[] }): Promise<FileText[]> {
+  async 'diff.texts'(input): Promise<FileText[]> {
+    const { at, files } = contract.requests.texts.input.parse(input);
     if (at === R5) await work.texts?.(files);
-    return files.map((place) => {
-      const lines = at === R5 && place === 0 ? AT_R5 : AT_R4;
+    return files.map((nth) => {
+      const lines = at === R5 && nth === 0 ? AT_R5 : AT_R4;
       return { kind: 'texts', old: OLD.join('\n'), new: lines.join('\n') };
     });
   },
@@ -120,8 +122,8 @@ function versions(path: string): FileVersions {
 }
 
 /**
- * Main says the diff is at `at`, with its files, or, with none, that it's on its way, or can't be read
- * for `problem`.
+ * Main says the diff is at `at`, with its files, or, with none, that it's on its way, or can't be
+ * read for `problem`.
  */
 function mainAt(
   at: string,
@@ -158,13 +160,13 @@ function loadedAt(at: string): void {
     shown: at,
     newer: null,
   });
-  const revision = { pushedAt: null, forced: false, pusher: null, rebased: false, available: true };
+  const revision = { pushedAt: { kind: 'unknown' }, forced: false, pusher: null };
   bridge.push('revisions.comparison', {
     id: TAB.id,
     status: 'ready',
     revisions: [
-      { ...revision, head: R4, number: 4 },
-      { ...revision, head: R5, number: 5 },
+      { ...revision, head: R4, number: 4, rebased: false, available: true },
+      { ...revision, head: R5, number: 5, rebased: false, available: true },
     ],
     base: { branch: 'main', commit: START },
     markers: { review: null, lastSeen: null },
@@ -197,7 +199,9 @@ function threadsAre(threads: readonly ThreadRow[]): void {
   });
 }
 
-/** Review thread `id` on line `line` of the newer side of `src/a.ts` at `on`, written at `written`. */
+/**
+ * Review thread `id` on line `line` of the newer side of `src/a.ts` at `on`, written at `written`.
+ */
 function thread(id: string, line: number, on: string, written = on): ThreadRow {
   return {
     id,
@@ -332,19 +336,23 @@ function fileAt(place: number): string {
   return drawnFor(TAB.id)!.order[place]!;
 }
 
+/** Line `line` of the newer side of the file at `place`, in the diff on screen. */
+function lineOn(line: number, place = 0) {
+  return { file: fileAt(place), side: 'new', line } as const;
+}
+
 /** Puts the cursor on line `line` of the newer side of the file at `place`, as a key there does. */
 function goTo(line: number, place = 0): void {
   act(() => {
     const { view } = drawnFor(TAB.id)!;
-    view.reveal({ kind: 'line', at: { file: fileAt(place), side: 'new', line } });
+    view.reveal({ kind: 'line', at: lineOn(line, place) });
     view.focus();
   });
 }
 
 /** `c` on line `line` of the newer side of the file at `place`. */
 async function commentOn(place: number, line: number): Promise<void> {
-  const at = { file: fileAt(place), side: 'new', line } as const;
-  await act(() => comment(TAB, { kind: 'line', at }, 'review'));
+  await act(() => comment(TAB, { kind: 'line', at: lineOn(line, place) }, 'review'));
   await settled();
 }
 
@@ -381,7 +389,8 @@ function drawnUnseen(): Promise<void> {
   });
 }
 
-const place = (path: string, commit: string, line: number): DraftPlaceRow => ({
+/** Where a draft on line `line` of the newer side of the file at `path` is, at `commit`. */
+const draftOn = (path: string, commit: string, line: number): DraftPlaceRow => ({
   kind: 'thread',
   commit,
   path,
@@ -412,7 +421,7 @@ test('a comment typed as the push takes over loses no letter, on the line it was
   const come = loads();
   type('does ');
   // Main moves its draft to the push, which leaves the file as it was.
-  const [from, to] = [place('src/b.ts', R4, 20), place('src/b.ts', R5, 20)];
+  const [from, to] = [draftOn('src/b.ts', R4, 20), draftOn('src/b.ts', R5, 20)];
   act(() =>
     bridge.push('comments.drafts', {
       id: TAB.id,
@@ -494,7 +503,7 @@ test('`⌘R` shows the push that waits for a comment, which is kept as a draft',
   // Main is handed the words, on the revision they were written on.
   await vi.waitFor(() =>
     expect(bridge.calls.findLast(([channel]) => channel === 'comments.draft')?.[1]).toMatchObject({
-      place: place('src/a.ts', R4, 20),
+      place: draftOn('src/a.ts', R4, 20),
       text: 'Why?',
     }),
   );
@@ -535,12 +544,11 @@ test('review threads stay where they are in the diff on screen, and in the push 
   const onR4 = [thread('T1', 30, R4, R2)];
   const onR5 = [thread('T1', 33, R5, R2), thread('T2', 2, R5)];
   const { host } = await opened(FILES, onR4);
-  const at = (line: number) => ({ file: fileAt(0), side: 'new', line });
-  expect(shownAt(TAB.id, 'T1')).toEqual(at(30));
+  expect(shownAt(TAB.id, 'T1')).toEqual(lineOn(30));
   const come = loads();
   // GitHub has moved it on to the push, whose diff isn't in.
   act(() => threadsAre(onR5));
-  expect(shownAt(TAB.id, 'T1')).toEqual(at(30));
+  expect(shownAt(TAB.id, 'T1')).toEqual(lineOn(30));
   expect(shownAt(TAB.id, 'T2')).toBeUndefined();
   expect(writingDiff(TAB.id)).toMatchObject({ held: true });
   expect(writingDiff(TAB.id)?.drawn().at).toBe(R4);
@@ -550,8 +558,8 @@ test('review threads stay where they are in the diff on screen, and in the push 
   // Both are on the page, the push's unseen, and it's the one in front, whichever hears of threads.
   expect(host.querySelectorAll('[data-lo-diff] > div')).toHaveLength(2);
   act(() => threadsAre(onR5.map((row) => ({ ...row, resolved: true }))));
-  expect(shownAt(TAB.id, 'T1')).toEqual(at(33));
-  expect(shownAt(TAB.id, 'T2')).toEqual(at(2));
+  expect(shownAt(TAB.id, 'T1')).toEqual(lineOn(33));
+  expect(shownAt(TAB.id, 'T2')).toEqual(lineOn(2));
   expect(writingDiff(TAB.id)).toMatchObject({ held: false });
   expect(writingDiff(TAB.id)?.drawn().at).toBe(R5);
   // A reply asked for by then is written there, with focus at once.
@@ -586,13 +594,7 @@ test('the diff is said to be drawn once it’s of what the tab compares, not as 
 
 test.each([
   ['a thread', () => showThread(TAB.id, 'T2')],
-  [
-    'a place',
-    () => {
-      const at = { file: fileAt(0), side: 'new', line: 2 } as const;
-      wantPlace(TAB.id, { kind: 'line', at }, drawnName(R4, null));
-    },
-  ],
+  ['a place', () => wantPlace(TAB.id, { kind: 'line', at: lineOn(2) }, drawnName(R4, null))],
 ])('%s only the push has doesn’t wait for the comment that the push waits for', async (_, ask) => {
   const { host } = await opened();
   act(() => threadsAre([thread('T2', 2, R5)]));

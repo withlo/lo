@@ -12,6 +12,7 @@ import {
   markedByKey,
   oneTooMany,
   passedOver,
+  showsRevision,
   toggleViewed,
   viewedFailureOf,
   viewedMarkOf,
@@ -292,6 +293,25 @@ describe('what e refuses before anything is sent', () => {
 
     said.pull = pull({ newer: NEWER });
     expect(toggleViewed(TAB, file('src/b.ts'))).toEqual({ kind: 'clearing' });
+  });
+
+  it('marking until a push the reader loaded is on screen, by its name, but not clearing', async () => {
+    const heads = [OLDER, HEAD].map((head, at) => ({
+      head,
+      number: at + 4,
+      pushedAt: { kind: 'unknown' as const },
+      forced: false,
+      pusher: null,
+      rebased: false,
+      available: true,
+    }));
+    showView({ ...comparing(null), comparison: null, revisions: heads });
+    const gone = showsRevision(TAB, OLDER, null);
+    expect(await refused('src/a.ts')).toBe('r5 isn’t on screen yet');
+    expect(toggleViewed(TAB, file('src/b.ts'))).toEqual({ kind: 'clearing' });
+    gone();
+    showsRevision(TAB, HEAD, null);
+    expect(toggleViewed(TAB, file('src/a.ts'))).toEqual({ kind: 'marking' });
   });
 
   it('either while GitHub has asked Lo to hold off, or can’t be reached', async () => {

@@ -911,6 +911,29 @@ describe('sending', () => {
     expect(published.at(-1)).toMatchObject({ moved: [{ from: old, to: there }] });
   });
 
+  test('one begun on the revision before, still on screen as a push loads, goes on to it, and one compared up to there stays', async () => {
+    const old = { ...onLine(), commit: OLDER };
+    const compared = { ...onLine(), commit: 'e'.repeat(40) };
+    const landing: WriterOptions['landing'] = {
+      oldSide: (_id, commit) =>
+        commit === compared.commit ? { at: STARTS[0], base: null } : undefined,
+      asWritten: () => ({ at: null, base: null }),
+      same: () => Promise.resolve(true),
+      renumbered: () => Promise.resolve(undefined),
+    };
+    const { made, last, published } = writer(poller([]), info(), fresh(), landing);
+    await made.headShown('t1');
+    made.save('t1', 'rozed-bot', compared, 'On that one.');
+    made.save('t1', 'rozed-bot', old, 'Wh');
+    const there = { ...old, commit: HEAD };
+    await vi.waitFor(() =>
+      expect(published.at(-1)).toMatchObject({
+        moved: expect.arrayContaining([{ from: old, to: there }]),
+      }),
+    );
+    expect(last()).toContainEqual(expect.objectContaining({ place: there, text: 'Wh' }));
+  });
+
   test('nor does it move before GitHub said what the pull request is on, but once it has', async () => {
     const old = { ...onLine(), commit: OLDER };
     const fake = poller([]);

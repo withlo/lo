@@ -631,9 +631,9 @@ export class Writer {
   }
 
   /**
-   * Has the draft just begun at `place` in view `id` go where those written there before it went, where
-   * it's on a revision the view shows no more: the window had that one on screen still, as while the
-   * push the reader loaded is on its way.
+   * Has the draft just begun at `place` in view `id` go where those written there before it went,
+   * where it's on a revision the view shows no more: the window had that one on screen still, as
+   * while the push the reader loaded is on its way.
    */
   #toLatest(id: string, place: DraftPlaceRow): void {
     const { landing } = this.#options;

@@ -240,16 +240,16 @@ function connectionRefusal(pull: PullView): string | undefined {
 }
 
 /**
- * The head on screen in `tab`, whose pull request is `pull`: the one its diff there draws, or while no
- * diff is, the newer side of what main compares, or the head it shows.
+ * The head on screen in `tab`, whose pull request is `pull`: the one its diff there draws, or while
+ * no diff is, the newer side of what main compares, or the head it shows.
  */
 export function headOf(tab: string, pull: PullView | undefined): string | undefined {
   return drawn.get(tab)?.head ?? views.get(tab)?.comparison?.to ?? pull?.shown ?? undefined;
 }
 
 /**
- * The head of the push loaded in `tab`, as its pull request `pull` has it, that's newer than the one
- * its diff on screen still draws: none while that's the newest loaded.
+ * The head of the push loaded in `tab`, as its pull request `pull` has it, that's newer than the
+ * one its diff on screen still draws: none while that's the newest loaded.
  */
 export function loadedPast(tab: string, pull: PullView | undefined): string | undefined {
   const on = drawn.get(tab)?.head;

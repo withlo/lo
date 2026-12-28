@@ -83,8 +83,8 @@ export const held = tabState<Threads>(() => ({}));
 export const listed = tabState<ThreadsView | undefined>(() => undefined);
 
 /**
- * The comparisons of revisions each view's threads last came with, newest first: its diff on screen is
- * still of the one before while the next is on its way.
+ * The comparisons of revisions each view's threads last came with, newest first: its diff on screen
+ * is still of the one before while the next is on its way.
  */
 const comparisons = tabState<readonly Compared[]>(() => []);
 
@@ -103,13 +103,15 @@ type On = Pick<ThreadRow, 'currentOn' | 'line' | 'startLine'>;
 const HEADS = 10;
 
 /**
- * Where each of a view's threads has been, by its id, on each of the heads GitHub last had it on, newest
- * first. GitHub says where one is on the newest only, which the diff on screen isn't always of: a push
- * waits to be loaded, and then for its own diff.
+ * Where each of a view's threads has been, by its id, on each of the heads GitHub last had it on,
+ * newest first. GitHub says where one is on the newest only, which the diff on screen isn't always
+ * of: a push waits to be loaded, and then for its own diff.
  */
 const places = tabState<ReadonlyMap<string, readonly On[]>>(() => new Map());
 
-/** Keeps where `rows`, view `view`'s threads as main says them, are on the head GitHub has them on. */
+/**
+ * Keeps where `rows`, view `view`'s threads as main says them, are on the head GitHub has them on.
+ */
 function keepPlaces(view: string, rows: readonly ThreadRow[]): void {
   const before = places.get(view);
   const now = new Map<string, readonly On[]>();
@@ -121,7 +123,9 @@ function keepPlaces(view: string, rows: readonly ThreadRow[]): void {
   places.set(view, now);
 }
 
-/** Thread `row` of view `view`'s as it's on head `at`, where GitHub has moved it on to a newer one. */
+/**
+ * Thread `row` of view `view`'s as it's on head `at`, where GitHub has moved it on to a newer one.
+ */
 function asOn(view: string, row: ThreadRow, at: string): ThreadRow {
   if (row.writtenOn === at || (row.currentOn === at && !row.outdated)) return row;
   const on = places
@@ -392,8 +396,8 @@ export function placedIn(view: string, drawn: DrawnDiff): Placed {
 }
 
 /**
- * View `view`'s threads as they'd be placed in `drawn`, a diff that isn't on screen yet: on its head,
- * though a push has moved them on since.
+ * View `view`'s threads as they'd be placed in `drawn`, a diff that isn't on screen yet: on its
+ * head, though a push has moved them on since.
  */
 export function placeIn(view: string, drawn: DrawnDiff): Placed {
   const { threads } = held.get(view);

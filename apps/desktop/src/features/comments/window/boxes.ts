@@ -1121,7 +1121,9 @@ function screenFor(view: string, diff: WritingDiff, since: boolean) {
   return screenIn(view, drawn, since);
 }
 
-/** The screen `drawn` shows in view `view`, for a file of it, from a revision of its own if `since`. */
+/**
+ * The screen `drawn` shows in view `view`, for a file of it, from a revision of its own if `since`.
+ */
 function screenIn(view: string, drawn: DrawnDiff, since: boolean) {
   const screen = screenOf(drawn, comparedBy(view, drawn));
   return since ? { ...screen, left: { kind: 'replayed' as const, head: drawn.at } } : screen;
@@ -1554,7 +1556,10 @@ function inDiffAt(box: Box, diff: WritingDiff): ReturnType<typeof boxAt> {
   return placedOn(box, diff.drawn(), (thread) => shownAt(box.view, thread) !== undefined);
 }
 
-/** Where box `box` goes in `drawn`, a diff that has the threads `placed` says, as {@link boxAt} has it. */
+/**
+ * Where box `box` goes in `drawn`, a diff that has the threads `placed` says, as {@link boxAt} has
+ * it.
+ */
 function placedOn(
   box: Box,
   drawn: DrawnDiff,
@@ -1569,8 +1574,8 @@ function placedOn(
 }
 
 /**
- * Where box `box`, on lines, goes in the diff `drawn` where that doesn't place it on them: under their
- * file's header, if it's of the revision they're at and has the file.
+ * Where box `box`, on lines, goes in the diff `drawn` where that doesn't place it on them: under
+ * their file's header, if it's of the revision they're at and has the file.
  */
 function headerAt(box: Box, drawn: DrawnDiff): ReturnType<typeof boxAt> {
   const { place } = box.state;
@@ -1843,11 +1848,11 @@ function numberedNow(view: string, place: ThreadPlaceRow, on: Numbered): Promise
 type Renumbered = { readonly place: ThreadPlaceRow; readonly old: Numbered } | null;
 
 /**
- * Whether box `box`, open in a diff as `drawn`, another, is ready to take its place, or kept as that
- * was drawn, waits for main to say where its lines are: it's on the old side, which `drawn` numbers
- * otherwise, and has nothing typed in it, so main has no draft of it to move as it moves the others.
- * Once main says, it opens there, and where its lines are no longer there, one kept closes, and one
- * open stays as it is.
+ * Whether box `box`, open in a diff as `drawn`, another, is ready to take its place, or kept as
+ * that was drawn, waits for main to say where its lines are: it's on the old side, which `drawn`
+ * numbers otherwise, and has nothing typed in it, so main has no draft of it to move as it moves
+ * the others. Once main says, it opens there, and where its lines are no longer there, one kept
+ * closes, and one open stays as it is.
  */
 function seeksLines(box: Box, { at, start }: DrawnDiff): boolean {
   if (seeking.has(box)) return true;
@@ -1876,10 +1881,11 @@ function seeksLines(box: Box, { at, start }: DrawnDiff): boolean {
 }
 
 /**
- * Whether `next`, the diff ready to take the place of view `view`'s on screen, has no place for a box
- * the reader is writing in there: one with focus, or with words in it, on lines `next` doesn't have, or
- * numbers otherwise until main has said where they are, or in a thread it doesn't show. Nor while an
- * input method is halfway through a word in it. One whose comment is on its way needs none.
+ * Whether `next`, the diff ready to take the place of view `view`'s on screen, has no place for a
+ * box the reader is writing in there: one with focus, or with words in it, on lines `next` doesn't
+ * have, or numbers otherwise until main has said where they are, or in a thread it doesn't show.
+ * Nor while an input method is halfway through a word in it. One whose comment is on its way needs
+ * none.
  */
 export function keepsDiff(view: string, next: DrawnDiff): boolean {
   let threads: ReadonlySet<string> | undefined;
@@ -1902,8 +1908,8 @@ function inDiffNow(view: string): Box[] {
 }
 
 /**
- * Whether box `box`, on the old side, has its lines numbered otherwise than `drawn` numbers that: one
- * with words in it goes there once main has moved its draft.
+ * Whether box `box`, on the old side, has its lines numbered otherwise than `drawn` numbers that:
+ * one with words in it goes there once main has moved its draft.
  */
 function numbersElse({ numbered, state: { place } }: Box, { at, start }: DrawnDiff): boolean {
   if (!numbered || !onOldSide(place) || place.commit.toLowerCase() !== at.toLowerCase())
@@ -1925,8 +1931,9 @@ function pathOf(view: string, place: DraftPlaceRow): string | undefined {
 }
 
 /**
- * View `view`'s diff on screen gives way to another, drawn right after this in the same task: each box
- * open in it is kept as it is, and opens there, as {@link takenDown} has it. Nothing is typed between.
+ * View `view`'s diff on screen gives way to another, drawn right after this in the same task: each
+ * box open in it is kept as it is, and opens there, as {@link takenDown} has it. Nothing is typed
+ * between.
  */
 export function crossBoxes(view: string): void {
   for (const box of views.get(view)?.values() ?? []) {
@@ -2312,8 +2319,8 @@ function takeMoved(
   if (keptAway.get(view).some((each) => each.box === box.id)) say(view, [box]);
   if (!composer || box.drawnIn !== 'diff') return again;
   const diff = writingDiff(view);
-  // The one it's in stays on screen until the one it goes to takes its place, where the box opens as
-  // it was.
+  // The one it's in stays on screen until the one it goes to takes its place, where the box opens
+  // as it was.
   if (!diff || diff.held) return again;
   const at = boxAt(diff.drawn(), screenFor(view, diff, false), to)?.at;
   if (at && 'side' in at && composer.move(at)) return again;

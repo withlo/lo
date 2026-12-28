@@ -903,22 +903,24 @@ describe('a thread asked for before the diff is drawn', () => {
   });
 });
 
-describe('a diff that goes on while the loader is on the next', () => {
-  /** `src/a.ts`, and `src/b.ts`, which is large, drawn and then held as a push loads, which is in. */
-  async function drawnHeld(): Promise<Loader> {
-    const loader = new Loader(work);
-    loader.setWhitespace(true);
-    const files = aAndB('large');
-    loader.take({ ...state('shown', 'local'), files });
-    await frames();
-    drawing = drawReady(loader);
-    told.length = 0;
-    loader.take({ ...state('shown', 'local'), at: NEXT, files });
-    drawing.hold(loader.held()!);
-    await frames();
-    return loader;
-  }
+/**
+ * `src/a.ts`, and `src/b.ts`, which is large, drawn and then held as a push loads, which is in.
+ */
+async function drawnHeld(): Promise<Loader> {
+  const loader = new Loader(work);
+  loader.setWhitespace(true);
+  const files = aAndB('large');
+  loader.take({ ...state('shown', 'local'), files });
+  await frames();
+  drawing = drawReady(loader);
+  told.length = 0;
+  loader.take({ ...state('shown', 'local'), at: NEXT, files });
+  drawing.hold(loader.held()!);
+  await frames();
+  return loader;
+}
 
+describe('a diff that goes on while the loader is on the next', () => {
   it('is of its own files, and takes none of the next one’s lines', async () => {
     const loader = await drawnHeld();
     expect(loader.snapshot().ready?.at).toBe(NEXT);

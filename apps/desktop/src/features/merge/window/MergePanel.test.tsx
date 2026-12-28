@@ -24,6 +24,7 @@ import { createRegistry, registry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type * as CommentsShared from '../../comments/window/shared.ts';
 import type * as RevisionsShared from '../../revisions/window/shared.ts';
+import { showsRevision } from '../../revisions/window/shared.ts';
 import tabKeys from '../../tab/keys.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
@@ -733,6 +734,17 @@ it('merges nothing once a newer push is on GitHub, and offers to show it', async
   expect(asked('merge.confirm')).toHaveLength(0);
   expect(asked('merge.hold')).toHaveLength(0);
   expect(button('Show r5')?.getAttribute('aria-busy')).toBeNull();
+});
+
+it('merges nothing while the push the tab is on loads, and the diff draws the one before', async () => {
+  onTestFinished(showsRevision(TAB.id, HEAD, null));
+  Object.assign(on, { shown: NEWER, compared: HEAD });
+  await opened(stateOf({ head: NEWER }));
+  expect(primary()?.getAttribute('aria-disabled')).toBe('true');
+  send();
+  await later();
+  expect(asked('merge.confirm')).toHaveLength(0);
+  expect(asked('merge.hold')).toHaveLength(0);
 });
 
 it('shows the newer push on `⌘R` too, while the panel is open on the one before', async () => {

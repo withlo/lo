@@ -5,8 +5,9 @@
 // a pull request's tab holds back what it shows first, which the overview and the diff both keep.
 // Each tab's revisions and what it compares, for another feature to read, and to compare another
 // pair, as the threads panel does to show a thread, and the diff's history to go back; and to show one
-// revision, as "Show r5" does wherever a newer push stops what the reader is at. The revision on screen
-// is the one the diff there draws: while another loads, that's still the one before, for whoever asks.
+// revision, as "Show r5" does wherever a newer push stops what the reader is at. The revision on
+// screen is the one the diff there draws: while another loads, that's still the one before, for
+// whoever asks.
 
 import type { ToastAction } from '@lo/ui';
 
@@ -229,8 +230,8 @@ export function comparedHere(tab: string): Compared | undefined {
 }
 
 /**
- * What tab `tab` compares on screen, as its diff there draws it, named as a place in its history keeps
- * it: none until known.
+ * What tab `tab` compares on screen, as its diff there draws it, named as a place in its history
+ * keeps it: none until known.
  */
 export function comparisonHere(tab: string): string | undefined {
   const view = views.get(tab);
@@ -240,14 +241,19 @@ export function comparisonHere(tab: string): string | undefined {
   return view && compared && comparisonName(view, compared);
 }
 
-/** What main has tab `tab` compare, named as {@link comparisonHere} names what's still on screen. */
+/**
+ * What main has tab `tab` compare, named as {@link comparisonHere} names what's still on screen.
+ */
 export function comparisonNext(tab: string): string | undefined {
   const view = views.get(tab);
   const compared = comparedIn(view);
   return view && compared && comparisonName(view, compared);
 }
 
-/** What tab `tab`'s comparison `key`, drawn up to `head`, compares, as main said when it was first drawn. */
+/**
+ * What tab `tab`'s comparison `key`, drawn up to `head`, compares, as main said when it was first
+ * drawn.
+ */
 function comparedBy(tab: string, key: string, head: string): Compared | undefined {
   const kept = compares.get(tab);
   const known = kept.find((each) => each.key === key)?.compared;
@@ -260,9 +266,9 @@ function comparedBy(tab: string, key: string, head: string): Compared | undefine
 }
 
 /**
- * Tab `tab`'s diff on screen shows the revision with head `head`, in the comparison of revisions with
- * key `comparison`, or with none, against its base as the whole pull request, until the function it
- * returns is called.
+ * Tab `tab`'s diff on screen shows the revision with head `head`, in the comparison of revisions
+ * with key `comparison`, or with none, against its base as the whole pull request, until the
+ * function it returns is called.
  */
 export function showsRevision(tab: string, head: string, comparison: string | null): () => void {
   const whole = comparison === null;
@@ -275,8 +281,8 @@ export function showsRevision(tab: string, head: string, comparison: string | nu
 }
 
 /**
- * Whether tab `tab`'s diff on screen draws what main has it compare, as far as that's known: not once
- * main is on what takes its place.
+ * Whether tab `tab`'s diff on screen draws what main has it compare, as far as that's known: not
+ * once main is on what takes its place.
  */
 export function drawsCompared(tab: string): boolean {
   const next = comparedIn(views.get(tab));
@@ -376,7 +382,10 @@ export function headDrawn(tab: string): string | undefined {
   return drawn.get(tab)?.head;
 }
 
-/** Calls `listener` as any tab's diff on screen may draw another head. Returns a function that stops it. */
+/**
+ * Calls `listener` as any tab's diff on screen may draw another head. Returns a function that stops
+ * it.
+ */
 export function onHeadDrawn(listener: () => void): () => void {
   return drawn.subscribe(listener);
 }
@@ -402,8 +411,8 @@ export function useHeadOnScreen(tab: string): string | undefined {
 }
 
 /**
- * The head of the newer push that takes the place of the one tab `tab`'s diff on screen still draws,
- * once that's ready: none while the diff draws the newest the tab has loaded.
+ * The head of the newer push that takes the place of the one tab `tab`'s diff on screen still
+ * draws, once that's ready: none while the diff draws the newest the tab has loaded.
  */
 export function headLoading(tab: string): string | undefined {
   return loadedPast(tab, pullOf(tab));

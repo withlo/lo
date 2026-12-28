@@ -127,9 +127,9 @@ export function drawnFor(id: string): Drawn | undefined {
 }
 
 /**
- * The files on screen in tab `id`'s diff, while it's drawn, with all that was worked out of them: what
- * the reader's keys act on, though the tab's loader is on what's next. While it isn't drawn, the
- * tab's own.
+ * The files on screen in tab `id`'s diff, while it's drawn, with all that was worked out of them:
+ * what the reader's keys act on, though the tab's loader is on what's next. While it isn't drawn,
+ * the tab's own.
  */
 export function filesOn(id: string): Loader {
   return drawnFor(id)?.loader ?? loaderOf(id);

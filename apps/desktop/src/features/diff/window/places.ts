@@ -4,9 +4,9 @@
 // diff; a review thread another feature shows in the diff; and any file opened whole. A place in a
 // view not on screen waits for it to be drawn. With code beside a reading view, the code on screen
 // shows a link's place where it is, and the line Lands; and it follows what has focus in the reading
-// view, recording nothing and leaving focus there. While a push or another comparison loads, the diff
-// on screen is still the one before: what it has is shown in it, and what's of the next in that, once
-// it's drawn, unless the reader does anything else first.
+// view, recording nothing and leaving focus there. While a push or another comparison loads, the
+// diff on screen is still the one before: what it has is shown in it, and what's of the next in
+// that, once it's drawn, unless the reader does anything else first.
 
 import { KEY_EVENT, type Side, type Target } from '@lo/ui/commands';
 

@@ -2,10 +2,10 @@
 // thread another feature asked for, such as the threads panel, when the diff isn't drawn, or is
 // about to be drawn anew, as for another comparison; or a place in the tab's history in another
 // comparison, which going back or forward asked for, or in the push that's loading, as a link asks
-// for it. The next diff drawn that has the thread opens it and puts it at the top of the screen; the
-// next diff drawn of another head or comparison than the one on screen as it was asked for shows the
-// place. The reader's next key, click or wheel drops what still waits: they've moved on, and it would
-// move what they're reading.
+// for it. The next diff drawn that has the thread opens it and puts it at the top of the screen;
+// the next diff drawn of another head or comparison than the one on screen as it was asked for
+// shows the place. The reader's next key, click or wheel drops what still waits: they've moved on,
+// and it would move what they're reading.
 
 import { KEY_EVENT, type Target } from '@lo/ui/commands';
 
@@ -35,8 +35,8 @@ const wanted = new Map<string, { readonly wanted: Wanted; readonly stop: () => v
 const listeners = new Set<(tab: string) => void>();
 
 /**
- * Calls `listener` with a tab's id as its diff is to wait to show something: the diff that has it may be
- * ready, and wait to take the place of the one on screen. Returns a function that stops it.
+ * Calls `listener` with a tab's id as its diff is to wait to show something: the diff that has it
+ * may be ready, and wait to take the place of the one on screen. Returns a function that stops it.
  */
 export function onWanted(listener: (tab: string) => void): () => void {
   listeners.add(listener);
@@ -75,8 +75,8 @@ export function wantThread(tab: string, thread: string, focus = false): void {
 }
 
 /**
- * Has tab `tab`'s diff show `target`, with the cursor on it, and focus in it unless `focus` is false,
- * once a diff of another head or comparison than `left`, the one on screen now, is drawn.
+ * Has tab `tab`'s diff show `target`, with the cursor on it, and focus in it unless `focus` is
+ * false, once a diff of another head or comparison than `left`, the one on screen now, is drawn.
  */
 export function wantPlace(tab: string, target: Target, left: string, focus = true): void {
   want(tab, { kind: 'place', target, left, focus });

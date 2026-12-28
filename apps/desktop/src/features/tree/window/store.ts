@@ -42,8 +42,9 @@ export interface Held {
 export const held = tabState<Held | undefined>(() => undefined);
 
 /**
- * Whether each tab's diff holds the view it drew while the next is on its way: the tree goes on with
- * the files it listed too, taking keys and clicks, and the next come in the frame the next view does.
+ * Whether each tab's diff holds the view it drew while the next is on its way: the tree goes on
+ * with the files it listed too, taking keys and clicks, and the next come in the frame the next
+ * view does.
  */
 export const diffHeld = tabState<boolean>(() => false);
 
@@ -123,9 +124,9 @@ export function showState(state: TreeState): void {
 }
 
 /**
- * Keeps the folders main sent for the commit `at`, unless the tree on screen has moved on. A folder asked for
- * that main didn't send isn't in the commit, as a deleted file's folder may not be: it's kept empty,
- * so it isn't asked for again.
+ * Keeps the folders main sent for the commit `at`, unless the tree on screen has moved on. A folder
+ * asked for that main didn't send isn't in the commit, as a deleted file's folder may not be: it's
+ * kept empty, so it isn't asked for again.
  */
 export function addFolders(
   id: string,
