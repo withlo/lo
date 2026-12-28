@@ -113,7 +113,7 @@ function row(id: string, resolved = false): ThreadRow {
 
 /** Main's threads are `threads`. */
 function mainHas(...threads: ThreadRow[]): void {
-  act(() =>
+  act(() => {
     takeThreads({
       id: TAB.id,
       status: 'ready',
@@ -121,8 +121,8 @@ function mainHas(...threads: ThreadRow[]): void {
       missing: 0,
       compared: null,
       problem: null,
-    }),
-  );
+    });
+  });
 }
 
 /** Draws `node` on the page until the test ends. */
