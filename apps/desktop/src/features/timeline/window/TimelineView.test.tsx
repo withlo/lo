@@ -100,8 +100,8 @@ vi.mock('../../comments/window/shared.ts', async (original) => {
 });
 
 /**
- * The text GitHub has of the reader's comment, what it had each time renderings were asked for, and
- * what answers their edit.
+ * The text GitHub has of the reader's comment, what it had each time a rendering of that was asked
+ * for, and what answers their edit.
  */
 const github = {
   text: '',
@@ -117,9 +117,10 @@ installBridge({
   'comments.current': () => ({ threads: undefined, review: undefined, drafts: undefined }),
   'comments.draft': () => undefined,
   'comments.send': () => new Promise(() => {}),
-  'comments.bodies': () => {
+  'comments.bodies': (posts) => {
     const { text, asked } = github;
-    asked.push(text);
+    // A view an earlier test left may ask for its own yet.
+    if (JSON.stringify(posts).includes('IC_9')) asked.push(text);
     return { description: null, posts: [{ id: 'IC_9', html: `<p>${text}</p>` }], gone: [] };
   },
   'comments.kept': () => ({ description: null, posts: [] }),
