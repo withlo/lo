@@ -376,7 +376,7 @@ function startIndex(context: Context): void {
   stops.push(
     service.onPull(follow),
     context.use(comparisons).onChange(follow),
-    context.use(clearing).onClear(() => followed.clear()),
+    followed.clearedWith(context.use(clearing)),
   );
   context.git.onStatus(() => {
     for (const tab of service.list().tabs) if (tab.kind === 'pull') follow(tab.id);

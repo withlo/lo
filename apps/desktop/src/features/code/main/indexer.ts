@@ -10,6 +10,7 @@ import { GitError, type Oid, type Repo, type TreeEntry } from '@lo/git';
 import type { TaggedLanguage } from '@lo/syntax';
 
 import { IpcError } from '../../../ipc/contract.ts';
+import type { CacheClearing } from '../../settings/service.ts';
 import type { IndexState } from '../contract.ts';
 import {
   buildTree,
@@ -199,6 +200,11 @@ export class CodeIndex {
       this.#clearing -= 1;
       this.#pump();
     }
+  }
+
+  /** Is cleared each time the cache is, which fails when this does. Returns what stops that. */
+  clearedWith(cache: CacheClearing): () => void {
+    return cache.onClear(() => this.clear());
   }
 
   stop(): void {

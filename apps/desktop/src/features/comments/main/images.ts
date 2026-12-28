@@ -204,8 +204,8 @@ export class Images {
   readonly #pictures: KeptPictures | undefined;
   readonly #measured: (image: MeasuredImage) => void;
   readonly #limits: ImageLimits;
-  /** The images kept, the one served last at the end. */
-  readonly #kept = new Map<string, LoadedImage>();
+  /** The images kept, the one served last at the end, and how big each in a post is. */
+  readonly #kept = new Map<string, { image: LoadedImage; measured: MeasuredImage | undefined }>();
   #keptBytes = 0;
   /** The images being fetched, or waiting their turn, so two asks at once fetch once. */
   readonly #loading = new Map<string, Promise<LoadedImage>>();
@@ -247,7 +247,7 @@ export class Images {
     if (kept) {
       this.#kept.delete(key);
       this.#kept.set(key, kept);
-      return kept;
+      return kept.image;
     }
     const under = this.#loading.get(key);
     if (under) return under;
@@ -274,10 +274,11 @@ export class Images {
     const last = place && (await this.#fromLastRun(asked, place));
     const take = (image: LoadedImage) => {
       if (!wanted()) return;
-      this.#keep(key, image);
-      if (asked.kind === 'post' && image.size) {
-        this.#measured({ address: asked.address, ...image.size });
-      }
+      const { size } = image;
+      const measured =
+        asked.kind === 'post' && size ? { address: asked.address, ...size } : undefined;
+      this.#keep(key, image, measured);
+      if (measured) this.#measured(measured);
     };
     if (last) take(last);
     if (last && asked.kind === 'post') return last;
@@ -328,6 +329,14 @@ export class Images {
     this.#pictures?.forgetAccount(login);
   }
 
+  /**
+   * Says again how big each image in a post is that this run keeps: once no size is kept, as after
+   * an account is removed, since it's served from here with nothing to measure it.
+   */
+  measureAgain(): void {
+    for (const { measured } of this.#kept.values()) if (measured) this.#measured(measured);
+  }
+
   /** Lets go of everything, as the cache is cleared. Rejects when some of it couldn't be deleted. */
   async clear(): Promise<void> {
     this.#letGo('');
@@ -340,10 +349,10 @@ export class Images {
    */
   #letGo(start: string): void {
     this.#forgotten.set(start, (this.#forgotten.get(start) ?? 0) + 1);
-    for (const [key, { bytes }] of this.#kept) {
+    for (const [key, { image }] of this.#kept) {
       if (!key.startsWith(start)) continue;
       this.#kept.delete(key);
-      this.#keptBytes -= bytes.length;
+      this.#keptBytes -= image.bytes.length;
     }
     for (const key of this.#loading.keys()) {
       if (key.startsWith(start)) this.#loading.delete(key);
@@ -364,14 +373,14 @@ export class Images {
     }
   }
 
-  #keep(key: string, image: LoadedImage): void {
+  #keep(key: string, image: LoadedImage, measured: MeasuredImage | undefined): void {
     if (image.bytes.length > this.#limits.kept) return;
-    this.#kept.set(key, image);
+    this.#kept.set(key, { image, measured });
     this.#keptBytes += image.bytes.length;
-    for (const [oldest, { bytes }] of this.#kept) {
+    for (const [oldest, { image: old }] of this.#kept) {
       if (this.#keptBytes <= this.#limits.kept) break;
       this.#kept.delete(oldest);
-      this.#keptBytes -= bytes.length;
+      this.#keptBytes -= old.bytes.length;
     }
   }
 

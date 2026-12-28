@@ -1,5 +1,6 @@
-// What Settings asks of the cache: how much room the local copies take, and clearing them with the
-// answers Lo saved from GitHub. Nothing here calls Electron, so it runs under unit tests.
+// What Settings asks of the cache: how much room the local copies and comments take, and clearing
+// them with the answers Lo saved from GitHub. Nothing here calls Electron, so it runs under unit
+// tests.
 
 import type { Cache, GitStatus } from '@lo/git';
 
@@ -12,14 +13,20 @@ export interface Copies {
 }
 
 /**
- * How much room the local copies take against the cap, or why there are none. Before Lo has looked
- * for git, and while it opens the cache once it has found it, the answer is `checking`; with no git
- * that works there is no cache.
+ * How much room the local copies take against the cap, or why there are none, and how much comments
+ * and images take, which is what `rooms` say in all. Before Lo has looked for git, and while it opens
+ * the cache once it has found it, the answer is `checking`; with no git that works there is no
+ * cache.
  */
-export async function measure({ cache, status }: Copies): Promise<CacheUsage> {
-  if (cache) return cacheUsage.parse({ status: 'ready', used: await cache.size(), cap: cache.cap });
-  const looking = status === undefined || status.status === 'found';
-  return cacheUsage.parse({ status: looking ? 'checking' : 'unavailable' });
+export async function measure(
+  { cache, status }: Copies,
+  rooms: Iterable<() => Promise<number>> = [],
+): Promise<CacheUsage> {
+  if (!cache && (status === undefined || status.status === 'found')) return { status: 'checking' };
+  let comments = 0;
+  for (const room of rooms) comments += await room();
+  if (!cache) return cacheUsage.parse({ status: 'unavailable', comments });
+  return cacheUsage.parse({ status: 'ready', used: await cache.size(), cap: cache.cap, comments });
 }
 
 /** What clears the answers Lo saved from GitHub, which are kept with the accounts. */

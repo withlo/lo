@@ -6,7 +6,7 @@
 import type { Database } from '../../../main/database.ts';
 import type { GithubAccess } from '../../accounts/service.ts';
 import type { CacheClearing } from '../../settings/service.ts';
-import { MAX_SIZED_ADDRESS, type BotPicture, type MeasuredImage } from '../contract.ts';
+import { measuredImage, type BotPicture, type MeasuredImage } from '../contract.ts';
 import { askGitHub, BotPictures, BotTable, type BotAccounts } from './bots.ts';
 import { Images, type ImagesOptions } from './images.ts';
 import { KeptFiles, PICTURES, RENDERINGS } from './kept.ts';
@@ -59,12 +59,13 @@ export function startKept(options: KeptOptions): Kept {
     botMissing: (login, address) => bots.missing(login, address),
     pictures,
     measured(image) {
-      if (image.address.length > MAX_SIZED_ADDRESS) return;
-      measured(image);
+      // Whatever goes wrong here, the image is shown all the same, and measured again the next time.
       try {
+        // An SVG may say it's longer than the window takes, and an address may be too long to keep.
+        if (!measuredImage.safeParse(image).success) return;
+        measured(image);
         sizes.keep(image);
       } catch (error) {
-        // It's shown all the same, and measured again the next time.
         log(`an image's size wasn't kept: ${String(error)}`);
       }
     },
@@ -77,17 +78,21 @@ export function startKept(options: KeptOptions): Kept {
         renderings.forgetAccount(event.login);
         images.forgetAccount(event.login);
         sizes.clear();
+        images.measureAgain();
       }
     }),
-    clearing.onClear(async () => {
-      const cleared = Promise.all([renderings.clear(), images.clear()]);
-      try {
-        keptBots.clear();
-        sizes.clear();
-      } finally {
-        await cleared;
-      }
-    }),
+    clearing.onClear(
+      async () => {
+        const cleared = Promise.all([renderings.clear(), images.clear()]);
+        try {
+          keptBots.clear();
+          sizes.clear();
+        } finally {
+          await cleared;
+        }
+      },
+      async () => (await posts.room()) + (await pictures.room()),
+    ),
   ];
   github
     .accounts()

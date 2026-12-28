@@ -67,10 +67,11 @@ export const settings = defineService<SettingsStore>('settings.file');
 export interface CacheClearing {
   /**
    * Calls `clear` each time the cache is cleared, once the local copies are. One that throws or
-   * rejects has Lo say that the cache couldn't be cleared, after the rest of it is. Returns a
-   * function that stops it.
+   * rejects has Lo say that the cache couldn't be cleared, after the rest of it is. `room` says how
+   * much of the disk what it clears takes, in bytes, where Settings is to say so. Returns a function
+   * that stops both.
    */
-  onClear(clear: () => void | Promise<void>): () => void;
+  onClear(clear: () => void | Promise<void>, room?: () => Promise<number>): () => void;
 }
 
 export const clearing = defineService<CacheClearing>('settings.clearing');
