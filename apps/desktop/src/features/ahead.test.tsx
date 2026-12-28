@@ -496,8 +496,8 @@ test.each<[string, () => void]>([
   [
     'its tab closing',
     () => {
-      showTabs({ tabs: [], active: undefined });
-      keepBoxesOf(new Set());
+      showTabs({ tabs: [{ ...TAB, id: 'other' }], active: 'other' });
+      keepBoxesOf(new Set(['other']));
     },
   ],
 ])('%s keeps its words as a draft', async (_, leave) => {
