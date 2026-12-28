@@ -2,6 +2,7 @@ import { createContext, useContext, type KeyboardEvent, type ReactNode } from 'r
 
 import type { CopySaid } from './CopyButton.tsx';
 import { UNFOCUSABLE } from './focus.ts';
+import { isSelected } from './selection.ts';
 import { useLinkTip } from './Tips.tsx';
 
 /** Whether a modifier is held too, so the key isn't only itself. */
@@ -28,12 +29,6 @@ const LinkMenuContext = createContext<OpenLinkMenu>(() => false);
 /** Gives the links inside it their menu, which `open` opens as one is right-clicked. */
 export function LinkMenu({ open, children }: { open: OpenLinkMenu; children?: ReactNode }) {
   return <LinkMenuContext value={open}>{children}</LinkMenuContext>;
-}
-
-/** Whether text selected takes in any of `element`, whose right-click is then the text's. */
-function isSelected(element: Element): boolean {
-  const selected = element.ownerDocument.getSelection();
-  return selected !== null && !selected.isCollapsed && selected.containsNode(element, true);
 }
 
 export interface LinkProps {
@@ -89,6 +84,7 @@ export function Link({
         press(event.currentTarget, onFollow(event.currentTarget));
       }}
       onContextMenu={(event) => {
+        // On text selected, it's the text's.
         if (!page || event.defaultPrevented || isSelected(event.currentTarget)) return;
         if (!openMenu(page, { x: event.clientX, y: event.clientY })) return;
         event.preventDefault();
