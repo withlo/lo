@@ -1,0 +1,38 @@
+# The commits of some pull requests, whose node IDs are $ids: the first and the last hundred of each,
+# which are all of them up to two hundred. For one Lo merges, or merges with another, beyond the
+# twenty `StackNeighbours` reads; and for one that changed elsewhere in the repository, to see whether
+# it holds a stack's commits now. Fifty pull requests cost 1 point, and take GitHub a second or two.
+query PullCommits($ids: [ID!]!) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  nodes(ids: $ids) {
+    __typename
+    ... on PullRequest {
+      id
+      number
+      headRefOid
+      oldest: commits(first: 100) {
+        totalCount
+        nodes {
+          commit {
+            id
+            oid
+          }
+        }
+      }
+      latest: commits(last: 100) {
+        nodes {
+          commit {
+            id
+            oid
+          }
+        }
+      }
+    }
+  }
+}

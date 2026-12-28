@@ -204,13 +204,16 @@ describe('marking files viewed', { timeout: 10_000 }, () => {
       (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
         const { pathname } = new URL(new Request(input, init).url);
         if (!pathname.endsWith('/pulls/2')) return replay(input, init);
+        const repo = { id: 1, default_branch: 'main' };
         const summary = {
+          node_id: 'PR_2',
           number: 2,
           title: 'A title',
           state: 'open',
+          draft: false,
           updated_at: '2026-11-11T14:00:00Z',
-          head: { ref: 'feature', sha: newest },
-          base: { ref: 'main', sha: 'b'.repeat(40) },
+          head: { ref: 'feature', sha: newest, repo },
+          base: { ref: 'main', sha: 'b'.repeat(40), repo },
         };
         return Promise.resolve(Response.json(summary));
       },

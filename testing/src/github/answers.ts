@@ -15,7 +15,10 @@ export interface Holdings {
 
 const user = (login: string): Made => ({ __typename: 'User', login });
 
-const oidOf = (oid: string): Made => ({ __typename: 'Commit', oid });
+/** What a commit's node ID starts with, before its SHA. */
+const COMMIT_ID = 'C_';
+
+const oidOf = (oid: string): Made => ({ __typename: 'Commit', id: `${COMMIT_ID}${oid}`, oid });
 
 /** GitHub's names of owners and repositories don't mind their case. */
 const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
@@ -36,6 +39,10 @@ export function nodeId(pull: MadePull): string {
   return `PR_${pull.owner}_${pull.repo}_${pull.number}`;
 }
 
+function repositoryId({ owner, repo }: MadePull): string {
+  return `R_${owner}_${repo}`;
+}
+
 export function pageOf(pull: MadePull): string {
   return `https://github.com/${pull.owner}/${pull.repo}/pull/${pull.number}`;
 }
@@ -47,11 +54,31 @@ export function graphqlRoot(holdings: Holdings): Made {
     rateLimit: { cost: 1, limit: 5000, remaining: 4900, used: 100, resetAt: inAnHour() },
     repository: ({ owner, name }: { owner: string; name: string }) =>
       repositoryAnswer(holdings, owner, name),
-    nodes: ({ ids }: { ids: readonly string[] }) => ids.map((id) => renderedAnswer(holdings, id)),
+    nodes: ({ ids }: { ids: readonly string[] }) =>
+      ids.map((id) => {
+        const pull = holdings.pulls.find((each) => nodeId(each) === id);
+        if (pull) return pullAnswer(holdings, pull);
+        return id.startsWith(COMMIT_ID)
+          ? commitHeldAnswer(holdings, id.slice(COMMIT_ID.length))
+          : renderedAnswer(holdings, id);
+      }),
     markFileAsViewed: ({ input }: { input: { pullRequestId: string; path: string } }) =>
       viewedAnswer(holdings, input, true),
     unmarkFileAsViewed: ({ input }: { input: { pullRequestId: string; path: string } }) =>
       viewedAnswer(holdings, input, false),
+  };
+}
+
+/** A commit, with the pull requests that hold it. */
+function commitHeldAnswer(holdings: Holdings, oid: string): Made {
+  const holding = holdings.pulls.filter(({ commits }) => commits.some((each) => each.oid === oid));
+  return {
+    ...oidOf(oid),
+    associatedPullRequests: (asked: object) =>
+      page(
+        holding.map((each) => pullAnswer(holdings, each)),
+        asked,
+      ),
   };
 }
 
@@ -89,6 +116,15 @@ export function inAnHour(): string {
   return new Date(Date.now() + 3_600_000).toISOString();
 }
 
+/** Which of a repository's pull requests a query asks for. */
+interface PullsAsked {
+  readonly states?: string[] | null;
+  readonly baseRefName?: string | null;
+  readonly headRefName?: string | null;
+  readonly first?: number;
+  readonly after?: string;
+}
+
 function repositoryAnswer(holdings: Holdings, owner: string, name: string): Made | null {
   const pulls = holdings.pulls.filter(
     (each) =>
@@ -99,6 +135,7 @@ function repositoryAnswer(holdings: Holdings, owner: string, name: string): Made
   if (!first) return null;
   return {
     __typename: 'Repository',
+    id: repositoryId(first),
     name: first.repo,
     nameWithOwner: `${first.owner}/${first.repo}`,
     owner: user(first.owner),
@@ -114,11 +151,17 @@ function repositoryAnswer(holdings: Holdings, owner: string, name: string): Made
       const pull = pullIn(holdings, owner, name, number);
       return pull ? pullAnswer(holdings, pull) : null;
     },
-    pullRequests: ({ states, ...asked }: { states?: string[]; first?: number; after?: string }) =>
+    pullRequests: ({ states, baseRefName, headRefName, ...asked }: PullsAsked) =>
       page(
-        !states || states.includes('OPEN')
-          ? pulls.toSorted((a, b) => b.number - a.number).map((each) => pullAnswer(holdings, each))
-          : [],
+        pulls
+          .filter(
+            ({ base, head }) =>
+              (!states || states.includes('OPEN')) &&
+              (baseRefName ?? base.branch) === base.branch &&
+              (headRefName ?? head.branch) === head.branch,
+          )
+          .toSorted((a, b) => b.number - a.number)
+          .map((each) => pullAnswer(holdings, each)),
         asked,
       ),
   };
@@ -148,6 +191,7 @@ function pullAnswer(holdings: Holdings, pull: MadePull): Made {
     headRefOid: pull.head.oid,
     headRef: { name: pull.head.branch, target: oidOf(pull.head.oid) },
     isCrossRepository: false,
+    repository: { id: repositoryId(pull) },
     headRepository: {
       nameWithOwner: `${pull.owner}/${pull.repo}`,
       name: pull.repo,
@@ -278,6 +322,11 @@ export function folderOf(holdings: Holdings, owner: string, repo: string): strin
 /** How often GitHub asks for a ref to be read, at most, in seconds. */
 const REF_INTERVAL = '300';
 
+/** Orders pull requests by when they last changed, the latest first. */
+function lastChanged(a: MadePull, b: MadePull): number {
+  return b.updatedAt.localeCompare(a.updatedAt);
+}
+
 /** Answers a REST read of `path`, or nothing for one the made GitHub doesn't know. */
 export function restAnswer(
   holdings: Holdings,
@@ -297,7 +346,11 @@ export function restAnswer(
   const folder = folderOf(holdings, owner, repo);
 
   if (rest === '') return { json: repositoryView(pulls[0]!) };
-  if (rest === '/pulls') return listed(pulls.toReversed(), path, query, pullView);
+  if (rest === '/pulls') {
+    const newest =
+      query.get('sort') === 'updated' ? pulls.toSorted(lastChanged) : pulls.toReversed();
+    return listed(newest, path, query, pullView);
+  }
   if (rest.startsWith('/rules/branches/') || rest === '/activity') return { json: [] };
 
   const [, number, files] = /^\/pulls\/(\d+)(\/files)?$/.exec(rest) ?? [];
@@ -331,10 +384,11 @@ export function restAnswer(
   return undefined;
 }
 
-function repositoryView({ owner, repo, base }: MadePull): Made {
+function repositoryView(pull: MadePull): Made {
+  const { owner, repo, base } = pull;
   return {
     id: 1,
-    node_id: `R_${owner}_${repo}`,
+    node_id: repositoryId(pull),
     name: repo,
     full_name: `${owner}/${repo}`,
     private: false,

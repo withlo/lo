@@ -13,10 +13,7 @@ import {
 import { notFound } from './pager.ts';
 import type { RepoRef } from './refs.ts';
 
-/**
- * A merged pull request, with what finding stacks reads of it: the `MergedPullRequestFields`
- * fragment, which `OpenPullRequests` reads too.
- */
+/** A merged pull request, with what finding stacks reads of it: the `MergedPullRequestFields` fragment. */
 export type MergedPullRequest = MergedPullRequestFieldsFragment;
 
 /** How many of a branch's merged pull requests are read, newest first. A branch name is rarely used for more than one. */

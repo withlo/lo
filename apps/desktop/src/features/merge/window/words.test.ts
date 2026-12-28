@@ -85,6 +85,7 @@ function state(change: Partial<MergeState> = {}): MergeState {
     stall: null,
     off: null,
     place: { kind: 'alone' },
+    commits: 'read',
     offers: NO_OFFERS,
     ...change,
   };
@@ -314,6 +315,28 @@ test('rules Lo doesn’t check, and a block it may not see all of, are said and 
     title: 'Over 1,000 checks',
     detail: 'The first 1,000 are shown.',
   });
+});
+
+test('commits it may take from a pull request Lo couldn’t read are said once that’s sure, where it can merge', () => {
+  expect(rowsOf(state({ commits: 'unread' }), NOW, WHO)).toEqual([
+    expect.objectContaining({
+      kind: 'info',
+      title: 'May include commits from other open pull requests Lo couldn’t read',
+      inTheWay: false,
+    }),
+  ]);
+  const above = { kind: 'refused', why: 'Merge #137 first', again: false } as const;
+  const quiet: Partial<MergeState>[] = [
+    { commits: 'reading' },
+    { commits: 'read' },
+    { commits: 'unread', place: above },
+    { commits: 'unread', place: { kind: 'convert', offer: 'x' } },
+    { commits: 'unread', place: null },
+    { commits: 'unread', verdict: 'merged' },
+  ];
+  for (const change of quiet) {
+    expect(rowsOf(state(change), NOW, WHO)).toEqual([]);
+  }
 });
 
 test('a ready pull request that can’t merge names the account or the repo why', () => {

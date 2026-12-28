@@ -254,8 +254,6 @@ export class PullTab {
   #shownBase: Base | undefined;
   /** The commit its diff starts from, for a stack's layer the stacks feature compares with another. */
   #compareFrom: string | undefined;
-  /** The head branch of the layer below, whose changes that commit leaves out. */
-  #below: string | undefined;
   /** Where a stack's layer's own changes start, as the stacks feature works it out. */
   #ownStart: string | undefined;
   #answer: Answer | undefined;
@@ -596,12 +594,10 @@ export class PullTab {
    * nothing, with its base branch, as GitHub does: the local copy's merge base is then where the
    * head meets the commit. The diff starts again from there, and is drawn anew: at once, or where it
    * starts as Lo saved it, once with what GitHub said of its base ({@link PullTabInfo.start}).
-   * `below` is the branch of the layer below, whose changes the commit leaves out.
    */
-  compareFrom(commit: string | undefined, below?: string): void {
+  compareFrom(commit: string | undefined): void {
     if (this.#closed) return;
     const answer = this.#answer;
-    this.#below = commit === undefined ? undefined : below;
     if (answer) {
       if (answer.chosen && commit === answer.from) return;
       this.#answer = { ...answer, chosen: true, from: commit };
@@ -844,7 +840,6 @@ export class PullTab {
       ...(this.#base?.said === false ? { saved: true } : {}),
       local: this.#localState(),
       compareFrom: this.#compareFrom,
-      below: this.#layerBelow(),
       ...this.#savedStart(),
       drawn: this.#started && this.#drawnAt !== undefined && this.#drawnAt === this.#shown,
       run: this.#options.run?.layers,
@@ -859,13 +854,6 @@ export class PullTab {
     return this.#shownBase?.said === false ? { start: { kind: 'saved' } } : {};
   }
 
-  /** The branch of the layer below it, as far as where its diff starts says: {@link PullTabInfo.below}. */
-  #layerBelow(): string | undefined {
-    if (this.#compareFrom !== undefined) return this.#below;
-    const was = this.#shownBase?.branch;
-    return this.#answer && was !== this.#answer.base.branch ? was : undefined;
-  }
-
   /** Keeps where its diff starts, once GitHub has said, as it comes to start there. */
   #keepStart(): void {
     const { starts, run } = this.#options;
@@ -875,13 +863,12 @@ export class PullTab {
     if (head === undefined || !base?.said) return;
     const { login } = this.#acting;
     const from = this.#compareFrom;
-    const below = this.#below;
     // While its base branch changes under it, it goes on starting where it did.
-    const said = JSON.stringify([login, head, from, below]);
+    const said = JSON.stringify([login, head, from]);
     if (said === this.#keptStart) return;
     this.#keptStart = said;
     try {
-      starts.keep(login, this.pull, { head, base, from, below }, Date.now());
+      starts.keep(login, this.pull, { head, base, from }, Date.now());
     } catch (error) {
       this.#options.log(`keeping where its diff starts: ${describe(error)}`);
     }
@@ -1457,7 +1444,6 @@ export class PullTab {
     else if (this.#compareFrom !== undefined) return;
     if (!kept) return;
     this.#compareFrom = kept.from;
-    this.#below = kept.below;
   }
 
   /** Where the pull request's diff started as the reader last had it on screen, if they did. */

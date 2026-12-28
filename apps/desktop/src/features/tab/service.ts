@@ -81,13 +81,6 @@ export interface PullTabInfo {
    */
   readonly compareFrom: string | undefined;
   /**
-   * The head branch of the layer below it, as far as where its diff starts says: the one whose
-   * changes {@link PullTabInfo.compareFrom} leaves out, or, while its diff starts where Lo saved it
-   * did, the base branch it had then, where GitHub has it on another now. That layer may have merged
-   * since.
-   */
-  readonly below?: string | undefined;
-  /**
    * While its diff starts where Lo saved it did, or had it from a poll before the tab was shown, how
    * that stands. `saved`: GitHub has yet to answer, or gave a newer head, and it goes on starting
    * there. `again`: GitHub has said at `at`, in milliseconds since the Unix epoch, that the head on
@@ -174,11 +167,9 @@ export interface TabService {
    * with its base branch for nothing: its local copy's merge base becomes where the head meets the
    * commit, fetched by its ID if the copy lacks it, so its diff, tree, whole files and overview
    * start there. Its diff starts again, so call it before the view is drawn, or when the reader
-   * asks. `below` is the head branch of the layer below, whose changes the commit leaves out, which
-   * is kept with it ({@link PullTabInfo.below}). Nothing for no such view, or for a run of layers,
-   * which starts where it was made to.
+   * asks. Nothing for no such view, or for a run of layers, which starts where it was made to.
    */
-  compareFrom(id: string, commit: string | undefined, below?: string): void;
+  compareFrom(id: string, commit: string | undefined): void;
   /**
    * Says where the own changes of view `id`'s pull request, a stack's layer, start: `commit`, or at
    * its base branch for nothing. While its diff starts there, the reader isn't offered another start
@@ -270,6 +261,23 @@ export function writtenIn(
   const as = accounts.find((each) => sameLogin(each, login));
   if (as === undefined) return undefined;
   return { login: as, pull: new PullRef(repository.owner, repository.name, number) };
+}
+
+/**
+ * Opens `pull` in a tab again as `login`, who wrote something there, unless its repository's open
+ * tabs act as another account by now, which this one then does too. The view that shows it.
+ */
+export function openAgain(
+  tabs: Pick<TabService, 'acting' | 'open'>,
+  { login, pull }: Written,
+): string {
+  const { owner, name } = pull.repo;
+  const acting = tabs.acting(pull.repo);
+  const theirs = acting.length === 0 || acting.some((each) => sameLogin(each, login));
+  return tabs.open(
+    { kind: 'pull', owner, repo: name, number: pull.number },
+    theirs ? { login } : undefined,
+  );
 }
 
 /**

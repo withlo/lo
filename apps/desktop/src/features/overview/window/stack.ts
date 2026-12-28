@@ -545,7 +545,8 @@ export function followStackOf(id: string, view: StackView | undefined): void {
   const named = ownNames(id);
   const stack = stackOf(view, named, layersSaid.get(id));
   // Its overview names a stack it isn't found in: its layers may have landed.
-  if (named != null && view?.kind === 'none' && view.lone === null) lookForStack(id);
+  const looked = view?.kind !== 'none' || view.lone?.notes.some(({ kind }) => kind !== 'busy');
+  if (named != null && !looked) lookForStack(id);
   const none = stack === null && view !== undefined && view.kind !== 'unknown';
   if (stackless.get(id) !== none) stackless.set(id, none);
   if (stack === undefined || following.get(id) === stack) return;

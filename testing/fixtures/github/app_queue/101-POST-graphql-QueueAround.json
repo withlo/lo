@@ -1,0 +1,345 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "QueueAround",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "branch": "merge/4/base"
+    },
+    "query_sha256": "8f7989999482f1d987e581176dbc59c766f53f161fbb01d9d82a4d6a2dccabac"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "3893",
+      "x-ratelimit-reset": "1798431207",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "1107"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 1,
+          "limit": 5000,
+          "remaining": 3893,
+          "used": 1107,
+          "resetAt": "2026-12-28T04:13:27Z"
+        },
+        "repository": {
+          "defaultBranchRef": {
+            "name": "main"
+          },
+          "pullRequests": {
+            "nodes": [
+              {
+                "baseRefName": "r4p/base"
+              },
+              {
+                "baseRefName": "rows/base"
+              },
+              {
+                "baseRefName": "r4p/base"
+              },
+              {
+                "baseRefName": "r4p/base"
+              },
+              {
+                "baseRefName": "r4p/base"
+              },
+              {
+                "baseRefName": "r4p/base"
+              },
+              {
+                "baseRefName": "acts/1/a"
+              },
+              {
+                "baseRefName": "acts/1/b"
+              },
+              {
+                "baseRefName": "acts/1/a"
+              },
+              {
+                "baseRefName": "r4w/mbase"
+              },
+              {
+                "baseRefName": "r4w/mbase"
+              },
+              {
+                "baseRefName": "r4w/mbase"
+              },
+              {
+                "baseRefName": "r4w/mbase"
+              },
+              {
+                "baseRefName": "r4w/base"
+              },
+              {
+                "baseRefName": "r4w/base"
+              },
+              {
+                "baseRefName": "main"
+              },
+              {
+                "baseRefName": "landed/5/c"
+              },
+              {
+                "baseRefName": "landed/5/b"
+              },
+              {
+                "baseRefName": "landed/5/base"
+              },
+              {
+                "baseRefName": "landed/2/c"
+              },
+              {
+                "baseRefName": "landed/2/base"
+              },
+              {
+                "baseRefName": "landed/1/c"
+              },
+              {
+                "baseRefName": "merge/12/override"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "e4/gated"
+              },
+              {
+                "baseRefName": "e4/gated"
+              },
+              {
+                "baseRefName": "merge/12/base"
+              },
+              {
+                "baseRefName": "merge/12/chain-1"
+              },
+              {
+                "baseRefName": "merge/12/base"
+              },
+              {
+                "baseRefName": "merge/12/stack-1"
+              },
+              {
+                "baseRefName": "merge/12/base"
+              },
+              {
+                "baseRefName": "merge/12/base"
+              },
+              {
+                "baseRefName": "merge/12/base"
+              },
+              {
+                "baseRefName": "merge/12/base"
+              },
+              {
+                "baseRefName": "merge/12/base"
+              },
+              {
+                "baseRefName": "merge/12/base"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "e4/gated"
+              },
+              {
+                "baseRefName": "e4/gated"
+              },
+              {
+                "baseRefName": "merge/11/base"
+              },
+              {
+                "baseRefName": "merge/11/base"
+              },
+              {
+                "baseRefName": "merge/11/base"
+              },
+              {
+                "baseRefName": "merge/10/override"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "e4/gated"
+              },
+              {
+                "baseRefName": "e4/gated"
+              },
+              {
+                "baseRefName": "merge/10/base"
+              },
+              {
+                "baseRefName": "merge/10/chain-1"
+              },
+              {
+                "baseRefName": "merge/10/base"
+              },
+              {
+                "baseRefName": "merge/10/stack-1"
+              },
+              {
+                "baseRefName": "merge/10/base"
+              },
+              {
+                "baseRefName": "merge/10/base"
+              },
+              {
+                "baseRefName": "merge/10/base"
+              },
+              {
+                "baseRefName": "merge/10/base"
+              },
+              {
+                "baseRefName": "merge/10/base"
+              },
+              {
+                "baseRefName": "merge/9/override"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "e4/gated"
+              },
+              {
+                "baseRefName": "e4/gated"
+              },
+              {
+                "baseRefName": "merge/9/base"
+              },
+              {
+                "baseRefName": "merge/9/chain-1"
+              },
+              {
+                "baseRefName": "merge/9/base"
+              },
+              {
+                "baseRefName": "merge/9/stack-1"
+              },
+              {
+                "baseRefName": "merge/9/base"
+              },
+              {
+                "baseRefName": "merge/9/base"
+              },
+              {
+                "baseRefName": "merge/9/base"
+              },
+              {
+                "baseRefName": "merge/9/base"
+              },
+              {
+                "baseRefName": "merge/9/base"
+              },
+              {
+                "baseRefName": "merge/9/base"
+              },
+              {
+                "baseRefName": "merge/8/override"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "e4/gated"
+              },
+              {
+                "baseRefName": "e4/gated"
+              },
+              {
+                "baseRefName": "merge/8/base"
+              },
+              {
+                "baseRefName": "merge/8/base"
+              },
+              {
+                "baseRefName": "merge/8/base"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "merge/8/base"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "merge/8/base"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "merge/8/base"
+              },
+              {
+                "baseRefName": "e4/queued"
+              },
+              {
+                "baseRefName": "merge/8/base"
+              },
+              {
+                "baseRefName": "e4/gated"
+              },
+              {
+                "baseRefName": "e4/gated"
+              },
+              {
+                "baseRefName": "merge/7/chain-1"
+              },
+              {
+                "baseRefName": "merge/7/base"
+              },
+              {
+                "baseRefName": "merge/7/stack-1"
+              },
+              {
+                "baseRefName": "merge/7/base"
+              }
+            ]
+          },
+          "mergeQueue": null
+        }
+      }
+    }
+  }
+}
