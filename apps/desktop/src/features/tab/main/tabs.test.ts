@@ -475,6 +475,34 @@ describe('what a list said of a pull request opened from it', () => {
     expect(tabs.list().tabs[0]).toMatchObject({ layer: 2211, ...now });
   });
 
+  it('shows as the stack’s keys come to a layer never shown, and not once anything’s been said of it', () => {
+    const { tabs } = tabsOn(database());
+    tabs.open(fd, as, listed);
+    const above = { title: 'Honor jemalloc in tests', state: 'draft' } as const;
+    expect(tabs.layer('t1', 2213, above)).toBe('t1:2213');
+    expect(tabs.list().tabs[0]).toMatchObject({ layer: 2213, ...above });
+    // Back at the first, and up again: each has what it had.
+    tabs.layer('t1:2213', 2212, above);
+    expect(tabs.list().tabs[0]).toMatchObject(listed);
+    const now = { title: 'Honor jemalloc in tests', state: 'open' } as const;
+    tabs.describe('t1:2213', now);
+    tabs.layer('t1', 2213, above);
+    expect(tabs.list().tabs[0]).toMatchObject({ layer: 2213, ...now });
+    // With nothing known of it, its title comes from GitHub.
+    tabs.layer('t1', 2214);
+    expect(tabs.list().tabs[0]).not.toHaveProperty('title');
+  });
+
+  it('gives way to GitHub’s answer though that’s what Lo had saved', () => {
+    const { tabs } = tabsOn(database());
+    tabs.open(fd, as, listed);
+    const merged = { title: 'Honor jemalloc requests', state: 'merged' } as const;
+    tabs.describe('t1', { ...merged, saved: true });
+    expect(tabs.list().tabs[0]).toMatchObject(listed);
+    tabs.describe('t1', merged);
+    expect(tabs.list().tabs[0]).toMatchObject(merged);
+  });
+
   it('is nothing for one opened by a link alone, which shows what Lo saved, then what GitHub says', () => {
     const { tabs } = tabsOn(database());
     tabs.open(fd, as);

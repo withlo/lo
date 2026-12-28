@@ -935,6 +935,10 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     expect(after.tab.info()).toMatchObject({ provisional: false });
     expect(after.tab.info().saved).toBeUndefined();
     expect(after.sent.pull?.header?.title).toBe(TITLE);
+    // What GitHub says is kept as its own though Lo had saved the same, and its poll changes nothing.
+    const titled = after.kept.filter((each) => each.title !== undefined);
+    expect(titled[0]).toEqual({ title: TITLE, state: 'open', saved: true });
+    expect(titled.at(-1)).toEqual({ title: TITLE, state: 'open' });
     after.tab.close();
   });
 

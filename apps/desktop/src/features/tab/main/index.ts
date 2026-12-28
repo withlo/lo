@@ -244,7 +244,7 @@ export default defineFeature(contract, {
     select(choice, context) {
       tabsOf(context).select(choice);
     },
-    layer: ({ id, number }, context) => tabsOf(context).layer(id, number),
+    layer: ({ id, number, heading }, context) => tabsOf(context).layer(id, number, heading),
     move: (input, context) =>
       'to' in input
         ? tabsOf(context).move(input.id, input.to, input.strip)

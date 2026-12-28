@@ -547,7 +547,8 @@ change and as the space around the tree does, unless you've scrolled the tree yo
 it stays where you left it until another layer is shown. `]s` and `[s` walk the tree from top to
 bottom, finishing one branch before starting the next, and stop at either end. Showing a layer isn't
 a jump, so `⌃o` doesn't go back to the one before. A link to any layer opens the whole stack in one
-tab, at that layer, and each layer keeps its own place.
+tab, at that layer, and each layer keeps its own place. One shown for the first time has the title
+and state its row has until GitHub gives them.
 
 When the stack has an overview, its row comes first in the tree, above the base branch. Showing it,
 from the row, with `g s`, or from the line on each layer's overview that says the layer is part of a
