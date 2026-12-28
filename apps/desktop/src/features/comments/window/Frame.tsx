@@ -90,11 +90,11 @@ function usePending(view: string): boolean {
 
 /**
  * The foot's buttons, always in one order, "Send now" then "Add to review": only the fill moves, to
- * the main one, as `c` or `C` opened the box. While a pending review
- * exists GitHub adds every comment to it, so the box has "Add to review" alone. An edit's has one,
- * which saves it. A comment on the pull request itself joins no review, so its one button sends it,
- * with `⌘⏎` as `⌥⏎` does. A button that can't be pressed says why in its tooltip, and the one
- * pressed says it's working until GitHub answers.
+ * the main one, as `c` or `C` opened the box, and `⌘⏎` with it, `⌥⏎` being the other's. While a
+ * pending review exists GitHub adds every comment to it, so the box has "Add to review" alone. An
+ * edit's has one, which saves it. A comment on the pull request itself joins no review, so its one
+ * button sends it. A button that can't be pressed says why in its tooltip, and the one pressed says
+ * it's working until GitHub answers.
  */
 function footOf(
   box: Box,
@@ -118,7 +118,7 @@ function footOf(
   ): CommentBoxAction => ({
     label,
     icon,
-    keys: boxKeys('addToReview'),
+    keys: boxKeys('send'),
     primary: true,
     disabled,
     why: reason,
@@ -129,7 +129,7 @@ function footOf(
   const button = (how: 'review' | 'now'): CommentBoxAction => ({
     label: how === 'review' ? 'Add to review' : 'Send now',
     icon: how === 'review' ? 'review' : 'send',
-    keys: boxKeys(how === 'review' ? 'addToReview' : 'postNow'),
+    keys: boxKeys(state.primary === how ? 'send' : 'sendOther'),
     primary: state.primary === how,
     disabled,
     why: reason,

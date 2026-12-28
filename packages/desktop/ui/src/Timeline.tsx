@@ -191,6 +191,8 @@ export interface TimelineProps extends Omit<
   focused?: string | undefined;
   /** The list itself, which can take focus, with the row the keyboard is on as its active descendant. */
   listRef?: Ref<HTMLOListElement> | undefined;
+  /** What stands above the rows, outside the list: a {@link TimelineSkeleton} while they're read. */
+  lead?: ReactNode;
   /** What follows the rows, outside the list: the box at the timeline's end, a {@link TimelineEnd}. */
   end?: ReactNode;
 }
@@ -206,6 +208,7 @@ export function Timeline({
   children,
   focused,
   listRef,
+  lead,
   end,
   className = '',
   ...rest
@@ -215,6 +218,7 @@ export function Timeline({
   return (
     <div className="@container py-24">
       <div className="timeline-inset">
+        {lead}
         <ol
           ref={listRef}
           role="listbox"
@@ -899,18 +903,19 @@ function CardSkeleton({ lines }: { lines: readonly string[] }) {
 }
 
 /**
- * The timeline as it lays out while it's read: the description's card, events and comments' cards,
- * each a row on the rail at its usual height, with bars where the words will be: as many as fill
- * the pane in a window of the usual height, cut off at its foot. Its rows take its place in one
- * Swap. Put it in `Skeletons`, which says what's read.
+ * The timeline's rows as they lay out while they're read, its `lead`: the description's card, events
+ * and comments' cards, each a row on the rail at its usual height, with bars where the words will
+ * be: as many as fill the pane in a window of the usual height, cut off at its foot, or, `short`,
+ * the first two, with the box at the timeline's end under them. The rows take its place in one Swap.
+ * Put it in `Skeletons`, which says what's read.
  */
-export function TimelineSkeleton() {
+export function TimelineSkeleton({ short = false }: { short?: boolean | undefined }) {
   return (
-    <div className="@container py-24">
-      <div className="timeline-inset">
-        <ol className="mx-auto flex max-w-timeline-w list-none flex-col">
-          <CardSkeleton lines={['w-full', 'w-full', 'w-3/5']} />
-          <EventSkeleton width="w-1/3" />
+    <ol className="mx-auto flex max-w-timeline-w list-none flex-col">
+      <CardSkeleton lines={['w-full', 'w-full', 'w-3/5']} />
+      <EventSkeleton width="w-1/3" />
+      {!short && (
+        <>
           <EventSkeleton width="w-2/5" />
           <CardSkeleton lines={['w-full', 'w-1/2']} />
           <EventSkeleton width="w-1/4" />
@@ -920,8 +925,8 @@ export function TimelineSkeleton() {
           <EventSkeleton width="w-1/4" />
           <CardSkeleton lines={['w-full', 'w-full', 'w-1/2']} />
           <EventSkeleton width="w-1/3" />
-        </ol>
-      </div>
-    </div>
+        </>
+      )}
+    </ol>
   );
 }

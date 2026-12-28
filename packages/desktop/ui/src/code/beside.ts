@@ -434,6 +434,8 @@ export class Beside {
   readonly #arriving = new Set<string>();
   /** Where the popover was last shown open, whose lines and marks say so. */
   #shownAt: PopPlace | undefined;
+  /** Whether it was pinned there as that was last said. */
+  #shownPinned = false;
   /** Counts the popovers asked to open once a jump's scroll is done, so only the latest opens. */
   #popping = 0;
   /** Beside lines, the comment box open in the popover, if one is. */
@@ -771,10 +773,22 @@ export class Beside {
   pinThread(id: string, focus = false): boolean {
     const at = this.#host.mode() === 'beside' ? this.#popOf(id) : undefined;
     if (!at || !this.#popLines(at)) return false;
-    const pop = this.#popover();
-    pop.pin(at);
+    const pop = this.#pin(at);
     if (focus) pop.focus();
     return pop.at?.key === at.key;
+  }
+
+  /**
+   * Pins the popover at `at`, unless not `scroll`ed with the least scroll that shows it whole, and
+   * hands it back. The scroll of the key before comes first, as of a `j` that brings the cursor on
+   * screen, which its editor makes as it next measures: made after, it would undo this one.
+   */
+  #pin(at: PopPlace, scroll = true): Popover<PopPlace> {
+    const host = this.#host;
+    if (scroll) for (const pane of host.panes()) host.viewOf(pane).lineBlockAtHeight(0);
+    const pop = this.#popover();
+    pop.pin(at, scroll);
+    return pop;
   }
 
   pinned(): readonly string[] {
@@ -1057,19 +1071,22 @@ export class Beside {
   }
 
   /**
-   * The popover opened at `at`, moved there, or closed: its marks say so, what it lights changes,
-   * and pinned, the cursor goes to its bubble's line unless it's on its lines already.
+   * The popover opened at `at`, moved there, was drawn again there, or closed: its marks say so,
+   * what it lights changes, and pinned there, the cursor goes to its bubble's line unless it's on
+   * its lines already. Drawn again, it leaves the cursor where the reader took it.
    */
   #popShown(at: PopPlace | undefined): void {
     const host = this.#host;
     const was = this.#shownAt;
     this.#shownAt = at;
+    const wasPinned = this.#shownPinned;
+    this.#shownPinned = at !== undefined && this.#pop?.pinned === true;
     const files = [was, at].flatMap((each) => (each ? [each.file] : []));
     // A file's own threads' bubble is in its header.
     const heads = new Set([was, at].flatMap((each) => (each?.line === 0 ? [each.file] : [])));
     host.marksChanged(files, heads);
     host.relight();
-    if (at && this.#pop?.pinned) this.#cursorOnto(at);
+    if (at && this.#shownPinned && !(wasPinned && was?.key === at.key)) this.#cursorOnto(at);
   }
 
   /** Puts the cursor on the bubble's line of the popover at `at`, unless it's on its lines. */
@@ -1155,8 +1172,7 @@ export class Beside {
   pinNotes(at: At, focus: boolean): boolean {
     const place = notesPlace(at);
     if (this.#host.mode() !== 'beside' || !this.#popLines(place)) return false;
-    const pop = this.#popover();
-    pop.pin(place);
+    const pop = this.#pin(place);
     if (focus) pop.focus();
     return pop.at?.key === place.key;
   }
@@ -1298,8 +1314,7 @@ export class Beside {
         if (asked !== this.#popping || this.#host.mode() !== 'beside') return;
         const at = place();
         if (!at) return;
-        const pop = this.#popover();
-        pop.pin(at);
+        const pop = this.#pin(at);
         if (focus && pop.at?.key === at.key) pop.focus();
         this.#landLine(at);
       }),
@@ -1337,9 +1352,12 @@ export class Beside {
     const { kept } = options;
     const pop = this.#popover();
     const was = this.#box;
+    // A key pressed before asked for a popover once its jump's scroll is done: the box is what's
+    // asked for now.
+    if (focus) this.#popping++;
     if (was && was.key === key && !was.sent) {
       if (focus) {
-        pop.pin(was.at);
+        this.#pin(was.at);
         was.box.focus();
       }
       return was.box.composer;
@@ -1403,7 +1421,7 @@ export class Beside {
     // Opened by the reader, the pane scrolls the least that shows it whole; opened for them, as
     // one opened as it was, nothing on screen moves.
     if (pop.pinned && pop.at?.key === at.key) pop.refresh();
-    else pop.pin(at, focus && !kept);
+    else this.#pin(at, focus && !kept);
     if (this.#box !== popBox || pop.at?.key !== at.key || !box.dom.isConnected) {
       if (this.#box === popBox) this.#box = undefined;
       box.destroy();
@@ -1579,6 +1597,16 @@ export class Beside {
     return undefined;
   }
 
+  /** Closes a pinned popover whose lines the cursor isn't on, unless focus is in it. */
+  #closeIfLeft(): void {
+    const pop = this.#pop;
+    if (!pop?.at || !pop.pinned || pop.hasFocus()) return;
+    const pane = this.#host.activePane();
+    const view = this.#host.viewOf(pane);
+    const line = view.state.doc.lineAt(view.state.selection.main.head).number;
+    if (!this.#onPopLines(pop.at, pane, line)) pop.close();
+  }
+
   /** The popover's box went, from place `place`: its line is free to fold, and its marks change. */
   #boxDropped(place: At): void {
     this.#sentWait?.();
@@ -1588,8 +1616,9 @@ export class Beside {
 
   /**
    * The comment a sent box in the popover holds goes, as what it sent came in its place, or the
-   * reader moved on: the popover is drawn again without it, and closes if it then shows nothing.
-   * Unless `redraw` is false, as when the caller draws it again itself.
+   * reader moved on: the popover is drawn again without it, and closes if it then shows nothing, or
+   * if the reader left its lines meanwhile, as one that holds no box does as they leave. Unless
+   * `redraw` is false, as when the caller draws it again itself.
    */
   #dropBox(redraw = true): void {
     const popBox = this.#box;
@@ -1597,7 +1626,9 @@ export class Beside {
     this.#box = undefined;
     popBox.box.destroy();
     this.#boxDropped(popBox.place);
-    if (redraw) this.#pop?.refresh();
+    if (!redraw) return;
+    this.#pop?.refresh();
+    this.#closeIfLeft();
   }
 
   /**

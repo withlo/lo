@@ -41,7 +41,7 @@ import {
 } from './boxes.ts';
 import { boxKeys } from './boxkeys.ts';
 import { ActCallout, ThrewProblem } from './Card.tsx';
-import { type PullComment, removeOnPull, setPullBoxFocus } from './conversation.ts';
+import { type PullComment, removeOnPull } from './conversation.ts';
 import { useFrom } from './Frame.tsx';
 import { useNonce } from './page.ts';
 import { ON_PULL, whereText } from './writing.ts';
@@ -208,7 +208,7 @@ function Away({
               {
                 label: 'Send',
                 icon: 'send',
-                keys: boxKeys('addToReview'),
+                keys: boxKeys('send'),
                 primary: true,
                 disabled: true,
               },
@@ -259,16 +259,18 @@ export function PullBox({ tab, leave, keys }: PullBoxProps): ReactNode {
     knowPull(tab);
     catchUpDrafts(view);
   }, [tab, view]);
-  useEffect(
-    () =>
-      // The box brings itself on screen as it takes focus.
-      setPullBoxFocus(view, () => box?.composer?.focus()),
-    [view, box],
-  );
-  // How tall it is empty, which it stands as while its comment is on its way.
+
+  // How tall it is empty, which it stands as while its comment is on its way: once its editor and
+  // its frame have laid out, and again at another width.
   useLayoutEffect(() => {
-    const height = drawn.current?.getBoundingClientRect().height;
-    if (empty && !sent && height !== undefined && height > 0) emptyHeight.current = height;
+    const element = drawn.current;
+    if (!empty || sent || !element || typeof ResizeObserver === 'undefined') return undefined;
+    const sized = new ResizeObserver(() => {
+      const { height } = element.getBoundingClientRect();
+      if (height > 0) emptyHeight.current = height;
+    });
+    sized.observe(element);
+    return () => sized.disconnect();
   }, [empty, sent, box]);
   // Focus in it as its comment goes goes to the timeline, whose keyboard is then on the comment.
   // Should the comment come back to the box, as when it couldn't be sent, focus left where it went,

@@ -75,6 +75,8 @@ function drawn(box: Box): Composer {
     },
     mode: 'insert',
     previewing: false,
+    onScreen: true,
+    freeze() {},
     focus() {},
     insert() {},
     replace(from: number, to: number, put: string) {
