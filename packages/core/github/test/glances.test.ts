@@ -115,6 +115,9 @@ async function opened({ config, delay }: Pick<PollingOptions, 'config' | 'delay'
 
 /** A glance at each of `secs`. */
 const glances = (...secs: number[]): Logged[] => secs.map((when) => [when, 'GET /pulls/1 (etag)']);
+/** The glances at #1 where GitHub sent Lo on to, at `secs`. */
+const glancesOn = (...secs: number[]): Logged[] =>
+  secs.map((when) => [when, `GET ${MOVED} (etag)`]);
 
 /** A poll at `when`, a glance having said just then what a poll asks first, or not. */
 const poll = (when: number, glanced = false): Logged[] => [
@@ -303,19 +306,20 @@ test('once its repository is renamed, a glance asks where GitHub sent the last o
   asked();
   github.renamed = true;
   await t.runUntil(13);
-  const there = (secs: number): Logged => [secs, `GET ${MOVED} (etag)`];
-  expect(asked()).toEqual(log(...glances(6), there(6), there(9), there(12)));
+  expect(asked()).toEqual(log(...glances(6), ...glancesOn(6, 9, 12)));
   // A poll asks by its name, and says where it is now.
   await t.runUntil(24);
   expect(asked()).toEqual(
-    log(there(15), there(18), ...poll(20), [20, `GET ${MOVED} (since)`], there(23)),
+    log(...glancesOn(15, 18), ...poll(20), [20, `GET ${MOVED} (since)`], ...glancesOn(23)),
   );
   expect(t.events()).toEqual([]);
 });
 
 test('nothing is glanced at while its poll is under way, or its tab reads it', async () => {
-  const slow = (what: string) => (what === 'PullRequestCheck' ? 12_000 : undefined);
-  const { t, asked } = await opened({ delay: slow, config: { shownInterval: 60_000 } });
+  const { t, asked } = await opened({
+    delay: (what) => (what === 'PullRequestCheck' ? 12_000 : undefined),
+    config: { shownInterval: 60_000 },
+  });
   // Its first poll ends at 12 s, and the next goes 20 s after. Behind another window by then, that
   // one isn't due.
   await t.runUntil(33);

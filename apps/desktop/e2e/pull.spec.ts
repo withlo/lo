@@ -547,6 +547,13 @@ onStaged.describe('refreshed by key', () => {
   );
 });
 
+/** The object at `path` in GitHub's answer `body`. */
+function objectAt(body: Json | undefined, ...path: string[]): { [key: string]: Json } {
+  const [next, ...rest] = path;
+  if (!isObject(body)) throw new Error('GitHub answered with no pull request');
+  return next === undefined ? body : objectAt(body[next], ...rest);
+}
+
 test.describe('between its polls', () => {
   // Only a glance at whether anything changed asks about it again while the test runs.
   test.use({ readEvery: 10 * 60_000 });
@@ -562,16 +569,11 @@ test.describe('between its polls', () => {
     await expect.poll(glances, { timeout: 30_000 }).toBeGreaterThan(0);
 
     const title = 'Another title';
-    const has = (body: Json | undefined, ...path: string[]): { [key: string]: Json } => {
-      const [next, ...rest] = path;
-      if (!isObject(body)) throw new Error('GitHub answered with no pull request');
-      return next === undefined ? body : has(body[next], ...rest);
-    };
     github.replay.now(pull, (body) => {
-      Object.assign(has(body), { title, updated_at: '2030-01-01T00:00:00Z' });
+      Object.assign(objectAt(body), { title, updated_at: '2030-01-01T00:00:00Z' });
     });
     github.replay.now('PullRequest', (body) => {
-      has(body, 'data', 'repository', 'pullRequest')['title'] = title;
+      objectAt(body, 'data', 'repository', 'pullRequest')['title'] = title;
     });
     await expect(heading).toHaveText(title, { timeout: 30_000 });
     await expect(strip(page).getByRole('tab', { selected: true })).toContainText(title);
