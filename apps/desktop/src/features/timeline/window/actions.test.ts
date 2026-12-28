@@ -2,9 +2,9 @@
 import { describe, expect, it } from 'vitest';
 
 import type { PullTab } from '../../tab/window/shared.ts';
-import { keptRow, revealHidden, stillHidden } from './actions.ts';
-import type { Row } from './rows.ts';
-import { focusedRows } from './store.ts';
+import { isExpanded, keptRow, revealHidden, stillHidden, toggleRow } from './actions.ts';
+import type { ForcePush, Row } from './rows.ts';
+import { expandedRows, focusedRows } from './store.ts';
 
 const TAB: PullTab = { kind: 'pull', id: 't1', owner: 'rozed-dev', repo: 'e2e', number: 23 };
 
@@ -48,6 +48,69 @@ describe('revealHidden', () => {
   });
 });
 
+/** A force-push of the head branch to a commit of `letter`s. */
+function forced(letter: string): ForcePush {
+  const at = '2026-11-06T12:00:00Z';
+  return {
+    at,
+    before: undefined,
+    after: letter.repeat(40),
+    revision: undefined,
+    compare: undefined,
+  };
+}
+
+/** Two force-pushes, one after another, as one row. */
+const TWICE: Extract<Row, { kind: 'forcePush' }> = {
+  kind: 'forcePush',
+  key: 'c1',
+  also: ['c2'],
+  actor: 'ravi-k',
+  branch: 'head',
+  pushes: [forced('a'), forced('b')],
+  commits: [],
+  ...forced('b'),
+};
+
+describe('toggleRow', () => {
+  it('keeps what the reader expanded as an older one joins it, and collapses it by either', () => {
+    const timeline = { tab: TAB, rows: [TWICE], list: () => null };
+    expect(isExpanded(TAB.id, TWICE)).toBe(false);
+    // Expanded before the first of them was read.
+    expandedRows.set(TAB.id, new Set(['c2']));
+    expect(isExpanded(TAB.id, TWICE)).toBe(true);
+    toggleRow(timeline, TWICE);
+    expect(isExpanded(TAB.id, TWICE)).toBe(false);
+    expect([...expandedRows.get(TAB.id)]).toEqual([]);
+    toggleRow(timeline, TWICE);
+    expect(isExpanded(TAB.id, TWICE)).toBe(true);
+    // One alone has nothing to list.
+    const alone: Row = { ...TWICE, also: [], pushes: [forced('b')] };
+    expect(isExpanded(TAB.id, alone)).toBe(false);
+  });
+
+  it('gives focus back to the list as a button in what it collapses goes', () => {
+    const list = document.createElement('ol');
+    list.tabIndex = 0;
+    list.dataset['loScope'] = 'timeline';
+    list.innerHTML =
+      '<li data-key="c1"><button>Expand</button><ol><li><button>Compare</button></li></ol></li>';
+    document.body.append(list);
+    const [chevron, compare] = list.querySelectorAll('button');
+    const timeline = { tab: TAB, rows: [TWICE], list: () => list };
+    expandedRows.set(TAB.id, new Set(['c1']));
+    chevron!.focus();
+    toggleRow(timeline, TWICE);
+    // The chevron stays, and keeps it.
+    expect(document.activeElement).toBe(chevron);
+    toggleRow(timeline, TWICE);
+    compare!.focus();
+    toggleRow(timeline, TWICE);
+    expect(document.activeElement).toBe(list);
+    list.remove();
+  });
+});
+
 /** Rows with the keys `keys`, in order. */
 function rows(...keys: string[]): Row[] {
   return keys.map((key) => ({ kind: 'older', key, count: 1, reading: false }) satisfies Row);
@@ -64,5 +127,9 @@ describe('keptRow', () => {
     // Gone with its neighbours after it, and others come: the nearest still there.
     expect(keptRow(before, rows('description', 'c1', 'c5'), 'c2')).toBe('c1');
     expect(keptRow(before, rows('description'), 'gone')).toBe('description');
+    // In a row with one before it, as older events are read.
+    expect(keptRow(rows('c2', 'c3'), [...rows('description'), TWICE, ...rows('c3')], 'c2')).toBe(
+      'c1',
+    );
   });
 });
