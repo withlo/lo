@@ -10,7 +10,7 @@ import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import type { ElectronApplication, Page } from '@playwright/test';
 
 import { buildCommit } from '../scripts/commit.ts';
-import { HEAVIEST } from '../src/features/comments/main/svg/heaviest.testing.ts';
+import { HEAVIEST } from '../src/features/comments/main/svg/test/heaviest.ts';
 import { appFolder, expect, HELD_LONG, KEYCHAIN, test, VIM_KEYS } from './app.ts';
 
 declare global {

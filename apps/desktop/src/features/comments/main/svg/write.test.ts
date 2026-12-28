@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { HEAVIEST } from './heaviest.testing.ts';
+import { HEAVIEST } from './test/heaviest.ts';
 import { isSvg, redraw, SVG_LIMITS, type SvgLimits } from './write.ts';
 
 const bytes = (text: string) => new Uint8Array(Buffer.from(text));
@@ -397,6 +397,9 @@ const line = (more: string) => `<path fill="none" stroke="red" d="M0 50H100" ${m
 const zigzag = (count: number, width: number, far = 100) =>
   `<path fill="none" stroke="red" stroke-width="${width}" d="M0 0${`L${far} ${far}L0 0`.repeat(count)}"/>`;
 
+/** A line over itself in one place, there and back, `count` times. */
+const over = (count: number) => line('stroke-width="10"').replace('H100', 'H100H0'.repeat(count));
+
 describe('a line', () => {
   const WIDE = 'has a line wider than Lo draws';
   const BENT = 'has a line that a transform bends';
@@ -459,11 +462,8 @@ describe('a line', () => {
   });
 
   it('counts in all of what’s drawn, by how long and wide it is and by its corners', () => {
-    const over = (count: number) =>
-      line('stroke-width="10"').replace('H100', 'H100H0'.repeat(count));
     for (const [few, lots] of [
       [zigzag(50, 10), zigzag(250, 10)],
-      // Back and forth over itself, in one place.
       [over(60), over(90)],
       [zigzag(100, 0.1), zigzag(600, 0.1)],
       [zigzag(50, 10, 1), zigzag(500, 10, 1)],

@@ -1,4 +1,4 @@
-// For tests: files that draw about as much as Lo lets one, each of a kind of its own.
+// Files that draw about as much as Lo lets one, each of a kind of its own.
 
 /** A file of `inside`, 100 by 100 in its own measure, and as large as a post is wide. */
 const svg = (inside: string): string =>
