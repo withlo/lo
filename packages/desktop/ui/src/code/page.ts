@@ -281,8 +281,8 @@ export function pageFinder(host: PageHost): PageFind {
   let sought: Sought | undefined;
   /** The match the reader was last taken to. */
   let on: PageMatch | undefined;
-  /** What puts back each tab and box a match moved since the search began, first to last. */
-  let moved: (() => void)[] = [];
+  /** What puts back each box and set of tabs a match moved since the search began, in that order. */
+  const moved = new Map<Element, () => void>();
   /** The code blocks highlighted, to clear those with no match since. */
   let lit: ReadonlySet<EditorView> = new Set();
   /** Whether it has any of the page's text highlighted, which is one view's at a time. */
@@ -419,11 +419,12 @@ export function pageFinder(host: PageHost): PageFind {
           : undefined;
       };
       const kept = { under: under(), scrolled: screen?.scrollTop ?? 0 };
-      moved = [];
+      moved.clear();
       return () => {
         on = was;
-        for (const back of moved.toReversed()) back();
-        moved = [];
+        // The last first: a box scrolls only in a tab that shows.
+        for (const back of [...moved.values()].toReversed()) back();
+        moved.clear();
         if (!screen) return;
         // What was at the top is there again, though what's above it changed height meanwhile.
         const now = under();
@@ -459,10 +460,9 @@ export function pageFinder(host: PageHost): PageFind {
       const part = read()[index]!;
       const place = matchAt(part, at);
       for (const panel of part.panels) {
-        const shown = panel.parentElement?.querySelector(
-          ':scope > [role="tabpanel"]:not([hidden])',
-        );
-        if (shown) moved.push(() => askToOpen(shown));
+        const tabs = panel.parentElement!;
+        const shown = tabs.querySelector(':scope > [role="tabpanel"]:not([hidden])');
+        if (shown && !moved.has(tabs)) moved.set(tabs, () => askToOpen(shown));
         askToOpen(panel);
       }
       // A block that cuts off what's too tall for it shows the match whole first.
@@ -474,11 +474,13 @@ export function pageFinder(host: PageHost): PageFind {
       for (const box of boxesAround(elementOf(place), screen)) {
         const frame = box.getBoundingClientRect();
         const { top, bottom, left, right } = rectAt(place);
-        const { scrollTop, scrollLeft } = box;
-        moved.push(() => {
-          box.scrollTop = scrollTop;
-          box.scrollLeft = scrollLeft;
-        });
+        if (!moved.has(box)) {
+          const { scrollTop, scrollLeft } = box;
+          moved.set(box, () => {
+            box.scrollTop = scrollTop;
+            box.scrollLeft = scrollLeft;
+          });
+        }
         if (top < frame.top || bottom > frame.bottom) {
           box.scrollTop += (top + bottom - frame.top - frame.bottom) / 2;
         }
