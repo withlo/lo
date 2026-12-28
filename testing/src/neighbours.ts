@@ -306,6 +306,7 @@ export class RecordedLists {
     if (!list) return undefined;
     const all = this.#all(repo, list);
     const open = all.filter((pull) => pull['state'] === 'OPEN');
+    const closed = list.closed.map((pull): Fields => ({ ...pull, state: 'CLOSED' }));
     const first = Number(field(variables, 'first'));
     const pages = asks.map(({ asked, base, head, after }) => {
       if (!asked) return undefined;
@@ -333,7 +334,7 @@ export class RecordedLists {
       rateLimit: null,
       repository,
       nodes: wanted.map((id) => {
-        const pull = all.find((each) => each['id'] === id);
+        const pull = [...all, ...closed].find((each) => each['id'] === id);
         return pull ? read(pull, all) : null;
       }),
     });

@@ -5,6 +5,9 @@ import { cassette } from '@lo/testing';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import {
+  at,
+  detailsTitled,
+  forPull,
   PLAYGROUND,
   Polling,
   pr,
@@ -132,7 +135,7 @@ test('finding stacks takes so much of an hour’s points at most, a repository�
   const rooms = new Map<string, number[]>();
   const t = await Polling.start('stack_points', recorded(), {
     // Every repository's #1 is the playground's.
-    there: (what) => (/^GET \/repos\/.*\/pulls\/1$/.test(what) ? one : undefined),
+    there: (what) => (/^GET \/repos\/.*\/pulls\/1( |$)/.test(what) ? one : undefined),
     readNeighbours: (_client, repo, ask) => {
       rooms.set(repo.name, [...(rooms.get(repo.name) ?? []), ask.room()]);
       // It's about to take all there is, and takes two hundred of it.
@@ -183,7 +186,9 @@ test('a read of the stacks that fails has taken its points', async () => {
 });
 
 test('one there were no points to read whole is read as it’s opened, and not before', async () => {
-  const t = await Polling.start('stack_short', recorded(), {
+  const r = recorded();
+  const second = [forPull(at(r, 1), 2), forPull(detailsTitled(r, 'layer B'), 2)];
+  const t = await Polling.start('stack_short', [...r, ...second], {
     readNeighbours: async (client, repo, ask) => {
       await readSeeds(client, repo, ask);
       const numbers = ask.seeds.map(({ number }) => number);
