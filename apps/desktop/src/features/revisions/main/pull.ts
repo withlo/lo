@@ -171,6 +171,8 @@ export class RevisionsTab {
    * until a history that has it says which it was.
    */
   readonly #assumed = new Map<string, string>();
+  /** Counts the times more was known of the tips, so a base worked out from less isn't kept. */
+  #tipsVersion = 0;
   /** "Last seen here", as it was when the tab first showed. */
   #lastSeen: string | undefined;
   /** The newest head the reader has seen in the tab, written as "last seen here" on leaving. */
@@ -568,6 +570,7 @@ export class RevisionsTab {
     this.#tips.clear();
     this.#bases.clear();
     this.#assumed.clear();
+    this.#tipsVersion += 1;
     this.#lastSeen = undefined;
     this.#seenNewest = undefined;
     this.#shownBefore = undefined;
@@ -918,6 +921,7 @@ export class RevisionsTab {
     if (this.#history?.head !== history.head) {
       // It says where the base branch was as each was pushed.
       this.#fetched = undefined;
+      this.#tipsVersion += 1;
       this.#forgetAssumed(() => true);
     }
     this.#history = history;
@@ -1205,6 +1209,7 @@ export class RevisionsTab {
   async #baseOf(repo: Repo, head: string): Promise<BaseOf> {
     const known = this.#bases.get(head);
     if (known) return known;
+    const version = this.#tipsVersion;
     const label = this.#label(head);
     const oid = parseOid(head);
     if (!(await repo.hasCommit(oid))) {
@@ -1234,7 +1239,8 @@ export class RevisionsTab {
       );
     }
     const found = { base, uncertain: holds || tip.source === 'uncertain' };
-    this.#bases.set(head, found);
+    // Not kept once more is known of the tips than it was worked out from.
+    if (version === this.#tipsVersion) this.#bases.set(head, found);
     return found;
   }
 
@@ -1270,6 +1276,10 @@ export class RevisionsTab {
    */
   #forgetAssumed(wrong: (head: string, tip: string) => boolean): void {
     const forgotten = [...this.#assumed].filter(([head, tip]) => wrong(head, tip));
+    if (forgotten.length === 0) return;
+    this.#tipsVersion += 1;
+    // Theirs are worked out again with the revisions'.
+    this.#fetched = undefined;
     for (const [head] of forgotten) {
       this.#assumed.delete(head);
       this.#bases.delete(head);
@@ -1284,6 +1294,9 @@ export class RevisionsTab {
   /** Makes `chosen` ready to show: both sides fetched, their bases found. */
   async #prepare(chosen: Compared): Promise<void> {
     const current = () => !this.#closed && same(this.#preparing, chosen);
+    // Whether more is known of the tips now than its bases are worked out from: it's made again.
+    const version = this.#tipsVersion;
+    const outdated = () => version !== this.#tipsVersion;
     try {
       const opening = this.#options.clone();
       if (!opening) throw new Uncompared({ kind: 'local' }, 'the local copy isn’t open');
@@ -1303,6 +1316,10 @@ export class RevisionsTab {
       const older: BaseOf | undefined =
         chosen.from === null ? undefined : await this.#baseOf(repo, chosen.from);
       if (!current()) return;
+      if (outdated()) {
+        await this.#prepare(chosen);
+        return;
+      }
       const sides = {
         old: {
           head: older ? parseOid(chosen.from ?? '') : newer.base,
@@ -1327,6 +1344,10 @@ export class RevisionsTab {
       await this.#describe(chosen, comparing);
     } catch (error) {
       if (!current()) return;
+      if (outdated()) {
+        await this.#prepare(chosen);
+        return;
+      }
       this.#preparing = undefined;
       this.#couldnt(chosen, error);
     }

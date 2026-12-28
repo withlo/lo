@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { parseOid, type Repo } from '@lo/git';
+import { type Oid, parseOid, type Repo } from '@lo/git';
 import {
   type FileViewedState,
   GithubClient,
@@ -97,6 +97,24 @@ async function e2eHistory(): Promise<PushHistory> {
   return readPushHistory(client, PULL, LOGIN);
 }
 
+/** `history` as it was before the base moved and the second push. */
+function beforeSecondPush(history: PushHistory): PushHistory {
+  const later = new Set<string>([APP_PULL.head, APP_PULL.base]);
+  const before = <T extends PushHistory['headActivity']>(activity: T): T => ({
+    ...activity,
+    pages: activity.pages.map((page) => ({
+      ...page,
+      entries: page.entries.filter(({ after }) => !later.has(after)),
+    })),
+  });
+  return {
+    ...history,
+    head: APP_PULL.firstHead,
+    headActivity: before(history.headActivity),
+    baseActivity: history.baseActivity.map(before),
+  };
+}
+
 const READY: LocalState = {
   kind: 'ready',
   head: APP_PULL.head,
@@ -104,6 +122,13 @@ const READY: LocalState = {
   mergeBase: APP_PULL.base,
   offline: false,
   folder: '/cache/e2e.git',
+};
+
+/** The local copy at the first push. */
+const FIRST: LocalState = {
+  ...READY,
+  head: APP_PULL.firstHead,
+  mergeBase: APP_PULL.firstBase,
 };
 
 /** #80's tab, shown at its head, its local copy `local`. */
@@ -328,32 +353,14 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
 
   it('opens again on what changed since last looked, up to GitHub’s newest, once that takes the place of the head Lo saved', async () => {
     const history = await e2eHistory();
-    const later = new Set<string>([APP_PULL.head, APP_PULL.base]);
-    const before2nd = <T extends (typeof history)['headActivity']>(activity: T): T => ({
-      ...activity,
-      pages: activity.pages.map((page) => ({
-        ...page,
-        entries: page.entries.filter(({ after }) => !later.has(after)),
-      })),
-    });
     // As Lo saved it, before the base moved and the second push.
     const made = revisionsTab({
       repo: await e2eClone(),
-      history: {
-        ...history,
-        head: APP_PULL.firstHead,
-        headActivity: before2nd(history.headActivity),
-        baseActivity: history.baseActivity.map(before2nd),
-      },
+      history: beforeSecondPush(history),
       holdLimit: 30_000,
     });
     made.marks.setLastSeen(LOGIN, PULL, APP_PULL.firstHead, Date.now() - 60_000);
-    const first: LocalState = {
-      ...READY,
-      head: APP_PULL.firstHead,
-      mergeBase: APP_PULL.firstBase,
-    };
-    const opened = { ...e2eInfo(first), shown: APP_PULL.firstHead, latest: APP_PULL.firstHead };
+    const opened = { ...e2eInfo(FIRST), shown: APP_PULL.firstHead, latest: APP_PULL.firstHead };
     made.tab.update({ ...opened, provisional: true, saved: true });
     const before = await made.settled((sent) => sent.nothingNewSince !== null);
     expect(before.nothingNewSince).toBe(APP_PULL.firstHead);
@@ -388,6 +395,48 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     const still = made.tab.onScreen();
     expect(still.kind === 'revisions' && still.comparing).toBe(right);
+  });
+
+  it('compares from the base as it’s known last, though it was still working one out from less', async () => {
+    const history = await e2eHistory();
+    const repo = await e2eClone();
+    // Holds back where the second push meets the base it was thought to be on.
+    const asked = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<void>();
+    const slow = new Proxy(repo, {
+      get(target, property) {
+        if (property === 'mergeBase') {
+          return async (a: Oid, b: Oid) => {
+            if (a === APP_PULL.head && b === APP_PULL.firstBase) {
+              asked.resolve();
+              await answer.promise;
+            }
+            return target.mergeBase(a, b);
+          };
+        }
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const made = revisionsTab({ repo: slow, history: beforeSecondPush(history) });
+    made.tab.update({ ...e2eInfo(FIRST), shown: APP_PULL.firstHead, latest: APP_PULL.firstHead });
+    await made.settled((sent) => sent.revisions.length === 1);
+    // The local copy has a push, which the history doesn't, but the base only as it was.
+    made.tab.update(e2eInfo({ ...READY, base: APP_PULL.firstBase, mergeBase: APP_PULL.firstBase }));
+    await made.settled((sent) => sent.revisions.length === 2);
+    made.tab.compare(APP_PULL.firstHead, APP_PULL.head);
+    await asked.promise;
+
+    // It has the base too now, and what's worked out from it is known first.
+    made.tab.update(e2eInfo());
+    await made.settled((sent) => sent.revisions[1]?.rebased === true);
+    answer.resolve();
+    const screen = await made.onScreen((shown) => shown.kind === 'revisions');
+    if (screen.kind !== 'revisions') throw new Error('not comparing');
+    expect(screen.comparing.new.base).toBe(APP_PULL.base);
+    expect(made.sent.at(-1)?.problem).toBe(null);
+    // What came last doesn't take its place.
+    expect(made.tab.view().revisions[1]?.rebased).toBe(true);
   });
 
   it('keeps what it compares as it’s switched to another account, and only that account’s markers', async () => {
