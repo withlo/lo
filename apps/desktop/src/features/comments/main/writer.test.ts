@@ -2222,6 +2222,13 @@ describe('an answer lost long after its comment was sent', () => {
   });
 });
 
+test('a comment a read shows didn’t post is back in its box though nothing can be saved here', async () => {
+  const { last, database } = await lostLate();
+  filled(database);
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(last()).toMatchObject([{ sending: 'notPosted', sent: null, text: 'Lost?' }]);
+});
+
 describe('a lost answer', () => {
   test('is looked for with a read made the wait after it was sent, which finds what came late', async () => {
     vi.useFakeTimers();

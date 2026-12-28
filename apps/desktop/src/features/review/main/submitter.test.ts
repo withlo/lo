@@ -810,11 +810,11 @@ describe('GitHub’s answer, as nothing can be saved here any more', () => {
     expect(logs).toContain('keeping how a review went: database or disk is full');
   });
 
-  test('that it took a review has it submitted, though its window can’t be told', async () => {
-    const { made, published, sent } = setup({ answers: [{ review: 'PRR_1' }], turn: 'held' });
+  test('that it took a review has it submitted, though what hears of it throws', async () => {
+    const { made, approvals, sent } = setup({ answers: [{ review: 'PRR_1' }], turn: 'held' });
     const went = made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
-    vi.spyOn(published, 'push').mockImplementation(() => {
-      throw new Error('No window.');
+    vi.spyOn(approvals, 'push').mockImplementation(() => {
+      throw new Error('No such pull request.');
     });
 
     await expect(went).resolves.toEqual({ kind: 'submitted', event: 'APPROVE', id: 'PRR_1' });

@@ -621,7 +621,8 @@ describe('editing', () => {
       if (now) fake.comments.set(MINE, now);
       else fake.comments.delete(MINE);
       await vi.advanceTimersByTimeAsync(10_000);
-      expect(last()).toHaveLength(drafts.length);
+      // It went, or that read may be from before GitHub had it.
+      expect(last().map(({ sending }) => sending)).toEqual(drafts.map(() => 'checking'));
       await vi.advanceTimersByTimeAsync(20_000);
       expect(last()).toMatchObject(drafts);
       expect(fake.sent).toHaveLength(1);
