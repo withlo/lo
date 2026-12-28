@@ -991,11 +991,9 @@
   }
 }
 
-/* A suggested change's lines: each line's sign in a gutter of its own, then the line, a row on the
-   code's line each. */
+/* A suggested change's lines: the lines' signs in a gutter of their own, then the lines. */
 @utility suggestion-lines {
   grid-template-columns: max-content 1fr;
-  grid-auto-rows: var(--lo-code-line);
 }
 
 /* A row on one line that gives up what it draws as it narrows (`useGiveUp` measures it, and names

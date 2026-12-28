@@ -1,5 +1,6 @@
 // The page the posts spec drives: a post as GitHub renders one, with a list, tasks, tables, a rule,
-// alerts and folds in it, in a list, as the timeline is one. Under it, code plain and in color.
+// alerts and folds in it, in a list, as the timeline is one. Under it, code plain and in color, and a
+// suggested change.
 
 import { createRoot } from 'react-dom/client';
 
@@ -45,6 +46,12 @@ const CODE: Tree[] = [
   fenced(DIFF),
   fenced(DIFF, 'diff'),
 ];
+/** A suggested change with an empty line in what it suggests, and one at the end of what it replaces. */
+const CHANGE: Tree = {
+  blocks: [{ kind: 'suggestion', text: 'one\n\ntwo', removed: 'three\n' }],
+  notes: [],
+  diagnostics: [],
+};
 
 const root = document.getElementById('root');
 if (!root) throw new Error('The page has no root.');
@@ -62,6 +69,9 @@ createRoot(root).render(
       {CODE.map((tree, index) => (
         <Markdown key={index} tree={tree} className="lo-prose lo-prose--comment read-comment" />
       ))}
+    </div>
+    <div id="change" className="p-24">
+      <Markdown tree={CHANGE} className="lo-prose lo-prose--comment read-comment" />
     </div>
   </>,
 );

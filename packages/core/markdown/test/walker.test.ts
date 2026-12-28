@@ -108,6 +108,14 @@ test('anything else fails', () => {
       'code from a page Lo wouldn’t open',
       document({ kind: 'code', text: '', from: { url: 'javascript:x', file: 'a', line: 1 } }),
     ],
+    [
+      'code from a commit its page isn’t at',
+      document({
+        kind: 'code',
+        text: '',
+        from: { url: 'https://github.com/o/r/blob/0123abc/a#L1', file: 'a', commit: '4567def' },
+      }),
+    ],
     ['an undefined field', document({ kind: 'code', language: undefined, text: '' })],
     [
       'a class instance',

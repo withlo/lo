@@ -15,6 +15,7 @@ import {
   videoAddress,
   MAX_CODE_TOKENS,
   MAX_DIAGNOSTICS,
+  permalink,
   webLink,
   type Limits,
 } from '../src/index.ts';
@@ -141,16 +142,20 @@ const KINDS: Record<Shape, ReadonlyMap<string, Record<string, Field>>> = {
   ),
 };
 
-/** Whether `value` says where code is from: its page, file and first line, and maybe its commit. */
+/**
+ * Whether `value` says where code is from: its file, and maybe its page, its first line and its
+ * commit, which only its page's address can say.
+ */
 function isSource(value: unknown): boolean {
   if (!isRecord(value)) return false;
   const { url, file, line, commit, ...more } = value;
   return (
-    isString(url) &&
-    webLink(url) === url &&
     isString(file) &&
-    positive(line) &&
-    (commit === undefined ? !('commit' in value) : isString(commit)) &&
+    (url === undefined ? !('url' in value) : isString(url) && webLink(url) === url) &&
+    (line === undefined ? !('line' in value) : positive(line)) &&
+    (commit === undefined
+      ? !('commit' in value)
+      : isString(commit) && isString(url) && permalink(url)?.commit.startsWith(commit) === true) &&
     Object.keys(more).length === 0
   );
 }

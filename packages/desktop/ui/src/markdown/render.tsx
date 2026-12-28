@@ -66,11 +66,13 @@ import { Icon } from '../Icon.tsx';
 import type { IconName } from '../icons.ts';
 import { Link, modified } from '../Link.tsx';
 import { TipsProvider } from '../Tips.tsx';
-import { Fence } from './Fence.tsx';
+import { Fence, FileLink, FileName } from './Fence.tsx';
 import type { NodeKeys } from './keys.ts';
-import { goingTo, linkTip } from './links.ts';
+import { fileTip, goingTo, linkTip } from './links.ts';
 import { inDark, NoPicture, Picture, type ImageSizes } from './Picture.tsx';
 import type { Anchors } from './scope.ts';
+import { nodesIn, type Share } from './shares.ts';
+import { Suggested } from './Suggested.tsx';
 import { Video } from './Video.tsx';
 
 /**
@@ -146,6 +148,8 @@ export interface Rendering<X extends Extension = Plain> {
    * doesn't: those the comment is on, as the diff shows them.
    */
   readonly replaced?: string | undefined;
+  /** What each of its blocks of code may draw as pieces, of all that it may. */
+  readonly shares?: ReadonlyMap<object, Share> | undefined;
   /**
    * What its nodes are drawn by, in a document whose tree can change while it's on screen: without
    * it, their place among their siblings.
@@ -329,26 +333,16 @@ function isPlainTarget<X extends Extension>(target: Target<X>): target is PlainT
 
 /**
  * The first `most` images and videos in `blocks`, in the order they're read, an extension's own
- * blocks included. It walks with an explicit stack, so no tree can overflow it.
+ * blocks included.
  */
 export function firstImages<X extends Extension>(
   blocks: readonly Block<X>[],
   most: number,
 ): ReadonlySet<object> {
   const found = new Set<object>();
-  const stack: unknown[] = [blocks];
-  while (stack.length > 0 && found.size < most) {
-    const node = stack.pop();
-    if (typeof node !== 'object' || node === null) continue;
-    if ('kind' in node && (node.kind === 'image' || node.kind === 'video')) {
-      found.add(node);
-      continue;
-    }
-    // Code holds none, and can hold thousands of numbers (`tokens`).
-    if ('kind' in node && node.kind === 'code') continue;
-    // What's inside, last first, so the stack gives it back in order.
-    const inside: unknown[] = Object.values(node);
-    for (let at = inside.length - 1; at >= 0; at--) stack.push(inside[at]);
+  for (const node of nodesIn(blocks)) {
+    if (found.size >= most) break;
+    if ('kind' in node && (node.kind === 'image' || node.kind === 'video')) found.add(node);
   }
   return found;
 }
@@ -390,6 +384,7 @@ export function drawBlock<X extends Extension>(node: Block<X>, r: Rendering<X>):
       return (
         <Fence
           node={plain}
+          share={r.shares?.get(plain)}
           copies={r.interactive && r.focusable !== false}
           name={plain.from && source(plain.from, r)}
         />
@@ -405,7 +400,7 @@ export function drawBlock<X extends Extension>(node: Block<X>, r: Rendering<X>):
       return (
         <div className="overflow-hidden rounded-md border border-border">
           <p className="bg-bg-chrome px-12 py-6 text-fg-muted text-small">Suggested change</p>
-          <Suggested removed={plain.removed ?? r.replaced} added={plain.text} />
+          <Suggested node={plain} replaced={r.replaced} share={r.shares?.get(plain)} />
         </div>
       );
     }
@@ -632,47 +627,6 @@ function footnotes<X extends Extension>(node: Footnotes<X>, r: Rendering<X>): Re
   );
 }
 
-/** How a suggested change's removed and added lines are drawn: the diff's tint and sign. */
-const SUGGESTED = {
-  removed: { sign: '−', row: 'bg-diff-del-bg', mark: 'text-diff-del-fg' },
-  added: { sign: '+', row: 'bg-diff-add-bg', mark: 'text-diff-add-fg' },
-} as const;
-
-/** `text`'s lines as a suggested change draws them, as `tone`: each its sign, then the line. */
-function suggestedRows(tone: keyof typeof SUGGESTED, text: string): ReactNode {
-  const { sign, row, mark } = SUGGESTED[tone];
-  return text.split('\n').map((line, at) => (
-    <Fragment key={at}>
-      {/* The sign is the diff's, which `del` and `ins` say to a screen reader. */}
-      <span aria-hidden="true" className={`ps-12 pe-8 select-none ${row} ${mark}`}>
-        {sign}
-      </span>
-      <span className={`pe-12 ${row}`}>{line}</span>
-    </Fragment>
-  ));
-}
-
-/**
- * A suggested change's lines as the diff draws a change, as code is set, a row on the code's line
- * each: the lines it replaces, where known, in a `del`, over the lines it suggests, in an `ins`,
- * each line with the diff's sign in a gutter of its own and its tint across the row, and the code
- * view's room over and under the pair.
- */
-function Suggested({ removed, added }: { removed: string | undefined; added: string }) {
-  return (
-    <pre className="overflow-x-auto bg-bg py-8">
-      <code className="grid w-max min-w-full suggestion-lines rounded-none bg-transparent p-0 shadow-none code-text">
-        {removed !== undefined && (
-          <del className="contents no-underline">{suggestedRows('removed', removed)}</del>
-        )}
-        {added !== '' && (
-          <ins className="contents no-underline">{suggestedRows('added', added)}</ins>
-        )}
-      </code>
-    </pre>
-  );
-}
-
 export interface FoldProps<X extends Extension> {
   node: Details<X>;
   /** What kind of thing is behind the title, such as "More detail", at the end of its row. */
@@ -869,10 +823,22 @@ function wordsOf<X extends Extension>(nodes: readonly Inline<X>[]): string | und
   return only.kind === 'text' ? only.value : undefined;
 }
 
-/** What goes over code shown in place of a link to it, `from` there: a link by its file's name. */
+/**
+ * What goes over code shown in place of a link to it, `from` there: a link by its file's name, or the
+ * name alone where it can't be followed.
+ */
 function source<X extends Extension>(from: CodeSource, r: Rendering<X>): ReactNode {
-  const link = drawLink({ kind: 'web', url: from.url }, withoutBidi(from.file), r);
-  return r.interactive && r.extension.source ? r.extension.source(from, link) : link;
+  const going = r.interactive && from.url !== undefined ? goingTo(from.url) : undefined;
+  if (!going) return <FileName file={from.file} />;
+  const link = (
+    <FileLink
+      file={from.file}
+      tip={fileTip(going)}
+      focusable={r.focusable}
+      onFollow={(at) => r.follow({ kind: 'web', url: going.url }, at)}
+    />
+  );
+  return r.extension.source ? r.extension.source(from, link) : link;
 }
 
 /**

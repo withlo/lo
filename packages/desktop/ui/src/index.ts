@@ -422,7 +422,6 @@ export {
 } from './References.tsx';
 export { showFormat, showProse } from './controls.ts';
 export { hoverLinks, type HoverLink } from './hoverDocs.ts';
-export { Link, type LinkProps } from './Link.tsx';
 export { ShownText } from './ShownText.tsx';
 export { Ticks } from './Ticks.tsx';
 export { PathName, SourceMark, sourceName, type AnswerSource } from './Source.tsx';

@@ -33,6 +33,7 @@ import {
   keepMenus,
   KEYCHAIN,
   onStacks,
+  recordCopies,
   STACK,
   tabBanners,
   test as base,
@@ -53,16 +54,20 @@ const test = base.extend<{
   remote: string;
   /** Whether the remote is written only once the test says, so the local copy comes late. */
   lateRemote: boolean;
+  /** Posts' HTML, by their IDs, in place of what the cassette has. */
+  drawn: Readonly<Record<string, string>>;
 }>({
   lateRemote: [false, { option: true }],
+  drawn: [{}, { option: true }],
   // oxlint-disable-next-line no-empty-pattern
   github: async ({}, use) => {
     const server = await serveReplay(CASSETTE);
     await use(server);
     await server.close();
   },
-  githubOrigin: async ({ github }, use) => {
-    const front = await serveBodies(CASSETTE, new URL(github.urls.api).origin);
+  githubOrigin: async ({ github, drawn }, use) => {
+    const behind = new URL(github.urls.api).origin;
+    const front = await serveBodies(CASSETTE, behind, undefined, { drawn });
     await use(front.origin);
     await front.close();
   },
@@ -473,6 +478,32 @@ test.describe('beside lines', () => {
     await expect(card(page, 'Start a little higher?')).toBeHidden();
     await expect.poll(checked).toEqual({ beside: true, between: false });
     expect(Math.abs((await lineTop(page, 2)) - top)).toBeLessThanOrEqual(1);
+  });
+});
+
+test.describe('code in a comment', () => {
+  test.use({
+    drawn: {
+      // The comment that opens the thread on line 2.
+      PRRC_kwDOVleUfc8AAAABEDy9Eg:
+        '<p dir="auto">Fixture C: Start a little higher?</p><div class="highlight highlight-source-ts" dir="auto"><pre class="notranslate"><span class="pl-k">const</span> FIRST = 500;</pre></div>',
+    },
+  });
+
+  test('is colored in a thread over the diff, and its Copy copies it through main', async ({
+    app,
+    page,
+  }) => {
+    const copied = await recordCopies(app);
+    await open(page, COMMENTS_PULL.number);
+    await expect.poll(() => placed(page), { timeout: 20_000 }).toEqual(AT_HEAD);
+    await page.getByRole('button', { name: 'Unresolved thread · line 2', exact: true }).click();
+    const popover = page.getByRole('dialog', { name: 'Unresolved thread · line 2' });
+    await expect(popover.locator('pre .lo-syn-keyword')).toHaveText('const');
+    const copy = popover.getByRole('button', { name: 'Copy', exact: true });
+    await copy.click();
+    await expect(popover.getByRole('button', { name: 'Copied', exact: true })).toBeVisible();
+    expect(await copied()).toEqual(['const FIRST = 500;']);
   });
 });
 

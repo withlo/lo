@@ -9,7 +9,7 @@ export {
 } from './limits.ts';
 export { slug } from './anchors.ts';
 export { mayHoldHtml } from './build.ts';
-export { isWebLink, webLink } from './links.ts';
+export { isWebLink, permalink, webLink, type Permalink } from './links.ts';
 export {
   imageAddress,
   imageSize,

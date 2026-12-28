@@ -108,3 +108,14 @@ test('code is as large in color as before its color comes, and so is a diff', as
   const [plain, colored, lines, diff] = blocks.map(({ height }) => Math.round(height));
   expect([colored, diff]).toEqual([plain, lines]);
 });
+
+test('a suggested change has a line of code’s height for each of its lines, an empty one too', async () => {
+  const page = await open();
+  const cells = await page.evaluate(() =>
+    [...document.querySelectorAll('#change :is(del, ins) > span')].map(
+      (cell) => cell.getBoundingClientRect().height,
+    ),
+  );
+  // Each side's signs, then its lines.
+  expect(cells.map(Math.round)).toEqual([40, 40, 60, 60]);
+});

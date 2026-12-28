@@ -135,13 +135,13 @@ export interface Code {
 
 /** The lines of a file that code in a post is, as a permalink to them says. */
 export interface CodeSource {
-  /** Their page on GitHub, always `http:` or `https:`. */
-  url: string;
   /** The file, as GitHub names it: its repository's name, then its path. */
   file: string;
-  /** The first line's number. */
-  line: number;
-  /** The commit they're at, by its short ID. */
+  /** Their page on GitHub, always `http:` or `https:`, unless it's one Lo won't open. */
+  url?: string;
+  /** The first line's number, unless the page's address says another. */
+  line?: number;
+  /** The commit they're at, by its short ID, where the page's address says it too. */
   commit?: string;
 }
 

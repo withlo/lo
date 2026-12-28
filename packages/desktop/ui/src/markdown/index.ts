@@ -1,4 +1,5 @@
 export { Markdown, MAX_IMAGES, reveal, useServed, type MarkdownProps } from './Markdown.tsx';
+export { FileLink, type FileLinkProps } from './Fence.tsx';
 export type { ImageSize, ImageSizes } from './Picture.tsx';
 export {
   drawBlock,

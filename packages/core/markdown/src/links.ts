@@ -26,6 +26,31 @@ export function isWebLink(link: string): boolean {
   return webLink(link) !== undefined;
 }
 
+/** Lines of a file at a commit, as the address of their page on GitHub says them. */
+export interface Permalink {
+  /** The commit's ID, whole or short, as the address has it. */
+  readonly commit: string;
+  readonly path: string;
+  readonly from: number;
+  readonly to: number;
+}
+
+const PERMALINK =
+  /^https:\/\/github\.com\/[^/?#]+\/[^/?#]+\/blob\/([\da-f]{7,40})\/([^?#]+)(?:\?[^#]*)?#L(\d{1,9})(?:C\d+)?(?:-L(\d{1,9})(?:C\d+)?)?$/;
+
+/** The lines `url` picks out, when it's the page of a file at a commit, as {@link webLink} writes it. */
+export function permalink(url: string): Permalink | undefined {
+  const [, commit, address, first, last = first] = PERMALINK.exec(url) ?? [];
+  if (commit === undefined || address === undefined) return undefined;
+  const [from, to] = [Number(first), Number(last)].toSorted((a, b) => a - b);
+  if (!from || !to) return undefined;
+  try {
+    return { commit, path: decodeURIComponent(address), from, to };
+  } catch {
+    return undefined;
+  }
+}
+
 /** `link` read as a URL against `base`, or undefined when it isn't one. */
 export function parse(link: string, base?: string): URL | undefined {
   try {

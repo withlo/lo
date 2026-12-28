@@ -65,7 +65,7 @@ function at(...paths: string[]): DiffState {
 describe('linesIn', () => {
   it('finds a permalink’s lines in the diff at its commit, in a file the diff has', () => {
     const shown = at('src/a b.ts');
-    const lines = { path: 'src/a b.ts', from: 7, to: 9 };
+    const lines = { commit: HEAD, path: 'src/a b.ts', from: 7, to: 9 };
     expect(linesIn(shown, `${PAGE}/${HEAD}/src/a%20b.ts#L7-L9`)).toEqual(lines);
     expect(linesIn(shown, `${PAGE}/${HEAD}/src/a%20b.ts?plain=1#L9C2-L7C1`)).toEqual(lines);
     expect(linesIn(shown, `${PAGE}/${HEAD}/src/a%20b.ts#L7`)).toEqual({ ...lines, to: 7 });
@@ -121,7 +121,7 @@ test('it goes to the lines in the diff, or to their page on GitHub, and says whi
   diff.state = at('a.ts');
   const link = linkOver(`${PAGE}/${HEAD}/a.ts#L7-L9`);
   expect(link.textContent).toBe('e2e/a.ts');
-  expect(link.getAttribute('aria-description')).toBe('Shows lines 7–9 in the diff');
+  expect(link.getAttribute('aria-description')).toBe('Shows lines 7–9 of a.ts in the diff');
   act(() => link.click());
   expect(diff.showPlace.mock.calls).toEqual([['t1', 'a.ts', 7, { from: 7, to: 9 }]]);
   const older = linkOver(`${PAGE}/${'b'.repeat(40)}/a.ts#L7-L9`);

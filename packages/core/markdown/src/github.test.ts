@@ -444,8 +444,37 @@ describe("GitHub's rendering", () => {
       ['if', 'keyword'],
       ['y', 'function'],
     ]);
-    // A page Lo wouldn't open is named nowhere, and a box with no lines is only what's in it.
-    expect(tree(permalink(['x'], 'javascript:x')).blocks).toEqual([{ kind: 'code', text: 'x' }]);
+    // A newline after a line is no part of it, and an empty line can hold that alone.
+    const ended = tree(permalink(['if (x) {\n', '\n', '  y()\n'])).blocks[0];
+    expect(ended).toMatchObject({ text: 'if (x) {\n\n  y()', from: { line: 7 } });
+  });
+
+  test('of a permalink’s lines, only what its address says too, and all of a box it doesn’t know', () => {
+    const from = (html: string) => {
+      const [code] = tree(html).blocks;
+      return code?.kind === 'code' ? code.from : undefined;
+    };
+    const page = permalink(['x', 'y']);
+    const file = 'e2e/a/b.ts';
+    const url = 'https://github.com/rozed-dev/e2e/blob/0123abc/a/b.ts';
+    expect(from(page.replace('#L7', '#L8'))).toEqual({
+      url: `${url}#L8-L9`,
+      file,
+      commit: '0123abc',
+    });
+    expect(from(page.replace('blob/0123abc', 'blob/main'))).toEqual({
+      url: `${url.replace('0123abc', 'main')}#L7-L9`,
+      file,
+    });
+    expect(from(page.replace('data-line-number="8"', 'data-line-number="9"'))).not.toHaveProperty(
+      'line',
+    );
+    // Lo wouldn't open its page, so its words are all there is.
+    expect(from(permalink(['x'], 'javascript:x'))).toEqual({ file, line: 7 });
+    // With words it doesn't know, or no lines, a box is only what's in it.
+    const other = tree(page.replace('Lines 7 to 9', 'Moved from lines 7 to 9')).blocks;
+    expect(other.map(({ kind }) => kind)).toEqual(['paragraph', 'paragraph', 'code']);
+    expect(other[2]).toEqual({ kind: 'code', text: 'x\ny' });
     expect(tree('<div class="Box Box--condensed"><p>One</p></div>').blocks).toEqual([
       { kind: 'paragraph', children: [text('One')] },
     ]);

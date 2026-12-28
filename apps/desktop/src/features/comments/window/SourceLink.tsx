@@ -3,32 +3,32 @@
 // GitHub, as any link does. Its tooltip says which.
 
 import type { CodeSource } from '@lo/markdown';
-import { Link } from '@lo/ui';
+import { showFormat } from '@lo/ui';
+import { FileLink } from '@lo/ui/markdown';
 import type { ReactNode } from 'react';
 
 import { showPlace, useDiffState } from '../../diff/window/shared.ts';
-import { withoutBidi } from '../../tab/window/shared.ts';
 import { linesIn } from './linked.ts';
 
 /** The name over code from `from` in a post on view `view`: `children`, a link to its page, or its own. */
 export function SourceLink({
   view,
-  from: { url, file },
+  from: { url = '', file },
   children,
 }: {
   view: string;
   from: CodeSource;
   children: ReactNode;
 }) {
-  const lines = linesIn(useDiffState(view), url);
-  if (!lines) return children;
-  const { path, from, to } = lines;
+  const there = linesIn(useDiffState(view), url);
+  if (!there) return children;
+  const { path, from, to } = there;
+  const lines = from === to ? `line ${from}` : `lines ${from}–${to}`;
   return (
-    <Link
-      tip={`Shows ${from === to ? `line ${from}` : `lines ${from}–${to}`} in the diff`}
+    <FileLink
+      file={file}
+      tip={`Shows ${lines} of ${showFormat(path)} in the diff`}
       onFollow={() => showPlace(view, path, from, { from, to })}
-    >
-      {withoutBidi(file)}
-    </Link>
+    />
   );
 }

@@ -1,6 +1,6 @@
-// One tooltip for many places: a document's links, a timeline's times. Each tells it as the pointer,
-// a key or a press reaches it, since a comment can hold hundreds, and a tooltip for each would take
-// longer to draw than the comment. On a link it says where the link goes, which its words may not
+// One tooltip for many places: a document's links and its code's hidden characters, a timeline's
+// times. Each tells it as the pointer, a key or a press reaches it, since a comment can hold
+// hundreds, and a tooltip for each would take longer to draw than the comment. On a link it says where the link goes, which its words may not
 // say and nothing else in the window does, and, on one that's copied, that it was.
 
 import {

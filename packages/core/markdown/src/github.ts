@@ -17,7 +17,7 @@ import { append, assemble, type FootnotePart, type Part } from './assemble.ts';
 import { Builder } from './build.ts';
 import { parseHtml, prepare, REMOVED } from './html.ts';
 import { MAX_CODE_TOKENS, resolveLimits, type Limits } from './limits.ts';
-import { fragmentName } from './links.ts';
+import { fragmentName, permalink } from './links.ts';
 import { finish, markdownTree } from './markdown.ts';
 import type { Repo } from './references.ts';
 import {
@@ -25,6 +25,7 @@ import {
   type Alert,
   type Block,
   type Code,
+  type CodeSource,
   type CodeToken,
   type Inline,
   type ListItem,
@@ -373,6 +374,20 @@ function highlighted(node: Element, most: number): { text: string; tokens: numbe
   return { text, tokens };
 }
 
+/** What `tokens` say of a text from `from` to `to`, for that stretch of it put at `at` in another. */
+function within(tokens: readonly number[], from: number, to: number, at: number): number[] {
+  const kept: number[] = [];
+  for (let each = 0; each < tokens.length; each += 3) {
+    const start = Math.max(tokens[each]!, from);
+    const end = Math.min(tokens[each + 1]!, to);
+    if (start < end) kept.push(start - from + at, end - from + at, tokens[each + 2]!);
+  }
+  return kept;
+}
+
+/** What the head over a permalink's lines says between its links: "Lines 7 to 9 in". */
+const HEAD = /^Lines? [\d,]+(?: to [\d,]+)? in$/;
+
 /** Whether `node` holds code GitHub highlighted: a block, or the lines a permalink is to. */
 function isHighlighted(node: Element): boolean {
   return hasClass(node, 'highlight') || hasClass(node, 'blob-wrapper-embedded');
@@ -650,52 +665,79 @@ class Mapper {
   }
 
   /**
-   * The lines a permalink is to, which GitHub shows in its place: a link to them by their file's
-   * name and one to their commit, over a table with a row for each. Without lines it's undefined.
+   * The lines a permalink is to, which GitHub shows in its place: a table with a row for each, under
+   * a head that links to them by their file's name, says which they are, and links to their commit.
+   * With no head, as once it's drawn as what's in it, it's the lines alone. Undefined for a box with
+   * no lines, or with anything else beside them, which is only content.
    */
   private linked(node: Element): Code | undefined {
     const links: Element[] = [];
-    const rows: ElementContent[] = [];
-    let line: number | undefined;
+    const numbers: number[] = [];
+    const cells: Element[] = [];
+    let words = '';
     const stack: ElementContent[] = node.children.toReversed();
     while (stack.length > 0) {
       const next = stack.pop()!;
+      if (next.type === 'text') words += next.value;
       if (next.type !== 'element') continue;
       if (next.tagName === 'a') links.push(next);
       else if (next.tagName === 'td' && hasClass(next, 'blob-num')) {
-        line ??= Number(property(next, 'dataLineNumber'));
-      } else if (next.tagName === 'td' && hasClass(next, 'blob-code')) {
-        append(rows, lineOf(next));
-      } else {
-        for (let i = next.children.length - 1; i >= 0; i--) stack.push(next.children[i]!);
-      }
+        numbers.push(Number(property(next, 'dataLineNumber')));
+      } else if (next.tagName === 'td' && hasClass(next, 'blob-code')) cells.push(next);
+      else for (let i = next.children.length - 1; i >= 0; i--) stack.push(next.children[i]!);
     }
-    if (rows.length === 0) return undefined;
-    const pre: Element = { type: 'element', tagName: 'pre', properties: {}, children: rows };
-    const code = this.highlight(pre, undefined);
-    const [file, at] = links;
-    const href = file && property(file, 'href');
-    if (href === undefined || line === undefined || !Number.isSafeInteger(line) || line < 1) {
-      return code;
+    words = collapse(words).trim();
+    if (cells.length === 0) return undefined;
+    const [file, commit, ...more] = links;
+    if (!file && words === '') return this.rows(cells);
+    if (!file || !commit || more.length > 0 || !HEAD.test(words)) return undefined;
+    const code = this.rows(cells);
+    const href = property(file, 'href');
+    const target = href === undefined ? undefined : this.builder.target(href);
+    const url = target?.kind === 'web' ? target.url : undefined;
+    const page = url === undefined ? undefined : permalink(url);
+    const from: CodeSource = { file: collapse(textOf(file)).trim() };
+    if (url !== undefined) from.url = url;
+    // The rows count up from the line the address picks out, or say nothing Lo can hold to it.
+    const [first = 0] = numbers;
+    const count = code.text.split('\n').length;
+    const counted = numbers.length === count && numbers.every((each, at) => each === first + at);
+    if (counted && Number.isSafeInteger(first) && first > 0) {
+      if (url === undefined || page?.from === first) from.line = first;
     }
-    const target = this.builder.target(href);
-    if (file && target?.kind === 'web') {
-      code.from = { url: target.url, file: collapse(textOf(file)).trim(), line };
-      const commit = at && textOf(at).trim();
-      if (commit !== undefined && /^[\da-f]{7,40}$/.test(commit)) code.from.commit = commit;
+    const id = textOf(commit).trim();
+    if (/^[\da-f]{7,40}$/.test(id) && page?.commit.startsWith(id)) from.commit = id;
+    return { ...code, from };
+  }
+
+  /**
+   * The code in `cells`, a line in each. GitHub puts a space before and after the line's own text,
+   * and where it puts a newline too, that's no part of the line either.
+   */
+  private rows(cells: readonly Element[]): Code {
+    let text = '';
+    const tokens: number[] = [];
+    for (const [index, cell] of cells.entries()) {
+      const row = highlighted(cell, this.codeTokens - tokens.length / 3);
+      const from = row.text.startsWith(' ') ? 1 : 0;
+      let to = row.text.length;
+      for (const end of ['\n', ' ', '\n']) if (to > from && row.text[to - 1] === end) to -= 1;
+      if (index > 0) text += '\n';
+      tokens.push(...within(row.tokens, from, to, text.length));
+      text += row.text.slice(from, to);
     }
-    return code;
+    return this.code(text, tokens);
   }
 
   /** Code GitHub highlighted, in `language` where it says, with what it says its words are. */
   private highlight(node: Element, language: string | undefined): Code {
     const { text: written, tokens } = highlighted(node, this.codeTokens);
     const text = withoutNewline(written);
-    // The last one can end with the newline left out, or be it.
-    while (tokens.length > 0 && tokens.at(-2)! > text.length) {
-      if (tokens.at(-3)! < text.length) tokens[tokens.length - 2] = text.length;
-      else tokens.length -= 3;
-    }
+    return this.code(text, within(tokens, 0, text.length, 0), language);
+  }
+
+  /** `text` as code, `tokens` of its stretches counted among those the post may have. */
+  private code(text: string, tokens: number[], language?: string): Code {
     this.codeTokens -= tokens.length / 3;
     const code: Code =
       language && isLanguage(language) ? { kind: 'code', language, text } : { kind: 'code', text };
@@ -1050,19 +1092,6 @@ function suggested(node: Element): Suggestion | undefined {
   return removed.length > 0
     ? { kind: 'suggestion', text, removed: removed.join('\n') }
     : { kind: 'suggestion', text };
-}
-
-/**
- * What a line's cell holds, and the newline after it. GitHub puts a space before and after the
- * line's own text.
- */
-function lineOf(cell: Element): ElementContent[] {
-  const line = cell.children.map((child) => ({ ...child }));
-  const first = line[0];
-  if (first?.type === 'text' && first.value.startsWith(' ')) first.value = first.value.slice(1);
-  const last = line.at(-1);
-  if (last?.type === 'text' && last.value.endsWith(' ')) last.value = last.value.slice(0, -1);
-  return [...line, { type: 'text', value: '\n' }];
 }
 
 /** Whether `node` is GitHub's footnote section. */

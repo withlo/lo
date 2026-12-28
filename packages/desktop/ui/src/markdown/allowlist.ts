@@ -23,8 +23,8 @@ export const MARKDOWN_ELEMENTS: Readonly<Record<string, readonly string[]>> = Ob
   ul: [],
   ol: ['start'],
   li: ['id', 'tabindex', 'dir'],
-  // `aria-hidden` on a suggested change's −/+ signs, which the `del` and `ins` say already.
-  // The size, in pixels, of the box an image that failed leaves.
+  // `aria-hidden` on the signs of a diff and of a suggested change, which `del` and `ins` say already,
+  // and on the numbers beside code. The size, in pixels, of the box an image that failed leaves.
   span: ['role', 'aria-label', 'aria-hidden', 'data-lo-width', 'data-lo-height'],
   pre: [],
   code: [],
@@ -43,7 +43,7 @@ export const MARKDOWN_ELEMENTS: Readonly<Record<string, readonly string[]>> = Ob
   strong: [],
   em: [],
   del: [],
-  // A suggested change's added lines, as `del` holds its removed ones.
+  // Lines a diff or a suggested change adds, as `del` holds those it removes.
   ins: [],
   br: [],
   sub: [],
