@@ -1693,7 +1693,12 @@ function close(): void {
  * The box `c` on old line `line` of a block opens, `text` typed in it, and the block drawn anew
  * from another start, where main says that line is `answer`.
  */
-async function drawnAgain(line: number, text: string, answer: DraftPlaceRow | null) {
+async function drawnAgain(
+  line: number,
+  text: string,
+  answer: DraftPlaceRow | null,
+  at: string = LAYER,
+) {
   const was = fakeBlock(HEAD, 'x0', START);
   const on = { from: line, to: line, side: 'old' } as const;
   answers['comments.commentable'] = () => IN_DIFF;
@@ -1703,7 +1708,9 @@ async function drawnAgain(line: number, text: string, answer: DraftPlaceRow | nu
   const box = boxIn(first!);
   if (text !== '') first!.composer.replace(0, 0, text);
   const { place } = box.state;
-  answers['comments.numbered'] = () => foundAt(answer, LAYER);
+  // Asked again, it never says: one asked for without end would hold up the test for good.
+  answers['comments.numbered'] = () =>
+    asked('comments.numbered').length > 1 ? new Promise(() => {}) : foundAt(answer, at);
   const now = fakeBlock(HEAD, 'x0', LAYER);
   takenDown(box, first!.composer);
   restoreBlock(now.writing);
@@ -2193,6 +2200,12 @@ describe('a box on a code block', () => {
         expect(asked('comments.draft')).toEqual([]);
       },
     );
+
+    test('main is asked once for each start, though it knows of a newer one by then', async () => {
+      const { now } = await drawnAgain(5, '', onOldLine(7), NEWER);
+      expect(now.drawn).toHaveLength(1);
+      expect(asked('comments.numbered')).toHaveLength(1);
+    });
 
     test('an empty box whose line is gone closes', async () => {
       const { box, now } = await drawnAgain(5, '', null);
