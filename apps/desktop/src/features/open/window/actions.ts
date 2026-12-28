@@ -1,7 +1,12 @@
 // What the Recent list's keys and buttons do: move through it, open a row, open the link on the
 // clipboard, and go to the filter.
 
+import type { CopySaid } from '@lo/ui';
+import { goingTo } from '@lo/ui/markdown';
+
 import { notify, refuse } from '../../../window/commands/notices.tsx';
+import { client } from '../../../window/ipc.ts';
+import { contract as tabs } from '../../tab/contract.ts';
 import type { Opened, RecentPull } from '../contract.ts';
 import { main } from './main.ts';
 import { chosenRow, filterRecent, recentStore, rowKey, rowLink, stepRow } from './rows.ts';
@@ -74,10 +79,31 @@ export async function openRow(row?: RecentPull): Promise<void> {
 }
 
 /**
- * Opens `url`, an `https` link followed in a view, such as one in an overview: a pull request in
- * its tab, any other page in the browser. Says why when it opens nothing.
+ * Follows a link to `url` in a comment or an overview, as `goingTo` says: opens it, or copies its
+ * address, which resolves with how that went, for the link to say where it is.
  */
-export async function followLink(url: string): Promise<void> {
+export function followLink(url: string): Promise<CopySaid> | undefined {
+  const going = goingTo(url);
+  if (going?.kind === 'copies') return copyAddress(going.url);
+  if (going) void openAddress(going.url);
+  return undefined;
+}
+
+async function copyAddress(url: string): Promise<CopySaid> {
+  try {
+    await client(tabs).copy({ text: url });
+    return 'copied';
+  } catch (error) {
+    console.error("Lo couldn't copy a link:", error);
+    return 'failed';
+  }
+}
+
+/**
+ * Opens `url`, an `https` page: a pull request in its tab, any other in the browser. Says why when
+ * it opens nothing.
+ */
+async function openAddress(url: string): Promise<void> {
   try {
     said('Couldn’t open the link', await main().open({ text: url }));
   } catch (error) {

@@ -8,6 +8,7 @@
 // `comments.drafts` (`./summary.ts`), for submitting a review; and the images in posts, and
 // avatars, which the window loads only on the image scheme, served here from GitHub's image hosts
 // (`./images.ts`), and the videos in posts, a part at a time on the media scheme (`./videos.ts`).
+// Posts' HTML and images are kept from run to run (`./wiring.ts`).
 // An image or a video in a post is fetched, and kept, as the account its pull request's tab acts
 // as, whose token goes only to GitHub's address for an attachment. And the files attached to
 // comments, uploaded as the window hands them over (`./uploads.ts`).
@@ -18,7 +19,7 @@ import { app, net, session } from 'electron';
 import { readImageAddress } from '../../../ipc/images.ts';
 import { readVideoAddress } from '../../../ipc/media.ts';
 import { githubSettings } from '../../../main/environment.ts';
-import { defineFeature } from '../../../main/features.ts';
+import { defineFeature, type FeatureContext } from '../../../main/features.ts';
 import { netFetch } from '../../../main/fetch.ts';
 import { windowPartition } from '../../../main/policy.ts';
 import { quitLeft } from '../../../main/quitting.ts';
@@ -34,20 +35,20 @@ import { comparisons } from '../../revisions/service.ts';
 import { clearing, settings } from '../../settings/service.ts';
 import { tabs } from '../../tab/service.ts';
 import { contract } from '../contract.ts';
-import { bodies, drafts, reviews } from '../service.ts';
+import { bodies, drafts, type KeptBodies, reviews } from '../service.ts';
 import { threads as threadsSetting, vim } from '../settings.ts';
 import { openAgain } from './again.ts';
-import { readBodies } from './bodies.ts';
-import { askGitHub, BotPictures, BotTable } from './bots.ts';
+import { type BodiesSources, keptBodies, readBodies } from './bodies.ts';
 import { CommentableReads } from './commentable.ts';
 import { DraftStore } from './drafts.ts';
 import { Landing } from './landing.ts';
-import { IMAGE_LIMITS, ImageError, Images } from './images.ts';
+import { IMAGE_LIMITS, ImageError } from './images.ts';
 import { Signatures } from './signatures.ts';
 import { summaries } from './summary.ts';
 import { ThreadReads } from './threads.ts';
 import { Uploads } from './uploads.ts';
 import { VideoError, Videos } from './videos.ts';
+import { startKept, type Kept } from './wiring.ts';
 import { Writer } from './writer.ts';
 
 /**
@@ -70,6 +71,7 @@ let writer: Writer | undefined;
 let commentable: CommentableReads | undefined;
 let store: DraftStore | undefined;
 let uploads: Uploads | undefined;
+let keeping: Kept | undefined;
 /** The addresses GitHub signed in the posts read last, for the images and videos in them. */
 const signatures = new Signatures();
 const stops: (() => void)[] = [];
@@ -80,21 +82,28 @@ function started<T>(made: T | undefined): T {
   return made;
 }
 
+/** What reading posts' HTML needs of the other features. */
+function bodiesSources({ use }: Pick<FeatureContext<typeof contract>, 'use'>): BodiesSources {
+  return {
+    pull: (view) => use(tabs).pull(view),
+    poller: (login) => use(github).poller(login),
+    signatures,
+    renderings: started(keeping).renderings,
+  };
+}
+
+/** Posts' HTML as the window gets it. */
+const forWindow = ({ description, bodies: posts }: KeptBodies) => ({
+  description: description ?? null,
+  posts: [...posts].map(([id, html]) => ({ id, html })),
+});
+
 export default defineFeature(contract, {
   uses: [github, tabs, comparisons, settings, clearing],
   provide: (context) => [
     provides(bodies, {
-      read: (id, posts, options) =>
-        readBodies(
-          {
-            pull: (view) => context.use(tabs).pull(view),
-            poller: (login) => context.use(github).poller(login),
-            signatures,
-          },
-          id,
-          posts,
-          options,
-        ),
+      kept: (id, asked) => keptBodies(bodiesSources(context), id, asked),
+      read: (id, asked) => readBodies(bodiesSources(context), id, asked),
     }),
     // For the submit dialog: your pending review, a turn among the writes, and its summary.
     provides(reviews, {
@@ -108,13 +117,12 @@ export default defineFeature(contract, {
   ],
   handlers: {
     async bodies({ id, posts, description }, { use }) {
-      const read = await use(bodies).read(id, posts, { description });
-      return {
-        description: read.description ?? null,
-        posts: [...read.bodies].map(([post, html]) => ({ id: post, html })),
-        gone: read.gone,
-      };
+      const read = await use(bodies).read(id, { posts, description: description ?? undefined });
+      return { ...forWindow(read), gone: read.gone };
     },
+    kept: async ({ id, posts, description }, { use }) =>
+      forWindow(await use(bodies).kept(id, { posts, description: description ?? undefined })),
+    sizes: () => started(keeping).sizes(),
     current: ({ id }) => ({
       ...(reads?.current(id) ?? { threads: undefined, review: undefined }),
       drafts: writer?.draftsOf(id),
@@ -162,7 +170,7 @@ export default defineFeature(contract, {
     remove: ({ id, as, thread, comment, asked }, { use }) =>
       use(tabs).sending(id, as, () => started(writer).remove(id, thread, comment, asked)),
   },
-  start({ use, publish, database }) {
+  start({ use, publish, database, cacheFolder }) {
     use(settings).declare(vim);
     use(settings).declare(threadsSetting);
     const service = use(tabs);
@@ -256,24 +264,6 @@ export default defineFeature(contract, {
     // In a test run, GitHub's image hosts are the test's server, as GitHub itself is. A packaged
     // build always fetches from the hosts.
     const { images: stand } = githubSettings({ packaged: app.isPackaged, env: process.env });
-    const keptBots = new BotTable(database);
-    const bots = new BotPictures({
-      ask: (login) => askGitHub(use(github), login),
-      kept: keptBots,
-      // A picture that moved is fetched anew, and drawn again, in every window.
-      changed(slug) {
-        images.forgetBot(slug);
-        publish('bots', { login: slug });
-      },
-    });
-    stops.push(
-      // An account added, or signed in again, may ask what the others couldn't.
-      use(github).onEvent((event) => {
-        if (event.kind === 'added') bots.release();
-      }),
-      // Where bots' pictures are goes with the rest of the cache.
-      use(clearing).onClear(() => keptBots.clear()),
-    );
     /** Who asks for what's attached to a post, and where it's sent. */
     const asking = {
       route: (address: URL) =>
@@ -289,12 +279,17 @@ export default defineFeature(contract, {
       },
       signatures,
     };
-    const images = new Images({
-      ...asking,
-      fetch,
-      botPicture: (login) => bots.picture(login),
-      botMissing: (login, address) => bots.missing(login, address),
+    keeping = startKept({
+      asking: { ...asking, fetch },
+      database,
+      cacheFolder,
+      github: use(github),
+      clearing: use(clearing),
+      changed: (bot) => publish('bots', bot),
+      measured: (image) => publish('measured', image),
+      log,
     });
+    const { images } = keeping;
     const windowSession = session.fromPartition(windowPartition);
     stops.push(
       serveImages(windowSession, async (address): Promise<ServedImage | undefined> => {
@@ -342,5 +337,8 @@ export default defineFeature(contract, {
     uploads?.stop();
     uploads = undefined;
     commentable = undefined;
+    // What an account removed just now had fetched goes before Lo does.
+    await keeping?.stop();
+    keeping = undefined;
   },
 });

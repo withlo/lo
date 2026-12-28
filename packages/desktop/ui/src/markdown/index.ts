@@ -1,4 +1,5 @@
 export { Markdown, MAX_IMAGES, reveal, useServed, type MarkdownProps } from './Markdown.tsx';
+export type { ImageSize, ImageSizes } from './Picture.tsx';
 export {
   drawBlock,
   drawBlocks,
@@ -20,5 +21,5 @@ export {
   type Rendering,
 } from './render.tsx';
 export { Anchors, anchorNames, generationOf, sameGeneration, scopePrefix } from './scope.ts';
-export { secureLink } from './links.ts';
+export { goingTo, secureLink, type Going } from './links.ts';
 export { isMarkdownAttribute, MARKDOWN_ELEMENTS } from './allowlist.ts';

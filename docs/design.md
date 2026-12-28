@@ -149,19 +149,27 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
   the signed and proxied addresses GitHub renders need none. An address GitHub signed never leaves
   main: the window knows an attachment by its lasting address. An image fetched as one account is
   shown only to tabs acting as that account: its address in the window names the account, since the
-  window shows again what it has loaded without asking main.
+  window shows again what it has loaded without asking main. Main keeps avatars and attachments as
+  files, 128 MB at most, so they show at once the next time and while GitHub is silent, and checks
+  each again whenever it reads one. Each attachment is kept for the account that fetched it, and
+  goes as you remove that account from Lo. Main measures each image too: how big one is drawn before
+  it's there is what main last measured at that image's own address, never what the window or a post
+  says of it, so nobody's comment can change the size of someone else's image.
 - **Videos** attached to GitHub come the same way, under the same rules, on a scheme of their own:
   what the window may load as an image it can't load as a video, nor the other way round. Main hands
   over an MP4, MOV or WebM, by its first bytes, of 100 MB at most, a part at a time as it's played.
   Nothing in the window can read an image, a video's file or a picture a video draws. Filling the
   screen with a video is the one permission the window has, and only Lo's own page.
-- **Links** open only web addresses, in your default browser. The window can't navigate away or open
-  new windows.
+- **Links** open only `https` addresses, in your default browser. In a comment or an overview, an
+  `http` one opens over `https` when it's on a public name with no port. Any other, such as
+  `http://localhost:3000`, is copied for you to open. Each link shows where it goes before you
+  follow it, unless its words are that address. The window can't navigate away or open new windows.
 
 ### Local data
 
-- **Database.** A SQLite file holds cached PR data, "last seen" revisions, the account to use per
-  owner, recent PRs, unsent comment text and the repos Lo has offered to trust once.
+- **Database.** A SQLite file holds cached PR data, how big the images in comments are, "last seen"
+  revisions, the account to use per owner, recent PRs, unsent comment text and the repos Lo has
+  offered to trust once.
 - **Settings file.** `settings.json` in `~/.config/lo/` holds the settings, among them which repos
   and PRs you trust to run language servers. The window shows that list but can't write it: only the
   main process does. It adds an entry only once its own dialog says "Trust", and the window can ask
@@ -174,6 +182,10 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
   settings a tool reads from the folders above its own, such as `~/.cargo/config.toml`, reach the
   language servers Lo runs there. The servers and toolchains Lo downloads, and the syntax index's
   store, are in that folder too.
+- **Images and comments.** Avatars, the images attached to comments and the HTML GitHub rendered for
+  posts are in Lo's cache folder too, for you alone to read, in folders of each account that fetched
+  them. Their names are hashes. Removing an account deletes its folders, and what isn't used for a
+  month goes too.
 
 ### Per-system code
 
@@ -362,11 +374,11 @@ and the whole-file view.
 - **Cleanup.** Settings shows how much space the cache uses and can clear it. Repos unused for 30
   days are removed, with their checkouts and what their language servers keep. The cache also has a
   size cap, 10 GB by default and changeable in Settings, which counts all of it but the toolchains
-  language servers use. Past it, checkouts and what language servers keep go first, least recently
-  used first, since Lo gets them back without a fetch, then the least recently used copies, each
-  only while the cache is still over. Nothing of a repo that's open or that a language server runs
-  on goes, and its checkouts and what its language servers keep don't count toward removing anything
-  else.
+  language servers use and the comments and images Lo keeps, which have caps of their own. Past it,
+  checkouts and what language servers keep go first, least recently used first, since Lo gets them
+  back without a fetch, then the least recently used copies, each only while the cache is still
+  over. Nothing of a repo that's open or that a language server runs on goes, and its checkouts and
+  what its language servers keep don't count toward removing anything else.
 
 ### When git is missing
 
@@ -1257,8 +1269,9 @@ results, labels, assignments, review requests, cross-references, merges, queue e
 deployments. A merge shows once, as GitHub's page shows it: without the close, or the pull request
 leaving the merge queue, that GitHub records with it. Markdown is rendered, GIFs play, and images
 and videos load through the main process as the tab's account, so attachments in private repos show.
-A video plays in its place once you play it, and `⏎` shows it large. The PR's title, description,
-labels, reviewers and draft status are read-only in Lo.
+Lo keeps how GitHub rendered each post, for the account that read it, so one you've seen looks that
+way at once the next time, and offline. A video plays in its place once you play it, and `⏎` shows
+it large. The PR's title, description, labels, reviewers and draft status are read-only in Lo.
 
 It's the third middle view, after the overview and the diff. Lo reads it from GitHub when you first
 show it, before what it reads in the background, and keeps it current from then on. A long one shows

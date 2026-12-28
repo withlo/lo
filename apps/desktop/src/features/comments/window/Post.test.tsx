@@ -9,11 +9,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 
 import { IpcError } from '../../../ipc/contract.ts';
-import type { Bodies } from '../contract.ts';
+import { installBridge } from '../../../window/test/bridge.ts';
+import type { AskedPosts, Bodies, KeptBodies } from '../contract.ts';
 import { HTML_LIMIT, type RenderInput, type Rendered } from '../jobs.ts';
 import { FIRST_WAIT } from './bodies.ts';
 import { FIRST_RETRY, Post, RETRIES } from './Post.tsx';
-import { keepOnly, keepWrittenTree, wroteText } from './store.ts';
+import { keepOnly, keepWrittenTree, READY_WITHIN, readyPosts, wroteText } from './store.ts';
 
 /**
  * What the test does with each ask for posts' HTML, each tree asked of the background, what a tree's
@@ -21,6 +22,8 @@ import { keepOnly, keepWrittenTree, wroteText } from './store.ts';
  */
 const fake = vi.hoisted(() => ({
   ask: undefined as ((posts: string[]) => Promise<Bodies>) | undefined,
+  /** What main kept of every post: nothing unless a test says. */
+  kept: undefined as string | undefined,
   renders: [] as RenderInput[],
   failing: undefined as ((input: RenderInput) => Error | undefined) | undefined,
   held: undefined as Promise<void> | undefined,
@@ -28,8 +31,15 @@ const fake = vi.hoisted(() => ({
 
 vi.mock('./main.ts', () => ({
   main: () => ({
-    bodies: ({ posts }: { posts: string[] }) =>
-      fake.ask?.(posts) ?? new Promise<Bodies>(() => undefined),
+    bodies: ({ posts }: AskedPosts) =>
+      fake.ask?.(posts.map(({ id }) => id)) ?? new Promise<Bodies>(() => undefined),
+    kept: async ({ posts }: AskedPosts): Promise<KeptBodies> => {
+      const { kept: html } = fake;
+      return {
+        description: null,
+        posts: html === undefined ? [] : posts.map(({ id }) => ({ id, html })),
+      };
+    },
   }),
   commentsJobs: () => ({
     render: async (input: RenderInput): Promise<Rendered> => {
@@ -53,6 +63,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   fake.ask = undefined;
+  fake.kept = undefined;
   fake.renders = [];
   fake.failing = undefined;
   fake.held = undefined;
@@ -506,4 +517,57 @@ test('a post drawn in another’s place shows nothing of it', async () => {
     root.render(<Post view="v1" post={{ kind: 'post', id: 'TWO' }} markdown="Two" pull={PULL} />),
   );
   expect(element.querySelector('[data-lo-post]')?.textContent).toBe('Two');
+});
+
+test('a post whose rendering was kept draws it in its first frame once it’s made ready, and stays as it is as GitHub says the same', async () => {
+  fake.kept = RENDERED;
+  let answer: (() => void) | undefined;
+  fake.ask = (posts) =>
+    new Promise((resolve) => {
+      answer = () => void answering(RENDERED)(posts).then(resolve);
+    });
+  const first = { post: { kind: 'post', id: 'P1' }, markdown: TAGGED } as const;
+  await readyPosts('v1', PULL, [first]);
+  expect(sources()).toEqual(['html']);
+  const { post } = drawn(TAGGED);
+  const said = 'Reviewed by Bugbot for commit 73ae3d3.';
+  expect(post?.textContent).toBe(said);
+  const texts = textsFrom(post);
+  await settle();
+  answer?.();
+  await settle();
+  expect(texts()).toEqual([said]);
+  expect(sources()).toEqual(['html']);
+});
+
+test('making posts ready waits for none that GitHub has to render, nor long for a tree', async () => {
+  // GitHub never answers, and nor does the background.
+  fake.held = new Promise(() => undefined);
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const ready: string[] = [];
+  const readying = (id: string, markdown: string) =>
+    void readyPosts('v1', PULL, [{ post: { kind: 'post', id }, markdown }]).then(() =>
+      ready.push(id),
+    );
+  readying('P1', TAGGED);
+  await pass(READY_WITHIN - 1);
+  expect([ready, sources()]).toEqual([['P1'], []]);
+  readying('P2', 'Plain **words**.');
+  await pass(READY_WITHIN - 1);
+  expect([ready, sources()]).toEqual([['P1'], ['markdown']]);
+  await pass(1);
+  expect(ready).toEqual(['P1', 'P2']);
+});
+
+test('a link to somewhere https can’t stand in for has its address copied, and says so', async () => {
+  const bridge = installBridge({ 'tab.copy': () => undefined });
+  const { post } = drawn('Try [the app](http://localhost:3000/).');
+  await settle();
+  post?.querySelector('a')?.click();
+  await settle();
+  expect(bridge.calls).toEqual([['tab.copy', { text: 'http://localhost:3000' }]]);
+  expect(post?.querySelector('[role="status"]')?.textContent).toBe('Copied link');
 });

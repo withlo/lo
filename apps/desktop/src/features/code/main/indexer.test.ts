@@ -112,6 +112,34 @@ describe('the syntax index', () => {
     expect(index.sides('t1')).toBe(undefined);
   });
 
+  it('has clearing the cache fail when what it read can’t be let go of, and reads it again', async () => {
+    const background = fakeBackground();
+    const store = {
+      ...memoryStore(),
+      clear: () => Promise.reject(new Error('The disk is full.')),
+    };
+    const index = new CodeIndex({
+      store,
+      read: (files) => background.symbols(files),
+      publish: () => undefined,
+      log: () => undefined,
+    });
+    onTestFinished(() => index.stop());
+    const clears: (() => void | Promise<void>)[] = [];
+    const stop = index.clearedWith({
+      onClear(clear) {
+        clears.push(clear);
+        return () => clears.splice(clears.indexOf(clear), 1);
+      },
+    });
+    index.follow('t1', ready(fakeRepo({ commits })));
+    await vi.waitFor(() => expect(index.state('t1')).toMatchObject({ kind: 'ready' }));
+    await expect(clears[0]?.()).rejects.toThrow('The disk is full.');
+    await vi.waitFor(() => expect(index.state('t1')).toMatchObject({ kind: 'ready' }));
+    stop();
+    expect(clears).toEqual([]);
+  });
+
   it('says when it builds a tree that failed again, and builds it at once when asked', async () => {
     const repo = fakeRepo({ commits });
     const { index } = setUp();
