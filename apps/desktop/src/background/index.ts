@@ -25,7 +25,10 @@ const found = import.meta.glob<Runner>('../features/*/background/index.ts', {
 const runners = [...loadRunners(found), ...(process.env.LO_TEST_JOBS === '1' ? [testing] : [])];
 
 /** Tells main as the process gets to work, and as it's done, so its memory is measured meanwhile. */
-const working = atWork((now) => process.parentPort.postMessage(now));
+const working = atWork((now) => {
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- a port, not a window.
+  process.parentPort.postMessage(now);
+});
 
 /** Answers the jobs of `served` sent on `port`, running them through `execute`. */
 function serve(port: MessagePortMain, execute: Execute, served: readonly Runner[]): void {
