@@ -424,7 +424,17 @@ test('as the network comes back, those that failed are tried again in their turn
   // The reader's own try waits for none.
   click(videos[0]!.page.querySelector('.video-mark button')!);
   expect(tried()).toEqual([4, 3, 2, 0]);
+  // One gone from near the screen as it waits is tried once it's back.
+  near(1, false);
   videos[4]!.said('loadeddata');
+  await turns();
+  expect(tried()).toEqual([4, 3, 2, 0]);
+  near(1);
+  await turns();
+  expect(tried()).toEqual([4, 3, 2, 0, 1]);
+  // Each is tried once: neither the reader's own nor one back near the screen gets another turn.
+  near(1);
+  for (const { said } of videos) said('loadeddata');
   await turns();
   expect(tried()).toEqual([4, 3, 2, 0, 1]);
 });
