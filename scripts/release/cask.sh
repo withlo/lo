@@ -10,7 +10,8 @@
 # apps/desktop/build/electron-builder.yml, its minimum macOS from build/release.yml, and what `zap`
 # removes from where Lo keeps its data (cask.test.ts checks them against the configs):
 # - /private/var/folders/*/*/C/Lo: Lo's cache, in the folder macOS keeps for the user's caches
-#   (`getconf DARWIN_USER_CACHE_DIR`), which holds the repositories' copies and language servers;
+#   (`getconf DARWIN_USER_CACHE_DIR`), which holds the repositories' copies, language servers and
+#   the images in comments;
 # - ~/.config/lo: the keymap, settings.json and themes;
 # - ~/Library/Application Support/Lo: Electron's userData, with Lo's database;
 # - ~/Library/Caches/lo-updater: where electron-updater downloads to (release.yml names it);

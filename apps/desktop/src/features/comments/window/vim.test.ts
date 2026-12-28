@@ -42,7 +42,7 @@ const isCode = (scope: string): boolean => (codeScopes as readonly string[]).inc
  * The key acts on what the command is for, if it's for one (`when.on`), and on nothing else.
  */
 function places(command: Command, scope: string): Focus[] {
-  const on = (kind: TargetKind) => kind === command.when?.on;
+  const on = (kind: TargetKind | 'card') => kind === command.when?.on;
   if (!isCode(scope)) return [{ scope, text: false, on }];
   const plain: Mode[] = scope === 'box' ? ['insert'] : ['normal', 'visual'];
   const asked = listOf(command.when?.mode);

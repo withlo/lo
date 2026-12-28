@@ -14,6 +14,8 @@ import {
   planShow,
   renameRows,
   shownRows,
+  stoppedOn,
+  stoppedRows,
   threadIn,
 } from './panel.ts';
 
@@ -265,12 +267,13 @@ describe('a row whose comment was on its way', () => {
         },
       ],
     });
-    focusedRows.set('tab', sentId('s1'));
+    stoppedOn('tab', sentId('s1'));
     shownRows.set('tab', 'T2');
     renameRows('tab', [other]);
     expect(focusedRows.get('tab')).toBe(sentId('s1'));
     renameRows('tab', [other, made]);
     expect([focusedRows.get('tab'), shownRows.get('tab')]).toEqual(['T9', 'T2']);
+    expect(stoppedRows.get('tab')).toBe('T9');
     // What was asked of it by the ID it had is asked of it still.
     expect(threadIn(threads(other, made), sentId('s1'))).toBe(made);
   });

@@ -127,7 +127,7 @@ export function useChange<T>(setting: Changing<T>): {
   const change = async (next: T) => {
     setRefused(undefined);
     const refusal = await setting.write(next);
-    // What main said of the file came before its answer, so the mark is as the refusal found it.
+    // The window has the file as main read it to refuse, so the mark is as the refusal found it.
     if (refusal) setRefused({ refusal, asked: next, mark: refusalMark(setting) });
   };
   const problem = shown ? (
