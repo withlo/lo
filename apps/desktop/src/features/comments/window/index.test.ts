@@ -11,20 +11,32 @@ import type * as Boxes from './boxes.ts';
 import { leavingFrom, restoreSoon } from './boxes.ts';
 import feature from './index.ts';
 
-const onClosing = vi.hoisted(() => vi.fn<typeof TabShared.onClosing>(() => () => {}));
-vi.mock('../../tab/window/shared.ts', async (original) => ({
-  ...(await original<typeof TabShared>()),
-  onClosing,
+type Threader = Parameters<typeof DiffShared.setThreader>[0];
+
+/** Who asked, as it started, to hear a tab close and lines come, and what it draws threads with. */
+const heard = vi.hoisted(() => ({
+  closing: [] as unknown[],
+  lines: [] as unknown[],
+  threader: undefined as Threader | undefined,
 }));
 
-const heard = vi.hoisted(() => ({
-  lines: vi.fn<typeof DiffShared.onDiffLines>(() => () => {}),
-  threader: vi.fn<typeof DiffShared.setThreader>(() => () => {}),
+vi.mock('../../tab/window/shared.ts', async (original) => ({
+  ...(await original<typeof TabShared>()),
+  onClosing(listener: unknown) {
+    heard.closing.push(listener);
+    return () => {};
+  },
 }));
 vi.mock('../../diff/window/shared.ts', async (original) => ({
   ...(await original<typeof DiffShared>()),
-  onDiffLines: heard.lines,
-  setThreader: heard.threader,
+  onDiffLines(listener: unknown) {
+    heard.lines.push(listener);
+    return () => {};
+  },
+  setThreader(threader: Threader) {
+    heard.threader = threader;
+    return () => {};
+  },
 }));
 vi.mock('./boxes.ts', async (original) => ({
   ...(await original<typeof Boxes>()),
@@ -43,14 +55,13 @@ beforeAll(() => {
 });
 
 test('a tab’s closing waits for the comments sent from it', () => {
-  expect(onClosing).toHaveBeenCalledWith(leavingFrom);
+  expect(heard.closing).toContain(leavingFrom);
 });
 
 test('a box that waits opens as its file’s lines come, or as its thread is drawn', () => {
-  expect(heard.lines).toHaveBeenCalledWith(restoreSoon);
-  const [threader] = heard.threader.mock.lastCall!;
+  expect(heard.lines).toContain(restoreSoon);
   const tab = { kind: 'pull', id: 't1', owner: 'rozed-dev', repo: 'e2e', number: 94 } as const;
-  const draw = threader.render(tab, () => {});
+  const draw = heard.threader!.render(tab, () => {});
   expect(restoreSoon).not.toHaveBeenCalled();
   draw(document.createElement('div'), {
     id: 'T1',
