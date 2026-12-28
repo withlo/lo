@@ -24,10 +24,10 @@ import { onLines } from '@lo/review';
 import type { BoxFrame, Composer, Mode } from '@lo/ui/code';
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
 import { loginImage } from '../../../window/images.ts';
+import { rootIn } from '../../../window/root.tsx';
 import { useAccounts } from '../../accounts/window/shared.ts';
 import { sendsOff, usePull, useRun, useTabState } from '../../tab/window/shared.ts';
 import {
@@ -353,7 +353,7 @@ export function frameOf(box: Box): BoxFrame {
         </OnMenu>,
       ],
     ] as const;
-    const made = roots.map(([part]) => createRoot(part));
+    const made = roots.map(([part]) => rootIn(part));
     // Drawn now, not after the page is painted with the box: one that opens with no input, as a
     // draft restored, would grow after, and move what's under it on screen.
     flushSync(() => {
@@ -380,10 +380,7 @@ export function frameOf(box: Box): BoxFrame {
         // again if it had it.
         takenDown(box, composer);
         box.set({ focused: false, previewing: false });
-        // Not while React may be rendering, as when the view takes boxes down in an effect.
-        queueMicrotask(() => {
-          for (const root of made) root.unmount();
-        });
+        for (const root of made) root.remove();
       },
     };
   };

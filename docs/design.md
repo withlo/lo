@@ -1309,7 +1309,10 @@ leaving the merge queue, that GitHub records with it. Markdown is rendered, GIFs
 and videos load through the main process as the tab's account, so attachments in private repos show.
 Lo keeps how GitHub rendered each post, for the account that read it, so one you've seen looks that
 way at once the next time, and offline. A video plays in its place once you play it, and `⏎` shows
-it large. The PR's title, description, labels, reviewers and draft status are read-only in Lo.
+it large. Code has GitHub's colors, a `diff` block looks like one, each block has a Copy, and a
+permalink to code shows its lines, and goes to them in the diff where the diff is at its commit and
+has the file, or else to GitHub. The PR's title, description, labels, reviewers and draft status are
+read-only in Lo.
 
 It's the third middle view, after the overview and the diff. Lo reads it from GitHub when you first
 show it, before what it reads in the background, and keeps it current from then on. A long one shows
