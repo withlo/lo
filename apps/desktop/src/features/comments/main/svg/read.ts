@@ -103,7 +103,7 @@ export class Reader {
       else if (NEEDED.test(name)) throw new Refused('has a look Lo doesn’t draw');
     }
     for (const { theme, says } of this.#rulesFor(node)) {
-      this.#steps.take(says.length);
+      this.#steps.take(1 + says.length);
       for (const [name, value] of says) {
         // The last to say it wins, in both themes when it's for both.
         if (theme !== undefined) themes[theme].set(name, value);

@@ -34,7 +34,7 @@ export interface Value {
   readonly text: string;
   /** What it names in the file: a gradient a shape is filled with, or a mask. */
   readonly names?: string;
-  /** How many numbers it has, when it's a shape's outline. */
+  /** How many numbers it has, when it's a shape's outline or the places of letters. */
   readonly numbers?: number;
   /** No less than its length, when it's a shape's outline, or how long a dash and a gap are. */
   readonly length?: number;
@@ -97,14 +97,6 @@ function numbersIn(written: string, steps: Steps, most = MOST): number[] | undef
   return numbers;
 }
 
-/** `count` numbers, or, given two counts, as many as either. */
-const numbers =
-  (...counts: number[]): Read =>
-  (written, steps) => {
-    const read = numbersIn(written, steps, Math.max(...counts));
-    return read && counts.includes(read.length) ? { text: read.join(' ') } : undefined;
-  };
-
 /** What each unit of length is in pixels. */
 const UNITS: Readonly<Record<string, number | undefined>> = {
   '': 1,
@@ -138,8 +130,15 @@ const lengthIn =
   };
 
 const pixels = lengthIn({});
-/** A shape's place or size. */
+/** Where a shape is. */
 const length = lengthIn({ '%': 100 });
+
+/** How large something is: less than nothing, a browser takes as if it weren't said. */
+const size: Read = (written, steps) => {
+  const read = length(written, steps);
+  return read && !read.text.startsWith('-') ? read : undefined;
+};
+
 /** Where a gradient starts or ends, which may be far from what's filled with it. */
 const end = lengthIn({ '%': 1_000 });
 /** Where a letter goes, by the size of its font too: that moves it, and makes nothing larger. */
@@ -157,7 +156,7 @@ const places: Read = (written, steps) => {
     far = Math.max(far, read.far ?? 0);
     share = Math.max(share, read.share ?? 0);
   }
-  return { text: texts.join(' '), far, share };
+  return { text: texts.join(' '), numbers: texts.length, far, share };
 };
 
 /** One of `words`. */
@@ -289,8 +288,10 @@ const path: Read = (written, steps) => {
   let text = '';
   let count = 0;
   let long = 0;
-  /** No nearer to the middle than anywhere it has been. */
+  let widest = 0;
+  /** No nearer to the middle than any point it has named, and than what its last piece bends to. */
   let far = 0;
+  let bend = 0;
   let command = '';
   while (!scan.ended) {
     const next = scan.take(COMMAND);
@@ -305,28 +306,49 @@ const path: Read = (written, steps) => {
     if (takes === 0 && next === undefined) break;
     steps.take(takes + 1);
     const isArc = general === 'A';
-    let piece = command;
-    let reach = 0;
-    let thin = Number.POSITIVE_INFINITY;
-    let read = 0;
-    for (; read < takes; read += 1) {
-      const isFlag = isArc && (read === 3 || read === 4);
+    const read: number[] = [];
+    let most = 0;
+    while (read.length < takes) {
+      const isFlag = isArc && (read.length === 3 || read.length === 4);
       const number = scan.number(isFlag ? FLAG : NUMBER);
       if (number === undefined) break;
-      piece += read === 0 ? number : ` ${number}`;
-      reach = Math.max(reach, Math.abs(number));
-      if (isArc && read < 2 && number !== 0) thin = Math.min(thin, Math.abs(number));
+      read.push(number);
+      most = Math.max(most, Math.abs(number));
     }
-    if (read < takes) break;
-    text += piece;
+    if (read.length < takes) break;
+    text += `${command}${read.join(' ')}`;
     count += takes + 1;
-    far = command === general ? Math.max(far, reach) : far + reach;
-    // No piece is longer than the lines between its points, three at most, each across all of it.
-    // An arc too small to reach its end is as much larger as that takes.
-    long += 9 * far * Math.max(1, far / thin);
+    far = command === general ? Math.max(far, most) : far + most;
+    bend = bendOf(general, read, far, bend);
+    widest = Math.max(widest, bend);
+    // No piece is longer than the lines between what it bends to, three at most, each across it all.
+    long += 9 * bend;
   }
-  return { text, numbers: count, length: long, far };
+  return { text, numbers: count, length: long, far: widest };
 };
+
+/**
+ * How far from the middle a piece of a path, `command` of `numbers`, may bend, when no point it names
+ * is further than `far`, and the piece before it bent to `before`.
+ */
+function bendOf(command: string, numbers: readonly number[], far: number, before: number): number {
+  switch (command) {
+    case 'A': {
+      const [across = 0, up = 0] = numbers;
+      const [wide, tall] = [Math.abs(across), Math.abs(up)];
+      // One too small to reach its end is made as much larger as that takes.
+      const larger = Math.max(1, far / Math.min(wide, tall));
+      return wide === 0 || tall === 0 ? far : far + 2 * Math.max(wide, tall) * larger;
+    }
+    // These two bend away from what the one before bent to.
+    case 'S':
+      return 3 * far;
+    case 'T':
+      return before + 2 * far;
+    default:
+      return far;
+  }
+}
 
 /** The points of a line of many parts, up to one without its other half. */
 const points: Read = (written, steps) => {
@@ -344,6 +366,14 @@ const dashes: Read = (written, steps) => {
   if (!read || read.length === 0 || read.some((number) => number < 0)) return undefined;
   const sum = read.reduce((all, number) => all + number, 0);
   return { text: read.join(' '), length: (2 * sum) / read.length };
+};
+
+/** How far a blur spreads, one way or each. */
+const deviation: Read = (written, steps) => {
+  const read = numbersIn(written, steps, 2) ?? [];
+  return read.length > 0 && read.every((number) => number >= 0)
+    ? { text: read.join(' '), far: Math.max(...read) }
+    : undefined;
 };
 
 /** How far a corner may reach, in widths of its line. */
@@ -449,7 +479,7 @@ const OWN: ReadonlySet<string> = new Set([
 export const isHanded = (name: string): boolean => name in LOOKS && !OWN.has(name);
 
 const PLACE = { x: length, y: length };
-const SIZE = { width: length, height: length };
+const SIZE = { width: size, height: size };
 const TRANSFORM = { transform };
 const GRADIENT = {
   gradientTransform: transform,
@@ -478,10 +508,10 @@ const LETTERS = {
 /** The elements Lo draws, and what it knows of each but its look. */
 const ELEMENTS: Readonly<Record<string, Readonly<Record<string, Read>> | undefined>> = {
   a: TRANSFORM,
-  circle: { ...TRANSFORM, cx: length, cy: length, r: length },
+  circle: { ...TRANSFORM, cx: length, cy: length, r: size },
   clipPath: { ...TRANSFORM, clipPathUnits: units },
-  ellipse: { ...TRANSFORM, cx: length, cy: length, rx: length, ry: length },
-  feGaussianBlur: { stdDeviation: numbers(1, 2) },
+  ellipse: { ...TRANSFORM, cx: length, cy: length, rx: size, ry: size },
+  feGaussianBlur: { stdDeviation: deviation },
   filter: {},
   g: TRANSFORM,
   image: { ...TRANSFORM, ...PLACE, ...SIZE, preserveAspectRatio: ratio },
@@ -508,7 +538,7 @@ const ELEMENTS: Readonly<Record<string, Readonly<Record<string, Read>> | undefin
     fy: end,
     r: end,
   },
-  rect: { ...TRANSFORM, ...PLACE, ...SIZE, rx: length, ry: length },
+  rect: { ...TRANSFORM, ...PLACE, ...SIZE, rx: size, ry: size },
   stop: { offset: length },
   svg: { ...PLACE, ...SIZE, ...FRAME },
   text: { ...TRANSFORM, ...LETTERS },

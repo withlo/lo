@@ -34,7 +34,7 @@ export interface SvgLimits {
  */
 export const SVG_LIMITS: SvgLimits = {
   bytes: 1024 * 1024,
-  steps: 60_000,
+  steps: 50_000,
   drawn: 2_000,
   side: 4_096,
   pixels: 40_000_000,
@@ -89,6 +89,9 @@ const NAMED: ReadonlySet<string> = new Set([
  * drawn far larger than that takes a thousand times as long.
  */
 const FAR = 100;
+
+/** How far a blur may spread, in sides of the picture: one that spreads further takes far longer. */
+const SPREAD = 0.1;
 
 const SHAPES: ReadonlySet<string> = new Set([
   'circle',
@@ -293,7 +296,7 @@ class Writer {
     this.#side = sideOf(always, sizeOf(always, 300));
     const around = { ...START, side: this.#side, scale: 1 / this.#side };
     const looks = this.#looks({ ...said, always }, around);
-    const inside = this.#ground(always) + this.#inside(root, within(around, always));
+    const inside = this.#ground(always) + this.#inside(root, within(around, { ...said, always }));
     if (!(this.#far * (this.#held ?? 1) <= FAR)) throw new Refused('reaches further than Lo draws');
     const themes = Object.entries(this.#themes).flatMap(([theme, rules]) =>
       rules === '' ? [] : [`@media (prefers-color-scheme:${theme}){${rules}}`],
@@ -316,6 +319,7 @@ class Writer {
   /** All that's in `node`. */
   #inside(node: Node, around: Around): string {
     let text = '';
+    this.#drawing.steps.take(node.children.length);
     for (const child of node.children) {
       if (typeof child !== 'string') text += this.#element(child, around);
     }
@@ -332,12 +336,12 @@ class Writer {
     const isShown = said.dark.has('display') || said.light.has('display');
     if (said.always.get('display')?.text === 'none' && !isShown) return '';
     if (name === 'use') return this.#use(node, said, around);
-    // A clip is made of shapes and words alone, and a pattern Lo draws of one image.
+    // A browser draws neither in a clip, which Lo draws of one shape, as it does a pattern of one image.
     if (around.place === 'clip' && (name === 'g' || name === 'image')) return '';
     const isDrawable = around.place !== 'clip' || SHAPES.has(name);
     if (!isDrawable || (around.place === 'pattern' && name !== 'image')) throw unknown(name);
     this.#drawing.draw();
-    const inner = within(around, said.always);
+    const inner = within(around, said);
     switch (name) {
       case 'a':
       case 'g':
@@ -350,6 +354,7 @@ class Writer {
         );
       case 'image': {
         const written = node.attributes.get('href') ?? '';
+        this.#drawing.steps.take(written.length / 64);
         // A browser loads none from anywhere else in an image.
         if (!/^\s*data:/i.test(written)) return '';
         const held = this.#drawing.image(written.trim(), this.#sidesOf(said.always, around));
@@ -359,7 +364,7 @@ class Writer {
         // As large as a browser writes it, unless it says.
         return this.#words(node, 'text', said, { ...around, wide: Math.max(around.wide, 16) });
       default:
-        if (!SHAPES.has(name) || parts(node).length > 0) throw unknown(name);
+        if (!SHAPES.has(name) || this.#parts(node).length > 0) throw unknown(name);
         this.#outline(name, said, inner);
         return tag(name, this.#looks(said, around));
     }
@@ -368,7 +373,7 @@ class Writer {
   /** How many sides of the picture an image that says `said` is long, if it may be an SVG. */
   #sidesOf(said: ReadonlyMap<string, Value>, { place, scale }: Around): number | undefined {
     const [width, height] = [said.get('width')?.far, said.get('height')?.far];
-    const mayBe = this.#held === undefined && place !== 'pattern' && !fills(said);
+    const mayBe = this.#held === undefined && place === 'picture' && !fills(said);
     if (!mayBe || width === undefined || height === undefined) return undefined;
     return Math.max(width, height) * scale * (said.get('transform')?.grows ?? 1);
   }
@@ -384,7 +389,7 @@ class Writer {
     const moved = `${transform?.text ?? ''}${by}`;
     const always = new Map(Object.entries(rest));
     if (moved !== '') always.set('transform', { text: moved, grows: transform?.grows ?? 1 });
-    const inner = within(around, always);
+    const inner = within(around, { ...said, always });
     if (around.place === 'clip') {
       if (target.name === 'use') throw unknown(node.name);
       return this.#element(target, { ...inner, scale: around.scale, use: always });
@@ -395,29 +400,32 @@ class Writer {
 
   /** `node`, a text or a part of one, written as one called `name`. */
   #words(node: Node, name: 'text' | 'tspan', said: Said, around: Around): string {
+    const inner = within(around, said);
+    // One as wide as the picture along a single letter takes seconds.
+    if (inner.isStroked) throw new Refused('draws lines along letters');
     let text = '';
-    const always = new Map(said.always);
-    const inner = within(around, always);
-    // What a letter's outline comes to, only its font says.
-    if (inner.dashes !== undefined) always.set('stroke-dasharray', { text: 'none' });
+    for (const list of ['x', 'y', 'dx', 'dy']) {
+      this.#drawing.draw((said.always.get(list)?.numbers ?? 0) * COSTS.number);
+    }
     for (const child of node.children) {
       if (typeof child === 'string') {
-        this.#drawing.draw(child.trim().length * COSTS.letter);
-        text += child.replaceAll(/[&<>]/g, (each) => `&#${each.codePointAt(0)};`);
+        this.#drawing.steps.take(child.length / 4);
+        const words = child.replaceAll(/[\t\n\r ]+/g, ' ');
+        this.#drawing.draw(words.length * COSTS.letter);
+        text += words.replaceAll(/[&<>]/g, (each) => `&#${each.codePointAt(0)};`);
       } else if (child.name === 'tspan' || child.name === 'a') {
         this.#drawing.draw();
         text += this.#words(child, 'tspan', this.#reader.said(child), inner);
       } else if (!NOTES.has(child.name)) throw unknown(child.name);
     }
-    return tag(name, this.#looks({ ...said, always }, around), text);
+    return tag(name, this.#looks(said, around), text);
   }
 
   /** Counts what the outline of a shape comes to, and the dashes it's drawn with. */
-  #outline(name: string, { always, dark, light }: Said, { isStroked, dashes }: Around): void {
+  #outline(name: string, { always }: Said, { isStroked, dashes }: Around): void {
     const outline = always.get('d') ?? always.get('points');
-    const mayBe = isStroked || dark.has('stroke') || light.has('stroke');
-    const { line, number, stroked } = COSTS;
-    this.#drawing.draw((outline?.numbers ?? 0) * (mayBe ? stroked : number) + (mayBe ? line : 0));
+    const numbers = outline?.numbers ?? 0;
+    this.#drawing.draw(isStroked ? numbers * COSTS.stroked + COSTS.line : numbers * COSTS.number);
     if (dashes === undefined) return;
     const of = (...names: string[]) =>
       names.reduce((sum, each) => sum + Math.abs(Number(always.get(each)?.text ?? 0)), 0);
@@ -481,7 +489,7 @@ class Writer {
         if (!target) return undefined;
         // So nothing is drawn for what's drawn for something.
         if (place !== 'picture') throw new Refused('names more than Lo draws');
-        const id = name === 'filter' ? this.#blur(target) : this.#layer(name, target, scale);
+        const id = name === 'filter' ? this.#blur(target, scale) : this.#layer(name, target, scale);
         return id === undefined ? undefined : `url(#${id})`;
       }
       default:
@@ -531,7 +539,7 @@ class Writer {
         const said = this.#reader.said(at).always;
         this.#drawing.steps.take(4 + 2 * said.size);
         for (const [name, value] of said) if (!always.has(name)) always.set(name, value);
-        if (stops.length === 0) stops = parts(at).filter(({ name }) => name === 'stop');
+        if (stops.length === 0) stops = this.#parts(at).filter(({ name }) => name === 'stop');
         at = this.#reader.named(said.get('href')?.names ?? '');
       }
       const around: Around = { ...START, place: 'mask' };
@@ -551,7 +559,7 @@ class Writer {
       this.#drawing.draw(COSTS.pattern);
       const around: Around = { ...START, place: 'pattern', deep: 1 };
       const looks = this.#looks({ ...NOTHING, always: this.#reader.said(node).always }, around);
-      if (parts(node).length !== 1) throw unknown(node.name);
+      if (this.#parts(node).length !== 1) throw unknown(node.name);
       return tag('pattern', ` id="${id}"${looks}`, this.#inside(node, around));
     });
   }
@@ -564,7 +572,7 @@ class Writer {
     // One as large as what it's for takes what that is to be told, and one of several shapes hangs a
     // window, which works out what they come to together.
     const units = said.get(place === 'mask' ? 'maskContentUnits' : 'clipPathUnits')?.text;
-    if (units === 'objectBoundingBox' || (place === 'clip' && parts(node).length > 1)) {
+    if (units === 'objectBoundingBox' || (place === 'clip' && this.#parts(node).length > 1)) {
       throw unknown(node.name);
     }
     return this.#once(node, scale, (id) => {
@@ -572,14 +580,14 @@ class Writer {
       const always = together(this.#handed(node), said);
       const around: Around = { ...START, place, deep: 1, side: this.#side };
       const looks = this.#looks({ ...NOTHING, always }, around);
-      const inside = this.#inside(node, within(around, always));
+      const inside = this.#inside(node, within(around, { ...NOTHING, always }));
       return tag(node.name, ` id="${id}"${looks}`, inside);
     });
   }
 
   /** `node`, a filter, when all it does is blur. Any other, as a shadow, a picture does without. */
-  #blur(node: Node): string | undefined {
-    const [last, ...before] = parts(node).toReversed();
+  #blur(node: Node, scale: number): string | undefined {
+    const [last, ...before] = this.#parts(node).toReversed();
     const isBlur =
       last?.name === 'feGaussianBlur' &&
       last.attributes.get('in') !== 'SourceAlpha' &&
@@ -590,6 +598,10 @@ class Writer {
     if (['x', 'y', 'width', 'height'].some((name) => node.attributes.has(name))) {
       throw unknown(node.name);
     }
+    const spread = this.#reader.said(last).always.get('stdDeviation')?.far ?? 0;
+    if (!(spread * scale <= SPREAD)) {
+      throw new Refused('blurs further than Lo draws');
+    }
     return this.#once(node, 0, (id) => {
       this.#drawing.draw(COSTS.blur);
       const around: Around = { ...START, place: 'mask' };
@@ -598,6 +610,14 @@ class Writer {
       );
       return tag('filter', ` id="${id}"${whole}`, tag('feGaussianBlur', blur ?? ''));
     });
+  }
+
+  /** The elements in `node`, but for notes. */
+  #parts(node: Node): Node[] {
+    this.#drawing.steps.take(node.children.length);
+    return node.children.filter(
+      (child): child is Node => typeof child !== 'string' && !NOTES.has(child.name),
+    );
   }
 
   /** What all that `node` is in hands on to it. */
@@ -632,19 +652,24 @@ const START: Around = {
 
 const NOTHING: Said = { always: new Map(), dark: new Map(), light: new Map() };
 
+/** Whether what `said` is of says it has a line along it. */
+function drawsLine(said: ReadonlyMap<string, Value>): boolean {
+  const { names, text = 'none' } = said.get('stroke') ?? {};
+  return names !== undefined || text !== 'none';
+}
+
 /** What's around what's in an element, itself in `around`, that says `said`. */
-function within(around: Around, said: ReadonlyMap<string, Value>): Around {
-  const dashes = said.get('stroke-dasharray');
-  const stroke = said.get('stroke');
+function within(around: Around, { always, dark, light }: Said): Around {
+  const dashes = always.get('stroke-dasharray');
   const sizes = ['font-size', 'stroke-width', 'letter-spacing', 'word-spacing'];
   return {
     ...around,
     use: undefined,
     deep: around.deep + 1,
-    isStroked: stroke ? stroke.names !== undefined || stroke.text !== 'none' : around.isStroked,
+    isStroked: [always, dark, light].some(drawsLine) || (around.isStroked && !always.has('stroke')),
     dashes: dashes ? dashes.length || undefined : around.dashes,
-    scale: around.scale * (said.get('transform')?.grows ?? 1),
-    wide: Math.max(around.wide, ...sizes.map((name) => said.get(name)?.far ?? 0)),
+    scale: around.scale * (always.get('transform')?.grows ?? 1),
+    wide: Math.max(around.wide, ...sizes.map((name) => always.get(name)?.far ?? 0)),
   };
 }
 
@@ -692,13 +717,6 @@ function together(
     );
   }
   return all;
-}
-
-/** The elements in `node`, but for notes. */
-function parts(node: Node): Node[] {
-  return node.children.filter(
-    (child): child is Node => typeof child !== 'string' && !NOTES.has(child.name),
-  );
 }
 
 /** Why Lo doesn't draw a file with an element called `name` where it is. */

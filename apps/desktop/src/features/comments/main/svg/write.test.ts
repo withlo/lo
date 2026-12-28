@@ -73,6 +73,7 @@ const UNKNOWN = 'holds something Lo doesn’t draw';
 const LOOK = 'has a look Lo doesn’t draw';
 const STYLE = 'has a style Lo doesn’t read';
 const BROKEN = 'isn’t well formed';
+const LINES = 'draws lines along letters';
 
 describe('an SVG file', () => {
   it('is known by its start, whatever its host said it is', () => {
@@ -93,11 +94,11 @@ describe('an SVG file', () => {
       <linearGradient id="s" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity=".1"/><stop offset="1"/></linearGradient>
       <clipPath id="r"><rect width="88" height="20" rx="3" fill="#fff"/></clipPath>
       <g clip-path="url(#r)" aria-hidden="true"><path fill="url(#s)" d="M0,0h30v20H0z"/></g>
-      <text x="195" textLength="270" filter="url(#blur)">a &amp; <tspan dy="1.2em">b</tspan></text>`;
+      <text x="195" textLength="270" transform="scale(.1)" filter="url(#blur)">a  &amp; <tspan dy="1.2em">b</tspan></text>`;
     expect(said(svg(badge, ' width="88pt" height="20" viewBox="0 0 88 20" role="img"'))).toBe(
       '<svg xmlns="http://www.w3.org/2000/svg" width="117.33333333333333" height="20" viewBox="0 0 88 20">' +
         '<g clip-path="url(#a0)"><path fill="url(#a1)" d="M0 0h30v20H0z"/></g>' +
-        '<text x="195" textLength="270" filter="url(#a2)">a &#38; <tspan dy="1.2em">b</tspan></text>' +
+        '<text x="195" textLength="270" transform="scale(0.1)" filter="url(#a2)">a &#38; <tspan dy="1.2em">b</tspan></text>' +
         '<clipPath id="a0"><rect width="88" height="20" rx="3" fill="#fff"/></clipPath>' +
         '<linearGradient id="a1" x2="0" y2="100%"><stop offset="0" stop-color="#bbb" stop-opacity="0.1"/><stop offset="1"/></linearGradient>' +
         '<filter id="a2"><feGaussianBlur stdDeviation="16"/></filter></svg>',
@@ -357,7 +358,7 @@ describe('a file that would hang a window', () => {
     ['dashes handed on', `<g stroke-dasharray=".001"><circle r="99"/></g>`, MORE],
     ['a path in a style', `<path style="d:path('M0 0${long('L9 9L0 5', 9_000)}')"/>`, LOOK],
     ['numbers without spaces', `<path id="p" d="M0 0L${long('.1.9.7.3')}"/>`, SLOW],
-    ['one closed over and over', `<path id="p" d="M0 0L9 9${long('z', 52_000)}"/>`, MORE],
+    ['one closed over and over', `<path stroke="red" d="M0 0L9 9${long('z', 20_000)}"/>`, MORE],
     ['a long path, used', `<path id="p" d="M0 0${long('L1 1', 9_000)}"/>${uses(50)}`, MORE],
     [
       'shadows',
@@ -365,6 +366,11 @@ describe('a file that would hang a window', () => {
       '<text>a</text>',
     ],
     ['blurs', `<g style="filter:${long('blur(9px)', 9_000)}"/>`, '<g/>'],
+    [
+      'a wide blur',
+      '<filter id="a"><feGaussianBlur stdDeviation="1 31"/></filter><g filter="url(#a)"/>',
+      'blurs further than Lo draws',
+    ],
     [
       'blurs of one',
       `<filter id="a"><feGaussianBlur/></filter>${'<g filter="url(#a)"/>'.repeat(5)}`,
@@ -380,6 +386,14 @@ describe('a file that would hang a window', () => {
     ['transforms', `<g transform="${long('scale(1)')}"/>`, '<g/>'],
     ['places of letters', `<text x="${long('1 ')}">a</text>`, SLOW],
     ['letters', `<text>${long('word ', 9_000)}</text>`, MORE],
+    ['a line along a letter', `<g stroke="red" stroke-width="999"><text>a</text></g>`, LINES],
+    [
+      'a line along a letter in one theme',
+      '<style>@media(prefers-color-scheme:dark){g{stroke:red}}</style><g><text>a</text></g>',
+      LINES,
+    ],
+    ['letters nobody sees', `<text>${long('&#160;', 9_000)}</text>`, MORE],
+    ['places of letters, used', `<text id="p" x="${long('1 ', 9_000)}">a</text>${uses(50)}`, MORE],
     ['fonts', many(200, (at) => `<text font-family="f${at}"/>`), MORE],
     ['see-through groups', `${'<g opacity=".9">'.repeat(20)}${'</g>'.repeat(20)}`.repeat(20), MORE],
     [
@@ -387,7 +401,19 @@ describe('a file that would hang a window', () => {
       `<linearGradient id="a">${'<stop/>'.repeat(3_000)}</linearGradient><g fill="url(#a)"/>`,
       MORE,
     ],
-    ['shapes', RECT.repeat(3_000), MORE],
+    ['shapes', RECT.repeat(2_100), MORE],
+    ['words around comments, used', `<g id="p">${long('a<!---->', 90_000)}</g>${uses(50)}`, SLOW],
+    ['rules that say nothing', `<style>${long('*{}', 9_000)}</style>${'<g/>'.repeat(50)}`, SLOW],
+    [
+      'an image’s address of nothing, used',
+      `<image id="p" href="${' '.repeat(900_000)}"/>${uses(50)}`,
+      SLOW,
+    ],
+    [
+      'an image’s bytes of nothing, used',
+      `<image id="p" href="${PNG}${'!'.repeat(900_000)}"/>${uses(50)}`,
+      SLOW,
+    ],
     ['many files', image(svg(RECT)).repeat(40), MORE],
     [
       'a page’s image',
@@ -483,6 +509,14 @@ describe('a file that would hang a window', () => {
         `<clipPath id="m"><use href="#p" transform="scale(160)"/></clipPath><g clip-path="url(#m)"><circle id="p" r="60"/></g>`,
         `<clipPath id="m"><use href="#p" transform="scale(170)"/></clipPath><g clip-path="url(#m)"><circle id="p" r="60"/></g>`,
       ],
+      // A curve bends away from what the one before it bent to, and an arc too thin to reach its end
+      // is made larger.
+      [
+        `<circle/><path d="M0 0Q99 0 0 0${'T99 0T0 0'.repeat(20)}"/>`,
+        `<circle/><path d="M0 0Q99 0 0 0${'T99 0T0 0'.repeat(30)}"/>`,
+      ],
+      ['<circle/><path d="M0 0S3300 0 9 9"/>', '<circle/><path d="M0 0S3400 0 9 9"/>'],
+      ['<circle/><path d="M0 0A9 9 0 0 0 99 0"/>', '<circle/><path d="M0 0A.1 9 0 0 0 99 0"/>'],
       // Shares are of what they're drawn in.
       [
         `<circle r="99%"/><g transform="scale(99)"><circle r="99%"/></g>`,
@@ -513,7 +547,11 @@ describe('a file that would hang a window', () => {
     expect(square(line, ' viewBox="0 0 1 1"')).toContain('<circle');
     expect(square(line, ' viewBox="0 0 .5 .5"')).toBe(FAR);
     expect(square(line, ' viewBox="0 0 100 .5" preserveAspectRatio="none"')).toBe(FAR);
+    // Nor is it told by what a browser doesn't take, as a size of less than nothing.
+    const less = ' width="-.001" height="-.001" viewBox="0 0 .5 .5"';
     expect(square(line, ' viewBox="0 0 100 0"')).toContain('<circle');
+    expect(square(`<circle/><svg${less}>${line}</svg>`)).toBe(FAR);
+    expect(drawn('<circle r="-9"/><rect width="-1%"/>')).toBe('<circle/><rect/>');
   });
 
   it('holds no more pixels, and no more bytes of images however often one’s used, than Lo shows', () => {
