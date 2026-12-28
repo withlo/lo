@@ -4803,6 +4803,11 @@ class View implements DiffView {
     return lineInSight(view, from, this.#screen());
   }
 
+  /** Whether the cursor's line is on screen, but behind something over it. */
+  #cursorCovered(): boolean {
+    return this.#cursorFile() !== undefined && !this.#lineInSight();
+  }
+
   /**
    * Whether thread `id`, the one at the cursor, can be seen: its card, or beside lines the popover
    * it's pinned in, which can be on screen where its line isn't, and the other way round. Not open
@@ -4825,7 +4830,7 @@ class View implements DiffView {
     const line = view.state.doc.lineAt(view.state.selection.main.head).number;
     this.#holding = undefined;
     this.#jumped = undefined;
-    if (this.#cursorFile() !== undefined && this.#beside.popoverPinned()) this.#beside.close();
+    if (this.#beside.popoverPinned() && this.#cursorCovered()) this.#beside.close();
     else this.#bring(pane, line, { anew: true });
     landLine(view, line);
   }

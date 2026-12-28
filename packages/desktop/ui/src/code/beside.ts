@@ -396,6 +396,8 @@ export interface BesideHost {
   putCursor(pane: Pane, line: number): void;
   /** Gives focus to line `at`, the cursor on it, bringing nothing on screen. */
   focusLine(at: At): void;
+  /** Whether the cursor's line is on screen behind something over it, as the popover. */
+  cursorCovered(): boolean;
   /** Files' marks changed: those of `files` in the lanes, and of `headers` in their headers. */
   marksChanged(files: Iterable<number>, headers: Iterable<number>): void;
   /** What lights the view's ranges may have changed, as the popover opened, moved or closed. */
@@ -1121,14 +1123,15 @@ export class Beside {
 
   /**
    * The cursor came to document line `line` of `pane`, at `at`: a pinned popover whose lines it
-   * left closes, and the popover of the line it's on is drawn ahead, to open whole.
+   * left closes, and the popover of the line it's on is drawn ahead, to open whole. One with a
+   * comment on its way stays until it's in, unless it's over the line the cursor came to.
    */
   cursorMoved(pane: Pane, line: number, at: At): void {
     const open = this.#pop?.at;
     // One holding a comment box being written stays: only the box closing closes it.
     const holds = open !== undefined && this.#box?.at.key === open.key && !this.#box.sent;
-    if (open && this.#pop?.pinned && !holds && !this.#onPopLines(open, pane, line)) {
-      this.#pop.close();
+    if (open && this.#pop?.pinned && !this.#onPopLines(open, pane, line)) {
+      if (!holds || (this.#box?.box.held === true && this.#host.cursorCovered())) this.#pop.close();
     }
     const key = at.line === 0 ? 'new:0' : `${at.side}:${at.line}`;
     const ending = this.#host.threadsIn(at.file)?.get(key);

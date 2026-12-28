@@ -764,6 +764,7 @@ class Excerpt implements ExcerptView {
         this.#view.dispatch({ selection: { anchor: this.#view.state.doc.line(line).from } });
       },
       focusLine: (at) => this.#focusLine(this.#docLine(at.side, at.line) ?? 1),
+      cursorCovered: () => this.#cursorCovered(),
       marksChanged: () => this.#view.dispatch({ effects: setLane.of([this.#lane()]) }),
       relight: () => this.#relight(),
       // It folds no line, so a box's line is always shown, and nothing holds the line a box left.
@@ -1866,6 +1867,13 @@ class Excerpt implements ExcerptView {
     return lineInSight(this.#view, doc.lineAt(selection.main.head).from, this.#visible());
   }
 
+  /** Whether the cursor's line is on screen, but behind something over it. */
+  #cursorCovered(): boolean {
+    const { doc, selection } = this.#view.state;
+    const { from } = doc.lineAt(selection.main.head);
+    return lineOn(this.#view, from, this.#visible()) !== undefined && !this.#lineInSight();
+  }
+
   /**
    * Brings the cursor's line back in sight, in the middle of the screen, with Land on it. A popover
    * over it, this block's or another's, closes, keeping what's written in it.
@@ -1873,7 +1881,7 @@ class Excerpt implements ExcerptView {
   #showCursor(): void {
     const view = this.#view;
     const { number, from } = view.state.doc.lineAt(view.state.selection.main.head);
-    if (lineOn(view, from, this.#visible())) closeShared(this.#scrollBox());
+    if (this.#cursorCovered()) closeShared(this.#scrollBox());
     this.#show(number);
     view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'center' }) });
     landLine(view, number);

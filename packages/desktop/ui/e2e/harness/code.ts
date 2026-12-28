@@ -669,7 +669,8 @@ const harness = {
    */
   openExcerpt(mode: ThreadsMode): void {
     setLines(0);
-    root().style.overflowY = 'auto';
+    // As the overview's scroll is, so the popover's layer in it moves with what it scrolls.
+    root().style.cssText = 'position: relative; overflow-y: auto';
     const block = document.createElement('div');
     block.style.margin = '300px 0 1500px';
     root().append(block);
