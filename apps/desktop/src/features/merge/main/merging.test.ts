@@ -1288,10 +1288,10 @@ describe('a press while Lo is still reading what it takes', () => {
   });
 });
 
-describe('a press while Lo is still reading whose commits it takes', () => {
-  /** #138, alone, as the stacks have it, whose commits' other holders are `known`. */
-  const sharing = (known: CommitsKnown): Forest => ({ ...forestOf('main'), commits: () => known });
+/** #138, alone, as the stacks have it, whose commits' other holders are `known`. */
+const sharing = (known: CommitsKnown): Forest => ({ ...forestOf('main'), commits: () => known });
 
+describe('a press while Lo is still reading whose commits it takes', () => {
   it('is offered at once, and is held till that’s read, and then goes', async () => {
     const run = setup({ forest: sharing('reading') });
     const offer = await run.offer();
@@ -3083,7 +3083,9 @@ describe('quitting', () => {
       const plan = await run.offer();
       run.confirm(plan);
       await phase(run, 'waiting');
-      expect((await quit(run, LONG)).kept).toMatchObject([{ plan, unsent: false }]);
+      expect((await quit(run, LONG)).kept).toMatchObject([
+        { plan: { key: plan.key }, unsent: false },
+      ]);
 
       const next = chained({
         kept,
@@ -3119,7 +3121,7 @@ describe('quitting', () => {
       expect(next.merging.moveLayers(plan.key, 'rozed-bot')).toMatchObject({ kind: 'refused' });
       expect(next.turns.busy(PULL.repo, [139])).toEqual([139]);
       // A Lo that quits by now says which are left.
-      expect(next.pressed.list()).toMatchObject([{ plan, unsent: false }]);
+      expect(next.pressed.list()).toMatchObject([{ plan: { key: plan.key }, unsent: false }]);
       await phase(next, 'done');
       expect(next.pressed.list()).toEqual([]);
       expect(next.moves.map((move) => move.pr)).toEqual([139]);

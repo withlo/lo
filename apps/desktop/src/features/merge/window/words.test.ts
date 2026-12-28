@@ -318,8 +318,7 @@ test('rules Lo doesn’t check, and a block it may not see all of, are said and 
 });
 
 test('commits it may take from a pull request Lo couldn’t read are said once that’s sure, where it can merge', () => {
-  const rows = (change: Partial<MergeState>) => rowsOf(state(change), NOW, WHO);
-  expect(rows({ commits: 'unread' })).toEqual([
+  expect(rowsOf(state({ commits: 'unread' }), NOW, WHO)).toEqual([
     expect.objectContaining({
       kind: 'info',
       title: 'May include commits from other open pull requests Lo couldn’t read',
@@ -327,15 +326,16 @@ test('commits it may take from a pull request Lo couldn’t read are said once t
     }),
   ]);
   const above = { kind: 'refused', why: 'Merge #137 first', again: false } as const;
-  for (const said of [
-    rows({ commits: 'reading' }),
-    rows({ commits: 'read' }),
-    rows({ commits: 'unread', place: above }),
-    rows({ commits: 'unread', place: { kind: 'convert', offer: 'x' } }),
-    rows({ commits: 'unread', place: null }),
-    rows({ commits: 'unread', verdict: 'merged' }),
-  ]) {
-    expect(said).toEqual([]);
+  const quiet: Partial<MergeState>[] = [
+    { commits: 'reading' },
+    { commits: 'read' },
+    { commits: 'unread', place: above },
+    { commits: 'unread', place: { kind: 'convert', offer: 'x' } },
+    { commits: 'unread', place: null },
+    { commits: 'unread', verdict: 'merged' },
+  ];
+  for (const change of quiet) {
+    expect(rowsOf(state(change), NOW, WHO)).toEqual([]);
   }
 });
 

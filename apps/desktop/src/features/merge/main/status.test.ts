@@ -201,11 +201,11 @@ test('auto-merge and a merge past the rules, which take nothing with them, say w
 
 test('whose commits it takes is as its place has it, and being read until Lo knows that', () => {
   const alone = { kind: 'alone' } as const;
-  const at = (place: Place | undefined) =>
-    stateOf({ facts: factsOf(), local: LOCAL, readAt: 5, pull: PULL, place }).commits;
-  expect(at(undefined)).toBe('reading');
+  const read = { facts: factsOf(), local: LOCAL, readAt: 5, pull: PULL };
+  expect(stateOf(read).commits).toBe('reading');
   for (const commits of ['reading', 'read', 'unread'] as const) {
-    expect(at({ where: alone, taking: alone, ...moves, commits })).toBe(commits);
+    const place: Place = { where: alone, taking: alone, ...moves, commits };
+    expect(stateOf({ ...read, place }).commits).toBe(commits);
   }
 });
 
