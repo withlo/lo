@@ -187,12 +187,11 @@ test('the window opens on a fresh data folder, on Recent pull requests alone, in
   });
 
   await test.step('it goes on when what reads its log goes away', async () => {
-    const { stdout, stderr } = app.process();
-    stdout?.destroy();
-    stderr?.destroy();
+    // Only the one: Playwright waits for the app's last words on the other.
+    app.process().stdout?.destroy();
+    // As a worker thread's log goes, which nothing but Lo's own listener hears an error of.
     await app.evaluate(() => {
-      console.log('to nobody');
-      console.error('to nobody');
+      process.stdout.write('to nobody\n');
     });
     // An error of writing it comes once this is over.
     await app.evaluate(() => new Promise((resolve) => setTimeout(resolve, 100)));
