@@ -271,6 +271,34 @@ test('a page that ends with the last thread asks for no more', async () => {
   }
 });
 
+test('threads nothing has counted yet are read a hundred first, and the rest at once as they’re counted', async () => {
+  const github = new Made(225);
+  const [held, counted] = [Promise.withResolvers<void>(), Promise.withResolvers<number>()];
+  github.ready = ({ operation }) =>
+    operation === 'ReviewThreads' ? held.promise : Promise.resolve();
+  const reading = reviewThreads(github.client, e2e20(), counted.promise);
+  await vi.waitFor(() => expect(github.pages).toEqual([[100, null]]));
+  counted.resolve(225);
+  // Before GitHub answers with the first.
+  await vi.waitFor(() => expect(github.pages).toHaveLength(4));
+  expect(
+    github.pages.slice(1).toSorted(([, a], [, b]) => (a ?? '').localeCompare(b ?? '')),
+  ).toEqual(['T1099', 'T1149', 'T1199'].map((after) => [50, after]));
+  held.resolve();
+  expect((await reading).nodes.map(({ id }) => id)).toEqual(github.ids);
+
+  // GitHub says there are more before anything has counted them.
+  const uncounted = new Made(130);
+  const never = new Promise<number>(() => {});
+  const all = await reviewThreads(uncounted.client, e2e20(), never);
+  expect(all.nodes.map(({ id }) => id)).toEqual(uncounted.ids);
+
+  // No more is asked where there are none.
+  const few = new Made(100);
+  expect((await reviewThreads(few.client, e2e20(), Promise.resolve(100))).nodes).toHaveLength(100);
+  expect(few.asked).toHaveLength(1);
+});
+
 test('a thread deleted while the pages are read leaves each of the others in once', async () => {
   const github = new Made(120);
   github.ready = async ({ operation, after }) => {

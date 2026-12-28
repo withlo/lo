@@ -38,6 +38,7 @@ import {
   type ReadKind,
   type ReadMark,
 } from '../src/poll/reads.ts';
+import type { FilesAsker } from '../src/poll/shared-files.ts';
 import { took } from '../src/poll/took.ts';
 import type { PullRef } from '../src/refs.ts';
 
@@ -895,6 +896,14 @@ test.for<[string, number, Commented, number[]]>([
   expect(beside.runs).toEqual(runs);
 });
 
+test('a first read that went before this computer slept is read again for a change since', async () => {
+  const { t, runs } = await besideCheck('beside_check_slept', { comments: 3, changed: 30 });
+  // A minute, which the clock that times requests doesn't count.
+  vi.setSystemTime(Date.now() + 60_000);
+  await t.runUntil(10);
+  expect(runs).toHaveLength(2);
+});
+
 test('a first read is read again once github dates a change to it late', async () => {
   const there = { comments: 3, changed: -60 };
   const { t, runs } = await besideCheck('beside_check_late', there);
@@ -976,7 +985,7 @@ test('every page of a prs files is asked for at once where its summary says how 
   });
   const files = () => t.requests().filter(([, what]) => what.includes('/files'));
   const limits = { maxPages: MAX_PAGES, keepRequests: 0 };
-  const asker = { wanted: () => true, priority: () => 'foreground' } as const;
+  const asker: FilesAsker = { wanted: () => true, priority: () => 'foreground' };
   const summary = readPullSummary(pull.response.body);
   const reading = Promise.withResolvers<PullSummary | undefined>();
   void t.poller.setOpen(pr(1), reading.promise);
@@ -1482,25 +1491,26 @@ test('a read waiting out a backoff goes once another read gets an answer', async
   expect(finished).toHaveLength(1);
 });
 
-test('many threads, as the check counts them, are asked for several pages at once', async () => {
+test('threads past the first hundred are asked for as the first check counts them', async () => {
   const r = recorded();
   const counted = withBody(at(r, 1), (body) => {
-    object(body, 'data', 'repository', 'pullRequest', 'reviewThreads')['totalCount'] = 60;
+    object(body, 'data', 'repository', 'pullRequest', 'reviewThreads')['totalCount'] = 160;
   });
   const threads = withBody(at(r, 1), (body) => {
     const pageInfo = { hasNextPage: false, endCursor: null };
-    const reviewThreads = { totalCount: 60, pageInfo, nodes: [], edges: [] };
+    const reviewThreads = { totalCount: 160, pageInfo, nodes: [], edges: [] };
     object(body, 'data')['repository'] = { pullRequest: { reviewThreads } };
   });
   const t = await Polling.start('many_threads', r.toSpliced(1, 1, counted), {
+    delay: (what) => (what === 'ReviewThreads' ? 5000 : 1000),
     there: (what) => (what.startsWith('ReviewThread') ? threads : undefined),
   });
   void t.poller.setOpen(pr(1));
   void t.poller.reviewThreads(pr(1));
-  await t.run();
-  const asked = t.requests().map(([, what]) => what);
-  expect(asked.filter((what) => what.startsWith('ReviewThread')).toSorted()).toEqual([
-    'ReviewThreadCursors',
-    'ReviewThreads',
+  await t.runUntil(3);
+  // The first hundred with the check itself, and where the others start before GitHub gives those.
+  expect(t.requests().filter(([, what]) => what.startsWith('ReviewThread'))).toEqual([
+    [0, 'ReviewThreads'],
+    [1, 'ReviewThreadCursors'],
   ]);
 });

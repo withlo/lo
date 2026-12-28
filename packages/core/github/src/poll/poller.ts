@@ -613,6 +613,8 @@ interface PullState {
   check: Cached<PullRequestCheck> | undefined;
   /** The latest check, as {@link Poller.check} returns it and `check` events send it. */
   latestCheck: PullRequestCheck | undefined;
+  /** How many review threads there are, as the first check to come counts them. */
+  readonly threads: PromiseWithResolvers<number>;
   details: Cached<PullRequest> | undefined;
   reads: Map<string, ReadState>;
   /** Those of them that were out of date as its last poll was sent, and haven't been read since. */
@@ -1141,6 +1143,7 @@ export class Poller {
       summary: undefined,
       check: undefined,
       latestCheck: undefined,
+      threads: Promise.withResolvers(),
       details: undefined,
       reads: new Map(),
       stale: new Set(),
@@ -1159,6 +1162,7 @@ export class Poller {
       if (state.check === undefined && check !== undefined) {
         state.check = check;
         state.latestCheck ??= check.value;
+        state.threads.resolve(state.latestCheck.reviewThreads.totalCount);
       }
     });
     if (!this.#repos.has(pull.repo.key)) {
@@ -1620,7 +1624,10 @@ export class Poller {
     pull: PullRef,
     first?: ReadPriorityNow,
   ): Promise<Cached<ReviewThreadList> | undefined> {
-    const count = () => this.#pulls.get(pull.key)?.latestCheck?.reviewThreads.totalCount;
+    const count = () => {
+      const state = this.#pulls.get(pull.key);
+      return state?.latestCheck?.reviewThreads.totalCount ?? state?.threads.promise;
+    };
     const read = (client: GithubClient) => reviewThreads(client, pull, count());
     return this.readCached(pull, REVIEW_THREADS, read, first);
   }
@@ -3604,6 +3611,7 @@ export class Poller {
         const summary = takeSummary(state, asked, sent.wall);
         const changedCheck = sameJson(state.latestCheck, check) ? undefined : check;
         if (changedCheck) state.latestCheck = check;
+        state.threads.resolve(check.reviewThreads.totalCount);
         for (const [name, read] of state.reads) {
           const { fetchedAt, stamp: had } = read;
           this.#holdTo(read, check, sent.at);
@@ -3878,15 +3886,16 @@ export class Poller {
 
   /**
    * When the request `sent` went, by GitHub's own clock, which this computer's can be minutes off. The
-   * date of `client`'s last answer tells the time there now, cut to the second, and the monotonic
-   * clock how long ago the request went, so it went then or up to a second or so later. Nothing while
-   * no answer has had a date.
+   * date of `client`'s last answer tells the time there now, cut to the second, and this computer's
+   * clocks how long ago the request went, so it went then or up to a second or so later. The monotonic
+   * one stands still while the computer sleeps, and the other can be set back, so it's the longer of
+   * the two. Nothing while no answer has had a date.
    */
   #byGithub(client: GithubClient, sent: Moment): number | undefined {
     const ahead = client.githubAhead();
     if (ahead === undefined) return undefined;
-    const ago = this.#config.monotonic() - sent.at;
-    return this.#config.now() + ahead - ago;
+    const now = this.#config.now();
+    return now + ahead - Math.max(this.#config.monotonic() - sent.at, now - sent.wall);
   }
 
   /** Notes what an answer just `said` of `state`'s pull request that's news. */

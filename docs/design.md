@@ -278,9 +278,9 @@ and the whole-file view.
   screen doesn't know yet, or refreshes, comes with the rest of the tab. A read moves up or down as
   its tab is shown or hidden, but one a press waits for, such as a merge's, keeps its place wherever
   the reader goes. One several parts of Lo ask for at once is asked once, and a closed tab's are
-  cancelled. Review threads, which GitHub takes longest over, come 50 a page where there are more,
-  several pages at once. A read that has waited half a minute goes next, whatever else waits, once
-  GraphQL's time allows it.
+  cancelled. Review threads, which GitHub takes longest over, come 50 a page where Lo knows there
+  are more, several pages at once. A read that has waited half a minute goes next, whatever else
+  waits, once GraphQL's time allows it.
 - **GitHub's limits.** The queue keeps to them: 100 requests at once, and 60 seconds of GraphQL's
   own time in a minute. Once GraphQL has taken 20 seconds of the last minute, its reads that nobody
   waits for hold off, at 40 so do those of the rest of the tab, and at 60 its reads go one at a
@@ -305,18 +305,22 @@ and the whole-file view.
   goes untouched for 2 minutes; its merge queue every 20 seconds. Each poll asks first whether
   anything changed, and reads again only what that changed: a comment or a CI job that ends reads
   none of the details, which are its title, branches and state, and its files with your viewed
-  marks. REST calls use ETags, so unchanged answers don't count against the rate limit. Between its
-  checks Lo asks only that, by the ETag GitHub gave the PR last: every 3 seconds in front, and every
-  10 behind. A comment, a push, a new title, a merge or a close moves that, and has the PR checked
-  at once, so it shows within seconds of GitHub having it. One it doesn't answer within 10 seconds
-  is dropped, and the next check asks the same. What moves nothing GitHub says of the PR, as an
-  edited line comment does, waits for the next check. A file marked viewed on github.com moves
-  nothing at all, so the details are read again as Lo comes back in front after a minute or more
-  away, and every 5 minutes. Nor does GitHub say when it has gone over your marks for a push, so
-  they're read once more about 20 seconds after one. A PR in another tab is asked about every 30
-  seconds. A repo's stacks are checked every 2 minutes while one of its PRs is on screen and for 10
-  minutes after, and otherwise once one is shown again. Everything slows to every 5 minutes while Lo
-  is off screen: minimized, hidden or behind a locked screen.
+  marks. As a PR opens, its timeline, its threads and whether it can merge are read beside its first
+  check, not after it, and show as they come. Each is then held to that check, and to those of the
+  next 20 seconds: where one says something else than the read does, or dates a change to when the
+  read went or later, by GitHub's clock, it's read again. What puts it right takes its place without
+  being said to be new. REST calls use ETags, so unchanged answers don't count against the rate
+  limit. Between its checks Lo asks only that, by the ETag GitHub gave the PR last: every 3 seconds
+  in front, and every 10 behind. A comment, a push, a new title, a merge or a close moves that, and
+  has the PR checked at once, so it shows within seconds of GitHub having it. One it doesn't answer
+  within 10 seconds is dropped, and the next check asks the same. What moves nothing GitHub says of
+  the PR, as an edited line comment does, waits for the next check. A file marked viewed on
+  github.com moves nothing at all, so the details are read again as Lo comes back in front after a
+  minute or more away, and every 5 minutes. Nor does GitHub say when it has gone over your marks for
+  a push, so they're read once more about 20 seconds after one. A PR in another tab is asked about
+  every 30 seconds. A repo's stacks are checked every 2 minutes while one of its PRs is on screen
+  and for 10 minutes after, and otherwise once one is shown again. Everything slows to every 5
+  minutes while Lo is off screen: minimized, hidden or behind a locked screen.
 - **Rate limit.** Lo tracks how much of the limit is left, slows polling when it runs low and tells
   you when it does.
 - **Refresh.** `⌘R`, or `F5`, reads the tab on screen again at once, whatever the interval: a PR's
