@@ -266,7 +266,7 @@ export function showPlace(
   leave();
   waiting.get(tab)?.();
   const loader = loaderOf(tab);
-  if (loader.snapshot().state?.files || onScreen(tab, side, of)) {
+  if (loader.snapshot().state?.files || showsNow(tab, side, of)) {
     place(tab, path, line, marked, side, how, of);
     return;
   }
@@ -294,7 +294,7 @@ export function showPlace(
 }
 
 /** Whether a line of what `of` says is of what side `side` of tab `tab`'s diff on screen shows. */
-function onScreen(tab: string, side: Side, of: LineOf | undefined): boolean {
+function showsNow(tab: string, side: Side, of: LineOf | undefined): boolean {
   return of !== undefined && drawnFor(tab) !== undefined && commitOf(tab, side) === of.commit;
 }
 
@@ -308,11 +308,11 @@ function place(
   how: ShowHow,
   of: LineOf | undefined,
 ): void {
-  const here = onScreen(tab, side, of);
-  const loader = here ? filesOn(tab) : loaderOf(tab);
+  const now = showsNow(tab, side, of);
+  const loader = now ? filesOn(tab) : loaderOf(tab);
   const change = changeAt(loader.snapshot().state?.files, path, side);
   const focus = how === 'go';
-  const near = here || asked === undefined ? undefined : nearbyIn(of?.around, asked);
+  const near = now || asked === undefined ? undefined : nearbyIn(of?.around, asked);
   // Its number in what's shown, as far as that's read: the same, of a commit that's shown.
   const lines = change && near && loader.shown(loader.ids.of(keyOf(change)))?.lines[side];
   const line = (lines && near && lineNow(near, lines)) ?? asked;
@@ -325,7 +325,7 @@ function place(
         ? { kind: 'file', file }
         : { kind: 'line', at: { file, side, line } };
     const drawn = drawnFor(tab);
-    if (drawn && givesWay(tab) && !here) {
+    if (drawn && givesWay(tab) && !now) {
       // It's a place in the next diff, whose lines may have other numbers than those on screen.
       wantPlace(tab, target, nameOf(drawn), focus);
       return;

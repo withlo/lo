@@ -219,24 +219,26 @@ describe('the version of a file shown whole', () => {
   });
 });
 
+/** `src/a.ts` as it's opened at its third line in another revision, which has `near` around it. */
+const openedNear = (near: Opened['ask']['near']): Opened => ({
+  key: 'k',
+  id: 'f0',
+  path: { text: 'src/a.ts' },
+  version: 'new',
+  marked: { from: 3, to: 4 },
+  ask: {
+    at: { kind: 'line', at: { file: 'f0', side: 'new', line: 3, column: 2 } },
+    near,
+    focus: true,
+    count: 1,
+  },
+});
+
 describe('a file opened at a line of another revision', () => {
   const WAS = ['one', 'two', 'three', 'four'];
-  const asked = (near: Opened['ask']['near']): Opened => ({
-    key: 'k',
-    id: 'f0',
-    path: { text: 'src/a.ts' },
-    version: 'new',
-    marked: { from: 3, to: 4 },
-    ask: {
-      at: { kind: 'line', at: { file: 'f0', side: 'new', line: 3, column: 2 } },
-      near,
-      focus: true,
-      count: 1,
-    },
-  });
 
   it('has its cursor and its marks where that line is now', () => {
-    const open = openedAt(asked(nearby(WAS, 3)), ['zero', ...WAS]);
+    const open = openedAt(openedNear(nearby(WAS, 3)), ['zero', ...WAS]);
     expect(open.ask.at).toEqual({
       kind: 'line',
       at: { file: 'f0', side: 'new', line: 4, column: 2 },
@@ -247,9 +249,9 @@ describe('a file opened at a line of another revision', () => {
   });
 
   it('is as it was asked for, at the revision it’s of, or with nothing to find it by', () => {
-    const same = asked(nearby(WAS, 3));
+    const same = openedNear(nearby(WAS, 3));
     expect(openedAt(same, WAS)).toBe(same);
-    const unknown = asked(undefined);
+    const unknown = openedNear(undefined);
     expect(openedAt(unknown, ['zero', ...WAS])).toBe(unknown);
   });
 });

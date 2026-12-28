@@ -1985,8 +1985,8 @@ function pathOf(view: string, place: DraftPlaceRow): string | undefined {
  * between.
  */
 export function crossBoxes(view: string, next: DrawnDiff): void {
-  for (const box of [...(views.get(view)?.values() ?? [])]) {
-    if (!box.composer || box.drawnIn !== 'diff') continue;
+  for (const box of inDiffNow(view)) {
+    if (!box.composer) continue;
     const place = samePlaceIn(box, next);
     if (place !== box.state.place) putAt(box, place, numberingOf(next));
     takenDown(box, box.composer);

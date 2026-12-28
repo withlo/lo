@@ -22,16 +22,7 @@ import { compareFailed } from './failed.ts';
 import { afterHold as heldAfter, holdLimit as heldFor } from './hold.ts';
 import { main } from './main.ts';
 import { problemWords } from './model.ts';
-import {
-  catchUp,
-  comparedIn,
-  compares,
-  drawn,
-  drawsCompared,
-  marked,
-  sameCompared,
-  views,
-} from './store.ts';
+import { alike, catchUp, compares, comparing, drawn, drawsNext, marked, views } from './store.ts';
 import {
   countIn,
   failureIn,
@@ -52,7 +43,6 @@ import {
 
 export type { Mark, MarkFailure, ShownMarks, Toggled } from './viewed.ts';
 export type { Compared, ComparisonView } from '../contract.ts';
-export { comparedIn, drawsCompared, sameCompared } from './store.ts';
 
 /**
  * How long a pull request's tab holds back what it shows first, as it opens, in milliseconds:
@@ -206,6 +196,16 @@ export function revisionLabel(view: ComparisonView | undefined, head: string): s
   return number === undefined || number === null ? undefined : `r${number}`;
 }
 
+/** What `view` compares on screen: none before anything's shown. */
+export function comparedIn(view: ComparisonView | undefined): Compared | undefined {
+  return comparing(view);
+}
+
+/** Whether `a` and `b` compare the same two revisions. */
+export function sameCompared(a: Compared | undefined, b: Compared | undefined): boolean {
+  return alike(a, b);
+}
+
 /**
  * The name a place in a tab's history keeps `compared` by, in `view`: `whole` for the whole pull
  * request, at whichever head is shown, and otherwise its two ends, the base as `base`.
@@ -277,6 +277,14 @@ export function showsRevision(tab: string, head: string, comparison: string | nu
   return () => {
     if (drawn.get(tab) === shows) drawn.set(tab, undefined);
   };
+}
+
+/**
+ * Whether tab `tab`'s diff on screen draws what main has it compare, as far as that's known: not
+ * once main is on what takes its place.
+ */
+export function drawsCompared(tab: string): boolean {
+  return drawsNext(tab);
 }
 
 /**
@@ -431,8 +439,8 @@ export function showNow(tab: string, head: string): void {
 
 /** Whether revision `head` of tab `tab` is to come on screen though it'd wait, as {@link showNow} says. */
 export function showsNow(tab: string, head: string): boolean {
-  const asked = named.get(tab);
-  return asked?.head === head && asked.inputs === inputsSoFar();
+  const last = named.get(tab);
+  return last?.head === head && last.inputs === inputsSoFar();
 }
 
 /** Calls `listener` as {@link showsNow} may say otherwise. Returns a function that stops it. */
@@ -479,10 +487,11 @@ export async function showRevision(
 ): Promise<string | undefined> {
   awaited.get(tab)?.();
   const was = headDrawn(tab);
+  // With no diff on screen, there's none to wait for.
+  if (was === undefined) return loads(tab, head, from);
   const inputs = inputsSoFar();
   const shows = await loads(tab, head, from);
-  // With no diff on screen, there's none to wait for.
-  if (was === undefined || was === shows) return shows;
+  if (was === shows) return shows;
   if (headDrawn(tab) !== was) return headDrawn(tab);
   const drawnNow = drawnAfter(tab, was);
   if (inputsSoFar() === inputs) showNow(tab, shows);

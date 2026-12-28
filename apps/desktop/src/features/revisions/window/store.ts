@@ -34,15 +34,15 @@ export const compares = tabState<readonly { readonly key: string; readonly compa
   () => [],
 );
 
-/** What `view` compares on screen: none before anything's shown. */
-export function comparedIn(view: ComparisonView | undefined): Compared | undefined {
+/** What `view` compares: none before anything's shown. */
+export function comparing(view: ComparisonView | undefined): Compared | undefined {
   if (!view) return undefined;
   if (view.comparison) return view.comparison;
   return view.shown === null ? undefined : { from: null, to: view.shown };
 }
 
-/** Whether `a` and `b` compare the same two revisions. */
-export function sameCompared(a: Compared | undefined, b: Compared | undefined): boolean {
+/** Whether `a` and `b` are the same two revisions compared. */
+export function alike(a: Compared | undefined, b: Compared | undefined): boolean {
   return a !== undefined && b !== undefined && a.from === b.from && a.to === b.to;
 }
 
@@ -50,9 +50,9 @@ export function sameCompared(a: Compared | undefined, b: Compared | undefined): 
  * Whether tab `tab`'s diff on screen draws what main has it compare, as far as that's known: not
  * once main is on what takes its place.
  */
-export function drawsCompared(tab: string): boolean {
-  const next = comparedIn(views.get(tab));
-  return next === undefined || sameCompared(drawn.get(tab)?.compared, next);
+export function drawsNext(tab: string): boolean {
+  const next = comparing(views.get(tab));
+  return next === undefined || alike(drawn.get(tab)?.compared, next);
 }
 
 /** The revision picker of a tab: closed, or open with the row the keyboard is on and the ends. */

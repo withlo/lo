@@ -14,7 +14,13 @@ import { startCommands } from '../window/commands/index.ts';
 import { featureViews } from '../window/features.ts';
 import { Slots } from '../window/slots.tsx';
 import { installBridge } from '../window/test/bridge.ts';
-import type { DraftPlaceRow, SendOutcome, ThreadRow, UploadOutcome } from './comments/contract.ts';
+import {
+  contract as commentsContract,
+  type DraftPlaceRow,
+  type SendOutcome,
+  type ThreadRow,
+  type UploadOutcome,
+} from './comments/contract.ts';
 import type { PrepareInput } from './comments/jobs.ts';
 import { reply } from './comments/window/acts.ts';
 import { comment, keptAway } from './comments/window/boxes.ts';
@@ -86,9 +92,14 @@ vi.mock('./diff/window/main.ts', async (original) => ({
 
 vi.mock('./comments/window/main.ts', async (original) => {
   const main = await original<typeof CommentsMain>();
-  const prepare = ({ name, bytes }: PrepareInput) =>
-    Promise.resolve({ kind: 'prepared', name, bytes, metadata: { kind: 'none' }, paidPlan: false });
-  return { ...main, commentsJobs: () => ({ ...main.commentsJobs(), prepare }) };
+  return {
+    ...main,
+    commentsJobs: () => ({
+      ...main.commentsJobs(),
+      prepare: (file: PrepareInput) =>
+        Promise.resolve({ ...file, kind: 'prepared', metadata: { kind: 'none' }, paidPlan: false }),
+    }),
+  };
 });
 
 let number = 0;
@@ -576,7 +587,7 @@ test('a comment with nothing typed goes to its line as the changes start elsewhe
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
   const asked = bridge.calls.filter(([channel]) => channel === 'comments.numbered');
   expect(asked).toHaveLength(1);
-  const { place } = asked[0]![1] as { place: DraftPlaceRow };
+  const { place } = commentsContract.requests.numbered.input.parse(asked[0]![1]);
   resolve({
     place: { ...place, lines: { start: null, end: { side: 'LEFT', number: 21 } } },
     old: { at: OTHER_START, base: null },
@@ -641,7 +652,8 @@ test('a file on its way into a comment goes into it once the push has taken over
     await settled();
     expect(bridge.calls.filter(([channel]) => channel === 'comments.upload')).toHaveLength(1);
   });
-  const [{ text }] = boxes(host) as [{ text: string }];
+  const text = boxes(host)[0]?.text ?? '';
+  expect(text).toMatch(/^Look: ./);
   const come = loads();
   moves({ 20: text });
   come();
@@ -741,10 +753,10 @@ test('a comment sent goes on holding the push back until GitHub answers, and one
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
   expect(boxes(host)).toMatchObject([{ text: 'Why?' }]);
   // Its button shows the push that waits for it.
-  const show = [...host.querySelectorAll('[data-lo-scope="box"] button')].find(
+  const show = [...host.querySelectorAll<HTMLElement>('[data-lo-scope="box"] button')].find(
     (button) => button.textContent === 'Show latest',
   );
-  act(() => (show as HTMLElement).click());
+  act(() => show?.click());
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
   expect(keptAway.get(TAB.id)).toHaveLength(1);

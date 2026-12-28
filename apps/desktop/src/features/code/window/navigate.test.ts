@@ -294,7 +294,9 @@ describe('gd', () => {
     goToAnswer();
     expect(peekIn('t1')).toBeUndefined();
     expect(seen.peeks.at(-1)).toEqual({ at: AT.at, shown: undefined, lines: undefined });
-    expect(seen.places).toEqual([['t1', 'src/parse.ts', 2, { from: 2, to: 2 }, 'old']]);
+    // It says which revision its line is of, with the lines there to find it by in another.
+    const of = { commit: HEAD, around: { from: 1, lines: ['export interface Line {}'] } };
+    expect(seen.places).toEqual([['t1', 'src/parse.ts', 2, { from: 2, to: 2 }, 'old', 'go', of]]);
   });
 
   it('draws an answer picked the first time as tall as the code it came with', async () => {

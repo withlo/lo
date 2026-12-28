@@ -1202,7 +1202,14 @@ describe('review threads', () => {
         compareFrom: null,
         start: null,
         files: [
-          { id: 'd0', key: expect.any(String), path: 'src/a.ts', old: 'src/a.ts', since: false },
+          {
+            id: 'd0',
+            key: expect.any(String),
+            path: 'src/a.ts',
+            old: 'src/a.ts',
+            since: false,
+            blobs: { old: 'c'.repeat(40), new: 'd'.repeat(40) },
+          },
         ],
       });
       expect(threadsTold).toEqual(['T1 d0 new 2 now']);

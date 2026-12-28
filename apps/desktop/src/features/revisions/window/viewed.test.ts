@@ -305,8 +305,12 @@ describe('what e refuses before anything is sent', () => {
       rebased: false,
       available: true,
     }));
-    showView({ ...comparing(null), comparison: null, revisions: heads });
+    const loaded = { ...comparing(null), comparison: null, revisions: heads };
+    // The tab says it's on it before the revisions do.
+    showView({ ...loaded, shown: OLDER });
     const gone = showsRevision(TAB, OLDER, null);
+    expect(await refused('src/a.ts')).toBe('r5 isn’t on screen yet');
+    showView(loaded);
     expect(await refused('src/a.ts')).toBe('r5 isn’t on screen yet');
     expect(toggleViewed(TAB, file('src/b.ts'))).toEqual({ kind: 'clearing' });
     gone();
