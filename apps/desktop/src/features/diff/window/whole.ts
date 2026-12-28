@@ -33,6 +33,8 @@ export const DIFF_VIEW = 'diff.view';
 /** What opening a file whole asks of its view: where its cursor goes, and whether focus does. */
 export interface Ask {
   readonly at: Target | undefined;
+  /** What's around `at`'s line in the revision it's of, to find it by in the one the file is read at. */
+  readonly near?: Nearby | undefined;
   readonly focus: boolean;
   /** Counts the asks, so the view answers each once. */
   readonly count: number;
@@ -115,6 +117,23 @@ export function wholeNow(
   return {
     cursor: now(cursor, near?.cursor),
     top: { line: now(top.line, near?.top), offset: top.offset },
+  };
+}
+
+/** `open`, whose lines are `lines`, with its place and the lines picked out where those are in them. */
+export function openedAt(open: Opened, lines: readonly string[]): Opened {
+  const { at, near } = open.ask;
+  if (!near || at?.kind !== 'line') return open;
+  const by = (lineNow(near, lines) ?? near.line) - near.line;
+  if (by === 0) return open;
+  const { marked } = open;
+  const to = at.at;
+  const moved =
+    'line' in to ? { ...to, line: to.line + by } : { ...to, from: to.from + by, to: to.to + by };
+  return {
+    ...open,
+    marked: marked && { from: marked.from + by, to: marked.to + by },
+    ask: { ...open.ask, at: { ...at, at: moved }, near: undefined },
   };
 }
 

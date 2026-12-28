@@ -66,7 +66,13 @@ export function keepOnly(open: ReadonlySet<string>): void {
 /** A diff view drawn for a tab, while the tab is on screen. */
 export interface Drawn {
   readonly view: DiffView;
+  /** What its files are of: the tab's own loader, or once that loads what's next, what it kept. */
   readonly loader: Loader;
+  /**
+   * Whether it's held: what it shows gives way to what the tab's loader has, once that's ready to
+   * take its place.
+   */
+  readonly held: boolean;
   /** The tab it's drawn for. */
   readonly tab: string;
   /** The pull request it shows. */
@@ -118,6 +124,37 @@ const drawn = new Map<string, Drawn>();
 /** The view drawn for tab `id`, if it's drawn. */
 export function drawnFor(id: string): Drawn | undefined {
   return drawn.get(id);
+}
+
+/**
+ * The files on screen in tab `id`'s diff, while it's drawn, with all that was worked out of them:
+ * what the reader's keys act on, though the tab's loader is on what's next. While it isn't drawn,
+ * the tab's own.
+ */
+export function filesOn(id: string): Loader {
+  return drawnFor(id)?.loader ?? loaderOf(id);
+}
+
+/**
+ * The files tab `id`'s diff draws: those on screen, or, behind another middle view, those it goes on
+ * with though the tab's loader is on what's next, which it shows as it comes back. None for one
+ * that's neither.
+ */
+export function filesDrawn(id: string): Loader | undefined {
+  return drawnFor(id)?.loader ?? loaderOf(id).held();
+}
+
+/**
+ * Whether tab `id`'s diff, on screen or behind another middle view, gives way to one of other lines:
+ * of another head, or of another comparison. One held that only starts elsewhere has the same lines
+ * on its newer side.
+ */
+export function givesWay(id: string): boolean {
+  const files = filesDrawn(id);
+  if (!files || files === loaderOf(id)) return false;
+  const { ready } = files.snapshot();
+  const { state } = loaderOf(id).snapshot();
+  return ready?.at !== state?.at || ready?.comparison !== state?.comparison;
 }
 
 const drawnListeners = new Set<(id: string) => void>();

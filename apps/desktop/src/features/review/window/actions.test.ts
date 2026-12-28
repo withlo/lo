@@ -14,6 +14,7 @@ import { installBridge } from '../../../window/test/bridge.ts';
 import type { PendingReviewRow } from '../../comments/contract.ts';
 import type * as CommentsShared from '../../comments/window/shared.ts';
 import type * as MergeShared from '../../merge/window/shared.ts';
+import { showsRevision } from '../../revisions/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { KeptReview, ReviewEventRow, Submission } from '../contract.ts';
@@ -235,6 +236,17 @@ describe('a push that comes on screen behind the dialog', () => {
     said('APPROVE');
   });
 
+  test('nor is it what’s approved while it loads, though the tab is on it: the diff draws the one before', async () => {
+    onTestFinished(showsRevision('v0', HEAD, null));
+    view.now = { shown: PUSHED };
+    open('APPROVE');
+    expect(subjectOf('v0')?.on).toBe(HEAD);
+    submit();
+    await answered();
+    expect(sent()).toMatchObject([{ event: 'APPROVE', on: HEAD }]);
+    said('APPROVE');
+  });
+
   test('nor once the dialog, opened before Lo knew a revision, has named one', async () => {
     view.now = { shown: null };
     open('APPROVE');
@@ -260,6 +272,51 @@ describe('a push that comes on screen behind the dialog', () => {
     shows?.();
     await answered();
     expect(subjectOf('v0')?.on).toBe(PUSHED);
+  });
+
+  test('isn’t until the diff draws it, though main has it, and never where the diff goes first', async () => {
+    answers['tab.reload'] = () => PUSHED;
+    answers['revisions.compare'] = () => undefined;
+    const before = showsRevision('v0', HEAD, null);
+    open('APPROVE');
+    view.now = { shown: PUSHED };
+    showRevision('v0', PUSHED);
+    await answered();
+    expect(subjectOf('v0')?.on).toBe(HEAD);
+    before();
+    await answered();
+    expect(subjectOf('v0')?.on).toBe(HEAD);
+    const again = showsRevision('v0', HEAD, null);
+    showRevision('v0', PUSHED);
+    await answered();
+    const next = showsRevision('v0', PUSHED, null);
+    again();
+    onTestFinished(next);
+    await answered();
+    expect(subjectOf('v0')?.on).toBe(PUSHED);
+  });
+
+  test('isn’t in a dialog opened since another asked for it', async () => {
+    const shows: ((head: string) => void)[] = [];
+    const fails: ((error: Error) => void)[] = [];
+    answers['tab.reload'] = () =>
+      new Promise<string>((resolve, reject) => {
+        shows.push(resolve);
+        fails.push(reject);
+      });
+    for (const answer of [
+      () => shows.at(-1)?.(PUSHED),
+      () => fails.at(-1)?.(new Error('GitHub hasn’t given it yet.')),
+    ]) {
+      open('APPROVE');
+      showRevision('v0', PUSHED);
+      closeDialog();
+      open('APPROVE');
+      answer();
+      await answered();
+      expect(dialog()).toMatchObject({ on: HEAD });
+      expect(dialog()?.unshown).toBeUndefined();
+    }
   });
 
   test('is the one main shows, where there’s been another push since the reader asked', async () => {

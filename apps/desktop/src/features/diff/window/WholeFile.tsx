@@ -57,6 +57,7 @@ import {
   readWhole,
   setWholeDrawn,
   WHOLE_VIEW,
+  openedAt,
   wholeFrom,
   wholeNow,
   wholePlace,
@@ -333,10 +334,14 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
         return;
       }
       answered.set(tab.id, open.ask.count);
-      if (open.ask.at) {
-        made.reveal(open.ask.at);
+      // Asked for by its line in another revision, it's where that is in this one.
+      const now = lines ? openedAt(open, lines) : open;
+      if (now !== open) opened.set(tab.id, now);
+      const { at } = now.ask;
+      if (at) {
+        made.reveal(at);
         // In the code's place beside a reading view, as a link or a follow brought it.
-        if (besideNow()) made.land(open.ask.at);
+        if (besideNow()) made.land(at);
       }
       if (open.ask.focus || focusIsFree(scope.current)) made.focus();
       return;

@@ -16,7 +16,7 @@ import { activeTab, type PullTab } from '../../tab/window/shared.ts';
 import { canShow, focusRow, pathOf, revealFile, showFile } from './shared.ts';
 import { parentRow, rowAt, type Row } from './model.ts';
 import { addressPath, keyOf } from './paths.ts';
-import { choices, focus, onScreen, setOpen, shown, states } from './store.ts';
+import { choices, focus, onScreen, setOpen, shown, stateHere } from './store.ts';
 
 /** The pull request's tab on screen, or why a key for the tree can't run. */
 export function pullOnScreen(): PullTab | string {
@@ -163,7 +163,7 @@ export function setAll(tab: string, open: boolean): void {
 
 /** A changed file of `tab`'s, by key. */
 function changeOf(tab: string, key: string) {
-  return states.get(tab)?.changes?.find((change) => keyOf(change.path) === key);
+  return stateHere(tab)?.changes?.find((change) => keyOf(change.path) === key);
 }
 
 /** Why a file that isn't changed has no viewed mark. */
@@ -182,7 +182,7 @@ export function markable(tab: string, key: string): true | string {
  * one press too many of a run of them, `asKey`, does nothing.
  */
 export function markViewed(tab: string, key: string, count?: number, asKey = false): void {
-  const changes = states.get(tab)?.changes ?? [];
+  const changes = stateHere(tab)?.changes ?? [];
   const byKey = new Map(changes.map((change) => [keyOf(change.path), change]));
   if (!byKey.has(key)) {
     refuse(UNCHANGED);
@@ -279,7 +279,7 @@ export async function githubPage(tab: PullTab, key: string): Promise<string> {
     const digest = await sha256(path.hex === undefined ? path.text : undefined);
     return digest === undefined ? files : `${files}#diff-${digest}`;
   }
-  const at = states.get(tab.id)?.at;
+  const at = stateHere(tab.id)?.at;
   return at ? `${base}/blob/${at}/${addressPath(path)}` : `${base}/pull/${tab.number}/files`;
 }
 

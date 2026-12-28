@@ -5,10 +5,11 @@
 // Compare revisions, and a ring while the diff waits for its next view. Narrow, it gives up the key
 // chips, then Compare revisions, then the note's facts after the first, last first: what it compares
 // is never cut. While the diff holds the view it drew, the note says what that view compares, and
-// changes with it.
+// changes with it. Where the next waits for a comment being written, it ends with that, which is
+// never given up, and is there for it alone where it has nothing else to say.
 
 import { Collapse, Glyphs, HintButton, HintRow, Spinner, Tooltip } from '@lo/ui';
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { useKeys } from '../../../window/commands/registry.ts';
 import { usePull, useTabState, type PullTab } from '../../tab/window/shared.ts';
@@ -21,7 +22,16 @@ const tones = {
   warn: 'bg-warning-bg text-fg',
 } as const;
 
-export function Note({ tab, held = false }: { tab: PullTab; held?: boolean }) {
+export function Note({
+  tab,
+  held = false,
+  waits,
+}: {
+  tab: PullTab;
+  held?: boolean | undefined;
+  /** What says that the next view waits for a comment, with what shows it now, while it does. */
+  waits?: ReactNode;
+}) {
   const view = useTabState(views, tab.id);
   const pull = usePull(tab.id);
   useEffect(() => {
@@ -36,15 +46,24 @@ export function Note({ tab, held = false }: { tab: PullTab; held?: boolean }) {
     if (!held) drawn.current = now;
   });
   const note = held ? drawn.current : now;
+  const says = Boolean(waits);
   return (
-    <Collapse open={note !== undefined} className="flex-none">
-      {note && <Bar note={note} held={held} />}
+    <Collapse open={note !== undefined || says} className="flex-none">
+      {note ? (
+        <Bar note={note} held={held} waits={says ? waits : undefined} />
+      ) : (
+        says && (
+          <div className="flex h-diffnote-h flex-none items-center border-b border-border-subtle px-16 text-fg-muted text-small">
+            {waits}
+          </div>
+        )
+      )}
     </Collapse>
   );
 }
 
-/** The note `note`, with a ring at its end while the diff is `held`. */
-function Bar({ note, held }: { note: Said; held: boolean }) {
+/** The note `note`, with a ring at its end while the diff is `held`, or what the next `waits` for. */
+function Bar({ note, held, waits }: { note: Said; held: boolean; waits: ReactNode }) {
   useKeys();
   const [first = '', ...rest] = note.text.split(FACTS);
   const count = rest.length;
@@ -90,7 +109,7 @@ function Bar({ note, held }: { note: Said; held: boolean }) {
       <span data-gives="hint" className="flex flex-none">
         <HintButton command="revisions.picker">Compare revisions</HintButton>
       </span>
-      {held && <Spinner />}
+      {waits ?? (held && <Spinner />)}
     </HintRow>
   );
 }

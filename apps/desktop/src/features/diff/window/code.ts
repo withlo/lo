@@ -7,11 +7,12 @@ import type { Side } from '@lo/ui/commands';
 import type { Anchor, HintMark, PeekFrame, PeekView, Place } from '@lo/ui/code';
 
 import { here, registry } from '../../../window/commands/registry.ts';
-import { comparedIn, revisionsOf } from '../../revisions/window/shared.ts';
+import { comparedHere } from '../../revisions/window/shared.ts';
 import { tabState } from '../../tab/window/shared.ts';
 import { pathOf } from '../../tree/window/shared.ts';
 import type { FileVersions } from '../contract.ts';
-import { drawnFor, loaderOf } from './tabs.ts';
+import type { Loader } from './loader.ts';
+import { drawnFor, filesOn } from './tabs.ts';
 import { changeAt, changedIn, known, opened, pathIn, reads, wholeDrawn } from './whole.ts';
 
 /** Which of a tab's code views: the diff, or the file whole. */
@@ -53,14 +54,23 @@ export function onCodeRest(
   };
 }
 
-/** The commit side `side` of tab `tab`'s diff shows, if it's known yet. */
-function commitOf(tab: string, side: Side): string | undefined {
-  const state = loaderOf(tab).snapshot().state;
+/**
+ * The commit side `side` of tab `tab`'s diff shows, as it's drawn, if it's known yet: of `files`,
+ * those its keys act on unless others are given.
+ */
+export function commitOf(
+  tab: string,
+  side: Side,
+  files: Loader = filesOn(tab),
+): string | undefined {
+  const { state } = files.snapshot();
   if (!state?.at) return undefined;
   if (side === 'new') return state.at;
-  // Two revisions compared: the older one's head. From the base, the head's start isn't the
-  // window's to know.
-  if (state.comparison !== null) return comparedIn(revisionsOf(tab))?.from ?? undefined;
+  // Two revisions compared: the older one's head, as far as that's known of those `files`. From the
+  // base, the head's start isn't the window's to know.
+  if (state.comparison !== null) {
+    return files === filesOn(tab) ? (comparedHere(tab)?.from ?? undefined) : undefined;
+  }
   return state.start ?? undefined;
 }
 
@@ -104,7 +114,7 @@ export function codeViewsOf(tab: string): CodeViews {
       return drawnFor(tab) ? 'diff' : undefined;
     },
     fileAt(at) {
-      const loader = loaderOf(tab);
+      const loader = filesOn(tab);
       const key = loader.ids.keyOf(at.file);
       if (key === undefined) return undefined;
       const change = changedIn(loader.snapshot().state?.files, key);
@@ -114,7 +124,7 @@ export function codeViewsOf(tab: string): CodeViews {
       return { path: path.text, commit: commitOf(tab, at.side), change: change?.change };
     },
     inDiff(path, side) {
-      const change = changeAt(loaderOf(tab).snapshot().state?.files, path, side);
+      const change = changeAt(filesOn(tab).snapshot().state?.files, path, side);
       if (!change) return false;
       return side === 'new' ? change.change !== 'deleted' : change.change !== 'added';
     },

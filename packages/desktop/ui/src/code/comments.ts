@@ -197,6 +197,8 @@ export class CommentBox implements BoxHost, KeySource {
   #doubled = false;
   /** Focus left the box as it moved into another widget, and is on its way back. */
   #refocusing = false;
+  /** Another box goes on from it: it stays as it looked, under what that's drawn in. */
+  #passedOn = false;
   readonly #shown: ((box: CommentBox) => void) | undefined;
   /** Stops keeping the box on screen whole, while it's kept there. */
   #settle: (() => void) | undefined;
@@ -360,7 +362,8 @@ export class CommentBox implements BoxHost, KeySource {
     this.dom.addEventListener('focusin', () => this.dom.classList.add('is-focused'));
     this.dom.addEventListener('focusout', (event) => {
       const to = event.relatedTarget;
-      if (!(to instanceof Node) || !this.dom.contains(to)) this.dom.classList.remove('is-focused');
+      if (this.#passedOn || (to instanceof Node && this.dom.contains(to))) return;
+      this.dom.classList.remove('is-focused');
     });
     this.#takeFiles();
     if (was) this.#resumeAs(was.editor);
@@ -655,8 +658,9 @@ export class CommentBox implements BoxHost, KeySource {
     if (cm && !inserting) Vim.handleKey(cm, 'A', 'user');
   }
 
-  /** The box as it is, for another to open as it was. */
+  /** The box as it is, for another to open as it was, in its place. */
   keep(): KeptBox {
+    this.#passedOn = true;
     const cm = vimOn() ? getCM(this.view) : null;
     const sel = cm?.state.vim?.visualMode ? cm.state.vim.sel : undefined;
     const editor: Editor = {

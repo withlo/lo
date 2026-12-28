@@ -52,7 +52,7 @@ export default {
     defineView(notes, {
       id: 'revisions.note',
       order: 10,
-      render: ({ tab, held }) => createElement(Note, { tab, held }),
+      render: ({ tab, held, waits }) => createElement(Note, { tab, held, waits }),
     }),
   ],
   start() {

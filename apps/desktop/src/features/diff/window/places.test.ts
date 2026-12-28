@@ -61,6 +61,8 @@ vi.mock('./tabs.ts', async (original) => ({
   ...(await original<typeof Tabs>()),
   loaderOf: () => seen.loader,
   drawnFor: () => seen.drawn,
+  filesDrawn: () => undefined,
+  givesWay: () => false,
   revealWhenDrawn: (_tab: string, reveal: unknown) => {
     seen.reveals.push(reveal);
   },
@@ -348,6 +350,18 @@ describe('with code beside', () => {
     seen.inView = false;
     showThread('t1', 'T3', 'now');
     expect(wantedIn('t1')).toEqual({ kind: 'thread', thread: 'T3', focus: false });
+  });
+
+  it('shows a thread the diff on screen hasn’t got in the one that loads, and one no diff has nowhere', () => {
+    seen.drawn = { held: true, view: { openThread: () => false } };
+    expect(showThread('t1', 'T1', 'now')).toBe(true);
+    expect(wantedIn('t1')).toEqual({ kind: 'thread', thread: 'T1', focus: false });
+    // As a link to it does, with focus in the code.
+    expect(goToThread('t1', 'T2', 'go')).toBe(true);
+    expect(wantedIn('t1')).toEqual({ kind: 'thread', thread: 'T2', focus: true });
+    seen.drawn = { held: false, view: { openThread: () => false } };
+    expect(showThread('t1', 'T3', 'now')).toBe(false);
+    expect(goToThread('t1', 'T3', 'go')).toBe(false);
   });
 
   it('follows to a thread, opening only the last asked for, once a key that repeats comes up', () => {

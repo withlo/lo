@@ -19,6 +19,7 @@ import { client } from '../../../window/ipc.ts';
 import { pendingIn, reviewUploading } from '../../comments/window/shared.ts';
 import { SUBMIT_THERE } from '../../review/contract.ts';
 import {
+  headLoading,
   headOnScreen,
   revisionLabel,
   revisionsOf,
@@ -583,7 +584,8 @@ export function newerThan(id: string, state: MergeState): Newer | undefined {
   // Main knows it of any revision on screen, as one compared with another.
   const { merge } = state.offers;
   if (merge.kind === 'old') return { from: merge.shown, to: merge.newest };
-  const newest = pullOf(id)?.newer;
+  // One the reader loaded, while the diff on screen still draws the one before, among them.
+  const newest = pullOf(id)?.newer ?? headLoading(id);
   const on = headOnScreen(id);
   return on && newest && newest !== on ? { from: on, to: newest } : undefined;
 }

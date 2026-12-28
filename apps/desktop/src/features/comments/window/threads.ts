@@ -11,7 +11,7 @@ import { tabState } from '../../tab/window/shared.ts';
 import type { DrawnDiff } from '../../diff/window/shared.ts';
 import { revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
 import type { FileThreads } from '../../tree/window/shared.ts';
-import type { ReviewView, ThreadRow, ThreadsSent, ThreadsView } from '../contract.ts';
+import type { Compared, ReviewView, ThreadRow, ThreadsSent, ThreadsView } from '../contract.ts';
 import { viewOf } from '../sendings.ts';
 import { type Act, acting, changedWith, reviewWithout } from './asked.ts';
 import { excerpts } from './excerpts.ts';
@@ -81,6 +81,59 @@ export const held = tabState<Threads>(() => ({}));
  * words, and a thread main just sent comes in whole. Nothing else waits for them.
  */
 export const listed = tabState<ThreadsView | undefined>(() => undefined);
+
+/**
+ * The comparisons of revisions each view's threads last came with, newest first: its diff on screen
+ * is still of the one before while the next is on its way.
+ */
+const comparisons = tabState<readonly Compared[]>(() => []);
+
+/** The comparison view `view`'s diff `drawn` shows, as main said it, if it shows one. */
+export function comparedBy(
+  view: string,
+  { comparison }: Pick<DrawnDiff, 'comparison'>,
+): Compared | null {
+  return comparisons.get(view).find(({ key }) => key === comparison) ?? null;
+}
+
+/** Where a thread's lines are on one head, which never changes. */
+type On = Pick<ThreadRow, 'currentOn' | 'line' | 'startLine'>;
+
+/** How many heads each thread's lines are kept on. */
+const HEADS = 10;
+
+/**
+ * Where each of a view's threads has been, by its id, on each of the heads GitHub last had it on,
+ * newest first. GitHub says where one is on the newest only, which the diff on screen isn't always
+ * of: a push waits to be loaded, and then for its own diff.
+ */
+const places = tabState<ReadonlyMap<string, readonly On[]>>(() => new Map());
+
+/**
+ * Keeps where `rows`, view `view`'s threads as main says them, are on the head GitHub has them on.
+ */
+function keepPlaces(view: string, rows: readonly ThreadRow[]): void {
+  const before = places.get(view);
+  const now = new Map<string, readonly On[]>();
+  for (const { id, outdated, currentOn, line, startLine } of rows) {
+    const was = before.get(id) ?? [];
+    const others = was.filter((on) => on.currentOn !== currentOn);
+    now.set(id, outdated ? was : [{ currentOn, line, startLine }, ...others].slice(0, HEADS));
+  }
+  places.set(view, now);
+}
+
+/**
+ * Thread `row` of view `view`'s as it's on head `at`, where GitHub has moved it on to a newer one.
+ */
+function asOn(view: string, row: ThreadRow, at: string): ThreadRow {
+  if (row.writtenOn === at || (row.currentOn === at && !row.outdated)) return row;
+  const on = places
+    .get(view)
+    .get(row.id)
+    ?.find(({ currentOn }) => currentOn === at);
+  return on ? { ...row, ...on, outdated: false } : row;
+}
 
 /** What each view's threads hold in each file of its diff as last placed, by the tree's key. */
 const counted = tabState<ReadonlyMap<string, FileThreads>>(() => new Map());
@@ -246,6 +299,13 @@ export function hearThreads(sent: ThreadsSent): void {
 export function takeThreads(view: ThreadsView): boolean {
   if (said.get(view.id).threads === view) return false;
   said.update(view.id, (now) => ({ ...now, threads: view }));
+  const { compared } = view;
+  if (compared) {
+    comparisons.update(view.id, (kept) =>
+      [compared, ...kept.filter(({ key }) => key !== compared.key)].slice(0, 2),
+    );
+  }
+  keepPlaces(view.id, view.threads);
   holdThreads(view.id, view.threads);
   holdReview(view.id, said.get(view.id).review, view);
   const posts = posting.get(view.id);
@@ -329,17 +389,26 @@ export function liftComments(view: string): void {
  * none for a run of layers.
  */
 export function placedIn(view: string, drawn: DrawnDiff): Placed {
-  const threads = held.get(view).threads;
-  const known = revisionsOf(view);
-  const placed = placeThreads(
-    threads?.status === 'run' ? [] : (threads?.threads ?? []),
-    drawn,
-    threads?.compared ?? null,
-    (head) => revisionLabel(known, head),
-  );
+  const placed = placeIn(view, drawn);
   counted.set(view, placed.byKey);
   shown.set(view, new Map(placed.threads.map((thread) => [thread.id, thread.at])));
   return placed;
+}
+
+/**
+ * View `view`'s threads as they'd be placed in `drawn`, a diff that isn't on screen yet: on its
+ * head, though a push has moved them on since.
+ */
+export function placeIn(view: string, drawn: DrawnDiff): Placed {
+  const { threads } = held.get(view);
+  const known = revisionsOf(view);
+  const rows = threads?.status === 'run' ? [] : (threads?.threads ?? []);
+  return placeThreads(
+    rows.map((row) => asOn(view, row, drawn.at)),
+    drawn,
+    comparedBy(view, drawn),
+    (head) => revisionLabel(known, head),
+  );
 }
 
 /** Where thread `id` is in view `view`'s diff as last placed: nowhere when it isn't there. */
