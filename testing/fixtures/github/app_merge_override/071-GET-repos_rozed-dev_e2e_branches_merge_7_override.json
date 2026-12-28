@@ -1,0 +1,123 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "https://api.github.com/repos/rozed-dev/e2e/branches/merge/7/override"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"12fbb675dee3457eb494709532c72ec389aa46cc3b28058f1997a774da9c6898\"",
+      "x-github-api-version-selected": "2022-11-28",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4920",
+      "x-ratelimit-reset": "1798442532",
+      "x-ratelimit-resource": "core",
+      "x-ratelimit-used": "80"
+    },
+    "body": {
+      "name": "merge/7/override",
+      "commit": {
+        "sha": "85c726a1c9757b223296609f0e53b67439e42632",
+        "node_id": "C_kwDOVleUfdoAKDg1YzcyNmExYzk3NTdiMjIzMjk2NjA5ZjBlNTNiNjc0MzllNDI2MzI",
+        "commit": {
+          "author": {
+            "name": "rozed-bot",
+            "email": "rozed-bot@scornz.com",
+            "date": "2026-11-17T04:10:10Z"
+          },
+          "committer": {
+            "name": "GitHub",
+            "email": "noreply@github.com",
+            "date": "2026-11-17T04:10:10Z"
+          },
+          "message": "Merge pull request #231 from rozed-dev/merge/7/overridden\n\nFixture M7: needs an approval an admin may skip",
+          "tree": {
+            "sha": "02081f39fac2702743f9003e91bc57598b8ef0eb",
+            "url": "https://api.github.com/repos/rozed-dev/e2e/git/trees/02081f39fac2702743f9003e91bc57598b8ef0eb"
+          },
+          "url": "https://api.github.com/repos/rozed-dev/e2e/git/commits/85c726a1c9757b223296609f0e53b67439e42632",
+          "comment_count": 0,
+          "verification": {
+            "verified": true,
+            "reason": "valid",
+            "signature": "-----BEGIN PGP SIGNATURE-----\n\nwsFcBAABCAAQBQJq+9OiCRC1aQ7uu5UhlAAAVu8QAGAB6k5kQtULMs6cXEELC2Sx\nfArf0p+P+FlaicPcSniYPC7nAkHmc8Tyl4u2Wu86JOygpTkFdnMVkqCuMh4ny6HP\n4LfSTECJpY1M7+uEY+SlNvb+U30xIzD0pGC7OUm3W3G6DyMIcF+VaWjZeK0+f/en\nXeWbQWu+9K0GycC3xOZ/m+CVSZ2B0xt3Dhr1BYh1SQ1V1fCzEydhKkx1UqZ7QIBa\nhv80/SKFPEIeWXpw6mIceSHFJZt+9P5urfeScO6bgvIAbW8Du5KlXThUxElak/Lv\nXFiZg3RvwhSu8Ary28x8TvsOkjpCqnr3jIaRXCJ/g8H+yeFjevI/jXE3LddxtmSO\nwAmgNCU7eviNzbrl1L/iQSflfm9JrI4LAX2wOzMTYy9Xc2ntHPicL0cXly2f6Jc/\nQ8HKrJKITgiwzgH41g6fri118+jaMVVhK/cXl+w4F4xBfUDW+CNU2QqI2qCjJXYt\nCWx2WvyDS0fz9pP5F4/C23hxh/1yV1ZzKBnaekt5QZWLzCsOl6Uf2yiU/5fhaWIE\nOdAm7mLckiARU0vC/nr/1SQJqWNlSe3bodW3j8mMv3pW09D1Hsr/u7zXJ1l63KEv\nyQXf/LXY+nvfR/ljuLFC2DsM8XrVMvjPr305l1Hpk0/bXUEgoEPOw2EuB3Muo9jR\nVfnC4T5nO61Vy/F4w5TS\n=j1LP\n-----END PGP SIGNATURE-----\n",
+            "payload": "tree 02081f39fac2702743f9003e91bc57598b8ef0eb\nparent 25fdb88e7bf2457b47c67039df6b71f69cc4e7ff\nparent fc12dfaeb99ae7f26b332bf150c7b373c05525c1\nauthor rozed-bot <rozed-bot@scornz.com> 1794888610 -0800\ncommitter GitHub <noreply@github.com> 1794888610 -0800\n\nMerge pull request #231 from rozed-dev/merge/7/overridden\n\nFixture M7: needs an approval an admin may skip",
+            "verified_at": "2026-11-17T04:10:10Z"
+          }
+        },
+        "url": "https://api.github.com/repos/rozed-dev/e2e/commits/85c726a1c9757b223296609f0e53b67439e42632",
+        "html_url": "https://github.com/rozed-dev/e2e/commit/85c726a1c9757b223296609f0e53b67439e42632",
+        "comments_url": "https://api.github.com/repos/rozed-dev/e2e/commits/85c726a1c9757b223296609f0e53b67439e42632/comments",
+        "author": {
+          "login": "rozed-bot",
+          "id": 353226052,
+          "node_id": "U_kgDOFQ3NRA",
+          "avatar_url": "https://avatars.githubusercontent.com/u/353226052?v=4",
+          "gravatar_id": "",
+          "url": "https://api.github.com/users/rozed-bot",
+          "html_url": "https://github.com/rozed-bot",
+          "followers_url": "https://api.github.com/users/rozed-bot/followers",
+          "following_url": "https://api.github.com/users/rozed-bot/following{/other_user}",
+          "gists_url": "https://api.github.com/users/rozed-bot/gists{/gist_id}",
+          "starred_url": "https://api.github.com/users/rozed-bot/starred{/owner}{/repo}",
+          "subscriptions_url": "https://api.github.com/users/rozed-bot/subscriptions",
+          "organizations_url": "https://api.github.com/users/rozed-bot/orgs",
+          "repos_url": "https://api.github.com/users/rozed-bot/repos",
+          "events_url": "https://api.github.com/users/rozed-bot/events{/privacy}",
+          "received_events_url": "https://api.github.com/users/rozed-bot/received_events",
+          "type": "User",
+          "user_view_type": "public",
+          "site_admin": false
+        },
+        "committer": {
+          "login": "web-flow",
+          "id": 19864447,
+          "node_id": "MDQ6VXNlcjE5ODY0NDQ3",
+          "avatar_url": "https://avatars.githubusercontent.com/u/19864447?v=4",
+          "gravatar_id": "",
+          "url": "https://api.github.com/users/web-flow",
+          "html_url": "https://github.com/web-flow",
+          "followers_url": "https://api.github.com/users/web-flow/followers",
+          "following_url": "https://api.github.com/users/web-flow/following{/other_user}",
+          "gists_url": "https://api.github.com/users/web-flow/gists{/gist_id}",
+          "starred_url": "https://api.github.com/users/web-flow/starred{/owner}{/repo}",
+          "subscriptions_url": "https://api.github.com/users/web-flow/subscriptions",
+          "organizations_url": "https://api.github.com/users/web-flow/orgs",
+          "repos_url": "https://api.github.com/users/web-flow/repos",
+          "events_url": "https://api.github.com/users/web-flow/events{/privacy}",
+          "received_events_url": "https://api.github.com/users/web-flow/received_events",
+          "type": "User",
+          "user_view_type": "public",
+          "site_admin": false
+        },
+        "parents": [
+          {
+            "sha": "25fdb88e7bf2457b47c67039df6b71f69cc4e7ff",
+            "url": "https://api.github.com/repos/rozed-dev/e2e/commits/25fdb88e7bf2457b47c67039df6b71f69cc4e7ff",
+            "html_url": "https://github.com/rozed-dev/e2e/commit/25fdb88e7bf2457b47c67039df6b71f69cc4e7ff"
+          },
+          {
+            "sha": "fc12dfaeb99ae7f26b332bf150c7b373c05525c1",
+            "url": "https://api.github.com/repos/rozed-dev/e2e/commits/fc12dfaeb99ae7f26b332bf150c7b373c05525c1",
+            "html_url": "https://github.com/rozed-dev/e2e/commit/fc12dfaeb99ae7f26b332bf150c7b373c05525c1"
+          }
+        ]
+      },
+      "_links": {
+        "self": "https://api.github.com/repos/rozed-dev/e2e/branches/merge/7/override",
+        "html": "https://github.com/rozed-dev/e2e/tree/merge/7/override"
+      },
+      "protected": true,
+      "protection": {
+        "enabled": false,
+        "required_status_checks": {
+          "enforcement_level": "off",
+          "contexts": [],
+          "checks": []
+        }
+      },
+      "protection_url": "https://api.github.com/repos/rozed-dev/e2e/branches/merge/7/override/protection"
+    }
+  }
+}

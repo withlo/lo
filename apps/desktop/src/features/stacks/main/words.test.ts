@@ -24,7 +24,7 @@ it('words every reason the core gives', async () => {
   const reasons: [Reason, string][] = [
     [
       { kind: 'incomplete', gaps: [{ kind: 'openPullRequests' }] },
-      'e2e has over 1,000 open pull requests',
+      '#6’s stack has over 1,000 pull requests',
     ],
     [
       { kind: 'incomplete', gaps: [{ kind: 'mergedPullRequests' }] },

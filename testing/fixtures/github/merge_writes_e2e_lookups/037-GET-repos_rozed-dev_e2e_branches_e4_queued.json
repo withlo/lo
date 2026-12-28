@@ -1,0 +1,118 @@
+{
+  "request": {
+    "method": "GET",
+    "url": "https://api.github.com/repos/rozed-dev/e2e/branches/e4/queued"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "etag": "W/\"280d2d13865dbb33ac920c9b39f99a94dcab1e7be5430483ab3a1bd741444f56\"",
+      "x-github-api-version-selected": "2022-11-28",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4925",
+      "x-ratelimit-reset": "1798442532",
+      "x-ratelimit-resource": "core",
+      "x-ratelimit-used": "75"
+    },
+    "body": {
+      "name": "e4/queued",
+      "commit": {
+        "sha": "4828c91260462d782259a89d668cd7b4b1abd7be",
+        "node_id": "C_kwDOVleUfdoAKDQ4MjhjOTEyNjA0NjJkNzgyMjU5YTg5ZDY2OGNkN2I0YjFhYmQ3YmU",
+        "commit": {
+          "author": {
+            "name": "rozed-bot",
+            "email": "rozed-bot@scornz.com",
+            "date": "2026-12-27T19:41:37Z"
+          },
+          "committer": {
+            "name": "GitHub",
+            "email": "noreply@github.com",
+            "date": "2026-12-27T19:41:37Z"
+          },
+          "message": "Add the queued-pass pull request, whose ci says pass (#258)\n\nCo-authored-by: rozed-bot <353226052+rozed-bot@users.noreply.github.com>",
+          "tree": {
+            "sha": "d94afff059622ed1d6cbc5091aad11aa2a033829",
+            "url": "https://api.github.com/repos/rozed-dev/e2e/git/trees/d94afff059622ed1d6cbc5091aad11aa2a033829"
+          },
+          "url": "https://api.github.com/repos/rozed-dev/e2e/git/commits/4828c91260462d782259a89d668cd7b4b1abd7be",
+          "comment_count": 0,
+          "verification": {
+            "verified": true,
+            "reason": "valid",
+            "signature": "-----BEGIN PGP SIGNATURE-----\n\nwsFcBAABCAAQBQJrMWoBCRC1aQ7uu5UhlAAA6Z8QALAx1w9jhSh4dMIZtRl+hX26\nWUJNPAI9VcKkexVDMYDnwNIc8MTwiFUe/8Ab+L9wfvlAy4gnNt788MSqSjKBxsCG\ntjABcQzIMC56O1k3sYCWE/plorlVcWZqGMEnw0eu7TJKrfrbdmzDx0CXmOYl/g++\n/hbT3zFVMlDFp5j5YtduG7Fp13R5mB1iQZubM6PSOYcunm//dEnnMzhC7EukVzol\nzdNzU6yYs8stpK7LnD01cTQzqp8w+K8xgz+DUE9zHQMyMH8Io1wTuVWOB4UGPZ+b\nbYklJ0/1y6zUdVt1K37O3choZj3GjH7BKaMb3NMBsIbaUyvRSrbnZYWTK+1Gzy1+\nwDnNEiaL8JLNO3qamO9iuWlTymWOfedcy940qBg5gAkfdXxnoSRjziHbyegZd0YQ\n7aw2yIwljqcKoR7sKf/EgtWjl4zLgvpLiAQCfu0QRAaP4ztKzou/PX0eYyTY4kWK\nfBMQbq5h6w9rQPntDdQf0npL1s7+f/qFJy3gxHkakdsyAPJxINzL+ZcFFUTxwX9M\nJbSf9jdqxnvhEhjp5kTx7vsNvCqdjQsDuSsSiPAl/MIz8W8DEMItPrG5DWe/V49T\n9XWeeSg+g+MhLch+NGB0k+ajIB450bok+ktyPhmRAfSYVoPD++AhIOuomm3a7g5f\nui1KSgmHrqRNWwN/Hpak\n=KLvM\n-----END PGP SIGNATURE-----\n",
+            "payload": "tree d94afff059622ed1d6cbc5091aad11aa2a033829\nparent 3f247dc944b74c1144beb8f29117883cf9a71793\nauthor rozed-bot <rozed-bot@scornz.com> 1798400497 +0000\ncommitter GitHub <noreply@github.com> 1798400497 +0000\n\nAdd the queued-pass pull request, whose ci says pass (#258)\n\nCo-authored-by: rozed-bot <353226052+rozed-bot@users.noreply.github.com>",
+            "verified_at": "2026-12-27T19:41:54Z"
+          }
+        },
+        "url": "https://api.github.com/repos/rozed-dev/e2e/commits/4828c91260462d782259a89d668cd7b4b1abd7be",
+        "html_url": "https://github.com/rozed-dev/e2e/commit/4828c91260462d782259a89d668cd7b4b1abd7be",
+        "comments_url": "https://api.github.com/repos/rozed-dev/e2e/commits/4828c91260462d782259a89d668cd7b4b1abd7be/comments",
+        "author": {
+          "login": "rozed-bot",
+          "id": 353226052,
+          "node_id": "U_kgDOFQ3NRA",
+          "avatar_url": "https://avatars.githubusercontent.com/u/353226052?v=4",
+          "gravatar_id": "",
+          "url": "https://api.github.com/users/rozed-bot",
+          "html_url": "https://github.com/rozed-bot",
+          "followers_url": "https://api.github.com/users/rozed-bot/followers",
+          "following_url": "https://api.github.com/users/rozed-bot/following{/other_user}",
+          "gists_url": "https://api.github.com/users/rozed-bot/gists{/gist_id}",
+          "starred_url": "https://api.github.com/users/rozed-bot/starred{/owner}{/repo}",
+          "subscriptions_url": "https://api.github.com/users/rozed-bot/subscriptions",
+          "organizations_url": "https://api.github.com/users/rozed-bot/orgs",
+          "repos_url": "https://api.github.com/users/rozed-bot/repos",
+          "events_url": "https://api.github.com/users/rozed-bot/events{/privacy}",
+          "received_events_url": "https://api.github.com/users/rozed-bot/received_events",
+          "type": "User",
+          "user_view_type": "public",
+          "site_admin": false
+        },
+        "committer": {
+          "login": "web-flow",
+          "id": 19864447,
+          "node_id": "MDQ6VXNlcjE5ODY0NDQ3",
+          "avatar_url": "https://avatars.githubusercontent.com/u/19864447?v=4",
+          "gravatar_id": "",
+          "url": "https://api.github.com/users/web-flow",
+          "html_url": "https://github.com/web-flow",
+          "followers_url": "https://api.github.com/users/web-flow/followers",
+          "following_url": "https://api.github.com/users/web-flow/following{/other_user}",
+          "gists_url": "https://api.github.com/users/web-flow/gists{/gist_id}",
+          "starred_url": "https://api.github.com/users/web-flow/starred{/owner}{/repo}",
+          "subscriptions_url": "https://api.github.com/users/web-flow/subscriptions",
+          "organizations_url": "https://api.github.com/users/web-flow/orgs",
+          "repos_url": "https://api.github.com/users/web-flow/repos",
+          "events_url": "https://api.github.com/users/web-flow/events{/privacy}",
+          "received_events_url": "https://api.github.com/users/web-flow/received_events",
+          "type": "User",
+          "user_view_type": "public",
+          "site_admin": false
+        },
+        "parents": [
+          {
+            "sha": "3f247dc944b74c1144beb8f29117883cf9a71793",
+            "url": "https://api.github.com/repos/rozed-dev/e2e/commits/3f247dc944b74c1144beb8f29117883cf9a71793",
+            "html_url": "https://github.com/rozed-dev/e2e/commit/3f247dc944b74c1144beb8f29117883cf9a71793"
+          }
+        ]
+      },
+      "_links": {
+        "self": "https://api.github.com/repos/rozed-dev/e2e/branches/e4/queued",
+        "html": "https://github.com/rozed-dev/e2e/tree/e4/queued"
+      },
+      "protected": true,
+      "protection": {
+        "enabled": false,
+        "required_status_checks": {
+          "enforcement_level": "off",
+          "contexts": [],
+          "checks": []
+        }
+      },
+      "protection_url": "https://api.github.com/repos/rozed-dev/e2e/branches/e4/queued/protection"
+    }
+  }
+}

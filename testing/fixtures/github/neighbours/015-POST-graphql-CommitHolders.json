@@ -1,0 +1,71 @@
+{
+  "request": {
+    "method": "POST",
+    "url": "https://api.github.com/graphql",
+    "operation": "CommitHolders",
+    "variables": {
+      "owner": "rozed-dev",
+      "name": "e2e",
+      "ids": [
+        "C_kwDOVleUfdoAKDM4MDAwMWM2MmM3OTc2MDFjNzQ4NmJiMDRkMmQwN2ExYjg3YzIzOTE"
+      ],
+      "after": null
+    },
+    "query_sha256": "17c504361e523ad5d55031cfc06b53186697e0fd3b90b8fc685271721a800561"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json; charset=utf-8",
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4893",
+      "x-ratelimit-reset": "1798446337",
+      "x-ratelimit-resource": "graphql",
+      "x-ratelimit-used": "107"
+    },
+    "body": {
+      "data": {
+        "rateLimit": {
+          "cost": 1,
+          "limit": 5000,
+          "remaining": 4893,
+          "used": 107,
+          "resetAt": "2026-12-28T08:25:37Z"
+        },
+        "repository": {
+          "id": "R_kgDOVleUfQ"
+        },
+        "nodes": [
+          {
+            "__typename": "Commit",
+            "id": "C_kwDOVleUfdoAKDM4MDAwMWM2MmM3OTc2MDFjNzQ4NmJiMDRkMmQwN2ExYjg3YzIzOTE",
+            "oid": "380001c62c797601c7486bb04d2d07a1b87c2391",
+            "associatedPullRequests": {
+              "pageInfo": {
+                "hasNextPage": false,
+                "endCursor": "MQ"
+              },
+              "nodes": [
+                {
+                  "id": "PR_kwDOVleUfc8AAAABNYVJNg",
+                  "number": 8,
+                  "state": "OPEN",
+                  "headRefOid": "380001c62c797601c7486bb04d2d07a1b87c2391",
+                  "mergeCommit": null,
+                  "baseRefName": "e2/s1",
+                  "isCrossRepository": false,
+                  "headRef": {
+                    "name": "e2/s2"
+                  },
+                  "repository": {
+                    "id": "R_kgDOVleUfQ"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}

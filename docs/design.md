@@ -270,12 +270,13 @@ and the whole-file view.
   least a second apart, as GitHub asks, and never wait for a read. Of the reads, those the reader is
   looking for go first, among them the check of the PR on screen and what their own comment or merge
   changed; then the rest of what the tab on screen shows, which leaves three places free for the
-  first kind; then, one at a time, what nobody waits for, such as the other tabs' polls and a repo's
-  lists. A list that a merge or a change to a stack needs is one the reader waits for, and one a
-  refresh reads comes with the rest of the tab. A read moves up or down as its tab is shown or
-  hidden, but one a press waits for, such as a merge's, keeps its place wherever the reader goes.
-  One several parts of Lo ask for at once is asked once, and a closed tab's are cancelled. A read
-  that has waited half a minute goes next, whatever else waits, once GraphQL's time allows it.
+  first kind; then, one at a time, what nobody waits for, such as the other tabs' polls and stacks.
+  A stack that a merge or a change to it needs is one the reader waits for, and one the tab on
+  screen doesn't know yet, or refreshes, comes with the rest of the tab. A read moves up or down as
+  its tab is shown or hidden, but one a press waits for, such as a merge's, keeps its place wherever
+  the reader goes. One several parts of Lo ask for at once is asked once, and a closed tab's are
+  cancelled. A read that has waited half a minute goes next, whatever else waits, once GraphQL's
+  time allows it.
 - **GitHub's limits.** The queue keeps to them: 100 requests at once, and 60 seconds of GraphQL's
   own time in a minute. Once GraphQL has taken 20 seconds of the last minute, its reads that nobody
   waits for hold off, at 40 so do those of the rest of the tab, and at 60 its reads go one at a
@@ -305,12 +306,12 @@ and the whole-file view.
   you when it does.
 - **Refresh.** `⌘R`, or `F5`, reads the tab on screen again at once, whatever the interval: a PR's
   details and checks, then what its view on screen shows, then the rest of what the tab shows, its
-  stack's list included; a merge queue's tab reads its queue, and a glossary's tab its repo's
-  definitions. A push it finds goes on screen at the reader's file and line, unless a comment box is
-  open or they've done anything since: then it waits in its banner. A base branch that changed so
-  the diff starts elsewhere is offered the same way: "The base branch changed", with "Show latest".
-  Its requests wait for the rate limit as polls do, and the tab's mark in the strip turns until
-  they're in, and for 400 ms at least, so a quick answer still shows it.
+  stack included; a merge queue's tab reads its queue, and a glossary's tab its repo's definitions.
+  A push it finds goes on screen at the reader's file and line, unless a comment box is open or
+  they've done anything since: then it waits in its banner. A base branch that changed so the diff
+  starts elsewhere is offered the same way: "The base branch changed", with "Show latest". Its
+  requests wait for the rate limit as polls do, and the tab's mark in the strip turns until they're
+  in, and for 400 ms at least, so a quick answer still shows it.
 
 ### The local copy
 
@@ -407,8 +408,37 @@ several children, so a stack is a tree, with children in the order they were ope
 
 ### Finding stacks
 
-When you open a PR, Lo loads its repo's open PRs, with their branches and recent commits, in a few
-GraphQL pages. It builds the stack graph from that and refreshes it as it polls.
+When you open a PR, Lo reads what's around it, not the repo's whole list, which in a large repo
+takes GitHub ten seconds and more. It asks for the PRs onto the PR's branch and from its base
+branch, those that share its commits, its GitHub stack's other layers and the merged ones it was on.
+Then it asks the same of those, all at once, a step at a time until nothing new turns up. A PR in no
+stack takes two requests, however large the repo is.
+
+Who else holds a commit takes GitHub longest, a third of a second for each in a large repo, so
+nothing waits for it. The stack of the PR on screen shows as soon as its branches give it, and Lo
+asks for its commits first and alone. A merge takes the commits of the PR and of every layer below
+it, so for those Lo asks about every commit, up to the 200 GitHub lists, and reads every page of who
+holds one. What GitHub leaves out or fails to answer it's asked for again at once. After that it's
+not known, which Lo never takes for "nobody": the tree says some PRs may not be shown, and the merge
+panel that the merge may include other PRs' commits (section 11).
+
+As Lo polls, it asks GitHub for the repo's PRs that changed last and for its GitHub stacks, both
+free while nothing changed, and reads again only what did, as far as it's around its tabs. A push to
+a tab's own PR has that done at once, whether or not GitHub lists it yet. When more changed than
+that list holds, as while the computer slept, everything is read again. Neither shows a push
+straight to a branch no PR comes from, a branch that becomes protected without a ruleset, or a
+change GitHub lists over a minute late. So while Lo is on screen, the stack in front is also read
+whole every ten minutes: its nearest 50 layers, what's on their branches, and who holds the 100
+latest commits a merge would take. For another tab, that waits until it's in front.
+
+Finding stacks takes a tenth of an hour's rate limit for one repo at most, and a fifth for all of an
+account's. Past that, Lo still reads the PR on screen, its links and its commits, and what's nearest
+it is read before the rest. What the limit leaves out counts as not known, and never stops a merge.
+
+Everything the PR sits on and everything on it is read. The rest of the tree, the PRs on those same
+lower layers, is read further out up to 30 of them, and who holds the commits of all but the PR and
+what's below it up to 200 commits. An unprotected `develop` with a release PR open can hold
+hundreds.
 
 ### After a merge
 
@@ -463,10 +493,10 @@ has its row, the one layer, and why there are no others.
 - **A layer read before** starts where it did when you last had it on screen. Once GitHub has said
   which base it's on, where the layer starts is worked out again with that, as if nothing were
   drawn, and the diff changes once, for both. Until Lo knows the stack as GitHub has it now, reading
-  the repo's open PRs again if it must, the diff stays as it is, whichever answers first. Where the
-  PRs listed no longer have the layer below, Lo looks up what merged from its branch before the diff
-  changes, so a layer never opens on the changes of one squash-merged a while ago. A newer push
-  starts where the head before it did until the stack says otherwise.
+  the repo's PRs around it again if it must, the diff stays as it is, whichever answers first. That
+  includes who else holds the layer's commits, open or merged, so a layer never opens on the changes
+  of one squash-merged a while ago, and one whose commits GitHub doesn't say enough of keeps its own
+  start. A newer push starts where the head before it did until the stack says otherwise.
 - **Found late.** When Lo knows the stack before the diff is drawn, the diff starts at the right
   place. When it learns where a layer starts only after the diff is on screen, the diff stays as it
   is, and a banner offers the change: "#4821's diff includes #4819's changes" with "Show only
@@ -477,30 +507,31 @@ has its row, the one layer, and why there are no others.
 ### The stack tree
 
 The tree sits at the top of the left panel, above the files, whenever the PR on screen is in a
-stack, and only then. A PR alone shows its stack of one when it needs a rebase, to say why. A tree
-found once the files are drawn comes above them with the panel's scroll held, for a PR that merged
-or closed, so no file moves. So do the stack overview's row, and layers that landed, where they come
-late in a tree. Opening the stack overview, or stepping to another layer, brings its row into view
-where it isn't. While a GitHub stack's layers are read, rows hold their place, and while merged PRs
-are looked up, a ring in its head says so. Its head says how many layers there are and how they were
-found: "GitHub stack · 4 layers" when every layer is in one GitHub stack, "Branch stack · 4 layers"
-when none is, and "Stack · 4 layers" otherwise. Once layers have merged or closed it counts them: "2
-of 4 merged", "4 layers · 1 closed", or "4 merged". GitHub stacks can't branch, so a tree that
-branches can hold a GitHub stack along one path and other layers off it, with a note under the rows
-for each GitHub stack in it, naming its layers: "#4790, #4797 and #4803 are a GitHub stack." Each
-layer shows its title, number, author, review state, the state of its checks, its place in the merge
-queue, any "needs rebase" mark, whether it has an overview, how many of its files you've viewed (for
-the layer on screen, of the files its diff shows), and how many of its review threads are unresolved
-(for the layer on screen, as its threads panel counts them, and for the others, of the first 100
-threads GitHub lists, with a plus when there are more). One that merged or closed shows only its
-title, number, author, when it did, and whether it has an overview, and its title is set back while
-another layer is open. The tree scrolls when the stack is longer than its share of the panel, and
-keeps the layer on screen, or the one the keyboard moved to, in view as they change and as the space
-around the tree does, unless you've scrolled the tree yourself since: then it stays where you left
-it until another layer is shown. `]s` and `[s` walk the tree from top to bottom, finishing one
-branch before starting the next, and stop at either end. Showing a layer isn't a jump, so `⌃o`
-doesn't go back to the one before. A link to any layer opens the whole stack in one tab, at that
-layer, and each layer keeps its own place.
+stack, and only then. A PR alone shows its stack of one when it needs a rebase, to say why, and when
+Lo couldn't read all that's around it, to say that some PRs may not be shown. While a stack is read
+again, its tree stays as it was. A tree found once the files are drawn comes above them with the
+panel's scroll held, for a PR that merged or closed, so no file moves. So do the stack overview's
+row, and layers that landed, where they come late in a tree. Opening the stack overview, or stepping
+to another layer, brings its row into view where it isn't. While a GitHub stack's layers are read,
+rows hold their place, and while merged PRs are looked up, a ring in its head says so. Its head says
+how many layers there are and how they were found: "GitHub stack · 4 layers" when every layer is in
+one GitHub stack, "Branch stack · 4 layers" when none is, and "Stack · 4 layers" otherwise. Once
+layers have merged or closed it counts them: "2 of 4 merged", "4 layers · 1 closed", or "4 merged".
+GitHub stacks can't branch, so a tree that branches can hold a GitHub stack along one path and other
+layers off it, with a note under the rows for each GitHub stack in it, naming its layers: "#4790,
+#4797 and #4803 are a GitHub stack." Each layer shows its title, number, author, review state, the
+state of its checks, its place in the merge queue, any "needs rebase" mark, whether it has an
+overview, how many of its files you've viewed (for the layer on screen, of the files its diff
+shows), and how many of its review threads are unresolved (for the layer on screen, as its threads
+panel counts them, and for the others, of the first 100 threads GitHub lists, with a plus when there
+are more). One that merged or closed shows only its title, number, author, when it did, and whether
+it has an overview, and its title is set back while another layer is open. The tree scrolls when the
+stack is longer than its share of the panel, and keeps the layer on screen, or the one the keyboard
+moved to, in view as they change and as the space around the tree does, unless you've scrolled the
+tree yourself since: then it stays where you left it until another layer is shown. `]s` and `[s`
+walk the tree from top to bottom, finishing one branch before starting the next, and stop at either
+end. Showing a layer isn't a jump, so `⌃o` doesn't go back to the one before. A link to any layer
+opens the whole stack in one tab, at that layer, and each layer keeps its own place.
 
 When the stack has an overview, its row comes first in the tree, above the base branch. Showing it,
 from the row, with `g s`, or from the line on each layer's overview that says the layer is part of a
@@ -1222,17 +1253,25 @@ trust.
   GitHub answers with meanwhile is offered as any push is.
 - **After the press.** The dialog closes at once, and the header says your verdict in Approve…'s
   place, "You approved r5", with a ring once GitHub takes more than a moment. The review goes at the
-  revision that was on screen, though you load another, leave the tab or close it. Submitting your
+  revision that was on screen, though you load another, leave the tab or close it, and with a newer
+  one on screen by then, the header says so too: "You approved r5. r6 is new". A press made before
+  Lo has read your pending review, or the summary it keeps, goes as well. If there turns out to be
+  nothing to send, or a summary you hadn't seen, the dialog comes back and says so. Submitting your
   pending review publishes every comment in it, so right before, Lo reads which it holds: with one
   the dialog hadn't shown, as one you wrote on github.com, nothing goes, and the dialog comes back
-  with your summary and the new count. Ones you wrote in Lo since go. A pull request's tabs share
-  one summary. If it fails, the header says so and opens the dialog again, your summary in it, with
-  why, until GitHub shows that verdict as yours, as when you give it on github.com. Away from that
-  header, or once its tab closes with GitHub's answer lost, a toast says how it went.
+  with your summary and the new count. Ones you wrote in Lo since go. A review that hasn't left
+  within 30 seconds of the press, sleep included, never goes: one that landed hours later would be a
+  surprise. A pull request's tabs share one summary. If it fails, the header says so and opens the
+  dialog again, your summary in it, with why, until GitHub shows that verdict as yours, as when you
+  give it on github.com. Away from that header, or once its tab closes or its repo's account is
+  switched with GitHub's answer lost, a toast says how it went. If the window closes while a review
+  is on its way, the next one shows it so, and says if it didn't go: in the header, or in a toast
+  where that isn't on screen.
 - **Quitting.** What you pressed goes: the window closes at once, Lo stops polling, and it waits up
   to 5 seconds for the comments, reviews and merges under way. A review that still didn't go is said
-  in its pull request's header when Lo next starts, "Couldn't approve r5", with your summary in the
-  dialog and why. A comment that didn't is there as its draft.
+  when Lo next starts, in its pull request's header, "Couldn't approve r5", with your summary in the
+  dialog and why, and in a toast where that isn't on screen. A comment that didn't is there as its
+  draft.
 - **Once merged or closed.** A merged or closed PR takes everything an open one does, as GitHub
   does, whether or not its branch is still there: comments, replies, resolves, viewed marks, a
   pending review, and a review of each kind, Approve and Request changes from anyone but its author.
@@ -1434,6 +1473,13 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   the press back until it's sent; closing the panel by a click elsewhere, or switching tabs,
   doesn't, and the panel opened again still can. A PR has one press held at a time, and a merge past
   the rules is never held.
+- **Whose commits it takes.** GitHub can take seconds to say which other PRs hold a commit, so the
+  panel and its button don't wait for that, and only the press does, held the same way. What Lo knew
+  before a push, to the PR or to a layer below that merges with it, says nothing of the new commits,
+  so a press waits again until those are read. Where GitHub doesn't say, or not within ten seconds,
+  the panel adds "May include commits from other open pull requests Lo couldn’t read". A press held
+  until then isn't sent, since you hadn't seen that. The next one is, and nothing about it blocks
+  the merge.
 - **Before it's sent.** As you press, Lo checks what it has read, and waits for no other read: you
   still act as the account, and it's signed in, what it read of the PR is whole and at the head on
   screen, nothing else is merging it, no conversion to a GitHub stack is running on its path, and Lo
@@ -1445,15 +1491,18 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   screen, so GitHub refuses any other, and it refuses rules that aren't met, for admins too. But
   GitHub merges into whatever the base branch is by then, and takes any layer that joined below, and
   says neither. So right before each merge, in the same turn, Lo reads the PR's base branch and its
-  GitHub stack. If either isn't what the panel named, or the base branch is now another open PR's,
-  it sends nothing and says so. An admin override also reads the rules in that turn, since GitHub
-  then checks none of them. All it goes by is as new as the base branch by then: what Lo can't tell
-  of it, such as whether the PR holds a commit just pushed there, counts as a rule not met. If it
-  would skip anything the panel didn't list, or no longer skips something it did, nothing goes and
-  the panel asks again with the new list. Lo never merges through GitHub's older
-  `PUT /pulls/{number}/merge`, which lets an admin past rules that aren't met, without asking, where
-  a branch protection exempts admins, nor through GraphQL's `mergePullRequest`, untried there. The
-  GitHub client refuses to send either, and `lo/no-older-merge` says so where one is written.
+  GitHub stack, and unless it goes into the default branch, whether a PR is open from that branch.
+  If either isn't what the panel named, or the base branch is now another open PR's, it sends
+  nothing and says so. A long-lived branch, such as a `develop` with its release PR open, takes
+  merges all the same, but only while GitHub still says its rules protect it. An admin override also
+  reads the rules in that turn, since GitHub then checks none of them. All it goes by is as new as
+  the base branch by then: what Lo can't tell of it, such as whether the PR holds a commit just
+  pushed there, counts as a rule not met. If it would skip anything the panel didn't list, or no
+  longer skips something it did, nothing goes and the panel asks again with the new list. Lo never
+  merges through GitHub's older `PUT /pulls/{number}/merge`, which lets an admin past rules that
+  aren't met, without asking, where a branch protection exempts admins, nor through GraphQL's
+  `mergePullRequest`, untried there. The GitHub client refuses to send either, and
+  `lo/no-older-merge` says so where one is written.
 - **Sending.** One merge write goes to a PR at a time, across tabs and accounts: a merge, a queue
   entry, auto-merge, a removal from the queue and approve and ship take turns. A merge goes on
   whatever tab is on screen. On its own tab the header says how it goes, and the panel, opened
@@ -1548,25 +1597,25 @@ finding out, the main button says "Checking…". Where it can't tell, the panel 
   PR into another branch moves it there, and it comes back after a restart.
 - **What it shows.** The page's head names the account, the repo and branch, and the queue's
   settings when your account can read them ("Squash · groups of up to 5 · next merge in about 6
-  min"). With more than one branch that has a queue, it has a switch between them, with how many
-  entries each holds. `⇥` and `⇧⇥` switch branches while it's drawn. Below it, every entry with its
-  position, title, author, state ("Checks running", "Waiting", "Will be removed"), time in the queue
-  and estimated time to merge. The entries GitHub is testing together at the front are boxed as one
-  group, "Testing together · 3 PRs", your PRs are marked, and a stack's layers are named. Past 100
-  entries, a note links to the rest on GitHub. A branch with no queue says its PRs merge on their
-  own. What can be done to an entry, as removing it, is in its menu, from a right-click or the `⋯`
-  that shows on the row under the pointer or the keyboard, each with its key; the status bar lists
-  only moving between entries and opening one.
+  min"). With more than one branch that has a queue, among those the repo's 100 newest open PRs go
+  into, it has a switch between them, with how many entries each holds. `⇥` and `⇧⇥` switch branches
+  while it's drawn. Below it, every entry with its position, title, author, state ("Checks running",
+  "Waiting", "Will be removed"), time in the queue and estimated time to merge. The entries GitHub
+  is testing together at the front are boxed as one group, "Testing together · 3 PRs", your PRs are
+  marked, and a stack's layers are named. Past 100 entries, a note links to the rest on GitHub. A
+  branch with no queue says its PRs merge on their own. What can be done to an entry, as removing
+  it, is in its menu, from a right-click or the `⋯` that shows on the row under the pointer or the
+  keyboard, each with its key; the status bar lists only moving between entries and opening one.
 - **Waiting to join.** The open PRs into the branch with auto-merge on that aren't in the queue yet,
   from the 100 most recently updated, each with what it waits for ("when approved").
 - **Removals.** "Left the queue" lists up to 20 PRs per branch that Lo saw leave while it was
   running, latest first, each with why (merged, failed checks, a conflict, a timeout, or someone
   removed it) and a link to the failing check. Where GitHub leaves part of why out, the row says so.
 - **Reading.** Lo reads the queue every 20 seconds while its tab is on screen, those waiting to join
-  every 2 minutes, and nothing while it isn't, and the status bar says how long ago. While the last
-  read failed, what's on screen stays and an item in the status bar says why, or, where GitHub gave
-  no answer, the head's chip does. When GitHub leaves part of the queue out, the tab says Lo may not
-  see every entry rather than call the queue empty.
+  and the other branches every 2 minutes, and nothing while it isn't, and the status bar says how
+  long ago. While the last read failed, what's on screen stays and an item in the status bar says
+  why, or, where GitHub gave no answer, the head's chip does. When GitHub leaves part of the queue
+  out, the tab says Lo may not see every entry rather than call the queue empty.
 - **Remove.** `x` takes the entry out. Its confirmation names the account, the branch, the PR and
   its place, and the layers above it in its GitHub stack that leave with it. For a layer above the
   bottom, Lo asks you to take out the bottom layer instead, since GitHub takes a stack out from
@@ -1771,8 +1820,10 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
 
 ### Stacks
 
-- **Busy repos.** Stacks are found among the 1,000 open PRs opened most recently. A note says so
-  when a repo has more.
+- **Busy stacks.** Lo reads up to 1,000 open PRs around the ones in its tabs. A note says some of
+  the stack may not be shown when there are more, when its lower layers hold more PRs than Lo
+  follows, when GitHub didn't say who else holds a layer's commits, or when finding stacks has taken
+  its share of the hour's rate limit.
 - **The layer below is gone.** When GitHub no longer has the commit a layer starts at, the layer is
   compared with its base branch, and its stack says why.
 - **Merged layers can't be looked up.** The stack keeps the layers it has, and says so with "Try
@@ -1793,7 +1844,7 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
   shows the PR to the account that sent it, or that account was signed out, Lo asks no more and says
   why, and the next merge as another account reads the PR first. A merge GitHub took ends whether or
   not Lo is open, and after a restart the PR's own read shows how.
-- **Too much to read.** With over 1,000 checks on a head, or over 1,000 open PRs in the repo, Lo
+- **Too much to read.** With over 1,000 checks on a head, or over 1,000 open PRs in the stack, Lo
   can't tell what it needs to merge safely. It says so and sends you to GitHub.
 - **A push after approval.** When Lo can't turn auto-merge off after one, its banner says so and
   that the push would merge with your approval. When it can't tell whether the push would, it says

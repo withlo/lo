@@ -1,25 +1,25 @@
 // Reading one merge queue's tab while it's on screen. The queue of the branch it shows is read
 // every 20 s, backing off to every 2 minutes while reads fail. The pull requests waiting to join it
-// are read every 2 minutes, backing off to every 10. The queues of the other branches it can switch
-// to are counted on a schedule of their own, each once its count is 2 minutes old, backing off the
-// same way. Nothing is read while the tab isn't on screen, or while its account is signed out or
-// gone, and what was read last is kept for when it's back. An entry a read no longer lists, when it
-// lists every entry, left the queue: why is read, once more after a short wait when GitHub's
-// timeline hasn't caught up. A queue is a branch's, and read only while shown, so none of it goes
-// through the poller's cache. What a change to the queue acts on is read afresh when the last read
-// is too old or failed, on screen or not, and so is what settles a change whose answer was lost.
-// Nothing here calls Electron.
+// are read every 2 minutes, backing off to every 10. So are the branches it can switch to, with the
+// GitHub stacks its entries are in, which are read again as soon as a new entry shows, and the queue
+// of each other branch is counted once its count is 2 minutes old, backing off the same way. Nothing
+// is read while the tab isn't on screen, or while its account is signed out or gone, and what was
+// read last is kept for when it's back. An entry a read no longer lists, when it lists every entry,
+// left the queue: why is read, once more after a short wait when GitHub's timeline hasn't caught
+// up. A queue is a branch's, and read only while shown, so none of it goes through the poller's
+// cache. What a change to the queue acts on is read afresh when the last read is too old or failed,
+// on screen or not, and so is what settles a change whose answer was lost. Nothing here calls
+// Electron.
 
 import {
   queueViewCutShort,
-  type OpenPullRequestList,
+  type QueueAround,
   type QueueRemoval,
   type QueueView,
   type QueueWaiting,
   type TrunkRuleList,
 } from '@lo/github';
 import { leftSince } from '@lo/review';
-import type { Stacks } from '@lo/stacks';
 
 import type { Cause } from '../../../ipc/cause.ts';
 import { QUEUE_EVERY, type LeftEntry, type QueueState } from '../contract.ts';
@@ -76,19 +76,15 @@ export interface QueueSource {
   view(branch: string, signal: AbortSignal): Promise<QueueView>;
   /** The open pull requests into `branch`, with their auto-merge. */
   waiting(branch: string, signal: AbortSignal): Promise<QueueWaiting>;
+  /** The GitHub stacks of `branch`'s queue's entries, and the branches that may have a queue too. */
+  around(branch: string, signal: AbortSignal): Promise<QueueAround>;
   /** Why pull request `number` last left its merge queue. */
   removal(number: number, signal: AbortSignal): Promise<QueueRemoval>;
   /**
-   * The repository's open pull requests and rulesets, as the account's poller last read them, and
-   * the stacks found among them. `coming` says the poller reads them, or is to, so they come if
-   * they're not there yet.
+   * The repository's rulesets, as the account's poller last read them. `coming` says the poller reads
+   * them, or is to, so they come if they're not there yet.
    */
-  repository(): {
-    list: OpenPullRequestList | undefined;
-    rules: TrunkRuleList | undefined;
-    stacks?: Stacks | undefined;
-    coming: boolean;
-  };
+  repository(): { rules: TrunkRuleList | undefined; coming: boolean };
   /**
    * Calls `listener` each time what {@link QueueSource.repository} gives may have changed, until the
    * returned function is called.
@@ -204,6 +200,12 @@ export class QueueWatch {
   #branch: string;
   /** The branches shown before, oldest first, which the switch keeps offering. */
   readonly #before: string[] = [];
+  /** The stacks of the queue's entries, and the branches that may have a queue, as last read. */
+  #around: QueueAround | undefined;
+  /** The read of {@link #around} under way, while one is. */
+  #aroundRun: Promise<boolean> | undefined;
+  /** The entries {@link #around} was read again for, so one it doesn't have is asked about once. */
+  readonly #asked = new Set<number>();
   /** The branches that have a queue, as they were last known. */
   #queued: Queued | undefined;
   /** The branches the tab was last told of, as {@link #switch} gives them. */
@@ -271,7 +273,6 @@ export class QueueWatch {
 
   /** What the tab shows now. */
   state(): QueueState {
-    const { stacks } = this.#options.source.repository();
     const { login } = this.#options;
     return {
       id: this.#options.id,
@@ -282,7 +283,7 @@ export class QueueWatch {
         this.#waiting,
         this.#waitingFailed,
         login,
-        stacksOf(stacks),
+        stacksOf(this.#around),
         this.#left.get(this.#branch),
       ),
       readAt: this.#readAt ?? null,
@@ -483,8 +484,8 @@ export class QueueWatch {
    * longer has them, as when the account is removed, so the switch on screen stays.
    */
   #switch(): Pick<QueueState, 'branches' | 'branchesKnown'> {
-    const { list, rules, coming } = this.#options.source.repository();
-    this.#queued = queuedIn(list, rules) ?? this.#queued;
+    const { rules, coming } = this.#options.source.repository();
+    this.#queued = queuedIn(this.#around, rules) ?? this.#queued;
     return {
       branches: switchBranches(this.#branch, this.#before, this.#queued).map((name) => ({
         name,
@@ -597,8 +598,45 @@ export class QueueWatch {
       wait = this.#queue.failed(now);
     }
     this.#publish();
-    if ('view' in read) this.#options.heard?.({ kind: 'queue', view: read.view, from });
+    if ('view' in read) {
+      this.#options.heard?.({ kind: 'queue', view: read.view, from });
+      const numbers = (read.view.queue?.entries ?? []).flatMap(
+        ({ pullRequest }) => pullRequest?.number ?? [],
+      );
+      const { stacks } = this.#around ?? {};
+      const isNew = (number: number) => !stacks?.has(number) && !this.#asked.has(number);
+      // The first read of them goes with the other branches'.
+      if (stacks && numbers.some(isNew)) {
+        for (const number of numbers) this.#asked.add(number);
+        void this.#readAround();
+      }
+    }
     this.#again(this.#queue, wait, () => this.#readQueue());
+  }
+
+  /**
+   * Reads the stacks of the queue's entries and the branches that may have a queue, or waits for the
+   * read of them under way, and says whether GitHub answered: until it does, the entries show no
+   * stack and the switch the branches it has.
+   */
+  #readAround(): Promise<boolean> {
+    this.#aroundRun ??= this.#runAroundRead();
+    return this.#aroundRun;
+  }
+
+  async #runAroundRead(): Promise<boolean> {
+    const branch = this.#branch;
+    try {
+      const around = await this.#options.source.around(branch, this.#abort.signal);
+      // What it says of the branches holds, whichever the tab shows now.
+      this.#around = branch === this.#branch ? around : { ...around, stacks: new Map() };
+      return true;
+    } catch {
+      return false;
+    } finally {
+      this.#aroundRun = undefined;
+      this.#publish();
+    }
   }
 
   /**
@@ -718,20 +756,20 @@ export class QueueWatch {
   }
 
   /**
-   * Counts the entries of the queues of the other branches the switch offers, those whose count is
-   * 2 minutes old or was never read, one at a time, stopping as the tab goes off screen.
+   * Reads which branches the switch offers, and counts the entries of the others' queues, those whose
+   * count is 2 minutes old or was never read, one at a time, stopping as the tab goes off screen.
    */
   async #countOthers(): Promise<void> {
     const { source } = this.#options;
+    this.#others.inFlight = this.#generation;
+    let failed = !(await this.#readAround());
     const now = this.#now();
     const due = this.#switch().branches.flatMap(({ name }) => {
       const known = this.#counts.get(name);
       const old = known === undefined || now - known.at >= WAITING_EVERY;
       return name !== this.#branch && old ? [name] : [];
     });
-    this.#others.inFlight = this.#generation;
     let counted = false;
-    let failed = false;
     for (const other of due) {
       if (!this.#reading()) break;
       try {

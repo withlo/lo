@@ -1,7 +1,7 @@
 /**
- * A repository's stacks from what `@lo/github` reads: its open pull requests and the merged ones
- * they link through, the protection rules on their branches, and its rulesets. Looking up the
- * merged pull requests follows the stacks down, so it reads here.
+ * A repository's stacks from what `@lo/github` reads: the open pull requests around those Lo shows
+ * (`./neighbours.ts`) and the merged ones they link through, the protection rules on their branches,
+ * and its rulesets. Looking up the merged pull requests follows the stacks down, so it reads here.
  */
 
 import {
@@ -9,9 +9,6 @@ import {
   knownLookup,
   MAX_BRANCH_LOOKUPS,
   noLookups,
-  openPullRequestsPaged,
-  PAGE_SIZE,
-  RECENTLY_UPDATED_MERGED,
   branchTip,
   type GithubClient,
   type KnownLookups,
@@ -155,12 +152,12 @@ export function gapsIn(list: OpenPullRequestList, rules: TrunkRuleList): Gap[] {
 
 /**
  * Adds to `list` the merged pull requests its stacks link through that it doesn't have yet: those
- * from each branch `branchesToLookUp` names, until every branch it names was looked up, or
- * `MAX_BRANCH_LOOKUPS` were. What `known`, the list read before, found for a branch at the same tip
- * is carried over, as of `now`, in milliseconds since the Unix epoch. The branches that most open
- * pull requests target are looked up first, and the repository's trunks, from `rules` among
- * others, never are. When the lookups stop short, past the most or after an error that doesn't stop
- * the read, the list says so (`mergedTruncated`).
+ * from each branch `branchesToLookUp` names, until every branch it names was looked up, or `room`
+ * more were. What `known`, the list read before, found for a branch at the same tip is carried over,
+ * as of `now`, in milliseconds since the Unix epoch. The branches that most open pull requests target
+ * are looked up first, and the repository's trunks, from `rules` among others, never are. When the
+ * lookups stop short, past the most or after an error that doesn't stop the read, the list says so
+ * (`mergedTruncated`). Gives how many were looked up.
  */
 export async function lookUpMerged(
   client: GithubClient,
@@ -169,17 +166,18 @@ export async function lookUpMerged(
   known: OpenPullRequestList | undefined,
   rules: TrunkRuleList,
   now: number,
-): Promise<void> {
+  room = MAX_BRANCH_LOOKUPS,
+): Promise<number> {
   const carried: KnownLookups = known
     ? { lookups: known.lookups, merged: known.merged, now }
     : noLookups(now);
-  const lookedUp = new Set<string>();
+  const lookedUp = new Set(list.lookups.map(({ branch }) => branch));
   let queried = 0;
   for (;;) {
     const prs = stackPullRequests(list);
     const trunks = trunksAmong(trunksOf(list, rules), prs);
     const branches = branchesToLookUp(prs, trunks).filter((branch) => !lookedUp.has(branch));
-    if (branches.length === 0) return;
+    if (branches.length === 0) return queried;
     // The branches most open pull requests target first: the likeliest to link layers.
     const targeted = new Map<string, number>();
     for (const pr of list.pullRequests) {
@@ -192,35 +190,20 @@ export async function lookUpMerged(
     const wanted = ranked.filter(
       ({ branch, tip }) => knownLookup(carried, branch, tip) === undefined,
     ).length;
-    const room = MAX_BRANCH_LOOKUPS - queried;
+    const left = room - queried;
     const looked = await lookUpBranches(
       client,
       repo,
       ranked,
       carried,
-      room,
+      left,
       list.merged,
       list.lookups,
     );
-    if (looked === undefined || wanted > room) {
+    if (looked === undefined || wanted > left) {
       list.mergedTruncated = true;
-      return;
+      return room;
     }
     queried += looked;
   }
-}
-
-/**
- * A repository's open pull requests, newest first, with the merged pull requests finding stacks
- * needs, its rulesets being `rules`, read at `now`, in milliseconds since the Unix epoch.
- */
-export async function readOpenPullRequests(
-  client: GithubClient,
-  repo: RepoRef,
-  rules: TrunkRuleList,
-  now: number,
-): Promise<OpenPullRequestList> {
-  const list = await openPullRequestsPaged(client, repo, PAGE_SIZE, RECENTLY_UPDATED_MERGED);
-  await lookUpMerged(client, repo, list, undefined, rules, now);
-  return list;
 }

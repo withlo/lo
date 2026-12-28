@@ -23,7 +23,7 @@ import {
 } from '@lo/testing';
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 
-import { lookUpMerged } from '../src/github.ts';
+import { readNeighbours } from '../src/neighbours.ts';
 
 /** The wall clock when each test starts, in seconds: after every recorded rate-limit window. */
 const START = 1_794_100_000;
@@ -83,7 +83,7 @@ async function polling(name: string, interactions: readonly Interaction[], delay
     login: LOGIN,
     cache: new MemoryPollCache(),
     config: { jitter: 0 },
-    lookUpMerged,
+    readNeighbours,
   });
   onTestFinished(() => {
     poller.stop();
@@ -181,6 +181,9 @@ function merged(base: string, head: string, number: number): Json {
   };
 }
 
+/** The operation that looks up the merged pull requests from some branches. */
+const LOOKUP = 'MergedPullRequests';
+
 test('lookups go one after another, and a write waits for none', async () => {
   // PR #1 targets `b`, which merged into `a`, which merged into `main`: two lookups.
   const r = recorded();
@@ -203,9 +206,12 @@ test('lookups go one after another, and a write waits for none', async () => {
   const t = await polling('lookups_yield', interactions, 1000);
   void t.poller.setOpen(PULL);
   await t.run();
-  // The repository's poll takes 0–2 s, its rulesets 2–3 s, and the lookups 3–5 s. A comment sent
-  // meanwhile waits for neither.
-  await t.runUntil(3.5);
+  // A comment sent while the first lookup is under way, a second long, waits for neither.
+  const before: [number, string][] = [];
+  for (let secs = 0.5; secs < 12 && !before.some(([, what]) => what === LOOKUP); secs += 0.5) {
+    await t.runUntil(secs);
+    before.push(...t.requests());
+  }
   const write = t.poller.writeChanging(
     [PULL],
     (client) =>
@@ -218,13 +224,12 @@ test('lookups go one after another, and a write waits for none', async () => {
     { changes: [] },
   );
   await t.run();
-  await t.runUntil(12);
+  await t.runUntil(20);
   await t.finish(write);
-  const requests = t
-    .requests()
+  const requests = [...before, ...t.requests()]
     .map(([, what]) => what)
-    .filter((what) => what === 'MergedPullRequests' || what.startsWith('POST'));
-  expect(requests).toEqual(['MergedPullRequests', 'POST /issues/1/comments', 'MergedPullRequests']);
+    .filter((what) => what === LOOKUP || what.startsWith('POST'));
+  expect(requests).toEqual([LOOKUP, 'POST /issues/1/comments', LOOKUP]);
   const list = t.poller.openPullRequests(PULL.repo);
   expect(list?.value.merged.map((pr) => pr.number)).toEqual([902, 901]);
 });
