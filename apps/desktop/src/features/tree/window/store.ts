@@ -1,8 +1,9 @@
 // Each tab's tree in the window: what main last sent, the folders it sent since, what the reader
-// chose, the row the keyboard is on and the file on screen. Each is kept with its tab and goes when
-// the tab closes.
+// chose, the row the keyboard is on and the file on screen, which is kept across restarts too. Each
+// is kept with its tab and goes when the tab closes.
 
 import type { FileTreeRow } from '@lo/ui';
+import { z } from 'zod';
 
 import { tabState } from '../../tab/window/shared.ts';
 import {
@@ -73,8 +74,16 @@ export const choices = tabState<Choices>(() => NO_CHOICES);
 /** The row the keyboard is on, by key. */
 export const focus = tabState<string | undefined>(() => undefined);
 
-/** The file on screen, by key, as the middle view says. */
-export const onScreen = tabState<string | undefined>(() => undefined);
+/**
+ * The file on screen, by key, as the middle view last said: the tab may come back after a restart on
+ * a view that shows none, as the timeline.
+ */
+export const onScreen = tabState<string | undefined, string>(() => undefined, {
+  part: 'file',
+  schema: z.string(),
+  write: (key) => key,
+  read: (key) => key,
+});
 
 /** A row to scroll into view, each time the count goes up. */
 export const reveal = tabState<{ key: string; count: number } | undefined>(() => undefined);
