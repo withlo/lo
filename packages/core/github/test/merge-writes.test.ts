@@ -40,11 +40,13 @@ import {
   withLayersBelow,
   type AsyncMerge,
   type AutoMergeRequest,
+  type Bypass,
   type MergeRefusal,
   type MergeRequest,
   type Submitted,
   type Via,
 } from '../src/merge-writes.ts';
+import type { MergeFacts } from '../src/merge.ts';
 import { pullMerged } from '../src/pulls.ts';
 import { PullRef } from '../src/refs.ts';
 import { Token } from '../src/token.ts';
@@ -766,6 +768,13 @@ function takenMerge(pr: number): Interaction {
   );
 }
 
+/** The `merge-async` GitHub takes for a squash of `pr` at `sha`, past its base branch's rules. */
+function takenBypass(pr: number, sha: string): Interaction {
+  const { request, response } = takenMerge(pr);
+  const body = `{"sha":"${sha}","merge_method":"squash","merge_action":"direct_merge","bypass_rules":true}`;
+  return { request: { ...request, body }, response };
+}
+
 test('a stack that changed or cant be read isnt merged', async () => {
   const request = withLayers(direct(head(47), 'SQUASH'), [
     { pr: 45, head: head(45) },
@@ -815,17 +824,16 @@ test('a merge that would take layers below with it must name them', async () => 
     ]),
   ];
   const top = new PullRef('rozed-dev', 'e2e', 47);
-  // GitHub would merge #45 and #46 with #47: a merge, a queue's or an admin's, that doesn't name
-  // them is refused before it's sent, so no confirmation can leave them out.
-  const unnamed: [MergeRequest, 'merge' | 'queue' | 'adminOverride'][] = [
+  // GitHub would merge #45 and #46 with #47: a merge, or a queue's, that doesn't name them is
+  // refused before it's sent, so no confirmation can leave them out.
+  const unnamed: [MergeRequest, 'merge' | 'queue'][] = [
     [direct(head(47), 'SQUASH'), 'merge'],
     [requested(queueMerge(head(47), into(BASE))), 'queue'],
-    [requested(adminOverride(head(47), into(BASE), 'SQUASH')), 'adminOverride'],
   ];
   for (const [request, via] of unnamed) {
     const { client, fetch } = replaying([stackLookup(47, three), pullRead(47, 'e9b/46')]);
     let went = false;
-    const stopped = await attempt(mergeAsync(client, top, request, () => (went = true)));
+    const stopped = await attempt(mergeAsync(client, top, request, { going: () => (went = true) }));
     expect(refusal(stopped)).toEqual({ refusal: 'unnamedLayers', below: [45, 46], via });
     expect(went).toBe(false);
     // Nothing was sent after what's read first.
@@ -859,7 +867,7 @@ test('a merge that would take layers below with it must name them', async () => 
   // It's said to go once what's read first is in, right before it does.
   let before: string[] = [];
   const going = () => (before = requests(fetch));
-  const sent = await attempt(mergeAsync(client, top, named, going));
+  const sent = await attempt(mergeAsync(client, top, named, { going }));
   expect(submittedOf(sent).kind).toBe('accepted');
   expect(before).toEqual(checkedFirst(47));
   expect(requests(fetch)).toEqual([...checkedFirst(47), 'PUT /pulls/47/merge-async']);
@@ -869,6 +877,93 @@ test('a merge that would take layers below with it must name them', async () => 
   const request = direct(head(45), 'SQUASH');
   const bottomSent = await attempt(mergeAsync(sentBottom.client, bottom, request));
   expect(submittedOf(bottomSent).kind).toBe('accepted');
+});
+
+/** What a merge past the rules was confirmed for, which its rules now are, or aren't. */
+function bypassing(names: boolean): Bypass {
+  return { login: 'rozed-bot', known: undefined, names: () => names };
+}
+
+test('a merge past the rules reads them with the rest, and goes only while it bypasses what was confirmed', async () => {
+  const pull = new PullRef('rozed-dev', 'e2e', 25);
+  // What decides #25's merge, which waits on an approval, and its base branch's rules.
+  const [snapshot, rules] = cassette('merge_e4_gated').interactions.map(
+    ({ interaction }) => interaction,
+  );
+  if (!snapshot || !rules) throw new Error('the cassette lost its first two answers');
+  const data = asRecord(asRecord(asRecord(snapshot.response.body)['data'])['repository']);
+  const sha = asRecord(data['pullRequest'])['headRefOid'];
+  if (typeof sha !== 'string') throw new Error('the cassette lost its head');
+  const request = requested(adminOverride(sha, into(GATED), 'SQUASH'));
+  const takes = takenBypass(25, sha);
+  const reads = [noStack(25), pullRead(25, GATED), snapshot, rules];
+  const RULES = 'GET /rules/branches/e4/gated?per_page=100';
+  const asked = [...checkedFirst(25), RULES, 'MergeSnapshot'];
+
+  const sent = replaying([...reads, takes]);
+  let named: MergeFacts | undefined;
+  let before: string[] = [];
+  const answer = await attempt(
+    mergeAsync(sent.client, pull, request, {
+      going: () => (before = requests(sent.fetch)),
+      bypass: {
+        login: 'rozed-bot',
+        known: undefined,
+        names: (now) => {
+          named = now;
+          return true;
+        },
+      },
+    }),
+  );
+  expect(submittedOf(answer).kind).toBe('accepted');
+  // What it would bypass is as GitHub has it right before it goes: a review, and the rules asking for it.
+  expect(named?.pullRequest.reviewDecision).toBe('REVIEW_REQUIRED');
+  expect(named?.rules.branch).toBe(GATED);
+  expect(before.toSorted()).toEqual(asked.toSorted());
+  expect(requests(sent.fetch).at(-1)).toBe('PUT /pulls/25/merge-async');
+
+  // It would bypass something else now, someone pushed, or GitHub left part of it out: nothing goes.
+  const cut = structuredClone(snapshot);
+  cut.response.body = {
+    ...asRecord(cut.response.body),
+    errors: [{ path: ['repository', 'pullRequest', 'reviews'], message: 'left out' }],
+  };
+  const pushed = requested(adminOverride(head(25), into(GATED), 'SQUASH'));
+  const stops = [
+    { read: reads, asks: request, with: bypassing(false), refusal: 'bypassChanged' },
+    { read: reads, asks: pushed, with: bypassing(true), refusal: 'headMoved' },
+    {
+      read: [noStack(25), pullRead(25, GATED), cut, rules],
+      asks: request,
+      with: bypassing(true),
+      refusal: 'unchecked',
+    },
+    { read: [], asks: request, with: undefined, refusal: 'bypassChanged' },
+  ];
+  for (const { read, asks, with: checked, refusal: why } of stops) {
+    const { client, fetch } = replaying([...read, takes]);
+    const stopped = await attempt(mergeAsync(client, pull, asks, { bypass: checked }));
+    expect(refusal(stopped).refusal).toBe(why);
+    expect(requests(fetch).toSorted()).toEqual(read.length === 0 ? [] : asked.toSorted());
+  }
+  // Nor does one over a layer it doesn't name, which it can't.
+  const over = stack(48, true, [
+    [24, false],
+    [25, false],
+  ]);
+  defined(over.pull_requests[1], 'top layer').head.sha = sha;
+  const above = replaying([stackLookup(25, [over]), ...reads.slice(1), takes]);
+  expect(
+    refusal(await attempt(mergeAsync(above.client, pull, request, { bypass: bypassing(true) }))),
+  ).toEqual({ refusal: 'unnamedLayers', below: [24], via: 'adminOverride' });
+  expect(requests(above.fetch).toSorted()).toEqual(asked.toSorted());
+  // One that keeps to the rules leaves them to GitHub, and reads none.
+  const { client, fetch } = replaying([noStack(47), pullRead(47), takenMerge(47)]);
+  await attempt(
+    mergeAsync(client, new PullRef('rozed-dev', 'e2e', 47), direct(head(47), 'SQUASH')),
+  );
+  expect(requests(fetch)).toEqual([...checkedFirst(47), 'PUT /pulls/47/merge-async']);
 });
 
 test('an enqueue or auto merge that would take layers below is refused', async () => {

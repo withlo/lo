@@ -44,6 +44,7 @@ import {
   type Dequeued,
   type GithubStack,
   type Jumped,
+  type MergeChecks,
   type MergeRefusal,
   type MergeRequest,
   type QueueEntry,
@@ -75,11 +76,9 @@ export interface MergeWriter {
 }
 
 /** What a merge write that may outlast Lo takes. */
-export interface MergeSendOptions {
+export interface MergeSendOptions extends MergeChecks {
   /** Given up on through it before the write itself goes, the write is never sent. */
   readonly signal?: AbortSignal | undefined;
-  /** Called right before the write itself goes to GitHub, once the reads that check it are done. */
-  readonly going?: (() => void) | undefined;
 }
 
 /** What the write calls right before it goes: it doesn't, once it's given up on. */
@@ -123,8 +122,8 @@ export function mergeAsyncOn(
   request: MergeRequest,
   options: MergeSendOptions = {},
 ): Promise<Submitted | MergeRefusal> {
-  const going = goes(options);
-  return writer.writeChanging([pull], (client) => mergeAsync(client, pull, request, going), {
+  const checks = { going: goes(options), bypass: options.bypass };
+  return writer.writeChanging([pull], (client) => mergeAsync(client, pull, request, checks), {
     whilePaused: paused,
     signal: options.signal,
   });

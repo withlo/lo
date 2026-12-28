@@ -6,6 +6,7 @@ import { expect, test } from 'vitest';
 import type {
   JobView,
   MergeState,
+  MoveStatus,
   Placement,
   Progress,
   QueuePlace,
@@ -21,7 +22,9 @@ import {
   doneLine,
   headerLine,
   layerLine,
+  leftLayers,
   methodNote,
+  moveLabel,
   ordinal,
   outcomeDetail,
   outcomeTitle,
@@ -754,11 +757,43 @@ test('a chain’s merge a layer at a time lists each move, and says how its run 
   ]);
 
   expect(doneLine(ran('moving', null))).toBeUndefined();
-  expect(doneLine(ran('done', '#139 moved onto main.'))).toBe('Merged #138');
-  expect(outcomeTitle(ran('done', '#139 moved onto main.'))).toBeUndefined();
+  expect(doneLine(ran('done', null))).toBe('Merged #138');
+  expect(outcomeTitle(ran('done', null))).toBeUndefined();
+  // Moved once the reader asked, after it had stopped without them.
+  expect(doneLine(ran('done', 'Moved #139 onto main'))).toBe('Moved #139 onto main');
   const stopped = ran('stopped', 'GitHub didn’t respond.');
   expect(outcomeTitle(stopped)).toBe('Couldn’t move the layers above #138');
   expect(outcomeDetail(stopped)).toBe('GitHub didn’t respond.');
+});
+
+/** #138's merge, at `now`, whose run stopped with the moves of #139 and up at `statuses`. */
+function left(statuses: MoveStatus[], now: JobView['state'] = { kind: 'merged' }): JobView {
+  const moves = statuses.map((status, at) => ({
+    move: { pr: 139 + at, from: 'chain-1', to: 'main' },
+    before: false,
+    status,
+    detail: null,
+  }));
+  const text = '#138 merged.';
+  return job(now, {
+    together: { kind: 'chain', phase: 'stopped', moves, needsRebase: [], text },
+  });
+}
+
+test('a chain’s merge that left layers where they were names them, with what moves them', () => {
+  const one = left(['unchanged', 'skipped']);
+  expect(outcomeTitle(one)).toBe('#140 wasn’t moved onto main');
+  expect(outcomeDetail(one)).toBe('#138 merged.');
+  expect(moveLabel(one)).toBe('Move #140');
+  const two = left(['skipped', 'skipped']);
+  expect(outcomeTitle(two)).toBe('#139 and #140 weren’t moved onto main');
+  expect(moveLabel(two)).toBe('Move 2 layers');
+  // GitHub refused the first, so the second was never sent.
+  const refused = left(['failed', 'skipped']);
+  expect(outcomeTitle(refused)).toBe('Couldn’t move the layers above #138');
+  expect(moveLabel(refused)).toBe('Move 2 layers');
+  // Still in the queue, or refused, there's nothing to move them for.
+  expect(leftLayers(left(['skipped'], { kind: 'enqueued' }))).toEqual([]);
 });
 
 test('the merge panel’s `⏎` doesn’t merge a chain stacks could make a GitHub stack first', () => {

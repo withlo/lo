@@ -1281,21 +1281,25 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   merge takes with it only the layers the confirmation named, and auto-merge and a merge past the
   rules go only for a PR alone or a GitHub stack's bottom layer.
 - **As it's sent.** What changed on GitHub since, the merge itself finds. It carries the head on
-  screen, so GitHub refuses any other, and it refuses rules that aren't met. But GitHub merges into
-  whatever the base branch is by then, and takes any layer that joined below, and says neither. So
-  right before each merge, in the same turn, Lo reads the PR's base branch and its GitHub stack. If
-  either isn't what the confirmation named, or the base branch is now another open PR's, it sends
-  nothing and says so.
+  screen, so GitHub refuses any other, and it refuses rules that aren't met, for admins too. But
+  GitHub merges into whatever the base branch is by then, and takes any layer that joined below, and
+  says neither. So right before each merge, in the same turn, Lo reads the PR's base branch and its
+  GitHub stack. If either isn't what the confirmation named, or the base branch is now another open
+  PR's, it sends nothing and says so. An admin override also reads the rules in that turn, since
+  GitHub then checks none of them. If it would skip anything the confirmation didn't list, or no
+  longer skips something it did, nothing goes and Lo asks again with the new list.
 - **Sending.** One merge write goes to a PR at a time, across tabs and accounts: a merge, a queue
   entry, auto-merge, a removal from the queue and approve and ship take turns. A merge goes on if
   you close its dialog or tab, and a toast says when it's done ("Merged #4821 into main"). A refusal
   shows in the dialog while it's open, and otherwise in a banner on the tab with "Merge panel" `m`.
 - **Quitting.** A merge you confirmed right before you quit gets the wait a comment does (section
-  8), and so do a queue entry and auto-merge turned on or off. What Lo doesn't know by then it says
-  when it next starts, in a toast, or on the PR's tab if that's on screen: "Merged #4821", "Couldn't
-  merge #4821" with why, such as "It wasn't sent before Lo quit.", or "Merge not confirmed". It
-  looks at GitHub first, by the ID GitHub gave the merge, or by reading the PR, and never sends the
-  merge again. A chain's layers above don't move once Lo has quit.
+  8), and so do a queue entry and auto-merge turned on or off. What Lo doesn't know by then, or no
+  window was open to say, it says when it next starts, in a toast, or on the PR's tab if that's on
+  screen: "Merged #4821", "Merged #4820 only" for a stack that landed in part, "Couldn't merge
+  #4821" with why, or "Merge not confirmed". It looks at GitHub first, by the ID GitHub gave the
+  merge, or by reading the PR, and never sends the merge again. It says "It wasn't sent before Lo
+  quit." only of a merge it held back itself. A chain's layers above don't move once Lo has quit:
+  those GitHub didn't move itself are named, "#4822 wasn't moved onto main", with "Move #4822".
 - **Branches.** Lo never deletes branches. The repo's own auto-delete setting applies.
 - **Out-of-date branches.** Lo shows that a branch is out of date but doesn't offer GitHub's "Update
   branch," because that adds a commit to the PR. The author or agent updates it.

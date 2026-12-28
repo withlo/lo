@@ -43,6 +43,10 @@ function run(
     lookTakes?: number;
     /** How long each read takes to answer, in real milliseconds: none. */
     lookWait?: number;
+    /** The base branch each layer has on GitHub, by its number, for one read: it can't be read. */
+    bases?: Record<number, string>;
+    /** How the run stood when Lo last quit, for one taken up again. */
+    was?: ChainOptions['was'];
     /** Called as each read is made, with how many there have been. */
     onLook?: (read: number) => void;
     /** The method it merges with: a squash. */
@@ -83,6 +87,11 @@ function run(
       reading -= 1;
       return looked;
     },
+    based: (pr) => {
+      const base = options.bases?.[pr];
+      return base === undefined ? Promise.reject(new Error('offline')) : Promise.resolve(base);
+    },
+    was: options.was,
     changed: () => views.push(chain.view()),
     ended: () => {
       ended += 1;
@@ -312,6 +321,76 @@ describe('a chain’s merge a layer at a time', () => {
     expect((await chain.over()).phase).toBe('done');
     expect(chain.mostReading()).toBe(1);
     expect(chain.sent).toEqual([6, 7]);
+  });
+
+  it('moves the layers it left once asked, once, and says where they went', async () => {
+    let refuses = true;
+    const chain = run(CHAIN, {
+      answer: (pr) =>
+        pr === 7 && refuses ? Promise.resolve({ refusal: 'baseChanged', now: 'feature' }) : moved(),
+    });
+    // Not before it has stopped without them.
+    expect(chain.chain.move()).toBe(false);
+    chain.chain.merged();
+    expect(await chain.over()).toMatchObject({ phase: 'stopped', text: null });
+    refuses = false;
+    expect(chain.chain.move()).toBe(true);
+    expect(chain.chain.sending).toBe(true);
+    expect(chain.chain.move()).toBe(false);
+    expect(await chain.over()).toMatchObject({
+      phase: 'done',
+      moves: [{ status: 'done' }, { status: 'done' }],
+      text: 'Moved #7 onto main',
+    });
+    // #6, which had moved, isn't sent again.
+    expect(chain.sent).toEqual([6, 7, 7]);
+    expect(chain.ended()).toBe(2);
+    expect(chain.chain.move()).toBe(false);
+
+    // A merge that didn't go leaves nothing to move.
+    const failed = run();
+    failed.chain.failed();
+    expect(failed.chain.move()).toBe(false);
+    expect(failed.sent).toEqual([]);
+  });
+
+  it('taken up by a Lo started again, only looks which layers are on the root once it merged', async () => {
+    const was: ChainOptions['was'] = {
+      kind: 'chain',
+      phase: 'moving',
+      moves: [
+        { move: CHAIN.after[0]!, before: false, status: 'now', detail: null },
+        { move: CHAIN.after[1]!, before: false, status: 'todo', detail: null },
+      ],
+      needsRebase: [6, 7],
+      text: null,
+    };
+    const left = run(CHAIN, { was, bases: { 6: 'main', 7: 't5' } });
+    left.chain.merged();
+    // Nothing is known of it until then.
+    expect(left.chain.looking).toBe(true);
+    expect(left.chain.sending).toBe(false);
+    expect(await left.over()).toMatchObject({
+      phase: 'stopped',
+      moves: [{ status: 'unchanged' }, { status: 'skipped' }],
+      text: '#5 merged.',
+    });
+    expect(left.sent).toEqual([]);
+    expect(left.chain.move()).toBe(true);
+    expect(await left.over()).toMatchObject({ phase: 'done', text: 'Moved #7 onto main' });
+    expect(left.sent).toEqual([7]);
+
+    const all = run(CHAIN, { was, bases: { 6: 'main', 7: 'main' } });
+    all.chain.merged();
+    expect(await all.over()).toMatchObject({ phase: 'done', text: null });
+    // One that can't be read may not have moved.
+    const unread = run(CHAIN, { was, bases: { 6: 'main' } });
+    unread.chain.merged();
+    expect(await unread.over()).toMatchObject({
+      phase: 'stopped',
+      moves: [{ status: 'unchanged' }, { status: 'skipped' }],
+    });
+    expect([...all.sent, ...unread.sent]).toEqual([]);
   });
 
   it('sends nothing more once Lo stops it', async () => {

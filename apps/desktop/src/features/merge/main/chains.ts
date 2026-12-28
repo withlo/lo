@@ -4,7 +4,9 @@
 // request until it merges, for 6 hours at most, or leaves the queue; after a lost answer, for 15
 // minutes from the last one. Each move reads the base branch first and refuses one someone else
 // moved since, and the first that doesn't go stops the rest: nothing is put back, and a merge isn't
-// undone. A run lasts only while Lo is open. Nothing here calls Electron or GitHub.
+// undone. The reader can have the rest moved again. A run lasts only while Lo is open: taken up by a
+// Lo started again, it moves nothing by itself, and says which layers GitHub hasn't on the root since.
+// Nothing here calls Electron or GitHub.
 
 import {
   describeMergeRefusal,
@@ -42,6 +44,13 @@ export interface ChainOptions {
   ) => Promise<StepDone | MergeRefusal>;
   /** Reads where the bottom layer stands now. */
   readonly look: (signal: AbortSignal) => Promise<Looked>;
+  /** Reads the base branch pull request `pr` has now. */
+  readonly based: (pr: number, signal: AbortSignal) => Promise<string>;
+  /**
+   * How the run stood when Lo last quit, for one a Lo started again takes up: it only looks, until
+   * the reader has the layers moved ({@link ChainRun.move}).
+   */
+  readonly was?: Extract<Progress, { kind: 'chain' }> | undefined;
   /** Says the run changed, for the window. */
   readonly changed: () => void;
   /** Called once, as the run ends, done or stopped. */
@@ -73,15 +82,39 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Why a chain's merge stopped, where whether its bottom layer moved onto the root isn't known. */
+const FIRST_UNKNOWN = 'Its base branch move isn’t confirmed.';
+
+/** What's said once the layers `prs` moved, asked for again: "Moved #46 onto main". */
+function movedLine(prs: readonly number[], onto: string): string {
+  return `Moved ${prs.length === 1 ? `#${prs[0]}` : `${prs.length} layers`} onto ${onto}`;
+}
+
+/** Whether `move`'s layer is where the plan wants it. */
+function placed(move: Move): boolean {
+  return move.status === 'done' || move.status === 'unchanged';
+}
+
+/** How the move before the merge stands in a run that stood as `was` when Lo quit, if it did. */
+function beforeAgain(was: ChainOptions['was']): MoveStatus {
+  const status = was?.moves.find((move) => move.before)?.status ?? 'todo';
+  // Lo quit before it heard.
+  return status === 'now' ? 'unknown' : status;
+}
+
 /** One chain's merge, a layer at a time. */
 export class ChainRun {
   readonly #options: ChainOptions;
   readonly #moves: Move[];
-  readonly #stopping = new AbortController();
+  #stopping = new AbortController();
   readonly #monotonic: () => number;
   #phase: Phase;
   #text: string | null = null;
   #over = false;
+  /** It moves nothing by itself, but looks which layers have moved: Lo quit since it was confirmed. */
+  #looks: boolean;
+  /** The layers it moves again, as the reader asked once it had stopped without them. */
+  #again: readonly number[] = [];
   /**
    * Whether the layers on it began to move, which happens once: whichever hears first that it
    * merged, GitHub's answer or a read of the pull request, starts it, and nothing after can.
@@ -94,17 +127,29 @@ export class ChainRun {
   constructor(options: ChainOptions) {
     this.#options = options;
     this.#monotonic = options.monotonic ?? (() => performance.now());
+    const { was } = options;
     const { before, after } = options.together;
     this.#moves = [
-      ...(before ? [{ move: before, before: true, status: 'todo' as const, detail: null }] : []),
+      ...(before ? [{ move: before, before: true, status: beforeAgain(was), detail: null }] : []),
       ...after.map((move) => ({ move, before: false, status: 'todo' as const, detail: null })),
     ];
-    this.#phase = before ? 'before' : 'merging';
+    this.#looks = was !== undefined;
+    this.#phase = before && !was ? 'before' : 'merging';
   }
 
   /** Whether it's over, done or stopped. */
   get over(): boolean {
     return this.#over;
+  }
+
+  /** Whether it sends, or is about to, rather than wait for the merge or look what has moved. */
+  get sending(): boolean {
+    return !this.#over && !this.#looks && this.#phase !== 'waiting';
+  }
+
+  /** Whether it's still looking which layers have moved since Lo quit: nothing is known of it yet. */
+  get looking(): boolean {
+    return this.#looks && this.#moving && !this.#over;
   }
 
   /** How it goes, for the window. */
@@ -134,11 +179,7 @@ export class ChainRun {
     if (this.#over) return false;
     if (!went) {
       this.#skipRest();
-      this.#stop(
-        first.status === 'unknown'
-          ? 'Its base branch move isn’t confirmed.'
-          : 'Its base branch didn’t move.',
-      );
+      this.#stop(first.status === 'unknown' ? FIRST_UNKNOWN : 'Its base branch didn’t move.');
       return false;
     }
     this.#phase = 'merging';
@@ -153,7 +194,34 @@ export class ChainRun {
   merged(): void {
     if (this.#over || this.#moving) return;
     this.#moving = true;
+    void (this.#looks ? this.#lookAfter() : this.#moveAfter());
+  }
+
+  /**
+   * Moves the layers on the merged one that aren't on the root, as the reader asks once it stopped
+   * without them. Answers whether it does.
+   */
+  move(): boolean {
+    if (!this.#moving || this.#phase !== 'stopped') return false;
+    const left = this.#moves.filter((move) => !move.before && !placed(move));
+    for (const move of left) {
+      move.status = 'todo';
+      move.detail = null;
+    }
+    this.#again = left.map((move) => move.move.pr);
+    this.#stopping = new AbortController();
+    this.#over = false;
+    this.#looks = false;
     void this.#moveAfter();
+    return true;
+  }
+
+  /** Reads whether the bottom layer moved onto the root, where Lo quit before it heard. */
+  async lookFirst(): Promise<void> {
+    const first = this.#moves.find((move) => move.before);
+    if (first?.status !== 'unknown') return;
+    const base = await this.#based(this.#options.number);
+    if (base !== undefined) first.status = base === first.move.to ? 'done' : 'failed';
   }
 
   /** It joined the merge queue: the layers on it move once it merges. */
@@ -176,11 +244,10 @@ export class ChainRun {
     if (this.#over || this.#moving) return;
     this.#skipRest();
     // The steps show nothing moved; one moved before it stays where it went.
-    const kept = this.#moves.some((move) => move.before && move.status === 'done');
-    const onto = this.#options.together.before?.to;
-    this.#stop(
-      kept && onto !== undefined ? `#${this.#options.number}’s base branch is now ${onto}.` : null,
-    );
+    const first = this.#moves.find((move) => move.before);
+    if (first?.status === 'unknown') this.#stop(FIRST_UNKNOWN);
+    else if (first?.status !== 'done') this.#stop(null);
+    else this.#stop(`#${this.#options.number}’s base branch is now ${first.move.to}.`);
   }
 
   /** Lo is quitting: nothing more is sent, and the steps show where it stopped. */
@@ -218,7 +285,9 @@ export class ChainRun {
       this.#phase = 'waiting';
       // After a lost answer, the window says Lo keeps checking.
       this.#text =
-        now === 'queue' ? 'The layers above move once it has merged, while Lo is open.' : null;
+        now === 'queue' && !this.#looks
+          ? 'The layers above move once it has merged, while Lo is open.'
+          : null;
       this.#changed();
     };
     waiting(first);
@@ -277,9 +346,37 @@ export class ChainRun {
     });
   }
 
+  /** The base branch pull request `pr` has now, or nothing where it can't be read. */
+  async #based(pr: number): Promise<string | undefined> {
+    const { signal } = this.#stopping;
+    try {
+      return await this.#options.based(pr, signal);
+    } catch (error) {
+      if (!signal.aborted) this.#options.log(`reading #${pr}: ${describe(error)}`);
+      return undefined;
+    }
+  }
+
+  /**
+   * Looks which layers on the merged one are on the root since Lo quit, as GitHub moves them itself
+   * where it deletes the merged one's branch, and stops where any isn't: it moves none by itself.
+   */
+  async #lookAfter(): Promise<void> {
+    for (const move of this.#moves) {
+      if (move.before) continue;
+      const base = await this.#based(move.move.pr);
+      if (this.#over) return;
+      move.status = base === move.move.to ? 'unchanged' : 'skipped';
+    }
+    if (this.#moves.every((move) => move.before || placed(move))) {
+      this.#phase = 'done';
+      this.#end();
+    } else this.#stop(`#${this.#options.number} merged.`);
+  }
+
   /**
    * Moves each layer on the merged one onto the root, in order, stopping at the first that fails.
-   * Only {@link ChainRun.merged} starts it, once.
+   * Only {@link ChainRun.merged} starts it, once, and the reader after that.
    */
   async #moveAfter(): Promise<void> {
     if (this.#over) return;
@@ -297,9 +394,11 @@ export class ChainRun {
         return;
       }
     }
-    // The toast says it merged, and the stack shows the layers that need a rebase.
+    // The toast says it merged, and the stack shows the layers that need a rebase. That was said
+    // already where the reader had the layers moved after.
+    const [onto] = this.#options.together.after;
     this.#phase = 'done';
-    this.#text = null;
+    this.#text = this.#again.length > 0 && onto ? movedLine(this.#again, onto.to) : null;
     this.#end();
   }
 

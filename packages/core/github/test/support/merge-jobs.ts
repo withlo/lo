@@ -169,7 +169,7 @@ export class Harness {
     request: MergeRequest,
     going?: () => void,
   ): Promise<Unstarted | undefined> {
-    const merging = this.jobs.merge(this.poller, pull, request, going);
+    const merging = this.jobs.merge(this.poller, pull, request, { going });
     await settle();
     return merging;
   }

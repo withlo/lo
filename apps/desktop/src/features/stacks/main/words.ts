@@ -210,6 +210,7 @@ export function refusalCause(refusal: MergeRefusal, login: string): Cause {
     // Refusals of a merge, never of a conversion's change: GitHub's words say them.
     case 'autoMergeNotAllowed':
     case 'baseChangedMidway':
+    case 'bypassChanged':
     case 'canMergeNow':
     case 'closed':
     case 'conflict':

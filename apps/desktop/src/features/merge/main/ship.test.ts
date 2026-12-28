@@ -216,6 +216,7 @@ function setup(options: Setup = {}) {
     jobs,
     pressed: new PressedStore(database()),
     publish: () => undefined,
+    listening: () => true,
     log: () => undefined,
     now: () => Date.now(),
     readWait: 50,

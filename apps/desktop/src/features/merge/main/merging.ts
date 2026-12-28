@@ -21,14 +21,17 @@
 // turns it held again, each as soon as no other write holds it. Nothing here calls Electron.
 //
 // As Lo quits, what was confirmed still goes, and Lo waits a while to hear how it ends. Each merge
-// is kept from its press until the window has how it ended (`./pressed.ts`), so a Lo started again
+// is kept from its press until a window has how it ended (`./pressed.ts`), so a Lo started again
 // says the rest: it follows one GitHub took by its UUID, looks at the pull request for one whose
-// answer was lost, and says one that never went, or that GitHub refused, as that. It sends none
-// again. The layers on a chain's bottom one don't move by themselves then.
+// answer was lost, and says one that Lo knows never went, or that GitHub refused, as that, with what
+// landed or moved all the same. It sends none again. The layers on a chain's bottom one don't move by
+// themselves then: it says which are left, and the reader has them moved (`moveLayers`).
 //
 // `a` plans auto-merge, and `⌥⏎` a merge past the base branch's rules, the same way, and each is
 // checked the same way as it's confirmed, a merge past the rules only with the pull request's number
-// typed. That merge goes through the jobs as any merge does; auto-merge is one request, sent in the
+// typed. That merge goes through the jobs as any merge does, but GitHub checks no rule of it, so it
+// reads the rules in its own turn too, and goes only while it bypasses what the confirmation named;
+// where they changed, Lo asks again. Auto-merge is one request, sent in the
 // pull request's turn with the head on screen, which GitHub turns on only while it's the head. When
 // GitHub won't turn it on because nothing blocks the merge now, Lo reads the pull request again and
 // offers the merge in its place, for the reader to confirm. With auto-merge on, `a` turns it off at
@@ -52,6 +55,7 @@ import {
   pullRequestCheck,
   PullRef,
   queueMerge,
+  readPullSummary,
   rulesBase,
   stackHolding,
   withCommit,
@@ -61,10 +65,12 @@ import {
   type GithubErrorDetail,
   type AutoMergeRequest,
   type AutoMergeState,
+  type Bypass,
   type Into,
   type Job,
   type MergeFacts,
   type MergeJobs,
+  type MergeChecks,
   type MergePoller as JobsPoller,
   type MergeRefusal,
   type MergeRequest,
@@ -99,6 +105,7 @@ import type {
   LayerState,
   MergePlan,
   Method,
+  Named,
   Off,
   OverrideAction,
   PlanKind,
@@ -201,9 +208,14 @@ export interface MergingOptions {
   /** The app's merge jobs. */
   readonly jobs: Jobs;
   /** The merges confirmed whose end the window hasn't heard, for a Lo started again. */
-  readonly pressed: Pick<PressedStore, 'list' | 'keep' | 'going' | 'taken' | 'refused' | 'drop'>;
+  readonly pressed: Pick<
+    PressedStore,
+    'list' | 'keep' | 'unsent' | 'taken' | 'refused' | 'progress' | 'drop'
+  >;
   /** Sends a merge to the window, each time it changes. */
   readonly publish: (job: JobView) => void;
+  /** Whether a window is open, which hears what's published. */
+  readonly listening: () => boolean;
   readonly log: (line: string) => void;
   /** The time, in milliseconds since the Unix epoch. */
   readonly now?: () => number;
@@ -284,6 +296,13 @@ interface Sent {
   looking?: boolean;
   /** What GitHub calls it, once that's kept for a Lo started again. */
   uuid?: string;
+  /** Whether the write itself went, or was about to: from then on it may be on GitHub. */
+  gone?: boolean;
+  /**
+   * How what it takes with it stands, as it's kept for a Lo started again; and as Lo kept it, for
+   * one refused before Lo last quit.
+   */
+  progress?: Progress;
 }
 
 /** A GitHub stack's layers, read as its merge goes. */
@@ -448,6 +467,18 @@ export function refusalOf(refusal: MergeRefusal, head: string): Refusal {
   }
   return own(refusal.refusal, text);
 }
+
+/** Why a merge past the rules didn't go, or asks again. */
+const BYPASS_CHANGED = 'The rules it bypasses have changed.';
+
+/** How a chain's merge stood, where nothing was kept of it: nothing had moved. */
+const NOT_BEGUN: Extract<Progress, { kind: 'chain' }> = {
+  kind: 'chain',
+  phase: 'before',
+  moves: [],
+  needsRebase: [],
+  text: null,
+};
 
 /** Why a merge confirmed right before Lo quit didn't go. */
 const NEVER_SENT = 'It wasn’t sent before Lo quit.';
@@ -624,12 +655,15 @@ function changed(was: MergePlan, now: MergePlan): string | undefined {
   if (was.method !== now.method) return 'The merge method has changed.';
   if (was.head !== now.head) return 'The revision has changed.';
   // What the confirmation listed, as Lo read it then: anything new or gone asks again.
-  if (JSON.stringify(was.named) !== JSON.stringify(now.named)) {
-    return now.kind === 'override'
-      ? 'The rules it bypasses have changed.'
-      : 'What auto-merge waits for has changed.';
+  if (!sameNamed(was.named, now.named)) {
+    return now.kind === 'override' ? BYPASS_CHANGED : 'What auto-merge waits for has changed.';
   }
   return togetherChanged(was.together, now.together);
+}
+
+/** Whether what a confirmation listed, `was`, is all there is `now`, and nothing else. */
+function sameNamed(was: Named | null, now: Named | null): boolean {
+  return JSON.stringify(was) === JSON.stringify(now);
 }
 
 /**
@@ -670,8 +704,6 @@ export class Merging {
   readonly #leaving = new AbortController();
   /** Whether the window asked for the merges Lo sent, as it does as it loads: it hears the rest. */
   #heardBy = false;
-  /** Lo is quitting: the window has gone. */
-  #quitting = false;
   /** Ends the wait for what's under way as Lo quits, once there is one. */
   #waited: (() => void) | undefined;
   #stopped = false;
@@ -708,9 +740,13 @@ export class Merging {
   /**
    * Takes up `pressed`, with its account's `poller`: one GitHub took is followed by its UUID, and
    * one that may have reached it is looked for by reading the pull request, both in its turn; one
-   * that didn't go says why. Nothing is sent.
+   * Lo knows never went, or that was refused, says so, with what landed or moved all the same.
+   * Nothing is sent.
    */
-  #resume({ plan, sent, uuid, refusal }: PressedMerge, poller: MergingPoller): void {
+  async #resume(
+    { plan, unsent, uuid, refusal, together: was }: PressedMerge,
+    poller: MergingPoller,
+  ): Promise<void> {
     const pull = new PullRef(plan.owner, plan.repo, plan.number);
     // Another merge of it was confirmed meanwhile, which holds it.
     if (this.#stopped || this.#sent.has(pull.key)) return;
@@ -734,11 +770,26 @@ export class Merging {
           : undefined,
       chain: undefined,
       earlier: true,
+      looking: true,
     };
+    if (together?.kind === 'chain') {
+      const stood = was?.kind === 'chain' ? was : undefined;
+      const run = this.#chainRun(resumed, together, stood ?? NOT_BEGUN);
+      resumed.chain = { run, turn: undefined, over: undefined };
+    }
     this.#sent.set(pull.key, resumed);
-    if (!sent || refusal) {
+    const run = resumed.chain?.run;
+    // Whether its base branch moved first, where Lo quit before it heard.
+    await run?.lookFirst();
+    if (this.#stopped || this.#sent.get(pull.key) !== resumed) return;
+    // Refused as GitHub ran it, with what landed not read yet: GitHub says so again, and that's read.
+    const unread = was?.kind === 'stack' && was.landed === null && uuid !== undefined;
+    if (unsent || (refusal && !unread)) {
+      resumed.looking = false;
       resumed.own = { kind: 'refused', refusal: refusal ?? own('quit', NEVER_SENT) };
-      this.#publish(resumed);
+      if (was?.kind === 'stack') resumed.progress = was;
+      if (run) run.failed();
+      else this.#publish(resumed);
       return;
     }
     resumed.lacking = sentNames(plan);
@@ -746,7 +797,10 @@ export class Merging {
     const { kind } = plan;
     if (uuid !== undefined && !changesAuto(kind)) {
       const request = requestOf({ ...plan, kind }, this.#into(plan, pull));
-      if (!isRefusal(request) && !this.#options.jobs.resume(poller, pull, request, uuid)) return;
+      if (!isRefusal(request)) {
+        resumed.looking = false;
+        if (!this.#options.jobs.resume(poller, pull, request, uuid)) return;
+      }
     }
     resumed.own = {
       kind: 'unknown',
@@ -754,6 +808,7 @@ export class Merging {
       shows: null,
     };
     resumed.looking = true;
+    run?.unsure();
     this.#settle(resumed);
   }
 
@@ -859,7 +914,7 @@ export class Merging {
     this.#checking.set(key, checking);
     try {
       const answer = await this.#confirmed(kept, checking.signal);
-      if (this.#quitting && answer.kind !== 'sent') this.#untold(kept, answer);
+      if (!this.#told() && answer.kind !== 'sent') this.#untold(kept, answer);
       return answer;
     } finally {
       this.#checking.delete(key);
@@ -894,8 +949,8 @@ export class Merging {
   }
 
   /**
-   * `kept`, confirmed right before Lo quit, didn't go, as `answer` says, and the window that would
-   * say so has gone: a Lo started again does, unless the last merge of its pull request is still to
+   * `kept`, confirmed right before its window closed, didn't go, as `answer` says, and no window is
+   * there to say so: a Lo started again does, unless the last merge of its pull request is still to
    * be settled, which matters more.
    */
   #untold({ plan, pull }: Kept, answer: Exclude<Confirmed, { kind: 'sent' }>): void {
@@ -908,6 +963,11 @@ export class Merging {
       this.#options.pressed.keep(plan);
       this.#options.pressed.refused(plan.key, why);
     });
+  }
+
+  /** Whether a window hears what's published: one has asked for the merges Lo sent, and is open. */
+  #told(): boolean {
+    return this.#heardBy && this.#options.listening();
   }
 
   /** Keeps for a Lo started again what `write` does: the merge itself goes on without it. */
@@ -1071,7 +1131,7 @@ export class Merging {
     return [...this.#sent.values()].flatMap((sent) => {
       if (sent.dismissed) return [];
       const view = this.#viewOf(sent);
-      if (view) this.#keepUp(sent, view.state);
+      if (view) this.#keepUp(sent, view);
       return view ? [view] : [];
     });
   }
@@ -1105,6 +1165,30 @@ export class Merging {
     }
     this.#settle(sent);
     return false;
+  }
+
+  /**
+   * Moves the layers that the chain's merge from the plan named `key` left where they were, as Lo
+   * quit or as one didn't go, onto the root, as `as`, the account it merged as, in their turns; `jobs`
+   * then says how it goes.
+   */
+  moveLayers(key: string, as: string): Exclude<Confirmed, { kind: 'again' }> {
+    if (this.#stopped) return refused(own('stopped', ''));
+    const sent = this.#byKey(key);
+    const { chain, plan, pull, poller } = sent ?? {};
+    if (!chain || !plan || !pull || !poller) return refused(own('gone', ''));
+    if (!sameLogin(plan.login, as)) return refused(own('account', ACCOUNT_CHANGED));
+    const off = offOf(poller);
+    if (off) return refused(offRefusal(off, plan.login));
+    const layers = namesOf(plan.number, plan.together).slice(1);
+    const turn = this.#options.turns.take(pull.repo, layers);
+    if ('busy' in turn) return refused(own('busy', busyText(turn.busy, plan.number)));
+    const before = chain.turn;
+    chain.turn = turn;
+    if (chain.run.move()) return { kind: 'sent' };
+    chain.turn = before;
+    turn.give();
+    return refused(own('gone', ''));
   }
 
   /**
@@ -1161,7 +1245,6 @@ export class Merging {
    * after its own among them, or `wait` milliseconds from now, whichever is first.
    */
   finish(wait: number): Promise<void> {
-    this.#quitting = true;
     if (!this.#underWay()) return Promise.resolve();
     return new Promise((resolve) => {
       const timer = setTimeout(resolve, wait);
@@ -1177,13 +1260,8 @@ export class Merging {
     if (this.#checking.size > 0) return true;
     return [...this.#sent.values()].some((sent) => {
       const { chain } = sent;
-      if (chain) {
-        const progress = chain.run.view();
-        // Waiting for a queue to merge it, or for GitHub to show whether it merged, can take hours.
-        if (!chain.run.over && progress.kind === 'chain' && progress.phase !== 'waiting') {
-          return true;
-        }
-      }
+      // Waiting for a queue to merge it, or for GitHub to show whether it merged, can take hours.
+      if (chain?.run.sending) return true;
       if (sent.own) return sent.own.kind === 'sending';
       const job = this.#options.jobs.job(sent.pull);
       return job !== undefined && job.state.kind !== 'done';
@@ -1204,6 +1282,8 @@ export class Merging {
     this.#kept.clear();
     for (const checking of this.#checking.values()) checking.abort();
     for (const sent of this.#sent.values()) {
+      // Waiting its turn still, it never goes: the jobs stop right after.
+      if (this.#waits(sent)) this.#record(() => this.#options.pressed.unsent(sent.plan.key));
       sent.unwatch?.();
       sent.chain?.run.stop();
       sent.turn?.give();
@@ -1545,14 +1625,19 @@ export class Merging {
     }
     this.#sent.set(pull.key, sent);
     this.#record(() => this.#options.pressed.keep(plan));
-    const going = () => this.#record(() => this.#options.pressed.going(plan.key));
+    const checks: MergeChecks = {
+      going: () => {
+        sent.gone = true;
+      },
+      bypass: plan.kind === 'override' ? this.#bypassOf(kept, poller) : undefined,
+    };
     const run = sent.chain?.run;
     if (run && together?.kind === 'chain' && together.before !== null) {
       // The bottom layer moves onto the root first, and merges once it's there.
       this.#publish(sent);
       void run.moveFirst().then((go) => {
         if (!go || this.#sent.get(pull.key) !== sent) return;
-        if (!this.#stopped && !this.#options.jobs.merge(poller, pull, request, going)) return;
+        if (!this.#stopped && !this.#options.jobs.merge(poller, pull, request, checks)) return;
         // The jobs stopped, as Lo quits: the merge never went.
         sent.turn?.give();
         sent.turn = undefined;
@@ -1560,7 +1645,7 @@ export class Merging {
       });
       return { kind: 'sent' };
     }
-    const refusal = this.#options.jobs.merge(poller, pull, request, going);
+    const refusal = this.#options.jobs.merge(poller, pull, request, checks);
     if (refusal) {
       turn.give();
       sent.chain?.run.stop();
@@ -1647,7 +1732,9 @@ export class Merging {
     this.#publish(sent);
     write(pullRequestId, {
       signal: this.#leaving.signal,
-      going: () => this.#record(() => this.#options.pressed.going(plan.key)),
+      going: () => {
+        sent.gone = true;
+      },
     }).then(
       (answer) => this.#answered(sent, answer),
       (error: unknown) => this.#unanswered(sent, error),
@@ -1667,7 +1754,8 @@ export class Merging {
       sent.turn = undefined;
       // Approve and ship, which hears it, reads again and goes on itself.
       if (answer.refusal === 'canMergeNow' && on && !sent.heard) {
-        void this.#offerMerge(sent);
+        const why = `#${sent.plan.number} can merge now.`;
+        void this.#offerAgain(sent, 'merge', 'canMergeNow', why);
         return;
       }
       sent.own = {
@@ -1733,12 +1821,39 @@ export class Merging {
   }
 
   /**
-   * GitHub won't turn on auto-merge for `sent` because nothing blocks the merge now: Lo reads the
-   * pull request again, and offers the merge in its place, with the squash text typed, kept for the
-   * reader to confirm, when the read agrees and the reader hasn't planned anything else for the view
-   * since. The refusal says so either way.
+   * What `kept`'s merge past the rules checks in its own turn, right before it goes: that the rules it
+   * would bypass by then, of the head on screen and with its method, are the ones it named.
    */
-  async #offerMerge(sent: Sent): Promise<void> {
+  #bypassOf({ plan, pull }: Kept, poller: MergingPoller): Bypass {
+    const { id, head, login, method, named, owner, repo, number } = plan;
+    const headContainsBase = this.#options.headContainsBase(id);
+    return {
+      login,
+      known: poller.cachedRead(pull, MERGE_FACTS)?.value,
+      names: (now) => {
+        const snapshot = mergeSnapshot(now, {
+          headOnScreen: head,
+          preferredMethod: method ?? undefined,
+          headContainsBase,
+        });
+        return (
+          overrideActionOf(snapshot, aboveStackBottom(now)).kind === 'override' &&
+          method !== null &&
+          methodList(allowedMethods(snapshot)).includes(method) &&
+          sameNamed(named, namedOf(snapshot, now, { owner, repo, number }))
+        );
+      },
+    };
+  }
+
+  /**
+   * `sent` didn't go since what it was confirmed for has changed: nothing blocks the merge auto-merge
+   * would wait for, or a merge past the rules would bypass others. Lo reads the pull request again,
+   * and offers what was `asked` as it stands now, with the squash text typed, kept for the reader to
+   * confirm, when the read agrees and the reader hasn't planned anything else for the view since. The
+   * refusal, `kind`, says what changed, `why`, either way.
+   */
+  async #offerAgain(sent: Sent, asked: Asked, kind: string, why: string): Promise<void> {
     const { plan, pull, poller } = sent;
     let offer: MergePlan | undefined;
     try {
@@ -1749,7 +1864,7 @@ export class Merging {
           method: plan.method,
           title: plan.title,
           message: plan.message,
-          asked: 'merge',
+          asked,
         });
         if (typeof planned !== 'string' && planned.head === plan.head) offer = planned;
       }
@@ -1760,10 +1875,7 @@ export class Merging {
     // A plan the reader made since stays: it isn't replaced unseen.
     if ([...this.#kept.values()].some((kept) => kept.plan.id === plan.id)) offer = undefined;
     if (offer) this.#keep(offer, pull);
-    sent.own = {
-      kind: 'refused',
-      refusal: own('canMergeNow', `#${plan.number} can merge now.`, { ...(offer && { offer }) }),
-    };
+    sent.own = { kind: 'refused', refusal: own(kind, why, { ...(offer && { offer }) }) };
     this.#publish(sent);
   }
 
@@ -1793,7 +1905,11 @@ export class Merging {
   }
 
   /** The run of a chain's merge from its bottom layer, `sent`, as the plan's `together` says. */
-  #chainRun(sent: Sent, together: Extract<Together, { kind: 'chain' }>): ChainRun {
+  #chainRun(
+    sent: Sent,
+    together: Extract<Together, { kind: 'chain' }>,
+    was?: Extract<Progress, { kind: 'chain' }>,
+  ): ChainRun {
     const { poller, pull } = sent;
     return new ChainRun({
       repo: pull.repo,
@@ -1816,6 +1932,16 @@ export class Merging {
         if (check.state === 'CLOSED') return 'closed';
         return check.mergeQueueEntry ? 'queued' : 'open';
       },
+      based: async (pr, signal) => {
+        const path = PullRef.of(pull.repo, pr).restPath();
+        const read = await poller.readOnce(
+          (client) => client.get(path, readPullSummary),
+          signal,
+          'foreground',
+        );
+        return read.base.ref;
+      },
+      was,
       changed: () => {
         this.#chainSends(sent);
         if (this.#sent.get(pull.key) === sent) this.#publish(sent);
@@ -1844,10 +1970,7 @@ export class Merging {
   #chainSends(sent: Sent): void {
     const { chain, plan, pull } = sent;
     if (!chain) return;
-    const { run } = chain;
-    const progress = run.view();
-    const sends = !run.over && progress.kind === 'chain' && progress.phase !== 'waiting';
-    if (!sends) {
+    if (!chain.run.sending) {
       chain.over?.();
       chain.over = undefined;
     } else if (!chain.over) {
@@ -1902,7 +2025,7 @@ export class Merging {
       if (ended?.kind === 'refused' && isRefusal(ended.why)) this.#refusedFor(sent, ended.why);
       sent.endedAt = this.#now();
       sent.shows = undefined;
-      if (endedWith(job)?.kind === 'unknown') {
+      if (ended?.kind === 'unknown') {
         // It may have merged, or still be merging: the turn stays until a read settles it.
         sent.looking = sent.earlier === true;
         this.#settle(sent);
@@ -1910,6 +2033,14 @@ export class Merging {
         sent.lacking = [];
         sent.turn?.give();
         sent.turn = undefined;
+      }
+      if (ended?.kind === 'refused' && 'refusal' in ended.why) {
+        if (ended.why.refusal === 'bypassChanged') {
+          // The dialog goes on until it can ask again.
+          sent.own = { kind: 'sending' };
+          void this.#offerAgain(sent, 'override', 'bypassChanged', BYPASS_CHANGED);
+          return;
+        }
       }
     }
     this.#publish(sent);
@@ -1982,6 +2113,8 @@ export class Merging {
         sent.unwatch?.();
         sent.unwatch = undefined;
       }
+      if (shows === 'merged') sent.chain?.run.merged();
+      else if (shows === 'enqueued') sent.chain?.run.enqueued();
       this.#publish(sent);
     };
     // The read a tab keeps says so too, and, of one still open, whatever becomes of it later.
@@ -2046,7 +2179,7 @@ export class Merging {
   }
 
   #viewOf(sent: Sent): JobView | undefined {
-    if (sent.looking) return undefined;
+    if (sent.looking || sent.chain?.run.looking) return undefined;
     const job = sent.own ? undefined : this.#options.jobs.job(sent.pull);
     const { plan } = sent;
     if (!sent.own && !job) {
@@ -2095,7 +2228,9 @@ export class Merging {
     return {
       ...jobOf(plan, job?.running !== undefined),
       state,
-      together: job ? this.#progressOf(sent, job) : null,
+      together: job
+        ? this.#progressOf(sent, job)
+        : (sent.chain?.run.view() ?? sent.progress ?? null),
       ...(sent.watch === true && { watch: true as const }),
       ...(sent.earlier === true && { earlier: true as const }),
     };
@@ -2156,15 +2291,30 @@ export class Merging {
       });
   }
 
+  /** Whether `sent` waits its turn to go still. */
+  #waits(sent: Sent): boolean {
+    if (sent.gone || sent.earlier || sent.watch || sent.chain?.run.over) return false;
+    if (sent.own) return sent.own.kind === 'sending';
+    const job = this.#options.jobs.job(sent.pull);
+    return job ? job.state.kind === 'sending' : sent.chain !== undefined;
+  }
+
   /**
-   * Keeps what a Lo started again needs of `sent`, as it stands at `state`: the UUID GitHub gave
-   * it, and, as Lo quits, why it didn't go. Nothing more once the window has how it ended, or, for
-   * one from before Lo last quit, that GitHub still can't say.
+   * Keeps what a Lo started again needs of `sent`, as it stands now: how the layers that go with it
+   * stand, the UUID GitHub gave it, and why it didn't go, where no window hears it. Nothing more once
+   * one has how it ended, a chain's layers among it, or, for one from before Lo last quit, that
+   * GitHub still can't say.
    */
-  #keepUp(sent: Sent, state: JobState): void {
+  #keepUp(sent: Sent, { state, together }: Pick<JobView, 'state' | 'together'>): void {
     if (sent.watch || this.#stopped) return;
     const { key } = sent.plan;
     const { pressed } = this.#options;
+    if (together && JSON.stringify(together) !== JSON.stringify(sent.progress)) {
+      sent.progress = together;
+      this.#record(() => pressed.progress(key, together));
+    }
+    // A merge that landed with no window open is no news, but the layers it left are.
+    let news = sent.earlier === true;
     switch (state.kind) {
       case 'sending':
         return;
@@ -2176,7 +2326,8 @@ export class Merging {
         return;
       }
       case 'refused':
-        if (this.#quitting) this.#record(() => pressed.refused(key, state.refusal));
+        if (!this.#told()) this.#record(() => pressed.refused(key, state.refusal));
+        news = true;
         break;
       case 'unknown':
         // Not until a read answered, or none can.
@@ -2184,20 +2335,22 @@ export class Merging {
         break;
       case 'merged':
       case 'enqueued':
+        if (sent.chain && !sent.chain.run.over) return;
+        if (together?.kind === 'chain') news ||= together.phase === 'stopped';
+        break;
       case 'autoMergeOn':
       case 'autoMergeOff':
         break;
       default:
         state satisfies never;
     }
-    const untold = sent.earlier ? !this.#heardBy : this.#quitting && state.kind === 'refused';
-    if (!untold) this.#record(() => pressed.drop(key));
+    if (!news || this.#told()) this.#record(() => pressed.drop(key));
   }
 
   #publish(sent: Sent): void {
     const view = this.#viewOf(sent);
     if (view) {
-      this.#keepUp(sent, view.state);
+      this.#keepUp(sent, view);
       try {
         this.#options.publish(view);
       } catch (error) {

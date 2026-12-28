@@ -2,6 +2,7 @@
 
 import { expect, it } from 'vitest';
 
+import type { Progress } from '../contract.ts';
 import { PressedStore, type SentPlan } from './pressed.ts';
 import { database } from './test/database.ts';
 import { HEAD } from './test/facts.ts';
@@ -26,9 +27,18 @@ const PLAN: SentPlan = {
 it('keeps one merge a pull request, the last confirmed, from its press on', () => {
   const store = new PressedStore(database());
   store.keep(PLAN);
-  store.going(PLAN.key);
+  const none = { unsent: false, uuid: undefined, refusal: undefined, together: undefined };
+  expect(store.list()).toEqual([{ ...none, plan: PLAN }]);
+  const together: Progress = {
+    kind: 'stack',
+    layers: [{ number: 137, title: 'Below', state: 'merged' }],
+    above: [],
+    takenAt: null,
+    landed: [137],
+  };
   store.taken(PLAN.key, 'uuid-1');
-  expect(store.list()).toEqual([{ plan: PLAN, sent: true, uuid: 'uuid-1', refusal: undefined }]);
+  store.progress(PLAN.key, together);
+  expect(store.list()).toEqual([{ ...none, plan: PLAN, uuid: 'uuid-1', together }]);
 
   const next: SentPlan = {
     ...PLAN,
@@ -39,9 +49,11 @@ it('keeps one merge a pull request, the last confirmed, from its press on', () =
   };
   store.keep(next);
   // What's heard late of the one before changes nothing of it.
-  store.going(PLAN.key);
+  store.unsent(PLAN.key);
   store.drop(PLAN.key);
-  expect(store.list()).toEqual([{ plan: next, sent: false, uuid: undefined, refusal: undefined }]);
+  expect(store.list()).toEqual([{ ...none, plan: next }]);
+  store.unsent(next.key);
+  expect(store.list()).toEqual([{ ...none, plan: next, unsent: true }]);
 });
 
 it('keeps why one didn’t go, without what it offered in its place', () => {
