@@ -261,6 +261,15 @@ function isChoosing(tab: string, id: string): boolean {
 }
 
 /**
+ * Whether pull request's tab `tab` hasn't chosen yet whether to stay on the middle view it opened on,
+ * so it may show another at any moment.
+ */
+export function stillChoosing(tab: string): boolean {
+  const opened = openedOn(tab);
+  return opened !== undefined && isChoosing(tab, opened);
+}
+
+/**
  * Brings reading view `id` back beside the code in the tab on screen, while the code is beside one,
  * as `⌃o` back to a place in the code left with it there does. Focus stays where it is.
  */
@@ -272,9 +281,23 @@ export function bringBeside(id: string): void {
 /** The middle views on screen in each pull request's tab, as it last drew them, left to right. */
 const onScreen = makeTabState<readonly string[]>(() => []);
 
+/** What hears of the middle views a tab draws. */
+const viewers = new Set<(tab: string, ids: readonly string[]) => void>();
+
 /** Says the middle views tab `tab` draws on screen now, left to right, as it draws them. */
 export function setViewsShown(tab: string, ids: readonly string[]): void {
-  if (onScreen.get(tab).join('\n') !== ids.join('\n')) onScreen.set(tab, ids);
+  if (onScreen.get(tab).join('\n') === ids.join('\n')) return;
+  onScreen.set(tab, ids);
+  for (const listener of viewers) listener(tab, ids);
+}
+
+/**
+ * Calls `listener` as a pull request's tab on screen draws its first middle views, and others from
+ * then on, with the tab's id and theirs, left to right. Returns a function that stops it.
+ */
+export function onViewsShown(listener: (tab: string, ids: readonly string[]) => void): () => void {
+  viewers.add(listener);
+  return () => viewers.delete(listener);
 }
 
 /**
@@ -470,7 +493,7 @@ export const over = defineSlot<{ tab: PullTab }>('tab.over');
  * on as they change: what's there for a moment, as a comment box is until the diff shows where it
  * goes. A view here places itself, and draws nothing when it doesn't apply.
  */
-export const above = defineSlot<{ tab: PullTab }>('tab.above');
+export const floating = defineSlot<{ tab: PullTab }>('tab.floating');
 
 /** What the header's toggle for the right panel shows of a view in it, and what it's called. */
 export interface RightToggle {

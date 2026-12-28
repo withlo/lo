@@ -20,7 +20,7 @@ import {
   announce,
   notify,
   refuse,
-  roomForNote,
+  onceRoom,
   saidBy,
   withdraw,
   type NoteMore,
@@ -842,24 +842,23 @@ function failed(pressed: Pressed, refusal: SubmitRefusal): void {
   tell(leftIn(pressed), sent.event, couldntSubmit(sent.event, `#${pull.number}`), why, more);
 }
 
-/** Settles once every review that didn't go, or Lo can't tell of, as last asked, is said. */
-let saying = Promise.resolve();
-
 /**
- * Says each review that didn't go, or that Lo can't tell of, that no window has said, in a toast: as
- * this one opens, and as main says there's one once the page that pressed it had gone.
+ * Says each review that didn't go, or that Lo can't tell of, that no window has said, in a toast,
+ * once that sends no other away: as this one opens, and as main says there's one once the page that
+ * pressed it had gone.
  */
 export function sayUnsaid(): void {
-  saying = saying.then(sayNext).catch((error: unknown) => {
-    console.error("Lo couldn't ask which reviews didn't go:", error);
-  });
+  onceRoom(sayNext)
+    .then((said) => {
+      if (said) sayUnsaid();
+    })
+    .catch((error: unknown) => console.error("Lo couldn't ask which reviews didn't go:", error));
 }
 
-/** Says the next of them once its toast sends no other away, then those after it. */
-async function sayNext(): Promise<void> {
-  await roomForNote();
+/** Says the next of them, and says whether there was one. */
+async function sayNext(): Promise<boolean> {
   const next = await main().unsaid();
-  if (next === null) return;
+  if (next === null) return false;
   const { pull, as, review, refusal } = next;
   const { event } = review;
   const { number } = pull;
@@ -874,7 +873,7 @@ async function sayNext(): Promise<void> {
     const { why, more } = toastOn(refusal, (head) => revisionLabel(undefined, head), at);
     tell(away, event, couldntSubmit(event, name), why, more);
   }
-  await sayNext();
+  return true;
 }
 
 /**

@@ -15,10 +15,10 @@ import {
   notify,
   NOTICE_TIME,
   Notices,
+  onceRoom,
   RefusedStatus,
   refuse,
   remark,
-  roomForNote,
   withdraw,
 } from './notices.tsx';
 import { createRegistry, registry, setMiddle } from './registry.ts';
@@ -54,6 +54,13 @@ const said = () => document.querySelector('footer')?.textContent;
 /** The file a file place is in. */
 const fileOf = (at: { kind: string; file?: string }) => (at.kind === 'file' ? at.file : '');
 const region = () => document.querySelector('.toast-floating');
+/** The titles of what's said, the oldest first. */
+const titles = () => notices().map((each) => each.title);
+
+/** Lets what waits its turn have it. */
+async function settled(): Promise<void> {
+  await act(() => vi.advanceTimersByTimeAsync(0));
+}
 
 /** Draws the window with a tab whose status bar says why a press did nothing, or with none. */
 function draw(bar: boolean): void {
@@ -144,21 +151,32 @@ describe('notices', () => {
     expect(toasts().map((each) => each.title)).toEqual(['Two', 'Three', 'Four']);
   });
 
-  it('have room for one more until there are three, and again as one goes', async () => {
-    const room = vi.fn<() => void>();
+  it('have room for one more until there are three: those that wait come one at a time, as each goes', async () => {
     act(() => {
       announce('One');
       announce('Two');
     });
-    await roomForNote();
-    act(() => announce('Three'));
-    const waits = roomForNote().then(room);
-    act(() => announce('Four'));
-    await Promise.resolve();
-    expect(room).not.toHaveBeenCalled();
+    // Asked for at once, only the first goes by the one place that's free.
+    const waits = [
+      onceRoom(() => announce('Three')),
+      onceRoom(async () => {
+        await Promise.resolve();
+        throw new Error('It can’t be said.');
+      }),
+      onceRoom(() => announce('Four')),
+    ];
+    const ended = Promise.allSettled(waits);
+    await settled();
+    expect(titles()).toEqual(['One', 'Two', 'Three']);
     act(() => withdraw('Two', ''));
-    await waits;
-    expect(room).toHaveBeenCalledTimes(1);
+    await settled();
+    // One that shows nothing keeps none waiting.
+    expect(titles()).toEqual(['One', 'Three', 'Four']);
+    expect((await ended).map(({ status: how }) => how)).toEqual([
+      'fulfilled',
+      'rejected',
+      'fulfilled',
+    ]);
   });
 
   it('say a note once, however often it’s asked for while it shows', () => {

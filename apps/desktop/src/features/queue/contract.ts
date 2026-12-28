@@ -375,10 +375,10 @@ export const contract = defineContract('queue', {
       reply: reply<Acted>(),
     },
     /**
-     * The changes pressed that didn't go, or aren't known to have, which no window heard: each is
-     * said once, by the window that asks.
+     * The first change pressed that didn't go, or isn't known to have, which no window heard, if
+     * there's one: each is given once, to a window that says it there and then.
      */
-    unsaid: { input: z.strictObject({}), reply: reply<Unsaid[]>() },
+    unsaid: { input: z.strictObject({}), reply: reply<Unsaid | null>() },
   },
   topics: {
     /** A merge queue's tab, each time what it shows changes. */

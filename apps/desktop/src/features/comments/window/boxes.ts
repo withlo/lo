@@ -22,7 +22,9 @@
 // that sends it, a comment or an edit is drawn as the comment it is, in its thread (`./outbox.ts`) or
 // the timeline (`./onpull.ts`), and its box is closed, open again with its text if it doesn't go, or
 // if nobody can say whether it did. The box at the timeline's end is a new, empty one from then on. A
-// draft goes as it's discarded; `Esc Esc` closes its box and keeps it for the next box there.
+// draft goes as it's discarded; `Esc Esc` closes its box and keeps it for the next box there. A box
+// asked for on a thread's row in a list, before the diff shows the thread, is written in over the
+// middle view (`./BoxAhead.tsx`) until it's put in the diff.
 // Files dropped on it, pasted into it or picked are attached (`./uploads.ts`). Sent while one is on
 // its way in, it's the comment it is from then, and goes once they all are, or is back in its box if
 // one didn't attach, or to edit it. Its uploads are given up as its draft goes.
@@ -69,7 +71,7 @@ import {
   notify,
   refuse,
   remark,
-  roomForNote,
+  onceRoom,
   saidBy,
   withdraw,
 } from '../../../window/commands/notices.tsx';
@@ -1562,8 +1564,7 @@ function headerAt(box: Box, diff: WritingDiff): ReturnType<typeof boxAt> {
 
 /**
  * Whether the reader has a comment box open in view `view`, in its diff or under a code block, which
- * another revision on screen would shut. The box at the timeline's end is there whatever's written,
- * and one written in ahead of the diff waits for that revision.
+ * another revision on screen would shut. The box at the timeline's end is there whatever's written.
  */
 export function boxOpen(view: string): boolean {
   return [...(views.get(view)?.values() ?? [])].some(
@@ -4180,7 +4181,6 @@ export async function sayUnsaid(): Promise<void> {
   const waited = Map.groupBy(await main().unsaid(), ({ pull }) => pullKey(pull));
   for (const [first, ...others] of waited.values()) {
     if (!first) continue;
-    await roomForNote();
     const { pull, as, place } = first;
     const { owner, repo, number } = pull;
     const couldntSend = couldnt(doingAt(place), 1 + others.length);
@@ -4190,7 +4190,9 @@ export async function sayUnsaid(): Promise<void> {
       withdraw(title, STILL_UPLOADING);
       openDraft({ pull, as }, pull, place);
     };
-    notify(title, STILL_UPLOADING, { action: { label: OPEN_DRAFT, onClick } });
+    await onceRoom(() =>
+      notify(title, STILL_UPLOADING, { action: { label: OPEN_DRAFT, onClick } }),
+    );
   }
 }
 

@@ -16,10 +16,12 @@ import { registry } from '../window/commands/registry.ts';
 import { featureViews } from '../window/features.ts';
 import { Slots } from '../window/slots.tsx';
 import { installBridge } from '../window/test/bridge.ts';
-import type { ActOutcome, ThreadRow } from './comments/contract.ts';
+import type { ActOutcome, Commentable, ThreadRow } from './comments/contract.ts';
 import { BoxAhead } from './comments/window/BoxAhead.tsx';
 import { comment, keepBoxesOf, keptAway, leaveBoxes, saveAll } from './comments/window/boxes.ts';
 import comments from './comments/window/index.ts';
+import { writingIn } from './comments/window/shared.ts';
+import type * as CommentsMain from './comments/window/main.ts';
 import { ThreadsPanel } from './comments/window/ThreadsPanel.tsx';
 import { contract, type DiffState, type FileText, type FileVersions } from './diff/contract.ts';
 import type { FileJob, FileResult } from './diff/jobs.ts';
@@ -62,11 +64,22 @@ vi.mock('./diff/window/main.ts', async (original) => ({
   }),
 }));
 
+vi.mock('./comments/window/main.ts', async (original) => ({
+  ...(await original<typeof CommentsMain>()),
+  commentsJobs: () => ({
+    excerpts: ({ bodies }: { bodies: string[] }) => Promise.resolve(bodies),
+    render: () => new Promise(() => {}),
+    written: () => new Promise(() => {}),
+  }),
+}));
+
 let number = 0;
 let turn = 0;
 let TAB: PullTab;
 /** What main answers as it's asked to start an edit. */
 let editing: () => ActOutcome | Promise<ActOutcome>;
+/** The comments main says GitHub takes on the file. */
+let commentable: () => Commentable | Promise<Commentable>;
 
 const nothing = () => undefined;
 const bridge = installBridge({
@@ -87,12 +100,11 @@ const bridge = installBridge({
   'comments.send': () => new Promise(() => {}),
   'comments.sizes': () => [],
   'comments.unsaid': () => [],
+  'comments.unsaidActs': () => [],
   'comments.attachable': () => ({ kind: 'open', login: 'rozed-bot' }),
-  'comments.commentable': () => ({
-    kind: 'diff',
-    hunks: [{ old: 0, new: 0, kinds: `${' '.repeat(19)}-+${' '.repeat(20)}` }],
-  }),
-  'revisions.compare': nothing,
+  'comments.commentable': () => commentable(),
+  // As main does: what's asked for is on its way before it answers.
+  'revisions.compare': () => pullIs({ compared: 'coming' }),
   'revisions.list': nothing,
   'tree.current': nothing,
 });
@@ -115,16 +127,23 @@ const FILES: readonly FileVersions[] = [
     since: null,
   },
 ];
+/** Another file, too large to load at once, which shows none of its lines. */
+const LARGE: FileVersions = {
+  ...FILES[0]!,
+  path: { text: 'src/large.ts' },
+  start: 'large',
+  large: '18,000 lines',
+};
 
 /** The pull request is at r2, as `login` has it, its local copy as `waitingFor` says. */
 function pullIs({
   login = 'rozed-bot',
-  compared = false,
+  compared,
   waitingFor = null,
 }: {
   login?: string;
-  /** Whether r1's whole diff is compared. */
-  compared?: boolean;
+  /** Whether r1's whole diff is compared, or will be. */
+  compared?: 'coming' | 'now';
   waitingFor?: 'local' | 'git' | null;
 } = {}): void {
   showPull({
@@ -148,8 +167,8 @@ function pullIs({
     base: { branch: 'main', commit: START },
     markers: { review: null, lastSeen: null },
     shown: R2,
-    comparison: compared ? { from: null, to: R1 } : null,
-    pending: null,
+    comparison: compared === 'now' ? { from: null, to: R1 } : null,
+    pending: compared === 'coming' ? { from: null, to: R1 } : null,
     offered: null,
     waitingFor,
     settled: true,
@@ -172,7 +191,7 @@ function diffIs(compared: boolean, problem: DiffState['problem'] = null): void {
     waiting: null,
     from: 'local',
     start: START,
-    files: problem ? null : [...FILES],
+    files: problem ? null : [...FILES, LARGE],
     partial: false,
     uncompared: false,
     problem,
@@ -217,6 +236,11 @@ function outdated(id: string): ThreadRow {
   };
 }
 
+/** The same on the line as it is at r2, whose diff is on screen. */
+function onScreen(id: string): ThreadRow {
+  return { ...outdated(id), line: 20, outdated: false, writtenOn: R2 };
+}
+
 function threadsAre(rows: readonly ThreadRow[], compared = false): void {
   turn += 1;
   bridge.push('comments.threads', {
@@ -234,8 +258,8 @@ function threadsAre(rows: readonly ThreadRow[], compared = false): void {
 /** What was asked for is compared: r1's whole diff, which has the thread. */
 async function r1Comes(): Promise<void> {
   act(() => {
+    pullIs({ compared: 'now' });
     threadsAre([outdated('T1')], true);
-    pullIs({ compared: true });
     diffIs(true);
   });
   await settled();
@@ -272,6 +296,10 @@ beforeEach(() => {
   TAB = { kind: 'pull', id: `t${number}`, owner: 'rozed-dev', repo: 'e2e', number };
   work.texts = undefined;
   editing = () => ({ kind: 'done' });
+  commentable = () => ({
+    kind: 'diff',
+    hunks: [{ old: 0, new: 0, kinds: `${' '.repeat(19)}-+${' '.repeat(20)}` }],
+  });
   bridge.calls.length = 0;
 });
 
@@ -310,6 +338,11 @@ async function opened(): Promise<HTMLElement> {
   return host;
 }
 
+/** Line `line` of the newer side of `src/retry.ts`, in the diff on screen. */
+function lineOn(line: number) {
+  return { file: drawnFor(TAB.id)!.order.at(-1)!, side: 'new', line } as const;
+}
+
 /** The panel's list, which the row is in. */
 function list(host: HTMLElement): HTMLElement {
   return host.querySelector<HTMLElement>('[data-lo-scope="threads"]')!;
@@ -331,6 +364,11 @@ function press(key: string, held: { mod?: boolean; alt?: boolean; shift?: boolea
     cancelable: true,
   });
   act(() => void document.activeElement?.dispatchEvent(event));
+}
+
+/** `Esc` until the box closes: out of insert mode first, with Vim keys. */
+function escape(host: HTMLElement): void {
+  for (let presses = 0; presses < 2 && ahead(host); presses++) press('Escape');
 }
 
 /** Types `text` where focus is. */
@@ -362,9 +400,10 @@ function refusal(host: HTMLElement): string | null | undefined {
   return host.querySelector('[data-said]')?.textContent;
 }
 
-/** What main was asked, of `channel`, each time. */
+/** What main was asked of the tab, of `channel`, each time. */
 function asked(channel: string): unknown[] {
-  return bridge.calls.flatMap(([each, input]) => (each === channel ? [input] : []));
+  const inputs = bridge.calls.flatMap(([each, input]) => (each === channel ? [input] : []));
+  return inputs.filter((input) => Object(input).id === TAB.id);
 }
 
 const REPLY = { kind: 'reply', thread: 'T1' } as const;
@@ -377,6 +416,8 @@ test('`r` is written in from the press, read out with where it’s going, and go
   // Nothing shows of a wait this short, but it's named for a screen reader from the start.
   expect(ahead(host)).toEqual({ label: 'Going to retry.ts · line 20 · r1…', unseen: true });
   expect(asked('revisions.compare')).toEqual([{ id: TAB.id, from: null, to: R1 }]);
+  // A push that comes meanwhile waits, as for any box.
+  expect(writingIn(TAB.id)).toBe(true);
   type('Yes, ');
   await settled();
   type('doubling');
@@ -433,8 +474,11 @@ test('`⇥` stays in it, and `Esc` closes it with its words kept, focus back in 
   type('Yes.');
   press('Tab');
   expect(boxes(host)).toMatchObject([{ ahead: true, focused: true }]);
-  press('Escape');
-  press('Escape');
+  // Nor does a press on its head, which would leave focus on the view under it.
+  const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+  act(() => void host.querySelector('[data-lo-ahead] [class*="__head"]')?.dispatchEvent(down));
+  expect(down.defaultPrevented).toBe(true);
+  escape(host);
   await settled();
   expect(boxes(host)).toEqual([]);
   expect(document.activeElement).toBe(list(host));
@@ -449,8 +493,13 @@ test.each<[string, () => void]>([
   ['another view', () => setViewsShown(TAB.id, ['timeline'])],
   ['another tab', () => showTabs({ tabs: [TAB, { ...TAB, id: 'other' }], active: 'other' })],
   ['another account', () => leaveBoxes(TAB.id)],
-  ['its tab closing', () => keepBoxesOf(new Set())],
-  ['the window closing', saveAll],
+  [
+    'its tab closing',
+    () => {
+      showTabs({ tabs: [], active: undefined });
+      keepBoxesOf(new Set());
+    },
+  ],
 ])('%s keeps its words as a draft', async (_, leave) => {
   const host = await opened();
   press('r');
@@ -462,7 +511,15 @@ test.each<[string, () => void]>([
     text: 'Yes.',
   });
   await settled();
-  if (leave !== saveAll) expect(boxes(host)).toEqual([]);
+  expect(boxes(host)).toEqual([]);
+});
+
+test('the window closing keeps its words as a draft', async () => {
+  await opened();
+  press('r');
+  type('Yes.');
+  saveAll();
+  expect(asked('comments.draft')).toMatchObject([{ place: REPLY, text: 'Yes.' }]);
 });
 
 test.each<[string, () => void, string]>([
@@ -478,23 +535,97 @@ test.each<[string, () => void, string]>([
   expect(refusal(host)).toBe(why);
 });
 
-test('a wait that ends with no thread says why, keeping what was typed in the box', async () => {
+test.each<[string, () => void]>([
+  [
+    'its diff can’t be read',
+    () => {
+      pullIs({ compared: 'now' });
+      diffIs(true, { kind: 'local' });
+    },
+  ],
+  ['the thread is deleted', () => threadsAre([])],
+])('where %s, the box says why and stays with what was typed in it', async (_, ends) => {
   const host = await opened();
   press('r');
   type('Yes.');
-  act(() => diffIs(true, { kind: 'local' }));
+  act(ends);
   await settled();
   expect(boxes(host)).toEqual([{ ahead: true, text: 'Yes.', focused: true }]);
-  expect(ahead(host)?.label).toMatch(/\. Saved as a draft\.$/);
+  expect(ahead(host)?.label).toMatch(/^[A-Z].*\. Saved as a draft\.$/);
   expect(asked('comments.draft').at(-1)).toMatchObject({ place: REPLY, text: 'Yes.' });
-  press('Escape');
-  press('Escape');
+  escape(host);
   await settled();
   expect(boxes(host)).toEqual([]);
-  // With nothing typed, there's nothing to keep a box for.
+  expect(document.activeElement).toBe(list(host));
+});
+
+test('a wait that ends that way with nothing typed closes the box, and says why', async () => {
+  const host = await opened();
   press('r');
+  act(() => {
+    pullIs({ compared: 'now' });
+    diffIs(true, { kind: 'local' });
+  });
   await settled();
   expect(boxes(host)).toEqual([]);
+  expect(refusal(host)).not.toBe('');
+  expect(document.activeElement).toBe(list(host));
+  expect(keptAway.get(TAB.id)).toEqual([]);
+});
+
+test('a thread on screen is written in there at once, with no wait', async () => {
+  const host = await opened();
+  act(() => threadsAre([onScreen('T2')]));
+  await settled();
+  for (const key of ['r', 'i', 'c']) {
+    list(host).focus();
+    press(key);
+    if (key === 'i') await settled();
+    expect(ahead(host)).toBeNull();
+    expect(boxes(host).filter(({ focused }) => focused)).toHaveLength(1);
+    type(` ${key}`);
+  }
+  // Beside its lines, each open box closed as the next opened, its words kept.
+  await settled();
+  expect(asked('comments.draft')).toMatchObject([
+    { place: { kind: 'reply', thread: 'T2' }, text: ' r' },
+    { place: { kind: 'edit', thread: 'T2' }, text: 'Why? i' },
+  ]);
+});
+
+test.each([['r'], ['c'], ['i']])(
+  '`%s` goes under the file’s header where the diff draws none of its lines, closing the box open beside a line',
+  async (key) => {
+    const host = await opened();
+    act(() => threadsAre([{ ...onScreen('T2'), path: 'src/large.ts' }]));
+    await act(() => comment(TAB, { kind: 'line', at: lineOn(3) }, 'review'));
+    await settled();
+    type('Another.');
+    list(host).focus();
+    press(key);
+    await settled();
+    expect(boxes(host)).toEqual([expect.objectContaining({ ahead: false, focused: true })]);
+    type(' Here.');
+    expect(boxes(host)[0]?.text).toContain('Here.');
+    expect(asked('comments.draft')).toContainEqual(expect.objectContaining({ text: 'Another.' }));
+  },
+);
+
+test('`c` closed before main says whether GitHub takes a comment there opens nothing after', async () => {
+  const host = await opened();
+  const { promise, resolve } = Promise.withResolvers<Commentable>();
+  commentable = () => promise;
+  press('c');
+  type('And here.');
+  await r1Comes();
+  expect(boxes(host)).toMatchObject([{ ahead: false, focused: true }]);
+  press('Escape');
+  if (boxes(host).length > 0) press('Escape');
+  expect(boxes(host)).toEqual([]);
+  resolve({ kind: 'diff', hunks: [] });
+  await settled();
+  expect(boxes(host)).toEqual([]);
+  expect(asked('comments.draft').at(-1)).toMatchObject({ text: 'And here.' });
 });
 
 test('a long wait says so, closing the box only where nothing was typed, which goes in the diff all the same', async () => {
@@ -558,7 +689,7 @@ test('`i` is typed in before main starts its draft, and its words are a reply wh
   // The diff is there first: it's in no box that can't be sent.
   await r1Comes();
   expect(boxes(host)).toMatchObject([{ ahead: true }]);
-  resolve({ kind: 'refused', refusal: { kind: 'notYours' } });
+  resolve({ kind: 'refused', refusal: { kind: 'gone' } });
   await settled();
   expect(asked('comments.draft').at(-1)).toMatchObject({ place: REPLY, text: 'Because.' });
   expect(asked('comments.discard')).toMatchObject([{ place: EDIT }]);
@@ -575,8 +706,7 @@ test('`i` with nothing changed leaves no draft, whenever main starts it', async 
   const { promise, resolve } = Promise.withResolvers<ActOutcome>();
   editing = () => promise;
   press('i');
-  press('Escape');
-  press('Escape');
+  escape(host);
   expect(boxes(host)).toEqual([]);
   resolve({ kind: 'done' });
   await settled();
@@ -590,13 +720,7 @@ test.each([['r'], ['c'], ['i']])(
   async (key) => {
     const { promise, resolve } = Promise.withResolvers<void>();
     const host = await opened();
-    await act(() =>
-      comment(
-        TAB,
-        { kind: 'line', at: { file: drawnFor(TAB.id)!.order[0]!, side: 'new', line: 3 } },
-        'review',
-      ),
-    );
+    await act(() => comment(TAB, { kind: 'line', at: lineOn(3) }, 'review'));
     await settled();
     type('Another.');
     list(host).focus();

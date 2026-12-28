@@ -61,6 +61,7 @@ vi.mock('@lo/ui/code', () => ({
       mode: 'insert',
       previewing: false,
       focus: () => field.focus(),
+      reveal() {},
       insert() {},
       replace(from: number, to: number, text: string) {
         field.value = field.value.slice(0, from) + text + field.value.slice(to);
@@ -197,6 +198,7 @@ function drawBlock(): { writing: WritingBlock; texts: string[]; marks: DraftMark
         onScreen: true,
         freeze() {},
         focus() {},
+        reveal() {},
         insert() {},
         replace() {},
         preview() {},

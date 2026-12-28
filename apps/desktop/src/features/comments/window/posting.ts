@@ -69,13 +69,16 @@ function pressedAs(view: string, { id, stands }: Submitted, rows: readonly Threa
 
 /**
  * `now` by the ID GitHub gave it, once `rows`, main's threads, have the comment that started it,
- * which it was counted under until then.
+ * which it was counted under until then; or, as where GitHub refused that one, another that was on
+ * its way at the press.
  */
 export function namedBy(now: Posting, rows: readonly ThreadRow[]): Posting {
   if (!isGoing(now.id)) return now;
-  const id = rows
+  const its = rows
     .flatMap(({ comments }) => comments)
-    .find(({ sent }) => sent !== undefined && sentId(sent) === now.id)?.review;
+    .filter(({ sent }) => sent !== undefined && now.sends.has(sent));
+  const first = its.find(({ sent }) => sent !== undefined && sentId(sent) === now.id);
+  const id = (first ?? its.find(({ state }) => state === 'PENDING'))?.review;
   return id ? { ...now, id } : now;
 }
 

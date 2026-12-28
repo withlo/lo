@@ -20,8 +20,8 @@ code editor it started as.
 5. **Each view is a sheet.** The overview, diff and timeline sit on the ground (`lo-bg`) with round
    top corners, set into the lighter chrome the way the mark's ball sits in its socket. Two views
    side by side are two sheets, `lo-sp-8` of chrome apart. A page that isn't a pull request and has
-   no panels, as the Glossary and a merge queue, is a `Page`: no header and no sheet, the ground
-   from the tab strip down with square corners, its title in its content.
+   no panels, as the Glossary, a merge queue and Recent pull requests, is a `Page`: no header and no
+   sheet, the ground from the tab strip down with square corners, its title in its content.
 6. **Show what's true.** Real code, real states, real counts. Don't fake progress, round away errors
    or hide why something can't happen.
 
@@ -893,7 +893,7 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
   it comes, one red item says the last check failed, even while Lo waits to try again, until a check
   goes through (`PageStatus`). It's not there while its chip or a `Problem` in its body says why,
   and no item names the account, which the page's head does. The chip, as in a pull request's
-  header, is for GitHub giving no answer.
+  header, is for GitHub giving no answer. Recent pull requests, which Lo keeps itself, has neither.
 - An item's details are, in order: what it is in one line, where its label doesn't say, as the code
   index's doesn't; one line of state (`StatusLine`); the facts it knows (`StatusFacts`), such as
   what it covers, where it is and when it last ran, never a number it doesn't know; and its actions
@@ -1009,7 +1009,7 @@ tokens. Their code is the source for how each one looks.
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Window           | PullRequestTab, TabBar, PRHeader, AccountButton, Page, StatusBar, Banner, Offer, DismissButton, Panes, Splitter                     |
 | Panels           | StackTree, FileTree                                                                                                                 |
-| Controls         | Button, CommandButton, HintButton, MoreButton, CopyButton, Key, SegmentedControl, Switch, Input                                     |
+| Controls         | Button, CommandButton, HintButton, MoreButton, CopyButton, Key, SegmentedControl, Switch, Input, SearchField                        |
 | Marks            | Icon, Glyphs, StatePill, Tag, Avatar, Marks                                                                                         |
 | Floating         | Dialog, Popover, ThreadPopover, ContextMenu, Palette, FindBar, Tooltip, ToastStack                                                  |
 | Motion and waits | Collapse, Swap, Loading, Skeleton, Spinner, LogoMotion, Problem, EmptyState                                                         |
@@ -1025,7 +1025,13 @@ A `Page`'s head doesn't scroll: title, facts, tools. It shows whatever the body 
 can't be read still says what it is and who it's read as. Controls not known yet hold their row, and
 a row comes or goes only as the body shows something else, so nothing drawn moves. Its one column is
 `lo-timeline-w` at most, centred, and what fills the body, as a `Problem` does, has the tab's whole
-width.
+width. A press on its empty part gives its list the keys, where one on a bar leaves focus where it
+is. Recent pull requests, whose title says it all, has no facts, and at its title's end, where the
+others name their account, it says how many it's across.
+
+A row of a list of pull requests, in a merge queue or in Recent, is two lines: its title, and under
+it its number, then where it is and who wrote it. Both lines start at the same place in every row,
+so a title or a number is found by looking down one edge. What else the row says is at its end.
 
 Every `Avatar` of an account is given its picture's address, in the confirmations and lists too.
 With it, it's an empty disc on `lo-bg-raised` until the picture has loaded, which then fades in over
@@ -1171,7 +1177,11 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   has "Add to review" alone. A dimmed action says why in its tooltip.
 - **Opening.** The box is open in the frame after the key, which waits for nothing: what Lo still
   has to ask, the box says once it knows. The box at the timeline's end opens under the first rows
-  of the timeline's skeleton while its rows are read, and stays where it is as they come above it.
+  of the timeline's skeleton while its rows are read, and stays where it is as they come above it. A
+  reply, an edit or a comment asked for on a thread's row in a list opens before the diff shows the
+  thread: over the foot of the middle view, as wide as a thread's popover, its quiet line saying
+  where it's going. It has focus and a name for a screen reader from the press, shows once the wait
+  has run 300 ms, and goes under the thread as it is.
 - **Sending.** At the press the text is taken as it is, and focus goes back to where the box is: the
   line, or the list. A comment on lines or a file, or a reply, is its thread's comment from the
   frame after the press: its box goes, and its card is drawn as every thread is, in its place and at
@@ -1199,7 +1209,7 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   "Check again", which only looks. Its buttons are dimmed with "Check again first" until Lo knows:
   found, the card takes the box's place; not found, the box's action sends it again. An edit and a
   resolve follow the same rule: a card's "Resolve not confirmed" offers "Check again", and "Try
-  again" only once Lo knows it didn't go.
+  again" only once Lo has read that the thread isn't resolved.
 - **A change shows as done.** A resolve, an unresolve or a delete shows from the frame after the
   press, wherever its thread is drawn or counted: the card is resolved and folds, or the comment is
   gone, and its thread with it when that was its only one. After 300 ms a small ring takes the place
@@ -1219,8 +1229,9 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   Several on one pull request for one reason are one toast, "Couldn’t resolve 3 threads", which
   shows the first. From another tab the toast names the pull request, "Couldn’t send the comment on
   #41", a change's with its repo where another's is on screen, and once its own tab has closed, its
-  "Open draft" opens that again on the draft. Its thread's mark has the dot while the card or box
-  says it. Nothing is sent again from the toast.
+  "Open draft" opens that again on the draft. A resolve or a delete that ended with no window to say
+  it, as Lo quit, is said by the next to open, and its "Show thread" opens the pull request at it.
+  Its thread's mark has the dot while the card or box says it. Nothing is sent again from the toast.
 - **Attached files.** A file goes in at the cursor as a placeholder while it uploads. If the upload
   fails or is refused, Lo takes the placeholder out itself and the file's row says what happened. A
   comment sent meanwhile is its card from the press, as any is, saying "Uploading…" where its time

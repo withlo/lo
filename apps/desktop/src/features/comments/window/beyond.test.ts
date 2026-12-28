@@ -21,6 +21,7 @@ import {
   stopsAt,
   strayed,
   threadsSpent,
+  wayTo,
 } from './panel.ts';
 import type * as Threads from './threads.ts';
 import { held, listed } from './threads.ts';
@@ -41,6 +42,12 @@ const screen = vi.hoisted(() => ({
   /** The comparison its files are of, by its key, and why they couldn't be read. */
   comparison: null as string | null,
   failure: undefined as string | undefined,
+  /** How each file changed, and what one viewed before shows from. */
+  change: 'modified',
+  since: null as string | null,
+  /** Why revisions can't be compared yet, and how the local copy is. */
+  waitingFor: null as ComparisonView['waitingFor'],
+  local: undefined as string | undefined,
   compared: [] as unknown[],
   asked: [] as string[],
   said: [] as string[],
@@ -49,6 +56,7 @@ const screen = vi.hoisted(() => ({
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   activeTab: () => ({ kind: 'pull', id: VIEW, owner: 'rozed-dev', repo: 'e2e', number: 94 }),
+  localCopyOf: () => screen.local && { kind: screen.local },
 }));
 vi.mock('../../diff/window/shared.ts', async (original) => ({
   ...(await original<typeof DiffShared>()),
@@ -57,7 +65,12 @@ vi.mock('../../diff/window/shared.ts', async (original) => ({
     comparison: screen.comparison,
     compareFrom: null,
     start: null,
-    files: screen.files.map((text) => ({ path: { text }, previous: null })),
+    files: screen.files.map((text) => ({
+      path: { text },
+      previous: null,
+      change: screen.change,
+      since: screen.since,
+    })),
   }),
   diffFailure: () => screen.failure,
   showThread: (_view: string, id: string, when: string) => {
@@ -111,7 +124,7 @@ function revisions(): ComparisonView {
     comparison: screen.from === null ? null : { from: screen.from, to: screen.at },
     pending: null,
     offered: null,
-    waitingFor: null,
+    waitingFor: screen.waitingFor,
     settled: true,
     nothingNewSince: null,
     replay: null,
@@ -172,7 +185,8 @@ function read(): void {
 
 beforeEach(() => {
   Object.assign(screen, { from: null, files: ['src/a.ts'], compared: [], asked: [], said: [] });
-  Object.assign(screen, { comparison: null, failure: undefined });
+  Object.assign(screen, { comparison: null, failure: undefined, change: 'modified', since: null });
+  Object.assign(screen, { waitingFor: null, local: undefined });
   strayed(VIEW, 'jump');
   drawn(HEAD, ['one', 'two'], 'two');
 });
@@ -417,4 +431,32 @@ test('a thread asked for never shows once its diff is drawn without it, it’s d
   expect(neverShows(VIEW, 'old1', false)).toEqual({ kind: 'why', why: screen.failure });
   const gone = { kind: 'why', why: 'That thread was deleted elsewhere' };
   expect(neverShows(VIEW, 'deleted', false)).toEqual(gone);
+});
+
+test('where a thread is written in is said before it shows there, or why it can’t be, by the diff’s own places', () => {
+  const removed = { ...row('removed', 7), side: 'LEFT' as const };
+  list(row('one', 4), row('old1', 5, FIRST), row('lost', 6, null), removed);
+  expect(wayTo(VIEW, 'one')).toEqual({ where: 'a.ts · line 4' });
+  expect(wayTo(VIEW, 'old1')).toEqual({ where: 'a.ts · line 5 · r1' });
+  expect(wayTo(VIEW, 'lost')).toEqual({ why: 'This thread’s commit is no longer on GitHub' });
+  // On a line it removed: in the whole diff, or a file it deletes, and not in what's new since the
+  // reader last viewed the file, whose older side is no commit's.
+  expect(wayTo(VIEW, 'removed')).toEqual({ where: 'a.ts · line 7, removed' });
+  screen.change = 'deleted';
+  expect(wayTo(VIEW, 'removed')).toEqual({ where: 'a.ts · line 7, removed' });
+  Object.assign(screen, { change: 'modified', since: FIRST });
+  expect(wayTo(VIEW, 'removed')).toEqual({ why: 'This thread’s lines aren’t in this diff' });
+  expect(wayTo(VIEW, 'one')).toEqual({ where: 'a.ts · line 4' });
+});
+
+test.each<[ComparisonView['waitingFor'], string | undefined, string]>([
+  ['git', undefined, 'Git wasn’t found'],
+  ['local', 'cloning', 'Fetching local copy…'],
+  ['local', 'failed', 'Can’t fetch the local copy'],
+])('what waits for the local copy (%s, %s) can’t be written in yet', (waitingFor, local, why) => {
+  list(row('one', 4), row('old1', 5, FIRST));
+  Object.assign(screen, { waitingFor, local });
+  expect(wayTo(VIEW, 'old1')).toEqual({ why });
+  // One on screen needs none.
+  expect(wayTo(VIEW, 'one')).toEqual({ where: 'a.ts · line 4' });
 });

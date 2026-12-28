@@ -70,8 +70,14 @@ import * as acts from './acts.ts';
 import { underWay } from './asked.ts';
 import {
   act,
+  type Ahead,
+  aheadBoxes,
+  aheadEvents,
   boxNamed,
+  boxOpen,
+  boxToWrite,
   canWrite,
+  closeAhead,
   comment,
   commentOnBlock,
   focusAgainIn,
@@ -79,8 +85,8 @@ import {
   hasBox,
   homeInBlock,
   keepBoxesOf,
-  keptAway,
   keepWords,
+  keptAway,
   keptCount,
   knowPull,
   keptOpen,
@@ -93,6 +99,7 @@ import {
   lastDiscarded,
   leaveBoxes,
   leavingFrom,
+  markDrafts,
   undiscard,
   undiscarding,
   UNDO_TIME,
@@ -100,6 +107,7 @@ import {
   openAt,
   openInBlock,
   placeBeside,
+  putInDiff,
   restore,
   restoreBlock,
   restoreSoon,
@@ -115,6 +123,7 @@ import {
   takeJoined,
   takenDown,
   bringToTimeline,
+  drawnAhead,
   drawnInTimeline,
   linesChange,
   linesTaken,
@@ -131,6 +140,7 @@ import {
   timelineBoxes,
   type Box,
   waitsForFile,
+  writeAhead,
 } from './boxes.ts';
 import { landed } from './landed.ts';
 import { onPull } from './onpull.ts';
@@ -325,6 +335,7 @@ function composerOf(draft: string, on: ComposerEvents): Drawn['composer'] {
     focus() {
       composer.focused += 1;
     },
+    reveal: vi.fn<() => void>(),
     insert: vi.fn<(text: string) => void>(),
     replace(from: number, to: number, text: string) {
       composer.text = composer.text.slice(0, from) + text + composer.text.slice(to);
@@ -736,15 +747,6 @@ describe('opening a box', () => {
     expect(asked('comments.commentable')).toEqual([
       { id: VIEW, on: NUMBERED, path: 'src/backoff.ts', previous: null },
     ]);
-  });
-
-  test('`c` on a line the diff doesn’t draw, as a thread’s in a file kept out, opens it under the file’s header', async () => {
-    const { drawn } = fakeDiff(onALine);
-    const at = { file: 'f0', side: 'new', line: 5 } as const;
-    const box = await comment(tab(), { kind: 'line', at }, 'review');
-    expect(drawn.map((each) => [each.at, each.options?.focus])).toEqual([[{ file: 'f0' }, true]]);
-    expect(box?.composer).toBe(drawn[0]!.composer);
-    expect(box?.state.place).toEqual(onLines(null, 5));
   });
 
   test('`c` opens it before main says which lines take a comment, on those the diff shows in the pull request’s hunks', async () => {
@@ -5708,7 +5710,7 @@ describe('beside lines, on a code block', () => {
     const { drawn, writing } = fakeBlock(HEAD);
     const home = homeInBlock(VIEW, writing, 't1');
     expect(home).toMatchObject({ kind: 'block', block: { commit: HEAD, at: { from: 5, to: 5 } } });
-    expect(openInBlock(VIEW, home!, { kind: 'reply', thread: 't1' }, '')).toBeDefined();
+    expect(openInBlock(VIEW, home!, { kind: 'reply', thread: 't1' }, '')).toBe(true);
     // Hidden or not, the diff's box goes: none's left there to take what's typed for it.
     expect(diffs.drawn[0]!.composer.closed).toBe('dismiss');
     expect(drawn).toHaveLength(1);
@@ -5722,8 +5724,8 @@ describe('beside lines, on a code block', () => {
     const home = homeInBlock(VIEW, writing, 't1')!;
     state.fails = true;
     const edit = { kind: 'edit', thread: 't1', comment: 'c1' } as const;
-    expect(openInBlock(VIEW, home, { kind: 'reply', thread: 't1' }, '')).toBeUndefined();
-    expect(openInBlock(VIEW, home, edit, 'GitHub’s text')).toBeUndefined();
+    expect(openInBlock(VIEW, home, { kind: 'reply', thread: 't1' }, '')).toBe(false);
+    expect(openInBlock(VIEW, home, edit, 'GitHub’s text')).toBe(false);
     // The edit's draft, saved as its box came to the block, goes with it.
     expect(asked('comments.discard')).toEqual([{ id: VIEW, place: edit }]);
     // The block drawn again draws neither, and marks no draft.
@@ -5734,7 +5736,7 @@ describe('beside lines, on a code block', () => {
     expect(drawn).toEqual([]);
     expect(marks).toEqual([]);
     // Asked for again, it opens.
-    expect(openInBlock(VIEW, home, { kind: 'reply', thread: 't1' }, '')).toBeDefined();
+    expect(openInBlock(VIEW, home, { kind: 'reply', thread: 't1' }, '')).toBe(true);
     expect(drawn).toHaveLength(1);
   });
 
@@ -5747,9 +5749,9 @@ describe('beside lines, on a code block', () => {
     acts.reply(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 2 } });
     expect(diffs.drawn).toHaveLength(1);
     const home = homeInBlock(VIEW, writing, 't1')!;
-    expect(openInBlock(VIEW, home, { kind: 'reply', thread: 't1' }, '', writing)).toBeDefined();
+    expect(openInBlock(VIEW, home, { kind: 'reply', thread: 't1' }, '', writing)).toBe(true);
     const edit = { kind: 'edit', thread: 't1', comment: 't1_C1' } as const;
-    expect(openInBlock(VIEW, home, edit, 'GitHub’s text', writing)).toBeDefined();
+    expect(openInBlock(VIEW, home, edit, 'GitHub’s text', writing)).toBe(true);
     expect(drawn.map(({ at, options }) => [at, options?.focus])).toEqual([
       [{ thread: 't1' }, true],
       [{ thread: 't1' }, true],
@@ -5893,9 +5895,7 @@ describe('beside lines, on a code block', () => {
     const second = fakeBlock(OLDER, 'x1');
     const home = homeInBlock(VIEW, second.writing, 't1')!;
     overview.blocks.delete('x1');
-    expect(
-      openInBlock(VIEW, home, { kind: 'reply', thread: 't1' }, '', second.writing),
-    ).toBeDefined();
+    expect(openInBlock(VIEW, home, { kind: 'reply', thread: 't1' }, '', second.writing)).toBe(true);
     expect(second.drawn).toEqual([]);
     expect(first.drawn).toHaveLength(1);
     // `c` asked on it as it goes opens nothing.
@@ -6126,49 +6126,106 @@ function withThreads(...rows: ThreadRow[]) {
   return fake;
 }
 
-describe('words typed for a box that never opened', () => {
+/** A box at `place`, written in ahead of the diff, with `text` typed in it. */
+function writtenAhead(place: DraftPlaceRow, text: string) {
+  const box = boxToWrite(VIEW, place, 'now');
+  const left: string[] = [];
+  const ahead: Ahead = {
+    box,
+    goes: 'Going there…',
+    close: () => left.push('close'),
+    left: () => left.push('left'),
+  };
+  writeAhead(ahead);
+  const composer = composerOf('', aheadEvents(ahead));
+  drawnAhead(ahead, composer);
+  composer.replace(0, 0, text);
+  return { box, composer, left };
+}
+
+describe('a box written in ahead of the diff', () => {
   const REPLY = { kind: 'reply', thread: 'T5' } as const;
 
-  test('are its draft, kept until the diff has a place for it, and open there unfocused', async () => {
+  test('goes in it as it is, once, on the lines the diff has it on, its draft with it', () => {
+    const { drawn } = withThreads(threadRow('T5', 5));
+    const { box, composer } = writtenAhead(onLines(null, 4), 'And here.');
+    saveAll();
+    expect(boxOpen(VIEW)).toBe(false);
+    expect(putInDiff(box, onLines(null, 5))).toBe(true);
+    expect(drawn).toMatchObject([
+      { at: { file: 'f0', side: 'new', line: 5 }, options: { focus: true, kept: {} } },
+    ]);
+    // Drawn there before it goes from here, so focus has somewhere to go.
+    expect([box.composer, composer.closed]).toEqual([drawn[0]!.composer, 'dismiss']);
+    expect(drawn[0]!.composer.focused).toBe(0);
+    expect([box.state.ahead, aheadBoxes.get(VIEW)]).toEqual([undefined, undefined]);
+    expect(boxOpen(VIEW)).toBe(true);
+    expect(asked('comments.draft').slice(-2)).toMatchObject([
+      { place: onLines(null, 5), text: 'And here.' },
+      { place: onLines(null, 4), text: '' },
+    ]);
+    expect(putInDiff(box, onLines(null, 5))).toBe(true);
+    expect(drawn).toHaveLength(1);
+  });
+
+  test('goes under its file’s header where the diff draws none of its lines, or stays where it was', () => {
+    const { drawn } = fakeDiff(onALine);
+    const { box, composer } = writtenAhead(onLines(null, 5), 'And here.');
+    expect(putInDiff(box, onLines(null, 5))).toBe(true);
+    expect(drawn.map(({ at }) => at)).toEqual([{ file: 'f0' }]);
+    expect(composer.closed).toBe('dismiss');
+    const reply = writtenAhead(REPLY, 'Yes.');
+    expect(putInDiff(reply.box, REPLY)).toBe(false);
+    expect([reply.box.composer, reply.composer.closed]).toEqual([reply.composer, undefined]);
+  });
+
+  test('sends nothing, and closed, its words are counted as a draft until the diff has a place for it', async () => {
+    diff.current = undefined;
+    const { box, composer } = writtenAhead(REPLY, 'Yes.');
+    await send(box, 'now');
+    expect(asked('comments.send')).toEqual([]);
+    expect(notice()?.title).toBe('The thread isn’t on screen yet');
+    closeAhead(box, false);
+    expect(composer.closed).toBe('dismiss');
+    expect(keptCount(keptAway.get(VIEW))).toBe('1 kept draft');
+    expect(asked('comments.draft').at(-1)).toMatchObject({ place: REPLY, text: 'Yes.' });
+    const { drawn } = withThreads(threadRow('T5', 5));
+    markDrafts(VIEW);
+    expect(keptAway.get(VIEW)).toEqual([]);
+    expect(drawn).toEqual([]);
+    expect(putInDiff(boxToWrite(VIEW, REPLY, 'review'), REPLY)).toBe(true);
+    expect(drawn).toMatchObject([{ at: { thread: 'T5' }, composer: { text: 'Yes.', focused: 1 } }]);
+  });
+
+  test('gives its place up as its draft is discarded', () => {
+    diff.current = undefined;
+    const { box, left } = writtenAhead(REPLY, 'Yes.');
+    act(box, 'discard');
+    expect(aheadBoxes.get(VIEW)).toBeUndefined();
+    expect(keptAway.get(VIEW)).toEqual([]);
+    expect(left).toEqual([]);
+  });
+
+  test('that an edit’s was, where main refuses it, leaves its words to a reply, after what that has', () => {
     diff.current = undefined;
     keepWords(VIEW, REPLY, 'Yes.');
-    keepWords(VIEW, REPLY, ' Doubling.');
     expect(keptCount(keptAway.get(VIEW))).toBe('1 kept draft');
-    saveAll();
-    expect(asked('comments.draft').at(-1)).toMatchObject({
-      place: REPLY,
-      text: 'Yes. Doubling.',
-    });
-    const { drawn } = withThreads(threadRow('T5', 5));
-    restore(VIEW);
-    expect(drawn).toMatchObject([
-      { at: { thread: 'T5' }, options: { focus: false }, composer: { text: 'Yes. Doubling.' } },
-    ]);
-    expect(keptAway.get(VIEW)).toEqual([]);
-  });
-
-  test('go after what the box there has, as they would have been typed', () => {
+    expect(asked('comments.draft').at(-1)).toMatchObject({ place: REPLY, text: 'Yes.' });
     const { drawn } = withThreads(threadRow('T5', 5));
     acts.reply(tab(), { kind: 'thread', thread: 'T5' });
-    drawn[0]!.composer.replace(0, 0, 'Yes.');
-    keepWords(VIEW, REPLY, ' Doubling.');
+    keepWords(VIEW, REPLY, 'Doubling.');
     expect(drawn).toHaveLength(1);
-    expect(drawn[0]!.composer.text).toBe('Yes. Doubling.');
+    expect(drawn[0]!.composer.text).toBe('Yes.\n\nDoubling.');
     expect(keptAway.get(VIEW)).toEqual([]);
   });
 
-  test('for another comment on a thread’s line are one there, at the commit it’s on', async () => {
+  test('of another comment on a thread’s line is where the diff has that, and until it does, at its commit', () => {
     diff.current = undefined;
     const thread = threadRow('T5', 5, { startLine: 4, startSide: 'RIGHT' });
-    expect(placeBeside(thread, HEAD.toUpperCase())).toEqual(onLines(null, 5));
-    expect(placeBeside({ ...thread, subject: 'FILE' }, HEAD)).toMatchObject({ lines: null });
-    keepWords(VIEW, placeBeside(thread, HEAD), 'And here.', { how: 'now' });
-    const { drawn } = withThreads(thread);
-    restore(VIEW);
-    expect(drawn).toMatchObject([
-      { at: { file: 'f0', side: 'new', line: 5 }, composer: { text: 'And here.' } },
-    ]);
-    expect(boxIn(drawn[0]!).state.primary).toBe('now');
+    expect(placeBeside(VIEW, thread, HEAD.toUpperCase())).toEqual(onLines(null, 5));
+    expect(placeBeside(VIEW, { ...thread, subject: 'FILE' }, HEAD)).toMatchObject({ lines: null });
+    withThreads(thread);
+    expect(placeBeside(VIEW, thread, OLDER)).toEqual(onLines(null, 5));
   });
 });
 
@@ -6252,7 +6309,7 @@ describe('acting on a thread', () => {
     threadsCome(threadRow('T2', 2, taken));
     answers['comments.resolve'] = (): ActOutcome => ({
       kind: 'refused',
-      refusal: { kind: 'paused', until: new Date(2026, 10, 13, 14, 5).getTime() },
+      refusal: { kind: 'paused', until: Date.now() + 60_000 },
     });
     acts.resolve(tab(), ON_TWO);
     expect(shownRows()[0]?.resolved).toBe(false);

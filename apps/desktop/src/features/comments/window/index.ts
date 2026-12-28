@@ -46,9 +46,9 @@ import { changeSetting, settingNow, settingRow } from '../../settings/window/sha
 import { setLayerCounts } from '../../stacks/window/shared.ts';
 import { viewIds } from '../../tab/contract.ts';
 import {
-  above,
   activeTab,
   dialogs,
+  floating,
   onClosing,
   onFront,
   onSwitch,
@@ -76,6 +76,7 @@ import {
   remove,
   reply,
   resolve,
+  sayUnsaidActs,
   takeActs,
   takeEarlyActs,
   threadFor,
@@ -463,7 +464,7 @@ export default {
       render: ({ tab }) => createElement(ThreadsPanel, { tab }),
       count: UnresolvedCount,
     }),
-    defineView(above, {
+    defineView(floating, {
       id: 'comments.ahead',
       order: 10,
       render: ({ tab }) => createElement(BoxAhead, { tab }),
@@ -572,6 +573,9 @@ export default {
     drawThreadsWith(changed);
     main().subscribe('review', takeReview);
     main().subscribe('acts', takeActs);
+    // What was asked of a thread and didn't go, or may not have, with no window there to hear it.
+    main().subscribe('undone', sayUnsaidActs);
+    sayUnsaidActs();
     // A thread's mark has the dot while its card says a change asked of it failed.
     followFailures(changed);
     setThreader({

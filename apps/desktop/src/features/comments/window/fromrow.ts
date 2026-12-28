@@ -106,13 +106,13 @@ export function writeFromRow(tab: PullTab, thread: string, writing: Writing): vo
   let composing = false;
   /** Main has the edit's draft started, where it's an edit. */
   let ready = writing.start === undefined;
-  /** What waits for the box to be there to go in the diff. */
-  let put = (): boolean => false;
+  /** There's a box for the diff to have. */
+  let begun = false;
 
   const asked: AskedThere = {
     shown() {
       shown = true;
-      put();
+      if (begun) put();
     },
     ours: staysAt,
   };
@@ -129,6 +129,8 @@ export function writeFromRow(tab: PullTab, thread: string, writing: Writing): vo
   const place = writing.place();
   const fresh = writing.start !== undefined && !hasBox(view, place);
   const box = boxToWrite(view, place, writing.how, writing.text);
+  /** Whose it is, as it's asked for: a tab that closes no longer says. */
+  const as = box.login ?? '';
   const was = box.state.text;
   const typed = () => box.state.text !== was;
   /** It's an edit this started that nobody changed: its draft goes as it closes. */
@@ -145,7 +147,7 @@ export function writeFromRow(tab: PullTab, thread: string, writing: Writing): vo
     if (over) return;
     end();
     closeAhead(box, untouched());
-    if (ready && untouched()) dropStartedEdit(view, place, box.login ?? '');
+    if (ready && untouched()) dropStartedEdit(view, place, as);
   };
   /** The same, focus back where it was asked for. */
   const close = () => {
@@ -169,7 +171,8 @@ export function writeFromRow(tab: PullTab, thread: string, writing: Writing): vo
     box.set({ ahead: says });
     tell(says);
   };
-  put = () => {
+  /** Puts the box in the diff, once that can have it. Says whether it did. */
+  const put = (): boolean => {
     const at = shownAt(view, thread);
     if (over || given || !shown || !ready || composing || at === undefined) return false;
     if (!diffOnScreen(view) || writingDiff(view)?.awaits(at.file) !== false) return false;
@@ -183,13 +186,14 @@ export function writeFromRow(tab: PullTab, thread: string, writing: Writing): vo
     say(NOT_HERE);
     return false;
   };
+  begun = true;
   if (writing.start) {
     void writing.start().then((started) => {
       if (started) {
         ready = true;
         if (!over) put();
         // It closed first.
-        else if (untouched()) dropStartedEdit(view, place, box.login ?? '');
+        else if (untouched()) dropStartedEdit(view, place, as);
         return;
       }
       // It's said why. What was typed is no edit's draft, which can't be sent: it's a reply's.
@@ -198,7 +202,7 @@ export function writeFromRow(tab: PullTab, thread: string, writing: Writing): vo
       else leave();
       // Its tab closed, or acts as another account: the words stay where they were kept.
       if (!fresh || !hasBox(view, place)) return;
-      dropStartedEdit(view, place, box.login ?? '');
+      dropStartedEdit(view, place, as);
       if (words !== '') keepWords(view, { kind: 'reply', thread }, words);
     });
   }
@@ -232,7 +236,9 @@ export function writeFromRow(tab: PullTab, thread: string, writing: Writing): vo
   window.addEventListener('pointerdown', pressed, true);
   window.addEventListener('compositionstart', composes, true);
   window.addEventListener('compositionend', composes, true);
-  const limit = setTimeout(() => say(STILL_LOADING), LOADING_SLOW_MS);
+  const limit = setTimeout(() => {
+    if (!given) say(STILL_LOADING);
+  }, LOADING_SLOW_MS);
   stops.push(
     () => {
       document.removeEventListener('focusin', moved);

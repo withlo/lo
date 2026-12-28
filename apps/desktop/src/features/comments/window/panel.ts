@@ -40,7 +40,14 @@ import {
   type Compared,
   type ComparisonView,
 } from '../../revisions/window/shared.ts';
-import { activeTab, localCopyOf, pullOf, tabState, type PullTab } from '../../tab/window/shared.ts';
+import {
+  activeTab,
+  localCopyOf,
+  pullOf,
+  showRight,
+  tabState,
+  type PullTab,
+} from '../../tab/window/shared.ts';
 import { fileOrder } from '../../tree/window/shared.ts';
 import type { FileVersions } from '../../diff/contract.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
@@ -725,12 +732,37 @@ function noCopy(view: string): string {
 /**
  * Shows thread `id` of `tab`'s in the diff, from another view, as following a link to code does: a
  * jump, with focus in the code. One the diff on screen doesn't show, as an outdated one, shows as
- * the panel shows it, in the whole diff of the revision it's on.
+ * the panel shows it, in the whole diff of the revision it's on. Where the threads couldn't be read,
+ * the panel shows, which says why.
  */
 export function enterThread(tab: PullTab, id: string): void {
-  const row = threadIn(held.get(tab.id).threads, id);
+  const { threads } = held.get(tab.id);
+  if (threads?.status === 'failed') {
+    showRight(tab.id, 'comments.panel');
+    return;
+  }
+  const row = threadIn(threads, id);
   const elsewhere = typeof row !== 'string' && onScreenNow(tab.id, row) === false;
   if (elsewhere || !goInDiff(tab.id, id)) showThread(tab, id);
+}
+
+/**
+ * Whether what says where {@link enterThread} shows thread `id` of view `view` has come, as after its
+ * tab opens: its threads, or that they couldn't be read; its diff with its files, unless those
+ * couldn't be; and, where that doesn't show the thread, the revisions to compare.
+ */
+export function canEnter(view: string, id: string): boolean {
+  const { threads } = held.get(view);
+  if (threads?.status === 'failed') return true;
+  if (threads?.status !== 'ready') return false;
+  const row = threadIn(threads, id);
+  if (typeof row === 'string') return true;
+  const diff = diffStateOf(view);
+  if (!diff || (diff.files === null && diff.problem === null)) return false;
+  const here = onScreenNow(view, row);
+  if (here !== false) return here === true;
+  const known = revisionsOf(view);
+  return known !== undefined && known.status !== 'loading';
 }
 
 /**
@@ -741,13 +773,12 @@ function onScreenNow(view: string, row: ThreadRow): boolean | undefined {
   const state = diffStateOf(view);
   if (state?.at === null || state?.at === undefined) return undefined;
   const { at, comparison, compareFrom, start } = state;
-  const drawn = writingDiff(view)?.drawn();
+  const now = writingDiff(view)?.drawn();
   // As it's drawn, once what's drawn is what main last said: each file from where it's shown.
-  const same =
-    drawn?.at === at && drawn.comparison === comparison && drawn.compareFrom === compareFrom;
-  const files = same ? drawn.files : (state.files?.map(threadedFile) ?? [anyFile(row.path)]);
-  const now = { at, comparison, compareFrom, start, files };
-  return placeThreads([row], now, held.get(view).threads?.compared ?? null).threads.length > 0;
+  const same = now?.at === at && now.comparison === comparison && now.compareFrom === compareFrom;
+  const files = same ? now.files : (state.files?.map(threadedFile) ?? [anyFile(row.path)]);
+  const diff = { at, comparison, compareFrom, start, files };
+  return placeThreads([row], diff, held.get(view).threads?.compared ?? null).threads.length > 0;
 }
 
 /** File `versions` of a diff yet to be drawn, as its threads are placed on it. */

@@ -18,12 +18,16 @@ import {
 /** How much of the comment's first line the question shows. */
 const FIRST_LINE = 120;
 
-/** The comment's first line with any text, as the question shows it: a long one cut short. */
+/**
+ * The comment's first line with any text, as the question shows it: a long one cut short, and one
+ * it quotes only where it has no other.
+ */
 export function firstLine(body: string): string {
-  const line = body
+  const lines = body
     .split('\n')
     .map((each) => each.trim())
-    .find((each) => each !== '');
+    .filter((each) => each !== '');
+  const line = lines.find((each) => !each.startsWith('>')) ?? lines[0];
   if (line === undefined) return '';
   return line.length > FIRST_LINE ? `${line.slice(0, FIRST_LINE - 1)}…` : line;
 }

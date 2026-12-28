@@ -250,9 +250,9 @@ export function canClearFilter(): true | string {
   return recentStore.getState().query === '' ? 'The filter is empty' : true;
 }
 
-/** Whether the list shows a filter to go to, or why not: there's nothing to filter yet. */
+/** Whether there's anything to filter, and so a filter to go to, or why not. */
 export function filterable(): true | string {
-  return filterField ? true : 'No pull requests to filter';
+  return (recentStore.getState().rows ?? []).length > 0 || 'No pull requests to filter';
 }
 
 /** Goes to the filter, with what it holds selected. */

@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { beforeAll, expect, onTestFinished, test, vi } from 'vitest';
 
 import type { DeleteAsking } from './acts.ts';
-import { DeleteDialog } from './DeleteDialog.tsx';
+import { DeleteDialog, firstLine } from './DeleteDialog.tsx';
 
 vi.mock('../../../window/commands/registry.ts', () => ({
   registry: () => ({ keysOf: () => [], system: 'mac' }),
@@ -74,6 +74,13 @@ test('shows the comment’s first line, not the rest of it', () => {
   expect(dialog.textContent).toContain('Fixture C: Start a little higher?');
   expect(dialog.textContent).not.toContain('suggestion');
   expect(dialog.textContent).not.toContain('FIRST');
+});
+
+test('shows its own words, not those it quotes, unless there’s nothing else', () => {
+  const own = render('> Why not start higher?\n\nFixture C: It doubles.');
+  expect(own.textContent).toContain('Fixture C: It doubles.');
+  expect(own.textContent).not.toContain('Why not start higher?');
+  expect(firstLine('> Why not start higher?')).toBe('> Why not start higher?');
 });
 
 test('says a pending comment leaves your review, and a thread’s only comment takes it too', () => {

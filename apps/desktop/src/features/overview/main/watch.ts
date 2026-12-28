@@ -1,16 +1,16 @@
 // A pull request's tab's overview in main: the ref `refs/lo/pr/<n>`, read in the pull request's
-// repository, then in its fork, then, for a pull request from a fork, the copy the repository keeps
-// of the fork's (`refs/lo/kept/pr/<n>`), through GitHub's REST API as the tab's account, with each
-// answer's ETag, so a read that finds nothing changed costs nothing. It's read as the tab is shown
-// and as Lo comes back on screen (once in 30 s at most), and again every 30 s while the tab is on
-// screen and Lo is, in front or behind another window (every 5 minutes while Lo is off screen),
-// never sooner than GitHub's `x-poll-interval` asks; a public pull request opened without an
-// account is read once. While GitHub is out of reach, a read as the tab is shown or Lo comes back
-// on screen leaves a failure's retry where it was. A commit Lo hasn't seen is read whole before
-// it's offered, and a newer one never takes the place of the one on screen until it's loaded. What
-// was read is kept, so the overview shows at once the next time, offline too; and once none of
-// them holds one, what was kept stays on screen, a saved copy, as it does the next time. A closed
-// or merged pull request's is never forgotten to make room. A stack's overview,
+// repository, then, for a pull request from a fork, in the fork, with the copy the repository keeps
+// of the fork's (`refs/lo/kept/pr/<n>`) beside it, through GitHub's REST API as the tab's account,
+// with each answer's ETag, so a read that finds nothing changed costs nothing. It's read as the tab
+// is shown and as Lo comes back on screen (once in 30 s at most), and again every 30 s while the
+// tab is on screen and Lo is, in front or behind another window (every 5 minutes while Lo is off
+// screen), never sooner than GitHub's `x-poll-interval` asks; a public pull request opened without
+// an account is read once. While GitHub is out of reach, a read as the tab is shown or Lo comes
+// back on screen leaves a failure's retry where it was. A commit Lo hasn't seen is read whole
+// before it's offered, and a newer one never takes the place of the one on screen until it's
+// loaded. What was read is kept, so the overview shows at once the next time, offline too; and once
+// none of them holds one, what was kept stays on screen, a saved copy, as it does the next time. A
+// closed or merged pull request's is never forgotten to make room. A stack's overview,
 // `refs/lo/stack/<id>`, is read the same way, beside its layer's.
 //
 // The tab opens on its overview when it has one to show, deciding within a bound, so what that
@@ -586,8 +586,9 @@ export class OverviewTab {
   }
 
   /**
-   * What the ref holds: in the pull request's repository, unless `base` is false, else in its fork;
-   * nothing yet when that's for the fork to say, and the tab doesn't know where its head is.
+   * What the ref holds: in the pull request's repository, unless `base` is false, else in its fork,
+   * else in the copy the repository keeps of the fork's; nothing yet when that's for the fork to say,
+   * and the tab doesn't know where its head is.
    */
   async #find(
     github: Github,
@@ -603,10 +604,21 @@ export class OverviewTab {
     }
     const fork = this.#fork;
     if (fork === undefined) return undefined;
-    if (fork && !fork.equals(pull.repository)) {
+    // Only a fork's pull request has a copy, kept by the overview workflow, a gone fork's too. Most
+    // have neither, so both are asked for at once.
+    const own =
+      fork && !fork.equals(pull.repository)
+        ? this.#ask(github, 'fork', fork, this.#ref(pull))
+        : undefined;
+    const copy = this.#forked
+      ? this.#ask(github, 'kept', pull.repository, this.#keptRef(pull))
+      : undefined;
+    // Until the fork is known to have none, what comes of the copy's is nothing to anyone.
+    copy?.catch(() => undefined);
+    if (fork && own) {
       let there: OverviewRef;
       try {
-        there = await this.#ask(github, 'fork', fork, this.#ref(pull));
+        there = await own;
       } catch (error) {
         // A fork GitHub no longer has, or the account can't see, holds no overview it can read.
         if (!isGone(error)) throw error;
@@ -617,9 +629,8 @@ export class OverviewTab {
       }
       if (there.kind === 'other') return { kind: 'other' };
     }
-    // Only a fork's pull request has a copy, kept by the overview workflow, a gone fork's too.
-    if (!this.#forked) return { kind: 'none' };
-    const kept = await this.#ask(github, 'kept', pull.repository, this.#keptRef(pull));
+    if (!copy) return { kind: 'none' };
+    const kept = await copy;
     if (kept.kind === 'commit') {
       return { kind: 'commit', sha: kept.sha, source: 'kept', repository: pull.repository };
     }

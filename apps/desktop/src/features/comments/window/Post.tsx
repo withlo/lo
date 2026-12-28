@@ -31,10 +31,12 @@ import {
   type Drawn,
   drawnOf,
   keepDrawn,
+  keepWrittenTree,
   renderedOf,
   treeOf,
   writtenDrawn,
   wroteHere,
+  wroteText,
 } from './store.ts';
 
 /** A pull request on github.com. */
@@ -49,13 +51,13 @@ export interface PostProps {
   readonly view: string;
   readonly post: PostRef;
   /**
-   * The ID it was drawn under until GitHub gave it its own, for one sent from here: drawn under
-   * either, it's the same post, whose elements stay.
+   * What it was drawn under until GitHub gave it its ID, for one sent from here: drawn under either,
+   * it's the same post, whose elements stay.
    */
   readonly was?: string | undefined;
   /** Its Markdown, as GitHub gave it with what was read about it. */
   readonly markdown: string;
-  /** That's the reader's own edit of it instead, which what was read doesn't show yet. */
+  /** That's what the reader wrote instead, which what was read doesn't show yet. */
   readonly ahead?: boolean | undefined;
   /** The pull request it's on, which its references and relative links are read against. */
   readonly pull: PostPull;
@@ -189,6 +191,8 @@ function Text({
 
   // Its tree, made anew from its HTML once that's there, or from its Markdown.
   useEffect(() => {
+    // The reader's own: GitHub's copy of it starts from the tree made here, wherever that's drawn.
+    if (early) wroteText(view, text);
     const kept = keptFor(view, post, text);
     if (kept && kept.html === from && kept.markdown === text) {
       keepDrawn(view, post, kept);
@@ -209,6 +213,7 @@ function Text({
         if (stop.signal.aborted) return;
         const next = { html: from, markdown: text, rendered };
         keepDrawn(view, post, next);
+        if (early) keepWrittenTree(view, text, rendered);
         setMade(next);
       })
       .catch((error: unknown) => {
@@ -231,7 +236,7 @@ function Text({
       stop.abort();
       clearTimeout(again);
     };
-  }, [view, post, from, text, markdownFailed, retry, owner, repo, number]);
+  }, [view, post, from, text, early, markdownFailed, retry, owner, repo, number]);
 
   // The tree of its text as it is now: one the window just saved is kept before the effect runs.
   const newest = made?.markdown === text ? made : keptFor(view, post, text);

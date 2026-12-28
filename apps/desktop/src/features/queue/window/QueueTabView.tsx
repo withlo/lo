@@ -26,7 +26,6 @@ import {
   SegmentedControl,
   Spinner,
   StatusBar,
-  StatusKeys,
   Swap,
   Tooltip,
   type HeaderConnection,
@@ -36,9 +35,10 @@ import {
   type WaitingEntry as TableWaiting,
 } from '@lo/ui';
 import { controlOf, keyLabels, runControl, setScopeSource, type Target } from '@lo/ui/commands';
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 
+import { HeldKeys } from '../../../window/commands/held.tsx';
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
 import { RefusedStatus } from '../../../window/commands/notices.tsx';
 import { registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
@@ -86,15 +86,6 @@ function useNow(): number {
     return () => clearInterval(timer);
   }, []);
   return now;
-}
-
-const onHeldKeys = (listener: () => void) => registry().onHeldKeys(listener);
-const heldKeys = () => registry().heldKeys();
-
-/** The keys held for a command still to come, as `g` before `gx`. */
-function HeldKeys() {
-  const held = useSyncExternalStore(onHeldKeys, heldKeys);
-  return held === '' ? null : <StatusKeys keys={held} />;
 }
 
 /** A row as a command's target. */

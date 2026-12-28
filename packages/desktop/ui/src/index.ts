@@ -121,6 +121,7 @@ export {
 export { Button, type ButtonProps } from './Button.tsx';
 export { CommandButton, type CommandButtonProps } from './CommandButton.tsx';
 export { Input, type InputProps } from './Input.tsx';
+export { SearchField, type SearchFieldProps } from './SearchField.tsx';
 export { Meter, type MeterProps } from './Meter.tsx';
 export { about, ago, agoAlone, bytes, clock, duration } from './formats.ts';
 export {

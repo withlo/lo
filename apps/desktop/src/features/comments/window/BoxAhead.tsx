@@ -6,7 +6,14 @@
 
 import { useSlow } from '@lo/ui';
 import { createComposer } from '@lo/ui/code';
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 
 import { diffOnScreen } from '../../diff/window/shared.ts';
 import { useMiddle, useTabState, type PullTab } from '../../tab/window/shared.ts';
@@ -21,6 +28,17 @@ const LABELS: Readonly<Record<DraftPlaceRow['kind'], string>> = {
   edit: 'Edit comment',
   conversation: 'Comment',
 };
+
+/** What takes focus as it's pressed, in the box, and what holds the box. */
+const TAKES_FOCUS = 'button, a, input, [contenteditable], [tabindex], [data-lo-ahead]';
+
+/** A press on the box's own ground leaves focus in it: what focus leaves, closes. */
+function keepFocus(event: MouseEvent<HTMLElement>): void {
+  const { target, currentTarget } = event;
+  if (target instanceof Element && target.closest(TAKES_FOCUS) === currentTarget) {
+    event.preventDefault();
+  }
+}
 
 /** The box tab `tab` is written in ahead of its diff, while one is. */
 export function BoxAhead({ tab }: { tab: PullTab }): ReactNode {
@@ -71,6 +89,7 @@ function Floating({ tab, ahead }: { tab: PullTab; ahead: Ahead }): ReactNode {
         ref={host}
         role="group"
         aria-label={says}
+        onMouseDown={keepFocus}
         className={`max-h-full w-thread-pop-w overflow-y-auto rounded-md shadow-pop ${slow ? 'pointer-events-auto' : 'opacity-0'}`}
         data-lo-ahead=""
       />

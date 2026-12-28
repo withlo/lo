@@ -279,7 +279,7 @@ test('lists the pull requests opened lately, filters them and opens one by its k
 
   const list = page.getByRole('listbox', { name: 'Recent pull requests' });
   await expect(list.getByRole('option')).toHaveCount(1);
-  await expect(list.getByRole('option')).toContainText('rozed-dev/e2e #80');
+  await expect(list.getByRole('option')).toContainText('#80rozed-dev/e2e');
   await expect(list.getByRole('option')).toContainText(TITLE);
   await expect(list.getByRole('option').getByRole('img', { name: 'Open' })).toBeVisible();
   await expect(list).toBeFocused();

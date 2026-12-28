@@ -78,6 +78,7 @@ function drawn(box: Box): Composer {
     onScreen: true,
     freeze() {},
     focus() {},
+    reveal() {},
     insert() {},
     replace(from: number, to: number, put: string) {
       text = text.slice(0, from) + put + text.slice(to);

@@ -40,6 +40,15 @@ function answered(operation: string, variables: Json, data: Json): Interaction {
   };
 }
 
+/** Asks `replay` a GraphQL operation, and reads its answer. */
+function askerOf(replay: Replay): (operationName: string, variables: Json) => Promise<unknown> {
+  return async (operationName, variables) => {
+    const query = `query ${operationName} { x }`;
+    const body = JSON.stringify({ query, operationName, variables });
+    return (await replay.respond(new Request(GRAPHQL, { method: 'POST', body }))).json();
+  };
+}
+
 /** What GitHub gives of the layers `ids`, each titled `title`. */
 function layers(ids: string[], title: string): Json {
   return { rateLimit: null, nodes: ids.map((id) => ({ __typename: 'PullRequest', id, title })) };
@@ -52,16 +61,26 @@ test('some of a stack’s layers are answered out of what was recorded of them a
     answered('Close', {}, { closePullRequest: null }),
     answered('StackLayers', { ids }, layers(ids, 'after')),
   ]);
-  const ask = async (operationName: string, variables: Json) => {
-    const query = `query ${operationName} { x }`;
-    const body = JSON.stringify({ query, operationName, variables });
-    return (await replay.respond(new Request(GRAPHQL, { method: 'POST', body }))).json();
-  };
+  const ask = askerOf(replay);
   const some = ['c', 'a'];
   expect(await ask('StackLayers', { ids: some })).toEqual({ data: layers(some, 'before') });
   await ask('Close', {});
   expect(await ask('StackLayers', { ids: some })).toEqual({ data: layers(some, 'after') });
   await expect(ask('StackLayers', { ids: ['a', 'd'] })).rejects.toThrow('has no response for');
+});
+
+test('a timeline nothing was recorded of is an empty one, and what doesn’t match a recorded one fails', async () => {
+  const recorded = { number: 1, last: 100 };
+  const replay = new Replay('t', [answered('Timeline', recorded, { repository: null })]);
+  const ask = askerOf(replay);
+  expect(await ask('Timeline', recorded)).toEqual({ data: { repository: null } });
+  expect(await ask('Timeline', { number: 2, last: 100 })).toMatchObject({
+    data: { repository: { pullRequest: { body: '', timelineItems: { edges: [] } } } },
+  });
+  expect(await ask('PullRequestSidebar', { number: 1 })).toMatchObject({
+    data: { repository: { pullRequest: { labels: { nodes: [] } } } },
+  });
+  await expect(ask('Timeline', { number: 1, last: 20 })).rejects.toThrow('has no response for');
 });
 
 test('keeps what each request sent', async () => {

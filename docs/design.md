@@ -278,8 +278,9 @@ and the whole-file view.
   screen doesn't know yet, or refreshes, comes with the rest of the tab. A read moves up or down as
   its tab is shown or hidden, but one a press waits for, such as a merge's, keeps its place wherever
   the reader goes. One several parts of Lo ask for at once is asked once, and a closed tab's are
-  cancelled. A read that has waited half a minute goes next, whatever else waits, once GraphQL's
-  time allows it.
+  cancelled. Review threads, which GitHub takes longest over, come 50 a page where there are more,
+  several pages at once. A read that has waited half a minute goes next, whatever else waits, once
+  GraphQL's time allows it.
 - **GitHub's limits.** The queue keeps to them: 100 requests at once, and 60 seconds of GraphQL's
   own time in a minute. Once GraphQL has taken 20 seconds of the last minute, its reads that nobody
   waits for hold off, at 40 so do those of the rest of the tab, and at 60 its reads go one at a
@@ -1220,12 +1221,12 @@ trust.
   the card between lines, whose buttons add the reply to your pending review or post it at once. `x`
   resolves the thread, or unresolves it, where GitHub lets you. `i` opens a box with your newest
   comment's text, and saving it replaces the comment on GitHub. `dd` asks first, showing the
-  comment's first line, whether it leaves your pending review and whether its thread goes with it:
-  `⌘⏎` deletes it and `Esc` leaves it. Lo changes only your own comments, even where GitHub would
-  let you change someone else's: theirs are for GitHub's page, which `gx` in the popover opens at
-  the comment you're on. `c` there comments on the thread's line again. Between lines, a reply box
-  and a comment box on the same line can both be open; beside lines the popover holds one box at a
-  time, and the one open closes as another opens, keeping its draft.
+  comment's first line that isn't a quote, whether it leaves your pending review and whether its
+  thread goes with it: `⌘⏎` deletes it and `Esc` leaves it. Lo changes only your own comments, even
+  where GitHub would let you change someone else's: theirs are for GitHub's page, which `gx` in the
+  popover opens at the comment you're on. `c` there comments on the thread's line again. Between
+  lines, a reply box and a comment box on the same line can both be open; beside lines the popover
+  holds one box at a time, and the one open closes as another opens, keeping its draft.
 - **Edits and deletes.** An edit keeps the text it started from with its draft, through a restart.
   GitHub's edit doesn't check what it replaces, so before saving Lo reads the comment again, and
   saves only if GitHub's text is still the one the edit started from. If it was edited elsewhere
@@ -1331,7 +1332,11 @@ trust.
   to 5 seconds for the comments, reviews and merges under way. A review that still didn't go is said
   when Lo next starts, in its pull request's header, "Couldn't approve r5", with your summary in the
   dialog and why, and in a toast where that isn't on screen. A comment that didn't is there as its
-  draft.
+  draft. A resolve or a delete that GitHub doesn't show by then is said in a toast, "Couldn't
+  resolve the thread on rozed-dev/e2e#94", with why, or "Resolve not confirmed" where someone may
+  have taken it back. Its "Show thread" opens the pull request at the thread, whose card says so too
+  and offers to try again. Lo keeps each until it's said. If only the window closed, the next one
+  says it.
 - **Once merged or closed.** A merged or closed PR takes everything an open one does, as GitHub
   does, whether or not its branch is still there: comments, replies, resolves, viewed marks, a
   pending review, and a review of each kind, Approve and Request changes from anyone but its author.
@@ -1354,12 +1359,19 @@ the next `x` is on it too. It goes as you leave it: for another thread, with `j`
 nowhere to go, or as focus leaves the list, though not for a menu, the palette or `dd`'s question,
 which give it back. `dd` says which comment goes, as the row may show another's words.
 
-What's written, a reply, an edit or another comment on the thread's line, opens in the diff, which
-goes to the thread first, as `⏎` does, and compares its revision first where the diff on screen
-doesn't show it. What you type before its box is there goes in it as it opens. Where the diff draws
-none of the file's lines, as in one too large to load, the box is under the file's header. If the
-diff can't show the thread, Lo says why. Then, or if you go to something else first, no box opens,
-and what you typed is a kept draft.
+What's written, a reply, an edit or another comment on the thread's line, is written in the diff,
+which goes to the thread first, as `⏎` does, and compares its revision first where the diff on
+screen doesn't show it. The box is open from the press, so no word is lost on the way. If the diff
+isn't there within 300 ms, the box shows at the foot of the middle view, its head saying where it's
+going: "Going to retry.ts · line 41 · r1…". Nothing is sent from there. Once the thread is on screen
+the box goes under it as it is, with its cursor and focus, but never in the middle of a word from an
+input method. Where the diff draws none of the file's lines, as in one too large to load, it goes
+under the file's header.
+
+If Lo knows at the press that the diff can't show the thread, as while the local copy is still being
+fetched, it says so and opens nothing. If that turns out later, or the diff takes 8 seconds, the box
+says so and stays, what you typed saved as a draft, or closes if you typed nothing. `Esc`, a click
+elsewhere, or another view, tab or account closes it too, and what you typed is a kept draft.
 
 The window keeps its layout, each panel open or not and its width, from tab to tab and when Lo
 restarts, and opens where it was, as big, maximized or full screen if it was, or on the display that
@@ -1427,14 +1439,15 @@ permalink to code shows its lines, and goes to them in the diff where the diff i
 has the file, or else to GitHub. The PR's title, description, labels, reviewers and draft status are
 read-only in Lo.
 
-It's the third middle view, after the overview and the diff. Lo reads it from GitHub when you first
-show it, before what it reads in the background, and keeps it current from then on. A long one shows
-its newest events while the older ones are read. `j` and `k` move between its events, the one you're
-on with a dot at its left, and a ring around it once a key has moved you there. `⇥` goes through the
-links and buttons of the one you're on, `Esc` goes back to the list, and `gx` opens it on GitHub.
-What an event's buttons do is also in its menu, from a right-click or the `⋯` that shows on the
-event under the pointer or the keyboard. A tab acting as nobody asks you to sign in to see it, and a
-run of a stack's layers has none of its own.
+It's the third middle view, after the overview and the diff. Lo reads it from GitHub as the PR's tab
+comes on screen, and keeps it current from then on: at once while it's on screen, or while the tab
+finds out whether there's an overview to open on, and otherwise once what's on screen is in. A long
+one shows its newest events while the older ones are read. `j` and `k` move between its events, the
+one you're on with a dot at its left, and a ring around it once a key has moved you there. `⇥` goes
+through the links and buttons of the one you're on, `Esc` goes back to the list, and `gx` opens it
+on GitHub. What an event's buttons do is also in its menu, from a right-click or the `⋯` that shows
+on the event under the pointer or the keyboard. A tab acting as nobody asks you to sign in to see
+it, and a run of a stack's layers has none of its own.
 
 What changes on GitHub while you read the timeline shows as it comes where that moves nothing on
 screen. Anything else, such as a comment above the comment box you're looking at, is held, and a
@@ -1442,9 +1455,9 @@ button at the end of the events, or at the foot of the view while that end is fu
 "1 new comment". Pressing it, or `]n`, shows it and goes there, and so does `j` on the last event;
 in the comment box, your focus and text stay as they are. An event that came out of sight is said
 the same way until it's been on screen, and so is a reply in a thread under a review, "1 new reply",
-whose line changes in place as it comes. An edit or a deletion held is "1 changed event". What you
-did yourself, in Lo or on GitHub, is never said to be new, and shows as it comes. Whatever comes,
-what you were reading stays where it is.
+whose line changes in place as it comes. What's there when you first come to it isn't new. An edit
+or a deletion held is "1 changed event". What you did yourself, in Lo or on GitHub, is never said to
+be new, and shows as it comes. Whatever comes, what you were reading stays where it is.
 
 - **What someone does at once.** The labels one person adds and removes within ten minutes, with
   nothing between, are one event that says them all, and so are the people they assign and those

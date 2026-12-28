@@ -21,6 +21,7 @@ import {
 import type { BoxUploads } from './Attached.tsx';
 import { acting, underWay } from './asked.ts';
 import {
+  aheadBoxes,
   aheadOfRows,
   boxFocused,
   boxOpen,
@@ -246,10 +247,11 @@ export function leavingFrom(view: string): Promise<unknown> | undefined {
 
 /**
  * Whether the reader has a comment box open in view `view`, in its diff or under a code block, which
- * another revision on screen would shut. The box at the timeline's end doesn't count.
+ * another revision on screen would shut, or written in ahead of the diff, which would then have no
+ * place to go. The box at the timeline's end doesn't count.
  */
 export function writingIn(view: string): boolean {
-  return boxOpen(view);
+  return boxOpen(view) || aheadBoxes.get(view) !== undefined;
 }
 
 /** Whether focus is in a comment box of view `view`, its text or a button of it. */

@@ -1059,6 +1059,14 @@ export class Poller {
     return this.#queue.gate(priority);
   }
 
+  /**
+   * Looks for what may go now, once someone waits on a read who didn't, as its `first` says
+   * ({@link Poller.readCached}), with nothing else changed that the poller hears of.
+   */
+  look(): void {
+    this.#queue.look();
+  }
+
   /** Where Lo is for the person at the computer, as the app last said. */
   get presence(): Presence {
     return this.#presence;
@@ -1579,7 +1587,9 @@ export class Poller {
     pull: PullRef,
     first?: ReadPriorityNow,
   ): Promise<Cached<ReviewThreadList> | undefined> {
-    return this.readCached(pull, REVIEW_THREADS, (client) => reviewThreads(client, pull), first);
+    const count = () => this.#pulls.get(pull.key)?.latestCheck?.reviewThreads.totalCount;
+    const read = (client: GithubClient) => reviewThreads(client, pull, count());
+    return this.readCached(pull, REVIEW_THREADS, read, first);
   }
 
   /**

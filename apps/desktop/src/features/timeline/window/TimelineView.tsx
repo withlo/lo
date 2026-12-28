@@ -66,7 +66,6 @@ import { signInAgain, signInAsk, useSignedIn } from '../../accounts/window/share
 import {
   Post,
   type PostPull,
-  Preview,
   type PullComment,
   PullCommentBox,
   PullCommentEdit,
@@ -684,6 +683,24 @@ function useLastPlace(
   }, [tab, root, there]);
 }
 
+/**
+ * The key each row of GitHub's copies is drawn under, by its own: that of the sent row whose place it
+ * took (`landed`), for as long as the timeline is drawn. So it's drawn into the same card, and a
+ * video playing in it plays on. `rows` are what's drawn.
+ */
+function useDrawnAs(
+  rows: readonly Row[],
+  landed: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> {
+  const taken = useRef(new Map<string, string>());
+  return useMemo(() => {
+    for (const [sent, copy] of landed) taken.current.set(sent, copy);
+    // Never one that's drawn itself, as where what took its place turns out to be another.
+    for (const { key } of rows) taken.current.delete(key);
+    return new Map([...taken.current].map(([sent, copy]) => [copy, sent]));
+  }, [rows, landed]);
+}
+
 /** The command that shows what's new and goes to it. */
 const NEXT_NEW = 'timeline.nextNew';
 
@@ -766,6 +783,7 @@ function Rows({
   const findSpot = useHolding(tab.id, shown, root, rows, end);
   const put = useRef<string | undefined>(undefined);
   useKeptRow(tab.id, rows, landed, root, put);
+  const drawnAs = useDrawnAs(rows, landed);
   useRowsCome(waiting, ahead, list, end);
   const { owner, repo, number } = tab;
   const pull = useMemo<PostPull>(() => ({ owner, repo, number }), [owner, repo, number]);
@@ -894,10 +912,11 @@ function Rows({
         >
           {rows.map((row, index) => (
             <RowOf
-              key={row.key}
+              key={drawnAs.get(row.key) ?? row.key}
               tab={tab}
               pull={pull}
               row={row}
+              drawnAs={drawnAs.get(row.key) ?? row.key}
               last={isUnder(row) && !isUnder(rows[index + 1])}
               rail={index < lastEvent}
               now={asOf(row)}
@@ -1098,6 +1117,7 @@ const RowOf = memo(function RowOf({
   tab: pullTab,
   pull,
   row,
+  drawnAs,
   last,
   rail,
   now,
@@ -1111,6 +1131,8 @@ const RowOf = memo(function RowOf({
   tab: PullTab;
   pull: PostPull;
   row: Row;
+  /** The key it's drawn under: its own, or that of the sent row whose place it took. */
+  drawnAs: string;
   /** It's the last line under a review's card. */
   last: boolean;
   /** An event comes after it, which the rail runs on to. */
@@ -1179,7 +1201,10 @@ const RowOf = memo(function RowOf({
           }}
         />
       );
-    case 'comment': {
+    // One sent from here is drawn as GitHub's copy is, which takes its place in the same card.
+    case 'comment':
+    case 'sent': {
+      const isSent = row.kind === 'sent';
       const comment = commentIn(row, false);
       const yours =
         isYours(row, login) && typeof comment !== 'string'
@@ -1188,11 +1213,14 @@ const RowOf = memo(function RowOf({
       return (
         <TimelineComment
           {...attributes}
+          data-sent={isSent ? '' : undefined}
           {...authorOf(row.author)}
-          {...writtenAt(row, now)}
+          {...(isSent
+            ? { when: when(row.at ?? new Date(now).toISOString(), now), at: row.at ?? '' }
+            : writtenAt(row, now))}
           byAuthor={row.byAuthor}
           hidden={hidden}
-          mine={yours?.mine}
+          mine={isSent || yours?.mine}
           editing={yours?.editing}
           going={row.going}
           menu
@@ -1201,9 +1229,10 @@ const RowOf = memo(function RowOf({
               {yours?.note}
               <Post
                 view={tab}
-                post={{ kind: 'post', id: row.id }}
+                post={{ kind: 'post', id: isSent ? row.key : row.id }}
+                was={drawnAs}
                 markdown={row.body}
-                ahead={row.ahead}
+                ahead={isSent || row.ahead}
                 pull={pull}
               />
             </>
@@ -1224,13 +1253,13 @@ const RowOf = memo(function RowOf({
           revision={revisionOf(row.revision)}
           hidden={hidden}
           body={
-            row.body.trim() === '' ? undefined : row.sent ? (
-              <Preview view={tab} text={row.body} pull={pull} flush sent />
-            ) : (
+            row.body.trim() === '' ? undefined : (
               <Post
                 view={tab}
                 post={{ kind: 'post', id: row.id }}
+                was={drawnAs}
                 markdown={row.body}
+                ahead={row.sent !== undefined}
                 pull={pull}
               />
             )
@@ -1333,23 +1362,6 @@ const RowOf = memo(function RowOf({
         >
           <Sentence parts={row.parts} />
         </TimelineEvent>
-      );
-    case 'sent':
-      // Drawn as GitHub's copy will be, which takes its place with nothing moving, from the text
-      // sent and the tree its card will start from.
-      return (
-        <TimelineComment
-          {...attributes}
-          data-sent=""
-          {...authorOf(row.author)}
-          when={when(row.at ?? new Date(now).toISOString(), now)}
-          at={row.at ?? ''}
-          mine
-          byAuthor={row.byAuthor}
-          going={row.going}
-          menu
-          body={<Preview view={tab} text={row.body} pull={pull} flush sent />}
-        />
       );
     default:
       row satisfies never;
