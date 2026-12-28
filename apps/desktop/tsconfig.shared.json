@@ -8,6 +8,7 @@
     "src/features/*/contract.ts",
     "src/features/*/jobs.ts",
     "src/features/*/port.ts",
+    "src/features/*/sendings.ts",
     "src/features/*/settings.ts"
   ],
   "exclude": ["src/**/*.test.ts"],

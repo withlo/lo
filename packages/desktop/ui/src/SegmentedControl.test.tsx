@@ -95,6 +95,31 @@ describe('SegmentedControl', () => {
     expect(dimmed).toMatch(/^<span data-disabled="" class="[^"]*\btext-fg-disabled\b/);
     expect(dimmed).toMatch(/<kbd[^>]*\bkey-cap\b/);
   });
+  it('says a segment’s own key in its tooltip, after its name, and to a screen reader', () => {
+    const host = render(
+      <SegmentedControl
+        label="View"
+        kind="views"
+        items={[
+          { value: 'overview', label: 'Overview', tip: 'Overview', keys: ['g', '1'] },
+          { value: 'diff', label: 'Diff', tip: 'Diff', keys: ['g', '2'], off: 'Reading…' },
+          { value: 'timeline', label: 'Timeline', tip: null },
+        ]}
+        value="overview"
+        onChange={() => {}}
+      />,
+    );
+    const [overview, diff, timeline] = host.querySelectorAll('button');
+    expect(tipOf(overview!)).toBe('Overviewg1');
+    expect(overview!.getAttribute('aria-description')).toBe('Keys g then 1');
+    // Dimmed, it says why in its key's place.
+    expect(tipOf(diff!)).toBe('Reading…');
+    expect(diff!.getAttribute('aria-description')).toBe('Reading…');
+    // Without a key there's nothing its label doesn't say.
+    expect(tipOf(timeline!)).toBeUndefined();
+    expect(timeline!.hasAttribute('aria-description')).toBe(false);
+  });
+
   it('marks every view on screen current, and a click on one that is gives it focus', () => {
     const views = [
       { value: 'overview', label: 'Overview' },

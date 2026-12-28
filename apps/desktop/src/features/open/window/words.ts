@@ -98,6 +98,8 @@ export function blockedWords(
         reason: `${owner}/${repo} has no #${number}.`,
         ways: [],
       };
+    case 'issue':
+      return { title: `${name} is an issue`, reason: undefined, ways: [] };
     case 'hidden':
       return {
         title: cant,
@@ -107,7 +109,7 @@ export function blockedWords(
         ways: [
           why.signedIn ? { kind: 'addAccount' } : { kind: 'signIn', again: false },
           // The browser may be signed in to an account that can see it.
-          { kind: 'link', label: 'Open on GitHub', url: rowLink(pull) },
+          { kind: 'link', label: ON_GITHUB, url: rowLink(pull) },
         ],
       };
     case 'refused': {
@@ -137,6 +139,7 @@ export function blockedWords(
  */
 export function blockedLine(why: Blocked, name: string, number: number): string {
   if (why.kind === 'missing') return `${name} has no #${number}`;
+  if (why.kind === 'issue') return `${name} #${number} is an issue`;
   return why.kind === 'unchecked' ? 'Couldn’t check it' : 'Can’t open it';
 }
 
@@ -157,6 +160,9 @@ export function wayLabel(way: BlockedWay): string {
       throw new Error(`A way on Lo doesn’t know: ${JSON.stringify(way satisfies never)}`);
   }
 }
+
+/** What opens a page of GitHub's in the browser. */
+export const ON_GITHUB = 'Open on GitHub';
 
 /** What the open box says when GitHub's search didn't answer. */
 export const SEARCH_FAILED = 'Couldn’t search GitHub';
@@ -193,6 +199,6 @@ export function webWords(web: { github: boolean; page: GithubPage | null; secure
         ? 'This link isn’t to a pull request'
         : `This link is to ${PAGES[web.page]}`,
     reason: undefined,
-    action: 'Open on GitHub',
+    action: ON_GITHUB,
   };
 }

@@ -97,6 +97,11 @@ Dark (Lo Glow Dark) is the default. Every color comes from `tokens.json` through
   through them as on any other code. They're for the code's ground alone: on another they'd read as
   another color. Moved code uses the `lo-diff-moved-*` tokens, never green or red: a near-neutral
   ground, with the label over the block carrying the meaning, so it never reads as a selection.
+- Selected code stays readable: every code color reaches 4.5:1 on `lo-code-selection` and on
+  `lo-code-line-selected`, the ground of a comment's lines, on added, removed and moved lines too. A
+  selection is a blue close to the ground's own lightness, so what shows is the color, and no code
+  fades into it. Changed words are the exception: the faintest code is just under 4.5:1 on their
+  ground before anything is selected.
 - Syntax uses the `lo-syn-*` tokens only, named after tree-sitter captures. Parameters, comments and
   `this` are italic; nothing else is.
 
@@ -197,11 +202,12 @@ mark isn't an icon.
 - A button at work is `busy`, not disabled: see [Waiting](#waiting).
 - A control whose face doesn't say what it is, such as an icon button, names itself and its key in a
   tooltip: `hint` and `hintKeys` on `Button`, or `Tooltip` around anything else. A tooltip shows
-  after 500 ms, or at once when another was just showing (one `TooltipGroup` goes around the window,
-  in `window/root.tsx`). It never carries an error, a state or anything that's the only place to
-  learn something, but where a link goes (see [Comments](#comments)) and exactly when "3 d ago" was
-  (`Time`). Focus shows one only where a key moved it there, as `Tab` does: a control that Lo gave
-  focus, as a trigger has it when its popover closes, shows its hint under the pointer alone.
+  after 500 ms, or at once when another was just showing. The window has one listener for all of
+  them (`pointed.ts`), so a control costs nothing more for having one. It never carries an error, a
+  state or anything that's the only place to learn something, but where a link goes (see
+  [Comments](#comments)) and exactly when "3 d ago" was (`Time`). Focus shows one only where a key
+  moved it there, as `Tab` does: a control that Lo gave focus, as a trigger has it when its popover
+  closes, shows its hint under the pointer alone.
 - **A tooltip says more than its control.** A control whose words are all its tooltip would say,
   with no key and no reason, has none: under the pointer it reads as a second copy of the control.
   Its hint is `null` while its words show, as `CommandButton`'s is for a command with no key, and a
@@ -302,7 +308,9 @@ where the action's target is.
   "Reading files…" is; its key chip stays, dimmed with it, as a dimmed `Button`'s does, so it never
   blinks out. One segment that can't be chosen while the others can has its reason as `off`, as
   Approve has on your own pull request: it's dimmed, with that as its tooltip, and the keys pass it
-  over. One thing on or off, as "Changed files only" is, stays a toggle of its own.
+  over. One with a key that goes straight to it, as each of the header's views has, gives it as its
+  `keys`: its tooltip is then its name with that key. One thing on or off, as "Changed files only"
+  is, stays a toggle of its own.
 - **A segment can be its icon alone.** Where a `SegmentedControl` has to narrow, as a comment box's
   Write and Preview do, each segment's label holds its icon and its words, the words marked as a row
   that gives up marks them (`data-gives`). Give the segment its `name`, which a screen reader hears
@@ -690,9 +698,11 @@ that floats.
   does one of two things is named there by which it would do, from its handler's `labelled`:
   "Unresolve thread" on a resolved thread. Its foot's `PaletteHint`s say what a key does, then the
   key, and one given `onClick` is that key's control too. Its field shows no key: the key that
-  opened it is in the menu bar and Keyboard shortcuts. While its text stays, items that come later
-  go under those there, and its `message` is under them all, so nothing the keys are on moves. With
-  nothing under its field, the box is the field alone, with no line and no room under it.
+  opened it is in the menu bar and Keyboard shortcuts. One with keys no other palette has, as the
+  file finder, takes a `scope` of its own for them, inside `palette`'s. While its text stays, items
+  that come later go under those there, and its `message` is under them all, so nothing the keys are
+  on moves. With nothing under its field, the box is the field alone, with no line and no room under
+  it.
 - **`ThreadPopover`** is the review threads or the overview notes that end on a line, over the code,
   beside lines: a thread, a reply and a new comment's box open in it, and nothing in the flow moves.
   A code view draws one, in a layer of its own scroll, so it moves with its line and passes under
@@ -1073,7 +1083,8 @@ by its address: the empty disc, then the Swap, once.
   shows no `+`, and its number comments all the same. The `+` is an outline until it's pressed, when
   it fills: the accent is spent on the press, not the hover. On a line that takes no comment it's
   dimmed from the first frame. A drag from it comments on the lines it crosses, which take the
-  picked ground (`lo-code-line-selected`) as it goes, with the folds and empty space between them.
+  picked ground (`lo-code-line-selected`) as it goes, with the folds and empty space between them. A
+  code block in an overview has the same `+` beside its lines.
 - **What you open is in view when it opens.** A comment box, a thread or a peek that opens scrolls
   its pane the least that shows all of it, at once, with `reveal` (`block: 'nearest'`), and never
   with `scrollIntoView`. One taller than its pane shows from its top. A comment box does this itself

@@ -171,6 +171,8 @@ export class RevisionsTab {
   readonly #lost = new Set<string>();
   /** Heads the local copy has, as the last fetch of the revisions found. */
   readonly #present = new Set<string>();
+  /** The first line of each head's commit, by head, once the local copy has it. */
+  readonly #subjects = new Map<string, string>();
   /** The revisions' heads, and their bases' tips, fetched into the local copy, by the heads. */
   #fetched: string | undefined;
   #fetching: Promise<void> | undefined;
@@ -1259,6 +1261,8 @@ export class RevisionsTab {
     const repo = await opening;
     if (this.#closed) return;
     this.#repo = repo;
+    // What each is about, at once for those the local copy has already.
+    await this.#readSubjects(repo, heads);
     let lost: Oid[] = [];
     if (repo.offline) {
       lost = await repo.unavailableRevisions(number);
@@ -1278,6 +1282,7 @@ export class RevisionsTab {
         this.#lost.add(head);
       }
     }
+    await this.#readSubjects(repo, heads);
     if (this.#closed) return;
     const history = this.#history;
     const current = this.#revisions;
@@ -1317,6 +1322,17 @@ export class RevisionsTab {
     this.#advance();
     // And files can show from where they left off, now their revisions' bases are known.
     this.#refreshSince();
+  }
+
+  /** Reads the first line of each of `heads`' commits that isn't known yet, where `repo` has it. */
+  async #readSubjects(repo: Repo, heads: readonly Oid[]): Promise<void> {
+    try {
+      const read = await repo.subjects(heads.filter((head) => !this.#subjects.has(head)));
+      for (const [head, subject] of read) this.#subjects.set(head, subject);
+      if (read.size > 0) this.#publish();
+    } catch (error) {
+      this.#options.log(`reading what the revisions' commits say: ${describe(error)}`);
+    }
   }
 
   /** Where `head`'s revision branched off its base branch, worked out once. */
@@ -1574,6 +1590,7 @@ export class RevisionsTab {
             : { kind: pushedAt.kind, at: Math.max(0, Math.round(pushedAt.at)) },
         forced: revision.forced ?? null,
         pusher: pushers.get(revision.head) ?? null,
+        subject: this.#subjects.get(revision.head),
         rebased: base !== undefined && previous !== undefined && base !== previous,
         available: revision.available,
       };

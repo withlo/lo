@@ -333,18 +333,26 @@ describe('the account in a header', () => {
     const refused = refusals.get('a');
     expect(refused).toBeDefined();
     // Wherever focus is, ahead of what `Esc` does there, but in what it closes of its own, which it
-    // closes too.
+    // closes too: a dialog, or a palette with a scope of its own inside it, as the file finder has.
     const stop = listen(window, registry);
-    const field = document.createElement('div');
-    field.setAttribute('data-lo-scope', 'dialog');
-    field.tabIndex = -1;
-    document.body.append(field);
-    field.focus();
-    const reached = vi.fn<() => void>();
-    field.addEventListener('keydown', reached);
-    esc(field);
-    expect(reached).toHaveBeenCalledOnce();
-    field.remove();
+    for (const [outer, inner] of [
+      ['dialog', undefined],
+      ['palette', 'finder'],
+    ] as const) {
+      const box = document.createElement('div');
+      box.setAttribute('data-lo-scope', outer);
+      const field = document.createElement('div');
+      if (inner !== undefined) field.setAttribute('data-lo-scope', inner);
+      field.tabIndex = -1;
+      box.append(field);
+      document.body.append(box);
+      field.focus();
+      const reached = vi.fn<() => void>();
+      field.addEventListener('keydown', reached);
+      esc(field);
+      expect(reached).toHaveBeenCalledOnce();
+      box.remove();
+    }
     act(() => refusals.set('a', refused));
     esc(document.body);
     expect(refusals.get('a')).toBeUndefined();

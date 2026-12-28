@@ -16,14 +16,16 @@ export default defineCommands(
   'overview',
   {
     /**
-     * Shows the overview in the middle of the pull request's tab on screen: one of the three views
-     * the header's switch lists, so the app menu has it beside the other two, checked while it shows.
+     * Shows the overview in the middle of the pull request's tab on screen: the first of the three
+     * views the header's switch lists, so the app menu has it beside the other two, checked while it
+     * shows.
      */
     show: {
       label: 'Overview',
       control: 'Overview in the pull request’s header',
       group: 'View',
-      keys: [],
+      keys: ['g 1'],
+      when: { except: ['menu', 'dialog', 'palette', 'box'], mode: 'normal' },
       bar: { menu: 'View', section: 'views', order: 10 },
       toggle: 'choice',
     },

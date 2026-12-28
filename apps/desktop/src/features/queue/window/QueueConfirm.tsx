@@ -1,4 +1,4 @@
-// The merge queue's dialog, in the tab feature's `tab.dialogs` slot: the change `x` or `J` asks for,
+// The merge queue's dialog, in the tab feature's `tab.dialogs` slot: the change `dd` or `J` asks for,
 // under one title and one body from the moment it opens until it's done: the account, the queue,
 // the entry and its place, and what else the change does. Only the line above the foot and the
 // foot change. The main button is busy while main checks the change and while it's sent, and after

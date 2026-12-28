@@ -10,6 +10,7 @@ import {
   causeOf,
   decideAccount,
   GithubError,
+  isIssue,
   PENDING_REVIEW,
   PULL_REQUEST_SIDEBAR,
   PUSH_HISTORY,
@@ -21,6 +22,7 @@ import {
   RepoRef,
   TIMELINE,
   type AccountDecision,
+  type GithubClient,
   type Poller,
   type PollEvent,
   type PullRequest,
@@ -209,6 +211,11 @@ export class PullTab {
   /** When GitHub last confirmed what the header shows, for "Checked 5 min ago" while it's stale. */
   #savedAt: number | undefined;
   #problem: Problem | undefined;
+  /**
+   * Whether GitHub said its number is an issue's, to the account it acts as: every "not found" for
+   * the number says so from then on, the poller's too, which asks for a pull request alone.
+   */
+  #issue = false;
   /** Whether any account is signed in, as the last choice of account found. */
   #signedIn = false;
   /**
@@ -668,6 +675,7 @@ export class PullTab {
     this.#readFailures = 0;
     this.#waitingForSignIn = undefined;
     this.#problem = undefined;
+    this.#issue = false;
     this.#outOfReach = undefined;
     this.#found = undefined;
     this.#signedOut = undefined;
@@ -787,6 +795,7 @@ export class PullTab {
     this.#detach();
     if (this.#acting?.kind === 'account') this.#keepActed(this.#acting.login);
     this.#acting = undefined;
+    this.#issue = false;
     this.#options.keep({ login: null });
     this.#closeLocal();
     this.#local = undefined;
@@ -1191,6 +1200,7 @@ export class PullTab {
       this.#readFailures = 0;
       this.#reading = false;
       this.#problem = undefined;
+      this.#issue = false;
       this.#outOfReach = undefined;
       this.#anonymousConnection = { kind: 'live' };
       this.#anonymousOfflineSince = undefined;
@@ -1249,9 +1259,16 @@ export class PullTab {
           void this.#open();
           return undefined;
         }
+        if (problem.kind === 'notFound' && acting.kind === 'account') {
+          const issue = this.#issue || (await this.#isIssue(acting.login));
+          if (this.#stale(turn)) return undefined;
+          this.#issue = issue;
+        }
         const again = problem.kind === 'failed' ? this.#scheduleRead() : undefined;
         this.#problem =
-          problem.kind === 'failed' ? { ...problem, retryAt: again ?? null } : problem;
+          problem.kind === 'failed'
+            ? { ...problem, retryAt: again ?? null }
+            : this.#ofIssue(problem);
         this.#options.log(`reading ${this.pull.toString()}: ${describe(error)}`);
         return undefined;
       }
@@ -1267,6 +1284,23 @@ export class PullTab {
         this.#options.log(`reading ${this.pull.toString()}: ${describe(error)}`);
       }
       return undefined;
+    }
+  }
+
+  /** `problem`, saying that the tab's number is an issue's where GitHub has said it is. */
+  #ofIssue(problem: Problem): Problem {
+    return problem.kind === 'notFound' && this.#issue ? { ...problem, issue: true } : problem;
+  }
+
+  /** Whether the tab's number is an issue's, as account `login` sees it. */
+  async #isIssue(login: string): Promise<boolean> {
+    const asked = (client: GithubClient) => isIssue(client, this.pull);
+    try {
+      if (!this.#poller) return await asked(await this.#options.github.client(login));
+      const waited = (): ReadPriority => (this.#active ? 'foreground' : 'background');
+      return await this.#poller.readOnce(asked, this.#reads.signal, waited);
+    } catch {
+      return false;
     }
   }
 
@@ -1333,6 +1367,7 @@ export class PullTab {
       case 'summary':
         if (!event.pull.equals(this.pull)) return;
         this.#problem = undefined;
+        this.#issue = false;
         this.#reading = false;
         this.#takeSummary(event.summary);
         // The poller read it with the account's token, so the token works again.
@@ -1341,6 +1376,7 @@ export class PullTab {
       case 'details':
         if (!event.pull.equals(this.pull)) return;
         this.#problem = undefined;
+        this.#issue = false;
         this.#reading = false;
         this.#takeDetails(event.details, Date.now(), { live: true });
         this.#signedInAgain();
@@ -1362,7 +1398,7 @@ export class PullTab {
           this.#options.log(`polling ${this.pull.toString()}: ${problem.details ?? ''}`);
           return;
         }
-        this.#problem = problem;
+        this.#problem = this.#ofIssue(problem);
         break;
       }
       case 'check':
