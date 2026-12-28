@@ -1,5 +1,4 @@
 import {
-  app,
   MessageChannelMain,
   utilityProcess,
   type MessagePortMain,
@@ -18,7 +17,7 @@ import {
   type Port,
 } from '../ipc/jobs.ts';
 import { backgroundEnvironment, type BackgroundSettings } from './environment.ts';
-import { nextAttempt, pastCap, restartDelay } from './restarts.ts';
+import { nextAttempt, restartDelay } from './restarts.ts';
 
 /**
  * Main's own connection to the background process, for work main hands it, such as parsing a pull
@@ -45,10 +44,9 @@ export interface Background {
 }
 
 /**
- * Starts the background process and keeps it running. Main reads its memory every second and
- * kills it past the cap, since memory outside the JavaScript heap (WebAssembly's) can't be capped
- * any other way. After any exit it starts again, waiting longer after each quick failure, and
- * every window gets a new port, as {@link mainJobs} does; each fails the jobs it had sent as
+ * Starts the background process and keeps it running. After any exit, as its own once its memory is
+ * past the cap (`background/memory.ts`), it starts again, waiting longer after each quick failure,
+ * and every window gets a new port, as {@link mainJobs} does; each fails the jobs it had sent as
  * `restarted`.
  */
 export function startBackground(settings: BackgroundSettings): Background {
@@ -104,18 +102,6 @@ export function startBackground(settings: BackgroundSettings): Background {
     for (const contents of windows) if (!contents.isLoading()) connect(contents);
   };
 
-  const watch = setInterval(() => {
-    const pid = child?.pid;
-    if (pid === undefined) return;
-    const metric = app.getAppMetrics().find((process) => process.pid === pid);
-    if (metric && pastCap(metric.memory.workingSetSize, settings.memoryCap)) {
-      const used = Math.round(metric.memory.workingSetSize / 1024);
-      const cap = Math.round(settings.memoryCap / 1024 ** 2);
-      console.error(`The background process used ${used} MB, past its ${cap} MB; stopping it.`);
-      child?.kill();
-    }
-  }, 1000);
-
   start();
 
   return {
@@ -126,7 +112,6 @@ export function startBackground(settings: BackgroundSettings): Background {
     },
     stop() {
       stopped = true;
-      clearInterval(watch);
       clearTimeout(restart);
       child?.kill();
       mainJobs.lose();
