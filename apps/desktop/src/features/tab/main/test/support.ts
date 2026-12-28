@@ -15,6 +15,7 @@ import {
   Token,
   type GitHubUrls,
   type PollEvent,
+  type RecentPull,
   type RepoAccount,
 } from '@lo/github';
 import { fileFolders, MemoryPollCache, replayFetch } from '@lo/testing';
@@ -206,6 +207,9 @@ export function replayGithub(cassette: string, options: ReplayGithubOptions = {}
       const choice = chooseAccount(visible, { owner });
       return { repo: current, choice, visible, remembered: { owner }, problems: [] };
     },
+    remembered: (repo: RepoRef) =>
+      Promise.resolve({ owner: remembered.get(repo.owner.toLowerCase()) }),
+    recent: (): RecentPull[] => [],
     rememberAccountForOwner(owner: string, login: string) {
       remembered.set(owner.toLowerCase(), login);
       return Promise.resolve();

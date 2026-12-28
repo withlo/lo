@@ -10,6 +10,7 @@ import type {
   PullRef,
   ReadFiles,
   RecentPull,
+  Remembered,
   RepoAccount,
   RepoRef,
   Sends,
@@ -102,8 +103,8 @@ export interface GithubAccess {
    * `tokenUnavailable` for one whose token can't be read just now.
    */
   repoAs(login: string, repo: RepoRef): Promise<RepoRef>;
-  /** The account remembered for one repository, over its owner's, if any is. */
-  rememberedForRepo(repo: RepoRef): Promise<string | undefined>;
+  /** The accounts remembered for `repo`, its own and its owner's, by the name asked about. */
+  remembered(repo: RepoRef): Promise<Remembered>;
   /** Remembers the account to open an owner's repositories with. */
   rememberAccountForOwner(owner: string, login: string): Promise<void>;
   /**

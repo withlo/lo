@@ -33,7 +33,7 @@ import { detailsOf, githubCause } from '../../../ipc/cause.ts';
 import { IpcError } from '../../../ipc/contract.ts';
 import { troubleOf, type LocalGit } from '../../../main/git.ts';
 import type { GithubAccess } from '../../accounts/service.ts';
-import { accountOfTabs, type PullTabInfo } from '../service.ts';
+import { accountOfTabs, accountToOpen, keptAccounts, type PullTabInfo } from '../service.ts';
 import type {
   Acting,
   Connection,
@@ -67,7 +67,14 @@ import {
 /** The parts of GitHub a pull request's tab uses. */
 export type TabGithub = Pick<
   GithubAccess,
-  'anonymous' | 'accounts' | 'client' | 'poller' | 'accountForRepo' | 'rememberAccountForOwner'
+  | 'anonymous'
+  | 'accounts'
+  | 'client'
+  | 'poller'
+  | 'accountForRepo'
+  | 'remembered'
+  | 'recent'
+  | 'rememberAccountForOwner'
 >;
 
 /** What a tab keeps of its pull request, with the tab, so the strip and the next start have it. */
@@ -91,7 +98,7 @@ export interface PullTabOptions {
   readonly id: string;
   /** The pull request as the tab was opened on it. */
   readonly link: { readonly owner: string; readonly repo: string; readonly number: number };
-  /** The account the tab acted as when Lo last ran, if any. */
+  /** The account it opens as, or acted as when Lo last ran, if any. */
   readonly login?: string | undefined;
   /** The repository's name as GitHub last gave it, if known. */
   readonly repository?: string | undefined;
@@ -183,6 +190,11 @@ export class PullTab {
   #signedOut: string | undefined;
   /** What the last choice of account found: who's remembered for it, and what GitHub refused. */
   #found: RepoAccount | undefined;
+  /**
+   * Whether GitHub has said its account can see the pull request: until then it's the one Lo's own
+   * keeping says ({@link accountToOpen}), so the tab waits on nothing to open.
+   */
+  #settled = false;
   /**
    * The failure a read that found GitHub out of reach left, with nothing kept to show: the tab stays
    * on its loading view until being out of reach has lasted, as its chip does, so a blip says
@@ -677,11 +689,12 @@ export class PullTab {
       this.#publish();
     });
     this.#opening = opening;
+    this.#publish();
     return opening;
   }
 
   async #openNow(turn: number): Promise<void> {
-    this.#publish();
+    if (this.#acting === undefined && !this.#settled) await this.#take(turn);
     if (this.#acting === undefined && !(await this.#decide(turn))) return;
     const acting = this.#acting;
     if (this.#stale(turn) || acting === undefined) return;
@@ -723,11 +736,46 @@ export class PullTab {
     return this.#closed || turn !== this.#turn;
   }
 
+  /** Takes the account that what Lo keeps says opens it, if it says one, asking GitHub nothing. */
+  async #take(turn: number): Promise<void> {
+    try {
+      const kept = await keptAccounts(this.#options.github, this.pull);
+      if (this.#stale(turn)) return;
+      const login = accountToOpen(this.#options.acting(this.pull.repo), kept);
+      if (login === undefined) return;
+      this.#acting = { kind: 'account', login };
+      this.#options.keep({ login });
+      this.#publish();
+    } catch (error) {
+      this.#options.log(`reading the accounts for ${this.pull.toString()}: ${describe(error)}`);
+    }
+  }
+
   /**
-   * Works out which account the tab acts as, as opening a link does: the one its repository's other
-   * tabs act as, if it can see the repository ({@link accountOfTabs}); else the one that can, else
-   * the one remembered for it, else nobody for a public repository, else asks. Says why, and returns
-   * false, when it can't.
+   * The link that opened it named its repository as it was before it was renamed or transferred, and
+   * GitHub names it `repo`: the account its open tabs act as by that name, or the one remembered for
+   * it, takes it over, where it's another.
+   */
+  async #takeOver(repo: RepoRef, login: string, turn: number): Promise<void> {
+    const { github, acting } = this.#options;
+    try {
+      const kept = await keptAccounts(github, new PullRef(repo.owner, repo.name, this.pull.number));
+      // This tab is one of them by now.
+      const others = acting(repo).filter((each) => !sameLogin(each, login));
+      const theirs = accountToOpen(others, { ...kept, last: undefined });
+      if (theirs === undefined || sameLogin(theirs, login)) return;
+      const poller = await github.poller(theirs);
+      if (!this.#stale(turn)) this.actAs(poller);
+    } catch (error) {
+      this.#options.log(`choosing the account for ${repo.toString()}: ${describe(error)}`);
+    }
+  }
+
+  /**
+   * Asks GitHub which account the tab acts as: the one its repository's other tabs act as, if it can
+   * see the repository ({@link accountOfTabs}); else the one that can, else the one remembered for
+   * it, else nobody for a public repository, else asks the reader. Says why, and returns false, when
+   * it can't.
    */
   async #decide(turn: number): Promise<boolean> {
     const { github } = this.#options;
@@ -750,6 +798,7 @@ export class PullTab {
       switch (decision.kind) {
         case 'open': {
           this.#acting = decision.acting;
+          this.#settled = true;
           this.#problem = undefined;
           if (found) this.#learnRepository(found.repo);
           if (decision.acting.kind === 'account')
@@ -907,7 +956,14 @@ export class PullTab {
       this.#outOfReach = undefined;
       this.#anonymousConnection = { kind: 'live' };
       this.#anonymousOfflineSince = undefined;
-      this.#learnRepository(RepoRef.parse(opened.toOpen.base.repo.full_name));
+      const named = RepoRef.parse(opened.toOpen.base.repo.full_name);
+      // As a tab restored has it named already, only one just opened by an old name is taken over.
+      const renamed = this.#repository === undefined && named && !named.equals(this.pull.repo);
+      if (!this.#settled && renamed && acting.kind === 'account') {
+        void this.#takeOver(named, acting.login, turn);
+      }
+      this.#settled = true;
+      this.#learnRepository(named);
       this.#header = headerFromOpened(opened);
       this.#mergedAt = summaryMergedAt(opened.summary);
       this.#learnFork(this.#header, isForked(opened));
@@ -947,6 +1003,14 @@ export class PullTab {
       } else {
         this.#answered();
         const problem = problemOf(error, this.pull, this.#actingFor(acting), undefined);
+        if (problem.kind === 'notFound' && !this.#settled) {
+          // Lo took the account without asking who can see the repository: it's asked now, and the
+          // tab goes on waiting meanwhile.
+          this.#settled = true;
+          this.#forgetAccount();
+          void this.#open();
+          return undefined;
+        }
         const again = problem.kind === 'failed' ? this.#scheduleRead() : undefined;
         this.#problem =
           problem.kind === 'failed' ? { ...problem, retryAt: again ?? null } : problem;

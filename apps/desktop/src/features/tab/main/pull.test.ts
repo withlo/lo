@@ -115,6 +115,11 @@ function restored(cache: MemoryPollCache, git: Awaited<ReturnType<typeof testGit
   return opened;
 }
 
+/** `text`, asked by the name the e2e repository's owner had before, as GitHub answers it now. */
+function byItsNewName(text: string): string {
+  return text.replaceAll('old-org', 'rozed-dev');
+}
+
 /** GitHub's answer to a token it refuses. */
 function badCredentials(): Response {
   return new Response(JSON.stringify({ message: 'Bad credentials' }), {
@@ -349,8 +354,8 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     expect(sent.pull?.acting).toEqual({ kind: 'anonymous' });
     // The account can't see it either, which the reason says.
     expect(sent.pull?.problem).toMatchObject({ cause: { kind: 'private', signedIn: true } });
-    // Nobody is remembered for it.
-    expect(kept.filter((change) => change.login !== undefined)).toEqual([]);
+    // Nobody is kept for it.
+    expect(kept.findLast((change) => change.login !== undefined)?.login).toBe(null);
     tab.close();
   });
 
@@ -381,6 +386,69 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     tab.close();
   });
 
+  it('opens as the account Lo’s own keeping says, asking GitHub nothing about its repository', async () => {
+    const replayed = replayFetch('app_e2e');
+    const asked: string[] = [];
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      asked.push(new URL(input instanceof Request ? input.url : String(input)).pathname);
+      return replayed(input, init);
+    };
+    const { github, remembered } = replayGithub('app_e2e', {
+      fetch,
+      logins: ['other-bot', 'rozed-bot'],
+    });
+    remembered.set('rozed-dev', 'rozed-bot');
+    const { tab, sent, kept } = tabFor({ github, git: await testGit() });
+    tab.show();
+    await expect.poll(() => sent.pull?.header?.title, { timeout: 20_000 }).toBe(TITLE);
+    expect(sent.pull?.acting).toEqual({ kind: 'account', login: 'rozed-bot' });
+    expect(kept).toContainEqual({ login: 'rozed-bot' });
+    expect(asked).not.toContain('/repos/rozed-dev/e2e');
+    tab.close();
+  });
+
+  it('asks GitHub which account can see it once the one it took can’t, and goes on waiting meanwhile', async () => {
+    const { github } = replayGithub('app_e2e', {
+      logins: ['other-bot', 'rozed-bot'],
+      fetches: { 'other-bot': hidden },
+    });
+    const { tab, sent, kept } = tabFor({ github, git: await testGit(), login: 'other-bot' });
+    tab.show();
+    await expect.poll(() => sent.pull?.header?.title, { timeout: 20_000 }).toBe(TITLE);
+    expect(sent.pull?.acting).toEqual({ kind: 'account', login: 'rozed-bot' });
+    expect(sent.pulls.filter(({ problem }) => problem !== null)).toEqual([]);
+    expect(sent.pulls.every(({ loading, header }) => loading || header !== null)).toBe(true);
+    expect(kept.findLast(({ login }) => login !== undefined)?.login).toBe('rozed-bot');
+    // What was typed as the first may yet be kept.
+    expect(tab.info().acted).toEqual(['other-bot']);
+    tab.close();
+  });
+
+  it('opened by its repository’s old name, goes over to the account remembered for it by its new one', async () => {
+    const replayed = replayFetch('app_e2e');
+    const fetch: typeof globalThis.fetch = (input, init) =>
+      replayed(byItsNewName(input instanceof Request ? input.url : String(input)), {
+        ...init,
+        ...(typeof init?.body === 'string' ? { body: byItsNewName(init.body) } : {}),
+      });
+    const { github, remembered } = replayGithub('app_e2e', {
+      fetch,
+      logins: ['other-bot', 'rozed-bot'],
+    });
+    remembered.set('old-org', 'other-bot');
+    remembered.set('rozed-dev', 'rozed-bot');
+    const { tab, sent } = tabFor({
+      github,
+      git: await testGit(),
+      link: { ...E2E, owner: 'old-org' },
+    });
+    tab.show();
+    await expect.poll(() => sent.pull?.header?.title, { timeout: 20_000 }).toBe(TITLE);
+    await expect.poll(() => sent.pull?.acting).toEqual({ kind: 'account', login: 'rozed-bot' });
+    expect(tab.info().acted).toEqual(['other-bot']);
+    tab.close();
+  });
+
   it('opens as the account its repository’s other tabs act as, rather than ask, while it can see it', async () => {
     const { github, remembered } = replayGithub('app_e2e', {
       logins: ['rozed-bot', 'elle-kzn', 'other-bot'],
@@ -403,13 +471,13 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
 
   it('opens as the account its repository’s other tabs came to act as while it was worked out', async () => {
     const { github } = replayGithub('app_e2e', { logins: ['rozed-bot', 'elle-kzn'] });
-    const acting = ['rozed-bot'];
+    const acting: string[] = [];
     const { tab, sent } = tabFor({
       github: {
         ...github,
         accountForRepo: async (repo) => {
           const found = await github.accountForRepo(repo);
-          acting.splice(0, 1, 'elle-kzn');
+          acting.push('elle-kzn');
           return { ...found, visible: ['rozed-bot'] };
         },
       },
@@ -1130,23 +1198,6 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       expect(sent.pull?.reading).toBe(true);
       tab.close();
     });
-
-    it('still names the account it acted as, whose text may yet be kept, once it works out another', async () => {
-      const { github } = replayGithub('app_e2e', {
-        logins: LOGINS,
-        fetches: { 'elle-kzn': hidden },
-      });
-      const git = await testGit();
-      const { tab, sent } = tabFor({ github, git, login: 'elle-kzn' });
-      tab.show();
-      await expect.poll(() => sent.pull?.problem?.kind).toBe('notFound');
-      expect(tab.info().acted).toBeUndefined();
-      // An account was added, and elle-kzn can't see it: it acts as the one that can.
-      tab.accountAdded();
-      await expect.poll(() => tab.info().acting).toEqual({ kind: 'account', login: 'rozed-bot' });
-      expect(tab.info().acted).toEqual(['elle-kzn']);
-      tab.close();
-    });
   });
 
   describe('opened as nobody, of a pull request nobody can see without signing in', () => {
@@ -1252,17 +1303,20 @@ describe('working out the account while GitHub doesn’t answer', () => {
     setCap: () => Promise.resolve(),
   };
 
-  /** GitHub with one account, whose check of the repository `check` answers, counting calls. */
+  /**
+   * GitHub with two accounts, neither remembered, so it's asked which can see the repository, which
+   * `check` answers, counting calls.
+   */
   function lookingUp(check: () => Promise<RepoAccount>) {
     const asked = { count: 0 };
     const github: TabGithub = {
       anonymous: new GithubClient({ fetch: () => Promise.reject(unanswered()), urls: URLS }),
       accounts: () =>
-        Promise.resolve([
-          {
+        Promise.resolve(
+          ['rozed-bot', 'other-bot'].map((login, index) => ({
             account: {
-              login: 'rozed-bot',
-              userId: 1,
+              login,
+              userId: index + 1,
               source: 'deviceFlow',
               scopes: [],
               addedAt: 0,
@@ -1270,14 +1324,16 @@ describe('working out the account while GitHub doesn’t answer', () => {
             signedOut: undefined,
             cantSave: false,
             needsKeyring: false,
-          },
-        ]),
+          })),
+        ),
       client: () => Promise.reject(unanswered()),
       poller: () => Promise.reject(new Error('no poller in this test')),
       accountForRepo: () => {
         asked.count += 1;
         return check();
       },
+      remembered: () => Promise.resolve({}),
+      recent: () => [],
       rememberAccountForOwner: () => Promise.resolve(),
     };
     return { github, asked };
