@@ -80,8 +80,8 @@ export type PressedReviewRow = z.output<typeof pressedReview>;
  * How submitting from a view stands, sent each time it changes, with the view's pull request's
  * number: while it does, the `review` that's of, if Lo knows, and for one that wasn't submitted,
  * why, where that wasn't its lost answer; and, once a review is submitted, what it was: its
- * verdict, or `null` for a review found among yours whose verdict Lo can't name, and the revision
- * it's `on`, if Lo knows.
+ * verdict, or `null` for a review found among yours whose verdict Lo can't name, the revision
+ * it's `on`, and its node ID, if Lo knows.
  */
 export const submission = z.strictObject({
   id: tabId,
@@ -95,7 +95,13 @@ export const submission = z.strictObject({
   state: submitting.nullable(),
   review: pressedReview.nullable(),
   refusal: submitRefusal.nullable(),
-  submitted: z.strictObject({ event: reviewEvent.nullable(), on: oid.nullable() }).nullable(),
+  submitted: z
+    .strictObject({
+      event: reviewEvent.nullable(),
+      on: oid.nullable(),
+      id: z.string().min(1).max(256).nullable(),
+    })
+    .nullable(),
 });
 export type Submission = z.output<typeof submission>;
 
@@ -172,11 +178,12 @@ export function refusedAtOnce(refusal: SubmitRefusal): boolean {
 }
 
 /**
- * What came of submitting: `submitted`, with its verdict; `refused`, the summary kept; or `lost`,
- * when GitHub's answer was lost, and Lo checks whether it was submitted, as `submitted` says.
+ * What came of submitting: `submitted`, with its verdict, and its node ID, if GitHub said;
+ * `refused`, the summary kept; or `lost`, when GitHub's answer was lost, and Lo checks whether it was
+ * submitted, as `submitted` says.
  */
 export type SubmitOutcome =
-  | { kind: 'submitted'; event: ReviewEventRow }
+  | { kind: 'submitted'; event: ReviewEventRow; id: string | null }
   | { kind: 'refused'; refusal: SubmitRefusal }
   | { kind: 'lost' };
 

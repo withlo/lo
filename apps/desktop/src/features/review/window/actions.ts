@@ -88,14 +88,17 @@ import {
 import {
   changeDialog,
   kepts,
-  pendingNow,
   pendings,
   reviewStore,
   revisions,
   sents,
+  setSent,
+  setSubmitting,
   submitting,
   takeStanding,
+  type Dialog,
   type Sent,
+  type Wrote,
 } from './store.ts';
 
 /** What the dialog is titled: its command's name. */
@@ -393,7 +396,7 @@ export function subjectOf(view: string): Subject | undefined {
     repo: tab.repo,
     own: ownPull(pull.header.author, loginOf(view)),
     on,
-    pending: pendingNow(view) ?? { kind: 'loading' },
+    pending: pendings.get(view) ?? { kind: 'loading' },
   };
 }
 
@@ -475,7 +478,7 @@ export function leaveDialog(view: string): void {
  */
 export function leaveAccount(view: string): void {
   leaveDialog(view);
-  sents.set(view, undefined);
+  setSent(view, undefined);
   const box = summaries.get(view);
   if (!box?.lost || !box.pull) return;
   // With no button to open it again: the dialog here is the next account's from now on.
@@ -647,15 +650,16 @@ export function submit(): void {
     saving = undefined;
   }
   const { on, pending } = subject;
+  const shown = shownIn(view, as);
   const sent: Sent = {
     event,
     on,
     pending: pending.kind === 'pending' ? pending.id : undefined,
     stage: 'going',
     had: yourVerdict(view)?.yours,
+    wrote: wroteOf(view, as, dialog, shown.count),
   };
-  const shown = shownIn(view, as);
-  sents.set(view, sent);
+  setSent(view, sent);
   reviewStore.setState({ dialog: undefined });
   const pull = { repo: `${tab.owner}/${tab.repo}`, number: dialog.number };
   const asked = inputsSoFar();
@@ -678,9 +682,27 @@ export function submit(): void {
   handing.set(view, { handed: Promise.allSettled([before]).then(go), go });
 }
 
+/**
+ * What the review of `as`'s pressed on view `view` says, with `comments` of them, as the timeline
+ * draws it. Nothing where GitHub's timeline won't list it: with no verdict, no summary and only
+ * replies.
+ */
+function wroteOf(
+  view: string,
+  as: string,
+  { event, text }: Pick<Dialog, 'event' | 'text'>,
+  comments: number,
+): Wrote | undefined {
+  const starts = threadsOf(view).some((row) =>
+    pendingComments([row], as).some(({ reply }) => !reply),
+  );
+  if (event === 'COMMENT' && text.trim() === '' && !starts) return undefined;
+  return { text, comments, wentAt: Date.now() };
+}
+
 /** The pending comments of `as`'s the dialog on view `view` shows, as it counts and lists them. */
 function shownIn(view: string, as: string): ShownComments {
-  const count = pendingCount(pendingNow(view) ?? { kind: 'loading' });
+  const count = pendingCount(pendings.get(view) ?? { kind: 'loading' });
   const listed = count === 0 ? [] : pendingComments(threadsOf(view), as);
   return { count, ids: listed.map(({ id }) => id) };
 }
@@ -705,19 +727,19 @@ async function send(pressed: Pressed): Promise<void> {
   const said = saidWith(outcome);
   const open = tabHolding(view) !== undefined;
   if (answers.answered(asked, said !== undefined) && said && open) {
-    submitting.set(view, said.state);
+    setSubmitting(view, said.state);
     remember(view);
   }
   switch (outcome.kind) {
     case 'submitted':
-      if (open) landed(view, pull, { event, on });
+      if (open) landed(view, pull, { event, on, id: outcome.id });
       else announce(toastOf(event, pull.number));
       break;
     case 'refused':
       failed(pressed, outcome.refusal);
       break;
     case 'lost':
-      if (open) setSent(view, { ...sent, stage: 'lost' });
+      if (open) stands(view, { ...sent, stage: 'lost' });
       // With its tab closed, nobody hears how it settles.
       else toldAway(pressed, event, 'unknown');
       break;
@@ -736,10 +758,9 @@ function onScreen({ repo, number }: Pressed['pull']): boolean {
   );
 }
 
-/** View `view`'s review stands as `sent` says, the pending review with it by the ID it has by now. */
-function setSent(view: string, sent: Sent): void {
-  if (!tabHolding(view)) return;
-  sents.set(view, { ...sent, pending: sents.get(view)?.pending ?? sent.pending });
+/** View `view`'s review stands as `sent` says, while its tab is open. */
+function stands(view: string, sent: Sent): void {
+  if (tabHolding(view)) setSent(view, sent);
 }
 
 /**
@@ -749,7 +770,7 @@ function setSent(view: string, sent: Sent): void {
  */
 function failed(pressed: Pressed, refusal: SubmitRefusal): void {
   const { view, pull, sent, label, asked } = pressed;
-  setSent(view, { ...sent, stage: 'failed', refusal });
+  stands(view, { ...sent, stage: 'failed', refusal });
   if (refusal.kind === 'pendingUnseen' && tabHolding(view)) {
     pendings.set(view, { kind: 'pending', ...refusal.review });
   }
@@ -893,7 +914,7 @@ export function tried(): void {
 function landed(
   view: string,
   pull: Pressed['pull'],
-  { event, on }: NonNullable<Submission['submitted']>,
+  { event, on, id }: NonNullable<Submission['submitted']>,
 ): void {
   const sent = sents.get(view);
   // Its answer said it already, or main did.
@@ -905,7 +926,9 @@ function landed(
   const { dialog } = reviewStore.getState();
   if (dialog?.view === view) reviewStore.setState({ dialog: undefined });
   const known = { event: event ?? sent?.event, on: on ?? sent?.on };
-  sents.set(
+  // One sent from another tab says nothing of what was pressed here.
+  const here = sent?.stage === 'going' || sent?.stage === 'lost';
+  setSent(
     view,
     known.event === undefined || known.on === undefined
       ? undefined
@@ -915,6 +938,8 @@ function landed(
           pending: sent?.pending,
           stage: 'done',
           at: Date.now(),
+          wrote: here ? sent.wrote : undefined,
+          id: id ?? undefined,
         },
   );
   // Approve and ship's dialog says what it approved, and nothing else says it again.
@@ -934,16 +959,15 @@ export function heard(submission: Submission): void {
   const older = submits.get(id).take(() => state === 'sending');
   if (older.has(id)) return;
   const was = submitting.get(id);
+  // First, so it's never drawn as one that didn't go meanwhile.
+  if (submitted) landed(id, pull, submitted);
   takeStanding(id, submission);
   remember(id);
   if (state !== 'checking') changeDialog(id, { checking: false });
-  if (submitted) {
-    landed(id, pull, submitted);
-    return;
-  }
+  if (submitted) return;
   if (was !== 'checking' || (state !== 'notSubmitted' && state !== 'unknown')) return;
   const sent = sents.get(id);
-  if (sent && state === 'notSubmitted') sents.set(id, { ...sent, stage: 'failed' });
+  if (sent && state === 'notSubmitted') setSent(id, { ...sent, stage: 'failed' });
   const as = loginOf(id);
   if (as !== undefined && !onScreen(pull)) toldAway({ view: id, pull, as }, sent?.event, state);
 }

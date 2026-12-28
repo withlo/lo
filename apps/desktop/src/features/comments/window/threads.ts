@@ -1,7 +1,8 @@
 // Each view's review threads and your pending review in the window, as main last sent them, with the
-// comments the reader sent that they don't hold yet (`./outbox.ts`) and the changes the reader asked
-// that they don't show yet (`./asked.ts`), kept until the view's tab closes; and what places them in
-// the view's diff and counts them for its tree, as the diff and the tree ask.
+// comments the reader sent that they don't hold yet (`./outbox.ts`), the changes the reader asked
+// that they don't show yet (`./asked.ts`) and the pending review the reader submitted, which they
+// may still have (`./posting.ts`), kept until the view's tab closes; and what places them in the
+// view's diff and counts them for its tree, as the diff and the tree ask.
 
 import type { ThreadView } from '@lo/ui/code';
 
@@ -22,10 +23,20 @@ import {
   outbox,
   type Outgoing,
   reviewWith,
+  sentId,
   SENT_KEPT,
   threadsWith,
 } from './outbox.ts';
 import { type Placed, placeThreads } from './placing.ts';
+import {
+  namedBy,
+  postedGoing,
+  postedRows,
+  type Posting,
+  posting,
+  postingOf,
+  reviewLeft,
+} from './posting.ts';
 
 /** A view's threads and pending review: nothing of each until main has said. */
 interface Threads {
@@ -89,13 +100,15 @@ function list(view: ThreadsView): void {
 /**
  * The review thread a review's first comment is in, among `threads`: the thread of the earliest
  * comment that came with review `review`, by its ID, and of those GitHub timed alike, the first in
- * GitHub's order. None when none did.
+ * GitHub's order. By the ID a comment sent from here had it counted under, that comment's. None when
+ * none did.
  */
 export function threadOfReview(threads: readonly ThreadRow[], review: string): string | undefined {
   let first: { thread: string; at: number } | undefined;
   for (const thread of threads) {
     for (const comment of thread.comments) {
-      if (comment.review !== review) continue;
+      const { sent } = comment;
+      if (comment.review !== review && (sent === undefined || sentId(sent) !== review)) continue;
       const at = Date.parse(comment.createdAt);
       if (!first || at < first.at) first = { thread: thread.id, at };
     }
@@ -109,32 +122,39 @@ interface Own {
   readonly going: readonly Going[];
   /** The changes they asked. */
   readonly acts: ReadonlyMap<string, Act>;
+  /** The pending review they submitted. */
+  readonly posts: Posting | undefined;
 }
 
 /** Main's threads last laid over, with what the reader had done, and what that made. */
 const laid = new WeakMap<ThreadsView, Own & { made: ThreadsView }>();
 
 /** Main's threads, with what the reader did that they don't have: the same while both are. */
-function threadsOver(read: ThreadsView, { going, acts }: Own): ThreadsView {
+function threadsOver(read: ThreadsView, { going, acts, posts }: Own): ThreadsView {
   const was = laid.get(read);
-  if (was?.going === going && was.acts === acts) return was.made;
-  const threads = changedWith(threadsWith(read.threads, going), acts);
+  if (was?.going === going && was.acts === acts && was.posts === posts) return was.made;
+  const all = threadsWith(postedRows(read.threads, posts), postedGoing(going, posts));
+  const threads = changedWith(all, acts);
   const made = threads === read.threads ? read : { ...read, threads };
-  laid.set(read, { going, acts, made });
+  laid.set(read, { going, acts, posts, made });
   return made;
 }
 
 /**
- * Main's pending review, `found`, with the comments going and without those deleted: `was`, as it
- * was, where it says the same.
+ * Main's pending review, `found`, with the comments going and without those deleted, or, once it's
+ * submitted, the next one, which the comments sent since start: `was`, as it was, where it says the
+ * same.
  */
 function reviewOver(
   found: ReviewView,
-  { going, acts }: Own,
+  { going, acts, posts }: Own,
   read: ThreadsView | undefined,
   was: ReviewView | undefined,
 ): ReviewView {
-  const made = reviewWithout(found, reviewWith(found, going, read), acts, read?.threads ?? []);
+  const left = reviewLeft(found, posts);
+  const rows = postedRows(read?.threads ?? [], posts);
+  const full = reviewWith(left, postedGoing(going, posts), read && { ...read, threads: rows });
+  const made = reviewWithout(left, full, acts, rows);
   return was && JSON.stringify(made) === JSON.stringify(was) ? was : made;
 }
 
@@ -158,7 +178,7 @@ export function onReview(listener: (review: ReviewView) => void): () => void {
  */
 function layOver(view: string, acts = acting.get(view)): boolean {
   const { threads: read, review: found } = said.get(view);
-  const own = { going: outbox.get(view), acts };
+  const own = { going: outbox.get(view), acts, posts: posting.get(view) };
   const was = held.get(view);
   const threads = read && threadsOver(read, own);
   const review = found && reviewOver(found, own, read, was.review);
@@ -187,6 +207,8 @@ export function takeThreads(view: ThreadsView): boolean {
 /** Takes the pending review main sent. */
 export function takeReview(view: ReviewView): void {
   said.update(view.id, (now) => ({ ...now, review: view }));
+  const posts = posting.get(view.id);
+  if (posts) posting.set(view.id, namedBy(posts, view));
   holdReview(view.id, view, said.get(view.id).threads);
   layOver(view.id);
 }
@@ -228,6 +250,26 @@ export function layActs(view: string, acts: ReadonlyMap<string, Act>): void {
   const changed = layOver(view, acts);
   acting.set(view, acts);
   if (changed) drawAgain(view);
+}
+
+/**
+ * Your pending review on view `view`, counted under `id` as it was submitted, is on its way, or
+ * `taken`: its comments are posted from here on, wherever they're drawn and counted. With nothing,
+ * none is, as when it didn't go.
+ */
+export function layPosting(
+  view: string,
+  now: { readonly id: string; readonly taken: boolean } | undefined,
+): void {
+  const was = posting.get(view);
+  if (was === undefined && now === undefined) return;
+  if (was !== undefined && was.pressed === now?.id) {
+    // Nothing's drawn otherwise once it's taken.
+    if (was.taken !== now.taken) posting.set(view, { ...was, taken: now.taken });
+    return;
+  }
+  posting.set(view, now && { ...postingOf(view, now.id), taken: now.taken });
+  if (layOver(view)) drawAgain(view);
 }
 
 /** Forgets every comment on its way from view `view`, as the account that sent them is left. */

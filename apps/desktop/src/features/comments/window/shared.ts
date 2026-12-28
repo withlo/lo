@@ -62,8 +62,7 @@ import {
 import { chooseVimKeys as chooseVim } from './vim.ts';
 import { onPull, readBeforeWith, settleOnPull, type OnPull, type SentBefore } from './onpull.ts';
 import type { ReviewView, ThreadRow } from '../contract.ts';
-import { isReviewNamed } from './outbox.ts';
-import { held, onReview, threadOfReview } from './threads.ts';
+import { held, layPosting, onReview, threadOfReview } from './threads.ts';
 import { onPullWrite, type PullWrite } from './written.ts';
 
 export type { PostRef } from './bodies.ts';
@@ -78,9 +77,9 @@ export type { PullWrite } from './written.ts';
 export type { OnPull, SentBefore } from './onpull.ts';
 
 /**
- * The review thread review `review`'s first comment is in, by the review's ID, in pull request's
- * tab `tab`, among the threads main has sent. None while the threads aren't read, or when none of
- * their comments came with it.
+ * The review thread review `review`'s first comment is in, by the review's ID, or the one it was
+ * counted under until GitHub gave it its own, in pull request's tab `tab`, among the threads main has
+ * sent. None while the threads aren't read, or when none of their comments came with it.
  */
 export function firstThreadOf(tab: string, review: string): string | undefined {
   return threadOfReview(held.get(tab).threads?.threads ?? [], review);
@@ -110,11 +109,16 @@ export function onPendingReview(listener: (review: ReviewView) => void): () => v
 }
 
 /**
- * Whether the pending review main sent as `view` is the one counted under `id` until GitHub named
- * it, while the comment that started it was on its way.
+ * Your pending review on view `view`, which was counted under `id` as you submitted it, is on its
+ * way, or `taken` by GitHub: from the press its comments are posted, and it's counted no more. With
+ * nothing, none is on its way, as when it didn't go: its comments are pending again, as they are on
+ * GitHub.
  */
-export function isPendingNamed(view: ReviewView, id: string): boolean {
-  return isReviewNamed(view, id);
+export function submitPending(
+  view: string,
+  sent: { readonly id: string; readonly taken: boolean } | undefined,
+): void {
+  layPosting(view, sent);
 }
 
 /**
