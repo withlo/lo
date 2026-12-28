@@ -224,10 +224,20 @@ function pageOf(target: Target): { id: string; page: string } | string {
   return page === undefined ? 'No page to open' : { id: open.id, page };
 }
 
-/** Whether the reason right-clicked, or the one the keyboard is on, has a page to open, or why not. */
+/** Whether the merge panel of the pull request on screen is open, its status read yet or not. */
+function panelShown(): boolean {
+  const found = onScreen();
+  return typeof found !== 'string' && panels.get(found.id).open;
+}
+
+/**
+ * Whether there's a page to open, or why not: the page of the reason right-clicked, or of the one the
+ * keyboard is on, or the pull request's own, where that one has none.
+ */
 export function hasPage(target: Target): true | string {
   const found = pageOf(target);
-  return typeof found === 'string' ? found : true;
+  if (typeof found !== 'string') return true;
+  return reasonOf(target) === undefined && panelShown() ? true : found;
 }
 
 /** Whether a right-click menu on `target` lists Open: a reason's, with a page to open. */
@@ -250,10 +260,14 @@ export function openPage(id: string, url: string): void {
     });
 }
 
-/** Opens the page of the reason right-clicked, or the one the keyboard is on. */
+/**
+ * Opens the page of the reason right-clicked, or the one the keyboard is on, or, where that one has
+ * none, the pull request's own, as `gx` does anywhere in its tab.
+ */
 export function openReason(target: Target): void {
   const found = pageOf(target);
   if (typeof found !== 'string') openPage(found.id, found.page);
+  else if (reasonOf(target) === undefined) runControl('tab.openOnGithub');
 }
 
 /**
@@ -284,7 +298,7 @@ export function stepMethod(step: 1 | -1): void {
 /** The squash commit's fields, while the panel shows them. */
 let titleField: HTMLInputElement | null = null;
 
-/** Keeps the squash commit's title field, for `e` to go to. */
+/** Keeps the squash commit's title field, for `i` to go to. */
 export function keepTitleField(field: HTMLInputElement | null): void {
   titleField = field;
 }

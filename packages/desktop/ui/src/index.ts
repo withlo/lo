@@ -169,13 +169,7 @@ export {
   type DialogState,
 } from './Dialog.tsx';
 export { Popover, PopoverDescription, PopoverTitle, type PopoverProps } from './Popover.tsx';
-export {
-  Tooltip,
-  TooltipGroup,
-  TOOLTIP_DELAY,
-  type TooltipGroupProps,
-  type TooltipProps,
-} from './Tooltip.tsx';
+export { Tooltip, TOOLTIP_DELAY, type TooltipProps } from './Tooltip.tsx';
 export { Collapse, Swap, swapIn, type CollapseProps, type SwapProps } from './Collapse.tsx';
 export {
   fit,

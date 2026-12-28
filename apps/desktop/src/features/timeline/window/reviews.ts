@@ -6,6 +6,9 @@
 import type { ReviewLine, ReviewThreads } from '../../comments/window/shared.ts';
 import type { Row } from './rows.ts';
 
+/** A review's card. */
+type Review = Extract<Row, { kind: 'review' }>;
+
 /** The most threads that show under a review before the rest go behind one line. */
 export const SHOWN = 6;
 
@@ -45,20 +48,16 @@ export function withThreads(
       return [{ ...row, threads: 'unread' }];
     }
     if (status === 'reading') {
-      return [{ ...row, threads: 'reading' }, ...waiting(row.key, row.comments)];
+      return [{ ...row, threads: 'reading' }, ...waiting(row)];
     }
     if (own.length === 0) return [row];
     // Its comments are counted, not its lines, since it can leave two in one thread.
     const left = row.comments - own.reduce((count, line) => count + line.own, 0);
     const unread: Row[] =
       status === 'partly' && left > 0
-        ? [{ kind: 'unread', key: `${row.key}/unread`, count: left }]
+        ? [{ kind: 'unread', key: `${row.key}/unread`, url: row.url, count: left }]
         : [];
-    return [
-      { ...row, threads: 'under' },
-      ...under(row.key, row.id, own, front, expanded),
-      ...unread,
-    ];
+    return [{ ...row, threads: 'under' }, ...under(row, own, front, expanded), ...unread];
   });
 }
 
@@ -71,11 +70,12 @@ const placeKey = (review: string, at: number) => `${review}/${at}`;
 /** The key of the line that opens to the rest of review `review`'s threads. */
 const restKey = (review: string) => `${review}/rest`;
 
-/** The lines that hold the room of `count` comments' under review `review`. */
-function waiting(review: string, count: number): Row[] {
+/** The lines that hold the room of a review's comments, as many as it left. */
+function waiting({ key: review, url, comments: count }: Review): Row[] {
   const held = Array.from({ length: Math.min(count, SHOWN) }, (_, at): Row => ({
     kind: 'thread',
     key: placeKey(review, at),
+    url,
     also: [],
     line: undefined,
   }));
@@ -84,6 +84,7 @@ function waiting(review: string, count: number): Row[] {
   const rest: Row = {
     kind: 'moreThreads',
     key,
+    url,
     also: [],
     count: behind,
     unresolved: undefined,
@@ -92,10 +93,9 @@ function waiting(review: string, count: number): Row[] {
   return [...held, rest];
 }
 
-/** The lines of `own`, the threads of the review `id`, whose row's key is `review`. */
+/** The lines of `own`, the threads of a review. */
 function under(
-  review: string,
-  id: string,
+  { key: review, id, url }: Review,
   own: readonly ReviewLine[],
   front: Front,
   expanded: ReadonlySet<string>,
@@ -103,6 +103,7 @@ function under(
   const lineOf = (line: ReviewLine, at?: number): Row => ({
     kind: 'thread',
     key: lineKey(review, line.thread),
+    url: line.url,
     also: at === undefined ? [] : [placeKey(review, at)],
     line,
   });
@@ -118,6 +119,7 @@ function under(
   const fold: Row = {
     kind: 'moreThreads',
     key,
+    url,
     also: open ? [] : behind.map((row) => row.key),
     count: rest.length,
     unresolved: rest.filter((line) => !line.resolved).length,

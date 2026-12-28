@@ -283,7 +283,7 @@ test('the panel has a row for each reason, checks of a state together with their
   ]);
   expect(rows[1]?.nextThread).toBe(true);
   expect(rows[2]?.detail).toBe('1 more approval, and 1 from a code owner: @rozed-bot.');
-  // `o` opens a reason's page, or its first check's run.
+  // `gx` opens a reason's page, or its first check's run.
   expect(rows[0] && rowPage(rows[0])).toBe(RUN);
   expect(rows[3] && rowPage(rows[3])).toBeUndefined();
   expect(panelHead(GATED)).toEqual({

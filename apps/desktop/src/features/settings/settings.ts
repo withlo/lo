@@ -20,21 +20,21 @@ export const theme = defineSetting(
 export type ThemeChoice = typeof theme.fallback;
 
 /**
- * Whether the window's moves are off: `system` follows the system's Reduce Motion, `on` turns them
- * off and `off` keeps them. Tests that start Lo with every move off (`LO_MOTION=reduce`) keep them
+ * Whether the window's moves are off: `on` turns them off, `off` keeps them, and `system` follows the
+ * system's Reduce Motion. Tests that start Lo with every move off (`LO_MOTION=reduce`) keep them
  * off whatever this says.
  */
 export const motion = defineSetting(
   'motion.reduce',
-  z.enum(['system', 'on', 'off']),
+  z.enum(['on', 'off', 'system']),
   'system',
-  'system, on or off',
+  'on, off or system',
   {
     group: 'appearance',
     label: 'Reduce motion',
     named: 'reduced motion',
     description: 'Menus, dialogs and panels appear at once.',
-    options: { system: 'System', on: 'On', off: 'Off' },
+    options: { on: 'On', off: 'Off', system: 'System' },
   },
 );
 

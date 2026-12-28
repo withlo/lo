@@ -7,6 +7,7 @@ import {
   causeOf,
   decideAccount,
   GithubError,
+  isIssue,
   pullMerged,
   PullRef,
   readPullSummary,
@@ -341,8 +342,11 @@ async function lookAtPull(named: PullLink, options: LookOptions): Promise<Previe
     case 'open': {
       const { acting } = choice;
       if (acting.kind === 'account') {
-        const read = await readSummary(await github.client(acting.login), pull);
-        if (read.kind === 'missing') return blocked({ kind: 'missing' });
+        const client = await github.client(acting.login);
+        const read = await readSummary(client, pull);
+        if (read.kind === 'missing') {
+          return blocked({ kind: (await isIssue(client, pull)) ? 'issue' : 'missing' });
+        }
         return { kind: 'pull', owner, repo, number, as: acting, ...read.shown };
       }
       const read = await readSummary(github.anonymous, pull);
