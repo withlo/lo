@@ -747,8 +747,8 @@ export class Writer {
       if (moves) same.add(`${commit}|${path}`);
     }
     if (same.size === 0 || this.#stopped) return;
-    const moved = this.#options.drafts.moveToLatest(login, pull, head, id, (place) => {
-      const row = rowPlace(place);
+    const moved = this.#options.drafts.moveToLatest(login, pull, head, id, (place, nth) => {
+      const row = rowPlace(place, nth);
       // Sent while its file was looked at.
       if (!row || this.#onItsWay(target, row)) return undefined;
       return same.has(`${place.commit}|${place.path}`) ? { ...place, commit: head } : undefined;

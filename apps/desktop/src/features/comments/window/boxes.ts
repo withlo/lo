@@ -358,6 +358,14 @@ export function sendingNow(state: BoxState): boolean {
 }
 
 /**
+ * Whether `box`'s comment was sent, and isn't back: from the press until it's in the threads, or
+ * the box has its text again. What's written next at its place is a comment of its own.
+ */
+function going(box: Box): boolean {
+  return sendingNow(box.state) || handing.has(box);
+}
+
+/**
  * Whether `box` may take focus for what it says: focus is in it already, or nowhere. A reader who
  * left it for the code, or for anything else, keeps their place there, and what they see.
  */
@@ -411,9 +419,11 @@ function told(box: Box, was: BoxState): void {
   const first = notes[0];
   if (first === undefined) return;
   const before = notesOf(was)[0];
-  if (!heldBefore && before?.title === first.title && before?.text === first.text) return;
+  // Asked for and let go before main had it, too, as when Lo went offline just then.
+  const asked = heldBefore || handing.has(box);
+  if (!asked && before?.title === first.title && before?.text === first.text) return;
   // Where the reader doesn't see it, a toast says it, to a screen reader too.
-  if (heldBefore && !inSight(box)) {
+  if (asked && !inSight(box)) {
     toastAway(box, first);
     return;
   }
@@ -1099,12 +1109,12 @@ function show(box: Box, diff: WritingDiff | undefined, preferred?: WritingBlock)
       // A block draws one box on a line: another box's there stays, and this one waits. A reply's
       // or an edit's is on no line of its own, and the popover takes it whatever's open.
       const spot = spotOf(opens, box.state.place);
-      const there =
-        spot !== undefined &&
-        [...boxesOf(box.view).values()].some(
-          (each) => each !== box && each.composer && spotOfBox(each) === spot,
-        );
-      if (there) return false;
+      const there = [...boxesOf(box.view).values()].filter(
+        (each) => spot !== undefined && each !== box && each.composer && spotOfBox(each) === spot,
+      );
+      if (there.some((each) => !going(each))) return false;
+      // One whose comment is on its way gives its line to what's written next.
+      for (const each of there) stepAside(each);
       const composer = block.compose(at, box.state.text, eventsOf(box), framer?.(box), options);
       drew(box, composer, 'block', block);
     } else {
@@ -1119,6 +1129,14 @@ function show(box: Box, diff: WritingDiff | undefined, preferred?: WritingBlock)
     return false;
   }
   return true;
+}
+
+/** Box `box`, its comment on its way, is drawn no more: a toast says it if it doesn't go. */
+function stepAside(box: Box): void {
+  const { composer } = box;
+  box.composer = undefined;
+  box.open = false;
+  composer?.dismiss();
 }
 
 /** The line or lines of code block `block` a box with home `home` is on. */
@@ -1496,10 +1514,37 @@ export function catchUpDrafts(view: string): void {
     .catch((error: unknown) => console.error("Lo couldn't ask about a view's drafts:", error));
 }
 
-/** Whether two places are new threads' on the same lines of the same file, at whatever revision. */
+/** Whether two places are one new thread's on the same lines of the same file, at whatever revision. */
 function sameLines(a: DraftPlaceRow, b: DraftPlaceRow): boolean {
   if (a.kind !== 'thread' || b.kind !== 'thread') return false;
-  return a.path === b.path && JSON.stringify(a.lines) === JSON.stringify(b.lines);
+  return (
+    a.path === b.path && a.nth === b.nth && JSON.stringify(a.lines) === JSON.stringify(b.lines)
+  );
+}
+
+/** Whether `a` and `b` are the same place, whichever of the comments written there each is. */
+function samePlace(a: DraftPlaceRow, b: DraftPlaceRow): boolean {
+  return placeKey(firstAt(a)) === placeKey(firstAt(b));
+}
+
+/** The first comment's place where `place` is. */
+function firstAt(place: DraftPlaceRow): DraftPlaceRow {
+  return place.kind === 'edit' ? place : { ...place, nth: undefined };
+}
+
+/**
+ * Which comment at `place` in view `view` the reader writes there now: the one being written, if
+ * there's one, else the first, or, while those written there are on their way, the next.
+ */
+function nextAt(view: string, place: DraftPlaceRow): DraftPlaceRow {
+  if (place.kind === 'edit') return place;
+  const own = boxesOf(view);
+  const there = [...own.values()].filter((each) => samePlace(each.state.place, place));
+  const written = there.find((each) => !going(each));
+  if (written) return written.state.place;
+  let next: DraftPlaceRow = place;
+  for (let nth = 1; own.has(placeKey(next)); nth++) next = { ...place, nth };
+  return next;
 }
 
 /** What's said when a comment sent to post at once went into your pending review instead. */
@@ -1645,33 +1690,36 @@ function takeRow(box: Box, row: DraftRow): void {
 }
 
 /**
- * Opens a box at `place` in view `view`, focused, at `home`: in the diff, `diff`, or on a code
- * block's lines, of two drawn the same the one it was asked for in, `block`. It's the box there is
- * at `place`, if there is one, taken from wherever else it's drawn; where another box is open on
- * the same line, as one on a range that ends there, it's that one, focused. One with no text yet
- * starts with `draft`. `where` is what its head says of where it goes, where that's more than its
+ * Opens a box at `asked` in view `view`, focused, at `home`: in the diff, `diff`, or on a code
+ * block's lines, of two drawn the same the one it was asked for in, `block`. It's the box being
+ * written there, if there is one, taken from wherever else it's drawn; where another box is open on
+ * the same line, as one on a range that ends there, it's that one, focused. One whose comment is on
+ * its way is neither: a new one opens. One with no text yet starts with `draft`. Its main button
+ * does as `how` says. `where` is what its head says of where it goes, where that's more than its
  * place says.
  */
 export function openAt(
   view: string,
   diff: WritingDiff | undefined,
   home: Home,
-  place: DraftPlaceRow,
+  asked: DraftPlaceRow,
   how: Send,
   draft = '',
   where?: BoxWhere,
   block?: WritingBlock,
 ): Box | undefined {
   const own = boxesOf(view);
+  const place = nextAt(view, asked);
   const key = placeKey(place);
   const spot = spotOf(home, place);
   const open =
     spot === undefined
       ? undefined
       : [...own.values()].find(
-          (each) => each.key !== key && each.composer && spotOfBox(each) === spot,
+          (each) => each.key !== key && each.composer && !going(each) && spotOfBox(each) === spot,
         );
   if (open?.composer) {
+    open.set({ primary: how });
     open.composer.focus();
     return open;
   }
@@ -1680,8 +1728,9 @@ export function openAt(
     box = new Box(view, place, how, draft);
     own.set(key, box);
     dropped.get(view)?.delete(key);
-  } else if (!box.composer) {
-    box.set({ primary: how, ...(box.state.text.trim() === '' ? { text: draft } : {}) });
+  } else {
+    const blank = !box.composer && box.state.text.trim() === '';
+    box.set({ primary: how, ...(blank ? { text: draft } : {}) });
   }
   // Opened here by the reader: it's kept nowhere else.
   box.kept = undefined;
@@ -1723,7 +1772,7 @@ export function openInBlock(
   block?: WritingBlock,
 ): boolean {
   const own = boxesOf(view);
-  const key = placeKey(place);
+  const key = placeKey(nextAt(view, place));
   const had = own.has(key);
   if (openAt(view, undefined, home, place, 'review', draft, undefined, block)) return true;
   const box = own.get(key);
@@ -1781,7 +1830,7 @@ function markedAt(view: string, place: DraftPlaceRow): Box | undefined {
   return [...own.values()].find(
     (each) =>
       !each.composer &&
-      !sentBoxes.has(each) &&
+      !going(each) &&
       each.state.text.trim() !== '' &&
       opensAt(each).kind === 'diff' &&
       spotOf(IN_DIFF, each.state.place) === spot,
@@ -1858,9 +1907,10 @@ let offered: { view: string; file: string; how: Send; said: string } | undefined
  * lines `v` selected, or on a header, on the file; `s` with the lines in a `suggestion` block.
  * Where GitHub takes no comment, it says so, and `⏎` comments on the file instead.
  *
- * The box is open before the next key, which is its own. Main may not have said yet which lines take
- * a comment: then they're those the diff shows in the pull request's hunks, and the box says so if
- * main finds they take none. Only lines outside those hunks wait for main to say.
+ * It opens or says so before the next key. Main may not have said yet which lines take a comment:
+ * then they're those the diff shows in the pull request's hunks. Where main finds that one of them
+ * takes none, its box says so; where it finds one that does outside them, the box opens after all,
+ * if the reader has done nothing since.
  */
 export async function comment(
   tab: PullTab,
@@ -1884,7 +1934,8 @@ export async function comment(
   let takes = known
     ? commentableOn(screen, known)
     : seen && commentableOn(screen, { kind: 'diff', hunks: [...seen] });
-  if (!known && target.kind !== 'header' && !linesAt(takes, target.at)) {
+  if (!takes && !known && target.kind !== 'header') {
+    // Its lines aren't in yet, so the diff can't say either.
     const commentable = await asked;
     // The reader moved on meanwhile: to another tab, or the diff drawn again.
     if (writingDiff(view)?.drawn().at !== drawn.at) return;
@@ -1925,6 +1976,14 @@ export async function comment(
         onClick: () => void runControl(ON_FILE_INSTEAD, target),
       },
     );
+    if (known || !seen) return;
+    const inputs = inputsSoFar();
+    const commentable = await asked;
+    if (inputsSoFar() !== inputs || writingDiff(view)?.drawn().at !== drawn.at) return;
+    if (!linesAt(commentableOn(screen, commentable), target.at)) return;
+    withdraw(said, '');
+    offered = undefined;
+    await comment(tab, target, how, suggest);
     return;
   }
   if (suggest && !takesSuggestion(on)) {
@@ -2326,10 +2385,13 @@ function settleLater(
       console.error("Lo couldn't follow a comment's lines to the head:", error);
       return undefined;
     })
-    .then((goes) => {
+    .then((found) => {
       // Another change, or one Lo could place at once, came after it.
       if (placings.get(box) !== placing) return;
       placings.delete(box);
+      // Where it is already, it's the same one of the comments there.
+      const { place } = box.state;
+      const goes = found && samePlace(found.place, place) ? { ...found, place } : found;
       // Gone meanwhile, discarded or moved to its file: nothing of it comes back.
       if (boxesOf(view).get(box.key) !== box) return;
       const here = box.home.kind === 'block' && box.home.block === lines;
@@ -2588,6 +2650,16 @@ const drawing = new WeakSet<Box>();
  */
 const sendsWaiting = new WeakSet<Box>();
 
+/**
+ * Where box `box`, on a code block's lines, says its comment goes: those lines, and why it isn't on
+ * them where it isn't. While Lo works out where lines it was just moved to are, it names only them.
+ */
+function saysOf(box: Box): string | undefined {
+  if (box.home.kind !== 'block') return undefined;
+  const { at, why } = box.home.block;
+  return JSON.stringify([at.side, at.from, at.to, box.state.where?.why === undefined ? null : why]);
+}
+
 /** How long a box's comment waits for its tree as it's sent, at most, before it goes as it is. */
 const TREE_WAIT = 150;
 
@@ -2693,10 +2765,11 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
   const { view } = box;
   // Held from the press, where it waits for where its lines go.
   const waits = placings.has(box);
-  // Its lines changed on a code block before Lo knew where its comment goes on them: it goes where
-  // they end up once Lo knows, the lines the box shows then, or those it went back to. It's held
-  // meanwhile, as it's on its way, its text as it was at the press.
+  // Lo doesn't know for sure yet where its comment goes, as on a code block's lines it just opened
+  // on or moved to: it's held until Lo does, as it's on its way, its text as it was at the press. It
+  // goes where the box said as it was pressed, or not at all.
   if (waits) {
+    const said = saysOf(box);
     box.saveNow();
     box.lastHow = how;
     drawing.add(box);
@@ -2713,6 +2786,10 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
     // Gone meanwhile, as with its tab, or it can't go now, as offline: it's let go, and nothing goes.
     if (boxesOf(view).get(box.key) !== box || !sendable(box, true)) {
       letGo(box);
+      return;
+    }
+    if (saysOf(box) !== said) {
+      box.set({ busy: false, refusal: { kind: 'elsewhere' } });
       return;
     }
   }
@@ -3810,8 +3887,10 @@ export function timelineBox(view: string, place: DraftPlaceRow): Box | undefined
  * bring.
  */
 export function bringToTimeline(view: string): boolean {
-  const box = boxesOf(view).get(placeKey(ON_PULL));
-  if (!box || isPullsOwn(box)) return false;
+  const box = [...boxesOf(view).values()].find(
+    (each) => each.state.place.kind === 'conversation' && !going(each) && !isPullsOwn(each),
+  );
+  if (!box) return false;
   const { composer } = box;
   box.composer = undefined;
   box.drawnIn = undefined;
@@ -4328,7 +4407,7 @@ function markedOnBlock(view: string, home: Home, place: DraftPlaceRow): Box | un
   return [...own.values()].find(
     (each) =>
       !each.composer &&
-      !sentBoxes.has(each) &&
+      !going(each) &&
       each.state.text.trim() !== '' &&
       opensAt(each).kind === 'block' &&
       spotOf(each.home, each.state.place) === spot,

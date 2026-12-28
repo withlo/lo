@@ -536,14 +536,16 @@ describe('sending', () => {
     await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
     // Waiting, it stays where it's sent from as the push loads, and one written meanwhile moves.
     made.save('t1', 'rozed-bot', third, 'Three.');
+    made.save('t1', 'rozed-bot', { ...next, nth: 1 }, 'Two, again.');
     Object.assign(view, { shown: HEAD });
     await made.headShown('t1');
-    expect(last()).toHaveLength(3);
+    expect(last()).toHaveLength(4);
     expect(last()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ text: 'One.', sending: 'sending' }),
         expect.objectContaining({ text: 'Two.', sending: 'waiting', place: next }),
         expect.objectContaining({ text: 'Three.', place: { ...third, commit: HEAD } }),
+        expect.objectContaining({ text: 'Two, again.', place: { ...next, commit: HEAD, nth: 1 } }),
       ]),
     );
     fake.review.now = { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount: 1 } };
@@ -551,7 +553,36 @@ describe('sending', () => {
     expect(await Promise.all([one, two])).toMatchObject([{ kind: 'sent' }, { kind: 'sent' }]);
     // GitHub takes it on the head alone, and its draft goes.
     expect(fake.sent[1]).toMatchObject({ kind: 'addThread', head: HEAD });
-    expect(drafts.of('rozed-bot', PULL).map(({ text }) => text)).toEqual(['Three.']);
+    const left = drafts.of('rozed-bot', PULL).map(({ text }) => text);
+    expect(left.toSorted()).toEqual(['Three.', 'Two, again.']);
+  });
+
+  test('a comment sent from lines whose last is still going goes after it, once, each its own draft', async () => {
+    let answer!: (sent: Sent) => void;
+    const first = new Promise<Sent>((resolve) => {
+      answer = resolve;
+    });
+    const fake = poller([first, { review: 'PRR_1', thread: 'T_2', comment: 'C_2' }]);
+    const { made, last } = writer(fake);
+    const one = made.send('t1', onLine(), 'One.', 'review');
+    await vi.waitFor(() => expect(fake.sent).toHaveLength(1));
+    const two = made.send('t1', { ...onLine(), nth: 1 }, 'Two.', 'review');
+    await vi.waitFor(() =>
+      expect(new Map(last().map(({ text, sending }) => [text, sending]))).toEqual(
+        new Map([
+          ['One.', 'sending'],
+          ['Two.', 'waiting'],
+        ]),
+      ),
+    );
+    fake.review.now = { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount: 1 } };
+    answer({ review: 'PRR_1', comment: 'C_1' });
+    expect(await Promise.all([one, two])).toMatchObject([{ kind: 'sent' }, { kind: 'sent' }]);
+    expect(fake.sent).toMatchObject([
+      { kind: 'startReview' },
+      { kind: 'addThread', variables: { body: 'Two.' } },
+    ]);
+    expect(last()).toEqual([]);
   });
 
   test('text that changed while it was sent stays as the draft', async () => {

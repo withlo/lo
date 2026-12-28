@@ -1083,6 +1083,50 @@ for (const layout of ['split', 'inline'] as const) {
   });
 }
 
+test('beside lines, a box being written in stays on screen as threads land over it, in a popover with room to grow and in one as tall as it gets', async () => {
+  const page = await open('split');
+  await page.evaluate(() => window.harness.threadsMode('beside'));
+  const land = async (count: number) => {
+    await page.evaluate(
+      (ids) => window.harness.markedThreads(ids.map((id) => ({ id, line: 50 }))),
+      Array.from({ length: count }, (_, index) => `t${index}`),
+    );
+    await frames(page);
+  };
+  // How far the box's foot is under the feet of its popover and of the diff, whichever is more.
+  const under = () =>
+    page.evaluate(() => {
+      const foot = (within: string) =>
+        document.querySelector(within)!.getBoundingClientRect().bottom;
+      const box = foot('.lo-threadpop .lo-diffcomposer');
+      return box - Math.min(foot('.lo-threadpop'), foot('.lo-diffview'));
+    });
+  await land(1);
+  await page.evaluate(() => window.harness.compose(50, 'The next one'));
+  await frames(page);
+  expect(await under()).toBeLessThan(1);
+  // Before the reader's first key in it too.
+  await land(2);
+  expect(await under()).toBeLessThan(1);
+  for (const count of [3, 5, 6]) {
+    await page.keyboard.type('.');
+    // The editor brings its caret on screen first, as a key does.
+    await frames(page);
+    await land(count);
+    expect(await under()).toBeLessThan(1);
+  }
+  // Scrolled away from, it stays where the reader left it.
+  const box = (await page.locator('.lo-threadpop .lo-diffcomposer').boundingBox())!;
+  await page.mouse.move(box.x + 20, box.y + 5);
+  await page.mouse.wheel(0, -2000);
+  await frames(page);
+  expect(await under()).toBeGreaterThan(1);
+  const top = () => page.evaluate(() => document.querySelector('[data-thread-pop]')!.scrollTop);
+  const left = await top();
+  await land(7);
+  expect(await top()).toBe(left);
+});
+
 for (const layout of ['split', 'inline'] as const) {
   test(`${layout}, threads going beside lines and back between them keep the cursor's row where it is, though what was at the top of the screen was being held there`, async () => {
     const page = await open(layout);

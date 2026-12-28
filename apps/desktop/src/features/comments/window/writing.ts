@@ -162,12 +162,13 @@ export function placeKey(place: DraftPlaceRow): string {
         path,
         lines && lineKey(lines.start),
         lines && lineKey(lines.end),
+        place.nth,
       ]);
     }
     case 'reply':
-      return JSON.stringify([place.kind, place.thread]);
+      return JSON.stringify([place.kind, place.thread, place.nth]);
     case 'conversation':
-      return JSON.stringify([place.kind]);
+      return JSON.stringify([place.kind, place.nth]);
     case 'edit':
       return JSON.stringify([place.kind, place.thread, place.comment]);
     default:
@@ -312,10 +313,12 @@ const NO_BASE = 'The comment’s earlier text is missing.';
 export const CHECK_FIRST = 'Check again first';
 
 /**
- * Why a box's text, or a change to a thread, wasn't sent; or `unchanged`, why it can't be, as Lo
- * finds while it's written: the revision doesn't change its file, so GitHub takes no comment there.
+ * Why a box's text, or a change to a thread, wasn't sent; or, as Lo finds while it's written, why it
+ * can't be: `unchanged`, the revision doesn't change its file, so GitHub takes no comment there; or
+ * why it didn't go: `elsewhere`, it would go elsewhere than the box said as it was sent.
  */
-export type Refusal = SendRefusal | ActRefusal | { readonly kind: 'unchanged' };
+export type Refusal =
+  SendRefusal | ActRefusal | { readonly kind: 'unchanged' } | { readonly kind: 'elsewhere' };
 
 /** What was being done: a comment written, an edit saved, or a change to a thread. */
 export type Doing = 'comment' | 'edit' | 'resolve' | 'unresolve' | 'delete';
@@ -400,6 +403,9 @@ export function refusalNote(
       return note(`${NOT_IN_DIFF}.`, ['onFile']);
     case 'unchanged':
       return note(`${UNCHANGED_FILE}.`);
+    // The head says where it goes now, and why.
+    case 'elsewhere':
+      return note('Where it goes has changed.', undefined, COULDNT[doing]);
     case 'paused':
       return note(
         `GitHub’s rate limit resets at ${clock(refusal.until)}.`,

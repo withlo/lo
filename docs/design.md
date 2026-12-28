@@ -715,21 +715,23 @@ A repo's or a user's instructions can drop, add or reorder everything except the
   where they're there unchanged and in the diff. Otherwise it goes on the file when the PR changes
   or deletes it, and on the PR itself when it doesn't touch the file. The box says where the comment
   goes and why: GitHub takes line comments only in the diff, the lines changed after the overview's
-  revision, or Lo can't tell where they are now. Once sent, a comment that won't show under the
-  block says where it went. A comment on the PR itself is posted at once, since it joins no review.
-  A draft keeps the block it was written from, and reopens there after a restart while the overview
-  still has that block; otherwise it opens where it would have without one, in the diff for lines
-  and files, and in the timeline's box for the PR. A draft opens in one box only, and an open box
-  keeps its draft, whatever the overview does. When the diff is drawn again without your asking, as
-  once the local copy's files replace GitHub's, a box open there comes back as it was, in the same
-  mode with the same caret and undo history, on its line. Where the diff drawn anew doesn't show
-  that line, as in a file closed as viewed, it goes under its file's header, still a comment on the
-  line; only where the diff has neither does the draft open under its block, if the overview has it.
-  Until one of them is shown, as while the diff is drawn anew, the draft is in no box, and the
-  status bar counts it as a kept draft: one item for all such drafts ("2 kept drafts"), which opens
-  their list, where each is ("retry.ts · line 41 · r2"). Focus comes back only to a box that had it,
-  and only if you've done nothing since. Threads that arrive, grow or go while a block is on screen
-  move nothing you're reading.
+  revision, or Lo can't tell where they are now. It goes where the box said as it was sent: where Lo
+  finds only then that it would go elsewhere, nothing is sent, and the box says where it goes now.
+  Once sent, a comment that won't show under the block says where it went. A comment on the PR
+  itself is posted at once, since it joins no review. A draft keeps the block it was written from,
+  and reopens there after a restart while the overview still has that block; otherwise it opens
+  where it would have without one, in the diff for lines and files, and in the timeline's box for
+  the PR. A draft opens in one box only, and an open box keeps its draft, whatever the overview
+  does. When the diff is drawn again without your asking, as once the local copy's files replace
+  GitHub's, a box open there comes back as it was, in the same mode with the same caret and undo
+  history, on its line. Where the diff drawn anew doesn't show that line, as in a file closed as
+  viewed, it goes under its file's header, still a comment on the line; only where the diff has
+  neither does the draft open under its block, if the overview has it. Until one of them is shown,
+  as while the diff is drawn anew, the draft is in no box, and the status bar counts it as a kept
+  draft: one item for all such drafts ("2 kept drafts"), which opens their list, where each is
+  ("retry.ts · line 41 · r2"). Focus comes back only to a box that had it, and only if you've done
+  nothing since. Threads that arrive, grow or go while a block is on screen move nothing you're
+  reading.
 - **From the block to the code.** Following a block jumps to the diff at that spot, or to the
   whole-file view when the code is outside the diff. `⌃o` returns to the same place in the overview.
   With code beside, the diff on the right goes there and the line Lands, nothing switches, and
@@ -1001,10 +1003,11 @@ trust.
   the lines it crosses, Shift with the click on the lines from the cursor's, and a right-click
   inside lines selected on those lines. `c` on a file's header, or on its row in the file tree,
   leaves a file-level comment, its box under the header, in the header's popover beside lines.
-  GitHub takes line comments only on lines in the PR's diff, so on any other line Lo says so, and
-  `⏎` then comments on the file instead. The box opens at once and the next key goes in it, before
-  Lo has asked which lines take a comment: if it finds that these don't, the box says so and offers
-  the file, the text kept. Comments can also be written on an overview's code blocks (section 8).
+  GitHub takes line comments only on lines in the PR's diff, so on any other line Lo says so at
+  once, and `⏎` then comments on the file instead. The box opens at once and the next key goes in
+  it, before Lo has asked which lines take a comment: if it finds that these don't, the box says so
+  and offers the file, the text kept. On lines whose last comment is still being sent, `c` opens
+  another box. Comments can also be written on an overview's code blocks (section 8).
 - **In the diff.** A thread is its mark beside the code, and opens over the code in a popover under
   its last line: the pointer resting on the mark previews it, and a click, `⏎` on its line or `]t`
   pins it. A reply's, an edit's and a new comment's box open in the popover too, so no line moves

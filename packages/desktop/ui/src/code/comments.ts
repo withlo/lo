@@ -199,6 +199,8 @@ export class CommentBox implements BoxHost, KeySource {
   readonly #shown: ((box: CommentBox) => void) | undefined;
   /** Stops keeping the box on screen whole, while it's kept there. */
   #settle: (() => void) | undefined;
+  /** How far down its popover's comments it was as it was last brought on screen or acted in. */
+  #under: number | undefined;
   /** How tall the box was when it was last laid out, which tells that it grew. */
   #tall: number | undefined;
   /**
@@ -451,24 +453,31 @@ export class CommentBox implements BoxHost, KeySource {
     this.#settle?.();
     const show = (): void => {
       if (!this.dom.isConnected) return;
-      const pane = scrollPane(this.dom);
-      const before = pane?.scrollTop;
-      reveal(this.dom);
-      if (pane && pane.scrollTop !== before) this.#shown?.(this);
+      // In a popover whose comments scroll, the popover comes on screen too.
+      let at: HTMLElement = this.dom;
+      for (let pane = scrollPane(at); pane; pane = scrollPane(at)) {
+        const before = pane.scrollTop;
+        reveal(at);
+        if (pane.scrollTop !== before) this.#shown?.(this);
+        at = pane;
+      }
+      this.#under = this.#down();
     };
     // Once what opening it moved is back in place, and then as it's laid out; and as what's around
     // it is, once the pane is another width: the code over it wraps anew as the window narrows, a
-    // frame or two after the box did. Anything else around an open box, such as a peek opening
-    // above it, moves it as it moves the lines. Held, it's the card of what it sent, being looked
-    // for, which nobody types in: it stays whole on screen as what's around it settles.
+    // frame or two after the box did. A comment that comes over it in its popover is brought clear
+    // of too. Anything else around an open box, such as a peek opening above it, moves it as it
+    // moves the lines. Held, it's the card of what it sent, being looked for, which nobody types
+    // in: it stays whole on screen as what's around it settles.
     queueMicrotask(show);
     const watch = new ResizeObserver(show);
     watch.observe(this.dom);
     const width = this.#paneWidth();
     const around = new ResizeObserver(() => {
-      if (this.#holding || this.#paneWidth() !== width) show();
+      if (this.#pushed()) this.#clear();
+      else if (this.#holding || this.#paneWidth() !== width) show();
     });
-    for (const each of scrollPane(this.dom)?.children ?? []) around.observe(each);
+    for (const each of this.#around()) around.observe(each);
     const page = this.dom.ownerDocument;
     const settle = (): void => {
       watch.disconnect();
@@ -491,15 +500,15 @@ export class CommentBox implements BoxHost, KeySource {
   #followGrowth(): void {
     if (typeof ResizeObserver === 'undefined') return;
     // What's around it, which moves it as it's laid out anew: the code over it wraps again as the
-    // window narrows, a frame or two after the box itself did.
+    // window narrows, a frame or two after the box itself did, or a comment comes over it.
     const around = new ResizeObserver(() => this.#moved());
-    let pane: HTMLElement | null = null;
+    let watched: readonly Element[] = [];
     const watchAround = (): void => {
-      const now = this.dom.isConnected ? scrollPane(this.dom) : null;
-      if (now === pane) return;
+      const now = this.dom.isConnected ? this.#around() : [];
+      if (now.length === watched.length && now.every((each, at) => each === watched[at])) return;
       around.disconnect();
-      pane = now;
-      for (const each of pane?.children ?? []) around.observe(each);
+      watched = now;
+      for (const each of now) around.observe(each);
     };
     const watch = new ResizeObserver(() => {
       watchAround();
@@ -516,6 +525,7 @@ export class CommentBox implements BoxHost, KeySource {
       if (inBox) this.#grew();
       this.#whole = inBox ? this.#footShows() : undefined;
       this.#width = this.#paneWidth();
+      this.#under = this.#down();
     };
     for (const type of INPUTS) {
       page.addEventListener(type, acted, { capture: true, passive: true });
@@ -528,29 +538,66 @@ export class CommentBox implements BoxHost, KeySource {
   }
 
   /**
-   * What's around the box was laid out anew in a pane of another width and moved it: with focus in
-   * it and its foot on screen as the reader last acted in it, its foot comes back on screen, by the
-   * least scroll that does. What moves it in a pane as wide, such as a peek opening above it, moves
-   * it as it moves the lines.
+   * What's around the box was laid out anew in a pane of another width and moved it, or a comment
+   * came over it in its popover, as the one it was opened after comes back as a thread: with focus
+   * in it and its foot on screen as the reader last acted in it, its foot comes back on screen.
+   * What moves it in a pane as wide, such as a peek opening above it, moves it as it moves the
+   * lines.
    */
   #moved(): void {
     if (this.#settle || this.#whole !== true || !this.hasFocus) return;
-    if (this.#paneWidth() === this.#width) return;
-    const at = this.#foot();
-    if (!at) return;
-    const { pane, box, foot, below } = at;
-    // Taller than its pane, it shows from its top.
-    if (box.height + below > pane.clientHeight) return;
-    const over = box.bottom + below - foot;
-    if (over < 0.5) return;
-    const before = pane.scrollTop;
-    pane.scrollTop = before + over;
-    if (pane.scrollTop !== before) this.#shown?.(this);
+    if (this.#paneWidth() === this.#width && !this.#pushed()) return;
+    this.#clear();
   }
 
-  /** Where the box's foot is, and its pane's, with the room the box keeps clear under it. */
-  #foot(): { pane: HTMLElement; box: DOMRect; foot: number; below: number } | undefined {
-    const pane = this.dom.isConnected ? scrollPane(this.dom) : null;
+  /** Brings the box's foot clear of its panes', by the least scroll that does. */
+  #clear(): void {
+    this.#under = this.#down();
+    // Its popover, and then the code, whose foot the popover may have grown past.
+    for (let at = this.#foot(); at; at = this.#foot(at.pane)) {
+      const { pane, box, foot, below } = at;
+      const over = box.bottom + below - foot;
+      // Taller than its pane, it shows from its top.
+      if (box.height + below > pane.clientHeight || over < 0.5) continue;
+      const before = pane.scrollTop;
+      pane.scrollTop = before + over;
+      if (pane.scrollTop !== before) this.#shown?.(this);
+    }
+  }
+
+  /** What moves the box as it's laid out anew: what its pane holds, and its popover does. */
+  #around(): Element[] {
+    const list = this.#list();
+    return [...(scrollPane(this.dom)?.children ?? []), ...(list ? [list] : [])];
+  }
+
+  /** The comments in the popover it's in, and the box after them, however little of it shows. */
+  #list(): Element | null {
+    return this.dom.closest('[data-thread-pop]')?.firstElementChild ?? null;
+  }
+
+  /** How far down its popover's comments the box is, while it's in one. */
+  #down(): number | undefined {
+    const list = this.#list();
+    return list
+      ? this.dom.getBoundingClientRect().top - list.getBoundingClientRect().top
+      : undefined;
+  }
+
+  /** Whether what's over it in its popover grew since it was last brought on screen or acted in. */
+  #pushed(): boolean {
+    const down = this.#down();
+    return down !== undefined && this.#under !== undefined && down - this.#under >= 0.5;
+  }
+
+  /**
+   * Where the box's foot is, and its pane's, with the room the box keeps clear under it: the pane
+   * it's in, or the one `within` is in.
+   */
+  #foot(
+    within: HTMLElement = this.dom,
+  ): { pane: HTMLElement; box: DOMRect; foot: number; below: number } | undefined {
+    const pane = this.dom.isConnected ? scrollPane(within) : null;
     if (!pane) return undefined;
     const box = this.dom.getBoundingClientRect();
     const foot = pane.getBoundingClientRect().top + pane.clientTop + pane.clientHeight;
