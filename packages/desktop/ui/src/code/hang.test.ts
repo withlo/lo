@@ -47,6 +47,34 @@ describe('the hang of a wrapped line', () => {
     view.destroy();
   });
 
+  it('is on the lines around one that’s collapsed by itself, whose first word may be too long', () => {
+    const long = `    ${'x'.repeat(20)}`;
+    const parent = document.createElement('div');
+    const view = new EditorView({
+      parent,
+      state: EditorState.create({
+        doc: `  a\n${long}\n  b`,
+        extensions: [
+          EditorView.decorations.of(
+            Decoration.set(Decoration.replace({ block: true }).range(4, 4 + long.length)),
+          ),
+          hang(),
+        ],
+      }),
+    });
+    // The text before the collapsed line and the text after it both reach it.
+    expect(view.visibleRanges).toEqual([
+      { from: 0, to: 4 },
+      { from: 4 + long.length, to: view.state.doc.length },
+    ]);
+    const lines = [...view.contentDOM.querySelectorAll<HTMLElement>('.cm-line')];
+    expect(lines.map((line) => [line.textContent, line.style.getPropertyValue('--ind')])).toEqual([
+      ['  a', '2'],
+      ['  b', '2'],
+    ]);
+    view.destroy();
+  });
+
   it('marks none that fits the narrowest side with its indent, which takes 16 columns', () => {
     expect(longFirst(`    ${'x'.repeat(12)}`, 4)).toBeUndefined();
     expect(longFirst(`    ${'x'.repeat(13)} y`, 4)).toEqual({ from: 4, to: 17 });

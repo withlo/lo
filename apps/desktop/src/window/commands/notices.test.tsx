@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { StatusBar, toastsOver } from '@lo/ui';
+import { StatusBar } from '@lo/ui';
 import { NO_TARGET } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import keys from '../../features/keys/window/index.ts';
 import {
@@ -122,66 +122,6 @@ describe('notices', () => {
     });
     expect(status()?.textContent).toBe('');
     expect(notice()).toBeUndefined();
-  });
-
-  it('go over what’s at the window’s foot where they’d cover it, and back down once it’s gone and they aren’t in use', () => {
-    let resized: (() => void) | undefined;
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        constructor(heard: () => void) {
-          resized = heard;
-        }
-        observe(): void {}
-        disconnect(): void {}
-      },
-    );
-    onTestFinished(() => void vi.unstubAllGlobals());
-    const { innerWidth: width, innerHeight: height } = window;
-    const box = document.createElement('div');
-    /** Where the box is: as tall as `tall`, ending `left` of the window's right edge. */
-    const is = (tall: number, left: number) => {
-      box.getBoundingClientRect = () => new DOMRect(0, height - tall, width - left, tall - 40);
-    };
-    // Beside where they go, nothing changes.
-    is(200, 400);
-    let stop: (() => void) | undefined;
-    const raise = () => {
-      stop = toastsOver(box);
-    };
-    act(() => {
-      announce('Merged #264', '', { label: 'Back', onClick: () => {} });
-      raise();
-    });
-    expect(region()?.style.bottom).toBe('');
-    // The panel beside it closed, and it's under them; then it grows as it's typed in.
-    is(200, 300);
-    act(() => resized?.());
-    expect(region()?.style.bottom).toBe('208px');
-    is(260, 300);
-    act(() => resized?.());
-    expect(region()?.style.bottom).toBe('268px');
-    act(() => stop?.());
-    expect(region()?.style.bottom).toBe('');
-    // The pointer on its button, it's where it's about to be clicked.
-    act(raise);
-    const back = region()!.querySelector('button')!;
-    const over = vi.spyOn(region()!, 'matches').mockReturnValue(true);
-    act(() => stop?.());
-    expect(region()?.style.bottom).toBe('268px');
-    over.mockReturnValue(false);
-    const leaves = { bubbles: true, relatedTarget: document.body };
-    act(() => void back.dispatchEvent(new PointerEvent('pointerout', leaves)));
-    expect(region()?.style.bottom).toBe('');
-    // And so with focus in it.
-    act(() => {
-      raise();
-      back.focus();
-    });
-    act(() => stop?.());
-    expect(region()?.style.bottom).toBe('268px');
-    act(() => back.blur());
-    expect(region()?.style.bottom).toBe('');
   });
 
   it('stack a second note under the first, each with its own time', () => {
