@@ -37,6 +37,10 @@ import { findServices } from './services.ts';
 import { StartupError, startupWords } from './startup.ts';
 import { openWindow } from './window.ts';
 
+// A Lo started from a terminal may outlive it. What it logs then goes nowhere, where an error from
+// writing it would stop everything behind a system alert.
+for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
+
 /** The window's build output, next to this file's. */
 const windowFiles = fileURLToPath(new URL('../window', import.meta.url));
 
