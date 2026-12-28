@@ -131,6 +131,7 @@ export function whyAlone({ notes }: Lone): string {
         return 'The other layers can’t be found';
       case 'github':
       case 'merged':
+      case 'checking':
       case 'cycle':
       case 'start':
         break;

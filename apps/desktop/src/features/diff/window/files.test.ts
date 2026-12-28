@@ -10,6 +10,7 @@ import {
   keepsBox,
   keptOrder,
   sameSides,
+  tooLargeReason,
   viewKey,
 } from './files.ts';
 import type { Entry, Shown } from './loader.ts';
@@ -261,5 +262,19 @@ describe('what the middle shows', () => {
     );
     expect(keepsBox({ drawable: false, held: false, said: waiting, waiting })).toBe(false);
     expect(keepsBox({ drawable: false, held: false, said: undefined, waiting: null })).toBe(false);
+  });
+});
+
+describe('a file too large to show', () => {
+  it('says which limit it is over, in MB', () => {
+    expect(tooLargeReason({ kind: 'size', size: 60 * 1024 ** 2 })).toBe(
+      'It’s 60 MB, over the 50 MB limit.',
+    );
+    // Just over the limit, it never reads as the limit itself.
+    expect(tooLargeReason({ kind: 'size', size: 50 * 1024 ** 2 + 1 })).toBe(
+      'It’s 50.1 MB, over the 50 MB limit.',
+    );
+    expect(tooLargeReason({ kind: 'size', size: null })).toBe('It’s over the 50 MB limit.');
+    expect(tooLargeReason({ kind: 'longLine' })).toBe('It has a line over 1 MB long.');
   });
 });

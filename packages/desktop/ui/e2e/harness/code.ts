@@ -263,6 +263,15 @@ function file(): FileView {
   return whole;
 }
 
+/** Draws the file's new version whole. */
+function drawFile(): void {
+  whole = createFileView(
+    root(),
+    { id: 'a', path: 'src/a.ts', lines: changed, vimKeys: [], nonce: 'harness' },
+    { cursor: ignore, mode: ignore, jumped: ignore, menu: ignore },
+  );
+}
+
 /** The code view on the page, whichever it is. */
 function codeOnPage(): KeySource {
   const found = excerpt ?? whole ?? shown;
@@ -692,12 +701,19 @@ const harness = {
   /** Draws the file's new version whole, new line `line` at the top of the screen. */
   openFile(line: number): void {
     setLines(0);
-    whole = createFileView(
-      root(),
-      { id: 'a', path: 'src/a.ts', lines: changed, vimKeys: [], nonce: 'harness' },
-      { cursor: ignore, mode: ignore, jumped: ignore, menu: ignore },
-    );
+    drawFile();
     harness.fileScrollTo(line);
+  },
+  /**
+   * Draws the whole file again, as when its tab is back, with the cursor on line `line` and what was
+   * at the top of the screen put back there.
+   */
+  fileAgain(line: number): void {
+    const was = file().viewport();
+    file().destroy();
+    drawFile();
+    file().reveal({ kind: 'line', at: { file: 'a', side: 'new', line } });
+    file().scrollTo(was);
   },
   /**
    * Draws new lines 20 to 39 of the file's diff in a block, 300 px down a page that scrolls, with

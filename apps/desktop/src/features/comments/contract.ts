@@ -10,7 +10,7 @@
 // of that goes through a request.
 
 import type { AttachmentRefusal } from '@lo/github';
-import { isImageAddress, MAX_IMAGE_SIZE } from '@lo/markdown';
+import { DEFAULT_LIMITS, isImageAddress, MAX_IMAGE_SIZE } from '@lo/markdown';
 import { z } from 'zod';
 
 import { cause } from '../../ipc/cause.ts';
@@ -57,11 +57,32 @@ export interface RenderedPost {
  * GitHub gave it; each post's GitHub gave; and the posts GitHub gave none for, deleted since or
  * not ones the account can see.
  */
-export interface Bodies {
-  description: string | null;
-  posts: RenderedPost[];
+export interface Bodies extends KeptBodies {
   gone: string[];
 }
+
+/** The HTML Lo kept of the posts asked about: nothing of one it didn't, or that's changed since. */
+export interface KeptBodies {
+  description: string | null;
+  posts: RenderedPost[];
+}
+
+/**
+ * The most characters of a post's Markdown sent: four times GitHub's limit for a body, which counts
+ * characters as code points, and more than `@lo/markdown` reads of it.
+ */
+export const MARKDOWN_LIMIT = 4 * DEFAULT_LIMITS.length;
+
+/** Posts whose HTML is asked for, each with its Markdown as the window has it. */
+const askedPosts = z.strictObject({
+  id: tabId,
+  posts: z
+    .array(z.strictObject({ id: postId, markdown: z.string().max(MARKDOWN_LIMIT) }))
+    .max(POSTS_AN_ASK),
+  /** The description's Markdown, when its HTML is asked for too. */
+  description: z.string().max(MARKDOWN_LIMIT).nullable(),
+});
+export type AskedPosts = z.output<typeof askedPosts>;
 
 /** A node ID, as GitHub gives one. */
 const nodeId = z.string().min(1).max(256);
@@ -667,20 +688,15 @@ export type DeleteAsked = z.output<typeof deleteAsked>;
 export const contract = defineContract('comments', {
   requests: {
     /**
-     * The HTML GitHub renders for the posts on view `id`'s pull request named by `posts`, and for
-     * its description when `description` is set, read as the view's account at the front of its
-     * queue, with each attachment at its lasting address. Main keeps none of it. Fails as
-     * `missing` for no such view, as `refused` for one that acts as nobody or shows a run of a
-     * stack's layers, and as `failed`, with why, when GitHub couldn't be read.
+     * The HTML GitHub renders for `posts` on view `id`'s pull request, and for its description when
+     * that's given, read as the view's account at the front of its queue, with each attachment at
+     * its lasting address, and kept for {@link kept}. Fails as `missing` for no such view, as
+     * `refused` for one that acts as nobody or shows a run of a stack's layers, and as `failed`,
+     * with why, when GitHub couldn't be read.
      */
-    bodies: {
-      input: z.strictObject({
-        id: tabId,
-        posts: z.array(postId).max(POSTS_AN_ASK),
-        description: z.boolean(),
-      }),
-      reply: reply<Bodies>(),
-    },
+    bodies: { input: askedPosts, reply: reply<Bodies>() },
+    /** What Lo kept of the same as view `id`'s account last read it, in this run or an earlier one. */
+    kept: { input: askedPosts, reply: reply<KeptBodies>() },
     /** How big each image main measured is, in this run or an earlier one: `measured` adds to it. */
     sizes: { input: z.undefined(), reply: reply<MeasuredImage[]>() },
     /**

@@ -31,9 +31,8 @@ import {
   type FileResult,
   type Gap,
 } from '../jobs.ts';
-import { changeOf, inOrder, sameSides } from './files.ts';
+import { changeOf, inOrder, sameSides, tooLargeReason } from './files.ts';
 import { FileIds } from './ids.ts';
-import { tooLargeReason } from './whole.ts';
 
 /** What the loader asks main and the background process for. */
 export interface LoaderWork {

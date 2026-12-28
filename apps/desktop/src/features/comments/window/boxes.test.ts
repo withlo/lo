@@ -431,12 +431,7 @@ function fakeDiff(missing: (at: unknown) => boolean = () => false, since = false
 
 /** Whether a box asked for at `at` goes on a line, which a closed file draws none of. */
 function onALine(at: unknown): boolean {
-  return lineOf(at) !== undefined;
-}
-
-/** The line a box asked for at `at` goes on, if it's on one. */
-function lineOf(at: unknown): unknown {
-  return typeof at === 'object' && at !== null && 'line' in at ? at.line : undefined;
+  return typeof at === 'object' && at !== null && 'line' in at;
 }
 
 /** A line or header, as a key. */
@@ -4253,6 +4248,23 @@ async function openOn(from: number, to: number, suggest = false, side: Side = 'n
   return { ...fake, drawn, moves, id, target: { kind: 'lines', box: id } as const };
 }
 
+/**
+ * A box with text on new lines 4 and 5, as the diff starts elsewhere: main hasn't said yet which of
+ * its lines take a comment there, and does with `says`.
+ */
+async function openBeforeTaken() {
+  const made = await openOn(4, 5);
+  made.drawn.composer.replace(0, 0, 'Look here');
+  let answer: ((taken: Commentable) => void) | undefined;
+  answers['comments.commentable'] = () => new Promise<Commentable>((resolve) => (answer = resolve));
+  made.shown.start = LAYER;
+  const says = async (taken: Commentable) => {
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    answer!(taken);
+  };
+  return { ...made, says };
+}
+
 describe('changing a new comment’s lines', () => {
   test('a key takes the next line that way that takes a comment, the draft going with the box to its new place', async () => {
     const { drawn, moves, target, id } = await openOn(4, 5);
@@ -4280,6 +4292,95 @@ describe('changing a new comment’s lines', () => {
     expect(moves.at(-1)).toEqual({ file: 'f0', side: 'new', from: 3, to: 6 });
     expect(changingLines('lineAbove').enabled!(target)).toBe('No line above takes a comment');
   });
+
+  test('keys pressed before main has said which lines take a comment are done once it has, in the order pressed', async () => {
+    const { moves, target, id, says, drawn } = await openBeforeTaken();
+    expect(linesChange(id)).toBe(true);
+    expect(changingLines('lineBelow').enabled!(target)).toBe(true);
+    void changingLines('lineBelow').run(target);
+    void changingLines('lineBelow').run(target);
+    void changingLines('dropFirst').run(target);
+    expect(moves).toEqual([]);
+    await says(IN_DIFF);
+    await vi.waitFor(() => expect(moves).toHaveLength(3));
+    expect(moves).toEqual([
+      { file: 'f0', side: 'new', from: 4, to: 6 },
+      { file: 'f0', side: 'new', from: 4, to: 7 },
+      { file: 'f0', side: 'new', from: 5, to: 7 },
+    ]);
+    expect(drawn.composer.text).toBe('Look here');
+    // Nothing waits any more: the next is done at once.
+    void changingLines('dropLast').run(target);
+    expect(moves).toHaveLength(4);
+  });
+
+  test('a key pressed before main has said which lines take a comment says so where main can’t tell', async () => {
+    const { moves, target, says } = await openBeforeTaken();
+    void changingLines('lineBelow').run(target);
+    await says({ kind: 'unknown' });
+    await vi.waitFor(() => expect(notice()?.title).toBe(NO_LINES));
+    expect(moves).toEqual([]);
+  });
+
+  test('such a key does nothing once its box has closed', async () => {
+    const { moves, target, says, drawn } = await openBeforeTaken();
+    const before = notice();
+    void changingLines('lineBelow').run(target);
+    shut(drawn, true);
+    await says(IN_DIFF);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(moves).toEqual([]);
+    expect(notice()).toBe(before);
+  });
+
+  test('a comment sent after such a key goes on the lines it asked for', async () => {
+    const { target, says, drawn } = await openBeforeTaken();
+    answers['comments.send'] = () => new Promise<SendOutcome>(() => {});
+    void changingLines('lineBelow').run(target);
+    void send(boxIn(drawn), 'review');
+    // Held as it was sent: a key after it changes nothing.
+    expect(changingLines('lineBelow').enabled!(target)).toBe('Sending…');
+    await says(IN_DIFF);
+    await vi.waitFor(() => expect(asked('comments.send')).toHaveLength(1));
+    expect(asked('comments.send')).toMatchObject([{ place: onLines(4, 6), text: 'Look here' }]);
+  });
+
+  test.each<[string, Commentable, 'drafted' | 'undrawn' | undefined, string]>([
+    ['main can’t tell', { kind: 'unknown' }, undefined, NO_LINES],
+    [
+      'no line there takes a comment',
+      { kind: 'diff', hunks: [{ old: 2, new: 2, kinds: '  -+' }] },
+      undefined,
+      'No line below takes a comment',
+    ],
+    ['a draft is there', IN_DIFF, 'drafted', 'A draft is already on lines 4–6'],
+    ['the diff doesn’t draw them', IN_DIFF, 'undrawn', 'Couldn’t change the comment’s lines'],
+  ])(
+    'where the lines it asked for can’t be, as %s, it doesn’t go: its box stays with its text, saying why once',
+    async (_, taken, there, why) => {
+      if (there === 'drafted') {
+        const other = await openOn(4, 6);
+        other.drawn.composer.replace(0, 0, 'Mine');
+        shut(other.drawn, true);
+      }
+      const { target, says, drawn, moves } = await openBeforeTaken();
+      if (there === 'undrawn') drawn.composer.move = () => false;
+      const box = boxIn(drawn);
+      const before = notice();
+      void changingLines('lineBelow').run(target);
+      const sent = send(box, 'review');
+      await says(taken);
+      await sent;
+      expect(moves).toEqual([]);
+      expect(asked('comments.send')).toEqual([]);
+      expect(drawn.composer.closed).toBeUndefined();
+      expect(box.state).toMatchObject({ busy: false, text: 'Look here' });
+      expect(notesOf(box.state)).toMatchObject([
+        { title: 'Couldn’t send the comment', text: `${why}.` },
+      ]);
+      expect(notice()).toBe(before);
+    },
+  );
 
   test('a row is refused, its reason its tooltip and a key’s toast: one line, a draft already there, or sending', async () => {
     const { target, moves } = await openOn(5, 5);

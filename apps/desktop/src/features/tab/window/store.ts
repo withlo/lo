@@ -14,6 +14,7 @@ import {
   type Tab,
   type Tabs,
 } from '../contract.ts';
+import { takePlaces } from './places.ts';
 import { forgetClosed, switching } from './switched.ts';
 
 export interface TabsState {
@@ -27,8 +28,9 @@ export interface TabsState {
 
 export const tabsStore = createStore<TabsState>()(() => ({ tabs: [], active: undefined }));
 
-/** Shows the tabs main sent. */
-export function showTabs({ tabs, active, closed }: Tabs): void {
+/** Shows the tabs main sent, each view new to the window from where main has the reader in it. */
+export function showTabs({ tabs, active, closed, places = {} }: Tabs): void {
+  takePlaces(tabs, places);
   tabsStore.setState(closed === undefined ? { tabs, active } : { tabs, active, closed }, true);
 }
 

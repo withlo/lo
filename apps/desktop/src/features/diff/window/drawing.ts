@@ -120,7 +120,7 @@ export interface Place {
 }
 
 /** The line or header `target` is on, if it's on one. */
-function spotOf(target: Target): Spot | undefined {
+export function spotOf(target: Target): Spot | undefined {
   if (target.kind === 'line') {
     const { at } = target;
     // A span of lines is on the line its cursor is on, its end.
@@ -278,6 +278,11 @@ export interface DrawOptions {
   onTop?: string | undefined;
   /** The viewed marks as they show: viewed files start closed. */
   marks: ShownMarks;
+  /**
+   * Told where the reader is, each time they've been still for a moment after a scroll or a move of
+   * the cursor, also when they went on to another middle view at once.
+   */
+  rested?: ((place: Place) => void) | undefined;
   /**
    * A view drawn again, held while the next one loads, from what `loader` kept of it: it tells main
    * nothing of what's on screen, which is what's next.
@@ -622,6 +627,31 @@ export function draw(options: DrawOptions): Drawing {
 
   /** What the view registers while it's on screen, to take back as it's hidden. */
   let showing: (() => void)[] | undefined;
+  /** Where the view is now. */
+  const placeNow = (): Place => {
+    const cursor = view.keyState().target;
+    const spot = spotOf(cursor);
+    const top = spot && view.probe.spotTop(spot);
+    const box = parent.getBoundingClientRect();
+    const shown = top !== undefined && top >= box.top && top < box.bottom;
+    const viewport = view.viewport();
+    return {
+      cursor,
+      viewport,
+      cursorAt: spot && shown ? { at: spot, offset: box.top - top } : undefined,
+      near: { cursor: spot && { spot, lines: around(spot) }, top: around(viewport.at) },
+    };
+  };
+  // Once the reader stops scrolling, what's waiting on files that left the screen is done; and once
+  // they rest, by a scroll or a key, where they are is told.
+  let still: ReturnType<typeof setTimeout> | undefined;
+  const rest = () => {
+    clearTimeout(still);
+    still = setTimeout(() => {
+      settle();
+      options.rested?.(placeNow());
+    }, STILL_AFTER);
+  };
   /** Whether the view is drawn, and what moves its cursor is the reader. */
   let made = false;
   /** The reader went somewhere in the diff by another way than `]t`: by a jump, unless it says. */
@@ -648,7 +678,10 @@ export function draw(options: DrawOptions): Drawing {
       sides: sidesKept(),
     },
     {
-      cursor: settle,
+      cursor() {
+        settle();
+        rest();
+      },
       mode() {},
       file(id) {
         // Only while the diff is on screen: hidden behind another middle view, it still lays out,
@@ -848,11 +881,8 @@ export function draw(options: DrawOptions): Drawing {
         setTokens(id, tokens);
       }),
   });
-  // Once the reader stops scrolling, what's waiting on files that left the screen is done.
-  let still: ReturnType<typeof setTimeout> | undefined;
   const scrolled = () => {
-    clearTimeout(still);
-    still = setTimeout(settle, STILL_AFTER);
+    rest();
     // The reader moves, by the wheel, a key or a jump: labels that waited come unseen with it. A
     // scroll that keeps the screen as it is, as lines come in above it, isn't theirs.
     if (!movesWait || sameTop(movesWait, view.viewport())) return;
@@ -1056,20 +1086,7 @@ export function draw(options: DrawOptions): Drawing {
       marks = next;
       take(latest);
     },
-    place: () => {
-      const cursor = view.keyState().target;
-      const spot = spotOf(cursor);
-      const top = spot && view.probe.spotTop(spot);
-      const box = parent.getBoundingClientRect();
-      const shown = top !== undefined && top >= box.top && top < box.bottom;
-      const viewport = view.viewport();
-      return {
-        cursor,
-        viewport,
-        cursorAt: spot && shown ? { at: spot, offset: box.top - top } : undefined,
-        near: { cursor: spot && { spot, lines: around(spot) }, top: around(viewport.at) },
-      };
-    },
+    place: placeNow,
     setShown,
     stop() {
       setShown(false);

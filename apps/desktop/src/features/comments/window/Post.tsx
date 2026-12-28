@@ -6,22 +6,22 @@
 // until its tree says. It shows its Markdown all the same when the window sent or saved its text,
 // or when no rendering is coming. Once it shows a tree, as when it's edited, that stays until the
 // next can take its place, drawn into the same elements. Its HTML is asked for as it comes near the
-// screen. The background process makes the tree, tried again when the process restarts, is busy or
-// doesn't answer; its images and videos load through main, as the view's account, and links open
-// through main.
+// screen, and main says at once what it kept of it. The background process makes the tree, tried
+// again when the process restarts, is busy or doesn't answer; its images and videos load through
+// main, as the view's account, and links open through main.
 
 import { mayHoldHtml } from '@lo/markdown';
 import { Skeleton, Swap } from '@lo/ui';
-import { Markdown, secureLink, type Followed } from '@lo/ui/markdown';
+import { Markdown, type Followed } from '@lo/ui/markdown';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { useServedMedia } from '../../../window/images.ts';
 import { followLink } from '../../open/window/shared.ts';
 import { useLogin } from '../../tab/window/shared.ts';
-import { HTML_LIMIT, MARKDOWN_LIMIT, type Rendered } from '../jobs.ts';
+import { MARKDOWN_LIMIT } from '../contract.ts';
+import { HTML_LIMIT, type Rendered } from '../jobs.ts';
 import type { PostRef } from './bodies.ts';
-import { commentsJobs } from './main.ts';
 import { watchNear } from './near.ts';
 import { isGoing } from './outbox.ts';
 import {
@@ -29,6 +29,7 @@ import {
   type Drawn,
   drawnOf,
   keepDrawn,
+  renderedOf,
   treeOf,
   writtenDrawn,
   wroteHere,
@@ -88,11 +89,9 @@ function Waiting() {
   ));
 }
 
-/** Opens a link followed in a post: an `https` page through main, a pull request in its tab. */
-function follow(target: Followed): void {
-  if (target.kind !== 'web') return;
-  const url = secureLink(target.url);
-  if (url !== undefined) void followLink(url);
+/** Follows a link in a post: a pull request opens in its tab, and any other page through main. */
+function follow(target: Followed) {
+  return target.kind === 'web' ? followLink(target.url) : undefined;
 }
 
 /**
@@ -173,15 +172,12 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
     if (markdownFailed) return undefined;
     const stop = new AbortController();
     let again: ReturnType<typeof setTimeout> | undefined;
-    const page = `https://github.com/${owner}/${repo}/pull/${number}`;
+    const at = { owner, repo, number };
     // One the window just sent may have its tree on the way already.
     const making =
       from === null && wroteHere(view, text)
-        ? treeOf(text, { owner, repo, number })
-        : commentsJobs().render(
-            { html: from, markdown: text, repo: { owner, name: repo }, page },
-            { signal: stop.signal },
-          );
+        ? treeOf(text, at)
+        : renderedOf(text, at, { html: from, signal: stop.signal });
     making
       .then((rendered: Rendered) => {
         if (stop.signal.aborted) return;
