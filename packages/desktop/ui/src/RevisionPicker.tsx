@@ -19,11 +19,14 @@ export interface RevisionPickerRow {
   readonly key: string;
   /** `r5`, or `base`; for a commit reviewed but never pushed, nothing. */
   readonly label: string;
-  /** What the push did: "Force-pushed · rebased onto main". For the base, its branch. */
+  /** What its commit says, or until that's known what the push did. For the base, its branch. */
   readonly line: string;
   /** Whether the push was forced, which an icon marks. */
   readonly forced?: boolean | undefined;
-  /** Who pushed it, when, and its commit; for the base, where it is. */
+  /**
+   * What the push did, "Force-pushed · rebased onto main", who pushed it, when, and its commit. For
+   * the base, where it is.
+   */
   readonly meta: string;
   readonly tags?: readonly RevisionTag[] | undefined;
   /** It can't be compared, as a revision that's no longer available can't. */
@@ -113,10 +116,10 @@ function RevisionMark({ tag }: { tag: RevisionTag }) {
 }
 
 /**
- * The revision picker: every revision, newest first, with when and by whom it was pushed, forced
- * pushes marked, the markers of where the reader left off, and the base. Two ends choose what to
- * compare; shortcuts compare since a marker, or the whole pull request. It opens under the header's
- * revision button, and its list takes focus, so its keys apply.
+ * The revision picker: every revision, newest first, with what its commit says, when and by whom it
+ * was pushed, forced pushes marked, the markers of where the reader left off, and the base. Two ends
+ * choose what to compare; shortcuts compare since a marker, or the whole pull request. It opens
+ * under the header's revision button, and its list takes focus, so its keys apply.
  */
 export function RevisionPicker({
   open,

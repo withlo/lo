@@ -397,6 +397,19 @@ describe('the open box', () => {
     expect(boxStore.getState().open).toBe(true);
   });
 
+  it('opens a number that’s an issue’s on GitHub', async () => {
+    front.tab = { kind: 'pull', id: 't1', owner: 'rozed-dev', repo: 'e2e', number: 1 };
+    const issue: Preview = { ...restricted, repo: 'e2e', number: 78, why: { kind: 'issue' } };
+    answering({ 'open.look': () => issue, 'open.open': () => ({ kind: 'browser' }) });
+    openBox('78');
+    await settle();
+    expect(rows().map(rowAction)).toEqual(['Open on GitHub']);
+    enter();
+    await settle();
+    expect(asked('open.open')).toEqual([{ text: 'https://github.com/rozed-dev/e2e/issues/78' }]);
+    expect(boxStore.getState().open).toBe(false);
+  });
+
   it('only says why on ⏎ just as main says it can’t open one, with what helps in rows under it', async () => {
     const hidden: Preview = {
       ...restricted,

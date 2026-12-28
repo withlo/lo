@@ -139,7 +139,7 @@ describe('keptRow', () => {
     expect(keptRow(rows('r', 'r/t1', 'r/t2', 'c3'), rows('r', 'r/t1', 'c3'), 'r/t2')).toBe('r/t1');
     expect(keptRow(rows('r', 'r/t1', 'c3'), rows('r', 'c3'), 'r/t1')).toBe('r');
     // Comments that couldn't be read are: the first that came, or the review where none did.
-    const unread: Row = { kind: 'unread', key: 'r/unread', count: 2 };
+    const unread: Row = { kind: 'unread', key: 'r/unread', url: 'https://github.com/r', count: 2 };
     const before = [...rows('r', 'r/t1'), unread, ...rows('c3')];
     expect(keptRow(before, rows('r', 'r/t1', 'r/t2', 'r/t3', 'c3'), 'r/unread')).toBe('r/t2');
     expect(keptRow(before, rows('r', 'r/t1', 'c3'), 'r/unread')).toBe('r');

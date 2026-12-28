@@ -7,6 +7,7 @@ import {
   parseKeys,
   systemStrokes,
   type Focus,
+  type Step,
   type System,
 } from '@lo/ui/commands';
 import { describe, expect, it } from 'vitest';
@@ -15,17 +16,19 @@ import keys from './keys.ts';
 
 const commands = commandsOf(keys);
 
-/** What a key runs where `focus` is, on `system`. */
-function runs(key: string, focus: Focus, system: System = 'mac'): string | undefined {
+/** What a key, or a sequence of them, runs where `focus` is, on `system`. */
+function runs(keysTyped: string, focus: Focus, system: System = 'mac'): string | undefined {
   const bindings = new Bindings(system, declaredBindings(commands, system));
-  const [stroke] = systemStrokes(parseKeys(key), system);
-  const { outcome } = match(
-    bindings,
-    undefined,
-    { stroke: stroke!, repeat: false, composing: false, time: 0 },
-    focus,
-  );
-  return outcome.kind === 'run' ? outcome.command.id : undefined;
+  let last: Step | undefined;
+  for (const stroke of systemStrokes(parseKeys(keysTyped), system)) {
+    last = match(
+      bindings,
+      last?.pending,
+      { stroke, repeat: false, composing: false, time: 0 },
+      focus,
+    );
+  }
+  return last?.outcome.kind === 'run' ? last.outcome.command.id : undefined;
 }
 
 const window: Focus = { scope: 'window', text: false };
@@ -154,5 +157,17 @@ describe('the tab keys', () => {
     expect(runs('`', view('box', 'insert'))).toBeUndefined();
     expect(runs('`', { scope: 'window', text: true })).toBeUndefined();
     expect(runs('`', { scope: 'menu', text: false })).toBeUndefined();
+  });
+
+  it('gx opens the pull request on GitHub, and o puts the code beside, in the merge panel as in the tab', () => {
+    for (const focus of [window, view('diff'), { scope: 'tree', text: false }]) {
+      expect(runs('g x', focus)).toBe('tab.openOnGithub');
+      expect(runs('o', focus)).toBe('tab.beside');
+    }
+    expect(runs('o', { scope: 'merge', text: false })).toBe('tab.beside');
+    for (const focus of [view('box'), view('diff', 'visual'), { scope: 'palette', text: false }]) {
+      expect(runs('g x', focus)).toBeUndefined();
+      expect(runs('o', focus)).toBeUndefined();
+    }
   });
 });

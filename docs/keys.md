@@ -71,8 +71,8 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Next link              | `⇥`               | In `timeline`                                                                                           | `timeline.nextLink`      |
 | Previous link          | `⇧⇥`              | In `timeline`                                                                                           | `timeline.previousLink`  |
 | Go to file…            | `⌘P`              | Anywhere but `dialog` and `palette`                                                                     | `tree.find`              |
-| Changed files only     | `⇥`               | In `palette`                                                                                            | `tree.findChanged`       |
-| Open whole file        | `⌘⏎`              | In `palette`                                                                                            | `tree.findWhole`         |
+| Changed files only     | `⇥`               | In `finder`                                                                                             | `tree.findChanged`       |
+| Open whole file        | `⌥⏎`              | In `finder`                                                                                             | `tree.findWhole`         |
 | Go to files            | `-`               | Anywhere but `menu`, `dialog`, `palette`, `box`, `tree` and `stack`; in code views, only in normal mode | `tree.focus`             |
 | Next row               | `j`, `↓`          | In `tree`                                                                                               | `tree.down`              |
 | Previous row           | `k`, `↑`          | In `tree`                                                                                               | `tree.up`                |
@@ -223,7 +223,7 @@ it's in normal mode. In the box's preview, or on its frame, `Esc` closes it at o
 | Show video large                 | `⏎`                                                            | In `video`; the player's own key, which the keymap file can't change                                | `comments.enlargeVideo`   |
 | Close large video                | `Esc`                                                          | In `dialog`; the player's own key, which the keymap file can't change                               | `comments.closeVideo`     |
 | Fill the screen with video       | `f`                                                            | In `dialog`; the player's own key, which the keymap file can't change                               | `comments.fillScreen`     |
-| Diff                             | None: its control, the app menu or the command palette         | Anywhere                                                                                            | `diff.show`               |
+| Diff                             | `g 2`                                                          | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `diff.show`               |
 | Side by side                     | None: the app menu or the command palette                      | In `diff`                                                                                           | `diff.sideBySide`         |
 | Inline                           | `g i`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.inline`             |
 | Hide whitespace changes          | `g w`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.whitespace`         |
@@ -233,7 +233,7 @@ it's in normal mode. In the box's preview, or on its frame, `Esc` closes it at o
 | Show all unchanged lines in file | `z R`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.openFile`           |
 | Collapse file                    | `z a`                                                          | In `diff`; in code views, only in normal mode                                                       | `diff.toggleFile`         |
 | Command palette                  | `⌘⇧P`, `⌘K`                                                    | Anywhere                                                                                            | `keys.palette`            |
-| Overview                         | None: its control, the app menu or the command palette         | Anywhere                                                                                            | `overview.show`           |
+| Overview                         | `g 1`                                                          | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `overview.show`           |
 | Show latest overview             | None: its right-click menu or the command palette              | Anywhere                                                                                            | `overview.loadNewer`      |
 | Try again                        | None: its right-click menu or the command palette              | Anywhere                                                                                            | `overview.retry`          |
 | Collapse section                 | `z a`                                                          | In `overview`                                                                                       | `overview.foldSection`    |
@@ -261,14 +261,14 @@ it's in normal mode. In the box's preview, or on its frame, `Esc` closes it at o
 | Offer single-layer diffs         | None: its right-click menu or the command palette              | Anywhere                                                                                            | `stacks.offerStart`       |
 | Left panel                       | `⌘\`                                                           | Anywhere but `dialog` and `palette`                                                                 | `tab.leftPanel`           |
 | Threads panel                    | `⌘⇧\`                                                          | Anywhere but `dialog` and `palette`                                                                 | `tab.rightPanel`          |
-| Code beside                      | `o`                                                            | Anywhere but `menu`, `dialog`, `palette`, `box` and `merge`; in code views, only in normal mode     | `tab.beside`              |
+| Code beside                      | `o`                                                            | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.beside`              |
 | Widen                            | `>`                                                            | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.widen`               |
 | Narrow                           | `<`                                                            | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.narrow`              |
 | Reset width                      | `=`                                                            | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.resetWidth`          |
 | Reset layout                     | None: the app menu or the command palette                      | Anywhere                                                                                            | `tab.resetLayout`         |
 | Next view                        | `` ` ``                                                        | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.nextView`            |
 | Previous view                    | `~`                                                            | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `tab.previousView`        |
-| Timeline                         | None: its control, the app menu or the command palette         | Anywhere                                                                                            | `timeline.show`           |
+| Timeline                         | `g 3`                                                          | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode              | `timeline.show`           |
 | Expand event                     | `z a`                                                          | In `timeline`                                                                                       | `timeline.expand`         |
 | Compare                          | None: its right-click menu or the command palette              | In `timeline`                                                                                       | `timeline.compare`        |
 | Tree                             | None: its control or the command palette                       | In `tree`                                                                                           | `tree.asTree`             |
@@ -291,10 +291,10 @@ the window, and a key that isn't its own does nothing.
 | Merge panel              | `m`                                               | Anywhere but `menu`, `dialog`, `palette`, `box`, `merge` and `commit`; in code views, only in normal mode | `merge.panel`          |
 | Next reason              | `j`, `↓`                                          | In `merge`                                                                                                | `merge.down`           |
 | Previous reason          | `k`, `↑`                                          | In `merge`                                                                                                | `merge.up`             |
-| Open in browser          | `o`                                               | In `merge`                                                                                                | `merge.open`           |
+| Open in browser          | `g x`                                             | In `merge`                                                                                                | `merge.open`           |
 | Next merge method        | `⇥`                                               | In `merge`                                                                                                | `merge.nextMethod`     |
 | Previous merge method    | `⇧⇥`                                              | In `merge`                                                                                                | `merge.previousMethod` |
-| Edit commit message      | `e`                                               | In `merge`                                                                                                | `merge.edit`           |
+| Edit commit message      | `i`                                               | In `merge`                                                                                                | `merge.edit`           |
 | Next unresolved thread   | `] t`                                             | In `merge`                                                                                                | `merge.nextThread`     |
 | Turn on auto-merge       | `a`                                               | In `merge`                                                                                                | `merge.autoMerge`      |
 | Check merge again        | None: its right-click menu or the command palette | Anywhere but `menu`, `dialog`, `palette` and `box`                                                        | `merge.askAgain`       |
@@ -303,7 +303,7 @@ the window, and a key that isn't its own does nothing.
 | Next pull request        | `j`, `↓`                                          | In `queue`                                                                                                | `queue.down`           |
 | Previous pull request    | `k`, `↑`                                          | In `queue`                                                                                                | `queue.up`             |
 | Open pull request        | `⏎`                                               | In `queue`                                                                                                | `queue.open`           |
-| Remove from merge queue… | `x`                                               | In `queue`                                                                                                | `queue.remove`         |
+| Remove from merge queue… | `d d`                                             | In `queue` and `merge`                                                                                    | `queue.remove`         |
 | Move to front…           | `J`                                               | In `queue`                                                                                                | `queue.jump`           |
 | Turn off auto-merge      | `a`                                               | In `queue`                                                                                                | `queue.autoMerge`      |
 | Next branch              | `⇥`                                               | In `queue`                                                                                                | `queue.nextBranch`     |
@@ -319,6 +319,7 @@ the window, and a key that isn't its own does nothing.
 | Filter pull requests…  | `/`                                                             | In `recent`                                                                            | `open.filter`           |
 | Clear filter           | `⌘⌫`                                                            | In `recent`                                                                            | `open.clearFilter`      |
 | Open pull request      | `⏎`                                                             | In `recent`                                                                            | `open.openRecent`       |
+| Open on GitHub         | `g x`                                                           | In `recent`                                                                            | `open.openOnGithub`     |
 | Next pull request      | `j`, `↓`                                                        | In `recent`                                                                            | `open.nextRecent`       |
 | Previous pull request  | `k`, `↑`                                                        | In `recent`                                                                            | `open.previousRecent`   |
 | Show in diff           | None: its right-click menu                                      | Anywhere                                                                               | `open.showLink`         |
@@ -339,7 +340,7 @@ the window, and a key that isn't its own does nothing.
 | Move tab left          | `⌃⇧PgUp`                                                        | Anywhere but `dialog` and `palette`                                                    | `tab.moveLeft`          |
 | Move tab right         | `⌃⇧PgDn`                                                        | Anywhere but `dialog` and `palette`                                                    | `tab.moveRight`         |
 | More tabs              | `⌘⇧A`                                                           | Anywhere but `dialog`, `palette` and `box`                                             | `tab.more`              |
-| Open on GitHub         | None: the app menu, its right-click menu or the command palette | Anywhere                                                                               | `tab.openOnGithub`      |
+| Open on GitHub         | `g x`                                                           | Anywhere but `menu`, `dialog`, `palette` and `box`; in code views, only in normal mode | `tab.openOnGithub`      |
 | Copy link              | None: the app menu, its right-click menu or the command palette | Anywhere                                                                               | `tab.copyLink`          |
 | Copy branch name       | None: the app menu, its right-click menu or the command palette | Anywhere                                                                               | `tab.copyBranch`        |
 | Refresh                | `⌘R` (macOS only), `F5`                                         | Anywhere but `dialog` and `palette`                                                    | `tab.refresh`           |
@@ -429,6 +430,7 @@ lines, and the file elsewhere.
 | `stack`      | Named by `stacks`.                                                                    |
 | `timeline`   | Named by `timeline`.                                                                  |
 | `tree`       | Named by `tree`.                                                                      |
+| `finder`     | Named by `tree`.                                                                      |
 | `toasts`     | Named by `updates`.                                                                   |
 | `welcome`    | Named by `welcome`.                                                                   |
 
