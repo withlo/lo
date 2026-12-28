@@ -18,6 +18,7 @@ const leave = vi.fn<(open: boolean) => void>();
 beforeEach(() => {
   run.mockClear();
   leave.mockClear();
+  pressedElsewhere();
 });
 
 afterEach(() => {
@@ -264,6 +265,56 @@ it('hangs from the control it’s over, its buttons in its head over it, and the
   expect(document.querySelector('.move-scrim')).toBeNull();
   expect(popup().getAttribute('aria-modal')).toBeNull();
   Reflect.deleteProperty(document.documentElement, 'clientWidth');
+});
+
+it('puts its main button where a control wider than it was clicked, and never past that control’s end', async () => {
+  const opener = document.createElement('button');
+  document.body.append(opener);
+  opener.getBoundingClientRect = () => new DOMRect(300, 40, 500, 28);
+  Object.defineProperty(document.documentElement, 'clientWidth', { value: 1_000 });
+  const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(120);
+  const clicked = (at?: number) => (
+    <Dialog
+      open
+      onOpenChange={leave}
+      over={opener}
+      at={at}
+      title="Ready to merge"
+      action={{ label: 'Merge #264', onRun: run }}
+    />
+  );
+  const host = render(clicked(400));
+  await settle();
+  const end = () => popup().parentElement!.style.paddingRight;
+  // It ends at 460, half its width past the click, with 12 px of room round it.
+  expect(end()).toBe('528px');
+  rerender(host, clicked(790));
+  expect(end()).toBe('188px');
+  rerender(host, clicked());
+  expect(end()).toBe('188px');
+  width.mockRestore();
+  Reflect.deleteProperty(document.documentElement, 'clientWidth');
+});
+
+it('has its keys in the scope it’s given, and with nothing to send only Close', async () => {
+  render(
+    <Dialog
+      open
+      onOpenChange={leave}
+      over={document.body}
+      scope="merge"
+      title="Auto-merge is on"
+    />,
+  );
+  await settle();
+  expect(popup().getAttribute('data-lo-scope')).toBe('merge');
+  expect([...popup().querySelectorAll('button')].map((each) => each.textContent)).toEqual([
+    'CloseEsc',
+  ]);
+  send();
+  expect(leave).not.toHaveBeenCalled();
+  click(main());
+  expect(leave.mock.calls).toEqual([[false]]);
 });
 
 it('takes a press heard late for what was on screen as it was made', async () => {

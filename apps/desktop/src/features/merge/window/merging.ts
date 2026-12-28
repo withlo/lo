@@ -1,63 +1,36 @@
-// What merging does in the window: `⌘⏎` in the merge panel asks main for a plan and shows it in the
-// dialog in the panel's place; the dialog confirms its key, and `Esc` goes back to the panel.
-// "Merge…" from the app menu opens the panel first. Main says how each merge goes on `jobs`: done,
-// the dialog says so while it's open, else a toast does; refused, or ended without Lo knowing how,
-// the dialog says so while it's open, else a banner on the pull request's tab does. A chain's run,
-// which goes on after its merge, says how it ended the same way. The window never sends a merge
-// itself. `a` plans auto-merge, and `⌥⏎` a merge past the rules, which confirms only with the pull
-// request's number typed, the same way; with auto-merge on, `a` asks main to turn it off at once.
-// When GitHub won't turn auto-merge on because nothing blocks the merge now, the dialog shows the
-// merge main planned in its place. How a merge confirmed before Lo last quit ended is said as Lo
-// starts: a toast says one that's done, and one that needs the reader where its tab isn't on screen.
+// What merging does in the window: `⌘⏎` in the merge panel, or a click on its main button, asks main
+// to send what's on screen, by the key main offered it under, and the panel closes once it's on its
+// way; if something it named had changed, nothing went, and the panel says what, for the reader to
+// press again. `a` turns auto-merge on or off at once, and the panel stays, since it takes that back
+// too. Main says how each merge goes on `jobs`: the header says it on the pull request's own tab,
+// and a toast where another is on screen. The window never sends a merge itself. How a merge pressed
+// before Lo last quit ended is said the same way as Lo starts.
 
 import { announce, notify, refuse, withdraw } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
 import { contract as revisionsContract } from '../../revisions/contract.ts';
-import { contract as tabContract } from '../../tab/contract.ts';
 import { revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
-import { activeTab, onActiveTab, pullOf, sendsOff, withoutBidi } from '../../tab/window/shared.ts';
-import type {
-  Asked,
-  JobView,
-  MergePlan,
-  MergeState,
-  MergeView,
-  PlanKind,
-  Refusal,
-} from '../contract.ts';
+import { contract as tabContract } from '../../tab/contract.ts';
 import {
-  canOpen,
-  closePanel,
-  openPanel,
-  opened,
-  PANEL_FIRST,
-  panelTrouble,
-  whoOf,
-} from './actions.ts';
+  activeTab,
+  onActiveTab,
+  pullOf,
+  sendsOff,
+  withoutBidi,
+  type PullTab,
+} from '../../tab/window/shared.ts';
+import type { Asked, JobView, MergeState, Refusal } from '../contract.ts';
+import { closePanel, openPanel, opened, PANEL_FIRST, panelTrouble, whoOf } from './actions.ts';
+import { litOf, type Lit } from './lit.ts';
 import { main } from './main.ts';
-import {
-  merging,
-  panels,
-  placementIn,
-  placing,
-  pullKey,
-  shipSent,
-  statuses,
-  type MergeDialog,
-} from './store.ts';
+import { noteEnd, seen, sentOf } from './sent.ts';
+import { jobOf, merging, panels, pullKey, shipSent, shipShows, statuses } from './store.ts';
 import {
   cantAutoMerge,
-  cantMerge,
-  cantOverride,
-  confirmLabel,
   detailsOf,
   doneLine,
-  mergeLabel,
-  mergeTitle,
   outcomeDetail,
   outcomeTitle,
-  placedLabel,
-  placedWhy,
   refusalText,
   shownMethod,
 } from './words.ts';
@@ -66,52 +39,128 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function setDialog(dialog: MergeDialog | undefined): void {
-  merging.setState({ dialog });
+/** Why the revision on screen in `tab` can't merge: a newer push is on GitHub. */
+export function oldWhy(tab: PullTab, state: MergeState): string | undefined {
+  const newer = newerThan(tab.id, state);
+  if (newer === undefined) return undefined;
+  const label = revisionLabel(revisionsOf(tab.id), newer.from);
+  return `${label ?? 'This revision'} is out of date`;
 }
 
+/** The main button of `tab`'s merge panel, whose status it shows as `state`. */
+export function litIn(tab: PullTab, state: MergeState): Lit | undefined {
+  const sent = sentOf(tab);
+  return litOf({
+    state,
+    number: tab.number,
+    who: whoOf(tab),
+    panel: panels.get(tab.id),
+    sent,
+    checking: sent !== undefined && checking(sent.job.key),
+    off: sendsOff(pullOf(tab.id)),
+    old: oldWhy(tab, state),
+  });
+}
+
+/** What the panel's main button does, pressed in `tab`: sends what it says, or checks a merge again. */
+export function pressLit(tab: PullTab, lit: Lit): void {
+  if (lit.does !== 'check') {
+    send(tab, lit.does, true);
+    return;
+  }
+  const job = jobOf(tab);
+  if (job) void askAgain(job.key);
+}
+
+/** What failed, for a merge write main refused as it was pressed. */
+function failedTitle(asked: Asked, state: MergeState, number: number): string {
+  if (asked === 'autoMerge') return 'Couldn’t turn on auto-merge';
+  return asked === 'merge' && state.action.kind === 'enqueue'
+    ? `Couldn’t add #${number} to the merge queue`
+    : `Couldn’t merge #${number}`;
+}
+
+/** The view each merge write went from, by its key, whose squash text it takes with it. */
+const from = new Map<string, string>();
+
 /**
- * Whether the open panel can ask for something now, as `cant` says of its status, or why not: not
- * while its pull request isn't read yet as the account its repo was switched to.
+ * Asks main to send what `tab`'s panel offers as `asked`, with the method it shows, the squash text
+ * typed and, past the rules, the number typed. Main answers at once, before GitHub does: once it's
+ * on its way the panel `closes`, and where it isn't, it says why, or what had changed.
  */
-function canAsk(cant: typeof cantMerge): true | string {
+function send(tab: PullTab, asked: Asked, closes: boolean): void {
+  const { id, number } = tab;
   const open = opened();
-  if (!open) return PANEL_FIRST;
-  const tab = activeTab();
-  if (tab?.kind !== 'pull') return PANEL_FIRST;
-  return cant(open.state, tab.number, whoOf(tab)) ?? sendsOff(pullOf(tab.id)) ?? true;
+  const offer = open?.id === id ? open.state.offers[asked] : undefined;
+  const panel = panels.get(id);
+  if (!open || !offer || panel.sending) return;
+  const { state } = open;
+  const failed = (reason: string, details: string | undefined) => {
+    const title = failedTitle(asked, state, number);
+    panelTrouble(id, number, { title, reason: reason || undefined, details });
+  };
+  const changed = (note: string) => {
+    if (!panels.get(id).open) openPanel(id, number);
+    // Asked again, a merge past the rules has its number typed again.
+    panels.update(id, (now) => ({
+      ...now,
+      note,
+      bypass: now.bypass === undefined ? undefined : '',
+    }));
+  };
+  panels.update(id, (now) => ({ ...now, sending: true, note: undefined, trouble: undefined }));
+  from.set(offer.key, id);
+  main()
+    .confirm({
+      key: offer.key,
+      method: shownMethod(state, panel.method, asked) ?? null,
+      title: panel.title,
+      message: panel.message,
+      ...(asked === 'override' && { typed: panel.bypass ?? '' }),
+    })
+    .finally(() => panels.update(id, (now) => ({ ...now, sending: false })))
+    .then((answer) => {
+      if (answer.kind !== 'sent') from.delete(offer.key);
+      switch (answer.kind) {
+        case 'sent':
+          if (closes) closePanel(id);
+          return;
+        case 'again':
+          changed(withoutBidi(answer.why));
+          return;
+        case 'refused': {
+          const { refusal } = answer;
+          // Main has offered something else since.
+          if (refusal.kind === 'gone') changed('The merge status has changed.');
+          else failed(withoutBidi(refusalText(refusal)), detailsOf(refusal));
+          return;
+        }
+        default:
+          answer satisfies never;
+      }
+    })
+    .catch((error: unknown) => {
+      from.delete(offer.key);
+      failed('', messageOf(error));
+    });
 }
 
 /**
- * Whether "Merge…" can run: with the panel closed, it opens it, where it can open; in the panel,
- * `⌘⏎` asks for a merge, unless the status says why not, or where the pull request sits does. While
- * the dialog shows a merge, there's nothing more to ask, and it does nothing.
- */
-export function canMerge(): true | string {
-  if (merging.getState().dialog !== undefined) return true;
-  const open = opened();
-  if (!open) return canOpen();
-  const can = canAsk(cantMerge);
-  if (can !== true) return can;
-  const placement = placementIn(statuses.getState().views.get(open.id));
-  const why = placing(placement) ? undefined : placedWhy(placement);
-  return why === undefined ? true : withoutBidi(why);
-}
-
-/**
- * Whether `a` in the open panel can turn auto-merge on, or off, or why not: not while a merge of the
- * pull request Lo sent is at work, which auto-merge turned off is too, one at a time, until the
- * status says it's off.
+ * Whether `a` in the open panel can turn auto-merge on, or off, or why not: not while a merge write
+ * of the pull request Lo sent is on its way, one at a time.
  */
 export function canAutoMerge(): true | string {
-  const can = canAsk(cantAutoMerge);
+  const open = opened();
   const tab = activeTab();
-  if (can !== true || tab?.kind !== 'pull') return can;
-  const job = merging.getState().jobs.get(pullKey(tab.owner, tab.repo, tab.number));
-  if (!job) return true;
-  return job.state.kind === 'sending' || job.state.kind === 'pending' || offUnread(tab.id, job)
-    ? workingOf(job)
-    : true;
+  if (!open || tab?.kind !== 'pull') return PANEL_FIRST;
+  const { state } = open;
+  const why = cantAutoMerge(state, tab.number, whoOf(tab)) ?? sendsOff(pullOf(tab.id));
+  if (why !== undefined) return withoutBidi(why);
+  const sent = sentOf(tab);
+  if (sent?.going) return workingOf(sent.job);
+  if (turningOff(tab)) return 'Turning off…';
+  if (state.auto.kind === 'off') return true;
+  return oldWhy(tab, state) ?? (state.offers.autoMerge ? true : 'Checking…');
 }
 
 /** What a merge Lo sent is doing while it's at work, as the reason the controls it holds are dimmed. */
@@ -133,64 +182,23 @@ function workingOf(job: JobView): string {
   }
 }
 
-/** Whether `⌥⏎` in the open panel can merge past the rules, or why not. */
-export function canOverride(): true | string {
-  return canAsk(cantOverride);
-}
-
 /**
  * Whether auto-merge is being turned off for `tab`'s pull request now, as asked or as main says, and
  * once main says it's off, until the tab's status does.
  */
 export function turningOff(tab: { id: string; owner: string; repo: string; number: number }) {
-  const { turningOff: asked, jobs } = merging.getState();
-  if (asked.has(tab.id)) return true;
-  const job = jobs.get(pullKey(tab.owner, tab.repo, tab.number));
-  if (job?.kind !== 'autoMergeOff') return false;
-  return job.state.kind === 'sending' || job.state.kind === 'pending' || offUnread(tab.id, job);
+  if (merging.getState().turningOff.has(tab.id)) return true;
+  const sent = sentOf(tab);
+  return sent?.job.kind === 'autoMergeOff' && sent.going;
 }
 
-/**
- * The views' statuses as main said each write it sent turned auto-merge off: main says so on `jobs`
- * as GitHub answers, and a view's status says so from a read after that, which comes later.
- */
-const offWhile = new WeakMap<JobView, ReadonlyMap<string, MergeView>>();
-
-/**
- * Whether main said `job` turned auto-merge off and view `id`'s status, unchanged since, still says
- * it's on: what the status says next is from then or later, and says how it stands.
- */
-function offUnread(id: string, job: JobView): boolean {
-  const then = offWhile.get(job);
-  if (!then) return false;
-  const view = statuses.getState().views.get(id);
-  return view === then.get(id) && view?.kind === 'known' && view.state.autoMerge !== null;
-}
-
-/**
- * "Merge…": with the panel closed, opens it, at its reasons. In the panel, asks main for the merge
- * it offers, with the method shown and the squash text typed, and shows it in the dialog, in the
- * panel's place, to confirm.
- */
-export function mergeFromPanel(): void {
-  if (merging.getState().dialog !== undefined) return;
-  if (opened()) planFromPanel('merge');
-  else openPanel();
-}
-
-/**
- * `a` in the open panel: turns auto-merge off at once when it's on, its button busy until main
- * answers; else plans it, as `⌘⏎` plans a merge, for the dialog to confirm.
- */
+/** `a` in the open panel: turns auto-merge on, or off when it's on, at once. The panel stays. */
 export function autoMergeFromPanel(): void {
   const open = opened();
   const tab = activeTab();
   if (!open || tab?.kind !== 'pull' || canAutoMerge() !== true) return;
-  if (open.state.auto.kind !== 'off') {
-    planFromPanel('autoMerge');
-    return;
-  }
-  void turnOffAutoMerge(tab);
+  if (open.state.auto.kind === 'off') void turnOffAutoMerge(tab);
+  else send(tab, 'autoMerge', false);
 }
 
 /**
@@ -271,316 +279,8 @@ export async function turnOffAutoMerge(tab: {
   }
 }
 
-/** `⌥⏎` in the open panel: plans a merge past the rules, for the dialog to confirm. */
-export function overrideFromPanel(): void {
-  planFromPanel('override');
-}
-
-/** What main will plan for `asked` of a panel at `state`, as far as the panel can tell. */
-function kindAsked(asked: Asked, state: MergeState): PlanKind {
-  switch (asked) {
-    case 'merge':
-      return state.action.kind === 'enqueue' ? 'enqueue' : 'merge';
-    case 'autoMerge':
-      return state.queue.required ? 'whenReady' : 'autoMerge';
-    case 'override':
-      return 'override';
-    default:
-      asked satisfies never;
-      return 'merge';
-  }
-}
-
-/** What was asked for a plan of `kind`, to ask for it again. */
-function askedOf(kind: PlanKind): Asked {
-  switch (kind) {
-    case 'merge':
-    case 'enqueue':
-      return 'merge';
-    case 'autoMerge':
-    case 'whenReady':
-      return 'autoMerge';
-    case 'override':
-      return 'override';
-    default:
-      kind satisfies never;
-      return 'merge';
-  }
-}
-
-/** What the dialog's main button says while main plans `asked`: what it will say once planned. */
-function labelAsked(asked: Asked, label: string): string {
-  switch (asked) {
-    case 'merge':
-      return label;
-    case 'autoMerge':
-      return 'Turn on auto-merge';
-    case 'override':
-      return 'Bypass rules and merge';
-    default:
-      asked satisfies never;
-      return label;
-  }
-}
-
-/** The dialog while main plans. */
-type Planning = Extract<MergeDialog, { kind: 'planning' }>;
-
-/** Asks main for what the open panel offers as `asked`, and shows it in the dialog to confirm. */
-function planFromPanel(asked: Asked): void {
-  const open = opened();
-  const tab = activeTab();
-  if (!open || tab?.kind !== 'pull') return;
-  const can = { merge: canMerge, autoMerge: canAutoMerge, override: canOverride }[asked];
-  if (can() !== true || merging.getState().dialog !== undefined) return;
-  const panel = panels.get(open.id);
-  const { action } = open.state;
-  const method = shownMethod(open.state, panel.method);
-  const kind = kindAsked(asked, open.state);
-  const placement = placementIn(statuses.getState().views.get(open.id));
-  // Auto-merge and a merge past the rules take nothing with them.
-  const layers = asked === 'merge' && placement?.kind === 'stack' ? placement.below.length + 1 : 1;
-  const pull = pullOf(open.id);
-  const login = pull?.acting?.kind === 'account' ? pull.acting.login : undefined;
-  const head = pull?.shown ?? undefined;
-  const planning: Planning = {
-    kind: 'planning',
-    id: open.id,
-    number: tab.number,
-    label: labelAsked(
-      asked,
-      placedLabel(
-        placement,
-        action.kind !== 'merge',
-        action.kind === 'merge' ? mergeLabel(tab.number) : 'Add to merge queue',
-      ),
-    ),
-    title: mergeTitle(kind, tab.number, layers),
-    ask: { id: open.id, asked, method: method ?? null, title: panel.title, message: panel.message },
-    // What the dialog states is known here already, so it says it while main checks.
-    ...(login !== undefined &&
-      head !== undefined && {
-        sketch: {
-          id: open.id,
-          number: tab.number,
-          login,
-          kind,
-          method: method ?? null,
-          base: open.state.base,
-          head,
-          title: panel.title,
-          stack: layers > 1,
-        },
-      }),
-  };
-  closePanel(open.id);
-  plan(planning);
-}
-
-/**
- * Why the panel's status says `planning` can't go, for a refusal main gave no reason for: the
- * dimmed control's own words.
- */
-function statusWhy(planning: Planning): string | undefined {
-  const view = statuses.getState().views.get(planning.id);
-  const tab = activeTab();
-  if (view?.kind !== 'known' || tab?.kind !== 'pull' || tab.id !== planning.id) return undefined;
-  const cant = { merge: cantMerge, autoMerge: cantAutoMerge, override: cantOverride }[
-    planning.ask.asked
-  ];
-  return cant(view.state, planning.number, whoOf(tab));
-}
-
-/**
- * Shows `planning` in the dialog and asks main for its plan: shown to confirm once it comes, or why
- * there's none, in the dialog, to try again from.
- */
-function plan(planning: Planning): void {
-  setDialog(planning);
-  const still = () => merging.getState().dialog === planning;
-  const { ask } = planning;
-  main()
-    .plan({
-      id: ask.id,
-      method: ask.method,
-      title: ask.title,
-      message: ask.message,
-      ...(ask.asked === 'merge' ? {} : { asked: ask.asked }),
-    })
-    .then((planned) => {
-      if (planned.kind === 'refused') {
-        // Still finding out, Lo says only how far it has got.
-        const said = refusalText({ text: planned.why, cause: planned.cause });
-        const why = said === '' && !planned.again ? statusWhy(planning) : said;
-        if (still()) {
-          setDialog({
-            ...planning,
-            failed: { why, details: planned.details, again: planned.again },
-          });
-        }
-        return;
-      }
-      // Cancelled while it was planned.
-      if (!still()) {
-        void main().cancel({ key: planned.plan.key });
-        return;
-      }
-      setDialog({ kind: 'confirm', plan: planned.plan, note: undefined, sending: false });
-    })
-    .catch((error: unknown) => {
-      if (still())
-        setDialog({ ...planning, failed: { why: undefined, details: messageOf(error) } });
-    });
-}
-
-/**
- * "Try again" in the dialog: plans afresh what was asked, as it was asked, and asks to confirm it
- * once it comes. The title stays, and the main button says "Checking…" meanwhile.
- */
-export function planAgain(): void {
-  const dialog = merging.getState().dialog;
-  if (!dialog || dialog.kind === 'confirm') return;
-  if (dialog.kind === 'planning') {
-    // While Lo is still finding out, how far it has got stays on screen as it's asked again.
-    if (dialog.failed?.again === true) plan({ ...dialog });
-    else if (dialog.failed !== undefined) plan({ ...dialog, failed: undefined });
-    return;
-  }
-  const { plan: was } = dialog;
-  const head = pullOf(was.id)?.shown ?? was.head;
-  const together = was.together?.kind === 'stack' ? was.together : undefined;
-  const stack = together !== undefined;
-  plan({
-    kind: 'planning',
-    id: was.id,
-    number: was.number,
-    label: confirmLabel(was),
-    title: mergeTitle(was.kind, was.number, together ? together.below.length + 1 : 1),
-    ask: {
-      id: was.id,
-      asked: askedOf(was.kind),
-      method: was.method,
-      title: was.title,
-      message: was.message,
-    },
-    sketch: {
-      id: was.id,
-      number: was.number,
-      login: was.login,
-      kind: was.kind,
-      method: was.method,
-      base: was.base,
-      head,
-      title: was.title,
-      stack,
-    },
-    last: was,
-  });
-}
-
-/** The number typed in the dialog that confirms a merge past the rules. */
-export function typeNumber(typed: string): void {
-  const dialog = merging.getState().dialog;
-  if (dialog?.kind === 'confirm' && !dialog.sending) setDialog({ ...dialog, typed });
-}
-
-/**
- * Confirms the plan the dialog shows, once: main checks it again, and sends it, or says why not. A
- * merge past the rules goes only with its number typed.
- */
-export function confirmMerge(): void {
-  const dialog = merging.getState().dialog;
-  if (dialog?.kind !== 'confirm' || dialog.sending) return;
-  const { plan: confirmed, note } = dialog;
-  const typed = dialog.typed ?? '';
-  if (confirmed.kind === 'override' && typed !== String(confirmed.number)) return;
-  setDialog({ ...dialog, sending: true });
-  const still = () => {
-    const now = merging.getState().dialog;
-    return now?.kind === 'confirm' && now.plan.key === confirmed.key;
-  };
-  main()
-    .confirm(confirmed.kind === 'override' ? { key: confirmed.key, typed } : { key: confirmed.key })
-    .then((answer) => {
-      // Left as main sent it: it goes on, and a toast or the tab's banner says how it ends.
-      if (!still()) return;
-      switch (answer.kind) {
-        case 'sent':
-          setDialog({ kind: 'sent', plan: confirmed, note });
-          // It may have ended before main answered.
-          settled(jobsByKey(confirmed.key));
-          return;
-        case 'again':
-          // Asked again, the number is typed again.
-          setDialog({ kind: 'confirm', plan: answer.plan, note: answer.why, sending: false });
-          return;
-        case 'refused':
-          setDialog({ kind: 'refused', plan: confirmed, refusal: answer.refusal, note });
-          return;
-        default:
-          answer satisfies never;
-      }
-    })
-    .catch((error: unknown) => {
-      if (!still()) return;
-      setDialog({
-        kind: 'refused',
-        plan: confirmed,
-        refusal: { kind: 'failed', text: '', rules: [], until: null, newer: null },
-        note,
-        details: messageOf(error),
-      });
-    });
-}
-
-/**
- * `Esc` in the dialog: a plan not confirmed is forgotten, and the panel comes back; one that went
- * goes on, and a toast or the tab's banner says how it ends.
- */
-export function leaveDialog(): void {
-  const dialog = merging.getState().dialog;
-  if (!dialog) return;
-  setDialog(undefined);
-  switch (dialog.kind) {
-    case 'planning':
-      openPanel(dialog.id, dialog.number);
-      return;
-    case 'confirm':
-      void main().cancel({ key: dialog.plan.key });
-      openPanel(dialog.plan.id, dialog.plan.number);
-      return;
-    case 'refused':
-      openPanel(dialog.plan.id, dialog.plan.number);
-      return;
-    case 'sent': {
-      // Seen in the dialog, it needs no banner.
-      const job = jobsByKey(dialog.plan.key);
-      if (job && outcomeTitle(job) !== undefined) seen(job.key);
-      return;
-    }
-    default:
-      dialog satisfies never;
-  }
-}
-
-/**
- * View `view`'s repo is switched to another account: its dialog closes, since what it would have
- * merged, or merged, was the other account's, and what the panel said went wrong goes. A plan not
- * confirmed is forgotten; how a merge that went ended, the tab's banner says.
- */
-export function leaveMerging(view: string): void {
-  panels.update(view, (panel) =>
-    panel.trouble === undefined ? panel : { ...panel, trouble: undefined },
-  );
-  const { dialog } = merging.getState();
-  if (!dialog || (dialog.kind === 'planning' ? dialog.id : dialog.plan.id) !== view) return;
-  setDialog(undefined);
-  if (dialog.kind === 'confirm') void main().cancel({ key: dialog.plan.key });
-}
-
 /** Opens pull request `number` of `job`'s repository in its tab, as "Open #4824" does. */
-export function openPull(job: Pick<JobView, 'owner' | 'repo'>, number: number): void {
-  setDialog(undefined);
+function openPull(job: Pick<JobView, 'owner' | 'repo'>, number: number): void {
   client(tabContract)
     .open({ kind: 'pull', owner: job.owner, repo: job.repo, number })
     .catch((error: unknown) => console.error(`Lo couldn’t open #${number}:`, error));
@@ -591,17 +291,12 @@ export function jobsByKey(key: string): JobView | undefined {
   return [...merging.getState().jobs.values()].find((job) => job.key === key);
 }
 
-/** Notes that the reader saw how the merge named `key` ended, so no banner says it again. */
-function seen(key: string): void {
-  merging.setState((state) => ({ seen: new Set([...state.seen, key]) }));
-  void main()
-    .dismiss({ key })
-    .catch(() => undefined);
-}
-
-/** Dismisses the banner of the merge named `key`, which main forgets. */
-export function dismissJob(key: string): void {
-  seen(key);
+/**
+ * View `view`'s repo is switched to another account: its panel closes, since what it would have
+ * merged was the other account's to merge. How a merge that went ended, the header says.
+ */
+export function leaveMerging(view: string): void {
+  closePanel(view);
 }
 
 /** Whether GitHub is being asked again how the merge named `key` went. */
@@ -651,8 +346,6 @@ export function moveLayers(id: string, job: JobView): void {
     refuse('Sign in to merge');
     return;
   }
-  // How this ends is said too.
-  toasted.delete(job.key);
   main()
     .moveLayers({ key: job.key, as: acting.login })
     .then((answer) => {
@@ -661,51 +354,6 @@ export function moveLayers(id: string, job: JobView): void {
       refuse(why === '' ? `Couldn’t move the layers above #${job.number}` : why);
     })
     .catch((error: unknown) => console.error('Lo couldn’t move the layers:', error));
-}
-
-/** How long "Check again" waits to hear how the last merge ended before its button is its own. */
-const LOOK_FOR = 30_000;
-
-/**
- * "Check again" in the dialog, where main refused `asked` since the last merge of its pull request
- * hasn't a known end: asks GitHub how that one went, its button busy until what the look found
- * comes, then goes back to the panel, from where it may merge again. Found not to be known still,
- * the dialog stays, to check again.
- */
-export function askAgainBack(asked: MergePlan): void {
-  const { key } = asked;
-  if (checking(key)) return;
-  const pull = pullKey(asked.owner, asked.repo, asked.number);
-  const before = merging.getState().jobs.get(pull);
-  markChecking(key, true);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let stop: (() => void) | undefined;
-  const end = (leave: boolean) => {
-    stop?.();
-    clearTimeout(timer);
-    markChecking(key, false);
-    const dialog = merging.getState().dialog;
-    if (leave && dialog?.kind === 'refused' && dialog.plan.key === key) leaveDialog();
-  };
-  stop = merging.subscribe((state, previous) => {
-    if (state.dialog !== previous.dialog && state.dialog?.kind !== 'refused') {
-      end(false);
-      return;
-    }
-    if (state.jobs === previous.jobs) return;
-    const job = state.jobs.get(pull);
-    if (!job || job === before) return;
-    if (job.state.kind === 'sending' || job.state.kind === 'pending') return;
-    end(job.state.kind !== 'unknown');
-  });
-  // GitHub may have nothing more to say of it: the button is its own again after a while.
-  timer = setTimeout(() => end(false), LOOK_FOR);
-  main()
-    .askAgain({ key })
-    .catch((error: unknown) => {
-      console.error('Lo couldn’t ask GitHub again:', error);
-      end(false);
-    });
 }
 
 /** A newer push than the one a merge was confirmed at: from that head, to the newer one if known. */
@@ -738,6 +386,15 @@ export function newerOf(id: string, refusal: Refusal, head: string): Newer | und
   return newerFrom(refusal, head, latest);
 }
 
+/** The newer push than view `id`'s head on screen, as its merge `state` or its tab has it, if any. */
+export function newerThan(id: string, state: MergeState): Newer | undefined {
+  const pull = pullOf(id);
+  const shown = pull?.shown;
+  if (!shown) return undefined;
+  const to = state.head !== '' && state.head !== shown ? state.head : pull.newer;
+  return to === null || to === shown ? undefined : { from: shown, to };
+}
+
 /** "Show r6", or "Show latest" while Lo can't name the newer revision. */
 export function newerLabel(id: string, newer: Newer): string {
   const to = newer.to === undefined ? undefined : revisionLabel(revisionsOf(id), newer.to);
@@ -751,123 +408,84 @@ export function newerLabel(id: string, newer: Newer): string {
 export function seeNewer(id: string, newer: Newer): void {
   const { to } = newer;
   if (to === undefined) return;
-  setDialog(undefined);
+  closePanel(id);
   client(revisionsContract)
     .compare({ id, from: newer.from, to })
     .catch((error: unknown) => console.error('Lo couldn’t show the newer revision:', error));
 }
 
-/** The keys of merges whose end was said, in the dialog or a toast. */
-const toasted = new Set<string>();
+/** What was said of how each merge ended, by its key, in the header or a toast. */
+const said = new Map<string, string>();
 
-/**
- * Takes a merge as main says it. Once it's done, the dialog says so while it shows it, else a
- * toast does; one that needs the reader stays in the dialog while it shows it, else the tab's
- * banner says it.
- */
+/** Takes a merge as main says it, and says how it ended where the header doesn't. */
 export function heardJob(job: JobView, quiet = false): void {
   const jobs = new Map(merging.getState().jobs);
   const pull = pullKey(job.owner, job.repo, job.number);
-  const was = jobs.get(pull);
-  // Main says auto-merge is off as GitHub answers; each view's status says so once read again.
-  if (
-    job.kind === 'autoMergeOff' &&
-    job.state.kind === 'autoMergeOff' &&
-    was?.key === job.key &&
-    was.state.kind !== 'autoMergeOff'
-  ) {
-    offWhile.set(job, statuses.getState().views);
-  }
+  noteEnd(job, jobs.get(pull));
   jobs.set(pull, job);
   merging.setState({ jobs });
-  if (quiet) {
-    const stopped = job.together?.kind === 'chain' && job.together.phase === 'stopped';
-    if (doneLine(job) !== undefined || stopped) toasted.add(job.key);
-    return;
-  }
-  settled(job);
-}
-
-/** Whether the dialog shows the merge named `key`, from its plan. */
-function shows(key: string): boolean {
-  const dialog = merging.getState().dialog;
-  return dialog !== undefined && dialog.kind !== 'planning' && dialog.plan.key === key;
+  if (job.state.kind === 'merged') forgetTyped(job.key);
+  const line = doneLine(job) ?? outcomeTitle(job);
+  // Under way again, as once it's checked again, how it ends then is said too.
+  if (line === undefined) said.delete(job.key);
+  else if (quiet) said.set(job.key, line);
+  else if (said.get(job.key) !== line) say(job, line);
 }
 
 /**
- * A merge that's done stays in the dialog that shows it, which says so; else a toast does, once.
- * Auto-merge GitHub wouldn't turn on, since the pull request can merge as it is, shows in the dialog
- * the merge main planned in its place, to confirm as any merge.
+ * Says how `job` ended, `line`: on its pull request's tab the header does; where another is on
+ * screen, a toast does, with a button that opens it for one that needs the reader. The auto-merge
+ * watch's banner says what it did, and approve and ship's dialog or toast what it did.
  */
-function settled(job: JobView | undefined): void {
-  if (!job) return;
-  const dialog = merging.getState().dialog;
-  const offer = job.state.kind === 'refused' ? job.state.refusal.offer : undefined;
-  if (offer && dialog?.kind === 'sent' && dialog.plan.key === job.key) {
-    seen(job.key);
-    setDialog({
-      kind: 'confirm',
-      plan: offer,
-      note: job.state.kind === 'refused' ? refusalText(job.state.refusal) : undefined,
-      sending: false,
-    });
+function say(job: JobView, line: string): void {
+  const done = doneLine(job) !== undefined;
+  if (job.watch === true || shipShows() === job.key || (done && shipSent(job.key))) {
+    said.set(job.key, line);
     return;
   }
-  const line = doneLine(job);
-  if (line === undefined && job.earlier === true) sayEarlier(job);
-  if (line === undefined || toasted.has(job.key)) return;
-  toasted.add(job.key);
-  // What was typed went with it.
-  const shown = dialog && dialog.kind !== 'planning' ? dialog.plan : undefined;
-  if (shown?.key === job.key && job.state.kind === 'merged') forgetTyped(shown);
-  // The dialog that shows it says it's done; the auto-merge watch's banner says what it did, and
-  // approve and ship's dialog or toast what it did.
-  if (shows(job.key) || job.watch === true || shipSent(job.key)) return;
-  announce(withoutBidi(line));
-  // Said now: nothing more is kept of it.
-  if (job.earlier === true) seen(job.key);
-}
-
-/** The keys of merges from before Lo last quit that were said to need the reader. */
-const needing = new Set<string>();
-
-/**
- * Says that `job`, confirmed before Lo last quit, needs the reader, once: its tab's banner does where
- * that's on screen, and else a toast, with the button that opens it. Main says which tab is first.
- */
-function sayEarlier(job: JobView): void {
-  const title = outcomeTitle(job);
-  if (title === undefined || needing.has(job.key)) return;
   const tab = activeTab();
   if (!tab) {
+    // Main says which tab is first, as Lo starts.
     const stop = onActiveTab(() => {
       stop();
-      settled(jobsByKey(job.key));
+      const now = jobsByKey(job.key);
+      if (now) heardJob(now);
     });
     return;
   }
-  needing.add(job.key);
-  const pull = pullKey(job.owner, job.repo, job.number);
-  if (tab.kind === 'pull' && pullKey(tab.owner, tab.repo, tab.number) === pull) return;
-  const said = withoutBidi(title);
+  said.set(job.key, line);
+  const here =
+    tab.kind === 'pull' &&
+    pullKey(tab.owner, tab.repo, tab.number) === pullKey(job.owner, job.repo, job.number);
+  if (done) {
+    if (!here) announce(withoutBidi(line));
+    // Said now: nothing more is kept of it.
+    if (job.earlier === true) seen(job.key);
+    return;
+  }
+  if (here) return;
+  const title = withoutBidi(line);
   const why = withoutBidi(outcomeDetail(job));
   const { state } = job;
-  notify(said, why, {
+  notify(title, why, {
     tone: state.kind === 'refused' ? 'danger' : 'warning',
     details: state.kind === 'refused' ? detailsOf(state.refusal) : undefined,
     action: {
       label: `Open #${job.number}`,
       onClick: () => {
-        withdraw(said, why);
+        withdraw(title, why);
         openPull(job, job.number);
       },
     },
   });
 }
 
-/** Forgets the squash text typed for `sent`'s view, which went with the merge. */
-function forgetTyped(sent: MergePlan): void {
-  panels.update(sent.id, (panel) => ({ ...panel, title: '', message: '' }));
+/** Forgets the squash text typed for the merge named `key`, which went with it. */
+function forgetTyped(key: string): void {
+  const id = from.get(key);
+  if (id === undefined) return;
+  from.delete(key);
+  panels.update(id, (panel) => ({ ...panel, title: '', message: '' }));
 }
 
 /**

@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { InQueue, LeftQueue, MergeState } from '../contract.ts';
 import {
   aheadWords,
+  joinLine,
   leftNow,
   leftTitle,
   leftTone,
@@ -48,6 +49,7 @@ function state(change: Partial<MergeState> = {}): MergeState {
     stall: null,
     off: null,
     place: { kind: 'alone' },
+    offers: { merge: null, autoMerge: null, override: null },
     ...change,
   };
 }
@@ -78,8 +80,7 @@ function left(why: LeftQueue['why'], partial = false): LeftQueue {
 describe('the panel’s line', () => {
   it('says where a queued pull request is, fresher than GitHub’s read of it, or that it’s leaving', () => {
     const queued = state();
-    const none = { kind: 'none' } as const;
-    expect(queueHead(panelHead(queued), queued, undefined, none)).toEqual({
+    expect(queueHead(panelHead(queued), queued, undefined)).toEqual({
       kind: 'queued',
       verdict: 'Queued',
       before: 'In the merge queue for',
@@ -97,8 +98,8 @@ describe('the panel’s line', () => {
       },
       left: null,
     };
-    expect(queueHead(panelHead(queued), queued, third, none).after).toBe('· 3rd');
-    expect(queueHead(panelHead(queued), queued, FAILED, none)).toMatchObject({
+    expect(queueHead(panelHead(queued), queued, third).after).toBe('· 3rd');
+    expect(queueHead(panelHead(queued), queued, FAILED)).toMatchObject({
       kind: 'blocked',
       verdict: 'Leaving merge queue',
       branch: 'e4/queued',
@@ -106,7 +107,7 @@ describe('the panel’s line', () => {
     });
     // The queue no longer lists it: it left, and Lo reads whether it merged.
     const gone: InQueue = { place: { kind: 'unlisted', partial: false }, left: null };
-    expect(queueHead(panelHead(queued), queued, gone, none)).toEqual({
+    expect(queueHead(panelHead(queued), queued, gone)).toEqual({
       kind: 'waiting',
       verdict: 'Left merge queue',
       before: undefined,
@@ -114,7 +115,7 @@ describe('the panel’s line', () => {
       after: 'Checking…',
     });
     const unplaced = state({ position: null });
-    expect(queueHead(panelHead(unplaced), unplaced, undefined, none)).toMatchObject({
+    expect(queueHead(panelHead(unplaced), unplaced, undefined)).toMatchObject({
       before: 'In the merge queue for',
       branch: 'e4/queued',
       after: undefined,
@@ -123,25 +124,19 @@ describe('the panel’s line', () => {
 
   it('says what’s ahead of one ready for the merge queue, once read, or that its place isn’t known', () => {
     const head = panelHead(READY);
-    expect(head).toEqual({
-      kind: 'ready',
-      verdict: 'Ready for merge queue',
-      before: undefined,
-      branch: 'e4/queued',
-      after: 'has a merge queue',
-    });
-    expect(queueHead(head, READY, undefined, { kind: 'reading' })).toEqual(head);
+    expect(queueHead(head, READY, undefined)).toEqual(head);
+    expect(joinLine('SQUASH', { kind: 'reading' })).toBe('Squash, set by the merge queue');
     const read = (ahead: Parameters<typeof aheadWords>[0]) =>
-      queueHead(head, READY, undefined, { kind: 'read', ahead }).after;
+      joinLine('SQUASH', { kind: 'read', ahead });
     expect(read({ kind: 'queue', count: 4, atLeast: false, timeToMerge: 1080 })).toBe(
-      'has a merge queue · 4 ahead · merges in about 18 min',
+      'Squash, set by the merge queue · 4 ahead · merges in about 18 min',
     );
     expect(read({ kind: 'queue', count: 0, atLeast: false, timeToMerge: null })).toBe(
-      'has a merge queue · 0 ahead',
+      'Squash, set by the merge queue · 0 ahead',
     );
-    expect(read({ kind: 'none' })).toBe('has a merge queue');
-    expect(queueHead(head, READY, undefined, { kind: 'failed', why: 'x' }).after).toBe(
-      'has a merge queue · place not known',
+    expect(read({ kind: 'none' })).toBe('Squash, set by the merge queue');
+    expect(joinLine(null, { kind: 'failed', why: 'x' })).toBe(
+      'Method set by the merge queue · place not known',
     );
   });
 

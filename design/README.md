@@ -478,8 +478,8 @@ changes in the same frame.
   and give the first at rest.
 - What a button says sits in the middle of the room it holds. One at the end of a row takes
   `align="end"`, so its label ends where the row does whichever it says.
-- What takes a button's props does the same: a `Banner`'s and a `Problem`'s action and the merge
-  panel's main button (`MergeFoot`'s `primary`) each take `busy` and `working` as `Button` does.
+- What takes a button's props does the same: a `Banner`'s, a `Problem`'s and a `Dialog`'s action
+  each take `busy` and `working` as `Button` does.
 - `Spinner` (the `spinner` utility) alone is for a wait inside a line, such as a status bar item.
   Never beside a button, which is `busy`, and never for a whole view. It has one size, 12 px, the
   ring a busy button turns, whatever the text beside it. A ball that a spinner stands in for, as a

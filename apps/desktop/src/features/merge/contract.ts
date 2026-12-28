@@ -5,15 +5,16 @@
 // While the pull request on screen is in a merge queue, main reads its place there, and once it
 // leaves without merging, why, and sends each view's on `queued`.
 //
-// And merging: `⌘⏎` in the panel asks main for a plan from what GitHub said last, which main keeps
-// under a key for the reader to confirm; the window confirms the key and never sends the merge
-// itself. Main checks the plan again as it's confirmed, sends it once, and says how each merge goes
-// on `jobs`. A GitHub stack's layer merges with the open layers below it, which its plan names; a
-// chain that isn't one merges from its bottom layer alone, and main then moves the layers on it, as
-// the plan's moves say. The status says which, as `place`. `a` plans auto-merge the same way, and
-// `⌥⏎` a merge past the base branch's rules, which the reader confirms with the pull request's
-// number typed; either goes only alone or from a GitHub stack's bottom layer. `a` with auto-merge
-// on turns it off at once (`autoMergeOff`), asking nothing, since that merges nothing.
+// And merging: the status says what the panel offers (`offers`), each a plan main made as it read it
+// and keeps under a key: a merge, or a queue entry; auto-merge; and a merge past the base branch's
+// rules. The window shows all a plan names, and a press confirms its key (`confirm`), with what the
+// reader chose and typed, and past the rules the pull request's number; it never sends the merge
+// itself. Main sends it once, if it all still holds, and says how each merge goes on `jobs`. A GitHub
+// stack's layer merges with the open layers below it, which its plan names; a chain that isn't one
+// merges from its bottom layer alone, and main then moves the layers on it, as the plan's moves say.
+// The status says which, as `place`. Auto-merge, and a merge past the rules, go only alone or from a
+// GitHub stack's bottom layer. Auto-merge that's on is turned off at once (`autoMergeOff`), asking
+// nothing, since that merges nothing.
 //
 // And approve and ship: `⌘⇧⏎` asks main for a plan (`ship`), what it approves and what it expects
 // to follow, kept under a key for the reader to confirm (`shipConfirm`) in one confirmation. Main

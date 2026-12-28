@@ -6,8 +6,10 @@
 // Dismissing it forgets what the watch said.
 
 import { Banner, type BannerAction } from '@lo/ui';
+import { keyLabels } from '@lo/ui/commands';
 import { useStore } from 'zustand';
 
+import { registry } from '../../../window/commands/registry.ts';
 import { onRevisions, revisionsOf, useRevisions } from '../../revisions/window/shared.ts';
 import {
   onPullView,
@@ -18,8 +20,8 @@ import {
   type PullTab,
 } from '../../tab/window/shared.ts';
 import type { Watched } from '../contract.ts';
+import { openPanel } from './actions.ts';
 import { newerLabel, seeNewer, turnOffAutoMerge, turningOff } from './merging.ts';
-import { panelAction } from './OutcomeBanner.tsx';
 import { dismissWatched, labelsOf } from './shipping.ts';
 import { watchedWords, type WatchedWords } from './shipWords.ts';
 import { merging, pullKey, shipping, statuses } from './store.ts';
@@ -34,6 +36,16 @@ function wordsOf(tab: PullTab, watched: Watched): WatchedWords {
   const state = pullOf(tab.id)?.header?.state;
   const ended = state === 'merged' || state === 'closed' ? state : undefined;
   return watchedWords(watched, ended, revisionsOf(tab.id)?.revisions, labelsOf(tab.id));
+}
+
+/** The banner's button that opens `tab`'s merge panel, which says how its merge stands. */
+function panelAction(tab: PullTab): BannerAction {
+  const [first] = registry().keysOf('merge.panel');
+  return {
+    label: 'Merge panel',
+    keys: first && keyLabels(first, registry().system),
+    onClick: () => openPanel(tab.id, tab.number),
+  };
 }
 
 export function WatchedBanner({ tab }: { tab: PullTab }) {

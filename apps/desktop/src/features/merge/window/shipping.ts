@@ -34,8 +34,8 @@ export function labelsOf(id: string): Label {
 }
 
 /**
- * Whether `⌘⇧⏎` can approve and ship the pull request on screen, or why not. While a dialog shows,
- * it does nothing.
+ * Whether `⌘⇧⏎` can approve and ship the pull request on screen, or why not. While its dialog
+ * shows, it does nothing.
  */
 export function canShip(): true | string {
   const tab = activeTab();
@@ -44,9 +44,7 @@ export function canShip(): true | string {
   if (can !== true) return can;
   const off = sendsOff(pullOf(tab.id));
   if (off !== undefined) return off;
-  if (shipping.getState().dialog !== undefined || merging.getState().dialog !== undefined) {
-    return true;
-  }
+  if (shipping.getState().dialog !== undefined) return true;
   const job = merging.getState().jobs.get(pullKey(tab.owner, tab.repo, tab.number));
   return job?.state.kind === 'sending' || job?.state.kind === 'pending'
     ? `#${tab.number} is still merging`
@@ -60,7 +58,7 @@ export function canShip(): true | string {
 export function shipFromTab(): void {
   const tab = activeTab();
   if (tab?.kind !== 'pull' || canShip() !== true) return;
-  if (shipping.getState().dialog !== undefined || merging.getState().dialog !== undefined) return;
+  if (shipping.getState().dialog !== undefined) return;
   closePanel(tab.id);
   planShip(tab.id, tab.number);
 }

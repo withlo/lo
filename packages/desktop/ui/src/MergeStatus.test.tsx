@@ -2,12 +2,14 @@
 // The merge status in the header: a dot and one line for each way a pull request can stand on
 // merging, and where the header draws it.
 
+import { act } from 'react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { missingRules } from '../test/classes.ts';
-import { cleanUp, click, render, tipOf } from '../test/dom.ts';
+import { cleanUp, click, render, rerender, tipOf } from '../test/dom.ts';
 import { MergeStatus, type MergeKind } from './MergeStatus.tsx';
 import { AccountButton } from './AccountButton.tsx';
+import { LOADING_DELAY_MS } from './Loading.tsx';
 import { PRHeader } from './PRHeader.tsx';
 
 beforeAll(() => {
@@ -85,6 +87,19 @@ describe('MergeStatus', () => {
     expect(still.querySelector('span[aria-hidden="true"]')?.className).not.toContain('move-fill');
     const landed = render(<MergeStatus kind="merged" verdict="Merged" landed />);
     expect(landed.querySelector('span[aria-hidden="true"]')?.className).toContain('move-fill');
+  });
+
+  it('turns a ring in the dot’s place while GitHub hasn’t answered yet, once that takes a moment', () => {
+    vi.useFakeTimers();
+    const status = (busy: boolean) => <MergeStatus kind="ready" verdict="Merging…" busy={busy} />;
+    const host = render(status(true));
+    const ring = () => host.querySelector('.spinner') !== null;
+    expect([ring(), host.textContent]).toEqual([false, 'Merging…']);
+    act(() => vi.advanceTimersByTime(LOADING_DELAY_MS));
+    expect([ring(), host.textContent]).toEqual([true, 'Merging…']);
+    rerender(host, status(false));
+    expect(ring()).toBe(false);
+    vi.useRealTimers();
   });
 
   it('is only a line once there is nothing to open, with no key', () => {

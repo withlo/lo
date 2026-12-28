@@ -1,5 +1,5 @@
 import { cva } from 'class-variance-authority';
-import { useEffect, useRef, useState, type Ref, type RefObject } from 'react';
+import { useEffect, useRef, useState, type MouseEvent, type Ref, type RefObject } from 'react';
 
 import { withoutBidi } from './controls.ts';
 import { givenUp } from './cut.ts';
@@ -64,10 +64,10 @@ export interface MergeStatusProps {
   /** The key that opens the merge panel, shown at its end, and in its tooltip, "Merge panel". */
   keys?: readonly string[] | undefined;
   /**
-   * Opens the merge panel. Without it the status is only a line, as it is once a pull request has
-   * merged or closed.
+   * Opens the merge panel, which can hang where it was clicked. Without it the status is only a
+   * line, as it is once a pull request has merged or closed.
    */
-  onClick?: (() => void) | undefined;
+  onClick?: ((event: MouseEvent<HTMLButtonElement>) => void) | undefined;
   /** Whether the merge panel it opens is open. */
   expanded?: boolean | undefined;
   /** The button, for the panel to open under. */

@@ -209,7 +209,14 @@ has one wording.
 | Queued                | It’s in the merge queue. With its place: “Queued, 2nd”.      |
 | Leaving merge queue   | It’s in the merge queue, and about to leave without merging. |
 | Left merge queue      | It was in the merge queue, and is neither there nor merged.  |
+| Merging…              | A merge was sent, and GitHub hasn’t answered yet.            |
+| Couldn’t merge        | It was sent, and didn’t go, until the reader has seen why.   |
+| Merge not confirmed   | It was sent, and how it went isn’t known.                    |
 | Merged, Closed        | GitHub’s own words for its state.                            |
+
+What the reader asks for is said as it will be, from the press: “Queued”, “Auto-merge is on”. What
+didn’t go has the verb of its own error: “Couldn’t add to merge queue”, “Couldn’t turn on
+auto-merge”.
 
 Never “mergeable”, “pending”, “dequeued” or “clean”.
 
@@ -522,9 +529,9 @@ One label per command, the same everywhere. Only a control on the thing may fill
   thing keeps its own: a thread’s menu says “Edit comment” and “Delete comment…”, since the thread
   isn’t what they change.
 - **A label can be filled in.** The palette, the menus and the keyboard shortcuts show it plain:
-  “Show latest”, “Merge…”, “Compare”. A control on the thing names what it acts on: “Show r5”,
-  “Merge #264”, “Compare r2 → r5”. `…` follows its own rule on each: the merge panel’s button opens
-  the confirmation, so it reads “Merge #264…”. The dialog’s primary acts, so it reads “Merge #264”.
+  “Show latest”, “Approve…”, “Compare”. A control on the thing names what it acts on: “Show r5”,
+  “Merge #264”, “Compare r2 → r5”. `…` follows its own rule on each: the merge panel’s main button
+  acts, so it reads “Merge #264”, and “Bypass rules…” asks for the number first.
 - **A name that’s code stays code inside a label:** “Install `lo` command”.
 - **A description,** where a command has one, is one line that adds what the label can’t. Where a
   setting changes what the command does, its handler says it then (`described`): Code beside is “The

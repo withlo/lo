@@ -7,6 +7,7 @@ import type {
   JobView,
   MergeState,
   MoveStatus,
+  Named,
   Placement,
   Progress,
   QueuePlace,
@@ -18,19 +19,21 @@ import {
   cantOverride,
   chainSteps,
   confirmLabel,
-  confirmTitle,
   doneLine,
+  goesAs,
   headerLine,
   layerLine,
   leftLayers,
   methodNote,
+  methodsOf,
   moveLabel,
+  onceLine,
   ordinal,
   outcomeDetail,
   outcomeTitle,
   panelHead,
   panelLabel,
-  placedLabel,
+  passedLine,
   placedWhy,
   queueLine,
   refusalText,
@@ -81,6 +84,7 @@ function state(change: Partial<MergeState> = {}): MergeState {
     stall: null,
     off: null,
     place: { kind: 'alone' },
+    offers: { merge: null, autoMerge: null, override: null },
     ...change,
   };
 }
@@ -171,7 +175,12 @@ test('the header says each kind in one line, and opens the panel while it can me
     verdict: 'Auto-merge is on',
     detail: 'waiting to join',
   });
-  expect(known(state({ verdict: 'merged' }))).toMatchObject({ verdict: 'Merged', opens: false });
+  expect(known(state({ verdict: 'merged' }))).toEqual({
+    kind: 'merged',
+    verdict: 'Merged',
+    detail: 'into main',
+    opens: false,
+  });
   expect(known(state({ verdict: 'closed' }))).toMatchObject({ verdict: 'Closed', opens: false });
   expect(
     known(
@@ -271,7 +280,7 @@ test('the panel has a row for each reason, checks of a state together with their
     verdict: 'Can’t merge',
     before: 'into',
     branch: 'e4/gated',
-    after: '· 4 reasons',
+    after: undefined,
   });
 });
 
@@ -323,16 +332,17 @@ test('a ready pull request that can’t merge names the account or the repo why'
   ).toBe('rozed-dev/e2e allows no merge method');
 });
 
-test('the panel’s head says what it merges into and how it stands', () => {
-  expect(panelHead(state({ approvedBy: ['jun-park'], checks: { passed: 12, total: 12 } }))).toEqual(
-    {
-      kind: 'ready',
-      verdict: 'Ready to merge',
-      before: 'into',
-      branch: 'main',
-      after: '· approved by jun-park · 12 checks passed',
-    },
-  );
+test('the panel’s head says what it merges into, as whom and at which revision', () => {
+  expect(panelHead(state(), goesAs('rozed-bot', 'r5'))).toEqual({
+    kind: 'ready',
+    verdict: 'Ready to merge',
+    before: 'into',
+    branch: 'main',
+    after: 'as rozed-bot · r5',
+  });
+  expect(goesAs('rozed-bot', undefined)).toBe('as rozed-bot');
+  expect(goesAs(undefined, 'r5')).toBe('r5');
+  expect(goesAs(undefined, undefined)).toBeUndefined();
   expect(panelHead(state())).toEqual({
     kind: 'ready',
     verdict: 'Ready to merge',
@@ -362,10 +372,20 @@ test('the panel’s head says what it merges into and how it stands', () => {
   ).toEqual({
     kind: 'ready',
     verdict: 'Ready for merge queue',
-    before: undefined,
+    before: 'into',
     branch: 'main',
-    after: 'has a merge queue',
+    after: undefined,
   });
+});
+
+test('a ready pull request’s panel says who approved it and what passed', () => {
+  expect(passedLine(state({ approvedBy: ['jun-park'], checks: { passed: 12, total: 12 } }))).toBe(
+    'Approved by jun-park · 12 checks passed',
+  );
+  expect(passedLine(state({ checks: { passed: 1, total: 1 } }))).toBe('1 check passed');
+  expect(passedLine(state())).toBeUndefined();
+  // Blocked, its reasons say how it stands.
+  expect(passedLine({ ...GATED, approvedBy: ['jun-park'] })).toBeUndefined();
 });
 
 test('the methods step round those allowed, and say which are off', () => {
@@ -373,12 +393,12 @@ test('the methods step round those allowed, and say which are off', () => {
     action: { kind: 'merge', methods: ['SQUASH', 'REBASE'], method: 'SQUASH' },
     methods: { merge: false, squash: true, rebase: true },
   });
-  expect(shownMethod(two, undefined)).toBe('SQUASH');
-  expect(steppedMethod(two, undefined, 1)).toBe('REBASE');
-  expect(steppedMethod(two, 'REBASE', 1)).toBe('SQUASH');
-  expect(steppedMethod(two, undefined, -1)).toBe('REBASE');
+  expect(shownMethod(two, undefined, 'merge')).toBe('SQUASH');
+  expect(steppedMethod(two, undefined, 'merge', 1)).toBe('REBASE');
+  expect(steppedMethod(two, 'REBASE', 'merge', 1)).toBe('SQUASH');
+  expect(steppedMethod(two, undefined, 'merge', -1)).toBe('REBASE');
   // A method chosen that's no longer allowed falls back to the one picked first.
-  expect(shownMethod(two, 'MERGE')).toBe('SQUASH');
+  expect(shownMethod(two, 'MERGE', 'merge')).toBe('SQUASH');
   expect(methodNote(two)).toBe('Merge commit is off in this repo.');
   expect(methodNote(state({ methods: { merge: true, squash: false, rebase: false } }))).toBe(
     'Squash and Rebase are off in this repo.',
@@ -387,6 +407,29 @@ test('the methods step round those allowed, and say which are off', () => {
     'main requires signed commits, so Rebase is off.',
   );
   expect(methodNote(state())).toBeUndefined();
+});
+
+test('auto-merge and a merge past the rules choose among what the repo allows, blocked as it is', () => {
+  const blocked = state({
+    verdict: 'waiting',
+    action: { kind: 'notPossible', reason: 'blocked' },
+    methods: { merge: false, squash: true, rebase: true },
+    picked: 'SQUASH',
+  });
+  expect(methodsOf(blocked, 'merge')).toEqual([]);
+  expect(steppedMethod(blocked, undefined, 'merge', 1)).toBeUndefined();
+  for (const asked of ['autoMerge', 'override'] as const) {
+    expect(methodsOf(blocked, asked)).toEqual(['SQUASH', 'REBASE']);
+    expect(shownMethod(blocked, undefined, asked)).toBe('SQUASH');
+    expect(shownMethod(blocked, 'REBASE', asked)).toBe('REBASE');
+    expect(methodsOf({ ...blocked, signedCommits: true }, asked)).toEqual(['SQUASH']);
+  }
+  // Into a merge queue, its settings choose, but not for a merge straight past it.
+  const queued = { ...blocked, queue: { required: true, method: 'REBASE' } } as const;
+  expect(methodsOf(queued, 'autoMerge')).toEqual([]);
+  expect(shownMethod(queued, 'SQUASH', 'autoMerge')).toBe('REBASE');
+  expect(methodsOf(queued, 'override')).toEqual(['SQUASH', 'REBASE']);
+  expect(shownMethod(queued, undefined, 'override')).toBe('SQUASH');
 });
 
 test('a pull request blocked from a merge queue shows the queue’s method, or none', () => {
@@ -398,14 +441,18 @@ test('a pull request blocked from a merge queue shows the queue’s method, or n
   } as const;
   // The queue squashes, whatever was picked for the repository.
   expect(
-    shownMethod(state({ ...blocked, queue: { required: true, method: 'SQUASH' } }), 'MERGE'),
+    shownMethod(
+      state({ ...blocked, queue: { required: true, method: 'SQUASH' } }),
+      'MERGE',
+      'merge',
+    ),
   ).toBe('SQUASH');
   // Its settings hidden from the account, it names none.
   expect(
-    shownMethod(state({ ...blocked, queue: { required: true, method: null } }), undefined),
+    shownMethod(state({ ...blocked, queue: { required: true, method: null } }), undefined, 'merge'),
   ).toBeUndefined();
   // Straight in, it's the one picked.
-  expect(shownMethod(state(blocked), undefined)).toBe('MERGE');
+  expect(shownMethod(state(blocked), undefined, 'merge')).toBe('MERGE');
   // Where the method control would be, the queue's settings choose it.
   expect(queueLine('SQUASH')).toBe('Squash, set by the merge queue');
   expect(queueLine(null)).toBe('Method set by the merge queue');
@@ -580,6 +627,11 @@ test('auto-merge and a merge past the rules say in a few words why they can’t'
   expect(override('draft')).toBe('Draft pull requests can’t merge');
   expect(override('conflicts')).toBe('#138 conflicts with main');
   expect(override('stackLayer')).toBe('Only a GitHub stack’s bottom layer can bypass rules');
+
+  // Where it sits, in main's words.
+  const where = { kind: 'where', why: 'Merge #137 first' } as const;
+  expect(cantAutoMerge(state({ auto: where }), 138, WHO)).toBe(where.why);
+  expect(cantOverride(state({ override: where }), 138, WHO)).toBe(where.why);
 });
 
 /** A merge of #138 into `main` that went, standing as `now`, with `change`. */
@@ -662,36 +714,43 @@ function stacked(landed: number[] | null): Progress {
   };
 }
 
-test('a merge’s title and buttons name the pull request, or a GitHub stack’s layers', () => {
-  const plan = { kind: 'merge', number: 138, base: 'main', method: 'SQUASH' } as const;
-  expect(confirmTitle({ ...plan, together: null })).toBe('Merge #138');
+test('a merge’s button names the pull request, or a GitHub stack’s layers, planned yet or not', () => {
+  const plan = { kind: 'merge', number: 138 } as const;
   expect(confirmLabel({ ...plan, together: null })).toBe('Merge #138');
-  expect(confirmTitle({ ...plan, together: STACK })).toBe('Merge 3 layers');
   expect(confirmLabel({ ...plan, together: STACK })).toBe('Merge 3 layers');
-  // The title has the count for the merge queue; the button is the same either way.
-  expect(confirmTitle({ ...plan, kind: 'enqueue', together: null })).toBe(
-    'Add #138 to merge queue',
-  );
-  expect(confirmTitle({ ...plan, kind: 'enqueue', together: STACK })).toBe(
+  expect(confirmLabel({ ...plan, kind: 'enqueue' })).toBe('Add to merge queue');
+  expect(confirmLabel({ ...plan, kind: 'enqueue', together: STACK })).toBe(
     'Add 3 layers to merge queue',
   );
-  expect(confirmLabel({ ...plan, kind: 'enqueue', together: STACK })).toBe('Add to merge queue');
   for (const kind of ['autoMerge', 'whenReady'] as const) {
-    expect(confirmTitle({ ...plan, kind })).toBe('Turn on auto-merge');
     expect(confirmLabel({ ...plan, kind })).toBe('Turn on auto-merge');
   }
-  expect(confirmTitle({ ...plan, kind: 'override' })).toBe('Bypass rules and merge');
   expect(confirmLabel({ ...plan, kind: 'override' })).toBe('Bypass rules and merge');
 
   const placed: Placement = { kind: 'stack', stack: 90, below: [136, 137] };
-  expect(placedLabel(placed, false, 'Merge #138')).toBe('Merge 3 layers');
-  expect(placedLabel(placed, true, 'Add to merge queue')).toBe('Add to merge queue');
-  expect(placedLabel({ kind: 'alone' }, false, 'Merge #138')).toBe('Merge #138');
-  // The panel's button opens the confirmation.
-  expect(panelLabel(placed, false, 138)).toBe('Merge 3 layers…');
-  expect(panelLabel(placed, true, 138)).toBe('Add 3 layers to merge queue…');
-  expect(panelLabel({ kind: 'alone' }, false, 138)).toBe('Merge #138…');
-  expect(panelLabel(undefined, true, 138)).toBe('Add to merge queue…');
+  expect(panelLabel(placed, false, 138)).toBe('Merge 3 layers');
+  expect(panelLabel(placed, true, 138)).toBe('Add 3 layers to merge queue');
+  expect(panelLabel({ kind: 'alone' }, false, 138)).toBe('Merge #138');
+  expect(panelLabel(undefined, true, 138)).toBe('Add to merge queue');
+});
+
+test('turning on auto-merge says what GitHub does, and once what', () => {
+  const named: Named = {
+    blockers: [
+      { kind: 'check', check: { name: 'e2e (chromium)', state: 'running', url: null } },
+      { kind: 'check', check: { name: 'typecheck', state: 'running', url: null } },
+    ],
+    unchecked: [],
+    partial: false,
+    afterPush: 'keepsApprovals',
+    queue: { required: false, method: null },
+  };
+  expect(onceLine({ kind: 'autoMerge', base: 'main', named }, 138)).toBe(
+    'GitHub merges #138 into main once e2e (chromium) and typecheck pass.',
+  );
+  expect(onceLine({ kind: 'whenReady', base: 'e4/queued', named }, 138)).toBe(
+    '#138 joins the merge queue for e4/queued once e2e (chromium) and typecheck pass.',
+  );
 });
 
 test('a GitHub stack’s merge says it merged its layers', () => {
@@ -796,7 +855,7 @@ test('a chain’s merge that left layers where they were names them, with what m
   expect(leftLayers(left(['skipped'], { kind: 'enqueued' }))).toEqual([]);
 });
 
-test('the merge panel’s `⏎` doesn’t merge a chain stacks could make a GitHub stack first', () => {
+test('the merge panel doesn’t merge a chain stacks could make a GitHub stack first', () => {
   expect(placedWhy({ kind: 'convert', offer: 'These PRs share commits.' })).toBe(
     'Convert to GitHub stack first',
   );
@@ -806,7 +865,7 @@ test('the merge panel’s `⏎` doesn’t merge a chain stacks could make a GitH
   expect(placedWhy({ kind: 'chain', into: 'main', above: [139], reasons: [] })).toBeUndefined();
 });
 
-test('a GitHub stack’s layer says where it stands in its confirmation, once its state was read', () => {
+test('a GitHub stack’s layer says where it stands as it merges, once its state was read', () => {
   expect(layerLine({ review: 'approved', checks: 'passing' })).toBe('Approved · checks passed');
   expect(layerLine({ review: 'changesRequested', checks: 'failing' })).toBe(
     'Changes requested · checks failed',
