@@ -1608,11 +1608,12 @@ also in a right-click menu where one makes sense.
 One window, with a tab per PR. A whole stack lives in one tab. Opening a link to a PR that's already
 open switches to its tab, at that layer. Drag a tab along the strip to move it, or move the tab on
 screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`; the tabs come back in that order after a restart, and
-nothing else changes it. `⌘⇧T` opens the tab closed last again, where it was in the strip and at the
-layer it showed, or shows that layer in the tab whose stack has it, and then the one closed before
-it. A right-click on a tab, or on its PR's header, copies the PR's link or its branch's name, opens
-it on GitHub, and closes the tab, the others, or those of merged PRs. A stack's tab isn't one of
-those, as its other layers may be open.
+nothing else changes it. `⌘1` to `⌘8` show the tab at that place in the strip as it's drawn, past
+those it shows the one at that place in the order, and `⌘9` the last. `⌘⇧T` opens the tab closed
+last again, where it was in the strip and at the layer it showed, or shows that layer in the tab
+whose stack has it, and then the one closed before it. A right-click on a tab, or on its PR's
+header, copies the PR's link or its branch's name, opens it on GitHub, and closes the tab, the
+others, or those of merged PRs. A stack's tab isn't one of those, as its other layers may be open.
 
 - **Header.** The PR's title, number and author, the account you're acting as, whose menu changes
   it, the merge status and the revision picker.

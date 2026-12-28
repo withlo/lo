@@ -59,6 +59,17 @@ describe('showing a tab', () => {
     expect(showable({ ...state, active: 'settings' }, { last: true })).toBe('');
   });
 
+  it('goes by where the strip shows a tab, and past those by the order', () => {
+    const tabs = Array.from({ length: 12 }, (_, index): Tab => ({ ...fd, id: `t${index + 1}` }));
+    // With room for six, the twelfth is drawn in the last place.
+    const strip = ['t1', 't2', 't3', 't4', 't5', 't12'];
+    const at = (position: number) =>
+      chosenTab({ tabs, active: 't2' }, { position, strip })?.id ?? 'none';
+    expect([1, 5, 6, 7, 8, 13].map(at)).toEqual(['t1', 't5', 't12', 't7', 't8', 'none']);
+    // On screen already, there's nothing to show.
+    expect(showable({ tabs, active: 't12' }, { position: 6, strip })).toBe('');
+  });
+
   it('steps round the ends of the tabs the strip shows, with another to step to', () => {
     expect(showable(state, { step: 1 })).toBe(true);
     expect(showable(state, { step: -1, strip: ['fd', 'bat'] })).toBe(true);

@@ -20,7 +20,10 @@ const sizing: When = { except: ['menu', 'dialog', 'palette', 'box'], mode: 'norm
 /** Where `o` puts the code beside: as the keys that size what has focus, but not in the merge panel. */
 const besideWhen: When = { except: ['menu', 'dialog', 'palette', 'box', 'merge'], mode: 'normal' };
 
-/** The command that shows the tab at `position` in the strip, by `⌘` and its number. */
+/**
+ * The command that shows the tab at `position`, by `⌘` and its number: as the strip shows the tabs,
+ * and past those, in the order they're in.
+ */
 const place = (position: number) => ({
   label: `Tab ${position}`,
   // Keyboard shortcuts lists the eight as one row.
@@ -28,7 +31,7 @@ const place = (position: number) => ({
   group: 'Tabs' as const,
   keys: [`cmd+${position}`],
   when: outside,
-  control: 'the tab in the strip',
+  control: 'the tab in the strip, or in its "N more" menu',
 });
 
 export default defineCommands('tab', {

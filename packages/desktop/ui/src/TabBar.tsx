@@ -218,8 +218,8 @@ const state = cva('size-8 flex-none rounded-full', {
  * don't fit fold into a menu after the last that does, "N more". So the strip shows the first tabs,
  * in order. The tab on screen never folds: one from further along, as one chosen from "N more", is
  * drawn in the last place that fits, and stays there until another from further along is. That
- * changes no tab's place in the order, which only the reader does: a tab keeps its number, and a
- * window made narrow for a while and wide again shows the strip as it was.
+ * changes no tab's place in the order, which only the reader does, and a window made narrow for a
+ * while and wide again shows the strip as it was.
  *
  * With `onMove`, a tab dragged along the strip follows the pointer, within the tabs shown, and the
  * others slide aside to show where it will land; letting go moves it there, and `Esc` puts it
@@ -915,8 +915,8 @@ export function labelOf(item: Tab): string {
 }
 
 /**
- * A tab in the strip. It says its place among every tab open, `position` of `count`, folded ones
- * included, as `⌘1` to `⌘9` count them.
+ * A tab in the strip. It says its place in the order of every tab open, `position` of `count`,
+ * folded ones included.
  */
 function TabItem({
   tab: item,

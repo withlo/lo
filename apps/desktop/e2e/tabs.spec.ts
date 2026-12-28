@@ -193,8 +193,11 @@ test('with nothing open, Recent pull requests is the only tab, and it can’t be
 });
 
 test('a place past the last tab shows nothing new; ⌘1 to ⌘8 show a tab by its place, and ⌘9 the last however many are open', async ({
+  app,
   page,
 }) => {
+  // Wide enough for eight.
+  await resize(app, page, 1440);
   await test.step('a place past the last tab shows nothing new', async () => {
     await open(page, pull('withlo', 'a', 1), pull('withlo', 'b', 2));
     await page.keyboard.press(`${cmd}+Digit1`);
@@ -204,16 +207,21 @@ test('a place past the last tab shows nothing new; ⌘1 to ⌘8 show a tab by it
     await expect(tabs(page)).toHaveText(['a #1', 'b #2']);
   });
 
-  // The two that are open stay among the ten.
+  // The two that are open stay among the eight.
   await test.step('⌘1 to ⌘8 show a tab by its place, and ⌘9 the last however many are open', async () => {
     const repos = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'];
-    await open(page, ...repos.map((repo, index) => pull('withlo', repo, index + 1)));
-    await expect.poll(() => openCount(page)).toBe(10);
+    const ten = repos.map((repo, index) => pull('withlo', repo, index + 1));
+    await open(page, ...ten.slice(0, 8));
+    await expect.poll(() => openCount(page)).toBe(8);
     for (const place of [1, 2, 3, 4, 5, 6, 7, 8]) {
       await page.keyboard.press(`${cmd}+Digit${place}`);
       await expect(shown(page)).toHaveText(`${repos[place - 1]} #${place}`);
       await expect(page).toHaveTitle(`withlo/${repos[place - 1]}#${place}`);
     }
+    await open(page, ...ten.slice(8));
+    await expect.poll(() => openCount(page)).toBe(10);
+    await page.keyboard.press(`${cmd}+Digit1`);
+    await expect(shown(page)).toHaveText('a #1');
     await page.keyboard.press(`${cmd}+Digit9`);
     await expect(shown(page)).toHaveText('j #10');
   });
@@ -640,8 +648,14 @@ test('the tabs that don’t fit are in the "N more" menu, and choosing one shows
   await expect.poll(() => numbersIn(items)).toEqual([...upFrom(16 - folded, folded - 1), 16]);
   await page.keyboard.press('Escape');
 
-  // A window made narrow for a while leaves the strip as it was, and none of it moved a tab.
+  // Its number is the place it's drawn in, among the eight at most that fit.
   const before = await tabs(page).allTextContents();
+  await page.keyboard.press(`${cmd}+Digit1`);
+  await expect(shown(page)).toHaveText('r1 #1');
+  await page.keyboard.press(`${cmd}+Digit${before.length}`);
+  await expect(shown(page)).toHaveText('r15 #15');
+
+  // A window made narrow for a while leaves the strip as it was, and none of it moved a tab.
   await resize(app, page, 1000);
   await expect.poll(() => tabs(page).count()).toBeLessThan(before.length);
   await expect(shown(page)).toHaveText('r15 #15');

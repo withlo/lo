@@ -90,6 +90,9 @@ function showing(choice: () => PlaceChoice) {
   };
 }
 
+/** The command that shows the tab at `position`, from 1, as the strip shows them. */
+const nth = (position: number) => showing(() => ({ position, strip: inStrip() }));
+
 /** The pull request's tab on screen, or why a key for one can't run. */
 function pullOnScreen(): Extract<Tab, { kind: 'pull' }> | string {
   const tab = activeTab();
@@ -344,14 +347,14 @@ function notRecent(target: TabTarget | NoTarget): boolean {
 
 export default {
   commands: handlers(keys, {
-    show1: showing(() => ({ position: 1 })),
-    show2: showing(() => ({ position: 2 })),
-    show3: showing(() => ({ position: 3 })),
-    show4: showing(() => ({ position: 4 })),
-    show5: showing(() => ({ position: 5 })),
-    show6: showing(() => ({ position: 6 })),
-    show7: showing(() => ({ position: 7 })),
-    show8: showing(() => ({ position: 8 })),
+    show1: nth(1),
+    show2: nth(2),
+    show3: nth(3),
+    show4: nth(4),
+    show5: nth(5),
+    show6: nth(6),
+    show7: nth(7),
+    show8: nth(8),
     showLast: showing(() => ({ last: true })),
     next: showing(() => ({ step: 1, strip: inStrip() })),
     previous: showing(() => ({ step: -1, strip: inStrip() })),

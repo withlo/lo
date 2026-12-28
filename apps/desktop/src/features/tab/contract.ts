@@ -341,17 +341,19 @@ export type GlossaryOpening = z.output<typeof glossaryOpening>;
 
 /**
  * The tabs the strip shows, in its order, while others are folded into its "N more" menu: the first
- * of the order, but the last, which may be one from further along. A step stays among them.
+ * of the order, but the last, which may be one from further along. A step stays among them, and a
+ * place among them is the tab drawn there.
  */
 const strip = z.array(tabId).min(1).max(10_000).optional();
 
 /**
- * Which tab to show: one by its id, by its place in the strip (from 1), the last, or the one
- * after or before the tab on screen, round the ends of the tabs the strip shows.
+ * Which tab to show: one by its id; by its place (from 1), as the strip shows the tabs, and past
+ * those in their order; the last of the order; or the one after or before the tab on screen, round
+ * the ends of the tabs the strip shows.
  */
 export const choice = z.union([
   z.strictObject({ id: tabId }),
-  z.strictObject({ position: z.number().int().min(1).max(1_000_000) }),
+  z.strictObject({ position: z.number().int().min(1).max(1_000_000), strip }),
   z.strictObject({ last: z.literal(true) }),
   z.strictObject({ step: z.union([z.literal(1), z.literal(-1)]), strip }),
 ]);
@@ -361,18 +363,17 @@ export type Choice = z.output<typeof choice>;
 export type PlaceChoice = Exclude<Choice, { readonly id: unknown }>;
 
 /**
- * The tab `chosen` names among `tabs`, with `active` on screen: by its place in the strip, the
- * last, or the one after or before `active`, round the ends of the tabs the strip shows. Main shows
+ * The tab `chosen` names among `tabs`, with `active` on screen, as {@link choice} says. Main shows
  * it, and the window asks whether there's one to show.
  */
 export function chosenTab(
   { tabs: listed, active }: { readonly tabs: readonly Tab[]; readonly active: string | undefined },
   chosen: PlaceChoice,
 ): Tab | undefined {
-  if ('position' in chosen) return listed[chosen.position - 1];
   if ('last' in chosen) return listed.at(-1);
   const shown =
     chosen.strip?.flatMap((id) => listed.find((each) => each.id === id) ?? []) ?? listed;
+  if ('position' in chosen) return shown[chosen.position - 1] ?? listed[chosen.position - 1];
   const at = shown.findIndex((each) => each.id === active);
   return at < 0
     ? shown.at(chosen.step > 0 ? 0 : -1)
