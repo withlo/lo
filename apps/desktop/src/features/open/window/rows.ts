@@ -4,6 +4,7 @@
 import { createStore } from 'zustand/vanilla';
 
 import type { RecentPull } from '../contract.ts';
+import { matches, rowKey } from './pulls.ts';
 
 export interface RecentState {
   /** The pull requests opened lately, newest first, once main has said. */
@@ -19,27 +20,6 @@ export const recentStore = createStore<RecentState>()(() => ({
   query: '',
   chosen: undefined,
 }));
-
-/** A row's key: its pull request, `owner/repo#number`, as GitHub's names ignore case. */
-export function rowKey({ owner, repo, number }: RecentPull): string {
-  return `${owner}/${repo}#${number}`.toLowerCase();
-}
-
-/** A row's link, as Lo writes one. */
-export function rowLink({ owner, repo, number }: RecentPull): string {
-  return `https://github.com/${owner}/${repo}/pull/${number}`;
-}
-
-/**
- * Whether `row` matches `query`: each of its words is somewhere in the row's repository, number,
- * title or account, ignoring case.
- */
-export function matches(row: RecentPull, query: string): boolean {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const text =
-    `${row.owner}/${row.repo} #${row.number} ${row.title ?? ''} ${row.login}`.toLowerCase();
-  return words.every((word) => text.includes(word));
-}
 
 /** The rows `query` matches, in their order. */
 export function filterRecent(rows: readonly RecentPull[], query: string): RecentPull[] {

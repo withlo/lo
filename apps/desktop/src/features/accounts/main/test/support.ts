@@ -29,6 +29,21 @@ export function accountsDatabase(path = ':memory:'): Database {
   return database;
 }
 
+/**
+ * A database an older Lo wrote, with the feature's migrations up to `through` and what `fill` puts
+ * in it, brought up to date.
+ */
+export function olderDatabase(through: number, fill: (database: Database) => void): Database {
+  const database = openDatabase(':memory:');
+  const older = Object.entries(migrations).filter(
+    ([path]) => Number(basename(path).slice(0, 3)) <= through,
+  );
+  migrate(database, Object.fromEntries(older));
+  fill(database);
+  migrate(database, migrations);
+  return database;
+}
+
 /** An account's row as tests make them. */
 export function account(login: string, addedAt: number): Account {
   return {
