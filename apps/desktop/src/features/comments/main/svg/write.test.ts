@@ -350,7 +350,7 @@ describe('what Lo doesn’t draw', () => {
 
 const BLUR = '<filter id="b"><feGaussianBlur stdDeviation="16"/></filter>';
 const BLURRED = '<text x="9" filter="url(#b)" fill-opacity=".8">word</text>';
-const plain = (more = '', word = 'word') => `<text x="9" fill-opacity=".3"${more}>${word}</text>`;
+const plain = (more = '', text = 'word') => `<text x="9" fill-opacity=".3"${more}>${text}</text>`;
 
 describe('words blurred under the same words', () => {
   it('are the one thing left out, as in shields.io’s badges', () => {
