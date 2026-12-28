@@ -264,6 +264,8 @@ export class PullTab {
   #provisional = false;
   /** GitHub's newest head, as it has said since the tab was shown, or until it has, as Lo had it. */
   #latest: string | undefined;
+  /** Told once GitHub's newest head is another than the one on screen. */
+  #hears: (() => void) | undefined;
   /** The base branch and its tip GitHub last gave that head with, or what Lo had of them. */
   #base: Base | undefined;
   #repository: RepoRef | undefined;
@@ -422,10 +424,27 @@ export class PullTab {
     }
   }
 
-  /** Puts GitHub's newest head on screen, and the local copy at it. */
-  reload(): void {
+  /**
+   * Puts GitHub's newest head on screen, and the local copy at it. `head` is a push the reader was
+   * told of, which another read may have found first: where the tab hasn't heard of any, it's read.
+   * Answers the head on screen after it, or nothing once the tab has closed.
+   */
+  async reload(head?: string): Promise<string | undefined> {
+    const unheard = () =>
+      head !== undefined && head !== this.#shown && this.#latest === this.#shown;
+    if (unheard()) {
+      // As soon as it's heard, whatever else is still being read again.
+      const heard = new Promise<void>((resolve) => {
+        this.#hears = resolve;
+      });
+      await Promise.race([heard, this.refresh()]);
+      if (!this.#closed && unheard()) {
+        throw new IpcError('unavailable', 'GitHub hasn’t given that revision yet.');
+      }
+    }
+    if (this.#closed) return undefined;
     const latest = this.#latest;
-    if (this.#closed || latest === undefined || latest === this.#shown) return;
+    if (latest === undefined || latest === this.#shown) return this.#shown;
     this.#shown = latest;
     this.#shownBase = this.#base;
     this.#answer = undefined;
@@ -433,6 +452,7 @@ export class PullTab {
     this.#dropBefore();
     this.#showLocal();
     this.#publish();
+    return latest;
   }
 
   /** The diff is drawn at `head`, which stays on screen if it's there now. */
@@ -1416,7 +1436,10 @@ export class PullTab {
     this.#latest = head;
     this.#base = said;
     if (this.#shown !== head) {
-      if (this.#shown !== undefined && !this.#provisional) return;
+      if (this.#shown !== undefined && !this.#provisional) {
+        this.#hears?.();
+        return;
+      }
       this.#putUp(head);
     }
     if (this.#shownBase?.said === false) {

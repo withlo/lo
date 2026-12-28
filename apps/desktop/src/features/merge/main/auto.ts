@@ -1,8 +1,8 @@
-// What `a` and `⌥⏎` do in the merge panel, decided from what GitHub said, as `@lo/review`'s
+// What `a` and "Bypass rules…" do in the merge panel, decided from what GitHub said, as `@lo/review`'s
 // `mergeAction` decides what `⌘⏎` does. `a` turns auto-merge on when only waits stand in the way, or
 // a block Lo can't explain, which may be one: GitHub then merges the pull request, or on a branch
 // with a merge queue adds it to the queue, once they clear. With auto-merge on, `a` turns it off.
-// `⌥⏎` merges past the base branch's rules, for an account GitHub lets bypass them, when they're
+// "Bypass rules…" merges past the base branch's rules, for an account GitHub lets bypass them, when they're
 // what's in the way: not a draft, nor conflicts, which no rule makes, and not from a GitHub stack's
 // layer above its bottom one. Either is a merge's write, so it goes where a merge does: alone, or
 // from a GitHub stack's bottom layer, never with layers below it, which its write can't name.
@@ -25,7 +25,7 @@ function noAuto(reason: Extract<AutoAction, { kind: 'notPossible' }>['reason']):
   return { kind: 'notPossible', reason };
 }
 
-/** Why `⌥⏎` can't merge past the rules now, as its action. */
+/** Why a merge past the rules doesn't go now, as its action. */
 function noOverride(
   reason: Extract<OverrideAction, { kind: 'notPossible' }>['reason'],
 ): OverrideAction {
@@ -66,7 +66,7 @@ export function aboveStackBottom(facts: MergeFacts): boolean {
 }
 
 /**
- * Whether `⌥⏎` merges the pull request `snapshot` holds past its base branch's rules now: never
+ * Whether the pull request `snapshot` holds can merge past its base branch's rules now: never
  * from a GitHub stack's layer above its bottom one (`aboveBottom`).
  */
 export function overrideActionOf(snapshot: MergeSnapshot, aboveBottom: boolean): OverrideAction {

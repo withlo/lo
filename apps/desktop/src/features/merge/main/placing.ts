@@ -112,8 +112,9 @@ export class Placing {
   }
 
   /**
-   * Where `pull` sits, as `poller`'s account last had it worked out: nothing until it was. Works it
-   * out again where what it came from, `facts` among it, changed, and says so once it has.
+   * Where `pull` sits, as `poller`'s account last had it worked out: nothing until it was, nor once
+   * GitHub puts it elsewhere. Works it out again where what it came from, `facts` among it, changed,
+   * and says so once it has.
    */
   known(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Place | undefined {
     const kept = this.#keep(poller, pull, facts);
@@ -169,7 +170,9 @@ export class Placing {
       was.from.layers === from.layers;
     const due = was?.again !== undefined && this.#now() >= was.again;
     if (was && same && (was.under !== undefined || (!afresh && !due))) return was;
-    const kept: Kept = { from, place: was?.place, under: undefined, again: undefined };
+    // Worked out again where GitHub still puts it there, it stands meanwhile.
+    const stands = was?.from.placed === from.placed ? was.place : undefined;
+    const kept: Kept = { from, place: stands, under: undefined, again: undefined };
     this.#kept.set(key, kept);
     kept.under = this.#workOut(poller, pull, facts)
       .catch((error: unknown): Place => {
@@ -197,7 +200,8 @@ export class Placing {
   /**
    * Where `pull` sits, as the account's stacks have it, and whether a merged pull request came from
    * its root branch, where the list's lookups haven't got to it. When the list doesn't hold it where
-   * GitHub says, Lo reads the open pull requests around it again, once, and waits for that.
+   * GitHub says, Lo reads the open pull requests around it again, once, and waits for that, as it
+   * does for their first listing.
    */
   async #where(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Promise<Where> {
     const placed = placedBy(facts);
@@ -228,16 +232,27 @@ export class Placing {
           );
         } catch (error) {
           this.#options.log(`${pull.toString()}: ${describe(error)}`);
-          const text = explained(error, { login: poller.login, owner: pull.repo.owner });
+          const asker = { login: poller.login, owner: pull.repo.owner };
+          const text = explained(error, asker) || 'GitHub returned an error.';
           return { kind: 'unknown', why, text, listAgain: true };
         }
         continue;
       }
-      if (!found.listAgain || listed || this.#stopped) return found;
+      // Its first listing is under way.
+      const listing = why.kind === 'unread';
+      if (!(found.listAgain || listing) || listed || this.#stopped) {
+        // Nothing more is read of it now, and nothing says why it isn't known.
+        return found.text === '' ? { ...found, text: UNREAD, listAgain: true } : found;
+      }
       listed = true;
-      const asked = this.#now();
-      poller.listAgain(pull.repo);
-      await this.#relisted(pull.repo, poller.login, asked);
+      if (listing) {
+        await this.#listed(pull.repo, poller.login, (now) => now.covers(pull.number));
+      } else {
+        const asked = this.#now();
+        poller.listAgain(pull.repo);
+        // A read under way since before may have them as they were.
+        await this.#listed(pull.repo, poller.login, (now) => now.listedAt >= asked);
+      }
     }
   }
 
@@ -301,25 +316,28 @@ export class Placing {
   }
 
   /**
-   * Waits for `login`'s stacks in `repo` as read since `asked`, looking every quarter second, for
-   * {@link PlacingOptions.listWait} at most: a read under way since before may have them as they were.
+   * Waits for `login`'s stacks in `repo` to be ones that `will` do, looking every quarter second,
+   * for {@link PlacingOptions.listWait} at most.
    */
-  async #relisted(repo: RepoRef, login: string, asked: number): Promise<void> {
+  async #listed(repo: RepoRef, login: string, will: (forest: Forest) => boolean): Promise<void> {
     const every = 250;
     for (let waited = 0; waited < (this.#options.listWait ?? 15_000); waited += every) {
       if (this.#stopped) return;
-      const listedAt = this.#options.forest(repo, login)?.listedAt;
-      if (listedAt !== undefined && listedAt >= asked) return;
+      const forest = this.#options.forest(repo, login);
+      if (forest && will(forest)) return;
       await new Promise((resolve) => setTimeout(resolve, every));
     }
   }
 }
 
-/** A place Lo has no word of yet, as it's still being worked out. */
+/** Why Lo doesn't know where a pull request sits, where nothing says why. */
+const UNREAD = 'Couldn’t check what it’s stacked on.';
+
+/** A place Lo couldn't work out, for no reason it can name: it's worked out again later. */
 function unread(): Place {
   return {
-    where: { kind: 'unknown', why: { kind: 'unread' }, text: '', listAgain: false },
-    taking: { kind: 'refused', why: '', again: true },
+    where: { kind: 'unknown', why: { kind: 'unread' }, text: UNREAD, listAgain: false },
+    taking: { kind: 'refused', why: UNREAD, again: true },
     onto: asTheyAre,
   };
 }

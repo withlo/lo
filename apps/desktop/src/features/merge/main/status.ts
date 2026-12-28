@@ -28,12 +28,21 @@ import type {
   MergeState,
   Named,
   Off,
+  Offers,
   Placement,
   Reviewer,
   Unchecked,
   YourVerdict,
 } from '../contract.ts';
-import { aboveStackBottom, afterPushOf, autoActionOf, overrideActionOf } from './auto.ts';
+import {
+  aboveStackBottom,
+  afterPushOf,
+  aloneOrBottom,
+  autoActionOf,
+  overrideActionOf,
+} from './auto.ts';
+import type { Place } from './placing.ts';
+import { placementOf } from './together.ts';
 
 /** The longest text the contract takes from GitHub. */
 const TEXT_LIMIT = 1024;
@@ -150,7 +159,8 @@ export function namedOf(
 /**
  * What a merge past the rules names, as {@link namedOf} has it: each rule it skips. What Lo can't tell
  * counts as one: a head that may not hold the base branch's tip, as right after someone merged into the
- * base, is out of date. So does what a merge queue would have seen to, since it goes straight past it.
+ * base, is out of date, beside whatever else GitHub blocks it for, a block it doesn't explain among it.
+ * So does what a merge queue would have seen to, since it goes straight past it.
  */
 export function bypassedOf(
   snapshot: MergeSnapshot,
@@ -158,17 +168,23 @@ export function bypassedOf(
   pull: StatusInput['pull'],
 ): Named {
   const { queue } = snapshot;
-  const outOfDate = snapshot.outOfDate === 'unknown' ? 'yes' : snapshot.outOfDate;
-  const straight = { ...snapshot, outOfDate, queue: { ...queue, required: false } };
+  const named = namedOf({ ...snapshot, queue: { ...queue, required: false } }, facts, pull);
+  const outOfDate: Blocker = { kind: 'outOfDate' };
+  const unknown =
+    snapshot.outOfDate === 'unknown' && !named.blockers.some(({ kind }) => kind === outOfDate.kind);
   return {
-    ...namedOf(straight, facts, pull),
+    ...named,
+    blockers: unknown ? [outOfDate, ...named.blockers] : named.blockers,
     queue: { required: queue.required, method: queue.method ?? null },
   };
 }
 
 /** What a view's status is made from. */
 export interface StatusInput {
-  /** What GitHub said, as the account's poller read it. */
+  /**
+   * What GitHub said, as the account's poller read it, under the rules it would merge by: for a
+   * chain's bottom layer that moves onto the root first, the root's.
+   */
   readonly facts: MergeFacts;
   /** What GitHub doesn't say: the head on screen, the method remembered, the local copy's answer. */
   readonly local: Local;
@@ -180,8 +196,10 @@ export interface StatusInput {
   readonly stall?: Cause | undefined;
   /** Why Lo merges nothing now, whatever GitHub says, if it doesn't. */
   readonly off?: Off | null | undefined;
-  /** Where it sits, once Lo has worked that out. */
-  readonly place?: Placement | undefined;
+  /** Where it sits, and what its merge takes with it, once Lo has worked that out. */
+  readonly place?: Place | undefined;
+  /** What the merge panel offers. */
+  readonly offers?: Offers | undefined;
   /** The pull request, for its page when GitHub's answer didn't give one. */
   readonly pull: { readonly owner: string; readonly repo: string; readonly number: number };
 }
@@ -199,6 +217,20 @@ function yoursIn(snapshot: MergeSnapshot, login: string): YourVerdict | null {
   return event ? { event, on: commitOf(review.commit ?? '') || null } : null;
 }
 
+/** What the panel offers where the status says why it offers nothing. */
+export const NO_OFFERS: Offers = {
+  merge: { kind: 'status' },
+  autoMerge: { kind: 'status' },
+  override: { kind: 'status' },
+};
+
+/** Where it sits, as {@link placementOf} says it, or why the rules it would merge under aren't known. */
+function placedAs({ taking, onto }: Place): Placement {
+  return typeof onto === 'function'
+    ? placementOf(taking)
+    : { kind: 'refused', why: onto.why || 'GitHub returned an error.', again: false };
+}
+
 /** Where the pull request's merge stands, for the window to word. */
 export function stateOf({
   facts,
@@ -208,6 +240,7 @@ export function stateOf({
   stall,
   off,
   place,
+  offers = NO_OFFERS,
   pull,
 }: StatusInput): MergeState {
   const snapshot = mergeSnapshot(facts, local);
@@ -218,6 +251,13 @@ export function stateOf({
   const { queue } = snapshot;
   const auto = snapshot.autoMerge;
   const checks = snapshot.requiredChecks;
+  const turnOn = autoActionOf(snapshot);
+  const bypass = overrideActionOf(snapshot, aboveStackBottom(facts));
+  // Neither takes anything with it, so where it sits may say no.
+  const elsewhere = (override: boolean) => {
+    const why = place && aloneOrBottom(place.where, pull.number, override);
+    return why === undefined || why === '' ? undefined : ({ kind: 'where', why } as const);
+  };
   return {
     verdict: status.kind,
     position: status.kind === 'queued' ? (status.position ?? null) : null,
@@ -238,8 +278,8 @@ export function stateOf({
         : action.kind === 'enqueue'
           ? { kind: 'enqueue', method: action.method ?? null }
           : { kind: 'notPossible', reason: action.reason.kind },
-    auto: autoActionOf(snapshot),
-    override: overrideActionOf(snapshot, aboveStackBottom(facts)),
+    auto: (turnOn.kind === 'on' && elsewhere(false)) || turnOn,
+    override: (bypass.kind === 'override' && elsewhere(true)) || bypass,
     afterPush: afterPushOf(snapshot),
     picked: pickedMethod(snapshot) ?? null,
     methods: { ...snapshot.methods },
@@ -261,7 +301,8 @@ export function stateOf({
     stale: stall === undefined && stale !== undefined ? text(stale) : null,
     stall: stall ?? null,
     off: off ?? null,
-    place: place ?? null,
+    place: place ? placedAs(place) : null,
+    offers,
   };
 }
 

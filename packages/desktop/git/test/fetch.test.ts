@@ -176,6 +176,28 @@ test('fetches a pull requests head and base and pins them', async () => {
   expect(missingObjects(repo.folder, pr.head)).not.toEqual([]);
 });
 
+test('says whether the clone has all a fetch of a pull request would bring', async () => {
+  const server = repoServer();
+  const pr = pullRequest(server);
+  const cache = await cacheFor(server);
+  const repo = await cache.open('owner', 'repo');
+  const pull = { ...refs(1, 'trunk'), head: pr.head, base: pr.trunkTip };
+  expect(await repo.hasPull(pull)).toBe(false);
+
+  await repo.fetchPull(pull);
+
+  expect(await repo.hasPull(pull)).toBe(true);
+  // GitHub names the base the pull request was last pushed on, which the branch may have left.
+  expect(await repo.hasPull({ ...pull, base: pr.base })).toBe(true);
+  // A commit the clone has that was never the pull request's head isn't kept as it.
+  expect(await repo.hasPull({ ...pull, head: pr.base })).toBe(false);
+  // Nor has it another branch's tip, or another pull request's.
+  expect(await repo.hasPull({ ...pull, baseBranch: 'other' })).toBe(false);
+  expect(await repo.hasPull({ ...pull, number: 2 })).toBe(false);
+  // Without what GitHub has, only a fetch says.
+  expect(await repo.hasPull(refs(1, 'trunk'))).toBe(false);
+});
+
 test('fetches a pull request from a fork', async () => {
   const server = repoServer();
   const pr = pullRequest(server);

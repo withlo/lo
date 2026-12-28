@@ -48,9 +48,12 @@ test('a read past its limit is stopped with everything it started', async () => 
     git: found.git,
     limits: { ...DEFAULT_FETCH_LIMITS, read: limit },
   });
+  const fetching = await cache.open('owner', 'repo');
+  await fetching.fetchPull({ number: 1, head, baseBranch: 'trunk' });
+  expect(await fetching.download(await fetching.changedObjects(base, head))).toEqual([]);
+  // Its reader, running already, goes with it: one started from here on is slow.
+  fetching.close();
   const repo = await cache.open('owner', 'repo');
-  await repo.fetchPull({ number: 1, head, baseBranch: 'trunk' });
-  expect(await repo.download(await repo.changedObjects(base, head))).toEqual([]);
   writeFileSync(slow, '');
 
   const a = Buffer.from('a.txt');
