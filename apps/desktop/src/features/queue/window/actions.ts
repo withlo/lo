@@ -3,11 +3,12 @@
 // a pull request or the queue on GitHub. A row's right-click menu, its buttons, the status bar's
 // hints and the palette do the same for the row right-clicked or the one the keyboard is on.
 
-import { reveal } from '@lo/ui';
+import { bringBack, reveal } from '@lo/ui';
 import type { NoTarget, RowTarget, Target } from '@lo/ui/commands';
 
+import { mergesInto } from '../../merge/window/shared.ts';
 import type { QueueTab } from '../../tab/contract.ts';
-import { activeTab, pullOf } from '../../tab/window/shared.ts';
+import { activeTab, pullOf, withoutBidi } from '../../tab/window/shared.ts';
 import { main, tabs } from './main.ts';
 import { focusedRow, rowsOf, stepRow, type Row } from './rows.ts';
 import { focusedRows, queueOf } from './store.ts';
@@ -24,8 +25,9 @@ function failed(what: string): (error: unknown) => void {
 const CHECKING = 'Checking…';
 
 /**
- * The base branch of the pull request on screen, and its tab's view, for `gq`, or why there's no
- * queue to show: no pull request on screen, not read yet, or a tab that acts as nobody.
+ * The branch the pull request on screen merges into, and its tab's view, for `gq`, or why there's no
+ * queue to show: no pull request on screen, not read yet, a tab that acts as nobody, or a branch
+ * with none. Until Lo has read whether it has one, the queue's tab opens at once and says so.
  */
 function queueFromPull(): { id: string; branch: string } | string {
   const tab = activeTab();
@@ -36,16 +38,18 @@ function queueFromPull(): { id: string; branch: string } | string {
   const acting = view?.acting;
   if (acting === null || acting === undefined) return CHECKING;
   if (acting.kind !== 'account') return 'Sign in to open the merge queue';
-  return { id: tab.id, branch };
+  const into = mergesInto(tab.id);
+  if (into && !into.queue) return `\`${withoutBidi(into.branch)}\` has no merge queue`;
+  return { id: tab.id, branch: into?.branch ?? branch };
 }
 
-/** `gq`: whether the merge queue for the pull request on screen's base can be shown. */
+/** `gq`: whether the merge queue of the branch the pull request on screen merges into can be shown. */
 export function canShowQueue(): true | string {
   const found = queueFromPull();
   return typeof found === 'string' ? found : true;
 }
 
-/** `gq`: shows the merge queue for the pull request on screen's base, in its tab. */
+/** `gq`: shows the merge queue of the branch the pull request on screen merges into, in its tab. */
 export async function showQueueTab(): Promise<void> {
   const found = queueFromPull();
   if (typeof found === 'string') return;
@@ -80,10 +84,27 @@ export function setTable(tab: string, element: () => HTMLElement | null): () => 
   };
 }
 
-/** What a key in a merge queue's tab acts on: the row the keyboard is on, if there's one. */
+/** The row of merge queue tab `tab` the keyboard is on, if there's one, as a command takes it. */
 export function rowTarget(tab: string): Target {
   const row = focusedRow(rowsIn(tab), focusedRows.get(tab));
   return row === undefined ? { kind: 'none' } : { kind: 'row', row: row.key };
+}
+
+/** Row `key` of merge queue tab `tab`, as its table draws it. */
+function rowElement(tab: string, key: string): HTMLElement | undefined {
+  const element = table?.tab === tab ? table.element() : null;
+  return element?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`) ?? undefined;
+}
+
+/**
+ * What a key in merge queue tab `tab` acts on: the row the keyboard is on, saying what brings that
+ * back where it's scrolled out of sight.
+ */
+export function keyTarget(tab: string): Target {
+  const target = rowTarget(tab);
+  const row = target.kind === 'row' ? rowElement(tab, target.row) : undefined;
+  const line = row && bringBack(row);
+  return target.kind === 'row' && line ? { ...target, away: { line } } : target;
 }
 
 /** Puts the keyboard on row `key` of merge queue tab `tab`, where it is on screen: a click on it. */
@@ -96,11 +117,8 @@ export function pickRow(tab: string, key: string): void {
 /** Puts the keyboard on row `key` of merge queue tab `tab`, and brings it on screen. */
 export function focusRow(tab: string, key: string): void {
   pickRow(tab, key);
-  requestAnimationFrame(() => {
-    const element = table?.tab === tab ? table.element() : null;
-    const row = element?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`);
-    if (row) reveal(row);
-  });
+  const row = rowElement(tab, key);
+  if (row) reveal(row);
 }
 
 /** `j` and `k`: the next or previous row, staying put at the ends. */

@@ -1092,7 +1092,7 @@ test.describe('writing in a code block’s popover', () => {
   );
 
   onStacks(
-    '`c` on a code block’s line opens its box in the popover; closed with words, its mark stays beside the line, and opens it again',
+    '`c` on a code block’s line opens its box in the popover, as a click on the `+` beside one does; closed with words, its mark stays beside the line, and opens it again',
     async ({ page }) => {
       test.setTimeout(60_000);
       await open(page, STACK.b);
@@ -1114,6 +1114,14 @@ test.describe('writing in a code block’s popover', () => {
       await mark.click();
       const again = await popoverBox(page);
       await expect(again.locator('.cm-content')).toHaveText('A note');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await expect(again).toHaveCount(0);
+      // The block shows lines 3 to 6: by the pointer, on its last.
+      await block.locator('.cm-line:visible').nth(3).hover();
+      await block.getByRole('button', { name: 'Comment', exact: true }).click();
+      const last = await popoverBox(page);
+      await expect(last.getByRole('button', { name: /^Lines? / })).toHaveText('Line 6');
     },
   );
 

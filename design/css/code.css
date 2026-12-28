@@ -77,6 +77,9 @@
 .lo-match { background: var(--lo-code-match); border-radius: 2px; }
 .lo-app .cm-editor .cm-searchMatch-selected,
 .lo-match.is-current { background: var(--lo-code-match-current); box-shadow: 0 0 0 1px var(--lo-code-match-ring); }
+/* The same in text the page draws, which a search never touches: a highlight has no ring. */
+::highlight(lo-match) { background-color: var(--lo-code-match); }
+::highlight(lo-match-current) { background-color: var(--lo-code-match-current); }
 
 /* Panels docked in an editor (Vim's command line, search) */
 .lo-app .cm-editor .cm-panels { background: var(--lo-bg-chrome); color: var(--lo-fg); }

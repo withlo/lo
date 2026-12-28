@@ -35,6 +35,7 @@ const sent: BarItem[][] = [];
 
 installBridge({
   'keys.readKeymap': () => ({ text: '', canOpen: true }),
+  'keys.readUses': () => ({}),
   'keys.menu': (input) => {
     sent.push(barMenu.parse(input).items);
   },

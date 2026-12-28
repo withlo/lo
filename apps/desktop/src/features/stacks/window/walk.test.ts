@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 import { notice } from '../../../window/commands/notices.tsx';
 import { installBridge } from '../../../window/test/bridge.ts';
+import { scrollPast } from '../../../window/test/scrolled.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { Row, StackView } from '../contract.ts';
@@ -216,6 +217,23 @@ describe('- in the file tree', () => {
     expect(tree.goToTree).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(drawn);
     expect(focused.get(tab.id)).toBe(84);
+  });
+});
+
+describe('a key on a layer whose row is scrolled out of sight', () => {
+  it('is told what brings it back', () => {
+    const tab = showing(82, STACK);
+    const drawn = document.body.appendChild(document.createElement('div'));
+    onTestFinished(() => drawn.remove());
+    drawn.dataset['loScope'] = 'stack';
+    const layer = drawn.appendChild(document.createElement('div'));
+    layer.dataset['key'] = '82';
+    scrollPast(drawn, layer);
+    const target = stackTarget(tab);
+    expect(target).toMatchObject({ kind: 'layer', layer: 82 });
+    if (target.kind === 'layer') target.away?.line?.();
+    expect(drawn.scrollTop).toBe(100);
+    expect(stackTarget(tab)).toEqual({ kind: 'layer', layer: 82 });
   });
 });
 

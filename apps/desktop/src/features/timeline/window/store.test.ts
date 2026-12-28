@@ -7,7 +7,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type * as Comments from '../../comments/window/shared.ts';
 import type { TimelineView } from '../contract.ts';
-import { showTimeline, shownTimelines, takeTimeline } from './store.ts';
+import { places, showTimeline, shownTimelines, takeTimeline } from './store.ts';
 
 /** The posts asked to be made ready, and what says they are. */
 const posts = vi.hoisted(() => ({ asked: [] as string[][], ready: (): void => undefined }));
@@ -28,17 +28,34 @@ vi.mock(
 
 let id = 't0';
 
-/** The timeline as main read it, whose description says `body`. */
-function read(body: string): TimelineView {
-  const at = '2026-11-06T12:00:00Z';
+const at = '2026-11-06T12:00:00Z';
+
+/** The timeline as main read it, whose description says `body`, with comments that say `said`. */
+function read(body: string, said: readonly string[] = []): TimelineView {
   return {
     id,
     status: 'ready',
     timeline: {
       description: { author: { login: 'mona', type: 'User' }, body, createdAt: at },
-      items: [],
+      items: said.map((words) => ({
+        cursor: `c${words}`,
+        item: {
+          kind: 'comment',
+          comment: {
+            id: words,
+            author: { login: 'mona', type: 'User' },
+            body: words,
+            createdAt: at,
+            lastEditedAt: undefined,
+            url: `https://github.com/rozed-dev/e2e/pull/94#${words}`,
+            hidden: undefined,
+            viewerCanUpdate: false,
+            viewerCanDelete: false,
+          },
+        },
+      })),
       leftOut: 0,
-      count: 0,
+      count: said.length,
       shownUpdatedAt: at,
       readInFullAt: at,
     },
@@ -71,4 +88,12 @@ test('a timeline’s first rows come once its posts are ready to draw, as main l
   takeTimeline(next);
   expect(shownTimelines.get(id)).toBe(next);
   expect(posts.asked).toEqual([['Plain words.']]);
+});
+
+test('the posts made ready are those the timeline opens on, on both sides of where the reader was', () => {
+  const said = Array.from({ length: 30 }, (_, index) => `${index}`);
+  const view = read('Plain words.', said);
+  places.set(id, { key: '20', offset: 300 });
+  takeTimeline(view);
+  expect(posts.asked).toEqual([said.slice(12, 28)]);
 });

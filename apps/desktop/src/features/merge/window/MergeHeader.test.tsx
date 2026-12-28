@@ -107,6 +107,9 @@ const queues = new Map<string, InQueue>();
 /** Each time the merge queue was shown, as `gq` shows it. */
 let queueShown = 0;
 
+/** Each time the pull request on screen was asked out of its merge queue, as `dd` asks. */
+let queueLeft = 0;
+
 /** What main waits on before it answers that it couldn't turn off auto-merge. */
 let autoOff: Promise<void> = Promise.resolve();
 
@@ -150,14 +153,14 @@ const bridge = installBridge({
   },
 });
 
-/** `gq`, which the merge queue's feature has, standing in. */
+/** `gq` and `dd`, which the merge queue's feature has, standing in. */
 const idle = { run: () => undefined };
 const queueCommands = handlers(queueKeys, {
   show: { run: () => void queueShown++ },
   down: idle,
   up: idle,
   open: idle,
-  remove: idle,
+  remove: { run: () => void queueLeft++ },
   jump: idle,
   autoMerge: idle,
   nextBranch: idle,
@@ -839,6 +842,11 @@ it('says a queued pull request’s place and when it should merge, with the queu
   await until(() => panel() !== null);
   expect(panel()?.textContent).toContain('In the merge queue for e4/queued · 3rd');
   expect(panel()?.textContent).toContain('Squash, set by the merge queue');
+  // It leaves the queue from here too, by the queue's own key.
+  const leave = buttonSaying('Remove from merge queue…', panel() ?? undefined);
+  expect(leave?.textContent).toContain('dd');
+  act(() => leave?.click());
+  expect(queueLeft).toBe(1);
   const see = buttonSaying('Merge queue', panel() ?? undefined);
   expect(see?.textContent).toContain('gq');
   act(() => see?.click());

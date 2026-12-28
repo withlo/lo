@@ -51,12 +51,24 @@ describe('a line a push may have moved', () => {
     expect(now(8, rewritten)).toBe(9);
     expect(now(8, ['x', 'y'])).toBe(2);
     expect(now(8, [])).toBeUndefined();
+    // Cut short: the blank lines it ended with say nothing of a file that ends before them.
+    const blank = nearby(['a', '', ''], 3)!;
+    expect(lineNow(blank, ['a'])).toBe(1);
   });
 
   it('has nothing around it that the file lacks', () => {
     expect(nearby(WAS, 10)).toBeUndefined();
     expect(nearby(undefined, 1)).toBeUndefined();
-    expect(nearby(WAS, 1)).toEqual({ line: 1, lines: WAS.slice(0, 4), at: 0 });
+    expect(nearby(WAS, 1)).toMatchObject({ line: 1, at: 0 });
+    expect(nearby(WAS, 1)?.lines).toHaveLength(4);
+  });
+
+  it('is known by none of its text', () => {
+    const { lines } = nearby(['const token = "abc";', '', '}'], 2)!;
+    expect(lines.every(Number.isInteger)).toBe(true);
+    // The same line is the same everywhere, and another isn't.
+    expect(nearby(['', 'const token = "abc";'], 1)?.lines).toEqual([lines[1], lines[0]]);
+    expect(new Set(lines).size).toBe(3);
   });
 });
 

@@ -10,6 +10,7 @@ import {
   HintButton,
   HintRow,
   Problem,
+  bringBack,
   reveal,
   Skeletons,
   Swap,
@@ -32,7 +33,6 @@ import {
 
 import { registry, useKeys } from '../../../window/commands/registry.ts';
 import { useSignedIn } from '../../accounts/window/shared.ts';
-import { threadsChanged } from '../../diff/window/shared.ts';
 import { catchUpRevisions, useRevisions } from '../../revisions/window/shared.ts';
 import { usePull, useRun, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import { useFileOrder } from '../../tree/window/shared.ts';
@@ -223,6 +223,23 @@ function Foot({
   );
 }
 
+/** The row of thread `id`, as `list` draws it. */
+function rowElement(list: HTMLElement, id: string): HTMLElement | undefined {
+  const rows = list.querySelectorAll<HTMLElement>('[role="option"]');
+  return [...rows].find((each) => each.dataset['key'] === id);
+}
+
+/**
+ * What a key in `list`, view `view`'s, acts on: the thread the keyboard is on, saying what brings its
+ * row back where that's scrolled out of sight.
+ */
+function keyTarget(view: string, list: HTMLElement): Target {
+  const target = panelTarget(view);
+  const row = target.kind === 'thread' ? rowElement(list, target.thread) : undefined;
+  const thread = row && bringBack(row);
+  return target.kind === 'thread' && thread ? { ...target, away: { thread } } : target;
+}
+
 /** The threads panel of view `tab`, the view on screen. */
 export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
   useKeys();
@@ -241,7 +258,7 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
 
   useEffect(() => {
     // A view shown before main said anything of its threads asks main once.
-    if (held.get(view).threads === undefined) catchUp(view, () => threadsChanged(view));
+    if (held.get(view).threads === undefined) catchUp(view);
     catchUpRevisions(view);
   }, [view]);
 
@@ -271,7 +288,7 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
       list.current = element;
       stop.current?.();
       stop.current = element
-        ? setScopeSource(element, { target: () => panelTarget(view) })
+        ? setScopeSource(element, { target: () => keyTarget(view, element) })
         : undefined;
     },
     [view],
@@ -299,8 +316,7 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
     const last = scrolled.current;
     scrolled.current = { view, moved };
     if (last.view !== view || last.moved === moved) return;
-    const rows = list.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? [];
-    const row = [...rows].find((each) => each.dataset['key'] === on);
+    const row = list.current && on !== undefined ? rowElement(list.current, on) : undefined;
     // Its own pane scrolls, and nothing else.
     if (row) reveal(row);
   }, [view, moved, on]);

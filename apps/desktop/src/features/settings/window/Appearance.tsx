@@ -8,9 +8,9 @@ import { settingRow, watchSetting } from './shared.ts';
 
 /** What `motion.reduce` sets the window's switch to. */
 const MOTION: Record<typeof motion.fallback, Motion> = {
-  system: 'system',
   on: 'reduce',
   off: 'full',
+  system: 'system',
 };
 
 /**

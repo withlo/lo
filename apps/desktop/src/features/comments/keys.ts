@@ -136,6 +136,7 @@ export default defineCommands(
      */
     commentOnBlock: {
       label: 'Comment on lines',
+      control: 'the + beside a line of a block’s code, or a drag from it',
       group: 'Comments',
       keys: ['c'],
       targets: ['block', 'line'],

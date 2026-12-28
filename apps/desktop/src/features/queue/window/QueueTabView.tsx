@@ -59,6 +59,7 @@ import {
   type Working,
 } from './acting.ts';
 import {
+  keyTarget,
   pickRow,
   openOnGithub,
   openPage,
@@ -553,7 +554,7 @@ export function QueueTabView({ tab }: { tab: QueueTab }) {
   }, [drawn]);
   useEffect(() => {
     const own = root.current;
-    return own ? setScopeSource(own, { target: () => rowTarget(tab.id) }) : undefined;
+    return own ? setScopeSource(own, { target: () => keyTarget(tab.id) }) : undefined;
   }, [tab.id]);
 
   // A right-click on a row, or its `⋯`: the row's menu, the keyboard moving to it.

@@ -186,7 +186,7 @@ function compose(at: Place | Span): Composer {
     submit() {
       // The comment joins the line's thread, or starts one, and goes nowhere else. Focus is back on
       // the line as it's sent, as in Lo.
-      box.freeze();
+      box.freeze(true);
       threads.add(place, { author: 'you', body: box.text.trim() });
       drafts.delete(key);
       threads.show(opened());

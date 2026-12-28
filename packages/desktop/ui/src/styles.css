@@ -752,6 +752,17 @@
   }
 }
 
+/* The find bar (`FindBar`): at the top right of its view, over all the view pins there, and never
+   wider than it. `FIND_ROOM` in `find.ts` is the height it takes from the view's top, with the room
+   around it. */
+@utility find-bar {
+  position: absolute;
+  inset-block-start: var(--lo-sp-8);
+  inset-inline-end: var(--lo-sp-16);
+  z-index: calc(var(--lo-z-sticky) + 1);
+  max-width: calc(100% - 2 * var(--lo-sp-16));
+}
+
 /* A thread's popover over the code (`ThreadPopover`): as wide as the code view places it, and as
    tall as its threads, up to the most the view lets it be (`--lo-pop-max`), past which they scroll
    inside it. */
@@ -1472,13 +1483,13 @@
 }
 
 /* The timeline's row the keyboard is on: the same ball before its marker. What's read is never held
-   in place by it (`tl-row`). */
+   in place by it (`tl-row`). It's by the marker's middle, or a line's under a review (`tl-under`). */
 @utility tl-current {
   &::after {
     content: '';
     position: absolute;
     inset-inline-start: calc(var(--lo-sp-2) * -1.5);
-    top: calc(var(--lo-sp-8) + var(--lo-sp-16) - var(--lo-sp-6) / 2);
+    top: calc(var(--tl-middle, var(--lo-sp-8) + var(--lo-sp-16)) - var(--lo-sp-6) / 2);
     width: var(--lo-sp-6);
     height: var(--lo-sp-6);
     border-radius: 50%;
@@ -1487,9 +1498,12 @@
   }
   @container (width < 480px) {
     &::after {
-      top: calc(var(--lo-sp-8) + var(--lo-sp-20) / 2 - var(--lo-sp-6) / 2);
+      top: calc(var(--tl-middle, var(--lo-sp-8) + var(--lo-sp-20) / 2) - var(--lo-sp-6) / 2);
     }
   }
+}
+@utility tl-under {
+  --tl-middle: var(--lo-sp-16);
 }
 
 /* What gives way first when a row runs out of room: a rename's old name, before the new one. */
@@ -1534,7 +1548,8 @@
 
 /* A timeline row, inset so the ring of the row the keyboard is on clears its marker and its time,
    and its stretch of the rail that runs down the markers' centers. The first row's starts at its
-   marker's center and the last row's ends there, so the line never runs past either end. Under
+   marker's center and the last row's ends there, so the line never runs past either end, nor past
+   the last event where only lines of its card follow it (`data-rail`). Under
    480px of the timeline's own width (`@container`) the markers are smaller (`tl-marker`), and the
    rail runs down their centers still. */
 @utility tl-row {
@@ -1555,10 +1570,14 @@
   & > :first-child {
     overflow-anchor: none;
   }
+  &[data-rail='none']::before {
+    display: none;
+  }
   &:first-child::before {
     top: calc(var(--lo-sp-8) + var(--lo-sp-16));
   }
-  &:last-child::before {
+  &:last-child::before,
+  &[data-rail='ends']::before {
     bottom: calc(100% - var(--lo-sp-8) - var(--lo-sp-16));
   }
   @container (width < 480px) {
@@ -1568,7 +1587,8 @@
     &:first-child::before {
       top: calc(var(--lo-sp-8) + var(--lo-sp-20) / 2);
     }
-    &:last-child::before {
+    &:last-child::before,
+    &[data-rail='ends']::before {
       bottom: calc(100% - var(--lo-sp-8) - var(--lo-sp-20) / 2);
     }
   }

@@ -1,7 +1,8 @@
-// Searching a diff whose files are still on their way, with Vim's keys (`keys.ts`) or the plain ones
-// (`plain.ts`). A search looks through the lines that are in. One that finds nothing there can't
-// say there's no match: it says how many files are still to come, and goes to the first match as its
-// file comes, or says there's none once every file is in. Whatever the reader does first drops it.
+// Searching a diff whose files are still on their way with Vim's keys (`keys.ts`). A search looks
+// through the lines that are in. One that finds nothing there can't say there's no match: it says how
+// many files are still to come, and goes to the first match as its file comes, or says there's none
+// once every file is in. Whatever the reader does first drops it. The find bar's search does the same
+// (`../find.ts`).
 
 import type { EditorView } from '@codemirror/view';
 

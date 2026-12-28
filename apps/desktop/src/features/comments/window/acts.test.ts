@@ -124,6 +124,8 @@ vi.mock('./boxes.ts', () => ({
     if (said.blockDraws) said.opened.push({ place, diff: false, home: home.kind, draft });
     return said.blockDraws;
   },
+  takeBack: () => false,
+  waitsForFile: () => false,
 }));
 vi.mock('../../diff/window/shared.ts', () => ({
   writingDiff: () =>

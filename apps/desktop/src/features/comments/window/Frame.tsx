@@ -1,8 +1,7 @@
 // A comment box's frame, the same wherever a comment is written, drawn in the parts the code view
 // makes around its editor: the head, which says what the comment is on, with Write and Preview and
 // the control that closes the box; the notes, of a refusal with what to do about it, or how sending
-// stands; the preview, the text as GitHub would render it; an edit as a card, in the box's place
-// from the moment it's saved until GitHub answers; the files attached to it
+// stands; the preview, the text as GitHub would render it; the files attached to it
 // (`./Attached.tsx`); and the foot, with "Attach files…", "Discard draft" and the buttons that
 // send, each dimmed with its reason as its tooltip while it can't. Each part is a React root of its
 // own, drawn from the box's state, and drawn at once as the box is made, so it's as tall as it'll
@@ -13,15 +12,13 @@ import {
   CommentBoxFootBar,
   CommentBoxHeadBar,
   CommentBoxNotes,
-  SentPost,
-  useReadyPicture,
   type CommentBoxAction,
   type CommentBoxFoot,
   type CommentBoxHead,
   type CommentBoxNote,
 } from '@lo/ui';
 import type { BoxFrame, Composer, Mode } from '@lo/ui/code';
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
@@ -44,8 +41,7 @@ import {
 import { boxKeys } from './boxkeys.ts';
 import { Preview as Rendering } from './Preview.tsx';
 import { Dropzone, UploadRows, useUploads } from './Attached.tsx';
-import { holdText, takeAddresses, UPLOADING } from './uploads.ts';
-import { wroteText } from './store.ts';
+import { takeAddresses } from './uploads.ts';
 import { held } from './threads.ts';
 import {
   BLANK,
@@ -54,7 +50,6 @@ import {
   notesOf,
   NOTHING_TO_DISCARD,
   offerLabels,
-  sentLabel,
   SIGN_IN,
   whereText,
   type BoxNote,
@@ -184,7 +179,7 @@ function drawnNote(box: Box, note: BoxNote): CommentBoxNote {
  * someone else, with more than one account signed in. A box is from the account it's written as
  * (`as`), as it leaves with its view switched to another too.
  */
-export function useFrom(view: string, as?: string): CommentBoxHead['account'] {
+function useFrom(view: string, as?: string): CommentBoxHead['account'] {
   const pull = usePull(view);
   const accounts = useAccounts();
   const login = as ?? (pull?.acting?.kind === 'account' ? pull.acting.login : undefined);
@@ -241,7 +236,7 @@ function Foot({ box }: { box: Box }): ReactNode {
   const state = useBox(box);
   const uploads = useUploads(box, boxKeys('attach'), state.text);
   const pending = usePending(box.view);
-  const why = useWhyNot(box) ?? holdText(uploads.hold, UPLOADING);
+  const why = useWhyNot(box);
   const foot = { ...footOf(box, state, why, pending), attach: uploads.attach };
   return <CommentBoxFootBar id={box.id} foot={foot} focused={state.focused} />;
 }
@@ -252,52 +247,6 @@ function Preview({ box }: { box: Box }): ReactNode {
   const pull = pullIn(box.view);
   if (!previewing || !pull) return null;
   return <Rendering view={box.view} text={text} pull={pull} replaced={replacedOf(box)} />;
-}
-
-/**
- * An edit as its comment's card will draw it, from the moment it's saved until GitHub answers: the
- * text rendered, under who wrote it, with "Saving…" where its time will be. The box shows only this
- * meanwhile (`Composer.hold`), and is the open box again, with its text, if it isn't saved. In the
- * timeline it's its text alone, in the comment's card, whose head says it's being saved. A comment
- * is drawn as itself once it's sent, in its thread or as the timeline's last row, and never here.
- */
-function Sent({ box }: { box: Box }): ReactNode {
-  const state = useBox(box);
-  const opener = usePull(box.view)?.header?.author ?? undefined;
-  const pull = pullIn(box.view);
-  // Its card, once GitHub's is drawn, shows this text until GitHub's rendering of it is in, as the
-  // box did, rather than wait for that rendering: the text never leaves the screen.
-  const sent = sendingNow(state) ? state.text : undefined;
-  useEffect(() => {
-    if (sent !== undefined) wroteText(box.view, sent);
-  }, [box.view, sent]);
-  const { login } = box;
-  const image = login === undefined ? undefined : loginImage(login, 'sm');
-  // Drawn from its first frame once it's sent, as it's who is writing. The timeline draws its own.
-  useReadyPicture(box.drawnIn === 'timeline' ? undefined : image);
-  if (sent === undefined || state.place.kind !== 'edit') return null;
-  const body = pull ? (
-    <Rendering
-      view={box.view}
-      text={state.text}
-      pull={pull}
-      replaced={replacedOf(box)}
-      flush
-      sent
-    />
-  ) : (
-    <p className="whitespace-pre-wrap">{state.text}</p>
-  );
-  if (box.drawnIn === 'timeline') return <SentPost bare body={body} />;
-  return (
-    <SentPost
-      author={login}
-      byAuthor={login !== undefined && login.toLowerCase() === opener?.toLowerCase()}
-      image={image}
-      label={sentLabel(state.sending, true)}
-      body={body}
-    />
-  );
 }
 
 /**
@@ -325,7 +274,6 @@ export function frameOf(box: Box): BoxFrame {
         </OnMenu>,
       ],
       [parts.preview, <Preview key="preview" box={box} />],
-      [parts.sent, <Sent key="sent" box={box} />],
       [parts.dropzone, <Dropzone key="dropzone" box={box} />],
       [parts.uploads, <UploadRows key="uploads" box={box} />],
       [

@@ -2,7 +2,7 @@
 // 9 of `testing/fixtures/merge.sh`'s pull requests in rozed-dev/e2e, as recorded from the app with
 // writes while two of them were in `e4/queued`'s queue (`app_queue_act`), served with GitHub's
 // answer to the overview ref read again added, as Lo reads it again when its window comes to the
-// front (`app_queue_act_polled`). `J` on the second moves it to the front and `x` on the first
+// front (`app_queue_act_polled`). `J` on the second moves it to the front and `dd` on the first
 // removes it, each once its dialog says what it does and `⌘⏎` confirms it; the first, at the front,
 // has nowhere to move.
 
@@ -127,7 +127,7 @@ async function focus(page: Page, key: string): Promise<void> {
 // gets an answer that still holds the queue as it was, as GitHub's first two after it do.
 test.use({ readEvery: 5_000 });
 
-test('`J` moves a pull request to the front of the queue, and `x` takes one out, each once confirmed', async ({
+test('`J` moves a pull request to the front of the queue, and `dd` takes one out, each once confirmed', async ({
   page,
 }) => {
   test.setTimeout(60_000);
@@ -165,7 +165,8 @@ test('`J` moves a pull request to the front of the queue, and `x` takes one out,
   await expect.poll(() => rowKeys(page), { timeout: 30_000 }).toEqual([second, first]);
 
   await focus(page, first);
-  await page.keyboard.press('x');
+  await page.keyboard.press('d');
+  await page.keyboard.press('d');
   await expect(dialog(page)).toContainText(`Remove #${pulls.queuedSlow1.number} from merge queue?`);
   const remove = dialog(page).getByRole('button', { name: /Remove from merge queue/ });
   await expect(remove).not.toHaveAttribute('aria-disabled', 'true');

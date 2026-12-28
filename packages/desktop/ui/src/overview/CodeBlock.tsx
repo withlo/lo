@@ -10,6 +10,7 @@ import { useRef, type ReactNode, type Ref } from 'react';
 import type { CodeRange } from '@lo/artifact';
 import type { Code } from '@lo/markdown';
 
+import { unsearched } from '../find.ts';
 import { useGiveUp } from '../giveUp.ts';
 import { Icon } from '../Icon.tsx';
 import { lineRange } from './placeholders.tsx';
@@ -161,7 +162,7 @@ export function CodeBody({
  */
 export function CodeSkeleton({ rows }: { rows: number }) {
   return (
-    <div className="lo-excerpt lo-codeblock__skeleton" aria-busy="true">
+    <div className="lo-excerpt lo-codeblock__skeleton" aria-busy="true" {...unsearched('code')}>
       <div className="cm-editor">
         <div className="cm-scroller">
           <div className="cm-content" aria-hidden="true">

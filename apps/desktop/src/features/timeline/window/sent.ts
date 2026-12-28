@@ -4,6 +4,8 @@
 // an edit of one of their comments shows its new text in that comment's card until the timeline
 // has it, or newer. Plain functions, tested alone.
 
+import type { CommentGoing } from '@lo/ui';
+
 import type { OnPull, SentBefore } from '../../comments/window/shared.ts';
 import type { Timeline } from '../contract.ts';
 import { holding, madeSince, pullComment, shows } from './holding.ts';
@@ -29,15 +31,14 @@ export function sentKey(sent: OnPull): string {
 /**
  * Whether `timeline` shows `login`'s comment `sent`: GitHub's copy, as GitHub's answer named it;
  * before that, one more of theirs with its text than the timeline on screen held as it was sent;
- * or, with nothing from then, once its answer was lost, one of theirs with its text made since it
- * was sent, by GitHub's clock, as main says.
+ * or, with nothing from then, one of theirs with its text made since it was sent, by GitHub's clock,
+ * once main says when that was.
  */
 function showsComment(timeline: Timeline, sent: OnPull, login: string): boolean {
   const { copy, before, sentAt } = sent;
   if (copy !== undefined) return pullComment(timeline, copy) !== undefined;
   if (before === undefined) {
-    // Its answer still to come names its copy.
-    if (sent.state === 'sending' || sentAt === undefined) return false;
+    if (sentAt === undefined) return false;
     return madeSince(timeline, sent.text, login, sentAt, CLOCK_SLACK);
   }
   return shows(timeline, {
@@ -50,17 +51,18 @@ function showsComment(timeline: Timeline, sent: OnPull, login: string): boolean 
 }
 
 /**
- * Whether `timeline` shows the edit `sent`, which GitHub took: its comment has its text, or was
- * edited when GitHub answered it or after, as elsewhere since, by GitHub's clock (or, its answer
- * lost, since it was sent), or is gone.
+ * Whether `timeline` shows the edit `sent`, which GitHub took: its comment has its text, or is gone,
+ * or has a text it didn't have before from when GitHub answered the edit or after, as edited
+ * elsewhere since, by GitHub's clock (or, its answer lost, from after it was sent).
  */
 function showsEdit(timeline: Timeline, sent: OnPull): boolean {
-  const { comment } = sent;
+  const { comment, over } = sent;
   if (comment === undefined) return true;
   const shown = pullComment(timeline, comment);
   if (shown === undefined) return true;
   const edited = { kind: 'edited', comment, text: sent.text } as const;
   if (shows(timeline, { write: edited, until: Number.POSITIVE_INFINITY, had: 0 })) return true;
+  if (over.some((text) => plain(text) === plain(shown.body))) return false;
   const since = sent.editedAt ?? sent.sentAt;
   if (since === undefined || shown.lastEditedAt === undefined) return false;
   return Date.parse(shown.lastEditedAt) >= since - CLOCK_SLACK;
@@ -70,10 +72,10 @@ function showsEdit(timeline: Timeline, sent: OnPull): boolean {
 export interface SentRows {
   /** The rows of the comments on their way, or taken, that the timeline doesn't show yet. */
   readonly rows: readonly Row[];
-  /** The new text, and what its card says meanwhile, of each comment whose edit it doesn't show. */
+  /** The new text, and how it stands, of each comment whose edit it doesn't show. */
   readonly edits: ReadonlyMap<
     string,
-    { readonly text: string; readonly saving: string | undefined }
+    { readonly text: string; readonly going: CommentGoing | undefined }
   >;
   /** What the timeline shows now, or never will, by the writes' keys. */
   readonly shown: ReadonlySet<string>;
@@ -97,13 +99,18 @@ export function sentRows(
   byAuthor: boolean,
 ): SentRows {
   const extra: Row[] = [];
-  const edits = new Map<string, { text: string; saving: string | undefined }>();
+  const edits = new Map<string, { text: string; going: CommentGoing | undefined }>();
   const shown = new Set<string>();
   const landed = new Map<string, string>();
-  for (const each of sent) {
+  for (const [at, each] of sent.entries()) {
     if (each.comment !== undefined) {
-      if (timeline && each.state === 'sent' && showsEdit(timeline, each)) shown.add(each.key);
-      else edits.set(each.comment, { text: each.text, saving: sentLabel(each) });
+      // A later edit of it that GitHub took took its place.
+      const past = sent.some(
+        ({ comment, state }, i) => i > at && comment === each.comment && state === 'sent',
+      );
+      const taken = timeline && each.state === 'sent' && showsEdit(timeline, each);
+      if (past || taken) shown.add(each.key);
+      else edits.set(each.comment, { text: each.text, going: goingOf(each) });
       continue;
     }
     // Who sent it is the tab's account: with none, nothing could have been sent.
@@ -123,16 +130,22 @@ export function sentRows(
       author,
       body: each.text,
       byAuthor,
-      sending: sentLabel(each),
+      going: goingOf(each),
       at: each.at === undefined ? undefined : new Date(each.at).toISOString(),
     });
   }
   return { rows: extra, edits, shown, landed };
 }
 
-/** What a write's card says in its time's place: while it's on its way, what's being done. */
-function sentLabel(sent: OnPull): string | undefined {
-  return sent.state === 'sent' ? undefined : sent.label;
+/** How `sent` stands on its way, in its card's time's place: nothing once GitHub took it. */
+function goingOf({ state, wentAt, comment }: OnPull): CommentGoing | undefined {
+  if (state === 'sent') return undefined;
+  return {
+    since: wentAt,
+    uploading: state === 'uploading',
+    checking: state === 'checking',
+    edit: comment !== undefined,
+  };
 }
 
 /** A comment's text to compare, as GitHub gives it back: Unix line ends, trimmed. */

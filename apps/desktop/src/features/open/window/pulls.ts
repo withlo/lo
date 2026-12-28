@@ -28,6 +28,11 @@ export function rowLink({ owner, repo, number }: PullLink): string {
   return `https://github.com/${owner}/${repo}/pull/${number}`;
 }
 
+/** The link to the issue that has the number of the pull request named. */
+export function issueLink({ owner, repo, number }: PullLink): string {
+  return `https://github.com/${owner}/${repo}/issues/${number}`;
+}
+
 /**
  * The names that repositories of more than one owner have among `pulls`, lowercase: one of those says
  * nothing of whose it is.

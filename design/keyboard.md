@@ -14,8 +14,9 @@ every code view and comment box follows at once.
   it, Shift with either to select, `⌘C` to copy, and `/` or `⌘F` to search. A comment box is typed
   in from the moment it has focus, and one `Esc` closes it and keeps the draft. No mode shows
   anywhere.
-- **On,** code views and comment boxes run CodeMirror's Vim package: modes, counts, operators and
-  visual mode. A box opens in insert mode; `Esc` leaves it, and `Esc` again closes the box.
+- **On,** code views and comment boxes run CodeMirror's Vim package: modes, counts, operators, its
+  own `/` search and visual mode. A box opens in insert mode; `Esc` leaves it, and `Esc` again
+  closes the box.
 - **Lo's own keys are the same either way:** `j` `k`, `g d`, `] c`, `c`, `e` and the rest. A key
   that acts on the lines `v` selected acts on the lines a selection covers with Vim keys off.
 - **A new command must run with Vim keys off.** A test runs every command's keys that way and fails
@@ -46,10 +47,13 @@ every code view and comment box follows at once.
   `>` and `=` size what has focus.
 - **Single letters act on what has focus.** In the file tree, `t`, `f`, `l` and `h` mean tree
   things; in the diff, the table's meanings hold.
+- **One act has one key, wherever it is.** `gx` opens what has focus on GitHub, and the pull request
+  itself where nothing smaller has focus; `i` edits; `dd` deletes, or removes what loses its place,
+  and asks first; `⌘⏎` only sends; and `⌥⏎` is the other way, in a comment box as in a palette.
 - **A right-click menu lists what its target can do, with the keys,** and greys what can't run
-  there, with the reason. `Menu` or `⇧F10` opens the menu of what has focus; `j`/`k` or the arrows
-  move, `⏎` runs, and `Esc` closes it and gives focus back where it was. A menu runs the same
-  command a key does, on what was clicked.
+  there, with the reason. `Menu` or `⇧F10` opens the menu of what has focus, a link's own on a link;
+  `j`/`k` or the arrows move, `⏎` runs, and `Esc` closes it and gives focus back where it was. A
+  menu runs the same command a key does, on what was clicked.
 - **A key that edits text never runs a command in a field that can be edited.** The keys are those
   that delete a word or to the line's start (`⌥⌫`, `⌘⌫`, `⌥⌦`; Ctrl+Backspace and Ctrl+Delete on
   Linux), select all, undo and redo, and move the caret or the selection by word, line, paragraph
@@ -163,9 +167,10 @@ from what that rule would give, on both systems, and two on Linux alone:
 - **`⌘L` opens a PR,** the browser's "type an address" key. `⌘O` would become Ctrl+O, which is `⌃o`
   (back), and `⌘T` Ctrl+T, which is `⌃t` (indent, in a comment box in insert mode), so they stay
   macOS aliases only.
-- **`⌥⏎` shows a command's key in the palettes.** `⌃⏎` would be the same as `⌘⏎`, the other way.
+- **`⌥⏎` is a palette's second way:** the command palette shows an action's key, and the file finder
+  opens the file whole. `⌃⏎` would be the same as `⌘⏎`, which only sends.
 - **Find… is Ctrl+Shift+F,** as in a terminal, whose program keeps Ctrl+F. Ctrl+F is Vim's `⌃f`, a
-  page down. With Vim keys off, a code view's own Ctrl+F opens its search, as `/` does.
+  page down. With Vim keys off, a code view's own Ctrl+F opens the find bar, as `/` does.
 - **Refresh is `F5`,** as in browsers on Linux. `⌘R` would become Ctrl+R, which is `⌃r` (redo), so
   it stays a macOS alias only, beside `F5`.
 

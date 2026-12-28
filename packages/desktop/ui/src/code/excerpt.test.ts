@@ -16,6 +16,7 @@ import {
 
 import { drawnLane } from '../../test/lanes.ts';
 import { findScope, isKeySource, KEY_EVENT } from '../commands/index.ts';
+import { UNSEARCHED_ATTRIBUTE } from '../find.ts';
 import { SHOW_EVENT, shownIn } from '../reveal.ts';
 import type {
   ComposerEvents,
@@ -672,6 +673,11 @@ function drawnThreads(): (string | undefined)[] {
   );
 }
 
+/** What the block says a search of the page can't look in, if there's anything. */
+function leftOut(): string | null | undefined {
+  return parent!.querySelector(`[${UNSEARCHED_ATTRIBUTE}]`)?.getAttribute(UNSEARCHED_ATTRIBUTE);
+}
+
 /** The threads' lane by each line or block it marks: each stem's piece, the tick, the bubble. */
 function lane(): string[] {
   return drawnLane(parent, 'threads');
@@ -758,6 +764,19 @@ describe('threads and comment boxes', () => {
     shown.setThreads([], render);
     expect(drawnThreads()).toEqual([]);
     expect(asked).toEqual(['draw here', 'update here collapsed', 'destroy here']);
+  });
+
+  test('threads on its code, however they show, are said not to be in a search of the page', () => {
+    const shown = open(events(), { threads: 'beside' });
+    const { render } = plain();
+    shown.setThreads([thread('elsewhere', 6, 'b')], render);
+    expect(leftOut()).toBeUndefined();
+    shown.setThreads([thread('here', 6)], render);
+    expect(leftOut()).toBe('comments');
+    shown.setThreadsMode('between');
+    expect(leftOut()).toBe('comments');
+    shown.setThreads([], render);
+    expect(leftOut()).toBeUndefined();
   });
 
   test('a thread given another id is the thread it was, in the card it had', () => {
@@ -883,15 +902,13 @@ describe('threads and comment boxes', () => {
     await frame();
     const on = composerEvents();
     const sent = shown.compose(at(6), 'Sent', on);
-    sent.hold(true);
+    sent.freeze(true);
     sent.close();
     expect(boxes()).toHaveLength(1);
-    expect(boxes()[0]!.classList).toContain('is-sent');
     expect(on.close).not.toHaveBeenCalled();
     const next = shown.compose(at(6), 'Next', on);
     expect(boxes()).toHaveLength(1);
-    expect(boxes()[0]!.classList).not.toContain('is-sent');
-    next.hold(true);
+    next.freeze(true);
     next.close();
     expect(boxes()).toHaveLength(1);
     editor().contentDOM.dispatchEvent(new Event('pointerdown', { bubbles: true }));
@@ -904,7 +921,7 @@ describe('threads and comment boxes', () => {
     await frame();
     const { render } = plain();
     const sent = shown.compose(at(6), 'Sent', composerEvents());
-    sent.hold(true);
+    sent.freeze(true);
     sent.close();
     shown.setThreads([thread('here', 6)], render);
     expect(drawnThreads()).toEqual(['here']);
@@ -1013,7 +1030,7 @@ describe('threads and comment boxes', () => {
     sizes.resize(content, 40);
     // Closed as the reply came in the thread's rows: the box stays, the reply on it.
     const reply = shown.compose({ thread: 'here' }, 'A reply', composerEvents());
-    reply.hold(true);
+    reply.freeze(true);
     shown.setThreads([{ ...thread('here', 6), version: 2 }], render);
     reply.close();
     expect(parent!.querySelector('.lo-diffcomposer')).not.toBeNull();

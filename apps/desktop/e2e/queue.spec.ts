@@ -24,9 +24,9 @@ async function signedIn(page: Page): Promise<void> {
 
 /**
  * Opens pull request `number`'s tab, and waits for its header and its merge status, which it has
- * once it knows the account it acts as, and so the base branch's queue to open.
+ * once it knows the account it acts as, and so the base branch's queue to open. Its tab's id.
  */
-async function open(page: Page, number: number, title: string, status: string): Promise<void> {
+async function open(page: Page, number: number, title: string, status: string): Promise<string> {
   const reply = await page.evaluate(
     (pr) =>
       window.lo.invoke('tab.open', { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: pr }),
@@ -35,6 +35,7 @@ async function open(page: Page, number: number, title: string, status: string): 
   if (!reply.ok) throw new Error(JSON.stringify(reply));
   await expect(header(page)).toContainText(title);
   await expect(header(page).locator('button[aria-haspopup="dialog"]')).toContainText(status);
+  return String(reply.value);
 }
 
 /** The header of the pull request's tab on screen. */
@@ -105,9 +106,23 @@ test('`j` and `k` move, `⏎` opens the pull request the keyboard is on, and `Ta
   page,
 }) => {
   await signedIn(page);
-  await open(page, pulls.squash.number, 'Fixture M4: squash and merge', 'Ready to merge');
+  const squash = await open(
+    page,
+    pulls.squash.number,
+    'Fixture M4: squash and merge',
+    'Ready to merge',
+  );
+  // It goes into a branch with no queue: `gq` says so, and opens nothing.
+  const none = 'merge/4/base has no merge queue';
   await gq(page);
-  await expect(queue(page).getByText('merge/4/base has no merge queue')).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: none })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /Merge queue/ })).toHaveCount(0);
+  // Asked before Lo has read that, its tab opens and says it.
+  await page.evaluate(
+    (id) => window.lo.invoke('queue.show', { id, branch: 'merge/4/base' }),
+    squash,
+  );
+  await expect(queue(page).getByText(none)).toBeVisible();
 
   // The queue of another branch shows in the same tab, which offers both.
   await open(page, pulls.queuedSlow1.number, 'Fixture M4: queued, slow (1)', 'Queued, 1st');

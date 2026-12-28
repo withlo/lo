@@ -21,6 +21,11 @@ export interface PaletteProps<T> {
   onOpenChange: (open: boolean) => void;
   /** What the palette is, for screen readers: "Command palette". */
   label: string;
+  /**
+   * The key scope of its own its keys apply in, for one with keys no other palette has, inside
+   * `palette`: a key kept out of palettes stays out of it. Without one, `palette`.
+   */
+  scope?: string | undefined;
   placeholder: string;
   query: string;
   /** The query changed, by the input's own `event`: a key, a paste, an undo. */
@@ -83,7 +88,7 @@ export function Palette<T>(props: PaletteProps<T>) {
   const { itemChecked, container, onClosed } = props;
   // What it shows stays as it was while it leaves.
   const held = useHeld(open, props);
-  const { label, placeholder, query, groups, renderItem, empty, icon = 'terminal' } = held;
+  const { label, scope, placeholder, query, groups, renderItem, empty, icon = 'terminal' } = held;
   const { message, foot } = held;
   const [reached, setReached] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -113,7 +118,10 @@ export function Palette<T>(props: PaletteProps<T>) {
           data-lo-scrim=""
           className="move-scrim fixed inset-0 z-dialog bg-scrim move-scrim-fast"
         />
-        <Dialog.Viewport className="fixed inset-0 z-dialog flex items-start justify-center px-16 pt-64 pb-16">
+        <Dialog.Viewport
+          data-lo-scope={scope === undefined ? undefined : 'palette'}
+          className="fixed inset-0 z-dialog flex items-start justify-center px-16 pt-64 pb-16"
+        >
           <Dialog.Popup
             ref={mounted}
             initialFocus={input}
@@ -122,7 +130,7 @@ export function Palette<T>(props: PaletteProps<T>) {
             // frame or two on, would leave focus on nothing once it's gone.
             inert={!open}
             aria-label={label}
-            data-lo-scope="palette"
+            data-lo-scope={scope ?? 'palette'}
             data-lo-over=""
             className="move-pop flex max-h-full w-palette-w max-w-full flex-col overflow-hidden rounded-lg bg-bg-overlay text-fg shadow-dialog move-pop-down"
           >

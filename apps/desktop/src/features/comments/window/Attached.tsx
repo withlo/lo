@@ -24,10 +24,8 @@ import {
   insertUpload,
   onUploadsOff,
   pickFiles,
-  uploadsHold,
   uploadsIn,
   uploadsOff,
-  type UploadsHold,
   whyNoAttach,
 } from './uploads.ts';
 
@@ -41,10 +39,6 @@ export interface BoxUploads {
   /** Its notes of them: the warning, what went from each, and refusals. */
   readonly notes: CommentBoxNote[];
   readonly attach: CommentBoxAttach;
-  /**
-   * Why the comment isn't sent yet for its files: one is on its way in.
-   */
-  readonly hold: UploadsHold | undefined;
 }
 
 /**
@@ -87,7 +81,6 @@ export function useUploads(box: Attachable, keys: readonly string[], text: strin
       why,
       onClick: () => pickFiles(box),
     },
-    hold: uploadsHold(box),
   };
 }
 

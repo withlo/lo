@@ -500,6 +500,7 @@ export default {
       id: OVERVIEW_VIEW,
       order: 10,
       label: 'Overview',
+      command: 'overview.show',
       kind: 'reading',
       // A pull request with no overview, or a run of layers, which has none, has nothing to read
       // beside the code: the timeline is.
