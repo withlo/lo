@@ -97,7 +97,12 @@ async function opened(how: 'key' | 'click'): Promise<() => Promise<void>> {
   return () =>
     act(async () => {
       if (how === 'click') button.click();
-      else dialog.dispatchEvent(new KeyboardEvent('keydown', enter));
+      else {
+        // The key that asked comes first: `⌘⏎` again at once is a doubled press, and doesn't count.
+        for (const init of [{ key: 'd', bubbles: true }, enter]) {
+          dialog.dispatchEvent(new KeyboardEvent('keydown', init));
+        }
+      }
       await Promise.resolve();
     });
 }

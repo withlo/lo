@@ -98,6 +98,12 @@ test('a resolve asks for what was offered, and nothing of a thread that’s so a
   expect(asked()).toEqual([{ id: TAB.id, as: 'rozed-bot', thread: 'T1', resolved: true }]);
 });
 
+/** Main says the delete of the comment IC_1 on the pull request itself stands as `stands`. */
+function deleting(stands: ActRow['stands']): void {
+  const row = { thread: null, comment: 'IC_1', change: 'delete', stands } as const;
+  act(() => takeActs({ id: TAB.id, login: 'rozed-bot', acts: [row] }));
+}
+
 test('a comment on the pull request leaves its timeline as you delete it, until it didn’t go', () => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
   let deleted: ReadonlySet<string> | undefined;
@@ -112,19 +118,14 @@ test('a comment on the pull request leaves its timeline as you delete it, until 
       leaveActs(TAB.id);
     });
   });
-  const stands = (now: ActRow['stands']) =>
-    act(() => {
-      const row = { thread: null, comment: 'IC_1', change: 'delete', stands: now } as const;
-      takeActs({ id: TAB.id, login: 'rozed-bot', acts: [row] });
-    });
   act(() => root.render(createElement(Timeline)));
   expect([...deleted!]).toEqual([]);
   // Its answer lost, it stays gone while Lo looks whether it went.
   for (const now of ['sending', 'checking'] as const) {
-    stands(now);
+    deleting(now);
     expect([...deleted!]).toEqual(['IC_1']);
   }
-  stands('notDone');
+  deleting('notDone');
   expect([...deleted!]).toEqual([]);
 });
 

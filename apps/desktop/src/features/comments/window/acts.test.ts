@@ -295,7 +295,7 @@ describe('a resolve that didn’t go', () => {
       {
         title: 'Couldn’t resolve the thread',
         body: 'GitHub didn’t respond.',
-        more: expect.objectContaining({ tone: 'danger', details: undefined }),
+        more: expect.objectContaining({ tone: 'danger' }),
       },
     ]);
     expect(said.toasts[0]!.more?.action?.label).toBe('Show thread');

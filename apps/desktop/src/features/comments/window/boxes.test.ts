@@ -6198,7 +6198,8 @@ describe('acting on a thread', () => {
     acts.resolve(tab(), ON_TWO);
     expect(shownRows()[0]?.resolved).toBe(false);
     await vi.waitFor(() => expect(shownRows()[0]?.resolved).toBe(true));
-    expect(notice()?.title).toMatch(/^GitHub’s rate limit resets at [^.]+$/);
+    expect(notice()?.title).toBe('Couldn’t unresolve the thread');
+    expect(notice()?.body).toMatch(/^GitHub’s rate limit resets at [^.]+\.$/);
   });
 
   test('while a change to a thread is on its way, nothing else is asked of it', async () => {
