@@ -7,13 +7,14 @@ import { useMemo } from 'react';
 
 import type { Overview, OverviewBlock, OverviewTree } from '@lo/artifact';
 
+import type { CopySaid } from '../CopyButton.tsx';
 import { Markdown, type Followed, type MarkdownExtension } from '../markdown/index.ts';
 
 export interface OverviewNoteProps {
   /** What the note says: blocks of the overview, cut short as the note shows them. */
   blocks: readonly OverviewBlock[];
-  /** A link to a web page was followed, from `from`. */
-  onFollow?: ((target: Followed<Overview>, from: Element) => void) | undefined;
+  /** A link to a web page was followed, from `from`, as `Markdown` hands it. */
+  onFollow?: ((target: Followed<Overview>, from: Element) => void | Promise<CopySaid>) | undefined;
 }
 
 const NOTE: MarkdownExtension<Overview> = {

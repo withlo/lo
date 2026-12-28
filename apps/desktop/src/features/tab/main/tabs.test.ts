@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { openDatabase, type Database } from '../../../main/database.ts';
 import { migrate } from '../../../main/migrations.ts';
-import type { Tab, Tabs } from '../contract.ts';
+import { PLACE_LIMIT, type Tab, type Tabs } from '../contract.ts';
 import { createTabs, RECENT, type TabList } from './tabs.ts';
 
 // The feature's migrations, named by their paths in the app, as main finds them.
@@ -308,17 +308,18 @@ describe('showing a tab', () => {
 
   it('steps round the ends of the tabs the strip shows, while others are folded', () => {
     const { tabs } = three();
+    const strip = ['t1', 't2'];
     tabs.select({ position: 2 });
-    tabs.select({ step: 1, within: 2 });
+    tabs.select({ step: 1, strip });
     expect(tabs.list().active).toBe('t1');
-    tabs.select({ step: -1, within: 2 });
+    tabs.select({ step: -1, strip });
     expect(tabs.list().active).toBe('t2');
     // From a tab folded away, to the first or the last shown.
     tabs.select({ last: true });
-    tabs.select({ step: 1, within: 2 });
+    tabs.select({ step: 1, strip });
     expect(tabs.list().active).toBe('t1');
     tabs.select({ last: true });
-    tabs.select({ step: -1, within: 2 });
+    tabs.select({ step: -1, strip });
     expect(tabs.list().active).toBe('t2');
   });
 
@@ -362,26 +363,18 @@ describe('moving a tab', () => {
     expect(tabs.move('t1', 0)).toEqual({ id: 't1', place: 0 });
   });
 
-  it('folds the tab that was there back by when it opened, as one is brought into the strip', () => {
-    const { tabs, heard } = tabsOn(database());
-    for (const number of [1, 2, 3]) tabs.open({ ...fd, number });
-    // With room for three, each tab opened after is brought into the last place, in one change.
-    for (const number of [4, 5, 6]) {
-      const id = tabs.open({ ...fd, number });
-      heard.length = 0;
-      tabs.move(id, 2, true);
-      expect(heard).toHaveLength(1);
-    }
-    expect(names(tabs.list())).toEqual(['fd#1', 'fd#2', '*fd#6', 'fd#3', 'fd#4', 'fd#5']);
-    // One chosen from those folded, in turn, and each goes back before the first opened after it.
-    for (const id of ['t4', 't5']) {
-      tabs.select({ id });
-      tabs.move(id, 2, true);
-    }
-    expect(names(tabs.list())).toEqual(['fd#1', 'fd#2', '*fd#5', 'fd#3', 'fd#4', 'fd#6']);
-    // Dragged there, the tab that was there goes on one place.
-    tabs.move('t6', 2);
-    expect(names(tabs.list())).toEqual(['fd#1', 'fd#2', 'fd#6', '*fd#5', 'fd#3', 'fd#4']);
+  it('goes among the tabs the strip shows, where one from further along keeps its own place', () => {
+    const { tabs } = tabsOn(database());
+    for (const number of [1, 2, 3, 4, 5, 6]) tabs.open({ ...fd, number });
+    // With room for three, the strip shows the sixth in its last place.
+    expect(tabs.move('t2', 0, ['t1', 't2', 't6'])).toEqual({ id: 't2', place: 0 });
+    expect(names(tabs.list())).toEqual(['fd#2', 'fd#1', 'fd#3', 'fd#4', 'fd#5', '*fd#6']);
+    // Dragged past it, the order is what the strip shows.
+    expect(tabs.move('t2', 2, ['t2', 't1', 't6'])).toEqual({ id: 't2', place: 2 });
+    expect(names(tabs.list())).toEqual(['fd#1', '*fd#6', 'fd#2', 'fd#3', 'fd#4', 'fd#5']);
+    // And so it is once it's the one dragged.
+    expect(tabs.move('t5', 1, ['t1', 't6', 't5'])).toEqual({ id: 't5', place: 1 });
+    expect(names(tabs.list())).toEqual(['fd#1', 'fd#5', '*fd#6', 'fd#2', 'fd#3', 'fd#4']);
   });
 
   it('steps the tab on screen, or another, one place along, but not round the ends', () => {
@@ -405,13 +398,15 @@ describe('moving a tab', () => {
 
   it('steps no further than the tabs the strip shows', () => {
     const { tabs, heard } = three();
-    expect(tabs.step('t1', 1, 2)).toEqual({ id: 't1', place: 1 });
+    expect(tabs.step('t1', 1, ['t1', 't2'])).toEqual({ id: 't1', place: 1 });
     expect(names(tabs.list())).toEqual(['bat#7', 'fd#2212', '*lo#1']);
-    expect(tabs.step('t1', 1, 2)).toEqual({ id: 't1', place: 1 });
+    expect(tabs.step('t1', 1, ['t2', 't1'])).toEqual({ id: 't1', place: 1 });
     expect(heard).toHaveLength(1);
-    // A tab past them steps no further along.
-    expect(tabs.step('t3', 1, 2)).toEqual({ id: 't3', place: 2 });
-    expect(tabs.step('t3', -1, 2)).toEqual({ id: 't3', place: 1 });
+    // One from further along that it shows last keeps its place, until it steps back among them.
+    expect(tabs.step('t3', 1, ['t2', 't3'])).toEqual({ id: 't3', place: 2 });
+    expect(heard).toHaveLength(1);
+    expect(tabs.step('t3', -1, ['t2', 't3'])).toEqual({ id: 't3', place: 0 });
+    expect(names(tabs.list())).toEqual(['*lo#1', 'bat#7', 'fd#2212']);
   });
 
   it('steps nothing while only Recent is open, or for a tab that isn’t', () => {
@@ -959,6 +954,169 @@ describe('a run of layers in a pull request’s tab', () => {
     tabs.close('t1:2213-2214');
     expect(names(tabs.list())).toEqual(['bat#7', '*lo#1']);
     expect(tabs.openRun('t1', { layers: [2212, 2213], start })).toBeUndefined();
+  });
+});
+
+describe('where the reader is in a pull request’s tab', () => {
+  it('is kept for each of its views, and is back with the tabs after a restart, unless its tab was closed', () => {
+    const on = database();
+    const before = three(on).tabs;
+    before.layer('t1', 2213);
+    before.keepPlace('t1', 'overview', '1');
+    before.keepPlace('t1', 'overview', '2');
+    before.keepPlace('t1:2213', 'diff', '3');
+    before.keepPlace('t2', 'timeline', '4');
+    before.keepPlace('t2', 'views', '5');
+    before.keepPlace('t2', 'timeline', undefined);
+    expect(before.place('t1', 'overview')).toBe('2');
+    expect(before.place('t1', 'diff')).toBeUndefined();
+
+    const { tabs, heard } = tabsOn(on);
+    expect(tabs.whole()).toEqual({
+      ...tabs.list(),
+      places: { t1: { overview: '2' }, 't1:2213': { diff: '3' }, t2: { views: '5' } },
+    });
+    expect(tabs.list()).not.toHaveProperty('places');
+    expect(tabs.place('t1:2213', 'diff')).toBe('3');
+    // Kept while the reader's at work, it's no change of the tabs.
+    tabs.keepPlace('t3', 'diff', '6');
+    expect(heard).toEqual([]);
+    tabs.close('t1');
+    expect(tabs.place('t1', 'overview')).toBeUndefined();
+    expect(tabsOn(on).tabs.whole().places).toEqual({ t2: { views: '5' }, t3: { diff: '6' } });
+  });
+
+  it('goes out with the tabs once: as they’re asked for, then only as its view comes', () => {
+    const on = database();
+    const before = three(on).tabs;
+    before.layer('t1', 2214);
+    before.layer('t1', 2213);
+    for (const id of ['t1:2213', 't1:2214', 't2']) before.keepPlace(id, 'diff', '1');
+
+    const { tabs, heard } = tabsOn(on);
+    // The layer that isn't on screen has no view yet.
+    expect(tabs.whole().places).toEqual({ 't1:2213': { diff: '1' }, t2: { diff: '1' } });
+    tabs.select({ id: 't2' });
+    expect(heard.at(-1)).toEqual(tabs.list());
+    tabs.layer('t1', 2214);
+    expect(heard.at(-1)).toEqual({ ...tabs.list(), places: { 't1:2214': { diff: '1' } } });
+    tabs.select({ id: 't2' });
+    expect(heard.at(-1)).toEqual(tabs.list());
+    // A window loaded again has none of them.
+    const each = { diff: '1' };
+    expect(tabs.whole().places).toEqual({ 't1:2213': each, 't1:2214': each, t2: each });
+  });
+
+  it('comes back with a closed tab, in each layer it had a view of', () => {
+    const on = database();
+    const { tabs, heard } = three(on);
+    tabs.layer('t1', 2213);
+    tabs.keepPlace('t1', 'diff', '1');
+    tabs.keepPlace('t1:2213', 'overview', '2');
+    tabs.close('t1');
+    // Not in the open tabs', which it's no part of.
+    expect(tabs.whole().places).toBeUndefined();
+    tabs.reopen();
+    expect(heard.at(-1)).toEqual({
+      ...tabs.list(),
+      places: { t4: { diff: '1' }, 't4:2213': { overview: '2' } },
+    });
+    // The window has both by now.
+    tabs.layer('t4', 2212);
+    expect(heard.at(-1)).toEqual(tabs.list());
+    expect(tabsOn(on).tabs.place('t4', 'diff')).toBe('1');
+  });
+
+  it('comes back in the tab a closed one’s layer is shown in, but where that has one of its own', () => {
+    const { tabs, heard } = three();
+    tabs.layer('t1', 2213);
+    tabs.keepPlace('t1', 'diff', '1');
+    tabs.keepPlace('t1:2213', 'diff', '2');
+    tabs.close('t1');
+    tabs.open({ ...fd, number: 2214 });
+    tabs.setLayers('t4', { layers: [2212, 2213, 2214], root: 'main' });
+    tabs.layer('t4', 2212);
+    tabs.keepPlace('t4:2212', 'diff', '3');
+    tabs.reopen();
+    expect(heard.at(-1)).toEqual({ ...tabs.list(), places: { 't4:2213': { diff: '2' } } });
+    expect(tabs.place('t4:2212', 'diff')).toBe('3');
+  });
+
+  it('goes with a closed tab that can’t be reopened', () => {
+    const on = database();
+    const { tabs } = tabsOn(on);
+    const kept = () => on.prepare('SELECT DISTINCT tab FROM tab_places ORDER BY tab').all();
+    for (const [opening, login] of [
+      [fd, 'tess'],
+      [bat, 'ravi'],
+      [lo, 'ravi'],
+    ] as const) {
+      const id = tabs.open(opening, { login });
+      tabs.keepPlace(id, 'diff', '1');
+    }
+    tabs.close('t1');
+    tabs.close('t2');
+    expect(kept()).toEqual([{ tab: 't1' }, { tab: 't2' }, { tab: 't3' }]);
+    // Its account's removed, then more tabs are closed after it than are kept, and Lo restarts.
+    tabs.forgetAccount('tess');
+    expect(kept()).toEqual([{ tab: 't2' }, { tab: 't3' }]);
+    for (let number = 1; number <= 25; number++) {
+      tabs.open({ ...fd, number });
+      tabs.close();
+    }
+    expect(kept()).toEqual([{ tab: 't3' }]);
+    tabs.close('t3');
+    expect(kept()).toEqual([{ tab: 't3' }]);
+    tabsOn(on);
+    expect(kept()).toEqual([]);
+  });
+
+  it('is none for a run of layers, for a tab of another kind, or for one that isn’t open', () => {
+    const on = database();
+    const { tabs } = tabsOn(on);
+    tabs.open(fd);
+    tabs.open({ kind: 'settings' });
+    const run = tabs.openRun('t1', { layers: [2212, 2213], start: 'a'.repeat(40) }) ?? '';
+    for (const id of [run, 't2', 'gone']) {
+      tabs.keepPlace(id, 'diff', '1');
+      expect(tabs.place(id, 'diff')).toBeUndefined();
+    }
+    expect(tabsOn(on).tabs.whole().places).toBeUndefined();
+  });
+
+  it('goes as its tab’s account is removed, and is kept again once it acts as another', () => {
+    const on = database();
+    const { tabs } = tabsOn(on);
+    const first = tabs.open(fd, { login: 'tess' });
+    const other = tabs.open(bat, { login: 'ravi' });
+    for (const id of [first, other]) tabs.keepPlace(id, 'diff', '1');
+    tabs.forgetAccount('Tess');
+    tabs.remember(first, { login: null });
+    // What its view was drawn at goes with it too, as the window says it last.
+    tabs.keepPlace(first, 'diff', '2');
+    expect(tabs.place(first, 'diff')).toBeUndefined();
+    expect(tabsOn(on).tabs.whole().places).toEqual({ [other]: { diff: '1' } });
+    tabs.remember(first, { login: 'ravi' });
+    tabs.keepPlace(first, 'diff', '3');
+    expect(tabs.place(first, 'diff')).toBe('3');
+  });
+
+  it('is read back as carefully as any outside value', () => {
+    const on = database();
+    three(on);
+    const put = on.prepare('INSERT INTO tab_places (tab, layer, part, place) VALUES (?, ?, ?, ?)');
+    put.run('t1', 2212, 'diff', '1');
+    // A part another version of Lo keeps, one too long to have been kept, and tabs that are gone.
+    put.run('t1', 2212, 'another', '1');
+    put.run('t1', 2212, 'timeline', 'x'.repeat(PLACE_LIMIT + 1));
+    put.run('gone', 7, 'diff', '1');
+    put.run('gone too', 7, 'another', '1');
+    expect(tabsOn(on).tabs.whole().places).toEqual({ t1: { diff: '1' } });
+    expect(on.prepare('SELECT part FROM tab_places ORDER BY part').all()).toEqual([
+      { part: 'another' },
+      { part: 'diff' },
+      { part: 'timeline' },
+    ]);
   });
 });
 

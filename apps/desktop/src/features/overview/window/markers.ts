@@ -9,13 +9,13 @@
 
 import { createElement } from 'react';
 import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
 
 import type { Overview, OverviewBlock } from '@lo/artifact';
 import type { DrawNote } from '@lo/ui/code';
-import { generationOf, secureLink, type Followed } from '@lo/ui/markdown';
+import { generationOf, type Followed } from '@lo/ui/markdown';
 import { OverviewNote } from '@lo/ui/overview';
 
+import { rootIn } from '../../../window/root.tsx';
 import { explainedChanged, setExplainer, type ExplainedLines } from '../../diff/window/shared.ts';
 import { followLink } from '../../open/window/shared.ts';
 import { pullOf } from '../../tab/window/shared.ts';
@@ -73,21 +73,18 @@ function drawerOf(explanation: Explanation): DrawNote {
 
 /**
  * What draws `blocks` in a note's element as the overview draws its words: at once, as the diff
- * measures the note as it draws it. A link to a web page opens through main.
+ * measures the note as it draws it. A link to a web page is followed as the overview's are.
  */
 export function drawNote(blocks: readonly OverviewBlock[]): DrawNote {
   return (into) => {
-    const root = createRoot(into);
+    const root = rootIn(into);
     flushSync(() => root.render(createElement(OverviewNote, { blocks, onFollow: followWeb })));
-    // Not while React may be rendering, as when the diff takes notes down in an effect.
-    return () => queueMicrotask(() => root.unmount());
+    return root.remove;
   };
 }
 
-function followWeb(target: Followed<Overview>): void {
-  if (target.kind !== 'web') return;
-  const url = secureLink(target.url);
-  if (url !== undefined) void followLink(url);
+function followWeb(target: Followed<Overview>) {
+  return target.kind === 'web' ? followLink(target.url) : undefined;
 }
 
 /** Each tree's explanations, worked out once. */

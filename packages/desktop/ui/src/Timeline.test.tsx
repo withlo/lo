@@ -3,6 +3,7 @@
 // checks, one-line events and the note about older events. Labels take their color from the style
 // property, and only when it is six hex digits.
 
+import { act } from 'react';
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { buildCss } from '../scripts/stylesheet.ts';
@@ -11,7 +12,9 @@ import { terms, testCommands, type Ran } from '../test/commands.ts';
 import { cleanUp, click, render, rerender, tipOf } from '../test/dom.ts';
 import { holdRegistry } from './commands/control.ts';
 import { Registry } from './commands/registry.ts';
+import { exactly } from './formats.ts';
 import { Label, labelColor } from './Label.tsx';
+import { LOADING_DELAY_MS } from './Loading.tsx';
 import {
   Timeline,
   TimelineChecks,
@@ -20,6 +23,9 @@ import {
   TimelineEnd,
   TimelineEvent,
   TimelineForcePush,
+  TimelineLink,
+  TimelineMoreThreads,
+  TimelineUnread,
   TimelineName,
   TimelineNews,
   TimelineOlder,
@@ -27,6 +33,8 @@ import {
   TimelineReview,
   TimelineRow,
   TimelineSkeleton,
+  TimelineThread,
+  type TimelineLinks,
 } from './Timeline.tsx';
 
 beforeAll(() => {
@@ -42,6 +50,14 @@ function holdCommands(): Ran[] {
   onTestFinished(holdRegistry(registry));
   return ran;
 }
+
+const AT = '2026-11-12T14:05:00Z';
+
+/** What the links in a timeline's rows open, which these tests don't follow. */
+const LINKS: TimelineLinks = {
+  commit: (oid) => `https://github.com/rozed-dev/e2e/commit/${oid}`,
+  follow: () => undefined,
+};
 
 /** What opens and closes a row's list. The app's own command for it isn't the design system's. */
 const EXPAND = { command: 'terms.expand', target: { kind: 'row', row: 'c1' } } as const;
@@ -63,8 +79,11 @@ function button(within: Element, label: string): HTMLButtonElement {
 /** A timeline whose button for what's new says `says`. */
 function news(says: string | undefined, chip = true) {
   return (
-    <Timeline news={<TimelineNews command="overview.nextBlock" says={says} chip={chip} />}>
-      <TimelineEvent glyph="tag" when="now">
+    <Timeline
+      links={LINKS}
+      news={<TimelineNews command="overview.nextBlock" says={says} chip={chip} />}
+    >
+      <TimelineEvent glyph="tag" when="now" at={AT}>
         added
       </TimelineEvent>
     </Timeline>
@@ -103,8 +122,8 @@ describe('Label', () => {
 describe('Timeline', () => {
   it('is one list of rows, each with its marker on the rail', () => {
     const host = render(
-      <Timeline>
-        <TimelineEvent glyph="tag" when="3 d ago">
+      <Timeline links={LINKS}>
+        <TimelineEvent glyph="tag" when="3 d ago" at={AT}>
           <TimelineName>ravi-k</TimelineName> added <Label color="8b6fd6">needs-load-test</Label>
         </TimelineEvent>
         <TimelineRow marker={{ login: 'tess-okafor' }}>a box</TimelineRow>
@@ -121,13 +140,14 @@ describe('Timeline', () => {
   it('draws what follows the rows, as the box at the end, outside the list, beside its marker', () => {
     const host = render(
       <Timeline
+        links={LINKS}
         end={
           <TimelineEnd marker={{ login: 'tess-okafor' }} data-testid="end">
             a box
           </TimelineEnd>
         }
       >
-        <TimelineEvent glyph="tag" when="now">
+        <TimelineEvent glyph="tag" when="now" at={AT}>
           added
         </TimelineEvent>
       </Timeline>,
@@ -140,10 +160,11 @@ describe('Timeline', () => {
 
   it('draws the description as a card: who opened it, the text, labels in color and the reviewers', () => {
     const host = render(
-      <Timeline>
+      <Timeline links={LINKS}>
         <TimelineDescription
           author="ravi-k"
           when="3 d ago"
+          at={AT}
           draft
           body={<p>GraphQL requests are now limited by what they cost.</p>}
           labels={[
@@ -189,8 +210,8 @@ describe('Timeline', () => {
 
   it('says a pull request with no description has none, and no Draft tag unless it is one', () => {
     const host = render(
-      <Timeline>
-        <TimelineDescription author="ravi-k" when="now" />
+      <Timeline links={LINKS}>
+        <TimelineDescription author="ravi-k" when="now" at={AT} />
       </Timeline>,
     );
     expect(host.textContent).toContain('No description');
@@ -202,8 +223,8 @@ describe('Timeline', () => {
     const onShow = vi.fn<() => void>();
     const body = <p data-testid="body">The 429s flatten out once the ceiling kicks in.</p>;
     const open = render(
-      <Timeline>
-        <TimelineComment author="jun-park" when="2 d ago" byAuthor body={body} />
+      <Timeline links={LINKS}>
+        <TimelineComment author="jun-park" when="2 d ago" at={AT} byAuthor body={body} />
       </Timeline>,
     );
     expect(row(open).textContent).toContain('jun-park commented');
@@ -211,10 +232,11 @@ describe('Timeline', () => {
     expect(open.querySelector('[data-testid="body"]')).not.toBeNull();
 
     const hidden = render(
-      <Timeline>
+      <Timeline links={LINKS}>
         <TimelineComment
           author="jun-park"
           when="2 d ago"
+          at={AT}
           body={body}
           hidden={{ reason: 'outdated', onShow }}
         />
@@ -227,50 +249,147 @@ describe('Timeline', () => {
     expect(onShow).toHaveBeenCalledOnce();
   });
 
-  it('draws a review as a card: what was said on which revision, the comments and the way to the diff', () => {
-    const onShowInDiff = vi.fn<() => void>();
+  it('draws a review as a card: what was said on which revision, and that it no longer counts', () => {
     const host = render(
-      <Timeline>
+      <Timeline links={LINKS}>
         <TimelineReview
           author="tess-okafor"
           when="2 d ago"
+          at={AT}
           verdict="changes"
           revision="r2"
           body={<p>Close. Two things before I'm happy.</p>}
-          comments={{ count: 2, on: 'rate-limit.ts' }}
-          onShowInDiff={onShowInDiff}
         />
-        <TimelineReview author="jun-park" when="1 day ago" verdict="approved" />
-        <TimelineReview
-          author="mira-chen"
-          when="1 day ago"
-          verdict="approved"
-          dismissed
-          comments={{ count: 0 }}
-        />
+        <TimelineReview author="jun-park" when="1 day ago" at={AT} verdict="approved" />
+        <TimelineReview author="mira-chen" when="1 day ago" at={AT} verdict="approved" dismissed />
       </Timeline>,
     );
     const [changes, approved, dismissed] = [row(host, 0), row(host, 1), row(host, 2)];
     expect(changes.textContent).toContain('tess-okafor requested changes · r2');
     expect(changes.textContent).toContain('Close. Two things before I');
-    expect(changes.textContent).toContain('2 comments · rate-limit.ts');
-    click(button(changes, 'Show in diff'));
-    expect(onShowInDiff).toHaveBeenCalledOnce();
     expect(approved.textContent).toContain('jun-park approved these changes');
-    // No comments, no footer.
-    expect(approved.textContent).not.toContain('Show in diff');
-    // What it said, and that it no longer counts.
     expect(dismissed.textContent).toContain('mira-chen approved these changesDismissed');
     expect(approved.textContent).not.toContain('Dismissed');
-    expect(dismissed.textContent).not.toContain('Show in diff');
+  });
+
+  it('draws the threads a review left comments in as lines under it, options of the timeline’s own', () => {
+    const host = render(
+      <Timeline links={LINKS} aria-label="Timeline" focused="t1">
+        <TimelineReview
+          item="r1"
+          author="ravi-k"
+          when="2 h ago"
+          at={AT}
+          verdict="changes"
+          under
+          railEnds
+        />
+        <TimelineThread
+          item="t1"
+          rail={false}
+          thread={{
+            path: 'src/net/retry.ts',
+            where: 'line 41',
+            words: 'Should this back off?',
+            replies: 2,
+            last: 'jun-park',
+            pending: 1,
+            resolved: false,
+          }}
+        />
+        <TimelineThread
+          rail={false}
+          thread={{
+            path: 'limits.ts',
+            where: 'line 9 · r2',
+            words: 'Nit: name it.',
+            replies: 1,
+            last: 'ravi-k',
+            resolved: true,
+            outdated: true,
+          }}
+        />
+        <TimelineThread rail={false} last thread={undefined} />
+      </Timeline>,
+    );
+    const [, first, second, waiting] = [0, 1, 2, 3].map((at) => row(host, at));
+    expect(first!.textContent).toBe(
+      'retry.ts · line 41Should this back off?2 replies · jun-park1 pending',
+    );
+    expect(tipOf(first!.querySelector('.code-small')!)).toBe('src/net/retry.ts');
+    expect(second!.textContent).toBe(
+      'limits.ts · line 9 · r2Out of dateNit: name it.1 reply · ravi-kResolved',
+    );
+    // Until it's read, nothing to see is said of it.
+    expect(waiting!.textContent).toBe('Reading comment…');
+    expect(waiting!.getAttribute('aria-busy')).toBe('true');
+    // The keyboard goes to a line as it does to an event.
+    expect([...host.querySelectorAll('[role="option"]')]).toHaveLength(4);
+    expect(first!.getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('says how many more threads a review has, and how many of them still need someone', () => {
+    const ran = holdCommands();
+    const host = render(
+      <Timeline links={LINKS}>
+        <TimelineMoreThreads count={34} unresolved={4} open={false} command={EXPAND} />
+        <TimelineMoreThreads count={34} unresolved={0} open command={EXPAND} />
+        <TimelineMoreThreads count={34} open={false} command={EXPAND} />
+      </Timeline>,
+    );
+    expect([0, 1, 2].map((at) => row(host, at).textContent)).toEqual([
+      '34 more · 4 unresolved',
+      '34 more',
+      '34 more',
+    ]);
+    click(row(host).querySelector('button')!);
+    expect(ran).toHaveLength(1);
+  });
+
+  it('says once that a review’s comments can’t be shown, all of them or some, with a way to read them again', () => {
+    const onRetry = vi.fn<() => void>();
+    const review = { author: 'ravi-k', when: '2 h ago', at: AT, verdict: 'commented' } as const;
+    const host = render(
+      <Timeline links={LINKS}>
+        <TimelineReview {...review} unread={{ count: 3, onRetry }} />
+        <TimelineReview {...review} unread={{ count: 1, onRetry }} />
+        <TimelineUnread count={2} onRetry={onRetry} />
+        <TimelineUnread count={1} trying onRetry={onRetry} />
+      </Timeline>,
+    );
+    expect(row(host, 0).textContent).toContain('Can’t show its 3 comments');
+    expect(row(host, 1).textContent).toContain('Can’t show its comment');
+    // Some of them only, after those that can be.
+    expect(row(host, 2).textContent).toContain('Can’t show 2 more comments');
+    // It says so in the button's place while they're read again.
+    expect(row(host, 3).textContent).toContain('Can’t show 1 more commentTrying…');
+    click(button(row(host, 0), 'Try again'));
+    click(button(row(host, 2), 'Try again'));
+    expect(onRetry).toHaveBeenCalledTimes(2);
+  });
+
+  it('says how many comments a review left while their threads have no lines yet', () => {
+    const onShowInDiff = vi.fn<() => void>();
+    const review = { author: 'ravi-k', when: 'just now', at: AT, verdict: 'commented' } as const;
+    const host = render(
+      <Timeline links={LINKS}>
+        <TimelineReview {...review} comments={{ count: 2, onShowInDiff }} />
+        <TimelineReview {...review} comments={{ count: 1, onShowInDiff }} />
+      </Timeline>,
+    );
+    expect(row(host, 0).textContent).toContain('2 comments');
+    expect(row(host, 1).textContent).toContain('1 comment');
+    click(button(row(host, 0), 'Show in diff'));
+    expect(onShowInDiff).toHaveBeenCalledOnce();
   });
 
   it('draws consecutive commits as one push with their revision, and a lone one in the singular', () => {
     const host = render(
-      <Timeline>
+      <Timeline links={LINKS}>
         <TimelinePush
           actor="ravi-k"
           when="2 d ago"
+          at={AT}
           revision="r2"
           commits={[
             { oid: '3e0b7c1aaaaaaaa', headline: 'Weight list fields by their page size' },
@@ -281,6 +400,7 @@ describe('Timeline', () => {
         <TimelinePush
           actor="ravi-k"
           when="40 min ago"
+          at={AT}
           commits={[{ oid: 'a91c4e2dddddddd', headline: 'Rebase' }]}
         />
       </Timeline>,
@@ -300,16 +420,17 @@ describe('Timeline', () => {
   it('draws a force-push apart, with the commits it moved between and a button to compare', () => {
     const onCompare = vi.fn<() => void>();
     const host = render(
-      <Timeline>
+      <Timeline links={LINKS}>
         <TimelineForcePush
           actor="ravi-k"
           when="1 day ago"
+          at={AT}
           before="9c1d2aaffffffff"
           after="a91c4e2eeeeeeee"
           revision="r3"
           compare={{ from: 'r2', to: 'r3', onCompare }}
         />
-        <TimelineForcePush actor="ravi-k" when="1 day ago" branch="base" />
+        <TimelineForcePush actor="ravi-k" when="1 day ago" at={AT} branch="base" />
       </Timeline>,
     );
     expect(row(host, 0).textContent).toContain('ravi-k force-pushed 9c1d2aa→a91c4e2');
@@ -324,10 +445,11 @@ describe('Timeline', () => {
     const ran = holdCommands();
     const onCompare = vi.fn<() => void>();
     const drawn = (open: boolean) => (
-      <Timeline>
+      <Timeline links={LINKS}>
         <TimelineForcePush
           actor="ravi-k"
           when="1 h ago"
+          at={AT}
           before="9c1d2aaffffffff"
           after="b2f19d4bbbbbbbb"
           revision="r4"
@@ -337,6 +459,7 @@ describe('Timeline', () => {
             pushes: [
               {
                 when: '1 day ago',
+                at: AT,
                 before: '9c1d2aaffffffff',
                 after: 'a91c4e2eeeeeeee',
                 revision: 'r3',
@@ -344,6 +467,7 @@ describe('Timeline', () => {
               },
               {
                 when: '1 h ago',
+                at: AT,
                 before: 'a91c4e2eeeeeeee',
                 after: 'b2f19d4bbbbbbbb',
                 revision: 'r4',
@@ -383,15 +507,15 @@ describe('Timeline', () => {
 
   it("says a commit's checks by their state and revision", () => {
     const host = render(
-      <Timeline>
-        <TimelineChecks state="failed" revision="r2" when="2 d ago" />
-        <TimelineChecks state="running" revision="r5" when="now" />
+      <Timeline links={LINKS}>
+        <TimelineChecks state="failed" revision="r2" />
+        <TimelineChecks state="running" revision="r5" />
         <TimelineChecks state="passed" />
       </Timeline>,
     );
     expect([0, 1, 2].map((at) => row(host, at).textContent)).toEqual([
-      'Checks failed · r22 d ago',
-      'Checks running · r5now',
+      'Checks failed · r2',
+      'Checks running · r5',
       'Checks passed',
     ]);
   });
@@ -399,7 +523,7 @@ describe('Timeline', () => {
   it('says how many older events are left out, in the singular too, as a row on the rail', () => {
     const onSee = vi.fn<() => void>();
     const host = render(
-      <Timeline>
+      <Timeline links={LINKS}>
         <TimelineOlder count={120} onSee={onSee} />
         <TimelineOlder count={1} />
       </Timeline>,
@@ -413,7 +537,7 @@ describe('Timeline', () => {
 
   it('says the older events are being read, with no way to GitHub, while they are', () => {
     const host = render(
-      <Timeline>
+      <Timeline links={LINKS}>
         <TimelineOlder count={120} reading onSee={vi.fn<() => void>()} />
       </Timeline>,
     );
@@ -423,10 +547,92 @@ describe('Timeline', () => {
     expect(older?.querySelector('button')).toBeNull();
   });
 
+  it('says when each row was, exactly, in its time’s tooltip, and that a post was edited, and when', () => {
+    const later = '2026-11-13T09:30:00Z';
+    const host = render(
+      <Timeline links={LINKS}>
+        <TimelineDescription author="ravi-k" when="3 d ago" at={AT} edited={later} />
+        <TimelineComment author="jun-park" when="2 d ago" at={AT} edited={later} body="text" />
+        <TimelineReview author="jun-park" when="2 d ago" at={AT} verdict="approved" />
+        <TimelinePush actor="ravi-k" when="2 d ago" at={AT} commits={[]} />
+        <TimelineEvent glyph="tag" when="2 d ago" at={AT}>
+          added
+        </TimelineEvent>
+      </Timeline>,
+    );
+    const times = (at: number) => [...row(host, at).querySelectorAll('time')];
+    const [first, edited] = times(0);
+    expect(row(host, 0).textContent).toContain('ravi-k opened this 3 d ago · edited');
+    expect([first!, edited!].map((each) => each.dateTime)).toEqual([AT, later]);
+    expect(tipOf(first!)).toBe(exactly(Date.parse(AT)));
+    expect(tipOf(edited!)).toBe(`Edited ${exactly(Date.parse(later))}`);
+    expect(times(1).map((each) => each.textContent)).toEqual(['2 d ago', 'edited']);
+    for (const at of [2, 3, 4]) {
+      expect(times(at).map((each) => tipOf(each))).toEqual([exactly(Date.parse(AT))]);
+    }
+  });
+
+  it('says that who did something is a bot, on every kind of row', () => {
+    const host = render(
+      <Timeline links={LINKS}>
+        <TimelineDescription author="renovate" bot when="now" at={AT} />
+        <TimelineComment author="renovate" bot when="now" at={AT} body="text" />
+        <TimelineReview author="renovate" bot when="now" at={AT} verdict="approved" />
+        <TimelinePush actor="renovate" bot when="now" at={AT} commits={[]} />
+        <TimelineForcePush actor="renovate" bot when="now" at={AT} />
+        <TimelineEvent glyph="tag" when="now" at={AT}>
+          <TimelineName bot>renovate</TimelineName> asked <TimelineName>ravi-k</TimelineName>
+        </TimelineEvent>
+      </Timeline>,
+    );
+    const said = [...host.querySelectorAll('ol > li')].map((each) => each.textContent);
+    expect(said.map((each) => /renovate Bot ([a-z-]+?)(?: |now)/.exec(each)?.[1])).toEqual([
+      'opened',
+      'commented',
+      'approved',
+      'pushed',
+      'force-pushed',
+      'asked',
+    ]);
+    expect(said[5]).toContain('asked ravi-know');
+  });
+
+  it('links what its rows name to its page, says where in a tooltip, and leaves following it to its owner', () => {
+    const follow = vi.fn<TimelineLinks['follow']>();
+    const host = render(
+      <Timeline links={{ ...LINKS, follow }}>
+        <TimelinePush
+          actor="ravi-k"
+          when="now"
+          at={AT}
+          commits={[{ oid: 'a91c4e2dddddddd', headline: 'Rebase' }]}
+        />
+        <TimelineForcePush actor="ravi-k" when="now" at={AT} before="9c1d2aaff" after="a91c4e2ee" />
+        <TimelineEvent glyph="link" when="now" at={AT}>
+          <TimelineLink address="https://github.com/rozed-dev/e2e/issues/3">#3</TimelineLink>
+          <TimelineLink address="javascript:alert(1)">not a page</TimelineLink>
+        </TimelineEvent>
+      </Timeline>,
+    );
+    const links = [...host.querySelectorAll<HTMLElement>('[role="link"]')];
+    const pages = [
+      LINKS.commit('a91c4e2dddddddd'),
+      LINKS.commit('9c1d2aaff'),
+      LINKS.commit('a91c4e2ee'),
+      'https://github.com/rozed-dev/e2e/issues/3',
+    ];
+    expect(links.map((each) => each.textContent)).toEqual(['a91c4e2', '9c1d2aa', 'a91c4e2', '#3']);
+    expect(links.map((each) => tipOf(each))).toEqual(pages);
+    for (const link of links) click(link);
+    expect(follow.mock.calls).toEqual(pages.map((page) => [page]));
+    expect(host.querySelector('[href]')).toBeNull();
+  });
+
   it('is one focusable list: it takes a ref, tabIndex and the rest, and names the row the keyboard is on', () => {
     let held: HTMLOListElement | null = null;
     const host = render(
       <Timeline
+        links={LINKS}
         tabIndex={0}
         role="listbox"
         aria-activedescendant="queue-1"
@@ -435,10 +641,10 @@ describe('Timeline', () => {
           held = element;
         }}
       >
-        <TimelineEvent glyph="queue" focused id="queue-1" data-key="queue-1">
+        <TimelineEvent glyph="queue" when="now" at={AT} focused id="queue-1" data-key="queue-1">
           queued
         </TimelineEvent>
-        <TimelineEvent glyph="queue" id="queue-2">
+        <TimelineEvent glyph="queue" when="now" at={AT} id="queue-2">
           other
         </TimelineEvent>
       </Timeline>,
@@ -450,7 +656,7 @@ describe('Timeline', () => {
     expect(list.getAttribute('data-lo-scope')).toBe('timeline');
     // It's still the Timeline unless it's told otherwise.
     expect(
-      render(<Timeline>{null}</Timeline>)
+      render(<Timeline links={LINKS}>{null}</Timeline>)
         .querySelector('ol')
         ?.getAttribute('aria-label'),
     ).toBe('Timeline');
@@ -462,11 +668,11 @@ describe('Timeline', () => {
 
   it('is a listbox of its rows, naming the one the keyboard is on by its item', () => {
     const host = render(
-      <Timeline tabIndex={0} focused="PRR_2">
-        <TimelineEvent glyph="queue" item="PRR_1">
+      <Timeline links={LINKS} tabIndex={0} focused="PRR_2">
+        <TimelineEvent glyph="queue" when="now" at={AT} item="PRR_1">
           queued
         </TimelineEvent>
-        <TimelineEvent glyph="queue" item="PRR_2">
+        <TimelineEvent glyph="queue" when="now" at={AT} item="PRR_2">
           removed
         </TimelineEvent>
         <TimelineOlder count={3} item="older" />
@@ -491,8 +697,8 @@ describe('Timeline', () => {
     expect(rows.map((each) => each.hasAttribute('data-focused'))).toEqual([false, true, false]);
     // With no row named, it names none.
     const unfocused = render(
-      <Timeline>
-        <TimelineEvent glyph="queue" item="PRR_1">
+      <Timeline links={LINKS}>
+        <TimelineEvent glyph="queue" when="now" at={AT} item="PRR_1">
           queued
         </TimelineEvent>
       </Timeline>,
@@ -502,12 +708,12 @@ describe('Timeline', () => {
 
   it('draws one of your comments with its mark, and every post’s `⋯`, which opens its row’s menu', () => {
     const host = render(
-      <Timeline>
-        <TimelineComment author="tess-okafor" when="now" mine body={<p>Mine.</p>} menu />
-        <TimelineComment author="jun-park" when="now" body={<p>Theirs.</p>} menu />
-        <TimelineReview author="jun-park" when="now" verdict="approved" menu />
-        <TimelineDescription author="ravi-k" when="3 d ago" menu />
-        <TimelineComment author="jun-park" when="now" body={<p>No menu.</p>} />
+      <Timeline links={LINKS}>
+        <TimelineComment author="tess-okafor" when="now" at={AT} mine body={<p>Mine.</p>} menu />
+        <TimelineComment author="jun-park" when="now" at={AT} body={<p>Theirs.</p>} menu />
+        <TimelineReview author="jun-park" when="now" at={AT} verdict="approved" menu />
+        <TimelineDescription author="ravi-k" when="3 d ago" at={AT} menu />
+        <TimelineComment author="jun-park" when="now" at={AT} body={<p>No menu.</p>} />
       </Timeline>,
     );
     const [mine, theirs] = [row(host, 0), row(host, 1)];
@@ -538,14 +744,21 @@ describe('Timeline', () => {
 
   it('gives every event the same `⋯` at its line’s end, after its time, which opens its row’s menu', () => {
     const host = render(
-      <Timeline>
-        <TimelineEvent glyph="merged" tone="merged" when="now" menu>
+      <Timeline links={LINKS}>
+        <TimelineEvent glyph="merged" tone="merged" when="now" at={AT} menu>
           merged
         </TimelineEvent>
-        <TimelinePush actor="a" when="now" commits={[{ oid: 'abcdef0', headline: 'h' }]} menu />
+        <TimelinePush
+          actor="a"
+          when="now"
+          at={AT}
+          commits={[{ oid: 'abcdef0', headline: 'h' }]}
+          menu
+        />
         <TimelineForcePush
           actor="a"
           when="now"
+          at={AT}
           before="1111111"
           after="2222222"
           compare={{ from: 'r1', to: 'r2' }}
@@ -553,7 +766,7 @@ describe('Timeline', () => {
         />
         <TimelineChecks state="failed" revision="r2" menu />
         <TimelineOlder count={3} menu />
-        <TimelineEvent glyph="tag" when="now">
+        <TimelineEvent glyph="tag" when="now" at={AT}>
           No menu.
         </TimelineEvent>
       </Timeline>,
@@ -589,10 +802,11 @@ describe('Timeline', () => {
 
   it('shows an edit box in place of the text while a comment is edited, as no option, and holds back its buttons', () => {
     const host = render(
-      <Timeline>
+      <Timeline links={LINKS}>
         <TimelineComment
           author="tess-okafor"
           when="now"
+          at={AT}
           mine
           body={<p data-testid="text">Mine.</p>}
           editing={<textarea aria-label="Edit your comment" />}
@@ -609,10 +823,11 @@ describe('Timeline', () => {
     expect(row(host).hasAttribute('aria-selected')).toBe(false);
     // A hidden comment shows no buttons either: it isn't being read.
     const hidden = render(
-      <Timeline>
+      <Timeline links={LINKS}>
         <TimelineComment
           author="tess-okafor"
           when="now"
+          at={AT}
           mine
           body="x"
           hidden={{ reason: 'spam' }}
@@ -625,27 +840,35 @@ describe('Timeline', () => {
     ]);
   });
 
-  it('says a comment is on its way in its time’s place, as it will be drawn, with its buttons held back', () => {
+  it('draws a comment on its way as it will be, a spinner in its time’s room once that takes a moment', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const host = render(
-      <Timeline>
+      <Timeline links={LINKS}>
         <TimelineComment
           author="tess-okafor"
           when="now"
+          at={AT}
           mine
           menu
-          sending="Sending…"
+          going={{ since: Date.now() }}
           body={<p>Mine.</p>}
         />
-        <TimelineComment author="tess-okafor" when="now" mine menu body={<p>Sent.</p>} />
+        <TimelineComment author="tess-okafor" when="now" at={AT} mine menu body={<p>Sent.</p>} />
       </Timeline>,
     );
-    const [sending, sent] = [row(host, 0), row(host, 1)];
-    expect(sending.textContent).toContain('tess-okafor (you) commented');
-    expect(sending.textContent).toContain('Sending…');
-    expect(sending.querySelector('time')).toBeNull();
-    expect(sending.querySelector('button')).toBeNull();
-    expect(sending.textContent).toContain('Mine.');
-    // Once GitHub has it, its time shows, and its `⋯` with it.
+    const [going, sent] = [row(host, 0), row(host, 1)];
+    expect(going.textContent).toContain('tess-okafor (you) commented');
+    expect(going.textContent).toContain('Mine.');
+    // In the room its time will take, nothing at first.
+    expect(going.querySelector('.invisible')?.textContent).toBe('now');
+    expect(going.querySelector('.spinner')).toBeNull();
+    act(() => void vi.advanceTimersByTime(LOADING_DELAY_MS));
+    expect(going.querySelector('.spinner')).not.toBeNull();
+    // Its `⋯` is there from the start, so nothing moves as GitHub has it.
+    expect(going.querySelectorAll('button')).toHaveLength(1);
     expect(sent.querySelector('time')?.textContent).toBe('now');
     expect(sent.querySelectorAll('button')).toHaveLength(1);
   });
@@ -681,6 +904,7 @@ describe('Timeline', () => {
     const ran = holdCommands();
     const host = render(
       <Timeline
+        links={LINKS}
         news={<TimelineNews command="overview.nextBlock" says="1 new comment" above />}
         end={
           <TimelineEnd
@@ -691,7 +915,7 @@ describe('Timeline', () => {
           </TimelineEnd>
         }
       >
-        <TimelineEvent glyph="tag" when="now">
+        <TimelineEvent glyph="tag" when="now" at={AT}>
           added
         </TimelineEvent>
       </Timeline>,
@@ -712,6 +936,7 @@ describe('Timeline', () => {
     const said = { command: 'overview.nextBlock', says: '1 new comment' };
     const host = render(
       <Timeline
+        links={LINKS}
         news={<TimelineNews {...said} />}
         end={
           <TimelineEnd marker={{ login: 'a' }} news={said}>
@@ -721,36 +946,74 @@ describe('Timeline', () => {
       >
         <TimelineDescription
           author="ravi-k"
+          bot
           when="3 d ago"
+          at={AT}
           draft
           labels={[{ name: 'api', color: '4a8fdc' }]}
           reviewers={[{ login: 'jun-park', state: 'approved' }]}
         />
-        <TimelineComment author="jun-park" when="now" byAuthor body="text" hidden={{}} menu />
+        <TimelineComment
+          author="jun-park"
+          when="now"
+          at={AT}
+          byAuthor
+          body="text"
+          hidden={{}}
+          menu
+        />
         <TimelineReview
           author="tess-okafor"
           when="now"
+          at={AT}
           verdict="changes"
           dismissed
           body="x"
-          comments={{ count: 1 }}
+          under
+          unread={{ count: 1, onRetry: () => undefined }}
           menu
         />
-        <TimelinePush actor="a" when="now" commits={[{ oid: 'abcdef0', headline: 'h' }]} menu />
+        <TimelineThread
+          thread={{
+            path: 'src/a.ts',
+            where: 'line 5',
+            words: 'text',
+            replies: 1,
+            last: 'a',
+            pending: 1,
+            resolved: false,
+            outdated: true,
+          }}
+          menu
+        />
+        <TimelineThread thread={undefined} rail={false} />
+        <TimelineMoreThreads count={3} unresolved={1} open={false} command={EXPAND} menu />
+        <TimelineUnread count={2} onRetry={() => undefined} last menu />
+        <TimelinePush
+          actor="a"
+          when="now"
+          at={AT}
+          commits={[{ oid: 'abcdef0', headline: 'h' }]}
+          menu
+        />
         <TimelineForcePush
           actor="a"
           when="now"
+          at={AT}
           compare={{ from: 'r1', to: 'r2' }}
           commits={[{ oid: 'abcdef1', headline: 'h' }]}
           each={{
-            pushes: [{ when: 'now', before: 'a', after: 'b' }, { when: 'now' }],
+            pushes: [
+              { when: 'now', at: AT, before: 'a', after: 'b' },
+              { when: 'now', at: AT },
+            ],
             command: EXPAND,
             open: true,
           }}
           menu
         />
         <TimelineChecks state="passed" menu />
-        <TimelineEvent glyph="merged" tone="merged" when="now" focused menu>
+        <TimelineEvent glyph="merged" tone="merged" when="now" at={AT} focused menu>
           merged
         </TimelineEvent>
         <TimelineOlder count={3} menu />
@@ -762,7 +1025,9 @@ describe('Timeline', () => {
     expect(await missingRules(render(<TimelineSkeleton />))).toEqual([]);
     const css = await buildCss(['tl-row']);
     expect(css).toMatch(/&:first-child::before\s*\{\s*top: calc\(/);
-    expect(css).toMatch(/&:last-child::before\s*\{\s*bottom: calc\(/);
+    expect(css).toMatch(
+      /&:last-child::before,\s*&\[data-rail='ends'\]::before\s*\{\s*bottom: calc\(/,
+    );
     // The row is inset by what the rail's line is offset by, so the line stays at the marker.
     expect(css).toMatch(/padding-inline: var\(--lo-sp-8\)/);
     expect(css).toMatch(/inset-inline-start: calc\(var\(--lo-sp-8\) \+ var\(--lo-sp-16\)/);

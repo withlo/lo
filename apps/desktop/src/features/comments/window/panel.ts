@@ -19,7 +19,12 @@ import { refuse, withdraw } from '../../../window/commands/notices.tsx';
 import { registry } from '../../../window/commands/registry.ts';
 import { explain } from '../../../window/explain.ts';
 import { signInAsk, type SignedIn } from '../../accounts/window/shared.ts';
-import { diffStateOf, noMore, showThread as showInDiff } from '../../diff/window/shared.ts';
+import {
+  diffStateOf,
+  goToThread as goInDiff,
+  noMore,
+  showThread as showInDiff,
+} from '../../diff/window/shared.ts';
 import {
   comparedIn,
   comparisonComing,
@@ -379,7 +384,7 @@ export function strayed(view: string, by: Strayed): void {
 function canShow(view: string, id: string): boolean {
   if (shownAt(view, id) !== undefined) return true;
   const row = threadIn(held.get(view).threads, id);
-  // One the diff on screen would show, but for its file, which isn't in it.
+  // One the diff on screen has a place for doesn't show where its file draws no lines.
   if (typeof row === 'string' || onScreenNow(view, row) !== false) return false;
   return planShow(row, false, revisionsOf(view), comparisonComing(view)).kind !== 'why';
 }
@@ -549,7 +554,19 @@ function goToThread(tab: PullTab, id: string): void {
 }
 
 /**
- * Whether the diff view `view` has on screen, or is drawing, shows `row`: none before it's drawn.
+ * Shows thread `id` of `tab`'s in the diff, from another view, as following a link to code does: a
+ * jump, with focus in the code. One the diff on screen doesn't show, as an outdated one, shows as
+ * the panel shows it, in the whole diff of the revision it's on.
+ */
+export function enterThread(tab: PullTab, id: string): void {
+  const row = threadIn(held.get(tab.id).threads, id);
+  const elsewhere = typeof row !== 'string' && onScreenNow(tab.id, row) === false;
+  if (elsewhere || !goInDiff(tab.id, id)) showThread(tab, id);
+}
+
+/**
+ * Whether the diff view `view` has on screen, or is drawing, has a place for `row`: its file, and
+ * its lines there. Nothing before it's drawn.
  */
 function onScreenNow(view: string, row: ThreadRow): boolean | undefined {
   const state = diffStateOf(view);
@@ -559,6 +576,11 @@ function onScreenNow(view: string, row: ThreadRow): boolean | undefined {
     { at: state.at, comparison, compareFrom, start, files: [] },
     held.get(view).threads?.compared ?? null,
   );
+  // A comparison lists only the files that differ in it.
+  const inFiles = state.files?.some(
+    ({ path, previous }) => path.text === row.path || previous?.text === row.path,
+  );
+  if (inFiles === false) return false;
   const placed = place(threadOf(row), screen);
   return placed.kind === 'lines' || placed.kind === 'file';
 }
@@ -597,7 +619,8 @@ export function planShow(
   const compared: Compared = { from: null, to: elsewhere.head };
   if (sameCompared(coming, compared)) return { kind: 'coming' };
   if (!coming && sameCompared(now, compared)) {
-    return { kind: 'why', why: 'This thread’s lines aren’t in this diff' };
+    const what = row.subject === 'FILE' ? 'file isn’t' : 'lines aren’t';
+    return { kind: 'why', why: `This thread’s ${what} in this diff` };
   }
   return { kind: 'compare', compared, label: elsewhere.label };
 }

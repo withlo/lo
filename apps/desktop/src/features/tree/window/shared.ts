@@ -57,6 +57,14 @@ export function useFileOrder(tab: string): readonly string[] {
   return orderOf(tab, state, mode);
 }
 
+/**
+ * Whether the files `tab`'s pull request changes are known, which {@link useFileOrder} orders,
+ * re-rendering when they are.
+ */
+export function useFilesListed(tab: string): boolean {
+  return useTabState(states, tab, (state) => (state?.changes ?? null) !== null);
+}
+
 /** How the panel orders the changed files: the tree's order, or review order. */
 export type OrderMode = Mode;
 

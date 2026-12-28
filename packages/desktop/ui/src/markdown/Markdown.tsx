@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 
 import { DEFAULT_LIMITS, type Block, type Extension, type Plain, type Tree } from '@lo/markdown';
 
+import type { CopySaid } from '../CopyButton.tsx';
 import { NodeKeys } from './keys.ts';
 import type { ImageSizes } from './Picture.tsx';
 import {
@@ -16,14 +17,16 @@ import {
 } from './render.tsx';
 import { reveal as bringIntoView } from '../reveal.ts';
 import { Anchors, scopePrefix } from './scope.ts';
+import { sharesOf } from './shares.ts';
 
 export interface MarkdownProps<X extends Extension = Plain> {
   tree: Tree<X>;
   /**
-   * A link was followed, from `from`. A web target is always an `https://` page, for main to
-   * open. The document has already moved to an anchor; it says so here too.
+   * A link was followed, from `from`: a page for main to open, or an address to copy, which
+   * resolves with how that went, for the link to say. The document has already moved to an anchor;
+   * it says so here too.
    */
-  onFollow?: ((target: Followed<X>, from: Element) => void) | undefined;
+  onFollow?: ((target: Followed<X>, from: Element) => void | Promise<CopySaid>) | undefined;
   extension?: MarkdownExtension<X> | undefined;
   /**
    * Where to load an image from, by its address on one of GitHub's image hosts: an address on Lo's
@@ -95,13 +98,14 @@ export function Markdown<X extends Extension = Plain>({
   const prefix = scopePrefix(useId());
   const anchors = useMemo(() => new Anchors(prefix, tree.blocks), [prefix, tree.blocks]);
   const served = useServed(tree.blocks, images, videos);
+  const shares = useMemo(() => sharesOf(tree.blocks, replaced), [tree.blocks, replaced]);
   const root = useRef<HTMLDivElement | null>(null);
   const follow = useCallback(
     (target: Followed<X>, from: Element) => {
       if (target.kind === 'anchor' && 'name' in target && typeof target.name === 'string') {
         reveal(root.current, anchors.id(target.name));
       }
-      onFollow?.(target, from);
+      return onFollow?.(target, from);
     },
     [anchors, onFollow],
   );
@@ -115,9 +119,10 @@ export function Markdown<X extends Extension = Plain>({
       ...served,
       sizes,
       replaced,
+      shares,
       keys,
     }),
-    [anchors, follow, extension, served, sizes, replaced, keys],
+    [anchors, follow, extension, served, sizes, replaced, shares, keys],
   );
   return (
     <MarkdownProvider rendering={rendering}>

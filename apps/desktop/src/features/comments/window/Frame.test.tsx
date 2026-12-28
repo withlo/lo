@@ -10,7 +10,6 @@ import type * as TabShared from '../../tab/window/shared.ts';
 import type { DraftPlaceRow } from '../contract.ts';
 import { Box } from './boxes.ts';
 import { frameOf } from './Frame.tsx';
-import { wroteHere } from './store.ts';
 
 vi.mock('../../../window/commands/registry.ts', () => ({
   registry: () => ({ keysOf: () => [], system: 'mac' }),
@@ -61,7 +60,6 @@ test('the frame is drawn as the box is made, not after', () => {
     head: part(),
     note: part(),
     preview: part(),
-    sent: part(),
     dropzone: part(),
     uploads: part(),
     foot: part(),
@@ -89,7 +87,6 @@ test('a box is from the account it’s written as, as it leaves with its view sw
     head: part(),
     note: part(),
     preview: part(),
-    sent: part(),
     dropzone: part(),
     uploads: part(),
     foot: part(),
@@ -111,7 +108,6 @@ test('a comment refused for a base branch that changed says so no more once the 
     head: part(),
     note: part(),
     preview: part(),
-    sent: part(),
     dropzone: part(),
     uploads: part(),
     foot: part(),
@@ -127,68 +123,12 @@ test('a comment refused for a base branch that changed says so no more once the 
   frame.destroy();
 });
 
-test('a box sending its comment notes its text, so the comment’s card shows it until GitHub’s rendering is in', async () => {
-  const box = new Box(
-    'v9',
-    {
-      kind: 'thread',
-      commit: 'a'.repeat(40),
-      path: 'src/backoff.ts',
-      lines: { start: null, end: { side: 'RIGHT', number: 5 } },
-    },
-    'review',
-    '<sup>Sent</sup> with a tag',
-  );
-  const parts = {
-    head: part(),
-    note: part(),
-    preview: part(),
-    sent: part(),
-    dropzone: part(),
-    uploads: part(),
-    foot: part(),
-  };
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the frame reads none of it here.
-  const frame = frameOf(box)(parts, {} as Composer);
-  expect(wroteHere('v9', '<sup>Sent</sup> with a tag')).toBe(false);
-  box.set({ busy: true });
-  await vi.waitFor(() => expect(wroteHere('v9', '<sup>Sent</sup> with a tag')).toBe(true));
-  frame.destroy();
-});
-
 const ON_LINE: DraftPlaceRow = {
   kind: 'thread',
   commit: 'a'.repeat(40),
   path: 'src/backoff.ts',
   lines: { start: null, end: { side: 'RIGHT', number: 5 } },
 };
-
-/** What a box at `place` draws in its own place while its text, "On its way", is sent. */
-function sentAs(place: DraftPlaceRow): string {
-  const box = new Box('v10', place, 'now', 'On its way');
-  const parts = {
-    head: part(),
-    note: part(),
-    preview: part(),
-    sent: part(),
-    dropzone: part(),
-    uploads: part(),
-    foot: part(),
-  };
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the frame reads none of it here.
-  const frame = frameOf(box)(parts, {} as Composer);
-  flushSync(() => box.set({ busy: true }));
-  const text = parts.sent.textContent;
-  frame.destroy();
-  return text;
-}
-
-test('an edit is its comment’s card while it’s saved, and a comment is drawn in its thread, not here', () => {
-  const edit = sentAs({ kind: 'edit', thread: 'T1', comment: 'C1' });
-  expect(edit).toBe('tess-okafor (you)Saving…On its way');
-  expect(sentAs(ON_LINE)).toBe('');
-  expect(sentAs({ kind: 'reply', thread: 'T1' })).toBe('');
-});
 
 /**
  * What a button is called. One that sends also holds what it says while it's working, out of sight
@@ -209,7 +149,6 @@ function drawn(place: DraftPlaceRow): {
     head: part(),
     note: part(),
     preview: part(),
-    sent: part(),
     dropzone: part(),
     uploads: part(),
     foot: part(),

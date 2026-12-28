@@ -51,7 +51,7 @@ import {
   type StackSeed,
 } from '../neighbours.ts';
 import { pendingReview, type PendingReviewRead } from '../pending.ts';
-import { pullLastModified, pullMerged, readPullSummary, type PullSummary } from '../pulls.ts';
+import { askPull, pullMerged, type PullAsked, type PullSeen, type PullSummary } from '../pulls.ts';
 import { readPushHistory, type PushHistory } from '../push-history.ts';
 import {
   pullRequest,
@@ -209,9 +209,24 @@ export interface ListSchedule {
   every: number;
   /**
    * Whether Lo lists them now. It doesn't while the account is signed out, or while the rate limit
-   * is very low or used up; a list asked for then waits until it does.
+   * is very low or used up; a list asked for then waits until it does, but for one that a merge
+   * someone pressed waits on while the limit is only very low.
    */
   listing: boolean;
+}
+
+/** How much longer than the time between lists one may go unconfirmed, in milliseconds: a minute. */
+export const LIST_SLACK = 60_000;
+
+/**
+ * Whether a repository's list of open pull requests last confirmed at `listedAt`, where Lo lists them
+ * every `listEvery`, is by `now` too old for a merge to go by, as in a tab nobody looked at for an hour.
+ */
+export function isListOld(
+  { listedAt, listEvery }: { readonly listedAt: number; readonly listEvery: number },
+  now: number,
+): boolean {
+  return now - listedAt > listEvery + LIST_SLACK;
 }
 
 /**
@@ -379,6 +394,8 @@ const SUMMARY_FRESH_FOR = 5000;
  * them: a tenth and a fifth of the 5,000 an account has.
  */
 const STACK_POINTS = { repository: 500, account: 1000 };
+/** How long a repository's stacks are still kept current once no tab of it is on screen. */
+const STACKS_KEPT_FOR = 10 * 60_000;
 const HOUR = 60 * 60_000;
 /** How long a repository's rulesets are kept before they're read again. */
 const TRUNK_RULES_MAX_AGE = 30 * 60_000;
@@ -562,6 +579,9 @@ interface PullState {
    */
   opening?: Promise<void> | undefined;
   readAt?: number | undefined;
+  /** GitHub's last answer for it, for the next glance, and when the last one was sent. */
+  seen?: PullSeen | undefined;
+  glancedAt?: number | undefined;
   /** The check that says the details changed, until they're fetched. */
   detailsDue?: PullRequestCheck | undefined;
   /**
@@ -609,6 +629,8 @@ interface RepoState {
    * a change to a stack does.
    */
   needed: number;
+  /** The same, by a merge someone pressed: it's read then while the rate limit is very low too. */
+  pressed: number;
   /**
    * The pull requests the last poll that was answered read around, by {@link seedKey}: one that's
    * watched since, has moved or was pushed to has it polled at once.
@@ -627,6 +649,8 @@ interface RepoState {
   list: Cached<OpenPullRequestList> | undefined;
   /** What the last poll that was answered keeps for the next one ({@link Neighbours.kept}). */
   kept: unknown;
+  /** When a tab of it was last on screen, by the monotonic clock: nothing before one was. */
+  shownAt: number | undefined;
   rules: Cached<TrunkRuleList> | undefined;
   /** How many reads of `rules` in a row couldn't read the rulesets, and when they may be read again. */
   rulesFailures: number;
@@ -671,6 +695,11 @@ interface Moment {
 /** One poll: a few requests, each waiting for its place in the account's queue. */
 type Job =
   /**
+   * Whether anything about the open pull request changed since GitHub last answered for it, free
+   * while nothing did, between its polls: one that did is polled at once.
+   */
+  | { kind: 'glance'; pull: PullRef; written: number }
+  /**
    * The open pull request: a free conditional GET, and the 1-point check that says what else changed.
    * The tab's own read of it as it opens stands in for the GET ({@link PullState.opening}).
    */
@@ -694,9 +723,10 @@ type Job =
   | { kind: 'read'; pull: PullRef; read: ReadJob };
 
 type Outcome =
-  | { kind: 'open'; summary: Conditional<PullSummary>; check: PullRequestCheck; written: number }
+  | { kind: 'glance'; asked: PullAsked; written: number }
+  | { kind: 'open'; asked: PullAsked; check: PullRequestCheck; written: number }
   | { kind: 'details'; check: PullRequestCheck; details: PullRequest; written: number }
-  | { kind: 'watched'; summary: Conditional<PullSummary> }
+  | { kind: 'watched'; asked: PullAsked }
   | {
       kind: 'repo';
       list: OpenPullRequestList;
@@ -836,10 +866,11 @@ async function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
 
 /**
  * Polls GitHub for one account: the open pull request every 10 s while Lo is in front and every
- * 20 s while it's on screen behind another window, other watched pull requests and their
- * repositories' open pull requests every 2 minutes, and everything every 5 minutes while Lo isn't
- * on screen. Each poll asks first whether anything changed, with requests that are free when
- * nothing did, and fetches details only when something did. Every poll that's due starts, and its
+ * 20 s while it's on screen behind another window, with a glance at whether it changed every few
+ * seconds between; other watched pull requests every 30 s; the stacks of a repository with a tab on
+ * screen, or lately, every 2 minutes; and everything every 5 minutes while Lo isn't on screen. Each
+ * poll asks first whether anything changed, with requests that are free when nothing did, and
+ * fetches details only when something did. Every poll that's due starts, and its
  * requests wait for their places in the account's {@link RequestQueue}: those of the pull request on
  * screen before the rest, slowed or paused by the rate limit and backed off while offline.
  *
@@ -866,6 +897,8 @@ export class Poller {
   #openedAt: number | undefined;
   readonly #pulls = new Map<string, PullState>();
   readonly #repos = new Map<string, RepoState>();
+  /** The pull requests someone waits on what the merge of takes, by key, and how many do. */
+  readonly #waitedOn = new Map<string, { readonly pull: PullRef; times: number }>();
   /**
    * The points finding stacks took in the last hour, or is about to, by repository, each with when by
    * the monotonic clock. They count whether or not the repository is still watched.
@@ -1066,6 +1099,7 @@ export class Poller {
         repo: pull.repo,
         schedule: new Schedule(),
         needed: 0,
+        pressed: 0,
         around: new Set(),
         short: new Set(),
         behind: undefined,
@@ -1073,6 +1107,7 @@ export class Poller {
         retryAt: undefined,
         list: undefined,
         kept: undefined,
+        shownAt: undefined,
         rules: undefined,
         rulesFailures: 0,
         rulesRetryAt: undefined,
@@ -1183,6 +1218,8 @@ export class Poller {
       if (state) await this.#loaded(state.loading);
       return this.pullRequest(pull);
     }
+    const left = this.#open && this.#repos.get(this.#open.repo.key);
+    if (left) left.shownAt = this.#config.monotonic();
     this.#open = pull;
     this.#openedAt = undefined;
     if (pull === undefined) {
@@ -1315,9 +1352,12 @@ export class Poller {
           if (summary === undefined || this.#pulls.get(state.pull.key) !== state) return;
           const said = [summarySays(summary)];
           if (isBefore(state, said, asked)) {
-            // The tab took it as it came: what's known since is said again.
+            // The tab took it as it came: what's known since is said again. A check may have said only
+            // the head, though: then the summary Lo has is older still, and the poll reads it.
             const known = state.summary?.value;
-            if (known) this.#emit({ kind: 'summary', pull: state.pull, summary: known });
+            if (known && !isBefore(state, [summarySays(known)], asked)) {
+              this.#emit({ kind: 'summary', pull: state.pull, summary: known });
+            }
             return;
           }
           this.#know(state, said);
@@ -1325,22 +1365,7 @@ export class Poller {
           // It may be from before a write since: the poll reads it again.
           if (written === state.written) state.readAt = wall;
           const answer = { notModified: false, value: summary, etag: undefined } as const;
-          const taken = takeSummary(state, answer, wall);
-          if (!taken) return;
-          // As for a watched pull request, the details are fetched again, even if the check doesn't
-          // show what changed.
-          state.check = undefined;
-          this.#emit({ kind: 'summary', pull: state.pull, summary: taken });
-          const writes: CacheWrite[] = [
-            () => this.#cache.remove(this.#login, state.pull.key, CHECK),
-            () =>
-              this.#cache.put(this.#login, state.pull.key, [
-                { name: SUMMARY, entry: { value: taken, fetchedAt: wall } },
-              ]),
-          ];
-          const seen = this.#seen;
-          if (seen) writes.push(() => seen(this.#login, state.pull, [taken.head.sha], wall));
-          for (const write of writes) {
+          for (const write of this.#takeSummaryAlone(state, answer, wall, wall)) {
             write().catch((error: unknown) => this.#log(`writing the cache: ${String(error)}`));
           }
         },
@@ -1761,9 +1786,9 @@ export class Poller {
   /** How often Lo lists each watched repository's open pull requests now. */
   listSchedule(): ListSchedule {
     const normal =
-      interval('watched', this.#presence, { kind: 'normal' }, this.#config) ??
-      this.#config.watchedInterval;
-    const every = interval('watched', this.#presence, this.#status.rateLimit, this.#config);
+      interval('stacks', this.#presence, { kind: 'normal' }, this.#config) ??
+      this.#config.stacksInterval;
+    const every = interval('stacks', this.#presence, this.#status.rateLimit, this.#config);
     return every !== undefined && !this.#signedOut
       ? { every, listing: true }
       : { every: normal, listing: false };
@@ -1772,15 +1797,44 @@ export class Poller {
   /**
    * Lists a watched repository's open pull requests again at once, for a merge that waits on them, as
    * when a pull request opened after the list was read, and goes on with the lookups of merged ones
-   * where they stopped short. While Lo doesn't list them, it lists them as soon as it does again.
+   * where they stopped short. While Lo doesn't list them, it lists them as soon as it does again, or
+   * at once, this one time, for a merge someone `pressed` while the rate limit is very low.
    */
-  listAgain(repo: RepoRef): void {
+  listAgain(repo: RepoRef, { pressed = false }: { readonly pressed?: boolean } = {}): void {
     const state = this.#repos.get(repo.key);
     if (!state) return;
     state.schedule.force();
     state.needed = state.schedule.forced;
+    if (pressed) state.pressed = state.schedule.forced;
     this.#wake();
     this.#changed();
+  }
+
+  /**
+   * Notes that someone waits on what `pull`'s merge takes, as a merge pressed before Lo knew that
+   * does, until what this returns is called. Its repository's list of open pull requests, which says
+   * where it sits and whose commits it holds, then goes before all that nobody waits on, for as long
+   * as it hasn't said, at the head it's at now. Nothing is read for it that wasn't due
+   * ({@link Poller.listAgain} does that).
+   */
+  waitOn(pull: PullRef): () => void {
+    const waits = this.#waitedOn.get(pull.key) ?? { pull, times: 0 };
+    waits.times += 1;
+    this.#waitedOn.set(pull.key, waits);
+    this.#wake();
+    let over = false;
+    return () => {
+      if (over) return;
+      over = true;
+      waits.times -= 1;
+      if (waits.times === 0) this.#waitedOn.delete(pull.key);
+      this.#wake();
+    };
+  }
+
+  /** Whether someone waits on what `pull`'s merge takes ({@link Poller.waitOn}), for a read of some of it. */
+  waitedOn(pull: PullRef): boolean {
+    return this.#waitedOn.has(pull.key);
   }
 
   /**
@@ -2667,7 +2721,7 @@ export class Poller {
     };
     /**
      * Notes `job`, polled as `schedule` and `tier` say, or at `owed` if it's owed sooner, unless its
-     * tier isn't polled at all.
+     * tier isn't polled at all under `limit`.
      */
     const poll = (
       schedule: Schedule,
@@ -2675,8 +2729,9 @@ export class Poller {
       job: Job,
       priority: () => ReadPriority,
       owed?: number,
+      limit: RateLimitState = rateLimit,
     ) => {
-      const every = interval(tier, this.#presence, rateLimit, config);
+      const every = interval(tier, this.#presence, limit, config);
       if (every === undefined) return;
       const forced = schedule.isForced();
       const last = schedule.lastPolled;
@@ -2701,6 +2756,13 @@ export class Poller {
       const { pull, schedule, written } = open;
       const own = () => (this.#open?.equals(pull) ? 'foreground' : 'background');
       poll(schedule, 'open', { kind: 'open', pull, written }, own);
+      const glance = this.#glanceDue(open, now);
+      if (glance !== undefined) {
+        const job: Job = { kind: 'glance', pull, written };
+        const priority = () => (own() === 'foreground' ? 'next' : 'background');
+        const at = this.#onceBack(glance);
+        add({ key: keyOf(job), job, at, priority, ticket: 0, forced: false });
+      }
       rest(open);
     }
     for (const state of this.#pulls.values()) {
@@ -2715,19 +2777,53 @@ export class Poller {
       const job = this.#readNeighbours && this.#repoJob(state, now);
       if (job === undefined) continue;
       const priority = () => this.#listPriority(state);
-      const { seeds, front } = job.ask;
+      const { seeds, front, known } = job.ask;
+      const old = state.list !== undefined && this.#isOld(state.list);
       const owed = seeds.flatMap((seed) => {
         const key = seedKey(seed);
-        const own = seed.number === front;
-        if (!state.around.has(key) || (own && state.short.has(key))) {
-          return [Math.max(now, state.retryAt ?? now)];
-        }
-        return own && state.behind?.key === key ? [state.behind.at] : [];
+        const soon = [Math.max(now, state.retryAt ?? now)];
+        if (!state.around.has(key)) return soon;
+        if (seed.number !== front) return [];
+        if (old || state.short.has(key)) return soon;
+        if (state.behind?.key === key) return [state.behind.at];
+        // GitHub gave it as it was before a push while another tab was on screen.
+        return known && isBehind(known, seed) ? soon : [];
       });
       const at = owed.length > 0 ? Math.min(...owed) : undefined;
-      poll(state.schedule, 'watched', job, priority, at);
+      // Nobody has looked at it for a while: it's read once a tab of it is shown, or moves.
+      if (at === undefined && !state.schedule.isForced() && !this.#shownLately(state, now)) {
+        continue;
+      }
+      const { schedule, pressed } = state;
+      const limit: RateLimitState = pressed > schedule.served ? { kind: 'normal' } : rateLimit;
+      poll(schedule, 'stacks', job, priority, at, limit);
     }
     return due;
+  }
+
+  /**
+   * When the open pull request is glanced at next, between its polls: nothing while one is under way
+   * or due first, since it asks the same and more, or after one that failed.
+   */
+  #glanceDue(
+    { pull, schedule, glancedAt, opening, written }: PullState,
+    now: number,
+  ): number | undefined {
+    const { lastPolled } = schedule;
+    const every = (tier: Tier) =>
+      interval(tier, this.#presence, this.#status.rateLimit, this.#config);
+    const [glance, poll] = [every('glance'), every('open')];
+    if (lastPolled === undefined || glance === undefined || poll === undefined) return undefined;
+    if (opening || schedule.isForced() || this.#failures.has(pull.key)) return undefined;
+    if (this.#running.has(keyOf({ kind: 'open', pull, written }))) return undefined;
+    const at = Math.max(lastPolled, glancedAt ?? lastPolled) + glance;
+    return Math.max(at, now) < lastPolled + poll ? at : undefined;
+  }
+
+  /** Whether a tab of `state`'s repository is on screen, or was a little while ago. */
+  #shownLately({ repo, shownAt }: RepoState, now: number): boolean {
+    if (this.#open?.repo.equals(repo)) return true;
+    return shownAt !== undefined && now - shownAt < STACKS_KEPT_FOR;
   }
 
   /** `at`, or when Lo tries GitHub again while it can't be reached, whichever is later. */
@@ -2803,22 +2899,25 @@ export class Poller {
 
   /**
    * Who waits on the poll of a watched repository: a merge or a change to a stack that needs its
-   * list; or whoever looks at the open pull request, whose stack isn't known yet, or not since a
-   * push, or which they refreshed, behind the rest of what's on screen.
+   * list, or one pressed before it says what that takes; or whoever looks at the open pull request,
+   * whose stack isn't known yet, or not since a push, or is too old to go by, or which they refreshed,
+   * behind the rest of what's on screen.
    */
-  #listPriority({ repo, schedule, needed, list, around }: RepoState): ReadPriority {
+  #listPriority(state: RepoState): ReadPriority {
+    const { repo, schedule, needed, list } = state;
     if (needed > schedule.served) return 'foreground';
+    const old = list !== undefined && this.#isOld(list);
+    const unsaid = (pull: PullRef) =>
+      pull.repo.equals(repo) &&
+      (old || !saysOf(state, pull.number, this.#pulls.get(pull.key)?.summary?.value));
+    if ([...this.#waitedOn.values()].some(({ pull }) => unsaid(pull))) return 'foreground';
     if (!this.#open?.repo.equals(repo)) return 'background';
-    const { number } = this.#open;
-    const summary = this.#pulls.get(this.#open.key)?.summary?.value;
-    // One from the cache is from before Lo started.
-    const known =
-      list !== undefined &&
-      (around.size > 0 || list.value.partial) &&
-      isAround(list.value, number) &&
-      !(summary && isBehind(list.value, stackSeed(summary))) &&
-      !list.value.commits.reading.includes(number);
-    return known && !schedule.isForced() ? 'background' : 'next';
+    return unsaid(this.#open) || schedule.isForced() ? 'next' : 'background';
+  }
+
+  /** Whether `list` is too old to go by ({@link isListOld}). */
+  #isOld({ fetchedAt: listedAt }: Cached<OpenPullRequestList>): boolean {
+    return isListOld({ listedAt, listEvery: this.listSchedule().every }, this.#config.now());
   }
 
   /** Whether details and reads are fetched again once they're old: on screen, unless the rate limit is very low. */
@@ -3041,16 +3140,23 @@ export class Poller {
   /** Asks GitHub what `job` polls, each request waiting at the client's gate. */
   async #answer(job: Job, client: GithubClient): Promise<Outcome> {
     switch (job.kind) {
+      case 'glance': {
+        const { pull, written } = job;
+        const state = this.#pulls.get(pull.key);
+        if (state) state.glancedAt = this.#config.monotonic();
+        const asked = await askPull(client, pull, state?.summary?.value, state?.seen);
+        return { kind: 'glance', asked, written };
+      }
       case 'open': {
         const { owner, name } = job.pull.repo;
         this.#noteStale(job.pull);
         const reading = settle(this.#openSummary(client, job.pull));
         const check = await settle(pullRequestCheck(client, owner, name, job.pull.number));
-        const summary = await reading;
-        if (!summary.ok) throw summary.error;
+        const asked = await reading;
+        if (!asked.ok) throw asked.error;
         if (!check.ok) throw check.error;
         const { written } = job;
-        return { kind: 'open', summary: summary.value, check: check.value, written };
+        return { kind: 'open', asked: asked.value, check: check.value, written };
       }
       case 'details': {
         const { check, pull, written } = job;
@@ -3060,8 +3166,7 @@ export class Poller {
       }
       case 'watched': {
         const known = this.#pulls.get(job.pull.key)?.summary?.value;
-        const summary = await getSummary(client, job.pull, known);
-        return { kind: 'watched', summary };
+        return { kind: 'watched', asked: await askPull(client, job.pull, known) };
       }
       case 'repo': {
         const { repo, ask, written } = job;
@@ -3119,14 +3224,15 @@ export class Poller {
 
   /**
    * What the open pull request's poll asks beside its check: what changed since the summary Lo has,
-   * or nothing when the tab's own read of it as it opens says so, once that's in.
+   * or nothing when a glance just did, or the tab's own read of it as it opens, once that's in.
    */
-  async #openSummary(client: GithubClient, pull: PullRef): Promise<Conditional<PullSummary>> {
+  async #openSummary(client: GithubClient, pull: PullRef): Promise<PullAsked> {
     const state = this.#pulls.get(pull.key);
     if (state?.opening) await state.opening;
     const fresh =
       state?.readAt !== undefined && this.#config.now() - state.readAt < SUMMARY_FRESH_FOR;
-    return fresh ? { notModified: true } : getSummary(client, pull, state?.summary?.value);
+    if (fresh) return { summary: { notModified: true }, seen: undefined };
+    return askPull(client, pull, state?.summary?.value);
   }
 
   /** Takes in a poll's answer, and makes the cache writes that come of it. */
@@ -3159,9 +3265,9 @@ export class Poller {
     const now = this.#config.monotonic();
     const wall = this.#config.now();
     const target = targetOf(job);
-    // A read, or the details, keeps apart from its pull request's polls.
-    const schedule =
-      job.kind === 'read' || job.kind === 'details' ? undefined : this.#schedule(target);
+    // A read, the details and a glance keep apart from their pull request's polls.
+    const apart = job.kind === 'read' || job.kind === 'details' || job.kind === 'glance';
+    const schedule = apart ? undefined : this.#schedule(target);
     if (job.kind === 'read') {
       const read = this.#pulls.get(job.pull.key)?.reads.get(job.read.name);
       if (read) {
@@ -3181,9 +3287,9 @@ export class Poller {
     }
     const repo = job.kind === 'repo' && !result.ok ? this.#repos.get(job.repo.key) : undefined;
     if (repo) {
-      const { openInterval, watchedInterval, jitter, random } = this.#config;
+      const { openInterval, stacksInterval, jitter, random } = this.#config;
       repo.failures += 1;
-      const wait = backoff(repo.failures, openInterval, watchedInterval, jitter, random());
+      const wait = backoff(repo.failures, openInterval, stacksInterval, jitter, random());
       repo.retryAt = now + wait;
     }
     let writes: CacheWrite[] = [];
@@ -3191,12 +3297,16 @@ export class Poller {
     if (result.ok) {
       // One sent before GitHub asked Lo to hold off says nothing about the requests after that.
       if (this.#status.rateLimit.kind !== 'paused') this.#secondary.attempts = 0;
-      this.#failures.delete(target.key);
+      // A glance says nothing of the rest of a poll, which may go on failing.
+      if (job.kind !== 'glance') this.#failures.delete(target.key);
       schedule?.polled(now, ticket);
       writes = this.#apply(result.value, target, wall, sent);
     } else {
       const detail = detailOf(result.error);
-      if (detail.kind === 'network' || detail.kind === 'tokenUnavailable') {
+      const unreachable = detail.kind === 'network' || detail.kind === 'tokenUnavailable';
+      // A glance that hangs or is lost says nothing of the network, which polls may be answered over
+      // meanwhile. Its own poll, due soon after, does.
+      if (unreachable && job.kind !== 'glance') {
         schedule?.serve(ticket);
         const failure = new GithubError(detail);
         // Of the requests under way as the network went, the first to fail says so for them all.
@@ -3215,8 +3325,9 @@ export class Poller {
         this.#log(`reading ${name} for ${target.toString()}: ${new GithubError(detail).message}`);
         this.#readFailed(job.pull, name, generation, now);
         this.#emit({ kind: 'readFailed', pull: job.pull, name, error: detail });
-      } else {
-        // Logged once while it keeps failing the same way.
+      } else if (job.kind !== 'glance') {
+        // Logged once while it keeps failing the same way. A glance that fails says nothing: the
+        // poll due soon after fails as it did, and says so.
         const message = new GithubError(detail).message;
         if (this.#failures.get(target.key) !== message) {
           this.#log(`polling ${target.toString()}: ${message}`);
@@ -3342,18 +3453,44 @@ export class Poller {
       if (seen && unique.length > 0) writes.push(() => seen(login, pull, unique, wall));
     };
     switch (outcome.kind) {
+      case 'glance': {
+        if (!(target instanceof PullRef)) return writes;
+        const state = this.#pulls.get(target.key);
+        // The poll a write since asked for asks the same.
+        if (!state || outcome.written !== state.written) return writes;
+        const { summary: asked, seen } = outcome.asked;
+        const said = answerSays(asked);
+        // From before what Lo knows, as when a poll sent after it has answered already, it says
+        // nothing: the next one does.
+        const overtaken = (state.schedule.lastPolled ?? 0) > sent.at;
+        if (overtaken || isBefore(state, said, sent.at)) return writes;
+        const was = state.seen?.rest;
+        noteSeen(state, seen);
+        const same =
+          asked.notModified ||
+          (sameJson(state.summary?.value, asked.value) &&
+            (seen === undefined || sameJson(was, seen.rest)));
+        if (same) return writes;
+        this.#know(state, said);
+        // Its poll says what else changed, without asking this again.
+        state.schedule.force();
+        state.readAt = wall;
+        return this.#takeSummaryAlone(state, asked, sent.wall, wall);
+      }
       case 'open': {
         if (!(target instanceof PullRef)) return writes;
         const state = this.#pulls.get(target.key);
         if (!state) return writes;
         state.readAt = undefined;
-        const { check, summary: asked } = outcome;
+        const { check } = outcome;
+        const { summary: asked, seen } = outcome.asked;
         const said = [...answerSays(asked), checkSays(check)];
         if (isBefore(state, said, sent.at)) {
           state.schedule.force();
           return writes;
         }
         this.#know(state, said);
+        noteSeen(state, seen);
         // Sent before a write to it ended, it may not say what the write changed: the poll the write
         // asked for does. It has everything else, such as a push.
         const overtaken = outcome.written !== state.written;
@@ -3425,31 +3562,23 @@ export class Poller {
         if (!(target instanceof PullRef) || this.#open?.equals(target)) return writes;
         const state = this.#pulls.get(target.key);
         if (!state) return writes;
-        const said = answerSays(outcome.summary);
+        const { summary: asked, seen } = outcome.asked;
+        const said = answerSays(asked);
         if (isBefore(state, said, sent.at)) {
           state.schedule.force();
           return writes;
         }
         this.#know(state, said);
-        const summary = takeSummary(state, outcome.summary, sent.wall);
-        if (summary) {
-          // The details need fetching again when it's opened, even if the check doesn't show what
-          // changed.
-          state.check = undefined;
-          see(target, [summary.head.sha]);
-          writes.push(() => cache.remove(login, target.key, CHECK));
-          put(SUMMARY, summary);
-          this.#emit({ kind: 'summary', pull: target, summary });
-        } else {
-          touch(SUMMARY);
-        }
-        return writes;
+        noteSeen(state, seen);
+        const taken = this.#takeSummaryAlone(state, asked, sent.wall, wall);
+        if (taken.length === 0) touch(SUMMARY);
+        return [...taken, ...writes];
       }
       case 'repo': {
         if (!(target instanceof RepoRef)) return writes;
         const state = this.#repos.get(target.key);
         if (!state) return writes;
-        const { watchedInterval, jitter, random } = this.#config;
+        const { stacksInterval, jitter, random } = this.#config;
         const now = this.#config.monotonic();
         const { rules, list, kept, tried, behind: key } = outcome;
         state.around = outcome.around;
@@ -3457,7 +3586,7 @@ export class Poller {
         if (key === undefined) state.behind = undefined;
         else {
           const tries = state.behind?.key === key ? state.behind.tries + 1 : 1;
-          const again = backoff(tries, CATCH_UP_AFTER, watchedInterval, jitter, random());
+          const again = backoff(tries, CATCH_UP_AFTER, stacksInterval, jitter, random());
           state.behind = { key, tries, at: now + again };
         }
         state.failures = 0;
@@ -3469,7 +3598,7 @@ export class Poller {
             state.rulesFailures += 1;
             const wait = backoff(
               state.rulesFailures,
-              watchedInterval,
+              stacksInterval,
               TRUNK_RULES_MAX_AGE,
               jitter,
               random(),
@@ -3567,6 +3696,31 @@ export class Poller {
           `a poll's outcome Lo doesn't know: ${JSON.stringify(outcome satisfies never)}`,
         );
     }
+  }
+
+  /**
+   * Takes in `answer`, GitHub's about `state`'s pull request at `asked`, heard at `wall` with no check
+   * beside it. Returns the cache writes to make: none when it says nothing new.
+   */
+  #takeSummaryAlone(
+    state: PullState,
+    answer: Conditional<PullSummary>,
+    asked: number,
+    wall: number,
+  ): CacheWrite[] {
+    const summary = takeSummary(state, answer, asked);
+    if (summary === undefined) return [];
+    const { pull } = state;
+    const [login, cache, seen] = [this.#login, this.#cache, this.#seen];
+    // The details are fetched again with the next check, even if it doesn't show what changed.
+    state.check = undefined;
+    this.#emit({ kind: 'summary', pull, summary });
+    const entry = { value: summary, fetchedAt: asked };
+    return [
+      ...(seen ? [() => seen(login, pull, [summary.head.sha], wall)] : []),
+      () => cache.remove(login, pull.key, CHECK),
+      () => cache.put(login, pull.key, [{ name: SUMMARY, entry }]),
+    ];
   }
 
   /** Notes what an answer just `said` of `state`'s pull request that's news. */
@@ -3683,19 +3837,36 @@ function changedOf(changes: Changes, name: string): readonly string[] | 'anythin
   return undefined;
 }
 
+/**
+ * Whether the repository's list, as read since Lo started and since the last push to pull request
+ * `number`, as `summary` has it, says where that sits and whose commits it holds, or that GitHub
+ * doesn't say.
+ */
+function saysOf(
+  { list, around }: RepoState,
+  number: number,
+  summary: PullSummary | undefined,
+): boolean {
+  return (
+    list !== undefined &&
+    // One from the cache is from before Lo started.
+    (around.size > 0 || list.value.partial) &&
+    isAround(list.value, number) &&
+    !(summary && isBehind(list.value, stackSeed(summary))) &&
+    !list.value.commits.reading.includes(number)
+  );
+}
+
 /** Whether someone waits on a run of `read` they asked for, which hasn't ended ({@link Poller.readAfresh}). */
 function isWaitedOn({ asked, tried }: ReadState): boolean {
   return asked !== undefined && asked > (tried ?? -1);
 }
 
-/** A conditional GET of a pull request, asking about changes since GitHub last updated the summary Lo has. */
-function getSummary(
-  client: GithubClient,
-  pull: PullRef,
-  known: PullSummary | undefined,
-): Promise<Conditional<PullSummary>> {
-  const since = known && pullLastModified(known);
-  return client.getModifiedSince(pull.restPath(), since, readPullSummary);
+/** Notes what GitHub's answer for `state`'s pull request leaves to ask about next, if it said. */
+function noteSeen(state: PullState, seen: PullSeen | undefined): void {
+  if (seen === undefined) return;
+  // A `304` doesn't say what the ETag moved for: what was known of that is what to compare with next.
+  state.seen = { ...seen, rest: seen.rest ?? state.seen?.rest };
 }
 
 /**

@@ -286,9 +286,12 @@ const COULDNT: Readonly<Record<'comment' | 'edit', string>> = {
   edit: 'Couldn’t save the comment',
 };
 
-/** What says a comment, or an edit, wasn't sent: "Couldn’t send the comment". */
-export function couldnt(doing: 'comment' | 'edit'): string {
-  return COULDNT[doing];
+/**
+ * What says a comment, or an edit, wasn't sent: "Couldn’t send the comment". Of `count` of them, an
+ * edit counted as a comment: "Couldn’t send 2 comments".
+ */
+export function couldnt(doing: 'comment' | 'edit', count = 1): string {
+  return count === 1 ? COULDNT[doing] : `Couldn’t send ${count} comments`;
 }
 
 /** What a box's note is titled while nobody knows whether GitHub took its text. */
@@ -314,10 +317,16 @@ export const CHECK_FIRST = 'Check again first';
 
 /**
  * Why a box's text, or a change to a thread, wasn't sent; or, as Lo finds while it's written, why it
- * can't be: `unchanged`, the revision doesn't change its file, so GitHub takes no comment there.
+ * can't be: `unchanged`, the revision doesn't change its file, so GitHub takes no comment there; or
+ * `lines`, the lines it was to go on, chosen just before it was sent, can't be its, and `why`.
  */
 export type Refusal =
-  SendRefusal | ActRefusal | { readonly kind: 'unchanged' } | { readonly kind: 'elsewhere' };
+  | SendRefusal
+  | ActRefusal
+  | { readonly kind: 'unchanged' }
+  | { readonly kind: 'elsewhere' }
+  | { readonly kind: 'notAttached' }
+  | { readonly kind: 'lines'; readonly why: string };
 
 /** What was being done: a comment written, an edit saved, or a change to a thread. */
 export type Doing = 'comment' | 'edit' | 'resolve' | 'unresolve' | 'delete';
@@ -418,6 +427,11 @@ export function refusalNote(
     // The head says where it goes now, and why.
     case 'elsewhere':
       return note('Where it goes has changed.', undefined, COULDNT[doing]);
+    // Which file, and why, its own note says.
+    case 'notAttached':
+      return note('A file didn’t attach.', undefined, COULDNT[doing]);
+    case 'lines':
+      return note(`${refusal.why}.`, undefined, COULDNT[doing]);
     case 'paused':
       return note(
         `GitHub’s rate limit resets at ${clock(refusal.until)}.`,
@@ -454,12 +468,15 @@ export function refusalNote(
   }
 }
 
-/** What a box says while nobody knows whether GitHub took its text: it offers to look. */
-function unconfirmed(doing: 'comment' | 'edit'): BoxNote {
+/**
+ * What a box says while nobody knows whether GitHub took its text: it offers to look. Of `count` of
+ * them, an edit counted as a comment: "2 comments not confirmed".
+ */
+export function unconfirmed(doing: 'comment' | 'edit', count = 1): BoxNote {
   return {
     key: 'sending',
     tone: 'warning',
-    title: NOT_CONFIRMED[doing],
+    title: count === 1 ? NOT_CONFIRMED[doing] : `${count} comments not confirmed`,
     text: NO_ANSWER,
     offers: ['checkAgain'],
   };
@@ -522,7 +539,11 @@ export function notesOf(
 }
 
 /** What a sent comment's card says while GitHub hasn't answered for it: an edit's, `edit`. */
-export function sentLabel(sending: Sending | null, edit: boolean): string {
+export function sentLabel(
+  { sending, uploading }: { readonly sending: Sending | null; readonly uploading: boolean },
+  edit: boolean,
+): string {
+  if (uploading) return 'Uploading…';
   if (sending === 'checking') return 'Checking…';
   return edit ? 'Saving…' : 'Sending…';
 }
@@ -578,6 +599,9 @@ export function couldntSaveOn(number: number): string {
 /** Why a comment sent as its tab closed didn't go. */
 export const CLOSED_FIRST = 'Its tab closed first.';
 
+/** Why one that waited for its file as its window went didn't go. */
+export const STILL_UPLOADING = 'A file was still uploading.';
+
 /** What a note's button opens a draft's closed tab again with, and the draft in it. */
 export const OPEN_DRAFT = 'Open draft';
 
@@ -596,6 +620,9 @@ export const NO_LINE_BELOW = 'No line below takes a comment';
 
 /** Why a comment's lines can't lose their first or last. */
 export const ONE_LINE = 'The comment is on one line';
+
+/** Why a comment's lines stayed as they were, where the diff doesn't draw the new ones, or went. */
+export const UNMOVED = 'Couldn’t change the comment’s lines';
 
 /** Why a comment can't go on lines another draft is on: "A draft is already on lines 35–38". */
 export function draftOn(lines: Lines): string {

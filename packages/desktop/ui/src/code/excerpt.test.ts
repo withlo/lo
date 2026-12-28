@@ -239,6 +239,11 @@ function titled(lists: string[][]): (readonly [string, string[]])[] {
   return lists.map((keys) => [keys.join(''), keys] as const);
 }
 
+/** New line `line` of `a0`, the file the first excerpt of {@link inScroll} shows. */
+function onA0(line: number) {
+  return { file: 'a0', side: 'new', line } as const;
+}
+
 function at(line: number, side: 'old' | 'new' = 'new'): Place {
   return { file: 'a', side, line };
 }
@@ -878,15 +883,13 @@ describe('threads and comment boxes', () => {
     await frame();
     const on = composerEvents();
     const sent = shown.compose(at(6), 'Sent', on);
-    sent.hold(true);
+    sent.freeze(true);
     sent.close();
     expect(boxes()).toHaveLength(1);
-    expect(boxes()[0]!.classList).toContain('is-sent');
     expect(on.close).not.toHaveBeenCalled();
     const next = shown.compose(at(6), 'Next', on);
     expect(boxes()).toHaveLength(1);
-    expect(boxes()[0]!.classList).not.toContain('is-sent');
-    next.hold(true);
+    next.freeze(true);
     next.close();
     expect(boxes()).toHaveLength(1);
     editor().contentDOM.dispatchEvent(new Event('pointerdown', { bubbles: true }));
@@ -899,7 +902,7 @@ describe('threads and comment boxes', () => {
     await frame();
     const { render } = plain();
     const sent = shown.compose(at(6), 'Sent', composerEvents());
-    sent.hold(true);
+    sent.freeze(true);
     sent.close();
     shown.setThreads([thread('here', 6)], render);
     expect(drawnThreads()).toEqual(['here']);
@@ -1008,7 +1011,7 @@ describe('threads and comment boxes', () => {
     sizes.resize(content, 40);
     // Closed as the reply came in the thread's rows: the box stays, the reply on it.
     const reply = shown.compose({ thread: 'here' }, 'A reply', composerEvents());
-    reply.hold(true);
+    reply.freeze(true);
     shown.setThreads([{ ...thread('here', 6), version: 2 }], render);
     reply.close();
     expect(parent!.querySelector('.lo-diffcomposer')).not.toBeNull();
@@ -1525,6 +1528,18 @@ describe('a new comment’s lines changing', () => {
     expect(excerpt.popoverPinned()).toBe(true);
     expect(inBox(document.activeElement)).toBe(true);
     expect(composer.move({ file: 'a0', side: 'new', from: 7, to: 30 })).toBe(false);
+  });
+
+  test('beside lines, the cursor goes with its box from the box’s lines, and stays where the reader is off them', () => {
+    const { excerpt } = inScroll(1).shown[0]!;
+    const composer = excerpt.compose(onA0(8), 'Hi', composerEvents());
+    expect(excerpt.keyState().target).toMatchObject({ kind: 'line', at: onA0(8) });
+    expect(composer.move(onA0(10))).toBe(true);
+    expect(excerpt.keyState().target).toMatchObject({ kind: 'line', at: onA0(10) });
+    excerpt.reveal({ kind: 'line', at: onA0(13) });
+    expect(composer.move(onA0(9))).toBe(true);
+    expect(excerpt.popoverPinned()).toBe(true);
+    expect(excerpt.keyState().target).toMatchObject({ kind: 'line', at: onA0(13) });
   });
 });
 

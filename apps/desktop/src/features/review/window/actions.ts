@@ -30,15 +30,16 @@ import { savesIn } from '../../../window/saving.ts';
 import {
   type Attachable,
   endUploads,
+  isUploading,
   leaveUploads,
   leavingFrom,
+  reviewUploading,
   type Saved,
   takeUploads,
   threadsOf,
-  uploadsHold,
   uploadsIn,
 } from '../../comments/window/shared.ts';
-import { shipShowing, yourVerdict } from '../../merge/window/shared.ts';
+import { saysApproval, yourVerdict } from '../../merge/window/shared.ts';
 import { showRevision as shows } from '../../revisions/window/shared.ts';
 import {
   activeTab,
@@ -59,6 +60,7 @@ import {
   refusedAtOnce,
   SIGN_IN,
   SUBMIT_THERE,
+  UPLOADING,
   type KeptReview,
   type ReviewEventRow,
   type ShownComments,
@@ -104,9 +106,6 @@ import {
 
 /** What the dialog is titled: its command's name. */
 export const TITLE = 'Submit review';
-
-/** Why the dialog's main button is off while a file attached to the summary uploads. */
-export const UPLOADING = 'A file is still uploading';
 
 /** A pull request, as a tab names it. */
 type Named = NonNullable<ReturnType<typeof namedIn>>;
@@ -553,7 +552,8 @@ export function whyNot(now = Date.now()): string | undefined {
   if (can !== true) return can;
   const away = offline(dialog.view);
   if (away !== undefined) return away;
-  if (uploadsHold(summaryBox(dialog.view))) return UPLOADING;
+  // A comment that waits for one goes with the review.
+  if (isUploading(summaryBox(dialog.view)) || reviewUploading(dialog.view)) return UPLOADING;
   const until = pausedUntil(kepts.get(dialog.view)?.pausedUntil, now);
   return until === undefined ? undefined : pausedReason(until);
 }
@@ -819,7 +819,7 @@ let saying = Promise.resolve();
 
 /**
  * Says each review that didn't go that no window has said, in a toast: as this one opens, and as
- * main says one didn't once the window that pressed it had closed.
+ * main says one didn't once the page that pressed it had gone.
  */
 export function sayUnsaid(): void {
   saying = saying.then(sayNext).catch((error: unknown) => {
@@ -1033,8 +1033,9 @@ function landed(
           followed: sent?.followed,
         },
   );
-  // Approve and ship's dialog says what it approved, and nothing else says it again.
-  if (!onScreen(pull) && !shipShowing(view)) announce(toastOf(event, pull.number));
+  // What approves and merges says so once, with what came of the merge.
+  if (onScreen(pull) || saysApproval(pull.repo, pull.number, on ?? undefined)) return;
+  announce(toastOf(event, pull.number));
 }
 
 /**
@@ -1064,7 +1065,8 @@ export function heard(submission: Submission): void {
   const sent = sents.get(id);
   if (sent && state === 'notSubmitted') sents.set(id, { ...sent, stage: 'failed' });
   const as = loginOf(id);
-  if (as !== undefined && !onScreen(pull)) toldAway({ view: id, pull, as }, sent?.event, state);
+  if (as === undefined || onScreen(pull) || saysApproval(repo, number, sent?.on)) return;
+  toldAway({ view: id, pull, as }, sent?.event, state);
 }
 
 /**

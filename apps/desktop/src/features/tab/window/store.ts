@@ -13,7 +13,9 @@ import {
   type PullView,
   type Tab,
   type Tabs,
+  type Without,
 } from '../contract.ts';
+import { takePlaces } from './places.ts';
 import { forgetClosed, switching } from './switched.ts';
 
 export interface TabsState {
@@ -23,13 +25,16 @@ export interface TabsState {
   readonly active: string | undefined;
   /** There's a closed tab to reopen. */
   readonly closed?: true | undefined;
+  /** What a view is drawn without, by its id, where the window stopped on it more than once. */
+  readonly without?: Readonly<Record<string, Without>> | undefined;
 }
 
 export const tabsStore = createStore<TabsState>()(() => ({ tabs: [], active: undefined }));
 
-/** Shows the tabs main sent. */
-export function showTabs({ tabs, active, closed }: Tabs): void {
-  tabsStore.setState(closed === undefined ? { tabs, active } : { tabs, active, closed }, true);
+/** Shows the tabs main sent, each view new to the window from where main has the reader in it. */
+export function showTabs({ tabs, active, closed, places = {}, without }: Tabs): void {
+  takePlaces(tabs, places);
+  tabsStore.setState({ tabs, active, closed, without }, true);
 }
 
 /** The tab on screen in `state`, as main sent it. */

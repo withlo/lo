@@ -15,6 +15,7 @@ import {
   followQueues,
   offersJump,
   openRow,
+  sayUnsaid,
   sentPlan,
 } from './acting.ts';
 import {
@@ -88,5 +89,6 @@ export default {
     onClosed(closedQueue);
     onTabSwitch(closedQueue);
     followQueues();
+    sayUnsaid();
   },
 } satisfies WindowFeature;

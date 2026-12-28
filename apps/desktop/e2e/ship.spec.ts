@@ -1,32 +1,22 @@
-// Approve and ship: Lo, started on the replay server as rozed-bot, on generation 10 of
+// Approving and merging at once: Lo, started on the replay server as rozed-bot, on generation 10 of
 // `testing/fixtures/merge.sh`'s pull requests in rozed-dev/e2e, as recorded from the app with
-// writes. `⌘⇧⏎` on a pull request rozed-bot opened approves nothing and merges it from one
-// confirmation, which then says it's done (`app_merge_ship`, served a stage at a time, so however
-// long Lo takes to look up the merged pull requests, it reads the pull request as it was until it
-// merges it); into `e4/queued`, while its `ci` runs, it turns on auto-merge
-// (`app_merge_ship_queued`). From derived answers, as GitHub takes no approval from a pull
-// request's author: on one someone else opened it approves the revision on screen, then turns on
-// auto-merge (`app_merge_ship_queued_others`), or stops after approving, saying so, when GitHub then
-// reads it as conflicting (`app_merge_ship_queued_conflict`); a push after the plan stops it before
-// approving (`app_merge_ship_queued_moved`); and a push once auto-merge is on has the watch turn
-// auto-merge off (`app_merge_ship_watched`).
+// writes. `⌘⇧⏎` opens the merge panel on approving first. On a pull request rozed-bot opened there's
+// nothing to approve, so it's the panel that merges it (`app_merge_ship`). From derived answers, as
+// GitHub takes no approval from a pull request's author: on one someone else opened, into
+// `e4/queued` while its `ci` runs, `⌘⏎` approves the revision on screen and then turns on auto-merge
+// (`app_merge_ship_queued_others`); and a push once that's on has the watch turn auto-merge off
+// (`app_merge_ship_watched`). Each is served a stage at a time, so however long Lo takes to look up
+// the merged pull requests, it reads the pull request as it was until it changes it.
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { cassette as recorded } from '@lo/testing';
 import { MERGE_PULLS, writeMergeRemote } from '@lo/testing/git';
 import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import type { Page } from '@playwright/test';
 
-import {
-  appFolder,
-  DIFF_FIRST,
-  expect,
-  KEYCHAIN,
-  sendAgain,
-  tabBanners,
-  test as base,
-} from './app.ts';
+import { appFolder, DIFF_FIRST, expect, KEYCHAIN, tabBanners, test as base } from './app.ts';
 import { type Asked, Staged } from './staged.ts';
 
 const { pulls } = MERGE_PULLS[10];
@@ -46,30 +36,32 @@ const WATCHED = 5_000;
  */
 const LOOKUPS = 60_000;
 
-/** Whether a request merges a pull request. */
-function merging({ method, url }: Asked): boolean {
+/** Whether a request merges a pull request, or turns on auto-merge. */
+function merging({ method, url, operation }: Asked): boolean {
+  if (operation === 'EnablePullRequestAutoMerge') return true;
   return method === 'PUT' && new URL(url).pathname.endsWith('/merge-async');
 }
 
 /**
- * `test`, with Lo signed in as rozed-bot on a replay server that answers from `cassette`, a stage
- * at a time when `staged` says, each ending with a merge (`./staged.ts`), and a read Lo makes
- * sooner than recorded getting its first answer, fetching from generation 10's repository, built
- * on this machine.
+ * `test`, with Lo signed in as rozed-bot on a replay server that answers from `cassette`, a stage at a
+ * time, each ending with a merge or auto-merge turned on (`./staged.ts`), a read Lo makes sooner than
+ * recorded getting its first answer, and an approval its answer from the start; fetching from
+ * generation 10's repository, built on this machine.
  */
 const test = base.extend<{
   cassette: string;
-  staged: boolean;
   watched: number | undefined;
   github: ReplayServer;
   remote: string;
 }>({
   cassette: ['app_merge_ship', { option: true }],
-  staged: [false, { option: true }],
   watched: [undefined, { option: true }],
-  github: async ({ cassette, staged }, use) => {
+  github: async ({ cassette }, use) => {
+    const approvals = recorded(cassette)
+      .interactions.map(({ interaction }) => interaction)
+      .filter(({ request }) => request.operation === 'AddPullRequestReview');
     const server = await serveReplay(
-      staged ? new Staged(cassette, merging, { sooner: true }) : cassette,
+      new Staged(cassette, merging, { first: approvals, sooner: true }),
     );
     await use(server);
     await server.close();
@@ -99,25 +91,20 @@ const test = base.extend<{
 // Their pull requests have no overview, and the cassette doesn’t answer for their timelines.
 test.use({ settings: DIFF_FIRST });
 
-/** The header's merge status. */
-const status = (page: Page) =>
-  page.locator('header.pr-header:visible').locator('button[aria-haspopup="dialog"]');
+/** The header of the tab on screen, which says how its merge goes. */
+const header = (page: Page) => page.locator('header.pr-header:visible');
+
+/** The header's merge status, while it opens the panel. */
+const status = (page: Page) => header(page).locator('button[aria-haspopup="dialog"]');
 
 /** `⌘⇧⏎`, which is Ctrl+Shift+Enter on Linux. */
 const SHIP = process.platform === 'darwin' ? 'Meta+Shift+Enter' : 'Control+Shift+Enter';
 
-/** Approve and ship's dialog. */
-const dialog = (page: Page) => page.getByTestId('ship-confirm');
-
-/** The note Lo says at the bottom of the window. */
-const said = (page: Page, text: string) => page.getByRole('status').filter({ hasText: text });
-
-/** What the dialog says it did, once it's done, beside "Done". */
-const done = (page: Page, line: string) =>
-  dialog(page).getByRole('status').filter({ hasText: line });
+/** The merge panel, once open. */
+const panel = (page: Page) => page.locator('[data-lo-scope="merge"]');
 
 /** Its steps, a line each. */
-const steps = (page: Page) => dialog(page).getByRole('listitem');
+const steps = (page: Page) => panel(page).getByRole('listitem');
 
 /** Opens pull request `number`'s tab once rozed-bot's account is added. */
 async function open(page: Page, number: number, shown: string): Promise<void> {
@@ -134,28 +121,18 @@ async function open(page: Page, number: number, shown: string): Promise<void> {
 }
 
 /**
- * `⌘⇧⏎`, until Lo plans it. Lo places a pull request on a branch other than a trunk only once it
- * has looked up every merged pull request its stacks may link through, and rozed-dev/e2e has more
- * branches than one listing looks up: the rest are looked up a while later, as recorded. Until
- * then the dialog says how far it has got, with "Checking…" at work, and asks again by itself as
- * they're looked up: that's progress, never a failure. Planned, its title is `title`.
+ * `⌘⇧⏎`, until the panel's main button, `label`, can go. Lo places a pull request on a branch other
+ * than a trunk only once it has looked up every merged pull request its stacks may link through, and
+ * rozed-dev/e2e has more branches than one listing looks up: the rest are looked up a while later, as
+ * recorded. Until then the button says "Checking…", at work.
  */
-async function ship(
-  page: Page,
-  number: number,
-  title = `Approve and ship #${number}?`,
-): Promise<void> {
+async function ship(page: Page, label: string): Promise<void> {
   await page.keyboard.press(SHIP);
-  await expect(dialog(page)).toBeVisible();
-  const busy = dialog(page).locator('button[aria-busy="true"]');
-  // Planned, with its steps and nothing busy.
-  await expect
-    .poll(async () => (await steps(page).count()) > 0 && (await busy.count()) === 0, {
-      timeout: LOOKUPS,
-    })
-    .toBe(true);
-  await expect(dialog(page)).toContainText(title);
-  await expect(dialog(page).getByRole('alert')).toHaveCount(0);
+  await expect(panel(page)).toBeVisible();
+  const button = panel(page).getByRole('button', { name: label });
+  await expect(button).toBeVisible({ timeout: LOOKUPS });
+  await expect(button).not.toHaveAttribute('aria-busy', 'true', { timeout: LOOKUPS });
+  await expect(button).not.toHaveAttribute('aria-disabled', 'true');
 }
 
 /** Lo's GraphQL writes so far, by operation. */
@@ -173,49 +150,21 @@ function merges(github: ReplayServer, number: number): number {
 }
 
 test.describe('on your own pull request', () => {
-  test.use({ staged: true, watched: WATCHED });
+  test.use({ watched: WATCHED });
 
-  test('`⌘⇧⏎` approves nothing and merges it, from one confirmation', async ({ page, github }) => {
+  test('`⌘⇧⏎` is the merge panel, with nothing to approve', async ({ page, github }) => {
     test.setTimeout(LOOKUPS + 60_000);
     const { number } = pulls.squash;
     await open(page, number, 'Ready to merge');
-    // The title and the button promise only the merge.
-    await ship(page, number, `Merge #${number}?`);
-    // Two steps: the approval, skipped, then the merge.
-    await expect(steps(page)).toHaveCount(2);
-    await expect(steps(page).nth(0)).toContainText('Authors can’t approve their own pull request.');
-    await expect(steps(page).nth(1)).toContainText('into merge/10/base with a merge commit.');
-    await expect(
-      dialog(page).getByRole('button', { name: new RegExp(`^Merge #${number}`) }),
-    ).toBeVisible();
+    await ship(page, `Merge #${number}`);
+    await expect(panel(page)).not.toContainText('Approve');
     expect(merges(github, number)).toBe(0);
 
     await page.keyboard.press('ControlOrMeta+Enter');
-    // The dialog says it's done, and no toast does.
-    await expect(done(page, `Merged #${number}`)).toBeVisible({ timeout: MERGING });
-    await expect(said(page, `Merged #${number}`)).toHaveCount(1);
-    await sendAgain(page);
-    await expect(dialog(page)).toBeHidden();
+    await expect(panel(page)).toBeHidden();
+    await expect(header(page).locator('[data-gives="detail"]')).toHaveText('into merge/10/base');
+    await expect(header(page)).toContainText(/Merged(?!.*Merging)/, { timeout: MERGING });
     expect(merges(github, number)).toBe(1);
-    expect(writes(github, 'AddPullRequestReview')).toBe(0);
-  });
-});
-
-test.describe('into a branch with a merge queue, while its checks run', () => {
-  test.use({ cassette: 'app_merge_ship_queued' });
-
-  test('`⌘⇧⏎` turns on auto-merge', async ({ page, github }) => {
-    const { number } = pulls.queuedSlow1;
-    await open(page, number, 'Can’t merge yet');
-    await ship(page, number, 'Turn on auto-merge?');
-    await expect(steps(page).nth(1)).toContainText('Turn on auto-merge.');
-    await expect(steps(page).nth(1)).toContainText('It joins the merge queue for e4/queued once');
-    await page.keyboard.press('ControlOrMeta+Enter');
-    await expect(done(page, `Turned on auto-merge for #${number}`)).toBeVisible({
-      timeout: MERGING,
-    });
-    await expect(status(page)).toContainText('Auto-merge is on');
-    expect(writes(github, 'EnablePullRequestAutoMerge')).toBe(1);
     expect(writes(github, 'AddPullRequestReview')).toBe(0);
   });
 });
@@ -223,28 +172,31 @@ test.describe('into a branch with a merge queue, while its checks run', () => {
 test.describe('on a pull request someone else opened', () => {
   test.use({ cassette: 'app_merge_ship_queued_others' });
 
-  test('`⌘⇧⏎` approves the revision on screen, then turns on auto-merge', async ({
+  test('`⌘⇧⏎` says what it approves and what follows, and `⌘⏎` does both', async ({
     page,
     github,
   }) => {
+    test.setTimeout(LOOKUPS + 60_000);
     const { number } = pulls.queuedSlow1;
     await open(page, number, 'Can’t merge yet');
-    await ship(page, number);
-    await expect(steps(page).nth(0)).toContainText(`Approve #${number} as rozed-bot.`);
-    // Your approval outlives a push: the confirmation says so, and that Lo watches for one.
-    await expect(dialog(page)).toContainText(
+    await ship(page, 'Approve and merge');
+    await expect(steps(page)).toHaveCount(2);
+    await expect(steps(page).nth(0)).toContainText('Approve r1.');
+    await expect(steps(page).nth(1)).toContainText(
+      `Add #${number} to the merge queue for e4/queued once ci passes.`,
+    );
+    // Your approval outlives a push: the panel says so, and that Lo watches for one.
+    await expect(panel(page)).toContainText(
       'auto-merge turns off if a commit is pushed after your approval',
     );
-    await expect(dialog(page).getByRole('button', { name: /^Approve and ship/ })).toBeVisible();
     expect(writes(github, 'AddPullRequestReview')).toBe(0);
 
     await page.keyboard.press('ControlOrMeta+Enter');
-    await expect(done(page, `Approved #${number} and turned on auto-merge`)).toBeVisible({
-      timeout: MERGING,
-    });
+    await expect(panel(page)).toBeHidden();
+    await expect(status(page)).toContainText('Auto-merge is on', { timeout: MERGING });
     expect(writes(github, 'AddPullRequestReview')).toBe(1);
-    expect(writes(github, 'EnablePullRequestAutoMerge')).toBe(1);
-    await expect(status(page)).toContainText('Auto-merge is on');
+    // The header has it as asked from the press; it goes once the approval has.
+    await expect.poll(() => writes(github, 'EnablePullRequestAutoMerge')).toBe(1);
   });
 });
 
@@ -255,63 +207,17 @@ test.describe('when someone pushes once auto-merge is on', () => {
     page,
     github,
   }) => {
+    test.setTimeout(LOOKUPS + 60_000);
     const { number } = pulls.queuedSlow1;
     await open(page, number, 'Can’t merge yet');
-    await ship(page, number);
+    await ship(page, 'Approve and merge');
     await page.keyboard.press('ControlOrMeta+Enter');
     // The tab's banner says it in one line, and offers the push.
     await expect(tabBanners(page).getByText(/after your approval · Auto-merge is off/)).toBeVisible(
-      {
-        timeout: MERGING,
-      },
+      { timeout: MERGING },
     );
     expect(writes(github, 'AddPullRequestReview')).toBe(1);
     expect(writes(github, 'EnablePullRequestAutoMerge')).toBe(1);
     expect(writes(github, 'DisablePullRequestAutoMerge')).toBe(1);
-  });
-});
-
-test.describe('when GitHub reads it as conflicting once approved', () => {
-  test.use({ cassette: 'app_merge_ship_queued_conflict' });
-
-  test('it stops after approving, and says it approved', async ({ page, github }) => {
-    const { number } = pulls.queuedSlow1;
-    await open(page, number, 'Can’t merge yet');
-    await ship(page, number);
-    await page.keyboard.press('ControlOrMeta+Enter');
-    const alert = dialog(page).getByRole('alert');
-    await expect(alert).toContainText(`Couldn’t merge #${number}`, { timeout: MERGING });
-    await expect(alert).toContainText('Can’t merge');
-    // The approval step keeps the words it was asked with, marked done.
-    await expect(steps(page).nth(0)).toContainText(`Approve #${number} as rozed-bot.`);
-    // The title stays, and so does each step as it was asked.
-    await expect(dialog(page)).toContainText(`Approve and ship #${number}?`);
-    await expect(dialog(page).getByRole('button', { name: /^Merge panel/ })).toBeVisible();
-    expect(writes(github, 'AddPullRequestReview')).toBe(1);
-    expect(writes(github, 'EnablePullRequestAutoMerge')).toBe(0);
-
-    await sendAgain(page);
-    await expect(dialog(page)).toBeHidden();
-  });
-});
-
-test.describe('when someone pushed after the plan', () => {
-  test.use({ cassette: 'app_merge_ship_queued_moved' });
-
-  test('it stops before approving, says so, and offers the newer revision', async ({
-    page,
-    github,
-  }) => {
-    const { number } = pulls.queuedSlow1;
-    await open(page, number, 'Can’t merge yet');
-    await ship(page, number);
-    await expect(steps(page).nth(0)).toContainText(`Approve #${number} as rozed-bot.`);
-    await page.keyboard.press('ControlOrMeta+Enter');
-    const alert = dialog(page).getByRole('alert');
-    await expect(alert).toContainText(`Couldn’t approve #${number}`, { timeout: MERGING });
-    await expect(alert).toContainText('This revision is out of date.');
-    await expect(dialog(page).getByRole('button', { name: /^Show/ })).toBeVisible();
-    expect(writes(github, 'AddPullRequestReview')).toBe(0);
-    expect(writes(github, 'EnablePullRequestAutoMerge')).toBe(0);
   });
 });

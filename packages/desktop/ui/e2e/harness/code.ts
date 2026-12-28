@@ -263,6 +263,15 @@ function file(): FileView {
   return whole;
 }
 
+/** Draws the file's new version whole. */
+function drawFile(): void {
+  whole = createFileView(
+    root(),
+    { id: 'a', path: 'src/a.ts', lines: changed, vimKeys: [], nonce: 'harness' },
+    { cursor: ignore, mode: ignore, jumped: ignore, menu: ignore },
+  );
+}
+
 /** The code view on the page, whichever it is. */
 function codeOnPage(): KeySource {
   const found = excerpt ?? whole ?? shown;
@@ -426,6 +435,43 @@ const harness = {
     }
     shown.reveal({ kind: 'line', at: { file: 'c', side: 'new', line: 30 } });
     shown.focus();
+  },
+  /**
+   * Draws two files in `layout`, both added: `src/a.ts`, whose lines are on their way, its header at
+   * the top of the screen, and `src/b.ts` under it, with a comment box open on its line 3 and focus
+   * in it, threads shown `mode`.
+   */
+  openComing(layout: DiffLayout, mode: ThreadsMode): void {
+    const b = linesOf('b', 60);
+    const header = { additions: 60, deletions: 0 };
+    shown = createDiffView(
+      root(),
+      {
+        files: [
+          { id: 'a', path: 'src/a.ts', change: 'added', coming: true, header },
+          { id: 'b', path: 'src/b.ts', change: 'added', lines: { old: [], new: b }, header },
+        ],
+        layout,
+        vimKeys: [],
+        nonce: 'harness',
+        threads: mode,
+      },
+      { cursor: ignore, mode: ignore, file: ignore, jumped: ignore, load: ignore, menu: ignore },
+    );
+    shown.setDiff('b', diffText(undefined, textOf(b)));
+    shown.setThreads([], render, { popover });
+    shown.compose({ file: 'b', side: 'new', line: 3 }, '', {
+      change: ignore,
+      submit: ignore,
+      close: ignore,
+    });
+  },
+  /** `src/a.ts`'s 60 lines come, in the scene where they're on their way, as the app has them come. */
+  come(): void {
+    const a = linesOf('a', 60);
+    const lines = { old: [], new: a };
+    const diff = diffText(undefined, textOf(a));
+    view().keepStill(() => view().setLines([{ id: 'a', lines, diff }]));
   },
   /**
    * The file a key on a file acts on, the one the view had the tree follow last, and with the cursor
@@ -598,9 +644,9 @@ const harness = {
     if (moved) view().setDrafts([composing!.mark(at)]);
     return { moved, same: was !== null && document.querySelector('.lo-diffcomposer') === was };
   },
-  /** Holds the box `composeLines` opened, as while its comment is sent, or lets it go. */
-  holdLines(on: boolean): void {
-    composing?.composer.hold(on);
+  /** Takes the text of the box `composeLines` opened, as its comment is sent. */
+  freezeLines(): void {
+    composing?.composer.freeze(true);
   },
   /** The lines each new comment's box asked to move to, in the scene that picks lines. */
   relined(): Span[] {
@@ -655,12 +701,19 @@ const harness = {
   /** Draws the file's new version whole, new line `line` at the top of the screen. */
   openFile(line: number): void {
     setLines(0);
-    whole = createFileView(
-      root(),
-      { id: 'a', path: 'src/a.ts', lines: changed, vimKeys: [], nonce: 'harness' },
-      { cursor: ignore, mode: ignore, jumped: ignore, menu: ignore },
-    );
+    drawFile();
     harness.fileScrollTo(line);
+  },
+  /**
+   * Draws the whole file again, as when its tab is back, with the cursor on line `line` and what was
+   * at the top of the screen put back there.
+   */
+  fileAgain(line: number): void {
+    const was = file().viewport();
+    file().destroy();
+    drawFile();
+    file().reveal({ kind: 'line', at: { file: 'a', side: 'new', line } });
+    file().scrollTo(was);
   },
   /**
    * Draws new lines 20 to 39 of the file's diff in a block, 300 px down a page that scrolls, with
@@ -869,8 +922,8 @@ const harness = {
    * Holds what's at the top of the screen there while the view measures, as a file's lines landing
    * from the local copy do.
    */
-  holdTop(): boolean {
-    return view().holdTop(view().viewport());
+  keepStill(): void {
+    view().keepStill(() => {});
   },
   /** Goes to thread `id`, as a click on it in the threads panel does. */
   showThread(id: string): boolean {

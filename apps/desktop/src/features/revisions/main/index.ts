@@ -76,6 +76,10 @@ function follow(context: FeatureContext<typeof contract>, id: string): void {
       github: context.use(github),
       clone: () => service.clone(id),
       marks: marksOf(context),
+      kept: {
+        get: () => service.place(id, 'comparison'),
+        set: (kept) => service.keepPlace(id, 'comparison', kept),
+      },
       publish: (view) => context.publish('comparison', view),
       changed: () => changed(id),
       holdLimit,

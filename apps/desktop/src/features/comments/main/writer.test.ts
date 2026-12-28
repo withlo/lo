@@ -518,6 +518,19 @@ describe('sending', () => {
     expect(last()).toEqual([]);
   });
 
+  test('one that waited for its file waits for nothing from the moment it’s sent', async () => {
+    const { made, drafts } = writer(poller([{ review: 'PRR_1', comment: 'C_1' }]));
+    made.save('t1', 'rozed-bot', onLine(), 'With a file', undefined, undefined, 'review');
+    expect(drafts.reviewWaits('rozed-bot', PULL)).toBe(true);
+    const sent = made.send('t1', onLine(), 'With its file', 'review');
+    // A review may go after it, and nothing says later that it didn't.
+    expect(drafts.get('rozed-bot', PULL, onLine())).toMatchObject({
+      text: 'With its file',
+      waits: null,
+    });
+    await sent;
+  });
+
   test('⌥⏎ posts at once, or with a pending review adds to it and says so', async () => {
     const now = poller([{ review: 'PRR_2', comment: 'C_2' }]);
     expect(await writer(now).made.send('t1', onLine(), 'Now.', 'now')).toMatchObject({
@@ -1699,6 +1712,17 @@ describe('sending', () => {
       made.keeping('t1', 'rozed-bot', ON_FILE, 'x', () => Promise.reject(failed)),
     ).rejects.toBe(failed);
     expect(drafts.of('rozed-bot', PULL)).toHaveLength(1);
+  });
+
+  test('keeps what comes to be sent once its tab has closed, as it was to go, waiting for nothing', async () => {
+    const { made, drafts, close } = writer(poller([]));
+    made.save('t1', 'rozed-bot', onLine(), 'With a file', undefined, undefined, 'review');
+    close();
+    const send = () => made.send('t1', onLine(), 'With its file', 'review');
+    await expect(
+      made.keeping('t1', 'rozed-bot', onLine(), 'With its file', send),
+    ).rejects.toMatchObject({ code: 'missing' });
+    expect(drafts.of('rozed-bot', PULL)).toMatchObject([{ text: 'With its file', waits: null }]);
   });
 
   test('nobody, and a run of layers, are refused before anything is sent', async () => {

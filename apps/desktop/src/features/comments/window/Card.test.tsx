@@ -74,14 +74,15 @@ function row(overrides: Partial<ThreadRow> = {}): ThreadRow {
 }
 
 /**
- * Draws a card of `thread`, each comment's text as `text: <its body>`, and `excerpt` as the first
- * comment's opening.
+ * Draws a card of `thread`, each comment's text as `text: <its body>`, `excerpt` as the first
+ * comment's opening, and `going` on its way.
  */
 function drawn(
   thread: ThreadRow,
   open: boolean,
   onToggle: () => void = () => undefined,
   excerpt?: string,
+  going?: readonly Going[],
 ) {
   const element = document.createElement('div');
   document.body.append(element);
@@ -95,6 +96,7 @@ function drawn(
         author="rozed-bot"
         body={(each) => <p>text: {each.body}</p>}
         excerpt={excerpt}
+        going={going}
         now={NOW}
       />,
     ),
@@ -425,6 +427,27 @@ test('a comment on its way is the card it will be, which is that card still once
   expect(drew?.dataset['comment']).toBe('C9');
   draw('T9');
   expect(comments()).toEqual([drew]);
+});
+
+test('a comment whose edit is on its way says so in its time’s place, and no other does', () => {
+  const place = { kind: 'edit', thread: 'T1', comment: 'C1' } as const;
+  const edit: Going = {
+    send: 'box',
+    place,
+    text: 'Edited',
+    author: 'rozed-bot',
+    on: null,
+    pending: false,
+    state: 'sending',
+    at: Date.now(),
+  };
+  const words = (state: Going['state']) => {
+    const card = drawn(row(), true, undefined, undefined, [{ ...edit, state }]);
+    return [...card.querySelectorAll('[data-gives="time"]')].map((time) => time.textContent);
+  };
+  expect(words('sending')).toEqual([expect.stringContaining('Saving…'), '5 min ago']);
+  expect(words('checking')).toEqual(['Checking…', '5 min ago']);
+  expect(words('sent')).toEqual(['5 min ago', '5 min ago']);
 });
 
 test('when a comment was written, in the largest whole unit only', () => {

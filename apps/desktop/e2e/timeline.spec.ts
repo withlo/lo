@@ -42,8 +42,8 @@ const test = base.extend<{ github: ReplayServer; githubOrigin: string }>({
 // The diff, not the overview, is what the tab opens on.
 test.use({ settings: DIFF_FIRST });
 
-/** Waits for the account from the token file, then opens #23's tab. */
-async function open(page: Page): Promise<void> {
+/** Waits for the account from the token file, then opens #23's tab, and answers with its id. */
+async function open(page: Page): Promise<string> {
   await expect
     .poll(async () => JSON.stringify(await page.evaluate(() => window.lo.invoke('accounts.list'))))
     .toContain('rozed-bot');
@@ -53,6 +53,17 @@ async function open(page: Page): Promise<void> {
     NUMBER,
   );
   if (!reply.ok) throw new Error(JSON.stringify(reply));
+  return String(reply.value);
+}
+
+/** What main kept of the HTML of tab `id`'s description, as its reply. */
+function keptDescription(page: Page, id: string): Promise<string> {
+  return page.evaluate(async (tab) => {
+    const shown = JSON.stringify(await window.lo.invoke('timeline.show', { id: tab }));
+    const description: unknown = JSON.parse(shown).value.timeline.timeline.description.body;
+    const asked = { id: tab, posts: [], description };
+    return JSON.stringify(await window.lo.invoke('comments.kept', asked));
+  }, id);
 }
 
 /**
@@ -77,15 +88,16 @@ async function focusedOn(page: Page, id: string): Promise<void> {
 test('` steps from the diff to the timeline, read as it’s first shown; j, k and Tab move through it, and a row’s menu acts on the row', async ({
   page,
 }) => {
-  await open(page);
+  const tab = await open(page);
   await focusedOn(page, 'diff.view');
   await page.keyboard.press('`');
 
   const timeline = page.getByRole('listbox', { name: 'Timeline' });
   await expect(timeline).toBeFocused({ timeout: 20_000 });
   const rows = timeline.getByRole('option');
-  // The description, the push and each submitted review.
-  await expect(rows).toHaveCount(12);
+  // The description, the push and each submitted review, with a line for each thread it left a
+  // comment in: three have one, and the last three.
+  await expect(rows).toHaveCount(18);
   await expect(rows.nth(0)).toContainText('opened this');
   await expect(rows.nth(0)).toContainText('Fixture E11 (review writes)');
   await expect(rows.nth(1)).toContainText('pushed 1 commit');
@@ -95,6 +107,13 @@ test('` steps from the diff to the timeline, read as it’s first shown; j, k an
   await expect(rows.nth(2)).toContainText(
     "Fixture E11: the pending review's summary, submitted as a comment.",
   );
+  await expect(rows.nth(6)).toContainText('left a review · r1');
+  await expect(rows.nth(7)).toContainText('review.txt · line 10');
+  await expect(rows.nth(7)).toContainText("A comment, so the review isn't empty.");
+
+  await test.step('what GitHub rendered of a post is kept, for the next time', async () => {
+    await expect.poll(() => keptDescription(page, tab)).toContain('<p dir=');
+  });
 
   // The keyboard starts on the description, the first row.
   const on = async () => {
@@ -115,26 +134,23 @@ test('` steps from the diff to the timeline, read as it’s first shown; j, k an
   await expect.poll(on).toContain('opened this');
 
   await test.step('Tab goes through the links and buttons of the row the keyboard is on, and Esc back to the list', async () => {
-    // The fifth review left a comment in the diff.
     const review = rows.nth(6);
     await review.click();
     await expect(timeline).toBeFocused();
-    // Its head's `⋯` first, then the button under its summary.
+    const more = review.getByRole('button', { name: 'More actions' });
     await page.keyboard.press('Tab');
-    await expect(review.getByRole('button', { name: 'More actions' })).toBeFocused();
-    await page.keyboard.press('Tab');
-    await expect(review.getByRole('button', { name: 'Show in diff' })).toBeFocused();
+    await expect(more).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(timeline).toBeFocused();
     await page.keyboard.press('Shift+Tab');
-    await expect(review.getByRole('button', { name: 'Show in diff' })).toBeFocused();
+    await expect(more).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(timeline).toBeFocused();
-    await expect.poll(on).toContain('1 comment');
+    await expect(review).toHaveAttribute('aria-selected', 'true');
   });
 
   await test.step('A click on a row cut off by the pane’s top takes the keyboard there and scrolls nothing; a key brings it whole', async () => {
-    const row = rows.nth(6);
+    const row = rows.nth(4);
     // Its top two thirds are above the pane, as in a post read partway down.
     const cut = await row.evaluate((element) => {
       const pane = element.closest('[data-lo-scope="timeline"]')!;
@@ -144,7 +160,7 @@ test('` steps from the diff to the timeline, read as it’s first shown; j, k an
     });
     const scrolled = () =>
       row.evaluate((element) => element.closest('[data-lo-scope="timeline"]')!.scrollTop);
-    await rows.nth(7).click({ position: { x: 4, y: 4 } });
+    await rows.nth(5).click({ position: { x: 4, y: 4 } });
     const box = (await row.boundingBox())!;
     await page.mouse.click(box.x + 4, box.y + box.height - 4);
     await expect(row).toHaveAttribute('aria-selected', 'true');
@@ -195,9 +211,9 @@ test('` steps from the diff to the timeline, read as it’s first shown; j, k an
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
     await expect.poll(on).toContain('pushed 1 commit');
-    // ⇧F10 on the review that left a comment: its menu shows it in the diff.
-    for (let step = 0; step < 5; step += 1) await page.keyboard.press('j');
-    await expect.poll(on).toContain('1 comment');
+    // ⇧F10 on the thread under a review: its menu shows it in the diff.
+    for (let step = 0; step < 6; step += 1) await page.keyboard.press('j');
+    await expect.poll(on).toContain('review.txt · line 10');
     await page.keyboard.press('Shift+F10');
     await menu.getByRole('menuitem', { name: /^Show in diff/ }).click();
     await focusedOn(page, 'diff.view');
