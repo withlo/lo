@@ -1,8 +1,8 @@
 import type { Repo } from '@lo/git';
-import { PullRef, sameLogin, type Remembered, type RepoRef } from '@lo/github';
+import { PullRef, sameLogin, type PullRequest, type Remembered, type RepoRef } from '@lo/github';
 
 import { defineService } from '../../main/services.ts';
-import type { GithubAccess } from '../accounts/service.ts';
+import type { GithubAccess, OpenedPull } from '../accounts/service.ts';
 import type {
   Acting,
   FrontView,
@@ -301,17 +301,51 @@ export async function keptAccounts(
   github: Pick<GithubAccess, 'accounts' | 'remembered' | 'recent'>,
   pull: PullRef,
 ): Promise<KeptAccounts> {
-  const [accounts, remembered] = await Promise.all([
-    github.accounts(),
+  const [signedIn, remembered] = await Promise.all([
+    signedInto(github),
     github.remembered(pull.repo),
   ]);
   return {
-    signedIn: accounts.flatMap(({ account, signedOut }) =>
-      signedOut === undefined ? [account.login] : [],
-    ),
+    signedIn,
     remembered,
     last: github.recent().find((each) => each.pull.equals(pull))?.login,
   };
+}
+
+/** The accounts signed in, oldest first. */
+async function signedInto(github: Pick<GithubAccess, 'accounts'>): Promise<string[]> {
+  const accounts = await github.accounts();
+  return accounts.flatMap(({ account, signedOut }) =>
+    signedOut === undefined ? [account.login] : [],
+  );
+}
+
+/**
+ * Whom each of `opened`, pull requests opened lately, opens as now ({@link accountToOpen}), asking
+ * GitHub nothing.
+ */
+export async function accountsToOpen(
+  opened: readonly OpenedPull[],
+  github: Pick<GithubAccess, 'accounts' | 'remembered'>,
+  acting: TabService['acting'],
+): Promise<(string | undefined)[]> {
+  const repos = new Map(opened.map(({ pull: { repo } }) => [repo.key, repo]));
+  const [signedIn, kept] = await Promise.all([
+    signedInto(github),
+    Promise.all(
+      [...repos].map(async ([key, repo]) => [key, await github.remembered(repo)] as const),
+    ),
+  ]);
+  const remembered = new Map(kept);
+  // One repository's all open as its tabs act.
+  const theirs = new Map([...repos].map(([key, repo]) => [key, acting(repo)]));
+  return opened.map(({ pull: { repo }, login }) =>
+    accountToOpen(theirs.get(repo.key) ?? [], {
+      signedIn,
+      remembered: remembered.get(repo.key) ?? {},
+      last: login,
+    }),
+  );
 }
 
 /**
@@ -336,6 +370,22 @@ export function accountToOpen(
   if (before !== undefined) return before;
   if (remembered.owner !== undefined) return as(remembered.owner);
   return signedIn.length === 1 ? signedIn[0] : undefined;
+}
+
+/** A pull request's state, as its GraphQL details say it. */
+export function detailsState(details: Pick<PullRequest, 'state' | 'isDraft'>): PullState {
+  switch (details.state) {
+    case 'MERGED':
+      return 'merged';
+    case 'CLOSED':
+      return 'closed';
+    case 'OPEN':
+      return details.isDraft ? 'draft' : 'open';
+    default:
+      // A state GitHub adds later reads as open, as its pull request still is to Lo.
+      details.state satisfies never;
+      return details.isDraft ? 'draft' : 'open';
+  }
 }
 
 export const tabs = defineService<TabService>('tab.tabs');

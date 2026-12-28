@@ -28,6 +28,11 @@ export interface HintButtonProps {
    */
   keyWhen?: 'always' | 'focus' | undefined;
   /**
+   * `secondary` for one on its own over what's under it, with no row to sit in: a button's fill and
+   * outline, and its words in `lo-fg`, so it's told apart from that.
+   */
+  variant?: 'ghost' | 'secondary' | undefined;
+  /**
    * `false` where its key doesn't work now, as on a term's card while the term hasn't keyboard
    * focus: no chip, and its key is in its tooltip with its label, as in a row too narrow for chips.
    */
@@ -54,6 +59,7 @@ export function HintButton({
   children,
   icon,
   keyWhen,
+  variant = 'ghost',
   chip = true,
   focusable = true,
 }: HintButtonProps) {
@@ -69,7 +75,7 @@ export function HintButton({
   return (
     <>
       <Button
-        variant="ghost"
+        variant={variant}
         size="sm"
         data-squares={icon === undefined ? undefined : 'labels'}
         // Its words can go: its name stays.

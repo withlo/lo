@@ -219,7 +219,7 @@ test('a place past the last tab shows nothing new; ⌘1 to ⌘8 show a tab by it
   });
 });
 
-test('⌘W closes the tab on screen and shows the one shown last, until Recent comes back; and two quick ⌘Ws close two tabs', async ({
+test('⌘W closes the tab on screen and shows the one shown last, until Recent comes back; ⌘⇧T opens them again; and two quick ⌘Ws close two tabs', async ({
   page,
 }) => {
   await test.step('⌘W closes the tab on screen and shows the one shown last, until Recent comes back', async () => {
@@ -237,7 +237,17 @@ test('⌘W closes the tab on screen and shows the one shown last, until Recent c
     await expect(page).toHaveTitle('Lo');
   });
 
-  // Recent is all there is: three tabs again.
+  await test.step('⌘⇧T opens them again where they were, the one closed last first', async () => {
+    for (const titles of [['c #3'], ['a #1', 'c #3'], ['a #1', 'b #2', 'c #3']]) {
+      await page.keyboard.press(`${cmd}+Shift+KeyT`);
+      await expect(tabs(page)).toHaveText(titles);
+    }
+    await expect(shown(page)).toHaveText('b #2');
+    await page.keyboard.press(`${cmd}+Shift+KeyT`);
+    await expect(said(page, 'No closed tabs')).toBeVisible();
+  });
+
+  // Each shown again in turn, the last of them on screen.
   await test.step('two quick ⌘Ws close two tabs', async () => {
     await open(page, pull('withlo', 'a', 1), pull('withlo', 'b', 2), pull('withlo', 'c', 3));
     await page.keyboard.press(`${cmd}+Digit1`);
@@ -465,6 +475,7 @@ test('macOS’s File, View, Go and Window menus list choosing an account, the pu
   await expect
     .poll(items)
     .toEqual([
+      'File: Reopen closed tab Command+Shift+T',
       'File: Choose account… ',
       'File: Open on GitHub ',
       'File: Copy link ',
