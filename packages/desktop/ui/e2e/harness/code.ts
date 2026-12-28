@@ -717,6 +717,24 @@ const harness = {
     drawFile();
     harness.fileScrollTo(line);
   },
+  /** Draws a file of `lines` whole, and says how many rows each takes, and which its words start on. */
+  rowsOf(lines: string[]): { rows: number; from: number }[] {
+    changed = lines;
+    drawFile();
+    return [...document.querySelectorAll('.cm-line')].map((line) => {
+      const indent = line.querySelector('.lo-indent');
+      const words = document.createRange();
+      words.selectNodeContents(line);
+      if (indent) words.setStartAfter(indent);
+      const { top, height } = line.getBoundingClientRect();
+      const row = Number.parseFloat(getComputedStyle(line).lineHeight);
+      const [first] = words.getClientRects();
+      return {
+        rows: Math.round(height / row),
+        from: Math.floor((first!.top + first!.height / 2 - top) / row) + 1,
+      };
+    });
+  },
   /**
    * Draws the whole file again, as when its tab is back, with the cursor on line `line` and what was
    * at the top of the screen put back there.

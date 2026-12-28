@@ -3,7 +3,7 @@ import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { describe, expect, it } from 'vitest';
 
-import { hang, indentOf } from './hang.ts';
+import { hang, indentOf, leadOf } from './hang.ts';
 
 describe('the hang of a wrapped line', () => {
   it('is past the line’s own indent, in columns, a tab to its next stop', () => {
@@ -24,6 +24,15 @@ describe('the hang of a wrapped line', () => {
     const lines = [...view.contentDOM.querySelectorAll<HTMLElement>('.cm-line')];
     expect(lines.map((line) => line.classList.contains('lo-hang'))).toEqual([true, true, true]);
     expect(lines.map((line) => line.style.getPropertyValue('--ind'))).toEqual(['0', '4', '4']);
+    // Its indent is marked, so the line doesn't break right after it (`.lo-indent`).
+    const indents = lines.map((line) => line.querySelector('.lo-indent')?.textContent);
+    expect(indents).toEqual([undefined, '    ', '\t']);
     view.destroy();
+  });
+
+  it('has an indent to keep only where something follows it', () => {
+    expect(leadOf('return x;')).toBe('');
+    expect(leadOf(' \t return x;')).toBe(' \t ');
+    expect(leadOf('    ')).toBe('');
   });
 });

@@ -31,6 +31,10 @@
   padding-left: calc(8px + var(--hang));
   text-indent: calc(var(--hang) * -1);
 }
+/* A line's indent, which what follows never leaves alone on a row: a first word too long for the row
+   breaks inside. The character after it is a word joiner, which takes no room. */
+.lo-indent { white-space: pre; }
+.lo-indent::after { content: "\2060"; }
 .lo-app .cm-editor .cm-gutters {
   background: var(--lo-code-bg);
   color: var(--lo-code-gutter);
