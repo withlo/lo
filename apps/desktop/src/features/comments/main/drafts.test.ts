@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 
 import { openDatabase } from '../../../main/database.ts';
 import { migrate } from '../../../main/migrations.ts';
-import type { DraftPlaceRow } from '../contract.ts';
+import type { DraftPlaceRow, ThreadPlaceRow } from '../contract.ts';
 import { DraftStore, placeJson, SUMMARY } from './drafts.ts';
 
 // The feature's migrations, named by their paths in the app, as main finds them.
@@ -140,7 +140,7 @@ test('drafts on an older revision move to the newer one where their file is the 
 test('a draft keeps what its old side was numbered in as it was started, through a restart', () => {
   const db = database();
   const store = new DraftStore(db);
-  const place: DraftPlaceRow = {
+  const place: ThreadPlaceRow = {
     kind: 'thread',
     commit: R1,
     path: 'a.ts',
@@ -154,7 +154,7 @@ test('a draft keeps what its old side was numbered in as it was started, through
   store.save('rozed-bot', PULL, place, 'Why?', null, now);
   const kept = () => new DraftStore(db).get('rozed-bot', PULL, place)?.old;
   expect(kept()).toEqual(then);
-  store.renumber('rozed-bot', PULL, place, now);
+  store.renumber('rozed-bot', PULL, [{ from: place, to: place }], now, 't1');
   expect(kept()).toEqual(now);
   expect(store.get('rozed-bot', PULL, place)?.text).toBe('Why?');
   // One this version can't read is none.

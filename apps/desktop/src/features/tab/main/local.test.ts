@@ -416,11 +416,45 @@ describe('a local copy', { timeout: 60_000 }, () => {
     await expect.poll(last, { timeout: 40_000 }).toEqual({
       kind: 'ready',
       head: APP_PULL.head,
-      base: APP_PULL.head,
+      base: APP_PULL.base,
       mergeBase: APP_PULL.base,
       offline: false,
       folder: CLONE,
     });
+    local.close();
+  });
+
+  it('starts where the head meets GitHub’s base, whatever became of the branch since', async () => {
+    // The base branch put back to an older commit, as a lower layer's is once it's amended: GitHub
+    // still compares the head with the commit it had.
+    const remote = writeAppRemote(folder());
+    git(
+      join(new URL(remote).pathname, 'rozed-dev', 'e2e.git'),
+      'update-ref',
+      'refs/heads/app/base',
+      APP_PULL.firstBase,
+    );
+    const { local, last } = copyIn(await testGit(remote));
+    local.want(REFS);
+    local.show(APP_PULL.head);
+    await expect.poll(last, { timeout: 40_000 }).toMatchObject({
+      kind: 'ready',
+      base: APP_PULL.base,
+      mergeBase: APP_PULL.base,
+    });
+    local.close();
+  });
+
+  it('starts from the base branch as it is where the clone can’t get GitHub’s base', async () => {
+    const { local, last, lines } = copyIn(await testGit());
+    local.want({ ...REFS, base: parseOid('f'.repeat(40)) });
+    local.show(APP_PULL.head);
+    await expect.poll(last, { timeout: 40_000 }).toMatchObject({
+      kind: 'ready',
+      base: APP_PULL.base,
+      mergeBase: APP_PULL.base,
+    });
+    expect(lines.join('\n')).toContain('fetching the base GitHub has it on, ffff');
     local.close();
   });
 
@@ -449,7 +483,7 @@ describe('a local copy', { timeout: 60_000 }, () => {
     await expect.poll(last, { timeout: 40_000 }).toEqual({
       kind: 'ready',
       head: APP_PULL.head,
-      base: APP_PULL.head,
+      base: githubBase,
       mergeBase: APP_PULL.base,
       offline: false,
       folder: CLONE,

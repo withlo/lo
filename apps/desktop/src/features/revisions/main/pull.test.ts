@@ -245,7 +245,7 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
     const view = await made.settled((sent) => sent.revisions.some((revision) => revision.rebased));
     expect(view).toMatchObject({
       status: 'ready',
-      base: { branch: 'app/base', tip: APP_PULL.base },
+      base: { branch: 'app/base', commit: APP_PULL.base },
       markers: { review: null, lastSeen: null },
       shown: APP_PULL.head,
       comparison: { from: null, to: APP_PULL.head },

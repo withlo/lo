@@ -548,7 +548,8 @@ in the overview.
 ### Revisions
 
 Each push to a PR's branch is a revision, numbered r1, r2 and so on, taken from the PR's timeline of
-pushed commits and force-pushes. A revision's base is where its head branched off the base branch.
+pushed commits and force-pushes. A revision's base is where its head branched off the base branch:
+for the latest, where GitHub's own diff starts, so both number the old side's lines alike.
 
 - **Picker.** Compare any two revisions. Two markers show where you left off: "your last review"
   (the commit your latest review was made on) and "last seen here" (the newest revision on screen
@@ -1055,9 +1056,10 @@ trust.
   and offers to try again. A comment on lines is sent only where they're the lines it was written
   on. When you load a newer push, or the base branch changes under the same commits, Lo looks at the
   file on each side the comment is on, and where that differs or Lo can't tell, it sends nothing,
-  keeps the text and says why. A comment that GitHub puts on a later revision than the one it was
-  written on, as it does with one on a whole file that joins your pending review, is labeled with
-  that revision: "On r5".
+  keeps the text and says why. Once the diff starts from the new base, a draft on the old side is on
+  its lines there, and one whose lines are gone says so and offers the file. A comment that GitHub
+  puts on a later revision than the one it was written on, as it does with one on a whole file that
+  joins your pending review, is labeled with that revision: "On r5".
 - **Suggestions.** `s` opens the comment box with the selected lines in a `suggestion` block, ready
   to edit. It works on the new side only, because GitHub can only apply suggestions there. Applying
   them happens on GitHub. A thread shows a suggested change as the diff shows a change: the lines it

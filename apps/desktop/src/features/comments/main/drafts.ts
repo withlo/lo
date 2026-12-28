@@ -56,6 +56,12 @@ export interface Kept<P extends StoredPlace = DraftPlaceRow> {
   readonly old: OldSide | null;
 }
 
+/** A new thread's draft that goes from a place to another. */
+export interface DraftMove {
+  readonly from: ThreadPlaceRow;
+  readonly to: ThreadPlaceRow;
+}
+
 function integer(value: unknown): number {
   return typeof value === 'bigint' ? Number(value) : typeof value === 'number' ? value : 0;
 }
@@ -308,11 +314,43 @@ export class DraftStore {
     return true;
   }
 
-  /** The draft at `place` is on the lines `old` numbers now, as the reader has been shown it. */
-  renumber(account: string, pull: PullRef, place: StoredPlace, old: OldSide): void {
-    const json = placeJson(place);
-    const was = this.#kept.get(keyOf(account, pull))?.get(json);
-    if (was) this.#put(account, pull, json, { ...was, old });
+  /**
+   * The drafts at `moves`' places are on the same lines at the places those say, as `old` numbers
+   * them, where view `view` shows them now. One sent with its answer lost, or whose place there has
+   * another, stays as it was. Returns the moves made, but those that leave a draft where it is, and
+   * whether one stayed for another that has gone from its place since.
+   */
+  renumber(
+    account: string,
+    pull: PullRef,
+    moves: readonly DraftMove[],
+    old: OldSide,
+    view: string,
+  ): { moved: DraftMove[]; again: boolean } {
+    const moved: DraftMove[] = [];
+    let waiting: string[] = [];
+    // Where a draft was, what the window is yet to hear moved may still be written: none goes there
+    // in the same turn.
+    const had = new Set(this.of(account, pull).map(({ place }) => placeJson(place)));
+    for (const { from, to } of moves) {
+      const kept = this.get(account, pull, from);
+      if (!kept || kept.sent !== null) continue;
+      const json = placeJson(to);
+      if (placeJson(from) === json) {
+        this.#put(account, pull, json, { ...kept, old });
+      } else if (had.has(json)) {
+        waiting.push(json);
+      } else {
+        this.writes(account, pull, from, view);
+        this.writes(account, pull, to, view);
+        this.take(account, pull, from);
+        this.#put(account, pull, json, { ...kept, place: to, old });
+        moved.push({ from, to });
+      }
+    }
+    const left = new Set(this.of(account, pull).map(({ place }) => placeJson(place)));
+    waiting = waiting.filter((json) => !left.has(json));
+    return { moved, again: waiting.length > 0 };
   }
 
   /**

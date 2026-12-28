@@ -483,6 +483,8 @@ export class Box {
   #typedAt: number | undefined;
   /** Counts the saves of its text asked of main: only the last one says whether main has it. */
   #asked = 0;
+  /** Which of them main last said that of. */
+  #answered = 0;
   /** Whether main refused the last save of its text. */
   #refused = false;
   readonly #listeners = new Set<() => void>();
@@ -582,6 +584,11 @@ export class Box {
     return this.#save !== undefined || this.#refused;
   }
 
+  /** Whether main may not have its text as it is: it's {@link saving}, or main has yet to say. */
+  get unsaved(): boolean {
+    return this.saving || this.#answered !== this.#asked;
+  }
+
   /**
    * Its text is asked of main to be saved: what's returned takes whether main did, and says whether
    * that's still so, with nothing saved or forgotten since.
@@ -591,6 +598,7 @@ export class Box {
     const asked = this.#asked;
     return (saved) => {
       if (asked !== this.#asked) return false;
+      this.#answered = asked;
       this.#refused = !saved;
       return true;
     };
@@ -622,6 +630,7 @@ export class Box {
     this.#save = undefined;
     this.#typedAt = undefined;
     this.#asked += 1;
+    this.#answered = this.#asked;
     this.#refused = false;
   }
 }
@@ -1483,6 +1492,7 @@ export function takeDrafts(given: DraftsView): void {
   const first = !heard.has(view);
   heard.add(view);
   takeUnsaved(view);
+  const left = (given.moved ?? []).filter(({ from, to }) => takeMoved(view, from, to));
   const rows = new Map(given.drafts.map((row) => [placeKey(row.place), row]));
   // A draft dropped here is gone, whatever main sent before it heard; once it says so, it's done.
   const dropping = dropped.get(view);
@@ -1490,6 +1500,7 @@ export function takeDrafts(given: DraftsView): void {
     if (rows.has(key)) rows.delete(key);
     else dropping?.delete(key);
   }
+  for (const { from } of left) holdDroppedAt(view, placeKey(from));
   // What main sent before its answer to a box's comment can come after the answer: it changes
   // nothing at its place, until what main sent with its answer comes.
   const older = answers.get(view)?.take((key) => {
@@ -1559,6 +1570,52 @@ export function takeDrafts(given: DraftsView): void {
   reopen(view);
   replyingChanged(view);
   openSought(view);
+}
+
+/**
+ * The box of view `view`'s draft at `from` goes with it to `to`, where main found its lines as the
+ * diff numbers them now: an open one under them, as it is, or drawn again there once they are. One
+ * the reader opened there meanwhile takes its text instead, above what they typed in it. Says
+ * whether main may make it a draft at `from` again meanwhile, from what was typed before the window
+ * heard: that goes.
+ */
+function takeMoved(view: string, from: DraftPlaceRow, to: DraftPlaceRow): boolean {
+  const own = boxesOf(view);
+  const [old, key] = [placeKey(from), placeKey(to)];
+  // What's there from here on is this draft, whichever was dropped there before.
+  dropped.get(view)?.delete(key);
+  const box = own.get(old);
+  if (!box) return false;
+  const { composer } = box;
+  const again = box.unsaved;
+  const text = composer?.text ?? box.state.text;
+  const home = homeRow(box.home);
+  box.dropSave();
+  own.delete(old);
+  if (again) save(box, from, '', null);
+  const there = own.get(key);
+  if (there) {
+    const typed = there.composer?.text ?? there.state.text;
+    const both = typed.trim() === '' ? text : `${text}\n\n${typed}`;
+    if (there.composer) there.composer.replace(0, typed.length, both);
+    else void there.rewrite(both);
+    unsay(box);
+    composer?.dismiss();
+    return again;
+  }
+  box.key = key;
+  own.set(key, box);
+  box.set({ place: to, ...(home ? { where: whereOf(view, home, to) } : {}) });
+  if (again) save(box, to, text, home);
+  if (keptAway.get(view).some((each) => each.box === box.id)) say(view, [box]);
+  if (!composer || box.drawnIn !== 'diff') return again;
+  const diff = writingDiff(view);
+  const at = diff && boxAt(diff.drawn(), screenFor(view, diff, false), to)?.at;
+  if (at && 'side' in at && composer.move(at)) return again;
+  box.composer = undefined;
+  box.drawnIn = undefined;
+  composer.dismiss();
+  return again;
 }
 
 /**

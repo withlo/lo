@@ -302,11 +302,16 @@ export const draftRow = z.strictObject({
 });
 export type DraftRow = z.output<typeof draftRow>;
 
-/** The drafts of a view's account on its pull request, sent each time they change. */
+/**
+ * The drafts of a view's account on its pull request, sent each time they change, with those that
+ * just moved, `from` a place `to` where their lines are now that the diff starts elsewhere: a box
+ * open on one goes with it.
+ */
 export const draftsView = z.strictObject({
   id: tabId,
   login: account.nullable(),
   drafts: z.array(draftRow),
+  moved: z.array(z.strictObject({ from: draftPlace, to: draftPlace })).optional(),
 });
 export type DraftsView = z.output<typeof draftsView>;
 
@@ -344,7 +349,7 @@ export type Commentable =
  *   the latest head, `head`, while an older revision is on screen;
  * - `headMoved`: someone pushed since, and GitHub put it on the newer push, so Lo took it back;
  * - `baseChanged`: the pull request has another base since it was written, and GitHub numbers its
- *   lines on the old side otherwise, or Lo can't tell;
+ *   lines on the old side otherwise, or Lo can't tell; `gone`, where they aren't there any more;
  * - `notInDiff`: GitHub takes no comment on those lines;
  * - `paused`: GitHub asked Lo to hold off writing until `until`;
  * - `pendingUnknown`: Lo couldn't tell whether you have a pending review;
@@ -357,7 +362,7 @@ export type Commentable =
 export type SendRefusal =
   | { kind: 'notLatest'; head: string }
   | { kind: 'headMoved'; head: string | null }
-  | { kind: 'baseChanged' }
+  | { kind: 'baseChanged'; gone: boolean }
   | { kind: 'notInDiff' }
   | { kind: 'paused'; until: number }
   | { kind: 'pendingUnknown' }

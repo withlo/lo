@@ -378,7 +378,9 @@ export function refusalNote(
       return note('This revision is out of date.', ['loadNewer'], COULDNT[doing]);
     case 'baseChanged':
       return note(
-        'The base branch changed, so this may be another line.',
+        refusal.gone
+          ? 'The base branch changed, and this line is gone.'
+          : 'The base branch changed, so this may be another line.',
         ['onFile'],
         COULDNT[doing],
       );

@@ -218,7 +218,10 @@ export default defineFeature(contract, {
         threads.follow(id);
         followWriting(id);
       }),
-      service.onTabs(() => commentable?.forgetClosed()),
+      service.onTabs(() => {
+        commentable?.forgetClosed();
+        landing.forgetClosed();
+      }),
       use(github).onEvent((event) => {
         if (event.kind === 'removed') writing.forget(event.login);
       }),

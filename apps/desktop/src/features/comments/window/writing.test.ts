@@ -338,9 +338,13 @@ describe('a box’s notes', () => {
       offers: ['showLatest'],
     });
     expect(refusalNote({ kind: 'headMoved', head: null }).offers).toEqual(['loadNewer']);
-    expect(refusalNote({ kind: 'baseChanged' })).toMatchObject({
+    expect(refusalNote({ kind: 'baseChanged', gone: false })).toMatchObject({
       title: 'Couldn’t send the comment',
       text: 'The base branch changed, so this may be another line.',
+      offers: ['onFile'],
+    });
+    expect(refusalNote({ kind: 'baseChanged', gone: true })).toMatchObject({
+      text: 'The base branch changed, and this line is gone.',
       offers: ['onFile'],
     });
     // Lines that take no comment: one line, one button, and no title.

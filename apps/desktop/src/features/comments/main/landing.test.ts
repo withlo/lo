@@ -1,11 +1,12 @@
 import { parseOid, type Oid } from '@lo/git';
+import { parsePatch } from '@lo/github';
 import { describe, expect, test } from 'vitest';
 
 import type { Side } from '../../revisions/service.ts';
 import type { LocalState } from '../../tab/contract.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
 import type { ThreadPlaceRow } from '../contract.ts';
-import { Landing, type OldSide } from './landing.ts';
+import { Landing, lineAfter, type OldSide } from './landing.ts';
 
 const oid = (digit: string): Oid => parseOid(digit.repeat(40));
 /** The head a comment is written at, and the one a push brings. */
@@ -31,9 +32,10 @@ function ready(head: Oid, mergeBase: Oid, base = mergeBase): LocalState {
 
 /**
  * A pull request whose head is {@link WAS}, on {@link ONE}, and a push that rebases it, {@link NOW}
- * on {@link TWO}, with what `src/a.ts` holds at each commit, or nothing where there's no such file.
+ * on {@link TWO}, with what `src/a.ts` holds at each commit, or nothing where there's no such file,
+ * and git's patch between any two that differ.
  */
-function pull(files: Partial<Record<Oid, string>>) {
+function pull(files: Partial<Record<Oid, string>>, patch = '') {
   const parents: Record<Oid, Oid> = { [TWO]: ONE, [THREE]: TWO, [WAS]: ONE, [NOW]: TWO };
   const line = (from: Oid): Oid[] => (parents[from] ? [from, ...line(parents[from])] : [from]);
   const has = new Set<Oid>([ONE, TWO, THREE, WAS, NOW]);
@@ -51,7 +53,7 @@ function pull(files: Partial<Record<Oid, string>>) {
   const comparing: { now?: Side } = {};
   const landing = new Landing({
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are read.
-    view: (id) => (id === 't1' ? (view as unknown as PullTabInfo) : undefined),
+    view: (id) => (id === view.id ? (view as unknown as PullTabInfo) : undefined),
     clone: (id) =>
       id === 't1'
         ? Promise.resolve({
@@ -69,6 +71,8 @@ function pull(files: Partial<Record<Oid, string>>) {
               fetched.push(each);
               return Promise.reject(new Error('GitHub no longer has it.'));
             },
+            download: () => Promise.resolve([]),
+            patch: () => Promise.resolve({ hunks: Buffer.from(patch), binary: patch === 'binary' }),
           })
         : undefined,
     comparing: () => comparing.now,
@@ -185,6 +189,21 @@ describe('a comment’s old lines on another base, under the same head', () => {
     expect(await same(LEFT, old, WAS, TWO)).toBe(true);
   });
 
+  test('its tab opened again without the local copy, it’s numbered as GitHub’s diff is by then', async () => {
+    const { landing, view, said, written, same } = pull({});
+    const waiting = { local: { kind: 'waiting' } as const };
+    said({ ...waiting, base: TWO });
+    expect(written()).toEqual({ at: null, base: null });
+    // Closed, it's of no view; opened again, GitHub's diff is read from where it is now.
+    const shown = view.id;
+    view.id = 'closed';
+    landing.forgetClosed();
+    view.id = shown;
+    said(waiting);
+    expect(written()).toEqual({ at: null, base: TWO });
+    expect(await same(LEFT, written(), WAS, TWO)).toBe(true);
+  });
+
   test('written by a diff from the local copy, it’s as that numbers it, whatever GitHub had', async () => {
     const { parents, said, same } = pull({ [ONE]: '4', [TWO]: '5' });
     parents[WAS] = TWO;
@@ -201,17 +220,22 @@ describe('a comment’s old lines on another base, under the same head', () => {
     expect(await closed(TWO)).toBeUndefined();
   });
 
-  test('where the base branch’s tip says otherwise than GitHub’s base, it can’t tell', async () => {
-    // The branch was rewritten since GitHub last looked: which it numbers from isn't known.
-    const { said, written, same } = pull({ [ONE]: '4', [TWO]: '5' });
-    said({ shown: NOW, ...pushed(true) });
-    const old = { ...written(), at: TWO };
-    const at = place(LEFT.lines, NOW);
-    said({ local: ready(NOW, ONE) });
-    expect(await same(at, old, NOW, TWO)).toBe(false);
-    // Merged, the tip holds the head, and says nothing of where it branched off.
-    said({ local: ready(NOW, TWO, NOW) });
-    expect(await same(at, old, NOW, TWO)).toBe(true);
+  test('where the base branch is by now says nothing: GitHub numbers from the commit it has it on', async () => {
+    // The layer below was amended, and its branch no longer holds that commit.
+    const { landing, said, same } = pull({ [ONE]: '4', [TWO]: '5' });
+    said(pushed(true));
+    said({ local: ready(NOW, TWO, ONE) });
+    const old = landing.oldSide('t1', NOW)!;
+    expect(await same(place(LEFT.lines, NOW), old, NOW, TWO)).toBe(true);
+  });
+
+  test('one an earlier Lo kept is numbered from the base branch as it is, once a push is out', async () => {
+    const { said, same } = pull({ [ONE]: '4', [TWO]: '4' });
+    said(pushed(true));
+    expect(await same(LEFT, null, NOW, TWO)).toBe(true);
+    const changed = pull({ [ONE]: '4', [TWO]: '5' });
+    changed.said(pushed(true));
+    expect(await changed.same(LEFT, null, NOW, TWO)).toBe(false);
   });
 
   test('a base the local copy lacks is asked for once, and it can’t tell without it', async () => {
@@ -219,6 +243,72 @@ describe('a comment’s old lines on another base, under the same head', () => {
     has.delete(TWO);
     expect(await same(LEFT, written(), WAS, TWO)).toBeUndefined();
     expect(fetched).toEqual([TWO]);
+  });
+});
+
+describe('where a draft’s old lines are once the diff starts elsewhere', () => {
+  /** Lines 1 and 2 are new, line 7 is out, and the rest are as they were. */
+  const PATCH = [
+    '@@ -1,2 +1,4 @@',
+    '+use a;',
+    '+use b;',
+    ' fn main() {',
+    '   start();',
+    '@@ -6,3 +8,2 @@',
+    '   work();',
+    '-  rest();',
+    '   stop();',
+  ].join('\n');
+  const [WROTE, SHOWN] = [
+    { at: ONE, base: ONE },
+    { at: TWO, base: null },
+  ];
+  /** The pull request on `TWO`, where its file has changed from `ONE`'s as {@link PATCH} says. */
+  const moved = (patch = PATCH) => {
+    const made = pull({ [ONE]: '4', [TWO]: '5' }, patch);
+    made.parents[WAS] = TWO;
+    return (at: ThreadPlaceRow, old: OldSide = WROTE, now: OldSide = SHOWN) =>
+      made.landing.renumbered('t1', at, old, now);
+  };
+
+  test('a line follows the lines added and removed above it, and one that was removed is gone', () => {
+    const { hunks } = parsePatch(PATCH);
+    const after = [1, 2, 3, 5, 6, 7, 8, 9, 40].map((line) => lineAfter(hunks, line));
+    expect(after).toEqual([3, 4, 5, 7, 8, undefined, 9, 10, 41]);
+    expect(lineAfter([], 5)).toBe(5);
+  });
+
+  test('its lines go together, and are gone once any of them is, or something is between them', async () => {
+    const goes = moved();
+    const at = (from: number, to: number) =>
+      place({ start: on('LEFT', from), end: on('LEFT', to) });
+    expect(await goes(LEFT)).toEqual(place({ start: null, end: on('LEFT', 7) }));
+    expect(await goes(at(3, 6))).toEqual(at(5, 8));
+    expect(await goes(at(6, 8))).toBe('gone');
+    expect(await goes(place({ start: null, end: on('LEFT', 7) }))).toBe('gone');
+    // Only the old side's line moves of a range across both.
+    const across = place({ start: on('LEFT', 5), end: on('RIGHT', 5) });
+    expect(await goes(across)).toEqual(place({ start: on('LEFT', 7), end: on('RIGHT', 5) }));
+    const added = moved('@@ -5,2 +5,3 @@\n   work();\n+  more();\n   stop();');
+    expect(await added(at(5, 6))).toBe('gone');
+  });
+
+  test('it stays where the file is the same, and is gone with its file', async () => {
+    const same = pull({ [ONE]: '4', [TWO]: '4' });
+    same.parents[WAS] = TWO;
+    expect(await same.landing.renumbered('t1', LEFT, WROTE, SHOWN)).toEqual(LEFT);
+    const deleted = pull({ [ONE]: '4' });
+    deleted.parents[WAS] = TWO;
+    expect(await deleted.landing.renumbered('t1', LEFT, WROTE, SHOWN)).toBe('gone');
+  });
+
+  test('it can’t tell without the local copy, a start it knows or a patch of lines', async () => {
+    const goes = moved();
+    expect(await goes(LEFT, { at: null, base: null })).toBeUndefined();
+    expect(await goes(LEFT, WROTE, { at: null, base: null })).toBeUndefined();
+    expect(await moved('binary')(LEFT)).toBeUndefined();
+    const { landing } = pull({ [ONE]: '4', [TWO]: '5' });
+    expect(await landing.renumbered('t2', LEFT, WROTE, SHOWN)).toBeUndefined();
   });
 });
 
