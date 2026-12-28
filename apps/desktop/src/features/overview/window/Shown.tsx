@@ -4,7 +4,9 @@
 // it's seen at once, and they fill in where they are. Else it's first seen once the code blocks and
 // figures near the screen have drawn, with the local copy if it's coming, within the bound for each
 // (`drawing.ts`); a figure still being read then says so, and fills in keeping what's on screen
-// where it is, as code does (`Held`).
+// where it is, as code does (`Held`). A code block whose height is known from when the tab last drew
+// it has its room already, and holds nothing back (`rooms.ts`). It opens where the reader last was in
+// it (`place.ts`).
 // Every block is keyed by the parsed tree's own objects, which stay the same for as long as the
 // overview's commit is on screen, so nothing is drawn again from scratch under the reader.
 
@@ -39,6 +41,7 @@ import {
   useRef,
   useState,
   type Ref,
+  type RefObject,
 } from 'react';
 
 import { useServedMedia } from '../../../window/images.ts';
@@ -63,6 +66,7 @@ import { DefinitionsLine, useOverviewTerms } from './Glossary.tsx';
 import { useDefinitions, useNow } from './hooks.ts';
 import { openings } from './opening.ts';
 import { OutOfDateBanner } from './OutOfDate.tsx';
+import { placeIn, places, putAt } from './place.ts';
 import { glossaryBlock, repoOf, useFolds } from './sections.ts';
 import { AuthorPicture, WhoWrote } from './Author.tsx';
 import { authorOf, copyLabel, linesOf, shortId } from './says.ts';
@@ -356,13 +360,57 @@ export function NewerOffer({ tab, stack = false }: { tab: string; stack?: boolea
 
 /**
  * Whether something on the first screen of the overview laid out in `box` is under a block whose
- * contents come by themselves, and may change its height: a code block, a walkthrough or a figure.
+ * contents come by themselves, and may change its height: a code block, a walkthrough or a figure,
+ * but one with its room.
  */
 function movesFirstScreen(box: HTMLElement): boolean {
   const { bottom } = box.getBoundingClientRect();
   return [...box.querySelectorAll('.lo-held')].some(
-    (block) => block.getBoundingClientRect().bottom <= bottom,
+    (block) =>
+      block.getBoundingClientRect().bottom <= bottom && !block.querySelector('[data-lo-room]'),
   );
+}
+
+/** The scrolling element of the overview drawn in `box`. */
+function scrollerIn(box: HTMLElement | null): HTMLElement | null {
+  return box?.querySelector<HTMLElement>('.lo-ov') ?? null;
+}
+
+/**
+ * Opens overview `of`, drawn in `box`, where the reader last was in it in tab `tab`, and keeps where
+ * they are from the time it's `seen`: as they stop scrolling, and as it goes from the screen.
+ */
+function useKeptPlace(
+  tab: string,
+  of: string,
+  box: RefObject<HTMLDivElement | null>,
+  seen: boolean,
+): void {
+  /** How far it was scrolled as it was put back, until it's seen. */
+  const put = useRef<number | undefined>(undefined);
+  const back = () => {
+    const place = places.get(tab);
+    const scroller = scrollerIn(box.current);
+    if (place?.of !== of || !scroller) return;
+    putAt(scroller, place);
+    put.current = scroller.scrollTop;
+  };
+  // Before its blocks look how near the screen they are, so those near its place draw first.
+  useLayoutEffect(back, []);
+  useLayoutEffect(() => {
+    const scroller = scrollerIn(box.current);
+    if (!seen || !scroller) return undefined;
+    // What's above it drew unseen meanwhile, unless a jump into it went elsewhere since.
+    if (put.current === scroller.scrollTop) back();
+    put.current = undefined;
+    const keep = () => places.set(tab, placeIn(scroller, of));
+    scroller.addEventListener('scrollend', keep);
+    return () => {
+      scroller.removeEventListener('scrollend', keep);
+      keep();
+    };
+    // `back` reads what it needs as it runs.
+  }, [tab, of, box, seen]);
 }
 
 export function Shown({
@@ -479,6 +527,13 @@ export function Shown({
   const box = useRef<HTMLDivElement>(null);
   const [drawing, setDrawing] = useState(true);
   const [first] = useState(() => firstDraw(() => setDrawing(false)));
+  // Seen once it's drawn and the middle view on screen, as `first.seen` says, but as it renders,
+  // so its place on the page is held from the frame that shows it. Drawn behind another view, it's
+  // seen only once it's shown.
+  const [seen, setSeen] = useState(false);
+  if (!seen && !drawing && onScreen) setSeen(true);
+  // Before what's on its first screen is looked at, since that's where it opens.
+  useKeptPlace(tab.id, commit.id, box, seen);
   const copy = useRef<(() => void) | undefined>(undefined);
   const coming = result.code.kind === 'waiting';
   useLayoutEffect(() => {
@@ -504,11 +559,6 @@ export function Shown({
   // What each term shows with the repo's definitions.
   const definitions = useDefinitions(tab, standing);
   const terms = useOverviewTerms(tab.id, repoOf(tab), definitions);
-  // Seen once it's drawn and the middle view on screen, as `first.seen` says, but as it renders,
-  // so its place on the page is held from the frame that shows it. Drawn behind another view, it's
-  // seen only once it's shown.
-  const [seen, setSeen] = useState(false);
-  if (!seen && !drawing && onScreen) setSeen(true);
   const folds = useFolds(tab, parsed.tree);
   // Drawn once its wait has shown, it takes the skeleton's place in one Swap. A quick load's comes
   // at once, with nothing shown before it.

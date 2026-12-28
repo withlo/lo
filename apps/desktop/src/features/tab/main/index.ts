@@ -206,6 +206,8 @@ export default defineFeature(contract, {
       drawn: (id, head) => watcher?.drawn(id, head),
       stay: (id, head) => watcher?.stay(id, head),
       takeStart: (id) => watcher?.takeStart(id),
+      place: (id, part) => tabsOf(context).place(id, part),
+      keepPlace: (id, part, place) => tabsOf(context).keepPlace(id, part, place),
       begin: (id, login) => sending().begin(id, login),
       sending: (id, login, send) => sending().sending(id, login, send),
       onRefresh: (refresher, shows) => refreshes.listen(refresher, shows),
@@ -257,6 +259,9 @@ export default defineFeature(contract, {
     layout: (_input, context) => windowOf(context).layout(),
     keepLayout(layout, context) {
       windowOf(context).keepLayout(layout);
+    },
+    keepPlace({ id, part, place }, context) {
+      tabsOf(context).keepPlace(id, part, place ?? undefined);
     },
     async openExternal({ url }) {
       // The contract refuses anything else; this holds even if it's loosened.

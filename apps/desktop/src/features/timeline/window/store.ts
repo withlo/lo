@@ -1,10 +1,12 @@
 // Each view's timeline in the window: what main last sent of it and what of that is on screen,
-// what goes beside its description, the tab's revisions, the row the keyboard is on, and the hidden
-// comments the reader chose to show. Each is kept with its tab and goes when the tab closes. What
-// main sends while the timeline is on screen waits for the reader's next key, click or scroll,
-// unless it's what their own write changed (`holding.ts`).
+// what goes beside its description, the tab's revisions, the row the keyboard is on and where the
+// reader last was, both kept across restarts too, and the hidden comments the reader chose to show.
+// Each is kept with its tab and goes when the tab closes. What main sends while the timeline is on
+// screen waits for the reader's next key, click or scroll, unless it's what their own write changed
+// (`holding.ts`).
 
 import { KEY_EVENT } from '@lo/ui/commands';
+import { z } from 'zod';
 
 import type { PullWrite } from '../../comments/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
@@ -12,6 +14,7 @@ import { tabState } from '../../tab/window/shared.ts';
 import type { Sidebar, SidebarView, TimelineView } from '../contract.ts';
 import { atOnce, CLAIM_FOR, type Claim, holding, stillToCome } from './holding.ts';
 import { main, revisions } from './main.ts';
+import type { ReadingPlace } from './place.ts';
 import { loginOf } from './yours.ts';
 
 /** What main last sent of each view's timeline. */
@@ -25,7 +28,19 @@ const looked = new Set<string>();
 export const sidebars = tabState<Sidebar | undefined>(() => undefined);
 export const comparisons = tabState<ComparisonView | undefined>(() => undefined);
 /** The row the keyboard is on, by its key: the first row until the reader moves. */
-export const focusedRows = tabState<string | undefined>(() => undefined);
+export const focusedRows = tabState<string | undefined, string>(() => undefined, {
+  part: 'timelineRow',
+  schema: z.string(),
+  write: (key) => key,
+  read: (key) => key,
+});
+/** Where the reader last was in each view's timeline, to open it there again. */
+export const places = tabState<ReadingPlace | undefined, ReadingPlace>(() => undefined, {
+  part: 'timeline',
+  schema: z.object({ key: z.string(), offset: z.number() }),
+  write: (place) => place,
+  read: (place) => place,
+});
 /** The hidden comments and reviews the reader chose to show, by their keys. */
 export const shownHidden = tabState<ReadonlySet<string>>(() => new Set());
 

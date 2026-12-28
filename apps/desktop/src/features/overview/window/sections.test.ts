@@ -6,8 +6,9 @@ import { describe, expect, it } from 'vitest';
 import { parseArtifact, type OverviewTree } from '@lo/artifact';
 import { sectionsOf } from '@lo/ui/overview';
 
+import { showTabs } from '../../tab/window/store.ts';
 import { readScoped, type ScopedValue } from '../settings.ts';
-import { collapsedIn } from './sections.ts';
+import { collapsedIn, folds } from './sections.ts';
 
 /** An overview with `headings`, each over a paragraph. */
 function overview(...headings: string[]): OverviewTree {
@@ -30,6 +31,19 @@ function shut(
     .filter((section) => collapsed.has(section.heading))
     .map((section) => section.name);
 }
+
+describe('the sections folded by hand', () => {
+  it('are kept across restarts, with their tab', () => {
+    const tab = { id: 't1', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 80 } as const;
+    const kept = { sections: '{"testing":true,"how it works":false}' };
+    showTabs({ tabs: [tab], active: 't1', places: { t1: kept } });
+    const hand = folds.get('t1');
+    const tree = overview('tl;dr', 'How it works', 'Testing');
+    expect(shut(tree, { '*': ['How it works'] }, hand)).toEqual(['Testing']);
+    showTabs({ tabs: [{ id: 'recent', kind: 'recent' }], active: 'recent' });
+    expect(folds.get('t1').size).toBe(0);
+  });
+});
 
 describe('the sections collapsed', () => {
   it('start as the repo’s list says, matched as plain text', () => {

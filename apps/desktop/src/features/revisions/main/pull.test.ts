@@ -199,6 +199,8 @@ function revisionsTab(options: {
   repo: Repo | undefined;
   history: PushHistory | undefined;
   marks?: Marks;
+  /** What the tab compared as Lo quit, as it was kept. */
+  kept?: string;
   holdLimit?: number;
   settleLimit?: number;
 }) {
@@ -208,12 +210,19 @@ function revisionsTab(options: {
   const sent: ComparisonView[] = [];
   const logged: string[] = [];
   let changes = 0;
+  let { kept } = options;
   const source = pollerOf(options.history);
   const tab = new RevisionsTab({
     id: 't1',
     github: { poller: () => Promise.resolve(source.poller) },
     clone: () => (options.repo ? Promise.resolve(options.repo) : undefined),
     marks,
+    kept: {
+      get: () => kept,
+      set: (now) => {
+        kept = now;
+      },
+    },
     publish: (view) => sent.push(view),
     changed: () => {
       changes += 1;
@@ -231,6 +240,10 @@ function revisionsTab(options: {
     source,
     get changes() {
       return changes;
+    },
+    /** What's kept for the next start of what the tab compares. */
+    get kept(): unknown {
+      return kept === undefined ? undefined : JSON.parse(kept);
     },
     /** The last view sent, once `check` holds of it. */
     settled(check: (view: ComparisonView) => boolean) {
@@ -349,6 +362,75 @@ describe('RevisionsTab', { timeout: 60_000 }, () => {
     expect(screen.kind === 'revisions' && screen.comparing.old.head).toBe(APP_PULL.firstHead);
     const view = await made.settled((sent) => sent.comparison?.from === APP_PULL.firstHead);
     expect(view.markers).toEqual({ review: null, lastSeen: APP_PULL.firstHead });
+  });
+
+  it('opens again on what it compared as Lo quit, drawing nothing before, and keeps what’s picked since', async () => {
+    const compared = { from: APP_PULL.firstHead, to: APP_PULL.head };
+    const made = revisionsTab({
+      repo: await e2eClone(),
+      history: await e2eHistory(),
+      kept: JSON.stringify(compared),
+      holdLimit: 30_000,
+    });
+    // With nothing new since, it would have opened on the whole pull request.
+    made.marks.setLastSeen(LOGIN, PULL, APP_PULL.head, Date.now() - 60_000);
+    made.tab.update(e2eInfo({ kind: 'fetching', progress: null, attempt: 1 }));
+    await made.onScreen((screen) => screen.kind === 'waiting');
+    made.tab.update(e2eInfo());
+    const screen = await made.onScreen((shown) => shown.kind === 'revisions');
+    expect(screen.kind === 'revisions' && screen.comparing.old.head).toBe(APP_PULL.firstHead);
+    expect(made.kept).toEqual(compared);
+    made.tab.compare(null, APP_PULL.head);
+    await made.onScreen((shown) => shown.kind === 'head');
+    await vi.waitFor(() => expect(made.kept).toBeUndefined());
+    made.tab.compare(APP_PULL.firstHead, APP_PULL.head);
+    await vi.waitFor(() => expect(made.kept).toEqual(compared));
+  });
+
+  it('opens on a push the reader hasn’t seen, from what they saw last, whatever it compared as Lo quit', async () => {
+    const made = revisionsTab({
+      repo: await e2eClone(),
+      history: await e2eHistory(),
+      kept: JSON.stringify({ from: null, to: APP_PULL.firstHead }),
+      holdLimit: 30_000,
+    });
+    made.marks.setLastSeen(LOGIN, PULL, APP_PULL.firstHead, Date.now() - 60_000);
+    made.tab.update(e2eInfo());
+    const screen = await made.onScreen((shown) => shown.kind === 'revisions');
+    expect(screen.kind === 'revisions' && screen.comparing.old.head).toBe(APP_PULL.firstHead);
+    expect(screen.kind === 'revisions' && screen.comparing.new.head).toBe(APP_PULL.head);
+  });
+
+  it('opens on the whole pull request where a revision it compared is gone, saying so, and keeps that no longer', async () => {
+    const compared = { from: APP_PULL.firstHead, to: APP_PULL.head };
+    const made = revisionsTab({
+      repo: await e2eClone(false),
+      history: await e2eHistory(),
+      kept: JSON.stringify(compared),
+      holdLimit: 30_000,
+    });
+    made.marks.setLastSeen(LOGIN, PULL, APP_PULL.head, Date.now() - 60_000);
+    made.tab.update(e2eInfo());
+    const view = await made.settled((sent) => sent.problem !== null);
+    expect(view.problem).toMatchObject({
+      kind: 'compare',
+      ...compared,
+      why: { kind: 'gone', head: APP_PULL.firstHead },
+    });
+    expect(view.comparison).toEqual({ from: null, to: APP_PULL.head });
+    expect(made.tab.onScreen()).toEqual({ kind: 'head' });
+    expect(made.kept).toBeUndefined();
+  });
+
+  it('opens as it does with nothing kept where what’s kept won’t read', async () => {
+    for (const kept of ['{"from":', '{"from":"r1"}']) {
+      const made = revisionsTab({ repo: await e2eClone(), history: await e2eHistory(), kept });
+      made.marks.setLastSeen(LOGIN, PULL, APP_PULL.head, Date.now() - 60_000);
+      made.tab.update(e2eInfo());
+      const view = await made.settled((sent) => sent.nothingNewSince !== null);
+      expect(view.comparison).toEqual({ from: null, to: APP_PULL.head });
+      expect(made.tab.onScreen()).toEqual({ kind: 'head' });
+    }
   });
 
   it('opens again on what changed since last looked, up to GitHub’s newest, once that takes the place of the head Lo saved', async () => {

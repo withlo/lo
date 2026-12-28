@@ -1,8 +1,9 @@
 // The window's tabs as main keeps them: opened, closed, shown and moved, in the strip's order, the
 // layers each pull request's tab has views of, and the run of layers it shows as one diff, if any.
 // Each change is written to `tab_tabs` before anyone hears of it, so the tabs come back as they were
-// after Lo restarts, each at the layer it showed: a run isn't kept, so a tab that showed one comes
-// back at the layer it was chosen from. Nothing here calls Electron.
+// after Lo restarts, each at the layer it showed and where the reader was in it (`places.ts`): a run
+// isn't kept, so a tab that showed one comes back at the layer it was chosen from. Nothing here calls
+// Electron.
 
 import { randomUUID } from 'node:crypto';
 
@@ -25,6 +26,7 @@ import {
   type GlossaryTab,
   type Moved,
   type Opening,
+  type PlacePart,
   type PullState,
   type QueueOpening,
   type QueueTab,
@@ -33,6 +35,7 @@ import {
   type Tab,
   type Tabs,
 } from '../contract.ts';
+import { createTabPlaces } from './places.ts';
 import { findLayer, findTab, shows, tabKey, type TabKey } from './pulls.ts';
 
 /** Recent pull requests: the tab that stands in for an empty strip. */
@@ -73,7 +76,10 @@ interface State {
 }
 
 export interface TabList {
-  /** The tabs in the strip's order, and the one on screen: Recent alone while nothing is open. */
+  /**
+   * The tabs in the strip's order, and the one on screen: Recent alone while nothing is open; and
+   * where the reader was in each view anything is kept of.
+   */
   list(): Tabs;
   /**
    * Opens a tab at the end of the strip and shows it, and returns the id of the view that shows
@@ -142,6 +148,16 @@ export interface TabList {
     kept: { login?: string | null | undefined; repository?: string | undefined },
   ): void;
   /**
+   * Part `part` of where the reader was in view `id` of a pull request's tab, if it's kept: never for
+   * a run of layers, or for a view that's gone.
+   */
+  place(id: string, part: PlacePart): string | undefined;
+  /**
+   * Keeps `place` as part `part` of where the reader is in view `id`, or forgets it with nothing,
+   * until its tab closes. The window hears it with the next change of the tabs.
+   */
+  keepPlace(id: string, part: PlacePart, place: string | undefined): void;
+  /**
    * Every name the repository of tab `id`, or of the tab of view `id`, is known by among the open
    * tabs, and by `also`: as each was opened, and as GitHub last named it. None for a tab that isn't
    * a repository's.
@@ -173,6 +189,7 @@ export function createTabs(options: TabListOptions): TabList {
   const { database, changed, newId = randomUUID } = options;
   const log = options.log ?? ((message: string) => console.error(message));
   let state = load(database, log);
+  const places = createTabPlaces(database);
   /** When each tab opened, in turn: those read back in their order, then each as it opens. */
   const opened = new Map(state.kept.map((tab, index) => [tab.id, index]));
   /** The tabs that were on screen before the one that is, the last first, while they're open. */
@@ -187,8 +204,23 @@ export function createTabs(options: TabListOptions): TabList {
   const list = (): Tabs => {
     const [first] = state.kept;
     if (!first) return { tabs: [RECENT], active: RECENT.id };
-    return { tabs: state.kept.map(shown), active: state.active ?? first.id };
+    const were = places.of(state.kept.filter((tab) => tab.kind === 'pull'));
+    return {
+      tabs: state.kept.map(shown),
+      active: state.active ?? first.id,
+      ...(Object.keys(were).length === 0 ? {} : { places: were }),
+    };
   };
+
+  /** Forgets where the reader was in tabs that aren't open. */
+  const forgetPlaces = (): void => {
+    try {
+      places.only(new Set(state.kept.map((tab) => tab.id)));
+    } catch (error) {
+      log(`Lo couldn't forget a closed tab's places: ${String(error)}`);
+    }
+  };
+  forgetPlaces();
 
   /** Writes `next`, then makes it the tabs and says so. A write that fails changes nothing. */
   const commit = (next: State): void => {
@@ -199,6 +231,7 @@ export function createTabs(options: TabListOptions): TabList {
     }
     before = before.filter((id) => id !== next.active && next.kept.some((tab) => tab.id === id));
     state = next;
+    forgetPlaces();
     changed(list());
   };
 
@@ -447,6 +480,16 @@ export function createTabs(options: TabListOptions): TabList {
       };
       if (next.login === tab.login && next.repository === tab.repository) return;
       quietly({ ...state, kept: state.kept.with(index, next) });
+    },
+
+    place(id, part) {
+      const found = viewOf(id);
+      return found && !found.run ? places.get(found.tab.id, found.layer, part) : undefined;
+    },
+
+    keepPlace(id, part, place) {
+      const found = viewOf(id);
+      if (found && !found.run) places.keep(found.tab.id, found.layer, part, place);
     },
 
     names(id, also = []) {

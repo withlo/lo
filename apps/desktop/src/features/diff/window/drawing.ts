@@ -113,7 +113,7 @@ export interface Place {
 }
 
 /** The line or header `target` is on, if it's on one. */
-function spotOf(target: Target): Spot | undefined {
+export function spotOf(target: Target): Spot | undefined {
   if (target.kind === 'line') {
     const { at } = target;
     // A span of lines is on the line its cursor is on, its end.
@@ -270,6 +270,11 @@ export interface DrawOptions {
   onTop?: string | undefined;
   /** The viewed marks as they show: viewed files start closed. */
   marks: ShownMarks;
+  /**
+   * Told where the reader is, each time they've been still for a moment after a scroll or a move of
+   * the cursor, while it's the middle view on screen.
+   */
+  rested?: ((place: Place) => void) | undefined;
   /**
    * A view drawn again, held while the next one loads, from what `loader` kept of it: it tells main
    * nothing of what's on screen, which is what's next.
@@ -497,6 +502,31 @@ export function draw(options: DrawOptions): Drawing {
 
   /** What the view registers while it's on screen, to take back as it's hidden. */
   let showing: (() => void)[] | undefined;
+  /** Where the view is now. */
+  const placeNow = (): Place => {
+    const cursor = view.keyState().target;
+    const spot = spotOf(cursor);
+    const top = spot && view.probe.spotTop(spot);
+    const box = parent.getBoundingClientRect();
+    const shown = top !== undefined && top >= box.top && top < box.bottom;
+    const viewport = view.viewport();
+    return {
+      cursor,
+      viewport,
+      cursorAt: spot && shown ? { at: spot, offset: box.top - top } : undefined,
+      near: { cursor: spot && { spot, lines: around(spot) }, top: around(viewport.at) },
+    };
+  };
+  // Once the reader stops scrolling, what's waiting on files that left the screen is done; and once
+  // they rest, by a scroll or a key, where they are is told.
+  let still: ReturnType<typeof setTimeout> | undefined;
+  const rest = () => {
+    clearTimeout(still);
+    still = setTimeout(() => {
+      settle();
+      if (showing) options.rested?.(placeNow());
+    }, STILL_AFTER);
+  };
   /**
    * Puts file `id`'s header at the top of the screen with the cursor on it, on the side the cursor
    * goes to: the reader's jump, so it lands there however near the end it is. Says whether the view
@@ -519,7 +549,10 @@ export function draw(options: DrawOptions): Drawing {
       sides: sidesKept(),
     },
     {
-      cursor: settle,
+      cursor() {
+        settle();
+        rest();
+      },
       mode() {},
       file(id) {
         // Only while the diff is on screen: hidden behind another middle view, it still lays out,
@@ -724,16 +757,10 @@ export function draw(options: DrawOptions): Drawing {
         if (!held.has(id)) setTokens(id, tokens);
       }),
   });
-  // Once the reader stops scrolling, what's waiting on files that left the screen is done.
-  let still: ReturnType<typeof setTimeout> | undefined;
-  const scrolled = () => {
-    clearTimeout(still);
-    still = setTimeout(settle, STILL_AFTER);
-  };
-  parent.addEventListener('scroll', scrolled, { capture: true, passive: true });
+  parent.addEventListener('scroll', rest, { capture: true, passive: true });
   const stops = [
     () => {
-      parent.removeEventListener('scroll', scrolled, { capture: true });
+      parent.removeEventListener('scroll', rest, { capture: true });
       clearTimeout(still);
     },
     loader.subscribe(startNow),
@@ -919,20 +946,7 @@ export function draw(options: DrawOptions): Drawing {
       marks = next;
       take(latest);
     },
-    place: () => {
-      const cursor = view.keyState().target;
-      const spot = spotOf(cursor);
-      const top = spot && view.probe.spotTop(spot);
-      const box = parent.getBoundingClientRect();
-      const shown = top !== undefined && top >= box.top && top < box.bottom;
-      const viewport = view.viewport();
-      return {
-        cursor,
-        viewport,
-        cursorAt: spot && shown ? { at: spot, offset: box.top - top } : undefined,
-        near: { cursor: spot && { spot, lines: around(spot) }, top: around(viewport.at) },
-      };
-    },
+    place: placeNow,
     setShown,
     stop() {
       setShown(false);

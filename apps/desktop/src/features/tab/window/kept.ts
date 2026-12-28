@@ -1,11 +1,14 @@
 // State a feature keeps for each open tab, and each view of a pull request's tab, which goes as the
-// tab closes. The tab's own modules make theirs here; other features make theirs through
-// `shared.ts`.
+// tab closes. State that says where the reader is in a view is kept by main too, for as long as the
+// tab is open, so it's there again after a restart. The tab's own modules make theirs here; other
+// features make theirs through `shared.ts`.
 
 import { useSyncExternalStore } from 'react';
+import type { z } from 'zod';
 import { createStore } from 'zustand/vanilla';
 
-import { viewIds } from '../contract.ts';
+import { viewIds, type PlacePart } from '../contract.ts';
+import { keepSoon, placeWas } from './places.ts';
 import { tabsStore } from './store.ts';
 
 /**
@@ -22,6 +25,20 @@ export interface TabState<T> {
   readonly subscribe: (listener: () => void) => () => void;
 }
 
+/**
+ * How a view's state is kept across restarts, as one part of where the reader is in it: `K` is what's
+ * kept of it, as JSON holds it.
+ */
+export interface Saved<T, K> {
+  readonly part: PlacePart;
+  /** What's kept, read as carefully as any outside value: what won't read is none. */
+  readonly schema: z.ZodType<K>;
+  /** What to keep of `value` in view `tab`, or nothing to forget it. */
+  readonly write: (value: T, tab: string) => K | undefined;
+  /** The value `kept` gives view `tab`, or nothing for its first one. */
+  readonly read: (kept: K, tab: string) => T | undefined;
+}
+
 /** A value of a tab's, boxed, so a value that's undefined is still one. */
 interface Box<T> {
   readonly value: T;
@@ -30,22 +47,29 @@ interface Box<T> {
 /**
  * Makes a store of a feature's state for each tab, a Zustand store of its own: what the tree has
  * open, say, so a tab shows it again when it's back on screen. A tab's value starts as `initial()`
- * makes it, the first time it's asked for, and goes when the tab closes.
+ * makes it, the first time it's asked for, and goes when the tab closes. With `saved`, it's kept
+ * across restarts too, each time it's set, and starts as it was kept.
  */
-export function makeTabState<T>(initial: () => T): TabState<T> {
+export function makeTabState<T, K = never>(initial: () => T, saved?: Saved<T, K>): TabState<T> {
   const store = createStore<ReadonlyMap<string, Box<T>>>()(() => new Map());
   /** The values `initial` made for tabs whose value hasn't been set, kept so each is made once. */
   const initials = new Map<string, Box<T>>();
+  /** The value kept for `tab`, if there's one that reads. */
+  const kept = (tab: string): T | undefined => {
+    const read = saved?.schema.safeParse(placeWas(tab, saved.part));
+    return read?.success ? saved?.read(read.data, tab) : undefined;
+  };
   const boxOf = (tab: string): Box<T> => {
     const box = store.getState().get(tab) ?? initials.get(tab);
     if (box) return box;
-    const made = { value: initial() };
+    const made = { value: kept(tab) ?? initial() };
     initials.set(tab, made);
     return made;
   };
   const set = (tab: string, value: T) => {
     initials.delete(tab);
     store.setState(new Map(store.getState()).set(tab, { value }), true);
+    if (saved) keepSoon(tab, saved.part, () => saved.write(value, tab));
   };
   // A closed tab's values go with it, its views' too.
   tabsStore.subscribe((next, previous) => {

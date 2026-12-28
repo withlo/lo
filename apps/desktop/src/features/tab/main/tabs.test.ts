@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { openDatabase, type Database } from '../../../main/database.ts';
 import { migrate } from '../../../main/migrations.ts';
-import type { Tab, Tabs } from '../contract.ts';
+import { PLACE_LIMIT, type Tab, type Tabs } from '../contract.ts';
 import { createTabs, RECENT, type TabList } from './tabs.ts';
 
 // The feature's migrations, named by their paths in the app, as main finds them.
@@ -838,6 +838,66 @@ describe('a run of layers in a pull request’s tab', () => {
     tabs.close('t1:2213-2214');
     expect(names(tabs.list())).toEqual(['bat#7', '*lo#1']);
     expect(tabs.openRun('t1', { layers: [2212, 2213], start })).toBeUndefined();
+  });
+});
+
+describe('where the reader is in a pull request’s tab', () => {
+  it('is kept for each of its views, and is back with the tabs after a restart, until its tab closes', () => {
+    const on = database();
+    const before = three(on).tabs;
+    before.layer('t1', 2213);
+    before.keepPlace('t1', 'overview', '1');
+    before.keepPlace('t1', 'overview', '2');
+    before.keepPlace('t1:2213', 'diff', '3');
+    before.keepPlace('t2', 'timeline', '4');
+    before.keepPlace('t2', 'views', '5');
+    before.keepPlace('t2', 'timeline', undefined);
+    expect(before.place('t1', 'overview')).toBe('2');
+    expect(before.place('t1', 'diff')).toBeUndefined();
+
+    const { tabs, heard } = tabsOn(on);
+    expect(tabs.list().places).toEqual({
+      t1: { overview: '2' },
+      't1:2213': { diff: '3' },
+      t2: { views: '5' },
+    });
+    expect(tabs.place('t1:2213', 'diff')).toBe('3');
+    // Kept while the reader's at work, it's no change of the tabs.
+    tabs.keepPlace('t3', 'diff', '6');
+    expect(heard).toEqual([]);
+    tabs.close('t1');
+    expect(tabs.place('t1', 'overview')).toBeUndefined();
+    expect(tabsOn(on).tabs.list().places).toEqual({ t2: { views: '5' }, t3: { diff: '6' } });
+  });
+
+  it('is none for a run of layers, for a tab of another kind, or for one that isn’t open', () => {
+    const on = database();
+    const { tabs } = tabsOn(on);
+    tabs.open(fd);
+    tabs.open({ kind: 'settings' });
+    const run = tabs.openRun('t1', { layers: [2212, 2213], start: 'a'.repeat(40) }) ?? '';
+    for (const id of [run, 't2', 'gone']) {
+      tabs.keepPlace(id, 'diff', '1');
+      expect(tabs.place(id, 'diff')).toBeUndefined();
+    }
+    expect(tabsOn(on).tabs.list().places).toBeUndefined();
+  });
+
+  it('is read back as carefully as any outside value', () => {
+    const on = database();
+    three(on);
+    const put = on.prepare('INSERT INTO tab_places (tab, layer, part, place) VALUES (?, ?, ?, ?)');
+    put.run('t1', 2212, 'diff', '1');
+    // A part another version of Lo keeps, one too long to have been kept, and a tab that's gone.
+    put.run('t1', 2212, 'another', '1');
+    put.run('t1', 2212, 'timeline', 'x'.repeat(PLACE_LIMIT + 1));
+    put.run('gone', 7, 'diff', '1');
+    expect(tabsOn(on).tabs.list().places).toEqual({ t1: { diff: '1' } });
+    expect(on.prepare('SELECT part FROM tab_places ORDER BY part').all()).toEqual([
+      { part: 'another' },
+      { part: 'diff' },
+      { part: 'timeline' },
+    ]);
   });
 });
 

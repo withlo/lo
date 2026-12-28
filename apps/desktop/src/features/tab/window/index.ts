@@ -58,6 +58,7 @@ import {
   toggleRight,
   viewsOf,
 } from './panels.ts';
+import { keepPlaces } from './places.ts';
 import { PullRequestTab } from './PullRequestTab.tsx';
 import { refresh, refreshable, refreshingStore } from './refresh.ts';
 import { activeTab, kinds, middleShown, viewsShown } from './shared.ts';
@@ -415,6 +416,11 @@ export default {
     tabs.subscribe('files', showFiles);
     tabs.subscribe('local', showLocal);
     tabsStore.subscribe(catchUp);
+    keepPlaces((id, part, place) => {
+      tabs
+        .keepPlace({ id, part, place })
+        .catch((error: unknown) => console.error("Lo couldn't keep a tab's place:", error));
+    });
     keepPanelFocus();
     // The app menu's checks, and what it dims, follow the tabs and their panels however they move:
     // as the layout changes, and as the row's width puts a panel away or brings it back, but not at

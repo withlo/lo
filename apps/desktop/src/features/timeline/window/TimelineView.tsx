@@ -100,6 +100,7 @@ import {
   beforeShowing,
   comparisons,
   focusedRows,
+  places,
   setLooked,
   showHeldOnInput,
   shownHidden,
@@ -446,8 +447,36 @@ function useKeptRow(
       return;
     }
     if (key === undefined || rows.some((row) => row.key === key)) return;
+    // Not drawn before either, as the row it was on before a restart while its rows are read.
+    if (!was.some((row) => row.key === key)) return;
     focusedRows.set(tab, landed.get(key) ?? keptRow(was, rows, key));
   }, [tab, rows, landed, list]);
+}
+
+/**
+ * Opens tab `tab`'s timeline, scrolled in `root`, where the reader last was in it, once its rows are
+ * `there`, unless they're writing in the box at its end already (`ahead`); and keeps where they are
+ * from then on: as they stop scrolling, and as it goes from the screen.
+ */
+function useLastPlace(
+  tab: string,
+  root: RefObject<HTMLDivElement | null>,
+  there: boolean,
+  ahead: boolean,
+): void {
+  useLayoutEffect(() => {
+    const own = root.current;
+    if (!there || !own) return undefined;
+    const last = places.get(tab);
+    if (last && !ahead) keepPlace(own, last);
+    const keep = () => places.set(tab, readingPlace(own, focusedRows.get(tab)));
+    own.addEventListener('scrollend', keep);
+    return () => {
+      own.removeEventListener('scrollend', keep);
+      keep();
+    };
+    // Only as they come: `ahead` says how the box was then.
+  }, [tab, root, there]);
 }
 
 /** The first keys command `id` has now, as this system shows them, if it has any. */
@@ -527,6 +556,7 @@ function Rows({
   // which goes as the reader scrolls it off screen, and so does what was under the box as rows come
   // above it: not for a skeleton alone, which its rows may be shorter than.
   useLayoutEffect(() => (root.current && ends ? keepEnd(root.current) : undefined), [ends]);
+  useLastPlace(tab.id, root, !waiting, ahead);
   const { owner, repo, number } = tab;
   const pull = useMemo<PostPull>(() => ({ owner, repo, number }), [owner, repo, number]);
   const drawn = useMemo(() => ({ tab, rows, list: () => list.current }), [tab, rows]);
