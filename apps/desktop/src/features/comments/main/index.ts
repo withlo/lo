@@ -42,7 +42,9 @@ import { CommentableReads } from './commentable.ts';
 import { DraftStore } from './drafts.ts';
 import { Landing } from './landing.ts';
 import { IMAGE_LIMITS, ImageError, Images } from './images.ts';
+import { PictureTable } from './pictures.ts';
 import { Signatures } from './signatures.ts';
+import { SizeTable } from './sizes.ts';
 import { summaries } from './summary.ts';
 import { ThreadReads } from './threads.ts';
 import { Uploads } from './uploads.ts';
@@ -75,6 +77,7 @@ let writer: Writer | undefined;
 let commentable: CommentableReads | undefined;
 let store: DraftStore | undefined;
 let uploads: Uploads | undefined;
+let sizes: SizeTable | undefined;
 /** The addresses GitHub signed in the posts read last, for the images and videos in them. */
 const signatures = new Signatures();
 const stops: (() => void)[] = [];
@@ -119,6 +122,10 @@ export default defineFeature(contract, {
         posts: [...read.bodies].map(([post, html]) => ({ id: post, html })),
         gone: read.gone,
       };
+    },
+    sizes: () => started(sizes).all(),
+    measured({ images }) {
+      started(sizes).keep(images);
     },
     current: ({ id }) => ({
       ...(reads?.current(id) ?? { threads: undefined, review: undefined }),
@@ -261,6 +268,9 @@ export default defineFeature(contract, {
     // build always fetches from the hosts.
     const { images: stand } = githubSettings({ packaged: app.isPackaged, env: process.env });
     const keptBots = new BotTable(database);
+    const keptPictures = new PictureTable(database, { log });
+    const keptSizes = new SizeTable(database);
+    sizes = keptSizes;
     const bots = new BotPictures({
       ask: (login) => askGitHub(use(github), login),
       kept: keptBots,
@@ -274,9 +284,17 @@ export default defineFeature(contract, {
       // An account added, or signed in again, may ask what the others couldn't.
       use(github).onEvent((event) => {
         if (event.kind === 'added') bots.release();
+        else if (event.kind === 'removed') {
+          images.forgetAccount(event.login);
+          keptSizes.clear();
+        }
       }),
-      // Where bots' pictures are goes with the rest of the cache.
-      use(clearing).onClear(() => keptBots.clear()),
+      // Pictures, where bots' are, and how big images are, go with the rest of the cache.
+      use(clearing).onClear(() => {
+        keptBots.clear();
+        keptPictures.clear();
+        keptSizes.clear();
+      }),
     );
     /** Who asks for what's attached to a post, and where it's sent. */
     const asking = {
@@ -298,6 +316,7 @@ export default defineFeature(contract, {
       fetch,
       botPicture: (login) => bots.picture(login),
       botMissing: (login, address) => bots.missing(login, address),
+      pictures: keptPictures,
     });
     const windowSession = session.fromPartition(windowPartition);
     stops.push(

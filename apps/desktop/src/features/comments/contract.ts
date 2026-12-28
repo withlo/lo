@@ -10,6 +10,7 @@
 // of that goes through a request.
 
 import type { AttachmentRefusal } from '@lo/github';
+import { isImageAddress, MAX_IMAGE_SIZE } from '@lo/markdown';
 import { z } from 'zod';
 
 import { cause } from '../../ipc/cause.ts';
@@ -33,6 +34,18 @@ export const postId = z
   .min(1)
   .max(256)
   .regex(/^[\w+/=-]+$/);
+
+/** The most images one message says the size of, and the longest address one's kept by. */
+export const SIZES_A_MESSAGE = 100;
+export const MAX_SIZED_ADDRESS = 1_000;
+
+/** An image in a post, by its lasting address, and how big it is as it's drawn, in pixels. */
+const measuredImage = z.strictObject({
+  address: z.string().max(MAX_SIZED_ADDRESS).refine(isImageAddress),
+  width: z.int().min(1).max(MAX_IMAGE_SIZE),
+  height: z.int().min(1).max(MAX_IMAGE_SIZE),
+});
+export type MeasuredImage = z.infer<typeof measuredImage>;
 
 /** A post's HTML, as GitHub renders it, by its node ID. */
 export interface RenderedPost {
@@ -600,6 +613,13 @@ export const contract = defineContract('comments', {
         description: z.boolean(),
       }),
       reply: reply<Bodies>(),
+    },
+    /** How big each image shown before turned out, in this run or an earlier one. */
+    sizes: { input: z.undefined(), reply: reply<MeasuredImage[]>() },
+    /** Keeps how big `images` turned out, for {@link sizes} the next time Lo starts. */
+    measured: {
+      input: z.strictObject({ images: z.array(measuredImage).max(SIZES_A_MESSAGE) }),
+      reply: reply<void>(),
     },
     /**
      * What main has of a view's review threads, your pending review and your drafts now, which

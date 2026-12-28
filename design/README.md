@@ -1179,6 +1179,14 @@ to GitHub's octicons: Note (`info`) in `lo-info`, Tip (`lightbulb`) in `lo-succe
 `lo-warning`, and Caution (`octagon-exclamation-point`) in `lo-danger`. The Markdown renderer draws
 them.
 
+**An image has its box from the first frame,** and the box doesn't change while it's on screen. It's
+the size the text gives, or else the one the image turned out the last time it was shown, which Lo
+keeps, or 853 by 480 px for an attachment never shown. The image is fitted in it, from its top left,
+never larger than it is, and the box takes the image's own size once it's off the screen. Give
+`Markdown` its `sizes`. Only a badge that was never shown takes its place as it comes. After 300 ms,
+an image on its way has a `lo-hover` ground. One that can't be shown leaves its link in its box, and
+is tried again once the network is back.
+
 **A video plays in its place,** wherever Markdown is drawn, with Lo's own player (`Video`).
 
 - **Its box never changes size:** 16 by 9 over a 32 px bar, as wide as the text up to 853 px, from
