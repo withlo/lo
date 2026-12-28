@@ -150,8 +150,8 @@ export function move(by: 1 | -1): void {
   const at = indexOfFocused(timeline);
   const next = timeline.rows[Math.min(Math.max(at + by, 0), timeline.rows.length - 1)];
   const first = newsIn(timeline.tab.id)?.first;
-  const drawn = timeline.rows.findIndex((row) => row.key === first);
-  const held = first !== undefined && (drawn < 0 || drawn === at);
+  const there = timeline.rows.findIndex((row) => row.key === first);
+  const held = first !== undefined && (there < 0 || there === at);
   if (by === 1 && held && at === timeline.rows.length - 1) nextNew();
   else if (next) focusRow(timeline, next.key);
   const list = timeline.list();

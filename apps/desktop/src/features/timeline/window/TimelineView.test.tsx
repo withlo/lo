@@ -59,6 +59,7 @@ const said = vi.hoisted(() => ({ pull: undefined as unknown, tab: undefined as u
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   activeTab: () => said.tab,
+  namedIn: () => said.tab,
   pullOf: () => said.pull,
   usePull: () => said.pull,
   useLogin: () => 'rozed-bot',
