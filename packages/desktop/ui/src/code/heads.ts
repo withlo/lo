@@ -45,11 +45,6 @@ export function gutterReach(): Extension {
   );
 }
 
-/** How wide `view`'s gutters are as last measured, in pixels. */
-export function gutterWidth(view: EditorView): number {
-  return Number.parseFloat(view.dom.style.getPropertyValue('--lo-gutters')) || 0;
-}
-
 /** What the pinned row shows: a file's header, by its place in the view. */
 export interface Pinned {
   readonly file: number;
