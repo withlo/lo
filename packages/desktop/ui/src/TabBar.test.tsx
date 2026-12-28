@@ -10,6 +10,7 @@ import {
   slideOf,
   TabBar,
   tabsThatFit,
+  visitorOf,
   type Tab,
 } from './TabBar.tsx';
 
@@ -295,6 +296,21 @@ describe('tabs that don’t fit', () => {
     // One that fits by its place is shown there, and one that closed takes nobody's.
     expect(ids(foldTabs(ten, 4, 't4').shown)).toEqual(['t1', 't2', 't3', 't4']);
     expect(ids(foldTabs(ten, 4, 'gone').shown)).toEqual(['t1', 't2', 't3', 't4']);
+  });
+
+  it('never hold the one on screen, and change only as it would be one of them', () => {
+    let visiting: string | undefined;
+    const choose = (id: string) => {
+      visiting = visitorOf(ten, 4, id, visiting);
+      return ids(foldTabs(ten, 4, visiting).shown);
+    };
+    expect(choose('t2')).toEqual(['t1', 't2', 't3', 't4']);
+    expect(choose('t9')).toEqual(['t1', 't2', 't3', 't9']);
+    // Another of those shown leaves it there.
+    expect(choose('t1')).toEqual(['t1', 't2', 't3', 't9']);
+    expect(choose('t7')).toEqual(['t1', 't2', 't3', 't7']);
+    // The one whose place that is takes it back.
+    expect(choose('t4')).toEqual(['t1', 't2', 't3', 't4']);
   });
 
   it('don’t exist while every tab fits, or while the room isn’t known', () => {

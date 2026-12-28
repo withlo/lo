@@ -247,10 +247,8 @@ export function TabBar({
   const room = useRoom(list, plus, more, tabs.length);
   // Read once for every tab: what the close buttons say doesn't depend on the tab.
   const closeWords = wordsOf(useControl(commands?.close ?? ''), 'Close tab');
-  // The tab from further along that was on screen last: another chosen since, among those shown,
-  // changes nothing in the strip.
   const visiting = useRef<string | undefined>(undefined);
-  if (isFolded(tabs, selected, room)) visiting.current = selected;
+  visiting.current = visitorOf(tabs, room, selected, visiting.current);
   const fold = foldTabs(tabs, room, visiting.current);
   const { folded } = fold;
   const shown = inOrder(fold.shown, landed, orderOf(tabs));
@@ -340,13 +338,18 @@ export function foldTabs<T extends { readonly id: string }>(
   };
 }
 
-/** Whether tab `id`, one of `tabs`, folds by its place when `room` tabs fit. */
-function isFolded(
+/**
+ * The tab `foldTabs` shows in the last place that fits, with `selected` on screen and `was` there so
+ * far: `was` still, while the strip shows the one on screen, so choosing another of those shown
+ * changes nothing in it; else the one on screen, which takes back the last place where it's its own.
+ */
+export function visitorOf(
   tabs: readonly { readonly id: string }[],
-  id: string | undefined,
   room: number | undefined,
-): boolean {
-  return foldTabs(tabs, room).folded.some((item) => item.id === id);
+  selected: string | undefined,
+  was: string | undefined,
+): string | undefined {
+  return foldTabs(tabs, room, was).folded.some((item) => item.id === selected) ? selected : was;
 }
 
 /** The strip's room, in CSS pixels, as `tabsThatFit` reads it. */
