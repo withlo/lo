@@ -1717,7 +1717,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     checkComesIn();
     fails(55_000);
     vi.setSystemTime(start + 200_000);
-    tab.accountAdded();
+    tab.show();
     expect(sent.pull?.connection).toEqual({ kind: 'live' });
     fails(200_000);
     const failing = {
