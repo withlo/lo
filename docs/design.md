@@ -1697,9 +1697,10 @@ the main button says "Checking…". Where it can't tell, the panel says why.
 
 ### The merge queue
 
-- **Opening it.** `gq` opens the merge queue for the base branch of the PR on screen, in a tab of
-  its own, read as the account that PR's tab acts as. There's one per repo and account: `gq` from a
-  PR into another branch moves it there, and it comes back after a restart.
+- **Opening it.** `gq` opens the merge queue of the branch the PR on screen merges into, in a tab of
+  its own, read as the account that PR's tab acts as, or says that the branch has none. There's one
+  per repo and account: `gq` from a PR into another branch moves it there, and it comes back after a
+  restart.
 - **What it shows.** The page's head names the account, the repo and branch, and the queue's
   settings when your account can read them ("Squash · groups of up to 5 · next merge in about 6
   min"). With more than one branch that has a queue, among those the repo's 100 newest open PRs go
@@ -1708,9 +1709,9 @@ the main button says "Checking…". Where it can't tell, the panel says why.
   "Waiting", "Will be removed"), time in the queue and estimated time to merge. The entries GitHub
   is testing together at the front are boxed as one group, "Testing together · 3 PRs", your PRs are
   marked, and a stack's layers are named. Past 100 entries, a note links to the rest on GitHub. A
-  branch with no queue says its PRs merge on their own. What can be done to an entry, as removing
-  it, is in its menu, from a right-click or the `⋯` that shows on the row under the pointer or the
-  keyboard, each with its key; the status bar lists only moving between entries and opening one.
+  branch with no queue says so. What can be done to an entry, as removing it, is in its menu, from a
+  right-click or the `⋯` that shows on the row under the pointer or the keyboard, each with its key;
+  the status bar lists only moving between entries and opening one.
 - **Waiting to join.** The open PRs into the branch with auto-merge on that aren't in the queue yet,
   from the 100 most recently updated, each with what it waits for ("when approved").
 - **Removals.** "Left the queue" lists up to 20 PRs per branch that Lo saw leave while it was
