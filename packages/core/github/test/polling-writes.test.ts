@@ -928,6 +928,39 @@ test('a step told right before it goes that it may not is read for and never sen
   expect(t.requests()).toEqual(log([0, 'GET /pulls/2']));
 });
 
+test('a review told right before it goes that it may not is never sent, however long it waited', async () => {
+  const t = await Polling.start('review_not_going', []);
+  const under = t.poller.writeChanging(
+    [pr(1)],
+    () => new Promise((resolve) => setTimeout(resolve, 2000)),
+    { changes: [] },
+  );
+  const why = new GithubError({ kind: 'notSent', message: 'Too late.' });
+  const asked: number[] = [];
+  const going = () => {
+    asked.push(t.now());
+    throw why;
+  };
+  const review: ReviewWrite = {
+    kind: 'review',
+    head: FULL_SHA,
+    variables: {
+      pullRequestId: 'PR_1',
+      commitOID: FULL_SHA,
+      event: 'APPROVE',
+      body: undefined,
+      threads: undefined,
+    },
+  };
+  const sent = outcome(t.poller.sendReview(pr(1), review, going));
+  await t.finish(under);
+  expect(await t.finish(sent)).toEqual({ ok: false, error: why });
+  // It's asked in its turn, once what went before it is over.
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).toBeGreaterThanOrEqual(2);
+  expect(t.requests()).toEqual([]);
+});
+
 test('a write waiting out a pause is never sent once polling stops', async () => {
   const r = recorded();
   const t = await Polling.start('write_waiting_stopped', [limitedComment(r), ...retargeted(r)]);

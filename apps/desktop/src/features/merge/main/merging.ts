@@ -41,9 +41,9 @@
 // A press made while Lo is still reading what the merge takes, or whose commits those are, is held here,
 // in the pull request's turn, with all the panel said of it, and Lo reads the rest, its tab off screen or
 // not. It then goes if that's all there is to it, and otherwise never does: nor once the reader takes it
-// back, nor after 15 seconds.
-// A merge past the rules isn't held: its list has to be whole before its number is typed. Whatever a
-// press sends that merges, held or not, goes within 30 seconds of the press, by the clock, or never.
+// back, nor after 15 seconds. A merge past the rules isn't held: its list has to be whole before its
+// number is typed. Whatever a press sends that merges, held or not, goes within 30 seconds of the press,
+// by the clock, or never.
 //
 // Approve and ship is offered and confirmed the same way too, as a plan whose first step approves the
 // revision on screen, through the review feature. It holds its turns from the press on. Once GitHub
@@ -325,11 +325,11 @@ type Read = 'tab' | 'facts' | 'place' | 'commits';
 
 /** What a press of the panel goes with now: a plan, or why there's none, as its status says it. */
 type Found =
-  /** `approved`: whether you've approved the head it goes at, as far as Lo knows. */
   | {
       readonly kind: 'plan';
       readonly plan: MergePlan;
       readonly commits: CommitsKnown;
+      /** Whether you've approved the head it goes at, as far as Lo knows. */
       readonly approved: boolean;
     }
   /** Lo is still reading `on`: `what`, where there's more to say of it. */
@@ -360,9 +360,6 @@ function waits(found: Found): Read | undefined {
 /** Why a held press never went, once {@link MergingOptions.holdFor} was over. */
 const LATE = 'Couldn’t check it in time.';
 
-/** Why a press doesn't go that was made before Lo knew this, which the panel says from then on. */
-const COMMITS_UNREAD = 'It may include commits from other open pull requests Lo couldn’t read.';
-
 /**
  * How long after the press what it sends may go, by the clock, all of it that merges: a press held for
  * 15 s, an approval that goes first, and the 10 s GitHub may take to count it, which the merge waits for
@@ -376,6 +373,8 @@ const TOO_LONG = 'It took too long.';
 
 /** Why a press doesn't go whose pull request sits where Lo couldn't read, as the panel's title has it. */
 const STACK_UNREAD = 'Couldn’t check the stack.';
+/** Why a press doesn't go that was made before Lo knew this, which the panel says from then on. */
+const COMMITS_UNREAD = 'It may include commits from other open pull requests Lo couldn’t read.';
 
 /** Why a press that names what it no longer goes with doesn't go, where nothing says more. */
 const STATUS_CHANGED = 'The merge status has changed.';
@@ -597,9 +596,6 @@ const NOT_BEGUN: Extract<Progress, { kind: 'chain' }> = {
 
 /** Why a merge confirmed right before Lo quit didn't go. */
 const NEVER_SENT = 'It wasn’t sent before Lo quit.';
-
-/** Why a merge whose approval didn't go before Lo quit didn't: the review says why that didn't. */
-const NOT_APPROVED = 'It wasn’t approved.';
 
 /** Why nothing went after an approval Lo found on GitHub only once it had said it couldn't tell. */
 const APPROVED_LATE = 'Your approval took too long to confirm.';
@@ -829,19 +825,6 @@ function changed(was: MergePlan, now: MergePlan): string | undefined {
   return togetherChanged(was.together, now.together);
 }
 
-/**
- * Why a press doesn't go as `now` that was shown `was`: what changed, in words, or that it may take
- * commits the panel said nothing of; or nothing, and it goes.
- */
-function unseen(
-  was: Pick<Offered, 'plan' | 'commits'>,
-  now: Extract<Found, { kind: 'plan' }>,
-): string | undefined {
-  const why = changed(was.plan, now.plan);
-  if (why !== undefined) return why;
-  return now.commits === 'unread' && was.commits !== 'unread' ? COMMITS_UNREAD : undefined;
-}
-
 /** Why approve and ship asks again, when another step would follow the approval than the one named. */
 const FOLLOWS_CHANGED = 'What follows your approval has changed.';
 
@@ -857,6 +840,19 @@ function approvalChanged(was: Approval | undefined, now: Approval | undefined): 
 /** Whether a plan of `kind` goes into a merge queue, now or once it's ready. */
 function intoQueue(kind: PlanKind): boolean {
   return kind === 'enqueue' || kind === 'whenReady';
+}
+
+/**
+ * Why a press doesn't go as `now` that was shown `was`: what changed, in words, or that it may take
+ * commits the panel said nothing of; or nothing, and it goes.
+ */
+function unseen(
+  was: Pick<Offered, 'plan' | 'commits'>,
+  now: Extract<Found, { kind: 'plan' }>,
+): string | undefined {
+  const why = changed(was.plan, now.plan);
+  if (why !== undefined) return why;
+  return now.commits === 'unread' && was.commits !== 'unread' ? COMMITS_UNREAD : undefined;
 }
 
 /** Whether what a confirmation listed, `was`, is all there is `now`, and nothing else. */
@@ -927,17 +923,15 @@ export class Merging {
    * Lo knows never went, or that was refused, says so, with what landed or moved all the same.
    * Nothing is sent.
    */
-  async #resume(
-    { plan, approved, unsent, uuid, refusal, together: was }: PressedMerge,
-    poller: MergingPoller,
-  ): Promise<void> {
+  async #resume(kept: PressedMerge, poller: MergingPoller): Promise<void> {
+    const { plan, unsent, uuid, refusal, together: was } = kept;
     const pull = new PullRef(plan.owner, plan.repo, plan.number);
     // Another merge of it was confirmed meanwhile, which holds it.
     if (this.#stopped || this.#sent.has(pull.key)) return;
     const { together } = plan;
     const resumed: Sent = {
       ...begun(plan, pull, poller, undefined),
-      approval: approved === undefined ? undefined : 'done',
+      approval: this.#approvalOf(kept, pull),
       earlier: true,
       looking: true,
     };
@@ -982,6 +976,18 @@ export class Merging {
   }
 
   /**
+   * How the approval that goes first stood for a press of `pull` from before Lo last quit: taken,
+   * refused, or never sent. Nothing for a press without one, nor where its answer was lost: the review
+   * feature looks for that one, and says what it finds.
+   */
+  #approvalOf({ plan, approved, refusal }: PressedMerge, pull: PullRef): JobView['approval'] {
+    if (approved !== undefined) return 'done';
+    if (!plan.approval) return undefined;
+    if (refusal) return 'failed';
+    return this.#options.approvals.unsure(plan.login, pull) ? undefined : 'waits';
+  }
+
+  /**
    * What the merge panel of `view` offers now, as `poller`'s account, from `facts` and where the pull
    * request sits, `place`: each a plan kept under a key of its own, for a press to confirm. What
    * names the same as before keeps its key.
@@ -1013,8 +1019,10 @@ export class Merging {
       const now = same ? { ...found.plan, key: was.plan.key } : found.plan;
       this.#offered.set(now.key, { plan: now, commits, asked, pull, poller });
       const { key, login, kind, method, base, head, named, together, approval } = now;
-      const shown = { login, kind, method, base, head, named, together, approval, commits };
-      return { kind: 'goes', offer: { key, ...shown } };
+      return {
+        kind: 'goes',
+        offer: { key, login, kind, method, base, head, named, together, approval, commits },
+      };
     };
     for (const [key, each] of this.#offered) {
       if (!this.#options.view(each.plan.id)) this.#offered.delete(key);
@@ -1118,11 +1126,11 @@ export class Merging {
         ? still(goes.why || null)
         : { kind: 'no', why: goes.why || STATUS_CHANGED };
     }
-    const why = alone && shipFrom(place, view.number, { kind: alone.kind, already: false });
-    if (why !== undefined) return { kind: 'no', why };
     const { commits } = place;
     // Its press isn't held, so its button waits for all of it.
     if (asked === 'override' && commits === 'reading') return readingOn('commits');
+    const why = alone && shipFrom(place, view.number, { kind: alone.kind, already: false });
+    if (why !== undefined) return { kind: 'no', why };
     // A chain's bottom layer that moves onto the root first merges under the root's rules.
     const rules = goes.onto(facts);
     const plan = this.#planOf(asked, view, poller.login, rules, choice, goes.together, approved);
@@ -1173,12 +1181,10 @@ export class Merging {
     const view = this.#options.view(shown.id);
     const place = facts && this.#options.placing.known(poller, pull, facts);
     const was = { ...shown, method: methodOf(shown, choice) };
-    const pressed = { plan: { ...was, ...commitOf(was, choice) }, commits, asked, pull, poller };
+    const plan = { ...was, ...commitOf(was, choice) };
+    const pressed: Early = { plan, commits, asked, pull, poller, at, pending };
     // Taken back, it can be pressed again under the same offer: each press has a key of its own.
-    const hold = () => {
-      const plan = { ...pressed.plan, key: this.#newKey() };
-      return this.#hold({ ...pressed, plan, at, pending });
-    };
+    const hold = () => this.#hold({ ...pressed, plan: { ...plan, key: this.#newKey() } });
     const now = view && facts && this.#offer(asked, view, poller, facts, place, choice);
     if (now?.kind !== 'plan') {
       // It goes elsewhere, say, and Lo is working out what that takes with it.
@@ -1648,7 +1654,7 @@ export class Merging {
     // What the panel had goes with it; a pending comment added elsewhere since stops it.
     const shown = { count: plan.approval?.comments ?? 0, ids: [...(kept.pending ?? [])] };
     this.#options.approvals
-      .approve(plan.id, plan.head, shown, () => this.#goesInTime(sent))
+      .approve(plan.id, plan.head, { at: kept.at, shown, going: () => this.#goesInTime(sent) })
       .catch((error: unknown): Approved => ({ kind: 'refused', why: describe(error) }))
       .then((answer) => this.#answeredFirst({ ...kept, pullRequestId }, sent, answer))
       .catch((error: unknown) => this.#options.log(`${pull.toString()}: ${describe(error)}`))
@@ -2790,11 +2796,7 @@ export class Merging {
         return;
       }
       case 'refused':
-        if (!this.#told()) {
-          // The review feature says why an approval didn't go.
-          const why = sent.approval === 'failed' ? own('approval', NOT_APPROVED) : state.refusal;
-          this.#record(() => pressed.refused(key, why));
-        }
+        if (!this.#told()) this.#record(() => pressed.refused(key, state.refusal));
         news = true;
         break;
       case 'unknown':
@@ -2946,7 +2948,10 @@ function goesFrom(kind: PlanKind, number: number, place: Place): Goes {
   return { kind: 'goes', onto, together: togetherOf(taking) };
 }
 
-/** `plan`, of approve and ship, as the panel has it while Lo still reads what else it takes. */
+/**
+ * `plan`, of approve and ship, as the panel has it while Lo still reads what else it takes, and with
+ * `commits` whether that's whose commits those are.
+ */
 function shownOf(plan: MergePlan, commits: CommitsKnown): Shown | undefined {
   const { login, kind, method, base, head, named, together, approval } = plan;
   // It approves first, so it goes by the rules.

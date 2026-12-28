@@ -30,6 +30,7 @@ import {
   COMMITS_A_STEP,
   headInBase,
   isAround,
+  isBehind,
   MAX_BRANCH_LOOKUPS,
   MAX_BRANCHES_CHECKED,
   MAX_OPEN_PULL_REQUESTS,
@@ -459,6 +460,10 @@ class Walk {
     for (const number of kept.#beside) walk.#beside.add(number);
     for (const branch of kept.checkedBranches) walk.checkedBranches.add(branch);
     walk.#failedBranch = kept.#failedBranch;
+    // GitHub's list of what changed may not have a push yet that Lo has heard of.
+    for (const seed of ask.seeds) {
+      if (isBehind(kept.#list, seed)) walk.#readAgain(seed.id, seed.number);
+    }
     return walk;
   }
 

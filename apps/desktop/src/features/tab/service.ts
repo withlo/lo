@@ -252,6 +252,23 @@ export function writtenIn(
 }
 
 /**
+ * Opens `pull` in a tab again as `login`, who wrote something there, unless its repository's open
+ * tabs act as another account by now, which this one then does too. The view that shows it.
+ */
+export function openAgain(
+  tabs: Pick<TabService, 'acting' | 'open'>,
+  { login, pull }: Written,
+): string {
+  const { owner, name } = pull.repo;
+  const acting = tabs.acting(pull.repo);
+  const theirs = acting.length === 0 || acting.some((each) => sameLogin(each, login));
+  return tabs.open(
+    { kind: 'pull', owner, repo: name, number: pull.number },
+    theirs ? { login } : undefined,
+  );
+}
+
+/**
  * The account a new tab of `repo` acts as because its open tabs do, so that all of them act as one:
  * of those they act as now ({@link TabService.acting}), the first that can see it, as GitHub said in
  * `found`, with the name it gives it; or that they've come to act as since `before`, when GitHub was

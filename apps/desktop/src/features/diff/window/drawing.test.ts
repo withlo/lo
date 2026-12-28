@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { diffText, type FileDiff } from '@lo/diff';
-import type { DiffView, Probe, ThreadView } from '@lo/ui/code';
+import type { DiffEvents, DiffView, Probe, ThreadView, Viewport } from '@lo/ui/code';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { DiffState, FileVersions, Source, Start } from '../contract.ts';
-import { draw, type Drawing, Pacer, samePlace } from './drawing.ts';
+import { draw, type Drawing, Pacer, type Place, samePlace } from './drawing.ts';
 import { setThreader, threadsChanged } from './shared.ts';
 import type { DrawnDiff, ThreadCounts } from './threads.ts';
 import { Loader, type LoaderWork } from './loader.ts';
@@ -24,6 +24,9 @@ const focused: string[] = [];
 /** The threads the stand-in view was given, and what each header counts of them, in order. */
 const threadsTold: string[] = [];
 const counted: string[] = [];
+/** What's at the top of the stand-in's screen. */
+const HEADER_ON_TOP: Viewport = { at: { kind: 'header', file: 'd0', side: 'new' }, offset: 0 };
+let onTop = HEADER_ON_TOP;
 /** How far down the page each file's header is drawn, by its id. */
 const tops = new Map<string, number>();
 /** How tall the stand-in's headers are, in pixels. */
@@ -36,10 +39,14 @@ let keeps = false;
 const names = new WeakMap<FileDiff, string>();
 
 vi.mock('@lo/ui/code', () => ({
-  createDiffView: (): Partial<Omit<DiffView, 'probe'>> & {
+  createDiffView: (
+    _parent: HTMLElement,
+    _init: unknown,
+    on: DiffEvents,
+  ): Partial<Omit<DiffView, 'probe'>> & {
     probe: Pick<Probe, 'spotTop' | 'spotBottom'>;
   } => ({
-    viewport: () => ({ at: { kind: 'header', file: 'd0', side: 'new' }, offset: 0 }),
+    viewport: () => onTop,
     scrollTo: (viewport) => {
       const { at } = viewport;
       moved.push(`scroll ${at.kind === 'header' ? at.file : at.at.file} ${viewport.offset}`);
@@ -54,8 +61,10 @@ vi.mock('@lo/ui/code', () => ({
         return top === undefined ? undefined : top + HEADER;
       },
     },
-    fold: () => undefined,
+    fold: (_at, how) => void told.push(`fold ${how}`),
+    uncover: ({ file, line }) => void told.push(`uncover ${file} ${line}`),
     filesOnScreen: () => onScreen,
+    keysFile: () => onScreen[0] ?? 'd0',
     // As a swap that adds a row would, unless the test says otherwise.
     keepsShape: () => keeps,
     keyState: () => ({ mode: 'normal', pending: false, target: { kind: 'none' } }),
@@ -86,8 +95,11 @@ vi.mock('@lo/ui/code', () => ({
       moved.push(`show ${id}`);
       return true;
     },
+    walkFrom: (id) => void moved.push(`walk from ${id}`),
     reveal: (target) => {
       moved.push(`reveal ${target.kind === 'file' ? target.file : target.kind}`);
+      // The view says so of any jump, whoever asked for it.
+      on.strayed?.('jump');
       return true;
     },
     revealAtTop: (target) => {
@@ -229,19 +241,23 @@ async function swapUnderReader(): Promise<Loader> {
 }
 
 /** Draws GitHub's diff of files at `paths`, with `work`, as the diff's component does. */
-async function drawnGithub(given: LoaderWork, paths: readonly string[]): Promise<Loader> {
+async function drawnGithub(
+  given: LoaderWork,
+  paths: readonly string[],
+  before?: Place,
+): Promise<Loader> {
   const loader = new Loader(given);
   loader.setWhitespace(true);
   loader.take(state('shown', 'github', [...paths]));
   await frames();
-  drawing = drawReady(loader);
+  drawing = drawReady(loader, before);
   // As the diff's component does: each new list goes to the drawing.
   loader.subscribe(() => drawing?.update(loader.snapshot().ready?.entries ?? []));
   return loader;
 }
 
-/** Draws what `loader` has ready. */
-function drawReady(loader: Loader): Drawing {
+/** Draws what `loader` has ready, where the reader was in the diff `before` it, if they were. */
+function drawReady(loader: Loader, before?: Place): Drawing {
   const { ready } = loader.snapshot();
   if (!ready) throw new Error('The diff isn’t ready');
   return draw({
@@ -256,7 +272,7 @@ function drawReady(loader: Loader): Drawing {
     nonce: '',
     packaged: true,
     shown: true,
-    before: undefined,
+    before,
     marks: { byPath: new Map(), count: undefined },
   });
 }
@@ -294,6 +310,7 @@ beforeEach(() => {
   tops.clear();
   tookLines = undefined;
   keeps = false;
+  onTop = HEADER_ON_TOP;
   onScreen = ['d0'];
   highlighting = true;
 });
@@ -407,6 +424,19 @@ describe('the local copy’s files swapped in place', () => {
     expect(closing.map((share) => share.join(', '))).toEqual(
       ['d0', 'd1', 'd2', 'd3', 'd4'].map((id) => `collapsed ${id} true`),
     );
+  });
+});
+
+describe('the line at the top of the screen', () => {
+  it('stays shown as a change comes from the background, which opens no fold beside it', async () => {
+    keeps = true;
+    const loader = await drawnGithub(work, ['src/a.ts']);
+    onTop = { at: { kind: 'line', at: { file: 'd0', side: 'new', line: 4 } }, offset: 6 };
+    told.length = 0;
+    loader.take(state('shown', 'local'));
+    await waitFor(() => told.includes('uncover d0 4'));
+    expect(told).toContain('lines d0 local shown');
+    expect(told.filter((each) => each.startsWith('fold'))).toEqual([]);
   });
 });
 
@@ -919,6 +949,36 @@ describe('review threads', () => {
       drawing?.stop();
       drawing = drawReady(loader);
       expect(asked.at(-1)).toMatchObject({ at: HEAD, start: NEXT });
+    } finally {
+      stop();
+      threadsTold.length = 0;
+      counted.length = 0;
+    }
+  });
+
+  it('in a diff drawn anew, the cursor is on none, and `]t` goes on from the last until the reader goes elsewhere', async () => {
+    const landed = vi.fn<(tab: string, thread: string | undefined) => void>();
+    const strayed = vi.fn<(tab: string, by: string) => void>();
+    const stop = setThreader({
+      threadsIn: () => ({ threads: [], counts: new Map() }),
+      render: () => () => ({ update: () => undefined, destroy: () => undefined }),
+      settled: () => true,
+      landed,
+      strayed,
+      lastStop: () => 'T1',
+    });
+    try {
+      await drawnGithub(work, ['src/a.ts'], {
+        cursor: { kind: 'file', file: 'd0' },
+        viewport: HEADER_ON_TOP,
+      });
+      expect(landed.mock.calls).toEqual([[TAB.id, undefined]]);
+      // Where the one before was, which the reader didn't ask for.
+      expect(moved).toContain('reveal d0');
+      expect(strayed).not.toHaveBeenCalled();
+      expect(moved.at(-1)).toBe('walk from T1');
+      drawing?.view.reveal({ kind: 'file', file: 'd0' });
+      expect(strayed.mock.calls).toEqual([[TAB.id, 'jump']]);
     } finally {
       stop();
       threadsTold.length = 0;

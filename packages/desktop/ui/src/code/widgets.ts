@@ -15,6 +15,7 @@ import { glyphNodes, iconElement } from '../iconElement.ts';
 import { type FileHeader, viewControls } from './api.ts';
 import { type Bubble, bubbleElement, type LaneTone, sameBubble } from './bubbles.ts';
 import type { NoteCard } from './notecards.ts';
+import { FOLD_STEP } from './rows.ts';
 import type { ThreadHost } from './threads.ts';
 
 /** How each viewed mark is drawn: a ring, a filled ball, or an amber ring with a dot. */
@@ -494,9 +495,25 @@ function sameUnder(a: UnderHeader | undefined, b: UnderHeader | undefined): bool
   );
 }
 
+/** Which of a fold's lines open first: its first ones, or its last. */
+export type FoldEnd = 'first' | 'last';
+
+/** Puts `end` on `row`, a fold's row, as the end a click on it opens, which its tooltip says. */
+export function setFoldEnd(row: HTMLElement, end: FoldEnd): void {
+  row.dataset.end = end;
+  row.dataset.tip = FOLD_TIPS[end];
+}
+
+const FOLD_TIPS: Record<FoldEnd, string> = {
+  first: `Show the first ${FOLD_STEP} lines`,
+  last: `Show the last ${FOLD_STEP} lines`,
+};
+
 /**
  * Unchanged lines collapsed into one row on both sides: its words in the left column, "18
  * unchanged lines", and its ground alone in the right (`quiet`). A click shows them, as `zo` does.
+ * More than it shows at a time open from its `ends`: a click opens the end it's nearer, which the
+ * row's words after the count name and say, and "All" shows every one.
  * Lines the view has only as placeholders, as GitHub's diff leaves out between its hunks, are
  * dimmed, with the reason as the tooltip: nothing can show them until the whole file comes.
  */
@@ -506,22 +523,38 @@ export class CollapsedWidget extends WidgetType {
   readonly row: string | undefined;
   readonly quiet: boolean;
   readonly missing: boolean;
+  readonly ends: Readonly<Record<FoldEnd, boolean>> | undefined;
 
   /**
    * `key` tells blocks apart: equal keys draw the same. `row` is its row's key, if it has one.
-   * `missing` lines are placeholders; `quiet` draws the ground alone.
+   * `missing` lines are placeholders; `quiet` draws the ground alone. `ends` are those it opens
+   * from, some at a time: without them, it opens whole.
    */
-  constructor(key: string, text: string, row?: string, quiet = false, missing = false) {
+  constructor(
+    key: string,
+    text: string,
+    row?: string,
+    quiet = false,
+    missing = false,
+    ends?: Readonly<Record<FoldEnd, boolean>>,
+  ) {
     super();
     this.key = key;
     this.text = text;
     this.row = row;
     this.quiet = quiet;
     this.missing = missing;
+    this.ends = ends;
   }
 
   override eq(other: CollapsedWidget): boolean {
-    return other.key === this.key && other.quiet === this.quiet && other.text === this.text;
+    return (
+      other.key === this.key &&
+      other.quiet === this.quiet &&
+      other.text === this.text &&
+      other.ends?.first === this.ends?.first &&
+      other.ends?.last === this.ends?.last
+    );
   }
 
   toDOM(): HTMLElement {
@@ -533,14 +566,45 @@ export class CollapsedWidget extends WidgetType {
     } else {
       block.dataset.command = viewControls.open;
     }
-    if (this.quiet) block.setAttribute('aria-hidden', 'true');
-    else block.append(element('span', '', this.text));
+    const { ends } = this;
+    if (ends) {
+      setFoldEnd(block, ends.first ? 'first' : 'last');
+      if (ends.first && ends.last) block.dataset.ends = '';
+    }
+    if (this.quiet) {
+      block.setAttribute('aria-hidden', 'true');
+      return block;
+    }
+    block.append(element('span', '', this.text));
+    if (ends) {
+      const more = element('span', 'lo-collapsed__more');
+      for (const end of ['first', 'last'] as const) {
+        if (!ends[end]) continue;
+        const shows = foldButton(`${end === 'first' ? 'First' : 'Last'} ${FOLD_STEP}`);
+        shows.dataset.command = viewControls.open;
+        setFoldEnd(shows, end);
+        more.append(shows);
+      }
+      const all = foldButton('All');
+      all.dataset.command = viewControls.openAll;
+      more.append(all);
+      block.append(more);
+    }
     return block;
   }
 
   override get estimatedHeight(): number {
     return 20;
   }
+}
+
+/** A word in a fold's row that shows some of its lines. A press on it leaves focus where it is. */
+function foldButton(text: string): HTMLElement {
+  const button = element('button', 'lo-collapsed__show', text);
+  button.setAttribute('type', 'button');
+  button.tabIndex = -1;
+  button.addEventListener('mousedown', (event) => event.preventDefault());
+  return button;
 }
 
 /** Why lines a fold holds can't be shown: GitHub's diff left them out. */

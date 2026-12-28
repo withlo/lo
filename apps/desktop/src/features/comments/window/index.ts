@@ -109,16 +109,22 @@ import {
 import { DeleteDialog } from './DeleteDialog.tsx';
 import { frameOf } from './Frame.tsx';
 import { KeptStatus } from './KeptStatus.tsx';
+import { StopStatus } from './StopStatus.tsx';
 import { main, tabs } from './main.ts';
 import {
   canClearFilter,
   clearFilter,
   inPanel,
+  lastStop,
+  stoppedOn,
   moveRow,
   onThread,
   rowsListed,
   showTarget,
   stepFilter,
+  stopsAt,
+  strayed,
+  threadsSpent,
 } from './panel.ts';
 import { Said, tell } from './Said.tsx';
 import { ThreadsPanel, UnresolvedCount, unresolvedOf } from './ThreadsPanel.tsx';
@@ -134,6 +140,7 @@ import {
   showPopover,
 } from './popover.ts';
 import { renderPopover, renderThreads } from './render.ts';
+import { followSizes } from './sizes.ts';
 import { keepOnly } from './store.ts';
 import { checkUploads, keepUploadsOf, takeProgress } from './uploads.ts';
 import {
@@ -420,9 +427,15 @@ export default {
       order: 25,
       render: ({ tab }) => createElement(KeptStatus, { tab }),
     }),
+    defineView(status, {
+      id: 'comments.stop',
+      order: 26,
+      render: ({ tab }) => createElement(StopStatus, { tab }),
+    }),
   ],
   start() {
     void askNonce();
+    followSizes();
     followVim();
     // Between lines no mark shows a draft: each one's box opens in the flow, as Lo starts.
     followThreadsMode((next) => {
@@ -518,6 +531,11 @@ export default {
         if (activeTab()?.id === view) tell('New thread');
       },
       commentLines: linesTaken,
+      stopsAt,
+      landed: stoppedOn,
+      strayed,
+      lastStop,
+      spent: threadsSpent,
     });
     setBlockThreads({
       threadsOn(block) {

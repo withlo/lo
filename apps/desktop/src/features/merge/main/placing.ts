@@ -3,9 +3,10 @@
 // stacks as the stacks feature lists them, whether a merged pull request came from its root branch,
 // GitHub's Stacks API where that decides what merges, and the rules of the branch a chain's bottom
 // layer moves onto first. What was worked out stands until something it came from changes: the
-// pull request's place in its merge facts, the repository's stacks, or its stack's layers. What
-// changes on GitHub meanwhile, the merge's own turn checks (`mergeAsync`), which sends nothing then.
-// Nothing here calls Electron.
+// pull request's place in its merge facts, the repository's stacks, or its stack's layers. Whose
+// commits its merge takes is known only for the heads that merge, so not from a push until the stacks
+// have it. What changes on GitHub meanwhile, the merge's own turn checks (`mergeAsync`), which sends
+// nothing then. Nothing here calls Electron.
 
 import {
   factsOnto,
@@ -18,6 +19,7 @@ import {
   type GithubClient,
   type Cached,
   type MergeFacts,
+  type OpenPullRequestList,
   type Poller,
   type PullRef,
   type ReadKind,
@@ -25,7 +27,7 @@ import {
   type RepoRef,
 } from '@lo/github';
 
-import type { CommitsKnown, Forest } from '../../stacks/service.ts';
+import type { CommitsKnown, Forest, LayerAt } from '../../stacks/service.ts';
 import { explained, rawOf } from './causes.ts';
 import { layerState, needsStacks, NO_ANSWER, takingOf, type Taking } from './together.ts';
 import { leftToLookUp, mergedIn, placedBy, where, type Unsure, type Where } from './where.ts';
@@ -54,6 +56,11 @@ interface Worked {
    */
   readonly onto:
     ((facts: MergeFacts) => MergeFacts) | { readonly why: string; readonly details: string };
+}
+
+/** A place, with the open pull requests it was worked out from. */
+interface WorkedFrom extends Worked {
+  readonly list: OpenPullRequestList | undefined;
 }
 
 /** Where a pull request sits, and what its merge takes with it, as far as Lo knows now. */
@@ -94,10 +101,10 @@ interface From {
 /** A pull request's place, as last worked out, and as it's being worked out. */
 interface Kept {
   from: From;
-  place: Worked | undefined;
+  place: WorkedFrom | undefined;
   /** How many times {@link Kept.place} was worked out. */
   tries: number;
-  under: Promise<Worked> | undefined;
+  under: Promise<WorkedFrom> | undefined;
   /** When to work it out again though nothing it came from changed, as after a read that failed. */
   again: number | undefined;
 }
@@ -147,7 +154,7 @@ export class Placing {
    */
   known(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Place | undefined {
     const kept = this.#keep(poller, pull, facts);
-    return kept.place && this.#asOfNow(poller, pull, kept, kept.place);
+    return kept.place && this.#asOfNow(poller, pull, facts, kept, kept.place);
   }
 
   /**
@@ -160,12 +167,13 @@ export class Placing {
     facts: MergeFacts,
     takes: (place: Place) => boolean = () => true,
   ): Promise<Place> {
+    const as = (from: Kept, worked: WorkedFrom) => this.#asOfNow(poller, pull, facts, from, worked);
     const kept = this.#keep(poller, pull, facts);
-    if (kept.under) return this.#asOfNow(poller, pull, kept, await kept.under);
-    const known = kept.place && this.#asOfNow(poller, pull, kept, kept.place);
+    if (kept.under) return as(kept, await kept.under);
+    const known = kept.place && as(kept, kept.place);
     if (known && takes(known)) return known;
     const next = this.#keep(poller, pull, facts, true);
-    return this.#asOfNow(poller, pull, next, (await next.under) ?? unread());
+    return as(next, (await next.under) ?? unread(poller, pull));
   }
 
   /**
@@ -204,21 +212,37 @@ export class Placing {
   }
 
   /** `worked`, where `pull` sits, with whether it's known whose commits its merge takes, as of now. */
-  #asOfNow(poller: PlacingPoller, pull: PullRef, { tries }: Kept, worked: Worked): Place {
-    return { ...worked, commits: this.#commits(poller, pull), tries };
+  #asOfNow(
+    poller: PlacingPoller,
+    pull: PullRef,
+    facts: MergeFacts,
+    { tries }: Kept,
+    worked: WorkedFrom,
+  ): Place {
+    const { where: found, taking, onto } = worked;
+    const commits = this.#commits(poller, pull, facts, worked);
+    return { where: found, taking, onto, commits, tries };
   }
 
   /**
-   * Whether it's known whose commits `pull`'s merge takes, as `poller`'s account has it. GitHub has a
-   * while to say; after that it isn't known, whatever is asked again meanwhile, until it has said.
+   * Whether it's known whose commits `pull`'s merge takes, as `poller`'s account has it, at the head
+   * `facts` have, with what goes with it where it sits. GitHub has a while to say; after that it isn't
+   * known, whatever is asked again meanwhile, until it has said.
    */
-  #commits(poller: PlacingPoller, pull: PullRef): CommitsKnown {
+  #commits(
+    poller: PlacingPoller,
+    pull: PullRef,
+    facts: MergeFacts,
+    { taking, list }: WorkedFrom,
+  ): CommitsKnown {
     const forest = this.#options.forest(pull.repo, poller.login);
     // Lo is still finding out where it sits.
     if (forest?.covers(pull.number) !== true || this.#stopped) return 'reading';
     const key = keyOf(poller, pull);
     const wait = this.#waits.get(key) ?? { timer: undefined, over: false };
-    const known = forest.commits(pull.number);
+    // Among the pull requests listed since, it may sit elsewhere: that's being worked out.
+    const stands = poller.openPullRequests(pull.repo)?.value === list;
+    const known = stands ? forest.commits(...takenOf(pull, facts, taking)) : 'reading';
     if (known === 'reading' && !wait.over) {
       wait.timer ??= setTimeout(() => {
         wait.over = true;
@@ -260,9 +284,9 @@ export class Placing {
     const kept: Kept = { from, place: stands, tries, under: undefined, again: undefined };
     this.#kept.set(key, kept);
     kept.under = this.#workOut(poller, pull, facts)
-      .catch((error: unknown): Worked => {
+      .catch((error: unknown): WorkedFrom => {
         this.#options.log(`${pull.toString()}: ${describe(error)}`);
-        return unread();
+        return unread(poller, pull);
       })
       .then((place) => {
         kept.under = undefined;
@@ -277,19 +301,30 @@ export class Placing {
     return kept;
   }
 
-  async #workOut(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Promise<Worked> {
-    const found = await this.#where(poller, pull, facts);
+  async #workOut(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Promise<WorkedFrom> {
+    const { found, list } = await this.#where(poller, pull, facts);
     const taking = await this.#taking(poller, pull, facts, found);
-    return { where: found, taking, onto: await this.#onto(poller, pull, taking) };
+    const forest = this.#options.forest(pull.repo, poller.login);
+    const [at, below] = takenOf(pull, facts, taking);
+    // A layer below was pushed to since the open pull requests were read, which has them read again
+    // only when it's in a tab itself.
+    if (forest?.commits(at) === 'read' && forest.commits(at, below) !== 'read') {
+      poller.listAgain(pull.repo);
+    }
+    return { where: found, taking, onto: await this.#onto(poller, pull, taking), list };
   }
 
   /**
    * Where `pull` sits, as the account's stacks have it, and whether a merged pull request came from
    * its root branch, where the list's lookups haven't got to it. When the list doesn't hold it where
    * GitHub says, Lo reads the open pull requests around it again, once, and waits for that, as it
-   * does for their first listing.
+   * does for their first listing. With it comes the list it was found in.
    */
-  async #where(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Promise<Where> {
+  async #where(
+    poller: PlacingPoller,
+    pull: PullRef,
+    facts: MergeFacts,
+  ): Promise<{ readonly found: Where; readonly list: OpenPullRequestList | undefined }> {
     const placed = placedBy(facts);
     const mergedFrom = new Map<string, boolean>();
     /** Whether the list Lo waited for came in time, once it did wait. */
@@ -305,7 +340,7 @@ export class Placing {
         toLookUp: () => (list && forest ? leftToLookUp(list, forest.trunks) : undefined),
         now: this.#now(),
       });
-      if (found.kind !== 'unknown') return found;
+      if (found.kind !== 'unknown') return { found, list };
       const { why } = found;
       if (why.kind === 'unlooked' && !mergedFrom.has(why.branch)) {
         const { branch } = why;
@@ -321,18 +356,18 @@ export class Placing {
           this.#options.log(`${pull.toString()}: ${describe(error)}`);
           const asker = { login: poller.login, owner: pull.repo.owner };
           const text = explained(error, asker);
-          return { ...found, text, gaveUp: true, details: rawOf(error) };
+          return { found: { ...found, text, gaveUp: true, details: rawOf(error) }, list };
         }
         continue;
       }
       // Its first listing is under way.
       const listing = why.kind === 'unread';
-      if (!found.listAgain && !listing) return found;
+      if (!found.listAgain && !listing) return { found, list };
       if (came !== undefined || this.#stopped) {
         // The lookups go on by themselves.
-        if (why.kind === 'lookups') return found;
+        if (why.kind === 'lookups') return { found, list };
         const text = found.text || (came ? unlisted(why, pull.number) : NO_ANSWER);
-        return { ...found, text, gaveUp: true };
+        return { found: { ...found, text, gaveUp: true }, list };
       }
       if (listing) {
         came = await this.#listed(pull.repo, poller.login, (now) => now.covers(pull.number));
@@ -436,8 +471,20 @@ function unlisted(why: Unsure, number: number): string {
   return why.kind === 'missing' ? `GitHub’s open pull requests don’t include #${number}.` : '';
 }
 
-/** A place Lo couldn't work out, for no reason it knows: it's worked out again later. */
-function unread(): Worked {
+/**
+ * What's merged with `pull`, at the head `facts` have, as `taking` says, for {@link Forest.commits}:
+ * it, and the layers below it that GitHub merges with it, at the heads GitHub gave.
+ */
+function takenOf(
+  { number }: PullRef,
+  { pullRequest: { head } }: MergeFacts,
+  taking: Taking,
+): [LayerAt, readonly LayerAt[]] {
+  return [{ number, head }, taking.kind === 'stack' ? taking.below : []];
+}
+
+/** `pull`'s place where Lo couldn't work it out, for no reason it knows: it's worked out again later. */
+function unread(poller: PlacingPoller, pull: PullRef): WorkedFrom {
   return {
     where: {
       kind: 'unknown',
@@ -448,5 +495,6 @@ function unread(): Worked {
     },
     taking: { kind: 'unread', why: '' },
     onto: asTheyAre,
+    list: poller.openPullRequests(pull.repo)?.value,
   };
 }

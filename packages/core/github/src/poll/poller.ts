@@ -43,6 +43,7 @@ import type {
 } from '../merge-writes.ts';
 import {
   isAround,
+  isBehind,
   type NeighboursAsk,
   type OpenPullRequestList,
   type ReadNeighbours,
@@ -362,6 +363,8 @@ export interface PollerOptions {
  * for is over, in milliseconds.
  */
 const SLOW_AFTER_SECONDARY = 10 * 60_000;
+/** How long GitHub's servers get to have a push, before the stack it moved is read again: 2 s. */
+const CATCH_UP_AFTER = 2000;
 /** How long after the last of a burst of writes the stack trees that show its pull requests read their layers again. */
 const WRITES_READ_BACK_AFTER = 2000;
 /**
@@ -606,11 +609,16 @@ interface RepoState {
   needed: number;
   /**
    * The pull requests the last poll that was answered read around, by {@link seedKey}: one that's
-   * watched since, or has moved, has it polled at once.
+   * watched since, has moved or was pushed to has it polled at once.
    */
   around: ReadonlySet<string>;
   /** Those of them there were no points left to read whole: one has it polled as it's opened. */
   short: ReadonlySet<string>;
+  /**
+   * The pull request on screen, by {@link seedKey}, while GitHub still gave it as it was before a
+   * push: not all of its servers have one at once. It has it polled again at `at`, each time later.
+   */
+  behind: { readonly key: string; readonly tries: number; readonly at: number } | undefined;
   /** How many polls in a row failed, and when one that's owed at once may be tried again. */
   failures: number;
   retryAt: number | undefined;
@@ -697,6 +705,8 @@ type Outcome =
       /** What it read around, by {@link seedKey}, and which of those it had no points to read whole. */
       around: ReadonlySet<string>;
       short: ReadonlySet<string>;
+      /** The one on screen, if GitHub gave it at another commit than the one it's at. */
+      behind: string | undefined;
       /** The repository's count of writes when the poll was chosen. */
       written: number;
     }
@@ -1058,6 +1068,7 @@ export class Poller {
         needed: 0,
         around: new Set(),
         short: new Set(),
+        behind: undefined,
         failures: 0,
         retryAt: undefined,
         list: undefined,
@@ -1776,7 +1787,8 @@ export class Poller {
    * Notes that someone waits on what `pull`'s merge takes, as a merge pressed before Lo knew that
    * does, until what this returns is called. Its repository's list of open pull requests, which says
    * where it sits and whose commits it holds, then goes before all that nobody waits on, for as long
-   * as it hasn't said. Nothing is read for it that wasn't due ({@link Poller.listAgain} does that).
+   * as it hasn't said, at the head it's at now. Nothing is read for it that wasn't due
+   * ({@link Poller.listAgain} does that).
    */
   waitOn(pull: PullRef): () => void {
     const waits = this.#waitedOn.get(pull.key) ?? { pull, times: 0 };
@@ -2723,11 +2735,15 @@ export class Poller {
       if (job === undefined) continue;
       const priority = () => this.#listPriority(state);
       const { seeds, front } = job.ask;
-      const owed = seeds.some((seed) => {
+      const owed = seeds.flatMap((seed) => {
         const key = seedKey(seed);
-        return !state.around.has(key) || (seed.number === front && state.short.has(key));
+        const own = seed.number === front;
+        if (!state.around.has(key) || (own && state.short.has(key))) {
+          return [Math.max(now, state.retryAt ?? now)];
+        }
+        return own && state.behind?.key === key ? [state.behind.at] : [];
       });
-      const at = owed ? Math.max(now, state.retryAt ?? now) : undefined;
+      const at = owed.length > 0 ? Math.min(...owed) : undefined;
       poll(state.schedule, 'watched', job, priority, at);
     }
     return due;
@@ -2807,12 +2823,15 @@ export class Poller {
   /**
    * Who waits on the poll of a watched repository: a merge or a change to a stack that needs its
    * list, or one pressed before it says what that takes; or whoever looks at the open pull request,
-   * whose stack isn't known yet or which they refreshed, behind the rest of what's on screen.
+   * whose stack isn't known yet, or not since a push, or which they refreshed, behind the rest of
+   * what's on screen.
    */
   #listPriority(state: RepoState): ReadPriority {
     const { repo, schedule, needed } = state;
     if (needed > schedule.served) return 'foreground';
-    const unsaid = ({ repo: of, number }: PullRef) => of.equals(repo) && !saysOf(state, number);
+    const unsaid = (pull: PullRef) =>
+      pull.repo.equals(repo) &&
+      !saysOf(state, pull.number, this.#pulls.get(pull.key)?.summary?.value);
     if ([...this.#waitedOn.values()].some(({ pull }) => unsaid(pull))) return 'foreground';
     if (!this.#open?.repo.equals(repo)) return 'background';
     return unsaid(this.#open) || schedule.isForced() ? 'next' : 'background';
@@ -2917,26 +2936,26 @@ export class Poller {
   }
 
   /**
-   * The polls to start now. While GitHub can't be reached, one at a time tries it, and those tried at
-   * once whatever the backoff.
+   * The polls to start at `now`, of `all` there are then ({@link Poller.#due}). While GitHub can't be
+   * reached, one at a time tries it, and those tried at once whatever the backoff.
    */
-  #startable(now: number): Due[] {
-    const due = this.#due(now).filter(({ key, at }) => at <= now && !this.#running.has(key));
+  #startable(all: readonly Due[], now: number): Due[] {
+    const due = all.filter(({ key, at }) => at <= now && !this.#running.has(key));
     if (this.#offline === undefined) return due;
     const forced = due.filter((each) => each.forced);
     return forced.length > 0 || this.#running.size > 0 ? forced : due.slice(0, 1);
   }
 
   /**
-   * How long from `now` until something may be due that isn't then: nothing when only a change can
-   * make it so.
+   * How long from `now` until something may be due that isn't then, of `all` there is: nothing when
+   * only a change can make it so.
    */
-  #untilDue(now: number): number | undefined {
+  #untilDue(all: readonly Due[], now: number): number | undefined {
     if (this.#signedOut) return undefined;
     const wall = this.#config.now();
     const rateLimit = this.#status.rateLimit;
     if (rateLimit.kind === 'paused') return Math.max(rateLimit.until - wall, 1);
-    const ahead = this.#due(now).filter(({ key }) => !this.#running.has(key));
+    const ahead = all.filter(({ key }) => !this.#running.has(key));
     const next = ahead.length === 0 ? undefined : Math.min(...ahead.map(({ at }) => at));
     const offline = this.#offline;
     if (offline && next !== undefined) {
@@ -2962,14 +2981,16 @@ export class Poller {
     while (!this.#stopped) {
       this.#refreshStatus();
       this.#settleRefreshes();
+      // What to start and how long to wait both come of one look at what's due. By a second look, a
+      // moment later, a poll that came due in between would be neither started nor waited for.
       const now = this.#config.monotonic();
-      const [first] = this.#startable(now);
+      const all = this.#due(now);
+      const [first] = this.#startable(all, now);
       if (first === undefined) {
         // Timers stop while the computer sleeps, and waits are worked out from the wall clock, so
-        // none is trusted for longer than `maxWait`. The wait is from the time that said nothing is
-        // due: by a later one, what came due in between would be waited for by nothing.
+        // none is trusted for longer than `maxWait`.
         const max = this.#config.maxWait;
-        await this.#sleep(Math.min(this.#untilDue(now) ?? max, max));
+        await this.#sleep(Math.min(this.#untilDue(all, now) ?? max, max));
         continue;
       }
       let client: GithubClient;
@@ -2980,7 +3001,8 @@ export class Poller {
         this.#lostClient(targetOf(first.job), first, error);
         continue;
       }
-      for (const due of this.#startable(this.#config.monotonic())) {
+      const then = this.#config.monotonic();
+      for (const due of this.#startable(this.#due(then), then)) {
         this.#run(due, client).catch((error: unknown) => {
           this.#log(`polling ${targetOf(due.job).toString()}: ${String(error)}`);
         });
@@ -3069,7 +3091,10 @@ export class Poller {
         const { short: left, ...found } = await read(client, repo, { ...ask, part });
         const around = new Set(ask.seeds.map(seedKey));
         const short = new Set(ask.seeds.filter(({ number }) => left.includes(number)).map(seedKey));
-        return { kind: 'repo', ...found, tried: ask.readRules, around, short, written };
+        const front = ask.seeds.find(({ number }) => number === ask.front);
+        const lagging = front && isBehind(found.list, front) ? seedKey(front) : undefined;
+        const tried = ask.readRules;
+        return { kind: 'repo', ...found, tried, around, short, behind: lagging, written };
       }
       case 'read': {
         const { name, stamp: stamped, generation, written, run, known } = job.read;
@@ -3442,9 +3467,15 @@ export class Poller {
         if (!state) return writes;
         const { watchedInterval, jitter, random } = this.#config;
         const now = this.#config.monotonic();
-        const { rules, list, kept, tried } = outcome;
+        const { rules, list, kept, tried, behind: key } = outcome;
         state.around = outcome.around;
         state.short = outcome.short;
+        if (key === undefined) state.behind = undefined;
+        else {
+          const tries = state.behind?.key === key ? state.behind.tries + 1 : 1;
+          const again = backoff(tries, CATCH_UP_AFTER, watchedInterval, jitter, random());
+          state.behind = { key, tries, at: now + again };
+        }
         state.failures = 0;
         state.retryAt = undefined;
         if (rules) {
@@ -3669,15 +3700,21 @@ function changedOf(changes: Changes, name: string): readonly string[] | 'anythin
 }
 
 /**
- * Whether the repository's list, as read since Lo started, says where pull request `number` sits and
- * whose commits it holds, or that GitHub doesn't say.
+ * Whether the repository's list, as read since Lo started and since the last push to pull request
+ * `number`, as `summary` has it, says where that sits and whose commits it holds, or that GitHub
+ * doesn't say.
  */
-function saysOf({ list, around }: RepoState, number: number): boolean {
+function saysOf(
+  { list, around }: RepoState,
+  number: number,
+  summary: PullSummary | undefined,
+): boolean {
   return (
     list !== undefined &&
     // One from the cache is from before Lo started.
     (around.size > 0 || list.value.partial) &&
     isAround(list.value, number) &&
+    !(summary && isBehind(list.value, stackSeed(summary))) &&
     !list.value.commits.reading.includes(number)
   );
 }
@@ -3714,7 +3751,7 @@ function takeSummary(
   return answer.value;
 }
 
-/** What says whether `seed` was read around where it is now. */
-function seedKey({ id, head, base }: StackSeed): string {
-  return [id, head ?? '', base].join('\n');
+/** What says whether `seed` was read around where it is now, with the commits it has. */
+function seedKey({ id, head, oid, base }: StackSeed): string {
+  return [id, head ?? '', oid, base].join('\n');
 }

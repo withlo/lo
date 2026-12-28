@@ -126,6 +126,8 @@ export interface StackSeed {
   readonly number: number;
   /** Its own branch, unless it's a fork's. */
   readonly head: string | undefined;
+  /** The commit it's at. */
+  readonly oid: string;
   /** Its base branch. */
   readonly base: string;
   /** The repository's default branch. */
@@ -135,7 +137,20 @@ export interface StackSeed {
 /** The pull request GitHub's `summary` is of, to read the open ones around. */
 export function stackSeed(summary: PullSummary): StackSeed {
   const { id, number, head, base, fromFork, defaultBranch } = summary;
-  return { id, number, head: fromFork ? undefined : head.ref, base: base.ref, defaultBranch };
+  return {
+    id,
+    number,
+    head: fromFork ? undefined : head.ref,
+    oid: head.sha,
+    base: base.ref,
+    defaultBranch,
+  };
+}
+
+/** Whether `list` has `seed` open at another commit than the one it's at, as before a push. */
+export function isBehind(list: OpenPullRequestList, { number, oid }: StackSeed): boolean {
+  const listed = openPullRequest(list, number);
+  return listed !== undefined && listed.headRefOid !== oid;
 }
 
 /** What to read of a repository's stacks, and what's known of them. */

@@ -1077,6 +1077,8 @@ export function MergePanel({
               busy: lit.now.kind === 'busy',
               working: lit.now.kind === 'busy' ? lit.now.working : undefined,
               keeps: true,
+              // What it sends, drawn anew as Lo reads more.
+              asks: lit.press && JSON.stringify(lit.press),
               looks: lit.does === 'check' || lit.does === 'tryAgain',
               tone: lit.does === 'override' ? 'danger' : 'primary',
               widest,

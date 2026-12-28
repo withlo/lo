@@ -20,13 +20,14 @@ import {
   isKeySource,
   scopesOver,
   scopeTarget,
+  sighted,
   type FoundScope,
   type KeySource,
   type ScopeSource,
   type TextKind,
   type VimKey,
 } from './scopes.ts';
-import { fit, isOn, NO_TARGET, type Target, type TargetKind } from './targets.ts';
+import { awayOf, fit, hiddenOf, isOn, NO_TARGET, type Target, type TargetKind } from './targets.ts';
 
 export interface RegistryOptions {
   readonly system: System;
@@ -256,7 +257,7 @@ export class Registry {
     const handler = command?.handler;
     if (this.off.has(id)) return false;
     if (!command || !handler?.listed) return command !== undefined;
-    const fitted = fit(command.targets ?? ['none'], target);
+    const fitted = taken(command, target);
     if (!fitted) return false;
     try {
       return handler.listed(fitted);
@@ -274,7 +275,7 @@ export class Registry {
     const command = this.byId.get(id);
     const handler = command?.handler;
     if (!command?.toggle || !handler?.checked) return undefined;
-    const fitted = fit(command.targets ?? ['none'], target);
+    const fitted = taken(command, target);
     if (!fitted) return undefined;
     try {
       return handler.checked(fitted);
@@ -289,7 +290,7 @@ export class Registry {
     const command = this.byId.get(id);
     const handler = command?.handler;
     if (!command || !handler?.detail) return undefined;
-    const fitted = fit(command.targets ?? ['none'], target);
+    const fitted = taken(command, target);
     if (!fitted) return undefined;
     try {
       return handler.detail(fitted);
@@ -304,7 +305,7 @@ export class Registry {
     const command = this.byId.get(id);
     const handler = command?.handler;
     if (!command || !handler?.labelled) return undefined;
-    const fitted = fit(command.targets ?? ['none'], target);
+    const fitted = taken(command, target);
     if (!fitted) return undefined;
     try {
       return handler.labelled(fitted);
@@ -322,7 +323,7 @@ export class Registry {
     const command = this.byId.get(id);
     const handler = command?.handler;
     if (!command || !handler?.described) return undefined;
-    const fitted = fit(command.targets ?? ['none'], target);
+    const fitted = taken(command, target);
     if (!fitted) return undefined;
     try {
       return handler.described(fitted);
@@ -337,7 +338,7 @@ export class Registry {
     const command = this.byId.get(id);
     const handler = command?.handler;
     if (!command || !handler?.named) return undefined;
-    const fitted = fit(command.targets ?? ['none'], target);
+    const fitted = taken(command, target);
     if (!fitted) return undefined;
     try {
       return handler.named(fitted);
@@ -353,9 +354,19 @@ export class Registry {
    * history first. A command that can't run is reported to `onRefused`, and a handler that throws
    * or rejects to `onError`, never thrown to the caller. `asKey` runs it as its key would, as the
    * key itself, the app menu and the palette ask: one of Lo's motions goes from the cursor, wherever
-   * that is, a file's header as a line.
+   * that is, a file's header as a line, and a command on a line or a thread that's out of sight brings
+   * it back in place of acting on it, with nothing to say.
    */
   run(id: string, target: Target, count?: number, asKey = false): true | string {
+    const bringBack = asKey ? this.hidden(id, target) : undefined;
+    if (bringBack) {
+      try {
+        bringBack();
+      } catch (error) {
+        this.onError(error, this.byId.get(id));
+      }
+      return '';
+    }
     const ready = this.prepare(id, target, asKey);
     if (typeof ready === 'string') {
       this.onRefused?.(ready, id);
@@ -590,13 +601,14 @@ export class Registry {
           view: { mode: 'insert', pending: false },
           editable,
         };
-      const { mode, pending, count, plain, target } = source.keyState();
-      const on = (kind: TargetKind) => isOn(target, kind);
+      const state = source.keyState();
+      const { mode, pending, count, plain } = state;
+      const on = (kind: TargetKind | 'card') => isOn(sighted(state), kind);
       const view = { mode, pending, count, plain };
       return { scope: name, within, text: false, view, on, editable };
     }
     // Asked only of a command that names what it acts on.
-    const on = (kind: TargetKind) => isOn(scopeTarget(place.scope), kind);
+    const on = (kind: TargetKind | 'card') => isOn(scopeTarget(place.scope), kind);
     return { scope: name, within, text: place.text !== undefined, on, editable };
   }
 
@@ -653,6 +665,17 @@ export class Registry {
     this.disarm();
   }
 
+  /**
+   * What brings back what `id` acts on at `target`, its line, its header or its thread, while that's
+   * out of sight. A motion goes from the cursor wherever it is.
+   */
+  private hidden(id: string, target: Target): (() => void) | undefined {
+    const command = this.byId.get(id);
+    if (!command?.handler || this.off.has(id) || command.vim === 'motion') return undefined;
+    const fitted = taken(command, target);
+    return fitted && hiddenOf(target, command.acts ?? fitted.kind);
+  }
+
   private prepare(
     id: string,
     target: Target,
@@ -671,7 +694,7 @@ export class Registry {
     // A motion's key moves the cursor from a header as from a line, as Vim runs it, and so does
     // what stands in for its key: what it's declared to act on is where a right-click menu offers it.
     const fromHeader = asKey && command.vim === 'motion' && target.kind === 'header';
-    const fitted = fit(command.targets ?? ['none'], target) ?? (fromHeader ? target : undefined);
+    const fitted = taken(command, target) ?? (fromHeader ? target : undefined);
     if (!fitted) return `${command.label} doesn’t apply here.`;
     let enabled: true | string;
     try {
@@ -691,4 +714,15 @@ export class Registry {
     this.errors = [...this.keymap.errors, ...applied.errors].toSorted((a, b) => a.line - b.line);
     return new Bindings(this.system, this.live, this.timeout);
   }
+}
+
+/**
+ * `target` as `command` takes it, or undefined if it can't. With the cursor's line scrolled away, a
+ * command on a file takes the file on screen.
+ */
+function taken(command: Command, target: Target): Target | undefined {
+  const kinds = command.targets ?? ['none'];
+  const fitted = fit(kinds, target);
+  const file = awayOf(target)?.file;
+  return file && (command.acts ?? fitted?.kind) === 'file' ? fit(kinds, file) : fitted;
 }

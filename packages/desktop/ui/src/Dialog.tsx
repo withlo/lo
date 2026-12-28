@@ -78,7 +78,8 @@ export interface DialogAction {
   /**
    * Every press runs it, for what it was as the press was made: `onRun` as it was drawn then, which
    * sends just that or says why not. So one made while it's checked (`busy`), or heard once it has
-   * changed, is never dropped here. A press while it's being done is `onRun`'s to leave alone.
+   * changed, is never dropped here. A press while it's being done is `onRun`'s to leave alone. `asks`
+   * then only tells one drawn from the next, where what goes changes and the button's words don't.
    */
   keeps?: boolean | undefined;
   /**

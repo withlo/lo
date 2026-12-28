@@ -34,7 +34,9 @@ export const dismissed = tabState<ReadonlySet<string>>(() => new Set());
  * pending review that went with it, by its ID. The header says it from the press. `going` until
  * main answers; `done`, since `at`, once GitHub took it; `failed`, with why where it was refused,
  * when it didn't go; and `lost` once GitHub's answer was, when how submitting stands says the rest.
- * `had` is your verdict as GitHub had it at the press.
+ * `had` is your verdict as GitHub had it at the press. One that's `followed` wasn't pressed on the
+ * view in this window, but in another tab of its pull request, in a window that has closed, before Lo
+ * last quit, or to be merged once approved, and goes as main says it does.
  */
 export interface Sent {
   readonly event: ReviewEventRow;
@@ -44,6 +46,7 @@ export interface Sent {
   readonly at?: number | undefined;
   readonly refusal?: SubmitRefusal | undefined;
   readonly had?: YourVerdict | null | undefined;
+  readonly followed?: boolean | undefined;
 }
 
 export const sents = tabState<Sent | undefined>(() => undefined);
@@ -113,22 +116,40 @@ export function takeRevisions(view: ComparisonView): void {
   if (revisions.get(view.id) !== view) revisions.set(view.id, view);
 }
 
+/** Where a review this window follows has got to, by how submitting it stands. */
+const FOLLOWED = {
+  sending: 'going',
+  checking: 'lost',
+  unknown: 'lost',
+  notSubmitted: 'failed',
+} as const satisfies Record<Submitting, Sent['stage']>;
+
 /**
- * Takes how submitting from view `view` stands, and the review that's of, where this window sent
- * none from it: one pressed in another tab of the pull request, or before Lo last quit.
+ * Takes how submitting from view `view` stands, and the review that's of, where this window pressed
+ * none on it, or the last it did is over as main sends another, as approve and ship does: one it
+ * follows ({@link Sent}), which is over once main says nothing more of it.
  */
 export function takeStanding(
   view: string,
   { state, review, refusal }: Pick<Submission, 'state' | 'review' | 'refusal'>,
 ): void {
   if (submitting.get(view) !== state) submitting.set(view, state);
-  if (!review || sents.get(view)) return;
-  const sent = { ...review, pending: undefined };
-  if (state === 'notSubmitted') {
-    sents.set(view, { ...sent, stage: 'failed', refusal: refusal ?? undefined });
-  } else if (state === 'checking' || state === 'unknown') {
-    sents.set(view, { ...sent, stage: 'lost' });
+  const sent = sents.get(view);
+  const over = sent?.stage === 'done' || sent?.stage === 'failed';
+  if (sent && sent.followed !== true && !(over && state === 'sending')) return;
+  if (state === null) {
+    // One that didn't go is said until something else is, as one pressed here.
+    if (sent?.stage === 'going' || sent?.stage === 'lost') sents.set(view, undefined);
+    return;
   }
+  if (!review) return;
+  sents.set(view, {
+    ...review,
+    pending: undefined,
+    stage: FOLLOWED[state],
+    refusal: refusal ?? undefined,
+    followed: true,
+  });
 }
 
 const asked = new Set<string>();

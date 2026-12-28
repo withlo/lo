@@ -397,6 +397,7 @@ export function everyOpen(interactions: Iterable<Interaction>): {
   id: string;
   number: number;
   head: string | undefined;
+  oid: string;
   base: string;
   defaultBranch: string;
 }[] {
@@ -408,6 +409,7 @@ export function everyOpen(interactions: Iterable<Interaction>): {
       id: text(pull, 'id'),
       number: Number(pull['number']),
       head: pull['isCrossRepository'] === true ? undefined : text(pull, 'headRefName'),
+      oid: text(pull, 'headRefOid'),
       base: text(pull, 'baseRefName'),
       defaultBranch,
     }));

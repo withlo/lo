@@ -8,6 +8,7 @@ import {
   at,
   detailsTitled,
   forPull,
+  living,
   PLAYGROUND,
   Polling,
   pr,
@@ -48,6 +49,35 @@ test('a stack that couldn’t be read is read again soon, and each time later', 
   // Twenty seconds on, as the open pull request itself is, not the two minutes a list waits.
   await t.runUntil(400);
   expect(reads(t)).toEqual([0, 20, 60, 140, 260, 380]);
+});
+
+test('a push has the stack read again at once, and soon again while GitHub gives it as it was', async () => {
+  const pull = { head: 'one', title: 'Title' };
+  /** The head GitHub's servers still give #1 at, if it isn't the one Lo has heard of. */
+  let behind: string | undefined;
+  const t = await Polling.start('stack_pushed', recorded(), {
+    there: living(recorded(), pull),
+    readNeighbours: async (client, repo, ask) => {
+      const read = await readSeeds(client, repo, ask);
+      const pullRequests = read.list.pullRequests.map((listed) => ({
+        ...listed,
+        headRefOid: behind ?? listed.headRefOid,
+      }));
+      return { ...read, list: { ...read.list, pullRequests } };
+    },
+  });
+  const head = () => t.poller.openPullRequests(PLAYGROUND)?.value.pullRequests[0]?.headRefOid;
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(15);
+  expect([reads(t), head()]).toEqual([[0], 'one']);
+  behind = 'one';
+  pull.head = 'two';
+  // Lo hears of it at 20 s, then waits two seconds, and four.
+  await t.runUntil(25);
+  expect([reads(t), head()]).toEqual([[20, 22], 'one']);
+  behind = undefined;
+  await t.runUntil(140);
+  expect([reads(t), head()]).toEqual([[26], 'two']);
 });
 
 test('a list read again unchanged stays the same one, and isn’t told of again', async () => {
@@ -139,6 +169,25 @@ test('a stack someone’s merge waits on is found ahead of the rest of the scree
   expect(t.poller.waitedOn(pr(1))).toBe(true);
   overToo();
   expect(t.poller.waitedOn(pr(1))).toBe(false);
+  for (const release of releases) release();
+});
+
+test('after a push, a stack someone’s merge waits on is found ahead of the rest again', async () => {
+  const pull = { head: 'one', title: 'Title' };
+  const t = await Polling.start('stack_waited_on_pushed', recorded(), {
+    there: living(recorded(), pull),
+  });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(15);
+  expect(reads(t)).toEqual([0]);
+  const rest = t.poller.gate('next');
+  const releases = await Promise.all([rest(false), rest(false), rest(false), rest(false)]);
+  const over = t.poller.waitOn(pr(1));
+  pull.head = 'two';
+  // Lo hears of it at 20 s: what the list has is of the head before.
+  await t.runUntil(25);
+  expect(reads(t)).toEqual([20]);
+  over();
   for (const release of releases) release();
 });
 
