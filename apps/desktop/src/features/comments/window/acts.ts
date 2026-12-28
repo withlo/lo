@@ -220,11 +220,9 @@ function answered(view: string, asked: Asked, outcome: ActOutcome, as: string): 
         put(view, key, undefined);
         return false;
       }
-      const refused = {
-        why: actReason(refusal, act.change, as),
-        again: !FOR_GOOD.has(refusal.kind),
-      };
-      const back: Act = { ...act, open: false, stands: 'notDone', refused };
+      const why = actReason(refusal, act.change, as);
+      const again = !FOR_GOOD.has(refusal.kind);
+      const back: Act = { ...act, open: false, stands: 'notDone', refused: { why, again } };
       put(view, key, back);
       sayBack(view, back);
       break;
@@ -387,8 +385,10 @@ function titleOf(row: ActRow, count?: number): string {
 export function noteOf(row: Told, asked: boolean, isClosed: boolean): ActNote | undefined {
   if (isClosed || asked || underWay(row)) return undefined;
   const title = titleOf(row);
-  const { refused } = row;
-  if (refused) return { title, text: refused.why, again: refused.again ? 'try' : undefined };
+  if (row.refused) {
+    const { why, again } = row.refused;
+    return { title, text: why, again: again ? 'try' : undefined };
+  }
   return {
     title,
     text: 'GitHub didn’t respond.',
