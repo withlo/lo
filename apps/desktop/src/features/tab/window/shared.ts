@@ -69,6 +69,7 @@ import {
 import { Placeholder, waitedFor } from './Placeholder.tsx';
 import {
   activeOf,
+  firstOnScreen,
   followPages,
   onFront as hearFront,
   pullsStore,
@@ -712,6 +713,16 @@ export function onFront(
   listener: (left: string | undefined, came: string | undefined) => void,
 ): () => void {
   return hearFront(listener);
+}
+
+/**
+ * How long from now, in milliseconds, what's ready to be drawn in view `id` waits for a first read
+ * from GitHub that main began as the view first came on screen: until that has had `limit`, and
+ * otherwise for as long as a wait shows nothing, in case it's about to answer.
+ */
+export function waitLeft(id: string, limit: number): number {
+  const now = Date.now();
+  return Math.max((firstOnScreen(id) ?? now) + limit - now, LOADING_DELAY_MS);
 }
 
 /**

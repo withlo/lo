@@ -12,7 +12,7 @@ import {
 import { MemoryAccountRows, MemorySecrets, replayFetch } from '@lo/testing';
 import { describe, expect, it } from 'vitest';
 
-import type { Opening } from '../../tab/contract.ts';
+import type { Heading, Opening } from '../../tab/contract.ts';
 import {
   Browser,
   COMES_BACK_WITHIN,
@@ -115,11 +115,15 @@ async function signedIn(logins: readonly string[], fetch: typeof globalThis.fetc
 }
 
 /**
- * The tabs, as far as opening a link needs them: what was opened, and as whom, and the accounts the
- * ones open on its repository act as.
+ * The tabs, as far as opening a link needs them: what was opened, as whom and with what title and
+ * state, and the accounts the ones open on its repository act as.
  */
 function tabs() {
-  const opened: { opening: Opening; as: { login: string } | undefined }[] = [];
+  const opened: {
+    opening: Opening;
+    as: { login: string } | undefined;
+    heading: Heading | undefined;
+  }[] = [];
   const theirs: string[] = [];
   /** The names the open tabs know their repository by. */
   const names = new Set(['e2e']);
@@ -128,8 +132,8 @@ function tabs() {
     names,
     theirs,
     acting: (repo: RepoRef) => (names.has(repo.name) ? [...theirs] : []),
-    open(opening: Opening, as?: { login: string }) {
-      opened.push({ opening, as });
+    open(opening: Opening, as?: { login: string }, heading?: Heading) {
+      opened.push({ opening, as, heading });
       return `t${opened.length}`;
     },
   };
@@ -329,6 +333,14 @@ describe('link', () => {
     await link(E2E, made.options, { login: 'work-bot' });
     expect(made.tabs.opened.map(({ as }) => as?.login)).toEqual(['work-bot']);
     expect(await github.remembered(new RepoRef('rozed-dev', 'e2e'))).toEqual({});
+  });
+
+  it('hands the tab what the reader’s row said of the pull request, and nothing for a link alone', async () => {
+    const made = options(await signedIn(['rozed-bot'], nothing));
+    const heading = { title: TITLE, state: 'draft' } as const;
+    await link(E2E, made.options, { login: 'rozed-bot' }, heading);
+    await link(E2E, made.options);
+    expect(made.tabs.opened.map((each) => each.heading)).toEqual([heading, undefined]);
   });
 
   it('remembers only an account it opens as, and opens as the one its tabs were switched to meanwhile', async () => {

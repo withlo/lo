@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { installBridge } from '../../../window/test/bridge.ts';
+import { TITLE_LIMIT } from '../../tab/contract.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { Found, FoundPull, Preview, RecentPull } from '../contract.ts';
 import { openedLinks } from './actions.ts';
@@ -254,7 +255,8 @@ describe('the open box as it opens', () => {
     frame();
     await settle();
     const e80 = 'https://github.com/rozed-dev/e2e/pull/80';
-    expect(asked('open.open')).toEqual([{ text: e80, chose: { login: 'rozed-bot' } }]);
+    const heading = { title: 'Change 80', state: 'open' };
+    expect(asked('open.open')).toEqual([{ text: e80, chose: { login: 'rozed-bot' }, heading }]);
   });
 
   it('waits for the clipboard’s with no row to open, too', async () => {
@@ -462,13 +464,15 @@ describe('the open box', () => {
     // A second press as it opens opens nothing more.
     openListed(as);
     await settle();
-    expect(asked('open.open')).toEqual([{ text: E2E }]);
+    // Its tab shows what the row said of it, until GitHub says.
+    const heading = { title: 'Change 78', state: 'open' };
+    expect(asked('open.open')).toEqual([{ text: E2E, heading }]);
     expect(boxStore.getState().open).toBe(false);
     openBox();
     await settle();
     openListed({ ...row, pull: { ...row.pull, login: 'a' } });
     await settle();
-    expect(asked('open.open').at(-1)).toEqual({ text: E2E, chose: { login: 'a' } });
+    expect(asked('open.open').at(-1)).toEqual({ text: E2E, chose: { login: 'a' }, heading });
     openBox();
     await settle();
     openListed(as);
@@ -476,7 +480,35 @@ describe('the open box', () => {
     expect(asked('open.open').at(-1)).toEqual({
       text: E2E,
       chose: { login: 'b', remember: 'repo' },
+      heading,
     });
+  });
+
+  it('hands on what main said of a link, and nothing before it has, or without both a title and a state', async () => {
+    const looks = Promise.withResolvers<Preview>();
+    answering({
+      'open.look': () => looks.promise,
+      'open.open': () => ({ kind: 'refused', why: 'cameBack' }),
+    });
+    openBox(E2E);
+    await settle();
+    submit();
+    await settle();
+    expect(asked('open.open')).toEqual([{ text: E2E }]);
+    looks.resolve(pull);
+    await settle();
+    enter();
+    await settle();
+    expect(asked('open.open').at(-1)).toMatchObject({
+      heading: { title: 'A title', state: 'open' },
+    });
+    const row = { kind: 'pull', id: 'rozed-dev/e2e#78', reading: false } as const;
+    openListed({ ...row, pull: { ...found(78), state: null } });
+    await settle();
+    openListed({ ...row, pull: found(78, 'x'.repeat(TITLE_LIMIT + 1)) });
+    await settle();
+    const alone = { text: E2E, chose: { login: 'rozed-bot' } };
+    expect(asked('open.open').slice(-2)).toEqual([alone, alone]);
   });
 
   it('opens GitHub’s page for asking an organization to approve Lo from its row, and nothing else', async () => {
