@@ -780,15 +780,21 @@ export class Beside {
 
   /**
    * Pins the popover at `at`, unless not `scroll`ed with the least scroll that shows it whole, and
-   * hands it back. The scroll of the key before comes first, as of a `j` that brings the cursor on
-   * screen, which its editor makes as it next measures: made after, it would undo this one.
+   * hands it back.
    */
   #pin(at: PopPlace, scroll = true): Popover<PopPlace> {
-    const host = this.#host;
-    if (scroll) for (const pane of host.panes()) host.viewOf(pane).lineBlockAtHeight(0);
+    if (scroll) this.#settleScroll();
     const pop = this.#popover();
     pop.pin(at, scroll);
     return pop;
+  }
+
+  /**
+   * Has the scroll of the key before come first, as of a `j` that brings the cursor on screen, which
+   * its editor makes as it next measures: made after the popover's own, it would undo that.
+   */
+  #settleScroll(): void {
+    for (const pane of this.#host.panes()) this.#host.viewOf(pane).lineBlockAtHeight(0);
   }
 
   pinned(): readonly string[] {
@@ -800,9 +806,17 @@ export class Beside {
     return this.#pop?.pinned ?? false;
   }
 
-  /** The popover's element, while it's pinned with thread `id` in it. */
-  pinnedOver(id: string): HTMLElement | undefined {
-    return this.pinned().includes(id) ? this.#pop?.dom : undefined;
+  /** Whether thread `id` can be seen in the popover pinned with it; nothing while none is. */
+  threadInSight(id: string): boolean | undefined {
+    return this.pinned().includes(id) ? this.#pop?.shows(id) : undefined;
+  }
+
+  /** Brings thread `id` back in sight in the popover pinned with it. Says whether one is. */
+  bringThread(id: string): boolean {
+    if (!this.pinned().includes(id)) return false;
+    this.#settleScroll();
+    this.#pop?.bring(id);
+    return true;
   }
 
   closePopover(): boolean {

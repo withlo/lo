@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { diffText, type FileDiff } from '@lo/diff';
-import type { DiffView, Probe, ThreadView, Viewport } from '@lo/ui/code';
+import type { DiffEvents, DiffView, Probe, ThreadView, Viewport } from '@lo/ui/code';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { DiffState, FileVersions, Source, Start } from '../contract.ts';
-import { draw, type Drawing, Pacer, samePlace } from './drawing.ts';
+import { draw, type Drawing, Pacer, type Place, samePlace } from './drawing.ts';
 import { setThreader, threadsChanged } from './shared.ts';
 import type { DrawnDiff, ThreadCounts } from './threads.ts';
 import { Loader, type LoaderWork } from './loader.ts';
@@ -39,7 +39,11 @@ let keeps = false;
 const names = new WeakMap<FileDiff, string>();
 
 vi.mock('@lo/ui/code', () => ({
-  createDiffView: (): Partial<Omit<DiffView, 'probe'>> & {
+  createDiffView: (
+    _parent: HTMLElement,
+    _init: unknown,
+    on: DiffEvents,
+  ): Partial<Omit<DiffView, 'probe'>> & {
     probe: Pick<Probe, 'spotTop' | 'spotBottom'>;
   } => ({
     viewport: () => onTop,
@@ -91,8 +95,11 @@ vi.mock('@lo/ui/code', () => ({
       moved.push(`show ${id}`);
       return true;
     },
+    walkFrom: (id) => void moved.push(`walk from ${id}`),
     reveal: (target) => {
       moved.push(`reveal ${target.kind === 'file' ? target.file : target.kind}`);
+      // The view says so of any jump, whoever asked for it.
+      on.strayed?.();
       return true;
     },
     revealAtTop: (target) => {
@@ -233,7 +240,11 @@ async function swapUnderReader(): Promise<Loader> {
 }
 
 /** Draws GitHub's diff of files at `paths`, with `work`, as the diff's component does. */
-async function drawnGithub(given: LoaderWork, paths: readonly string[]): Promise<Loader> {
+async function drawnGithub(
+  given: LoaderWork,
+  paths: readonly string[],
+  before?: Place,
+): Promise<Loader> {
   const loader = new Loader(given);
   loader.setWhitespace(true);
   loader.take(state('shown', 'github', [...paths]));
@@ -252,7 +263,7 @@ async function drawnGithub(given: LoaderWork, paths: readonly string[]): Promise
     nonce: '',
     packaged: true,
     shown: true,
-    before: undefined,
+    before,
     marks: { byPath: new Map(), count: undefined },
   });
   // As the diff's component does: each new list goes to the drawing.
@@ -892,6 +903,36 @@ describe('review threads', () => {
       loader.take({ ...state('shown', 'local', ['src/a.ts']), start: START });
       await frames();
       expect(asked.at(-1)).toMatchObject({ at: HEAD, start: START });
+    } finally {
+      stop();
+      threadsTold.length = 0;
+      counted.length = 0;
+    }
+  });
+
+  it('in a diff drawn anew, the cursor is on none, and `]t` goes on from the last until the reader goes elsewhere', async () => {
+    const landed = vi.fn<(tab: string, thread: string | undefined) => void>();
+    const strayed = vi.fn<(tab: string) => void>();
+    const stop = setThreader({
+      threadsIn: () => ({ threads: [], counts: new Map() }),
+      render: () => () => ({ update: () => undefined, destroy: () => undefined }),
+      settled: () => true,
+      landed,
+      strayed,
+      lastStop: () => 'T1',
+    });
+    try {
+      await drawnGithub(work, ['src/a.ts'], {
+        cursor: { kind: 'file', file: 'd0' },
+        viewport: HEADER_ON_TOP,
+      });
+      expect(landed.mock.calls).toEqual([[TAB.id, undefined]]);
+      // Where the one before was, which the reader didn't ask for.
+      expect(moved).toContain('reveal d0');
+      expect(strayed).not.toHaveBeenCalled();
+      expect(moved.at(-1)).toBe('walk from T1');
+      drawing?.view.reveal({ kind: 'file', file: 'd0' });
+      expect(strayed.mock.calls).toEqual([[TAB.id]]);
     } finally {
       stop();
       threadsTold.length = 0;

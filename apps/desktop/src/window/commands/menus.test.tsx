@@ -5,6 +5,7 @@ import {
   listen,
   NO_TARGET,
   setScopeSource,
+  type Away,
   type NoticeTarget,
   type Target,
 } from '@lo/ui/commands';
@@ -492,6 +493,36 @@ describe('from the keyboard', () => {
     await new Promise((resolve) => requestAnimationFrame(resolve));
     expect(items().some((item) => item.hasAttribute('data-highlighted'))).toBe(false);
   });
+
+  it.each([
+    ['ContextMenu', {}],
+    ['F10', { shiftKey: true }],
+  ] as const)(
+    'brings the line it’s for back in sight with %s, and opens its menu at the next press, neither leaving the key to the system’s own menu',
+    (key, held) => {
+      const page = mount(
+        <>
+          <div id="code" data-lo-scope="diff" tabIndex={-1} />
+          <Menus />
+        </>,
+        'linux',
+      );
+      const code = page.querySelector<HTMLElement>('#code')!;
+      const at = { file: 'a.ts', side: 'new', line: 4 } as const;
+      const line = { kind: 'line', at, thread: 't' } as const;
+      const thread = vi.fn<() => void>();
+      let away: Away = { line: () => void (away = { thread }), thread };
+      setScopeSource(code, { target: () => ({ ...line, away }) });
+      code.focus();
+      // Chromium opens the page's own menu for the key only where the page leaves it alone.
+      expect(press(key, held).defaultPrevented).toBe(true);
+      expect(popup()).toBeNull();
+      // Its thread is still out of sight, which the line's menu isn't about.
+      expect(press(key, held).defaultPrevented).toBe(true);
+      expect(popup()?.getAttribute('aria-label')).toBe('Line actions');
+      expect(thread).not.toHaveBeenCalled();
+    },
+  );
 
   it('returns focus to the element it was opened from', async () => {
     const page = mount(

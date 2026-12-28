@@ -8,12 +8,14 @@ import { diffText } from '@lo/diff';
 
 import {
   createDiffView,
+  createExcerptView,
   createFileView,
   type Anchor,
   type Composer,
   type DiffLayout,
   type DiffView,
   type DraftMark,
+  type ExcerptView,
   type FileView,
   type PassStats,
   type PeekFrame,
@@ -23,12 +25,15 @@ import {
   type RenderThread,
   type Side,
   type Span,
+  type Spot,
   type ThreadsMode,
+  type ThreadView,
 } from '../../src/code/index.ts';
 import {
   commandsOf,
   defineCommands,
   holdRegistry,
+  type KeySource,
   listen,
   Registry,
   type Target,
@@ -176,6 +181,13 @@ function peekOf(lines: number | undefined): PeekView {
   return { label: 'Definitions of line', answers, shown: 0, code };
 }
 
+/** The mark beside lines of an unresolved thread on line `line`. */
+const markOf = (line: number): NonNullable<ThreadView['mark']> => ({
+  resolved: false,
+  from: undefined,
+  words: { lines: `line ${line}`, line: `line ${line}` },
+});
+
 /** Each word the pointer rested on, and none as it left it. */
 const rests: (Place | undefined)[] = [];
 
@@ -186,6 +198,7 @@ const narrows: boolean[] = [];
 
 let shown: DiffView | undefined;
 let whole: FileView | undefined;
+let excerpt: ExcerptView | undefined;
 /** The file the view had the tree follow last, in the scene with a deleted file. */
 let followed: string | undefined;
 
@@ -248,6 +261,16 @@ function file(): FileView {
   if (!whole) throw new Error('The page has no whole-file view yet.');
   return whole;
 }
+
+/** The code view on the page, whichever it is. */
+function code(): KeySource {
+  const found = excerpt ?? whole ?? shown;
+  if (!found) throw new Error('The page has no code view yet.');
+  return found;
+}
+
+/** The file `spot` is in. */
+const fileOf = (spot: Spot): string => (spot.kind === 'header' ? spot.file : spot.at.file);
 
 /** The scrolling box, whose top is the top of the screen. */
 function screen(): DOMRect {
@@ -408,11 +431,45 @@ const harness = {
    */
   keysOn(): { key: string; tree: string | undefined; away: string | undefined } {
     const spot = view().keyState().away?.file;
-    return {
-      key: view().keysFile(),
-      tree: followed,
-      away: spot && (spot.kind === 'header' ? spot.file : spot.at.file),
-    };
+    return { key: view().keysFile(), tree: followed, away: spot && fileOf(spot) };
+  },
+  /**
+   * What the code view says is out of sight of what a key at the cursor acts on, if anything is: its
+   * line, its thread, and the file a key on a file takes in place of the cursor's.
+   */
+  away(): { line: boolean; thread: boolean; file: string | undefined } | undefined {
+    const away = code().keyState().away;
+    return (
+      away && {
+        line: away.line !== undefined,
+        thread: away.thread !== undefined,
+        file: away.file && fileOf(away.file),
+      }
+    );
+  },
+  /** Brings `what` at the cursor back in sight, as the first press of a key on it does. */
+  bringBack(what: 'line' | 'thread'): void {
+    code().keyState().away?.[what]?.();
+  },
+  /** Draws something over the whole of the box the view is in, as a panel over a narrow window is. */
+  cover(on: boolean): void {
+    if (!on) {
+      document.getElementById('cover')?.remove();
+      return;
+    }
+    const cover = document.createElement('div');
+    cover.id = 'cover';
+    const { left, top, width, height } = root().getBoundingClientRect();
+    Object.assign(cover.style, {
+      position: 'fixed',
+      left: `${left}px`,
+      top: `${top}px`,
+      width: `${width}px`,
+      height: `${height}px`,
+      zIndex: '1000',
+      background: 'white',
+    });
+    document.body.append(cover);
   },
   /**
    * Draws two files in `layout` for picking lines with the `+`: `src/a.ts`, 80 lines, line 6 and
@@ -603,6 +660,40 @@ const harness = {
     );
     harness.fileScrollTo(line);
   },
+  /**
+   * Draws new lines 20 to 39 of the file's diff in a block, 300 px down a page that scrolls, with
+   * thread `t` on line 22, `mode` lines, focus in the code and the cursor on that line; beside
+   * lines, its popover pinned.
+   */
+  openExcerpt(mode: ThreadsMode): void {
+    setLines(0);
+    root().style.overflowY = 'auto';
+    const block = document.createElement('div');
+    block.style.margin = '300px 0 1500px';
+    root().append(block);
+    const at: Place = { file: 'a', side: 'new', line: 22 };
+    excerpt = createExcerptView(
+      block,
+      {
+        id: 'a',
+        path: 'src/a.ts',
+        lines: { old, new: changed },
+        diff: diffText(textOf(old), textOf(changed)),
+        range: { side: 'new', from: 20, to: 39 },
+        vimKeys: [],
+        nonce: 'harness',
+        threads: mode,
+      },
+      { cursor: ignore, mode: ignore, jumped: ignore, menu: ignore },
+    );
+    heights.set('t', 120);
+    excerpt.setThreads([{ id: 't', at, open: true, version: 1, mark: markOf(22) }], render, {
+      popover,
+    });
+    excerpt.reveal({ kind: 'line', at });
+    excerpt.focus();
+    if (mode === 'beside') excerpt.pinThread('t');
+  },
   /** Puts the whole file's line `line` at the top of the screen, or `below` pixels below it. */
   fileScrollTo(line: number, below = 0): void {
     const box = document.querySelector('.lo-fileview')!;
@@ -711,11 +802,12 @@ const harness = {
     return found ? found.getBoundingClientRect().top - screen().top : undefined;
   },
   /**
-   * Gives the threads, each under a line, of the new side unless said, `height` tall, its card
-   * drawn two frames late with `late`; `now`, as for a view not yet seen.
+   * Gives the threads, each under a line, of the new side unless said, or on the file, under its
+   * header, where it has no line, `height` tall, its card drawn two frames late with `late`; `now`,
+   * as for a view not yet seen.
    */
   threads(
-    threads: { id: string; line: number; height: number; side?: 'old' | 'new'; late?: boolean }[],
+    threads: { id: string; line?: number; height: number; side?: 'old' | 'new'; late?: boolean }[],
     now = false,
   ): void {
     lateCards.clear();
@@ -726,7 +818,7 @@ const harness = {
     view().setThreads(
       threads.map(({ id, line, side = 'new' }) => ({
         id,
-        at: { file: 'a', side, line },
+        at: line === undefined ? { file: 'a' } : { file: 'a', side, line },
         open: true,
         version: 1,
       })),
@@ -736,12 +828,13 @@ const harness = {
   },
   /**
    * Gives threads with their marks, each ending on `side`'s line `line`, from line `from` where it
-   * covers more, or on the file, under its header, where it has no line; beside lines they open in
-   * the popover.
+   * covers more, or on the file, under its header, where it has no line, in `src/a.ts` unless said;
+   * beside lines they open in the popover.
    */
   markedThreads(
     threads: {
       id: string;
+      file?: string;
       side?: 'old' | 'new';
       line?: number;
       from?: number;
@@ -749,15 +842,15 @@ const harness = {
     }[],
   ): void {
     view().setThreads(
-      threads.map(({ id, side = 'new', line, from, resolved = false }) => ({
+      threads.map(({ id, file: on = 'a', side = 'new', line, from, resolved = false }) => ({
         id,
-        at: line === undefined ? { file: 'a' } : { file: 'a', side, line },
+        at: line === undefined ? { file: on } : { file: on, side, line },
         open: true,
         version: 1,
         mark: {
+          ...markOf(line ?? 0),
           resolved,
           from: from === undefined ? undefined : { side, line: from },
-          words: { lines: `line ${line ?? 0}`, line: `line ${line ?? 0}` },
         },
       })),
       render,
@@ -775,6 +868,10 @@ const harness = {
    */
   holdTop(): boolean {
     return view().holdTop(view().viewport());
+  },
+  /** Goes to thread `id`, as a click on it in the threads panel does. */
+  showThread(id: string): boolean {
+    return view().showThread(id);
   },
   /** Pins thread `id`'s popover, beside lines, as a key does. */
   pin(id: string): boolean {

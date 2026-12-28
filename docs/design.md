@@ -570,10 +570,12 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   it is on screen already, with a few lines under it: then nothing scrolls. Where there's no further
   to go that way, the cursor stays and a note says so: "No more changes below", or "No more changes
   in open files" where a file that way is closed or not drawn.
-- **The cursor out of sight.** Scrolling leaves the cursor where it was, and no key acts on a line
-  or a thread you can't see. One on a file, as `e`, `za`, `gf` or `yp`, takes the file at the top of
-  the screen. One on a line or a thread, as `c`, `r` or `x`, scrolls back to it, and the next press
-  acts. A thread is in sight while any of its card is.
+- **The cursor out of sight.** Scrolling leaves the cursor where it was, and no key acts on what you
+  can't see, whatever else at the cursor you can. One on a file, as `e`, `za`, `gf` or `yp`, takes
+  the one the file tree marks: the cursor's while its line is on screen, and otherwise the one at
+  the top. One on a line, as `c`, `s` or `yy`, or on a thread, as `r` or `x`, brings it back first,
+  and the next press acts. In sight means some of it can be seen: not under the header pinned at the
+  top, nor behind anything over it. A popover over the line closes, keeping what's written in it.
 - **Whitespace.** Whitespace changes are shown, and a key hides them.
 - **Renames.** A renamed file shows as a rename, with any changes to its contents.
 - **Generated files.** Files the repo's `.gitattributes` marks `linguist-generated`, and common
@@ -1246,8 +1248,11 @@ diff, `]t` and `[t` jump between the threads the panel lists, as its filter says
 file's threads under its header included. The thread landed on is ringed, the panel goes to it, and
 the status bar says which it is: "Unresolved thread 4 of 31". A closed file opens for a thread in
 it. After the diff's last, `]t` goes on to those the diff doesn't show, such as outdated ones, as
-`⏎` on them in the panel does, and `[t` from the first of them comes back to the diff it left. Where
-it can't get to some, it says how many: "3 more unresolved threads in the panel".
+`⏎` on them in the panel does, and `[t` from the first of them comes back to the diff it left. Both
+go on from the last thread they went to, there or still loading, while you stay in its file and
+revision, so moving about to read one doesn't lose the place. After a click in the code, another
+jump, or going into another file, they go on from the cursor. Where `]t` can't get to some, it says
+how many: "3 more unresolved threads in the panel".
 
 ### Timeline
 

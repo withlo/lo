@@ -875,6 +875,11 @@ export interface DiffView extends KeySource {
    */
   showThread(id: string): boolean;
   /**
+   * Has `]t` go on from thread `id`, which it went to in the view this one is drawn in place of,
+   * where the cursor is in its file.
+   */
+  walkFrom(id: string): void;
+  /**
    * The threads of the popover pinned, by their ids: none while it's closed or a preview, or while
    * it holds a new comment's box alone.
    */
@@ -1122,6 +1127,12 @@ export interface DiffEvents {
   stopsAt?(id: string): boolean;
   /** The cursor is on thread `id`, which `]t` or `[t` took it to, or, with none, left the one it was on. */
   landed?(id: string | undefined): void;
+  /**
+   * The reader went somewhere by another way than `]t`: a click in the code, a jump, or another file.
+   * It goes on from the cursor then, and until then from the last thread it went to, wherever they
+   * move the cursor in its file to read.
+   */
+  strayed?(): void;
   /**
    * `]t`, or `showThread`, goes into file `id` for a thread in it, which shows none of its lines: a
    * caller that keeps lines of it out gives them now. The view opens it after, if it's closed.

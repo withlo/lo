@@ -71,11 +71,11 @@ export interface When {
   readonly system?: System;
   /**
    * Its keys are its only while what they act on is one of these, or a line that gives one: a
-   * thread under the cursor's line. There it beats a command on the same keys for the scope, so one
-   * key does the same to different things, each named for what it does: `z a` collapses a thread
-   * on one, and the file elsewhere.
+   * thread under the cursor's line, or with `card`, one drawn as a card there. There it beats a
+   * command on the same keys for the scope, so one key does the same to different things, each named
+   * for what it does: `z a` collapses a thread's card on one, and the file elsewhere.
    */
-  readonly on?: TargetKind;
+  readonly on?: TargetKind | 'card';
 }
 
 /** Where a command is in right-click menus: the kind of target's menu, and its place there. */
@@ -120,11 +120,12 @@ export interface Declaration {
   /** What it acts on. Without it, nothing in particular (`none`). */
   readonly targets?: readonly TargetKind[];
   /**
-   * It acts on the file a line or a header is in, whichever line that is: `e` marks the file viewed.
-   * So with the cursor out of sight it takes the file on screen, as the tree marks it, where a
-   * command on a line or a thread shows that first (`Away`).
+   * What it acts on at a line or a header, where that's not the line or header itself: the `thread`
+   * there, as `r` replies to it, or its `file`, whichever line that is, as `e` marks it viewed. A key
+   * acts only on what's in sight: with the cursor scrolled away, one on the file takes the file on
+   * screen, as the tree marks it, and any other brings what it acts on back first (`Away`).
    */
-  readonly onFile?: true;
+  readonly acts?: 'thread' | 'file';
   readonly when?: When;
   /**
    * `own`: one of Vim's keys, documented and never taken. `motion`: one of Lo's jumps, which a

@@ -57,7 +57,7 @@ describe('a target out of sight', () => {
       group: 'View',
       keys: ['z a'],
       targets: ['line'],
-      onFile: true,
+      acts: 'file',
       when: on,
     },
     foldThread: {
@@ -65,55 +65,129 @@ describe('a target out of sight', () => {
       group: 'View',
       keys: ['z a'],
       targets: ['thread'],
+      when: { ...on, on: 'card' },
+    },
+    resolve: {
+      label: 'Resolve thread',
+      group: 'Comments',
+      keys: ['x'],
+      targets: ['line', 'thread'],
+      acts: 'thread',
+      when: on,
+    },
+    open: {
+      label: 'Open thread',
+      group: 'Comments',
+      keys: ['enter'],
+      targets: ['thread'],
       when: { ...on, on: 'thread' },
     },
   });
 
-  /** A view on `target`, out of sight until its line is brought back, with a.ts's line 90 on top. */
-  function scrolledAway(target: LineTarget) {
+  /** A view on a.ts's line 4, with thread `t1`'s card under it, and what `gone` says out of sight. */
+  function scrolledAway(...gone: readonly ('line' | 'thread')[]) {
     const ran: Ran[] = [];
     const made = setup({ commands: testCommands(ran, [commands]) });
     const view = new FakeView();
+    const target: LineTarget = { ...place(4), thread: 't1', card: true };
     view.target = target;
-    const away = { file: place(90), show: vi.fn<() => void>(() => void (view.away = undefined)) };
-    view.away = away;
-    return { ...made, ran, view, away, at: scope('diff', view) };
+    const brought: string[] = [];
+    const bring = (what: 'line' | 'thread') => () => {
+      brought.push(what);
+      view.away = undefined;
+    };
+    view.away = {
+      // The file on screen, a.ts's line 90 at the top, once the line isn't.
+      file: gone.includes('line') ? place(90) : undefined,
+      line: gone.includes('line') ? bring('line') : undefined,
+      thread: gone.includes('thread') ? bring('thread') : undefined,
+    };
+    return { ...made, ran, view, target, brought, at: scope('diff', view) };
   }
 
   test('is brought back by a key on it, which acts at the next press', () => {
-    const { press, ran, refused, away, at } = scrolledAway({ ...place(4), thread: 't1' });
-    press(['r'], at);
+    const { press, ran, refused, brought, at } = scrolledAway('line', 'thread');
+    press(['c'], at);
     expect(ran).toEqual([]);
     expect(refused).toEqual([]);
-    expect(away.show).toHaveBeenCalledOnce();
-    press(['r'], at);
-    expect(ran).toEqual([['diff.reply', { kind: 'thread', thread: 't1' }]]);
-    expect(away.show).toHaveBeenCalledOnce();
+    expect(brought).toEqual(['line']);
+    press(['c'], at);
+    expect(ran.map(([id]) => id)).toEqual(['diff.comment']);
+    expect(brought).toEqual(['line']);
+  });
+
+  test('is brought back by a key only a thread has, too', () => {
+    const { press, ran, brought, at } = scrolledAway('line', 'thread');
+    press(['enter'], at);
+    expect(ran).toEqual([]);
+    expect(brought).toEqual(['thread']);
+    press(['enter'], at);
+    expect(ran).toEqual([['sight.open', { kind: 'thread', thread: 't1' }]]);
+  });
+
+  test('is asked of what the key acts on: a thread’s card can be there with its line gone, and the other way round', () => {
+    const line = scrolledAway('line');
+    line.press(['r', 'x', 'y', 'y'], line.at);
+    expect(line.ran.map(([id]) => id)).toEqual(['diff.reply', 'sight.resolve']);
+    expect(line.brought).toEqual(['line']);
+
+    const thread = scrolledAway('thread');
+    thread.press(['y', 'y', 'c', 'x'], thread.at);
+    expect(thread.ran.map(([id]) => id)).toEqual(['diff.copyLine', 'diff.comment']);
+    expect(thread.brought).toEqual(['thread']);
+    thread.press(['x'], thread.at);
+    expect(thread.ran.at(-1)).toEqual(['sight.resolve', thread.target]);
+  });
+
+  test('on a line with no thread, a key on a thread brings the line back, to say so there', () => {
+    const { registry, brought } = scrolledAway();
+    const away = { line: () => void brought.push('line') };
+    expect(registry.run('sight.resolve', { ...place(4), away }, undefined, true)).toBe('');
+    expect(brought).toEqual(['line']);
   });
 
   test('gives a key on the file the file on screen, and one on neither its own way', () => {
-    const { registry, press, ran, away, at } = scrolledAway({ ...place(4), thread: 't1' });
-    // The file's, though the line out of sight has a thread, which is the key's while it's in sight.
+    const { registry, view, press, ran, target, brought, at } = scrolledAway('line', 'thread');
+    // The file's, though the line out of sight has a thread's card, which the key is for in sight.
     press(['z', 'a', 'g', 'i'], at);
     expect(ran).toEqual([
       ['sight.fold', place(90)],
       ['diff.inline', { kind: 'none' }],
     ]);
-    registry.run('diff.nextFile', { ...place(4), away }, undefined, true);
+    registry.run('diff.nextFile', { ...target, away: view.away! }, undefined, true);
     expect(ran.at(-1)?.[0]).toBe('diff.nextFile');
-    expect(away.show).not.toHaveBeenCalled();
-    away.show();
+    expect(brought).toEqual([]);
+    view.away = undefined;
     press(['z', 'a'], at);
     expect(ran.at(-1)?.[0]).toBe('sight.foldThread');
   });
 
+  test('with only its line gone, a thread’s card still has the keys for a card, and one beside its line never does', () => {
+    const { press, ran, view, at } = scrolledAway('line');
+    press(['z', 'a'], at);
+    expect(ran).toEqual([['sight.foldThread', { kind: 'thread', thread: 't1' }]]);
+    view.target = { ...place(4), thread: 't1' };
+    press(['z', 'a'], at);
+    expect(ran.at(-1)).toEqual(['sight.fold', place(90)]);
+  });
+
+  test('is brought back by a key in a thread’s popover, scrolled away with focus in it', () => {
+    const { registry, ran, brought } = scrolledAway();
+    const away = { thread: () => void brought.push('popover') };
+    const target = { kind: 'thread', thread: 't1' } as const;
+    expect(registry.run('sight.resolve', { ...target, away }, undefined, true)).toBe('');
+    expect(brought).toEqual(['popover']);
+    expect(registry.run('sight.resolve', target, undefined, true)).toBe(true);
+    expect(ran).toEqual([['sight.resolve', target]]);
+  });
+
   test('is brought back by the palette and the app menu too', () => {
-    const { registry, ran, away } = scrolledAway(place(4));
-    const target = { ...place(4), away };
-    expect(registry.enabled('diff.comment', target, true)).toBe(true);
-    expect(registry.run('diff.comment', target, undefined, true)).toBe('');
+    const { registry, ran, view, target, brought } = scrolledAway('line');
+    const from = { ...target, away: view.away! };
+    expect(registry.enabled('diff.comment', from, true)).toBe(true);
+    expect(registry.run('diff.comment', from, undefined, true)).toBe('');
     expect(ran).toEqual([]);
-    expect(away.show).toHaveBeenCalledOnce();
+    expect(brought).toEqual(['line']);
   });
 });
 

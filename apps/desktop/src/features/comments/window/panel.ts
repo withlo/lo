@@ -5,7 +5,8 @@
 // one, shows in the whole diff of the revision it's on, which Lo compares first, saying so. The
 // last thread asked for is the one shown: a comparison an earlier one asked for that hasn't come
 // yet is called off. A file's own thread shows its file's header. `]t` in the diff goes to the same
-// threads: those the diff shows, and then the rest, each shown as the panel shows it.
+// threads: those the diff shows, and then the rest, each shown as the panel shows it, going on from
+// the last it went to for as long as the reader stays there to read.
 
 import { DEFAULT_PANEL_FILTER, panelShows, place, type PanelFilter } from '@lo/review';
 import type { ThreadListGroup } from '@lo/ui';
@@ -17,12 +18,7 @@ import { refuse, withdraw } from '../../../window/commands/notices.tsx';
 import { registry } from '../../../window/commands/registry.ts';
 import { explain } from '../../../window/explain.ts';
 import { signInAsk, type SignedIn } from '../../accounts/window/shared.ts';
-import {
-  diffStateOf,
-  noMore,
-  showThread as showInDiff,
-  type ShowWhen,
-} from '../../diff/window/shared.ts';
+import { diffStateOf, noMore, showThread as showInDiff } from '../../diff/window/shared.ts';
 import {
   comparedIn,
   comparisonComing,
@@ -34,7 +30,7 @@ import {
   type ComparisonView,
 } from '../../revisions/window/shared.ts';
 import { activeTab, pullOf, tabState, type PullTab } from '../../tab/window/shared.ts';
-import { fileOrder, showFile } from '../../tree/window/shared.ts';
+import { fileOrder } from '../../tree/window/shared.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
 import { excerptOf } from './excerpts.ts';
 import { focusedIn, nextFilter, rowKeys, stepRow, threadGroups } from './list.ts';
@@ -252,6 +248,23 @@ const COUNTED: Readonly<Record<PanelFilter, { at: string; one: string; more: str
 export const stoppedRows = tabState<string | undefined>(() => undefined);
 
 /**
+ * The thread `]t` last took each view's cursor to, which it goes on from, and what was compared
+ * there: moving about to read it doesn't lose the place, and going elsewhere by another way does
+ * (`strayed`).
+ */
+const lastStops = tabState<{ thread: string; compared: Compared | undefined } | undefined>(
+  () => undefined,
+);
+
+/** The thread `]t` goes on from in view `view`, in the comparison it went to it in. */
+export function lastStop(view: string): string | undefined {
+  const last = lastStops.get(view);
+  return last && sameCompared(last.compared, comparedIn(revisionsOf(view)))
+    ? last.thread
+    : undefined;
+}
+
+/**
  * Which thread `id` is of those view `view`'s panel lists as `filter` says, for the status bar:
  * "Unresolved thread 4 of 31". Nothing for one it doesn't list, as one resolved since.
  */
@@ -267,8 +280,13 @@ export function stopSays(view: string, id: string, filter: PanelFilter): string 
  * shows it in, and `[t` from the first goes back to the diff it left.
  */
 interface Beyond {
-  /** The thread it's on. */
+  /** The thread it last went to, there or still loading. */
   readonly on: string;
+  /**
+   * What's compared where the reader is: with that thread, and until it's there, as it was asked
+   * for. Any other comparison was the reader's own.
+   */
+  readonly at: readonly (Compared | undefined)[];
   /** The threads the diff it left doesn't show. */
   readonly ids: readonly string[];
   /** What the diff it left compares, and the thread `]t` was on there. */
@@ -280,10 +298,16 @@ interface Beyond {
 
 const beyond = tabState<Beyond | undefined>(() => undefined);
 
-/** Where `]t` is beyond the diff it walked in view `view`, while the cursor is on the thread there. */
+/** Where `]t` is beyond the diff it walked in view `view`, while the reader is where it took them. */
 function beyondNow(view: string): Beyond | undefined {
   const walk = beyond.get(view);
-  return walk && walk.on === stoppedRows.get(view) ? walk : undefined;
+  const now = comparedNext(view);
+  return walk?.at.some((each) => sameCompared(each, now)) ? walk : undefined;
+}
+
+/** What view `view` compares, or will once the comparison that's coming is there. */
+function comparedNext(view: string): Compared | undefined {
+  return comparisonComing(view) ?? comparedIn(revisionsOf(view));
 }
 
 /**
@@ -304,11 +328,23 @@ export function stopsAt(view: string, id: string): boolean {
  */
 export function stoppedOn(view: string, id: string | undefined): void {
   stoppedRows.set(view, id);
+  // As it's drawn anew: in another comparison than it took them to, that's where they went instead.
+  if (!beyondNow(view)) beyond.set(view, undefined);
   if (id === undefined) return;
+  lastStops.set(view, { thread: id, compared: comparedIn(revisionsOf(view)) });
+  const walk = beyond.get(view);
+  // Shown by another way than `]t`, it's where the reader went instead.
+  if (walk) beyond.set(view, walk.on === id ? { ...walk, at: [comparedNext(view)] } : undefined);
   focusedRows.set(view, id);
   shownRows.set(view, id);
   const said = stopSays(view, id, filterStore.getState().filter);
   if (said !== undefined) tell(said);
+}
+
+/** The reader went elsewhere in view `view`'s diff than `]t` took them: it goes on from the cursor. */
+export function strayed(view: string): void {
+  lastStops.set(view, undefined);
+  beyond.set(view, undefined);
 }
 
 /** Whether the panel would show thread `id` of view `view`: in the diff on screen, or in another. */
@@ -332,18 +368,20 @@ export function threadsSpent(view: string, forward: boolean, out: number): void 
   const { filter } = filterStore.getState();
   const keys = rowKeys(groupsIn(view, filter));
   const now = beyondNow(view);
+  const last = lastStop(view);
   const walk = now ?? {
     ids: keys.filter((id) => shownAt(view, id) === undefined),
     compared: comparedIn(revisionsOf(view)),
-    from: stoppedRows.get(view),
+    from: last !== undefined && shownAt(view, last) ? last : undefined,
     out,
   };
   const at = now ? now.ids.indexOf(now.on) : -1;
   const ahead = forward ? walk.ids.slice(at + 1) : walk.ids.slice(0, Math.max(0, at)).toReversed();
   const next = ahead.find((id) => keys.includes(id) && canShow(view, id));
   if (next !== undefined) {
-    beyond.set(view, { ...walk, on: next });
-    showThread(tab, next);
+    const from = comparedIn(revisionsOf(view));
+    goToThread(tab, next);
+    beyond.set(view, { ...walk, on: next, at: [from, comparedNext(view)] });
     return;
   }
   if (now && !forward) {
@@ -358,12 +396,18 @@ export function threadsSpent(view: string, forward: boolean, out: number): void 
 /** `[t` from the first thread beyond the diff it walked: back to that diff, and the thread it left. */
 function goBack(tab: PullTab, { compared, from }: Beyond): void {
   beyond.set(tab.id, undefined);
+  lastStops.set(tab.id, from === undefined ? undefined : { thread: from, compared });
+  // The first is still loading: that diff is on screen, and what's coming is called off.
+  if (from !== undefined && sameCompared(comparedIn(revisionsOf(tab.id)), compared)) {
+    goToThread(tab, from);
+    return;
+  }
   const row = from === undefined ? undefined : threadIn(held.get(tab.id).threads, from);
   if (row !== undefined && typeof row !== 'string') {
     focusedRows.set(tab.id, row.id);
     shownRows.set(tab.id, row.id);
     // The place it leaves goes in the history first, with what's compared now.
-    show(tab.id, row, 'drawn');
+    showInDiff(tab.id, row.id, 'drawn');
   }
   const asked = compared && compareTo(tab.id, compared);
   if (typeof asked === 'object') refuse(asked.why);
@@ -402,11 +446,17 @@ function keysOf(id: string): string[] | undefined {
   return first && keyLabels(first, registry().system);
 }
 
+/** Shows thread `id` of `tab`'s in the diff, as the panel does: a jump, which `]t` goes on from. */
+export function showThread(tab: PullTab, id: string): void {
+  strayed(tab.id);
+  goToThread(tab, id);
+}
+
 /**
  * Shows thread `id` of `tab`'s in the diff, and makes it the panel's thread on screen and the one
  * the keyboard is on, as {@link planShow} decides.
  */
-export function showThread(tab: PullTab, id: string): void {
+function goToThread(tab: PullTab, id: string): void {
   const row = threadIn(held.get(tab.id).threads, id);
   if (typeof row === 'string') {
     refuse(row);
@@ -420,18 +470,18 @@ export function showThread(tab: PullTab, id: string): void {
     here === undefined ? HERE : planShow(row, here, revisionsOf(tab.id), comparisonComing(tab.id));
   switch (plan.kind) {
     case 'here':
-      show(tab.id, row, 'now');
+      showInDiff(tab.id, row.id, 'now');
       return;
     case 'callOff':
       compareTo(tab.id, plan.compared);
-      show(tab.id, row, 'both');
+      showInDiff(tab.id, row.id, 'both');
       return;
     case 'coming':
-      show(tab.id, row, 'drawn');
+      showInDiff(tab.id, row.id, 'drawn');
       return;
     case 'compare': {
       // The place it leaves goes in the history first, with what's compared now.
-      show(tab.id, row, 'drawn');
+      showInDiff(tab.id, row.id, 'drawn');
       // Said as it's asked for, with the way back, and taken back if a later move calls it off,
       // or once its way back is taken, so its Back never stands for a step further back.
       const title = `Showing ${plan.label} for this thread`;
@@ -456,12 +506,6 @@ export function showThread(tab: PullTab, id: string): void {
     default:
       plan satisfies never;
   }
-}
-
-/** Shows `row` in view `view`'s diff as `when` says, its file's header for a file's own. */
-function show(view: string, row: ThreadRow, when: ShowWhen): boolean {
-  if (row.subject === 'FILE') return showFile('diff', view, row.path);
-  return showInDiff(view, row.id, when);
 }
 
 /**

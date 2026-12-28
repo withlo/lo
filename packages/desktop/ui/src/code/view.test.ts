@@ -542,6 +542,97 @@ describe('jumps', () => {
     expect(spent).toHaveBeenLastCalledWith('change', false, 0);
   });
 
+  test('`]t` goes on from the last thread it went to, however the reader moves about to read it: each once, either way', () => {
+    const stops: string[] = [];
+    const landed = (id: string | undefined): void => void (id !== undefined && stops.push(id));
+    const spent = vi.fn<(of: string, forward: boolean, out: number) => void>();
+    const strayed = vi.fn<() => void>();
+    const shown = open({ ...events(), landed, spent, strayed });
+    shown.setThreads(
+      [
+        thread('one', at('a', 'new', 3)),
+        thread('two', at('a', 'new', 4)),
+        thread('also two', at('a', 'new', 4)),
+        thread('beside', at('a', 'old', 5)),
+        thread('three', at('b', 'new', 4)),
+      ],
+      plain().render,
+    );
+    shown.reveal(onLine('a', 'new', 1));
+    strayed.mockClear();
+    const after = vimIn('After');
+    // Down to the lines after each, past the next thread's.
+    for (let press = 0; press < 6; press++) after.keys(']', 't', 'j', 'j');
+    expect(stops).toEqual(['one', 'two', 'also two', 'beside', 'three']);
+    expect(spent.mock.calls).toEqual([['thread', true, 0]]);
+    stops.length = 0;
+    for (let press = 0; press < 5; press++) after.keys('[', 't', 'j', 'j');
+    expect(stops).toEqual(['beside', 'also two', 'two', 'one']);
+    expect(spent.mock.calls.slice(1)).toEqual([['thread', false, 0]]);
+    expect(strayed).not.toHaveBeenCalled();
+  });
+
+  test('once the reader clicks in the code, jumps or goes into another file, `]t` goes on from the cursor', () => {
+    const strayed = vi.fn<() => void>();
+    const spent = vi.fn<(of: string, forward: boolean, out: number) => void>();
+    const shown = open({ ...events(), strayed, spent });
+    shown.setThreads(
+      [
+        thread('one', at('a', 'new', 3)),
+        thread('two', at('a', 'new', 8)),
+        thread('three', at('a', 'new', 21)),
+        thread('four', at('b', 'new', 4)),
+      ],
+      plain().render,
+    );
+    const after = vimIn('After');
+    const editor = EditorView.findFromDOM(after.content)!;
+    const goTo = (text: string, userEvent?: string): void =>
+      editor.dispatch({
+        selection: { anchor: editor.state.doc.toString().indexOf(text) },
+        ...(userEvent !== undefined && { userEvent }),
+      });
+    shown.reveal(onLine('a', 'new', 1));
+    after.keys(']', 't');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 3));
+    strayed.mockClear();
+    goTo('line 9', 'select.pointer');
+    expect(strayed).toHaveBeenCalledTimes(1);
+    after.keys(']', 't');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 21));
+    shown.jump('change', -1);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 5));
+    after.keys(']', 't');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 8));
+    strayed.mockClear();
+    goTo('b 5');
+    expect(strayed).toHaveBeenCalledTimes(1);
+    expect(spent).not.toHaveBeenCalled();
+    after.keys(']', 't');
+    expect(spent).toHaveBeenLastCalledWith('thread', true, 0);
+  });
+
+  test('a view drawn in another’s place has `]t` go on from the thread it went to there, in the cursor’s file', () => {
+    const shown = open();
+    shown.setThreads(
+      [
+        thread('one', at('a', 'new', 3)),
+        thread('two', at('a', 'new', 8)),
+        thread('three', at('b', 'new', 4)),
+        thread('four', at('b', 'new', 8)),
+      ],
+      plain().render,
+    );
+    shown.reveal(onLine('a', 'new', 9));
+    shown.walkFrom('three');
+    shown.jump('thread', 1);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 4));
+    shown.reveal(onLine('a', 'new', 9));
+    shown.walkFrom('one');
+    shown.jump('thread', 1);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 8));
+  });
+
   test('`]t` opens a closed file for the threads in it, and counts those in files that don’t open', () => {
     const entering = vi.fn<(id: string) => void>();
     const spent = vi.fn<(of: string, forward: boolean, out: number) => void>();
@@ -572,8 +663,16 @@ describe('jumps', () => {
     shown.jump('thread', 1);
     expect(spent).toHaveBeenLastCalledWith('thread', true, 1);
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 8));
-    // Closed over the cursor, the file is behind `[t` and ahead of `]t`, from its first thread.
+    // Closed over the last thread in it, it opens only to go back to the one before.
     shown.setCollapsed('b', true);
+    shown.jump('thread', 1);
+    expect(shown.foldOf('b')).toBe('expand');
+    shown.jump('thread', -1);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 4));
+    expect(shown.foldOf('b')).toBe('collapse');
+    // Closed over a cursor no thread brought there, it's behind `[t`, and ahead of `]t` from its first.
+    shown.setCollapsed('b', true);
+    shown.reveal(onLine('b', 'new', 8));
     shown.jump('thread', -1);
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 3));
     expect(shown.foldOf('b')).toBe('expand');
@@ -897,6 +996,24 @@ describe('targets', () => {
     after.keys('V');
     const alone = { kind: 'line', at: { file: 'a', side: 'new', from: 9, to: 17 } };
     expect(shown.keyState().target).toEqual(alone);
+  });
+
+  test('a right-click on collapsed lines, one of them selected, gives the menu them all', () => {
+    const on = events();
+    const shown = open(on);
+    shown.reveal(onLine('a', 'new', 12));
+    const after = vimIn('After');
+    after.keys('V');
+    // On the first of them, not the one the cursor is on.
+    const editor = EditorView.findFromDOM(after.content)!;
+    const clicked = editor.state.doc.toString().indexOf('line 9');
+    vi.spyOn(editor, 'posAtCoords').mockReturnValue(clicked);
+    after.content.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    expect(on.menu.mock.lastCall?.[0]).toMatchObject({
+      kind: 'line',
+      at: { file: 'a', side: 'new', line: 9 },
+      selected: { file: 'a', side: 'new', from: 9, to: 17 },
+    });
   });
 
   test('lines selected across files are the cursor’s line, with each file’s lines across', () => {
@@ -2108,6 +2225,17 @@ describe('threads', () => {
     expect(shown.keyState().target).toMatchObject({ kind: 'line', thread: 'two' });
     // Its card says the keyboard is on it.
     expect(landed).toEqual(['one', 'two', 'on b', 'also on b', 'two']);
+  });
+
+  test('a file’s own thread shown by name is landed on, and `]t` goes on from it', () => {
+    const landed = vi.fn<(id: string | undefined) => void>();
+    const shown = open({ ...events(), landed });
+    shown.setThreads([onFile('on b', 'b'), thread('two', at('b', 'new', 4))], plain().render);
+    expect(shown.showThread('on b')).toBe(true);
+    expect(landed).toHaveBeenLastCalledWith('on b');
+    expect(shown.keyState().target).toMatchObject({ kind: 'header', thread: 'on b' });
+    vimIn('After').keys('6', 'j', ']', 't');
+    expect(landed).toHaveBeenLastCalledWith('two');
   });
 
   test('the only thread under the cursor’s line shows the keyboard is on it, while the code has focus', async () => {

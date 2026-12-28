@@ -8,9 +8,9 @@
 
 import { ContextMenu, menuOpenedByKey, menuOpener, type ContextMenuAnchor } from '@lo/ui';
 import {
-  awayOf,
   findScope,
   hasEditMenu,
+  hiddenOf,
   menuSections,
   scopeTarget,
   setScopeSource,
@@ -111,16 +111,16 @@ function anchorOf(element: Element | null): ContextMenuAnchor {
 
 /**
  * Opens the menu of what has focus, where focus is, as the menu key and ⇧F10 do. The target is
- * the focused scope's, as a key's is: one out of sight is brought back on screen first, and the next
- * press opens its menu. A text field has none.
+ * the focused scope's, as a key's is: one out of sight is brought back first, and the next press
+ * opens its menu. A text field has none.
  */
 export function openMenuAtFocus(): boolean {
   // A form field gets the system's Edit menu by right-click only; Lo's menus skip it.
   if (hasEditMenu(document.activeElement)) return false;
   const target = focusedTarget();
-  const away = awayOf(target);
-  if (away) {
-    away.show();
+  const bringBack = hiddenOf(target, target.kind);
+  if (bringBack) {
+    bringBack();
     return false;
   }
   return openMenu(target, anchorOf(document.activeElement), true);

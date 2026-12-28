@@ -500,6 +500,10 @@ export function draw(options: DrawOptions): Drawing {
 
   /** What the view registers while it's on screen, to take back as it's hidden. */
   let showing: (() => void)[] | undefined;
+  /** Whether the view is drawn, and what moves its cursor is the reader. */
+  let made = false;
+  /** The reader went somewhere in the diff by another way than `]t`. */
+  const strayed = (): void => threader()?.strayed?.(tab.id);
   /**
    * Puts file `id`'s header at the top of the screen with the cursor on it, on the side the cursor
    * goes to: the reader's jump, so it lands there however near the end it is. Says whether the view
@@ -553,6 +557,8 @@ export function draw(options: DrawOptions): Drawing {
       commentLines: (file) => threader()?.commentLines?.(tab.id, file),
       stopsAt: (thread) => threader()?.stopsAt?.(tab.id, thread) ?? true,
       landed: (thread) => threader()?.landed?.(tab.id, thread),
+      // Not as it's drawn, when the cursor goes back where it was.
+      strayed: () => made && strayed(),
       entering: (id) => enter(id),
       spent(of, forward, out) {
         const given = threader();
@@ -662,6 +668,7 @@ export function draw(options: DrawOptions): Drawing {
     }
     if (wanted.left === drawnName(at, comparison)) return;
     shownWanted(tab.id);
+    strayed();
     view.reveal(wanted.target);
     if (besideNow()) view.land(wanted.target);
     view.focus();
@@ -815,8 +822,11 @@ export function draw(options: DrawOptions): Drawing {
     // for comes to the top, wherever the cursor is. With code beside a reading view, where the diff
     // came in the code's place to show it, the place Lands.
     const waiting = takeReveal(tab.id);
-    if (waiting?.top && waiting.target.kind === 'file') toTop(waiting.target.file);
-    else if (waiting && !samePlace(waiting.target, view.keyState().target)) {
+    if (waiting?.top && waiting.target.kind === 'file') {
+      strayed();
+      toTop(waiting.target.file);
+    } else if (waiting && !samePlace(waiting.target, view.keyState().target)) {
+      strayed();
       view.reveal(waiting.target);
     }
     if (waiting && besideNow()) view.land(waiting.target);
@@ -890,6 +900,9 @@ export function draw(options: DrawOptions): Drawing {
   // Drawn anew, its cursor is on no thread `]t` took the last one's to.
   threader()?.landed?.(tab.id, undefined);
   showThreads(true);
+  const last = threader()?.lastStop?.(tab.id);
+  if (last !== undefined) view.walkFrom(last);
+  made = true;
   return {
     view,
     update(next) {

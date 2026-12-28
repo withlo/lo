@@ -165,8 +165,8 @@ export {
   type VimKey,
 } from './scopes.ts';
 export {
-  awayOf,
   fit,
+  hiddenOf,
   NO_TARGET,
   plainTarget,
   targetKinds,

@@ -35,8 +35,8 @@ export interface KeySource {
    * line, the lines `v` selected, a thread. `plain` says the view has no Vim, as with Vim keys off:
    * it's in normal mode to Lo's keys, in visual mode while lines are selected, or, where every key
    * types, in insert mode; nothing is pending but a key of its own it was handed back (the first
-   * `g` of `g g`), and Lo's motions are the registry's to run. `away` says the target is out of
-   * sight, and what a key does then.
+   * `g` of `g g`), and Lo's motions are the registry's to run. `away` says what of the target is out
+   * of sight, and what a key does then.
    */
   keyState(): {
     mode: Mode;
@@ -124,14 +124,14 @@ export function scopesOver(scope: FoundScope): readonly string[] {
   return names;
 }
 
-/** What a key in `scope` acts on, or what it's for while that's out of sight (`away`). */
+/** What a key in `scope` acts on, saying itself what of it is out of sight (`away`). */
 export function scopeTarget(scope: FoundScope): Target {
   const { source } = scope;
   if (source === undefined) return { kind: 'none' };
   return isKeySource(source) ? sighted(source.keyState()) : source.target();
 }
 
-/** What a key acts on in a code view in the state it says, saying itself whether it's in sight. */
+/** What a key acts on in a code view in the state it says, saying itself what's out of sight. */
 export function sighted({ target, away }: ReturnType<KeySource['keyState']>): Target {
   if (away === undefined) return target;
   return target.kind === 'line' || target.kind === 'header' ? { ...target, away } : target;

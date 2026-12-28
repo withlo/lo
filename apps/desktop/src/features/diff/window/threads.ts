@@ -95,6 +95,13 @@ export interface Threader {
   /** `]t` took tab `tab`'s cursor to thread `thread`, or it left the one it was on. */
   landed?(tab: string, thread: string | undefined): void;
   /**
+   * The reader went somewhere in tab `tab`'s diff by another way than `]t`: a click, a jump or
+   * another file. `]t` goes on from the cursor then.
+   */
+  strayed?(tab: string): void;
+  /** The thread `]t` goes on from in tab `tab`'s diff as it's drawn anew, unless they've strayed. */
+  lastStop?(tab: string): string | undefined;
+  /**
    * `]t`, going `forward`, or `[t` found no more threads to stop at in tab `tab`'s diff. `out` is how
    * many it has in files that show none of their lines, which it couldn't get to.
    */

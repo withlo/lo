@@ -95,7 +95,7 @@ import { landLine } from './landing.ts';
 import { laneUpdate, setLane, threadLane } from './lanes.ts';
 import { marking } from './marks.ts';
 import { type Band, pickLines, restingEnd } from './pick.ts';
-import { type PopRoom, sharedPop } from './popover.ts';
+import { closeShared, type PopRoom, sharedPop } from './popover.ts';
 import {
   type LaneUpdate,
   lightOf,
@@ -110,6 +110,7 @@ import {
   setLit,
   UNLIT,
 } from './ranges.ts';
+import { cardInSight, lineInSight, lineOn } from './sight.ts';
 import { commentIn, type ThreadHost, Threads } from './threads.ts';
 import { type Tip, tips } from './tip.ts';
 import { FileNoteWidget, ThreadSizes, ThreadWidget } from './widgets.ts';
@@ -1809,32 +1810,73 @@ class Excerpt implements ExcerptView {
 
   keyState(): ReturnType<KeySource['keyState']> {
     const view = this.#view;
+    const target = this.#target();
     return {
       mode: vimMode(view),
       pending: vimPending(view),
       count: vimCount(view),
-      target: this.#target(),
-      away: this.#away(),
+      target,
+      away: this.#away(target),
       plain: !vimOn(),
     };
   }
 
   /**
-   * While the cursor's line, and what's drawn under it, is scrolled out of sight with the page
-   * around the block: the block's file still, and what brings the line back.
+   * What of `target`, what a key at the cursor acts on, is out of sight, as once the page around the
+   * block is scrolled: its line, its thread, or both. Its file is the block's.
    */
-  #away(): Away | undefined {
+  #away({ thread }: LineTarget | HeaderTarget): Away | undefined {
+    if (!this.#showing()) return undefined;
+    // One a key just moved comes on screen as the editor measures.
+    this.#view.lineBlockAtHeight(0);
+    const line = this.#lineInSight();
+    const seen = thread === undefined || (this.#threadInSight(thread) ?? line);
+    const hidden = seen ? undefined : thread;
+    if (line && hidden === undefined) return undefined;
+    return {
+      line: line ? undefined : () => this.#showCursor(),
+      thread: hidden === undefined ? undefined : () => this.#showThreadAgain(hidden),
+    };
+  }
+
+  /** Whether thread `id`'s card can be seen; nothing where it's open in none, but a mark by its line. */
+  #threadInSight(id: string): boolean | undefined {
+    if (this.#mode === 'beside') return this.#beside.threadInSight(id);
+    const card = this.#hosts.get(id)?.dom;
+    return card && cardInSight(card, this.#visible(), this.#view.defaultLineHeight);
+  }
+
+  /** Brings thread `id`, the one at the cursor, back in sight: its card, or the line of its mark. */
+  #showThreadAgain(id: string): void {
+    if (this.#beside.bringThread(id)) return;
+    const card = this.#mode === 'between' ? this.#hosts.get(id)?.dom : undefined;
+    // With its line far off the screen, neither is on the page.
+    if (!card?.isConnected) {
+      this.#showCursor();
+      return;
+    }
+    const { doc, selection } = this.#view.state;
+    this.#show(doc.lineAt(selection.main.head).number, card);
+    card.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Whether the cursor's line can be seen: on screen, and not behind something over it. */
+  #lineInSight(): boolean {
+    const { doc, selection } = this.#view.state;
+    return lineInSight(this.#view, doc.lineAt(selection.main.head).from, this.#visible());
+  }
+
+  /**
+   * Brings the cursor's line back in sight, in the middle of the screen, with Land on it. A popover
+   * over it, this block's or another's, closes, keeping what's written in it.
+   */
+  #showCursor(): void {
     const view = this.#view;
     const { number, from } = view.state.doc.lineAt(view.state.selection.main.head);
-    if (!this.#showing() || this.#lineOnScreen(number)) return undefined;
-    return {
-      file: this.#targetAt(number),
-      show: () => {
-        this.#show(number);
-        view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'center' }) });
-        landLine(view, number);
-      },
-    };
+    if (lineOn(view, from, this.#visible())) closeShared(this.#scrollBox());
+    this.#show(number);
+    view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'center' }) });
+    landLine(view, number);
   }
 
   /** Whether the block is laid out, not hidden with the view it's in. */

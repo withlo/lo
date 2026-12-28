@@ -68,6 +68,7 @@ import {
 import { marking, marksChanged } from './marks.ts';
 import { PeekBlock, PeekWidget, peekShownAt } from './peek.ts';
 import { heldByScreenKey } from './screen.ts';
+import { lineInSight } from './sight.ts';
 import { watchRests, type Word, wordAnchor, wordUnder } from './words.ts';
 
 /** Opens a whole-file view of `init`'s file in `parent`, which tells `on` what happens in it. */
@@ -573,22 +574,21 @@ class WholeFile implements FileView {
       pending: vimPending(view),
       count: vimCount(view),
       target,
-      away: this.#away(target),
+      away: this.#away(),
       plain: !vimOn(),
     };
   }
 
-  /** While the cursor's line is out of sight: its file still, and what brings the line back. */
-  #away(target: LineTarget | HeaderTarget): Away | undefined {
+  /** While the cursor's line is out of sight, what brings it back. Its file is the one there is. */
+  #away(): Away | undefined {
     const view = this.#view;
     if (!this.#showing()) return undefined;
     // One a key just moved comes on screen as the editor measures.
     view.lineBlockAtHeight(0);
     const { number, from } = view.state.doc.lineAt(view.state.selection.main.head);
-    if (partlyOnScreen(view, from, this.dom.getBoundingClientRect())) return undefined;
+    if (lineInSight(view, from, this.dom.getBoundingClientRect())) return undefined;
     return {
-      file: target,
-      show: () => {
+      line: () => {
         this.#showAt(number, this.dom.clientHeight * LAND_AT);
         landLine(view, number);
       },

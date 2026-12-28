@@ -150,7 +150,7 @@ menu: Go, Review, Comments, Code, View, Merge, Tabs and App. Each command's ID i
 | Resolve thread          | `x`                                                            | In `threads`                                                                                           | `comments.resolveInPanel`  |
 | Next thread filter      | `f`                                                            | In `threads`                                                                                           | `comments.filterThreads`   |
 | Clear filter            | `⌘⌫`                                                           | In `threads`                                                                                           | `comments.clearFilter`     |
-| Collapse thread         | `z a`                                                          | In `diff`; in code views, only in normal mode; only on a thread                                        | `diff.toggleThread`        |
+| Collapse thread         | `z a`                                                          | In `diff`; in code views, only in normal mode; only on a thread's card                                 | `diff.toggleThread`        |
 | Comment on pull request | `c`                                                            | In `timeline`                                                                                          | `timeline.comment`         |
 | Edit comment            | `i`                                                            | In `timeline`                                                                                          | `timeline.editComment`     |
 | Delete comment…         | `d d`                                                          | In `timeline`                                                                                          | `timeline.deleteComment`   |
@@ -392,7 +392,8 @@ A key applies in a scope: the nearest part of the window around the focused elem
 or `window`. A key for a scope beats one for anywhere, so the same chord can mean one thing in a
 comment box and another elsewhere. A key for one kind of thing, such as a review thread, applies
 only while it's on one: the thread `] t` landed on, or the only one under the cursor's line. There
-it beats the key for the scope, so `z a` collapses the thread it's on, and the file elsewhere.
+it beats the key for the scope, so `z a` collapses the thread it's on where its card is between
+lines, and the file elsewhere.
 
 | Scope        | What it is                                                                            |
 | ------------ | ------------------------------------------------------------------------------------- |

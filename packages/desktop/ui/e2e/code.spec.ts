@@ -2087,12 +2087,28 @@ test('Shift alone leaves the `+` where it is, and a key a command takes after it
   await expect(add).toBeHidden();
 });
 
-test('with the cursor scrolled out of sight, `c` brings its line back, and comments only once it, or its thread’s card, is on screen', async () => {
+/** What's out of sight of what a key at the cursor acts on, if anything is, as the view says. */
+function awayIn(page: Page) {
+  return page.evaluate(() => window.harness.away());
+}
+
+/** Scrolls the page by `by`, with the wheel, the pointer `y` down it. */
+async function wheelBy(page: Page, by: number, y = 100): Promise<void> {
+  await page.mouse.move(150, y);
+  await page.mouse.wheel(0, by);
+  await frames(page);
+}
+
+/** Brings the cursor's line, or its thread, back in sight, as the first press of a key on it does. */
+async function bringBack(page: Page, what: 'line' | 'thread'): Promise<void> {
+  await page.evaluate((back) => window.harness.bringBack(back), what);
+  await frames(page);
+}
+
+test('with the cursor scrolled out of sight, `c` brings its line back, and comments only once it’s on screen, whatever of its thread’s card is', async () => {
   const page = await openPicking('split');
   const wheel = async () => {
-    await page.mouse.move(150, 100);
-    await page.mouse.wheel(0, 260);
-    await frames(page);
+    await wheelBy(page, 260);
     expect(await page.evaluate(() => window.harness.cursorOnScreen())).toBe(false);
   };
   const comment = async () => {
@@ -2113,8 +2129,120 @@ test('with the cursor scrolled out of sight, `c` brings its line back, and comme
   await page.evaluate(() => window.harness.threads([{ id: 't', line: 7, height: 900 }], true));
   await drawn(page, ['t']);
   await wheel();
+  expect(await awayIn(page)).toEqual({ line: true, thread: false, file: 'a' });
+  expect(await comment()).toBe(1);
+  expect(await page.evaluate(() => window.harness.cursorOnScreen())).toBe(true);
   expect(await comment()).toBe(2);
 });
+
+test('a thread is in sight while some of its own card can be seen, not only the header it’s under pinned over the last of it', async () => {
+  const page = await openPicking('split');
+  await page.evaluate(() => {
+    window.harness.setHeight(200);
+    window.harness.threads([{ id: 't', height: 120 }], true);
+    window.harness.showThread('t');
+  });
+  await drawn(page, ['t']);
+  expect(await awayIn(page)).toBeUndefined();
+  // The card's last few pixels are under the pinned header.
+  await wheelBy(page, 125);
+  expect((await page.evaluate(() => window.harness.pinned()))?.path).toBe('src/a.ts');
+  expect(await awayIn(page)).toEqual({ line: false, thread: true, file: undefined });
+  await bringBack(page, 'thread');
+  expect(await awayIn(page)).toBeUndefined();
+  // Behind something over the diff, neither can be seen. The file is still the one on screen.
+  await page.evaluate(() => window.harness.cover(true));
+  expect(await awayIn(page)).toEqual({ line: true, thread: true, file: undefined });
+  await page.evaluate(() => window.harness.cover(false));
+  expect(await awayIn(page)).toBeUndefined();
+});
+
+test('beside lines, with a file’s last line gone and its thread’s popover hanging over the next file, each key goes by what it acts on: the line, the thread, or the file the tree names', async () => {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  await page.evaluate(() => {
+    window.harness.setHeight(300);
+    window.harness.openDeleted();
+    window.harness.threadsMode('beside');
+    window.harness.markedThreads([{ id: 't', file: 'b', line: 60 }]);
+  });
+  await frames(page);
+  await page.evaluate(() => window.harness.showThread('t'));
+  await expect(page.locator('.lo-threadpop [data-thread-id="t"]')).toBeVisible();
+  await frames(page);
+  expect(await awayIn(page)).toBeUndefined();
+  await page.evaluate(() => window.harness.headerAt('src/c.ts', -2));
+  await frames(page);
+  await expect(page.locator('.lo-threadpop [data-thread-id="t"]')).toBeInViewport();
+  expect(await awayIn(page)).toEqual({ line: true, thread: false, file: 'c' });
+  expect(await page.evaluate(() => window.harness.keysOn())).toEqual({
+    key: 'c',
+    tree: 'c',
+    away: 'c',
+  });
+  // Off the screen as well, each comes back for its own key.
+  await wheelBy(page, 400);
+  expect(await awayIn(page)).toEqual({ line: true, thread: true, file: 'c' });
+  await bringBack(page, 'thread');
+  expect((await awayIn(page))?.thread ?? false).toBe(false);
+  await wheelBy(page, 600);
+  await bringBack(page, 'line');
+  expect(await awayIn(page)).toBeUndefined();
+});
+
+test('asked while a jump’s line is on its way, the view says it’s in sight, and scrolls nothing before the frame that shows it', async () => {
+  const page = await open('split', { height: 300 });
+  const asked = await page.evaluate(() => {
+    const box = document.querySelector('.lo-diffview')!;
+    window.harness.cursor(200);
+    const before = box.scrollTop;
+    return { away: window.harness.away(), scrolled: box.scrollTop - before };
+  });
+  expect(asked).toEqual({ away: undefined, scrolled: 0 });
+  await frames(page);
+  expect(await page.evaluate(() => window.harness.cursorOnScreen())).toBe(true);
+});
+
+test('in a whole file, a key on the cursor’s line brings it back first when it can’t be seen', async () => {
+  const page = await openWhole(200);
+  await page.evaluate(() => window.harness.fileCursor(26));
+  await frames(page);
+  expect(await awayIn(page)).toBeUndefined();
+  await wheelBy(page, 400);
+  expect(await awayIn(page)).toEqual({ line: true, thread: false, file: undefined });
+  await bringBack(page, 'line');
+  expect(await lineTop(page, 26)).toBeGreaterThanOrEqual(0);
+  expect(await awayIn(page)).toBeUndefined();
+  await page.evaluate(() => window.harness.cover(true));
+  expect(await awayIn(page)).toEqual({ line: true, thread: false, file: undefined });
+});
+
+for (const mode of ['beside', 'between'] as const) {
+  test(`${mode} lines, in a block of code on a page that scrolls, a line and its thread are each in sight by themselves, and come back by themselves`, async () => {
+    app = await launch(await harness());
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => 'harness' in window);
+    await page.evaluate((threads) => window.harness.openExcerpt(threads), mode);
+    await frames(page);
+    expect(await awayIn(page)).toBeUndefined();
+    // The line goes off the top of the screen, and the thread, under it, a scroll later: the pointer
+    // is under them, so the wheel is the page's.
+    const under = await page.evaluate(() => {
+      const card = document.querySelector('.card')!.getBoundingClientRect();
+      return card.top - document.getElementById('root')!.getBoundingClientRect().top;
+    });
+    await wheelBy(page, Math.round(under + 40), 580);
+    expect(await awayIn(page)).toEqual({ line: true, thread: false, file: undefined });
+    await wheelBy(page, 200, 580);
+    expect(await awayIn(page)).toEqual({ line: true, thread: true, file: undefined });
+    await bringBack(page, 'thread');
+    expect((await awayIn(page))?.thread ?? false).toBe(false);
+    await wheelBy(page, 600, 580);
+    await bringBack(page, 'line');
+    expect((await awayIn(page))?.line ?? false).toBe(false);
+  });
+}
 
 test('inline, Shift with a click on the `+` of a line no range from the cursor’s line can end on comments on that line alone', async () => {
   const page = await openPicking('inline');

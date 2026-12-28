@@ -27,7 +27,7 @@ import {
   type TextKind,
   type VimKey,
 } from './scopes.ts';
-import { awayOf, fit, isOn, NO_TARGET, type Target, type TargetKind } from './targets.ts';
+import { awayOf, fit, hiddenOf, isOn, NO_TARGET, type Target, type TargetKind } from './targets.ts';
 
 export interface RegistryOptions {
   readonly system: System;
@@ -355,13 +355,13 @@ export class Registry {
    * or rejects to `onError`, never thrown to the caller. `asKey` runs it as its key would, as the
    * key itself, the app menu and the palette ask: one of Lo's motions goes from the cursor, wherever
    * that is, a file's header as a line, and a command on a line or a thread that's out of sight brings
-   * it back on screen in place of acting on it, with nothing to say.
+   * it back in place of acting on it, with nothing to say.
    */
   run(id: string, target: Target, count?: number, asKey = false): true | string {
-    const away = asKey ? awayOf(target) : undefined;
-    if (away && this.needsSight(id, target)) {
+    const bringBack = asKey ? this.hidden(id, target) : undefined;
+    if (bringBack) {
       try {
-        away.show();
+        bringBack();
       } catch (error) {
         this.onError(error, this.byId.get(id));
       }
@@ -603,12 +603,12 @@ export class Registry {
         };
       const state = source.keyState();
       const { mode, pending, count, plain } = state;
-      const on = (kind: TargetKind) => isOn(sighted(state), kind);
+      const on = (kind: TargetKind | 'card') => isOn(sighted(state), kind);
       const view = { mode, pending, count, plain };
       return { scope: name, within, text: false, view, on, editable };
     }
     // Asked only of a command that names what it acts on.
-    const on = (kind: TargetKind) => isOn(scopeTarget(place.scope), kind);
+    const on = (kind: TargetKind | 'card') => isOn(scopeTarget(place.scope), kind);
     return { scope: name, within, text: place.text !== undefined, on, editable };
   }
 
@@ -665,14 +665,15 @@ export class Registry {
     this.disarm();
   }
 
-  /** Whether `id` acts on `target`'s own line, header or thread, which the reader has to see first. */
-  private needsSight(id: string, target: Target): boolean {
+  /**
+   * What brings back what `id` acts on at `target`, its line, its header or its thread, while that's
+   * out of sight. A motion goes from the cursor wherever it is.
+   */
+  private hidden(id: string, target: Target): (() => void) | undefined {
     const command = this.byId.get(id);
-    if (!command?.handler || this.off.has(id) || command.onFile || command.vim === 'motion') {
-      return false;
-    }
+    if (!command?.handler || this.off.has(id) || command.vim === 'motion') return undefined;
     const fitted = taken(command, target);
-    return fitted !== undefined && fitted.kind !== 'none' && fitted.kind !== 'file';
+    return fitted && hiddenOf(target, command.acts ?? fitted.kind);
   }
 
   private prepare(
@@ -716,12 +717,12 @@ export class Registry {
 }
 
 /**
- * `target` as `command` takes it, or undefined if it can't. While `target` is out of sight, a command
- * on a file takes the file on screen.
+ * `target` as `command` takes it, or undefined if it can't. With the cursor's line scrolled away, a
+ * command on a file takes the file on screen.
  */
 function taken(command: Command, target: Target): Target | undefined {
   const kinds = command.targets ?? ['none'];
   const fitted = fit(kinds, target);
-  const away = awayOf(target);
-  return away && (command.onFile || fitted?.kind === 'file') ? fit(kinds, away.file) : fitted;
+  const file = awayOf(target)?.file;
+  return file && (command.acts ?? fitted?.kind) === 'file' ? fit(kinds, file) : fitted;
 }

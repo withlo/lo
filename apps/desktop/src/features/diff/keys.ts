@@ -2,7 +2,7 @@
 // registry gives it, so counts and visual mode work; the rest act on the cursor's line, or the
 // lines `v` selected, or the header the cursor is on, or the thread under the line, and `e` on the
 // file, or in the whole-file view on the file while it shows a note. With the cursor scrolled out of
-// sight, those on a file (`onFile`) act on the one on screen, and the rest bring the cursor back
+// sight, those on a file (`acts`) take the one on screen, and the rest bring back what they act on
 // first. Vim's own moves and search are listed too, for key help: they're never taken.
 
 import { defineCommands, type When } from '@lo/ui/commands';
@@ -143,7 +143,7 @@ export default defineCommands('diff', {
     control: 'the viewed ball in a file’s header',
     keys: ['e'],
     targets: ['line', 'header'],
-    onFile: true,
+    acts: 'file',
     overVim: true,
     count: 'files',
     when: normal,
@@ -219,14 +219,14 @@ export default defineCommands('diff', {
     group: 'View',
     keys: ['z R'],
     targets: ['line', 'header'],
-    onFile: true,
+    acts: 'file',
     when: normal,
     menu: { on: 'header', order: 12 },
   },
   /**
    * Collapses the file into its header, or expands it again; on a file too large to draw unasked,
    * or whose lines couldn't be read, shows its lines. The header's menu names what it does there.
-   * On a thread, `z a` is the thread's (`diff.toggleThread`).
+   * On a thread's card, `z a` is the thread's (`diff.toggleThread`).
    */
   toggleFile: {
     label: 'Collapse file',
@@ -234,7 +234,7 @@ export default defineCommands('diff', {
     control: 'the row under a file’s header',
     keys: ['z a'],
     targets: ['line', 'header'],
-    onFile: true,
+    acts: 'file',
     when: normal,
     // Named by what it would do: the handler says "Expand" on a file collapsed.
     menu: { on: 'header', order: 10, label: 'Collapse' },
@@ -242,7 +242,7 @@ export default defineCommands('diff', {
   /**
    * Collapses the review thread the key is on, the one `]t` landed on or the only one on the
    * cursor's line, or expands it again. Its bubble's click does it to the bubble's thread. Beside
-   * lines it does nothing, saying nothing: a thread opens in its popover there.
+   * lines a thread has no card to collapse, as it opens in its popover: `z a` is the file's there.
    */
   toggleThread: {
     label: 'Collapse thread',
@@ -250,7 +250,7 @@ export default defineCommands('diff', {
     control: 'the bubble beside a thread’s last line, between lines',
     keys: ['z a'],
     targets: ['thread'],
-    when: { scope: 'diff', mode: 'normal', on: 'thread' },
+    when: { scope: 'diff', mode: 'normal', on: 'card' },
     // Named by what it would do: the handler says "Expand" on a thread collapsed.
     menu: { on: 'thread', order: 30, label: 'Collapse' },
   },
@@ -264,7 +264,7 @@ export default defineCommands('diff', {
     group: 'Code',
     keys: ['g f'],
     targets: ['line', 'header'],
-    onFile: true,
+    acts: 'file',
     jump: true,
     when: normal,
     menu: { on: 'line', order: 30 },
@@ -276,7 +276,7 @@ export default defineCommands('diff', {
     control: 'the button in the whole file’s note on a large file',
     keys: ['z a'],
     targets: ['header', 'line'],
-    onFile: true,
+    acts: 'file',
     when: { scope: 'file', mode: 'normal' },
   },
   /**
@@ -311,7 +311,7 @@ export default defineCommands('diff', {
     group: 'Code',
     keys: ['y p'],
     targets: ['line', 'header'],
-    onFile: true,
+    acts: 'file',
     overVim: true,
     when: codeNormal,
     menu: { on: 'header', order: 20 },

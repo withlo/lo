@@ -115,6 +115,7 @@ import {
   canClearFilter,
   clearFilter,
   inPanel,
+  lastStop,
   stoppedOn,
   moveRow,
   onThread,
@@ -122,6 +123,7 @@ import {
   showTarget,
   stepFilter,
   stopsAt,
+  strayed,
   threadsSpent,
 } from './panel.ts';
 import { Said, tell } from './Said.tsx';
@@ -529,6 +531,8 @@ export default {
       commentLines: linesTaken,
       stopsAt,
       landed: stoppedOn,
+      strayed,
+      lastStop,
       spent: threadsSpent,
     });
     setBlockThreads({
