@@ -10,6 +10,7 @@ import type {
   ThreadsSent,
   ThreadsView,
 } from '../contract.ts';
+import { type Act, acting } from './asked.ts';
 import { excerptOf } from './excerpts.ts';
 import { type Going, SENT_KEPT, sentId } from './outbox.ts';
 import {
@@ -17,6 +18,7 @@ import {
   drawThreadsWith,
   hearThreads,
   held,
+  layActs,
   layComment,
   liftComment,
   liftComments,
@@ -461,6 +463,73 @@ describe('threads with a comment the reader sent', () => {
     stop();
     takeReview(pending(id, 5));
     expect(heard).toEqual([undefined, 1, 1]);
+  });
+});
+
+/** Whether each thread the window shows of view `id` is resolved, by its ID. */
+function resolvedIn(id: string): (readonly [string, boolean])[] | undefined {
+  return held.get(id).threads?.threads.map((each) => [each.id, each.resolved] as const);
+}
+
+describe('threads with a change the reader asked', () => {
+  const RESOLVE: Act = {
+    thread: 'T1',
+    comment: null,
+    change: 'resolve',
+    stands: 'sending',
+    since: 0,
+  };
+
+  it('show it from the press, drawn at once, and are main’s own once those do', () => {
+    const drawn: string[] = [];
+    drawThreadsWith((id) => drawn.push(id));
+    const id = fresh();
+    const read = view(id, [thread('T1', ''), thread('T2', '')]);
+    takeThreads(read);
+    layActs(id, new Map([['T1', RESOLVE]]));
+    expect(resolvedIn(id)).toEqual([
+      ['T1', true],
+      ['T2', false],
+    ]);
+    expect(drawn).toEqual([id]);
+    const done = view(id, [{ ...thread('T1', ''), resolved: true }, thread('T2', '')]);
+    takeThreads(done);
+    expect(held.get(id).threads).toBe(done);
+    // Lifted, as it's done with, it draws nothing again.
+    layActs(id, new Map());
+    expect(held.get(id).threads).toBe(done);
+    expect(drawn).toEqual([id]);
+  });
+
+  it('show one GitHub took until they’re read again, whatever they say then', () => {
+    const id = fresh();
+    takeThreads(view(id, [thread('T1', '')]));
+    layActs(id, new Map([['T1', { ...RESOLVE, done: true }]]));
+    expect(resolvedIn(id)).toEqual([['T1', true]]);
+    takeThreads(view(id, [thread('T1', '')]));
+    expect(resolvedIn(id)).toEqual([['T1', false]]);
+    expect(acting.get(id).size).toBe(0);
+  });
+
+  it('are main’s own again once a sending of them says each is as it was', () => {
+    const id = fresh();
+    const [first, second] = [thread('T1', 'First'), thread('T2', 'Second')];
+    hearThreads(sending(id, 1, null, [first, second]));
+    layActs(id, new Map([['T1', { ...RESOLVE, done: true }]]));
+    hearThreads(sending(id, 2, 1, ['T1', 'T2']));
+    expect(held.get(id).threads?.threads).toEqual([first, second]);
+    expect(acting.get(id).size).toBe(0);
+  });
+
+  it('are changed by the time what follows how changes stand hears of it', () => {
+    const id = fresh();
+    takeThreads(view(id, [thread('T1', '')]));
+    const heard: unknown[] = [];
+    const stop = acting.subscribe(() => heard.push(resolvedIn(id)));
+    layActs(id, new Map([['T1', RESOLVE]]));
+    layActs(id, new Map([['T1', { ...RESOLVE, stands: 'notDone' }]]));
+    stop();
+    expect(heard).toEqual([[['T1', true]], [['T1', false]]]);
   });
 });
 

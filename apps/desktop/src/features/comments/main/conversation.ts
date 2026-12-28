@@ -120,8 +120,9 @@ export function pullCommentNow(comment: TimelineComment, login: string): Comment
 
 /**
  * The comment `id` on the pull request itself, as `timeline`, read just now as `login`, has it:
- * nothing when it's gone. One that may be among the older items the read left out can't be told
- * from one that's gone, so that fails, as a read that settles nothing.
+ * nothing when it's gone. One that may be among the older items the read left out, or be one GitHub
+ * answered with nothing in it, can't be told from one that's gone, so that fails, as a read that
+ * settles nothing.
  */
 export function pullCommentIn(
   timeline: PullRequestTimeline,
@@ -131,12 +132,18 @@ export function pullCommentIn(
   const found = pullComment(timeline, id);
   if (found) return pullCommentNow(found, login);
   if (timeline.leftOut > 0) {
-    throw new GithubError({
-      kind: 'inconsistent',
-      message: 'The comment isn’t among the timeline’s newest events.',
-    });
+    throw unsettled('The comment isn’t among the timeline’s newest events.');
+  }
+  const { items } = timeline;
+  if (items.some(({ item }) => item.kind === 'other' && item.typename === undefined)) {
+    throw unsettled('GitHub left out an event of the timeline, which may be the comment.');
   }
   return undefined;
+}
+
+/** A read of the timeline that doesn't say whether a comment is there, and why. */
+function unsettled(message: string): GithubError {
+  return new GithubError({ kind: 'inconsistent', message });
 }
 
 /**

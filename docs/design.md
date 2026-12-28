@@ -1213,13 +1213,16 @@ trust.
   the cursor's line, or under the file's header; where there's more than one, Lo says to pick one
   with `]t`. `r` opens a reply box in the thread's card in its popover beside lines, or right after
   the card between lines, whose buttons add the reply to your pending review or post it at once. `x`
-  resolves the thread, or unresolves it, here and in the threads panel, where GitHub lets you. `i`
-  opens a box with your newest comment's text, and saving it replaces the comment on GitHub. `dd`
-  asks first, showing the comment's first line, whether it leaves your pending review and whether
-  its thread goes with it: `⌘⏎` deletes it and `Esc` leaves it. Lo changes only your own comments,
-  even where GitHub would let you change someone else's: theirs are for GitHub's page. Between
-  lines, a reply box and a comment box on the same line can both be open; beside lines the popover
-  holds one box at a time, and the one open closes as another opens, keeping its draft.
+  resolves the thread, or unresolves it, here and in the threads panel, where GitHub lets you. In
+  the panel a thread you put the keyboard on, by a key or a click, stays listed once it's resolved,
+  so the next `x` is on it too. It goes as you leave it: for another thread, with `j` or `k` that
+  has nowhere to go, or as focus leaves the list. `i` opens a box with your newest comment's text,
+  and saving it replaces the comment on GitHub. `dd` asks first, showing the comment's first line,
+  whether it leaves your pending review and whether its thread goes with it: `⌘⏎` deletes it and
+  `Esc` leaves it. Lo changes only your own comments, even where GitHub would let you change someone
+  else's: theirs are for GitHub's page. Between lines, a reply box and a comment box on the same
+  line can both be open; beside lines the popover holds one box at a time, and the one open closes
+  as another opens, keeping its draft.
 - **Edits and deletes.** An edit keeps the text it started from with its draft, through a restart.
   GitHub's edit doesn't check what it replaces, so before saving Lo reads the comment again, and
   saves only if GitHub's text is still the one the edit started from. If it was edited elsewhere
@@ -1245,16 +1248,16 @@ trust.
   comments to find out whether it posted, after a restart too, and until it knows, the comment can't
   be sent again. Lo never sends it again by itself. The same goes for a lost answer to an edit, a
   resolve or a delete: Lo reads the comment or the thread again after a while to see whether it
-  went, says it's checking meanwhile, and if it can't tell, says so and offers to try again. A
-  comment on lines is sent only where they're the lines it was written on. When you load a newer
-  push, or the base branch changes under the same commits, Lo looks at the file on each side the
-  comment is on, and where that differs or Lo can't tell, it sends nothing, keeps the text and says
-  why. Its "Show latest" starts the diff from the new base, where a draft on the old side is on its
-  lines, and one whose lines are gone says so and offers the file. The window says which diff each
-  of those lines was chosen in, so a draft first saved after the diff came to start elsewhere is on
-  its lines too. A comment that GitHub puts on a later revision than the one it was written on, as
-  it does with one on a whole file that joins your pending review, is labeled with that revision:
-  "On r5".
+  went, and if it can't tell, says so and offers to check again. Meanwhile an edit or a resolve says
+  "Checking…", and a comment you deleted stays gone, with nothing said. A comment on lines is sent
+  only where they're the lines it was written on. When you load a newer push, or the base branch
+  changes under the same commits, Lo looks at the file on each side the comment is on, and where
+  that differs or Lo can't tell, it sends nothing, keeps the text and says why. Its "Show latest"
+  starts the diff from the new base, where a draft on the old side is on its lines, and one whose
+  lines are gone says so and offers the file. The window says which diff each of those lines was
+  chosen in, so a draft first saved after the diff came to start elsewhere is on its lines too. A
+  comment that GitHub puts on a later revision than the one it was written on, as it does with one
+  on a whole file that joins your pending review, is labeled with that revision: "On r5".
 - **Suggestions.** `s` opens the comment box with the selected lines in a `suggestion` block, ready
   to edit. It works on the new side only, because GitHub can only apply suggestions there. Applying
   them happens on GitHub. A thread shows a suggested change as the diff shows a change: the lines it

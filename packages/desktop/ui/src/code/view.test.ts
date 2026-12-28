@@ -1978,6 +1978,18 @@ describe('threads', () => {
     expect(() => shown.claimThread('none')()).not.toThrow();
   });
 
+  test('a thread claimed where it was, as a deleted one GitHub kept, comes back at once, and no other', () => {
+    const shown = open();
+    const { render } = plain();
+    const one = thread('one', at('a', 'new', 22));
+    shown.setThreads([one], render);
+    onScreen(['line 4', 'line 6', 'added two'], ['one']);
+    const back = thread('back', at('a', 'new', 4));
+    shown.claimThread('back', back.at);
+    shown.setThreads([one, back, thread('late', at('a', 'new', 6))], render);
+    expect(new Set(drawnThreads())).toEqual(new Set(['back', 'one']));
+  });
+
   test("a file's threads go under its header, in the newer column, whether or not its lines show", () => {
     const shown = open();
     const { render, asked } = plain();
