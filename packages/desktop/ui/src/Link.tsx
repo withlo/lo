@@ -4,7 +4,8 @@ import type { CopySaid } from './CopyButton.tsx';
 import { UNFOCUSABLE } from './focus.ts';
 import { useLinkTip } from './Tips.tsx';
 
-function modified(event: KeyboardEvent): boolean {
+/** Whether a modifier is held too, so the key isn't only itself. */
+export function modified(event: KeyboardEvent): boolean {
   return event.altKey || event.ctrlKey || event.metaKey || event.shiftKey;
 }
 

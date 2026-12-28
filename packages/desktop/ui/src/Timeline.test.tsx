@@ -476,7 +476,7 @@ describe('Timeline', () => {
       </Timeline>,
     );
     const said = [...host.querySelectorAll('ol > li')].map((each) => each.textContent);
-    expect(said.map((each) => /renovate Bot (\S+)/.exec(each)?.[1])).toEqual([
+    expect(said.map((each) => /renovate Bot ([a-z-]+?)(?: |now)/.exec(each)?.[1])).toEqual([
       'opened',
       'commented',
       'approved',
@@ -531,10 +531,10 @@ describe('Timeline', () => {
           held = element;
         }}
       >
-        <TimelineEvent glyph="queue" focused id="queue-1" data-key="queue-1">
+        <TimelineEvent glyph="queue" when="now" at={AT} focused id="queue-1" data-key="queue-1">
           queued
         </TimelineEvent>
-        <TimelineEvent glyph="queue" id="queue-2">
+        <TimelineEvent glyph="queue" when="now" at={AT} id="queue-2">
           other
         </TimelineEvent>
       </Timeline>,
@@ -559,10 +559,10 @@ describe('Timeline', () => {
   it('is a listbox of its rows, naming the one the keyboard is on by its item', () => {
     const host = render(
       <Timeline links={LINKS} tabIndex={0} focused="PRR_2">
-        <TimelineEvent glyph="queue" item="PRR_1">
+        <TimelineEvent glyph="queue" when="now" at={AT} item="PRR_1">
           queued
         </TimelineEvent>
-        <TimelineEvent glyph="queue" item="PRR_2">
+        <TimelineEvent glyph="queue" when="now" at={AT} item="PRR_2">
           removed
         </TimelineEvent>
         <TimelineOlder count={3} item="older" />
@@ -588,7 +588,7 @@ describe('Timeline', () => {
     // With no row named, it names none.
     const unfocused = render(
       <Timeline links={LINKS}>
-        <TimelineEvent glyph="queue" item="PRR_1">
+        <TimelineEvent glyph="queue" when="now" at={AT} item="PRR_1">
           queued
         </TimelineEvent>
       </Timeline>,

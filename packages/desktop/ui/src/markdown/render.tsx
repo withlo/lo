@@ -39,7 +39,7 @@ import type {
   Inline,
   InlineCode,
   Kbd,
-  Link,
+  Link as LinkNode,
   List,
   Mention,
   Note,
@@ -63,7 +63,7 @@ import type { CopySaid } from '../CopyButton.tsx';
 import { withoutBidi } from '../controls.ts';
 import { Icon } from '../Icon.tsx';
 import type { IconName } from '../icons.ts';
-import { Link } from '../Link.tsx';
+import { Link, modified } from '../Link.tsx';
 import { TipsProvider } from '../Tips.tsx';
 import type { NodeKeys } from './keys.ts';
 import { goingTo, linkTip } from './links.ts';
@@ -252,7 +252,7 @@ type PlainInline<X extends Extension> =
   | Emphasis<X>
   | Strike<X>
   | InlineCode
-  | Link<X>
+  | LinkNode<X>
   | Image
   | VideoNode
   | Break

@@ -14,6 +14,7 @@ const HIDDEN: Row = {
   id: 'IC_1',
   author: { login: 'mona', type: 'User' },
   at: '2026-11-06T12:00:00Z',
+  edited: undefined,
   body: 'Spam',
   url: 'https://github.com/rozed-dev/e2e/pull/23#issuecomment-1',
   byAuthor: false,

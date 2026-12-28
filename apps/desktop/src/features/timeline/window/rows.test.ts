@@ -84,6 +84,13 @@ function said(item: Item): string {
   return sentence(row.parts);
 }
 
+/** The links in the rows `item` makes. */
+function linksOf(item: Item) {
+  return rowsAfter([item]).flatMap((row) =>
+    row.kind === 'event' ? row.parts.filter((part) => part.kind === 'link') : [],
+  );
+}
+
 /** A mention of the pull request from issue #7 in `repository`. */
 function mention(repository: string): Item {
   return {
@@ -109,7 +116,7 @@ function force(
   before: string,
   after: string,
   { branch = 'head', login }: { branch?: 'head' | 'base'; login?: string } = {},
-): Item {
+): Extract<Item, { kind: 'forcePushed' }> {
   return {
     kind: 'forcePushed',
     event: event(login),
@@ -670,10 +677,6 @@ describe('the words of an event', () => {
   });
 
   it('links a mention to where it was made, and a merge to its commit', () => {
-    const linksOf = (item: Item) =>
-      rowsAfter([item]).flatMap((row) =>
-        row.kind === 'event' ? row.parts.filter((part) => part.kind === 'link') : [],
-      );
     expect(linksOf(mention('rozed-dev/other'))).toEqual([
       {
         kind: 'link',
