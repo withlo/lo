@@ -177,7 +177,9 @@ export class KeptFiles {
 
   /** Keeps nothing that account `login` fetched. */
   forgetAccount(login: string): void {
-    this.#quietly('those of an account could not be deleted', () => this.#remove(accountFolder(login)));
+    this.#quietly('those of an account could not be deleted', () =>
+      this.#remove(accountFolder(login)),
+    );
   }
 
   /** Keeps nothing. Rejects when some of it couldn't be deleted. */

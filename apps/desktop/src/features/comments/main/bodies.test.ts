@@ -41,10 +41,11 @@ function sourcesOf(tab: PullTabInfo | undefined, read: () => Promise<RenderedBod
   return { sources, poller, renderedBodies, signatures, renderings };
 }
 
+const pathOf = ({ folder, name }: Place) => `${folder}/${name}`;
+
 /** Files kept from run to run, in memory. */
 function files(): ConstructorParameters<typeof Renderings>[0] {
   const kept = new Map<string, Uint8Array>();
-  const pathOf = ({ folder, name }: Place) => `${folder}/${name}`;
   return {
     read(place) {
       const bytes = kept.get(pathOf(place));

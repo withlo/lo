@@ -64,10 +64,10 @@ describe('goingTo', () => {
   });
 });
 
-describe('linkTip', () => {
-  /** What the tooltip of a link to `url` that shows `words` says. */
-  const tip = (url: string, words?: string) => linkTip(goingTo(url)!, words);
+/** What the tooltip of a link to `url` that shows `words` says. */
+const tip = (url: string, words?: string) => linkTip(goingTo(url)!, words);
 
+describe('linkTip', () => {
   it('says the address a link opens, or copies', () => {
     expect(tip('https://example.com/a', 'the docs')).toBe('https://example.com/a');
     expect(tip('https://example.com/a')).toBe('https://example.com/a');
