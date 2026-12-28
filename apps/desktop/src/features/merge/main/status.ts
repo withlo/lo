@@ -40,6 +40,7 @@ import {
   aloneOrBottom,
   autoActionOf,
   overrideActionOf,
+  shipActionOf,
 } from './auto.ts';
 import type { Place } from './placing.ts';
 import { placementOf } from './together.ts';
@@ -222,6 +223,7 @@ export const NO_OFFERS: Offers = {
   merge: { kind: 'status' },
   autoMerge: { kind: 'status' },
   override: { kind: 'status' },
+  ship: { kind: 'status' },
 };
 
 /** Where it sits, as {@link placementOf} says it, or why the rules it would merge under aren't known. */
@@ -280,6 +282,7 @@ export function stateOf({
           : { kind: 'notPossible', reason: action.reason.kind },
     auto: (turnOn.kind === 'on' && elsewhere(false)) || turnOn,
     override: (bypass.kind === 'override' && elsewhere(true)) || bypass,
+    ship: shipActionOf(snapshot, pull.number, place),
     afterPush: afterPushOf(snapshot),
     picked: pickedMethod(snapshot) ?? null,
     methods: { ...snapshot.methods },
@@ -337,18 +340,4 @@ export function pagesOf(state: MergeState): Set<string> {
     }
   }
   return pages;
-}
-
-/**
- * `found`, what's in the way of `snapshot`'s merge as `@lo/review` gave it, as the contract takes
- * it: for approve and ship's steps, which name what they wait for or stop at.
- */
-export function blockersOf(
-  found: readonly ReviewBlocker[],
-  snapshot: MergeSnapshot,
-  facts: MergeFacts,
-  pull: StatusInput['pull'],
-): Blocker[] {
-  const url = pullPage(facts, pull.owner, pull.repo, pull.number);
-  return found.map((each) => blockerOf(each, snapshot, url));
 }

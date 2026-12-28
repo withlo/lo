@@ -12,10 +12,9 @@ import { defineFeature } from '../../../main/features.ts';
 import { provides } from '../../../main/services.ts';
 import { github } from '../../accounts/service.ts';
 import { drafts, reviews } from '../../comments/service.ts';
-import { comparisons } from '../../revisions/service.ts';
 import { openAgain, tabs } from '../../tab/service.ts';
 import { contract } from '../contract.ts';
-import { submissions } from '../service.ts';
+import { submissions, type Submissions } from '../service.ts';
 import { PressedStore } from './pressed.ts';
 import { type ReviewNode, Submitter } from './submitter.ts';
 
@@ -23,6 +22,13 @@ const log = (line: string) => console.error(`review: ${line}`);
 
 let submitter: Submitter | undefined;
 const stops: (() => void)[] = [];
+/** Who hears that what an approval would take with it, or whether one was given, changed. */
+const changeHeard = new Set<Parameters<Submissions['onChange']>[0]>();
+
+/** Says so to each of {@link changeHeard}. */
+function changed(pull: PullRef, login: string): void {
+  for (const heard of changeHeard) heard(pull, login);
+}
 
 /** What `start` made, for a handler: the window asks nothing before main has started. */
 function started(): Submitter {
@@ -31,14 +37,20 @@ function started(): Submitter {
 }
 
 export default defineFeature(contract, {
-  uses: [github, tabs, comparisons, reviews, drafts],
+  uses: [github, tabs, reviews, drafts],
   provide: () => [
     provides(submissions, {
       summary: (id) => submitter?.summaryOf(id) ?? 'none',
-      approve: (id, head, said, lost) =>
-        submitter
-          ? submitter.approve(id, head, said, lost)
-          : Promise.resolve({ kind: 'refused', why: 'Lo is quitting.' }),
+      onChange(heard) {
+        changeHeard.add(heard);
+        return () => changeHeard.delete(heard);
+      },
+      given: (login, pull, read) => submitter?.given(login, pull, read) ?? false,
+      took: (login, pull, head, at) => submitter?.took(login, pull, head, at),
+      unsure: (login, pull) => submitter?.unsure(login, pull) ?? false,
+      approve: (...asking) => started().approve(...asking),
+      settled: (login, pull) => started().settled(login, pull),
+      look: (login, pull) => submitter?.look(login, pull) ?? false,
     }),
   ],
   handlers: {
@@ -66,10 +78,6 @@ export default defineFeature(contract, {
     const made = new Submitter({
       view: (id) => service.pull(id),
       written: (id, login) => service.written(id, login),
-      onScreen(id) {
-        const on = use(comparisons).onScreen(id);
-        return on.kind === 'revisions' ? on.comparing.new.head : service.pull(id)?.shown;
-      },
       poller: (login) => use(github).poller(login),
       reviews: use(reviews),
       drafts: use(drafts),
@@ -105,6 +113,8 @@ export default defineFeature(contract, {
         };
       },
       publish: (submission) => publish('submitted', submission),
+      summaryChanged: changed,
+      approvalChanged: changed,
       listening(window) {
         if (window === undefined) return BrowserWindow.getAllWindows().length > 0;
         const open = BrowserWindow.fromId(window);

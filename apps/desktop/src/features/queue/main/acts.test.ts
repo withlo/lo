@@ -2,7 +2,8 @@
 // 40 s, and checked again as they're confirmed, each in the turns of the pull requests it changes,
 // sent once; a stack's layer goes out from its bottom and doesn't move alone; `J` is an admin's; and
 // `a` turns auto-merge off at once for one waiting to join. An answer that may be lost holds the
-// turns until a read after it, and nothing is sent again.
+// turns until a read after it, and nothing is sent again. Quitting waits for what was pressed, and what
+// didn't go with no window to hear it is kept, to be said once.
 
 import {
   GithubError,
@@ -19,12 +20,33 @@ import {
 } from '@lo/github';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { openDatabase } from '../../../main/database.ts';
+import { migrate } from '../../../main/migrations.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { MergeTurn, MergeWrites } from '../../merge/service.ts';
 import type { Converting } from '../../stacks/service.ts';
 import type { QueueTab } from '../../tab/contract.ts';
 import type { ActPlan } from '../contract.ts';
 import { ACT_WITHIN, QueueActs, type ActPoller, type ActWatch } from './acts.ts';
+import { PressedStore } from './pressed.ts';
+
+// The feature's migrations, named by their paths in the app, as main finds them.
+const migrations = Object.fromEntries(
+  Object.entries(
+    import.meta.glob<string>('../migrations/*.sql', {
+      eager: true,
+      query: '?raw',
+      import: 'default',
+    }),
+  ).map(([path, sql]) => [path.replace(/^\.\.\//, '/src/features/queue/'), sql]),
+);
+
+/** The changes pressed, in a database of their own. */
+function pressedStore(): PressedStore {
+  const database = openDatabase(':memory:');
+  migrate(database, migrations);
+  return new PressedStore(database);
+}
 
 beforeEach(() => {
   vi.useFakeTimers({ now: 1_000_000 });
@@ -286,7 +308,7 @@ class FakeWrites implements MergeWrites {
   }
 }
 
-function setup() {
+function setup(pressed = pressedStore()) {
   const watch = new FakeWatch();
   const poller = new FakePoller();
   const writes = new FakeWrites();
@@ -305,6 +327,8 @@ function setup() {
     readBranch: undefined as Error | undefined,
     /** The reads apart from the tab, in order. */
     reads: [] as { branch: string; kind: string }[],
+    /** Whether a window is open. */
+    listening: true,
   };
   let keys = 0;
   const acts = new QueueActs({
@@ -325,10 +349,12 @@ function setup() {
       state.reads.push({ branch, kind });
       return state.readBranch ? Promise.reject(state.readBranch) : Promise.resolve();
     },
+    pressed,
+    listening: () => state.listening,
     log: () => undefined,
     newKey: () => `00000000-0000-0000-0000-${String(++keys).padStart(12, '0')}`,
   });
-  return { acts, watch, poller, writes, state };
+  return { acts, watch, poller, writes, state, pressed };
 }
 
 /** The plan `kind` gives for `number`, which the test expects there to be. */
@@ -340,6 +366,12 @@ async function planned(
   const answer = await acts.plan(TAB.id, number, kind);
   if (answer.kind !== 'plan') throw new Error(`expected a plan, got ${JSON.stringify(answer)}`);
   return answer.plan;
+}
+
+/** An answer that comes once the test gives it. */
+function held<T>(): { readonly answer: Later<T>; readonly give: (value: T) => void } {
+  const { promise, resolve } = Promise.withResolvers<T>();
+  return { answer: new Later(() => promise), give: resolve };
 }
 
 /** A lost answer, as GitHub's client says it: GitHub may have done it. */
@@ -1000,6 +1032,91 @@ describe('a tab switched to another account', () => {
     expect(await acts.confirm(next.key)).toEqual(changed);
     expect(poller.sent).toHaveLength(1);
     expect(writes.taken.size).toBe(0);
+  });
+});
+
+describe('a change pressed right before Lo quits', () => {
+  const REMOVAL = { owner: 'rozed-dev', repo: 'e2e', number: 260, kind: 'remove' } as const;
+
+  it('is waited for, and one that went is no news', async () => {
+    const { acts, poller, state, pressed } = setup();
+    const { answer, give } = held<Dequeued | MergeRefusal>();
+    poller.dequeued = answer;
+    const { key } = await planned(acts, 260);
+    const confirmed = acts.confirm(key);
+    state.listening = false;
+    let over = false;
+    void acts.finish(4_500).then(() => (over = true));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(poller.sent).toHaveLength(1);
+    expect(over).toBe(false);
+    give({ entry: undefined });
+    expect(await confirmed).toMatchObject({ kind: 'removed' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(over).toBe(true);
+    expect(pressed.list()).toEqual([]);
+    // With nothing under way, quitting waits for nothing.
+    await acts.finish(4_500);
+  });
+
+  it('isn’t waited for past the wait, and the next Lo says once that it can’t tell', async () => {
+    const { acts, poller, state, pressed } = setup();
+    poller.dequeued = held<Dequeued | MergeRefusal>().answer;
+    const { key } = await planned(acts, 260);
+    void acts.confirm(key);
+    state.listening = false;
+    let over = false;
+    void acts.finish(4_500).then(() => (over = true));
+    await vi.advanceTimersByTimeAsync(4_500);
+    expect(over).toBe(true);
+    // Still under way, there's nothing to say of it yet.
+    expect(acts.unsaid()).toEqual([]);
+    acts.stop();
+    const next = setup(pressed).acts;
+    expect(next.unsaid()).toEqual([
+      { ...REMOVAL, unknown: true, why: 'GitHub hadn’t responded when Lo quit.' },
+    ]);
+    expect(next.unsaid()).toEqual([]);
+  });
+
+  it('never goes once Lo stopped checking it, and the next Lo says so', async () => {
+    const { acts, watch, poller, state, pressed } = setup();
+    const { key } = await planned(acts, 260);
+    watch.onFresh = () => {
+      state.listening = false;
+      acts.stop();
+    };
+    await acts.confirm(key);
+    expect(poller.sent).toEqual([]);
+    expect(setup(pressed).acts.unsaid()).toEqual([
+      { ...REMOVAL, unknown: false, why: 'It wasn’t sent before Lo quit.' },
+    ]);
+  });
+
+  it('refused with no window open is said by the next that opens; with one, by its answer', async () => {
+    const { acts, poller, state } = setup();
+    poller.dequeued = { refusal: 'stackBusy' };
+    await acts.confirm((await planned(acts, 260)).key);
+    expect(acts.unsaid()).toEqual([]);
+    state.listening = false;
+    await acts.confirm((await planned(acts, 260)).key);
+    expect(acts.unsaid()).toMatchObject([
+      { ...REMOVAL, unknown: false, why: 'GitHub is still changing this stack.' },
+    ]);
+  });
+
+  it('is kept for auto-merge turned off too, until its account is removed', async () => {
+    const { acts, poller, state, pressed } = setup();
+    poller.turnedOff = LOST;
+    state.listening = false;
+    await acts.autoMergeOff(TAB.id, TAB.login, 258);
+    expect(pressed.list()).toMatchObject([
+      {
+        unsaid: { number: 258, kind: 'autoMergeOff', unknown: true, why: 'GitHub didn’t respond.' },
+      },
+    ]);
+    pressed.forget('Rozed-Bot');
+    expect(pressed.list()).toEqual([]);
   });
 });
 

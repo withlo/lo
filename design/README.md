@@ -329,8 +329,10 @@ where the action's target is.
   (`data-shy-scope`, with `data-focused` as for a chip) or has focus in, and while its menu is open,
   coming and going in a Tint. `Tab` still stops at it, and shows it. A scope inside another shows
   its own only while it's shown itself: the card under the pointer shows its head's `⋯`, and not
-  every comment's. A link in a line of text has a menu and no `⋯`, which would take room in the
-  line: a press follows it, and its menu, the same everywhere (`LinkMenu`), has its page's address.
+  every comment's. A tab in the strip and the PR header have none: what their menu does is in the
+  File menu too, or done by dragging the tab. A link in a line of text has a menu and no `⋯`, which
+  would take room in the line: a press follows it, and its menu, the same everywhere (`LinkMenu`),
+  has its page's address.
 - **A menu a key opens highlights its first action that can be done,** past the dimmed ones, so `⏎`
   runs it at once: `⏎` or Space on its `⋯` (`pressedByKey`), `Menu` or `⇧F10`. Of several to choose
   from, as accounts are, it's the first that can be chosen and isn't in use, else the one in use,
@@ -828,11 +830,14 @@ Every action has a key; see `keyboard.md` for the rules and focus, and section 1
 
 - One window, a tab per PR (a whole stack in one tab). Rows top to bottom: tab strip
   (`lo-tabbar-h`), PR header, banners, body, status bar (`lo-statusbar-h`).
-- A narrowing tab cuts its title short first, then drops its stack's count, then shortens its
-  repository's name, never past its first letter or half the tab. Its number stays whole, and so
-  does its mark, the state's ball or the spinner: where the number then wouldn't fit beside the
-  mark, the title's words go and the mark takes their room at the tab's end, under the close button
-  where that shows.
+- A PR's tab is its mark, the state's ball or the spinner, then its repository, number, stack's
+  count and title. As it narrows, the title is cut short first, then the repository's name, each to
+  a few letters; then the count goes, the number, and last the repository. So the narrowest tab
+  still says what the PR is about, and its tooltip the rest. Without a title yet, it keeps its
+  number.
+- The tabs' order is the reader's: only a drag or a move changes it. Those that don't fit fold into
+  "N more", whose rows have the tab's mark and words. The strip shows the tab on screen always: one
+  from further along is drawn in its last place, and keeps its own in the order.
 - Each thing the tab says has one place. A pull request it can't show is a `Problem` in place of the
   view, and nothing around it waits or acts: the header names the repo and number as text, with no
   places held, no merge status, review or revisions, and the view's controls, the panel toggles and
