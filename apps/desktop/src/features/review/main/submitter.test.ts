@@ -111,6 +111,8 @@ interface Setup {
   latest?: string;
   /** Whether a view may write the summary, as main's drafts say. */
   writes?: (view: string) => boolean;
+  /** Whether a window is open: one is, unless it says. */
+  listening?: () => boolean;
 }
 
 /** The comments a pending review with `count` holds. */
@@ -127,8 +129,8 @@ class Pressed extends Submitter {
     this.#all = all;
   }
 
-  override submit(...[id, on, event, body, shown]: PressedReview) {
-    return super.submit(id, on, event, body, shown ?? this.#all);
+  override submit(...[id, on, event, body, shown, known]: PressedReview) {
+    return super.submit(id, on, event, body, shown ?? this.#all, known ?? true);
   }
 
   override approve(id: string, head: string, said?: number, heard?: () => void) {
@@ -137,7 +139,7 @@ class Pressed extends Submitter {
 }
 
 type Press = Parameters<Submitter['submit']>;
-type PressedReview = [Press[0], Press[1], Press[2], Press[3], ShownComments?];
+type PressedReview = [Press[0], Press[1], Press[2], Press[3], ShownComments?, boolean?];
 
 function setup({
   author = 'mira-chen',
@@ -153,6 +155,7 @@ function setup({
   pressed = pressedStore(),
   latest = HEAD,
   writes = () => true,
+  listening = () => true,
 }: Setup = {}) {
   const sent: ReviewWrite[] = [];
   const published: Submission[] = [];
@@ -229,6 +232,7 @@ function setup({
       return next instanceof Error ? Promise.reject(next) : Promise.resolve(next!);
     },
     publish: (each) => published.push(each),
+    listening,
     log: () => {},
     settleAfter: 10_000,
     retryAfter: 30_000,
@@ -510,6 +514,23 @@ describe('submitting', () => {
       refusal: { kind: 'pendingUnknown' },
     });
     expect(sent).toEqual([]);
+  });
+
+  test('a summary kept that the dialog hadn’t got yet stops the review, and stays', async () => {
+    const kept = new Map<string, SummaryDraft>();
+    setup({ kept }).made.draft('t1', 'rozed-bot', 'Kept from before.');
+    const given = setup({ kept, answers: [{ review: 'PRR_2' }] });
+    const early = given.made.submit('t1', HEAD, 'APPROVE', 'Fine', undefined, false);
+    await expect(early).resolves.toEqual({
+      kind: 'refused',
+      refusal: { kind: 'summaryUnseen' },
+    });
+    expect(given.sent).toEqual([]);
+    expect(given.summary()).toMatchObject({ text: 'Kept from before.', sent: null });
+    // With none kept, it goes.
+    const none = setup({ answers: [{ review: 'PRR_2' }] });
+    await none.made.submit('t1', HEAD, 'APPROVE', 'Fine', undefined, false);
+    expect(none.sent).toHaveLength(1);
   });
 
   test('GitHub’s refusals are in the core’s words, a pause with its time, and the summary stays', async () => {
@@ -820,6 +841,27 @@ describe('a review pressed as Lo quits', () => {
       refusal,
     });
     expect(again.summary()).toMatchObject({ text: 'Fix it.', sent: null });
+  });
+
+  test('that GitHub refused with no window open is said by the next one, or by a Lo started again', async () => {
+    const refusal = { kind: 'github', message: 'GitHub refused it: Repository was archived.' };
+    const opened = { now: false };
+    const { made, pressed } = setup({
+      listening: () => opened.now,
+      answers: [{ refusal: 'other', message: 'Repository was archived' }],
+    });
+    await made.submit('t1', HEAD, 'APPROVE', 'Ship it.');
+    const stands = { review: { event: 'APPROVE', on: HEAD }, refusal };
+    expect(pressed.list()).toMatchObject([{ event: 'APPROVE', refusal }]);
+    // Followed again with no window to hear it, it's kept.
+    made.follow('t1');
+    expect(pressed.list()).toHaveLength(1);
+    opened.now = true;
+    await expect(made.dialog('t1')).resolves.toMatchObject({
+      submitting: 'notSubmitted',
+      ...stands,
+    });
+    expect(pressed.list()).toEqual([]);
   });
 
   test('is forgotten with its account', async () => {

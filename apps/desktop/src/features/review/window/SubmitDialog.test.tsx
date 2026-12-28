@@ -134,6 +134,16 @@ test('someone else’s pull request offers every verdict, and `⇥` goes round t
   expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', on: HEAD, stage: 'going' });
 });
 
+test('a press made while it’s checked goes at once, so nothing that closes the dialog loses it', () => {
+  bridge.calls.length = 0;
+  render('COMMENT', 'mira-chen', 0);
+  act(() => pendings.set('v0', { kind: 'loading' }));
+  expect(buttons()).toEqual(['Cancel', 'Checking…']);
+  press('Enter', { metaKey: true });
+  expect(reviewStore.getState().dialog).toBeUndefined();
+  expect(bridge.calls.at(-1)).toMatchObject(['review.submit', { event: 'COMMENT', on: HEAD }]);
+});
+
 test('the revision it names stays on screen, so what’s reviewed never changes under the reader', () => {
   bridge.calls.length = 0;
   render('APPROVE');

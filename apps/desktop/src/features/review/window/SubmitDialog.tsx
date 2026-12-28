@@ -136,11 +136,11 @@ export function SubmitDialog() {
         step && {
           label: step.label,
           working: step.working,
-          pressed: step.pressed,
-          onRun: runPrimary,
+          onRun: () => runPrimary(step),
           disabled: off,
           onRefused: tried,
-          asks: step.asks,
+          // A press while Lo reads what goes with the review goes too, and main says what stops it.
+          keeps: true,
           again: step.label,
           // Its answer was lost, so Lo can't tell whether the review was submitted.
           unconfirmed: step.does === 'check',

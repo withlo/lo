@@ -35,6 +35,7 @@ export type Submitting = z.output<typeof submitting>;
  * - `pendingUnknown`: Lo couldn't tell whether you have a pending review, or what it holds;
  * - `pendingUnseen`: your pending review, as GitHub has it, `review`, holds `unseen` comments the
  *   dialog hadn't listed and that weren't written here since, as ones written on github.com;
+ * - `summaryUnseen`: Lo keeps a summary the dialog hadn't got yet as it was pressed;
  * - `ownPullRequest`: you opened it, and GitHub takes only comments from its author;
  * - `paused`: GitHub asked Lo to hold off writing until `until`;
  * - `busy`: one is being sent, Lo is checking whether one whose answer was lost was submitted, or
@@ -57,6 +58,7 @@ export const submitRefusal = z.discriminatedUnion('kind', [
     }),
     unseen: z.number().int().positive(),
   }),
+  z.strictObject({ kind: z.literal('summaryUnseen') }),
   z.strictObject({ kind: z.literal('ownPullRequest') }),
   z.strictObject({ kind: z.literal('paused'), until: z.number() }),
   z.strictObject({
@@ -117,6 +119,9 @@ export const IN_A_LAYER = 'Show a single layer to submit a review';
 /** Why a review pressed before Lo last quit didn't go. */
 export const QUIT = 'It wasn’t sent before Lo quit';
 
+/** Why a review waits for another press: Lo keeps a summary the dialog hadn't got yet. */
+export const SUMMARY_UNSEEN = 'You have a draft summary you haven’t seen';
+
 /** Why a review waits for another press: your pending review holds `unseen` that weren't listed. */
 export function holdsUnseen(unseen: number): string {
   const comments = unseen === 1 ? 'comment' : 'comments';
@@ -140,8 +145,8 @@ export interface KeptReview {
 
 /**
  * Whether main gave `refusal` at once, before it said on `submitted` that the review was on its
- * way: as nothing it can send (`signIn`, `run`), or while one is sent, looked for or can't be told
- * of (`busy`). Main answers any other submit only once it has said there that the review was on
+ * way: as nothing it can send (`signIn`, `run`, `summaryUnseen`), or while one is sent, looked for or
+ * can't be told of (`busy`). Main answers any other submit only once it has said there that the review was on
  * its way (`sending`), then how it stands.
  */
 export function refusedAtOnce(refusal: SubmitRefusal): boolean {
@@ -149,6 +154,7 @@ export function refusedAtOnce(refusal: SubmitRefusal): boolean {
     case 'signIn':
     case 'run':
     case 'busy':
+    case 'summaryUnseen':
       return true;
     case 'otherRevision':
     case 'nothingToSubmit':
@@ -213,7 +219,8 @@ export const contract = defineContract('review', {
      * a review with no comments. It goes though the view's tab closes before its turn comes. The
      * summary is kept until GitHub takes it. `shown` is what the dialog showed of your pending
      * review, which submitting publishes whole: with a comment in it that was neither shown nor
-     * written here since, it's refused. It goes once the last write to the pull request has its
+     * written here since, it's refused. So it is where the dialog hadn't got the summary main keeps
+     * (`known`), and there's one: that one is never replaced unseen. It goes once the last write to the pull request has its
      * answer, and is never sent again by itself: once GitHub's answer is lost, it's refused until Lo
      * knows it wasn't submitted. Refused as `account`, and nothing is sent, once the view acts as
      * another account.
@@ -226,6 +233,7 @@ export const contract = defineContract('review', {
         event: reviewEvent,
         body: z.string().max(BODY_LIMIT),
         shown: shownComments,
+        known: z.boolean(),
       }),
       reply: reply<SubmitOutcome>(),
     },

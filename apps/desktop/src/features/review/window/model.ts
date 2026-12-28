@@ -15,6 +15,7 @@ import {
   IN_A_LAYER,
   QUIT,
   SIGN_IN,
+  SUMMARY_UNSEEN,
   type ReviewEventRow,
   type SubmitRefusal,
   type Submitting,
@@ -37,6 +38,13 @@ export const GITHUB_FAILED = 'GitHub returned an error.';
 export function revisionLabel(view: ComparisonView | undefined, head: string): string {
   const number = view?.revisions.find((each) => each.head === head.toLowerCase())?.number;
   return number === undefined || number === null ? head.slice(0, 7) : `r${number}`;
+}
+
+/** Whether revision `head` came after revision `than`, as far as Lo knows. */
+export function cameAfter(view: ComparisonView | undefined, head: string, than: string): boolean {
+  const at = (each: string) =>
+    view?.revisions.findIndex((revision) => revision.head === each.toLowerCase()) ?? -1;
+  return at(than) !== -1 && at(head) > at(than);
 }
 
 /** The head the newer column shows, as main last said: the revision on screen. */
@@ -320,6 +328,8 @@ export function reasonOf(
       return IN_A_LAYER;
     case 'pendingUnseen':
       return holdsUnseen(refusal.unseen);
+    case 'summaryUnseen':
+      return SUMMARY_UNSEEN;
     case 'quit':
       return QUIT;
     case 'pendingUnknown':
@@ -395,15 +405,14 @@ export interface Step {
   readonly label: string;
   /** What it says while it's at work. */
   readonly working: string;
-  /** What it says once it's pressed while it's checked. */
-  readonly pressed: string;
   readonly busy: boolean;
   readonly does: 'submit' | 'check';
   /**
-   * What a press sends, as the dialog says it: a press made while it's checked goes only if this
-   * is still so as the check ends. Nothing where a press then does nothing.
+   * Whether a press does something. While Lo reads what goes with a review it does, though the button
+   * is at work: the review goes, and main says what stops it. While one is on its way, or looked for,
+   * it does nothing.
    */
-  readonly asks: string | undefined;
+  readonly takes: boolean;
   /** Why it can't be pressed now, which dims it. */
   readonly off: string | undefined;
   readonly problem: Problem | undefined;
@@ -413,8 +422,6 @@ export interface Step {
 export interface StepInput {
   /** What it reviews, once the pull request is read. */
   readonly subject: Subject | undefined;
-  /** Whom it's from. */
-  readonly as: string | undefined;
   /** The verdict chosen. */
   readonly event: ReviewEventRow;
   readonly text: string;
@@ -439,16 +446,9 @@ export function stepOf(input: StepInput, label: (head: string) => string, now = 
   const submits: Step = {
     label: verdictNames[event],
     working: CHECKING,
-    pressed: WORKING[event],
     busy: false,
     does: 'submit',
-    asks: JSON.stringify([
-      input.as,
-      event,
-      subject?.on,
-      input.text,
-      subject ? pendingCount(subject.pending) : 0,
-    ]),
+    takes: true,
     off: undefined,
     problem: undefined,
   };
@@ -460,14 +460,14 @@ export function stepOf(input: StepInput, label: (head: string) => string, now = 
       ...submits,
       label: CHECK,
       does: 'check',
-      asks: undefined,
+      takes: !looking,
       busy: looking,
       problem: { title, reason: NO_ANSWER },
     };
   }
   // On its way, its text is held as it is.
   if (sent?.stage === 'going' || state === 'sending') {
-    return { ...submits, busy: true, asks: undefined, working: WORKING[sent?.event ?? event] };
+    return { ...submits, busy: true, takes: false, working: WORKING[sent?.event ?? event] };
   }
   const problem = lastProblem(sent, state, label, now);
   if (subject === undefined) return { ...submits, off: READING, problem };
@@ -559,19 +559,22 @@ export function stillSaid<S extends Submitting | null>(
 
 /**
  * How your review of the revision on screen, `on`, stands: as the review last `sent` from here does,
- * at once, and then as GitHub says in the merge status, `read`. Nothing where you haven't given a
- * verdict on it.
+ * at once, and then as GitHub says in the merge status, `read`. Where that review is of another
+ * revision, it goes on saying so while GitHub counts it, and, where the one on screen came after it
+ * (`newer`), that this one is new. Nothing where you haven't given a verdict on either.
  */
 export function standingOf(
   {
     sent,
     state,
     on,
+    newer,
     read,
   }: {
     readonly sent: Sent | undefined;
     readonly state: Submitting | null;
     readonly on: string | undefined;
+    readonly newer: boolean;
     readonly read: VerdictRead | undefined;
   },
   label: (head: string) => string,
@@ -595,7 +598,11 @@ export function standingOf(
   const settled = read !== undefined && read.readAt > (sent?.at ?? 0) + CATCHES_UP;
   if (sent?.stage === 'done' && sent.on === on && !settled) return did(sent.event, sent.on, false);
   const yours = read?.yours;
-  return yours?.on != null && yours.on === on ? did(yours.event, yours.on, false) : undefined;
+  if (yours?.on != null && yours.on === on) return did(yours.event, yours.on, false);
+  if (sent?.stage !== 'done' || sent.on === on || on === undefined) return undefined;
+  if (settled && (yours?.event !== sent.event || yours.on !== sent.on)) return undefined;
+  const said = did(sent.event, sent.on, false);
+  return newer ? { ...said, text: `${said.text}. ${label(on)} is new` } : said;
 }
 
 /** `until`, when GitHub asked Lo to hold off writing until, if that's still to come. */

@@ -6,6 +6,7 @@
 // `review.submissions`, as approve and ship does before it merges.
 
 import { YourReviewsDocument } from '@lo/github';
+import { BrowserWindow } from 'electron';
 
 import { defineFeature } from '../../../main/features.ts';
 import { provides } from '../../../main/services.ts';
@@ -49,9 +50,9 @@ export default defineFeature(contract, {
       started().draft(id, as, text);
     },
     kept: ({ id, as }) => started().kept(id, as),
-    submit: ({ id, as, on, event, body, shown }, { use }) =>
+    submit: ({ id, as, on, event, body, shown, known }, { use }) =>
       started().keeping(id, as, body, () =>
-        use(tabs).sending(id, as, () => started().submit(id, on, event, body, shown)),
+        use(tabs).sending(id, as, () => started().submit(id, on, event, body, shown, known)),
       ),
     check: ({ id }) => started().check(id),
   },
@@ -99,6 +100,7 @@ export default defineFeature(contract, {
         };
       },
       publish: (submission) => publish('submitted', submission),
+      listening: () => BrowserWindow.getAllWindows().length > 0,
       log,
     });
     submitter = made;
