@@ -4,7 +4,7 @@
 // on. A review and each thread under it show in the diff, and with code beside, the diff follows the
 // one the keyboard is on.
 
-import { reveal } from '@lo/ui';
+import { inSight, reveal, type RevealOptions } from '@lo/ui';
 import type { RowTarget, Target } from '@lo/ui/commands';
 
 import { notify } from '../../../window/commands/notices.tsx';
@@ -92,10 +92,27 @@ export function rowElement(list: HTMLOListElement | null, key: string): HTMLElem
   return undefined;
 }
 
-/** What a key in the timeline acts on: the row the keyboard is on. */
-export function rowTarget(timeline: DrawnTimeline | undefined): Target {
-  const row = timeline && focusedRow(timeline);
+/** The row of `timeline` the keyboard is on, as a command takes it. */
+export function rowTarget(timeline: DrawnTimeline): Target {
+  const row = focusedRow(timeline);
   return row === undefined ? { kind: 'none' } : { kind: 'row', row: row.key };
+}
+
+/** How tall a line of a row's text is, in pixels, by which half of one is told to be in sight. */
+const LINE = 20;
+
+/**
+ * What a key in `timeline` acts on, `pane` being what scrolls it: the row the keyboard is on, saying
+ * what brings that back where it's scrolled out of sight.
+ */
+export function keyTarget(timeline: DrawnTimeline, pane: Element): Target {
+  const target = rowTarget(timeline);
+  if (target.kind !== 'row') return target;
+  const row = rowElement(timeline.list(), target.row);
+  // One a key has just gone to is on its way, and a key typed on after it acts there.
+  if (!row || coming === target.row || inSight(row, pane.getBoundingClientRect(), LINE))
+    return target;
+  return { ...target, away: { line: () => reveal(row, { land: true }) } };
 }
 
 /** The row `target` names in the timeline on screen, or why there's none. */
@@ -133,16 +150,26 @@ export function onRow(
   };
 }
 
+/** The row on its way on screen, by its key, as the keyboard has just gone to it. */
+let coming: string | undefined;
+
+/** Brings row `key` of `timeline` on screen, once it's drawn. */
+function bring(timeline: DrawnTimeline, key: string, how?: RevealOptions): void {
+  coming = key;
+  requestAnimationFrame(() => {
+    if (coming === key) coming = undefined;
+    const row = rowElement(timeline.list(), key);
+    if (row) reveal(row, how);
+  });
+}
+
 /**
  * Puts the keyboard on row `key` of `timeline`, and brings it on screen. A click only puts it there,
  * so that what was clicked stays where it is.
  */
 export function focusRow(timeline: DrawnTimeline, key: string): void {
   focusedRows.set(timeline.tab.id, key);
-  requestAnimationFrame(() => {
-    const row = rowElement(timeline.list(), key);
-    if (row) reveal(row);
-  });
+  bring(timeline, key);
 }
 
 /**
@@ -184,10 +211,7 @@ export function nextNew(): void {
   if (fold?.kind === 'moreThreads') toggleRow(timeline, fold);
   focusedRows.set(id, first);
   const writing = document.activeElement?.closest(BOX) != null;
-  requestAnimationFrame(() => {
-    const row = rowElement(timeline.list(), first);
-    if (row) reveal(row, { block: writing ? 'nearest' : 'start', land: true });
-  });
+  bring(timeline, first, { block: writing ? 'nearest' : 'start', land: true });
 }
 
 /** What `Tab` stops at in a row: its links and buttons, as drawn now. */

@@ -43,6 +43,7 @@ import {
 } from '../commands/index.ts';
 import { handOffFocus } from '../focus.ts';
 import { reveal, ROWS_ATTRIBUTE } from '../reveal.ts';
+import { inSight } from '../sight.ts';
 import type {
   BoxFrame,
   ComposeOptions,
@@ -110,7 +111,7 @@ import {
   setLit,
   UNLIT,
 } from './ranges.ts';
-import { cardInSight, lineInSight, lineOn } from './sight.ts';
+import { lineInSight, lineOn } from './sight.ts';
 import { commentIn, type ThreadHost, Threads } from './threads.ts';
 import { type Tip, tips } from './tip.ts';
 import { FileNoteWidget, ThreadSizes, ThreadWidget } from './widgets.ts';
@@ -1844,7 +1845,7 @@ class Excerpt implements ExcerptView {
   #threadInSight(id: string): boolean | undefined {
     if (this.#mode === 'beside') return this.#beside.threadInSight(id);
     const card = this.#hosts.get(id)?.dom;
-    return card && cardInSight(card, this.#visible(), this.#view.defaultLineHeight);
+    return card && inSight(card, this.#visible(), this.#view.defaultLineHeight);
   }
 
   /** Brings thread `id`, the one at the cursor, back in sight: its card, or the line of its mark. */

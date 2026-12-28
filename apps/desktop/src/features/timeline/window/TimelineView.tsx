@@ -99,6 +99,7 @@ import {
   inStop,
   isExpanded,
   keptRow,
+  keyTarget,
   READING,
   readThreadsAgain,
   revealHidden,
@@ -717,7 +718,7 @@ function Rows({
   useLayoutEffect(() => (shown ? setDrawn(drawn) : undefined), [shown, drawn]);
   useEffect(() => {
     const own = root.current;
-    return own ? setScopeSource(own, { target: () => rowTarget(drawn) }) : undefined;
+    return own ? setScopeSource(own, { target: () => keyTarget(drawn, own) }) : undefined;
   }, [drawn]);
   const leave = useMemo(() => () => list.current?.focus({ preventScroll: true }), []);
   // A right-click on a row: the row's menu, the keyboard moving to it, and nothing scrolling.

@@ -54,6 +54,7 @@ import { EDIT_SLOT_EVENT } from '../edits.ts';
 import { keepEnd } from '../ends.ts';
 import { fitSides, shareOf, SIDE_MIN } from '../fit.ts';
 import { openingFrom } from '../opener.ts';
+import { inSight, uncovered, type Down } from '../sight.ts';
 import { boxDraftKey, handleEnd, HandleTips, handleTip } from './handles.ts';
 import { type Tip, TIPPED, tips } from './tip.ts';
 import type {
@@ -214,7 +215,7 @@ import {
   shownRuns,
 } from './rows.ts';
 import { heldByScreenKey } from './screen.ts';
-import { cardInSight, type Down, lineInSight, lineOn, uncovered } from './sight.ts';
+import { lineInSight, lineOn } from './sight.ts';
 import { commentIn, type ThreadHost, Threads } from './threads.ts';
 import {
   type BoxHost,
@@ -4820,7 +4821,7 @@ class View implements DiffView {
     if (this.#mode === 'beside') return this.#beside.threadInSight(id) ?? this.#lineInSight();
     const card = this.#hosts.get(id)?.dom;
     if (!card) return this.#lineInSight();
-    return cardInSight(card, this.#screen(), this.#viewOf(this.#activePane()).defaultLineHeight);
+    return inSight(card, this.#screen(), this.#viewOf(this.#activePane()).defaultLineHeight);
   }
 
   /**

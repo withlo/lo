@@ -34,7 +34,7 @@ export interface Away {
    * away: the one the tree marks.
    */
   readonly file?: LineTarget | HeaderTarget | undefined;
-  /** Brings the line, or the header, back in sight, while it's out of it. */
+  /** Brings the line, the header or a list's row back in sight, while it's out of it. */
   readonly line?: (() => void) | undefined;
   /** Brings the thread back in sight, while none of it is. */
   readonly thread?: (() => void) | undefined;
@@ -194,6 +194,8 @@ export interface TabTarget {
 export interface RowTarget {
   kind: 'row';
   row: string;
+  /** From a key, the row is out of sight: what brings it back is its `line`. */
+  away?: Away;
 }
 
 /** A comment box, by its caller's name for it: what its frame's buttons do. */
@@ -318,18 +320,21 @@ export function isOn(target: Target, kind: TargetKind | 'card'): boolean {
 
 /** What of `target` is out of sight, if any of it is. */
 export function awayOf(target: Target): Away | undefined {
-  return target.kind === 'line' || target.kind === 'header' || target.kind === 'thread'
+  return target.kind === 'line' ||
+    target.kind === 'header' ||
+    target.kind === 'thread' ||
+    target.kind === 'row'
     ? target.away
     : undefined;
 }
 
-/** What's at one line, or a header: out of sight as it is, but for a thread, which has its own card. */
-const AT_LINE: readonly TargetKind[] = ['line', 'header', 'thread', 'draft', 'note'];
+/** What's at one line, a header or a row: out of sight as it is, but for a thread with its own card. */
+const AT_LINE: readonly TargetKind[] = ['line', 'header', 'thread', 'draft', 'note', 'row'];
 
 /**
  * What brings back what a key acts on at `target`, by its `kind`, while that's out of sight: the
- * thread there, or else the line or header itself. Nothing while it's in sight, or for what has no
- * one place on screen, as a file.
+ * thread there, or else the line, header or row itself. Nothing while it's in sight, or for what has
+ * no one place on screen, as a file.
  */
 export function hiddenOf(target: Target, kind: TargetKind): (() => void) | undefined {
   const away = awayOf(target);

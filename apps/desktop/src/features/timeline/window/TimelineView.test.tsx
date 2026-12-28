@@ -2,10 +2,11 @@
 // The timeline's view while it's read: `c` opens the box at its end with no row there yet, and the
 // rows come above it with the box, what's typed in it and its focus as they were. While it's on
 // screen: what would move something there is held, and a button says so until it's pressed. An event
-// that stands for several, which `za` expands. And a review's threads, a line for each.
+// that stands for several, which `za` expands. A key on a row out of sight, which comes back first. And
+// a review's threads, a line for each.
 
 import type { ComposerEvents, ComposerInit } from '@lo/ui/code';
-import { holdRegistry, NO_TARGET } from '@lo/ui/commands';
+import { findScope, holdRegistry, NO_TARGET, scopeTarget } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
@@ -19,7 +20,7 @@ import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import type { Item, Timeline, TimelineView } from '../contract.ts';
 import { READING } from './actions.ts';
 import feature from './index.ts';
-import { takeTimeline } from './store.ts';
+import { focusedRows, takeTimeline } from './store.ts';
 import { TimelineMiddle } from './TimelineView.tsx';
 
 const HEAD = 'a'.repeat(40);
@@ -83,6 +84,7 @@ const bridge = installBridge({
   'revisions.list': () => undefined,
   // GitHub hasn't answered.
   'timeline.show': () => new Promise(() => {}),
+  'tab.openExternal': () => undefined,
   'open.open': (asked) => {
     opened.push(asked);
     return { kind: 'browser' };
@@ -547,6 +549,40 @@ function thread(id: string, line: number): ThreadRow {
 function held(status: ThreadsView['status'], rows: ThreadRow[] = []): ThreadsView {
   return { id: VIEW, status, threads: rows, missing: 0, compared: null, problem: null };
 }
+
+test('a key on a row scrolled out of sight brings it back, whole, and the next press acts on it', async () => {
+  const registry = createRegistry(feature.commands, 'mac');
+  onTestFinished(holdRegistry(registry));
+  const host = await drawTimeline();
+  act(() => takeTimeline(read('c0', 'c1', 'c2', 'c3')));
+  await settle();
+  layOut();
+  const pane = host.querySelector<HTMLElement>('[data-lo-scope="timeline"]')!;
+  pane.style.overflowY = 'auto';
+  Object.defineProperty(pane, 'clientHeight', { value: 400 });
+  Object.defineProperty(pane, 'scrollHeight', { value: 600 });
+  const press = () =>
+    registry.run('timeline.openOnGithub', scopeTarget(findScope(pane)), undefined, true);
+  const went = () => bridge.calls.filter(([channel]) => channel === 'tab.openExternal');
+  const row = host.querySelector('[data-key="c3"]')!;
+  const draw = (y: number) => {
+    row.getBoundingClientRect = () => DOMRect.fromRect({ y, width: 700, height: 100 });
+    Reflect.set(row, 'getClientRects', () => [row.getBoundingClientRect()]);
+  };
+  act(() => focusedRows.set(VIEW, 'c3'));
+  // Under the pane's foot, but for less than half a line.
+  draw(395);
+  press();
+  await settle();
+  expect(pane.scrollTop).toBe(95);
+  expect(went()).toEqual([]);
+  draw(300);
+  press();
+  await settle();
+  expect(went()).toEqual([
+    ['tab.openExternal', { url: 'https://github.com/rozed-dev/e2e/pull/94#c3' }],
+  ]);
+});
 
 test('a review’s threads are lines under it, there from its first frame, which `x` resolves', async () => {
   threads = held('ready', [thread('T2', 60), thread('T1', 41)]);

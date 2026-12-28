@@ -1316,8 +1316,9 @@ show it, before what it reads in the background, and keeps it current from then 
 its newest events while the older ones are read. `j` and `k` move between its events, `⇥` goes
 through the links and buttons of the one you're on, `Esc` goes back to the list, and `gx` opens it
 on GitHub. What an event's buttons do is also in its menu, from a right-click or the `⋯` that shows
-on the event under the pointer or the keyboard. A tab acting as nobody asks you to sign in to see
-it, and a run of a stack's layers has none of its own.
+on the event under the pointer or the keyboard. As in the diff, no key acts on an event scrolled out
+of sight: it comes back first, and the next press acts. A tab acting as nobody asks you to sign in
+to see it, and a run of a stack's layers has none of its own.
 
 What changes on GitHub while you read the timeline shows as it comes where that moves nothing on
 screen. Anything else, such as a comment above the comment box you're looking at, is held, and a

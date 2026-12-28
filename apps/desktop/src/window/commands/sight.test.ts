@@ -1,6 +1,7 @@
 // What each of Lo's keys in code does with the cursor scrolled out of sight: none acts on a line or
 // a thread that can't be seen. One on a file takes the file on screen, and one on a line or a thread
-// brings that back. A command added for a line, a header or a thread goes in one of these lists.
+// brings that back. A command added for a line, a header or a thread goes in one of these lists. And
+// each key on a row of the timeline brings that back.
 
 import {
   commandsOf,
@@ -9,6 +10,7 @@ import {
   type Command,
   type Declarations,
   type LineTarget,
+  type RowTarget,
   type Target,
 } from '@lo/ui/commands';
 import { expect, test } from 'vitest';
@@ -97,4 +99,21 @@ test('each key in code acts on what’s in sight, or brings it there', () => {
       'diff.showInOverview',
     ],
   });
+});
+
+test('each key on a row of the timeline acts on one in sight, or brings it there', () => {
+  const onRows = declared.filter(
+    ({ targets = [], when }) => targets.includes('row') && listOf(when?.scope).includes('timeline'),
+  );
+  expect(onRows).not.toHaveLength(0);
+  for (const command of onRows) {
+    const did: string[] = [];
+    const handler = { run: () => void did.push('acts') };
+    const registry = new Registry({ system: 'mac', commands: [{ ...command, handler }] });
+    const row: RowTarget = { kind: 'row', row: 'r' };
+    const away = { line: () => void did.push('brings the row') };
+    registry.run(command.id, { ...row, away }, undefined, true);
+    registry.run(command.id, row, undefined, true);
+    expect(did, command.id).toEqual(['brings the row', 'acts']);
+  }
 });
