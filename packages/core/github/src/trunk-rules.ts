@@ -152,21 +152,26 @@ export async function readTrunkRules(
 /**
  * `rules`, which couldn't be read, with an exact include for each of `branches`, at most
  * {@link MAX_BRANCHES_CHECKED}, that a gating rule covers: each is checked one by one through REST,
- * which anyone who can read the repository may ask. An error stops the checking where it is.
+ * which anyone who can read the repository may ask. An error stops the checking where it is, so
+ * `checked` says which of them were.
  */
 export async function checkTrunks(
   client: GithubClient,
   repo: RepoRef,
   rules: TrunkRuleList,
   branches: readonly string[],
-): Promise<TrunkRuleList> {
+): Promise<{ readonly rules: TrunkRuleList; readonly checked: readonly string[] }> {
   const rulesets = [...rules.rulesets];
+  const checked: string[] = [];
   for (const branch of branches.slice(0, MAX_BRANCHES_CHECKED)) {
     const include = `refs/heads/${branch}`;
     const named = rulesets.some(
       (ruleset) => ruleset.include.length === 1 && ruleset.include[0] === include,
     );
-    if (named) continue;
+    if (named) {
+      checked.push(branch);
+      continue;
+    }
     let applied: string[];
     try {
       applied = await client.get(
@@ -177,10 +182,11 @@ export async function checkTrunks(
       if (!(error instanceof GithubError) || error.stopsTheRead()) throw error;
       break;
     }
+    checked.push(branch);
     if (applied.some((type) => GATING_REST_RULES.includes(type))) {
       const queue = applied.includes('merge_queue');
       rulesets.push({ include: [include], exclude: [], gatesMerging: true, queue });
     }
   }
-  return { ...rules, rulesets };
+  return { rules: { ...rules, rulesets }, checked };
 }

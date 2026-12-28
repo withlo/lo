@@ -209,6 +209,27 @@ describe("a tab's stack", () => {
     });
   });
 
+  it('is never said not to be there while Lo doesn’t know who else holds its commits', async () => {
+    const found = await recorded('stacks_e2e', E2E, LAYERS);
+    const with19 = (change: Partial<typeof found.list>, more: Partial<ViewInput> = {}) => {
+      const list = { ...found.list, ...change };
+      return viewOf(input(found, 19, { forest: stacksOf(list, found.rules), list, ...more })).view;
+    };
+    const commits = { reading: [19], unread: [] };
+    expect(with19({ commits })).toEqual({ kind: 'unknown', layers: null });
+    // GitHub didn't say, or Lo had no more points to ask it with.
+    const busy = [{ kind: 'busy', text: 'Some pull requests in this stack may not be shown' }];
+    const unsure = { leftOut: [19], commits: { reading: [], unread: [19] } };
+    const lone = { root: 'main', layers: null, row: { number: 19, current: true }, notes: busy };
+    expect(with19(unsure)).toMatchObject({ kind: 'none', lone });
+    // Nor once what GitHub keeps of it was read, which has no other layer either.
+    const record = { limited: null, failed: null, fresh: true };
+    expect(with19(unsure, { record })).toMatchObject({ kind: 'none', lone });
+    expect(with19({}, { record })).toMatchObject({ lone: { notes: [{ kind: 'lost' }] } });
+    // Another's is no news of it.
+    expect(with19({ leftOut: [7] })).toEqual({ kind: 'none', lone: null });
+  });
+
   it("is unknown until the repository's stacks are, and reads nothing meanwhile", async () => {
     const found = await recorded('stacks_e2e', E2E, LAYERS);
     expect(viewOf(input(found, 4, { forest: undefined }))).toEqual({

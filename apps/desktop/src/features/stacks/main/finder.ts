@@ -155,6 +155,8 @@ interface Followed {
   /** What was last sent for it, as JSON. */
   sent: string | undefined;
   state: StackState | undefined;
+  /** What its stack was last worked out from with all of it known, by the account it acts as. */
+  known: Known | undefined;
   /** The stack it showed last. */
   shown: Shown | undefined;
   /** The layers whose state it asked its poller for, while it still reads them. */
@@ -235,6 +237,12 @@ interface Forest {
   readonly decides: Trunks;
 }
 
+/** The open pull requests around a tab's, as listed, and the stacks found among them. */
+interface Known {
+  readonly listed: Cached<OpenPullRequestList> | undefined;
+  readonly forest: Forest | undefined;
+}
+
 /** An account's poller, once it's been got, or that it couldn't be. */
 type PollerEntry =
   | { kind: 'loading' }
@@ -288,6 +296,7 @@ export class StackFinder {
           tab,
           sent: undefined,
           state: undefined,
+          known: undefined,
           shown: undefined,
           asked: undefined,
           newer: new Set(),
@@ -310,6 +319,7 @@ export class StackFinder {
           switched && before.pull.equals(tab.pull) && shown?.kind === 'stack'
             ? withoutYours(shown)
             : undefined;
+        followed.known = undefined;
       }
       // Another account reads it now.
       const reader = followed.asked?.poller ?? followed.recorded.poller ?? followed.overviews;
@@ -603,13 +613,10 @@ export class StackFinder {
       const { tab } = followed;
       const poller = pollers.get(followed);
       const repo = tab.pull.repo;
-      const read = poller?.openPullRequests(repo);
-      // Until the pull requests around it are read, as for a tab just opened, its stack isn't known.
-      const listed = read && isAround(read.value, tab.pull.number) ? read : undefined;
+      const { listed, forest } = this.#knownOf(followed, poller);
       const list = listed?.value;
       const stated = poller?.cachedRead(tab.pull, STACK_LAYERS);
       const layers = stated?.value;
-      const forest = poller ? this.#forestOf(poller, tab.pull) : undefined;
       const landed = poller && this.#landed(poller, tab.pull, forest);
       const wanted = poller !== undefined && this.#wantsRecord(followed, poller, forest);
       const out = viewOf({
@@ -690,6 +697,32 @@ export class StackFinder {
       for (const key of kept.keys()) if (!used.has(key)) kept.delete(key);
     }
     for (const [id, commit] of starts) this.#options.compareFrom(id, commit);
+  }
+
+  /**
+   * What tab `followed`'s stack is worked out from: the open pull requests around it as `poller` last
+   * listed them. Until they're read, as for a tab just opened, it isn't known. While they're read
+   * again what it had stands, and while GitHub is asked who holds its layers' commits too, unless all
+   * it had is there already: they may be what links the rest.
+   */
+  #knownOf(followed: Followed, poller: FinderPoller | undefined): Known {
+    if (!poller) return { listed: undefined, forest: undefined };
+    const { pull } = followed.tab;
+    const { number } = pull;
+    const read = poller.openPullRequests(pull.repo);
+    const forest = this.#forestOf(poller, pull);
+    const now = { listed: read && isAround(read.value, number) ? read : undefined, forest };
+    const { known } = followed;
+    const layersIn = (found: Forest | undefined) =>
+      (found && stackOf(found.stacks, number)?.layers) ?? [number];
+    const layers = layersIn(forest);
+    const reading = forest?.list.commits.reading.some((each) => layers.includes(each)) ?? true;
+    if (now.listed && !reading) followed.known = now;
+    else if (read && known?.listed && isAround(known.listed.value, number)) {
+      const lost = layersIn(known.forest).some((layer) => !layers.includes(layer));
+      if (!now.listed || lost || layers.length < 2) return known;
+    }
+    return now;
   }
 
   /**

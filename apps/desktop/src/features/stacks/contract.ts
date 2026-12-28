@@ -147,9 +147,10 @@ export type NoteKind = Note['kind'];
  *   has, when GitHub said so as the tab opened, `null` otherwise;
  * - `none` when its pull request isn't in a stack: a stack shows when it has two layers or more,
  *   when the pull request is in a GitHub stack, or when it needs a rebase. `lone` is what shows all
- *   the same when its overview names a stack, or GitHub did (`layers`, as above): its own row, unless
- *   that isn't known, the branch it's on, where its changes start, and why no other layer shows;
- *   `null` unless GitHub was asked what it keeps of its stack;
+ *   the same when its overview names a stack, or GitHub did (`layers`, as above), or when Lo couldn't
+ *   read all that's around it: its own row, unless that isn't known, the branch it's on, where its
+ *   changes start, and why no other layer shows; `null` for one with nothing left out, unless GitHub
+ *   was asked what it keeps of its stack;
  * - `stack`: the root branch its bottom layer sits on; where the stack's changes start (`start`), as
  *   the lowest layer its top still holds does: its base branch's tip, or the commit the layer below it
  *   left off at, or for one that merged or closed, the commit GitHub compares it with, `null` when

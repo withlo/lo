@@ -6,12 +6,14 @@
     "variables": {
       "owner": "rozed-dev",
       "name": "e2e",
-      "ids": [],
+      "ids": [
+        "PR_kwDOVleUfc8AAAABav8DTA"
+      ],
       "first": 10,
-      "base0": "r4p/low",
+      "base0": null,
       "head0": null,
       "after0": null,
-      "ask0": true,
+      "ask0": false,
       "base1": null,
       "head1": null,
       "after1": null,
@@ -56,34 +58,78 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4439",
-      "x-ratelimit-reset": "1798438931",
+      "x-ratelimit-remaining": "4654",
+      "x-ratelimit-reset": "1798446297",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "561"
+      "x-ratelimit-used": "346"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 4439,
-          "used": 561,
-          "resetAt": "2026-12-28T06:22:11Z"
+          "remaining": 4654,
+          "used": 346,
+          "resetAt": "2026-12-28T08:24:57Z"
         },
         "repository": {
           "id": "R_kgDOVleUfQ",
           "defaultBranchRef": {
             "name": "main"
-          },
-          "branch0": {
-            "pageInfo": {
-              "hasNextPage": false,
-              "endCursor": null
-            },
-            "nodes": []
           }
         },
-        "nodes": []
+        "nodes": [
+          {
+            "__typename": "PullRequest",
+            "id": "PR_kwDOVleUfc8AAAABav8DTA",
+            "number": 402,
+            "title": "Low layer",
+            "isDraft": false,
+            "createdAt": "2026-12-28T03:27:10Z",
+            "author": {
+              "__typename": "User",
+              "login": "rozed-bot"
+            },
+            "baseRefName": "r4p/base",
+            "baseRef": {
+              "target": {
+                "__typename": "Commit",
+                "oid": "6d6892ed1d77176f459f3f08a81f78eac5ce2502"
+              },
+              "refUpdateRule": null
+            },
+            "headRefName": "r4p/low",
+            "headRefOid": "9465a43e5022d47f51aa891c0d6498efaddf5bb4",
+            "headRef": {
+              "refUpdateRule": null
+            },
+            "isCrossRepository": false,
+            "commits": {
+              "totalCount": 1,
+              "nodes": [
+                {
+                  "commit": {
+                    "id": "C_kwDOVleUfdoAKDk0NjVhNDNlNTAyMmQ0N2Y1MWFhODkxYzBkNjQ5OGVmYWRkZjViYjQ",
+                    "oid": "9465a43e5022d47f51aa891c0d6498efaddf5bb4"
+                  }
+                }
+              ]
+            },
+            "stackEntry": null,
+            "state": "MERGED",
+            "mergeCommit": {
+              "oid": "90865faf6cfd96a1fa4c9a65bb211ac5fa1f66e3",
+              "parents": {
+                "nodes": [
+                  {
+                    "oid": "eecb1700344aeb6e502d24ef9a8c3b117b053836"
+                  }
+                ]
+              }
+            },
+            "inStack": null
+          }
+        ]
       }
     }
   }

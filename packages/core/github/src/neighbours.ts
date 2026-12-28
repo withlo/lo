@@ -69,7 +69,7 @@ export interface OpenPullRequestList {
 export interface UncheckedCommits {
   /** Those GitHub is still being asked about. */
   reading: number[];
-  /** Those GitHub gave no full answer about. */
+  /** Those GitHub gave no full answer about, or that Lo had no points left to ask about. */
   unread: number[];
 }
 
@@ -157,10 +157,21 @@ export interface NeighboursAsk {
    * write of Lo's, or when someone asks for it.
    */
   readonly afresh: boolean;
-  /** How many of GitHub's points it may take. What doesn't fit is said to be unknown. */
-  readonly room: number;
-  /** Hears how many points each answer took. */
-  readonly spend: (points: number) => void;
+  /**
+   * How many of GitHub's points it may take from now on. The pull request on screen is read whatever
+   * is left, and what else doesn't fit is said to be unknown.
+   */
+  readonly room: () => number;
+  /**
+   * Counts the points a request is about to take, and gives what hears how many it took once it's
+   * answered. One that fails has taken them.
+   */
+  readonly pay: (points: number) => (took: number) => void;
+  /**
+   * Whether someone can see the pull request on screen, whose stack is then read whole now and then:
+   * GitHub's list of what changed doesn't say everything.
+   */
+  readonly seen: boolean;
   /** The rulesets read before. */
   readonly rules: TrunkRuleList | undefined;
   /** Whether to read the rulesets again. */
@@ -181,6 +192,11 @@ export interface Neighbours {
   readonly rules: TrunkRuleList | undefined;
   /** What the next read goes on from: only what reads them knows what's in it. */
   readonly kept: unknown;
+  /**
+   * The numbers of the seeds there were no points left to read whole, which the one on screen never
+   * is.
+   */
+  readonly short: readonly number[];
 }
 
 /** Reads the open pull requests around some of a repository's, as `@lo/stacks`' `readNeighbours` does. */
@@ -191,9 +207,9 @@ export type ReadNeighbours = (
 ) => Promise<Neighbours>;
 
 /** How many branches one request asks about: its aliases. */
-const BRANCHES_A_STEP = 10;
+export const BRANCHES_A_STEP = 10;
 /** How many pull requests one request reads by their IDs. */
-const PULLS_A_STEP = 20;
+export const PULLS_A_STEP = 20;
 /** How many pull requests onto a branch, or from it, its first page has. */
 const PAGE = 10;
 /** How many each page after the first has. */
@@ -205,8 +221,10 @@ const NEXT_PAGE = 100;
 export const COMMITS_A_STEP = 10;
 /** How many it asks about again, those GitHub gave no answer of: it may have run out of time. */
 const COMMITS_A_RETRY = 5;
+/** How many of a pull request's commits GitHub gives this way: the first hundred and the last. */
+export const PULL_COMMITS_LISTED = 200;
 /** How many pull requests' commits one request reads. */
-const PULL_COMMITS_A_STEP = 25;
+export const PULL_COMMITS_A_STEP = 25;
 
 /** Whose pull requests to read: those onto `branch`, or from it, after the page `after` ends. */
 export interface BranchAsk {
@@ -228,7 +246,12 @@ export interface NeighbourPull {
   /** It, open or merged. Closed without merging, it's in no stack. */
   readonly pull:
     | { readonly kind: 'open'; readonly pr: OpenPullRequest }
-    | { readonly kind: 'merged'; readonly pr: MergedPullRequest }
+    | {
+        readonly kind: 'merged';
+        readonly pr: MergedPullRequest;
+        /** How many commits it has: `pr` lists the latest. */
+        readonly commits: number;
+      }
     | { readonly kind: 'closed' };
   /** The other open layers of its GitHub stack. */
   readonly inStack: readonly Neighbour[];
@@ -240,6 +263,8 @@ export interface BranchPage {
   readonly pullRequests: readonly OpenPullRequest[];
   /** What the next page comes after, unless this is the last. */
   readonly next: string | undefined;
+  /** Whether GitHub left out one it couldn't show, or all of them. */
+  readonly unread: boolean;
 }
 
 /** What one step read. */
@@ -287,7 +312,7 @@ export interface PullCommitList {
   /** The commit it's at, with these. */
   readonly head: string;
   readonly commits: readonly PullCommit[];
-  /** Whether GitHub gave them all: it has at most two hundred. */
+  /** Whether GitHub gave them all: it has {@link PULL_COMMITS_LISTED} at most. */
   readonly whole: boolean;
 }
 
@@ -343,11 +368,6 @@ export async function stackNeighbours(
     branches: steps.flatMap(({ branches }) => branches),
     cost: steps.reduce((total, { cost }) => total + cost, 0),
   };
-}
-
-/** How many requests {@link stackNeighbours} sends for `ids` pull requests and `branches` branches. */
-export function stepRequests(ids: number, branches: number): number {
-  return Math.max(Math.ceil(ids / PULLS_A_STEP), Math.ceil(branches / BRANCHES_A_STEP));
 }
 
 async function step(
@@ -448,9 +468,9 @@ function pageOf(ask: BranchAsk, page: Repository['branch0'] | null): BranchPage 
   }
   return {
     ask,
-    // GitHub leaves out a pull request it can't show, as a null.
     pullRequests: (page.nodes ?? []).filter((node) => node !== null),
     next: hasNextPage ? (endCursor ?? undefined) : undefined,
+    unread: page.nodes === null || page.nodes.includes(null),
   };
 }
 
@@ -465,7 +485,11 @@ function pullFrom(node: PullNode): NeighbourPull {
       state === 'OPEN'
         ? { kind: 'open', pr }
         : state === 'MERGED'
-          ? { kind: 'merged', pr: { ...mergedFields(pr), mergeCommit } }
+          ? {
+              kind: 'merged',
+              pr: { ...mergedFields(pr), mergeCommit },
+              commits: pr.commits.totalCount,
+            }
           : { kind: 'closed' },
     inStack: (inStack?.stack?.entries.nodes ?? []).flatMap((entry) => {
       const other = entry?.pullRequest;

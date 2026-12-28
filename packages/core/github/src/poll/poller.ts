@@ -384,10 +384,10 @@ const WRITES_READ_BACK_AFTER = 2000;
  */
 const SUMMARY_FRESH_FOR = 5000;
 /**
- * How many of GitHub's points finding one repository's stacks takes in an hour at most: a tenth of
- * the 5,000 an account has.
+ * How many of GitHub's points finding stacks takes in an hour at most, one repository's and all of
+ * them: a tenth and a fifth of the 5,000 an account has.
  */
-const STACK_POINTS = 500;
+const STACK_POINTS = { repository: 500, account: 1000 };
 /** How long a repository's stacks are still kept current once no tab of it is on screen. */
 const STACKS_KEPT_FOR = 10 * 60_000;
 const HOUR = 60 * 60_000;
@@ -628,14 +628,14 @@ interface RepoState {
    * watched since, or has moved, has it polled at once.
    */
   around: ReadonlySet<string>;
+  /** Those of them there were no points left to read whole: one has it polled as it's opened. */
+  short: ReadonlySet<string>;
   /** How many polls in a row failed, and when one that's owed at once may be tried again. */
   failures: number;
   retryAt: number | undefined;
   list: Cached<OpenPullRequestList> | undefined;
   /** What the last poll that was answered keeps for the next one ({@link Neighbours.kept}). */
   kept: unknown;
-  /** The points its polls took in the last hour, each with when, by the monotonic clock. */
-  spent: { readonly at: number; readonly points: number }[];
   /** When a tab of it was last on screen, by the monotonic clock: nothing before one was. */
   shownAt: number | undefined;
   rules: Cached<TrunkRuleList> | undefined;
@@ -721,8 +721,9 @@ type Outcome =
       /** Whether the rulesets were read again, or tried. */
       tried: boolean;
       kept: unknown;
-      /** What it read around, by {@link seedKey}. */
+      /** What it read around, by {@link seedKey}, and which of those it had no points to read whole. */
       around: ReadonlySet<string>;
+      short: ReadonlySet<string>;
       /** The repository's count of writes when the poll was chosen. */
       written: number;
     }
@@ -881,6 +882,11 @@ export class Poller {
   #openedAt: number | undefined;
   readonly #pulls = new Map<string, PullState>();
   readonly #repos = new Map<string, RepoState>();
+  /**
+   * The points finding stacks took in the last hour, or is about to, by repository, each with when by
+   * the monotonic clock. They count whether or not the repository is still watched.
+   */
+  #stackPoints: { readonly of: string; readonly at: number; points: number }[] = [];
   /** The sets of layers each pull request's stack trees asked about, by the set's key, and when each was last asked. */
   readonly #layerAsks = new Map<string, Map<string, { ids: string[]; at: number }>>();
   /** The layers each pull request's read of them reads: the sets asked about lately. */
@@ -1077,11 +1083,11 @@ export class Poller {
         schedule: new Schedule(),
         needed: 0,
         around: new Set(),
+        short: new Set(),
         failures: 0,
         retryAt: undefined,
         list: undefined,
         kept: undefined,
-        spent: [],
         shownAt: undefined,
         rules: undefined,
         rulesFailures: 0,
@@ -2692,7 +2698,11 @@ export class Poller {
       const job = this.#readNeighbours && this.#repoJob(state, now);
       if (job === undefined) continue;
       const priority = () => this.#listPriority(state);
-      const owed = job.ask.seeds.some((seed) => !state.around.has(seedKey(seed)));
+      const { seeds, front } = job.ask;
+      const owed = seeds.some((seed) => {
+        const key = seedKey(seed);
+        return !state.around.has(key) || (seed.number === front && state.short.has(key));
+      });
       // Nobody has looked at it for a while: it's read once a tab of it is shown, or moves.
       if (!owed && !state.schedule.isForced() && !this.#shownLately(state, now)) continue;
       const at = owed ? Math.max(now, state.retryAt ?? now) : undefined;
@@ -2748,10 +2758,6 @@ export class Poller {
     if (seeds.length === 0) return undefined;
     const wall = this.#config.now();
     const { rules, list, rulesRetryAt, written } = state;
-    const spent = state.spent.reduce(
-      (total, { at, points }) => (now - at < HOUR ? total + points : total),
-      0,
-    );
     return {
       kind: 'repo',
       repo: state.repo,
@@ -2762,8 +2768,9 @@ export class Poller {
         carry: list !== undefined && wall - list.fetchedAt < CARRY_MAX_AGE,
         kept: state.kept,
         afresh: state.schedule.isForced(),
-        room: STACK_POINTS - spent,
-        spend: (points) => state.spent.push({ at: this.#config.monotonic(), points }),
+        room: () => this.#stackPointsLeft(state.repo),
+        pay: (points) => this.#payForStacks(state.repo, points),
+        seen: isOnScreen(this.#presence),
         rules: rules?.value,
         readRules:
           rules === undefined ||
@@ -2773,6 +2780,30 @@ export class Poller {
         now: wall,
       },
       written,
+    };
+  }
+
+  /** How many more points finding `repo`'s stacks may take in the hour up to now. */
+  #stackPointsLeft(repo: RepoRef): number {
+    const now = this.#config.monotonic();
+    this.#stackPoints = this.#stackPoints.filter(({ at }) => now - at < HOUR);
+    const taken = { repository: 0, account: 0 };
+    for (const { of, points } of this.#stackPoints) {
+      taken.account += points;
+      if (of === repo.key) taken.repository += points;
+    }
+    return Math.min(
+      STACK_POINTS.repository - taken.repository,
+      STACK_POINTS.account - taken.account,
+    );
+  }
+
+  /** Counts `points` a request for `repo`'s stacks is about to take, until it's heard how many it took. */
+  #payForStacks(repo: RepoRef, points: number): (took: number) => void {
+    const paid = { of: repo.key, at: this.#config.monotonic(), points };
+    this.#stackPoints.push(paid);
+    return (took) => {
+      paid.points = took;
     };
   }
 
@@ -3046,15 +3077,14 @@ export class Poller {
         const state = this.#repos.get(repo.key);
         const read = this.#readNeighbours;
         if (read === undefined) throw new Error('nothing reads the open pull requests');
-        if (state)
-          state.spent = state.spent.filter(({ at }) => this.#config.monotonic() - at < HOUR);
         const at = this.#config.now();
         const part: NeighboursAsk['part'] = (list, rules) => {
           if (state && written === state.written) this.#partRead(state, list, rules, at);
         };
-        const found = await read(client, repo, { ...ask, part });
+        const { short: left, ...found } = await read(client, repo, { ...ask, part });
         const around = new Set(ask.seeds.map(seedKey));
-        return { kind: 'repo', ...found, tried: ask.readRules, around, written };
+        const short = new Set(ask.seeds.filter(({ number }) => left.includes(number)).map(seedKey));
+        return { kind: 'repo', ...found, tried: ask.readRules, around, short, written };
       }
       case 'read': {
         const { name, stamp: stamped, generation, written, run, known } = job.read;
@@ -3453,6 +3483,7 @@ export class Poller {
         const now = this.#config.monotonic();
         const { rules, list, kept, tried } = outcome;
         state.around = outcome.around;
+        state.short = outcome.short;
         state.failures = 0;
         state.retryAt = undefined;
         if (rules) {
