@@ -6,18 +6,22 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import {
   at,
+  comment,
   log,
   NOON,
   object,
   PLAYGROUND,
   Polling,
+  postComment,
   pr,
   recorded,
   useFakeClock,
   withBody,
   type Logged,
+  type PollingOptions,
   type There,
 } from './support/polling.ts';
+import { pollConfig, type Presence } from '../src/poll/governor.ts';
 
 beforeEach(useFakeClock);
 
@@ -37,6 +41,10 @@ class Living {
   #given = { version: 0, updated: '' };
   /** What GitHub answers instead, as while it's in trouble. */
   instead: Interaction | undefined;
+  /** Whether it changes again with every answer, as one two of GitHub's servers disagree on. */
+  restless = false;
+  /** Whether an answer has its ETag, which a proxy may drop. */
+  tagged = true;
 
   /** Has the pull request changed, or only its ETag. */
   change(now: Record<string, Json> = {}): void {
@@ -47,10 +55,12 @@ class Living {
   readonly there: There = (what) => {
     if (!what.startsWith('GET /pulls/1')) return undefined;
     if (this.instead) return this.instead;
+    if (this.restless) this.change({ review_comments: 100 + this.#version });
     const answer = withBody(at(this.#recorded, 0), (body) => {
       Object.assign(object(body), this.#now);
     });
     answer.response.headers['etag'] = `"${this.#version}"`;
+    if (!this.tagged) delete answer.response.headers['etag'];
     const updated = JSON.stringify(object(answer.response.body)['updated_at']);
     const same =
       (what.endsWith('(etag)') && this.#given.version === this.#version) ||
@@ -63,11 +73,17 @@ class Living {
 }
 
 /** #1 open since the start, glanced at every 3 s and polled every 20 s, once its first poll is in. */
-async function opened(): Promise<{ t: Polling; github: Living; asked: () => Logged[] }> {
+async function opened({ config, delay }: Pick<PollingOptions, 'config' | 'delay'> = {}): Promise<{
+  t: Polling;
+  github: Living;
+  asked: () => Logged[];
+}> {
   const github = new Living();
-  const t = await Polling.start('glances', recorded(), {
+  const r = recorded();
+  const t = await Polling.start('glances', [...r, comment(r)], {
     there: github.there,
-    config: { glanceInterval: 3000, shownGlanceInterval: 10_000 },
+    delay,
+    config: { glanceInterval: 3000, shownGlanceInterval: 10_000, ...config },
   });
   void t.poller.setOpen(pr(1));
   await t.run();
@@ -120,11 +136,137 @@ test('an ETag that moved for nothing Lo asks about, or an answer from before, po
   github.change();
   await t.runUntil(4);
   expect(asked()).toEqual(glances(3));
-  // One of GitHub's servers that's behind.
-  github.change({ title: 'An older title', updated_at: '2026-01-01T00:00:00Z' });
+  // One without an ETag says no more than it holds.
+  github.tagged = false;
+  github.change();
   await t.runUntil(7);
   expect(asked()).toEqual(glances(6));
+  github.tagged = true;
+  // One of GitHub's servers that's behind.
+  github.change({ title: 'An older title', updated_at: '2026-01-01T00:00:00Z' });
+  await t.runUntil(10);
+  expect(asked()).toEqual(glances(9));
   expect(t.events()).toEqual([]);
+});
+
+test('one GitHub says changed every time is polled once for each glance, and glanced at no more often', async () => {
+  const { t, github, asked } = await opened();
+  github.restless = true;
+  await t.runUntil(61);
+  const each = Array.from({ length: 20 }, (_, index) => 3 * (index + 1));
+  expect(asked()).toEqual(log(...each.flatMap((secs) => [...glances(secs), ...poll(secs, true)])));
+});
+
+/** The titles #1's summary was said to have since the last call. */
+const titles = (t: Polling): string[] =>
+  t.events().filter((event) => event.startsWith('summary') || event.startsWith('failed'));
+
+/** A glance takes 2.5 s, and nothing else any time. */
+const slowGlances = (what: string): number | undefined =>
+  what === 'GET /pulls/1 (etag)' ? 2500 : undefined;
+
+test('a glance answered after a write ended, or after a poll sent later, shows nothing from before', async () => {
+  const { t, github, asked } = await opened({ delay: slowGlances });
+  // The glance at 3 s is answered at 5.5 s, with what it saw as it was sent.
+  github.change({ title: 'First', updated_at: '2026-11-06T12:00:01Z' });
+  await t.runUntil(4);
+  github.change({ title: 'Second', updated_at: '2026-11-06T12:00:02Z' });
+  const posted = postComment(t.poller);
+  await t.runUntil(5);
+  expect(asked().slice(0, 2)).toEqual([
+    [3, 'GET /pulls/1 (etag)'],
+    [4, 'GET /pulls/1 (since)'],
+  ]);
+  await posted;
+  await t.runUntil(6);
+  expect(titles(t)).toEqual(['summary #1: Second']);
+  // The one at 22 s is answered at 24.5 s, after the poll at 24 s.
+  await t.runUntil(21);
+  github.change({ title: 'Third', updated_at: '2026-11-06T12:00:03Z' });
+  await t.runUntil(23);
+  github.change({ title: 'Fourth', updated_at: '2026-11-06T12:00:04Z' });
+  await t.runUntil(25);
+  expect(
+    asked()
+      .slice(-3)
+      .map(([when]) => when),
+  ).toEqual([24, 24, 24]);
+  expect(titles(t)).toEqual(['summary #1: Fourth']);
+});
+
+for (const clock of ['goes on', 'stops'] as const) {
+  test(`after a night asleep each is asked once, on a computer whose clock ${clock} meanwhile`, async () => {
+    const night = 8 * 3600;
+    let slept = 0;
+    const { t, asked } = await opened({
+      config: { monotonic: () => performance.now() + slept * 1000 },
+    });
+    void t.poller.watch(pr(2));
+    await t.runUntil(4);
+    asked();
+    t.sleep(night);
+    if (clock === 'goes on') slept = night;
+    await t.runUntil(30);
+    const all = asked().map(([, what]) => what);
+    const often = (what: string) => all.filter((each) => each === what).length;
+    expect(often('GET /pulls/2 (since)')).toBeLessThanOrEqual(1);
+    // Every 20 s, and the details, which are a night old.
+    expect(often('PullRequestCheck')).toBeLessThanOrEqual(2);
+    expect(often('PullRequest')).toBe(1);
+    expect(often('GET /pulls/1 (etag)')).toBeLessThanOrEqual(9);
+  });
+}
+
+/**
+ * How many requests ten minutes take with `tabs` tabs of a repository open and nothing changing, #1
+ * on screen, or none as when it's another account's: those GitHub counts nothing for, and those that
+ * cost a point each.
+ */
+async function tenMinutes(presence: Presence, tabs: number, onScreen = true) {
+  const r = recorded();
+  const t = await Polling.start('ten_minutes', r, {
+    config: pollConfig({ jitter: 0 }),
+    there: (what) => {
+      const [, number, conditional] = /^GET \/pulls\/(\d+)( \(\w+\))?$/.exec(what) ?? [];
+      if (number === undefined) return undefined;
+      const answer = withBody(at(r, 0), (body) => {
+        object(body)['number'] = Number(number);
+      });
+      if (conditional === undefined) return answer;
+      const { headers } = answer.response;
+      return { request: answer.request, response: { status: 304, headers } };
+    },
+  });
+  t.poller.setPresence(presence);
+  for (let number = 1; number <= tabs; number += 1) void t.poller.watch(pr(number));
+  if (onScreen) void t.poller.setOpen(pr(1));
+  await t.run();
+  await t.runUntil(1);
+  t.requests();
+  await t.runUntil(601);
+  const asked = t.requests().map(([, what]) => what);
+  const count = (kind: RegExp) => asked.filter((what) => kind.test(what)).length;
+  return {
+    free: count(/ \((?:etag|since)\)$/),
+    checks: count(/^PullRequestCheck$/),
+    details: count(/^PullRequest$/),
+    stacks: count(/^StackNeighbours$/),
+  };
+}
+
+test('what ten minutes ask of GitHub while nothing changes, by where Lo is and how many tabs are open', async () => {
+  // In front, a poll every 10 s, three glances between, and each other tab every 30 s.
+  expect(await tenMinutes('front', 1)).toEqual({ free: 240, checks: 60, details: 2, stacks: 5 });
+  expect(await tenMinutes('front', 10)).toEqual({ free: 420, checks: 60, details: 2, stacks: 5 });
+  // Behind another window, a poll every 20 s and a glance between.
+  expect(await tenMinutes('shown', 1)).toEqual({ free: 60, checks: 30, details: 2, stacks: 5 });
+  expect(await tenMinutes('shown', 10)).toEqual({ free: 240, checks: 30, details: 2, stacks: 5 });
+  // Off screen, everything every 5 minutes.
+  expect(await tenMinutes('away', 1)).toEqual({ free: 2, checks: 2, details: 0, stacks: 2 });
+  expect(await tenMinutes('away', 10)).toEqual({ free: 20, checks: 2, details: 0, stacks: 2 });
+  // An account with no tab on screen costs nothing.
+  const other = await tenMinutes('front', 10, false);
+  expect(other).toEqual({ free: 200, checks: 0, details: 0, stacks: 0 });
 });
 
 test('it’s glanced at less behind another window, never off screen, nor while its polls fail', async () => {

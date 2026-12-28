@@ -2654,7 +2654,7 @@ export class Poller {
       const { pull, schedule, written } = open;
       const own = () => (this.#open?.equals(pull) ? 'foreground' : 'background');
       poll(schedule, 'open', { kind: 'open', pull, written }, own);
-      const glance = this.#glanceDue(open);
+      const glance = this.#glanceDue(open, now);
       if (glance !== undefined) {
         const job: Job = { kind: 'glance', pull, written };
         const priority = () => (own() === 'foreground' ? 'next' : 'background');
@@ -2688,7 +2688,10 @@ export class Poller {
    * When the open pull request is glanced at next, between its polls: nothing while one is under way
    * or due first, since it asks the same and more, or after one that failed.
    */
-  #glanceDue({ pull, schedule, glancedAt, opening, written }: PullState): number | undefined {
+  #glanceDue(
+    { pull, schedule, glancedAt, opening, written }: PullState,
+    now: number,
+  ): number | undefined {
     const { lastPolled } = schedule;
     const every = (tier: Tier) =>
       interval(tier, this.#presence, this.#status.rateLimit, this.#config);
@@ -2697,7 +2700,7 @@ export class Poller {
     if (opening || schedule.isForced() || this.#failures.has(pull.key)) return undefined;
     if (this.#running.has(keyOf({ kind: 'open', pull, written }))) return undefined;
     const at = Math.max(lastPolled, glancedAt ?? lastPolled) + glance;
-    return at < lastPolled + poll ? at : undefined;
+    return Math.max(at, now) < lastPolled + poll ? at : undefined;
   }
 
   /** Whether a tab of `state`'s repository is on screen, or was a little while ago. */
@@ -3302,13 +3305,16 @@ export class Poller {
         if (!state || outcome.written !== state.written) return writes;
         const { summary: asked, seen } = outcome.asked;
         const said = answerSays(asked);
-        // From before what Lo knows, it says nothing: the next one does.
-        if (isBefore(state, said, sent.at)) return writes;
+        // From before what Lo knows, as when a poll sent after it has answered already, it says
+        // nothing: the next one does.
+        const overtaken = (state.schedule.lastPolled ?? 0) > sent.at;
+        if (overtaken || isBefore(state, said, sent.at)) return writes;
         const was = state.seen?.rest;
         noteSeen(state, seen);
         const same =
           asked.notModified ||
-          (sameJson(state.summary?.value, asked.value) && sameJson(was, seen?.rest));
+          (sameJson(state.summary?.value, asked.value) &&
+            (seen === undefined || sameJson(was, seen.rest)));
         if (same) return writes;
         this.#know(state, said);
         // Its poll says what else changed, without asking this again.
