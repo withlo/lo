@@ -777,10 +777,12 @@ function Rows({
               focusedRows.set(tab.id, row.key);
               // A link or button clicked in the row keeps focus, for what it does.
               if (inStop(event.target)) return;
+              // Asked before focus moves, which could take the selection with it.
+              const dragged = isSelected(event.currentTarget);
               list.current?.focus({ preventScroll: true });
               // A line under a review does what it's for wherever it's pressed, but for a drag over
               // its words, which selects them.
-              if (isSelected(event.currentTarget)) return;
+              if (dragged) return;
               if (row.kind === 'thread') showRowInDiff(tab, row, 'go');
               if (row.kind === 'moreThreads') toggleRow(drawn, row);
             }}
