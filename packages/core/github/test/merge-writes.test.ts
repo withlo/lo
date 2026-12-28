@@ -1122,10 +1122,10 @@ test('a merge isnt sent into a branch another pull request is open from, unless 
   ) => {
     const now = asRecord(pullRead(47, base).response.body);
     const onto = asRecord(now['base']);
-    const repo = { ...asRecord(onto['repo']), default_branch: defaultBranch };
+    const repository = { ...asRecord(onto['repo']), default_branch: defaultBranch };
     const { client, fetch } = replaying([
       stackLookup(47, []),
-      rest('GET', '/pulls/47', undefined, 200, { ...now, base: { ...onto, repo } }),
+      rest('GET', '/pulls/47', undefined, 200, { ...now, base: { ...onto, repo: repository } }),
       rest(
         'GET',
         '/pulls?head=rozed-dev%3Afeat%2Fbase&state=open&per_page=100',

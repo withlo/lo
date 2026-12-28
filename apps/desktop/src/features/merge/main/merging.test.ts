@@ -678,17 +678,19 @@ describe('a merge', () => {
     expect(run.remembered).toEqual([]);
   });
 
-  it('names the branch it goes into, and whether that’s a trunk, for its write to check', async () => {
-    const bases: [string, boolean][] = [
-      ['main', true],
+  it('names the branch it goes into, and what kind it is, for its write to check', async () => {
+    const bases: [string, string][] = [
+      ['main', 'default'],
+      // One the rules protect, whatever is open from it.
+      ['e4/queued', 'protected'],
       // One that may be an open pull request's own, which merges first.
-      ['merge/5/base', false],
+      ['merge/5/base', 'other'],
     ];
-    for (const [branch, trunk] of bases) {
+    for (const [branch, known] of bases) {
       const run = setup({ facts: factsOf({ base: branch }) });
       const plan = planOf(await run.merging.plan(ID, SQUASH));
       expect(await run.merging.confirm(plan.key)).toEqual({ kind: 'sent' });
-      expect(run.sent[0]?.into).toEqual({ branch, trunk });
+      expect(run.sent[0]?.into).toEqual({ branch, known });
     }
   });
 

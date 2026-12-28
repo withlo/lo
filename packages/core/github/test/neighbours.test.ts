@@ -229,11 +229,14 @@ test('commits GitHub gives no full answer of are asked for again in fives, and t
   expect((await commitHolders(more.client, REPO, ['C1'])).pages.get('C1')?.unread).toBe(true);
 });
 
+/** The commits from the `from`th on, up to the `to`th. */
+function commitNodes(from: number, to: number) {
+  return Array.from({ length: to - from }, (_, index) => ({
+    commit: { id: `C${from + index}`, oid: `c${from + index}` },
+  }));
+}
+
 test('a pull request’s commits are its first and its last hundred, and whole when that’s all of them', async () => {
-  const nodes = (from: number, to: number) =>
-    Array.from({ length: to - from }, (_, index) => ({
-      commit: { id: `C${from + index}`, oid: `c${from + index}` },
-    }));
   const { client, asked } = asking(({ ids }) =>
     held(
       ids.map((id) => {
@@ -244,8 +247,8 @@ test('a pull request’s commits are its first and its last hundred, and whole w
           id,
           number: 1,
           headRefOid: 'head',
-          oldest: { totalCount: total, nodes: nodes(0, 100) },
-          latest: { nodes: nodes(total - 100, total) },
+          oldest: { totalCount: total, nodes: commitNodes(0, 100) },
+          latest: { nodes: commitNodes(total - 100, total) },
         };
       }),
     ),

@@ -87,7 +87,10 @@ describe('where a layer’s diff starts', () => {
         ...pr.baseRef,
         target: { __typename: 'Commit', oid: 'f'.repeat(40) },
       },
-      commits: { ...pr.commits, nodes: [{ commit: { oid: M } }, ...(pr.commits.nodes ?? [])] },
+      commits: {
+        ...pr.commits,
+        nodes: [{ commit: { id: 'M', oid: M } }, ...(pr.commits.nodes ?? [])],
+      },
     }));
     const forest = forestOf(moved, rules);
     expect(planStart(view(moved, 87), forest, undefined)).toMatchObject({
@@ -109,7 +112,7 @@ describe('where a layer’s diff starts', () => {
     const rebased = changePull(list, 84, (pr) => ({
       ...pr,
       headRefOid: own,
-      commits: { ...pr.commits, nodes: [{ commit: { oid: own } }] },
+      commits: { ...pr.commits, nodes: [{ commit: { id: 'own', oid: own } }] },
     }));
     const forest = forestOf(rebased, rules);
     const layer = view(rebased, 84, { compareFrom: below, drawn: true });

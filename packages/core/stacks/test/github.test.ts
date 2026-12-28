@@ -55,6 +55,7 @@ import {
   protectedBy,
   replay,
   REPO,
+  text,
 } from './made.ts';
 import { readAll } from './support.ts';
 
@@ -78,6 +79,17 @@ async function readRecorded(
   const recorded = cassette(name).interactions.map(({ interaction }) => interaction);
   const list = await readAll(github, repo, recorded, { rules, now: NOW });
   return { list, rules, github };
+}
+
+/** The branches each request sent through `fetch` looked up the merged pull requests of, in order. */
+function lookupsIn(fetch: ReplayFetch): string[][] {
+  return fetch.seen.flatMap(({ method, body }) => {
+    if (method === 'GET') return [];
+    const sent: Json = JSON.parse(new TextDecoder().decode(body));
+    if (!isObject(sent) || sent['operationName'] !== 'MergedPullRequests') return [];
+    const branches = Object.entries(object(sent['variables'])).filter(([key]) => /^b\d$/.test(key));
+    return [[...new Set(branches.map(([, branch]) => text(branch)))]];
+  });
 }
 
 /** The node IDs of `numbers`, in that order. */
@@ -186,11 +198,11 @@ test('e2s tree and github stack and e3s rebase', async () => {
   const x = list.merged.find((pr) => pr.number === 10);
   expect([x?.headRefName, x?.headRefOid]).toEqual(['e3/x', X_HEAD]);
   expect(x && fromMerged(x).commits.at(-1)).toBe(X_HEAD);
-  // The bases of the later pull requests have no pull request of their own: one request looks them
-  // all up with x's branch, and finds x alone.
+  // The bases of the later pull requests have no pull request of their own: they're looked up with
+  // x's branch, the one on screen's first, and only x is found.
   expect(list.lookups.map((lookup) => [lookup.branch, lookup.found.length])).toEqual([
-    ['e10/base', 0],
     ['e12/base', 0],
+    ['e10/base', 0],
     ['e3/x', 1],
     ['e6/base', 0],
     ['e8/base', 0],
@@ -268,16 +280,11 @@ test('e3s merged layer is looked up by its branch', async () => {
     recorded.map(({ interaction }) => interaction),
     { rules: noTrunkRules(), now: NOW },
   );
-  // `e3/x`, which y targets, is looked up with the later pull requests' bases, in one request.
-  const lookups = fetch.seen.filter(({ body }) =>
-    new TextDecoder().decode(body).includes('"MergedPullRequests"'),
-  );
-  expect(lookups).toHaveLength(1);
-  const request = JSON.parse(new TextDecoder().decode(lookups[0]?.body)) as unknown;
-  expect(request).toMatchObject({
-    operationName: 'MergedPullRequests',
-    variables: { b2: 'e3/x' },
-  });
+  // `e3/x`, which y targets, is looked up with the other later pull requests' bases, in one request,
+  // after the base of the one on screen.
+  const lookups = lookupsIn(fetch);
+  expect(lookups).toHaveLength(2);
+  expect(lookups.map((branches) => branches.includes('e3/x'))).toEqual([false, true]);
   expect(list.merged.map((pr) => pr.number)).toEqual([10]);
   expectE3NeedsRebase(stacksOf(list, noTrunkRules()));
 });
@@ -549,12 +556,12 @@ test('lookups are carried over while their branch stays put', async () => {
   const github = client(fetch);
   const rules = noTrunkRules();
   const known = await readAll(github, REPO, all, { rules, now: NOW });
-  expect(fetch.seen).toHaveLength(2);
+  expect(lookupsIn(fetch)).toEqual([['gone']]);
   expect(known.lookups[0]?.tip).toBe(oid('gone'));
 
   // Read again with nothing moved: no lookup.
   const again = await readAll(github, REPO, all, { rules, known, now: NOW });
-  expect(fetch.seen).toHaveLength(3);
+  expect(lookupsIn(fetch)).toHaveLength(1);
   expect(again.lookups).toEqual(known.lookups);
 
   // `gone` moved: it's looked up again.
@@ -563,11 +570,11 @@ test('lookups are carried over while their branch stays put', async () => {
   const allMoved = [openPage([moved]), lookedUp(['gone'], [[]])];
   const movedFetch = replay(allMoved);
   const later = await readAll(client(movedFetch), REPO, allMoved, { rules, known, now: NOW });
-  expect(movedFetch.seen).toHaveLength(2);
+  expect(lookupsIn(movedFetch)).toEqual([['gone']]);
   expect(later.lookups[0]?.tip).toBe(oid('moved'));
 });
 
-test('the branches most pull requests target are looked up first', async () => {
+test('the branches most pull requests target are looked up first, after the one on screen’s', async () => {
   // More branches than the lookups allow, one pull request on each, and three on `busy`.
   const names = Array.from(
     { length: MAX_BRANCH_LOOKUPS + 5 },
@@ -575,8 +582,9 @@ test('the branches most pull requests target are looked up first', async () => {
   );
   const open: Json[] = names.map((name, index) => openPr(index + 10, name, `pr-${index}`, ['x']));
   for (const number of [1, 2, 3]) open.push(openPr(number, 'busy', `busy-${number}`, ['x']));
-  const ranked = ['busy', ...names].slice(0, MAX_BRANCH_LOOKUPS);
-  const answers: Interaction[] = [];
+  const [own = '', ...others] = names;
+  const ranked = ['busy', ...others].slice(0, MAX_BRANCH_LOOKUPS - 1);
+  const answers: Interaction[] = [lookedUp([own], [])];
   for (let start = 0; start < ranked.length; start += BRANCHES_A_REQUEST) {
     answers.push(lookedUp(ranked.slice(start, start + BRANCHES_A_REQUEST), []));
   }
@@ -584,7 +592,7 @@ test('the branches most pull requests target are looked up first', async () => {
 
   expect(list.mergedTruncated).toBe(true);
   expect(list.lookups).toHaveLength(MAX_BRANCH_LOOKUPS);
-  expect(list.lookups[0]?.branch).toBe('busy');
+  expect(list.lookups.slice(0, 3).map(({ branch }) => branch)).toEqual([own, 'busy', others[0]]);
 });
 
 test('a failed lookup keeps the list', async () => {
@@ -720,8 +728,7 @@ test('ruleset trunks are never looked up as layers', async () => {
   const github = client(fetch);
   const rules = await readTrunkRules(github, REPO, undefined);
   const list = await readAll(github, REPO, all, { rules, now: NOW });
-  // No lookup of `develop`: the replay would have no answer for it.
-  expect(fetch.seen).toHaveLength(2);
+  expect(lookupsIn(fetch)).toEqual([]);
   expect(list.lookups).toEqual([]);
   expect(link(stacksOf(list, rules), 2)).toEqual([onBranch('develop'), undefined]);
 });
@@ -788,12 +795,12 @@ test('a lookup that found nothing is read again after a day', async () => {
   const github = client(fetch);
   const rules = noTrunkRules();
   const known = await readAll(github, REPO, all, { rules, now: NOW });
-  expect(fetch.seen).toHaveLength(2);
+  expect(lookupsIn(fetch)).toHaveLength(1);
 
   // Carried over within a day.
   await readAll(github, REPO, all, { rules, known, now: NOW + 23 * HOUR });
-  expect(fetch.seen).toHaveLength(3);
+  expect(lookupsIn(fetch)).toHaveLength(1);
   // Looked up again after one.
   await readAll(github, REPO, all, { rules, known, now: NOW + 25 * HOUR });
-  expect(fetch.seen).toHaveLength(5);
+  expect(lookupsIn(fetch)).toHaveLength(2);
 });

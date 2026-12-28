@@ -36,6 +36,7 @@ import {
   openPr,
   replay,
   REPO,
+  text,
   type JsonObject,
 } from './made.ts';
 import { readAround, inTurn } from './scenarios/neighbours.ts';
@@ -44,8 +45,7 @@ const NOW = Date.now();
 
 /** The branch `pr` is into. */
 function baseOf(pr: JsonObject): string {
-  const base = pr['baseRefName'];
-  return typeof base === 'string' ? base : '';
+  return text(pr['baseRefName']);
 }
 
 /** A made-up repository: its open pull requests and its merged ones, with nothing else to look up. */
@@ -285,7 +285,7 @@ class Changing {
       return given;
     }
     const { operationName, variables: sent }: JsonObject = JSON.parse(await request.clone().text());
-    const [what, variables] = [String(operationName), object(sent)];
+    const [what, variables] = [text(operationName), object(sent)];
     await this.after?.(what, variables);
     const body: Json = JSON.parse(await (await answer(request)).text());
     const data = object(object(body)['data']);
@@ -311,7 +311,7 @@ class Changing {
     const { open, merged = [], closed = [] } = this.repository;
     const pr = [...open, ...merged, ...closed].find((each) => each['number'] === number);
     if (!pr) throw new Error(`there's no #${number}`);
-    const [id, head] = [String(pr['id']), String(pr['headRefName'])];
+    const [id, head] = [text(pr['id']), text(pr['headRefName'])];
     return { id, number, head, base: baseOf(pr), defaultBranch: 'main' };
   }
 
@@ -486,12 +486,14 @@ test('a stack nothing changed in costs nothing to read again', async () => {
   }
 });
 
+/** What the layer at `position` of a GitHub stack of two says of that. */
+function native(position: number): JsonObject {
+  return { stackEntry: { position, stack: { number: 9, size: 2, baseRefName: 'main' } } };
+}
+
 test('one that joins the GitHub stack, or leaves it, is found though its own entry didn’t change', async () => {
   const github = new Changing({ open: onto('main', 1, 4) });
   expect((await github.read([1])).list.pullRequests).toHaveLength(1);
-  const native = (position: number): JsonObject => ({
-    stackEntry: { position, stack: { number: 9, size: 2, baseRefName: 'main' } },
-  });
   github.later((before) => withFields(withFields(before, 1, native(1)), 3, native(2)));
   const { list } = await github.read([1]);
   expect(stackOf(stacksOf(list, noTrunkRules()), 1)?.layers).toEqual([1, 3]);
@@ -765,7 +767,7 @@ test('a stack found from its neighbours is the one found among every pull reques
 function commitsOf(pr: JsonObject | undefined): string[] {
   const nodes = pr ? object(pr['commits'])['nodes'] : [];
   return (Array.isArray(nodes) ? nodes : []).map((node) =>
-    String(object(object(node)['commit'])['oid']),
+    text(object(object(node)['commit'])['oid']),
   );
 }
 
@@ -786,7 +788,7 @@ function changedOnce(
   const number = Number(pr['number']);
   const commit = `${number}at${Date.parse(when)}`;
   const others = [...open, ...merged].filter((each) => each !== pr);
-  const branches = others.map((each) => String(each['headRefName']));
+  const branches = others.map((each) => text(each['headRefName']));
   const base = roll(3) === 0 ? 'main' : (branches[roll(branches.length)] ?? 'main');
   const moved = { ...pr, updatedAt: when };
   const instead = (...prs: JsonObject[]) => open.flatMap((each) => (each === pr ? prs : [each]));
@@ -803,7 +805,7 @@ function changedOnce(
     case 4: {
       const how = roll(2) === 0 ? 'squash' : 'merge';
       const [into, own] = [baseOf(pr), commitsOf(pr)];
-      const gone = mergedPr(number, into, String(pr['headRefName']), own, how);
+      const gone = mergedPr(number, into, text(pr['headRefName']), own, how);
       const landed = [...(how === 'merge' ? own : []), `${how}${number}`];
       const after = instead().map((each) =>
         each['headRefName'] === into
@@ -840,6 +842,11 @@ function changedOnce(
   }
 }
 
+/** Where `pr` says it is in its GitHub stack. */
+function positionOf(pr: JsonObject): number {
+  return Number(object(pr['stackEntry'])['position']);
+}
+
 /**
  * `repository` with each open one's base branch where the pull request from it is, or was last, and
  * the layers of a GitHub stack numbered from the bottom, as GitHub has them.
@@ -854,8 +861,7 @@ function settled({ open, merged = [], closed = [] }: Repository): Repository {
   );
   const places = new Map(
     [...layers.values()].flatMap((stack) => {
-      const position = (pr: JsonObject) => Number(object(pr['stackEntry'])['position']);
-      const inPlace = stack.toSorted((a, b) => position(a) - position(b));
+      const inPlace = stack.toSorted((a, b) => positionOf(a) - positionOf(b));
       return inPlace.map((pr, index): [JsonObject, number] => [pr, index + 1]);
     }),
   );

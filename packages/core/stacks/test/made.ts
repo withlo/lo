@@ -66,6 +66,11 @@ export function replay(answers: Interaction[]): ReplayFetch {
   return replayFetch(new Replay('made_up', answers));
 }
 
+/** `json` as text: empty for anything but text or a number. */
+export function text(json: Json | undefined): string {
+  return typeof json === 'string' || typeof json === 'number' ? String(json) : '';
+}
+
 /** A commit's SHA, made from a name. */
 export function oid(name: string): string {
   return name.padStart(40, '0');

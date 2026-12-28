@@ -179,9 +179,9 @@ export class RecordedLists {
       if (isOpen.has(number)) return [];
       const id =
         pull['id'] ??
-        this.#ids.get(`${repo}#${String(number)}`) ??
+        this.#ids.get(`${repo}#${text(number)}`) ??
         before.get(number)?.['id'] ??
-        `merged ${String(number)}`;
+        `merged ${text(number)}`;
       return [{ ...UNSAID, ...pull, id, state: 'MERGED' }];
     });
     return [...open, ...merged];
@@ -250,7 +250,7 @@ export class RecordedLists {
     return answerOf(list.headers, {
       rateLimit: null,
       repository: { id: of },
-      nodes: (Array.isArray(ids) ? ids : []).map((id) => given(String(id), all, of)),
+      nodes: (Array.isArray(ids) ? ids : []).map((id) => given(text(id), all, of)),
     });
   }
 
@@ -400,14 +400,16 @@ const UNSAID: Fields = {
 const COMMIT_ID = /^commit /;
 
 function commitNode(oid: Json): Json {
-  return { commit: { id: `commit ${String(oid)}`, oid } };
+  return { commit: { id: `commit ${text(oid)}`, oid } };
 }
 
 /** `pull` as `StackNeighbours` gives one: with its latest commits, and not when it last changed. */
-function withCommits({ updatedAt: _, ...pull }: Fields): Fields {
+function withCommits(pull: Fields): Fields {
   const commits = commitsOf(pull);
   const given = commits.slice(-COMMITS_GIVEN).map(commitNode);
-  return { ...pull, commits: { totalCount: commits.length, nodes: given } };
+  const read = { ...pull, commits: { totalCount: commits.length, nodes: given } };
+  delete read['updatedAt'];
+  return read;
 }
 
 /** `pull` as `CommitHolders` names one. */

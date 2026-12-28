@@ -217,8 +217,9 @@ function requested(request: MergeRequest | { refusal: string }): MergeRequest {
   return request;
 }
 
-/** A merge into `branch`, whose rules protect all but {@link BASE}. */
+/** A merge into `branch`: the default one, or one whose rules protect it, but for {@link BASE}. */
 export function into(branch: string): Into {
+  if (branch === 'main') return { branch, known: 'default' };
   return { branch, known: branch === BASE ? 'other' : 'protected' };
 }
 

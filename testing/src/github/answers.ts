@@ -322,6 +322,11 @@ export function folderOf(holdings: Holdings, owner: string, repo: string): strin
 /** How often GitHub asks for a ref to be read, at most, in seconds. */
 const REF_INTERVAL = '300';
 
+/** Orders pull requests by when they last changed, the latest first. */
+function lastChanged(a: MadePull, b: MadePull): number {
+  return b.updatedAt.localeCompare(a.updatedAt);
+}
+
 /** Answers a REST read of `path`, or nothing for one the made GitHub doesn't know. */
 export function restAnswer(
   holdings: Holdings,
@@ -342,8 +347,8 @@ export function restAnswer(
 
   if (rest === '') return { json: repositoryView(pulls[0]!) };
   if (rest === '/pulls') {
-    const changed = (a: MadePull, b: MadePull) => b.updatedAt.localeCompare(a.updatedAt);
-    const newest = query.get('sort') === 'updated' ? pulls.toSorted(changed) : pulls.toReversed();
+    const newest =
+      query.get('sort') === 'updated' ? pulls.toSorted(lastChanged) : pulls.toReversed();
     return listed(newest, path, query, pullView);
   }
   if (rest.startsWith('/rules/branches/') || rest === '/activity') return { json: [] };

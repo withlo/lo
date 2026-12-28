@@ -330,7 +330,9 @@ describe('polling', () => {
     expect(await poller.setOpen(pr(1))).toBeUndefined();
     await run();
 
-    expect(polled).toEqual(['summary', 'check', 'details', 'trunkRules', 'openPullRequests']);
+    // The open pull requests are given as more of what's around it is known, and once it all is.
+    const kinds = polled.filter((kind, at) => kind !== polled[at - 1]);
+    expect(kinds).toEqual(['summary', 'check', 'details', 'trunkRules', 'openPullRequests']);
     expect(poller.pullRequest(pr(1))?.details.title).toBe('feat: stack layer A');
     // Every request carried the account's token, and only to GitHub's API.
     expect(

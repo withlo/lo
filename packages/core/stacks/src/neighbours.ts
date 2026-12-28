@@ -92,6 +92,8 @@ interface Next {
   readonly front: Asks;
   readonly rest: Asks;
   readonly slow: { readonly front: SlowAsks; readonly rest: SlowAsks };
+  /** The open pull requests of the stack on screen, by number. */
+  readonly inFront: ReadonlySet<number>;
   /** Whether some of what the stack on screen's merge takes is still being asked about. */
   readonly frontReading: boolean;
   /** The stack on screen as far as it's known, to tell when more of it is. */
@@ -250,11 +252,18 @@ export async function readNeighbours(
       walk.take(next.front, more);
       continue;
     }
+    const rest =
+      isNothing(next.rest) || !affords(pointsOf(next.rest), false) ? undefined : next.rest;
     if (!list.mergedTruncated) {
       const { length } = list.merged;
-      const looked = await lookUpMerged(client, repo, list, walk.carried, rules, ask.now, lookups);
+      // Those under the stack on screen first, and the others' once it's known which branches no open
+      // pull request comes from.
+      const inFront = ({ number }: OpenPullRequest) => next.inFront.has(number);
+      const under = rest ? { ...list, pullRequests: list.pullRequests.filter(inFront) } : list;
+      const looked = await lookUpMerged(client, repo, under, walk.carried, rules, ask.now, lookups);
       lookups -= looked;
       if (looked > 0) spend(Math.ceil(looked / 10));
+      list.mergedTruncated = under.mergedTruncated;
       walk.lookedUp(list);
       // A merged layer leads further down, and to what else is on its branch.
       if (list.merged.length > length) continue;
@@ -274,8 +283,6 @@ export async function readNeighbours(
         continue;
       }
     }
-    const rest =
-      isNothing(next.rest) || !affords(pointsOf(next.rest), false) ? undefined : next.rest;
     if (!next.frontReading && rest === undefined) askSlow(next.slow.rest, false);
     if (rest !== undefined || pending.size > 0) {
       // The stack on screen is as good as known, while the rest is still to come.
@@ -581,7 +588,8 @@ class Walk {
         .slice(0, MAX_OPEN_PULL_REQUESTS)
         .toSorted(byCreation);
       list.truncated = true;
-      return { list, front, rest, slow, frontReading: false, shown: undefined, landed };
+      const [inFront, frontReading, shown] = [new Set<number>(), false, undefined];
+      return { list, front, rest, slow, inFront, frontReading, shown, landed };
     }
     const leftOut = new Set(missing);
     const stacks = stacksIn(list, rules);
@@ -672,6 +680,7 @@ class Walk {
       front,
       rest,
       slow,
+      inFront: shown.line,
       frontReading,
       shown:
         own === undefined
