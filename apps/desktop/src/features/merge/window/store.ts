@@ -5,6 +5,7 @@
 // main last said, and what the auto-merge watch last said of each pull request.
 // Only this feature writes here.
 
+import type { ProblemAction } from '@lo/ui';
 import { createStore } from 'zustand/vanilla';
 
 import { tabState } from '../../tab/window/shared.ts';
@@ -94,11 +95,12 @@ export interface Panel {
   readonly trouble: PanelTrouble | undefined;
 }
 
-/** A failure the panel shows: what failed, why, and GitHub's own text. */
+/** A failure the panel shows: what failed, why, GitHub's own text, and what to do, if anything. */
 export interface PanelTrouble {
   readonly title: string;
   readonly reason: string | undefined;
   readonly details: string | undefined;
+  readonly action?: ProblemAction | undefined;
 }
 
 export const panels = tabState<Panel>(() => ({

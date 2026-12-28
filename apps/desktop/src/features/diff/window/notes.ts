@@ -10,9 +10,9 @@ import type { NotesView, NoteView, RenderNotes } from '@lo/ui/code';
 import { keyLabels } from '@lo/ui/commands';
 import { createElement } from 'react';
 import { flushSync } from 'react-dom';
-import { createRoot } from 'react-dom/client';
 
 import { registry } from '../../../window/commands/registry.ts';
+import { rootIn } from '../../../window/root.tsx';
 import { noteLines } from './explained.ts';
 
 /** The attribute on the slot a note's words are drawn in, which holds the note's key. */
@@ -55,7 +55,7 @@ function sameWords(a: NoteView, b: NoteView): boolean {
  * overview", which runs `diff.showInOverview` on it.
  */
 export const renderNotes: RenderNotes = (host, given, how, close) => {
-  const root = createRoot(host);
+  const root = rootIn(host);
   const drawn = new Map<string, Drawn>();
   const draw = ({ notes, focused, label }: NotesView) => {
     const popover = how === 'popover';
@@ -119,8 +119,7 @@ export const renderNotes: RenderNotes = (host, given, how, close) => {
       gone = true;
       for (const each of drawn.values()) each.undraw();
       drawn.clear();
-      // Not while React may be rendering, as when the view takes notes down in an effect.
-      queueMicrotask(() => root.unmount());
+      root.remove();
     },
   };
 };

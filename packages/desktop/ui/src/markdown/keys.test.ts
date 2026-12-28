@@ -78,6 +78,12 @@ describe('NodeKeys', () => {
     expect(inside(image('a'), image('b'))).not.toBe(0);
   });
 
+  it('knows code by what it says, before its colors come and after', () => {
+    const code: Block = { kind: 'code', language: 'ts', text: 'if' };
+    const { was, now } = drawn([code], [...blocks('New'), { ...code, tokens: [0, 2, 6] }]);
+    expect(now[1]).toBe(was[0]);
+  });
+
   it('keeps the keys of a key kept before, and gives new ones no other had', () => {
     const first = blocks('One\n\nTwo');
     const second = blocks('New\n\nOne\n\nTwo');

@@ -2,8 +2,10 @@ import { clock } from '@lo/ui';
 import { expect, test } from 'vitest';
 
 import type { PendingReviewRow, ThreadRow } from '../../comments/contract.ts';
+import type { ComparisonView } from '../../revisions/contract.ts';
 import type { ReviewEventRow } from '../contract.ts';
 import {
+  cameAfter,
   nextVerdict,
   otherRevisionOf,
   pausedUntil,
@@ -46,7 +48,6 @@ function sent(event: ReviewEventRow, overrides: Partial<Sent> = {}): Sent {
 function input(overrides: Partial<StepInput> = {}): StepInput {
   return {
     subject: subject(),
-    as: 'rozed-bot',
     event: 'COMMENT',
     text: 'Reads well.',
     kept: true,
@@ -120,25 +121,12 @@ test('the main button is named for the verdict, and dimmed with why while what c
   expect(off({ subject: subject({ pending: { kind: 'unknown' } }) })).toBeUndefined();
 });
 
-test('until Lo knows of a summary it keeps, a press waits, and goes only if there turns out to be none', () => {
-  const none = subject({ pending: { kind: 'none' } });
-  const asks = (overrides: Partial<StepInput>) => stepOf(input(overrides), label).asks;
-  const early = { subject: none, kept: false };
-  expect(stepOf(input(early), label)).toMatchObject({ busy: true, working: 'Checking…' });
+test('until Lo knows of a summary it keeps, the button is at work and still takes a press', () => {
+  const early = { subject: subject({ pending: { kind: 'none' } }), kept: false };
+  const checks = { busy: true, takes: true, working: 'Checking…', off: undefined };
+  expect(stepOf(input(early), label)).toMatchObject(checks);
   // Nor does it say there's nothing to send.
-  expect(stepOf(input({ ...early, text: '' }), label)).toMatchObject({
-    busy: true,
-    off: undefined,
-  });
-  expect(asks(early)).toBe(asks({ subject: none }));
-  for (const other of [
-    {},
-    { ...early, text: 'Reads well!' },
-    { ...early, as: 'mira-chen' },
-    { subject: subject({ pending: { kind: 'none' }, on: R2 }) },
-  ]) {
-    expect(asks(other)).not.toBe(asks(early));
-  }
+  expect(stepOf(input({ ...early, text: '' }), label)).toMatchObject(checks);
 });
 
 test('a review goes before your pending review is read, but Lo can’t say yet there’s nothing to send', () => {
@@ -147,15 +135,16 @@ test('a review goes before your pending review is read, but Lo can’t say yet t
   expect(stepOf(input({ ...early, text: '', event: 'APPROVE' }), label).busy).toBe(false);
   expect(stepOf(input({ ...early, text: '' }), label)).toMatchObject({
     busy: true,
+    takes: true,
     off: undefined,
   });
 });
 
-test('on its way, the button says so by its verdict, and a press asks for nothing more', () => {
+test('on its way, the button says so by its verdict, and a press does nothing more', () => {
   expect(stepOf(input({ sent: sent('APPROVE'), event: 'COMMENT' }), label)).toMatchObject({
     busy: true,
     working: 'Approving…',
-    asks: undefined,
+    takes: false,
   });
   // As another view of the pull request sends one.
   expect(stepOf(input({ state: 'sending' }), label)).toMatchObject({
@@ -179,13 +168,23 @@ test('what went wrong shows until the next review goes, and the button still sub
   });
   expect(failed({ kind: 'pendingUnknown' }).problem?.reason).toBe('GitHub didn’t respond.');
   const review = { id: 'PRR_1', commit: R3, comments: 1 };
-  expect(failed({ kind: 'pendingUnseen', review }).problem?.reason).toBe(
-    'Your pending review has 1 comment now.',
+  expect(failed({ kind: 'pendingUnseen', review, unseen: 1 }).problem?.reason).toBe(
+    'Your pending review has 1 comment you haven’t seen.',
   );
+  expect(failed({ kind: 'pendingUnread', review }).problem).toEqual({
+    title: 'Couldn’t approve r3',
+    reason: 'Couldn’t read every comment in your pending review.',
+    onGithub: true,
+  });
   expect(failed({ kind: 'otherRevision', reviewOn: R2 }).problem?.reason).toBe(
     'Your pending review is on r2.',
   );
+  expect(failed({ kind: 'summaryUnseen' }).problem?.reason).toBe(
+    'You have a draft summary you haven’t seen.',
+  );
+  expect(failed({ kind: 'late' }).problem?.reason).toBe('It took too long to send.');
   // Its answer lost, and found not to have gone.
+  expect(failed({ kind: 'unanswered' }).problem?.reason).toBe('GitHub didn’t respond.');
   expect(failed(undefined).problem?.reason).toBe('GitHub didn’t respond.');
   // One sent before Lo started, whose verdict it doesn't know.
   expect(stepOf(input({ state: 'notSubmitted' }), label).problem).toEqual({
@@ -202,15 +201,17 @@ test('what went wrong shows until the next review goes, and the button still sub
 test('a lost answer is "not confirmed" at once, looked for with "Checking…", and named by what was sent', () => {
   const lost = sent('APPROVE', { stage: 'lost' });
   const problem = { title: 'Approval not confirmed', reason: 'GitHub didn’t respond.' };
-  const check = { label: 'Check again', working: 'Checking…', does: 'check', asks: undefined };
+  const check = { label: 'Check again', working: 'Checking…', does: 'check' };
   expect(stepOf(input({ state: 'checking', sent: lost }), label)).toMatchObject({
     ...check,
     busy: true,
+    takes: false,
     problem,
   });
   expect(stepOf(input({ state: 'unknown', sent: lost }), label)).toMatchObject({
     ...check,
     busy: false,
+    takes: true,
     problem,
   });
   // Asked for, the look keeps what it's about over it, at work until it says.
@@ -229,7 +230,10 @@ test('the header says your review from the press, then as GitHub has it', () => 
     readAt,
   });
   const says = (of: Partial<Parameters<typeof standingOf>[0]>) =>
-    standingOf({ sent: undefined, state: null, on: R3, read: undefined, ...of }, label);
+    standingOf(
+      { sent: undefined, state: null, on: R3, newer: false, read: undefined, ...of },
+      label,
+    );
   expect(says({})).toBeUndefined();
   expect(says({ read: read(null) })).toBeUndefined();
   expect(says({ read: read('APPROVE') })).toMatchObject({ text: 'You approved r3', going: false });
@@ -246,7 +250,6 @@ test('the header says your review from the press, then as GitHub has it', () => 
   expect(says({ sent: done, read: read(null, R3, at + 1_000) })?.text).toBe('You approved r3');
   // Read a while later without it, it was dismissed since.
   expect(says({ sent: done, read: read(null, R3, at + 60_000) })).toBeUndefined();
-  expect(says({ sent: done, on: R2 })).toBeUndefined();
   expect(says({ sent: sent('APPROVE', { stage: 'failed' }) })).toMatchObject({
     kind: 'failed',
     text: 'Couldn’t approve r3',
@@ -261,6 +264,49 @@ test('the header says your review from the press, then as GitHub has it', () => 
   expect(says({ state: 'notSubmitted' })?.text).toBe('Couldn’t submit the review');
 });
 
+/** Your verdict as GitHub had it at `readAt`: `event` on revision `on`, or none with no revision. */
+function verdictRead(
+  on: string | null,
+  readAt: number,
+  event: 'APPROVE' | 'REQUEST_CHANGES' = 'APPROVE',
+) {
+  return { yours: on === null ? null : { event, on }, readAt };
+}
+
+test('the header goes on saying what you sent of an older revision, and that the one on screen is new', () => {
+  const at = 100_000;
+  const done = sent('APPROVE', { on: R2, stage: 'done', at });
+  const says = (of: Partial<Parameters<typeof standingOf>[0]>) =>
+    standingOf({ sent: done, state: null, on: R3, newer: true, read: undefined, ...of }, label);
+  expect(says({})).toMatchObject({
+    kind: 'yours',
+    event: 'APPROVE',
+    going: false,
+    text: 'You approved r2. r3 is new',
+  });
+  // An older one on screen isn't new.
+  expect(says({ newer: false })?.text).toBe('You approved r2');
+  // As GitHub counts it, a while later too.
+  expect(says({ read: verdictRead(R2, at + 60_000) })?.text).toBe('You approved r2. r3 is new');
+  // Not once GitHub counts it no more, as where a push dismisses an approval.
+  expect(says({ read: verdictRead(null, at + 1_000) })?.text).toBe('You approved r2. r3 is new');
+  expect(says({ read: verdictRead(null, at + 60_000) })).toBeUndefined();
+  // A verdict on the one on screen since says that alone.
+  expect(says({ read: verdictRead(R3, at + 1_000, 'REQUEST_CHANGES') })?.text).toBe(
+    'You requested changes on r3',
+  );
+});
+
+test('a revision came after another by the order they were pushed in', () => {
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are read.
+  const view = { revisions: [{ head: R2 }, { head: R3 }] } as unknown as ComparisonView;
+  expect(cameAfter(view, R3, R2)).toBe(true);
+  expect(cameAfter(view, R2, R3)).toBe(false);
+  // A commit that's no revision Lo knows.
+  expect(cameAfter(view, R3, '4'.repeat(40))).toBe(false);
+  expect(cameAfter(undefined, R3, R2)).toBe(false);
+});
+
 test('what didn’t go says nothing more, in the header or the dialog, once GitHub shows it as yours since', () => {
   const shows = (event: 'APPROVE' | 'REQUEST_CHANGES' | null, on = R3) => ({
     yours: event && { event, on },
@@ -269,7 +315,7 @@ test('what didn’t go says nothing more, in the header or the dialog, once GitH
   const failed = sent('APPROVE', { stage: 'failed', had: { event: 'APPROVE', on: R2 } });
   const given = shows('APPROVE');
   const now = stillSaid(failed, 'notSubmitted', given);
-  expect(standingOf({ ...now, on: R3, read: given }, label)).toMatchObject({
+  expect(standingOf({ ...now, on: R3, newer: false, read: given }, label)).toMatchObject({
     kind: 'yours',
     text: 'You approved r3',
   });

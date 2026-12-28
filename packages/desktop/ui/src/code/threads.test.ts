@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import type { RenderThread, ThreadView } from './api.ts';
-import { type ThreadHost, Threads } from './threads.ts';
+import { newNames, type ThreadHost, Threads } from './threads.ts';
 
 const real = globalThis.ResizeObserver;
 
@@ -92,6 +92,30 @@ describe('a thread', () => {
     expect(host.dom.isConnected).toBe(false);
   });
 
+  test('given another id, it’s the thread it was, in the element it had, as tall as it was', () => {
+    const { made, take, asked } = threads();
+    const host = take(thread('mine'));
+    made.draw(host);
+    host.measured(64, 100);
+    host.setOpen(false);
+    made.rename(
+      new Map([
+        ['mine', 'theirs'],
+        ['elsewhere', 'other'],
+      ]),
+    );
+    expect([made.get('mine'), made.get('other')]).toEqual([undefined, undefined]);
+    expect(made.get('theirs')).toBe(host);
+    expect(host.dom.dataset.threadId).toBe('theirs');
+    // Told of its id as the thread is taken with it, once.
+    asked.length = 0;
+    take(thread('theirs'));
+    take(thread('theirs'));
+    expect(asked).toEqual(['update theirs collapsed v1']);
+    host.setOpen(true);
+    expect(host.estimate).toBe(64);
+  });
+
   test('stays open or collapsed as the reader left it until the caller says otherwise', () => {
     const { made, take, asked } = threads();
     const host = take(thread('one'));
@@ -123,6 +147,21 @@ describe('a thread', () => {
     expect(host.dom.style.height).toBe('50px');
     host.unpin();
     expect(host.dom.style.height).toBe('');
+  });
+});
+
+describe('ids', () => {
+  test('a thread’s new id is one for the thread drawn with the one it had, and no other', () => {
+    const next = [
+      { ...thread('theirs'), was: 'mine' },
+      { ...thread('not drawn'), was: 'never' },
+      // Drawn with both, it's two threads: each keeps its own.
+      { ...thread('both'), was: 'old' },
+      { ...thread('same'), was: 'same' },
+      thread('plain'),
+    ];
+    const drawn = new Set(['mine', 'old', 'both', 'same', 'plain']);
+    expect([...newNames(next, (id) => drawn.has(id))]).toEqual([['mine', 'theirs']]);
   });
 });
 

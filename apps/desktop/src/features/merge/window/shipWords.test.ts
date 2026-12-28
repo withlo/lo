@@ -303,6 +303,15 @@ it('says where a run stopped, what went wrong, and what the button does', () => 
     reason: 'GitHub returned an error.',
     again: { kind: 'try' },
   });
+  // Your pending review can't go from here, however often it's tried.
+  const unread = refusalOf('Unread.', { kind: 'pendingUnread' });
+  expect(
+    runningOf(
+      plan,
+      viewOf(plan, { phase: { kind: 'stopped', at: 'approve', refusal: unread, stop: null } }),
+      undefined,
+    ).end,
+  ).toMatchObject({ reason: 'Unread.', again: { kind: 'onGithub', repo: 'rozed-dev/e2e' } });
   // Its answer lost, a look shows whether it approved, sending nothing.
   expect(
     runningOf(

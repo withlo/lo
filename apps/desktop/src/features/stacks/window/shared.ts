@@ -1,17 +1,35 @@
-// What the stacks share with other features' window code: how many review threads the layer on
-// screen has unresolved, which another feature counts, for its row in the stack's tree; and the
-// offer to convert the stack to a GitHub stack, which the merge panel makes too, while the stacks
-// offer it, with the same Dismiss menu as the offer over the tree.
+// What the stacks share with other features' window code: the layers of a stack, for a list of them
+// besides its tree; how many review threads the layer on screen has unresolved, which another
+// feature counts, for its row in the stack's tree; and the offer to convert the stack to a GitHub
+// stack, which the merge panel makes too, while the stacks offer it, with the same Dismiss menu as
+// the offer over the tree.
 
 import { useEffect } from 'react';
 
 import { useNoticeTarget } from '../../../window/commands/menus.tsx';
 import { useTabState, type PullTab } from '../../tab/window/shared.ts';
+import type { Row } from '../contract.ts';
 import { countWith, type LayerCounter } from './counts.ts';
 import { convertNotice } from './dismiss.ts';
-import { catchUp, stacks } from './layers.ts';
+import { catchUp, rowsOf, stacks } from './layers.ts';
 
 export type { LayerCounter } from './counts.ts';
+
+/** A layer of a stack, as main last said of it. */
+export type Layer = Row;
+
+/**
+ * The layers of the stack that view `id` of a pull request's tab is in, the layer on screen too, in
+ * the order the stack's tree has them: none until main has said, and for a view in no stack.
+ */
+export function layersIn(id: string): readonly Layer[] {
+  return rowsOf(stacks.get(id));
+}
+
+/** Calls `listener` as the layers of a view's stack change, until the returned function is called. */
+export function onLayers(listener: () => void): () => void {
+  return stacks.subscribe(listener);
+}
 
 /**
  * Gives the stack's tree what counts the layer on screen's unresolved threads, such as the

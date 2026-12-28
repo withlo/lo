@@ -316,8 +316,8 @@ export function TimelineNews({ command, says, above = false, chip }: TimelineNew
         {heard.current}
       </span>
       <Collapse open={says !== undefined && !above}>
-        <div className="rounded-md bg-bg-overlay p-2 shadow-pop">
-          <HintButton command={command} chip={chip}>
+        <div className="rounded-sm shadow-pop">
+          <HintButton command={command} variant="secondary" chip={chip}>
             {says}
           </HintButton>
         </div>

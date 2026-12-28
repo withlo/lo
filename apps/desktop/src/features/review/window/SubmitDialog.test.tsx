@@ -37,6 +37,7 @@ vi.mock('./Summary.tsx', () => ({ Summary: () => null }));
 const bridge = installBridge({
   'review.submit': () => new Promise(() => undefined),
   'review.names': () => undefined,
+  'tab.openExternal': () => undefined,
 });
 
 beforeAll(() => {
@@ -134,6 +135,16 @@ test('someone else’s pull request offers every verdict, and `⇥` goes round t
   expect(sents.get('v0')).toMatchObject({ event: 'APPROVE', on: HEAD, stage: 'going' });
 });
 
+test('a press made while it’s checked goes at once, so nothing that closes the dialog loses it', () => {
+  bridge.calls.length = 0;
+  render('COMMENT', 'mira-chen', 0);
+  act(() => pendings.set('v0', { kind: 'loading' }));
+  expect(buttons()).toEqual(['Cancel', 'Checking…']);
+  press('Enter', { metaKey: true });
+  expect(reviewStore.getState().dialog).toBeUndefined();
+  expect(bridge.calls.at(-1)).toMatchObject(['review.submit', { event: 'COMMENT', on: HEAD }]);
+});
+
 test('the revision it names stays on screen, so what’s reviewed never changes under the reader', () => {
   bridge.calls.length = 0;
   render('APPROVE');
@@ -155,6 +166,26 @@ test('on your own pull request, Approve and Request changes are dimmed with why'
     'Authors can’t approve their own pull request',
     null,
     'Authors can’t request changes on their own pull request',
+  ]);
+});
+
+test('one Lo can’t read every comment of can be submitted on GitHub from beside why, or tried again', () => {
+  render('APPROVE');
+  const review = { id: 'PRR_1', commit: HEAD, comments: 2 };
+  act(() =>
+    sents.set('v0', {
+      event: 'APPROVE',
+      on: HEAD,
+      pending: 'PRR_1',
+      stage: 'failed',
+      refusal: { kind: 'pendingUnread', review },
+    }),
+  );
+  expect(buttons()).toEqual(['Submit it on GitHub', 'Close', 'Approve']);
+  bridge.calls.length = 0;
+  act(() => dialog()?.querySelector<HTMLButtonElement>('[role="alert"] ~ div button')?.click());
+  expect(bridge.calls).toEqual([
+    ['tab.openExternal', { url: 'https://github.com/rozed-dev/e2e/pull/94' }],
   ]);
 });
 

@@ -1,0 +1,30 @@
+# The pull requests a search finds, as a list shows them. The advanced search is the one that takes
+# parentheses. 1 point.
+query SearchPullRequests($query: String!, $first: Int!) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  search(query: $query, type: ISSUE_ADVANCED, first: $first) {
+    nodes {
+      __typename
+      ... on PullRequest {
+        number
+        title
+        state
+        isDraft
+        # Null for a deleted account.
+        author {
+          __typename
+          login
+        }
+        repository {
+          nameWithOwner
+        }
+      }
+    }
+  }
+}

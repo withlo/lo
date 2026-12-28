@@ -198,8 +198,8 @@ mark isn't an icon.
 - A control whose face doesn't say what it is, such as an icon button, names itself and its key in a
   tooltip: `hint` and `hintKeys` on `Button`, or `Tooltip` around anything else. A tooltip shows
   after 500 ms, or at once when another was just showing (one `TooltipGroup` goes around the window,
-  in `Window.tsx`). It never carries an error, a state or anything that's the only place to learn
-  something, but where a link goes (see [Comments](#comments)) and exactly when "3 d ago" was
+  in `window/root.tsx`). It never carries an error, a state or anything that's the only place to
+  learn something, but where a link goes (see [Comments](#comments)) and exactly when "3 d ago" was
   (`Time`). Focus shows one only where a key moved it there, as `Tab` does: a control that Lo gave
   focus, as a trigger has it when its popover closes, shows its hint under the pointer alone.
 - **A tooltip says more than its control.** A control whose words are all its tooltip would say,
@@ -281,13 +281,15 @@ where the action's target is.
   nothing overlaps them. The diff bar is the revisions note, then Compare revisions and the view's
   own controls, 16 px apart, one `HintRow`: narrow, it drops the hint's chips, then the hint, then
   the note's facts after its first `·`, last first, so "base → r2" never cuts and no two groups
-  touch. A diff's file header gives up what follows its name (the counts, where a rename was, the
-  tags), then cuts its folders, then drops them, leaving the name with the whole path as its
-  tooltip, and only then cuts the name at its end; its end, from the threads to the `⋯`, is never
-  cut. A thread's head is one line on its card and in a popover: as soon as its tags, lines and
-  count don't fit, lines or none, the card's gives up its count, then Resolve's words for its icon,
-  and the popover's Resolve's words, then its count, before either cuts its lines. With nothing left
-  to give up, it cuts its words at their end: never under its buttons.
+  touch. The line under a diff whose files are all viewed is one `HintRow` as tall as the diff bar,
+  its words and then its buttons, 16 px apart: narrow, it drops the chips, then the buttons from the
+  last, and keeps the first. A diff's file header gives up what follows its name (the counts, where
+  a rename was, the tags), then cuts its folders, then drops them, leaving the name with the whole
+  path as its tooltip, and only then cuts the name at its end; its end, from the threads to the `⋯`,
+  is never cut. A thread's head is one line on its card and in a popover: as soon as its tags, lines
+  and count don't fit, lines or none, the card's gives up its count, then Resolve's words for its
+  icon, and the popover's Resolve's words, then its count, before either cuts its lines. With
+  nothing left to give up, it cuts its words at their end: never under its buttons.
 - **A choice of two to four is one `SegmentedControl`,** never buttons or pills drawn by hand: the
   header's view switch, the Files panel's Tree and Review order, the threads' filter, a comment
   box's Write and Preview, and Settings' choices are all one. Its thumb slides to the segment
@@ -685,8 +687,9 @@ that floats.
   does one of two things is named there by which it would do, from its handler's `labelled`:
   "Unresolve thread" on a resolved thread. Its foot's `PaletteHint`s say what a key does, then the
   key, and one given `onClick` is that key's control too. Its field shows no key: the key that
-  opened it is in the menu bar and Keyboard shortcuts. With nothing under its field, the box is the
-  field alone, with no line and no room under it.
+  opened it is in the menu bar and Keyboard shortcuts. While its text stays, items that come later
+  go under those there, and its `message` is under them all, so nothing the keys are on moves. With
+  nothing under its field, the box is the field alone, with no line and no room under it.
 - **`ThreadPopover`** is the review threads or the overview notes that end on a line, over the code,
   beside lines: a thread, a reply and a new comment's box open in it, and nothing in the flow moves.
   A code view draws one, in a layer of its own scroll, so it moves with its line and passes under
@@ -748,10 +751,12 @@ that floats.
   `<CopyStatus said={said} />` is the live region beside it.
 - **`CopyRoute`** gives everything inside it the window's way to copy. The window is refused every
   permission, so it can't use the browser's clipboard: it copies through main's `tab.copy`, and one
-  `CopyRoute` around the window (`Window.tsx`) says so. `Problem`'s Copy goes through it, and a
-  feature's `CopyButton` does too, with `const copy = useCopy()` and
+  `CopyRoute` around the window (`Shared`, in `window/root.tsx`) says so. `Problem`'s Copy goes
+  through it, and a feature's `CopyButton` does too, with `const copy = useCopy()` and
   `<CopyButton onCopy={() => copy(text)} />`. Without a `CopyRoute`, as in a test that draws a piece
-  alone, copying rejects and the button reads "Couldn’t copy".
+  alone, copying rejects and the button reads "Couldn’t copy". One React root shares nothing with
+  another, so a feature that draws in an element of a code view's makes its root with `rootIn`,
+  which puts the same around it.
 - **`Banner`** is a full-width message under the PR header about the whole tab. A banner reports a
   change to this pull request. Offers, set-up and standing states go on the control they belong to.
   It's one line: a `title`, an `action` and Dismiss. The tab shows one at a time, the most urgent
@@ -769,11 +774,12 @@ that floats.
   does. A banner that offers takes `dismissChoices`, and its Dismiss asks where (see
   [Offers](#offers)).
 - **`TimelineNews`** says what came to the timeline that the reader hasn't seen, "1 new comment", on
-  a button that shows it and goes there. It sits over the foot of the last event, at the pane's foot
-  while that's under it, and, while a comment box taller than the pane has pushed that out of sight
-  above, as an arrow under the avatar beside the box (`TimelineEnd`'s `news`). It takes no room and
-  is never over the box, so nothing moves as it comes and goes, and pressing it leaves focus and
-  what's typed in the box. A screen reader hears it as it comes, not each time its count changes.
+  a floating button that shows it and goes there, outlined as any button is, so it's told apart from
+  a card under it in both themes. It sits over the foot of the last event, at the pane's foot while
+  that's under it, and, while a comment box taller than the pane has pushed that out of sight above,
+  as an arrow under the avatar beside the box (`TimelineEnd`'s `news`). It takes no room and is
+  never over the box, so nothing moves as it comes and goes, and pressing it leaves focus and what's
+  typed in the box. A screen reader hears it as it comes, not each time its count changes.
 
 Base UI's popup parts (dialog, menu, popover, tooltip, toast and the like) are imported only by
 these pieces. `ui:lint` runs `scripts/check-popups.ts`, which fails on an import anywhere else, so a
@@ -1128,35 +1134,38 @@ text is read-only in `lo-fg-muted`, and Write | Preview and "Attach files…" di
   has to ask, the box says once it knows. The box at the timeline's end opens under the first rows
   of the timeline's skeleton while its rows are read, and stays where it is as they come above it.
 - **Sending.** At the press the text is taken as it is, and focus goes back to where the box is: the
-  line, or the list. A comment is its card from the moment it's sent, where that card will be: the
-  box draws the text as it will read, formatted from its first frame, with "Sending…" where its time
-  will be (`SentPost`; "Saving…" for an edit), as tall as the card and no taller. A new thread's has
-  the head row its thread will have, keeping the room of the buttons that row will hold, so it gives
-  up what the thread's will, where the thread's will; and a reply is the next comment of its
-  thread's card, each over the row that offers a reply. A comment on the pull request itself is the
-  timeline's last row, drawn as its card, while the box at the end stays as it is, empty, its editor
+  line, or the list. A comment on lines or a file, or a reply, is its thread's comment from the
+  frame after the press: its box goes, and its card is drawn as every thread is, in its place and at
+  its size, in the lane, the threads panel and each count (`going` on `Thread`). Nothing says it's
+  on its way for the first 300 ms, then a small ring does, in the room its time takes. GitHub's
+  answer puts its time there and changes nothing else: the card is the same one, under the ID GitHub
+  gave (`was`). A comment on the pull request itself is the timeline's last row, drawn as its card
+  with "Sending…" where its time will be, while the box at the end stays as it is, empty, its editor
   on its ground with its hint, and Write | Preview and "Attach files…" dimmed with what an empty box
   dims, and on screen where its foot was as it sent: the frame that draws the row brings it back
-  whole (`reveal`, `nearest`); an edit there is the comment's card, saying "Saving…". Each stays
-  until the card from GitHub is drawn, and gives way to it in one frame with nothing moving: the
-  text never leaves the screen. A send that fails turns back into the open box with the text as it
-  was, under a note that says what wasn't sent and why, in the danger tone. The box's own action
-  sends it again: a note never offers a second button for what a button under it does. A screen
-  reader hears each step from the comments' one live region (`tell`): that it's sending, that it was
-  sent, or the note. A note takes focus back into its box only where the reader has done nothing
-  since the send: one who went on keeps their place.
+  whole (`reveal`, `nearest`). An edit is its comment's card, saying "Saving…" (`SentPost`). Those
+  two stay until the card from GitHub is drawn, and give way to it in one frame with nothing moving:
+  the text never leaves the screen. A send that fails takes the comment away and opens its box again
+  in its place, with the text as it was, under a note that says what wasn't sent and why, in the
+  danger tone; out of sight, or with another box open beside the lines, its draft's mark stays and a
+  toast says so. The box's own action sends it again: a note never offers a second button for what a
+  button under it does. A screen reader hears each step from the comments' one live region (`tell`):
+  that it's sending, that it was sent, or the note. A note takes focus back into its box only where
+  the reader has done nothing since the send: one who went on keeps their place.
 - **An edit's box is the comment.** From an edit opening to its card showing what was saved, the
   comment's text shows once, in the box: the thread's card draws without that comment and offers no
   reply meanwhile.
 - **Never a blind resend.** When GitHub's answer never came, nobody knows whether the comment
-  posted, and sending it again could post it twice. The box then says "Comment not confirmed" and
-  offers "Check again", which only looks. Its buttons are dimmed with "Check again first" until Lo
-  knows: found, the card takes the box's place; not found, the box's action sends it again. An edit
-  and a resolve follow the same rule: a card's "Resolve not confirmed" offers "Check again", and
-  "Try again" only once Lo knows it didn't go. A resolve, an unresolve or a delete shows as asked,
-  its control at work (a comment being deleted says "Deleting…" in place of its `⋯`), until the
-  thread itself shows it, so a card never flips back between GitHub's answer and the next read of
-  its threads. If they don't show it in ten seconds the control is its own again, and the card still
+  posted, and sending it again could post it twice. Its card says "Checking…" where its time will be
+  while Lo looks for it, and a thread that's only that comment says no state but "Pending", where
+  that's known. If Lo can't tell, its box opens again, saying "Comment not confirmed", and offers
+  "Check again", which only looks. Its buttons are dimmed with "Check again first" until Lo knows:
+  found, the card takes the box's place; not found, the box's action sends it again. An edit and a
+  resolve follow the same rule: a card's "Resolve not confirmed" offers "Check again", and "Try
+  again" only once Lo knows it didn't go. A resolve, an unresolve or a delete shows as asked, its
+  control at work (a comment being deleted says "Deleting…" in place of its `⋯`), until the thread
+  itself shows it, so a card never flips back between GitHub's answer and the next read of its
+  threads. If they don't show it in ten seconds the control is its own again, and the card still
   shows what was asked until they're read again. One change to a thread at a time: while one is at
   work, resolving it or deleting from it is dimmed, with what's at work as the reason
   ("Resolving…").
@@ -1213,6 +1222,21 @@ to GitHub's octicons: Note (`info`) in `lo-info`, Tip (`lightbulb`) in `lo-succe
 (`message-square-exclamation-point`) in `lo-important`, Warning (`triangle-exclamation-point`) in
 `lo-warning`, and Caution (`octagon-exclamation-point`) in `lo-danger`. The Markdown renderer draws
 them.
+
+**Code in a comment is colored as GitHub colors it,** in the `lo-syn-*` tokens. Only GitHub's
+rendering says the colors, so the code comes first, at its final size, and never waits for them:
+they come in place, and move nothing. A `diff` block's changed lines have the diff's tints, across
+the block, on the code's own ground, and what Git writes about them is in `lo-fg-muted`. Past 4,000
+lines of diffs in one comment, the rest are plain. Copy shows at a block's corner under the pointer
+and for focus in it, over the code, which keeps its room. Copy takes the code as it's written, so a
+character nobody sees shows in it as a mark, as in a name (`ShownText`). A permalink to code shows
+the code, as GitHub does: under a head with a link by its file's name, then its lines and commit,
+"lines 12–14 · 0123abc", and with its lines' numbers beside it. Where the name doesn't fit, its
+folders are cut, never the file's own, and the link's tooltip has the whole path. Where the diff has
+those lines, at the commit it's at, the link goes there, and its tooltip says so: "Shows lines 12–14
+of src/wrap.ts in the diff". Any other goes to GitHub. The head says only what the link's address
+does: no commit or line it doesn't name. The Markdown renderer draws them all (`Fence`), with the
+link an extension's `source` gives.
 
 **An image has its box from the first frame,** and the box doesn't change while it's on screen. It's
 the size the text gives, or else the one the image turned out the last time it was shown, which Lo

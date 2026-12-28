@@ -1,8 +1,8 @@
 import type { Repo } from '@lo/git';
-import { PullRef, sameLogin, type Remembered, type RepoRef } from '@lo/github';
+import { PullRef, sameLogin, type PullRequest, type Remembered, type RepoRef } from '@lo/github';
 
 import { defineService } from '../../main/services.ts';
-import type { GithubAccess } from '../accounts/service.ts';
+import type { GithubAccess, OpenedPull } from '../accounts/service.ts';
 import type {
   Acting,
   FrontView,
@@ -79,13 +79,6 @@ export interface PullTabInfo {
    * compares a pull request. The local copy says where the head meets it, once it's worked out.
    */
   readonly compareFrom: string | undefined;
-  /**
-   * The head branch of the layer below it, as far as where its diff starts says: the one whose
-   * changes {@link PullTabInfo.compareFrom} leaves out, or, while its diff starts where Lo saved it
-   * did, the base branch it had then, where GitHub has it on another now. That layer may have merged
-   * since.
-   */
-  readonly below?: string | undefined;
   /**
    * While its diff starts where Lo saved it did, or had it from a poll before the tab was shown, how
    * that stands. `saved`: GitHub has yet to answer, or gave a newer head, and it goes on starting
@@ -173,11 +166,9 @@ export interface TabService {
    * with its base branch for nothing: its local copy's merge base becomes where the head meets the
    * commit, fetched by its ID if the copy lacks it, so its diff, tree, whole files and overview
    * start there. Its diff starts again, so call it before the view is drawn, or when the reader
-   * asks. `below` is the head branch of the layer below, whose changes the commit leaves out, which
-   * is kept with it ({@link PullTabInfo.below}). Nothing for no such view, or for a run of layers,
-   * which starts where it was made to.
+   * asks. Nothing for no such view, or for a run of layers, which starts where it was made to.
    */
-  compareFrom(id: string, commit: string | undefined, below?: string): void;
+  compareFrom(id: string, commit: string | undefined): void;
   /**
    * Says where the own changes of view `id`'s pull request, a stack's layer, start: `commit`, or at
    * its base branch for nothing. While its diff starts there, the reader isn't offered another start
@@ -261,6 +252,23 @@ export function writtenIn(
 }
 
 /**
+ * Opens `pull` in a tab again as `login`, who wrote something there, unless its repository's open
+ * tabs act as another account by now, which this one then does too. The view that shows it.
+ */
+export function openAgain(
+  tabs: Pick<TabService, 'acting' | 'open'>,
+  { login, pull }: Written,
+): string {
+  const { owner, name } = pull.repo;
+  const acting = tabs.acting(pull.repo);
+  const theirs = acting.length === 0 || acting.some((each) => sameLogin(each, login));
+  return tabs.open(
+    { kind: 'pull', owner, repo: name, number: pull.number },
+    theirs ? { login } : undefined,
+  );
+}
+
+/**
  * The account a new tab of `repo` acts as because its open tabs do, so that all of them act as one:
  * of those they act as now ({@link TabService.acting}), the first that can see it, as GitHub said in
  * `found`, with the name it gives it; or that they've come to act as since `before`, when GitHub was
@@ -293,17 +301,51 @@ export async function keptAccounts(
   github: Pick<GithubAccess, 'accounts' | 'remembered' | 'recent'>,
   pull: PullRef,
 ): Promise<KeptAccounts> {
-  const [accounts, remembered] = await Promise.all([
-    github.accounts(),
+  const [signedIn, remembered] = await Promise.all([
+    signedInto(github),
     github.remembered(pull.repo),
   ]);
   return {
-    signedIn: accounts.flatMap(({ account, signedOut }) =>
-      signedOut === undefined ? [account.login] : [],
-    ),
+    signedIn,
     remembered,
     last: github.recent().find((each) => each.pull.equals(pull))?.login,
   };
+}
+
+/** The accounts signed in, oldest first. */
+async function signedInto(github: Pick<GithubAccess, 'accounts'>): Promise<string[]> {
+  const accounts = await github.accounts();
+  return accounts.flatMap(({ account, signedOut }) =>
+    signedOut === undefined ? [account.login] : [],
+  );
+}
+
+/**
+ * Whom each of `opened`, pull requests opened lately, opens as now ({@link accountToOpen}), asking
+ * GitHub nothing.
+ */
+export async function accountsToOpen(
+  opened: readonly OpenedPull[],
+  github: Pick<GithubAccess, 'accounts' | 'remembered'>,
+  acting: TabService['acting'],
+): Promise<(string | undefined)[]> {
+  const repos = new Map(opened.map(({ pull: { repo } }) => [repo.key, repo]));
+  const [signedIn, kept] = await Promise.all([
+    signedInto(github),
+    Promise.all(
+      [...repos].map(async ([key, repo]) => [key, await github.remembered(repo)] as const),
+    ),
+  ]);
+  const remembered = new Map(kept);
+  // One repository's all open as its tabs act.
+  const theirs = new Map([...repos].map(([key, repo]) => [key, acting(repo)]));
+  return opened.map(({ pull: { repo }, login }) =>
+    accountToOpen(theirs.get(repo.key) ?? [], {
+      signedIn,
+      remembered: remembered.get(repo.key) ?? {},
+      last: login,
+    }),
+  );
 }
 
 /**
@@ -328,6 +370,22 @@ export function accountToOpen(
   if (before !== undefined) return before;
   if (remembered.owner !== undefined) return as(remembered.owner);
   return signedIn.length === 1 ? signedIn[0] : undefined;
+}
+
+/** A pull request's state, as its GraphQL details say it. */
+export function detailsState(details: Pick<PullRequest, 'state' | 'isDraft'>): PullState {
+  switch (details.state) {
+    case 'MERGED':
+      return 'merged';
+    case 'CLOSED':
+      return 'closed';
+    case 'OPEN':
+      return details.isDraft ? 'draft' : 'open';
+    default:
+      // A state GitHub adds later reads as open, as its pull request still is to Lo.
+      details.state satisfies never;
+      return details.isDraft ? 'draft' : 'open';
+  }
 }
 
 export const tabs = defineService<TabService>('tab.tabs');

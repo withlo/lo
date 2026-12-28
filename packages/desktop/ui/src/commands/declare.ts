@@ -200,8 +200,12 @@ export interface Declarations<D extends Record<string, Declaration> = Record<str
 
 /** What runs a command, given its target. */
 export interface Handler<T extends Target = Target> {
-  /** `count` is the count typed before its keys, for a command that takes one, if one was. */
-  run(target: T, count?: number): void | Promise<void>;
+  /**
+   * `count` is the count typed before its keys, for a command that takes one, if one was. `asKey` is
+   * whether its key ran it, or the app menu or the palette as its key would, rather than a control or
+   * a right-click menu: for one a run of presses can take too far, as `e` can.
+   */
+  run(target: T, count?: number, asKey?: boolean): void | Promise<void>;
   /** `true`, or why it can't run on `target` now, as menus grey it out with. */
   enabled?(target: T): true | string;
   /**

@@ -2,13 +2,14 @@ export * from './tree.ts';
 export {
   DEFAULT_LIMITS,
   MAX_ADDRESS,
+  MAX_CODE_TOKENS,
   MAX_DIAGNOSTICS,
   resolveLimits,
   type Limits,
 } from './limits.ts';
 export { slug } from './anchors.ts';
 export { mayHoldHtml } from './build.ts';
-export { isWebLink, webLink } from './links.ts';
+export { isWebLink, permalink, webLink, type Permalink } from './links.ts';
 export {
   imageAddress,
   imageSize,

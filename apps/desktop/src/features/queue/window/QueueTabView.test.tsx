@@ -119,6 +119,9 @@ function stateOf(read: QueueRead, extra: Partial<QueueState> = {}): QueueState {
   };
 }
 
+/** When the queue below was read: once, so the time between two of its times is exact. */
+const READ = Date.now();
+
 const QUEUE: QueueRead = {
   kind: 'queue',
   url: 'https://github.com/rozed-dev/e2e/queue/e4/queued',
@@ -152,8 +155,8 @@ const QUEUE: QueueRead = {
       number: 154,
       title: 'Fixture M4: queued, fails in the queue',
       url: 'https://github.com/rozed-dev/e2e/pull/154',
-      at: Date.now() - 5 * 60_000,
-      enqueuedAt: Date.now() - 28 * 60_000,
+      at: READ - 5 * 60_000,
+      enqueuedAt: READ - 28 * 60_000,
       why: {
         kind: 'failedChecks',
         checks: [{ name: 'ci', url: 'https://github.com/rozed-dev/e2e/actions/runs/1' }],
@@ -164,7 +167,7 @@ const QUEUE: QueueRead = {
       number: 149,
       title: 'Fixture M4: gone',
       url: 'https://github.com/rozed-dev/e2e/pull/149',
-      at: Date.now() - 60 * 60_000,
+      at: READ - 60 * 60_000,
       enqueuedAt: null,
       why: { kind: 'unknown' },
       partial: true,
