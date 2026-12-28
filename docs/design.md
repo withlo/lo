@@ -307,9 +307,10 @@ and the whole-file view.
   none of the details, which are its title, branches and state, and its files with your viewed
   marks. As a PR opens, its timeline, its threads and whether it can merge are read beside its first
   check, not after it, and show as they come. Each is then held to that check, and to those of the
-  next 20 seconds: where one says something else than the read does, or dates a change to when the
-  read went or later, by GitHub's clock, it's read again. What puts it right takes its place without
-  being said to be new. REST calls use ETags, so unchanged answers don't count against the rate
+  20 seconds after it: where one says something else than the read does, or dates a change to when
+  the read went or later, by GitHub's clock, it's read again. What puts it right takes its place
+  without being said to be new. While no check comes in, they're read again as they get old, like
+  the details, and by `⌘R`. REST calls use ETags, so unchanged answers don't count against the rate
   limit. Between its checks Lo asks only that, by the ETag GitHub gave the PR last: every 3 seconds
   in front, and every 10 behind. A comment, a push, a new title, a merge or a close moves that, and
   has the PR checked at once, so it shows within seconds of GitHub having it. One it doesn't answer

@@ -9,7 +9,7 @@ import { PUSH_HISTORY_WATCHED, pushHistoryIsComplete, type PushHistory } from '.
 import { unresolvedThreads, type PullRequestCheck } from '../queries.ts';
 import type { PullRequestSidebar } from '../sidebar.ts';
 import { STACK_LAYERS_WATCHED, stackLayersComplete, type StackLayerList } from '../stack-layers.ts';
-import { threadsAround, type ReviewThreadList } from '../threads.ts';
+import { threadsAround, type ReviewThread, type ReviewThreadList } from '../threads.ts';
 import { timelineAround, type PullRequestTimeline } from '../timeline.ts';
 
 /**
@@ -177,6 +177,12 @@ export const PUSH_HISTORY: ReadKind<PushHistory> = {
   complete: pushHistoryIsComplete,
 };
 
+/** How many of `threads`' comments are pending: yours, since nobody sees another's. */
+function pendingIn(threads: readonly ReviewThread[]): number {
+  const comments = threads.flatMap((thread) => thread.comments.nodes ?? []);
+  return comments.filter((comment) => comment?.state === 'PENDING').length;
+}
+
 /**
  * A pull request's review threads. A push moves threads and makes some outdated. A new or deleted
  * thread anywhere moves the count, a reply or a deleted comment the comment count of its thread,
@@ -185,9 +191,9 @@ export const PUSH_HISTORY: ReadKind<PushHistory> = {
  * else. Edits show on the 5-minute refresh, and so do replies to threads past the first 100. A
  * comment on the pull request itself, a review without comments, or a label changes none of them.
  *
- * Of what the check watches for them, the threads say how many there are, which are resolved and how
- * many comments each has, your pending ones among them. A review submitted is an item of the
- * timeline, which GitHub dates. A push, which moves threads and makes some outdated, isn't in them,
+ * Of what the check watches for them, the threads say how many there are, which are resolved, how many
+ * comments each has, and how many of them are pending. A review submitted is an item of the timeline
+ * too, which GitHub dates. A push, which moves threads and makes some outdated, isn't in them,
  * and shows only in the pull request's own date.
  */
 export const REVIEW_THREADS: ReadKind<ReviewThreadList> = {
@@ -195,8 +201,12 @@ export const REVIEW_THREADS: ReadKind<ReviewThreadList> = {
   watched: ['/headRefOid', '/reviewThreads', '/viewerPendingReview'],
   complete: (threads) => threads.missing === 0,
   around: threadsAround,
-  agrees: ({ nodes }, { reviewThreads: { totalCount, nodes: said } }) =>
+  agrees: (
+    { nodes },
+    { reviewThreads: { totalCount, nodes: said }, viewerPendingReview: pending },
+  ) =>
     nodes.length === totalCount &&
+    pendingIn(nodes) === (pending?.nodes?.[0]?.comments.totalCount ?? 0) &&
     (said ?? []).every((thread, index) => {
       const read = nodes[index];
       return (
@@ -263,8 +273,9 @@ export const PULL_REQUEST_SIDEBAR: ReadKind<PullRequestSidebar> = {
 /**
  * What decides whether a pull request can merge. It says itself nearly all the check watches for it.
  * What's left is dated, as a review submitted, one requested and auto-merge turned on are; or isn't in
- * it, as how far its queue entry has come. The base's commit in the check can be from well before the
- * base branch last moved, where this has the branch's tip, so a first read may go again for nothing.
+ * it, as how far its queue entry has come; or is the base's commit. The check's only moves with the
+ * head or the base branch's name, which are compared, and is from before the base branch's tip, which
+ * is what this has, on most pull requests.
  */
 export const MERGE_FACTS: ReadKind<MergeFacts> = {
   name: 'MergeFacts',
@@ -275,7 +286,6 @@ export const MERGE_FACTS: ReadKind<MergeFacts> = {
     pull.draft === check.isDraft &&
     pull.head === check.headRefOid &&
     pull.base === check.baseRefName &&
-    pull.baseTip === check.baseRefOid &&
     pull.reviewDecision === (check.reviewDecision ?? undefined) &&
     pull.mergeState === check.mergeStateStatus &&
     pull.queuePosition === check.mergeQueueEntry?.position &&

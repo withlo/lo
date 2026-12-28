@@ -216,7 +216,10 @@ function checked(): Json {
 function agreeing(now: Json): Map<AnyReadKind, boolean | undefined> {
   const pull = checked();
   const against = unchecked<PullRequestCheck>(now);
-  const threads = unchecked<ReviewThreadList>({ ...pull.reviewThreads, missing: 0 });
+  const threads = unchecked<ReviewThreadList>({
+    nodes: [{ isResolved: false, comments: { totalCount: 1, nodes: [{ state: 'PENDING' }] } }],
+    missing: 0,
+  });
   const timeline = unchecked<PullRequestTimeline>({
     description: { lastEditedAt: undefined },
     items: [{ item: { kind: 'commit', commit: { oid: pull.headRefOid, checks: 'SUCCESS' } } }],
@@ -228,7 +231,6 @@ function agreeing(now: Json): Map<AnyReadKind, boolean | undefined> {
       draft: false,
       head: pull.headRefOid,
       base: pull.baseRefName,
-      baseTip: pull.baseRefOid,
       reviewDecision: 'REVIEW_REQUIRED',
       mergeState: pull.mergeStateStatus,
       queuePosition: 2,
@@ -248,46 +250,81 @@ function agreeing(now: Json): Map<AnyReadKind, boolean | undefined> {
   ]);
 }
 
-/** A value of the shape of `value` that says otherwise throughout. */
-function other(value: unknown): unknown {
-  if (Array.isArray(value)) return [];
-  if (typeof value === 'object' && value !== null) {
-    return Object.fromEntries(Object.entries(value).map(([key, each]) => [key, other(each)]));
-  }
-  if (typeof value === 'number') return value + 1;
-  return typeof value === 'boolean' ? !value : 'OTHER';
+/** The JSON pointers to each value within `value`, which `pointer` names, that holds no others. */
+function fieldsIn(value: unknown, pointer: string): string[] {
+  if (typeof value !== 'object' || value === null) return [pointer];
+  return Object.entries(value).flatMap(([key, each]) => fieldsIn(each, `${pointer}/${key}`));
+}
+
+/** The value `pointer` names in `pull`, and what holds it. */
+function within(pull: Json, pointer: string): { holder: Json; name: string } {
+  const names = pointer.slice(1).split('/');
+  const name = names.pop() ?? '';
+  return { holder: names.reduce<Json>((found, each) => found[each], pull), name };
 }
 
 /** {@link checked}, with the field `pointer` names saying otherwise, and nothing else. */
 function otherwise(pointer: string): Json {
   const pull = checked();
-  const names = pointer.slice(1).split('/');
-  const last = names.pop() ?? '';
-  const within = names.reduce<Json>((found, name) => found[name], pull);
-  within[last] = other(within[last]);
+  const { holder, name } = within(pull, pointer);
+  const value: unknown = holder[name];
+  if (typeof value === 'number') holder[name] = value + 1;
+  else holder[name] = typeof value === 'boolean' ? !value : 'OTHER';
   return pull;
 }
 
 /**
- * The fields each kind watches that its first read can't be compared with. GitHub dates a change to
- * each, but for the checks' combined state, which the merge facts don't have, and which follows from
- * their counts. A kind that watches one more has to compare it, or say here what tells of it.
+ * The fields each kind watches that its first read isn't compared with, and what tells of a change to
+ * each. A kind that watches one more has to compare it, or say so here.
  */
 const NOT_COMPARED = new Map([
-  [REVIEW_THREADS.name, ['/headRefOid', '/viewerPendingReview']],
-  [TIMELINE.name, ['/updatedAt']],
-  [PULL_REQUEST_SIDEBAR.name, ['/updatedAt', '/timelineEvents', '/submittedReviews/totalCount']],
+  [
+    REVIEW_THREADS.name,
+    {
+      '/headRefOid': 'the pull request’s own date, seconds after a push',
+      '/viewerPendingReview/nodes/0/viewerDidAuthor': 'always yours',
+    },
+  ],
+  [
+    TIMELINE.name,
+    {
+      '/timelineEvents/filteredCount': 'an item added has a date, and one removed moves the next',
+      '/updatedAt': 'a date',
+    },
+  ],
+  [
+    PULL_REQUEST_SIDEBAR.name,
+    {
+      '/updatedAt': 'a date',
+      '/timelineEvents/filteredCount': 'as for the timeline',
+      '/timelineEvents/updatedAt': 'a date',
+      '/submittedReviews/totalCount': 'a review is an item of the timeline',
+    },
+  ],
   [
     MERGE_FACTS.name,
-    ['/statusCheckRollup', '/submittedReviews/totalCount', '/timelineEvents/filteredCount'],
+    {
+      '/baseRefOid': 'moves only with the head and the base branch’s name, which are compared',
+      '/statusCheckRollup/state': 'follows from the counts of checks, and isn’t in the read',
+      '/mergeQueueEntry/state': 'isn’t in the read',
+      '/submittedReviews/totalCount': 'a review is an item of the timeline',
+      '/reviewThreads/totalCount': 'it has how many are unresolved, which is compared',
+      '/reviewThreads/nodes/0/comments/totalCount': 'a reply changes nothing it has',
+      '/viewerPendingReview/nodes/0/viewerDidAuthor': 'always yours',
+      '/timelineEvents/filteredCount': 'as for the timeline',
+    },
   ],
 ]);
 
-test('a first read is compared with the check on each field it watches, but for those that are dated', () => {
+test('a first read is compared with each field of the check it watches, but for those something else tells of', () => {
   expect([...agreeing(checked()).values()]).toEqual([true, true, true, true]);
   for (const kind of agreeing(checked()).keys()) {
-    const same = kind.watched.filter((pointer) => agreeing(otherwise(pointer)).get(kind));
-    expect.soft(same, kind.name).toEqual(NOT_COMPARED.get(kind.name));
+    const fields = kind.watched.flatMap((pointer) => {
+      const { holder, name } = within(checked(), pointer);
+      return fieldsIn(holder[name], pointer);
+    });
+    const same = fields.filter((pointer) => agreeing(otherwise(pointer)).get(kind));
+    expect.soft(same, kind.name).toEqual(Object.keys(NOT_COMPARED.get(kind.name) ?? {}));
   }
 });
 
