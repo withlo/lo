@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from 'vitest';
 
-import { queryHash, type Interaction } from './cassette.ts';
+import { queryHash, type Interaction, type Json } from './cassette.ts';
 import { replayFetch, type ReplayFetch } from './fetch.ts';
 import { nearestKey, Replay } from './replay.ts';
 
@@ -29,6 +29,39 @@ test('serves responses in order then repeats the last', async () => {
   expect((await get(fetch, url))[0]).toBe(304);
   expect((await get(fetch, url))[0]).toBe(304);
   expect(fetch.seen).toHaveLength(3);
+});
+
+const GRAPHQL = 'https://api.github.com/graphql';
+
+function answered(operation: string, variables: Json, data: Json): Interaction {
+  return {
+    request: { method: 'POST', url: GRAPHQL, operation, variables },
+    response: { status: 200, headers: {}, body: { data } },
+  };
+}
+
+/** What GitHub gives of the layers `ids`, each titled `title`. */
+function layers(ids: string[], title: string): Json {
+  return { rateLimit: null, nodes: ids.map((id) => ({ __typename: 'PullRequest', id, title })) };
+}
+
+test('some of a stack’s layers are answered out of what was recorded of them all, as last written', async () => {
+  const ids = ['a', 'b', 'c'];
+  const replay = new Replay('t', [
+    answered('StackLayers', { ids }, layers(ids, 'before')),
+    answered('Close', {}, { closePullRequest: null }),
+    answered('StackLayers', { ids }, layers(ids, 'after')),
+  ]);
+  const ask = async (operationName: string, variables: Json) => {
+    const query = `query ${operationName} { x }`;
+    const body = JSON.stringify({ query, operationName, variables });
+    return (await replay.respond(new Request(GRAPHQL, { method: 'POST', body }))).json();
+  };
+  const some = ['c', 'a'];
+  expect(await ask('StackLayers', { ids: some })).toEqual({ data: layers(some, 'before') });
+  await ask('Close', {});
+  expect(await ask('StackLayers', { ids: some })).toEqual({ data: layers(some, 'after') });
+  await expect(ask('StackLayers', { ids: ['a', 'd'] })).rejects.toThrow('has no response for');
 });
 
 test('keeps what each request sent', async () => {
