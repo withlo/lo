@@ -792,11 +792,11 @@ export class CommentBox implements BoxHost, KeySource {
   /** Takes the text as it is, to be sent, as `Composer.freeze` says. */
   freeze(): void {
     if (this.#holding || this.#frozen) return;
-    const focused = this.dom.contains(this.dom.ownerDocument.activeElement);
-    this.#frozen = true;
+    // First, since the caller, hearing of either, says again that it isn't held, which lets it go.
     leaveToNormal(this.view);
+    if (this.dom.contains(this.dom.ownerDocument.activeElement)) this.#leave?.(this);
+    this.#frozen = true;
     this.view.dispatch({ effects: this.#held.reconfigure(readOnly()) });
-    if (focused) this.#leave?.(this);
   }
 
   /** Whether any of the box is on screen, as far as its pane shows. */

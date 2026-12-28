@@ -2167,9 +2167,11 @@ describe('threads', () => {
     const shown = open();
     const box = shown.compose(at('a', 'new', 4), 'Sent as it is', composerEvents());
     const comment = vimIn('Comment');
+    const drawn = parent!.querySelector<HTMLElement>('.lo-diffcomposer')!;
+    // Its caller says it isn't held yet each time it hears of the box, as when focus goes.
+    drawn.addEventListener('focusout', () => box.hold(false));
     box.focus();
     box.freeze();
-    const drawn = parent!.querySelector<HTMLElement>('.lo-diffcomposer')!;
     expect(drawn.querySelector<HTMLElement>('.lo-diffcomposer__sent')!.hidden).toBe(true);
     expect(drawn.contains(document.activeElement)).toBe(false);
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 4));
