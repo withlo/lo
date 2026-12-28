@@ -15,6 +15,7 @@ import {
   panelRows,
   queueHead,
   queueRows,
+  shownRows,
 } from './places.ts';
 import { NO_OFFERS } from './test/states.ts';
 import { panelHead } from './words.ts';
@@ -33,6 +34,7 @@ function state(change: Partial<MergeState> = {}): MergeState {
     action: { kind: 'notPossible', reason: 'queued' },
     auto: { kind: 'notPossible', reason: 'ready' },
     override: { kind: 'notPossible', reason: 'nothingToSkip' },
+    ship: { kind: 'notPossible', reason: 'own' },
     afterPush: 'noReview',
     picked: 'MERGE',
     methods: { merge: true, squash: true, rebase: true },
@@ -213,6 +215,20 @@ describe('why it left', () => {
 });
 
 describe('the panel’s rows', () => {
+  it('leaves what’s still in the way to approving first’s own steps, once that can go', () => {
+    const blockers: MergeState['blockers'] = [
+      { kind: 'approvals', more: 1, codeOwners: [], codeOwnerRule: false },
+    ];
+    const owed = state({ verdict: 'waiting', blockers, partial: true, ship: { kind: 'ship' } });
+    const rows = panelRows(owed, undefined);
+    const keys = (asked: 'merge' | 'ship', now = owed) =>
+      shownRows(rows, now, asked).map(({ key }) => key);
+    expect(keys('merge')).toEqual(['approvals', 'partial']);
+    expect(keys('ship')).toEqual(['partial']);
+    const cant = state({ ...owed, ship: { kind: 'notPossible', reason: 'blocked' } });
+    expect(keys('ship', cant)).toEqual(['approvals', 'partial']);
+  });
+
   it('put why it left first, with the runs of the checks that failed', () => {
     const blocked = state({
       verdict: 'blocked',

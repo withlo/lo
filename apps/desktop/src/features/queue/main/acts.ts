@@ -20,7 +20,11 @@
 // again from the start.
 //
 // `a` on a pull request waiting to join turns its auto-merge off at once, asking nothing, since
-// that merges nothing, in its turn too. Nothing here calls Electron.
+// that merges nothing, in its turn too.
+//
+// A change pressed goes though Lo quits: quitting waits a while for it (`finish`). One that still
+// didn't, or whose answer came with no window open, is kept (`./pressed.ts`) and said once, by the
+// next window that loads. Nothing here calls Electron.
 
 import {
   GithubError,
@@ -48,7 +52,7 @@ import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import { REFUSALS, type MergeTurn, type MergeWrites } from '../../merge/service.ts';
 import type { Converting } from '../../stacks/service.ts';
 import type { QueueTab } from '../../tab/contract.ts';
-import type { Acted, ActKind, ActPlan, ActPlanned, ActWhy } from '../contract.ts';
+import type { Acted, ActKind, ActPlan, ActPlanned, ActWhy, Unsaid } from '../contract.ts';
 import {
   causeOf,
   LEFT_OUT,
@@ -59,6 +63,7 @@ import {
   signedOut,
   textOf,
 } from './causes.ts';
+import type { PressedStore } from './pressed.ts';
 import type { QueueWatch } from './watch.ts';
 
 /** How old a read of the queue a change may act on: 40 s. Older, it's read again first. */
@@ -108,6 +113,10 @@ export interface QueueActsOptions {
    * when it can't.
    */
   readonly readBranch: (on: ActOn, branch: string, kind: SettleKind) => Promise<void>;
+  /** The changes pressed whose end no window has heard, for a Lo started again. */
+  readonly pressed: Pick<PressedStore, 'list' | 'keep' | 'drop'>;
+  /** Whether a window is open, to hear how a change went. */
+  readonly listening: () => boolean;
   readonly log: (line: string) => void;
   /** The time, in milliseconds since the Unix epoch. */
   readonly now?: () => number;
@@ -191,6 +200,12 @@ function unread(text: string, checking = false): ActWhy {
 /** Why a change no longer stands, with nothing said: the reader can't see the question any more. */
 const UNSEEN: ActWhy = { why: '', next: 'gone' };
 
+/** Why a change pressed right before Lo quit didn't go. */
+const NEVER_SENT = 'It wasn’t sent before Lo quit.';
+
+/** Why Lo can't tell whether a change went that it was sending as it quit. */
+const QUIT_FIRST = 'GitHub hadn’t responded when Lo quit.';
+
 /** Why a change no longer stands once its tab acts as another account. */
 const SWITCHED: ActWhy = { why: ACCOUNT_CHANGED, next: 'gone' };
 
@@ -254,6 +269,10 @@ export class QueueActs {
   /** When the last change from each tab ended, by its id: what it acts on next is read after then. */
   readonly #ended = new Map<string, number>();
   readonly #unsettled = new Set<Unsettled>();
+  /** The changes pressed that haven't ended, by key. */
+  readonly #pressing = new Set<string>();
+  /** Ends the wait for them as Lo quits, once there is one. */
+  #waited: (() => void) | undefined;
   #stopped = false;
 
   constructor(options: QueueActsOptions) {
@@ -286,6 +305,14 @@ export class QueueActs {
     this.#kept.delete(key);
     this.#used.add(key);
     if (this.#stopped) return refused(UNSEEN);
+    const { plan } = kept;
+    return this.#press(key, plan, plan.number, plan.kind, (going) => this.#confirmed(kept, going));
+  }
+
+  /** Checks the change `kept` holds, confirmed, and sends it, once `going` says it's going. */
+  async #confirmed(kept: Kept, going: () => void): Promise<Acted> {
+    const { plan } = kept;
+    const { key } = plan;
     const checking = new AbortController();
     this.#checking.set(key, checking);
     try {
@@ -300,7 +327,6 @@ export class QueueActs {
       // here to the send.
       const still = this.#holds(kept.plan, checked.poller);
       if (still !== undefined) return refused(still);
-      const { plan } = kept;
       const repo = new RepoRef(plan.owner, plan.repo);
       const turn = this.#options.writes.take(repo, [plan.number, ...plan.above]);
       if ('busy' in turn) return refused(merging(turn.busy));
@@ -312,6 +338,7 @@ export class QueueActs {
         turn.give();
         return refused(SWITCHED);
       }
+      going();
       this.#options.sent?.(key);
       try {
         return await this.#send(kept, checked.poller, turn);
@@ -344,6 +371,19 @@ export class QueueActs {
     if (!found) return refused(UNSEEN);
     const { tab, watch } = found;
     if (!sameLogin(tab.login, as)) return refused(SWITCHED);
+    return this.#press(this.#newKey(), tab, number, 'autoMergeOff', (going) =>
+      this.#turnOff(tab, watch, number, going),
+    );
+  }
+
+  /** Turns off auto-merge as {@link QueueActs.autoMergeOff} says, once `going` says it's going. */
+  async #turnOff(
+    tab: QueueTab,
+    watch: ActWatch,
+    number: number,
+    going: () => void,
+  ): Promise<Acted> {
+    const { id } = tab;
     const branch = watch.branch;
     if (watch.away !== undefined) return refused(signedOut(tab.login));
     let poller: ActPoller;
@@ -380,6 +420,7 @@ export class QueueActs {
     const repo = new RepoRef(tab.owner, tab.repo);
     const turn = this.#options.writes.take(repo, [number]);
     if ('busy' in turn) return refused(merging(turn.busy));
+    going();
     let answer: AutoMergeState | MergeRefusal;
     try {
       answer = await poller.disableAutoMerge(PullRef.of(repo, number), pull.id);
@@ -415,6 +456,70 @@ export class QueueActs {
     this.#settle({ id, on: tab, branch, kind: 'waiting', endedAt }, turn);
     // GitHub answered, but not with auto-merge off: a read of those waiting shows whether it is.
     return { kind: 'unknown', why: '' };
+  }
+
+  /**
+   * Runs `run`, `kind` pressed on pull request `number` of `on`'s repository, which calls `going` right
+   * before it's sent. What there's to say of it if nothing more is heard is kept from here, until a
+   * window has its answer, or it went.
+   */
+  async #press(
+    key: string,
+    { owner, repo, login }: ActOn,
+    number: number,
+    kind: Unsaid['kind'],
+    run: (going: () => void) => Promise<Acted>,
+  ): Promise<Acted> {
+    const { pressed, listening } = this.#options;
+    const keep = (unknown: boolean, { why, cause, details }: ActWhy) =>
+      this.#record(() =>
+        pressed.keep(key, login, { owner, repo, number, kind, unknown, why, cause, details }),
+      );
+    this.#pressing.add(key);
+    keep(false, { why: NEVER_SENT });
+    try {
+      const acted = await run(() => keep(true, { why: QUIT_FIRST }));
+      const why = 'why' in acted ? acted : undefined;
+      if (!why) this.#record(() => pressed.drop(key));
+      // Once Lo stopped, what it kept says more than an answer cut short.
+      else if (!this.#stopped) {
+        if (listening()) this.#record(() => pressed.drop(key));
+        else keep(acted.kind === 'unknown', why);
+      }
+      return acted;
+    } finally {
+      this.#pressing.delete(key);
+      if (this.#pressing.size === 0) this.#waited?.();
+    }
+  }
+
+  /** Keeps for a Lo started again what `write` does: the change itself goes on without it. */
+  #record(write: () => void): void {
+    try {
+      write();
+    } catch (error) {
+      this.#options.log(`keeping a change to a merge queue: ${describe(error)}`);
+    }
+  }
+
+  /** The changes that ended with no window to hear it, or that Lo quit first: each given once. */
+  unsaid(): Unsaid[] {
+    const { pressed } = this.#options;
+    const ended = pressed.list().filter(({ key }) => !this.#pressing.has(key));
+    for (const { key } of ended) pressed.drop(key);
+    return ended.map((each) => each.unsaid);
+  }
+
+  /** Resolves once every change pressed so far has ended, as Lo quits, or `wait` milliseconds from now. */
+  finish(wait: number): Promise<void> {
+    if (this.#pressing.size === 0) return Promise.resolve();
+    return new Promise((resolve) => {
+      const timer = setTimeout(resolve, wait);
+      this.#waited = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
   }
 
   /**
