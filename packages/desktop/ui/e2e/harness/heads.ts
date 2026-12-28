@@ -98,29 +98,27 @@ function root(): HTMLElement {
 /** What one header draws, read from the page as laid out. */
 interface Drawn {
   readonly path: string;
-  /** Which part of the band it is: `start`, `end` or `both`, or `pinned`. */
+  /** Which column's it is, `end` side by side or `both` inline, or `pinned`. */
   readonly part: string;
-  /** What it gave up, on the band or on each half. */
+  /** What it gave up. */
   readonly gaveUp: string;
+  /** Where its path starts and ends, from the view's start. */
+  readonly from: number;
+  readonly to: number;
   /** The folder as drawn, and how wide, if it's drawn. */
   readonly folder: { text: string; width: number; whole: boolean } | undefined;
   readonly name: { text: string; width: number; whole: boolean };
   /** Whether the counts, a rename's old path or the tags are drawn. */
   readonly note: boolean;
   /** Whether everything in the end group is drawn whole, within the band, 8 px short of its end. */
-  readonly endWhole: boolean | undefined;
+  readonly endWhole: boolean;
   /** Whether the start runs past where it's cut, its folder or name cut short with nothing to show. */
-  readonly startFits: boolean | undefined;
-  /** Whether each thing the start draws ends before the next begins: nothing drawn over another. */
-  readonly apart: boolean | undefined;
+  readonly startFits: boolean;
+  /** Whether each thing it draws ends before the next begins: nothing drawn over another. */
+  readonly apart: boolean;
   /**
-   * The steps each row that fits itself gave up, the band or each half: `start` and `end`'s, or the
-   * band's alone.
-   */
-  readonly steps: { readonly start: string; readonly end: string };
-  /**
-   * Whether the last step each row gave up was needed: drawn without it, the row or a group in it
-   * runs past its end. None given up is needed.
+   * Whether the last step it gave up was needed: drawn without it, the band or a group in it runs
+   * past its end. None given up is needed.
    */
   readonly needed: boolean;
 }
@@ -158,27 +156,21 @@ function lastNeeded(row: HTMLElement): boolean {
 
 function read(head: HTMLElement, part: string): Drawn {
   const folder = head.querySelector<HTMLElement>('.lo-path__dir');
-  const name = head.querySelector<HTMLElement>('.lo-path b');
-  const end = head.querySelector<HTMLElement>('.lo-filehead__end');
-  const start = head.querySelector<HTMLElement>('.lo-diffhead__start');
+  const name = head.querySelector<HTMLElement>('.lo-path b')!;
+  const end = head.querySelector<HTMLElement>('.lo-filehead__end')!;
+  const start = head.querySelector<HTMLElement>('.lo-diffhead__start')!;
+  const path = head.querySelector('.lo-path')!.getBoundingClientRect();
+  const { left } = root().getBoundingClientRect();
   const band = head.getBoundingClientRect();
   const notes = [
     ...head.querySelectorAll<HTMLElement>('.lo-stat, .lo-path__was, .lo-diffhead__tags'),
   ];
-  const gaveUp = [head, start, end]
-    .map((each) => each?.getAttribute('data-gave-up') ?? '')
-    .filter(Boolean)
-    .join(' | ');
-  // The band fits itself, or side by side the pinned copy's halves each fit themselves.
-  const rows = [head, start, end].filter(
-    (each): each is HTMLElement => each !== null && each.hasAttribute('data-gave-up'),
-  );
-  const stepsOf = (each: HTMLElement | null) =>
-    each?.getAttribute('data-gave-up') ?? head.getAttribute('data-gave-up') ?? '';
   return {
     path: head.dataset.path ?? '',
     part,
-    gaveUp,
+    gaveUp: head.getAttribute('data-gave-up') ?? '',
+    from: path.left - left,
+    to: path.right - left,
     folder: shownOf(folder)
       ? {
           text: folder.textContent ?? '',
@@ -187,31 +179,26 @@ function read(head: HTMLElement, part: string): Drawn {
         }
       : undefined,
     name: {
-      text: name?.textContent ?? '',
-      width: name?.getBoundingClientRect().width ?? 0,
-      whole: name !== null && name.scrollWidth <= name.clientWidth,
+      text: name.textContent ?? '',
+      width: name.getBoundingClientRect().width,
+      whole: name.scrollWidth <= name.clientWidth,
     },
     note: notes.some(shownOf),
     endWhole:
-      end === null
-        ? undefined
-        : end.scrollWidth <= end.clientWidth &&
-          [...end.children].every((each) => {
-            if (!shownOf(each)) return true;
-            const { right } = each.getBoundingClientRect();
-            return right <= band.right - 7.5 && right <= end.getBoundingClientRect().right + 0.5;
-          }),
-    startFits: start === null ? undefined : start.scrollWidth <= start.clientWidth,
-    apart:
-      start === null
-        ? undefined
-        : apart(
-            [...start.children].flatMap((each) =>
-              each.classList.contains('lo-path') ? [...each.children] : [each],
-            ),
-          ),
-    steps: { start: stepsOf(start), end: stepsOf(end) },
-    needed: rows.every(lastNeeded),
+      end.scrollWidth <= end.clientWidth &&
+      [...end.children].every((each) => {
+        if (!shownOf(each)) return true;
+        const { right } = each.getBoundingClientRect();
+        return right <= band.right - 7.5 && right <= end.getBoundingClientRect().right + 0.5;
+      }),
+    startFits: start.scrollWidth <= start.clientWidth,
+    apart: apart([
+      ...[...start.children].flatMap((each) =>
+        each.classList.contains('lo-path') ? [...each.children] : [each],
+      ),
+      ...end.children,
+    ]),
+    needed: lastNeeded(head),
   };
 }
 
@@ -248,22 +235,30 @@ const heads = {
     )!;
     box.scrollTop += head.getBoundingClientRect().top - box.getBoundingClientRect().top + 40;
   },
+  /** Moves the edge between the sides, for the old one to have `share` of the width. */
+  share(share: number): void {
+    shown?.setSides(share);
+  },
+  /** Where the old side's code starts, and where the new side does, from the view's start. */
+  sides(): { code: number; seam: number } {
+    const [old, after] = [...document.querySelectorAll('.lo-diffview .cm-editor:not([hidden])')];
+    const { left } = root().getBoundingClientRect();
+    return {
+      code: old!.querySelector('.cm-content')!.getBoundingClientRect().left - left,
+      seam: after!.getBoundingClientRect().left - left,
+    };
+  },
   /** The layout drawn. */
   layout(): DiffLayout | undefined {
     return shown?.probe.layout;
   },
-  /** What every header drawn on screen shows, in the columns and pinned. */
+  /** What every header drawn on screen shows, in the column that draws what it says and pinned. */
   read(): Drawn[] {
     const found: Drawn[] = [];
     for (const head of document.querySelectorAll<HTMLElement>(
-      '.lo-diffview .cm-editor:not([hidden]) .lo-diffhead',
+      '.lo-diffview .cm-editor:not([hidden]) .lo-diffhead:not(.lo-diffhead--start)',
     )) {
-      const part = head.classList.contains('lo-diffhead--start')
-        ? 'start'
-        : head.classList.contains('lo-diffhead--end')
-          ? 'end'
-          : 'both';
-      found.push(read(head, part));
+      found.push(read(head, head.classList.contains('lo-diffhead--end') ? 'end' : 'both'));
     }
     const pinned = document.querySelector<HTMLElement>('.lo-diffpin:not([hidden]) > .lo-diffhead');
     if (pinned) found.push(read(pinned, 'pinned'));

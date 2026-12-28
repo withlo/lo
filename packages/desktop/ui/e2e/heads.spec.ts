@@ -3,9 +3,10 @@
 // a 368 or 408 px diff beside a panel is, and side by side from two 240 px sides. Narrow, a header
 // gives up its note, then its folder, which it cuts first, and only then cuts its name, each step
 // whole, nothing under `min-w-cut` and nothing drawn over anything else, and its end group is drawn
-// whole, 8 px short of the band's end: inline and side by side, in the flow and pinned. And from
-// 184 px, each step is given up only where it's needed, and a pinned copy gives up what its header
-// does, so nothing comes or goes as it pins.
+// whole, 8 px short of the band's end: inline and side by side, in the flow and pinned. Side by
+// side, its path has the room of the whole band, not of a side. And from 184 px, each step is given
+// up only where it's needed, and a pinned copy gives up what its header does, so nothing comes or
+// goes as it pins.
 
 import { readFileSync } from 'node:fs';
 
@@ -60,8 +61,7 @@ function inOrder(drawn: readonly Drawn[], parts: readonly string[], width: numbe
   expect(new Set(drawn.map((each) => each.part))).toEqual(new Set(parts));
   for (const head of drawn) {
     const where = `${width} px: ${head.part} header of ${head.path} (${head.gaveUp || 'whole'})`;
-    if (head.endWhole !== undefined) expect(head.endWhole, where).toBe(true);
-    if (head.startFits === undefined) continue;
+    expect(head.endWhole, where).toBe(true);
     expect(head.startFits, where).toBe(true);
     expect(head.apart, where).toBe(true);
     // A folder shows only while the name is whole, and keeps a few letters.
@@ -101,11 +101,11 @@ test('inline, from 340 to 476 px, as a code view beside a reading view or a diff
   await across(page, widths(340, 476), ['both', 'pinned']);
 });
 
-test('side by side, from 480 to 600 px, each half of a header gives up on its own, in the flow and pinned, and a wide diff gives up nothing', async () => {
+test('side by side, from 480 to 600 px, each header gives up its note, then its folder, then cuts its name, in the flow and pinned, and a wide diff gives up nothing', async () => {
   const page = await open('split', 480);
   expect(await page.evaluate(() => window.heads.layout())).toBe('split');
   await page.evaluate(() => window.heads.pin());
-  await across(page, [...widths(480, 600), 1200], ['start', 'end', 'pinned']);
+  await across(page, [...widths(480, 600), 1200], ['end', 'pinned']);
   const usage = (await read(page)).filter((each) => each.path === 'docs/usage.md');
   expect(usage.map((each) => each.gaveUp)).toEqual(usage.map(() => ''));
 });
@@ -127,6 +127,37 @@ test('inline, from 184 to 504 px, each header gives up a step only where it does
   }
 });
 
+test('side by side, a path starts where the old side’s code does, and runs on over the new side as far as the header’s end lets it', async () => {
+  const page = await open('split', 640);
+  const path = 'packages/desktop/ui/src/code/widgets/pin.ts';
+  const at = async (share: number) => {
+    await page.evaluate((each) => window.heads.share(each), share);
+    await frames(page);
+    const head = (await read(page)).find((each) => each.path === path)!;
+    return { ...(await page.evaluate(() => window.heads.sides())), head };
+  };
+  const wide = await at(0.6);
+  const { code, seam, head } = await at(0.4);
+  expect(wide.head.from).toBeCloseTo(wide.code + 8, 0);
+  // The edge between the sides moves under the path, which stays.
+  expect(seam).toBeLessThan(wide.seam - 50);
+  expect(head.from).toBeCloseTo(wide.head.from, 0);
+  expect(head.to).toBeCloseTo(wide.head.to, 0);
+  expect(head.from).toBeCloseTo(code + 8, 0);
+  expect(head.gaveUp).toBe('');
+  expect(head.to).toBeGreaterThan(seam);
+  // Over the new side, it's the path that's under the pointer still.
+  const pointed = await page.evaluate(
+    ({ x, name }) => {
+      const band = document.querySelector(`.lo-diffhead--end[data-path="${name}"]`)!;
+      const { top, height } = band.getBoundingClientRect();
+      return document.elementFromPoint(x, top + height / 2)?.closest('.lo-path') !== null;
+    },
+    { x: seam + 4, name: path },
+  );
+  expect(pointed).toBe(true);
+});
+
 test('side by side, a header’s pinned copy gives up what it does in the flow, so nothing in it moves as it pins', async () => {
   const page = await open('split', 480);
   for (const path of [
@@ -140,11 +171,12 @@ test('side by side, a header’s pinned copy gives up what it does in the flow, 
     );
     for (const { width, drawn } of found) {
       const where = `${width} px: ${path}`;
-      const flow = drawn.find((each) => each.path === path && each.part === 'start');
+      const flow = drawn.find((each) => each.path === path && each.part === 'end');
       const pinned = drawn.find((each) => each.path === path && each.part === 'pinned');
       expect(flow, where).toBeDefined();
-      expect(pinned?.steps.start, where).toBe(flow?.steps.start);
-      expect(pinned?.folder?.text, where).toBe(flow?.folder?.text);
+      expect(pinned?.gaveUp, where).toBe(flow?.gaveUp);
+      expect(pinned?.from, where).toBeCloseTo(flow!.from, 0);
+      expect(pinned?.to, where).toBeCloseTo(flow!.to, 0);
     }
     await page.evaluate(() => window.heads.size(480));
   }

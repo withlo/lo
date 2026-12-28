@@ -375,7 +375,7 @@ test('draws every changed file in the left panel’s order, each as it starts ou
   ]);
   const view = page.locator('.lo-diffview');
   // A binary file's header shows its two sizes and no counts; a large one waits for its button;
-  // a lockfile starts closed. The left column's half of a header names the file, the right's ends it.
+  // a lockfile starts closed. The right column draws all a header says.
   const mark = view.locator('.cm-editor .lo-diffhead[data-path="assets/mark.png"]');
   await expect(mark.last()).toContainText(/binary · \d+ B → \d+ B/);
   await expect(mark.locator('.lo-stat')).toHaveCount(0);
