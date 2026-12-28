@@ -1296,7 +1296,7 @@ export class Writer {
     while (!('refusal' in write)) {
       let sent;
       try {
-        const made = ({ comment }: Sent) => this.#knowMade(key, comment);
+        const made = (answer: Sent) => this.#knowMade(key, answer.comment);
         sent = await this.#sendReview(poller, target, write, { made });
       } catch (error) {
         if (!(error instanceof GithubError) || !error.mayHavePosted()) throw error;
