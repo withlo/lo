@@ -1,54 +1,106 @@
-// What the system says of Lo's windows and the screen, as where Lo is for the person at the
-// computer (`presence.ts`): whether a window of Lo's has focus, whether one is on screen, shown and
-// not minimized, and whether the screen is locked, which only macOS and Windows say. A window
-// covered by others counts as on screen: Electron doesn't say when one is.
+// What the system says of Lo's windows, the screen and the computer, as where Lo is for whoever uses
+// the computer (`presence.ts`): whether a window of Lo's has focus, whether one is on screen, shown
+// and not minimized, whether the screen is locked, which only macOS and Windows say, and, while Lo
+// is in front, whether anyone still touches the computer. A window covered by others counts as on
+// screen: Electron doesn't say when one is.
 
 import type { Presence } from '@lo/github';
 import { app, BrowserWindow, powerMonitor } from 'electron';
 
-import { Presences, type Sight } from './presence.ts';
+import { isIdle, Presences, type Sight } from './presence.ts';
+
+/** How often the system is asked whether anyone touched the computer, while Lo is in front. */
+const LOOK_EVERY = 30_000;
 
 let watching: Presences | undefined;
 
-/** What the system says now, with focus and the lock as the events last said. */
-function sightNow(focused: boolean, locked: boolean): Sight {
-  const shown = BrowserWindow.getAllWindows().some(
-    (window) => !window.isDestroyed() && window.isVisible() && !window.isMinimized(),
-  );
-  return { focused, shown, locked };
+/** Lo's windows, but for one that's gone. */
+function windows(): BrowserWindow[] {
+  return BrowserWindow.getAllWindows().filter((window) => !window.isDestroyed());
+}
+
+/** Follows the system's word of Lo's windows, the screen and the computer. */
+class Watch {
+  readonly presences: Presences;
+  #focused = BrowserWindow.getFocusedWindow() !== null;
+  #locked = false;
+  #idle = false;
+  /** When Lo last came in front, or was touched as it stood in front of nobody. */
+  #touchedAt = performance.now();
+  /** Looks whether anyone is still at the computer, while Lo is in front. */
+  #looking: NodeJS.Timeout | undefined;
+
+  constructor() {
+    this.presences = new Presences(this.#sight());
+    this.#lookOn();
+  }
+
+  focus(focused: boolean): void {
+    this.#focused = focused;
+    this.touched();
+  }
+
+  lock(locked: boolean): void {
+    this.#locked = locked;
+    this.touched();
+  }
+
+  /** Someone is at the computer: in front, Lo is in front of them. */
+  readonly touched = (): void => {
+    this.#touchedAt = performance.now();
+    this.#setIdle(false);
+    this.#lookOn();
+    this.look();
+  };
+
+  readonly look = (): void => this.presences.look(this.#sight());
+
+  #sight(): Sight {
+    const shown = windows().some((window) => window.isVisible() && !window.isMinimized());
+    return { focused: this.#focused, shown, locked: this.#locked, idle: this.#idle };
+  }
+
+  /** Looks at the computer every so often while Lo is in front, and not otherwise. */
+  #lookOn(): void {
+    if (this.#focused && !this.#locked) {
+      this.#looking ??= setInterval(() => {
+        const untouched = powerMonitor.getSystemIdleTime() * 1000;
+        this.#setIdle(isIdle(untouched, performance.now() - this.#touchedAt));
+        this.look();
+      }, LOOK_EVERY);
+      return;
+    }
+    clearInterval(this.#looking);
+    this.#looking = undefined;
+  }
+
+  /** Nobody is at the computer, or someone is. While nobody is, Lo's windows say once they're touched. */
+  #setIdle(idle: boolean): void {
+    if (idle === this.#idle) return;
+    this.#idle = idle;
+    for (const { webContents } of windows()) {
+      if (idle) webContents.on('input-event', this.touched);
+      else webContents.off('input-event', this.touched);
+    }
+  }
 }
 
 /** Starts following the system's word, once `ready` has come. */
 function follow(): Presences {
-  let focused = BrowserWindow.getFocusedWindow() !== null;
-  let locked = false;
-  const presences = new Presences(sightNow(focused, locked));
-  const look = () => presences.look(sightNow(focused, locked));
-  app.on('browser-window-focus', () => {
-    focused = true;
-    look();
-  });
-  app.on('browser-window-blur', () => {
-    focused = false;
-    look();
-  });
+  const watch = new Watch();
+  app.on('browser-window-focus', () => watch.focus(true));
+  app.on('browser-window-blur', () => watch.focus(false));
   app.on('browser-window-created', (_event, window) => {
-    window.on('show', look);
-    window.on('hide', look);
-    window.on('minimize', look);
-    window.on('restore', look);
+    window.on('show', watch.look);
+    window.on('hide', watch.look);
+    window.on('minimize', watch.look);
+    window.on('restore', watch.look);
     // Gone once it's closed, which `getAllWindows` says only after this event.
-    window.on('closed', () => setImmediate(look));
+    window.on('closed', () => setImmediate(watch.look));
   });
-  powerMonitor.on('lock-screen', () => {
-    locked = true;
-    look();
-  });
-  powerMonitor.on('unlock-screen', () => {
-    locked = false;
-    look();
-  });
-  return presences;
+  powerMonitor.on('lock-screen', () => watch.lock(true));
+  powerMonitor.on('unlock-screen', () => watch.lock(false));
+  return watch.presences;
 }
 
 /**

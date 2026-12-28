@@ -889,6 +889,27 @@ test('a tab’s read from before a push a poll brought is put right, as the tab 
   expect(t.poller.summary(pr(1))?.head.sha).toBe('two');
 });
 
+test('a tab’s read from before a push only the details had yet stands until the poll reads it', async () => {
+  const r = recorded();
+  const older = { head: 'one', title: 'Older' };
+  const t = await Polling.start('push_over_summary', r, {
+    delay: (what) => (what === 'PullRequest' ? 3000 : what === 'GET /pulls/1 (since)' ? 5000 : 500),
+    // One of GitHub's servers has the push already, and the others don't.
+    there: (what) => living(r, what === 'PullRequest' ? { ...older, head: 'two' } : older)(what),
+  });
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(1);
+  // The tab reads it again meanwhile, renamed since the first poll, and hears it after the details.
+  const read = readAs(r, { head: 'one', title: 'Newer' });
+  const reading = new Promise<PullSummary>((resolve) => setTimeout(() => resolve(read), 3000));
+  void t.poller.setOpen(pr(1), reading);
+  await t.runUntil(3.8);
+  expect(t.poller.pullRequest(pr(1))?.details.headRefOid).toBe('two');
+  t.events();
+  await t.runUntil(4.5);
+  expect(t.events().filter((event) => event.startsWith('summary'))).toEqual([]);
+});
+
 test.for(FOR_GOOD)(
   'a poll of a pr behind from before $what its tab showed doesn’t undo it',
   async (each) => {

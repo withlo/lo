@@ -1,15 +1,17 @@
 // Each pull request's tab's panels, for each of its views, kept while the tab is open: which of the
 // middle views it shows, which it opened on, which of the right panel's it shows, and with the code
-// beside, its reading view, its code view and which of them had focus last. Whether each panel is
+// beside, its reading view, its code view and which of them had focus last. A tab comes back on its
+// middle views after a restart, as if it had opened on the one with focus. Whether each panel is
 // open, and whether the code is beside, is the window's layout's (`layout.ts`): it stays so from
 // tab to tab and layer to layer.
 
 import type { ViewFocus } from '@lo/ui';
 import { findScope, isEditable, isNowhere } from '@lo/ui/commands';
+import { z } from 'zod';
 import { createStore } from 'zustand/vanilla';
 
 import type { OpenOn } from '../settings.ts';
-import { makeTabState, useKept } from './kept.ts';
+import { makeTabState, useKept, type Saved } from './kept.ts';
 import { focusMiddleIn, returnToMiddle } from '../../../window/commands/registry.ts';
 import {
   askBeside,
@@ -48,7 +50,22 @@ export interface Panels {
   readonly right?: string | undefined;
 }
 
-export const panels = makeTabState<Panels>(() => ({}));
+const keptViews = z.object({
+  middle: z.string(),
+  reading: z.string().optional(),
+  code: z.string().optional(),
+});
+
+/** The middle views a tab shows, as they're kept: the one with focus, and the last of each kind. */
+const savedViews: Saved<Panels, z.output<typeof keptViews>> = {
+  part: 'views',
+  schema: keptViews,
+  write: ({ middle, reading, code }) =>
+    middle === undefined ? undefined : { middle, reading, code },
+  read: (views) => ({ ...views, opened: views.middle }),
+};
+
+export const panels = makeTabState<Panels, z.output<typeof keptViews>>(() => ({}), savedViews);
 
 /**
  * The middle view a tab shows in place of one that isn't there, or that has nothing to show as the

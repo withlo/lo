@@ -16,14 +16,12 @@ import type { PendingReview } from '../pending.ts';
 import type { Blocker } from './blockers.ts';
 import type { MergeStateStatus, ReviewDecision, ReviewState } from './github.ts';
 import {
-  afterApproving,
   afterPush,
   approveAndShip,
   approves,
-  asAsked,
-  planWording,
+  countsYourApproval,
+  onceYouApproved,
   showsYourApproval,
-  unwarnedAutoMerge,
   type Approval,
   type ApproveAndShip,
   type Plan,
@@ -121,17 +119,8 @@ function codeOwner(slug: string): ReviewRequest {
   return { reviewer: { kind: 'team', slug }, asCodeOwner: true };
 }
 
-function plan(approval: Approval, likely: Ship): ApproveAndShip {
-  return {
-    kind: 'plan',
-    plan: {
-      head: HEAD,
-      approval,
-      likely,
-      staleApprovalWarning: false,
-      approvalOutlivesPush: false,
-    },
-  };
+function plan(approval: Approval, follows: Ship): ApproveAndShip {
+  return { kind: 'plan', plan: { head: HEAD, approval, follows, approved: expect.anything() } };
 }
 
 /** The base branch's rules keep approvals when someone pushes. */
@@ -167,7 +156,7 @@ function noAutoMerge(blockers: Blocker[]): Ship {
   return { kind: 'stop', stop: { kind: 'noAutoMerge', blockers } };
 }
 
-// The first step: what it approves, and what it expects to happen next.
+// What it approves, and what follows.
 
 test('it approves and expects to merge when your approval is all that is missing', () => {
   expect(approveAndShip(reviewing())).toEqual(plan(APPROVE, SQUASH));
@@ -235,10 +224,9 @@ test('heads are the same whatever their case', () => {
     reviews: [review('alice', 'APPROVED', HEAD.toUpperCase())],
   });
   const given = thePlan(upper);
-  const after = { ...upper, head: HEAD.toUpperCase() };
 
   expect(given.approval).toEqual(ALREADY);
-  expect(afterApproving(after, given)).toEqual(SQUASH);
+  expect(given.follows).toEqual(SQUASH);
 });
 
 test('it does nothing to a draft', () => {
@@ -617,96 +605,21 @@ test('a review github requires for a reason lo cannot see is expected to be wait
   expect(approveAndShip(unattributed)).toEqual(plan(APPROVE, autoMerge([approvals(0)])));
 });
 
-// The confirmation's wording.
-
-test('the confirmation words what is likely to happen', () => {
-  const checksRunning = reviewing({ requiredChecks: [check('test', 'running')] });
-  const approvalChecksAndMergeability = needingAnotherApproval({
-    mergeable: 'UNKNOWN',
-    requiredChecks: [check('test', 'running')],
+test('what follows is worked out as github should have it once you approved', () => {
+  const requested = reviewing({
+    reviewDecision: 'CHANGES_REQUESTED',
+    reviews: [review('alice', 'CHANGES_REQUESTED', OLD_HEAD)],
   });
-  const autoMergeAlreadyOn = reviewing({ autoMerge: { method: 'SQUASH', enabledBy: undefined } });
-  const deployment = reviewing({ requiredChecks: [check('deploy', 'awaitingApproval')] });
-  const cannotMerge = withViewer(reviewing(), { canMerge: false });
+  const after = thePlan(requested).approved;
 
-  const cases: [MergeSnapshot, string][] = [
-    [reviewing(), 'will likely merge'],
-    [withQueue(reviewing()), 'will likely join the merge queue'],
-    [checksRunning, 'will likely wait for checks, with auto-merge on'],
-    [
-      approvalChecksAndMergeability,
-      'will likely wait for an approval, checks and GitHub to check mergeability, with ' +
-        'auto-merge on',
-    ],
-    [
-      withQueue(needingAnotherApproval()),
-      'will likely wait for an approval, then join the merge queue',
-    ],
-    [deployment, "will likely wait for a deployment's approval, with auto-merge on"],
-    [autoMergeAlreadyOn, 'will likely merge: auto-merge is on'],
-    [reviewing({ outOfDate: 'yes' }), "will likely stop: something waiting won't fix blocks it"],
-    [cannotMerge, "will likely stop: you can't merge into the base branch"],
-  ];
-  for (const [given, wording] of cases) {
-    expect(planWording(thePlan(given))).toBe(wording);
-  }
+  expect(showsYourApproval(after, HEAD)).toBe(true);
+  expect([after.reviewDecision, after.mergeState]).toEqual(['APPROVED', 'CLEAN']);
+  // Nothing to approve: it's as GitHub has it.
+  const own = withViewer(reviewing(), { didAuthor: true });
+  expect(thePlan(own).approved).toEqual(own);
 });
 
 // Pushes while auto-merge is on.
-
-test('the confirmation warns when a later push could merge with your approval', () => {
-  const waiting = keepingStaleApprovals(needingAnotherApproval());
-  const warning = thePlan(waiting);
-
-  expect(warning.likely).toEqual(autoMerge([approvals(1)]));
-  expect(warning.staleApprovalWarning).toBe(true);
-  expect(planWording(warning)).toBe(
-    'will likely wait for an approval, with auto-merge on. While auto-merge is on, a push ' +
-      'could merge without a new review',
-  );
-});
-
-test('the confirmation warns whenever the next step may be auto merge', () => {
-  const queue = keepingStaleApprovals(withQueue(needingAnotherApproval()));
-  const alreadyOn = {
-    ...keepingStaleApprovals(needingAnotherApproval()),
-    autoMerge: autoMergeOn('bob'),
-  };
-  // Expected to merge, but only if GitHub agrees once you've approved: otherwise auto-merge.
-  const mergeIfGithubAgrees = keepingStaleApprovals(reviewing());
-  const noReviewsRequired = reviewing({
-    reviewDecision: undefined,
-    rules: reviewRules({ dismissStaleReviews: true }),
-    requiredChecks: [check('test', 'running')],
-  });
-
-  const unwarned = [queue, alreadyOn, mergeIfGithubAgrees, noReviewsRequired]
-    .map(thePlan)
-    .filter((given) => !given.staleApprovalWarning)
-    .map((given) => given.likely);
-  expect(unwarned).toEqual([]);
-});
-
-test('the confirmation does not warn when a push needs a new approval or it will not wait', () => {
-  const dismissing = needingAnotherApproval();
-  const latestPushApproved = needingAnotherApproval({
-    rules: { ...keepingStaleApprovals(needingAnotherApproval()).rules, lastPushApproval: true },
-  });
-  const clean = keepingStaleApprovals(
-    reviewing({
-      mergeState: 'CLEAN',
-      reviewDecision: 'APPROVED',
-      reviews: [review('carol', 'APPROVED', HEAD)],
-    }),
-  );
-  const stopping = keepingStaleApprovals(reviewing({ outOfDate: 'yes' }));
-
-  for (const given of [dismissing, latestPushApproved, clean, stopping]) {
-    const quiet = thePlan(given);
-    expect(quiet.staleApprovalWarning).toBe(false);
-    expect(planWording(quiet)).not.toContain('push');
-  }
-});
 
 /** What approve and ship keeps of the auto-merge it turned on for `given`'s plan. */
 function shipped(given: MergeSnapshot): ShippedAutoMerge {
@@ -810,105 +723,6 @@ test('watching goes on until the auto merge lo turned on is gone', () => {
   expect(outcomes).toEqual(cases.map(([name, , then]) => [name, then]));
 });
 
-test('your own pull request gets no warning', () => {
-  const stale = keepingStaleApprovals(needingAnotherApproval());
-  const own = withViewer(stale, { didAuthor: true, canApprove: false });
-  const quiet = thePlan(own);
-
-  expect(quiet.approval).toEqual(OWN);
-  expect(quiet.likely).toEqual(autoMerge([approvals(2)]));
-  expect(quiet.staleApprovalWarning).toBe(false);
-});
-
-/** A plan likely to take `likely`, which warned of a push merging with the approval. */
-function warned(likely: Ship): Plan {
-  return {
-    head: HEAD,
-    approval: APPROVE,
-    likely,
-    staleApprovalWarning: true,
-    approvalOutlivesPush: true,
-  };
-}
-
-/** Whether `now` is what a plan likely to take `asked`, which warned, asked about. */
-function named(asked: Ship, now: Ship): boolean {
-  return asAsked(warned(asked), now);
-}
-
-test('only a step the confirmation named is taken', () => {
-  const autoSquash = autoMerge([approvals(1)]);
-  const whenReady: Ship = { kind: 'enqueueWhenReady', waitingOn: [approvals(1)] };
-  const stop = noAutoMerge([approvals(1)]);
-
-  // The same step, and the ones Lo's prediction swaps for.
-  const swaps: [Ship, Ship][] = [
-    [SQUASH, SQUASH],
-    [SQUASH, autoSquash],
-    [autoSquash, SQUASH],
-    [ENQUEUE, whenReady],
-    [whenReady, ENQUEUE],
-  ];
-  expect(swaps.filter(([asked, now]) => !named(asked, now))).toEqual([]);
-  // Nothing more happens.
-  expect([stop, { kind: 'alreadyQueued' } as const].filter((now) => !named(SQUASH, now))).toEqual(
-    [],
-  );
-  // A step the confirmation didn't name: after a predicted stop, another method, or the queue
-  // instead of a merge.
-  const unnamed: [Ship, Ship][] = [
-    [stop, SQUASH],
-    [stop, ENQUEUE],
-    [stop, autoSquash],
-    [{ kind: 'alreadyQueued' }, ENQUEUE],
-    [{ kind: 'autoMergeAlreadyOn', waitingOn: [] }, autoSquash],
-    [SQUASH, { kind: 'merge', method: 'MERGE' }],
-    [SQUASH, ENQUEUE],
-    [whenReady, autoSquash],
-  ];
-  expect(unnamed.filter(([asked, now]) => named(asked, now))).toEqual([]);
-});
-
-/**
- * A merge GitHub already allowed, asked about without the stale-approval warning, never becomes
- * auto-merge where a push would count the approval: the question didn't say that a push could then
- * merge with it. Where it couldn't, the swap is still one ask.
- */
-test('a merge asked without the warning never becomes auto merge', () => {
-  const clean = keepingStaleApprovals(
-    reviewing({
-      mergeState: 'CLEAN',
-      reviewDecision: 'APPROVED',
-      reviews: [review('carol', 'APPROVED', HEAD)],
-    }),
-  );
-  const merging = thePlan(clean);
-  expect(merging.likely).toEqual(SQUASH);
-  expect(merging.staleApprovalWarning).toBe(false);
-  expect(merging.approvalOutlivesPush).toBe(true);
-  const autoSquash = autoMerge([failing('test', 'running')]);
-  expect(asAsked(merging, autoSquash)).toBe(false);
-  expect(unwarnedAutoMerge(merging, autoSquash)).toBe(true);
-  expect(asAsked(merging, SQUASH)).toBe(true);
-
-  const queued = thePlan(withQueue(clean));
-  expect(queued.likely).toEqual(ENQUEUE);
-  const whenReady: Ship = { kind: 'enqueueWhenReady', waitingOn: [failing('test', 'running')] };
-  expect(asAsked(queued, whenReady)).toBe(false);
-  expect(unwarnedAutoMerge(queued, whenReady)).toBe(true);
-
-  // A push needs a new approval there, or there's no approval of yours: nothing to warn of.
-  for (const given of [
-    { ...clean, rules: { ...clean.rules, dismissStaleReviews: true } },
-    withViewer(clean, { didAuthor: true, canApprove: false }),
-  ]) {
-    const quiet = thePlan(given);
-    expect(quiet.approvalOutlivesPush).toBe(false);
-    expect(asAsked(quiet, autoSquash)).toBe(true);
-    expect(unwarnedAutoMerge(quiet, autoSquash)).toBe(false);
-  }
-});
-
 test('your approval shows once your latest review approves the head', () => {
   const reviewed = (reviews: Review[]) => reviewing({ reviews });
 
@@ -926,15 +740,9 @@ function partial(given: MergeSnapshot): MergeSnapshot {
 }
 
 test('nothing acts on a snapshot github left part of out', () => {
-  const given = thePlan(keepingStaleApprovals(needingAnotherApproval()));
-
   expect(approveAndShip(partial(reviewing()))).toEqual({
     kind: 'incomplete',
     incomplete: 'readAgain',
-  });
-  expect(afterApproving(partial(approved(reviewing(), 'APPROVED', 'CLEAN')), given)).toEqual({
-    kind: 'stop',
-    stop: { kind: 'incomplete', incomplete: 'readAgain' },
   });
   // A moved head with auto-merge left out, so it reads as off: never "nothing".
   const pushed = {
@@ -950,15 +758,10 @@ test('nothing acts on a snapshot github left part of out', () => {
 
 test('checks cut short are told apart from a part left out', () => {
   const cutShort = reviewing({ complete: false, checksCutShort: true });
-  const given = thePlan(reviewing());
 
   expect(incomplete(cutShort)).toBe('checksCutShort');
   expect(incomplete(reviewing())).toBeUndefined();
   expect(approveAndShip(cutShort)).toEqual({ kind: 'incomplete', incomplete: 'checksCutShort' });
-  expect(afterApproving(cutShort, given)).toEqual({
-    kind: 'stop',
-    stop: { kind: 'incomplete', incomplete: 'checksCutShort' },
-  });
   // The checks don't decide what a push does to auto-merge, so they don't stop that.
   const watched: ShippedAutoMerge = { head: HEAD, enabledBy: 'alice', method: 'SQUASH' };
   const pushed = {
@@ -975,196 +778,83 @@ test('checks cut short are told apart from a part left out', () => {
   expect(afterPush({ ...pushed, leftOut: true }, watched).kind).toBe('cantTell');
 });
 
-// The second step: what GitHub reports after the approval decides.
+// Once you've approved: whether GitHub counts it yet.
 
-test('it merges once github reports the pull request can merge', () => {
-  const given = thePlan(reviewing());
-
+test('github counts your approval once it shows it and lets the pull request merge', () => {
   for (const mergeState of ['CLEAN', 'HAS_HOOKS', 'UNSTABLE'] as const) {
-    expect(afterApproving(approved(reviewing(), 'APPROVED', mergeState), given)).toEqual(SQUASH);
+    expect(countsYourApproval(approved(reviewing(), 'APPROVED', mergeState), HEAD)).toBe(true);
   }
-});
-
-test('it joins the queue once github reports the pull request can merge', () => {
+  // On a branch with a merge queue, being behind doesn't hold it up.
   const queued = withQueue(reviewing());
-
-  expect(afterApproving(approved(queued, 'APPROVED', 'CLEAN'), thePlan(queued))).toEqual(ENQUEUE);
+  expect(countsYourApproval(approved(queued, 'APPROVED', 'BEHIND'), HEAD)).toBe(true);
 });
 
-test('it joins the queue when github reports only that the head is behind', () => {
-  const queued = withQueue(reviewing());
-
-  expect(afterApproving(approved(queued, 'APPROVED', 'BEHIND'), thePlan(queued))).toEqual(ENQUEUE);
+test('github does not count your approval while what it says may be from before it', () => {
+  // It doesn't show it, or shows one of another revision.
+  expect(countsYourApproval(reviewing(), HEAD)).toBe(false);
+  const older = reviewing({ reviews: [review('alice', 'APPROVED', OLD_HEAD)] });
+  expect(countsYourApproval({ ...older, mergeState: 'CLEAN' }, HEAD)).toBe(false);
+  // It shows it, and still blocks the merge for the review it settles, for nothing Lo can explain,
+  // or while it works out again whether it can merge.
+  const cases = [
+    approved(reviewing(), 'REVIEW_REQUIRED', 'BLOCKED'),
+    approved(reviewing(), 'APPROVED', 'BLOCKED'),
+    { ...approved(reviewing(), 'APPROVED', 'UNKNOWN'), mergeable: 'UNKNOWN' } as const,
+    // You had requested changes: GitHub shows the approval, and its decision isn't there yet.
+    approved(reviewing(), 'CHANGES_REQUESTED', 'BLOCKED'),
+  ];
+  expect(cases.filter((given) => countsYourApproval(given, HEAD))).toEqual([]);
 });
 
-test('it turns on auto merge when github still blocks for a rule lo cannot see', () => {
-  // Copilot opened it, or a ruleset requires a reviewer for these files: GitHub still needs a
-  // review after yours, and nothing in the snapshot says why.
-  const given = thePlan(reviewing());
-  const after = approved(reviewing(), 'REVIEW_REQUIRED', 'BLOCKED');
+test('something else holding it up is no reason to wait for your approval to count', () => {
+  const given = approved(reviewing(), 'REVIEW_REQUIRED', 'BLOCKED');
+  const failed = { ...given, requiredChecks: [check('build', 'failed')] };
+  const merged = { ...given, state: 'MERGED' } as const;
 
-  expect(given.likely).toEqual(SQUASH);
-  expect(afterApproving(after, given)).toEqual(autoMerge([approvals(0)]));
+  expect(countsYourApproval(failed, HEAD)).toBe(true);
+  expect(countsYourApproval(merged, HEAD)).toBe(true);
 });
 
-test('it never merges past a rule for an admin', () => {
-  const admin = asAdmin(reviewing());
-  const given = thePlan(admin);
-  const reviewStillRequired = approved(admin, 'REVIEW_REQUIRED', 'BLOCKED');
-  const blockedWithoutAReason = approved(admin, 'APPROVED', 'BLOCKED');
-
-  expect(afterApproving(reviewStillRequired, given)).toEqual(autoMerge([approvals(0)]));
-  expect(afterApproving(blockedWithoutAReason, given)).toEqual(
-    blocked([{ kind: 'unexplained', url: URL }]),
-  );
-});
-
-test('it turns on merge when ready when github still blocks a queue branch', () => {
-  const admin = asAdmin(withQueue(reviewing()));
-  const given = thePlan(admin);
-  const after = approved(admin, 'REVIEW_REQUIRED', 'BLOCKED');
-
-  expect(given.likely).toEqual(ENQUEUE);
-  expect(afterApproving(after, given)).toEqual({
-    kind: 'enqueueWhenReady',
-    waitingOn: [approvals(0)],
-  });
-});
-
-test('a code owner who only commented is waited on after your approval', () => {
-  // Erin owns the files and left a comment. GitHub dropped her request, and a comment isn't an
-  // opinionated review, so the snapshot can't name the owner GitHub still needs.
-  const owned = reviewing({
-    rules: { ...reviewing().rules, requiredApprovals: 1, codeOwnerReview: true },
-  });
-  const given = thePlan(owned);
-  const after = approved(owned, 'REVIEW_REQUIRED', 'BLOCKED');
-
-  expect(given.likely).toEqual(SQUASH);
-  expect(afterApproving(after, given)).toEqual(autoMerge([approvals(0)]));
-});
-
-test('your approval meeting the count still waits when github wants another review', () => {
-  // Two approvals required and Carol's given, so yours is expected to meet the count. But you
-  // pushed the latest commit, and the rules require its approval by someone else.
-  const counted = needingAnotherApproval({ reviews: [review('carol', 'APPROVED', OLD_HEAD)] });
-  const given = thePlan(counted);
-  const after = approved(counted, 'REVIEW_REQUIRED', 'BLOCKED');
-
-  expect(given.likely).toEqual(SQUASH);
-  expect(afterApproving(after, given)).toEqual(autoMerge([approvals(0)]));
-});
-
-test('it stops when someone pushed after you approved', () => {
-  const given = thePlan(reviewing());
-  const after = { ...approved(reviewing(), 'APPROVED', 'CLEAN'), head: PUSHED };
-
-  expect(afterApproving(after, given)).toEqual({
-    kind: 'stop',
-    stop: { kind: 'headMoved', approved: HEAD, head: PUSHED },
-  });
-});
-
-test('it stops when github reports no head after approving', () => {
-  const given = thePlan(reviewing());
-  const after = { ...approved(reviewing(), 'APPROVED', 'CLEAN'), head: '' };
-
-  expect(afterApproving(after, given)).toEqual({ kind: 'stop', stop: { kind: 'headUnknown' } });
-});
-
-test('it stops when something waiting wont fix blocks it after approving', () => {
-  const given = thePlan(reviewing());
-  const approvedNow = approved(reviewing(), 'CHANGES_REQUESTED', 'BLOCKED');
-  const after = {
-    ...approvedNow,
-    reviews: [...approvedNow.reviews, review('carol', 'CHANGES_REQUESTED', HEAD)],
-    autoMerge: { method: 'SQUASH', enabledBy: 'bob' },
-  } as const;
-
-  expect(afterApproving(after, given)).toEqual({
-    kind: 'stop',
-    stop: {
-      kind: 'blocked',
-      blockers: [{ kind: 'changesRequested', by: ['carol'] }],
-      autoMerge: true,
-    },
-  });
-});
-
-test('it stops when lo sees a blocker github does not report', () => {
-  // GitHub says CLEAN, but the checks read beside it show a required one failed.
-  const given = thePlan(reviewing());
-  const after = {
-    ...approved(reviewing(), 'APPROVED', 'CLEAN'),
-    requiredChecks: [check('build', 'failed')],
-  };
-
-  expect(afterApproving(after, given)).toEqual(blocked([failing('build', 'failed')]));
-});
-
-test('it stops when the pull request was merged or closed meanwhile', () => {
-  const given = thePlan(reviewing());
-  for (const [state, blocker] of [
-    ['MERGED', { kind: 'merged' }],
-    ['CLOSED', { kind: 'closed' }],
-  ] as const) {
-    const after = { ...approved(reviewing(), 'APPROVED', 'CLEAN'), state };
-
-    expect(afterApproving(after, given)).toEqual(blocked([blocker]));
+test('an approval github took counts from then on, whatever it says of it yet', () => {
+  const requiredChecks = [check('build', 'running')];
+  const running = autoMerge([failing('build', 'running')]);
+  const cases: [MergeSnapshot, Ship][] = [
+    [reviewing(), SQUASH],
+    [reviewing({ requiredChecks }), running],
+    // Another approval is still missing: that's what holds it up.
+    [needingAnotherApproval(), autoMerge([approvals(1)])],
+  ];
+  for (const [before, follows] of cases) {
+    // Not shown yet, or shown and not counted.
+    for (const given of [before, approved(before, 'REVIEW_REQUIRED', 'BLOCKED')]) {
+      const { approval, follows: next } = thePlan(onceYouApproved(given));
+      expect([approval, next]).toEqual([ALREADY, follows]);
+    }
   }
+  // Once GitHub counts it, all of it is GitHub's own.
+  const counted = [
+    approved(reviewing(), 'APPROVED', 'CLEAN'),
+    approved(reviewing({ requiredChecks }), 'APPROVED', 'BLOCKED'),
+  ];
+  for (const given of counted) expect(onceYouApproved(given)).toBe(given);
 });
 
-test('it does nothing more once approved when auto merge is on or it is queued', () => {
-  const given = thePlan(needingAnotherApproval());
-  const autoMergeAlreadyOn = {
-    ...approved(needingAnotherApproval(), 'REVIEW_REQUIRED', 'BLOCKED'),
-    autoMerge: { method: 'SQUASH', enabledBy: 'bob' },
-  } as const;
-  const approvedQueue = withQueue(approved(reviewing(), 'APPROVED', 'CLEAN'));
-  const queued = {
-    ...approvedQueue,
-    queue: { ...approvedQueue.queue, inQueue: true, position: 1 },
-  };
-
-  expect(afterApproving(autoMergeAlreadyOn, given)).toEqual({
-    kind: 'autoMergeAlreadyOn',
-    waitingOn: [approvals(1)],
-  });
-  expect(afterApproving(queued, given)).toEqual({ kind: 'alreadyQueued' });
-});
-
-test('a read after github refuses auto merge on a clean pull request merges', () => {
-  // Lo read UNKNOWN just before GitHub finished working out mergeability, so it turned on
-  // auto-merge, and GitHub refused with "clean status". The read after that refusal merges.
-  const given = thePlan(reviewing());
-  const stale = { ...approved(reviewing(), 'APPROVED', 'UNKNOWN'), mergeable: 'UNKNOWN' } as const;
-  const fresh = approved(reviewing(), 'APPROVED', 'CLEAN');
-
-  expect(afterApproving(stale, given)).toEqual(autoMerge([{ kind: 'checkingMergeability' }]));
-  expect(afterApproving(fresh, given)).toEqual(SQUASH);
-});
-
-test('it stops once approved when you cannot merge or turn on auto merge', () => {
-  const given = thePlan(reviewing());
-  const clean = withViewer(approved(reviewing(), 'APPROVED', 'CLEAN'), { canMerge: false });
-  const waiting = withViewer(approved(reviewing(), 'REVIEW_REQUIRED', 'BLOCKED'), {
-    canEnableAutoMerge: false,
-  });
-
-  expect(afterApproving(clean, given)).toEqual({ kind: 'stop', stop: { kind: 'noPermission' } });
-  expect(afterApproving(waiting, given)).toEqual(noAutoMerge([approvals(0)]));
-});
-
-test('a merge state or step lo doesnt know never merges', () => {
+test('a merge state lo doesnt know never merges', () => {
   // GitHub's merge state is one newer than Lo, with nothing Lo sees blocking.
   const unknown = {
     ...approved(reviewing(), 'APPROVED', 'CLEAN'),
     mergeState: unchecked<MergeStateStatus>('MERGE_QUEUED'),
   };
-  const now = afterApproving(unknown, thePlan(reviewing()));
+  const { follows } = thePlan(unknown);
 
-  expect(now.kind).not.toBe('merge');
-  expect(now.kind).not.toBe('enqueue');
-  // And a step of a kind Lo doesn't know is never what the confirmation asked about.
-  expect(asAsked(thePlan(reviewing()), unchecked<Ship>({ kind: 'somethingNew' }))).toBe(false);
+  expect(follows.kind).not.toBe('merge');
+  expect(follows.kind).not.toBe('enqueue');
+  expect(countsYourApproval(unknown, HEAD)).toBe(false);
+});
+
+test('it never merges past a rule for an admin', () => {
+  // Blocked for no reason Lo can see, which your approval may not settle.
+  const admin = asAdmin(reviewing({ reviewDecision: 'APPROVED' }));
+
+  expect(thePlan(admin).follows).toEqual(blocked([{ kind: 'unexplained', url: URL }]));
 });

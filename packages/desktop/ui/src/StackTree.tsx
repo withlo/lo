@@ -33,9 +33,10 @@ export type StackChecks = 'passing' | 'running' | 'failing';
 
 /**
  * Whether a layer has an overview: for the newest push, for an older one, one that can't be shown,
- * or none. A layer that can't have one, such as a layer from a fork, has no value at all.
+ * none, or that Lo couldn't check. A layer that can't have one, such as a layer from a fork, has no
+ * value at all.
  */
-export type StackOverview = 'current' | 'stale' | 'error' | 'none';
+export type StackOverview = 'current' | 'stale' | 'error' | 'none' | 'unread';
 
 /**
  * A layer's place in a run chosen to view as one diff: the run's first layer, one between, its last,
@@ -358,6 +359,7 @@ const OVERVIEWS: Record<StackOverview, { words: string; className: string }> = {
   stale: { words: 'Overview · out of date', className: 'lo-ovmark lo-ovmark--stale' },
   error: { words: 'Overview · can’t show', className: 'lo-ovmark lo-ovmark--error' },
   none: { words: 'No overview yet', className: 'lo-ovmark lo-ovmark--none' },
+  unread: { words: 'Couldn’t check for an overview', className: 'lo-ovmark lo-ovmark--unread' },
 };
 
 /** One thing in a layer's meta, which wraps as a whole and never runs wider than the row. */

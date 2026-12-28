@@ -221,6 +221,7 @@ function noteOf(id: string, note: Note, index: number): StackTreeNote {
     case 'github':
     case 'busy':
     case 'merged':
+    case 'checking':
     case 'cycle':
     case 'start':
       return { key, text: withoutBidi(note.text) };
@@ -422,6 +423,20 @@ export function sectionOf(
   }
 }
 
+/** Whether `waiting` has lasted a second, which most reads don't. */
+function useLasted(waiting: boolean): boolean {
+  const [lasted, setLasted] = useState(false);
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const timer = setTimeout(() => setLasted(true), 1000);
+    return () => {
+      clearTimeout(timer);
+      setLasted(false);
+    };
+  }, [waiting]);
+  return waiting && lasted;
+}
+
 /**
  * The stack the view `tab` of a pull request's tab is in, if it's in one. A view of another layer of
  * the stack on screen starts with the tree that was, its layer as main has yet to say it.
@@ -444,6 +459,9 @@ export function Stack({ tab }: { tab: PullTab }) {
   const stackOverview = useStackOverviewRow(tab, hadOverview);
   const hasOverview = stackOverview !== undefined;
   const section = sectionOf(view, hasOverview);
+  const late = useLasted(
+    section?.kind === 'tree' && section.view.notes.some(({ kind }) => kind === 'checking'),
+  );
   const rows =
     section?.kind === 'tree'
       ? section.view.rows
@@ -574,9 +592,11 @@ export function Stack({ tab }: { tab: PullTab }) {
   const onRow = keyboard === OVERVIEW_ROW && stackOverview !== undefined;
   const said = section.kind === 'tree' ? section.view.notes : section.notes;
   // One that's still being checked is the head's to say, where it takes no room from what's drawn.
-  const [checking] = said.flatMap((note) => (note.kind === 'merged' ? [note.text] : []));
+  const [checking] = said.flatMap((note) =>
+    note.kind === 'merged' || (note.kind === 'checking' && late) ? [note.text] : [],
+  );
   const notes = said.flatMap((note, index) =>
-    note.kind === 'merged' ? [] : [noteOf(tab.id, note, index)],
+    note.kind === 'merged' || note.kind === 'checking' ? [] : [noteOf(tab.id, note, index)],
   );
   if (trouble !== undefined) {
     notes.unshift({

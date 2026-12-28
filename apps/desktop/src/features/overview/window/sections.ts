@@ -1,8 +1,8 @@
 // An overview's sections as the reader folds them. A fold by hand is kept for the tab, by heading,
-// across revisions, and writes nothing; a section the reader hasn't folded starts collapsed when
-// its heading is in `overview.collapsed` for the repo. The commands here fold them, from a key, a
-// heading's chevron or its menu: one section, every section, and the two switches that write the
-// setting, which fold the section now too. Anything that goes into a collapsed section expands it
+// across revisions and restarts, and changes no setting; a section the reader hasn't folded starts
+// collapsed when its heading is in `overview.collapsed` for the repo. The commands here fold them,
+// from a key, a heading's chevron or its menu: one section, every section, and the two switches that
+// write the setting, which fold the section now too. Anything that goes into a collapsed section expands it
 // first, at once. The tl;dr never collapses.
 
 import type { OverviewTree } from '@lo/artifact';
@@ -18,6 +18,7 @@ import {
 import { generationOf } from '@lo/ui/markdown';
 import { useCallback, useMemo } from 'react';
 import { flushSync } from 'react-dom';
+import { z } from 'zod';
 
 import { changeSetting, settingNow, useSetting } from '../../settings/window/shared.ts';
 import { activeTab, tabState, useTabState, type PullTab } from '../../tab/window/shared.ts';
@@ -46,7 +47,15 @@ const TLDR = entryKey('tl;dr');
  * expanded. A section with none follows the setting. Every section with that heading follows the
  * fold, in this revision and a newer one, wherever it is.
  */
-export const folds = tabState<ReadonlyMap<string, boolean>>(() => new Map());
+export const folds = tabState<ReadonlyMap<string, boolean>, Record<string, boolean>>(
+  () => new Map(),
+  {
+    part: 'sections',
+    schema: z.record(z.string(), z.boolean()),
+    write: (hand) => (hand.size === 0 ? undefined : Object.fromEntries(hand)),
+    read: (hand) => new Map(Object.entries(hand)),
+  },
+);
 
 /**
  * Each tab's sections opened at once, as something went into them, by their heading's block

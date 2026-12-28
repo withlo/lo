@@ -799,6 +799,18 @@ for (const where of ['above', 'below'] as const) {
   });
 }
 
+test('the whole file drawn again is back where it was, partway down a line, though its cursor is off the screen', async () => {
+  const page = await openWhole();
+  await page.evaluate(() => window.harness.fileScrollTo(20, -8));
+  await frames(page);
+  const before = await onScreen(page);
+  expect(await lineTop(page, 20)).toBeLessThan(0);
+
+  await page.evaluate(() => window.harness.fileAgain(2));
+  await frames(page);
+  await still(page, before);
+});
+
 test('in the whole file, a peek under a line partly above the top of the screen opens under it, the line staying where it is', async () => {
   app = await launch(await harness());
   const page = await app.firstWindow();
