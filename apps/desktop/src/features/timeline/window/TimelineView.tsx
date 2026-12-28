@@ -153,6 +153,7 @@ import {
   NO_ROWS,
   places,
   readingAgain,
+  ringedRows,
   rowsIn,
   shownHidden,
   shownThreads,
@@ -742,6 +743,7 @@ function Rows({
   const waiting = lead !== undefined;
   const ahead = useBoxAhead(tab.id);
   const kept = useTabState(focusedRows, tab.id);
+  const ringed = useTabState(ringedRows, tab.id);
   // The keyboard on a comment just sent is on GitHub's copy of it, which took its place.
   const on = kept === undefined ? undefined : (landed.get(kept) ?? kept);
   const focused = (rowFor(rows, on) ?? rows[0])?.key;
@@ -828,6 +830,7 @@ function Rows({
         const timeline = latest.current;
         // The keyboard moves to what was clicked, which stays where it is on screen.
         focusedRows.set(timeline.tab.id, row.key);
+        ringedRows.set(timeline.tab.id, false);
         // A link or button clicked in the row keeps focus, for what it does.
         if (inStop(event.target)) return;
         // Asked before focus moves, which could take the selection with it.
@@ -851,6 +854,7 @@ function Rows({
     const key = element instanceof HTMLElement ? element.dataset['key'] : undefined;
     if (key === undefined || !rows.some((row) => row.key === key)) return undefined;
     focusedRows.set(tab.id, key);
+    ringedRows.set(tab.id, false);
     list.current?.focus({ preventScroll: true });
     return { kind: 'row', row: key };
   });
@@ -867,6 +871,13 @@ function Rows({
           listRef={list}
           tabIndex={0}
           focused={focused}
+          ringed={ringed}
+          onBlur={(event) => {
+            // Not as the window loses focus: the list keeps its own.
+            const { target, currentTarget } = event;
+            if (target !== currentTarget || document.activeElement === currentTarget) return;
+            ringedRows.set(tab.id, false);
+          }}
           links={links}
           aria-label="Timeline"
           aria-busy={waiting || undefined}
@@ -910,7 +921,10 @@ function Rows({
         focus={(match) => {
           // The keyboard's on the row it's in.
           const row = match?.closest<HTMLElement>('li[data-key]')?.dataset['key'];
-          if (row !== undefined) focusedRows.set(tab.id, row);
+          if (row !== undefined) {
+            focusedRows.set(tab.id, row);
+            ringedRows.set(tab.id, true);
+          }
           list.current?.focus({ preventScroll: true });
         }}
       />

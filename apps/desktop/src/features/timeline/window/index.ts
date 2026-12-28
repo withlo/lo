@@ -34,6 +34,7 @@ import {
   revealHidden,
   resolveName,
   resolveRow,
+  ringOpened,
   stillHidden,
   stopWithFocus,
   toggleName,
@@ -98,7 +99,10 @@ function whyNot(tab: PullTab, row: Row, change: 'edit' | 'delete'): string | und
 const inDiff = onRow((row) => (hasCode(row) ? undefined : 'No comments from this event'), enterRow);
 
 /** `⏎` on a row, which is Show in diff on those. */
-const entered = onRow(whyNotEnter, enterRow);
+const entered = onRow(whyNotEnter, (row, timeline) => {
+  enterRow(row, timeline);
+  ringOpened(row, timeline);
+});
 
 /**
  * Show in diff, and `⏎` on the timeline: on a link or button in a row that has focus, the key is
@@ -162,7 +166,10 @@ export default {
       labelled: resolveName,
     },
     expand: {
-      ...onRow(whyNotExpand, (row, timeline) => toggleRow(timeline, row)),
+      ...onRow(whyNotExpand, (row, timeline) => {
+        toggleRow(timeline, row);
+        ringOpened(row, timeline);
+      }),
       named: toggleName,
       labelled: toggleName,
     },

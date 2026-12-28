@@ -151,8 +151,11 @@ export type PanelEmpty =
   | { readonly kind: 'reading' }
   | {
       readonly kind: 'none';
-      /** What's absent: the threads, the filter's matches, the layers' threads or an account. */
-      readonly icon: 'message-square' | 'funnel-x' | 'layers' | 'user-round';
+      /**
+       * What's absent: the threads, those left to resolve, the filter's matches, the layers' threads
+       * or an account.
+       */
+      readonly icon: 'message-square' | 'circle-check' | 'funnel-x' | 'layers' | 'user-round';
       readonly title: string;
       readonly line?: string | undefined;
       /** The command its button runs. */
@@ -167,8 +170,18 @@ export type PanelEmpty =
 
 /** What the panel says where the pull request has no threads. */
 const NO_THREADS = 'No threads yet';
-/** What the panel says where it has threads its filter lists none of. */
-const NO_MATCHES = 'No matches';
+
+/** What the panel says, with its icon, where it has `count` threads and `filter` lists none. */
+function noneListed(
+  filter: PanelFilter,
+  count: number,
+): Pick<Extract<PanelEmpty, { kind: 'none' }>, 'icon' | 'title'> {
+  if (filter === 'yours') return { icon: 'funnel-x', title: 'No threads of yours' };
+  return {
+    icon: 'circle-check',
+    title: count === 1 ? '1 thread resolved' : `All ${count} threads resolved`,
+  };
+}
 
 /**
  * What view `view`'s panel shows when it lists nothing, for what main last sent of its threads.
@@ -208,9 +221,13 @@ export function emptyOf(
         reason: threads?.stall ? explain(threads.stall) : (threads?.problem ?? undefined),
       };
     case 'ready':
-      // Where there are threads, the filter hides them all, and its button lists them again.
+      // Where there are threads, the filter hides them all, and its button lists them.
       return threads !== undefined && threads.threads.length > 0 && filter !== 'all'
-        ? { kind: 'none', icon: 'funnel-x', title: NO_MATCHES, action: 'comments.clearFilter' }
+        ? {
+            kind: 'none',
+            ...noneListed(filter, threads.threads.length),
+            action: 'comments.clearFilter',
+          }
         : { kind: 'none', icon: 'message-square', title: NO_THREADS };
     default:
       status satisfies never;
@@ -291,14 +308,15 @@ export function rowsListed(): true | string {
   const tab = pullOnScreen();
   if (typeof tab === 'string') return tab;
   if (panelRows(tab.id).keys.length > 0) return true;
-  return listable(listed.get(tab.id)).length > 0 ? NO_MATCHES : NO_THREADS;
+  const { length } = listable(listed.get(tab.id));
+  return length > 0 ? noneListed(filterStore.getState().filter, length).title : NO_THREADS;
 }
 
-/** Whether the panel lists through a filter, for Clear filter to take off, or why not. */
-export function canClearFilter(): true | string {
+/** Whether the panel leaves threads out, for Show all threads to list, or why not. */
+export function canShowAll(): true | string {
   const on = inPanel();
   if (on !== true) return on;
-  return filterStore.getState().filter === 'all' ? 'No filter to clear' : true;
+  return filterStore.getState().filter === 'all' ? 'Every thread is listed already' : true;
 }
 
 /** The panel's list, the `threads` scope, which holds its empty state. */
@@ -314,8 +332,8 @@ export function holdFocusInList(): void {
   list?.focus();
 }
 
-/** Clear filter: the panel lists every thread, focus staying in the list. */
-export function clearFilter(): void {
+/** Show all threads: the panel lists every one, focus staying in the list. */
+export function showAll(): void {
   holdFocusInList();
   setFilter('all');
 }

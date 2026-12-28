@@ -60,6 +60,11 @@ export const focusedRows = tabState<string | undefined, string>(() => undefined,
   write: (key) => key,
   read: (key) => key,
 });
+/**
+ * Whether a key moved the keyboard to that row since focus came to the list: only then is it ringed,
+ * and not where the timeline opens.
+ */
+export const ringedRows = tabState<boolean>(() => false);
 /** Where the reader last was in each view's timeline, to open it there again. */
 export const places = tabState<ReadingPlace | undefined, ReadingPlace>(() => undefined, {
   part: 'timeline',

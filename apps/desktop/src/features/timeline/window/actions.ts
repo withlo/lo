@@ -18,7 +18,15 @@ import {
 import { goToThread as followThread, showDiff, type ShowHow } from '../../diff/window/shared.ts';
 import { activeTab, type PullTab } from '../../tab/window/shared.ts';
 import { keysIn, reviewOf, rowFor, rowNamed, type Row, type RevisionMark } from './rows.ts';
-import { expandedRows, focusedRows, newsIn, readingAgain, showHeld, shownHidden } from './store.ts';
+import {
+  expandedRows,
+  focusedRows,
+  newsIn,
+  readingAgain,
+  ringedRows,
+  showHeld,
+  shownHidden,
+} from './store.ts';
 import { revisions, tabs } from './main.ts';
 
 /** The timeline drawn on screen: its tab, its rows, and its list. */
@@ -200,6 +208,7 @@ export function move(by: 1 | -1): void {
   const held = first !== undefined && (!there || there === timeline.rows[at]);
   if (by === 1 && held && at === timeline.rows.length - 1) nextNew();
   else if (next) focusRow(timeline, next.key);
+  ringedRows.set(timeline.tab.id, true);
   const list = timeline.list();
   if (list && document.activeElement !== list) list.focus({ preventScroll: true });
 }
@@ -307,6 +316,14 @@ export function pressRow(row: Row, timeline: DrawnTimeline): void {
   const why = whyNotEnter(row, timeline);
   if (why === undefined) enterRow(row, timeline);
   else refuse(why);
+}
+
+/**
+ * Rings `row` of `timeline`, which a key opened or closed, where it's the line that stands for the
+ * rest of a review's threads: the lines after it come or go, and it's where the reader still is.
+ */
+export function ringOpened(row: Row, { tab }: DrawnTimeline): void {
+  if (row.kind === 'moreThreads') ringedRows.set(tab.id, true);
 }
 
 /**

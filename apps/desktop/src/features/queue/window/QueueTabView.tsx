@@ -40,6 +40,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { useStore } from 'zustand';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
+import { RefusedStatus } from '../../../window/commands/notices.tsx';
 import { registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
 import { explain, offlineLabel } from '../../../window/explain.ts';
 import { signInAgain } from '../../accounts/window/shared.ts';
@@ -631,19 +632,22 @@ export function QueueTabView({ tab }: { tab: QueueTab }) {
       </Page>
       <StatusBar
         start={
-          <PageStatus
-            checkedAt={state?.readAt ?? null}
-            now={now}
-            failed={
-              state && failed && !failed.cause
-                ? {
-                    label: 'Merge queue',
-                    details: <Failed state={state} failure={failed} layout="details" />,
-                    container: container(),
-                  }
-                : undefined
-            }
-          />
+          <>
+            <PageStatus
+              checkedAt={state?.readAt ?? null}
+              now={now}
+              failed={
+                state && failed && !failed.cause
+                  ? {
+                      label: 'Merge queue',
+                      details: <Failed state={state} failure={failed} layout="details" />,
+                      container: container(),
+                    }
+                  : undefined
+              }
+            />
+            <RefusedStatus />
+          </>
         }
         end={
           <>

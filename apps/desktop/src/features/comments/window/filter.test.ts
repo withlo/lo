@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // The threads panel's keys with nothing listed: why Next and Previous can't move, there being no
-// threads or a filter that matches none, and Clear filter, which lists every thread again and
-// keeps focus in the list as its button goes. The thread the reader put the keyboard on, which stays
-// listed as it's resolved, until they leave it. And `]t`, which stops at the threads the panel lists,
+// threads or every one resolved, and Show all threads, which lists them and keeps focus in the list
+// as its button goes. The thread the reader put the keyboard on, which stays listed as it's
+// resolved, until they leave it. And `]t`, which stops at the threads the panel lists,
 // says which of them it's at, and that there are no more.
 
 import { afterEach, expect, test, vi } from 'vitest';
@@ -11,8 +11,7 @@ import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
 import {
-  canClearFilter,
-  clearFilter,
+  canShowAll,
   filterStore,
   focusedRows,
   leaveKeyboard,
@@ -29,6 +28,7 @@ import {
   stopSays,
   rowsListed,
   setFilter,
+  showAll,
   shownRows,
   stopsAt,
 } from './panel.ts';
@@ -131,15 +131,15 @@ test('Next and Previous say there are no threads yet, or that the filter matches
   list();
   expect(rowsListed()).toBe('No threads yet');
   list(row(true));
-  expect(rowsListed()).toBe('No matches');
+  expect(rowsListed()).toBe('1 thread resolved');
   setFilter('all');
   expect(rowsListed()).toBe(true);
 });
 
-test('Clear filter lists every thread, and keeps focus in the list as its button goes', () => {
+test('Show all threads lists every one, and keeps focus in the list as its button goes', () => {
   screen.tab = TAB;
   list(row(true));
-  expect(canClearFilter()).toBe(true);
+  expect(canShowAll()).toBe(true);
   const panel = document.createElement('div');
   panel.dataset['loScope'] = 'threads';
   panel.tabIndex = -1;
@@ -147,12 +147,12 @@ test('Clear filter lists every thread, and keeps focus in the list as its button
   panel.append(button);
   document.body.append(panel);
   button.focus();
-  clearFilter();
+  showAll();
   expect(filterStore.getState().filter).toBe('all');
   // The empty state goes with its button, once the panel draws what it lists now.
   button.remove();
   expect(document.activeElement).toBe(panel);
-  expect(canClearFilter()).toBe('No filter to clear');
+  expect(canShowAll()).toBe('Every thread is listed already');
 });
 
 test('a thread resolved with the keyboard put on it stays listed until the reader goes to another', () => {
@@ -198,7 +198,7 @@ test('the last thread resolved goes with the next key, though that has nowhere t
   expect(rowsListed()).toBe(true);
   moveRow(-1);
   expect(draw()).toBe('');
-  expect(rowsListed()).toBe('No matches');
+  expect(rowsListed()).toBe('All 2 threads resolved');
 });
 
 test('a thread the reader left stays no longer, resolved before or since', () => {

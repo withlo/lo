@@ -90,8 +90,8 @@ export function nameOf(setting: Pick<Setting<unknown>, 'label' | 'named'>): stri
 }
 
 /**
- * Why a change asked for from a key, the palette or the menu didn't happen, in a toast's line with
- * no full stop: main's reason, in plain words.
+ * Why a change asked for from a key, the palette or the menu didn't happen, in a line with no full
+ * stop: main's reason, in plain words.
  */
 export function refusalLine(
   refusal: Refusal,

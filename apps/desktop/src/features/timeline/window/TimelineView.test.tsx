@@ -851,6 +851,27 @@ test('a scroll while something is held measures as few rows however long the tim
   expect(await scrolled(100)).toBe(few);
 });
 
+test('the event it opens on is marked, and ringed once a key moves the keyboard, until focus leaves the list', async () => {
+  layOut();
+  const host = await drawTimeline();
+  act(() => takeTimeline(read('IC_1', 'IC_2')));
+  await settle();
+  const list = host.querySelector<HTMLElement>('[role="listbox"]')!;
+  const on = () => list.querySelector('[aria-selected="true"]')!;
+  const ringed = () => on().className.includes('shadow-ring-inset');
+  act(() => list.focus());
+  expect(on().classList.contains('tl-current')).toBe(true);
+  expect(ringed()).toBe(false);
+  await act(async () => {
+    await command('timeline.down').run(NO_TARGET);
+  });
+  expect(ringed()).toBe(true);
+  act(() => list.blur());
+  expect(ringed()).toBe(false);
+  act(() => list.focus());
+  expect(ringed()).toBe(false);
+});
+
 test('its key shows what’s held, from the list, where the button shows the key', async () => {
   onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
   layOut();
@@ -1086,10 +1107,16 @@ test('`⏎` on the line that stands for the rest of a review’s threads shows t
   // Its menu has no Show in diff.
   expect(enter.listed?.({ kind: 'row', row })).toBe(false);
   expect(enter.labelled?.({ kind: 'row', row })).toBe('Expand review');
+  act(() => focusedRows.set(VIEW, row));
+  const RING = '[class*="timeline:shadow-ring-inset"]';
+  const ringed = () => [...rows()].map((each) => each.querySelector(RING) !== null);
+  expect(ringed()).not.toContain(true);
   await act(async () => {
     await enter.run({ kind: 'row', row });
   });
   expect(rows()).toHaveLength(11);
+  // The key leaves its ring on the line, still where the keyboard is.
+  expect(ringed().indexOf(true)).toBe(8);
 });
 
 test('comments GitHub left out are read again from their line by `⏎`, which says so meanwhile', async () => {

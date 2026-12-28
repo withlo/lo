@@ -326,7 +326,9 @@ and the whole-file view.
   that isn't the newest, it shows the newest, as the panel's "Show r5" does. A base branch that
   changed so the diff starts elsewhere is offered the same way: "The base branch changed", with
   "Show latest". Its requests wait for the rate limit as polls do, and the tab's mark in the strip
-  turns until they're in, and for 400 ms at least, so a quick answer still shows it.
+  turns until they're in, and for 400 ms at least, so a quick answer still shows it. One that can't
+  reach GitHub says so in the header as it fails. Lo's own polls wait 25 s to, so a blip says
+  nothing.
 
 ### The local copy
 
@@ -660,6 +662,8 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   Collapsed code opens only when you ask: a line at the top of the screen that a new push or the
   local copy's diff would collapse stays drawn, that line alone. Selecting from or to collapsed code
   takes all its lines.
+- **On a file's header.** The cursor there is a dot at the header's left end, and a ring around the
+  header too once a key has moved it there.
 - **Jumps.** A jump lands where what it goes to can be read. A file's header goes to the top of the
   screen. A change, a thread, a match or a definition goes a quarter of the way down, unless all of
   it is on screen already, with a few lines under it: then nothing scrolls. Where there's no further
@@ -1280,10 +1284,11 @@ trust.
   says so, there or as the next window opens: one for each PR, with how many. A placeholder whose
   upload didn't finish, as when Lo quit, goes, and the box names the file. Images and GIFs can be up
   to 10 MB, and videos 10 MB on free plans or 100 MB on paid ones. Uploading needs write access to
-  the repo. Where you don't have it, Attach is off, the box says so, and an image's web address
-  pasted or dropped goes in as an image. If GitHub won't take Lo's sign-in for uploads, Lo uses
-  `gh`'s sign-in for that one upload, read from gh each time and never kept, and without gh it takes
-  web addresses only. An upload is never sent again by itself. There's no built-in GIF search.
+  the repo. Where you don't have it, Attach is off and its tooltip says why, the box says so once
+  you drop or paste a file, and an image's web address pasted or dropped goes in as an image. If
+  GitHub won't take Lo's sign-in for uploads, Lo uses `gh`'s sign-in for that one upload, read from
+  gh each time and never kept, and without gh it takes web addresses only. An upload is never sent
+  again by itself. There's no built-in GIF search.
 
 ### Reviews
 
@@ -1352,9 +1357,9 @@ panels back as they first were. A window too narrow for a panel beside a view at
 px) puts it away, the threads panel first, but never the one asked for last before the other, and
 brings it back when there's room. A panel's button shows what's drawn: one put away reads unpressed,
 and pressing it asks for it, so the other gives way. One that can't fit at all is dimmed: "Widen the
-window first". A panel opened by its key, its button or Reset layout fades in, and so does one back
-as its key or button closes the other; one back as the window widens, or as a drag closes the other,
-is just there. Focus in a panel that closes or is put away goes back to the view that had it last.
+window first". A panel, or the code beside a view, comes whole in the frame that makes room for it,
+and one view takes another's place in one frame, once it's laid out. Focus in a panel that closes or
+is put away goes back to the view that had it last.
 
 Code beside, `o` or the header's button between the view switch and the threads panel's, shows two
 views: the overview or the timeline on the left, and the diff, always inline, on the right, two
@@ -1412,11 +1417,12 @@ read-only in Lo.
 
 It's the third middle view, after the overview and the diff. Lo reads it from GitHub when you first
 show it, before what it reads in the background, and keeps it current from then on. A long one shows
-its newest events while the older ones are read. `j` and `k` move between its events, `⇥` goes
-through the links and buttons of the one you're on, `Esc` goes back to the list, and `gx` opens it
-on GitHub. What an event's buttons do is also in its menu, from a right-click or the `⋯` that shows
-on the event under the pointer or the keyboard. A tab acting as nobody asks you to sign in to see
-it, and a run of a stack's layers has none of its own.
+its newest events while the older ones are read. `j` and `k` move between its events, the one you're
+on with a dot at its left, and a ring around it once a key has moved you there. `⇥` goes through the
+links and buttons of the one you're on, `Esc` goes back to the list, and `gx` opens it on GitHub.
+What an event's buttons do is also in its menu, from a right-click or the `⋯` that shows on the
+event under the pointer or the keyboard. A tab acting as nobody asks you to sign in to see it, and a
+run of a stack's layers has none of its own.
 
 What changes on GitHub while you read the timeline shows as it comes where that moves nothing on
 screen. Anything else, such as a comment above the comment box you're looking at, is held, and a
@@ -1829,6 +1835,9 @@ is first.
 otherwise it says why, as on a repo Lo runs no language server for, and leaves them off. Once
 they're on, each view shows its server's hints where it has them and none, quietly, where it
 doesn't, and `gh` again turns them off everywhere.
+
+A key that can't act says why in the status bar, such as "No more changes", and the next press takes
+that away.
 
 A count typed before a key repeats it, as in Vim, for `e`, `yy`, `]s` and `[s`, and `j` and `k` in
 the file tree: `3e` marks three files viewed, and `2yy` copies two lines as they show. A count

@@ -36,7 +36,7 @@ export function cacheShowable(): true | string {
   return usage.status === 'checking' ? 'The cache folder hasn’t opened' : 'No cache folder yet';
 }
 
-/** Shows the cache's folder in Finder, and says why in a toast when it can't. */
+/** Shows the cache's folder in Finder, and says why when it can't. */
 export async function showCache(): Promise<void> {
   try {
     await client(contract).showCache();
