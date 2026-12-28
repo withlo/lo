@@ -75,14 +75,18 @@ interface Held {
   readonly state?: 'SUBMITTED';
 }
 
+function textsOf(held: ReadonlyMap<string, Held>): string[] {
+  return [...held.values()].map(({ body }) => body);
+}
+
 /** GitHub's #94, by rozed-bot's pending review, and the poller of it. */
 class Github {
   /** The comments of the pending review, by ID. */
   readonly pending = new Map<string, Held>([
     [FIRST, { body: 'First.', line: 2, createdAt: '2026-11-13T11:00:00Z' }],
   ]);
-  /** The comments reviews published, by ID. */
-  readonly #public = new Map<string, Held>();
+  /** The comments reviews published that are still there, by ID. */
+  readonly posted = new Map<string, Held>();
   /** Each write it was sent, in order. */
   readonly writes: string[] = [];
   /** What comes of the next writes: they're taken once these run out. */
@@ -114,13 +118,14 @@ class Github {
         return this.#answer(...this.#asked(write));
       },
       deleteComment: (_pull: PullRef, { id }: { id: string }) =>
-        this.#answer(`delete ${this.pending.get(id)?.body ?? id}`, () => {
+        this.#answer(`delete ${this.#comment(id)?.body ?? id}`, () => {
           this.pending.delete(id);
+          this.posted.delete(id);
         }),
       editComment: (_pull: PullRef, { id }: { id: string }, body: string) => {
-        const held = this.pending.get(id);
+        const held = this.#comment(id);
         return this.#answer(`edit ${held?.body ?? id}`, () => {
-          if (held) this.pending.set(id, { ...held, body });
+          if (held) (held.state ? this.posted : this.pending).set(id, { ...held, body });
         });
       },
       readOnce: (request: (client: unknown) => Promise<unknown>) => request(this.#client),
@@ -138,6 +143,15 @@ class Github {
   /** The reader's comments, as the dialog lists them. */
   get ids(): string[] {
     return [...this.pending.keys()];
+  }
+
+  /** What's on the pull request, by the texts: the comments anyone sees, and those still pending. */
+  get left(): { posted: string[]; pending: string[] } {
+    return { posted: textsOf(this.posted), pending: textsOf(this.pending) };
+  }
+
+  #comment(id: string): Held | undefined {
+    return this.pending.get(id) ?? this.posted.get(id);
   }
 
   threads(): ReviewThreadList {
@@ -160,9 +174,8 @@ class Github {
     if (write.kind !== 'submitReview') throw new Error(`Not a write made here: ${write.kind}`);
     const { event } = write.variables;
     const submits = (): Sent => {
-      const comments = [...this.pending.values()].map(({ body }) => body);
-      this.published.push({ event, comments });
-      for (const [id, held] of this.pending) this.#public.set(id, { ...held, state: 'SUBMITTED' });
+      this.published.push({ event, comments: textsOf(this.pending) });
+      for (const [id, held] of this.pending) this.posted.set(id, { ...held, state: 'SUBMITTED' });
       this.pending.clear();
       return { review: 'PRR_1' };
     };
@@ -200,7 +213,7 @@ class Github {
   readonly #client = {
     githubAhead: () => 0,
     graphql: (_document: unknown, { comment }: { comment: string }) => {
-      const held = this.pending.get(comment) ?? this.#public.get(comment);
+      const held = this.#comment(comment);
       if (!this.up) return Promise.reject(down());
       if (!held) return Promise.reject(new GithubError({ kind: 'notFound', message: 'gone' }));
       return Promise.resolve({
@@ -372,14 +385,14 @@ function main() {
       void writer.send(VIEW.id, onLine(line), text, 'review', { send });
       return sentId(send);
     },
-    /** Deletes the pending comment `id`, which says `body`. */
-    remove: (id: string, body = 'First.') =>
-      writer.remove(VIEW.id, `T_${id}`, id, { body, pending: true, onlyComment: true }, page),
-    /** Has the pending comment `id`, which says `body`, say `text`. */
-    edit: async (id: string, text: string, body = 'First.') => {
+    /** Deletes the comment `id`, which says `body`, shown as `pending` or posted. */
+    remove: (id: string, body = 'First.', pending = true) =>
+      writer.remove(VIEW.id, `T_${id}`, id, { body, pending, onlyComment: true }, page),
+    /** Opens the pending comment `id`, which says `body`, to edit it: what has it say something else. */
+    edit: async (id = FIRST, body = 'First.') => {
       const place = { kind: 'edit', thread: `T_${id}`, comment: id } as const;
       await writer.editing(VIEW.id, place, body);
-      return writer.edit(VIEW.id, place, text);
+      return (text: string) => writer.edit(VIEW.id, place, text);
     },
     /** Approves, from a dialog that lists `ids`. */
     approve: (ids: readonly string[]) => {
@@ -464,6 +477,38 @@ describe('a comment whose answer was lost', () => {
     expect(github.published).toEqual([]);
   });
 
+  test('found only as the review waits for another, which didn’t list it, keeps it from going', async () => {
+    const { github, writer, add, approve, drafts } = main();
+    github.comes.push('lost, taken');
+    add('Old.');
+    await vi.advanceTimersByTimeAsync(1_000);
+    github.up = false;
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(drafts()).toMatchObject([{ text: 'Old.', sending: 'unknown' }]);
+    github.up = true;
+    github.comes.push('lost, taken');
+    const review = approve([FIRST, add('Second.', 12)]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    writer.check(VIEW.id, onLine(9));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(review).resolves.toMatchObject({ refusal: { kind: 'pendingUnseen', unseen: 1 } });
+    expect(github.published).toEqual([]);
+  });
+
+  test('isn’t waited for once its account is removed, and the review never goes', async () => {
+    const { github, writer, submitter, add, approve, stands } = main();
+    github.comes.push('lost, taken');
+    const review = approve([FIRST, add('Second.')]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    // In the order the features hear of it.
+    writer.forget(LOGIN);
+    submitter.forget(LOGIN);
+    await expect(review).resolves.toEqual({ kind: 'takenBack' });
+    await vi.advanceTimersByTimeAsync(200_000);
+    expect(stands()).toBeNull();
+    expect(github.published).toEqual([]);
+  });
+
   test('is never sent, nor is the review, once that’s taken back', async () => {
     const { github, add, approve, submitter } = main();
     github.comes.push('lost, taken');
@@ -498,7 +543,7 @@ describe('the delete of a comment, its answer lost', () => {
   });
 
   test.each(['refused', 'lost, never got'] as const)(
-    'that GitHub didn’t do (%s) has the review not go, which would publish it; pressed with it listed, it goes with it',
+    'that GitHub didn’t do (%s) keeps the review from going, which would publish it; pressed with it listed, it goes with it',
     async (comes) => {
       const { github, add, remove, approve } = main();
       // Written here, so nothing but its delete keeps it from the review.
@@ -508,8 +553,9 @@ describe('the delete of a comment, its answer lost', () => {
       void remove('C_2', 'Second.');
       const review = approve([FIRST]);
       await vi.advanceTimersByTimeAsync(31_000);
-      await expect(review).resolves.toMatchObject({
-        refusal: { kind: 'pendingUnseen', unseen: 1 },
+      await expect(review).resolves.toEqual({
+        kind: 'refused',
+        refusal: { kind: 'comments', why: 'undeleted', count: 1 },
       });
       expect(github.writes).toEqual(['add Second.', 'delete Second.']);
       expect(github.published).toEqual([]);
@@ -544,51 +590,69 @@ describe('a review that waits for a comment, once another in it is deleted or ed
   };
 
   test.each([
-    ['deleted', 'delete First.'],
-    ['changed', 'edit First.'],
-  ] as const)('never goes, and what’s asked goes at once (%s)', async (why, asked) => {
+    ['deleted', 'delete First.', ['Second.']],
+    ['changed', 'edit First.', ['First, again.', 'Second.']],
+  ] as const)('never goes, and what’s asked goes at once (%s)', async (why, asked, pending) => {
     const { github, remove, edit, review } = waiting();
     await vi.advanceTimersByTimeAsync(5_000);
-    void (why === 'deleted' ? remove(FIRST) : edit(FIRST, 'First, again.'));
+    const says = await edit();
+    const asking = why === 'deleted' ? remove(FIRST) : says('First, again.');
     await vi.advanceTimersByTimeAsync(0);
     expect(github.writes).toEqual(['add Second.', asked]);
+    await expect(asking).resolves.toMatchObject({ kind: 'done' });
     await expect(review).resolves.toEqual({
       kind: 'refused',
       refusal: { kind: 'comments', why, count: 1 },
     });
     await vi.advanceTimersByTimeAsync(200_000);
     expect(github.published).toEqual([]);
+    expect(github.left).toEqual({ posted: [], pending: [...pending] });
   });
 
   test.each([
-    ['another in it', FIRST, 'First.'],
-    ['the one it waited for', 'C_2', 'Second.'],
+    ['another in it', FIRST, 'First.', 'Second.'],
+    ['the one it waited for', 'C_2', 'Second.', 'First.'],
   ])(
     'whenever %s is deleted, as the lost answer is found, only one of the two goes',
-    async (_, id, body) => {
-      const ends = new Set<string>();
-      // The delete is pressed ever later, by the steps main takes in the moment the answer is found.
-      for (let steps = 0; steps < 60; steps += 1) {
-        const { github, remove, review, drafts } = waiting();
-        await vi.advanceTimersByTimeAsync(9_999);
-        vi.advanceTimersByTime(1);
-        for (let step = 0; step < steps; step += 1) await Promise.resolve();
-        // The one looked for can be deleted once it's found.
-        if (id !== FIRST && drafts().length > 0) continue;
-        const deleted = remove(id, body);
-        await vi.advanceTimersByTimeAsync(5_000);
-        const [, ...since] = github.writes;
-        const went = await review;
-        const why = went.kind === 'refused' && 'why' in went.refusal ? went.refusal.why : went.kind;
-        ends.add([...since, why, (await deleted).kind].join(', '));
+    async (_, id, body, other) => {
+      // It's shown as pending until the window hears that the review goes, and as posted from then on.
+      for (const pending of [true, false]) {
+        const ends = new Set<string>();
+        // The delete is pressed ever later, by the steps main takes as the answer is found.
+        for (let steps = 0; steps < 60; steps += 1) {
+          const { github, remove, review, drafts } = waiting();
+          await vi.advanceTimersByTimeAsync(9_999);
+          vi.advanceTimersByTime(1);
+          for (let step = 0; step < steps; step += 1) await Promise.resolve();
+          // The one looked for can be deleted once it's found.
+          if (id !== FIRST && drafts().length > 0) continue;
+          const deleted = remove(id, body, pending);
+          await vi.advanceTimersByTimeAsync(5_000);
+          const went = await review;
+          const why = went.kind === 'refused' && 'why' in went.refusal && went.refusal.why;
+          ends.add(JSON.stringify([why || went.kind, (await deleted).kind, github.left]));
+        }
+        const calledOff = ['deleted', 'done', { posted: [], pending: [other] }];
+        // Published by then, it's gone only where the reader asked for a posted comment to go.
+        const gone = pending
+          ? ['submitted', 'refused', { posted: ['First.', 'Second.'], pending: [] }]
+          : ['submitted', 'done', { posted: [other], pending: [] }];
+        expect(ends).toEqual(new Set([JSON.stringify(calledOff), JSON.stringify(gone)]));
       }
-      expect(ends).toEqual(
-        new Set([
-          `delete ${body}, deleted, done`,
-          // Published by then, it's not the pending comment the reader asked to delete.
-          'submit APPROVE, submitted, refused',
-        ]),
-      );
     },
   );
+});
+
+test('an edit in a review that GitHub refuses keeps the review from going, and says so', async () => {
+  const { github, edit, approve } = main();
+  github.comes.push('refused');
+  const says = await edit();
+  const saved = says('First, again.');
+  const review = approve([FIRST]);
+  await expect(saved).resolves.toMatchObject({ kind: 'refused' });
+  await expect(review).resolves.toEqual({
+    kind: 'refused',
+    refusal: { kind: 'comments', why: 'unsaved', count: 1 },
+  });
+  expect(github.published).toEqual([]);
 });

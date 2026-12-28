@@ -3,8 +3,8 @@
 // goes in its turn among the writes to the pull request, comments included, so it's planned from
 // your pending review as read after the last one, on the revision that was on screen as it was
 // pressed. Pressed, it goes, though its tab closes before its turn comes. Submitting publishes every
-// comment your pending review holds, so right before, Lo reads which it holds now: with one that was
-// neither listed as it was pressed nor written here, nothing goes, and the reader sees it first, or,
+// comment your pending review holds, so right before, Lo reads which it holds now: with one that
+// wasn't listed as it was pressed, nothing goes, and the reader sees it first, or,
 // where GitHub leaves it out of what it gives Lo, is told to submit the review there. Nor does it go
 // with fewer than were listed: while Lo looks for one whose answer was lost, the review waits, in its
 // turn, so what's written since goes after it, until the reader takes it back, and where that one
@@ -60,7 +60,13 @@ import {
 import { IpcError } from '../../../ipc/contract.ts';
 import type { Page } from '../../../main/pages.ts';
 import { QUIT } from '../../comments/contract.ts';
-import type { DraftsService, GoesWith, ReviewsService, WriteTurn } from '../../comments/service.ts';
+import type {
+  DraftsService,
+  GoesWith,
+  NotWith,
+  ReviewsService,
+  WriteTurn,
+} from '../../comments/service.ts';
 import type { PullTabInfo, Written } from '../../tab/service.ts';
 import {
   APPROVED,
@@ -178,6 +184,22 @@ class NeverLeft extends Error {
     super('The review had ended.');
   }
 }
+
+/** What keeps a review from going as it was pressed, in the order it's said. */
+const WITHOUT: readonly NotWith[] = [
+  'unsent',
+  'unsaved',
+  'undeleted',
+  'unconfirmed',
+  'deleted',
+  'changed',
+];
+
+/**
+ * What the reader asked since of a comment in it, which keeps only one that waits, or has: that goes
+ * now, not once the review has published the comment as it was.
+ */
+const SINCE: ReadonlySet<NotWith> = new Set<NotWith>(['deleted', 'changed']);
 
 /** A review Lo never sent, for how long ago it was pressed. */
 class TooLate extends GithubError {
@@ -408,7 +430,8 @@ export function planRefusal(refusal: ReviewRefusal): SubmitRefusal {
 
 /**
  * How many comments `held`, those of a pending review, has that the reader didn't see: neither
- * `added` here nor listed as they were `shown`, whatever was counted, or more than were counted.
+ * listed as they were `shown`, whatever was counted, nor `added` here since they were, or more than
+ * were counted.
  */
 export function unseen(
   held: readonly string[],
@@ -502,10 +525,10 @@ export class Submitter {
    */
   readonly #waits = new Set<ReturnType<typeof setTimeout>>();
   /**
-   * The reviews that wait for an answer to what goes with them, by account and pull request: what has
-   * each never go, for why, or, with nothing, as the reader took it back.
+   * The reviews pressed that haven't left, by account and pull request: what has each never go, for
+   * why, or, with nothing, as it was taken back.
    */
-  readonly #waiting = new Map<string, (refusal?: SubmitRefusal) => void>();
+  readonly #staying = new Map<string, (refusal?: SubmitRefusal) => void>();
   /** Who waits to hear how an approval whose answer was lost settles, by account and pull request. */
   readonly #settling = new Map<string, ((approved: Approved) => void)[]>();
   /** The last approval GitHub took, or request for changes, by account and pull request. */
@@ -760,25 +783,21 @@ export class Submitter {
       lapsing = this.#after(Math.max(0, end - this.#now()), () => never({ kind: 'late' }));
     };
     goesBy(press.at + GOES_IN);
+    this.#staying.set(key, never);
     let waited = false;
-    const heard = (now: GoesWith): void => {
-      const { left, checking, unsent, unconfirmed, deleted, changed } = now;
-      const missing = unsent > 0 ? 'unsent' : 'unconfirmed';
-      if (unsent + unconfirmed > 0) {
-        never({ kind: 'comments', why: missing, count: unsent || unconfirmed });
-      } else if (checking > 0 && press.asker) {
+    const heard = ({ left, checking, not }: GoesWith): void => {
+      const waits = this.#submitting.get(key) === 'waiting';
+      const stays = waited || checking > 0;
+      const why = WITHOUT.find((each) => not[each].length > 0 && (stays || !SINCE.has(each)));
+      if (why) never({ kind: 'comments', why, count: not[why].length });
+      else if (checking > 0 && press.asker) {
         never({ kind: 'comments', why: 'checking', count: checking });
-      } else if ((waited || checking > 0) && deleted + changed > 0) {
-        // What's asked of it goes now, not once the review has published it as it was.
-        const why = deleted > 0 ? 'deleted' : 'changed';
-        never({ kind: 'comments', why, count: deleted || changed });
       } else if (checking > 0 && this.#stopped) never(QUITTING);
-      else if (checking > 0 && !this.#waiting.has(key)) {
+      else if (checking > 0 && !waits) {
         waited = true;
-        this.#waiting.set(key, never);
         goesBy(press.at + WAITS_IN);
         this.#settled(target, 'waiting', null);
-      } else if (checking === 0 && this.#waiting.delete(key)) {
+      } else if (checking === 0 && waits) {
         goesBy(Math.min(this.#now() + GOES_IN, press.at + WAITS_IN));
         this.#settled(target, 'sending', null);
       }
@@ -789,7 +808,7 @@ export class Submitter {
     const leaves = () => {
       this.#cancel(lapsing);
       goesWith.stop();
-      if (this.#waiting.get(key) === never) this.#waiting.delete(key);
+      if (this.#staying.get(key) === never) this.#staying.delete(key);
     };
     heard(goesWith.now);
     const stillGoes = () => {
@@ -877,9 +896,10 @@ export class Submitter {
    */
   takeBack(id: string): boolean {
     const target = this.#targetOf(id);
-    const never = target && this.#waiting.get(keyOf(target));
-    never?.();
-    return never !== undefined;
+    const key = target && keyOf(target);
+    if (key === undefined || this.#submitting.get(key) !== 'waiting') return false;
+    this.#staying.get(key)?.();
+    return true;
   }
 
   /**
@@ -1092,13 +1112,13 @@ export class Submitter {
 
   /**
    * Forgets what `login` pressed, as the account is removed: signed in again, it reviews what it was
-   * reviewing. One on its way holds that until its answer has come, or was lost, and one that waits to
-   * go never does.
+   * reviewing. One on its way holds that until its answer has come, or was lost, and one that hasn't
+   * left never does.
    */
   forget(login: string): void {
     this.#options.pressed.forget(login);
     const own = `${login.toLowerCase()}|`;
-    for (const [key, never] of this.#waiting) if (key.startsWith(own)) never();
+    for (const [key, never] of this.#staying) if (key.startsWith(own)) never();
     const [pressed, askers, refusals] = [this.#pressed, this.#askers, this.#refusals];
     for (const [key, stands] of this.#submitting) {
       if (!key.startsWith(own) || stands === 'sending') continue;
@@ -1124,7 +1144,9 @@ export class Submitter {
    */
   stop(): void {
     this.#stopped = true;
-    for (const never of this.#waiting.values()) never(QUITTING);
+    for (const [key, never] of this.#staying) {
+      if (this.#submitting.get(key) === 'waiting') never(QUITTING);
+    }
     for (const timer of this.#waits) clearTimeout(timer);
     this.#waits.clear();
     for (const key of this.#settling.keys()) this.#neverTold(key);
@@ -1153,14 +1175,14 @@ export class Submitter {
   }
 
   /**
-   * Why submitting `pending` can't go in `turn`, if it can't: it holds a comment now that was
-   * neither listed as it was `shown` nor written here since, so your pending review and the threads
-   * are read again for the reader to see it; or Lo couldn't read which it holds, or can't show one
-   * that GitHub left out.
+   * Why submitting `pending` can't go in `turn`, if it can't: it holds a comment now that wasn't
+   * listed as it was `shown`, by its ID or the one it was drawn by until GitHub named it, so your
+   * pending review and the threads are read again for the reader to see it; or Lo couldn't read which
+   * it holds, or can't show one that GitHub left out.
    */
   async #unseen(
     { login, pull }: Target,
-    { added }: WriteTurn,
+    { made }: WriteTurn,
     pending: PendingReview | undefined,
     shown: ShownComments,
   ): Promise<SubmitRefusal | undefined> {
@@ -1175,6 +1197,8 @@ export class Submitter {
       return this.#stopped ? QUITTING : { kind: 'pendingUnknown' };
     }
     const { ids, missing } = held;
+    const listed = new Set(shown.ids);
+    const added = new Set([...made].flatMap(([id, as]) => (listed.has(as) ? [id] : [])));
     const missed = unseen(ids, shown, added);
     if (missed === 0 && missing === 0) return undefined;
     const threads = poller.cachedRead(pull, REVIEW_THREADS)?.value;

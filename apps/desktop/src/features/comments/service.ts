@@ -54,10 +54,10 @@ export interface WriteTurn {
   /** Your pending review, or nothing when it couldn't be read. */
   readonly review: PendingReviewRead | undefined;
   /**
-   * The comments Lo has added to your pending review since it started, by node ID, but any whose delete
-   * you've asked since.
+   * The comments Lo has added to your pending review since it started, by node ID: the ID each was
+   * shown by until GitHub named it.
    */
-  readonly added: ReadonlySet<string>;
+  readonly made: ReadonlyMap<string, string>;
   /**
    * Sends `write` through the account's poller (`sendReview`), so the next write plans from your
    * pending review as read after its answer. `going` is called right before it goes, and nothing's
@@ -72,14 +72,16 @@ export interface GoesWith {
   readonly left: number;
   /** How many of those had their answer lost, and are looked for on GitHub. */
   readonly checking: number;
-  /** How many comments, or edits, weren't sent. */
-  readonly unsent: number;
-  /** How many nobody can say went. */
-  readonly unconfirmed: number;
-  /** How many of the comments it shows you've deleted since, and how many you've edited. */
-  readonly deleted: number;
-  readonly changed: number;
+  /** What keeps it from going as it was pressed: the comments that's so of, by the IDs it shows. */
+  readonly not: Readonly<Record<NotWith, readonly string[]>>;
 }
+
+/**
+ * Why a review can't go as it was pressed: a comment it shows wasn't sent, or an edit of one wasn't
+ * saved (`unsaved`), or nobody can say it went (`unconfirmed`); the delete of another didn't go
+ * (`undeleted`); or, since it was pressed, you `deleted` one it shows, or `changed` it.
+ */
+export type NotWith = 'unsent' | 'unsaved' | 'undeleted' | 'unconfirmed' | 'deleted' | 'changed';
 
 /** Each view's threads and your pending review, and the writes to its pull request. */
 export interface ReviewsService {

@@ -100,7 +100,7 @@ import {
   type UnsaidAct,
 } from '../contract.ts';
 import { CATCHES_UP, LOOKS } from '../../review/contract.ts';
-import type { GoesWith } from '../service.ts';
+import type { GoesWith, NotWith } from '../service.ts';
 import { actRefusal, asAsked, changeRefused, inThread, readComment } from './acting.ts';
 import {
   holdsPullComment,
@@ -249,8 +249,8 @@ export interface Turn extends Target {
   readonly poller: WriterPoller;
   /** Your pending review, or nothing when it couldn't be read. */
   readonly review: PendingReviewRead | undefined;
-  /** The comments Lo has added to it since Lo started, by node ID. */
-  readonly added: ReadonlySet<string>;
+  /** The comments Lo has added to it since Lo started, by node ID: what drew each until then. */
+  readonly made: ReadonlyMap<string, string>;
   /**
    * Sends `write` with the poller, so the next write in turn plans from what its answer left. `going`
    * is called right before it goes, and nothing's sent where it throws.
@@ -260,15 +260,27 @@ export interface Turn extends Target {
 
 /** What a review pressed goes with, of what GitHub hadn't answered for by then. */
 interface ReviewPressed {
-  /** What it still hasn't, by the keys of the drafts, and of the deletes. */
-  readonly left: Set<string>;
-  unsent: number;
-  unconfirmed: number;
-  /** The comments it shows, by their IDs, and what was asked of any since it was pressed. */
+  /** The comments it shows, by their IDs. */
   readonly shown: ReadonlySet<string>;
-  readonly since: Map<string, 'deleted' | 'changed'>;
+  /** What GitHub still hasn't, by the keys of the drafts, and of the deletes. */
+  readonly left: Map<string, GoingWith>;
+  /** What keeps it from going as it was pressed, by the comment. */
+  readonly not: Map<string, NotWith>;
   readonly heard: (now: GoesWith) => void;
 }
+
+/** What a review pressed waits for: a comment on its way, an edit or a delete, and the comment. */
+interface GoingWith {
+  readonly what: 'comment' | 'edit' | 'delete';
+  readonly comment: string;
+}
+
+/** What each that didn't go keeps a review from going for. */
+const NOT_GONE = {
+  comment: 'unsent',
+  edit: 'unsaved',
+  delete: 'undeleted',
+} as const satisfies Record<GoingWith['what'], NotWith>;
 
 /** Where a draft on its way is sent from, which its line may leave meanwhile, and its sending's key. */
 interface Going<P extends DraftPlaceRow = DraftPlaceRow> {
@@ -303,6 +315,12 @@ const UNSETTLED: ReadonlySet<string | undefined> = new Set<Sending & ActRow['sta
   'sending',
   'checking',
 ]);
+
+/**
+ * How what a review pressed goes with is over: it's as asked, or nothing's left of it (`settled`); it
+ * didn't go (`notGone`); or nobody can say whether it did (`unconfirmed`).
+ */
+type Over = 'settled' | 'notGone' | 'unconfirmed';
 
 /** Whether a change asked, as it stands, is over: neither on its way nor looked for. */
 function isOver({ stands }: ActRow): boolean {
@@ -890,7 +908,7 @@ export class Writer {
     const had = this.#sending.delete(key);
     this.#forgetSend(target, key);
     if (this.#options.drafts.take(target.login, target.pull, place) || had) this.#changed(target);
-    this.#tellReviews(key, 'unsent');
+    this.#tellReviews(key, 'notGone');
   }
 
   /**
@@ -1146,6 +1164,8 @@ export class Writer {
         }
         return { kind: 'done' };
       }
+      if (now.state === 'PENDING') this.#unwanted.add(comment);
+      else this.#unwanted.delete(comment);
       if (!now.viewerDidAuthor) {
         return { kind: 'refused', refusal: { kind: 'theirs', author: now.author ?? null } };
       }
@@ -1232,7 +1252,7 @@ export class Writer {
         pull,
         poller,
         review,
-        added: new Set([...this.#added].filter((each) => !this.#unwanted.has(each))),
+        made: new Map([...this.#made].map(([comment, send]) => [comment, sentId(send)])),
         send: (each, going) => this.#sendReview(poller, target, each, { going }),
       });
     });
@@ -1262,36 +1282,31 @@ export class Writer {
   ): { readonly now: GoesWith; readonly stop: () => void } {
     const target = { login, pull };
     const shown = new Set(ids);
-    const left = new Set<string>();
-    const review: ReviewPressed = {
-      left,
-      unsent: 0,
-      unconfirmed: 0,
-      shown,
-      since: new Map(),
-      heard,
-    };
+    const left = new Map<string, GoingWith>();
+    const not = new Map<string, NotWith>();
+    const review: ReviewPressed = { shown, left, not, heard };
     const sends = new Map([...this.#sends].map(([key, send]) => [sentId(send), key]));
     const made = new Set([...this.#made.values()].map(sentId));
     for (const id of shown) {
       if (!isGoing(id) || made.has(id)) continue;
       const key = sends.get(id) ?? '';
       const stands = this.#sending.get(key);
-      if (UNSETTLED.has(stands)) left.add(key);
-      else if (stands === 'unknown') review.unconfirmed += 1;
-      else review.unsent += 1;
+      if (UNSETTLED.has(stands)) left.set(key, { what: 'comment', comment: id });
+      else not.set(id, stands === 'unknown' ? 'unconfirmed' : 'unsent');
     }
     for (const kept of this.#options.drafts.of(login, pull)) {
       const { place } = kept;
       const key = this.#key(target, place);
-      const edits = place.kind === 'edit' && shown.has(place.comment);
-      if (edits && UNSETTLED.has(this.#standing(key, kept))) left.add(key);
+      if (place.kind !== 'edit' || !shown.has(place.comment)) continue;
+      const goes = UNSETTLED.has(this.#standing(key, kept));
+      if (goes) left.set(key, { what: 'edit', comment: place.comment });
     }
     for (const [key, { target: of, row }] of this.#acts) {
       if (row.change !== 'delete' || row.comment === null || keyOf(of) !== keyOf(target)) continue;
       // Of one an earlier Lo asked, nothing says whether it's pending.
       const pending = this.#unwanted.has(row.comment) || row.earlier === true;
-      if (pending && UNSETTLED.has(row.stands)) left.add(key);
+      if (!pending || !UNSETTLED.has(row.stands)) continue;
+      left.set(key, { what: 'delete', comment: row.comment });
     }
     this.#reviews.add(review);
     return {
@@ -1303,17 +1318,22 @@ export class Writer {
   }
 
   /** How what a review pressed goes with stands now. */
-  #standsFor({ left, unsent, unconfirmed, since }: ReviewPressed): GoesWith {
+  #standsFor({ left, not }: ReviewPressed): GoesWith {
     const looked = (key: string) =>
       (this.#sending.get(key) ?? this.#acts.get(key)?.row.stands) === 'checking';
-    const deleted = [...since.values()].filter((asked) => asked === 'deleted').length;
+    const of = (why: NotWith) =>
+      [...not].flatMap(([comment, each]) => (each === why ? [comment] : []));
     return {
       left: left.size,
-      checking: [...left].filter(looked).length,
-      unsent,
-      unconfirmed,
-      deleted,
-      changed: since.size - deleted,
+      checking: [...left.keys()].filter(looked).length,
+      not: {
+        unsent: of('unsent'),
+        unsaved: of('unsaved'),
+        undeleted: of('undeleted'),
+        unconfirmed: of('unconfirmed'),
+        deleted: of('deleted'),
+        changed: of('changed'),
+      },
     };
   }
 
@@ -1322,17 +1342,20 @@ export class Writer {
     const sent = sentId(this.#made.get(comment) ?? '');
     for (const review of this.#reviews) {
       if (!review.shown.has(comment) && !review.shown.has(sent)) continue;
-      review.since.set(comment, asked);
+      review.not.set(comment, asked);
       review.heard(this.#standsFor(review));
     }
   }
 
   /** Tells the reviews pressed that go with what's at `key` how it stands now, or that it's `over`. */
-  #tellReviews(key: string, over?: 'settled' | 'unsent' | 'unconfirmed'): void {
+  #tellReviews(key: string, over?: Over): void {
     for (const review of this.#reviews) {
-      if (!review.left.has(key)) continue;
+      const goes = review.left.get(key);
+      if (!goes) continue;
+      const { what, comment } = goes;
       if (over) review.left.delete(key);
-      if (over && over !== 'settled') review[over] += 1;
+      if (over === 'unconfirmed') review.not.set(comment, over);
+      if (over === 'notGone') review.not.set(comment, NOT_GONE[what]);
       review.heard(this.#standsFor(review));
     }
   }
@@ -1440,7 +1463,11 @@ export class Writer {
     // Each leaves its place before any takes another's.
     const reviews = [...this.#reviews].map(({ left }) => ({
       left,
-      now: stands.flatMap(({ was, now }) => (left.delete(was) ? [now] : [])),
+      now: stands.flatMap(({ was, now }): [string, GoingWith][] => {
+        const goes = left.get(was);
+        left.delete(was);
+        return goes ? [[now, goes]] : [];
+      }),
     }));
     for (const { was } of stands) {
       this.#sending.delete(was);
@@ -1450,7 +1477,7 @@ export class Writer {
       if (as) this.#sending.set(now, as);
       if (by !== undefined) this.#sends.set(now, by);
     }
-    for (const { left, now } of reviews) for (const key of now) left.add(key);
+    for (const { left, now } of reviews) for (const [key, goes] of now) left.set(key, goes);
   }
 
   /**
@@ -1534,7 +1561,7 @@ export class Writer {
     }
     for (const key of this.#lostAt.keys()) if (key.startsWith(own)) this.#lostAt.delete(key);
     // One on its way says itself how it went.
-    for (const key of [...this.#reviews].flatMap(({ left }) => [...left])) {
+    for (const key of [...this.#reviews].flatMap(({ left }) => [...left.keys()])) {
       if (key.startsWith(own) && !this.#sending.has(key)) this.#tellReviews(key, 'settled');
     }
     for (const id of this.#views) this.#publish(id);
@@ -2065,6 +2092,7 @@ export class Writer {
       if (outcome.kind === 'done') this.#actDone(target, asked);
       if (outcome.kind === 'refused') {
         const { refusal } = outcome;
+        this.#tellReviews(key, this.#overAs({ ...asked, stands: 'notDone' }));
         // Its page says so from the answer.
         if (this.#hears(page) || isForgotten()) this.#actDone(target, asked);
         else this.#actLeft(target, { ...asked, stands: 'notDone', refusal });
@@ -2240,9 +2268,16 @@ export class Writer {
     if (row) this.#acts.set(key, { target, row });
     else if (!this.#acts.delete(key)) return;
     for (const id of this.#viewsOf(target)) this.#publishActs(id);
-    // A delete that didn't go is no reason to hold a review: what's still there then says itself.
-    const over = row?.stands === 'unknown' ? 'unconfirmed' : 'settled';
-    this.#tellReviews(key, UNSETTLED.has(row?.stands) ? undefined : over);
+    this.#tellReviews(key, this.#overAs(row));
+  }
+
+  /** How `row`, a change, is over for a review that goes with it, or nothing while it isn't. */
+  #overAs(row: ActRow | undefined): Over | undefined {
+    if (UNSETTLED.has(row?.stands)) return undefined;
+    if (row?.stands === 'unknown') return 'unconfirmed';
+    // Of one an earlier Lo asked, the review finds itself what's still there.
+    const pending = row?.comment != null && this.#unwanted.has(row.comment);
+    return row?.stands === 'notDone' && pending ? 'notGone' : 'settled';
   }
 
   #actKey(target: Target, node: string): string {
@@ -2695,7 +2730,7 @@ export class Writer {
     target: Target,
     key: string,
     now: Sending | null,
-    over: 'settled' | 'unsent' | 'unconfirmed' = now === 'unknown' ? 'unconfirmed' : 'unsent',
+    over: Over = now === 'unknown' ? 'unconfirmed' : 'notGone',
   ): void {
     if (now === null) this.#sending.delete(key);
     else this.#sending.set(key, now);

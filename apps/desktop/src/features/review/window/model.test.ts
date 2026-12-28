@@ -165,6 +165,12 @@ test.each([
   ['unconfirmed', 1, '1 comment isn’t confirmed.'],
   ['unconfirmed', 2, '2 comments aren’t confirmed.'],
   ['checking', 1, '1 comment isn’t confirmed yet.'],
+  ['unsaved', 1, '1 edit wasn’t saved.'],
+  ['unsaved', 2, '2 edits weren’t saved.'],
+  ['undeleted', 1, '1 comment you deleted is still in your pending review.'],
+  ['undeleted', 2, '2 comments you deleted are still in your pending review.'],
+  ['deleted', 1, 'You deleted a comment in it.'],
+  ['changed', 2, 'You changed a comment in it.'],
 ] as const)('a review with comments that are %s, %i of them, says so', (why, count, reason) => {
   const refusal = { kind: 'comments', why, count } as const;
   const failed = sent('APPROVE', { stage: 'failed', refusal });

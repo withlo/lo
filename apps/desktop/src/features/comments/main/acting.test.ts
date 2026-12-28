@@ -818,7 +818,15 @@ function follows(made: Writer, ...ids: string[]): GoesWith[] {
 
 describe('what a review pressed goes with, of the changes asked before it', () => {
   const asked = { body: 'Start higher?', pending: true, onlyComment: true };
-  const held = { left: 1, checking: 0, unsent: 0, unconfirmed: 0, deleted: 0, changed: 0 };
+  const none = {
+    unsent: [],
+    unsaved: [],
+    undeleted: [],
+    unconfirmed: [],
+    deleted: [],
+    changed: [],
+  };
+  const held: GoesWith = { left: 1, checking: 0, not: none };
   const checked = { ...held, checking: 1 };
   const answered = { ...held, left: 0 };
 
@@ -826,7 +834,7 @@ describe('what a review pressed goes with, of the changes asked before it', () =
     vi.useFakeTimers();
     for (const [now, over] of [
       ['Mine.', answered],
-      ['Start higher?', { ...answered, unsent: 1 }],
+      ['Start higher?', { ...answered, not: { ...none, unsaved: [MINE] } }],
     ] as const) {
       const fake = poller([lost()]);
       const { made } = writer(fake);
@@ -857,7 +865,8 @@ describe('what a review pressed goes with, of the changes asked before it', () =
       await vi.advanceTimersByTimeAsync(30_000);
       expect(heard[0]).toEqual(held);
       expect(heard).toContainEqual(checked);
-      expect(heard.at(-1)).toEqual(answered);
+      const still = { ...answered, not: { ...none, undeleted: [MINE] } };
+      expect(heard.at(-1)).toEqual(went ? answered : still);
     }
   });
 
@@ -872,7 +881,7 @@ describe('what a review pressed goes with, of the changes asked before it', () =
     await vi.advanceTimersByTimeAsync(69_000);
     expect(heard.at(-1)).toEqual(checked);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(heard.at(-1)).toEqual({ ...answered, unconfirmed: 1 });
+    expect(heard.at(-1)).toEqual({ ...answered, not: { ...none, unconfirmed: [MINE] } });
     expect(stands()).toMatchObject([{ change: 'delete', stands: 'unknown' }]);
     // By then it's on its card, for the next one to show.
     expect(follows(made, MINE)).toEqual([answered]);
@@ -888,13 +897,32 @@ describe('what a review pressed goes with, of the changes asked before it', () =
     expect(follows(made, MINE)).toEqual([answered]);
   });
 
+  test('goes by where the comment is as it’s deleted, not by where it was shown', async () => {
+    vi.useFakeTimers();
+    // Shown as posted, as the review it was in went, which didn't go after all.
+    const lose = poller([lost()]);
+    lose.comments.set(MINE, { body: 'Start higher?', state: 'PENDING' });
+    const pending = writer(lose);
+    await pending.made.remove('t1', THREAD, MINE, { ...asked, pending: false }, page());
+    expect(follows(pending.made)).toEqual([checked]);
+    // Shown as pending, and posted by then: the delete is refused, and the review says nothing of it.
+    const fake = poller([]);
+    fake.comments.set(MINE, { body: 'Start higher?' });
+    const posted = writer(fake);
+    const removing = posted.made.remove('t1', THREAD, MINE, asked, page());
+    const heard = follows(posted.made);
+    await expect(removing).resolves.toMatchObject({ kind: 'refused' });
+    expect(heard[0]).toEqual(held);
+    expect(heard.at(-1)).toEqual(answered);
+  });
+
   test('is told of a delete of one it shows, asked since, and of no other', async () => {
     const fake = poller([]);
     fake.comments.set(MINE, { body: 'Start higher?', state: 'PENDING' });
     const { made } = writer(fake);
     const [shows, doesnt] = [follows(made, MINE), follows(made, 'PRRC_9')];
     await made.remove('t1', THREAD, MINE, asked, page());
-    expect(shows).toEqual([answered, { ...answered, deleted: 1 }]);
+    expect(shows).toEqual([answered, { ...answered, not: { ...none, deleted: [MINE] } }]);
     expect(doesnt).toEqual([answered]);
   });
 
@@ -1370,7 +1398,10 @@ test('Lo changes only your own comments, and checks a delete against what the qu
     reviewComments: 2,
   };
   expect(asAsked({ body: 'Text', pending: true, onlyComment: true }, now)).toBe(true);
-  expect(asAsked({ body: 'Text', pending: false, onlyComment: true }, now)).toBe(false);
+  // Shown as posted while the review it's in was on its way, and pending still.
+  expect(asAsked({ body: 'Text', pending: false, onlyComment: true }, now)).toBe(true);
+  const posted = { ...now, state: 'SUBMITTED' as const };
+  expect(asAsked({ body: 'Text', pending: true, onlyComment: true }, posted)).toBe(false);
   expect(asAsked({ body: 'Text', pending: true, onlyComment: false }, now)).toBe(false);
 });
 

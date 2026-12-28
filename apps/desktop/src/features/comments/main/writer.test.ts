@@ -508,9 +508,20 @@ function follows(made: Writer, ids: readonly string[]) {
   return { heard, stop };
 }
 
-/** How what a review goes with stands, all of it answered for but what `but` says. */
-function goes(but: Partial<GoesWith> = {}): GoesWith {
-  return { left: 0, checking: 0, unsent: 0, unconfirmed: 0, deleted: 0, changed: 0, ...but };
+/** How what a review goes with stands, all of it answered for but what `but` and `not` say. */
+function goes(
+  but: Partial<Pick<GoesWith, 'left' | 'checking'>> = {},
+  not: Partial<GoesWith['not']> = {},
+): GoesWith {
+  const none = {
+    unsent: [],
+    unsaved: [],
+    undeleted: [],
+    unconfirmed: [],
+    deleted: [],
+    changed: [],
+  };
+  return { left: 0, checking: 0, ...but, not: { ...none, ...not } };
 }
 
 const SEND = '00000000-0000-4000-8000-000000000001';
@@ -553,7 +564,7 @@ describe('what a review pressed goes with', () => {
   });
 
   test('wasn’t sent where a read says so, GitHub refused it, or it was discarded meanwhile', async () => {
-    const unsent = goes({ unsent: 1 });
+    const unsent = goes({}, { unsent: [sentId(SEND)] });
     const absent = pressedWith([lost()]);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(absent.heard.at(-1)).toEqual(unsent);
@@ -575,7 +586,7 @@ describe('what a review pressed goes with', () => {
     expect(heard.at(-1)).toEqual(goes({ left: 1, checking: 1 }));
     expect(last()).toMatchObject([{ sending: 'checking' }]);
     await vi.advanceTimersByTimeAsync(1_000);
-    const unconfirmed = goes({ unconfirmed: 1 });
+    const unconfirmed = goes({}, { unconfirmed: [sentId(SEND)] });
     expect(heard.at(-1)).toEqual(unconfirmed);
     expect(last()).toMatchObject([{ sending: 'unknown', sent: 'Lost?' }]);
     expect(fake.readAt).toHaveLength(3);
@@ -625,7 +636,7 @@ describe('what a review pressed goes with', () => {
     await made.headShown('t1');
     answer.reject(lost());
     await vi.advanceTimersByTimeAsync(30_000);
-    expect(heard.at(-1)).toEqual(goes({ unsent: 1 }));
+    expect(heard.at(-1)).toEqual(goes({}, { unsent: [sentId(SEND)] }));
     expect(heard).toHaveLength(3);
   });
 
@@ -2244,7 +2255,7 @@ async function tookBack(database = fresh()) {
 async function maybeGone(now: unknown, refused?: GithubError) {
   const { fake, made, last } = await tookBack();
   // A review submitted now is told of it, as of one it doesn't know.
-  expect(await made.inTurn('t1', ({ added }) => Promise.resolve([...added]))).toEqual([]);
+  expect(await made.inTurn('t1', ({ made: known }) => Promise.resolve([...known]))).toEqual([]);
   // The threads as they were before the delete took it settle nothing.
   fake.threadsRead({ nodes: [node('src/backoff.ts', 'Kept?')], missing: 0 });
   await vi.advanceTimersByTimeAsync(29_000);
@@ -2510,16 +2521,18 @@ describe('a lost answer', () => {
     vi.useFakeTimers();
     const fake = poller([{ review: 'PRR_1', comment: 'C_1' }, lost()]);
     const { made } = writer(fake);
-    const added = () => made.inTurn('t1', (turn) => Promise.resolve([...turn.added]));
+    const added = () => made.inTurn('t1', (turn) => Promise.resolve([...turn.made]));
     expect(await added()).toEqual([]);
-    await made.send('t1', onLine(), 'One.', 'review');
-    expect(await added()).toEqual(['C_1']);
+    await made.send('t1', onLine(), 'One.', 'review', { send: SEND });
+    const one = ['C_1', sentId(SEND)];
+    expect(await added()).toEqual([one]);
     fake.review.now = { id: 'PRR_1', commit: { oid: HEAD }, comments: { totalCount: 1 } };
-    await made.send('t1', ON_FILE, 'Lost?', 'review');
-    expect(await added()).toEqual(['C_1']);
+    const other = SEND.replace(/1$/, '2');
+    await made.send('t1', ON_FILE, 'Lost?', 'review', { send: other });
+    expect(await added()).toEqual([one]);
     fake.threads.now = { nodes: [node('docs/usage.md', 'Lost?', true)], missing: 0 };
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(await added()).toEqual(['C_1', 'C_docs/usage.md']);
+    expect(await added()).toEqual([one, ['C_docs/usage.md', sentId(other)]]);
   });
 
   test('is found in the first read that shows it, whatever the wait, and never in another’s comment', async () => {

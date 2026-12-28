@@ -49,7 +49,7 @@ const heldReview = z.strictObject({
  *   list all that would go: until it gives them all, only github.com can submit it;
  * - `summaryUnseen`: Lo keeps a summary the dialog hadn't got yet as it was pressed;
  * - `uploading`: a comment you pressed to go in it waits for a file in it to upload;
- * - `comments`: `count` comments the dialog listed can't go with it, for `why` ({@link howComments});
+ * - `comments`: `count` comments keep it from going as it was pressed, for `why` ({@link howComments});
  * - `ownPullRequest`: you opened it, and GitHub takes only comments from its author;
  * - `approved`: it would approve again, saying nothing more, what GitHub just took your approval of;
  * - `paused`: GitHub asked Lo to hold off writing until `until`;
@@ -77,7 +77,15 @@ export const submitRefusal = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('uploading') }),
   z.strictObject({
     kind: z.literal('comments'),
-    why: z.enum(['checking', 'unsent', 'unconfirmed', 'deleted', 'changed']),
+    why: z.enum([
+      'checking',
+      'unsent',
+      'unsaved',
+      'undeleted',
+      'unconfirmed',
+      'deleted',
+      'changed',
+    ]),
     count: z.number().int().positive(),
   }),
   z.strictObject({ kind: z.literal('ownPullRequest') }),
@@ -152,9 +160,10 @@ export const IN_A_LAYER = 'Show a single layer to submit a review';
 export const UPLOADING = 'A file is still uploading';
 
 /**
- * What's so of `count` comments, or edits or deletes, that a review listed: they weren't sent; whether
- * they were isn't known (`unconfirmed`); it isn't known yet, while Lo looks (`checking`); or the reader
- * `deleted` or `changed` them as the review waited.
+ * What keeps a review from going, of `count` comments: they weren't sent; edits of them weren't saved;
+ * they're still there, though the reader deleted them (`undeleted`); whether they, an edit or a delete
+ * went isn't known (`unconfirmed`), or isn't yet, while Lo looks (`checking`); or the reader `deleted`
+ * or `changed` them as the review waited.
  */
 export function howComments(
   why: Extract<SubmitRefusal, { kind: 'comments' }>['why'],
@@ -162,9 +171,24 @@ export function howComments(
 ): string {
   const one = count === 1;
   const comments = one ? '1 comment' : `${count} comments`;
-  if (why === 'deleted' || why === 'changed') return `${comments} ${one ? 'was' : 'were'} ${why}`;
-  if (why === 'unsent') return `${comments} ${one ? 'wasn’t' : 'weren’t'} sent`;
-  return `${comments} ${one ? 'isn’t' : 'aren’t'} confirmed${why === 'checking' ? ' yet' : ''}`;
+  switch (why) {
+    case 'unsent':
+      return `${comments} ${one ? 'wasn’t' : 'weren’t'} sent`;
+    case 'unsaved':
+      return one ? '1 edit wasn’t saved' : `${count} edits weren’t saved`;
+    case 'undeleted':
+      return `${comments} you deleted ${one ? 'is' : 'are'} still in your pending review`;
+    case 'unconfirmed':
+      return `${comments} ${one ? 'isn’t' : 'aren’t'} confirmed`;
+    case 'checking':
+      return `${comments} ${one ? 'isn’t' : 'aren’t'} confirmed yet`;
+    case 'deleted':
+    case 'changed':
+      return `You ${why} a comment in it`;
+    default:
+      why satisfies never;
+      return '';
+  }
 }
 
 /** Why another approval doesn't go, right after one of the same revision. */
@@ -310,15 +334,16 @@ export const contract = defineContract('review', {
      * pressed, as its account, `as`: your pending review with `event` and `body` as its summary, or
      * a review with no comments. It goes though the view's tab closes before its turn comes. The
      * summary is kept until GitHub takes it. `shown` is what the dialog showed of your pending
-     * review as it was pressed, which submitting publishes whole: with a comment in it that was
-     * neither shown nor written here since, it's refused, and so it is without one that was shown
-     * (`comments`): while Lo looks for one, it waits. So it is where the dialog hadn't got the summary
-     * main keeps (`known`), and there's one this view didn't write: that one is never replaced unseen,
-     * and `body` is kept after it. It goes once the last write to the pull request has its answer,
-     * unless that's 30 seconds or more after `at`, when it was pressed, or after what it waited for,
-     * by this computer's clock: it's refused then (`late`). It's never sent again by itself: once
-     * GitHub's answer is lost, it's refused until Lo knows it wasn't submitted. Refused as `account`,
-     * and nothing is sent, once the view acts as another account.
+     * review as it was pressed, which submitting publishes whole: with a comment in it that wasn't
+     * shown, it's refused. So it is where one that was shown wasn't sent (`comments`), and it waits
+     * while Lo looks for one; one deleted elsewhere since isn't missed. It's refused too where the
+     * dialog hadn't got the summary main keeps (`known`), and there's one this view didn't write:
+     * that one is never replaced unseen, and `body` is kept after it. It goes once the last write to
+     * the pull request has its answer, unless that's 30 seconds or more after `at`, when it was
+     * pressed, or after what it waited for, by this computer's clock: it's refused then (`late`).
+     * It's never sent again by itself: once GitHub's answer is lost, it's refused until Lo knows it
+     * wasn't submitted. Refused as `account`, and nothing is sent, once the view acts as another
+     * account.
      */
     submit: {
       input: z.strictObject({

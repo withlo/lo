@@ -133,14 +133,15 @@ export function actRefusal(refusal: ReviewWriteRefusal): ActRefusal {
 
 /**
  * Whether `now`, the comment as a fresh read found it, is as the question to delete it showed it,
- * `asked`: the same text, in your pending review or not alike, and its thread's only comment or not
- * alike, so deleting it does what the question said.
+ * `asked`: the same text, its thread's only comment or not alike, and not posted if that said it's in
+ * your pending review, so deleting it does what the question said. One shown as posted, as the review
+ * it was in went, may be pending still, as where that didn't go: nobody else has seen it.
  */
 export function asAsked(asked: DeleteAsked, now: CommentNow): boolean {
   const facts = deleteFactsNow(now);
   return (
     facts.body === commentText(asked.body) &&
-    facts.pending === asked.pending &&
+    (facts.pending || !asked.pending) &&
     facts.onlyComment === asked.onlyComment
   );
 }

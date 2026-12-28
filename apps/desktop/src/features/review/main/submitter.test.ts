@@ -19,6 +19,7 @@ import { openDatabase } from '../../../main/database.ts';
 import { migrate } from '../../../main/migrations.ts';
 import { TestWindow } from '../../../main/test/window.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
+import { sentId } from '../../comments/contract.ts';
 import type {
   DraftsService,
   GoesWith,
@@ -126,7 +127,7 @@ interface Setup {
   short?: number;
   /** How many threads and comments GitHub left out of Lo's threads. */
   missing?: number;
-  /** The comments Lo has added to it since it started. */
+  /** The comments Lo has added to it since it started, each shown by {@link sentId} of its ID. */
   added?: string[];
   /** The summaries kept on this computer, as the database keeps them through a restart. */
   kept?: Map<string, SummaryDraft>;
@@ -153,12 +154,25 @@ interface Setup {
   waits?: number;
   takes?: number;
   /** How what goes with a review stands as it's pressed: all of it answered for, unless it says. */
-  goesWith?: Partial<GoesWith>;
+  goesWith?: Stands;
 }
 
+/** What a test says of how what goes with a review stands. */
+type Stands = Partial<Pick<GoesWith, 'left' | 'checking'>> & {
+  readonly not?: Partial<GoesWith['not']>;
+};
+
 /** How what goes with a review stands once GitHub has answered for all of it, or as `but` says. */
-function answered(but: Partial<GoesWith> = {}): GoesWith {
-  return { left: 0, checking: 0, unsent: 0, unconfirmed: 0, deleted: 0, changed: 0, ...but };
+function answered({ not, ...but }: Stands = {}): GoesWith {
+  const none = {
+    unsent: [],
+    unsaved: [],
+    undeleted: [],
+    unconfirmed: [],
+    deleted: [],
+    changed: [],
+  };
+  return { left: 0, checking: 0, ...but, not: { ...none, ...not } };
 }
 
 /** One comment of a review whose answer was lost, and that Lo looks for. */
@@ -322,7 +336,7 @@ function setup({
         login: 'rozed-bot',
         pull: PULL,
         review: pending,
-        added: new Set(added),
+        made: new Map(added.map((id) => [id, sentId(id)])),
         async send(each, going) {
           await past(waits);
           const [next] = answers;
@@ -370,7 +384,7 @@ function setup({
   const summary = () => drafts.summary('rozed-bot', PULL);
   const state = () => published.at(-1)?.state ?? null;
   /** What goes with the reviews pressed stands so from here, which each hears. */
-  const stands = (now: Partial<GoesWith> = {}) => {
+  const stands = (now: Stands = {}) => {
     standsNow = answered(now);
     for (const heard of followed.hears) heard(standsNow);
   };
@@ -656,16 +670,18 @@ describe('submitting', () => {
     expect(sent).toEqual([]);
   });
 
-  test('pending comments written here since the dialog was read go with the review, and fewer than it showed do', async () => {
+  test('pending comments listed before GitHub had named them go with the review, and fewer than it showed do', async () => {
     const accepts: Setup = { pending: pendingOn(HEAD, 1), answers: [{ review: 'PRR_1' }] };
-    const none = { shown: { count: 0, ids: [] } };
-    const wrote = setup({ ...accepts, holds: holding(3), added: holding(3) });
-    await wrote.made.submit('t1', HEAD, 'APPROVE', 'Fine', none);
+    const written = { ...accepts, holds: holding(3), added: holding(3) };
+    const ids = holding(3).map(sentId);
+    const wrote = setup(written);
+    await wrote.made.submit('t1', HEAD, 'APPROVE', 'Fine', { shown: { count: 3, ids } });
     expect(wrote.sent).toHaveLength(1);
-    // One written on github.com among them doesn't.
-    const mixed = setup({ ...accepts, holds: holding(3), added: holding(2) });
-    await expect(mixed.made.submit('t1', HEAD, 'APPROVE', '', none)).resolves.toMatchObject({
-      refusal: { kind: 'pendingUnseen' },
+    // One written here that it didn't list doesn't, as one found since.
+    const more = setup(written);
+    const shown = { count: 2, ids: ids.slice(0, 2) };
+    await expect(more.made.submit('t1', HEAD, 'APPROVE', '', { shown })).resolves.toMatchObject({
+      refusal: { kind: 'pendingUnseen', unseen: 1 },
     });
     const fewer = setup({ ...accepts, holds: ['PRRC_2'] });
     await fewer.made.submit('t1', HEAD, 'APPROVE', '', { shown: { count: 3, ids: holding(3) } });
@@ -1273,17 +1289,19 @@ describe('a review of a comment whose answer was lost', () => {
   });
 
   test.each([
-    ['wasn’t sent', { unsent: 1 }, { why: 'unsent', count: 1 }],
-    ['can’t be told of', { unconfirmed: 2 }, { why: 'unconfirmed', count: 2 }],
-    ['wasn’t sent, though another is looked for', { ...ONE_CHECKED, unsent: 1 }, { why: 'unsent' }],
+    ['wasn’t sent', { unsent: ['PRRC_1'] }, { why: 'unsent', count: 1 }],
+    ['has an edit that wasn’t saved', { unsaved: ['PRRC_1'] }, { why: 'unsaved', count: 1 }],
+    ['was deleted, and is still there', { undeleted: ['PRRC_9'] }, { why: 'undeleted', count: 1 }],
+    ['can’t be told of', { unconfirmed: holding(2) }, { why: 'unconfirmed', count: 2 }],
     [
       'wasn’t sent, though others can’t be told of',
-      { unsent: 1, unconfirmed: 2 },
+      { unsent: ['PRRC_1'], unconfirmed: holding(2) },
       { why: 'unsent', count: 1 },
     ],
-  ] as const)('never goes where one %s, then or later', async (_, now, why) => {
+  ] as const)('never goes where one %s, then or later', async (_, not, why) => {
     const { made, press, sent, state, stands, summary, pressed, followed } = waiting();
-    stands(now);
+    // Another may be looked for still.
+    stands({ ...ONE_CHECKED, not });
     await expect(press).resolves.toMatchObject({
       kind: 'refused',
       refusal: { kind: 'comments', ...why },
@@ -1301,16 +1319,16 @@ describe('a review of a comment whose answer was lost', () => {
   });
 
   test.each([
-    ['deleted', 'while it waits', { ...ONE_CHECKED, deleted: 1 }, 1],
-    ['changed', 'while it waits', { ...ONE_CHECKED, changed: 2 }, 2],
-    ['deleted', 'once the comment is found, before it has left', { deleted: 1 }, 1],
-  ] as const)('never goes with one the reader %s %s, and says so', async (why, _, now, count) => {
+    ['deleted', 'while it waits', ONE_CHECKED],
+    ['changed', 'while it waits', ONE_CHECKED],
+    ['deleted', 'once the comment is found, before it has left', {}],
+  ] as const)('never goes with one the reader %s %s, and says so', async (why, _, now) => {
     const { press, sent, stands, summary } = waiting();
-    if (!('left' in now)) stands();
     stands(now);
+    stands({ ...now, not: { [why]: ['PRRC_1'] } });
     await expect(press).resolves.toEqual({
       kind: 'refused',
-      refusal: { kind: 'comments', why, count },
+      refusal: { kind: 'comments', why, count: 1 },
     });
     expect(summary()).toMatchObject({ text: 'Ship it.', sent: null });
     stands();
@@ -1322,8 +1340,9 @@ describe('a review of a comment whose answer was lost', () => {
     const answers = [{ review: 'PRR_1' }];
     for (const waits of [false, true]) {
       const { press, stands } = waiting({ goesWith: { left: 1 }, answers });
-      stands({ left: 1, deleted: 1 });
-      stands({ ...(waits ? ONE_CHECKED : {}), deleted: 1 });
+      const not = { deleted: ['PRRC_1'] };
+      stands({ left: 1, not });
+      stands({ ...(waits ? ONE_CHECKED : {}), not });
       await expect(press).resolves.toMatchObject(
         waits ? { refusal: { why: 'deleted', count: 1 } } : { kind: 'submitted' },
       );
@@ -1417,13 +1436,20 @@ describe('a review of a comment whose answer was lost', () => {
     }
   });
 
-  test('never goes once its account is removed', async () => {
-    const { made, press, sent, stands, pressed } = waiting();
+  test.each([
+    ['', ONE_CHECKED],
+    [', nor does one behind another write', { left: 1 }],
+  ])('never goes once its account is removed%s', async (_, goesWith) => {
+    const { made, press, sent, state, stands, pressed } = waiting({ goesWith });
+    // The comments hear of it first, and wait for nothing of it from then on.
+    stands();
+    made.forget('mira-chen');
+    expect(state()).toBe('sending');
     made.forget('Rozed-Bot');
     await expect(press).resolves.toEqual({ kind: 'takenBack' });
-    stands();
     await vi.advanceTimersByTimeAsync(0);
     expect(sent).toEqual([]);
+    expect(state()).toBeNull();
     expect(pressed.list()).toEqual([]);
   });
 
@@ -1431,7 +1457,7 @@ describe('a review of a comment whose answer was lost', () => {
     const window = new TestWindow();
     const { press, stands, pressed, told } = waiting({ window });
     window.close();
-    stands({ unsent: 1 });
+    stands({ not: { unsent: ['PRRC_1'] } });
     await press;
     expect(told.times).toBe(1);
     expect(pressed.list()).toMatchObject([
@@ -1784,7 +1810,7 @@ test('a review is found by its pending review, or else by when it was submitted,
   ).toEqual({ event: null, on: HEAD, id: 'PRR_1' });
 });
 
-test('a comment is unseen unless it was listed or written here, whatever was counted', () => {
+test('a comment is unseen unless it was listed, by either ID, whatever was counted', () => {
   const written = new Set(['PRRC_4']);
   const of = (held: string[], count: number, ids: string[] = []) =>
     unseen(held, { count, ids }, written);
