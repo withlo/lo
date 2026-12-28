@@ -1022,9 +1022,13 @@ describe('where the reader is in a pull request’s tab', () => {
     // Not in the open tabs', which it's no part of.
     expect(tabs.whole().places).toBeUndefined();
     tabs.reopen();
-    expect(heard.at(-1)).toEqual({ ...tabs.list(), places: { 't4:2213': { overview: '2' } } });
+    expect(heard.at(-1)).toEqual({
+      ...tabs.list(),
+      places: { t4: { diff: '1' }, 't4:2213': { overview: '2' } },
+    });
+    // The window has both by now.
     tabs.layer('t4', 2212);
-    expect(heard.at(-1)).toEqual({ ...tabs.list(), places: { t4: { diff: '1' } } });
+    expect(heard.at(-1)).toEqual(tabs.list());
     expect(tabsOn(on).tabs.place('t4', 'diff')).toBe('1');
   });
 
