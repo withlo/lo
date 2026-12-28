@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -37,6 +37,23 @@ describe('openDatabase', () => {
     const database = openDatabase(join(folder, 'lo.db'));
     open.push(database);
     expect(database.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
+  });
+
+  it('leaves nothing in the file of what was deleted', async () => {
+    const folder = await mkdtemp(join(tmpdir(), 'lo-database-'));
+    folders.push(folder);
+    const file = join(folder, 'lo.db');
+    const database = openDatabase(file);
+    database.exec('CREATE TABLE things (name TEXT PRIMARY KEY, bytes BLOB NOT NULL) STRICT');
+    const insert = database.prepare('INSERT INTO things (name, bytes) VALUES (?, ?)');
+    // Longer than a page, so most of each is on pages of its own.
+    insert.run('kept', Buffer.from('kept'.repeat(4_000)));
+    insert.run('deleted', Buffer.from('gone'.repeat(4_000)));
+    database.prepare('DELETE FROM things WHERE name = ?').run('deleted');
+    database.close();
+    const held = await readFile(file);
+    expect(held.includes('keptkept')).toBe(true);
+    expect(held.includes('gonegone')).toBe(false);
   });
 
   it('enforces foreign keys', () => {

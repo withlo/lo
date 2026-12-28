@@ -86,7 +86,12 @@ export default defineFeature(contract, {
       if (!result.ok) throw new IpcError(result.why, result.said ?? '');
     },
     cacheUsage: (_input, { git }) => measure(git),
-    clearCache: (_input, { git, use }) => clear(git, use(github), [...clearers]),
+    async clearCache(_input, { git, use, database }) {
+      const cleared = await clear(git, use(github), [...clearers]);
+      // The database's file gives back the room of what was cleared from it.
+      database.exec('VACUUM; PRAGMA wal_checkpoint(TRUNCATE)');
+      return cleared;
+    },
     showCache(_input, { git }) {
       // Lo's own folder, shown in its folder and never opened, so nothing in it runs.
       const root = git.cache?.root;
