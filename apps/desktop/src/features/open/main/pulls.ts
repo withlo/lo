@@ -15,15 +15,30 @@ import {
 
 import { detailsOf, githubCause } from '../../../ipc/cause.ts';
 import type { GithubAccess, OpenedPull } from '../../accounts/service.ts';
-import { detailsState } from '../../tab/service.ts';
-import type { Found, FoundPull, RecentPull } from '../contract.ts';
+import { accountsToOpen, detailsState, type TabService } from '../../tab/service.ts';
+import { recentPull, type Found, type FoundPull, type RecentPull } from '../contract.ts';
+
+/** How many of the pull requests opened lately the lists show: all Lo keeps. */
+const RECENT = 100;
+
+/** How long to wait for what else changes with the pull requests opened lately, in milliseconds. */
+export const CHANGES_WITHIN = 50;
+
+/** What listing the pull requests opened lately needs: them, and whom each opens as. */
+export interface RecentOptions {
+  readonly github: Pick<GithubAccess, 'accounts' | 'remembered' | 'recent'>;
+  readonly tabs: Pick<TabService, 'acting'>;
+}
 
 /**
- * The pull requests opened lately, `opened`, as the lists show them, in their order. One GitHub never
- * gave a title is left out: it may be no pull request, or nobody's to see.
+ * The pull requests opened lately as the lists show them, newest first, each with the account it opens
+ * as now, which may not be the one it was opened with last. One GitHub never gave a title is left
+ * out: it may be no pull request, or nobody's to see.
  */
-export function recentPulls(opened: readonly OpenedPull[]): RecentPull[] {
-  return opened.flatMap(({ pull, title, login, openedAt, stands }) => {
+export async function recentPulls({ github, tabs }: RecentOptions): Promise<RecentPull[]> {
+  const opened = github.recent(RECENT);
+  const logins = await accountsToOpen(opened, github, tabs.acting);
+  const pulls = opened.flatMap(({ pull, title, openedAt, stands }, at) => {
     if (title === undefined) return [];
     const { viewed = 0, files = 0 } = stands ?? {};
     return [
@@ -35,20 +50,58 @@ export function recentPulls(opened: readonly OpenedPull[]): RecentPull[] {
         state: stands ? detailsState(stands) : null,
         author: stands?.author ?? null,
         viewed: files > 0 ? { viewed, files } : null,
-        login,
+        login: logins[at] ?? null,
         openedAt,
       },
     ];
   });
+  return pulls.filter((pull) => recentPull.safeParse(pull).success);
+}
+
+/**
+ * Sends the pull requests opened lately each time they change, or whom one opens as does, until the
+ * returned function is called. Changes that come together send them once, and one that changes
+ * nothing the lists show sends nothing.
+ */
+export function followRecent(
+  options: RecentOptions & {
+    readonly github: Pick<GithubAccess, 'onRecent' | 'onChange'>;
+    readonly tabs: Pick<TabService, 'onTabs'>;
+    readonly send: (pulls: RecentPull[]) => void;
+    readonly log: (line: string) => void;
+  },
+): () => void {
+  const { github, tabs, send, log } = options;
+  let sent: string | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const list = async (): Promise<void> => {
+    const pulls = await recentPulls(options);
+    const now = JSON.stringify(pulls);
+    if (now === sent) return;
+    sent = now;
+    send(pulls);
+  };
+  const changed = (): void => {
+    timer ??= setTimeout(() => {
+      timer = undefined;
+      list().catch((error: unknown) => log(`listing the recent ones: ${String(error)}`));
+    }, CHANGES_WITHIN);
+  };
+  const stops = [github.onRecent(changed), github.onChange(changed), tabs.onTabs(changed)];
+  return () => {
+    clearTimeout(timer);
+    for (const stop of stops) stop();
+  };
 }
 
 /** What searching needs of GitHub. */
-export type SearchGithub = Pick<GithubAccess, 'accounts' | 'client' | 'recent'>;
+export type SearchGithub = Pick<GithubAccess, 'accounts' | 'poller' | 'recent'>;
 
 /**
  * The pull requests whose titles have every word of `text`, among the repositories each account
- * opened one of lately and wherever it has a part in one: one request an account, side by side, and
- * none for one GitHub's rate limit still holds, whose search says so.
+ * opened one of lately and wherever it has a part in one: one request an account, side by side, each
+ * in its poller's queue as someone waits on it, and none for one GitHub's rate limit still holds,
+ * whose search says so.
  */
 export async function search(
   text: string,
@@ -66,11 +119,12 @@ export async function search(
 
   async function searchAs(login: string, query: string): Promise<Found> {
     try {
-      const client = await github.client(login);
-      const held = limitHolding(client);
-      if (held) return failure(new GithubError(held.detail), login, held.at);
-      const pulls = await searchPullRequests(client, query);
-      return { pulls: pulls.map(shown), failed: null };
+      const poller = await github.poller(login);
+      const found = await poller.readOnce(
+        async (client) => limitHolding(client) ?? searchPullRequests(client, query),
+      );
+      if ('detail' in found) return failure(new GithubError(found.detail), login, found.at);
+      return { pulls: found.map(shown), failed: null };
     } catch (error) {
       log(`searching as ${login}: ${String(error)}`);
       return failure(error, login);

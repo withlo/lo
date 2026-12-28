@@ -1,25 +1,26 @@
-// The open box: what's in it, what main said of it, and what `⏎` does. Main reads the links and
-// looks them up, says which pull requests were opened lately, and searches GitHub; the window never
-// reads the clipboard itself, and asks main for the pull request link on it, if there's one, as the
-// box opens.
+// The open box: what's in it, what main said of it, the rows it lists for that, and what `⏎` does.
+// Main reads the links and looks them up, says which pull requests were opened lately as they change,
+// so the box draws them at once, and searches GitHub; the window never reads the clipboard itself, and
+// asks main for the pull request link on it, if there's one, as the box opens.
 
+import { hasAddress } from '@lo/github';
 import { createStore } from 'zustand/vanilla';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { announce } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
 import { addAccount, signIn, signInAgain } from '../../accounts/window/shared.ts';
-import { layersIn } from '../../stacks/window/shared.ts';
+import { layersIn, onLayers } from '../../stacks/window/shared.ts';
 import { contract as tabs } from '../../tab/contract.ts';
-import { activeTab } from '../../tab/window/shared.ts';
+import { activeTab, type Tab } from '../../tab/window/shared.ts';
 import type { Found, FoundPull, Opened, Preview, Refusal } from '../contract.ts';
-import { loadRecent, openedLinks } from './actions.ts';
-import { knownPull, type Row, type Searched } from './listing.ts';
+import { openedLinks, refreshRecent } from './actions.ts';
+import { grown, groupsOf, knownPull, type Groups, type Listing, type Row } from './listing.ts';
 import { main } from './main.ts';
-import { layerPulls, rowKey, rowLink } from './pulls.ts';
+import { layerPulls, rowKey, rowLink, sharedNames } from './pulls.ts';
 import { recentStore } from './rows.ts';
 import { readTyped, type RepoName, type Typed } from './typed.ts';
-import { blockedWords, isNotPull, refusalReason, type BlockedWay } from './words.ts';
+import { blockedWords, isNotPull, refusalReason, wayLabel, type BlockedWay } from './words.ts';
 
 /**
  * Something the box was asked to do that failed, said under its field as an error: what failed, why
@@ -33,19 +34,35 @@ export interface BoxError {
   readonly retry?: boolean | undefined;
 }
 
+/**
+ * What GitHub's search said of some words: the pull requests it found, by {@link rowKey}, and why it
+ * couldn't for an account, if it couldn't; or that it's yet to answer.
+ */
+export type Search =
+  'asked' | { readonly keys: ReadonlySet<string>; readonly failed: Found['failed'] };
+
 export interface BoxState {
   readonly open: boolean;
   readonly text: string;
-  /** Whether main has said what the box opens with: the clipboard's link, and what's recent. */
-  readonly ready: boolean;
-  /** The pull request link on the clipboard, unless one opened from here already. */
-  readonly clipboard: string | undefined;
+  /**
+   * What the text is, as Lo read it when it was typed: the pull requests it learns of since change
+   * nothing a row opens.
+   */
+  readonly typed: Typed;
+  /** Whether some of the text wasn't typed: GitHub hears of it only when the reader has it searched. */
+  readonly pasted: boolean;
+  /** The tab on screen as the box opened. */
+  readonly here: Tab | undefined;
+  /** The pull request the clipboard links to, unless one opened from here already. */
+  readonly clipboard: Typed | undefined;
   /** What main said of each link the box looked up, by the link. */
   readonly looked: ReadonlyMap<string, Preview>;
   /** Every pull request GitHub's search found since the box opened, as they came. */
   readonly found: readonly FoundPull[];
-  /** What it said of the words last searched for, and why it couldn't, if it couldn't. */
-  readonly searched: (Searched & Pick<Found, 'failed'>) | undefined;
+  /** What it said of the words it was asked for, by the words. */
+  readonly searches: ReadonlyMap<string, Search>;
+  /** The rows listed: while the text stays, they're only added to, under those there. */
+  readonly groups: Groups;
   /** Whether main is opening a link, which another `⏎` doesn't open again. */
   readonly opening: boolean;
   /** Why the last try to open didn't, or to look the link up failed. */
@@ -57,11 +74,14 @@ export interface BoxState {
 const closed: BoxState = {
   open: false,
   text: '',
-  ready: false,
+  typed: { kind: 'empty' },
+  pasted: false,
+  here: undefined,
   clipboard: undefined,
   looked: new Map(),
   found: [],
-  searched: undefined,
+  searches: new Map(),
+  groups: [],
   opening: false,
   error: undefined,
   highlighted: undefined,
@@ -74,45 +94,114 @@ export const LOOK_AFTER = 200;
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 
-/** The repository of the tab on screen, if it's of one. */
-function repoOnScreen(): RepoName | undefined {
-  const tab = activeTab();
-  return tab !== undefined && 'repo' in tab ? { owner: tab.owner, repo: tab.repo } : undefined;
+/** Stops what the box follows while it's open. */
+let stops: (() => void)[] = [];
+
+/** What `text` is, as Lo reads it with tab `here` on screen and the pull requests opened lately. */
+function read(text: string, here: Tab | undefined): Typed {
+  const repo: RepoName | undefined = here !== undefined && 'repo' in here ? here : undefined;
+  return readTyped(text, repo, recentStore.getState().rows ?? []);
 }
 
-/** What's typed in the box, as Lo reads it with the tab on screen and the pull requests it knows. */
-export function typedNow(state: BoxState = boxStore.getState()): Typed {
-  return readTyped(state.text, repoOnScreen(), recentStore.getState().rows ?? []);
+/** The pull requests the box knows. */
+function known({ here, found }: BoxState): Pick<Listing, 'lately' | 'layers' | 'found'> {
+  const layers = layerPulls(here, layersIn(here?.id ?? ''));
+  return { lately: recentStore.getState().rows, layers, found };
+}
+
+/** The names of repositories the box knows more than one owner's of, as {@link sharedNames} has them. */
+export function namesShared(state: BoxState): ReadonlySet<string> {
+  const { here, found, groups } = state;
+  const rows = groups.flatMap(({ items }) => items);
+  return sharedNames([
+    ...(here !== undefined && 'repo' in here ? [here] : []),
+    ...(recentStore.getState().rows ?? []),
+    ...found,
+    ...rows.flatMap((row) => (row.kind === 'search' ? [] : [row.pull])),
+  ]);
+}
+
+/** What the box lists for `state`. */
+function listing(state: BoxState): Listing {
+  const { here, typed, pasted, clipboard, looked, error } = state;
+  const search = searchNow(state);
+  const answered = search === 'asked' ? undefined : search;
+  const failed = answered !== undefined && answered.failed !== null;
+  return {
+    ...known(state),
+    typed,
+    clipboard: clipboard && {
+      typed: clipboard,
+      preview: 'link' in clipboard ? looked.get(clipboard.link) : undefined,
+    },
+    preview: currentPreview(state),
+    unasked: error?.retry === true,
+    keys: answered?.keys,
+    offer:
+      typed.kind === 'words' && searchable(typed.words)
+        ? pasted
+          ? 'always'
+          : failed
+            ? 'underRows'
+            : undefined
+        : undefined,
+    onScreen: here?.kind === 'pull' ? rowKey(here) : undefined,
+  };
 }
 
 /**
- * Whether GitHub's search is asked for `words`: not for a letter, which is only the start, nor with a
- * link among them, which main never sends it.
+ * Changes the box, and lists its rows for that: those there stay where they are, with more under
+ * them, unless it lists them `anew`, as for another text.
  */
-function searchable(words: string): boolean {
-  return !words.includes('://') && (words.match(/[\p{L}\p{N}]/gu)?.length ?? 0) > 1;
+function update(change: Partial<BoxState>, anew = false): void {
+  const state = { ...boxStore.getState(), ...change };
+  const now = groupsOf(listing(state));
+  boxStore.setState({ ...change, groups: anew ? now : grown(state.groups, now) });
 }
 
-/** Whether GitHub's search is yet to say what it finds for `typed`. */
-export function searching(typed: Typed, { searched }: BoxState): boolean {
-  return typed.kind === 'words' && searchable(typed.words) && searched?.words !== typed.words;
+/**
+ * Whether GitHub's search can be asked for `words`: not for a letter, which is only the start, nor
+ * with an address among them, which main never sends it.
+ */
+function searchable(words: string): boolean {
+  return (words.match(/[\p{L}\p{N}]/gu)?.length ?? 0) > 1 && !hasAddress(words);
+}
+
+/** What GitHub's search said of the words typed, or that it's asked: nothing until it is. */
+export function searchNow({ typed, searches }: BoxState): Search | undefined {
+  return typed.kind === 'words' ? searches.get(typed.words) : undefined;
+}
+
+/** Whether GitHub's search is yet to say what it finds for the words typed, asked or about to be. */
+export function searching(state: BoxState): boolean {
+  const { typed, pasted } = state;
+  const search = searchNow(state);
+  if (search !== undefined) return search === 'asked';
+  return typed.kind === 'words' && !pasted && searchable(typed.words);
 }
 
 /** Looks up what's typed: a link main reads, a pull request Lo doesn't know, or words, on GitHub. */
 function lookUp(): void {
   clearTimeout(timer);
   timer = undefined;
-  const typed = typedNow();
+  const state = boxStore.getState();
+  const { typed } = state;
   switch (typed.kind) {
     case 'empty':
       return;
     case 'pull':
+      if (!isKnown(typed)) look(typed.link);
+      return;
     case 'link':
-      look(typed);
+      look(typed.link);
       return;
-    case 'words':
-      if (searchable(typed.words)) search(typed.words);
+    case 'words': {
+      const search = searchNow(state);
+      // Not again for words it has answered for, unless it couldn't.
+      const due = search === undefined || (search !== 'asked' && search.failed !== null);
+      if (due && !state.pasted && searchable(typed.words)) searchFor(typed.words);
       return;
+    }
     default:
       typed satisfies never;
   }
@@ -120,29 +209,24 @@ function lookUp(): void {
 
 /** Whether the box knows the pull request `typed` names without asking main. */
 function isKnown(typed: Extract<Typed, { kind: 'pull' }>): boolean {
-  const { found } = boxStore.getState();
-  const lately = recentStore.getState().rows;
-  const tab = activeTab();
-  const layers = layerPulls(tab, layersIn(tab?.id ?? ''));
-  return knownPull(rowKey(typed.pull), { lately, layers, found }) !== undefined;
+  return knownPull(rowKey(typed.pull), known(boxStore.getState())) !== undefined;
 }
 
-/** Asks main what the link of `typed` is, once, unless the box knows it. */
-function look(typed: Extract<Typed, { kind: 'pull' | 'link' }>): void {
-  const { link } = typed;
-  if (boxStore.getState().looked.has(link) || (typed.kind === 'pull' && isKnown(typed))) return;
+/** Asks main what `link` is, once. */
+function look(link: string): void {
+  if (boxStore.getState().looked.has(link)) return;
   main()
     .look({ text: link })
     .then(
       (preview) => {
         const { open, looked } = boxStore.getState();
-        if (open) boxStore.setState({ looked: new Map(looked).set(link, preview) });
+        if (open) update({ looked: new Map(looked).set(link, preview) });
       },
       (error: unknown) => {
         console.error("Lo couldn't look the link up:", error);
-        const now = typedNow();
-        if ('link' in now && now.link === link) {
-          boxStore.setState({
+        const { open, typed: now } = boxStore.getState();
+        if (open && 'link' in now && now.link === link) {
+          update({
             error: { title: 'Couldn’t check the link', details: said(error), retry: true },
           });
         }
@@ -151,7 +235,8 @@ function look(typed: Extract<Typed, { kind: 'pull' | 'link' }>): void {
 }
 
 /** Asks GitHub's search for pull requests with `words` in their titles. */
-function search(words: string): void {
+function searchFor(words: string): void {
+  update({ searches: new Map(boxStore.getState().searches).set(words, 'asked') });
   main()
     .search({ text: words })
     .catch((error: unknown): Found => {
@@ -163,48 +248,117 @@ function search(words: string): void {
     .then(({ pulls, failed }) => {
       const state = boxStore.getState();
       if (!state.open) return;
-      // After those found before, which stay where they are.
       const had = new Set(state.found.map(rowKey));
-      const found = [...state.found, ...pulls.filter((pull) => !had.has(rowKey(pull)))];
-      const now = typedNow(state);
-      const current = now.kind === 'words' && now.words === words;
-      const keys = new Set(pulls.map(rowKey));
-      boxStore.setState({ found, ...(current ? { searched: { words, keys, failed } } : {}) });
+      update({
+        found: [...state.found, ...pulls.filter((pull) => !had.has(rowKey(pull)))],
+        searches: new Map(state.searches).set(words, { keys: new Set(pulls.map(rowKey)), failed }),
+      });
     })
     .catch((error: unknown) => console.error("Lo couldn't list what GitHub found:", error));
 }
 
 /**
- * Opens the box with `text` in it, or empty, listing the pull request the clipboard links to, if it
- * does, and those opened lately, once main has said both.
+ * Opens the box with `text` in it, or empty, listing the pull requests Lo knows at once, and the one
+ * the clipboard links to, if it does, as soon as main says so.
  */
 export function openBox(text = ''): void {
-  clearTimeout(timer);
-  boxStore.setState({ ...closed, open: true, text });
-  const link = main()
+  stop();
+  const here = activeTab();
+  update({ ...closed, open: true, text, here, typed: read(text, here) }, true);
+  stops = [
+    recentStore.subscribe((now, was) => {
+      if (now.rows !== was.rows) update({});
+    }),
+    onLayers(() => update({})),
+    askClipboard(),
+  ];
+  void refreshRecent();
+  lookUp();
+}
+
+/**
+ * Asks main for the pull request the clipboard links to. Its row goes first, where main answers
+ * within the frame after the box's first, before anything could be pressed on what that one drew; and
+ * under the others from then on. Returns a function that stops waiting for it.
+ */
+function askClipboard(): () => void {
+  let stopped = false;
+  let frame = requestAnimationFrame(() => {
+    frame = requestAnimationFrame(settle);
+  });
+  const waiting: Waiting = { pressed: undefined };
+  waitingFor = waiting;
+  /** Whether its row may still go first. */
+  const early = (): boolean => waitingFor === waiting;
+  function settle(): void {
+    if (!early()) return;
+    cancelAnimationFrame(frame);
+    waitingFor = undefined;
+    waiting.pressed?.();
+  }
+  main()
     .clipboard()
     .catch((error: unknown) => {
       console.error("Lo couldn't read the clipboard:", error);
       return null;
-    });
-  void Promise.all([link, loadRecent()]).then(([copied]) => {
-    if (!boxStore.getState().open) return;
-    // One opened from here is among the recent ones, and no longer what the reader has in hand.
-    const clipboard = copied === null || openedLinks.has(copied) ? undefined : copied;
-    boxStore.setState({ ready: true, clipboard });
-    const offered = clipboardNow();
-    if (offered?.kind === 'pull') look(offered);
-  });
-  lookUp();
+    })
+    .then((link) => {
+      if (stopped) return;
+      // One opened from here is among the recent ones, and no longer what the reader has in hand.
+      const copied =
+        link === null || openedLinks.has(link) ? undefined : readTyped(link, undefined, []);
+      if (copied?.kind === 'pull') {
+        const { typed, highlighted } = boxStore.getState();
+        const onFirst = highlighted === undefined || highlighted === firstRow()?.id;
+        update({ clipboard: copied }, early() && typed.kind === 'empty' && onFirst);
+        if (!isKnown(copied)) look(copied.link);
+      }
+      settle();
+    })
+    .catch((error: unknown) => console.error("Lo couldn't offer the clipboard's link:", error));
+  return () => {
+    stopped = true;
+    cancelAnimationFrame(frame);
+    if (early()) waitingFor = undefined;
+  };
 }
 
-/** The pull request the clipboard links to, as what's typed is read, while the box offers one. */
-export function clipboardNow({ clipboard } = boxStore.getState()): Typed | undefined {
-  return clipboard === undefined ? undefined : readTyped(clipboard, undefined, []);
+/** `⏎` pressed on the first row, or with none, before the clipboard's could go first. */
+interface Waiting {
+  pressed: (() => void) | undefined;
+}
+
+/** The wait for the clipboard's row, while it may still go first. */
+let waitingFor: Waiting | undefined;
+
+/** The first row listed, if there's any. */
+function firstRow(): Row | undefined {
+  return boxStore.getState().groups[0]?.items[0];
+}
+
+/**
+ * Whether `⏎` on `row`, the first, or with none, waits for the clipboard's row, which may still go
+ * before it: a frame at most, and then it opens the row that's first.
+ */
+function waits(row: Row | undefined): boolean {
+  if (waitingFor === undefined || boxStore.getState().typed.kind !== 'empty') return false;
+  if (row?.id !== firstRow()?.id) return false;
+  waitingFor.pressed = () => {
+    const first = firstRow();
+    if (first && boxStore.getState().open) openListed(first);
+  };
+  return true;
+}
+
+/** Stops what's about to be asked, and what the box follows. */
+function stop(): void {
+  clearTimeout(timer);
+  timer = undefined;
+  for (const each of stops.splice(0)) each();
 }
 
 export function closeBox(): void {
-  clearTimeout(timer);
+  stop();
   boxStore.setState({ open: false });
 }
 
@@ -213,11 +367,38 @@ export function boxClosed(): void {
   if (!boxStore.getState().open) boxStore.setState(closed);
 }
 
-/** What's typed changed: Lo looks it up once typing pauses. */
-export function typeText(text: string): void {
-  boxStore.setState({ text, error: undefined });
+/**
+ * What's typed changed to `text`, by the input's own `event`: Lo looks it up once typing pauses, but
+ * searches for no words that weren't all typed.
+ */
+export function typeText(text: string, event?: Event): void {
+  const { here, pasted } = boxStore.getState();
+  update(
+    {
+      text,
+      typed: read(text, here),
+      pasted: text !== '' && !typedAll(text, pasted, event),
+      error: undefined,
+    },
+    true,
+  );
   clearTimeout(timer);
   timer = setTimeout(lookUp, LOOK_AFTER);
+}
+
+/** How an input says its text was typed, letter by letter, or some of it taken out. */
+const TYPED = /^(?:insertText|insertCompositionText|delete)/;
+
+/**
+ * Whether all of `text` was typed, once `event` made it that, where some of what was there was
+ * `pasted` or not. Anything that isn't known to be typing isn't: a paste, a drop, or an undo that
+ * may have brought one back.
+ */
+function typedAll(text: string, pasted: boolean, event: Event | undefined): boolean {
+  if (!event) return true;
+  if (!(event instanceof InputEvent) || !TYPED.test(event.inputType)) return false;
+  // What's typed over all of it leaves nothing of what was pasted.
+  return !pasted || text === event.data;
 }
 
 /** The keys or the pointer moved to row `id`, or to none. */
@@ -227,8 +408,8 @@ export function highlight(id: string | undefined): void {
 
 /** What main said of the link in the box, or of the pull request named there, if it's said. */
 export function currentPreview(state: BoxState = boxStore.getState()): Preview | undefined {
-  const typed = typedNow(state);
-  return 'link' in typed ? state.looked.get(typed.link) : undefined;
+  const { typed, looked } = state;
+  return 'link' in typed ? looked.get(typed.link) : undefined;
 }
 
 /** What main said went wrong, as it came, for Details. */
@@ -252,7 +433,7 @@ export type OpenedHere =
  */
 export async function openText(
   text: string,
-  chose?: { login: string; remember: 'owner' | 'repo' },
+  chose?: { login: string; remember?: 'owner' | 'repo' },
 ): Promise<OpenedHere | undefined> {
   boxStore.setState({ opening: true, error: undefined });
   try {
@@ -278,36 +459,81 @@ export async function openText(
 }
 
 /**
- * Opens `row`: its pull request, as the account main chooses, or as the row's own, which it then
- * remembers for the pull request's owner, or for its repository alone when the owner's repositories
- * open with another account.
+ * Does what `⏎` does on `row`. Its pull request opens as the account the row names, or the one main
+ * chooses where it names none. A row for another account has main remember it for the pull request's
+ * owner, or for its repository alone when the owner's repositories open with another. On one that
+ * can't be opened, it does what helps, or says why nothing does.
  */
 export function openListed(row: Row): void {
-  if (boxStore.getState().opening) return;
-  const chose = row.kind === 'as' ? { login: row.login, remember: row.remember } : undefined;
-  void openText(rowLink(row.pull), chose);
+  if (boxStore.getState().opening || waits(row)) return;
+  switch (row.kind) {
+    case 'search':
+      searchAgain(row.words);
+      return;
+    case 'as':
+      void openText(rowLink(row.pull), { login: row.login, remember: row.remember });
+      return;
+    case 'pull': {
+      const { pull, blocked } = row;
+      if (blocked === undefined) {
+        void openText(rowLink(pull), pull.login ? { login: pull.login } : undefined);
+        return;
+      }
+      const { title, reason, way } = blockedWords(blocked.why, blocked);
+      if (way !== undefined) takeWay(way);
+      else boxStore.setState({ error: { title, reason, details: blocked.details } });
+      return;
+    }
+    default:
+      row satisfies never;
+  }
 }
 
-/** What `⏎` does on `row`. */
-export function rowAction(row: Row): string {
-  // Its number, not a second "Open" beside the state's name.
-  return row.kind === 'as' ? `Open as ${row.login}` : `Open #${row.pull.number}`;
+/** What `⏎` does on `row`, unless there's nothing it can do. */
+export function rowAction(row: Row): string | undefined {
+  switch (row.kind) {
+    case 'search':
+      return 'Search GitHub';
+    case 'as':
+      return `Open as ${row.login}`;
+    case 'pull': {
+      const { pull, blocked } = row;
+      // Its number, not a second "Open" beside the state's name.
+      if (blocked === undefined) return `Open #${pull.number}`;
+      const { way } = blockedWords(blocked.why, blocked);
+      return way && wayLabel(way);
+    }
+    default:
+      row satisfies never;
+      return undefined;
+  }
+}
+
+/** Has GitHub's search look for `words`, pasted or not, unless it's looking for them already. */
+function searchAgain(words: string): void {
+  if (boxStore.getState().searches.get(words) !== 'asked') searchFor(words);
+}
+
+/** What Try again does under the rows: looks the link up again, or has GitHub's search look again. */
+export function tryAgain(): void {
+  const { error, typed } = boxStore.getState();
+  if (error?.retry === true) {
+    update({ error: undefined });
+    lookUp();
+  } else if (typed.kind === 'words') searchAgain(typed.words);
 }
 
 /** `⏎` with no row to act on: what the box offers for what's in it. */
 export function submit(): void {
   const state = boxStore.getState();
-  if (state.opening) return;
-  const typed = typedNow(state);
-  if (state.error?.retry === true) {
-    boxStore.setState({ error: undefined });
-    lookUp();
-    return;
-  }
-  if (typed.kind === 'words' && state.searched?.failed) {
-    // Asked again from nothing, so the wait shows while it goes.
-    boxStore.setState({ searched: undefined });
-    lookUp();
+  if (state.opening || waits(undefined)) return;
+  const { typed } = state;
+  const search = searchNow(state);
+  if (
+    state.error?.retry === true ||
+    (search !== undefined && search !== 'asked' && search.failed)
+  ) {
+    tryAgain();
     return;
   }
   if (!('link' in typed)) return;
@@ -317,29 +543,21 @@ export function submit(): void {
     void openText(typed.link);
     return;
   }
-  switch (preview.kind) {
-    case 'empty':
-    case 'invalid':
-      return;
-    case 'pull':
-      void openText(typed.link);
-      return;
-    case 'web':
-      if (preview.secure) void openText(typed.link);
-      else void copyLink(preview.url);
-      return;
-    case 'blocked': {
-      const { way } = blockedWords(preview.why, preview);
-      if (way !== undefined) takeWay(way, typed.link);
-      return;
-    }
-    default:
-      preview satisfies never;
-  }
+  // Text that isn't a link does nothing, and a pull request has its row.
+  if (preview.kind !== 'web') return;
+  if (preview.secure) void openText(typed.link);
+  else void copyLink(preview.url);
 }
 
-/** Does what a way on for a pull request the box can't open, `link`, says. */
-export function takeWay(way: BlockedWay, link: string): void {
+/**
+ * Does what a way on says for the pull request the box can't open: the one in it, or, with nothing
+ * typed, the clipboard's.
+ */
+export function takeWay(way: BlockedWay): void {
+  const { typed, clipboard, looked } = boxStore.getState();
+  const named = typed.kind === 'empty' ? clipboard : typed;
+  if (named === undefined || !('link' in named)) return;
+  const { link } = named;
   switch (way.kind) {
     case 'link':
       void openPage(way.url);
@@ -358,10 +576,10 @@ export function takeWay(way: BlockedWay, link: string): void {
       return;
     case 'retry': {
       // Looked up again from nothing, so the wait shows while it goes.
-      const looked = new Map(boxStore.getState().looked);
-      looked.delete(link);
-      boxStore.setState({ looked });
-      lookUp();
+      const others = new Map(looked);
+      others.delete(link);
+      update({ looked: others });
+      look(link);
       return;
     }
     default:

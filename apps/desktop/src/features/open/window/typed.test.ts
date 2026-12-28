@@ -57,6 +57,10 @@ describe('what’s typed in the open box', () => {
     const issue = 'https://github.com/rozed-dev/e2e/issues/12';
     expect(read(issue)).toEqual({ kind: 'link', link: issue });
     expect(read('http://example.com')).toMatchObject({ kind: 'link' });
+    // Without its scheme too, as from an address bar, or as Git writes one.
+    for (const link of ['docs.example.com/document/d/1', 'git@github.com:acme/app.git']) {
+      expect(read(link)).toEqual({ kind: 'link', link });
+    }
     expect(read(' retry backoff ')).toEqual({ kind: 'words', words: 'retry backoff' });
     // Numbers GitHub gives no pull request.
     expect(read('0')).toEqual({ kind: 'words', words: '0' });

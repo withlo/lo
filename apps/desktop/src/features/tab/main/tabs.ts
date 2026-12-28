@@ -55,6 +55,12 @@ type Kept =
   | GlossaryTab;
 type PullTab = Extract<Kept, { kind: 'pull' }>;
 
+/** A pull request's tab, and its place in the strip. */
+interface Placed {
+  readonly index: number;
+  readonly tab: PullTab;
+}
+
 /** What's kept with a pull request's tab beyond what the strip shows. */
 export interface PullKept {
   readonly login?: string | undefined;
@@ -103,10 +109,17 @@ export interface TabList {
   close(id?: string): void;
   /**
    * Opens the tab closed last again and shows it, at its place in the strip, as it would be after a
-   * restart: at the layer it showed, but acting as the account its repository's open tabs do now. One
-   * that's open again already is passed over. With none, nothing.
+   * restart: at the layer it showed, but acting as the account its repository's open tabs do now.
+   * Where another tab has that layer, in its stack, it's shown there instead, as a link to it is.
+   * One that's open again already is passed over, and so is one whose layer is on screen. With none,
+   * nothing.
    */
   reopen(): void;
+  /**
+   * Forgets a removed account in the tabs closed: a pull request's works its account out again as it
+   * comes back, and the account's own merge queues and glossary don't come back.
+   */
+  forgetAccount(login: string): void;
   /** Shows a tab. A choice of no tab, such as a place past the last, changes nothing. */
   select(choice: Choice): void;
   /**
@@ -206,7 +219,7 @@ export function createTabs(options: TabListOptions): TabList {
 
   const list = (): Tabs => {
     const [first] = state.kept;
-    const more = nextClosed() < 0 ? {} : { closed: true as const };
+    const more = nextClosed() === undefined ? {} : { closed: true as const };
     if (!first) return { tabs: [RECENT], active: RECENT.id, ...more };
     return { tabs: state.kept.map(shown), active: state.active ?? first.id, ...more };
   };
@@ -239,9 +252,9 @@ export function createTabs(options: TabListOptions): TabList {
     changed(list());
   };
 
-  /** Shows `id`, a kept tab, unless it's on screen already. */
-  const show = (id: string): void => {
-    if (state.active !== id) commit({ ...state, active: id });
+  /** Shows `id`, a kept tab, unless it's on screen already, with `left` closed. */
+  const show = (id: string, left = closed): void => {
+    if (state.active !== id) commit({ ...state, active: id }, left);
   };
 
   /** Adds `tab` at `place` in the strip, or at its end, and shows it, with `left` closed. */
@@ -276,13 +289,14 @@ export function createTabs(options: TabListOptions): TabList {
 
   /**
    * Shows `tab`, the kept pull request's tab at `index`, at `layer`, making its view of it if it
-   * has none, and leaving the run of layers it shows, if any, and returns that view's id.
+   * has none, and leaving the run of layers it shows, if any, and returns that view's id. `left` are
+   * the tabs closed then.
    */
-  const showAt = (index: number, tab: PullTab, layer: number): string => {
+  const showAt = ({ index, tab }: Placed, layer: number, left = closed): string => {
     const id = viewId(tab, layer);
     const same = layerOf(tab) === layer;
     if (same && tab.run === undefined) {
-      show(tab.id);
+      show(tab.id, left);
       return id;
     }
     // Leaving a run for the layer it was chosen from, the strip shows what it showed.
@@ -290,10 +304,13 @@ export function createTabs(options: TabListOptions): TabList {
       same && tab.title !== undefined && tab.state !== undefined
         ? { title: tab.title, state: tab.state }
         : undefined;
-    commit({
-      kept: state.kept.with(index, atLayer(tab, layer, described.get(id) ?? kept)),
-      active: tab.id,
-    });
+    commit(
+      {
+        kept: state.kept.with(index, atLayer(tab, layer, described.get(id) ?? kept)),
+        active: tab.id,
+      },
+      left,
+    );
     return id;
   };
 
@@ -341,17 +358,50 @@ export function createTabs(options: TabListOptions): TabList {
     return login === undefined ? tab : { ...tab, login };
   };
 
-  /** Which of the closed tabs comes back next: the last whose like isn't open, or -1 for none. */
-  const nextClosed = (): number =>
-    closed.findIndex(({ tab }) => {
-      const back = asNow(tab);
-      if (back.kind !== 'pull') return !state.kept.some((open) => isSameTab(open, back));
-      const { number } = back;
-      const keys = state.kept.flatMap((open) => (open.kind === 'pull' ? [keyOf(open)] : []));
-      return namesOf(back).every(
-        ({ owner, name: repo }) => findTab(keys, { owner, repo, number }) === undefined,
-      );
-    });
+  /** The pull requests' tabs, and each one's place in the strip. */
+  const pullTabs = (): Placed[] =>
+    state.kept.flatMap((tab, index) => (tab.kind === 'pull' ? [{ tab, index }] : []));
+
+  /**
+   * The tab that has pull request `number` of the repository known by `names`: the one opened on it,
+   * else the first whose stack holds it.
+   */
+  const holderOf = (number: number, names: readonly RepoRef[]): Placed | undefined => {
+    const pulls = pullTabs();
+    const keys = pulls.map(({ tab }) => keyOf(tab));
+    for (const find of [findTab, findLayer]) {
+      for (const { owner, name: repo } of names) {
+        const at = find(keys, { owner, repo, number });
+        if (at !== undefined) return pulls[at];
+      }
+    }
+    return undefined;
+  };
+
+  /**
+   * The closed tab that comes back next, by its place among them, as it comes back; and the tab open
+   * that has the layer it showed, if one does, which shows it instead. The last closed, but for one
+   * whose like is open, or whose layer is on screen.
+   */
+  const nextClosed = ():
+    (Closed & { readonly at: number; readonly holder: Placed | undefined }) | undefined => {
+    for (const [at, { tab: was, place }] of closed.entries()) {
+      const tab = asNow(was);
+      if (state.kept.some((open) => isSameTab(open, tab))) continue;
+      if (tab.kind !== 'pull') return { at, tab, place, holder: undefined };
+      const names = namesOf(tab);
+      const own = holderOf(tab.number, names)?.tab;
+      if (own?.number === tab.number) continue;
+      const holder = holderOf(layerOf(tab), names);
+      const onScreen =
+        holder !== undefined &&
+        holder.tab.id === state.active &&
+        holder.tab.run === undefined &&
+        layerOf(holder.tab) === layerOf(tab);
+      if (!onScreen) return { at, tab, place, holder };
+    }
+    return undefined;
+  };
 
   const moveTo = (id: string, to: number, brought = false): Moved | undefined => {
     const from = state.kept.findIndex((tab) => tab.id === id);
@@ -376,16 +426,10 @@ export function createTabs(options: TabListOptions): TabList {
     open(opening, as) {
       switch (opening.kind) {
         case 'pull': {
-          const link = { owner: opening.owner, repo: opening.repo, number: opening.number };
-          const pulls = state.kept.flatMap((tab, index) =>
-            tab.kind === 'pull' ? [{ tab, index }] : [],
-          );
-          const keys = pulls.map(({ tab }) => keyOf(tab));
-          // The tab opened on it, else the first whose stack holds it.
-          const at = findTab(keys, link) ?? findLayer(keys, link);
-          const found = at === undefined ? undefined : pulls[at];
-          if (found) return showAt(found.index, found.tab, link.number);
-          return add({ id: newId(), kind: 'pull', ...link, login: as?.login });
+          const { owner, repo, number } = opening;
+          const holder = holderOf(number, [new RepoRef(owner, repo)]);
+          if (holder) return showAt(holder, number);
+          return add({ id: newId(), kind: 'pull', owner, repo, number, login: as?.login });
         }
         case 'settings': {
           const found = state.kept.find((tab) => tab.kind === 'settings');
@@ -436,12 +480,29 @@ export function createTabs(options: TabListOptions): TabList {
     },
 
     reopen() {
-      const at = nextClosed();
-      const last = closed[at];
-      if (!last) return;
-      const tab = comeBack(asNow(last.tab), newId());
-      recall(tab);
-      add(tab, last.place, closed.slice(at + 1));
+      const next = nextClosed();
+      if (!next) return;
+      const { at, tab, place, holder } = next;
+      const left = closed.slice(at + 1);
+      if (holder && tab.kind === 'pull') {
+        showAt(holder, layerOf(tab), left);
+        return;
+      }
+      const back = comeBack(tab, newId());
+      recall(back);
+      add(back, place, left);
+    },
+
+    forgetAccount(login) {
+      const had = nextClosed() !== undefined;
+      closed = closed.flatMap((each): Closed[] => {
+        const { tab } = each;
+        if (tab.kind === 'settings' || tab.login === undefined) return [each];
+        if (!sameLogin(tab.login, login)) return [each];
+        return tab.kind === 'pull' ? [{ ...each, tab: { ...tab, login: undefined } }] : [];
+      });
+      // The strip only hears whether there's one to reopen.
+      if (had && nextClosed() === undefined) changed(list());
     },
 
     select(choice) {
@@ -457,7 +518,7 @@ export function createTabs(options: TabListOptions): TabList {
 
     layer(id, number) {
       const found = viewOf(id);
-      return found && showAt(found.index, found.tab, number);
+      return found && showAt(found, number);
     },
 
     openRun(id, { layers, start }) {

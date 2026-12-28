@@ -27,8 +27,10 @@ const pullRequest = {
 /**
  * Whom a pull request opens as: the account that can see its repository, nobody for a public
  * repository no account can see (read only), or the person's choice among the accounts that can,
- * which Lo remembers for every repository of the owner, or for this one alone when the owner's
- * repositories open with another account, which can't see this one.
+ * `logins`, which Lo remembers for every repository of the owner, or for this one alone when the
+ * owner's repositories open with another account, which can't see this one. Of those, it opens as
+ * `first` unless another is chosen: the one its repository's open tabs act as, or that opened it
+ * last. With neither, its tab asks.
  */
 export const opener = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('account'), login }),
@@ -36,6 +38,7 @@ export const opener = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('ask'),
     logins: z.array(login).min(2),
+    first: login.nullable(),
     remember: z.enum(['owner', 'repo']),
   }),
 ]);
@@ -165,12 +168,12 @@ const listed = {
 export const recentPull = z.strictObject({
   ...pullRequest,
   ...listed,
-  /** How many of its files the account it was opened with had viewed, once GitHub has said. */
+  /** How many of its files the account that opened it last had viewed, once GitHub has said. */
   viewed: z
     .strictObject({ viewed: z.number().int().min(0), files: z.number().int().min(1) })
     .nullable(),
-  /** The account it was opened with. */
-  login,
+  /** The account it opens as now: none where Lo asks GitHub, or the person, as it opens. */
+  login: login.nullable(),
   /** When it was last opened, in milliseconds since the Unix epoch. */
   openedAt: z.number(),
 });
@@ -222,14 +225,14 @@ export const contract = defineContract('open', {
     /** What the open box shows for `text`. Nothing opens. */
     look: { input: z.strictObject({ text: linkText }), reply: reply<Preview>() },
     /**
-     * Opens `text`: a pull request in a tab, at once, as the account Lo chooses, or the one the
-     * reader `chose`, remembered for its owner, or for its repository alone; any other `https` link
-     * in the browser.
+     * Opens `text`: a pull request in a tab, at once, as the account Lo chooses, or the one of the
+     * row the reader `chose`, which is remembered for its owner, or for its repository alone, where
+     * the row was a choice between accounts; any other `https` link in the browser.
      */
     open: {
       input: z.strictObject({
         text: linkText,
-        chose: z.strictObject({ login, remember: z.enum(['owner', 'repo']) }).optional(),
+        chose: z.strictObject({ login, remember: z.enum(['owner', 'repo']).optional() }).optional(),
       }),
       reply: reply<Opened>(),
     },
@@ -239,10 +242,12 @@ export const contract = defineContract('open', {
      */
     clipboard: { input: z.undefined(), reply: reply<string | null>() },
     /**
-     * The pull requests opened lately, newest first, as Lo last knew them. Asked for them, main reads
-     * how they stand now, and sends them again on `recents` where that's changed.
+     * The pull requests opened lately, newest first, as Lo last knew them: `recents` has them from
+     * then on, each time they change.
      */
     recent: { input: z.undefined(), reply: reply<RecentPull[]>() },
+    /** Reads from GitHub how the pull requests opened lately stand now, which `recents` then says. */
+    refreshRecent: { input: z.undefined(), reply: reply<void>() },
     /**
      * The pull requests whose titles have every word of `text`, as GitHub's search finds them among
      * the repositories opened lately and those each account has a part in.
@@ -260,7 +265,7 @@ export const contract = defineContract('open', {
   topics: {
     /** A link from another app that Lo couldn't open, and why, for a notice. */
     refused: z.strictObject({ why: refusal }),
-    /** The pull requests opened lately, newest first, once GitHub said one stands otherwise. */
+    /** The pull requests opened lately, newest first, each time they change. */
     recents: z.array(recentPull),
   },
 });

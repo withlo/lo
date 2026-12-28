@@ -421,7 +421,7 @@ export {
   type ReferencesHeadProps,
   type ReferencesListProps,
 } from './References.tsx';
-export { showFormat, showProse } from './controls.ts';
+export { showFormat, showProse, withoutBidi } from './controls.ts';
 export { hoverLinks, type HoverLink } from './hoverDocs.ts';
 export { ShownText } from './ShownText.tsx';
 export { Ticks } from './Ticks.tsx';

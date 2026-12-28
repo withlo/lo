@@ -134,11 +134,16 @@ export interface GithubAccess {
   /** The pull requests opened most recently, newest first, `limit` at most. */
   recent(limit?: number): OpenedPull[];
   /**
-   * Reads from GitHub how the recent pull requests stand now, but those read moments ago, and
-   * resolves with whether any stands otherwise than was known. An account whose read fails, or that
+   * Reads from GitHub how the recent pull requests stand now, but those read moments ago, each
+   * account's in its poller's queue, after what anyone waits on. An account whose read fails, or that
    * GitHub's rate limit still holds, keeps what it had.
    */
-  refreshRecent(): Promise<boolean>;
+  refreshRecent(): Promise<void>;
+  /**
+   * Calls `listener` when the recent pull requests change: one opened, or how one stands. Until the
+   * returned function is called.
+   */
+  onRecent(listener: () => void): () => void;
   /** Forgets a pull request opened under a name its repository no longer has. */
   forgetRecent(pull: PullRef): void;
   /** Forgets every answer the pollers kept, never the accounts or the recent pull requests. */

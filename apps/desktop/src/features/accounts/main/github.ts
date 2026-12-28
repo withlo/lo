@@ -103,6 +103,10 @@ export class Github implements GithubAccess {
   readonly #needsKeyring = new Set<string>();
   readonly #listeners = new Set<(event: GithubEvent) => void>();
   readonly #observers = new Set<() => void>();
+  /** Who hears of the recent pull requests changing. */
+  readonly #recentObservers = new Set<() => void>();
+  /** The read under way of how the recent pull requests stand, while one is. */
+  #refreshing: Promise<void> | undefined;
   readonly #unsubscribe: (() => void)[] = [];
   #presence: Presence = 'front';
   #stopped = false;
@@ -111,7 +115,9 @@ export class Github implements GithubAccess {
     const { database, fetch, log } = options;
     this.urls = options.urls ?? GITHUB_URLS;
     // What a poller read is GitHub's at this address, and only this build reads it back.
-    this.#cache = new AnswerCache(database, stampOf(options.build, this.urls.api));
+    this.#cache = new AnswerCache(database, stampOf(options.build, this.urls.api), () => {
+      for (const listener of this.#recentObservers) listener();
+    });
     this.#fetch = fetch;
     this.#log = log;
     this.#poll = options.poll;
@@ -207,22 +213,38 @@ export class Github implements GithubAccess {
     return this.#cache.recent(limit);
   }
 
-  async refreshRecent(): Promise<boolean> {
+  refreshRecent(): Promise<void> {
+    // One asked for while another is still out is that one.
+    this.#refreshing ??= this.#readStands().finally(() => {
+      this.#refreshing = undefined;
+    });
+    return this.#refreshing;
+  }
+
+  /** Reads how the recent pull requests stand now, each account's in its poller's queue. */
+  async #readStands(): Promise<void> {
     const at = Date.now();
-    const changed = await Promise.all(
+    await Promise.all(
       [...this.#cache.unsureRecent(at - STANDS_FOR)].map(async ([login, ids]) => {
         try {
-          const client = await this.client(login);
-          if (limitHolding(client)) return false;
-          const standings = await readPullRequestStates(client, ids);
-          return this.#cache.restateRecent(ids, standings, at);
+          const poller = await this.poller(login);
+          const standings = await poller.readOnce(
+            async (client) =>
+              limitHolding(client) ? undefined : readPullRequestStates(client, ids),
+            undefined,
+            'background',
+          );
+          if (standings) this.#cache.restateRecent(ids, standings, at);
         } catch (error) {
           this.#log(`reading how ${login}’s recent pull requests stand: ${String(error)}`);
-          return false;
         }
       }),
     );
-    return changed.includes(true);
+  }
+
+  onRecent(listener: () => void): () => void {
+    this.#recentObservers.add(listener);
+    return () => this.#recentObservers.delete(listener);
   }
 
   forgetRecent(pull: PullRef): void {

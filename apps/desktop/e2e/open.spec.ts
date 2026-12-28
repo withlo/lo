@@ -115,6 +115,8 @@ test('says what a link it doesn’t open is, and sends a web link to the browser
     await expect.poll(() => box(page).evaluate((element) => element.clientHeight)).toBe(field);
 
     await input(page).fill('https://github.com/rozed-dev/gone/pull/1');
+    // Its row stays, with why it can't be opened under it.
+    await expect(box(page).getByRole('option')).toContainText('gone #1');
     await expect(box(page)).toContainText('Can’t open rozed-dev/gone#1');
     await expect(box(page)).toContainText('It doesn’t exist, or none of your accounts can see it.');
     await expect(box(page).getByRole('button', { name: 'Add account…' })).toBeVisible();
@@ -316,12 +318,15 @@ test('lists the pull requests opened lately, filters them and opens one by its k
   await page.keyboard.press(cmd('Shift+T'));
   await expect(heading(page)).toHaveText(TITLE);
 
-  // The open box finds it by the words of its title, though GitHub can't be asked for others.
+  // The open box finds it by the words of its title, though GitHub can't be asked for others, which
+  // the box says under it.
   await page.keyboard.press(cmd('W'));
   await expect(list).toBeVisible();
   await type(page, 'tests END-to-end');
-  await expect(box(page).getByRole('option')).toContainText('e2e #80');
   await expect(box(page)).toContainText('Couldn’t search GitHub');
+  const found = box(page).getByRole('option');
+  await expect(found.first()).toContainText('e2e #80');
+  await expect(found.last()).toHaveText('Search GitHub for “tests END-to-end”');
   await page.keyboard.press('Enter');
   await expect(heading(page)).toHaveText(TITLE);
 });

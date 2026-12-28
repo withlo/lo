@@ -1,7 +1,7 @@
 // Recent pull requests, the tab that stands in for an empty strip: the pull requests opened lately,
 // across every account, newest first, with a filter; or, before any, how to open one.
 
-import { Button, EmptyState, Input, Key, Swap } from '@lo/ui';
+import { Button, EmptyState, Input, Key, Swap, withoutBidi } from '@lo/ui';
 import { keyLabels, NO_TARGET } from '@lo/ui/commands';
 import { useEffect, useRef } from 'react';
 import { useStore } from 'zustand';
@@ -9,7 +9,7 @@ import { useStore } from 'zustand';
 import { registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
 import type { RecentPull } from '../contract.ts';
-import { loadRecent, openRow, setFilterField } from './actions.ts';
+import { openRow, refreshRecent, setFilterField } from './actions.ts';
 import { StateIcon, Viewed } from './PullParts.tsx';
 import { rowKey } from './pulls.ts';
 import {
@@ -38,7 +38,7 @@ function rowId(row: RecentPull): string {
   return `recent-${rowKey(row).replace(/[^a-z0-9-]/g, '-')}`;
 }
 
-/** One pull request opened lately, with the account it opens with where there's more than one. */
+/** One pull request opened lately, with the account it opens as where there's more than one. */
 function Row({
   row,
   chosen,
@@ -64,8 +64,8 @@ function Row({
         {row.owner}/<span className="text-fg">{row.repo}</span>{' '}
         <span className="tabular-nums">#{row.number}</span>
       </span>
-      <span className="truncate">{row.title}</span>
-      <span className="truncate text-fg-muted text-small">{row.author ?? ''}</span>
+      <span className="truncate">{withoutBidi(row.title)}</span>
+      <span className="truncate text-fg-muted text-small">{withoutBidi(row.author ?? '')}</span>
       {several && <span className="truncate text-fg-muted text-small">{row.login}</span>}
       <span className="text-right text-fg-muted text-small">
         <Viewed pull={row} />
@@ -101,9 +101,8 @@ export function RecentTab() {
   const filter = useRef<HTMLInputElement>(null);
   const now = Date.now();
 
-  // Asked afresh each time it's shown, since other tabs opened pull requests meanwhile.
   useEffect(() => {
-    void loadRecent();
+    void refreshRecent();
   }, []);
 
   // The list is the middle of the window, so `Esc` brings focus here, as does showing it when

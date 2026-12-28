@@ -38,18 +38,30 @@ const MAX_REPOS = 20;
 /** The most pull requests one request asks the state of: GitHub's limit on `nodes(ids:)`. */
 const STATES_A_REQUEST = 100;
 
-/** What a link has after its scheme. */
-const LINKED = '://';
+/**
+ * An address without its scheme, at the start of a word: a host with a path after it, as in
+ * `docs.example.com/plan`, one that's a number or this computer too; or someone at a host, as Git
+ * writes one, `git@github.com:acme/app.git`.
+ */
+const ADDRESS =
+  /(?:^|[^\w./@-])(?:[^\s@/]+@[^\s@/:]+[:/]\S|(?:(?:[a-z\d-]+\.)+[a-z]{2,}|\d+(?:\.\d+){3}|localhost)(?::\d+)?\/|www\.)/i;
 
 /** A word that names a repository, `owner/repo`, by the names GitHub allows. */
 const REPO = /^(?!-)[a-z\d-]{1,39}\/[\w.-]{1,100}$/i;
 
 /**
+ * Whether there's a link in `text`, or an address without its scheme, which may be to anywhere and
+ * isn't GitHub's to hear of.
+ */
+export function hasAddress(text: string): boolean {
+  return text.includes('://') || ADDRESS.test(text);
+}
+
+/**
  * The search for pull requests whose titles have every word of `text`, the most recently updated
- * first, or nothing for a text with no word in it, or with a link in it, which may be to anywhere and
- * isn't GitHub's to hear of. It looks in `repos`, and wherever the account opened a pull request, was
- * asked to review one or took part in one; a word that names a repository is one in a title, or has
- * it look there too.
+ * first, or nothing for a text with no word in it, or with an address in it ({@link hasAddress}). It
+ * looks in `repos`, and wherever the account opened a pull request, was asked to review one or took
+ * part in one; a word that names a repository is one in a title, or has it look there too.
  *
  * Each word is quoted, so GitHub reads none of what was typed as its own syntax, such as an `OR`
  * that would have it look through all of GitHub.
@@ -59,7 +71,7 @@ export function pullRequestSearch(text: string, repos: readonly RepoRef[]): stri
     .split(/[\s"\\]+/)
     .filter((word) => /[\p{L}\p{N}]/u.test(word))
     .slice(0, MAX_WORDS);
-  if (words.length === 0 || text.includes(LINKED)) return undefined;
+  if (words.length === 0 || hasAddress(text)) return undefined;
   const named = words.filter((word) => REPO.test(word));
   const among = [...named, ...repos.slice(0, MAX_REPOS).map((repo) => repo.toString())];
   return [

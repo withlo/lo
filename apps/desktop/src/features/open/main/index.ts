@@ -13,15 +13,7 @@ import { defineFeature, type FeatureContext } from '../../../main/features.ts';
 import { incomingLinks } from '../../../main/links.ts';
 import { github } from '../../accounts/service.ts';
 import { tabs } from '../../tab/service.ts';
-import {
-  commandState,
-  contract,
-  found,
-  installed,
-  opened,
-  preview,
-  recentPull,
-} from '../contract.ts';
+import { commandState, contract, found, installed, opened, preview } from '../contract.ts';
 import {
   BUNDLE_ID,
   commandScript,
@@ -33,12 +25,9 @@ import {
   type Launch,
 } from './command.ts';
 import { Browser, link, look, pullLinkIn, type LinkOptions } from './link.ts';
-import { recentPulls, search } from './pulls.ts';
+import { followRecent, recentPulls, search } from './pulls.ts';
 
 const log = (line: string) => console.error(`open: ${line}`);
-
-/** How many of the pull requests opened lately the Recent list shows: all Lo keeps. */
-const RECENT = 100;
 
 /**
  * Web links go to the system's browser, unless Lo is that browser, which would hand them straight
@@ -94,7 +83,7 @@ function launch(): Launch {
   };
 }
 
-let stopTaking: (() => void) | undefined;
+let stops: (() => void)[] = [];
 
 export default defineFeature(contract, {
   uses: [github, tabs],
@@ -109,18 +98,8 @@ export default defineFeature(contract, {
     async clipboard() {
       return pullLinkIn(await clipboard.readText());
     },
-    recent(_input, { use, publish }) {
-      const accounts = use(github);
-      const recent = () =>
-        recentPulls(accounts.recent(RECENT)).filter((row) => recentPull.safeParse(row).success);
-      accounts
-        .refreshRecent()
-        .then((changed) => {
-          if (changed) publish('recents', recent());
-        })
-        .catch((error: unknown) => log(`reading how the recent ones stand: ${String(error)}`));
-      return recent();
-    },
+    recent: (_input, { use }) => recentPulls({ github: use(github), tabs: use(tabs) }),
+    refreshRecent: (_input, { use }) => use(github).refreshRecent(),
     async search({ text }, { use }) {
       return found.parse(await search(text, use(github), log));
     },
@@ -147,15 +126,22 @@ export default defineFeature(contract, {
     // Links other apps hand Lo, those from before it started included, open as a typed one does.
     // One Lo can't open says why in the window.
     const outside = linkOptions(context, true);
-    stopTaking = incomingLinks.take((text) => {
+    const stopTaking = incomingLinks.take((text) => {
       link(text, outside)
         .then((done) => {
           if (done.kind === 'refused') context.publish('refused', { why: done.why });
         })
         .catch((error: unknown) => log(`opening a link from another app: ${String(error)}`));
     });
+    const stopRecent = followRecent({
+      github: context.use(github),
+      tabs: context.use(tabs),
+      send: (pulls) => context.publish('recents', pulls),
+      log,
+    });
+    stops = [stopTaking, stopRecent];
   },
   stop() {
-    stopTaking?.();
+    for (const stop of stops.splice(0)) stop();
   },
 });

@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { GithubClient, type HeardLimit, type RateLimited } from './client.ts';
 import { PullRef, RepoRef } from './refs.ts';
 import {
+  hasAddress,
   limitHolding,
   pullRequestSearch,
   readPullRequestStates,
@@ -48,10 +49,34 @@ test('a text of GitHub’s own search syntax is looked for as it’s written', (
   for (const none of ['', '  ', '"', '() -']) expect(pullRequestSearch(none, [FD])).toBeUndefined();
 });
 
-test('a text with a link in it is never looked for', () => {
-  const linked = 'https://jira.example.com/browse/SEC-1';
-  for (const text of [linked, `fix ${linked}`, `"${linked}"`]) {
-    expect(pullRequestSearch(text, [FD])).toBeUndefined();
+test('a text with a link in it, or an address without its scheme, is never looked for', () => {
+  for (const address of [
+    'https://jira.example.com/browse/SEC-1',
+    'git@github.com:acme/app.git',
+    'ada@files.example.com/plan',
+    'docs.example.com/document/d/1',
+    'jira.example.com:8443/browse/SEC-1',
+    '10.0.0.5/admin',
+    'localhost:3000/plan',
+    'www.example.com',
+  ]) {
+    for (const text of [address, `fix ${address}`, `url:${address}`, `see (${address})`]) {
+      expect(hasAddress(text)).toBe(true);
+      expect(pullRequestSearch(text, [FD])).toBeUndefined();
+    }
+  }
+  // What titles and names have in them, and no address does.
+  for (const text of [
+    'sharkdp/fd',
+    'vercel/next.js/pull/1',
+    'src/walk.rs',
+    'retry.ts:41',
+    'bump fd@10.2: a fix',
+    'ada@example.com',
+    'node 18.2/20',
+    'e.g. this/that',
+  ]) {
+    expect(hasAddress(text)).toBe(false);
   }
 });
 

@@ -11,13 +11,32 @@ import { isNotPull, notPullLine, refusalReason } from './words.ts';
 /** The links opened from the open box, and from the clipboard, since the window opened. */
 export const openedLinks = new Set<string>();
 
-/** Asks main for the pull requests opened lately, for the lists of them. */
-export async function loadRecent(): Promise<void> {
+/**
+ * Keeps the pull requests opened lately, for the lists of them, which draw them at once: as main has
+ * them now, and each time they change.
+ */
+export async function followRecent(): Promise<void> {
+  let changed = false;
+  main().subscribe('recents', (rows) => {
+    changed = true;
+    recentStore.setState({ rows });
+  });
+  let rows: RecentPull[] = [];
   try {
-    recentStore.setState({ rows: await main().recent() });
+    rows = await main().recent();
   } catch (error) {
     console.error("Lo couldn't list the pull requests opened lately:", error);
-    recentStore.setState({ rows: [] });
+  }
+  // Those that came meanwhile are newer.
+  if (!changed) recentStore.setState({ rows });
+}
+
+/** Has main read how the pull requests opened lately stand now, as a list of them shows. */
+export async function refreshRecent(): Promise<void> {
+  try {
+    await main().refreshRecent();
+  } catch (error) {
+    console.error("Lo couldn't ask how the pull requests opened lately stand:", error);
   }
 }
 
@@ -70,7 +89,8 @@ export async function openRow(row?: RecentPull): Promise<void> {
   recentStore.setState({ chosen: rowKey(opening) });
   const title = `Couldn’t open #${opening.number}`;
   try {
-    said(title, await main().open({ text: rowLink(opening) }));
+    const chose = opening.login === null ? {} : { chose: { login: opening.login } };
+    said(title, await main().open({ text: rowLink(opening), ...chose }));
   } catch (error) {
     console.error("Lo couldn't open the pull request:", error);
     notify(title, '', { details: details(error), tone: 'danger' });

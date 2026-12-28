@@ -22,8 +22,12 @@ export interface PaletteProps<T> {
   label: string;
   placeholder: string;
   query: string;
-  onQueryChange: (query: string) => void;
-  /** The items that match the query, in the order to show them. */
+  /** The query changed, by the input's own `event`: a key, a paste, an undo. */
+  onQueryChange: (query: string, event: Event) => void;
+  /**
+   * The items that match the query, in the order to show them. The highlight keeps its place among
+   * them while the query stays, so items that come later go after those there.
+   */
   groups: readonly PaletteGroup<T>[];
   itemId: (item: T) => string;
   /** An item's row: its label, a detail, and its marks or keys at the end. */
@@ -47,9 +51,9 @@ export interface PaletteProps<T> {
   /** The icon before the input, in place of the prompt's (`terminal`). */
   icon?: IconName | undefined;
   /**
-   * A message under the input, above the list: what's typed can't be used, and why. It's no live
-   * region of its own: the line in it that a screen reader should hear says so itself, as a
-   * `Problem` does, so no region holds another.
+   * A message under the list, or under the input with none, so that it moves no item as it comes:
+   * what's typed can't be used, and why. It's no live region of its own: the line in it that a
+   * screen reader should hear says so itself, as a `Problem` does, so no region holds another.
    */
   message?: ReactNode;
   /** `⏎` with no row to act on, such as under a message: what the foot says `⏎` does. */
@@ -124,7 +128,7 @@ export function Palette<T>(props: PaletteProps<T>) {
               autoHighlight="always"
               items={groups}
               value={query}
-              onValueChange={(value) => onQueryChange(value)}
+              onValueChange={(value, { event }) => onQueryChange(value, event)}
               onItemHighlighted={(item: T | undefined) => onHighlight?.(item)}
             >
               <div
@@ -146,9 +150,6 @@ export function Palette<T>(props: PaletteProps<T>) {
                   className="h-full min-w-0 flex-1 border-0 bg-transparent text-fg outline-none read-body placeholder:text-fg-subtle focus-visible:shadow-none"
                 />
               </div>
-              {message !== undefined && (
-                <div className="flex gap-12 px-16 py-12 text-ui">{message}</div>
-              )}
               <Autocomplete.List
                 aria-label={`${label} results`}
                 // With no rows it takes no room, so what's above it is the last thing in the box.
@@ -156,7 +157,7 @@ export function Palette<T>(props: PaletteProps<T>) {
               >
                 {(group: PaletteGroup<T>) => (
                   <Autocomplete.Group
-                    key={group.label ?? ''}
+                    key={groupKey(groups, group)}
                     items={group.items}
                     className="flex flex-col"
                   >
@@ -191,6 +192,13 @@ export function Palette<T>(props: PaletteProps<T>) {
                 )}
               </Autocomplete.Empty>
             </Autocomplete.Root>
+            {message !== undefined && (
+              <div
+                className={`flex flex-none gap-12 px-16 py-12 text-ui ${rows ? 'border-t border-border-subtle' : ''}`}
+              >
+                {message}
+              </div>
+            )}
             {foot !== undefined && (
               <div className="flex flex-none flex-wrap items-center gap-16 border-t border-border-subtle bg-bg-chrome px-16 py-8 text-fg-muted text-small">
                 {foot}
@@ -201,6 +209,12 @@ export function Palette<T>(props: PaletteProps<T>) {
       </Dialog.Portal>
     </Dialog.Root>
   );
+}
+
+/** What tells `group` from the others: its label, and how many before it have the same. */
+function groupKey<T>(groups: readonly PaletteGroup<T>[], group: PaletteGroup<T>): string {
+  const same = groups.filter(({ label }) => label === group.label);
+  return `${same.indexOf(group)} ${group.label ?? ''}`;
 }
 
 /**

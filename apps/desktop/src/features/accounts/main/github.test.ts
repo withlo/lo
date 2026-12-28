@@ -169,6 +169,37 @@ function rows(database: Database, sql: string): unknown[] {
   return database.prepare(sql).all();
 }
 
+/** Lo's database, with rozed-bot's playground#1 opened lately, how it stood read an hour ago. */
+async function openedLately(): Promise<Pick<Started, 'database' | 'storage'>> {
+  const { github, database, storage } = start();
+  await github.add(user(), { token: new Token(TOKEN) }, 'deviceFlow');
+  await github.stop(0);
+  database.exec(`
+    INSERT INTO accounts_recent
+      (owner, repo, number, title, login, opened_at, node_id, state, is_draft, author, viewed,
+       files, read_at)
+    VALUES ('rozed-dev', 'playground', 1, 'One', '${LOGIN}', 1, 'PR_1', 'OPEN', 0, 'octocat', 0, 2,
+       ${(START - 3600) * 1000})
+  `);
+  return { database, storage };
+}
+
+/** A GitHub that says every pull request asked about by its node ID stands as `state`. */
+function standing(state: string): typeof globalThis.fetch {
+  return async (input, init) => {
+    const body: unknown = await new Request(input, init).json();
+    const ids: unknown = Reflect.get(Object(Reflect.get(Object(body), 'variables')), 'ids');
+    const nodes = (Array.isArray(ids) ? ids : []).map((id: unknown) => ({
+      __typename: 'PullRequest',
+      id,
+      title: 'Merged since',
+      state,
+      isDraft: false,
+    }));
+    return Response.json({ data: { rateLimit: null, nodes } });
+  };
+}
+
 /** Runs what's ready now on the fake clock. */
 const run = () => vi.advanceTimersByTimeAsync(0);
 
@@ -359,8 +390,46 @@ describe('polling', () => {
       },
     ]);
     // Read as it was opened, it isn't asked about again moments later.
-    expect(await github.refreshRecent()).toBe(false);
+    const asked = fetch.seen.length;
+    await github.refreshRecent();
+    expect(fetch.seen).toHaveLength(asked);
     expect(logged).toEqual([]);
+  });
+
+  it('reads how the pull requests opened lately stand as each account, in its poller’s queue', async () => {
+    const { github, logged } = start({ ...(await openedLately()), fetch: standing('MERGED') });
+    const poller = await github.poller(LOGIN);
+    const read = vi.spyOn(poller, 'readOnce');
+    const heard = vi.fn<() => void>();
+    onTestFinished(github.onRecent(heard));
+    // Asked for again while it's out, it's the same read.
+    await Promise.all([github.refreshRecent(), github.refreshRecent()]);
+    expect(read.mock.calls.map(([, , priority]) => priority)).toEqual(['background']);
+    expect(github.recent()).toMatchObject([
+      { title: 'Merged since', stands: { state: 'MERGED', author: 'octocat' } },
+    ]);
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(logged).toEqual([]);
+  });
+
+  it('asks nothing of them as an account GitHub’s rate limit holds, which keeps what it had', async () => {
+    let asked = 0;
+    const fetch: typeof globalThis.fetch = () => {
+      asked += 1;
+      return Promise.resolve(
+        Response.json(
+          { message: 'You have exceeded a secondary rate limit.' },
+          { status: 403, headers: { 'retry-after': '60' } },
+        ),
+      );
+    };
+    const { github, logged } = start({ ...(await openedLately()), fetch });
+    await github.refreshRecent();
+    expect(asked).toBe(1);
+    expect(logged.join('\n')).toContain('recent pull requests stand');
+    await github.refreshRecent();
+    expect(asked).toBe(1);
+    expect(github.recent()).toMatchObject([{ title: 'One', stands: { state: 'OPEN' } }]);
   });
 
   it('shows a pull request opened again at once after a restart, from the database', async () => {

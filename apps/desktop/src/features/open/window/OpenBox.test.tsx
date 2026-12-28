@@ -54,7 +54,8 @@ beforeEach(() => {
   frame = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(0);
   createRegistry(open.commands, 'mac');
   answers['open.clipboard'] = () => null;
-  answers['open.recent'] = () => [lately];
+  answers['open.refreshRecent'] = () => undefined;
+  recentStore.setState({ rows: [lately] });
 });
 
 afterEach(() => {
@@ -101,6 +102,14 @@ async function press(label: string): Promise<void> {
   await settle();
 }
 
+/** The one opened lately's row. */
+const LATELY = 'e2e #80Retry with backoffoctocat2 / 7';
+
+/** What failed, as the box says it. */
+function said(): string | null | undefined {
+  return document.querySelector('[role="alert"]')?.textContent;
+}
+
 /** What each row of the box says. */
 function rows(): (string | null)[] {
   return [...document.querySelectorAll('[role="option"]')].map((row) => row.textContent);
@@ -109,7 +118,7 @@ function rows(): (string | null)[] {
 describe('the open box’s rows', () => {
   it('are the pull requests Lo knows, and then those GitHub’s search finds for words', async () => {
     await render('');
-    expect(rows()).toEqual(['e2e #80Retry with backoffoctocat2 / 7']);
+    expect(rows()).toEqual([LATELY]);
     // Its icon says how it stands, and the foot what `⏎` does on it.
     expect(document.querySelector('[role="option"] [aria-label="Open"]')).not.toBeNull();
     expect(document.body.textContent).toContain('Open #80');
@@ -118,7 +127,7 @@ describe('the open box’s rows', () => {
     act(() => openBox('retry'));
     expect(document.body.textContent).toContain('Searching GitHub…');
     await settle();
-    expect(rows()).toEqual(['e2e #80Retry with backoffoctocat2 / 7', 'e2e #5Retry on 502octocat']);
+    expect(rows()).toEqual([LATELY, 'e2e #5Retry on 502octocat']);
     expect(document.body.textContent).toContain('On GitHub');
     expect(document.body.textContent).not.toContain('Searching GitHub…');
   });
@@ -132,10 +141,68 @@ describe('the open box’s rows', () => {
     answers['open.search'] = () => ({ pulls: [], failed: { cause: { kind: 'github' } } });
     act(() => openBox('lexer'));
     await settle();
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-      'Couldn’t search GitHub',
-    );
+    expect(said()).toContain('Couldn’t search GitHub');
     expect(document.body.textContent).not.toContain('No pull requests match');
+  });
+
+  it('stay as a search fails, which says why under them, with Try again', async () => {
+    const resets = new Date(2026, 10, 11, 12, 34).getTime();
+    let limited = true;
+    answers['open.search'] = () =>
+      limited
+        ? { pulls: [], failed: { cause: { kind: 'rateLimit', resets } } }
+        : { pulls: [found(5, 'Retry on 502')], failed: null };
+    await render('retry');
+    expect(rows()).toEqual([LATELY, 'Search GitHub for “retry”']);
+    expect(said()).toContain('Couldn’t search GitHub');
+    expect(said()).toMatch(/12:34/);
+    limited = false;
+    await press('Try again');
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(rows()).toEqual([LATELY, 'Search GitHub for “retry”', 'e2e #5Retry on 502octocat']);
+  });
+
+  it('say whose a repository is where another’s has its name', async () => {
+    answers['open.search'] = () => ({
+      pulls: [{ ...found(5, 'Retry on 502'), owner: 'octocat' }],
+      failed: null,
+    });
+    await render('retry');
+    expect(rows()).toEqual([
+      'rozed-dev/e2e #80Retry with backoffoctocat2 / 7',
+      'octocat/e2e #5Retry on 502octocat',
+    ]);
+  });
+
+  it('draw no direction control a title or a login has', async () => {
+    recentStore.setState({
+      rows: [{ ...lately, title: 'Retry \u202Eko\u202C', author: 'a\u2066b' }],
+    });
+    await render('');
+    expect(rows()).toEqual(['e2e #80Retry koab2 / 7']);
+  });
+
+  it('keep one for a number its repository lacks, which says so', async () => {
+    const lacks = { kind: 'blocked', owner: 'rozed-dev', repo: 'e2e', number: 8 } as const;
+    answers['open.look'] = (): Preview => ({ ...lacks, why: { kind: 'missing' } });
+    await render('e2e#8');
+    expect(rows()).toEqual(['e2e #8e2e has no #8']);
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('end with one that searches for what’s pasted, and say what that finds', async () => {
+    answers['open.search'] = () => ({ pulls: [], failed: null });
+    const field = await render('');
+    act(() => {
+      // As a paste has it: the input's own value first, and then its event, which says how.
+      Reflect.set(HTMLInputElement.prototype, 'value', 'parser', field);
+      field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste' }));
+    });
+    expect(rows()).toEqual(['Search GitHub for “parser”']);
+    act(() => document.querySelector<HTMLElement>('[role="option"]')?.click());
+    await settle();
+    expect(rows()).toEqual(['Search GitHub for “parser”']);
+    expect(document.body.textContent).toContain('Nothing found on GitHub');
   });
 });
 
@@ -158,9 +225,7 @@ describe('the open box’s buttons', () => {
       return issue;
     };
     const field = await render(ISSUE);
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
-      'Couldn’t check the link',
-    );
+    expect(said()).toContain('Couldn’t check the link');
     // The alert is a live region of its own, in none that says the box's lines.
     expect(document.querySelector('[role="status"] [role="alert"]')).toBeNull();
     fails = false;

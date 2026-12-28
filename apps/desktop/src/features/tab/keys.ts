@@ -1,9 +1,9 @@
 // The tab strip's keys: a tab by its place, the next and previous tab, moving one, the tabs that
-// don't fit, closing one and opening it again. They work wherever focus is, a text field included, but not under a
-// dialog or a palette, which hold the keys while they're open. And a pull request's tab's: its left
-// and right panels, the code beside a reading view, the width of what has focus and the window's
-// layout, its middle views and going from one to the other, its local copy's folder, and the
-// account to open it as. And reading the tab on screen from GitHub again.
+// don't fit, closing one and opening it again. They work wherever focus is, a text field included,
+// but not under a dialog or a palette, which hold the keys while they're open. And a pull request's
+// tab's: its left and right panels, the code beside a reading view, the width of what has focus and
+// the window's layout, its middle views and going from one to the other, its local copy's folder,
+// and the account to open it as. And reading the tab on screen from GitHub again.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 

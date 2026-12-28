@@ -10,14 +10,16 @@ import {
   boxStore,
   closeBox,
   currentPreview,
+  highlight,
   LOOK_AFTER,
+  namesShared,
   openBox,
   openListed,
   openText,
   rowAction,
   searching,
+  searchNow,
   submit,
-  typedNow,
   typeText,
 } from './box.ts';
 import type { Row } from './listing.ts';
@@ -71,8 +73,8 @@ function found(number: number, title = `Change ${number}`): FoundPull {
 }
 
 /** The same, opened lately. */
-function recent(number: number): RecentPull {
-  return { ...found(number), viewed: null, login: 'rozed-bot', openedAt: number };
+function recent(number: number, title?: string): RecentPull {
+  return { ...found(number, title), viewed: null, login: 'rozed-bot', openedAt: number };
 }
 
 /** What a search that found `pulls` replies. */
@@ -85,17 +87,20 @@ const answers: Record<string, (input: unknown) => unknown> = {};
 const bridge = installBridge(answers);
 
 /**
- * Answers with `given` from now on, and unless it says otherwise, with no link on the clipboard and
- * #80 opened lately; and forgets what was asked before.
+ * Answers with `given` from now on, and unless it says otherwise, with no link on the clipboard; and
+ * forgets what was asked before.
  */
 function answering(given: Record<string, (input: unknown) => unknown>) {
   for (const channel of Object.keys(answers)) Reflect.deleteProperty(answers, channel);
-  Object.assign(
-    answers,
-    { 'open.clipboard': () => null, 'open.recent': () => [recent(80)] },
-    given,
-  );
+  const unless = { 'open.clipboard': () => null, 'open.refreshRecent': () => undefined };
+  Object.assign(answers, unless, given);
   bridge.calls.length = 0;
+}
+
+/** A clipboard main answers for when the test has it: `comes` says the link on it. */
+function slowClipboard() {
+  const { promise, resolve } = Promise.withResolvers<string | null>();
+  return { read: () => promise, comes: resolve };
 }
 
 /** What `channel` was asked, in order. */
@@ -103,15 +108,38 @@ function asked(channel: string): unknown[] {
   return bridge.calls.filter(([each]) => each === channel).map(([, input]) => input);
 }
 
+/** What waits for the window's next frame, by its number. */
+const waiting = new Map<number, FrameRequestCallback>();
+let frames = 0;
+
+/** Draws the window's next frame. */
+function frame(): void {
+  const due = [...waiting.values()];
+  waiting.clear();
+  for (const each of due) each(0);
+}
+
+/** Has #80 opened lately, unless a test says others were. */
+function lately(...rows: RecentPull[]): void {
+  recentStore.setState({ rows, query: '', chosen: undefined });
+}
+
 beforeEach(() => {
   front.tab = undefined;
-  recentStore.setState({ rows: undefined, query: '', chosen: undefined });
+  lately(recent(80));
+  vi.stubGlobal('requestAnimationFrame', (each: FrameRequestCallback) => {
+    waiting.set(++frames, each);
+    return frames;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (each: number) => waiting.delete(each));
 });
 
 afterEach(() => {
   closeBox();
   boxClosed();
   openedLinks.clear();
+  waiting.clear();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -127,45 +155,137 @@ async function pauseAfter(text: string): Promise<void> {
   await settle();
 }
 
+/** Changes the text to `text` as an input's own event of `inputType` says it was. */
+function input(text: string, inputType: string, data: string | null = null): void {
+  typeText(text, new InputEvent('input', { inputType, data }));
+}
+
 /** The numbers of the pull requests GitHub's search has found. */
 function numbers(): number[] {
   return boxStore.getState().found.map(({ number }) => number);
 }
 
-describe('the open box', () => {
-  it('lists the clipboard’s pull request and those opened lately together, once both are read', async () => {
-    const copied = { comes: (_link: string): void => undefined };
-    answering({
-      'open.clipboard': () =>
-        new Promise<string>((resolve) => {
-          copied.comes = resolve;
-        }),
-      'open.look': () => pull,
-    });
+/** The rows listed. */
+function rows(): Row[] {
+  return boxStore.getState().groups.flatMap(({ items }) => items);
+}
+
+/** The rows' ids, without the repository they're all of. */
+function ids(): string[] {
+  return rows().map(({ id }) => id.replace('rozed-dev/e2e', ''));
+}
+
+/** Does what `⏎` does on the row `id`, or on the first. */
+function enter(id?: string): void {
+  const row = id === undefined ? rows()[0] : rows().find((each) => each.id.endsWith(id));
+  if (!row) throw new Error(`No row ${id ?? 'at all'}.`);
+  openListed(row);
+}
+
+describe('the open box as it opens', () => {
+  it('lists the pull requests opened lately in its first frame, and what’s typed among them', () => {
+    lately(recent(80), recent(3, 'Lexer'));
+    answering({ 'open.clipboard': slowClipboard().read });
     openBox();
-    await settle();
-    expect(boxStore.getState()).toMatchObject({ open: true, text: '', ready: false });
-    copied.comes(E2E);
-    await settle();
-    expect(boxStore.getState()).toMatchObject({ ready: true, clipboard: E2E });
-    expect(boxStore.getState().looked.get(E2E)).toEqual(pull);
+    expect(ids()).toEqual(['#80', '#3']);
+    typeText('lex');
+    expect(ids()).toEqual(['#3']);
   });
 
-  it('asks nothing of a pull request it knows, and offers none it opened already', async () => {
+  it('puts the clipboard’s first when main says it within a frame, and under the others later', async () => {
+    const copied = slowClipboard();
+    answering({ 'open.clipboard': copied.read, 'open.look': () => pull });
+    openBox();
+    frame();
+    copied.comes(E2E);
+    await settle();
+    expect(ids()).toEqual(['#78', '#80']);
+    expect(rows()[0]).toMatchObject({ note: 'clipboard', pull: { title: 'A title' } });
+
+    const late = slowClipboard();
+    answering({ 'open.clipboard': late.read, 'open.look': () => pull });
+    openBox();
+    frame();
+    frame();
+    late.comes(E2E);
+    await settle();
+    expect(ids()).toEqual(['#80', '#78']);
+  });
+
+  it('puts it under the others once the reader has moved to another row, or typed', async () => {
+    lately(recent(80), recent(3, 'Lexer'));
+    const moved = slowClipboard();
+    answering({ 'open.clipboard': moved.read, 'open.look': () => pull });
+    openBox();
+    highlight('rozed-dev/e2e#80');
+    highlight('rozed-dev/e2e#3');
+    moved.comes(E2E);
+    await settle();
+    expect(ids()).toEqual(['#80', '#3', '#78']);
+
+    const typed = slowClipboard();
+    answering({ 'open.clipboard': typed.read, 'open.look': () => pull });
+    openBox();
+    typeText('lex');
+    typed.comes(E2E);
+    await settle();
+    expect(ids()).toEqual(['#3']);
+  });
+
+  it('opens the clipboard’s on ⏎ pressed at once, waiting a frame for it and no longer', async () => {
+    const copied = slowClipboard();
+    const opens = { 'open.open': () => ({ kind: 'tab', id: 't1' }), 'open.look': () => pull };
+    answering({ ...opens, 'open.clipboard': copied.read });
+    openBox();
+    enter();
+    expect(asked('open.open')).toEqual([]);
+    copied.comes(E2E);
+    await settle();
+    expect(asked('open.open')).toEqual([{ text: E2E }]);
+
+    const late = slowClipboard();
+    answering({ ...opens, 'open.clipboard': late.read });
+    openBox();
+    enter();
+    frame();
+    frame();
+    await settle();
+    const e80 = 'https://github.com/rozed-dev/e2e/pull/80';
+    expect(asked('open.open')).toEqual([{ text: e80, chose: { login: 'rozed-bot' } }]);
+  });
+
+  it('waits for the clipboard’s with no row to open, too', async () => {
+    lately();
+    const copied = slowClipboard();
     answering({
-      'open.clipboard': () => E2E,
-      'open.recent': () => [recent(78)],
+      'open.clipboard': copied.read,
+      'open.look': () => pull,
       'open.open': () => ({ kind: 'tab', id: 't1' }),
     });
     openBox();
+    submit();
+    copied.comes(E2E);
     await settle();
-    expect(boxStore.getState().clipboard).toBe(E2E);
+    expect(asked('open.open')).toEqual([{ text: E2E }]);
+  });
+});
+
+describe('the open box', () => {
+  it('asks nothing of a pull request it knows, and offers none it opened already', async () => {
+    answering({
+      'open.clipboard': () => E2E,
+      'open.open': () => ({ kind: 'tab', id: 't1' }),
+    });
+    lately(recent(78));
+    openBox();
+    await settle();
+    expect(rows()).toMatchObject([{ id: 'rozed-dev/e2e#78', note: 'clipboard' }]);
     expect(asked('open.look')).toEqual([]);
     await openText(E2E);
     boxClosed();
     openBox();
     await settle();
-    expect(boxStore.getState()).toMatchObject({ ready: true, clipboard: undefined });
+    expect(boxStore.getState().clipboard).toBeUndefined();
   });
 
   it('looks up a link, or a pull request of the repository on screen, once typing pauses', async () => {
@@ -211,41 +331,86 @@ describe('the open box', () => {
     await pauseAfter('retry');
     expect(numbers()).toEqual([5, 6]);
     await pauseAfter('retry b');
-    expect(searching(typedNow(), boxStore.getState())).toBe(true);
+    expect(searching(boxStore.getState())).toBe(true);
     await pauseAfter('retry back');
     expect(numbers()).toEqual([5, 6, 7]);
-    expect(boxStore.getState().searched).toMatchObject({
-      words: 'retry back',
-      keys: new Set(['rozed-dev/e2e#7', 'rozed-dev/e2e#6']),
-    });
+    expect(ids()).toEqual(['#6', '#7']);
     // The answer to what's no longer typed is kept, and says nothing of what is.
     late.comes(answer(found(8)));
     await settle();
     expect(numbers()).toEqual([5, 6, 7, 8]);
-    expect(boxStore.getState().searched?.words).toBe('retry back');
-    expect(searching(typedNow(), boxStore.getState())).toBe(false);
+    expect(ids()).toEqual(['#6', '#7']);
+    expect(searching(boxStore.getState())).toBe(false);
+    // Words it has answered for aren't asked for again.
+    await pauseAfter('retry');
+    expect(ids()).toEqual(['#5', '#6']);
+    expect(asked('open.search')).toHaveLength(3);
+  });
+
+  it('asks nothing once it’s closed, as for words typed just before', async () => {
+    vi.useFakeTimers();
+    answering({ 'open.search': () => answer(found(5)) });
+    openBox();
+    await settle();
+    typeText('retry');
+    closeBox();
+    vi.advanceTimersByTime(LOOK_AFTER * 2);
+    await settle();
+    expect(asked('open.search')).toEqual([]);
   });
 
   it('keeps why GitHub’s search failed, and searches again on ⏎', async () => {
     const failed: Found = { pulls: [], failed: { cause: { kind: 'github' }, details: '502' } };
-    const replies = [failed, answer(found(5))];
+    const replies = [failed, failed, answer(found(5, 'Backoff'))];
     answering({ 'open.search': () => replies.shift() });
     openBox('backoff');
     await settle();
-    expect(boxStore.getState().searched).toMatchObject({ words: 'backoff', failed: failed.failed });
+    expect(searchNow(boxStore.getState())).toMatchObject({ failed: failed.failed });
     submit();
-    expect(searching(typedNow(), boxStore.getState())).toBe(true);
+    expect(searching(boxStore.getState())).toBe(true);
     await settle();
-    expect(asked('open.search')).toEqual([{ text: 'backoff' }, { text: 'backoff' }]);
-    expect(boxStore.getState().searched?.failed).toBeNull();
+    // With rows Lo knows, a last one searches again, and stays as what it finds comes under it.
+    lately(recent(80, 'Backoff'));
+    expect(ids()).toEqual(['#80', 'search']);
+    enter('search');
+    await settle();
+    expect(asked('open.search')).toHaveLength(3);
+    expect(searchNow(boxStore.getState())).toMatchObject({ failed: null });
+    expect(ids()).toEqual(['#80', 'search', '#5']);
   });
 
-  it('opens a row’s pull request, as the account it names, which main remembers', async () => {
+  it('keeps the row of a number whose repository lacks it, on which ⏎ opens nothing', async () => {
+    front.tab = { kind: 'pull', id: 't1', owner: 'rozed-dev', repo: 'e2e', number: 1 };
+    lately(recent(781));
+    const lacks: Preview = { ...restricted, repo: 'e2e', number: 78, why: { kind: 'missing' } };
+    answering({ 'open.look': () => lacks, 'open.open': () => ({ kind: 'tab', id: 't1' }) });
+    openBox('78');
+    expect(ids()).toEqual(['#78', '#781']);
+    await settle();
+    expect(ids()).toEqual(['#78', '#781']);
+    expect(rows().map(rowAction)).toEqual([undefined, 'Open #781']);
+    enter();
+    await settle();
+    expect(asked('open.open')).toEqual([]);
+    expect(boxStore.getState().open).toBe(true);
+  });
+
+  it('knows the names it has repositories of more than one owner by', () => {
+    answering({});
+    lately(recent(80), { ...recent(3), repo: 'fd' });
+    openBox();
+    expect([...namesShared(boxStore.getState())]).toEqual([]);
+    lately(recent(80), { ...recent(3), owner: 'octocat', repo: 'E2E' });
+    expect([...namesShared(boxStore.getState())]).toEqual(['e2e']);
+  });
+
+  it('opens a row’s pull request, as the account it names, and has main remember one chosen', async () => {
     answering({ 'open.open': () => ({ kind: 'tab', id: 't1' }) });
     const row: Row = { kind: 'pull', id: 'rozed-dev/e2e#78', pull: found(78), reading: false };
     const as: Row = { kind: 'as', id: 'as:b', pull: found(78), login: 'b', remember: 'repo' };
     expect([row, as].map(rowAction)).toEqual(['Open #78', 'Open as b']);
     openBox();
+    await settle();
     openListed(row);
     // A second press as it opens opens nothing more.
     openListed(as);
@@ -253,6 +418,12 @@ describe('the open box', () => {
     expect(asked('open.open')).toEqual([{ text: E2E }]);
     expect(boxStore.getState().open).toBe(false);
     openBox();
+    await settle();
+    openListed({ ...row, pull: { ...row.pull, login: 'a' } });
+    await settle();
+    expect(asked('open.open').at(-1)).toEqual({ text: E2E, chose: { login: 'a' } });
+    openBox();
+    await settle();
     openListed(as);
     await settle();
     expect(asked('open.open').at(-1)).toEqual({
@@ -265,7 +436,7 @@ describe('the open box', () => {
     answering({ 'open.look': () => restricted, 'tab.openExternal': () => undefined });
     openBox('https://github.com/rozed-dev/restricted/pull/3');
     await settle();
-    submit();
+    enter();
     await settle();
     expect(asked('tab.openExternal')).toEqual([
       { url: 'https://github.com/settings/connections/applications/x' },
@@ -285,7 +456,7 @@ describe('the open box', () => {
     openBox(E2E);
     await settle();
     expect(currentPreview()).toEqual(unreadable);
-    submit();
+    enter();
     await settle();
     expect(asked('open.look')).toEqual([{ text: E2E }, { text: E2E }]);
     expect(currentPreview()).toEqual(pull);
@@ -321,5 +492,73 @@ describe('the open box', () => {
       open: true,
       error: { title: 'Couldn’t open the link', reason: 'The browser sent it straight back.' },
     });
+  });
+});
+
+describe('text pasted in the open box', () => {
+  it('is searched for on GitHub only when the reader has it searched', async () => {
+    vi.useFakeTimers();
+    answering({ 'open.search': () => answer(found(5, 'Retry on 502')) });
+    lately(recent(80, 'Retry'));
+    openBox();
+    await settle();
+    input('retry', 'insertFromPaste');
+    vi.advanceTimersByTime(LOOK_AFTER);
+    await settle();
+    expect(asked('open.search')).toEqual([]);
+    expect(searching(boxStore.getState())).toBe(false);
+    // It filters what Lo knows, with a last row to have it searched.
+    expect(ids()).toEqual(['#80', 'search']);
+    expect(rows().map(rowAction)).toEqual(['Open #80', 'Search GitHub']);
+    enter('search');
+    await settle();
+    expect(asked('open.search')).toEqual([{ text: 'retry' }]);
+    expect(ids()).toEqual(['#80', 'search', '#5']);
+  });
+
+  it('counts as pasted while any of it is left, or could be back', async () => {
+    vi.useFakeTimers();
+    answering({ 'open.search': () => answer() });
+    openBox();
+    await settle();
+    const pause = async (): Promise<unknown[]> => {
+      vi.advanceTimersByTime(LOOK_AFTER);
+      await settle();
+      return asked('open.search');
+    };
+    input('hunter2', 'insertFromPaste');
+    input('hunter2 s', 'insertText', 's');
+    input('hunter2', 'deleteContentBackward');
+    expect(await pause()).toEqual([]);
+    input('hunter', 'historyUndo');
+    expect(await pause()).toEqual([]);
+    input('dropped words', 'insertFromDrop');
+    expect(await pause()).toEqual([]);
+    // Emptied, or typed over, there's nothing left of it.
+    input('', 'deleteContentBackward');
+    input('ret', 'insertText', 'ret');
+    expect(await pause()).toEqual([{ text: 'ret' }]);
+    input('hunter2', 'insertFromPaste');
+    input('r', 'insertText', 'r');
+    input('re', 'insertText', 'e');
+    expect(await pause()).toEqual([{ text: 'ret' }, { text: 're' }]);
+  });
+
+  it('never goes to GitHub’s search with an address in it, typed or pasted', async () => {
+    vi.useFakeTimers();
+    answering({
+      'open.search': () => answer(),
+      'open.look': () => ({ kind: 'invalid', why: 'link' }),
+    });
+    openBox();
+    await settle();
+    for (const text of ['see git@github.com:acme/x.git', 'docs.google.com/document/d/1x']) {
+      await pauseAfter(text);
+      input(text, 'insertFromPaste');
+      vi.advanceTimersByTime(LOOK_AFTER);
+      await settle();
+      expect(ids()).toEqual([]);
+    }
+    expect(asked('open.search')).toEqual([]);
   });
 });

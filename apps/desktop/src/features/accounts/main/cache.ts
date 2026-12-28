@@ -24,11 +24,16 @@ export const RECENT_PULLS = 100;
 export class AnswerCache implements PollCache {
   readonly #database: Database;
   readonly #build: string;
+  readonly #recentChanged: () => void;
 
-  /** The cache in `database`, reading and writing the rows of `build`, this build of Lo. */
-  constructor(database: Database, build: string) {
+  /**
+   * The cache in `database`, reading and writing the rows of `build`, this build of Lo. It says when
+   * the recent pull requests change, or how one stands, through `recentChanged`.
+   */
+  constructor(database: Database, build: string, recentChanged: () => void = () => {}) {
     this.#database = database;
     this.#build = build;
+    this.#recentChanged = recentChanged;
   }
 
   async get(login: string, target: string, name: string): Promise<CacheEntry | undefined> {
@@ -132,6 +137,7 @@ export class AnswerCache implements PollCache {
         )
         .run(RECENT_PULLS);
     });
+    this.#recentChanged();
   }
 
   /** The pull requests opened most recently, newest first: `limit` of them at most. */
@@ -178,6 +184,7 @@ export class AnswerCache implements PollCache {
         pull.number,
         login,
       );
+    this.#recentChanged();
   }
 
   /**
@@ -201,13 +208,13 @@ export class AnswerCache implements PollCache {
 
   /**
    * Notes how the recent pull requests asked about by their node IDs, `asked`, stood at `at`: one
-   * without a standing stays as it was. Returns whether any stands otherwise than was known.
+   * without a standing stays as it was.
    */
   restateRecent(
     asked: readonly string[],
     standings: ReadonlyMap<string, PullRequestStanding>,
     at: number,
-  ): boolean {
+  ): void {
     const read = this.#database.prepare('UPDATE accounts_recent SET read_at = ? WHERE node_id = ?');
     const restate = this.#database.prepare(
       `UPDATE accounts_recent SET title = ?, state = ?, is_draft = ?
@@ -223,7 +230,7 @@ export class AnswerCache implements PollCache {
         if (Number(restate.run(...now, id, ...now).changes) > 0) changed = true;
       }
     });
-    return changed;
+    if (changed) this.#recentChanged();
   }
 
   /**
@@ -234,6 +241,7 @@ export class AnswerCache implements PollCache {
     this.#database
       .prepare('DELETE FROM accounts_recent WHERE owner = ? AND repo = ? AND number = ?')
       .run(pull.repo.owner, pull.repo.name, pull.number);
+    this.#recentChanged();
   }
 
   /** Forgets everything the pollers read, for every account and build. */

@@ -1,8 +1,18 @@
 // The open box (`⌘L`): the pull requests Lo knows, the one named or linked to in the field, and
-// those GitHub's search finds for what's typed; or why one can't be opened, and what `⏎` does about
-// it.
+// those GitHub's search finds for what's typed; and under them, why one can't be opened, or the
+// search failed, and what to do about it.
 
-import { EmptyState, Icon, Palette, PaletteHint, Problem, Skeleton, Spinner, Ticks } from '@lo/ui';
+import {
+  EmptyState,
+  Icon,
+  Palette,
+  PaletteHint,
+  Problem,
+  Skeleton,
+  Spinner,
+  Ticks,
+  withoutBidi,
+} from '@lo/ui';
 import { keyLabels, parseKeys, systemStrokes } from '@lo/ui/commands';
 import type { ReactNode } from 'react';
 import { useStore } from 'zustand';
@@ -10,32 +20,34 @@ import { useStore } from 'zustand';
 import { registry, useKeys } from '../../../window/commands/registry.ts';
 import { explain } from '../../../window/explain.ts';
 import { useAccounts } from '../../accounts/window/shared.ts';
-import { useLayersIn } from '../../stacks/window/shared.ts';
-import { useActiveTab } from '../../tab/window/shared.ts';
-import type { Preview } from '../contract.ts';
 import {
   boxClosed,
   boxStore,
-  clipboardNow,
   closeBox,
   currentPreview,
   highlight,
+  namesShared,
   openListed,
   rowAction,
   searching,
+  searchNow,
   submit,
   takeWay,
-  typedNow,
+  tryAgain,
   typeText,
   type BoxState,
 } from './box.ts';
-import { groupsOf, type Row } from './listing.ts';
+import type { Row } from './listing.ts';
 import { LinkNote } from './Note.tsx';
 import { StateIcon, Viewed } from './PullParts.tsx';
-import { layerPulls, rowKey } from './pulls.ts';
-import { recentStore } from './rows.ts';
-import type { Typed } from './typed.ts';
-import { blockedWords, notPullLine, SEARCH_FAILED, wayLabel, webWords } from './words.ts';
+import {
+  blockedLine,
+  blockedWords,
+  notPullLine,
+  SEARCH_FAILED,
+  wayLabel,
+  webWords,
+} from './words.ts';
 
 /** A key written in Lo's notation, as this system shows it. */
 function labels(keys: string): string[] {
@@ -71,16 +83,13 @@ function fromField(action: () => void): () => void {
 }
 
 /**
- * What the box says under the input, for what's in it, if anything: with rows under it, only what
- * went wrong opening one.
+ * What the box says under its rows, or under the input with none, for what's in it, if anything:
+ * what went wrong, a wait that has no row, and what a link that isn't a pull request's is. `on` is
+ * the row the keys are on, which `⏎` acts on where there is one.
  */
-function messageFor(
-  state: BoxState,
-  typed: Typed,
-  preview: Preview | undefined,
-  listed: boolean,
-): ReactNode {
-  const { opening, error } = state;
+function messageFor(state: BoxState, on: Row | undefined): ReactNode {
+  const { typed, opening, error } = state;
+  const preview = currentPreview(state);
   // A pull request's tab is there at once; the browser may take a moment.
   if (opening && preview?.kind === 'web') return <Waiting>Opening link…</Waiting>;
   if (error !== undefined) {
@@ -89,21 +98,27 @@ function messageFor(
         title={error.title}
         reason={error.reason === undefined ? undefined : <Ticks text={error.reason} />}
         details={error.details}
-        again={error.retry === true}
+        again={error.retry === true ? { onEnter: on === undefined } : undefined}
       />
     );
   }
-  if (listed) return undefined;
   if (typed.kind === 'words') {
-    if (searching(typed, state)) return <Waiting>Searching GitHub…</Waiting>;
-    const failed = state.searched?.words === typed.words ? state.searched.failed : null;
-    if (failed === null) return undefined;
+    // With rows, the foot says it.
+    if (searching(state)) return on ? undefined : <Waiting>Searching GitHub…</Waiting>;
+    const search = searchNow(state);
+    if (search === undefined || search === 'asked' || search.failed === null) return undefined;
+    const { cause, details } = search.failed;
     return (
-      <Failed title={SEARCH_FAILED} reason={explain(failed.cause)} details={failed.details} again />
+      <Failed
+        title={SEARCH_FAILED}
+        reason={explain(cause)}
+        details={details}
+        again={{ onEnter: on === undefined || on.kind === 'search' }}
+      />
     );
   }
   if (!('link' in typed)) return undefined;
-  if (preview === undefined) return <Waiting>Checking link…</Waiting>;
+  if (preview === undefined) return on ? undefined : <Waiting>Checking link…</Waiting>;
   switch (preview.kind) {
     case 'empty':
     case 'pull':
@@ -121,7 +136,10 @@ function messageFor(
       );
     }
     case 'blocked': {
+      // Its row says all there is to say of one that doesn't exist.
+      if (preview.why.kind === 'missing') return undefined;
       const { title, reason, way } = blockedWords(preview.why, preview);
+      const onIt = on?.kind === 'pull' && on.blocked !== undefined;
       return (
         <div className="min-w-0 flex-1">
           <Problem
@@ -133,8 +151,8 @@ function messageFor(
                 ? undefined
                 : {
                     label: wayLabel(way),
-                    onClick: fromField(() => takeWay(way, typed.link)),
-                    keys: labels('enter'),
+                    onClick: fromField(() => takeWay(way)),
+                    keys: onIt ? labels('enter') : undefined,
                   }
             }
           />
@@ -147,7 +165,10 @@ function messageFor(
   }
 }
 
-/** Something that failed, under the input, with Try again where `⏎` tries it `again`. */
+/**
+ * Something that failed, under the rows, with Try again where it can be tried `again`, which `⏎` does
+ * too where it says so.
+ */
 function Failed({
   title,
   reason,
@@ -157,7 +178,7 @@ function Failed({
   title: string;
   reason: ReactNode;
   details: string | undefined;
-  again: boolean;
+  again: { readonly onEnter: boolean } | undefined;
 }) {
   return (
     <div className="min-w-0 flex-1">
@@ -166,9 +187,11 @@ function Failed({
         reason={reason}
         details={details}
         action={
-          again
-            ? { label: 'Try again', onClick: fromField(submit), keys: labels('enter') }
-            : undefined
+          again && {
+            label: 'Try again',
+            onClick: fromField(tryAgain),
+            keys: again.onEnter ? labels('enter') : undefined,
+          }
         }
       />
     </div>
@@ -185,12 +208,33 @@ function Account({ login }: { login: string }) {
   );
 }
 
-/** A row of the box, which names the account it opens with where there's more than one, `several`. */
-function RowView({ row, several }: { row: Row; several: boolean }) {
+/**
+ * A row of the box, which names the account it opens as where there's more than one, `several`, and
+ * the owner of its repository where another's has the same name, one of `shared`.
+ */
+function RowView({
+  row,
+  several,
+  shared,
+}: {
+  row: Row;
+  several: boolean;
+  shared: ReadonlySet<string>;
+}) {
+  if (row.kind === 'search') {
+    return (
+      <>
+        <Icon name="search" size={14} className="text-fg-muted" />
+        <span className="min-w-0 truncate">Search GitHub for “{row.words}”</span>
+      </>
+    );
+  }
   const { pull } = row;
+  const repo = shared.has(pull.repo.toLowerCase()) ? `${pull.owner}/${pull.repo}` : pull.repo;
+  const title = withoutBidi(pull.title ?? '');
   const name = (
     <span className="whitespace-nowrap">
-      {pull.repo} <span className="text-fg-muted tabular-nums">#{pull.number}</span>
+      {repo} <span className="text-fg-muted tabular-nums">#{pull.number}</span>
     </span>
   );
   if (row.kind === 'as') {
@@ -199,80 +243,67 @@ function RowView({ row, several }: { row: Row; several: boolean }) {
         {PERSON}
         <span className="whitespace-nowrap">Open as {row.login}</span>
         <span className="min-w-0 truncate text-fg-muted text-small">
-          {name} {pull.title ?? ''}
+          {name} {title}
         </span>
       </>
     );
   }
-  const { reading, note } = row;
+  const { reading, note, blocked } = row;
   return (
     <>
       <StateIcon state={pull.state} />
       {name}
-      {pull.title === null && reading ? (
+      {blocked ? (
+        <span className="min-w-0 truncate text-fg-muted">
+          {blockedLine(blocked.why, repo, pull.number)}
+        </span>
+      ) : pull.title === null && reading ? (
         <Skeleton className="w-tab-w" />
       ) : (
-        <span className="min-w-0 truncate">{pull.title ?? ''}</span>
+        <span className="min-w-0 truncate">{title}</span>
       )}
       <span className="ms-auto flex flex-none items-center gap-12 text-fg-muted text-small">
-        {pull.author !== null && <span>{pull.author}</span>}
+        {pull.author !== null && <span>{withoutBidi(pull.author)}</span>}
         <Viewed pull={pull} />
         {note === 'readOnly' && 'Read only'}
-        {several && pull.login !== undefined && <Account login={pull.login} />}
+        {several && pull.login && <Account login={pull.login} />}
         {note === 'clipboard' && 'From clipboard'}
       </span>
     </>
   );
 }
 
-/** What the foot says of the rows, when there's something to say: a wait, what failed, or a note. */
-function footNote(state: BoxState, typed: Typed, preview: Preview | undefined): ReactNode {
-  if (typed.kind === 'words') {
-    if (searching(typed, state)) return <Waiting>Searching GitHub…</Waiting>;
-    const failed = state.searched?.words === typed.words && state.searched.failed !== null;
-    return failed ? <span role="status">{SEARCH_FAILED}</span> : undefined;
+/**
+ * What the foot says of the rows, with the keys on `on`, when there's something to say: a wait, that
+ * a search the reader asked for found nothing, or how long the account chosen counts for.
+ */
+function footNote(state: BoxState, rows: readonly Row[], on: Row): ReactNode {
+  if (searching(state)) return <Waiting>Searching GitHub…</Waiting>;
+  const search = searchNow(state);
+  if (search !== undefined && search !== 'asked' && rows.some(({ kind }) => kind === 'search')) {
+    const none = search.failed === null && search.keys.size === 0;
+    return none ? <span role="status">Nothing found on GitHub</span> : undefined;
   }
-  // Over the pull requests a number matches otherwise.
-  if (preview?.kind === 'blocked') {
-    return <span role="status">{blockedWords(preview.why, preview).title}</span>;
-  }
-  if (preview?.kind !== 'pull' || preview.as.kind !== 'ask') return undefined;
-  return preview.as.remember === 'owner'
-    ? `Remembered for every ${preview.owner} repo`
-    : `Remembered for ${preview.owner}/${preview.repo}`;
+  if (on.kind !== 'as') return undefined;
+  const { owner, repo } = on.pull;
+  return on.remember === 'owner'
+    ? `Remembered for every ${owner} repo`
+    : `Remembered for ${owner}/${repo}`;
 }
 
 /** The open box, over the window while it's open. */
 export function OpenBox() {
   const state = useStore(boxStore);
-  const lately = useStore(recentStore, ({ rows }) => rows);
-  const tab = useActiveTab();
-  const layers = useLayersIn(tab?.id ?? '');
   const several = (useAccounts()?.length ?? 0) > 1;
   useKeys();
-  const typed = typedNow(state);
-  const preview = currentPreview(state);
-  const copied = clipboardNow(state);
-  const listed = groupsOf({
-    typed,
-    preview,
-    clipboard: copied && {
-      typed: copied,
-      preview: 'link' in copied ? state.looked.get(copied.link) : undefined,
-    },
-    lately: state.ready ? lately : undefined,
-    layers: layerPulls(tab, layers),
-    found: state.found,
-    searched: state.searched,
-    onScreen: tab?.kind === 'pull' ? rowKey(tab) : undefined,
-  });
-  // With a link to look up again, `⏎` does that.
-  const groups = state.error?.retry === true ? [] : listed;
+  const { typed, groups } = state;
   const rows = groups.flatMap(({ items }) => items);
-  const message = messageFor(state, typed, preview, rows.length > 0);
   // The rows say what `⏎` does on them; a message's own button says it everywhere else.
   const on = rows.find(({ id }) => id === state.highlighted) ?? rows[0];
-  const note = rows.length > 0 ? footNote(state, typed, preview) : undefined;
+  const message = messageFor(state, on);
+  const note = on && footNote(state, rows, on);
+  const action = on && rowAction(on);
+  const shared = namesShared(state);
   return (
     <Palette<Row>
       open={state.open}
@@ -290,7 +321,7 @@ export function OpenBox() {
       onRun={openListed}
       onHighlight={(row) => highlight(row?.id)}
       onSubmit={submit}
-      renderItem={(row) => <RowView row={row} several={several} />}
+      renderItem={(row) => <RowView row={row} several={several} shared={shared} />}
       message={message}
       empty={
         typed.kind === 'words' && message === undefined ? (
@@ -298,11 +329,11 @@ export function OpenBox() {
         ) : null
       }
       foot={
-        on === undefined ? undefined : (
+        note === undefined && action === undefined ? undefined : (
           <>
             {note !== undefined && <span className="min-w-0">{note}</span>}
             <span className="flex-1" />
-            <PaletteHint keys={labels('enter')}>{rowAction(on)}</PaletteHint>
+            {action !== undefined && <PaletteHint keys={labels('enter')}>{action}</PaletteHint>}
           </>
         )
       }

@@ -210,6 +210,58 @@ describe('reopening a closed tab', () => {
     expect(tabs.list().tabs[0]).toEqual({ ...fd, id: 't4', layer: 2213, layers: [2213] });
   });
 
+  it('comes back in the tab whose stack has its layer, at that layer, and no other', () => {
+    const { tabs, heard } = three();
+    tabs.layer('t1', 2213);
+    tabs.close('t1');
+    tabs.open({ ...fd, number: 2214 });
+    tabs.setLayers('t4', { layers: [2212, 2213, 2214], root: 'main' });
+    tabs.close('t2');
+    tabs.reopen();
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['bat#7', 'lo#1', '*fd#2214']);
+    expect(tabs.list().tabs[2]).toMatchObject({ id: 't4', layer: 2213 });
+    expect(tabs.list().closed).toBeUndefined();
+    heard.length = 0;
+    tabs.reopen();
+    expect(heard).toEqual([]);
+  });
+
+  it('passes over one whose layer is on screen, for the one closed before it', () => {
+    const { tabs } = three();
+    tabs.close('t2');
+    tabs.close('t1');
+    tabs.open({ ...fd, number: 2214 });
+    tabs.setLayers('t4', { layers: [2212, 2214], root: 'main' });
+    tabs.layer('t4', 2212);
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['lo#1', '*bat#7', 'fd#2214']);
+    expect(tabs.list().closed).toBeUndefined();
+  });
+
+  it('acts as no account that was removed, and leaves out the queue and the glossary it had', () => {
+    const { tabs, heard } = tabsOn(database());
+    tabs.open(bat, { login: 'Ada' });
+    tabs.open(queue('main', 'ada'));
+    tabs.open(queue('main', 'tess'));
+    tabs.close('t1');
+    tabs.close('t2');
+    tabs.close('t3');
+    tabs.forgetAccount('ada');
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['*fd queue main as tess']);
+    tabs.reopen();
+    expect(names(tabs.list())).toEqual(['*bat#7', 'fd queue main as tess']);
+    expect(tabs.kept(tabs.list().active).login).toBeUndefined();
+    // With none left to reopen, the strip hears so.
+    tabs.close('t4');
+    heard.length = 0;
+    tabs.forgetAccount('elle');
+    expect(heard).toEqual([]);
+    tabs.forgetAccount('Tess');
+    expect(heard.map(({ closed }) => closed)).toEqual([undefined]);
+  });
+
   it('acts as the account its repository’s open tabs act as by then', () => {
     const { tabs } = tabsOn(database());
     tabs.open(fd, { login: 'ada' });

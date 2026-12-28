@@ -14,8 +14,8 @@ export interface ListedPull extends PullLink {
   readonly author: string | null;
   /** How many of its files are viewed. */
   readonly viewed?: { readonly viewed: number; readonly files: number } | null | undefined;
-  /** The account it opens with. */
-  readonly login?: string | undefined;
+  /** The account it opens as, where Lo can tell. */
+  readonly login?: string | null | undefined;
 }
 
 /** A pull request's key, `owner/repo#number`, as GitHub's names ignore case. */
@@ -26,6 +26,25 @@ export function rowKey({ owner, repo, number }: PullLink): string {
 /** A pull request's link, as Lo writes one. */
 export function rowLink({ owner, repo, number }: PullLink): string {
   return `https://github.com/${owner}/${repo}/pull/${number}`;
+}
+
+/**
+ * The names that repositories of more than one owner have among `pulls`, lowercase: one of those says
+ * nothing of whose it is.
+ */
+export function sharedNames(
+  pulls: readonly Pick<PullLink, 'owner' | 'repo'>[],
+): ReadonlySet<string> {
+  const owners = new Map<string, string>();
+  const shared = new Set<string>();
+  for (const { owner, repo } of pulls) {
+    const name = repo.toLowerCase();
+    const by = owner.toLowerCase();
+    const first = owners.get(name);
+    if (first === undefined) owners.set(name, by);
+    else if (first !== by) shared.add(name);
+  }
+  return shared;
 }
 
 /**

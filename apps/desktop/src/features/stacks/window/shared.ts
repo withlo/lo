@@ -26,9 +26,9 @@ export function layersIn(id: string): readonly Layer[] {
   return rowsOf(stacks.get(id));
 }
 
-/** {@link layersIn}, re-rendering as they change. */
-export function useLayersIn(id: string): readonly Layer[] {
-  return rowsOf(useTabState(stacks, id));
+/** Calls `listener` as the layers of a view's stack change, until the returned function is called. */
+export function onLayers(listener: () => void): () => void {
+  return stacks.subscribe(listener);
 }
 
 /**

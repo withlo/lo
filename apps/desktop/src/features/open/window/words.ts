@@ -125,6 +125,15 @@ export function blockedWords(
   }
 }
 
+/**
+ * What the row of a pull request the box can't open says in place of its title, with its repository
+ * called `name`: what's under the rows says the rest.
+ */
+export function blockedLine(why: Blocked, name: string, number: number): string {
+  if (why.kind === 'missing') return `${name} has no #${number}`;
+  return why.kind === 'unchecked' ? 'Couldn’t check it' : 'Can’t open it';
+}
+
 /** What the open box calls the button of a way on. */
 export function wayLabel(way: BlockedWay): string {
   switch (way.kind) {

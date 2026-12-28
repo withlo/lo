@@ -1,7 +1,8 @@
 // What's typed in the open box, as Lo reads it: a pull request, by its link or its name, as in
-// `#80`, `e2e#80` or `rozed-dev/e2e#80`; another link, which main reads; or words, which filter what
-// the box lists and which GitHub's search looks for in titles.
+// `#80`, `e2e#80` or `rozed-dev/e2e#80`; another link, with its scheme or without, which main reads;
+// or words, which filter what the box lists and which GitHub's search looks for in titles.
 
+import { hasAddress } from '@lo/github';
 import { parsePullLink, type PullLink } from '@lo/review';
 
 /** A repository, as GitHub names it. */
@@ -46,7 +47,8 @@ export function readTyped(
 ): Typed {
   const typed = text.trim();
   if (typed === '') return { kind: 'empty' };
-  if (LINK.test(typed)) return pullIn(typed) ?? { kind: 'link', link: typed };
+  const link = LINK.test(typed) || (!/\s/.test(typed) && hasAddress(typed));
+  if (link) return pullIn(typed) ?? { kind: 'link', link: typed };
   const known = here === undefined ? repos : [here, ...repos];
   const named = nameIn(typed, known);
   const pull =
