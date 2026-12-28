@@ -3,12 +3,15 @@
 // stacks as the stacks feature lists them, whether a merged pull request came from its root branch,
 // GitHub's Stacks API where that decides what merges, and the rules of the branch a chain's bottom
 // layer moves onto first. What was worked out stands until something it came from changes: the
-// pull request's place in its merge facts, the repository's stacks, or its stack's layers. What
-// changes on GitHub meanwhile, the merge's own turn checks (`mergeAsync`), which sends nothing then.
+// pull request's place in its merge facts, the repository's stacks, or its stack's layers; and for as
+// long as the list the stacks came from is recent, so a tab that comes back after an hour is read
+// again first. What changes on GitHub meanwhile, the merge's own turn checks (`mergeAsync`), which
+// sends nothing then.
 // Nothing here calls Electron.
 
 import {
   factsOnto,
+  isListOld,
   mergedPullRequests,
   openPullRequest,
   rulesBase,
@@ -112,8 +115,9 @@ export class Placing {
   }
 
   /**
-   * Where `pull` sits, as `poller`'s account last had it worked out: nothing until it was. Works it
-   * out again where what it came from, `facts` among it, changed, and says so once it has.
+   * Where `pull` sits, as `poller`'s account last had it worked out: nothing until it was, or once
+   * the list it came from is too old to go by. Works it out again where that, `facts` or anything
+   * else it came from changed, and says so once it has.
    */
   known(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Place | undefined {
     const kept = this.#keep(poller, pull, facts);
@@ -156,9 +160,10 @@ export class Placing {
   /** What's kept of `pull`'s place, being worked out where it has to be. */
   #keep(poller: PlacingPoller, pull: PullRef, facts: MergeFacts, afresh = false): Kept {
     const key = `${poller.login.toLowerCase()}\n${pull.key}`;
+    const forest = this.#options.forest(pull.repo, poller.login);
     const from: From = {
       placed: JSON.stringify(placedBy(facts)),
-      stacks: this.#options.forest(pull.repo, poller.login)?.stacks,
+      stacks: forest?.stacks,
       layers: poller.cachedRead(pull, STACK_LAYERS)?.value,
     };
     const was = this.#kept.get(key);
@@ -167,8 +172,14 @@ export class Placing {
       was.from.placed === from.placed &&
       was.from.stacks === from.stacks &&
       was.from.layers === from.layers;
-    const due = was?.again !== undefined && this.#now() >= was.again;
-    if (was && same && (was.under !== undefined || (!afresh && !due))) return was;
+    const old = forest !== undefined && isListOld(forest, this.#now());
+    const { where: found } = was?.place ?? {};
+    // As old as its list, it goes with it: only that Lo can't tell stands meanwhile.
+    if (was && old && found?.kind !== 'unknown') was.place = undefined;
+    const relisted = !old && found?.kind === 'unknown' && found.why.kind === 'stale';
+    const due = relisted || (was?.again !== undefined && this.#now() >= was.again);
+    if (was && same && (was.under !== undefined || (was.place !== undefined && !afresh && !due)))
+      return was;
     const kept: Kept = { from, place: was?.place, under: undefined, again: undefined };
     this.#kept.set(key, kept);
     kept.under = this.#workOut(poller, pull, facts)

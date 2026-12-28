@@ -9,6 +9,7 @@ import { createServer as createHttpServer } from 'node:http';
 import { createServer, type Socket } from 'node:net';
 import { buffer } from 'node:stream/consumers';
 
+import { isObject, type Json } from '@lo/testing';
 import { APP_PULL, writeAppRemote } from '@lo/testing/git';
 import { serveReplay, type ReplayServer } from '@lo/testing/server';
 import { _electron as electron, type Page } from '@playwright/test';
@@ -544,6 +545,37 @@ onStaged.describe('refreshed by key', () => {
       expect(await page.evaluate(() => Reflect.get(window, 'loStill'))).toBe(true);
     },
   );
+});
+
+test.describe('between its polls', () => {
+  // Only a glance at whether anything changed asks about it again while the test runs.
+  test.use({ readEvery: 10 * 60_000 });
+
+  test('shows a title changed on GitHub within seconds', async ({ page, github }) => {
+    await open(page, E2E);
+    const heading = page.getByRole('heading', { level: 1 });
+    await expect(heading).toHaveText(TITLE);
+    const pull = `https://api.github.com/repos/rozed-dev/e2e/pulls/${E2E.number}`;
+    const glances = () =>
+      github.replay.seen.filter(({ url, headers }) => url === pull && headers.has('if-none-match'))
+        .length;
+    await expect.poll(glances, { timeout: 30_000 }).toBeGreaterThan(0);
+
+    const title = 'Another title';
+    const has = (body: Json | undefined, ...path: string[]): { [key: string]: Json } => {
+      const [next, ...rest] = path;
+      if (!isObject(body)) throw new Error('GitHub answered with no pull request');
+      return next === undefined ? body : has(body[next], ...rest);
+    };
+    github.replay.now(pull, (body) => {
+      Object.assign(has(body), { title, updated_at: '2030-01-01T00:00:00Z' });
+    });
+    github.replay.now('PullRequest', (body) => {
+      has(body, 'data', 'repository', 'pullRequest')['title'] = title;
+    });
+    await expect(heading).toHaveText(title, { timeout: 30_000 });
+    await expect(strip(page).getByRole('tab', { selected: true })).toContainText(title);
+  });
 });
 
 test('comes back offline with what it saved and what it fetched', async ({

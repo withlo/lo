@@ -60,6 +60,8 @@ export interface PullSeen {
   readonly etag: string;
   /** What moves with it and is in no summary: nothing where the answer didn't say. */
   readonly rest: PullRest | undefined;
+  /** Where GitHub sent Lo on to for it, if it did, as once its repository was renamed. */
+  readonly at?: string | undefined;
 }
 
 /** What of a pull request changes without its summary, as when someone comments on a line. */
@@ -76,23 +78,33 @@ export interface PullAsked {
   readonly seen: PullSeen | undefined;
 }
 
+/** How long a glance waits for its answer, in milliseconds: the poll due soon after asks the same. */
+const GLANCE_WAIT = 10_000;
+
 /**
- * Asks GitHub whether `pull` changed since it answered with `etag`, or without one, since it last
- * updated `known`: free when it didn't. A changed line comment or merge state moves the ETag alone.
- * An answer from before `known`, as one of GitHub's servers that's behind gives, says nothing.
+ * Asks GitHub whether `pull` changed since the answer `last`, at the address that came from, or
+ * without one, since it last updated `known`: free when it didn't. A changed line comment or merge
+ * state moves the ETag alone. An answer from before `known`, as one of GitHub's servers that's behind
+ * gives, says nothing.
  */
 export async function askPull(
   client: GithubClient,
   pull: PullRef,
   known: PullSummary | undefined,
-  etag?: string,
+  last?: PullSeen,
 ): Promise<PullAsked> {
   const since = known && pullLastModified(known);
   const updated = since === undefined ? undefined : { ifModifiedSince: since };
-  const condition = etag === undefined ? updated : { ifNoneMatch: etag };
-  const response = await client.send('GET', pull.restPath(), { condition });
+  const response = await client.send(
+    'GET',
+    last?.at ?? pull.restPath(),
+    last
+      ? { condition: { ifNoneMatch: last.etag }, timeoutMs: GLANCE_WAIT }
+      : { condition: updated },
+  );
+  const { etag, movedTo } = response;
   const seen = (rest: PullRest | undefined) =>
-    response.etag === undefined ? undefined : { etag: response.etag, rest };
+    etag === undefined ? undefined : { etag, rest, at: movedTo ?? last?.at };
   if (response.status === 304) return { summary: { notModified: true }, seen: seen(undefined) };
   const { summary, rest } = response.json((json) => ({
     summary: readPullSummary(json),
@@ -102,7 +114,7 @@ export async function askPull(
     return { summary: { notModified: true }, seen: undefined };
   }
   return {
-    summary: { notModified: false, value: summary, etag: response.etag },
+    summary: { notModified: false, value: summary, etag },
     seen: seen(rest),
   };
 }

@@ -5,15 +5,18 @@ import type { Interaction, Json } from '@lo/testing';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import {
+  answer,
   at,
   comment,
   log,
+  LOGIN,
   NOON,
   object,
   PLAYGROUND,
   Polling,
   postComment,
   pr,
+  QUIET,
   recorded,
   useFakeClock,
   withBody,
@@ -22,12 +25,16 @@ import {
   type There,
 } from './support/polling.ts';
 import { pollConfig, type Presence } from '../src/poll/governor.ts';
+import { readPullSummary, type PullSummary } from '../src/pulls.ts';
 
 beforeEach(useFakeClock);
 
 afterEach(() => {
   vi.useRealTimers();
 });
+
+/** Where GitHub sends a request for #1 once its repository was renamed. */
+const MOVED = '/repositories/7/pulls/1';
 
 /**
  * GitHub's answers for PR #1 as `now` changes it, with an ETag that moves with anything of it, and
@@ -41,6 +48,10 @@ class Living {
   #given = { version: 0, updated: '' };
   /** What GitHub answers instead, as while it's in trouble. */
   instead: Interaction | undefined;
+  /** What it answers a glance alone instead. */
+  glanced: Interaction | undefined;
+  /** Whether its repository was renamed. */
+  renamed = false;
   /** Whether it changes again with every answer, as one two of GitHub's servers disagree on. */
   restless = false;
   /** Whether an answer has its ETag, which a proxy may drop. */
@@ -52,9 +63,15 @@ class Living {
     this.#version += 1;
   }
 
-  readonly there: There = (what) => {
+  readonly there: There = (asked) => {
+    if (this.renamed && asked.startsWith('GET /pulls/1')) {
+      const headers: [string, string][] = [['location', `https://api.github.com${MOVED}`]];
+      return answer(at(this.#recorded, 0), 301, headers, '{}');
+    }
+    const what = asked.replace(MOVED, '/pulls/1');
     if (!what.startsWith('GET /pulls/1')) return undefined;
     if (this.instead) return this.instead;
+    if (this.glanced && what.endsWith('(etag)')) return this.glanced;
     if (this.restless) this.change({ review_comments: 100 + this.#version });
     const answer = withBody(at(this.#recorded, 0), (body) => {
       Object.assign(object(body), this.#now);
@@ -199,21 +216,143 @@ for (const clock of ['goes on', 'stops'] as const) {
     const night = 8 * 3600;
     let slept = 0;
     const { t, asked } = await opened({
-      config: { monotonic: () => performance.now() + slept * 1000 },
+      config: { monotonic: () => performance.now() + slept * 1000, watchedInterval: 30_000 },
     });
     void t.poller.watch(pr(2));
     await t.runUntil(4);
     asked();
     t.sleep(night);
     if (clock === 'goes on') slept = night;
-    await t.runUntil(30);
+    await t.runUntil(32);
     const all = asked().map(([, what]) => what);
     const often = (what: string) => all.filter((each) => each === what).length;
-    expect(often('GET /pulls/2 (since)')).toBeLessThanOrEqual(1);
+    expect(often('GET /pulls/2 (since)')).toBe(1);
     // Every 20 s, and the details, which are a night old.
     expect(often('PullRequestCheck')).toBeLessThanOrEqual(2);
     expect(often('PullRequest')).toBe(1);
     expect(often('GET /pulls/1 (etag)')).toBeLessThanOrEqual(9);
+  });
+}
+
+/** GitHub's answer `status` with `message`, and `headers`. */
+function refused(status: number, message: string, headers: [string, string][] = []): Interaction {
+  return answer(at(recorded(), 0), status, headers, JSON.stringify({ message }));
+}
+
+for (const [what, said] of [
+  ['that Lo may not see it', refused(403, 'Resource not accessible')],
+  ['that it’s in trouble', refused(502, 'Bad gateway')],
+  ['nothing', undefined],
+] as const) {
+  test(`a glance GitHub answers ${what} says nothing, and leaves it to the poll`, async () => {
+    // One GitHub never answers is given up on after ten seconds.
+    const lost = (asked: string) =>
+      said === undefined && asked.endsWith('(etag)') ? 60_000 : undefined;
+    const { t, github, asked } = await opened({ delay: lost });
+    github.glanced = said;
+    await t.runUntil(19);
+    expect(asked()).toEqual(said ? glances(3, 6, 9, 12, 15, 18) : glances(3, 13));
+    expect([t.events(), t.status(), t.logs]).toEqual([[], QUIET, []]);
+    // Its polls are answered as ever, before a glance that hangs is given up on and after.
+    await t.runUntil(27);
+    expect(asked()).toEqual(log(...poll(20), ...(said ? glances(23, 26) : glances(23))));
+    expect([t.events(), t.status()]).toEqual([[], QUIET]);
+  });
+}
+
+test('one GitHub refuses for asking too much holds everything until it says', async () => {
+  const { t, github, asked } = await opened();
+  github.glanced = refused(429, 'You have exceeded a secondary rate limit', [
+    ['retry-after', '30'],
+  ]);
+  await t.runUntil(32);
+  expect(asked()).toEqual(glances(3));
+  expect(t.status().rateLimit.kind).toBe('paused');
+  github.glanced = undefined;
+  await t.runUntil(34);
+  expect(asked()).toEqual(poll(33));
+});
+
+test('one GitHub refuses the token for signs the account out', async () => {
+  const { t, github, asked } = await opened();
+  github.glanced = refused(401, 'Bad credentials');
+  await t.runUntil(60);
+  expect(asked()).toEqual(glances(3));
+  expect([t.status().signedOut, t.accounts.isSignedOut(LOGIN)]).toEqual([true, true]);
+  expect(titles(t)).toEqual([]);
+});
+
+test('once its repository is renamed, a glance asks where GitHub sent the last one', async () => {
+  const { t, github, asked } = await opened();
+  await t.runUntil(4);
+  asked();
+  github.renamed = true;
+  await t.runUntil(13);
+  const there = (secs: number): Logged => [secs, `GET ${MOVED} (etag)`];
+  expect(asked()).toEqual(log(...glances(6), there(6), there(9), there(12)));
+  // A poll asks by its name, and says where it is now.
+  await t.runUntil(24);
+  expect(asked()).toEqual(
+    log(there(15), there(18), ...poll(20), [20, `GET ${MOVED} (since)`], there(23)),
+  );
+  expect(t.events()).toEqual([]);
+});
+
+test('nothing is glanced at while its poll is under way, or its tab reads it', async () => {
+  const slow = (what: string) => (what === 'PullRequestCheck' ? 12_000 : undefined);
+  const { t, asked } = await opened({ delay: slow, config: { shownInterval: 60_000 } });
+  // Its first poll ends at 12 s, and the next goes 20 s after. Behind another window by then, that
+  // one isn't due.
+  await t.runUntil(33);
+  asked();
+  t.poller.setPresence('shown');
+  await t.runUntil(53);
+  expect(asked()).toEqual([]);
+  await t.runUntil(55);
+  expect(asked()).toEqual(glances(54));
+
+  const { t: other, asked: askedOf } = await opened();
+  await other.runUntil(4);
+  askedOf();
+  const reading = Promise.withResolvers<PullSummary | undefined>();
+  void other.poller.setOpen(pr(1), reading.promise);
+  await other.runUntil(11);
+  expect(askedOf()).toEqual([]);
+  reading.resolve(undefined);
+  await other.run();
+  await other.runUntil(12);
+  expect(askedOf()).toEqual(glances(11));
+});
+
+test('a glance from before a push the tab read since doesn’t undo it', async () => {
+  const { t, github } = await opened({ delay: slowGlances });
+  const body = at(recorded(), 0).response.body;
+  const head = (sha: string) => ({ head: { ...object(body, 'head'), sha } });
+  // The one at 3 s is answered at 5.5 s, before the push, and the tab's own read has it at 4 s.
+  github.change({ ...head('one'), title: 'Before' });
+  await t.runUntil(4);
+  const pushed = readPullSummary({ ...object(body), ...head('two'), title: 'After' });
+  void t.poller.setOpen(pr(1), Promise.resolve(pushed));
+  await t.runUntil(6);
+  expect(titles(t)).toEqual(['summary #1: After']);
+  expect(t.poller.summary(pr(1))?.head.sha).toBe('two');
+});
+
+for (const how of ['signed out', 'removed'] as const) {
+  test(`nothing more is asked for an account ${how} while a glance is under way`, async () => {
+    const { t, github, asked } = await opened({ delay: slowGlances });
+    github.change({ title: 'Another title', updated_at: NOON[0] });
+    await t.runUntil(4);
+    expect(asked()).toEqual(glances(3));
+    if (how === 'signed out') t.accounts.markSignedOut(LOGIN, 'refused');
+    else {
+      await t.finish(t.accounts.remove(LOGIN));
+      t.poller.stop();
+    }
+    await t.runUntil(60);
+    expect(asked()).toEqual([]);
+    // GitHub answered it before the account was signed out, so what it says still shows.
+    expect(titles(t)).toEqual(how === 'signed out' ? ['summary #1: Another title'] : []);
   });
 }
 
@@ -307,4 +446,19 @@ test('a repository’s stacks are kept current while a pull request of it is on 
   expect(await reads(2000)).toEqual([860, 980, 1100, 1220, 1340]);
   void t.poller.setOpen(pr(1));
   expect(await reads(2001)).toEqual([2000]);
+});
+
+test('stacks nobody looked at for a while are read again as someone does, ahead of what nobody waits on', async () => {
+  const t = await Polling.start('stacks_shown_again', recorded());
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(1);
+  void t.poller.setOpen(undefined);
+  await t.runUntil(3600);
+  // Something nobody waits on is under way, and nothing else like it goes meanwhile.
+  const release = await t.poller.gate('background')(false);
+  t.requests();
+  void t.poller.setOpen(pr(1));
+  await t.runUntil(3601);
+  expect(t.requests().map(([, what]) => what)).toContain('StackNeighbours');
+  release();
 });

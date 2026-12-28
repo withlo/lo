@@ -1,6 +1,6 @@
 // Where a pull request sits, worked out with a stand-in poller: read once and kept, worked out again
-// when what it came from changes, asked again a while after GitHub wouldn't say, and what decides a
-// chain's bottom layer that moves onto the root first.
+// when what it came from changes or gets old, asked again a while after GitHub wouldn't say, and what
+// decides a chain's bottom layer that moves onto the root first.
 
 import {
   type Cached,
@@ -154,6 +154,11 @@ function setup(options: Setup) {
         layers = next;
       },
     },
+    /** Time goes on by `later`, and the list is confirmed again then, unless it can't be read. */
+    relisted: (later: number, answers = true) => {
+      clock.now += later;
+      if (forest && answers) forest = { ...forest, listedAt: clock.now };
+    },
     /** Holds what's asked next until the answer is called. */
     hold() {
       const held = Promise.withResolvers<void>();
@@ -172,9 +177,9 @@ test('says nothing until it’s worked out, then says so once, and keeps it whil
   // Asked for meanwhile, it's the same one.
   expect(await run.place(IN_STACK)).toEqual({ kind: 'stack', stack: 90, below: [137] });
   expect(run.said).toEqual(['138 as rozed-bot']);
-  // Other facts say nothing of where it sits.
+  // Other facts say nothing of where it sits, nor does the same list confirmed an hour later.
   const later = { ...IN_STACK, pullRequest: { ...IN_STACK.pullRequest, mergeState: 'BLOCKED' } };
-  run.clock.now += 60 * 60_000;
+  run.relisted(60 * 60_000);
   expect(run.placing.known(run.poller, PULL, later)?.taking.kind).toBe('stack');
   await run.place(later);
   expect(run.asked).toEqual(['stacks']);
@@ -234,6 +239,51 @@ test('works it out again when a write found it elsewhere, or a press can’t tak
   expect(run.asked).toHaveLength(2);
   await run.placing.of(run.poller, PULL, IN_STACK, () => false);
   expect(run.asked).toHaveLength(3);
+});
+
+test('one from a list nobody read again for an hour isn’t gone by, and is worked out once it is', async () => {
+  vi.useFakeTimers();
+  try {
+    const run = setup({ forest: stacked(), stacks: [STACK], listWait: 15_000 });
+    await run.place(IN_STACK);
+    // Recent for as long as the list is, two minutes and one more.
+    run.relisted(180_000, false);
+    expect(run.placing.known(run.poller, PULL, IN_STACK)?.taking.kind).toBe('stack');
+    run.relisted(1, false);
+    run.said.length = 0;
+    expect(run.placing.known(run.poller, PULL, IN_STACK)).toBeUndefined();
+    // A press waits for the list, and so does whoever shows it.
+    let pressed: string | undefined;
+    const press = run.placing.of(run.poller, PULL, IN_STACK).then(({ taking }) => {
+      pressed = taking.kind;
+    });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect([pressed, run.said, run.asked]).toEqual([undefined, [], ['stacks', 'list again']]);
+    // The same stacks, confirmed.
+    run.relisted(0);
+    await vi.advanceTimersByTimeAsync(250);
+    await press;
+    expect([pressed, run.said]).toEqual(['stack', ['138 as rozed-bot']]);
+    expect(run.placing.known(run.poller, PULL, IN_STACK)?.taking.kind).toBe('stack');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('while the list can’t be read again, no press goes by the old one', async () => {
+  const run = setup({ forest: stacked(), stacks: [STACK] });
+  await run.place(IN_STACK);
+  run.relisted(60 * 60_000, false);
+  expect((await run.placing.of(run.poller, PULL, IN_STACK)).taking.kind).toBe('refused');
+  expect(run.placing.known(run.poller, PULL, IN_STACK)?.where).toMatchObject({
+    kind: 'unknown',
+    why: { kind: 'stale' },
+  });
+  // Asked for as it's looked at, not each time.
+  expect(run.asked).toEqual(['stacks', 'list again']);
+  // Once it can, it's worked out at once.
+  run.relisted(1000);
+  expect(await run.place(IN_STACK)).toMatchObject({ kind: 'stack' });
 });
 
 test('asked once for everyone who waits, and an answer from before a change isn’t kept', async () => {

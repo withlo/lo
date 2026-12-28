@@ -148,11 +148,14 @@ export class RestResponse {
   readonly status: number;
   readonly headers: Headers;
   readonly body: Uint8Array;
+  /** Where the answer came from, if GitHub sent Lo on there, as for a repository since renamed. */
+  readonly movedTo: string | undefined;
 
-  constructor(status: number, headers: Headers, body: Uint8Array) {
+  constructor(status: number, headers: Headers, body: Uint8Array, movedTo?: string) {
     this.status = status;
     this.headers = headers;
     this.body = body;
+    this.movedTo = movedTo;
   }
 
   header(name: string): string | undefined {
@@ -564,7 +567,8 @@ export class GithubClient {
       const redirected = [301, 302, 303, 307, 308].includes(response.status);
       const follow = options.followRedirects ?? true;
       if (!follow || !redirected || location === undefined || redirects === MAX_REDIRECTS) {
-        return response;
+        const { status, headers, body: answer } = response;
+        return redirects === 0 ? response : new RestResponse(status, headers, answer, at);
       }
       at = this.url(new URL(location, at).href);
       if (

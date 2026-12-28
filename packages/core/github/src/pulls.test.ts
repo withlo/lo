@@ -12,6 +12,7 @@ import {
   pullIdentity,
   readPullBody,
   readPullToOpen,
+  type PullSeen,
   type PullSummary,
   type PullToOpen,
 } from './pulls.ts';
@@ -75,8 +76,8 @@ function fetchSignedIn(fetch: typeof globalThis.fetch) {
   );
 }
 
-/** What a pull request is asked about by: what's known of it, and the ETag GitHub gave last. */
-type Since = [known: PullSummary | undefined, etag?: string];
+/** What a pull request is asked about by: what's known of it, and what GitHub's last answer left. */
+type Since = [known: PullSummary | undefined, last?: PullSeen];
 
 /** What `promise` rejected with. */
 async function failure(promise: Promise<unknown>): Promise<Error> {
@@ -312,9 +313,10 @@ test('asks what changed by the ETag GitHub gave last, or since the pull request 
     sent: [null, 'Fri, 06 Nov 2026 08:15:07 GMT'],
     asked: unchanged,
   });
-  expect(await ask(304, null, known, '"a"')).toEqual({ sent: ['"a"', null], asked: unchanged });
+  const last = { etag: '"a"', rest };
+  expect(await ask(304, null, known, last)).toEqual({ sent: ['"a"', null], asked: unchanged });
 
   // One of GitHub's servers that's behind says nothing.
-  const older = await ask(200, pullUpdated('2026-11-06T08:15:06Z', 'Older'), known, '"a"');
+  const older = await ask(200, pullUpdated('2026-11-06T08:15:06Z', 'Older'), known, last);
   expect(older.asked).toEqual({ summary: { notModified: true }, seen: undefined });
 });

@@ -211,6 +211,20 @@ export interface ListSchedule {
   listing: boolean;
 }
 
+/** How much longer than the time between lists one may go unconfirmed, in milliseconds: a minute. */
+export const LIST_SLACK = 60_000;
+
+/**
+ * Whether a repository's list of open pull requests last confirmed at `listedAt`, where Lo lists them
+ * every `listEvery`, is by `now` too old for a merge to go by, as in a tab nobody looked at for an hour.
+ */
+export function isListOld(
+  { listedAt, listEvery }: { readonly listedAt: number; readonly listEvery: number },
+  now: number,
+): boolean {
+  return now - listedAt > listEvery + LIST_SLACK;
+}
+
 /**
  * Something Lo read, and when it last asked for it and GitHub confirmed it: when that request was
  * sent, not when it was answered, since what it read may have changed by then.
@@ -1313,9 +1327,12 @@ export class Poller {
           if (summary === undefined || this.#pulls.get(state.pull.key) !== state) return;
           const said = [summarySays(summary)];
           if (isBefore(state, said, asked)) {
-            // The tab took it as it came: what's known since is said again.
+            // The tab took it as it came: what's known since is said again. A check may have said only
+            // the head, though: then the summary Lo has is older still, and the poll reads it.
             const known = state.summary?.value;
-            if (known) this.#emit({ kind: 'summary', pull: state.pull, summary: known });
+            if (known && !isBefore(state, [summarySays(known)], asked)) {
+              this.#emit({ kind: 'summary', pull: state.pull, summary: known });
+            }
             return;
           }
           this.#know(state, said);
@@ -2761,8 +2778,8 @@ export class Poller {
 
   /**
    * Who waits on the poll of a watched repository: a merge or a change to a stack that needs its
-   * list; or whoever looks at the open pull request, whose stack isn't known yet or which they
-   * refreshed, behind the rest of what's on screen.
+   * list; or whoever looks at the open pull request, whose stack isn't known yet, or is too old to go
+   * by, or which they refreshed, behind the rest of what's on screen.
    */
   #listPriority({ repo, schedule, needed, list, around }: RepoState): ReadPriority {
     if (needed > schedule.served) return 'foreground';
@@ -2773,8 +2790,14 @@ export class Poller {
       list !== undefined &&
       (around.size > 0 || list.value.partial) &&
       isAround(list.value, number) &&
-      !list.value.commits.reading.includes(number);
+      !list.value.commits.reading.includes(number) &&
+      !this.#isOld(list);
     return known && !schedule.isForced() ? 'background' : 'next';
+  }
+
+  /** Whether `list` is too old to go by ({@link isListOld}). */
+  #isOld({ fetchedAt: listedAt }: Cached<OpenPullRequestList>): boolean {
+    return isListOld({ listedAt, listEvery: this.listSchedule().every }, this.#config.now());
   }
 
   /** Whether details and reads are fetched again once they're old: on screen, unless the rate limit is very low. */
@@ -2994,7 +3017,7 @@ export class Poller {
         const { pull, written } = job;
         const state = this.#pulls.get(pull.key);
         if (state) state.glancedAt = this.#config.monotonic();
-        const asked = await askPull(client, pull, state?.summary?.value, state?.seen?.etag);
+        const asked = await askPull(client, pull, state?.summary?.value, state?.seen);
         return { kind: 'glance', asked, written };
       }
       case 'open': {
@@ -3151,7 +3174,10 @@ export class Poller {
       writes = this.#apply(result.value, target, wall, sent);
     } else {
       const detail = detailOf(result.error);
-      if (detail.kind === 'network' || detail.kind === 'tokenUnavailable') {
+      const unreachable = detail.kind === 'network' || detail.kind === 'tokenUnavailable';
+      // A glance that hangs or is lost says nothing of the network, which polls may be answered over
+      // meanwhile. Its own poll, due soon after, does.
+      if (unreachable && job.kind !== 'glance') {
         schedule?.serve(ticket);
         const failure = new GithubError(detail);
         // Of the requests under way as the network went, the first to fail says so for them all.
@@ -3683,9 +3709,8 @@ function isWaitedOn({ asked, tried }: ReadState): boolean {
 /** Notes what GitHub's answer for `state`'s pull request leaves to ask about next, if it said. */
 function noteSeen(state: PullState, seen: PullSeen | undefined): void {
   if (seen === undefined) return;
-  // A `304` to the ETag Lo has says only that all of it stands.
-  if (seen.rest === undefined && seen.etag === state.seen?.etag) return;
-  state.seen = seen;
+  // A `304` doesn't say what the ETag moved for: what was known of that is what to compare with next.
+  state.seen = { ...seen, rest: seen.rest ?? state.seen?.rest };
 }
 
 /**
