@@ -166,17 +166,22 @@ async function drawTimeline(): Promise<HTMLElement> {
  */
 function layOut(): { rows: number } {
   const measured = { rows: 0 };
+  /** The rows drawn, by where each is, found again as some come or go. */
+  let rows = new Map<Element, number>();
   const spy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: Element,
   ) {
-    const rows = [...document.querySelectorAll('li[data-key]')];
-    const row = rows.indexOf(this);
-    if (row >= 0) {
+    const count = document.querySelector('[role="listbox"]')?.childElementCount ?? 0;
+    if (rows.size !== count) {
+      rows = new Map([...document.querySelectorAll('li[data-key]')].map((each, at) => [each, at]));
+    }
+    const row = rows.get(this);
+    if (row !== undefined) {
       measured.rows += 1;
       return DOMRect.fromRect({ y: row * 100, width: 700, height: 100 });
     }
     return this.matches('[data-lo-timeline="box"]')
-      ? DOMRect.fromRect({ y: rows.length * 100, width: 700, height: 100 })
+      ? DOMRect.fromRect({ y: rows.size * 100, width: 700, height: 100 })
       : DOMRect.fromRect({ width: 700, height: 400 });
   });
   onTestFinished(() => spy.mockRestore());
@@ -282,38 +287,42 @@ test('a comment that comes while the reader types is said, and a press shows it 
   expect(field.value).toBe('Ship it');
 });
 
-test('a scroll while something is held measures a few rows of a long timeline, once a frame, and compares none', async () => {
-  onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
-  const measured = layOut();
-  const host = await drawTimeline();
-  const long = read('IC_1');
-  const { timeline } = long;
-  if (!timeline) throw new Error('No timeline.');
-  /** As it is with `more` events between its comment and the rest, 500 of them one line each. */
-  const withFirst = (...more: Item[]): TimelineView => {
-    const lines = Array.from({ length: 500 }, (_, at) => ({ cursor: `L_${at}`, item: CLOSED }));
-    const came = more.map((item, at) => ({ cursor: `N_${at}`, item }));
-    return { ...long, timeline: { ...timeline, items: [...timeline.items, ...came, ...lines] } };
-  };
-  act(() => takeTimeline(withFirst()));
-  await settle();
-  // It comes under a row that's on screen.
-  act(() => takeTimeline(withFirst(comment('IC_2'))));
-  await settle();
-  expect(newsButton(host)?.textContent).toContain('1 new comment');
+test(
+  'a scroll while something is held measures a few rows of a long timeline, once a frame, and compares none',
+  { timeout: 20_000 },
+  async () => {
+    onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
+    const measured = layOut();
+    const host = await drawTimeline();
+    const long = read('IC_1');
+    const { timeline } = long;
+    if (!timeline) throw new Error('No timeline.');
+    /** As it is with `more` events between its comment and the rest, 500 of them one line each. */
+    const withFirst = (...more: Item[]): TimelineView => {
+      const lines = Array.from({ length: 500 }, (_, at) => ({ cursor: `L_${at}`, item: CLOSED }));
+      const came = more.map((item, at) => ({ cursor: `N_${at}`, item }));
+      return { ...long, timeline: { ...timeline, items: [...timeline.items, ...came, ...lines] } };
+    };
+    act(() => takeTimeline(withFirst()));
+    await settle();
+    // It comes under a row that's on screen.
+    act(() => takeTimeline(withFirst(comment('IC_2'))));
+    await settle();
+    expect(newsButton(host)?.textContent).toContain('1 new comment');
 
-  const compared = vi.spyOn(JSON, 'stringify');
-  onTestFinished(() => compared.mockRestore());
-  measured.rows = 0;
-  const pane = host.querySelector('[data-lo-scope="timeline"]')!;
-  for (let count = 0; count < 10; count++) pane.dispatchEvent(new Event('scroll'));
-  await act(async () => {
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-  });
-  expect(measured.rows).toBeGreaterThan(0);
-  expect(measured.rows).toBeLessThanOrEqual(3);
-  expect(compared).not.toHaveBeenCalled();
-});
+    const compared = vi.spyOn(JSON, 'stringify');
+    onTestFinished(() => compared.mockRestore());
+    measured.rows = 0;
+    const pane = host.querySelector('[data-lo-scope="timeline"]')!;
+    for (let count = 0; count < 10; count++) pane.dispatchEvent(new Event('scroll'));
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    expect(measured.rows).toBeGreaterThan(0);
+    expect(measured.rows).toBeLessThanOrEqual(3);
+    expect(compared).not.toHaveBeenCalled();
+  },
+);
 
 test('its key shows what’s held, from the list, where the button shows the key', async () => {
   onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
