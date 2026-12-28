@@ -252,15 +252,17 @@ and the whole-file view.
   first kind; then, one at a time, what nobody waits for, such as the other tabs' polls and a repo's
   lists. A list that a merge or a change to a stack needs is one the reader waits for, and one a
   refresh reads comes with the rest of the tab. A read moves up or down as its tab is shown or
-  hidden, one several parts of Lo ask for at once is asked once, and a closed tab's are cancelled.
-  No read waits forever: one that has waited half a minute goes next, whatever else waits.
+  hidden, one several parts of Lo ask for at once is asked once, and a closed tab's are cancelled. A
+  read that has waited half a minute goes next, whatever else waits, once GraphQL's time allows it.
 - **GitHub's limits.** The queue keeps to them: 100 requests at once, and 60 seconds of GraphQL's
   own time in a minute. Once GraphQL has taken 20 seconds of the last minute, its reads that nobody
   waits for hold off, at 40 so do those of the rest of the tab, and at 60 its reads go one at a
-  time, while writes and REST reads go on. Everything goes one at a time for 10 minutes after GitHub
-  asks Lo to slow down. A request GitHub never answers counts for 10 seconds, the most it gives one.
-  When GitHub asks for two waits at once, the longer one holds, and when Lo says it tries again at a
-  time, it does.
+  time, while writes and REST reads go on. A read nobody waits for that has waited half a minute may
+  start past 20 seconds, but never past 40, with each request under way counted for the 10 seconds
+  it may take, so none of them takes it to 60. Everything goes one at a time for 10 minutes after
+  GitHub asks Lo to slow down. A request GitHub never answers counts for 10 seconds, the most it
+  gives one. When GitHub asks for two waits at once, the longer one holds, and when Lo says it tries
+  again at a time, it does.
 - **Reads and writes.** Each write names what it changes. A read of any of that sent before the
   write finished never replaces what's on screen, and is made again. Everything else a read brings
   is kept, so a push shows as soon while you mark files or comment. A PR's head never goes back to

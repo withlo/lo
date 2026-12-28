@@ -48,11 +48,16 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** Holds a pull request's check for 9 seconds. */
+const slowCheck = (what: string) => (what === 'PullRequestCheck' ? 9000 : undefined);
+
+/** A write that GitHub takes at once. */
+const taken = () => Promise.resolve('taken');
+
 test('what was pressed has the queue to itself as Lo quits', async () => {
   const r = recorded();
   const there = living(r, { head: 'one', title: 'Title' });
-  const delay = (what: string) => (what === 'PullRequestCheck' ? 9000 : undefined);
-  const t = await Polling.start('finishing', r, { there, delay });
+  const t = await Polling.start('finishing', r, { there, delay: slowCheck });
   // With GraphQL's time in the last minute taken, its reads go one at a time.
   const release = await hold(t.poller, 6, true);
   await t.runUntil(10);
@@ -60,16 +65,15 @@ test('what was pressed has the queue to itself as Lo quits', async () => {
   void t.poller.setOpen(pr(1));
   await t.runUntil(11);
   // What a review reads before it goes waits for the open pull request's check.
-  const read = vi.fn((done: () => void) => done());
+  const read = vi.fn<(done: () => void) => void>((done) => done());
   void t.poller.gate('foreground')(true).then(read);
   await t.runUntil(12);
   expect(read).not.toHaveBeenCalled();
   t.poller.finishing();
   await t.run();
   expect(read).toHaveBeenCalled();
-  const sent = () => Promise.resolve('sent');
-  const write = t.poller.writeChanging([pr(1)], sent, { changes: 'all' });
-  expect(await t.finish(write)).toBe('sent');
+  const write = t.poller.writeChanging([pr(1)], taken, { changes: 'all' });
+  expect(await t.finish(write)).toBe('taken');
   t.requests();
   await t.runUntil(120);
   expect(t.requests()).toEqual([]);

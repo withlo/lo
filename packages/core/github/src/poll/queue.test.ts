@@ -306,6 +306,30 @@ test('what waited long leaves places for what the screen waits on', async () => 
   expect(together).toHaveLength(3);
 });
 
+test('what nobody waits on never takes GraphQL’s minute from what the screen waits on', async () => {
+  const queue = new RequestQueue(1000);
+  const log: Log = [];
+  const start = performance.now();
+  const graphql = { graphql: true };
+  // Four at once for 10 s: 40 s of it.
+  for (let made = 1; made <= 4; made++) {
+    void read(queue, request(`slow ${made}`, 10_000, log, start), 'foreground', graphql);
+  }
+  await advanceTo(start, 10_000);
+  void read(queue, request('behind', 100, log, start), 'background', graphql);
+  void read(queue, request('next', 100, log, start), 'next', graphql);
+  await advanceTo(start, 59_000);
+  void read(queue, request('front', 5000, log, start), 'foreground', graphql);
+  await advanceTo(start, 70_000);
+  const at = starts(log);
+  // Both have waited long since 40 s, and wait on until the first four begin to leave the minute.
+  expect(at['next']).toBeGreaterThan(60_000);
+  expect(at['next']).toBeLessThanOrEqual(61_000);
+  // The one under way counts for the 10 s it may take, not for the few it has.
+  expect(at['behind']).toBeGreaterThan(62_000);
+  expect(at['behind']).toBeLessThanOrEqual(63_500);
+});
+
 test('a list of many pages waits long for each, so it leaves the rest of GraphQL’s time alone', async () => {
   const queue = new RequestQueue(1000);
   const log: Log = [];

@@ -52,12 +52,16 @@ const MINUTE = 60_000;
  * says nothing of how much is left: how long the answers took is the most they can have used. Past
  * what a foreground read has, GraphQL's reads still go, one at a time, rather than leave the reader
  * waiting for up to a minute: GitHub counts less than that, and has let 81 seconds of answers by.
+ * What nobody waits on never takes it there: it counts the requests under way for all they may take,
+ * and holds off however long it has waited ({@link MOST_SPENT_LONG}).
  */
 const MOST_SPENT: Readonly<Record<ReadPriority, number>> = {
   foreground: MINUTE,
   next: 40_000,
   background: 20_000,
 };
+/** The same for a background read that has waited {@link LONG_WAIT}. */
+const MOST_SPENT_LONG = 40_000;
 /**
  * The most of GraphQL's own time a read can have used, in milliseconds, however long its answer took
  * to come, or never came: GitHub gives up on a request after 10 seconds.
@@ -67,7 +71,7 @@ const MOST_OF_ONE = 10_000;
 const LOOK_AGAIN = 1000;
 /**
  * How long a read may wait behind what the screen waits on, in milliseconds. One that has waited
- * longer goes whatever else waits, every other time.
+ * longer goes whatever else waits, every other time, once GraphQL's time allows it.
  */
 const LONG_WAIT = 30_000;
 
@@ -105,8 +109,9 @@ interface Span {
  *
  * GraphQL's reads that nobody waits on hold off while it has taken much of the last minute, and once
  * it has taken all of it, they go one at a time, whoever waits on them. Everything goes one at a time
- * for as long as {@link RequestQueue.slow} says. No read waits forever: one that has waited half a
- * minute goes next, whatever else waits, though never two such in a row while something else could.
+ * for as long as {@link RequestQueue.slow} says. A read that has waited half a minute goes next,
+ * whatever else waits, though never two such in a row while something else could. Only GraphQL's time
+ * keeps one longer, so that what's left of its minute is for what the reader waits on.
  */
 export class RequestQueue {
   readonly #spacing: number;
@@ -242,17 +247,24 @@ export class RequestQueue {
       this.#lookIn(wait);
     }
 
-    const spent = this.#spent(now);
+    const spent = this.#spent(now, now);
     // With all of GraphQL's time taken, its reads wait for whatever it's answering.
     const full = spent >= MOST_SPENT.foreground && under.some(({ graphql }) => graphql);
     const waiting = this.#reads
       .filter(({ graphql }) => !(full && graphql))
       .map((read) => ({ read, priority: priorityNow(read.priority ?? 'background') }));
     if (waiting.length === 0 || reading.length >= MOST_READS.foreground) return undefined;
-    const soon = this.#soonestOf(waiting, reading, spent);
+    const going = waiting.filter(({ read, priority }) => {
+      if (!read.graphql || priority === 'foreground') return true;
+      if (priority === 'next') return spent < MOST_SPENT.next;
+      const most = now - read.since < LONG_WAIT ? MOST_SPENT.background : MOST_SPENT_LONG;
+      return this.#spent(now, now + MOST_OF_ONE) < most;
+    });
+    if (going.length < waiting.length) this.#lookIn(LOOK_AGAIN);
+    const soon = this.#soonestOf(going, reading);
     // What has waited long leaves as many places as `next` does for what the screen waits on.
     const behind = reading.filter((each) => priorityNow(each) !== 'foreground').length;
-    const longest = waiting.find(({ priority }) => priority !== 'foreground')?.read;
+    const longest = going.find(({ priority }) => priority !== 'foreground')?.read;
     const left = longest === undefined ? Infinity : longest.since + LONG_WAIT - now;
     if (left > 0 && left < Infinity) this.#lookIn(left);
     const long = left <= 0 && behind < MOST_READS.next && !(this.#longWaited && soon);
@@ -264,20 +276,13 @@ export class RequestQueue {
   }
 
   /**
-   * The read to go next of those `waiting`, by priority, then in the order they came, if there's a
-   * place for one more of its priority beside those under way, `reading`. With GraphQL's time
-   * `spent` in the last minute, its reads of the later priorities may have to hold off.
+   * The read to go next of those that may, `going`, by priority, then in the order they came, if
+   * there's a place for one more of its priority beside those under way, `reading`.
    */
   #soonestOf(
-    waiting: readonly { readonly read: Waiter; readonly priority: ReadPriority }[],
+    going: readonly { readonly read: Waiter; readonly priority: ReadPriority }[],
     reading: readonly ReadPriorityNow[],
-    spent: number,
   ): Waiter | undefined {
-    const going = waiting.filter(
-      ({ read, priority }) =>
-        !read.graphql || priority === 'foreground' || spent < MOST_SPENT[priority],
-    );
-    if (going.length < waiting.length) this.#lookIn(LOOK_AGAIN);
     const first = soonest(going.map(({ priority }) => priority));
     if (reading.length >= MOST_READS[first]) return undefined;
     if (first === 'background' && reading.some((each) => priorityNow(each) === 'background')) {
@@ -292,12 +297,12 @@ export class RequestQueue {
   }
 
   /**
-   * How long GraphQL can have taken of the minute before `now`, over every request, those under way
-   * and those that were never answered among them.
+   * How long GraphQL can have taken of the minute before `now`, over every request, those that were
+   * never answered among them, and those under way, as though they were answered at `until`.
    */
-  #spent(now: number): number {
+  #spent(now: number, until: number): number {
     const since = now - MINUTE;
-    const ended = ({ from, to = now, most }: Span) => Math.min(to, from + most);
+    const ended = ({ from, to = until, most }: Span) => Math.min(to, from + most);
     this.#spans = this.#spans.filter((span) => span.to === undefined || ended(span) > since);
     return this.#spans.reduce(
       (spent, span) => spent + Math.max(ended(span) - Math.max(span.from, since), 0),
