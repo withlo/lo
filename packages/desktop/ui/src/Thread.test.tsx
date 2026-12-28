@@ -5,8 +5,9 @@
 import { act } from 'react';
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { cleanUp, click, render, rerender } from '../test/dom.ts';
+import { cleanUp, click, render, rerender, tipOf } from '../test/dom.ts';
 import { missingRules } from '../test/classes.ts';
+import { exactly } from './formats.ts';
 import { LOADING_DELAY_MS } from './Loading.tsx';
 import { SentPost, Thread, type ThreadComment, type ThreadProps } from './Thread.tsx';
 import { ringComment, ThreadPopover } from './ThreadPopover.tsx';
@@ -19,16 +20,20 @@ afterEach(() => {
   cleanUp();
 });
 
+const AT = '2026-11-12T14:05:00Z';
+
 const MIRA: ThreadComment = {
   id: 'c1',
   author: 'mira-chen',
   when: '2 d ago',
+  at: AT,
   body: <p>Import order: the linter wants type imports last.</p>,
 };
 const RAVI: ThreadComment = {
   id: 'c2',
   author: 'ravi-k',
   when: '1 d ago',
+  at: AT,
   byAuthor: true,
   body: <p>Fixed in the next push.</p>,
 };
@@ -36,6 +41,7 @@ const MINE: ThreadComment = {
   id: 'c3',
   author: 'tess-okafor',
   when: 'just now',
+  at: AT,
   mine: true,
   body: <p>Thanks, resolving.</p>,
 };
@@ -85,6 +91,16 @@ describe('Thread', () => {
     expect(host.querySelectorAll('[data-comment] button')).toHaveLength(0);
     expect(buttons(host, 'Resolve')).toHaveLength(0);
     expect(host.textContent).not.toContain('Reply…');
+  });
+
+  it('says when each comment was written, exactly, in a tooltip, and which a bot wrote', () => {
+    const host = render(<Thread {...PROPS} comments={[{ ...MIRA, bot: true }, RAVI]} />);
+    const [mira, ravi] = [...host.querySelectorAll('[data-comment]')];
+    const time = mira!.querySelector('time')!;
+    expect([time.textContent, time.dateTime]).toEqual([MIRA.when, AT]);
+    expect(tipOf(time)).toBe(exactly(Date.parse(AT)));
+    expect(mira!.textContent).toContain('mira-chenBot');
+    expect(ravi!.textContent).not.toContain('Bot');
   });
 
   it('draws without a comment a box under it is editing, and still counts it', () => {
@@ -262,7 +278,7 @@ describe('Thread', () => {
   });
 
   it('gives each of your comments a `⋯` of its own, which opens the menu of a right-click on it', () => {
-    const older: ThreadComment = { ...MINE, id: 'm1', when: '3 d ago' };
+    const older: ThreadComment = { ...MINE, id: 'm1', when: '3 d ago', at: AT };
     const newest: ThreadComment = { ...MINE, id: 'm2' };
     const comments = [MIRA, older, RAVI, newest];
     // Where the thread has no menu, there's none.
@@ -300,7 +316,7 @@ describe('Thread', () => {
   });
 
   it('shows the `⋯` of your newest comment on a card the keyboard is on, which its keys act on', () => {
-    const older: ThreadComment = { ...MINE, id: 'm1', when: '3 d ago' };
+    const older: ThreadComment = { ...MINE, id: 'm1', when: '3 d ago', at: AT };
     const newest: ThreadComment = { ...MINE, id: 'm2' };
     const comments = [older, RAVI, newest];
     expect(keyboardOn(render(<Thread {...PROPS} comments={comments} menu />))).toEqual([]);

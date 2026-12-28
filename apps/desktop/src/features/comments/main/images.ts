@@ -25,7 +25,7 @@
 //   too long, or says it can't answer now, is asked again up to three times, after a wait each time.
 //   Anything else fails.
 // - **What's kept:** the bytes served last, 64 MiB at most, each by the account it was fetched as
-//   and its address. Avatars and attachments are also kept from run to run (`pictures.ts`), so they
+//   and its address. Avatars and attachments are also kept from run to run (`kept.ts`), so they
 //   show at once and while GitHub is silent: the files as they came, each checked, and an SVG drawn
 //   anew, whenever it's read. An attachment never changes, so it's not fetched again. An avatar may,
 //   so it's fetched all the same, for the next run. What an account fetched goes as that account is
@@ -47,7 +47,7 @@ import { imageAddress } from '@lo/markdown';
 import type { ImageAsked, PostAsked } from '../../../ipc/images.ts';
 import { AnswerTooLarge } from '../../../main/fetch.ts';
 import type { MeasuredImage } from '../contract.ts';
-import { attachmentPlace, avatarPlace, type KeptPictures, type Place } from './pictures.ts';
+import { attachmentPlace, avatarPlace, type KeptFiles, type Place } from './kept.ts';
 import type { Signatures } from './signatures.ts';
 import { isSvg, redraw, type Pixels, type Size } from './svg/write.ts';
 
@@ -151,6 +151,12 @@ export class ImageError extends Error {
 export function isFor(asked: PostAsked, as: string | undefined): boolean {
   return asked.as?.toLowerCase() === as?.toLowerCase();
 }
+
+/** Where pictures are kept from run to run. */
+export type KeptPictures = Pick<
+  KeptFiles,
+  'read' | 'keep' | 'forget' | 'forgetBot' | 'forgetAccount' | 'clear'
+>;
 
 export interface ImagesOptions {
   /** The `fetch` images come through: main's, which keeps no cookie and nothing on disk. */

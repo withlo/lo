@@ -4,8 +4,9 @@
 // diffed once for every block on it (`files.ts`). A block near the screen draws its code once it's
 // in, and those near it as the overview is first laid out draw before it's seen (`drawing.ts`);
 // one far from it draws once too, in turn with the others, for its height, and lets its code go,
-// keeping its room, or keeps it while the overview is searched. The window keeps no code but what's
-// drawn, and what's read for it a little while.
+// keeping its room, or keeps it while the overview is searched. A block whose height is known from
+// when the tab last drew it has that room from the start (`rooms.ts`). The window keeps no code but
+// what's drawn, and what's read for it a little while.
 
 import type { CodeRange, Excerpt, Walkthrough as WalkthroughNode } from '@lo/artifact';
 import { Button, Key, unsearched } from '@lo/ui';
@@ -21,6 +22,8 @@ import {
   type RenderThread,
 } from '@lo/ui/code';
 import {
+  BLOCK_ATTRIBUTE,
+  blockNumber,
   CodeBlock,
   CodeBody,
   CodeFlag,
@@ -40,6 +43,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
 } from 'react';
 
 import { openMenu } from '../../../window/commands/menus.tsx';
@@ -56,6 +60,7 @@ import { keyOf, OVERVIEW_VIEW } from './labels.ts';
 import { blockChange, linesIn, type BlockChange } from './mapping.ts';
 import { CompareButton } from './OutOfDate.tsx';
 import { usePage } from './page.ts';
+import { keepRoom, roomOf } from './rooms.ts';
 import { fileSince } from './since.ts';
 import { flagWords, labelOf } from './stale.ts';
 import { revisions } from './store.ts';
@@ -161,6 +166,55 @@ function rowsOf(target: CodeRange): number {
   return target.lines.end - target.lines.start + 1;
 }
 
+/**
+ * Where a code block's code goes, as high as `target`'s code at `commit` was when tab `tab` last drew
+ * it at this width, until it's `drawn`; and then how high it is, kept for the next time. With a
+ * `note` in the code's place, as high as the note.
+ */
+function CodeRoom({
+  tab,
+  commit,
+  target,
+  holds,
+  children,
+}: {
+  tab: string;
+  commit: string;
+  target: CodeRange;
+  holds: 'waiting' | 'drawn' | 'note';
+  children: ReactNode;
+}) {
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = body.current;
+    if (!element || holds === 'note') return undefined;
+    if (holds === 'waiting') {
+      const room = roomOf(tab, commit, target, element.getBoundingClientRect().width);
+      if (room === undefined) return undefined;
+      element.style.minHeight = `${room}px`;
+      element.dataset['loRoom'] = '';
+      return () => {
+        element.style.minHeight = '';
+        delete element.dataset['loRoom'];
+      };
+    }
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const block = element.closest(`[${BLOCK_ATTRIBUTE}]`);
+    const at = (block && blockNumber(block)) ?? 0;
+    const sized = new ResizeObserver(() => {
+      const { width, height } = element.getBoundingClientRect();
+      keepRoom(tab, commit, target, { at, width, height });
+    });
+    sized.observe(element);
+    return () => sized.disconnect();
+  }, [tab, commit, target, holds]);
+  return (
+    <CodeBody ref={body} rows={rowsOf(target)}>
+      {children}
+    </CodeBody>
+  );
+}
+
 /** A `:::code` block: the lines it names, at the commit the overview describes. */
 export function ExcerptBlock({ node, context }: { node: Excerpt; context: CodeContext }) {
   const { target } = node;
@@ -174,6 +228,8 @@ export function ExcerptBlock({ node, context }: { node: Excerpt; context: CodeCo
   // Which of its lines changed by the head on screen, said with its code, as it's drawn. After a
   // newer push is loaded, what it said of the last head stays until it's said of the new one.
   const [changed, setChanged] = useState<Changed | undefined>(undefined);
+  // Whether its code has been drawn, so its room is its code's height.
+  const [measured, setMeasured] = useState(false);
   const { head } = context;
   const flagged =
     shows.kind === 'code' &&
@@ -204,7 +260,14 @@ export function ExcerptBlock({ node, context }: { node: Excerpt; context: CodeCo
           )
         }
       >
-        <CodeBody rows={rowsOf(target)}>
+        <CodeRoom
+          tab={context.tab}
+          commit={context.commit}
+          target={target}
+          holds={
+            shows.kind === 'note' || unread !== undefined ? 'note' : measured ? 'drawn' : 'waiting'
+          }
+        >
           {shows.kind === 'note' ? (
             <CodeNote title={shows.title}>
               <Said words={shows.words} />
@@ -224,11 +287,13 @@ export function ExcerptBlock({ node, context }: { node: Excerpt; context: CodeCo
               head={head}
               target={target}
               unread={failing}
+              measured={measured}
+              measure={setMeasured}
               changed={setChanged}
               stack={context.stack}
             />
           )}
-        </CodeBody>
+        </CodeRoom>
       </CodeBlock>
     </Held>
   );
@@ -254,13 +319,13 @@ function turn(first: FirstDraw | undefined): { ready: Promise<void>; done: () =>
 
 /**
  * A code block's code: drawn once it's in, near the screen; far from it, drawn once in turn for its
- * height, and let go, keeping its room, or kept while the overview is searched. Near the screen as
- * the overview is first laid out, it draws before the overview is seen. When `head`, the head on
- * screen, isn't the overview's commit, it's drawn once what changed in its file by the head is in
- * too, its changed lines marked, and says which to `changed` as it's drawn, for its flag. The
- * review threads on its lines at the overview's commit show as they do in the diff, beside its lines
- * or between them, waiting a moment for their first read before it's drawn, and comments are written
- * under its lines.
+ * height, and let go, keeping its room, which `measure` is told it has, or kept while the overview
+ * is searched. Near the screen as the overview is first laid out, it draws before the overview is
+ * seen. When `head`, the head on screen, isn't the overview's commit, it's drawn once what changed
+ * in its file by the head is in too, its changed lines marked, and says which to `changed` as it's
+ * drawn, for its flag. The review threads on its lines at the overview's commit show as they do in
+ * the diff, beside its lines or between them, waiting a moment for their first read before it's
+ * drawn, and comments are written under its lines.
  */
 function ExcerptCode({
   tab,
@@ -270,6 +335,8 @@ function ExcerptCode({
   head,
   target,
   unread,
+  measured,
+  measure,
   changed,
   stack,
 }: {
@@ -280,6 +347,9 @@ function ExcerptCode({
   head: string | undefined;
   target: CodeRange;
   unread: (why: CodeCause) => void;
+  /** Whether it's been drawn, so its room is its code's height. */
+  measured: boolean;
+  measure: (measured: boolean) => void;
   changed: (changed: Changed | undefined) => void;
   stack?: CodeContext['stack'];
 }) {
@@ -296,8 +366,8 @@ function ExcerptCode({
   const [codeStart, setCodeStart] = useState(NO_START);
   // Its lines that changed by the head on screen, marked as it's drawn.
   const [stale, setStale] = useState<readonly number[]>(UNCHANGED);
-  // Whether it's been drawn, so its room is its code's height.
-  const [measured, setMeasured] = useState(false);
+  // Gone, as while the local copy is read again, so has its room.
+  useLayoutEffect(() => () => measure(false), [measure]);
   const drawnView = useRef<ExcerptView>(undefined);
   const want = near || searching || (nearness === 'far' && !measured);
   // Ends its turn to draw, far from the screen, once it has.
@@ -413,7 +483,7 @@ function ExcerptCode({
     if (stacked) {
       let frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
-          setMeasured(true);
+          measure(true);
           drawn.current?.();
           drew.current?.();
         });
@@ -464,7 +534,7 @@ function ExcerptCode({
     // Its height is its code's once the view has measured its lines, which it does a frame on.
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
-        setMeasured(true);
+        measure(true);
         drawn.current?.();
         drew.current?.();
       });
@@ -481,7 +551,21 @@ function ExcerptCode({
       stop();
       view.destroy();
     };
-  }, [code, codeStart.layer, codeStart.at, page, id, path, start, end, tab, tree, commit, stacked]);
+  }, [
+    code,
+    codeStart.layer,
+    codeStart.at,
+    page,
+    id,
+    path,
+    start,
+    end,
+    tab,
+    tree,
+    commit,
+    stacked,
+    measure,
+  ]);
 
   // Highlighted near the screen once the diff's job has it, which changes no line's height; drawn
   // only for its height, far from it, it isn't.

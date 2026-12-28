@@ -20,6 +20,8 @@ async function watcher(kept: Record<string, { login?: string; repository?: strin
   const git = await testGit();
   const sent = published();
   const changes: [string, Kept][] = [];
+  /** The accounts whose tabs' places were forgotten, each with how many changes came before. */
+  const forgotten: [string, number][] = [];
   const watching = new Watcher({
     github: replay.github,
     git,
@@ -28,10 +30,11 @@ async function watcher(kept: Record<string, { login?: string; repository?: strin
       kept: (id) => kept[id] ?? {},
       keep: (id, change) => changes.push([id, change]),
       acting: () => [],
+      forgetAccount: (login) => forgotten.push([login, changes.length]),
     },
     log: () => undefined,
   });
-  return { watching, sent, changes, replay };
+  return { watching, sent, changes, forgotten, replay };
 }
 
 describe('the watcher', { timeout: 60_000 }, () => {
@@ -103,11 +106,15 @@ describe('the watcher', { timeout: 60_000 }, () => {
   });
 
   it('tells each tab when an account is removed', async () => {
-    const { watching, replay } = await watcher();
+    const { watching, changes, forgotten, replay } = await watcher();
     watching.follow({ tabs: [e2e], active: 'p1' });
     await expect.poll(() => watching.snapshot('p1')?.pull.acting?.kind).toBe('account');
     replay.removeAccount('rozed-bot');
     await expect.poll(() => watching.snapshot('p1')?.pull.acting?.kind).toBe('anonymous');
+    // The store hears of it while the tab still acts as it: just before that's forgotten.
+    expect(forgotten).toEqual([
+      ['rozed-bot', changes.findIndex(([, { login }]) => login === null)],
+    ]);
     watching.stop();
   });
 

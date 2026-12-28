@@ -7,7 +7,7 @@
 import type { OverviewBlock } from '@lo/artifact';
 
 import type { Target } from '../commands/targets.ts';
-import { secureLink } from '../markdown/links.ts';
+import { goingTo } from '../markdown/links.ts';
 import { isRecord } from '../markdown/scope.ts';
 
 /**
@@ -121,18 +121,18 @@ function isVideo(node: Record<string, unknown>): boolean {
 }
 
 /**
- * Whether `node`, in a block, is drawn as a link: a link, a mention or a note's mark, and a web
- * page only when it's `https://`. An image is only looked at.
+ * Whether `node`, in a block, is drawn as a link: a link, a mention or a note's mark, and one to the
+ * web only when it leads somewhere (`goingTo`). An image is only looked at.
  */
 function isLink(node: Record<string, unknown>): boolean {
   const { kind, target, url } = node;
   if (kind === 'footnoteReference') return true;
   if (kind === 'mention' && typeof url === 'string') {
-    return secureLink(url) !== undefined;
+    return goingTo(url) !== undefined;
   }
   if (kind !== 'link' || !isRecord(target)) return false;
   if (target['kind'] === 'web') {
-    return typeof target['url'] === 'string' && secureLink(target['url']) !== undefined;
+    return typeof target['url'] === 'string' && goingTo(target['url']) !== undefined;
   }
   return true;
 }

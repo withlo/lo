@@ -219,6 +219,7 @@ describe('a prompt', () => {
       promptFor(tab, {
         kind: 'failed',
         problem: { kind: 'failed', message: HOSTILE.title, retryAt: 0 },
+        there: false,
       }),
     ).toBeUndefined();
   });

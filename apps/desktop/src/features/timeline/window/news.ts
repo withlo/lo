@@ -23,7 +23,7 @@ function doerOf(row: Row): string | undefined {
       return row.author?.login;
     case 'push':
     case 'forcePush':
-      return row.actor;
+      return row.actor.login;
     case 'event': {
       const [first] = row.parts;
       return first?.kind === 'name' ? first.name : undefined;

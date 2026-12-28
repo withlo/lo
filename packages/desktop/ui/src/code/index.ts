@@ -29,6 +29,7 @@ export type {
   FileInit,
   FileProblem,
   FileView,
+  FileViewport,
   FindKey,
   Fold,
   HeaderTarget,

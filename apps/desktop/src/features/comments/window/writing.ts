@@ -314,10 +314,15 @@ export const CHECK_FIRST = 'Check again first';
 
 /**
  * Why a box's text, or a change to a thread, wasn't sent; or, as Lo finds while it's written, why it
- * can't be: `unchanged`, the revision doesn't change its file, so GitHub takes no comment there.
+ * can't be: `unchanged`, the revision doesn't change its file, so GitHub takes no comment there; or
+ * `lines`, the lines it was to go on, chosen just before it was sent, can't be its, and `why`.
  */
 export type Refusal =
-  SendRefusal | ActRefusal | { readonly kind: 'unchanged' } | { readonly kind: 'elsewhere' };
+  | SendRefusal
+  | ActRefusal
+  | { readonly kind: 'unchanged' }
+  | { readonly kind: 'elsewhere' }
+  | { readonly kind: 'lines'; readonly why: string };
 
 /** What was being done: a comment written, an edit saved, or a change to a thread. */
 export type Doing = 'comment' | 'edit' | 'resolve' | 'unresolve' | 'delete';
@@ -418,6 +423,8 @@ export function refusalNote(
     // The head says where it goes now, and why.
     case 'elsewhere':
       return note('Where it goes has changed.', undefined, COULDNT[doing]);
+    case 'lines':
+      return note(`${refusal.why}.`, undefined, COULDNT[doing]);
     case 'paused':
       return note(
         `GitHub’s rate limit resets at ${clock(refusal.until)}.`,
@@ -596,6 +603,9 @@ export const NO_LINE_BELOW = 'No line below takes a comment';
 
 /** Why a comment's lines can't lose their first or last. */
 export const ONE_LINE = 'The comment is on one line';
+
+/** Why a comment's lines stayed as they were, where the diff doesn't draw the new ones, or went. */
+export const UNMOVED = 'Couldn’t change the comment’s lines';
 
 /** Why a comment can't go on lines another draft is on: "A draft is already on lines 35–38". */
 export function draftOn(lines: Lines): string {

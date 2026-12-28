@@ -197,7 +197,7 @@ function Body({
     case 'none':
       return <NoOverview tab={tab} standing={standing} onScreen={onScreen} />;
     case 'failed':
-      return <ReadFailed tab={tab} problem={standing.problem} subject={subject} />;
+      return <ReadFailed tab={tab} standing={standing} subject={subject} />;
     case 'unchecked':
     case 'invalid':
     case 'tooLarge':
