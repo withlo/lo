@@ -134,7 +134,16 @@ Everything a PR contains is untrusted: code, Markdown, images and artifacts.
 
 - **Scripts.** The window loads only Lo's own files, and a content security policy blocks every
   other script.
-- **Markdown and SVG** are sanitized before they're shown.
+- **Markdown** is sanitized before it's shown, and so is an overview's SVG figure, which is drawn in
+  the page.
+- **An SVG among a post's images,** as most badges are, is shown only as an image, where it runs no
+  script, loads nothing and takes no click. A file of a few hundred bytes can still hang a window
+  for good, so the window never gets the file: main reads it, and writes a new one when it's as
+  plain as a badge. That's filled shapes, words, thin solid lines, gradients along a line, clips
+  that are rectangles, and small pictures, all within one limit on how much is drawn. A file with
+  anything else isn't shown, since what's left without it might say something else. Only a blurred
+  copy of words is left out, when the same words follow in the same place, as shields.io draws a
+  shadow: the words are drawn anyway.
 - **Images** load only through the main process, and only from GitHub's image hosts. Main adds the
   account's token only for an attachment's address on github.com, which needs it in private repos;
   the signed and proxied addresses GitHub renders need none. An address GitHub signed never leaves
