@@ -144,8 +144,8 @@ describe('FileTree', () => {
     const names = ['a.ts', 'b.ts', 'c.ts', 'd.ts'];
     const files = names.map(noted);
     const clicked: string[] = [];
-    const tree = (current: string, rows = files, by = 'first') => (
-      <FileTree rows={rows} current={current} onRowClick={(key) => clicked.push(`${by} ${key}`)} />
+    const tree = (current: string, given = files, by = 'first') => (
+      <FileTree rows={given} current={current} onRowClick={(key) => clicked.push(`${by} ${key}`)} />
     );
     const host = render(tree('a.ts'));
     const said = (name: string) => host.querySelector(`[data-key="${name}"]`)!;
