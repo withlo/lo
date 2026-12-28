@@ -42,6 +42,7 @@ import {
   type AutoMergeState,
   type Bypass,
   type ConversionStep,
+  type Counted,
   type Dequeued,
   type GithubStack,
   type Jumped,
@@ -99,6 +100,17 @@ function checked(writer: MergeWriter, pull: PullRef, bypass: Bypass): Bypass {
   };
 }
 
+/** Whether GitHub counts the approval right before a merge of `pull`: the merge facts kept say so too. */
+function counting(writer: MergeWriter, pull: PullRef, counted: Counted): Counted {
+  return {
+    ...counted,
+    counts(now) {
+      writer.took(pull, [took(MERGE_FACTS, () => now)]);
+      return counted.counts(now);
+    },
+  };
+}
+
 /** What the write calls right before it goes: it doesn't, once it's given up on. */
 function goes({ signal, going }: MergeSendOptions): () => void {
   return () => {
@@ -146,8 +158,12 @@ export function mergeAsyncOn(
   request: MergeRequest,
   options: MergeSendOptions = {},
 ): Promise<Submitted | MergeRefusal> {
-  const { bypass } = options;
-  const checks = { going: goes(options), bypass: bypass && checked(writer, pull, bypass) };
+  const { bypass, counted } = options;
+  const checks = {
+    going: goes(options),
+    bypass: bypass && checked(writer, pull, bypass),
+    counted: counted && counting(writer, pull, counted),
+  };
   return writer.writeChanging([pull], (client) => mergeAsync(client, pull, request, checks), {
     changes: ALL,
     whilePaused: paused,

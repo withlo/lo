@@ -15,7 +15,7 @@ import {
   type Json,
   type ReplayFetch,
 } from '@lo/testing';
-import { expect, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 
 import { GithubClient } from '../src/client.ts';
 import { GithubError } from '../src/errors.ts';
@@ -885,9 +885,8 @@ function bypassing(names: boolean): Bypass {
   return { login: 'rozed-bot', known: undefined, names: () => names };
 }
 
-test('a merge past the rules reads them with the rest, and goes only while it bypasses what was confirmed', async () => {
-  const pull = new PullRef('rozed-dev', 'e2e', 25);
-  // What decides #25's merge, which waits on an approval, and its base branch's rules.
+/** What decides #25's merge, which waits on an approval, its base branch's rules, and its head. */
+function gated(): { snapshot: Interaction; rules: Interaction; sha: string } {
   const [snapshot, rules] = cassette('merge_e4_gated').interactions.map(
     ({ interaction }) => interaction,
   );
@@ -895,6 +894,49 @@ test('a merge past the rules reads them with the rest, and goes only while it by
   const data = asRecord(asRecord(asRecord(snapshot.response.body)['data'])['repository']);
   const sha = asRecord(data['pullRequest'])['headRefOid'];
   if (typeof sha !== 'string') throw new Error('the cassette lost its head');
+  return { snapshot, rules, sha };
+}
+
+test('a merge right after an approval reads again until github counts it, then goes once', async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const pull = new PullRef('rozed-dev', 'e2e', 25);
+  const { snapshot, rules, sha } = gated();
+  const request = direct(sha, 'SQUASH', GATED);
+  const { request: put, response } = takenMerge(25);
+  const body = `{"sha":"${sha}","merge_method":"squash","merge_action":"direct_merge"}`;
+  const answers = [noStack(25), pullRead(25, GATED), snapshot, rules];
+  /** Merges, with GitHub counting the approval from its `from`th read on: how many it took. */
+  const reads = async (from: number) => {
+    const { client, fetch } = replaying([...answers, { request: { ...put, body }, response }]);
+    let read = 0;
+    const counts = () => {
+      read += 1;
+      return read >= from;
+    };
+    const merging = attempt(
+      mergeAsync(client, pull, request, {
+        counted: { login: 'rozed-bot', known: undefined, counts },
+      }),
+    );
+    const gone = () => requests(fetch).some((each) => each.startsWith('PUT'));
+    while (!gone()) await vi.advanceTimersByTimeAsync(100);
+    expect(submittedOf(await merging).kind).toBe('accepted');
+    const asked = requests(fetch);
+    expect(asked.filter((each) => each.startsWith('PUT'))).toEqual(['PUT /pulls/25/merge-async']);
+    // What the merge would do is read again with it.
+    expect(asked.filter((each) => each === 'GET /pulls/25')).toHaveLength(read);
+    return read;
+  };
+  expect(await reads(1)).toBe(1);
+  expect(await reads(3)).toBe(3);
+  // It goes after a while all the same: GitHub says what it lacks.
+  expect(await reads(100)).toBe(5);
+});
+
+test('a merge past the rules reads them with the rest, and goes only while it bypasses what was confirmed', async () => {
+  const pull = new PullRef('rozed-dev', 'e2e', 25);
+  const { snapshot, rules, sha } = gated();
   const request = requested(adminOverride(sha, into(GATED), 'SQUASH'));
   const takes = takenBypass(25, sha);
   const reads = [noStack(25), pullRead(25, GATED), snapshot, rules];

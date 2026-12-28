@@ -39,6 +39,7 @@ import {
   aloneOrBottom,
   autoActionOf,
   overrideActionOf,
+  shipActionOf,
 } from './auto.ts';
 import type { Place } from './placing.ts';
 import { placementOf } from './together.ts';
@@ -214,7 +215,7 @@ function yoursIn(snapshot: MergeSnapshot, login: string): YourVerdict | null {
 }
 
 /** What the panel offers while it offers nothing. */
-export const NO_OFFERS: Offers = { merge: null, autoMerge: null, override: null };
+export const NO_OFFERS: Offers = { merge: null, autoMerge: null, override: null, ship: null };
 
 /** Where the pull request's merge stands, for the window to word. */
 export function stateOf({
@@ -265,6 +266,7 @@ export function stateOf({
           : { kind: 'notPossible', reason: action.reason.kind },
     auto: (turnOn.kind === 'on' && elsewhere(false)) || turnOn,
     override: (bypass.kind === 'override' && elsewhere(true)) || bypass,
+    ship: shipActionOf(snapshot, pull.number, place),
     afterPush: afterPushOf(snapshot),
     picked: pickedMethod(snapshot) ?? null,
     methods: { ...snapshot.methods },
@@ -321,18 +323,4 @@ export function pagesOf(state: MergeState): Set<string> {
     }
   }
   return pages;
-}
-
-/**
- * `found`, what's in the way of `snapshot`'s merge as `@lo/review` gave it, as the contract takes
- * it: for approve and ship's steps, which name what they wait for or stop at.
- */
-export function blockersOf(
-  found: readonly ReviewBlocker[],
-  snapshot: MergeSnapshot,
-  facts: MergeFacts,
-  pull: StatusInput['pull'],
-): Blocker[] {
-  const url = pullPage(facts, pull.owner, pull.repo, pull.number);
-  return found.map((each) => blockerOf(each, snapshot, url));
 }

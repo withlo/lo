@@ -13,10 +13,8 @@
  *   header.
  * - `mergeAction` (`./merge/action.ts`) is what the merge button does: merge with a method, add to
  *   the merge queue, or neither.
- * - `approveAndShip` and `afterApproving` (`./merge/ship.ts`) are approve and ship, `⌘⇧⏎`: the
- *   first refuses or plans the approval, and words the confirmation with what's likely next; the
- *   second, from the pull request read again once approved, merges, joins the queue, turns on
- *   auto-merge, or stops and says why.
+ * - `approveAndShip` (`./merge/ship.ts`) is approve and ship, `⌘⇧⏎`: what it approves, and what
+ *   follows once you have, a merge, the merge queue or auto-merge; or why it does neither.
  */
 
 import type {
@@ -496,8 +494,8 @@ export interface Viewer {
   readonly canMerge: boolean;
   /**
    * Whether it can merge without meeting the base branch's rules (`viewerCanMergeAsAdmin`), for
-   * the merge panel's admin override. Approve and ship never relies on it: `afterApproving` merges
-   * only when GitHub reports the rules are met.
+   * the merge panel's admin override. Approve and ship never relies on it: it asks GitHub to bypass
+   * nothing.
    */
   readonly canMergeAsAdmin: boolean;
   /**

@@ -16,12 +16,11 @@
 // GitHub stack's bottom layer. Auto-merge that's on is turned off at once (`autoMergeOff`), asking
 // nothing, since that merges nothing.
 //
-// And approve and ship: `⌘⇧⏎` asks main for a plan (`ship`), what it approves and what it expects
-// to follow, kept under a key for the reader to confirm (`shipConfirm`) in one confirmation. Main
-// reads GitHub again as it's confirmed, approves, then merges, adds to the queue or turns on
-// auto-merge through the same jobs as the panel, and says how it goes on `ships`. Auto-merge it
-// turned on after your approval is watched, and what Lo does about a push after that approval is
-// said on `watched`.
+// And approve and ship, `⌘⇧⏎`: a plan of the same kind, `ship`, whose first step approves the revision
+// on screen, through the review feature. What follows, a merge, the queue or auto-merge, goes through
+// the same jobs once GitHub has taken the approval, and `jobs` says how both go. Auto-merge it turned
+// on after your approval is watched, and what Lo does about a push after that approval is said on
+// `watched`.
 
 import { z } from 'zod';
 
@@ -195,6 +194,36 @@ export const overrideAction = z.discriminatedUnion('kind', [
 export type OverrideAction = z.output<typeof overrideAction>;
 
 /**
+ * Whether approve and ship goes now, or why not: for `reason`, or for `why`, where the pull request
+ * sits, as a layer whose merge would take others with it. There's nothing to approve on your own pull
+ * request (`own`), or once you've approved the revision on screen (`approved`). `unread` while GitHub
+ * hasn't said all that decides it of that revision; `elsewhere` while your pending review is on
+ * another one.
+ */
+export const shipAction = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('ship') }),
+  z.strictObject({ kind: z.literal('where'), why: words }),
+  z.strictObject({
+    kind: z.literal('notPossible'),
+    reason: z.enum([
+      'merged',
+      'closed',
+      'draft',
+      'own',
+      'approved',
+      'cantApprove',
+      'elsewhere',
+      'unread',
+      'blocked',
+      'noAutoMerge',
+      'noPermission',
+      'noMethod',
+    ]),
+  }),
+]);
+export type ShipAction = z.output<typeof shipAction>;
+
+/**
  * What a push before it merges does to the approvals: GitHub wants a new one (`newApproval`), it
  * merges with those already given (`keepsApprovals`), or the base branch requires no review.
  */
@@ -249,8 +278,11 @@ export const planKey = z.string().regex(/^[0-9a-f-]{36}$/);
 export const planKind = z.enum(['merge', 'enqueue', 'autoMerge', 'whenReady', 'override']);
 export type PlanKind = z.output<typeof planKind>;
 
-/** What the merge panel may offer: a merge, or an entry into the queue; auto-merge; or a bypass. */
-export type Asked = 'merge' | 'autoMerge' | 'override';
+/**
+ * What the merge panel may offer: a merge, or an entry into the queue; auto-merge; a bypass; or an
+ * approval first, and then any of them but the bypass.
+ */
+export type Asked = 'merge' | 'autoMerge' | 'override' | 'ship';
 
 /** A merge write: as a plan has it, or auto-merge turned off, which asks nothing first. */
 export const writeKind = z.enum([
@@ -328,6 +360,20 @@ export const together = z.discriminatedUnion('kind', [
 export type Together = z.output<typeof together>;
 
 /**
+ * What a plan approves before anything else, the revision on screen: `again` where your approval of
+ * it was dismissed; with the `comments` of your pending review, where you have one, submitted as the
+ * approval; and with the summary kept for the submit dialog (`summary`). `alone` where nothing
+ * follows from Lo, as auto-merge is on or it's in the merge queue already.
+ */
+export const approval = z.strictObject({
+  again: z.boolean(),
+  comments: count.nullable(),
+  summary: z.boolean(),
+  alone: z.boolean(),
+});
+export type Approval = z.output<typeof approval>;
+
+/**
  * What a merge will do, as the reader confirms it before anything is sent:
  *
  * - `key`: what names it, which the window confirms; `id`: the view it was asked for from;
@@ -341,7 +387,9 @@ export type Together = z.output<typeof together>;
  * - `named`: what the panel names of auto-merge and of a merge past the rules; nothing for a merge
  *   or a queue entry;
  * - `together`: the layers of a GitHub stack it merges with, or a chain's base branches it moves;
- *   nothing for auto-merge or a merge past the rules, which take nothing with them.
+ *   nothing for auto-merge or a merge past the rules, which take nothing with them;
+ * - `approval`: what it approves first, for approve and ship: the rest goes once GitHub has taken
+ *   that, and is what GitHub should allow by then.
  */
 export const plan = z.strictObject({
   key: planKey,
@@ -358,6 +406,7 @@ export const plan = z.strictObject({
   message: z.string().max(65_536),
   named: named.nullable(),
   together: together.nullable(),
+  approval: approval.optional(),
 });
 export type MergePlan = z.output<typeof plan>;
 
@@ -375,18 +424,20 @@ export const offer = plan.pick({
   head: true,
   named: true,
   together: true,
+  approval: true,
 });
 export type Offer = z.output<typeof offer>;
 
 /**
  * What the merge panel offers now, each a plan to confirm, or none where Lo doesn't do it, as
- * `action`, `auto` and `override` say, or hasn't worked out yet what it takes: a merge, or an entry
- * into the merge queue; auto-merge on; and a merge past the rules.
+ * `action`, `auto`, `override` and `ship` say, or hasn't worked out yet what it takes: a merge, or an
+ * entry into the merge queue; auto-merge on; a merge past the rules; and an approval first.
  */
 export const offers = z.strictObject({
   merge: offer.nullable(),
   autoMerge: offer.nullable(),
   override: offer.nullable(),
+  ship: offer.nullable(),
 });
 export type Offers = z.output<typeof offers>;
 
@@ -420,6 +471,7 @@ export type Offers = z.output<typeof offers>;
  * - `auto`, `override`: whether auto-merge, and a merge past the rules, go now, as `action` says of
  *   the merge; `afterPush`, what a push before it merges does to the approvals, which auto-merge's
  *   offer warns of.
+ * - `ship`: whether approve and ship goes now.
  * - `place`: where it sits, which decides what merges with it, or none until Lo has worked it out.
  * - `offers`: what the panel offers now, each to confirm by its key.
  */
@@ -433,6 +485,7 @@ export const mergeState = z.strictObject({
   action,
   auto: autoAction,
   override: overrideAction,
+  ship: shipAction,
   afterPush,
   picked: method.nullable(),
   methods: z.strictObject({ merge: z.boolean(), squash: z.boolean(), rebase: z.boolean() }),
@@ -621,9 +674,10 @@ export type Confirmed = z.output<typeof confirmed>;
 /**
  * Why Lo can't tell how a merge ended: its answer was lost (`noAnswer`); GitHub no longer answers
  * about it (`lost`); it was still running when Lo stopped asking (`stillPending`); Lo was stopping
- * (`stopped`); or GitHub answered a state Lo doesn't know (`status`).
+ * (`stopped`); GitHub answered a state Lo doesn't know (`status`); or the approval that goes first may
+ * not have been taken (`approval`), so nothing after it was sent.
  */
-export const unsure = z.enum(['noAnswer', 'lost', 'stillPending', 'stopped', 'status']);
+export const unsure = z.enum(['noAnswer', 'lost', 'stillPending', 'stopped', 'status', 'approval']);
 export type Unsure = z.output<typeof unsure>;
 
 /**
@@ -743,160 +797,13 @@ export const job = z.strictObject({
   watch: z.literal(true).optional(),
   /** It was confirmed before Lo last quit, and how it ended wasn't said yet. */
   earlier: z.literal(true).optional(),
+  /**
+   * How the approval that goes first stands, for approve and ship: on its way, taken, refused, or
+   * Lo can't tell. Until it's taken nothing else goes, and `state` is the approval's.
+   */
+  approval: z.enum(['now', 'done', 'failed', 'unknown']).optional(),
 });
 export type JobView = z.output<typeof job>;
-
-/** What approve and ship approves first, as `@lo/review`'s `Approval` says. */
-export const shipApproval = z.discriminatedUnion('kind', [
-  /** Approve the revision on screen. */
-  z.strictObject({ kind: z.literal('approve') }),
-  /** Approve it again: your approval of it was dismissed. */
-  z.strictObject({ kind: z.literal('reapproveDismissed') }),
-  /** Submit your pending review, recorded on it, as the approval, with its comments. */
-  z.strictObject({ kind: z.literal('submitPending'), comments: count }),
-  /** Nothing: it's your pull request, which GitHub doesn't let you approve. */
-  z.strictObject({ kind: z.literal('ownPullRequest') }),
-  /** Nothing: your latest review approves it already. */
-  z.strictObject({ kind: z.literal('alreadyApproved') }),
-]);
-export type ShipApproval = z.output<typeof shipApproval>;
-
-/**
- * Why approve and ship stops after approving, as `@lo/review`'s `Stop` says: or that it sits
- * where approve and ship doesn't merge from, a stack's layer above its bottom one, say, which
- * `text` says as the merge panel does.
- */
-export const shipStop = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('headMoved'), head: oid }),
-  z.strictObject({ kind: z.literal('headUnknown') }),
-  z.strictObject({
-    kind: z.literal('blocked'),
-    blockers: z.array(blocker),
-    autoMerge: z.boolean(),
-  }),
-  z.strictObject({ kind: z.literal('noAutoMerge'), blockers: z.array(blocker) }),
-  z.strictObject({ kind: z.literal('noPermission') }),
-  z.strictObject({ kind: z.literal('noMethod') }),
-  z.strictObject({
-    kind: z.literal('incomplete'),
-    incomplete: z.enum(['readAgain', 'checksCutShort']),
-  }),
-  z.strictObject({ kind: z.literal('where'), text: words }),
-]);
-export type ShipStop = z.output<typeof shipStop>;
-
-/**
- * What approve and ship does after approving, as `@lo/review`'s `Ship` says: merge with `method`;
- * join the merge queue, whose settings choose the method (`method` when the account may read
- * them); turn on auto-merge, or on a branch with a merge queue merge when ready, while `waitingOn`
- * clears; nothing more, as auto-merge is on or it's queued already; or stop.
- */
-export const shipStep = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('merge'), method }),
-  z.strictObject({ kind: z.literal('enqueue'), method: method.nullable() }),
-  z.strictObject({ kind: z.literal('autoMerge'), method, waitingOn: z.array(blocker) }),
-  z.strictObject({
-    kind: z.literal('enqueueWhenReady'),
-    method: method.nullable(),
-    waitingOn: z.array(blocker),
-  }),
-  z.strictObject({ kind: z.literal('autoMergeAlreadyOn'), waitingOn: z.array(blocker) }),
-  z.strictObject({ kind: z.literal('alreadyQueued') }),
-  z.strictObject({ kind: z.literal('stop'), stop: shipStop }),
-]);
-export type ShipStep = z.output<typeof shipStep>;
-
-/**
- * What approve and ship will do, for the reader to confirm before anything is sent:
- *
- * - `key`: what names it, which the window confirms; `id`: the view it was asked from;
- * - `owner`, `repo`, `number`: the pull request; `login`: the account it approves and merges as;
- *   `base`: the branch it merges into;
- * - `head`: the revision on screen, which is GitHub's head too: what it approves, and what the
- *   merge expects;
- * - `approval`: what it approves first; `summary`: whether the summary kept for the submit dialog
- *   goes with the approval;
- * - `likely`: what Lo expects to follow, which GitHub's answer after the approval decides: to stop
- *   after approving wherever its merge would take anything with it;
- * - `warning`: whether a push before it merges could merge with your approval, as auto-merge may
- *   follow and the base branch's rules keep approvals, or require no review (`afterPush`).
- */
-export const shipPlan = z.strictObject({
-  key: planKey,
-  id: tabId,
-  owner: text,
-  repo: text,
-  number,
-  login: text,
-  base: text,
-  head: oid,
-  approval: shipApproval,
-  summary: z.boolean(),
-  likely: shipStep,
-  warning: z.boolean(),
-  afterPush,
-});
-export type ShipPlan = z.output<typeof shipPlan>;
-
-/** Approve and ship's plan to confirm, or why there's none. */
-export const shipPlanned = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('plan'), plan: shipPlan }),
-  z.strictObject({ kind: z.literal('refused'), refusal }),
-]);
-export type ShipPlanned = z.output<typeof shipPlanned>;
-
-/** What the reader's confirmation of approve and ship came to. */
-export const shipConfirmed = z.discriminatedUnion('kind', [
-  /** It passed the checks at the press and runs, as `ships` says. */
-  z.strictObject({ kind: z.literal('started') }),
-  /** Something the confirmation named changed, as `why` says: the new plan is to confirm. */
-  z.strictObject({ kind: z.literal('again'), plan: shipPlan, why: words }),
-  /** Nothing was sent, for `refusal`. */
-  z.strictObject({ kind: z.literal('refused'), refusal }),
-]);
-export type ShipConfirmed = z.output<typeof shipConfirmed>;
-
-/**
- * Where approve and ship stands, once confirmed:
- *
- * - `approving`: the approval is sent, or waits its turn, or its answer was lost and Lo reads your
- *   reviews to tell whether GitHub took it;
- * - `reading`: approved, or approving skipped, Lo reads GitHub again, until it shows the approval;
- * - `sending`: `step` went through the merge jobs, as the merge from the plan named `job`, which
- *   `jobs` follows;
- * - `done`: nothing more to send, as `step` says;
- * - `stopped`: it stopped `at` approving, so nothing was approved; `unsure`, where Lo can't tell
- *   whether GitHub took the approval, as its answer was lost and no read shows it; or after
- *   approving, at the `ship` step; for `refusal`, or `stop`, `@lo/review`'s reason.
- */
-export const shipPhase = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('approving') }),
-  z.strictObject({ kind: z.literal('reading') }),
-  z.strictObject({ kind: z.literal('sending'), step: shipStep, job: planKey }),
-  z.strictObject({ kind: z.literal('done'), step: shipStep }),
-  z.strictObject({
-    kind: z.literal('stopped'),
-    at: z.enum(['approve', 'unsure', 'ship']),
-    refusal,
-    stop: shipStop.nullable(),
-  }),
-]);
-export type ShipPhase = z.output<typeof shipPhase>;
-
-/** Approve and ship from the plan named `key`, as it goes; `approved`, once the approval went. */
-export const ship = z.strictObject({
-  key: planKey,
-  owner: text,
-  repo: text,
-  number,
-  login: text,
-  base: text,
-  head: oid,
-  approval: shipApproval,
-  approved: z.boolean(),
-  phase: shipPhase,
-});
-export type ShipView = z.output<typeof ship>;
 
 /**
  * What the auto-merge watch did about a push, `head`, after you approved `approved`, on a pull
@@ -975,15 +882,14 @@ export const contract = defineContract('merge', {
       input: z.strictObject({ id: tabId, as: account }),
       reply: reply<Exclude<Confirmed, { kind: 'again' }>>(),
     },
-    /** Forgets approve and ship's plan named `key`, unless it was confirmed. */
-    cancel: { input: byKey, reply: reply<void>() },
     /** Every merge Lo sent that it still follows or hasn't been told to forget, as `jobs` has them. */
     sent: { input: z.strictObject({}), reply: reply<JobView[]>() },
     /**
      * Asks GitHub again how the merge from the plan named `key` went, when Lo couldn't tell: about
      * the merge itself while GitHub still answers about it, or else by reading the pull request
-     * again. A read: nothing is sent again. Replies whether it asks about the merge itself, which
-     * `jobs` has said is pending again by then, though that can come after the reply.
+     * again; or whether GitHub took the approval that goes first. A read: nothing is sent again.
+     * Replies whether `jobs` says so: that the merge is pending again, or how the approval stands
+     * once Lo knows, though that can come after the reply.
      */
     askAgain: { input: byKey, reply: reply<boolean>() },
     /**
@@ -1002,22 +908,6 @@ export const contract = defineContract('merge', {
      * couldn't be watched isn't said again by a Lo started again, until it can be.
      */
     dismissWatched: { input: byKey, reply: reply<void>() },
-    /**
-     * Plans approve and ship for view `id`, from what GitHub said last, or with `afresh`, from what
-     * it says now, read again: what it approves and what Lo expects to follow. Keeps it for the
-     * reader to confirm, in place of the view's last one, or says why there's none, before
-     * anything is sent.
-     */
-    ship: {
-      input: z.strictObject({ id: tabId, afresh: z.boolean().optional() }),
-      reply: reply<ShipPlanned>(),
-    },
-    /**
-     * Runs approve and ship from the plan named `key`, once, if it still holds as GitHub says now,
-     * read again: else asks again with a new plan, when something it named changed, or refuses.
-     * `ships` then says how it goes. `cancel` forgets the plan, as a merge's.
-     */
-    shipConfirm: { input: byKey, reply: reply<ShipConfirmed>() },
   },
   topics: {
     status,
@@ -1025,8 +915,6 @@ export const contract = defineContract('merge', {
     queued,
     /** A merge Lo sent, each time it changes. */
     jobs: job,
-    /** Approve and ship, each time it moves on. */
-    ships: ship,
     /** What the auto-merge watch did about a push after your approval. */
     watched,
     watchedOver,

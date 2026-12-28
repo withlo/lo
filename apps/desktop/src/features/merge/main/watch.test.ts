@@ -434,6 +434,13 @@ async function realWatch() {
     turns: new MergeTurns(),
     begin: (login, repo) => sends.begin(login, repo),
     undo: (login, repo) => sends.begin(login, repo, { offScreen: true }),
+    approvals: {
+      summary: () => 'none',
+      approve: () => Promise.reject(new Error('not here')),
+      settled: () => Promise.reject(new Error('not here')),
+      look: () => false,
+    },
+    keep: (shipped) => watch.keep(shipped),
     jobs,
     pressed: new PressedStore(database()),
     publish: () => undefined,

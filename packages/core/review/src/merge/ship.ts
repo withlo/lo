@@ -1,15 +1,10 @@
 /**
- * Approve and ship, `⌘⇧⏎` (`docs/design.md`, "Approve and ship" and "Acting on what you saw").
- *
- * It runs in two steps, so what it does after approving rests on GitHub's verdict, not Lo's
- * prediction:
- *
- * 1. {@link approveAndShip}, on the snapshot read right before it runs, refuses or returns a
- *    {@link Plan}: the head to approve, whether to approve it, and what Lo expects to happen next,
- *    which only words the confirmation.
- * 2. Once the approval lands, the caller reads the pull request again and calls
- *    {@link afterApproving} with that snapshot and the plan. It merges or joins the queue only when
- *    GitHub reports the pull request can merge. Otherwise it turns on auto-merge, or stops.
+ * Approve and ship, `⌘⇧⏎` (`docs/design.md`, "Approve and merge" and "Acting on what you saw"): what
+ * it approves, and what follows once you have ({@link approveAndShip}), which the merge panel names
+ * and one press confirms. What follows is worked out as GitHub should have the pull request by then,
+ * and GitHub decides: the merge never asks it to bypass a rule, so it refuses one that isn't met
+ * after all. Before the merge goes, GitHub has to show your approval ({@link countsYourApproval}).
+ * And the auto-merge that follows an approval is watched for a push ({@link afterPush}).
  */
 
 import {
@@ -35,7 +30,7 @@ import {
 /** Your pending review is recorded on another revision than the one on screen. */
 export type OtherRevision = Extract<ReviewRefusal, { refusal: 'otherRevision' }>;
 
-/** Approve and ship's first step: nothing, and why, or the plan its one confirmation lists. */
+/** What approve and ship does: nothing, and why, or its plan. */
 export type ApproveAndShip =
   /**
    * Nothing: the snapshot isn't complete (`incomplete`), so a field may read as GitHub's answer
@@ -69,144 +64,22 @@ export type ApproveAndShip =
    * approve code that isn't on screen. Submit it as a comment, or switch to its revision, first.
    */
   | { readonly kind: 'pendingReviewElsewhere'; readonly refusal: OtherRevision }
-  /** Approve unless that's skipped, then call {@link afterApproving}. */
+  /** Approve unless that's skipped, and then what follows. */
   | { readonly kind: 'plan'; readonly plan: Plan };
 
-/** What approve and ship approves, and what Lo expects to happen next. */
+/** What approve and ship approves, and what follows. */
 export interface Plan {
   /**
    * The head on screen, which is GitHub's head too. Approving approves it. Merging, joining the
-   * queue or turning on auto-merge expects it, so GitHub refuses if someone pushes in between, and
-   * {@link afterApproving} stops if GitHub's head is no longer it.
+   * queue or turning on auto-merge expects it, so GitHub refuses if someone pushes in between.
    */
   readonly head: string;
   /** The first step. */
   readonly approval: Approval;
-  /**
-   * What Lo expects {@link afterApproving} to return, from the snapshot as it expects GitHub to
-   * report it once you've approved. It only words the confirmation ({@link planWording}): GitHub
-   * can still block the merge for a rule Lo can't see, and then approve and ship turns on
-   * auto-merge instead of merging.
-   */
-  readonly likely: Ship;
-  /**
-   * Whether the confirmation warns that a push before it merges could merge without a new review.
-   * GitHub keeps auto-merge on when someone with write access pushes, so it warns when the next
-   * step may be auto-merge and the base branch's rules don't want a new approval after a push
-   * (`pushNeedsNewApproval`). The next step may be auto-merge when it's likely, and also when a
-   * merge is likely only because Lo expects GitHub to stop blocking once you've approved, and when
-   * auto-merge is on already. It doesn't warn on your own pull request, which you don't approve.
-   * While Lo runs, {@link afterPush} turns off the auto-merge approve and ship turned on when such
-   * a push follows your approval, but never auto-merge someone else turned on, before or after, or
-   * one turned on again with another method: the confirmation words the warning for which it is.
-   */
-  readonly staleApprovalWarning: boolean;
-  /**
-   * Whether a push after the approval would still count it: you approve, or approved already,
-   * rather than it being your own pull request, and the base branch's rules keep approvals after a
-   * push. Auto-merge on then could merge a push with your approval, so a question that didn't warn
-   * of it (a likely merge or queue entry GitHub already allows) never turns into auto-merge
-   * ({@link asAsked}).
-   */
-  readonly approvalOutlivesPush: boolean;
-}
-
-/**
- * What the confirmation says follows the approval, from the plan's `likely`, such as "will likely
- * merge" or "will likely wait for checks, with auto-merge on", and then the stale-approval warning
- * when there is one.
- */
-export function planWording(plan: Plan): string {
-  const next = nextStep(plan.likely);
-  return plan.staleApprovalWarning
-    ? `${next}. While auto-merge is on, a push could merge without a new review`
-    : next;
-}
-
-function nextStep(likely: Ship): string {
-  switch (likely.kind) {
-    case 'merge':
-      return 'will likely merge';
-    case 'enqueue':
-      return 'will likely join the merge queue';
-    case 'autoMerge':
-      return `will likely wait for ${waitsFor(likely.waitingOn)}, with auto-merge on`;
-    case 'enqueueWhenReady':
-      return `will likely wait for ${waitsFor(likely.waitingOn)}, then join the merge queue`;
-    case 'autoMergeAlreadyOn':
-      return likely.waitingOn.length === 0
-        ? 'will likely merge: auto-merge is on'
-        : `will likely wait for ${waitsFor(likely.waitingOn)}, with auto-merge on already`;
-    case 'alreadyQueued':
-      return 'is in the merge queue already';
-    case 'stop':
-      return `will likely stop: ${stopReason(likely.stop)}`;
-    default:
-      return outsideCase(likely, 'will likely stop');
-  }
-}
-
-function stopReason(stop: Stop): string {
-  switch (stop.kind) {
-    case 'headMoved':
-      return 'someone pushed after the approval';
-    case 'headUnknown':
-      return "GitHub didn't report the head";
-    case 'blocked':
-      return "something waiting won't fix blocks it";
-    case 'noAutoMerge':
-      return "you can't turn on auto-merge";
-    case 'noPermission':
-      return "you can't merge into the base branch";
-    case 'noMethod':
-      return 'the repository allows no merge method';
-    case 'incomplete':
-      return stop.incomplete === 'readAgain'
-        ? 'GitHub left part of its answer out'
-        : 'Lo read only the first 1,000 checks';
-    default:
-      return outsideCase(stop, "GitHub's answer isn't one Lo knows");
-  }
-}
-
-/**
- * What waiting blockers wait for, as a list for the confirmation: "checks", "an approval and
- * checks".
- */
-function waitsFor(waiting: readonly Blocker[]): string {
-  const kinds: string[] = [];
-  for (const blocker of waiting) {
-    const kind = waitKind(blocker);
-    if (kind !== undefined && !kinds.includes(kind)) kinds.push(kind);
-  }
-  const last = kinds.pop();
-  if (last === undefined) return 'GitHub';
-  return kinds.length === 0 ? last : `${kinds.join(', ')} and ${last}`;
-}
-
-function waitKind(blocker: Blocker): string | undefined {
-  switch (blocker.kind) {
-    case 'approvals':
-      return blocker.more === 1 && blocker.codeOwners.length === 0 ? 'an approval' : 'approvals';
-    case 'check':
-      return blocker.check.state === 'awaitingApproval' ? "a deployment's approval" : 'checks';
-    case 'rule':
-      return 'other rules';
-    case 'checkingMergeability':
-      return 'GitHub to check mergeability';
-    case 'merged':
-    case 'closed':
-    case 'draft':
-    case 'conflicts':
-    case 'outOfDate':
-    case 'changesRequested':
-    case 'notReported':
-    case 'conversations':
-    case 'unexplained':
-      return undefined;
-    default:
-      return outsideCase(blocker, undefined);
-  }
+  /** What follows, once you've approved. */
+  readonly follows: Ship;
+  /** The snapshot as GitHub should have it once you've approved, which `follows` is worked out from. */
+  readonly approved: MergeSnapshot;
 }
 
 /** Whether approve and ship approves. */
@@ -215,13 +88,13 @@ export type Approval =
   | { readonly kind: 'approve' }
   /**
    * Approve the head on screen again: your latest review of it was dismissed, such as by a
-   * maintainer, so the confirmation says so.
+   * maintainer, so the merge panel says so.
    */
   | { readonly kind: 'reapproveDismissed' }
   /**
    * Approve the head on screen by submitting your pending review, which is recorded on it and
-   * holds `comments` comments: GitHub takes no other review from you while it's pending. The
-   * confirmation says the comments go with the approval.
+   * holds `comments` comments: GitHub takes no other review from you while it's pending. The merge
+   * panel says the comments go with the approval.
    */
   | { readonly kind: 'submitPending'; readonly comments: number }
   /** Skip it: it's your pull request, which GitHub doesn't let you approve. */
@@ -244,12 +117,11 @@ export function approves(approval: Approval): boolean {
   }
 }
 
-/** What approve and ship does after approving. */
+/** What approve and ship does once you've approved. */
 export type Ship =
   /**
-   * Merge it with this method. {@link afterApproving} returns it only when GitHub reports the pull
-   * request can merge (`CLEAN`, `HAS_HOOKS` or `UNSTABLE`) and nothing Lo sees blocks it, so it
-   * never relies on an admin's bypass.
+   * Merge it with this method: only when nothing Lo sees blocks it, and GitHub reports it can merge
+   * (`CLEAN`, `HAS_HOOKS` or `UNSTABLE`), or blocked it only for the approval you give.
    */
   | { readonly kind: 'merge'; readonly method: MergeMethod }
   /**
@@ -263,8 +135,8 @@ export type Ship =
    * can't see, which auto-merge waits for too.
    *
    * If GitHub refuses because the pull request can merge already ("clean status" or "unstable
-   * status"), read it again and call {@link afterApproving} again. Never merge on any other
-   * refusal: for an admin, that merge could skip a rule.
+   * status"), it merges with that method instead: what it waited for has cleared. Never on any other
+   * refusal.
    */
   | {
       readonly kind: 'autoMerge';
@@ -290,10 +162,6 @@ export type Ship =
 
 /** Why approve and ship stops. */
 export type Stop =
-  /** GitHub's head isn't the one approved: someone pushed after the approval. Lo shows the new revision. */
-  | { readonly kind: 'headMoved'; readonly approved: string; readonly head: string }
-  /** GitHub reported no head, so Lo can't tell that it's still the one approved. */
-  | { readonly kind: 'headUnknown' }
   /**
    * Something waiting won't fix blocks it. These are every blocker, those waiting won't fix first,
    * as `blockers` orders them. With `autoMerge`, auto-merge is on, so GitHub merges it if they all
@@ -309,23 +177,17 @@ export type Stop =
   /** GitHub lets it merge, but you can't merge into the base branch. */
   | { readonly kind: 'noPermission' }
   /** The repository allows no merge method. */
-  | { readonly kind: 'noMethod' }
-  /**
-   * The snapshot read after approving isn't complete (`incomplete`): read again, unless reading
-   * again can't help.
-   */
-  | { readonly kind: 'incomplete'; readonly incomplete: Incomplete };
+  | { readonly kind: 'noMethod' };
 
 function stopped(stop: Stop): Ship {
   return { kind: 'stop', stop };
 }
 
 /**
- * Approve and ship's first step, from a snapshot read right before it runs.
+ * What approve and ship does from `snapshot`.
  *
- * - It does nothing with a snapshot that isn't complete, as {@link afterApproving} and
- *   {@link afterPush} don't: a part GitHub left out could read as its answer, such as auto-merge
- *   reading as off.
+ * - It does nothing with a snapshot that isn't complete, as {@link afterPush} doesn't: a part GitHub
+ *   left out could read as its answer, such as auto-merge reading as off.
  * - It does nothing to a merged or closed pull request, or to a draft. It does nothing when
  *   GitHub's head or the head on screen is missing, or GitHub's head isn't the head on screen, so
  *   it never approves what you didn't see. Heads are full commit SHAs, compared ignoring case.
@@ -337,8 +199,11 @@ function stopped(stop: Stop): Ship {
  * - With a pending review, which GitHub allows one of and while which it takes no other review
  *   from you, it approves by submitting that review when it's recorded on the head on screen, and
  *   does nothing when it's recorded on another revision, or on a commit GitHub no longer has.
- * - The plan's `likely` is what {@link afterApproving} would return if GitHub reported what Lo
- *   expects once you've approved. It's only a prediction, for the confirmation's wording.
+ * - What follows your approval: nothing when it's in the queue already, or auto-merge is on. It stops,
+ *   with the blockers, when something waiting won't fix blocks the merge. It merges with the
+ *   preferred method, or joins the queue on a branch that requires one, when nothing would then block
+ *   it. Otherwise only things waiting will fix block it, and it turns on auto-merge, or merge when
+ *   ready on a queue branch.
  */
 export function approveAndShip(snapshot: MergeSnapshot): ApproveAndShip {
   const missing = incomplete(snapshot);
@@ -379,126 +244,12 @@ export function approveAndShip(snapshot: MergeSnapshot): ApproveAndShip {
     approval = { kind: 'approve' };
   }
 
-  const likely = ship(approves(approval) ? withYourApproval(snapshot) : snapshot);
-  let mayAutoMerge: boolean;
-  switch (likely.kind) {
-    case 'autoMerge':
-    case 'enqueueWhenReady':
-    case 'autoMergeAlreadyOn':
-      mayAutoMerge = true;
-      break;
-    case 'merge':
-    case 'enqueue':
-      mayAutoMerge = !githubLetsItMerge(snapshot);
-      break;
-    case 'alreadyQueued':
-    case 'stop':
-      mayAutoMerge = false;
-      break;
-    default:
-      mayAutoMerge = outsideCase(likely, true);
-  }
-  const approvalOutlivesPush =
-    approval.kind !== 'ownPullRequest' && !pushNeedsNewApproval(snapshot.rules);
-  return {
-    kind: 'plan',
-    plan: {
-      head: headOnScreen,
-      approval,
-      likely,
-      staleApprovalWarning: mayAutoMerge && approvalOutlivesPush,
-      approvalOutlivesPush,
-    },
-  };
+  const approved = approves(approval) ? withYourApproval(snapshot) : snapshot;
+  const plan = { head: headOnScreen, approval, follows: ship(approved), approved };
+  return { kind: 'plan', plan };
 }
 
-/**
- * Approve and ship's second step: what to do once approved, from the pull request read again after
- * the approval, in full. When the plan's approval skips approving, the snapshot
- * {@link approveAndShip} read will do.
- *
- * - It stops when the snapshot isn't complete.
- * - It stops if GitHub reports no head, or a head that isn't the plan's.
- * - It does nothing more when the pull request is in the queue already.
- * - It stops, with the blockers, when something waiting won't fix blocks the merge.
- * - It does nothing more when auto-merge is on.
- * - It merges with the preferred method, or joins the queue on a branch that requires one, only
- *   when GitHub reports the pull request can merge (`CLEAN`, `HAS_HOOKS` or `UNSTABLE`, or
- *   `BEHIND` on a queue branch) and nothing Lo sees blocks it. In those states GitHub's rules are
- *   met, so approve and ship never merges past a rule, even for an admin GitHub would let bypass
- *   one.
- * - Otherwise only things waiting will fix block it, and it turns on auto-merge, or merge when
- *   ready on a queue branch. When Lo's explanation of a `BLOCKED` is only partial, auto-merge waits
- *   for what it can't see too.
- */
-export function afterApproving(snapshot: MergeSnapshot, plan: Plan): Ship {
-  const missing = incomplete(snapshot);
-  if (missing !== undefined) return stopped({ kind: 'incomplete', incomplete: missing });
-  if (snapshot.head === '') return stopped({ kind: 'headUnknown' });
-  if (!sameCommit(snapshot.head, plan.head)) {
-    return stopped({ kind: 'headMoved', approved: plan.head, head: snapshot.head });
-  }
-  return ship(snapshot);
-}
-
-/**
- * Whether `now`, what {@link afterApproving} returned, is what the confirmation asked about with
- * `plan`, from its `likely`: the same step, or the one it becomes when GitHub's answer differs from
- * Lo's prediction, which the confirmation's "will likely" allows. A merge and auto-merge with the
- * same method are one ask, and so are joining the queue and merge when ready: each lands on the
- * same branch the same way, sooner or later. A step that does nothing more (auto-merge on already,
- * in the queue already, or a stop) always is.
- *
- * A merge or queue entry becomes auto-merge or merge when ready only when the confirmation warned
- * that a push could then merge with your approval (`staleApprovalWarning`), or when that can't
- * happen (`approvalOutlivesPush` is false): you confirmed only what it said.
- *
- * Anything else, such as a merge after a confirmation that predicted a stop and named no method,
- * or a merge with another method, isn't: approve and ship stops after approving and says what
- * GitHub now allows (`docs/design.md`, "Merging": every merge asks first, naming the method and the
- * target, and one confirmation lists exactly what will happen).
- */
-export function asAsked(plan: Plan, now: Ship): boolean {
-  const asked = plan.likely;
-  const warned = plan.staleApprovalWarning || !plan.approvalOutlivesPush;
-  switch (now.kind) {
-    case 'autoMergeAlreadyOn':
-    case 'alreadyQueued':
-    case 'stop':
-      return true;
-    case 'merge':
-      return (asked.kind === 'merge' || asked.kind === 'autoMerge') && asked.method === now.method;
-    case 'autoMerge':
-      if (asked.kind === 'autoMerge') return asked.method === now.method;
-      return asked.kind === 'merge' && asked.method === now.method && warned;
-    case 'enqueue':
-      return asked.kind === 'enqueue' || asked.kind === 'enqueueWhenReady';
-    case 'enqueueWhenReady':
-      if (asked.kind === 'enqueueWhenReady') return true;
-      return asked.kind === 'enqueue' && warned;
-    default:
-      return outsideCase(now, false);
-  }
-}
-
-/**
- * Whether `now` is auto-merge, or merge when ready, standing in for the merge or queue entry `plan`
- * asked about without warning that a push could then merge with your approval: the one swap
- * {@link asAsked} refuses for the warning alone.
- */
-export function unwarnedAutoMerge(plan: Plan, now: Ship): boolean {
-  const asked = plan.likely.kind;
-  const swapped =
-    (asked === 'merge' && now.kind === 'autoMerge') ||
-    (asked === 'enqueue' && now.kind === 'enqueueWhenReady');
-  return swapped && !asAsked(plan, now);
-}
-
-/**
- * Whether the snapshot shows your approval of `head`: your latest review approves it. GitHub can
- * still answer from before an approval landed for a moment after it, with your earlier review, so
- * approve and ship reads again while it doesn't.
- */
+/** Whether the snapshot shows your approval of `head`: your latest review approves it. */
 export function showsYourApproval(snapshot: MergeSnapshot, head: string): boolean {
   return latestReviews(snapshot).some(
     (review) =>
@@ -507,6 +258,45 @@ export function showsYourApproval(snapshot: MergeSnapshot, head: string): boolea
       review.commit !== undefined &&
       sameCommit(review.commit, head),
   );
+}
+
+/**
+ * Whether GitHub, as `snapshot` has it, counts your approval of `head`, given a moment ago: it shows
+ * it, and either says the pull request can merge or is held up by something else Lo sees. While it
+ * still blocks it for what your approval should settle, or for nothing Lo can explain, what it says
+ * may be from before the approval landed: read again.
+ */
+export function countsYourApproval(snapshot: MergeSnapshot, head: string): boolean {
+  if (!showsYourApproval(snapshot, head)) return false;
+  if (githubLetsItMerge(snapshot)) return true;
+  return blockers(snapshot).some((blocker) => !mayPredateYourApproval(blocker));
+}
+
+/**
+ * Whether GitHub may list `blocker` only because it hasn't counted your approval yet: it's about
+ * reviews, with no one named who requested changes, or nothing Lo sees explains it.
+ */
+function mayPredateYourApproval(blocker: Blocker): boolean {
+  switch (blocker.kind) {
+    case 'approvals':
+    case 'unexplained':
+    case 'checkingMergeability':
+      return true;
+    case 'changesRequested':
+      return blocker.by.length === 0;
+    case 'merged':
+    case 'closed':
+    case 'draft':
+    case 'conflicts':
+    case 'outOfDate':
+    case 'check':
+    case 'notReported':
+    case 'conversations':
+    case 'rule':
+      return false;
+    default:
+      return outsideCase(blocker, false);
+  }
 }
 
 /**
@@ -634,7 +424,7 @@ function sameCommit(a: string, b: string): boolean {
   return sameLogin(a, b);
 }
 
-/** What to do once approved, from the snapshot as GitHub reports it, or as Lo expects it to. */
+/** What to do once approved, from the snapshot as GitHub should have it then. */
 function ship(snapshot: MergeSnapshot): Ship {
   if (snapshot.queue.inQueue) return { kind: 'alreadyQueued' };
   const found = blockers(snapshot);
@@ -686,8 +476,7 @@ function githubLetsItMerge(snapshot: MergeSnapshot): boolean {
 }
 
 /**
- * The snapshot as Lo expects GitHub to report it after you approve the head on screen. It's only
- * for the plan's `likely`.
+ * The snapshot as Lo expects GitHub to report it after you approve the head on screen.
  *
  * - Your approval replaces your latest review, and GitHub drops the request for your review.
  * - It covers the code-owner requests for you and for your teams, when it counts.

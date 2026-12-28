@@ -35,7 +35,6 @@ import type { Database } from '../../../main/database.ts';
 import type { Confirmed, Method, Watched } from '../contract.ts';
 import { REFUSALS } from '../service.ts';
 import { readsHeldUntil, type AutoAnswer, type MergingPoller, type WatchRead } from './merging.ts';
-import type { Shipped } from './ship.ts';
 
 /**
  * How long between reads of a watched pull request, in milliseconds: 2 minutes while Lo is on
@@ -51,6 +50,21 @@ function isMethod(value: unknown): value is Method {
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** What approve and ship keeps for the auto-merge it turns on: as {@link ShipWatch.keep} takes it. */
+export interface Shipped {
+  readonly login: string;
+  readonly pull: PullRef;
+  /** The head you approved, which auto-merge expects. */
+  readonly head: string;
+  /** The branch it merges into. */
+  readonly base: string;
+  /**
+   * The method sent, or nothing on a branch with a merge queue, where GitHub reports a merge
+   * commit whatever was asked, so the watch doesn't compare it.
+   */
+  readonly method: Method | null;
 }
 
 /** Auto-merge approve and ship turned on, as `merge_shipped` keeps it. */

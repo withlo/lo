@@ -129,8 +129,8 @@ class Pressed extends Submitter {
     return super.submit(id, on, event, body, shown ?? this.#all);
   }
 
-  override approve(id: string, head: string, shown?: ShownComments, heard?: () => void) {
-    return super.approve(id, head, shown ?? this.#all, heard);
+  override approve(id: string, head: string, shown?: ShownComments) {
+    return super.approve(id, head, shown ?? this.#all);
   }
 }
 
@@ -153,6 +153,8 @@ function setup({
 }: Setup = {}) {
   const sent: ReviewWrite[] = [];
   const published: Submission[] = [];
+  /** Whose summary on what was said to be another. */
+  const summaries: string[] = [];
   /** When each read of your reviews was made, by this computer's clock. */
   const readAt: number[] = [];
   /** Who waited on each read of your pending review asked for. */
@@ -210,7 +212,6 @@ function setup({
   const options: SubmitterOptions = {
     view: (id) => (id === view.id ? view : undefined),
     written: (id, login) => (id === view.id ? writtenIn(view, login) : undefined),
-    onScreen: () => view.shown,
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are read.
     poller: () => Promise.resolve(fake as unknown as SubmitPoller),
     reviews,
@@ -222,6 +223,7 @@ function setup({
       return next instanceof Error ? Promise.reject(next) : Promise.resolve(next!);
     },
     publish: (each) => published.push(each),
+    summaryChanged: (pull, login) => summaries.push(`${login} on ${pull.toString()}`),
     log: () => {},
     settleAfter: 10_000,
     retryAfter: 30_000,
@@ -231,7 +233,19 @@ function setup({
   made.follow(view.id);
   const summary = () => drafts.summary('rozed-bot', PULL);
   const state = () => published.at(-1)?.state ?? null;
-  return { made, sent, published, readAt, summary, state, details, asked, due, pressed };
+  return {
+    made,
+    sent,
+    published,
+    readAt,
+    summary,
+    summaries,
+    state,
+    details,
+    asked,
+    due,
+    pressed,
+  };
 }
 
 /** What a summary is kept by. */
@@ -879,9 +893,13 @@ describe('a view switched to another account', () => {
 
 describe('approving, as approve and ship does', () => {
   test('approves the revision on screen, with the summary kept, which then goes', async () => {
-    const { made, sent, summary, published } = setup({ answers: [{ review: 'PRR_3' }] });
-    made.draft('t1', 'rozed-bot', 'Ship it.');
+    const { made, sent, summary, summaries, published } = setup({
+      answers: [{ review: 'PRR_3' }],
+    });
+    for (const typed of ['S', 'Ship it.']) made.draft('t1', 'rozed-bot', typed);
     expect(made.summaryOf('t1')).toBe('text');
+    // Said once: what's typed next is still one.
+    expect(summaries).toEqual([`rozed-bot on ${PULL.toString()}`]);
     await expect(made.approve('t1', HEAD.toUpperCase())).resolves.toEqual({ kind: 'approved' });
     expect(sent).toEqual([
       {
@@ -897,6 +915,7 @@ describe('approving, as approve and ship does', () => {
       },
     ]);
     expect(summary()).toBeUndefined();
+    expect(summaries).toHaveLength(2);
     expect(published.at(-1)).toMatchObject({
       state: null,
       submitted: { event: 'APPROVE', on: HEAD },
@@ -917,15 +936,9 @@ describe('approving, as approve and ship does', () => {
 
   test('a push GitHub has that the reader didn’t see approves nothing', async () => {
     const { made, sent, state } = setup({ latest: OLDER });
-    await expect(made.approve('t1', HEAD)).resolves.toEqual({ kind: 'moved', head: OLDER });
-    expect(sent).toEqual([]);
-    expect(state()).toBeNull();
-  });
-
-  test('another revision on screen than the one confirmed approves nothing', async () => {
-    const { made, sent } = setup({ view: info({ shown: OLDER, latest: HEAD }) });
     await expect(made.approve('t1', HEAD)).resolves.toMatchObject({ kind: 'refused' });
     expect(sent).toEqual([]);
+    expect(state()).toBeNull();
   });
 
   test('your own pull request, a pending review on another revision, a view acting as nobody, or a run approve nothing', async () => {
@@ -949,7 +962,7 @@ describe('approving, as approve and ship does', () => {
     expect(sent).toEqual([]);
   });
 
-  test('a lost answer is heard at once, resolves once a read of your reviews finds the approval, and nothing goes meanwhile', async () => {
+  test('a lost answer resolves once a read of your reviews finds the approval, and nothing goes meanwhile', async () => {
     vi.useFakeTimers();
     const { made, sent } = setup({
       answers: [lost()],
@@ -957,12 +970,8 @@ describe('approving, as approve and ship does', () => {
     });
     made.draft('t1', 'rozed-bot', 'Ship it.');
     let approved: unknown;
-    let heard = 0;
-    void made
-      .approve('t1', HEAD, undefined, () => (heard += 1))
-      .then((answer) => (approved = answer));
+    void made.approve('t1', HEAD).then((answer) => (approved = answer));
     await vi.advanceTimersByTimeAsync(0);
-    expect(heard).toBe(1);
     expect(approved).toBeUndefined();
     await expect(made.approve('t1', HEAD)).resolves.toMatchObject({ kind: 'refused' });
     await expect(made.submit('t1', HEAD, 'APPROVE', 'Ship it.')).resolves.toEqual({
@@ -985,5 +994,23 @@ describe('approving, as approve and ship does', () => {
     await vi.advanceTimersByTimeAsync(0);
     quitting.made.stop();
     await expect(unknown).resolves.toMatchObject({ kind: 'unknown' });
+  });
+
+  test('one Lo can’t tell is looked for again once asked, and heard then', async () => {
+    vi.useFakeTimers();
+    const offline = new GithubError({ kind: 'network', failure: 'offline', message: 'ENOTFOUND' });
+    const { made, sent } = setup({
+      answers: [lost()],
+      reads: [offline, offline, offline, { reviews: [review({ state: 'APPROVED' })], ahead: 0 }],
+    });
+    const unknown = made.approve('t1', HEAD);
+    expect(made.look('rozed-bot', PULL)).toBe(false);
+    await vi.advanceTimersByTimeAsync(70_000);
+    await expect(unknown).resolves.toMatchObject({ kind: 'unknown' });
+    const settled = made.settled('rozed-bot', PULL);
+    expect(made.look('rozed-bot', PULL)).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    await expect(settled).resolves.toEqual({ kind: 'approved' });
+    expect(sent).toHaveLength(1);
   });
 });

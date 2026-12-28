@@ -1,4 +1,4 @@
-// What `a` and `⌥⏎` do in the merge panel, decided from what GitHub said, as `@lo/review`'s
+// What `a`, `⌥⏎` and `⌘⇧⏎` do in the merge panel, decided from what GitHub said, as `@lo/review`'s
 // `mergeAction` decides what `⌘⏎` does. `a` turns auto-merge on when only waits stand in the way, or
 // a block Lo can't explain, which may be one: GitHub then merges the pull request, or on a branch
 // with a merge queue adds it to the queue, once they clear. With auto-merge on, `a` turns it off.
@@ -6,18 +6,32 @@
 // what's in the way: not a draft, nor conflicts, which no rule makes, and not from a GitHub stack's
 // layer above its bottom one. Either is a merge's write, so it goes where a merge does: alone, or
 // from a GitHub stack's bottom layer, never with layers below it, which its write can't name.
-// Nothing here calls Electron or GitHub.
+// `⌘⇧⏎` approves the revision on screen first, and then does what GitHub should allow by then, as
+// `@lo/review`'s `approveAndShip` says. You approve only what's on screen, so it merges no layer below
+// with it. Nothing here calls Electron or GitHub.
 
 import type { MergeFacts } from '@lo/github';
 import {
+  approveAndShip,
+  approves,
   blockers,
   isWait,
   pickedMethod,
   pushNeedsNewApproval,
   type MergeSnapshot,
+  type Ship,
 } from '@lo/review';
 
-import type { AfterPush, AutoAction, OverrideAction } from '../contract.ts';
+import type {
+  AfterPush,
+  AutoAction,
+  Method,
+  OverrideAction,
+  PlanKind,
+  ShipAction,
+} from '../contract.ts';
+import type { Place } from './placing.ts';
+import { convertFirst, numbers } from './together.ts';
 import type { Where } from './where.ts';
 
 /** Why `a` can't do anything now, as its action. */
@@ -83,6 +97,113 @@ export function overrideActionOf(snapshot: MergeSnapshot, aboveBottom: boolean):
   if (found.some((blocker) => blocker.kind === 'conflicts')) return no('conflicts');
   if (pickedMethod(snapshot) === undefined) return no('noMethod');
   return { kind: 'override' };
+}
+
+/** What follows an approval: as what write, with which method, and whether it's on already, so Lo sends none. */
+export interface Follows {
+  readonly kind: PlanKind;
+  readonly method: Method | null;
+  readonly already: boolean;
+}
+
+/** What `ship` does once `approved` holds what GitHub should say by then: nothing where it stops. */
+export function followsOf(ship: Ship, { queue, autoMerge }: MergeSnapshot): Follows | undefined {
+  // A queue's settings choose its method, which GitHub reports as a merge commit whatever was asked.
+  const queues = queue.method ?? null;
+  switch (ship.kind) {
+    case 'merge':
+    case 'autoMerge':
+      return { kind: ship.kind, method: ship.method, already: false };
+    case 'enqueue':
+      return { kind: 'enqueue', method: queues, already: false };
+    case 'enqueueWhenReady':
+      return { kind: 'whenReady', method: queues, already: false };
+    case 'autoMergeAlreadyOn':
+      return queue.required
+        ? { kind: 'whenReady', method: queues, already: true }
+        : { kind: 'autoMerge', method: autoMerge?.method ?? null, already: true };
+    case 'alreadyQueued':
+      return { kind: 'enqueue', method: queues, already: true };
+    case 'stop':
+      return undefined;
+    default:
+      ship satisfies never;
+      return undefined;
+  }
+}
+
+/** Why `⌘⇧⏎` can't approve and ship now, as its action. */
+function noShip(reason: Extract<ShipAction, { kind: 'notPossible' }>['reason']): ShipAction {
+  return { kind: 'notPossible', reason };
+}
+
+/** What `⌘⇧⏎` does now with pull request `number`, which `snapshot` holds, from `place`, if Lo knows it. */
+export function shipActionOf(
+  snapshot: MergeSnapshot,
+  number: number,
+  place: Place | undefined,
+): ShipAction {
+  const no = noShip;
+  const ship = approveAndShip(snapshot);
+  switch (ship.kind) {
+    case 'plan':
+      break;
+    case 'merged':
+    case 'closed':
+    case 'draft':
+      return no(ship.kind);
+    case 'incomplete':
+    case 'headMoved':
+    case 'headUnknown':
+      return no('unread');
+    case 'cannotApprove':
+      return no('cantApprove');
+    case 'pendingReviewElsewhere':
+      return no('elsewhere');
+    default:
+      ship satisfies never;
+      return no('unread');
+  }
+  const { approval, approved, follows } = ship.plan;
+  if (!approves(approval)) return no(approval.kind === 'ownPullRequest' ? 'own' : 'approved');
+  if (follows.kind === 'stop') return no(follows.stop.kind);
+  const then = followsOf(follows, approved);
+  const why = then && place && shipFrom(place, number, then);
+  // With nothing to say yet, Lo is still finding out.
+  return why === undefined || why === '' ? { kind: 'ship' } : { kind: 'where', why };
+}
+
+/**
+ * Why `⌘⇧⏎` doesn't approve and ship pull request `number` from `place`, once what follows the
+ * approval is `follows`: where its merge would take layers below it that the approval isn't of, or
+ * move it onto another branch before it merges. Nothing where it does.
+ */
+export function shipFrom(
+  { where, taking }: Place,
+  number: number,
+  { kind, already }: Pick<Follows, 'kind' | 'already'>,
+): string | undefined {
+  if (already) return undefined;
+  if (kind === 'autoMerge' || kind === 'whenReady') return aloneOrBottom(where, number, false);
+  switch (taking.kind) {
+    case 'alone':
+      return undefined;
+    case 'stack': {
+      const below = taking.below.map((layer) => layer.number);
+      return `${numbers(below)} would merge too`;
+    }
+    case 'chain': {
+      const { retargetBefore: before } = taking.plan;
+      return before && `Change #${number}’s base branch to ${before.to} first`;
+    }
+    case 'convert':
+      return convertFirst();
+    case 'refused':
+      return taking.why;
+    default:
+      taking satisfies never;
+      throw new Error(`a merge Lo doesn’t know: ${JSON.stringify(taking)}`);
+  }
 }
 
 /** What a push before it merges does to the approvals, as the base branch's rules say. */
