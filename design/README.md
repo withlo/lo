@@ -1073,7 +1073,8 @@ by its address: the empty disc, then the Swap, once.
   shows no `+`, and its number comments all the same. The `+` is an outline until it's pressed, when
   it fills: the accent is spent on the press, not the hover. On a line that takes no comment it's
   dimmed from the first frame. A drag from it comments on the lines it crosses, which take the
-  picked ground (`lo-code-line-selected`) as it goes, with the folds and empty space between them.
+  picked ground (`lo-code-line-selected`) as it goes, with the folds and empty space between them. A
+  code block in an overview has the same `+` beside its lines.
 - **What you open is in view when it opens.** A comment box, a thread or a peek that opens scrolls
   its pane the least that shows all of it, at once, with `reveal` (`block: 'nearest'`), and never
   with `scrollIntoView`. One taller than its pane shows from its top. A comment box does this itself

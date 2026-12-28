@@ -237,6 +237,10 @@
   background: transparent;
   cursor: default;
 }
+/* In a block of code on a page, it's placed in the block, which the page may cut off. */
+.cm-editor > .lo-gutteradd {
+  position: absolute;
+}
 .lo-gutteradd:hover:not([aria-disabled='true']) {
   background: var(--lo-hover);
 }

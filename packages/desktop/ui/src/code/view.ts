@@ -167,7 +167,7 @@ import {
   vimOn,
   vimPending,
 } from './keys.ts';
-import { laneTaken, laneUpdate, setLane, threadLane } from './lanes.ts';
+import { laneUpdate, setLane, threadLane } from './lanes.ts';
 import { Layout } from './layout.ts';
 import { swapping } from './lines.ts';
 import {
@@ -182,6 +182,7 @@ import { otherLine } from './moves.ts';
 import { NoteCard } from './notecards.ts';
 import { PeekBlock, peekShownAt } from './peek.ts';
 import { pickLines, restingEnd } from './pick.ts';
+import { Plus, type PlusHost } from './plus.ts';
 import { type PopRoom, ThreadPop } from './popover.ts';
 import {
   type LaneRange,
@@ -321,16 +322,6 @@ const STILL_WITHIN = 0.01;
  * anywhere in the window it drops the jump or the search that waits for a file.
  */
 const INPUT = ['wheel', KEY_EVENT, 'pointerdown'] as const;
-
-/** The keys that are no keys alone, as Shift held for a click: they take nothing away. */
-const MODIFIERS: ReadonlySet<string> = new Set([
-  'Shift',
-  'Control',
-  'Alt',
-  'Meta',
-  'CapsLock',
-  'Fn',
-]);
 
 /** Whether document line `line` of `view` is drawn as a line: not in a fold, a header or a note. */
 function drawnAsLine(view: EditorView, line: number): boolean {
@@ -715,15 +706,8 @@ class View implements DiffView {
   readonly #stops: (() => void)[] = [];
   /** Aborts as the view goes, for what listens to its box. */
   readonly #gone = new AbortController();
-  /**
-   * The control that follows the pointer down the gutter, over its line's number and the threads'
-   * lane, where it draws a `+`; the line it's at, and that line's document line in the pane it's
-   * drawn in.
-   */
-  readonly #add = document.createElement('button');
-  readonly #plus = document.createElement('span');
-  #addAt: Target | undefined;
-  #addRow: { pane: Pane; line: number } | undefined;
+  /** The control that follows the pointer down the gutter, with its `+`: a click on it comments. */
+  readonly #plus: Plus;
   /** The lines a drag from the `+` or an end of an open box's bracket picks, while one is on. */
   #pick: PlusDrag | EndDrag | undefined;
   /** Between lines, the box whose bracket's end is dragged, out of the flow meanwhile. */
@@ -732,8 +716,6 @@ class View implements DiffView {
   readonly #parked = document.createElement('div');
   /** The handles' tips, which wait after a drag from one. */
   readonly #handleTips: HandleTips;
-  /** Whether the press last made in the view dragged from the `+`: its click is none of the `+`'s. */
-  #picked = false;
   /** The file the `+` last came to, whose lines that take a comment the caller was asked for. */
   #askedLines: number | undefined;
   /** The file whose header's band takes the keyboard's ring: every header reads it as drawn. */
@@ -932,24 +914,11 @@ class View implements DiffView {
     this.dom.addEventListener('scroll', this.#seamScrolled, scrolls);
     // The view's own controls: the viewed ball in a file's header, and a line's gutter, which the
     // `+` is in.
-    this.#add.className = 'lo-gutteradd';
-    this.#add.type = 'button';
-    this.#add.tabIndex = -1;
-    this.#add.hidden = true;
-    this.#plus.className = 'lo-gutteradd__plus';
-    this.#plus.textContent = '+';
-    this.#add.append(this.#plus);
-    this.#add.dataset.command = viewControls.comment;
-    // A press on it leaves focus, and what's selected, where they are. A drag from it picks lines.
-    this.#add.addEventListener('mousedown', (event) => event.preventDefault());
-    this.#add.addEventListener('pointerdown', this.#pressAdd);
-    // A new press is no drag's, whatever ended the last.
-    this.dom.addEventListener('pointerdown', this.#unpick, { capture: true });
+    this.#plus = new Plus(this.#plusHost(), this.#pressPlus);
     // An end of an open box's bracket drags, and its click does nothing.
     this.dom.addEventListener('pointerdown', this.#pressHandle);
     this.#handleTips = new HandleTips(this.dom);
     this.#stops.push(() => this.#handleTips.destroy());
-    this.dom.append(this.#add);
     this.dom.addEventListener('click', this.#runControl);
     this.dom.addEventListener('click', this.#openMore);
     // Beside lines, a thread's mark previews its popover as the pointer rests on it, and pins it.
@@ -971,7 +940,6 @@ class View implements DiffView {
     this.dom.addEventListener('mousemove', this.#halveFold, { passive: true });
     // A box editing a comment goes in its place in the card, once the card has drawn the slot.
     this.dom.addEventListener(EDIT_SLOT_EVENT, this.#placeEdits);
-    this.dom.addEventListener('mousemove', this.#followAdd, { passive: true });
     // Focus coming to the code, or leaving it, changes whose the keys are.
     const refocused = (): void =>
       queueMicrotask(() => {
@@ -979,19 +947,7 @@ class View implements DiffView {
       });
     this.dom.addEventListener('focusin', refocused);
     this.dom.addEventListener('focusout', refocused);
-    this.dom.addEventListener('mouseleave', this.#hideAdd);
-    for (const type of ['wheel', 'scroll'] as const) {
-      this.dom.addEventListener(type, this.#hideAdd, { ...scrolls, capture: true });
-    }
-    // A key takes it away, but for a modifier alone, as Shift held for a click on it. The key
-    // listener tells the view of a key before the view hears the key itself, so it looks after.
-    this.dom.addEventListener(KEY_EVENT, this.#keyHidesAdd, { passive: true, capture: true });
     const win = this.dom.ownerDocument.defaultView;
-    win?.addEventListener('keydown', this.#hearKey, { capture: true });
-    this.#stops.push(() => {
-      win?.removeEventListener('keydown', this.#hearKey, { capture: true });
-      clearTimeout(this.#keyWait);
-    });
     // Anywhere in the window: a jump that goes on moves more than this view, as the threads panel,
     // whose keys act on the thread the reader went to there since.
     const moves = { passive: true, capture: true, signal: this.#gone.signal } as const;
@@ -2924,7 +2880,7 @@ class View implements DiffView {
   #clickedNotes(key: string | undefined): void {
     const mark = key === undefined ? undefined : this.#markKeys.get(key);
     if (!mark || !this.#renderNotes) return;
-    this.#hideAdd();
+    this.#plus.hide();
     const { file, side, line } = this.#shownOf(mark);
     this.#beside.clicked(notesPlace({ file, side, line }));
   }
@@ -3424,7 +3380,7 @@ class View implements DiffView {
     const marked = this.#beside.markOf(event);
     if (!marked || event.button !== 0) return;
     event.preventDefault();
-    this.#hideAdd();
+    this.#plus.hide();
     // Another line's thread than the one `]t` is on: the cursor goes there.
     if (marked.thread !== this.#walk?.thread) this.#stray('moved');
     this.#beside.clicked(marked.at);
@@ -4093,7 +4049,7 @@ class View implements DiffView {
     this.#rooms.clear();
     this.#peek?.block.destroy();
     cancelAnimationFrame(this.#takeFrame);
-    cancelAnimationFrame(this.#addFrame);
+    this.#plus.destroy();
     // A drag under way stops with nothing to show it.
     const pick = this.#pick;
     this.#pick = undefined;
@@ -5144,7 +5100,7 @@ class View implements DiffView {
    * the control is in.
    */
   #controlTarget(control: HTMLElement): Target | undefined {
-    if (control === this.#add) return this.#addAt;
+    if (control === this.#plus.dom) return this.#plus.target;
     // A thread's bubble: its thread, by which it would do.
     const { thread } = control.dataset;
     if (thread !== undefined) {
@@ -5215,10 +5171,9 @@ class View implements DiffView {
     // A mark beside lines pins its popover (`#clickMark`).
     if (control.dataset.beside !== undefined) return;
     let target = this.#controlTarget(control);
-    if (control === this.#add) {
+    if (control === this.#plus.dom) {
       // A drag from it ran Comment as it was let go, or dropped it: the click it ends in is none.
-      if (this.#picked) {
-        this.#picked = false;
+      if (!this.#plus.takesClick()) {
         event.preventDefault();
         return;
       }
@@ -5227,14 +5182,9 @@ class View implements DiffView {
     }
     if (!target) return;
     event.preventDefault();
-    this.#hideAdd();
+    this.#plus.hide();
     // With Shift, a fold shows all its lines.
     runControl(id === viewControls.open && event.shiftKey ? viewControls.openAll : id, target);
-  };
-
-  /** A new press in the view: whatever a drag from the `+` ended in has been heard. */
-  readonly #unpick = (): void => {
-    this.#picked = false;
   };
 
   /**
@@ -5242,12 +5192,12 @@ class View implements DiffView {
    * follows the pointer's row, held on lines that take a comment (`#endOf`), and lets go into
    * Comment on them. A press let go with no move is the `+`'s click, on its line.
    */
-  readonly #pressAdd = (event: PointerEvent): void => {
-    const target = this.#addAt;
-    const row = this.#addRow;
+  readonly #pressPlus = (event: PointerEvent): void => {
+    const { target } = this.#plus;
+    const row = this.#plusRow();
     if (target?.kind !== 'line' || !('line' in target.at) || !row || this.#pick) return;
     // Dimmed, it comments on nothing: its click says why.
-    if (this.#add.getAttribute('aria-disabled') === 'true') return;
+    if (this.#plus.dimmed) return;
     const at = this.#placeAt(row.pane, row.line);
     if (at.line === 0) return;
     const drag: PlusDrag = {
@@ -5261,7 +5211,7 @@ class View implements DiffView {
       started: false,
       stop: undefined,
     };
-    const stop = pickLines(this.#add, event, {
+    const stop = pickLines(this.#plus.dom, event, {
       follow: (y) => this.#followPick(drag, y),
       band: () => this.#pickBand(),
       scroll: (by) => this.#pickScroll(by),
@@ -5307,8 +5257,7 @@ class View implements DiffView {
     }
     if (!drag.started) {
       drag.started = true;
-      this.#picked = true;
-      this.#add.classList.add('is-pressed');
+      this.#plus.drag();
     }
     drag.lines ??= this.#linesOf(drag.file);
     const view = this.#viewOf(drag.pane);
@@ -5319,7 +5268,7 @@ class View implements DiffView {
     const end = this.#endOf(drag, this.#rowToward(view, at, start));
     if (end !== drag.end) drag.end = end;
     this.#relight();
-    this.#holdAdd(drag, start, band);
+    this.#plus.hold(view, start);
     return drag.lines?.on(this.#pickSpan(drag));
   }
 
@@ -5327,9 +5276,7 @@ class View implements DiffView {
   #endPick(drag: PlusDrag): void {
     if (this.#pick !== drag) return;
     this.#pick = undefined;
-    this.#add.classList.remove('is-pressed');
-    this.#add.style.visibility = '';
-    this.#hideAdd();
+    this.#plus.release();
     this.#relight();
   }
 
@@ -5380,7 +5327,7 @@ class View implements DiffView {
       started: false,
       stop: undefined,
     };
-    this.#hideAdd();
+    this.#plus.hide();
     const stop = pickLines(control, event, {
       follow: (y) => this.#followEnd(drag, y),
       band: () => this.#pickBand(),
@@ -5531,34 +5478,6 @@ class View implements DiffView {
     return { top: top + this.#pinBelow(), bottom: top + this.dom.clientHeight };
   }
 
-  /** Keeps the `+` on a drag's first line, document line `start`, while that's in `band`. */
-  #holdAdd(drag: PlusDrag, start: number, band: { top: number; bottom: number }): void {
-    const view = this.#viewOf(drag.pane);
-    const whole = view.lineBlockAt(view.state.doc.line(start).from);
-    const text = Array.isArray(whole.type)
-      ? (whole.type.find((each) => each.type === BlockType.Text) ?? whole)
-      : whole;
-    // Out of sight, it's hidden, not taken away: it holds the pointer until the drag ends.
-    const shown = this.#layAdd(view, text, band);
-    this.#add.style.visibility = shown ? '' : 'hidden';
-  }
-
-  /**
-   * Lays the `+`'s control down the rows of `text`, a line in `view`, as far as `band` shows them,
-   * the `+` on the first of those: whether it shows any.
-   */
-  #layAdd(
-    view: EditorView,
-    text: { readonly top: number; readonly bottom: number },
-    band: { top: number; bottom: number },
-  ): boolean {
-    const top = Math.max(band.top, view.documentTop + text.top);
-    const bottom = Math.min(band.bottom, view.documentTop + text.bottom);
-    this.#add.style.top = `${top}px`;
-    this.#add.style.height = `${Math.max(0, bottom - top)}px`;
-    return top < bottom;
-  }
-
   /** The lines `pick` covers, as the caller names them. */
   #pickSpan(pick: Pick, end = pick.end): Span {
     return {
@@ -5641,7 +5560,7 @@ class View implements DiffView {
    * nothing, and the click is the `+`'s own line's.
    */
   #fromCursor(): LineTarget | undefined {
-    const row = this.#addRow;
+    const row = this.#plusRow();
     if (!row || row.pane !== this.#activePane()) return undefined;
     const view = this.#viewOf(row.pane);
     const head = view.state.doc.lineAt(view.state.selection.main.head).number;
@@ -5663,115 +5582,43 @@ class View implements DiffView {
     return { kind: 'line', at: this.#pickSpan(pick) };
   }
 
-  /**
-   * Puts the `+` in the gutter beside the line of code the pointer is over, its control over the
-   * line's number too, where a click comments on that line, and takes it away over anything else: a
-   * header, a thread, a box, a note.
-   */
-  #followAdd = (event: MouseEvent): void => {
-    // Read once a frame, however often the pointer moves: placing it reads the layout.
-    const waiting = this.#addOver !== undefined;
-    this.#addOver = { target: event.target, y: event.clientY, pressed: event.buttons !== 0 };
-    if (waiting) return;
-    this.#addFrame = requestAnimationFrame(() => {
-      const over = this.#addOver;
-      this.#addOver = undefined;
-      if (over) this.#placeAdd(over.target, over.y, over.pressed);
-    });
-  };
-
-  /** Where the pointer last moved, until the `+` is placed for it in the next frame. */
-  #addOver: { target: EventTarget | null; y: number; pressed: boolean } | undefined;
-  #addFrame = 0;
-
-  #placeAdd(target: EventTarget | null, y: number, pressed: boolean): void {
-    // On its own control, it's placed again: a mark may have come beside the line meanwhile.
-    const own = target instanceof Node && this.#add.contains(target);
-    if (this.#pick || (own && pressed)) return;
-    const pane =
-      target instanceof Element && !pressed
-        ? this.#panes().find((each) =>
-            own ? each === this.#addRow?.pane : this.#viewOf(each).dom.contains(target),
-          )
-        : undefined;
-    const view = pane && this.#viewOf(pane);
-    const height = view ? y - view.documentTop : 0;
-    const whole = view?.elementAtHeight(height);
-    // A line with a thread or a box under it is several blocks: the `+` is for its text alone.
-    const block =
-      whole && Array.isArray(whole.type)
-        ? whole.type.find((each) => each.top <= height && height < each.bottom)
-        : whole;
-    if (!pane || !view || block?.type !== BlockType.Text) {
-      this.#hideAdd();
-      return;
-    }
-    const at = this.#placeAt(pane, view.state.doc.lineAt(block.from).number);
-    const gutters = view.dom.querySelector('.cm-gutters');
-    const lane = gutters?.querySelector('.lo-threadlane')?.getBoundingClientRect();
-    const edge = gutters?.getBoundingClientRect().left;
-    const line = this.#lineTarget(at);
-    // On this line: one that takes no comment shows the `+` dimmed from the start.
-    const shown = at.line === 0 ? undefined : controlOf(viewControls.comment, line);
-    const drawn = shown && this.#layAdd(view, block, this.#pickBand());
-    if (!shown || !drawn || !lane || edge === undefined) {
-      this.#hideAdd();
-      return;
-    }
-    this.#addAt = line;
-    this.#addRow = { pane, line: view.state.doc.lineAt(block.from).number };
-    // Which of the file's lines take a comment, asked of the caller before a drag needs it.
-    if (this.#askedLines !== at.file) {
-      this.#askedLines = at.file;
-      this.#linesOf(at.file);
-    }
-    const add = this.#add;
-    add.setAttribute('aria-label', shown.label);
-    if (shown.off === undefined) add.removeAttribute('aria-disabled');
-    else add.setAttribute('aria-disabled', 'true');
-    // From the sheet's edge, clear of the edge between the sides, over the line's number, and over
-    // the lane, where a comment's mark goes. One already there takes clicks of its own: the control
-    // is the number's alone, with no `+`.
-    const taken = laneTaken(view, block.from);
-    const left = edge + (pane === 'new' ? this.#seamReach() : 0);
-    this.#plus.hidden = taken;
-    add.style.left = `${left}px`;
-    add.style.width = `${(taken ? lane.left : lane.right) - left}px`;
-    add.hidden = false;
+  /** What the `+` asks of the view: its panes, and what a comment there is on. */
+  #plusHost(): PlusHost {
+    return {
+      root: this.dom,
+      scrolls: this.dom,
+      command: viewControls.comment,
+      editors: () => this.#panes().map((pane) => this.#viewOf(pane)),
+      targetAt: (view, line) => {
+        const pane = this.#paneOf(view);
+        const at = pane && this.#placeAt(pane, line);
+        if (!at || at.line === 0) return undefined;
+        // Which of the file's lines take a comment, asked of the caller before a drag needs it.
+        if (this.#askedLines !== at.file) {
+          this.#askedLines = at.file;
+          this.#linesOf(at.file);
+        }
+        return this.#lineTarget(at);
+      },
+      // From the sheet's edge, clear of the edge between the sides.
+      inset: (view) => (this.#paneOf(view) === 'new' ? this.#seamReach() : 0),
+      band: () => this.#pickBand(),
+      origin: () => ({ left: 0, top: 0 }),
+      held: () => this.#pick !== undefined,
+    };
   }
 
-  /** The key the window last heard pressed, and the wait to see whether it was a modifier alone. */
-  #lastKey = '';
-  #keyWait: ReturnType<typeof setTimeout> | undefined;
+  /** The pane drawn now that editor `view` shows. */
+  #paneOf(view: EditorView): Pane | undefined {
+    return this.#panes().find((pane) => this.#viewOf(pane) === view);
+  }
 
-  readonly #hearKey = (event: KeyboardEvent): void => {
-    this.#lastKey = event.key;
-  };
-
-  /**
-   * The reader's key: the `+` goes, unless it was a modifier alone, once the window has heard which
-   * key it was, whichever of the two hears it first.
-   */
-  readonly #keyHidesAdd = (): void => {
-    clearTimeout(this.#keyWait);
-    this.#keyWait = setTimeout(() => {
-      // Read once: a key the key listener takes for a command never reaches the view's listener,
-      // so the modifier heard before it mustn't stand for it.
-      const lone = MODIFIERS.has(this.#lastKey);
-      this.#lastKey = '';
-      if (!lone) this.#hideAdd();
-    }, 0);
-  };
-
-  #hideAdd = (): void => {
-    // Nor does a move of the pointer still waiting for its frame bring it back.
-    cancelAnimationFrame(this.#addFrame);
-    this.#addOver = undefined;
-    // A drag from it keeps it, filled, on its first line, through the scroll it makes.
-    if (this.#pick) return;
-    this.#add.hidden = true;
-    this.#add.removeAttribute('aria-disabled');
-  };
+  /** The line the `+` is beside: its pane, while that's drawn, and its document line there. */
+  #plusRow(): { pane: Pane; line: number } | undefined {
+    const { row } = this.#plus;
+    const pane = row && this.#paneOf(row.view);
+    return pane && { pane, line: row.line };
+  }
 
   /** A right-click: the menu of the thread or the line under the pointer. */
   #contextMenu(event: MouseEvent): void {

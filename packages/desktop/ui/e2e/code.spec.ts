@@ -2064,6 +2064,68 @@ test('inline, a drag from the `+` keeps to its first line’s side, the other si
   ]);
 });
 
+/** New line `line`, as the comment command runs on it. */
+function onLine(line: number) {
+  return { kind: 'line', at: { file: 'a', side: 'new', line } };
+}
+
+test('in a block of code on a page, a line’s number and the `+` beside it comment on the line, a drag from there on the lines of its side it crosses, and Shift with a click on those from the cursor’s', async () => {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  await page.evaluate(() => window.harness.openExcerpt('between'));
+  await frames(page);
+  await wheelBy(page, 200);
+  const block = 'src/a.ts';
+  const add = page.locator('.lo-gutteradd');
+
+  let at = await plusAt(page, block, 'line 24');
+  // Over the line's number, and as tall as the line.
+  const number = await page.evaluate(() => {
+    const numbers = document.querySelectorAll('.lo-inlinenumbers--new .cm-gutterElement');
+    const beside = [...numbers].find((each) => each.textContent === '24')!;
+    const { left, top, height } = beside.getBoundingClientRect();
+    return { left, top, height };
+  });
+  const box = (await add.boundingBox())!;
+  expect(box.x).toBeLessThanOrEqual(number.left);
+  expect(box.y).toBeCloseTo(number.top, 0);
+  expect(box.height).toBeCloseTo(number.height, 0);
+  await page.mouse.click(at.x, at.y);
+  expect((await picking(page)).commented).toEqual([onLine(24)]);
+  await expect(add).toBeHidden();
+
+  // From new line 26 to 29, over the old line 29 that changed.
+  at = await plusAt(page, block, 'line 26');
+  await page.mouse.down();
+  await dragTo(page, block, 'line 29, changed');
+  let now = await picking(page);
+  expect(now.picked[block]).toEqual(['line 26', 'line 27', 'line 28', 'line 29, changed']);
+  expect(now.tip).toBe('Lines 26–29');
+  await page.mouse.up();
+  await frames(page);
+  now = await picking(page);
+  expect(now.commented.at(-1)).toEqual({
+    kind: 'line',
+    at: { file: 'a', side: 'new', from: 26, to: 29 },
+  });
+  expect(now.picked[block]).toEqual([]);
+
+  // The cursor is on line 22, whose thread's mark takes the `+`'s place, and not its number's.
+  at = await plusAt(page, block, 'line 27');
+  await page.keyboard.down('Shift');
+  await page.mouse.click(at.x, at.y);
+  await page.keyboard.up('Shift');
+  expect((await picking(page)).commented.at(-1)).toEqual({
+    kind: 'line',
+    at: { file: 'a', side: 'new', from: 22, to: 27 },
+  });
+  at = await plusAt(page, block, 'line 22');
+  await expect(page.locator('.lo-gutteradd__plus')).toBeHidden();
+  await page.mouse.click(at.x, at.y);
+  expect((await picking(page)).commented.at(-1)).toMatchObject(onLine(22));
+});
+
 test('a drag from the `+` held near the foot of the pane scrolls it under a still pointer, the end following to the last line that takes a comment, with no tip until the lines that do are known, and then one', async () => {
   const page = await openPicking('split', true);
   await page.evaluate(() => window.harness.setHeight(300));
