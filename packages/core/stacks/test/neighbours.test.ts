@@ -316,7 +316,14 @@ class Changing {
     const pr = [...open, ...merged, ...closed].find((each) => each['number'] === number);
     if (!pr) throw new Error(`there's no #${number}`);
     const [id, head] = [text(pr['id']), text(pr['headRefName'])];
-    return { id, number, head, base: baseOf(pr), defaultBranch: 'main' };
+    return {
+      id,
+      number,
+      head,
+      oid: text(pr['headRefOid']),
+      base: baseOf(pr),
+      defaultBranch: 'main',
+    };
   }
 
   /** Reads what's around the pull requests `numbers`, the first on screen, going on from the last read. */
@@ -533,6 +540,21 @@ test('a stack known already stands until who holds a new commit of it is known',
   expect(github.asked).toContain('CommitHolders');
   expect(github.parts).toEqual([]);
   expect(list.pullRequests.find(({ number }) => number === 2)?.headRefOid).toBe(oid('pushed'));
+});
+
+test('a push Lo has heard of is read, though GitHub’s list of what changed hasn’t it yet', async () => {
+  const github = new Changing({
+    open: [openPr(1, 'main', 'a', ['k1']), openPr(2, 'main', 'b', ['k2'])],
+  });
+  const parent = async () => {
+    const { list } = await github.read([1]);
+    expect(list.commits).toEqual({ reading: [], unread: [] });
+    return layerOf(stacksOf(list, noTrunkRules()), 1)?.parent;
+  };
+  expect(await parent()).toEqual({ kind: 'branch', branch: 'main' });
+  // It brings in #2's commit, and GitHub's list still has it as last updated before that.
+  github.later((before) => withFields(before, 1, at(['k2', 'k1', 'pushed'])));
+  expect(await parent()).toEqual({ kind: 'pr', number: 2 });
 });
 
 test('a stack nothing changed in costs nothing to read again', async () => {
@@ -946,7 +968,7 @@ test('a merged layer leads on to the open ones it sat on', async () => {
 
 test('what sat on one that merged or closed is found around it', async () => {
   const open = [openPr(2, 'gone', 'b', ['a1', 'b1']), openPr(3, 'b', 'c', ['c1'])];
-  const seed = { number: 1, head: 'gone', base: 'main', defaultBranch: 'main' };
+  const seed = { number: 1, head: 'gone', oid: oid('a1'), base: 'main', defaultBranch: 'main' };
   // Merged, by its commits and its branch.
   const merged = [mergedPr(1, 'main', 'gone', ['a1'], 'squash')];
   const after = await around({ open, merged }, [], { landed: [{ ...seed, id: 'merged 1' }] });

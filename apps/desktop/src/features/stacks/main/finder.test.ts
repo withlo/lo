@@ -1157,12 +1157,17 @@ describe("a repository's stacks, for the features that merge", () => {
     const { finder } = started(poller);
     finder.follow([tab(4)]);
     await settle();
+    /** A layer, at the head it's listed at. */
+    const at = (number: number) => ({
+      number,
+      head: openPullRequest(found.list, number)?.headRefOid ?? '',
+    });
     // #2 is below #3, that below #4, and #5 and #6 are on #4 and #2.
     const known = (reading: number[], unread: number[], around = [2, 3, 4, 5, 6]) => {
       const list = { ...found.list, around, leftOut: [1], commits: { reading, unread } };
       poller.set(E2E, { list, rules: found.rules });
       const forest = finder.forest(E2E, LOGIN);
-      return [2, 3, 4].map((number) => forest?.commits(number));
+      return [2, 3, 4].map((number) => forest?.commits(at(number)));
     };
     expect(known([], [])).toEqual(['read', 'read', 'read']);
     expect(known([5, 6], [])).toEqual(['read', 'read', 'read']);
@@ -1170,6 +1175,16 @@ describe("a repository's stacks, for the features that merge", () => {
     expect(known([4], [2])).toEqual(['unread', 'unread', 'unread']);
     // Nothing is known of one whose tab just opened.
     expect(known([], [], [4])).toEqual(['reading', 'reading', 'read']);
+
+    // Nor of a push, to it or to a layer GitHub merges with it, until it's listed there.
+    const pushed = 'f'.repeat(40);
+    for (const unread of [[], [4]]) {
+      known([], unread);
+      const forest = finder.forest(E2E, LOGIN);
+      expect(forest?.commits({ number: 4, head: pushed })).toBe('reading');
+      expect(forest?.commits(at(4), [at(2), { number: 3, head: pushed }])).toBe('reading');
+      expect(forest?.commits(at(4), [at(2), at(3)])).toBe(unread.length > 0 ? 'unread' : 'read');
+    }
   });
 
   it("say what converting a layer's chain to a GitHub stack would do, or why it can't, in words", async () => {

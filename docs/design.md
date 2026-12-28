@@ -427,9 +427,10 @@ not known, which Lo never takes for "nobody": the tree says some PRs may not be 
 panel that the merge may include other PRs' commits (section 11).
 
 As Lo polls, it asks GitHub for the repo's PRs that changed last and for its GitHub stacks, both
-free while nothing changed, and reads again only what did, as far as it's around its tabs. When more
-changed than that list holds, as while the computer slept, everything is read again. Neither shows a
-push straight to a branch no PR comes from, a branch that becomes protected without a ruleset, or a
+free while nothing changed, and reads again only what did, as far as it's around its tabs. A push to
+a tab's own PR has that done at once, whether or not GitHub lists it yet. When more changed than
+that list holds, as while the computer slept, everything is read again. Neither shows a push
+straight to a branch no PR comes from, a branch that becomes protected without a ruleset, or a
 change GitHub lists over a minute late. So while Lo is on screen, the stack in front is also read
 whole every ten minutes: its nearest 50 layers, what's on their branches, and who holds the 100
 latest commits a merge would take. For another tab, that waits until it's in front.
@@ -1456,10 +1457,12 @@ and how old it is, and a PR that looks ready reads "Lo may not see everything" b
   doesn't, and the panel opened again still can. A PR has one press held at a time, and a merge past
   the rules is never held.
 - **Whose commits it takes.** GitHub can take seconds to say which other PRs hold a commit, so the
-  panel and its button don't wait for that, and only the press does, held the same way. Where GitHub
-  doesn't say, or not within ten seconds, the panel adds "May include commits from other open pull
-  requests Lo couldn’t read". A press held until then isn't sent, since you hadn't seen that. The
-  next one is, and nothing about it blocks the merge.
+  panel and its button don't wait for that, and only the press does, held the same way. What Lo knew
+  before a push, to the PR or to a layer below that merges with it, says nothing of the new commits,
+  so a press waits again until those are read. Where GitHub doesn't say, or not within ten seconds,
+  the panel adds "May include commits from other open pull requests Lo couldn’t read". A press held
+  until then isn't sent, since you hadn't seen that. The next one is, and nothing about it blocks
+  the merge.
 - **Before it's sent.** As you press, Lo checks what it has read, and waits for no other read: you
   still act as the account, and it's signed in, what it read of the PR is whole and at the head on
   screen, nothing else is merging it, no conversion to a GitHub stack is running on its path, and Lo

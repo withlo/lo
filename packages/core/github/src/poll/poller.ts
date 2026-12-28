@@ -43,6 +43,7 @@ import type {
 } from '../merge-writes.ts';
 import {
   isAround,
+  isBehind,
   type NeighboursAsk,
   type OpenPullRequestList,
   type ReadNeighbours,
@@ -376,6 +377,8 @@ export interface PollerOptions {
  * for is over, in milliseconds.
  */
 const SLOW_AFTER_SECONDARY = 10 * 60_000;
+/** How long GitHub's servers get to have a push, before the stack it moved is read again: 2 s. */
+const CATCH_UP_AFTER = 2000;
 /** How long after the last of a burst of writes the stack trees that show its pull requests read their layers again. */
 const WRITES_READ_BACK_AFTER = 2000;
 /**
@@ -625,11 +628,16 @@ interface RepoState {
   needed: number;
   /**
    * The pull requests the last poll that was answered read around, by {@link seedKey}: one that's
-   * watched since, or has moved, has it polled at once.
+   * watched since, has moved or was pushed to has it polled at once.
    */
   around: ReadonlySet<string>;
   /** Those of them there were no points left to read whole: one has it polled as it's opened. */
   short: ReadonlySet<string>;
+  /**
+   * The pull request on screen, by {@link seedKey}, while GitHub still gave it as it was before a
+   * push: not all of its servers have one at once. It has it polled again at `at`, each time later.
+   */
+  behind: { readonly key: string; readonly tries: number; readonly at: number } | undefined;
   /** How many polls in a row failed, and when one that's owed at once may be tried again. */
   failures: number;
   retryAt: number | undefined;
@@ -724,6 +732,8 @@ type Outcome =
       /** What it read around, by {@link seedKey}, and which of those it had no points to read whole. */
       around: ReadonlySet<string>;
       short: ReadonlySet<string>;
+      /** The one on screen, if GitHub gave it at another commit than the one it's at. */
+      behind: string | undefined;
       /** The repository's count of writes when the poll was chosen. */
       written: number;
     }
@@ -1084,6 +1094,7 @@ export class Poller {
         needed: 0,
         around: new Set(),
         short: new Set(),
+        behind: undefined,
         failures: 0,
         retryAt: undefined,
         list: undefined,
@@ -2717,13 +2728,19 @@ export class Poller {
       if (job === undefined) continue;
       const priority = () => this.#listPriority(state);
       const { seeds, front } = job.ask;
-      const owed = seeds.some((seed) => {
+      const owed = seeds.flatMap((seed) => {
         const key = seedKey(seed);
-        return !state.around.has(key) || (seed.number === front && state.short.has(key));
+        const own = seed.number === front;
+        if (!state.around.has(key) || (own && state.short.has(key))) {
+          return [Math.max(now, state.retryAt ?? now)];
+        }
+        return own && state.behind?.key === key ? [state.behind.at] : [];
       });
+      const at = owed.length > 0 ? Math.min(...owed) : undefined;
       // Nobody has looked at it for a while: it's read once a tab of it is shown, or moves.
-      if (!owed && !state.schedule.isForced() && !this.#shownLately(state, now)) continue;
-      const at = owed ? Math.max(now, state.retryAt ?? now) : undefined;
+      if (at === undefined && !state.schedule.isForced() && !this.#shownLately(state, now)) {
+        continue;
+      }
       poll(state.schedule, 'stacks', job, priority, at);
     }
     return due;
@@ -2827,18 +2844,20 @@ export class Poller {
 
   /**
    * Who waits on the poll of a watched repository: a merge or a change to a stack that needs its
-   * list; or whoever looks at the open pull request, whose stack isn't known yet, or is too old to go
-   * by, or which they refreshed, behind the rest of what's on screen.
+   * list; or whoever looks at the open pull request, whose stack isn't known yet, or not since a
+   * push, or is too old to go by, or which they refreshed, behind the rest of what's on screen.
    */
   #listPriority({ repo, schedule, needed, list, around }: RepoState): ReadPriority {
     if (needed > schedule.served) return 'foreground';
     if (!this.#open?.repo.equals(repo)) return 'background';
     const { number } = this.#open;
+    const summary = this.#pulls.get(this.#open.key)?.summary?.value;
     // One from the cache is from before Lo started.
     const known =
       list !== undefined &&
       (around.size > 0 || list.value.partial) &&
       isAround(list.value, number) &&
+      !(summary && isBehind(list.value, stackSeed(summary))) &&
       !list.value.commits.reading.includes(number) &&
       !this.#isOld(list);
     return known && !schedule.isForced() ? 'background' : 'next';
@@ -3109,7 +3128,10 @@ export class Poller {
         const { short: left, ...found } = await read(client, repo, { ...ask, part });
         const around = new Set(ask.seeds.map(seedKey));
         const short = new Set(ask.seeds.filter(({ number }) => left.includes(number)).map(seedKey));
-        return { kind: 'repo', ...found, tried: ask.readRules, around, short, written };
+        const front = ask.seeds.find(({ number }) => number === ask.front);
+        const lagging = front && isBehind(found.list, front) ? seedKey(front) : undefined;
+        const tried = ask.readRules;
+        return { kind: 'repo', ...found, tried, around, short, behind: lagging, written };
       }
       case 'read': {
         const { name, stamp: stamped, generation, written, run, known } = job.read;
@@ -3506,9 +3528,15 @@ export class Poller {
         if (!state) return writes;
         const { stacksInterval, jitter, random } = this.#config;
         const now = this.#config.monotonic();
-        const { rules, list, kept, tried } = outcome;
+        const { rules, list, kept, tried, behind: key } = outcome;
         state.around = outcome.around;
         state.short = outcome.short;
+        if (key === undefined) state.behind = undefined;
+        else {
+          const tries = state.behind?.key === key ? state.behind.tries + 1 : 1;
+          const again = backoff(tries, CATCH_UP_AFTER, stacksInterval, jitter, random());
+          state.behind = { key, tries, at: now + again };
+        }
         state.failures = 0;
         state.retryAt = undefined;
         if (rules) {
@@ -3786,7 +3814,7 @@ function takeSummary(
   return answer.value;
 }
 
-/** What says whether `seed` was read around where it is now. */
-function seedKey({ id, head, base }: StackSeed): string {
-  return [id, head ?? '', base].join('\n');
+/** What says whether `seed` was read around where it is now, with the commits it has. */
+function seedKey({ id, head, oid, base }: StackSeed): string {
+  return [id, head ?? '', oid, base].join('\n');
 }

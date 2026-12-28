@@ -196,6 +196,8 @@ function setup(options: Setup = {}) {
   let placeGiven: (() => void) | undefined;
   /** How many times the open pull requests were asked to be listed again. */
   let listedAgain = 0;
+  /** The open pull requests as listed, the same until they're listed again. */
+  const listed = options.titles && { value: listOf(options.titles), fetchedAt: NOW };
   /** How many times all that's read of #138 was asked to be read again. */
   let readAnew = 0;
   let onScreen = HEAD;
@@ -334,11 +336,7 @@ function setup(options: Setup = {}) {
     listAgain: () => {
       listedAgain += 1;
     },
-    openPullRequests: () =>
-      options.titles && {
-        value: listOf(options.titles),
-        fetchedAt: NOW,
-      },
+    openPullRequests: () => listed,
     async runConversionStep(_repo, step, _signal, going) {
       if (step.kind !== 'retarget') throw new Error('a chain only moves base branches');
       options.meanwhile?.();

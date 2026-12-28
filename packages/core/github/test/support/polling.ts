@@ -204,8 +204,8 @@ export interface PollingOptions {
 }
 
 /**
- * The watched pull requests themselves, in a step, and the rulesets: `@lo/stacks` reads what's around
- * them.
+ * The watched pull requests themselves, in a step, at the heads Lo has heard of, and the rulesets:
+ * `@lo/stacks` reads what's around them.
  */
 export const readSeeds: ReadNeighbours = async (client, repo, ask) => {
   const { seeds, rules, readRules, pay } = ask;
@@ -216,10 +216,13 @@ export const readSeeds: ReadNeighbours = async (client, repo, ask) => {
     readRules ? readTrunkRules(client, repo, rules) : undefined,
   ]);
   took(step.cost);
+  const heads = new Map(seeds.map(({ id, oid }) => [id, oid]));
   const list = {
     around: seeds.map(({ number }) => number),
     partial: false,
-    pullRequests: step.pulls.flatMap(({ pull }) => (pull.kind === 'open' ? [pull.pr] : [])),
+    pullRequests: step.pulls.flatMap(({ id, pull }) =>
+      pull.kind === 'open' ? [{ ...pull.pr, headRefOid: heads.get(id) ?? pull.pr.headRefOid }] : [],
+    ),
     truncated: false,
     leftOut: [],
     commits: { reading: [], unread: [] },
