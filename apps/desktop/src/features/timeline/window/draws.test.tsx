@@ -47,7 +47,7 @@ vi.mock('@lo/ui', async (original) => {
 });
 
 // Its box at the end isn't drawn, so nothing asks for an editor.
-vi.mock('@lo/ui/code', () => ({ createComposer: () => undefined }));
+vi.mock('@lo/ui/code', () => ({ createComposer: () => undefined, plainKeys: {} }));
 
 /** Hears what a test says the threads are, as {@link say} says it. */
 function hear(listener: () => void): () => void {

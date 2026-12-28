@@ -12,7 +12,7 @@ import { acting, takeActs } from './acts.ts';
 import { resolveThread, whyNotNow } from './shared.ts';
 import { takeThreads } from './threads.ts';
 
-vi.mock('@lo/ui/code', () => ({ createComposer: () => undefined }));
+vi.mock('@lo/ui/code', () => ({ createComposer: () => undefined, plainKeys: {} }));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   pullOf: () => PULL,
