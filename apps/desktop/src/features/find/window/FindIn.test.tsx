@@ -41,7 +41,8 @@ installBridge({});
 /** Stands in for what finds text in a view: it has three matches of anything, and `more` collapsed. */
 function finderOf(more = 0) {
   const listeners = new Set<() => void>();
-  let found: Found = { count: 0, over: false, at: 0, more: 0 };
+  let went = false;
+  let found: Found = { count: 0, at: 0, more: 0, looking: false, missed: [] };
   const say = (next: Partial<Found>) => {
     found = { ...found, ...next };
     for (const listener of listeners) listener();
@@ -51,16 +52,28 @@ function finderOf(more = 0) {
     get found() {
       return found;
     },
+    get went() {
+      return went;
+    },
+    say,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     find: vi.fn<ViewFinder['find']>((text, options) => {
+      went ||= text !== '' && options?.stay !== true;
       say(text === '' ? nothing : { count: 3, at: options?.stay === true ? 0 : 1, more });
     }),
-    step: vi.fn<ViewFinder['step']>((by) => say({ at: found.at + by })),
+    step: vi.fn<ViewFinder['step']>((by) => {
+      went = true;
+      say({ at: found.at + by });
+    }),
     showMore: vi.fn<ViewFinder['showMore']>(() => say({ count: 3 + more, more: 0 })),
-    end: vi.fn<ViewFinder['end']>(() => say(nothing)),
+    stay: vi.fn<ViewFinder['stay']>(),
+    end: vi.fn<ViewFinder['end']>(() => {
+      went = false;
+      say(nothing);
+    }),
   };
 }
 
@@ -83,6 +96,7 @@ function draw(finder?: ViewFinder) {
       root.render(
         <div data-lo-middle-view={VIEW}>
           <p tabIndex={0}>Retries twice, then gives up.</p>
+          <textarea />
           <FindIn
             {...props}
             tab={TAB.id}
@@ -102,7 +116,18 @@ function draw(finder?: ViewFinder) {
   onTestFinished(
     setMiddle({ focus: () => text.focus(), holds: (each) => each === text, here: () => READING }),
   );
-  return { text, redraw, field: () => host.querySelector('input'), bar: () => host.textContent };
+  return {
+    text,
+    box: host.querySelector('textarea')!,
+    redraw,
+    field: () => host.querySelector('input'),
+    bar: () => host.textContent,
+  };
+}
+
+/** A press of `key` with focus on `element`. */
+function press(element: Element, key: string): void {
+  element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
 }
 
 /** The reader types `text` in the bar. */
@@ -170,6 +195,54 @@ test('it starts on what’s selected in the view, within a line', () => {
   select(0, 250);
   run('open');
   expect(field()!.value).toBe('twice');
+});
+
+test('closed without going to a match, it gives focus back to what had it, and after one to the view', () => {
+  const finder = finderOf();
+  const { text, box, field, redraw } = draw(finder);
+  box.focus();
+  run('open');
+  run('close');
+  expect(document.activeElement).toBe(box);
+  // Come back to from the view, that's where focus was before it.
+  run('open');
+  text.focus();
+  field()!.focus();
+  run('close');
+  expect(document.activeElement).toBe(text);
+  box.focus();
+  run('open');
+  typeIn(field()!, 'retries');
+  run('close');
+  expect(document.activeElement).toBe(text);
+  // What's gone by then takes none.
+  box.focus();
+  run('open');
+  box.disabled = true;
+  run('close');
+  expect(document.activeElement).toBe(text);
+  redraw({ shown: true, finder });
+});
+
+test('a match still to come takes the reader there, unless they do something in the view first', () => {
+  const finder = finderOf();
+  const { text, field, bar } = draw(finder);
+  run('open');
+  typeIn(field()!, 'retries');
+  act(() => finder.say({ count: 0, at: 0, missed: [{ what: 'reading', count: 1 }] }));
+  expect(bar()).toContain('No matches so far');
+  // It may come as they step.
+  expect(run('next')).toBe(true);
+  press(field()!, 'a');
+  press(text, 'Shift');
+  expect(finder.stay).not.toHaveBeenCalled();
+  press(text, 'j');
+  expect(finder.stay).toHaveBeenCalledOnce();
+  text.dispatchEvent(new WheelEvent('wheel', { bubbles: true }));
+  expect(finder.stay).toHaveBeenCalledTimes(2);
+  run('close');
+  press(text, 'j');
+  expect(finder.stay).toHaveBeenCalledTimes(2);
 });
 
 test('Esc in the view closes it too, and focus stays where it is', () => {

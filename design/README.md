@@ -684,9 +684,11 @@ that floats.
   each.
 - **`FindBar`** finds text in the view it's over, at the view's top right: its field, which match
   you're at and of how many, and the buttons that step and close it. It moves none of the view, and
-  nothing in it moves as the count does: what comes, "5 more collapsed", comes before the field. Its
-  buttons leave focus where it is. A match is drawn on `lo-code-match`, the one you're at on
-  `lo-code-match-current`, and each lands clear of the bar.
+  nothing in it moves as the count does: the count keeps the room of the most it says, and what
+  comes, "5 more collapsed", or what it can't look in, "2 files still reading", comes before the
+  field. While more is on its way it's "No matches so far". Its buttons leave focus where it is. A
+  match is drawn on `lo-code-match`, the one you're at on `lo-code-match-current`, and each lands
+  clear of the bar.
 - **`Palette`** is the box that finds things by typing, from the top of the window. A command that
   does one of two things is named there by which it would do, from its handler's `labelled`:
   "Unresolve thread" on a resolved thread. Its foot's `PaletteHint`s say what a key does, then the

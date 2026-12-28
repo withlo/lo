@@ -2,7 +2,7 @@
 // closes, for the next search to start from. And the views a bar can search, each while it's on
 // screen: what finds text in it, and how focus goes back to it as the bar closes.
 
-import type { ViewFinder } from '@lo/ui';
+import { isComing, type ViewFinder } from '@lo/ui';
 import type { FindKey } from '@lo/ui/code';
 import { NO_TARGET } from '@lo/ui/commands';
 
@@ -24,7 +24,10 @@ export const bars = tabState<Bar>(() => ({ over: undefined, text: '', asked: 0 }
 /** A middle view on screen with text to search. */
 export interface Findable {
   readonly finder: ViewFinder;
-  /** Gives the view focus back, where the search took the reader. */
+  /**
+   * Gives focus back as the bar closes: to the view, where the search took the reader, or where it
+   * was before, if it took them nowhere.
+   */
   focus(): void;
 }
 
@@ -78,9 +81,14 @@ function selectedIn(view: string): string | undefined {
   const node = selection?.anchorNode;
   if (!selection || !node || selection.isCollapsed) return undefined;
   const element = node instanceof Element ? node : node.parentElement;
-  if (element?.closest('[data-lo-scope="find"]') || middleOf(element) !== view) return undefined;
+  if (inBar(element) || middleOf(element) !== view) return undefined;
   const text = selection.toString();
   return text.trim() === '' || text.includes('\n') || text.length > SEED_MAX ? undefined : text;
+}
+
+/** Whether `target` is in a find bar. */
+export function inBar(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('[data-lo-scope="find"]') !== null;
 }
 
 /** The middle view `element` is in, by id. */
@@ -126,13 +134,13 @@ export function typeText(tab: string, finder: ViewFinder | undefined, text: stri
   finder?.find(text);
 }
 
-/** Whether there's a match to go to, which with none the bar says itself. */
+/** Whether there's a match to go to, or may be yet: with none, the bar says so itself. */
 export function stepReady(): true | string {
   const on = searched();
   if (typeof on === 'string') return on;
   if (!underBar()) return true;
-  const { count, more } = on.finder.found;
-  return count > 0 || more > 0 || '';
+  const { count, more, looking, missed } = on.finder.found;
+  return count > 0 || more > 0 || looking || isComing(missed) || '';
 }
 
 /**
@@ -166,15 +174,15 @@ export function showMore(): void {
 }
 
 /**
- * Closes tab `tab`'s bar, with what it highlights. Focus in it goes back to the view, where the search
- * took the reader; focus anywhere else stays.
+ * Closes tab `tab`'s bar, with what it highlights. Focus in it goes back as {@link Findable.focus}
+ * says; focus anywhere else stays.
  */
 export function closeBar(tab: string): void {
   const { over } = bars.get(tab);
   if (over === undefined) return;
   const findable = findables.get(tab)?.get(over);
   bars.update(tab, (bar) => ({ ...bar, over: undefined }));
-  if (document.activeElement?.closest('[data-lo-scope="find"]')) {
+  if (inBar(document.activeElement)) {
     if (findable) findable.focus();
     else returnToMiddle();
   }

@@ -22,6 +22,7 @@ import {
 import type { Definition, Glossary as GlossaryBlock, Overview, OverviewBlock } from '@lo/artifact';
 
 import { Collapse, Swap } from '../Collapse.tsx';
+import { unsearched } from '../find.ts';
 import { handOffFocus } from '../focus.ts';
 import { Icon } from '../Icon.tsx';
 import { MarkdownBlocks, MarkdownInlines } from '../markdown/index.ts';
@@ -217,7 +218,11 @@ export function IgnoredGroup({
   };
   const held = useId();
   return (
-    <div className="lo-glossary__ignored" {...{ [IGNORED_ATTRIBUTE]: '' }}>
+    <div
+      className="lo-glossary__ignored"
+      {...{ [IGNORED_ATTRIBUTE]: '' }}
+      {...(open ? {} : unsearched('section'))}
+    >
       <button
         type="button"
         className="lo-glossary__fold move-tint"

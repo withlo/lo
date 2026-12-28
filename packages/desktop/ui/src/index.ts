@@ -97,7 +97,7 @@ export {
 } from './QueueTable.tsx';
 export { FactPerson, Facts, type FactItem } from './Facts.tsx';
 export { FindBar, foundWords, type FindBarProps, type FindCommands } from './FindBar.tsx';
-export type { Found, ViewFinder } from './find.ts';
+export { type Found, isComing, unsearched, type ViewFinder } from './find.ts';
 export { LayerList, type LayerListProps, type LayerRow } from './LayerList.tsx';
 export { TypeToConfirm, typedMatches, type TypeToConfirmProps } from './TypeToConfirm.tsx';
 export { Skeleton, Spinner, type SpinnerProps } from './Spinner.tsx';

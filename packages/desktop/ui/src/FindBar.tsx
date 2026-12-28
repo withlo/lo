@@ -1,11 +1,13 @@
 import { useLayoutEffect, useRef, useState, type Ref } from 'react';
 
 import { CommandButton } from './CommandButton.tsx';
-import type { Found } from './find.ts';
+import { type Found, isComing, type Missed, type Unsearched } from './find.ts';
 import { HintButton } from './HintButton.tsx';
 import { Icon } from './Icon.tsx';
 import { Input } from './Input.tsx';
+import { useSlow } from './Loading.tsx';
 import { useHeld, whenSettled } from './motion.ts';
+import { Tooltip } from './Tooltip.tsx';
 
 /** The commands a find bar's buttons run, by id. */
 export interface FindCommands {
@@ -23,6 +25,8 @@ export interface FindBarProps {
   onText: (text: string) => void;
   /** What the view found: nothing for a view with nothing to search yet. */
   found: Found | undefined;
+  /** What of the view is searched, where that isn't all there is to read in it. */
+  within?: 'code' | undefined;
   commands: FindCommands;
   fieldRef?: Ref<HTMLInputElement> | undefined;
   /** It goes under the header pinned over the view's top, as the diff's is. */
@@ -31,15 +35,16 @@ export interface FindBarProps {
 
 /**
  * The find bar, at the top right of the view it searches: a field, which match the reader is at and
- * of how many, and the buttons that step, show what's collapsed and close it. It's over the view and
- * moves none of it, and nothing in it moves as the count changes: what comes, comes before the field.
- * Its buttons leave focus where it is.
+ * of how many, and the buttons that step, show what's collapsed and close it. What the view has that
+ * isn't searched, it says too. It's over the view and moves none of it, and nothing in it moves as
+ * the count changes: what comes, comes before the field. Its buttons leave focus where it is.
  */
 export function FindBar({
   open,
   text,
   onText,
   found,
+  within,
   commands,
   fieldRef,
   underHeader = false,
@@ -51,8 +56,11 @@ export function FindBar({
     if (open || !shown) return undefined;
     return whenSettled(bar.current, () => setShown(false));
   }, [open, shown]);
-  const says = useHeld(open, text === '' || found === undefined ? '' : foundWords(found));
-  const more = useHeld(open, found?.more ?? 0);
+  const looking = found?.looking === true;
+  const slow = useSlow(looking);
+  // What it says of the letters before stays for the moment those since take, and what it says as it
+  // closes stays until it's gone.
+  const { says, more, missed } = useHeld(open && !looking, wordsOf(text, found, within));
   if (!open && !shown) return null;
   return (
     <div
@@ -64,9 +72,16 @@ export function FindBar({
       inert={!open}
       className={`move-pop find-bar flex items-center gap-8 rounded-md bg-bg-overlay p-4 text-fg shadow-pop move-pop-down text-ui ${underHeader ? 'mt-file-header-h' : ''}`}
     >
-      {more > 0 && (
+      {missed !== '' && (
+        <Tooltip label={missed} cut>
+          <span className="min-w-0 shrink-first truncate ps-4 text-fg-muted text-small">
+            {missed}
+          </span>
+        </Tooltip>
+      )}
+      {more !== '' && (
         <HintButton command={commands.more} chip={false}>
-          {counted(more)} more collapsed
+          {more}
         </HintButton>
       )}
       <div className="w-field-w min-w-0">
@@ -74,18 +89,21 @@ export function FindBar({
           ref={fieldRef}
           type="text"
           aria-label="Find"
-          placeholder="Find"
+          placeholder={within === 'code' ? 'Find in code' : 'Find'}
           autoComplete="off"
           spellCheck={false}
           value={text}
           onChange={(event) => onText(event.target.value)}
         />
       </div>
-      <span
-        role="status"
-        className="lo-num min-w-64 flex-none whitespace-nowrap text-fg-muted text-small"
-      >
-        {says}
+      <span className="lo-num grid shrink-first text-fg-muted text-small">
+        <span role="status" className="col-start-1 row-start-1 whitespace-nowrap">
+          {slow ? 'Searching…' : says}
+        </span>
+        {/* The room of the most it says, while the bar has it. */}
+        <span aria-hidden="true" className="invisible col-start-1 row-start-1 h-0">
+          No matches in code
+        </span>
       </span>
       <div className="flex flex-none items-center gap-2">
         <Step command={commands.previous} label="Previous match" icon="chevron-up" />
@@ -125,10 +143,53 @@ function counted(count: number): string {
   return count.toLocaleString('en-US');
 }
 
-/** What was found, in words: "3 of 12", or "12 matches" while the reader is at none of them. */
-export function foundWords({ count, over, at }: Found): string {
-  if (count === 0) return 'No matches';
-  const all = over ? `${counted(count)}+` : counted(count);
-  if (at > 0) return `${counted(at)} of ${all}`;
-  return count === 1 ? '1 match' : `${all} matches`;
+/** What the bar says of what was found: nothing with nothing typed, or nothing to search yet. */
+function wordsOf(text: string, found: Found | undefined, within: 'code' | undefined) {
+  if (text === '' || found === undefined) return { says: '', more: '', missed: '' };
+  const { count, more, missed } = found;
+  const collapsed = count === 0 ? 'collapsed' : 'more collapsed';
+  return {
+    says: foundWords(found, within),
+    more: more === 0 ? '' : `${counted(more)} ${collapsed}`,
+    missed: missedWords(missed),
+  };
+}
+
+/**
+ * What was found, in words: "3 of 12", or "12 matches" while the reader is at none of them. There's
+ * no match only once all there is to search has been, and `within` says what that is.
+ */
+export function foundWords({ count, at, more, missed }: Found, within?: 'code'): string {
+  if (at > 0) return `${counted(at)} of ${counted(count)}`;
+  if (count > 0) return count === 1 ? '1 match' : `${counted(count)} matches`;
+  if (more > 0) return 'None shown';
+  if (isComing(missed)) return 'No matches so far';
+  return within === 'code' ? 'No matches in code' : 'No matches';
+}
+
+/** Each thing that isn't searched, for one of it and for more: the same words where they don't count. */
+const MISSED: Readonly<Record<Unsearched, readonly [one: string, more: string]>> = {
+  reading: ['1 file still reading', '# files still reading'],
+  code: ['1 code block still reading', '# code blocks still reading'],
+  olderReading: ['older events still reading', 'older events still reading'],
+  large: ['1 file too large', '# files too large'],
+  failed: ['1 file not read', '# files not read'],
+  unchanged: ['unchanged code not read', 'unchanged code not read'],
+  older: ['older events not read', 'older events not read'],
+  hidden: ['1 hidden comment', '# hidden comments'],
+  section: ['1 section collapsed', '# sections collapsed'],
+  row: ['1 row collapsed', '# rows collapsed'],
+  step: ['1 step’s code not searched', '# steps’ code not searched'],
+  comments: ['comments on code not searched', 'comments on code not searched'],
+};
+
+/** What a view has that isn't searched, in few words: "2 files still reading · 1 file too large". */
+export function missedWords(missed: Missed): string {
+  const words = missed
+    .map(({ what, count }) => {
+      const [one, more] = MISSED[what];
+      return count === 1 ? one : more.replace('#', counted(count));
+    })
+    .join(' · ');
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }

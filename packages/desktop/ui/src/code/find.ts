@@ -1,10 +1,10 @@
-// Finding text in code: where its matches are, in a pull request's diff and in one document, and how
-// an editor draws them. The search itself, and its steps, are `../find.ts`'s.
+// Finding text in code: a pull request's diff and one document as they're searched, and how an
+// editor draws the matches. The search itself, and its steps, are `../find.ts`'s.
 //
-// A diff is searched as it's read inline: an unchanged line once, whichever sides draw it, and a
-// change's deleted lines before its added ones. So a search finds the same, in the same order, in
-// either layout. What the diff shows counts, and what it has collapsed is counted apart, since most
-// of a file is there and none of it changed.
+// A diff is searched a file at a time, as it's read inline: an unchanged line once, whichever sides
+// draw it, and a change's deleted lines before its added ones. So a search finds the same, in the
+// same order, in either layout. What the diff shows counts, and what it has collapsed, a closed file
+// among it, is counted apart, since most of a file is there and none of it changed.
 
 import { type Range, StateEffect, StateField, type Text } from '@codemirror/state';
 import {
@@ -16,43 +16,50 @@ import {
 } from '@codemirror/view';
 import type { FileDiff } from '@lo/diff';
 
-import { FIND_LIMIT, FIND_ROOM, Finder, fold, type Matches, startsIn } from '../find.ts';
+import { FIND_ROOM, Finder, fold, type Missed, type Part, type Sought } from '../find.ts';
 import type { FindKey } from './api.ts';
 import { lineStarts } from './highlight.ts';
-import type { Side } from './layout.ts';
-import { type LineRange, opening, type Open, runAt } from './rows.ts';
+import { type InlineLines, inlineLines, inlineText } from './inline.ts';
+import { lastAtOrBefore, type Side } from './layout.ts';
+import type { LineRange } from './rows.ts';
 
-/** What an editor highlights: the matches of `text`, folded, and of them the one at `at`. */
+/** What an editor highlights: the matches of `sought`, if any, and of them the one at `at`. */
 interface Finding {
-  readonly text: string;
-  /** Not `undefined`: mapping an effect drops one whose value is. */
-  readonly at: number | null;
+  readonly sought: Sought | undefined;
+  readonly at: number | undefined;
 }
 
 const setFinding = StateEffect.define<Finding>();
 
 const finding = StateField.define<Finding>({
-  create: () => ({ text: '', at: null }),
+  create: () => ({ sought: undefined, at: undefined }),
   update(value, transaction) {
     let next = value;
-    if (value.at !== null && transaction.docChanged) {
-      next = { text: value.text, at: transaction.changes.mapPos(value.at) };
+    if (value.at !== undefined && transaction.docChanged) {
+      next = { sought: value.sought, at: transaction.changes.mapPos(value.at) };
     }
     for (const effect of transaction.effects) if (effect.is(setFinding)) next = effect.value;
     return next;
   },
 });
 
-/** Highlights the matches of `text` in `view`, the one at `at` as the one the reader is at. */
-export function highlightMatches(view: EditorView, text: string, at: number | null): void {
+/**
+ * Highlights the matches of `sought` in `view`, the one at `at` as the one the reader is at, or
+ * nothing.
+ */
+export function highlightMatches(
+  view: EditorView,
+  sought: Sought | undefined,
+  at?: number | undefined,
+): void {
   const now = view.state.field(finding);
-  if (now.text === text && now.at === at) return;
-  view.dispatch({ effects: setFinding.of({ text, at }) });
+  if (now.sought === sought && now.at === at) return;
+  view.dispatch({ effects: setFinding.of({ sought, at }) });
 }
 
 /** The room the find bar takes over the top of the code while `view` has something highlighted. */
 export function findRoom(view: EditorView): number {
-  return view.state.field(finding).text === '' ? 0 : FIND_ROOM;
+  return view.state.field(finding).sought === undefined ? 0 : FIND_ROOM;
 }
 
 /** Where each editor's own keys that search, `/`, `n` and `N` with Vim keys off, are heard. */
@@ -95,8 +102,8 @@ export const matchMarks = [
 ];
 
 function draw(view: EditorView): DecorationSet {
-  const { text, at } = view.state.field(finding);
-  if (text === '') return Decoration.none;
+  const { sought, at } = view.state.field(finding);
+  if (sought === undefined) return Decoration.none;
   const { doc } = view.state;
   const marks: Range<Decoration>[] = [];
   let done = 0;
@@ -105,96 +112,148 @@ function draw(view: EditorView): DecorationSet {
     for (let number = Math.max(doc.lineAt(from).number, done + 1); number <= last; number++) {
       done = number;
       const line = doc.line(number);
-      for (const start of startsIn(fold(line.text), text)) {
+      const text = fold(line.text);
+      for (let start = sought.next(text, 0); start !== -1;) {
+        const end = sought.end(text, start);
         const pos = line.from + start;
-        marks.push((pos === at ? current : match).range(pos, pos + text.length));
+        marks.push((pos === at ? current : match).range(pos, line.from + end));
+        start = sought.next(text, end);
       }
     }
   }
   return Decoration.set(marks);
 }
 
-/** A file's lines on one side as one text to search, folded, and where each starts in it. */
-interface Searched {
-  readonly text: string;
-  readonly starts: Int32Array;
-}
-
-/** The text of each list of lines searched lately, which stays the same as long as the list does. */
-const texts = new WeakMap<readonly string[], Searched>();
-
-function searched(lines: readonly string[]): Searched {
-  let made = texts.get(lines);
-  if (made === undefined) {
-    made = { text: fold(lines.join('\n')), starts: lineStarts(lines) };
-    texts.set(lines, made);
-  }
-  return made;
-}
-
-/** A place in a file: a line of a side, from 1, and how far into it, from 0. */
+/** A line of a side of a file, from 1, and how far into it, from 0. */
 export interface LinePlace {
   readonly side: Side;
   readonly line: number;
   readonly column: number;
 }
 
-/** Where a match starts, and how its line comes in the file read inline ({@link lineOrder}). */
-export interface LineMatch extends LinePlace {
-  readonly order: number;
+/** A file of a diff as it's searched: the same object for as long as nothing in it changes. */
+export interface FileShown {
+  readonly lines: { readonly old: readonly string[]; readonly new: readonly string[] };
+  readonly diff: FileDiff;
+  /** The runs of its lines that are collapsed, or will be once it's open, first to last. */
+  readonly runs: readonly { readonly old: LineRange; readonly new: LineRange }[];
+  /** Whether it's closed, none of its lines showing. */
+  readonly closed: boolean;
 }
 
-/** Each match of `text` on one side of a file, first line first. */
-function* matchesOn(side: Side, lines: readonly string[], text: string): Generator<LinePlace> {
-  const { text: all, starts } = searched(lines);
-  let line = 1;
-  for (const start of startsIn(all, text)) {
-    while (line < starts.length && starts[line]! <= start) line++;
-    yield { side, line, column: start - starts[line - 1]! };
-  }
+/** A file read inline, as one text. */
+interface Inline {
+  readonly of: FileShown['lines'];
+  readonly lines: InlineLines;
+  /** Its lines, folded, each on its own. */
+  readonly text: string;
+  /** Where each line starts in it. */
+  readonly starts: Int32Array;
 }
 
-/** How a line of a file comes in it read inline: a deleted one before those added in its place. */
-export function lineOrder(diff: FileDiff, side: Side, line: number): number {
-  let before = 0;
-  for (const block of diff.rows) {
-    const deleted = block.changed ? block.oldCount : 0;
-    const within = line - block[side];
-    if (within < (side === 'old' ? block.oldCount : block.newCount)) {
-      return before + within + (side === 'new' ? deleted : 0);
-    }
-    before += deleted + block.newCount;
-  }
-  return before;
+/** Each file read inline lately, by its diff, which stays the same as its folds open and close. */
+const inlines = new WeakMap<FileDiff, Inline>();
+
+function inlineOf({ lines: of, diff }: FileShown): Inline {
+  const made = inlines.get(diff);
+  if (made?.of === of) return made;
+  const lines = inlineLines(diff);
+  const text = inlineText(lines, of.old, of.new);
+  const inline = { of, lines, text: fold(text.join('\n')), starts: lineStarts(text) };
+  inlines.set(diff, inline);
+  return inline;
 }
 
-/** The matches of `text`, folded, in a file's diff, in the order it's read inline. */
-export function diffMatches(
-  lines: { readonly old: readonly string[]; readonly new: readonly string[] },
-  diff: FileDiff,
-  text: string,
-): LineMatch[] {
-  const olds = [...matchesOn('old', lines.old, text)];
-  const news = [...matchesOn('new', lines.new, text)];
-  if (olds.length === 0 && news.length === 0) return [];
-  const found: LineMatch[] = [];
-  let before = 0;
-  let old = 0;
-  let added = 0;
-  for (const block of diff.rows) {
-    for (; old < olds.length && olds[old]!.line < block.old + block.oldCount; old++) {
-      const each = olds[old]!;
-      // An unchanged line's are its new side's.
-      if (block.changed) found.push({ ...each, order: before + each.line - block.old });
-    }
-    const first = before + (block.changed ? block.oldCount : 0);
-    for (; added < news.length && news[added]!.line < block.new + block.newCount; added++) {
-      const each = news[added]!;
-      found.push({ ...each, order: first + each.line - block.new });
-    }
-    before = first + block.newCount;
+/** A stretch of a file's text that's collapsed: its lines `row` on, of run `run`. */
+interface Stretch {
+  readonly from: number;
+  readonly to: number;
+  readonly row: number;
+  readonly run: LineRange;
+}
+
+/**
+ * How many places open in a run of collapsed lines, at most: one with matches in more opens whole,
+ * since most of it would show anyway.
+ */
+const PLACES = 300;
+
+/** How many lines show around a match as its collapsed lines open. */
+const AROUND = 3;
+
+/** A file of a diff to search: its text, read inline, once it's asked for. */
+export class FilePart implements Part {
+  readonly #file: FileShown;
+  #stretches: readonly Stretch[] | undefined;
+  #collapsed: Part['collapsed'] | undefined;
+
+  constructor(file: FileShown) {
+    this.#file = file;
   }
-  return found;
+
+  get text(): string {
+    return inlineOf(this.#file).text;
+  }
+
+  get collapsed(): Part['collapsed'] {
+    this.#collapsed ??= this.#file.closed ? [{ from: 0, to: Infinity }] : this.#runs();
+    return this.#collapsed;
+  }
+
+  /** Which line is at `at` in its text, and how far into that: an unchanged one is the new side's. */
+  placeAt(at: number): LinePlace {
+    const { lines, starts } = inlineOf(this.#file);
+    const row = lastAtOrBefore(starts, at);
+    const column = at - starts[row]!;
+    const added = lines.new[row]!;
+    return added > 0
+      ? { side: 'new', line: added, column }
+      : { side: 'old', line: lines.old[row]!, column };
+  }
+
+  /** Where `place` is in its text: an unchanged line is one place, by either side. */
+  at({ side, line, column }: LinePlace): number {
+    const { lines, starts } = inlineOf(this.#file);
+    const row = (side === 'old' ? lines.ofOld : lines.ofNew)[line];
+    return row === undefined || row === 0 ? -1 : starts[row - 1]! + column;
+  }
+
+  /**
+   * The lines to open, as old ones, for the collapsed matches that start at `found` to show, with a
+   * few around each: first to last, none next to another. One that shows once the file's open needs
+   * none.
+   */
+  opening(found: readonly number[]): LineRange[] {
+    const { starts } = inlineOf(this.#file);
+    const open: LineRange[] = [];
+    let next = 0;
+    for (const { from, to, row, run } of this.#runs()) {
+      const own: LineRange[] = [];
+      let at = row;
+      while (next < found.length && found[next]! < from) next++;
+      for (; next < found.length && found[next]! < to; next++) {
+        while (at + 1 < starts.length && starts[at + 1]! <= found[next]!) at++;
+        const line = run.first + at - row;
+        const last = Math.min(run.last, line + AROUND);
+        const before = own.at(-1);
+        if (before && line - AROUND <= before.last + 1) before.last = last;
+        else own.push({ first: Math.max(run.first, line - AROUND), last });
+      }
+      open.push(...(own.length > PLACES ? [run] : own));
+    }
+    return open;
+  }
+
+  /** Its collapsed runs, as stretches of its text. */
+  #runs(): readonly Stretch[] {
+    this.#stretches ??= this.#file.runs.map((run) => {
+      const { lines, starts } = inlineOf(this.#file);
+      const row = lines.ofNew[run.new.first]! - 1;
+      const after = row + run.new.last - run.new.first + 1;
+      return { from: starts[row]!, to: starts[after] ?? Infinity, row, run: run.old };
+    });
+    return this.#stretches;
+  }
 }
 
 /** A place in a pull request's diff: in a file, by its index. */
@@ -202,85 +261,61 @@ export interface DiffPlace extends LinePlace {
   readonly file: number;
 }
 
-/** A match in a pull request's diff. */
-export interface DiffMatch extends LineMatch {
-  readonly file: number;
-}
-
 /** What the diff view says of itself to be searched. */
 export interface DiffHost {
   /** How many files it has. */
   files(): number;
-  /**
-   * A file's lines and diff, and the runs of its lines collapsed now: nothing for one whose lines
-   * aren't shown, as one closed.
-   */
-  shown(file: number):
-    | {
-        readonly lines: { readonly old: readonly string[]; readonly new: readonly string[] };
-        readonly diff: FileDiff;
-        readonly runs: readonly { readonly old: LineRange; readonly new: LineRange }[];
-      }
-    | undefined;
+  /** A file as it's searched: nothing for one whose lines and diff aren't here. */
+  file(file: number): FileShown | undefined;
+  /** What it has that can't be searched. */
+  missed(): Missed;
   /** Where the reader is: line 0 for a file's header, and column -1 for before all of a line. */
   reader(): DiffPlace;
   /** Puts the cursor there, and brings the line on screen. */
   go(at: DiffPlace): void;
-  /** Highlights the matches of `text`, `at` as the one the reader is at. */
-  draw(text: string, at: DiffPlace | undefined): void;
-  /** Shows each file's lines in `open` too, which are collapsed. */
-  open(lines: ReadonlyMap<number, Open>): void;
+  /** Highlights the matches of `sought`, if any, `at` as the one the reader is at. */
+  draw(sought: Sought | undefined, at: DiffPlace | undefined): void;
+  /** Opens each file, if it's closed, and shows its lines in `open` too, which are collapsed. */
+  open(lines: ReadonlyMap<number, readonly LineRange[]>): void;
 }
 
-/** How many lines show around a match as its collapsed lines open. */
-const AROUND = 3;
-
 /** Finds text in a pull request's diff. */
-export function diffFinder(host: DiffHost): Finder<DiffMatch, DiffMatch> {
-  /** Each match in the lines files show and in those they've collapsed, with the run it's in then. */
-  function* all(text: string) {
-    for (let file = 0; file < host.files(); file++) {
-      const shown = host.shown(file);
-      if (shown === undefined) continue;
-      for (const found of diffMatches(shown.lines, shown.diff, text)) {
-        yield { found: { file, ...found }, run: runAt(shown.runs, found.side, found.line) };
-      }
-    }
-  }
-  return new Finder<DiffMatch, DiffMatch>({
-    here() {
-      const at = host.reader();
-      const diff = at.line === 0 ? undefined : host.shown(at.file)?.diff;
-      return { ...at, order: diff === undefined ? -1 : lineOrder(diff, at.side, at.line) };
+export function diffFinder(host: DiffHost): Finder {
+  const parts = new WeakMap<FileShown, FilePart>();
+  const partOf = (file: number): FilePart | undefined => {
+    const shown = host.file(file);
+    if (shown === undefined) return undefined;
+    const part = parts.get(shown) ?? new FilePart(shown);
+    parts.set(shown, part);
+    return part;
+  };
+  return new Finder(
+    {
+      parts: () => host.files(),
+      part: partOf,
+      missed: () => host.missed(),
+      here() {
+        const { file, ...place } = host.reader();
+        const at = place.line === 0 ? -1 : (partOf(file)?.at(place) ?? -1);
+        return { part: file, at };
+      },
+      draw(marks) {
+        const on = marks?.current;
+        const place = on && partOf(on.part)?.placeAt(on.at);
+        host.draw(marks?.sought, on && place && { file: on.part, ...place });
+      },
+      go({ part: file, at }) {
+        const place = partOf(file)?.placeAt(at);
+        if (place) host.go({ file, ...place });
+      },
+      open(starts) {
+        const lines = new Map<number, readonly LineRange[]>();
+        for (const [file, found] of starts) lines.set(file, partOf(file)?.opening(found) ?? []);
+        host.open(lines);
+      },
     },
-    compare: (found, place) =>
-      found.file - place.file || found.order - place.order || found.column - place.column,
-    matches(text): Matches<DiffMatch> {
-      const shown: DiffMatch[] = [];
-      let more = 0;
-      for (const { found, run } of all(text)) {
-        if (run) more++;
-        else if (shown.length === FIND_LIMIT) return { shown, over: true, more };
-        else shown.push(found);
-      }
-      return { shown, over: false, more };
-    },
-    draw: (text, _shown, at) => host.draw(text, at),
-    go: (found) => host.go(found),
-    open(text) {
-      const lines = new Map<number, Open>();
-      for (const { found, run } of all(text)) {
-        if (!run) continue;
-        const line = run.old.first + found.line - run[found.side].first;
-        const range = {
-          first: Math.max(run.old.first, line - AROUND),
-          last: Math.min(run.old.last, line + AROUND),
-        };
-        lines.set(found.file, opening(lines.get(found.file) ?? [], range));
-      }
-      host.open(lines);
-    },
-  });
+    'code',
+  );
 }
 
 /**
@@ -290,23 +325,19 @@ export function diffFinder(host: DiffHost): Finder<DiffMatch, DiffMatch> {
 export function docFinder(
   view: EditorView,
   { here, go }: { readonly here: () => number; readonly go: (pos: number) => void },
-): Finder<number, number> {
-  let made: { readonly of: Text; readonly text: string } | undefined;
-  return new Finder<number, number>({
-    here,
-    compare: (found, place) => found - place,
-    matches(text): Matches<number> {
+): Finder {
+  let made: { readonly of: Text; readonly part: Part } | undefined;
+  return new Finder({
+    parts: () => 1,
+    part() {
       const { doc } = view.state;
-      if (made?.of !== doc) made = { of: doc, text: fold(doc.toString()) };
-      const shown: number[] = [];
-      for (const start of startsIn(made.text, text)) {
-        if (shown.length === FIND_LIMIT) return { shown, over: true, more: 0 };
-        shown.push(start);
-      }
-      return { shown, over: false, more: 0 };
+      if (made?.of !== doc) made = { of: doc, part: { text: fold(doc.toString()), collapsed: [] } };
+      return made.part;
     },
-    draw: (text, _shown, at) => highlightMatches(view, text, at ?? null),
-    go,
+    missed: () => [],
+    here: () => ({ part: 0, at: here() }),
+    draw: (marks) => highlightMatches(view, marks?.sought, marks?.current?.at),
+    go: ({ at }) => go(at),
     open: () => {},
   });
 }

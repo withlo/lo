@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 
 import { closeOnEscape } from '../../../window/commands/registry.ts';
 import { useTabState } from '../../tab/window/shared.ts';
-import { bars, closeBar, middleOf, offer, typeText } from './bar.ts';
+import { bars, closeBar, inBar, middleOf, offer, typeText } from './bar.ts';
 
 /** The commands of the bar's buttons. */
 const COMMANDS = {
@@ -26,11 +26,14 @@ export interface FindInProps {
   shown: boolean;
   /** What finds text in it: nothing while it has nothing to search, as while it loads. */
   finder: ViewFinder | undefined;
-  /** Gives the view focus back as the bar closes, where the search took the reader. */
+  /** Gives the view focus back as the bar closes on a match, where the search took the reader. */
   focus: () => void;
   /** It goes under the header pinned over the view's top. */
   underHeader?: boolean | undefined;
 }
+
+/** The keys that change others, and do nothing by themselves. */
+const MODIFIERS: ReadonlySet<string> = new Set(['Alt', 'Control', 'Meta', 'Shift']);
 
 /** What `finder` has found, re-rendering as it changes. */
 function useFound(finder: ViewFinder | undefined): Found | undefined {
@@ -48,10 +51,18 @@ export function FindIn({ tab, view, shown, finder, focus, underHeader }: FindInP
   const field = useRef<HTMLInputElement>(null);
   const takeFocus = useRef(focus);
   takeFocus.current = focus;
+  /** What had focus before the bar did, such as a comment box. */
+  const before = useRef<EventTarget | null>(null);
 
   useEffect(() => {
     if (!shown || !finder) return undefined;
-    return offer(tab, view, { finder, focus: () => takeFocus.current() });
+    const giveBack = () => {
+      const had = finder.went ? null : before.current;
+      if (had instanceof HTMLElement) had.focus({ preventScroll: true });
+      // One that's gone, or hidden, takes none.
+      if (document.activeElement !== had) takeFocus.current();
+    };
+    return offer(tab, view, { finder, focus: giveBack });
   }, [tab, view, shown, finder]);
 
   // Its matches are marked again as the view comes back on screen, or another takes its place, as a
@@ -61,6 +72,35 @@ export function FindIn({ tab, view, shown, finder, focus, underHeader }: FindInP
     finder.find(bars.get(tab).text, { stay: true });
     return () => finder.end();
   }, [tab, open, finder]);
+
+  // A match it still waits for, of a file on its way, is one the reader goes to unless they do
+  // something else meanwhile.
+  useEffect(() => {
+    if (!open || !finder) return undefined;
+    const listening = new AbortController();
+    const elsewhere = (event: Event) => {
+      if (inBar(event.target)) return;
+      if (event instanceof KeyboardEvent && MODIFIERS.has(event.key)) return;
+      finder.stay();
+    };
+    for (const type of ['wheel', 'pointerdown', 'keydown']) {
+      const { signal } = listening;
+      document.addEventListener(type, elsewhere, { capture: true, passive: true, signal });
+    }
+    return () => listening.abort();
+  }, [open, finder]);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const came = ({ target, relatedTarget }: FocusEvent) => {
+      if (inBar(target) && !inBar(relatedTarget)) before.current = relatedTarget;
+    };
+    document.addEventListener('focusin', came);
+    return () => {
+      document.removeEventListener('focusin', came);
+      before.current = null;
+    };
+  }, [open]);
 
   // Its field takes focus each time the reader asks for it, and not as the tab comes back with it
   // open.
@@ -86,6 +126,7 @@ export function FindIn({ tab, view, shown, finder, focus, underHeader }: FindInP
       text={bar.text}
       onText={(text) => typeText(tab, finder, text)}
       found={found}
+      within={finder?.within}
       commands={COMMANDS}
       fieldRef={field}
       underHeader={underHeader}

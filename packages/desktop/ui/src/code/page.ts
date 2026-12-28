@@ -1,46 +1,67 @@
 // Finding text in a view that's drawn as text on the page, such as a timeline or an overview, with
 // code blocks among it. What's on the page is searched, as the browser's own find does: a run of
 // text across links, code and emphasis is one, a block's edge ends it, and a code block's lines are
-// searched whole, drawn yet or not. Text in a closed `<details>` counts as collapsed. Its matches
-// are highlighted without touching the page (the CSS Custom Highlight API), so what drew it never
-// sees them.
+// searched whole, drawn yet or not. Text in a closed `<details>` counts as collapsed, and that in a
+// tab that isn't shown counts as the rest does: going to it shows its tab. What the view leaves out
+// of the page says so itself, by an attribute. Matches are highlighted without touching the page (the
+// CSS Custom Highlight API), so what drew it never sees them.
 
 import { EditorView } from '@codemirror/view';
 
 import {
-  FIND_LIMIT,
   FIND_ROOM,
   Finder,
+  type FindPlace,
   fold,
-  type Matches,
-  startsIn,
+  type Marks,
+  type Missed,
+  type Part,
+  type Sought,
+  UNSEARCHED,
+  UNSEARCHED_ATTRIBUTE,
   type ViewFinder,
 } from '../find.ts';
 import { SCOPE_ATTRIBUTE } from '../commands/index.ts';
-import { askToShow, type Span } from '../reveal.ts';
+import { askToOpen, askToShow } from '../reveal.ts';
 import { askToShowLine } from './editor.ts';
 import { highlightMatches } from './find.ts';
 import { LAND_AT } from './landing.ts';
 
-/** A run of the page's text, folded: its text nodes, and where each starts in it; or a code block. */
-type Part =
-  | { readonly text: string; readonly nodes: readonly { node: Text; at: number }[] }
-  | { readonly text: string; readonly code: EditorView };
-
-/** A match, by the part it's in and where it starts and ends there. */
-interface PageMatch {
-  readonly part: Part;
-  /** Which part that is, down the page. */
-  readonly index: number;
-  readonly start: number;
-  readonly end: number;
+/** A text node of the page, and where it starts in its run. */
+interface Node {
+  readonly node: Text;
+  readonly at: number;
 }
 
-type PagePlace = Pick<PageMatch, 'index' | 'start'>;
+/** What's around a part of the page. */
+interface Around {
+  readonly collapsed: Part['collapsed'];
+  /** The panels of tabs that aren't shown it's in, the outermost first. */
+  readonly panels: readonly HTMLElement[];
+  /** What's around the closed fold it's in, which its title isn't in. */
+  readonly outside?: Around | undefined;
+}
+
+/** A run of the page's text: its text nodes, and where each starts in it; or a code block. */
+type PagePart = Part &
+  Around &
+  ({ readonly nodes: readonly Node[] } | { readonly code: EditorView });
+
+/** A place in a part of the page, which stays one as the parts around it come and go. */
+interface PagePlace {
+  readonly part: PagePart;
+  readonly at: number;
+}
 
 /** The names the page's stylesheet highlights matches by. */
 const MATCHES = 'lo-match';
 const CURRENT = 'lo-match-current';
+
+/**
+ * How many matches of the page's text are highlighted at most, those nearest the reader, since the
+ * browser goes through each of them as it paints. The rest are as they come near.
+ */
+const MARKED = 2000;
 
 /** Elements that are in the run of the text around them. Any other ends it. */
 const INLINE = new Set(
@@ -50,6 +71,12 @@ const INLINE = new Set(
 );
 
 const SKIPPED = new Set('INPUT TEXTAREA SELECT SCRIPT STYLE VIDEO AUDIO IFRAME'.split(' '));
+
+/** The comments drawn between the lines of a code block. */
+const COMMENTS = '.cm-editor .lo-diffthread__thread';
+
+const SHOWS: Around = { collapsed: [], panels: [] };
+const COLLAPSED: Part['collapsed'] = [{ from: 0, to: Infinity }];
 
 /**
  * Whether `element` has none of the text that's read on the page: it plays, or is typed in, as a
@@ -80,19 +107,35 @@ export interface PageFind {
   destroy(): void;
 }
 
-/** Whether the reader can see what's in `element`, were it on screen. */
-function drawn(element: Element | null): boolean {
-  return element?.checkVisibility({ visibilityProperty: true }) ?? false;
+/** What's around the text in `element`, in what's `around` it: nothing where it isn't read. */
+function aroundIn(element: HTMLElement, around: Around): Around | undefined {
+  if (element instanceof HTMLDetailsElement && !element.open) {
+    return { collapsed: COLLAPSED, panels: around.panels, outside: around };
+  }
+  if (element.tagName === 'SUMMARY' && isClosed(element.parentElement)) return around.outside;
+  if (element.hidden && element.getAttribute('role') === 'tabpanel') {
+    return { ...around, panels: [...around.panels, element] };
+  }
+  // Nothing in what's closed is drawn, whether or not it will be once that's open.
+  if (around.outside !== undefined || around.panels.length > 0) return around;
+  return element.checkVisibility({ visibilityProperty: true }) ? around : undefined;
+}
+
+function isClosed(element: Element | null): boolean {
+  return element instanceof HTMLDetailsElement && !element.open;
 }
 
 /** The runs of text and the code blocks in `root`, down the page. */
-function partsOf(root: HTMLElement): Part[] {
-  const parts: Part[] = [];
+function partsOf(root: HTMLElement): PagePart[] {
+  const parts: PagePart[] = [];
+  let around = SHOWS;
   let text = '';
-  let nodes: { node: Text; at: number }[] = [];
+  let nodes: Node[] = [];
   const end = (): void => {
     // A line that wraps in the page's source is one on it.
-    if (text.trim() !== '') parts.push({ text: fold(text.replaceAll(/\s/g, ' ')), nodes });
+    if (text.trim() !== '') {
+      parts.push({ ...around, text: fold(text.replaceAll(/\s/g, ' ')), nodes });
+    }
     text = '';
     nodes = [];
   };
@@ -102,12 +145,20 @@ function partsOf(root: HTMLElement): Part[] {
         nodes.push({ node: child, at: text.length });
         text += child.data;
       } else if (child instanceof HTMLElement && !isSkipped(child)) {
+        const within = aroundIn(child, around);
+        if (within === undefined) continue;
         const code = child.classList.contains('cm-editor') ? EditorView.findFromDOM(child) : null;
-        const inline = code === null && INLINE.has(child.tagName);
-        if (!inline) end();
-        if (code) parts.push({ text: fold(code.state.doc.toString()), code });
+        if (code === null && INLINE.has(child.tagName)) {
+          walk(child);
+          continue;
+        }
+        end();
+        const was = around;
+        around = within;
+        if (code) parts.push({ ...around, text: fold(code.state.doc.toString()), code });
         else walk(child);
-        if (!inline) end();
+        end();
+        around = was;
       }
     }
   };
@@ -117,41 +168,112 @@ function partsOf(root: HTMLElement): Part[] {
 }
 
 /** Where `offset` in a run of text is, in its text nodes. */
-function pointIn(nodes: readonly { node: Text; at: number }[], offset: number): [Text, number] {
+function pointIn(nodes: readonly Node[], offset: number): [Text, number] {
   const { node, at } = nodes.findLast((each) => each.at <= offset) ?? nodes[0]!;
   return [node, offset - at];
 }
 
-/** The text `found` covers, as a range of the page. */
-function rangeOf(
-  { start, end }: PageMatch,
-  nodes: readonly { node: Text; at: number }[],
-): StaticRange {
+/** The characters of a run of text from `start` to `end`, as a range of the page. */
+function rangeOf(nodes: readonly Node[], start: number, end: number): StaticRange {
   const [startContainer, startOffset] = pointIn(nodes, start);
   // A match that ends where a text node does ends in it, not at the start of the next.
   const [endContainer, last] = pointIn(nodes, end - 1);
   return new StaticRange({ startContainer, startOffset, endContainer, endOffset: last + 1 });
 }
 
-/** The element `found` starts in. */
-function elementOf({ part, start }: PageMatch): Element | null {
-  return 'code' in part ? part.code.dom : pointIn(part.nodes, start)[0].parentElement;
+/** Where the characters of a run of text from `start` to `end` are on screen. */
+function rectOf(nodes: readonly Node[], start: number, end: number): DOMRect {
+  const { startContainer, startOffset, endContainer, endOffset } = rangeOf(nodes, start, end);
+  const range = document.createRange();
+  range.setStart(startContainer, startOffset);
+  range.setEnd(endContainer, endOffset);
+  return range.getBoundingClientRect();
+}
+
+/** The element what's at `at` in `part` is in. */
+function elementOf({ part, at }: PagePlace): Element | null {
+  return 'code' in part ? part.code.dom : pointIn(part.nodes, at)[0].parentElement;
+}
+
+/** Where the block of the page `part` is in is on screen. */
+function boxOf(part: PagePart): DOMRect | undefined {
+  const element = 'code' in part ? part.code.dom : part.nodes[0]!.node.parentElement;
+  return element?.getBoundingClientRect();
+}
+
+/** The boxes around `element` that scroll it inside `outer`, the nearest first. */
+function boxesAround(element: Element | null, outer: Element): Element[] {
+  const boxes: Element[] = [];
+  for (let box = element?.parentElement; box && box !== outer; box = box.parentElement) {
+    if (box.scrollHeight <= box.clientHeight && box.scrollWidth <= box.clientWidth) continue;
+    const { overflowX, overflowY } = getComputedStyle(box);
+    if ([overflowX, overflowY].some((each) => each === 'auto' || each === 'scroll'))
+      boxes.push(box);
+  }
+  return boxes;
+}
+
+/**
+ * The first place in `part`, whose top is above `edge` on the page, that's on a line below it, or
+ * just before that place.
+ */
+function placeUnder(part: PagePart, edge: number): number {
+  if ('code' in part) {
+    return part.code.lineBlockAtHeight(edge - part.code.documentTop).from - 1;
+  }
+  let low = 0;
+  let high = part.text.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    // Space that's folded into the space before it is nowhere.
+    let at = middle;
+    let rect = rectOf(part.nodes, at, at + 1);
+    while (rect.height === 0 && at + 1 < high) {
+      at += 1;
+      rect = rectOf(part.nodes, at, at + 1);
+    }
+    if (rect.height > 0 && rect.bottom <= edge) low = at + 1;
+    else high = middle;
+  }
+  return low - 1;
+}
+
+/** Up to {@link MARKED} matches, half of them from `from` on at most, of those in `count` parts. */
+function nearest(from: FindPlace, count: number, starts: Marks['starts']): FindPlace[] {
+  const near: FindPlace[] = [];
+  for (let part = from.part; part < count && near.length < MARKED / 2; part++) {
+    for (const at of starts(part)) {
+      if (near.length === MARKED / 2) break;
+      if (part > from.part || at >= from.at) near.push({ part, at });
+    }
+  }
+  for (let part = Math.min(from.part, count - 1); part >= 0 && near.length < MARKED; part--) {
+    for (const at of starts(part).toReversed()) {
+      if (near.length === MARKED) break;
+      if (part < from.part || at < from.at) near.push({ part, at });
+    }
+  }
+  return near;
 }
 
 /** Makes what finds text in the view `host` says. */
 export function pageFinder(host: PageHost): PageFind {
   /** What the page has, until it draws something else. */
-  let parts: readonly Part[] | undefined;
+  let parts: readonly PagePart[] | undefined;
+  /** What's searched for. */
+  let sought: Sought | undefined;
   /** The match the reader was last taken to. */
-  let on: PageMatch | undefined;
+  let on: PagePlace | undefined;
   /** The code blocks highlighted, to clear those with no match since. */
   let lit: ReadonlySet<EditorView> = new Set();
   /** Whether it has any of the page's text highlighted, which is one view's at a time. */
   let marked = false;
+  /** Highlights those near the reader again as they scroll, while there are more than are marked. */
+  let follow: (() => void) | undefined;
   let watching: MutationObserver | undefined;
   let queued = 0;
 
-  const read = (): readonly Part[] => {
+  const read = (): readonly PagePart[] => {
     const root = host.root();
     if (!root) return [];
     if (watching === undefined) {
@@ -163,8 +285,12 @@ export function pageFinder(host: PageHost): PageFind {
           finder.changed();
         });
       });
-      // A fold opened or closed by the reader changes what counts as collapsed.
-      const what = { childList: true, characterData: true, attributeFilter: ['open'] };
+      // A fold opened or closed by the reader changes what counts as collapsed, and so on.
+      const what = {
+        childList: true,
+        characterData: true,
+        attributeFilter: ['open', 'hidden', UNSEARCHED_ATTRIBUTE],
+      };
       watching.observe(root, { ...what, subtree: true });
     }
     parts ??= partsOf(root);
@@ -176,106 +302,143 @@ export function pageFinder(host: PageHost): PageFind {
     cancelAnimationFrame(queued);
     queued = 0;
     parts = undefined;
+    follow?.();
+    follow = undefined;
   };
 
-  /** Where `found` is drawn: its text, or its line in a code block. */
-  const spanOf = (found: PageMatch): Span => {
-    const { part, start } = found;
-    if ('nodes' in part) {
-      const { startContainer, startOffset, endContainer, endOffset } = rangeOf(found, part.nodes);
-      const range = document.createRange();
-      range.setStart(startContainer, startOffset);
-      range.setEnd(endContainer, endOffset);
-      return range.getBoundingClientRect();
-    }
-    const line = part.code.coordsAtPos(start);
+  /** Where the match at `place` is on screen: its text, or its line in a code block. */
+  const rectAt = ({ part, at }: PagePlace) => {
+    if ('nodes' in part) return rectOf(part.nodes, at, sought?.end(part.text, at) ?? at + 1);
+    const line = part.code.coordsAtPos(at);
     if (line) return line;
-    const block = part.code.lineBlockAt(start);
-    const top = part.code.documentTop + block.top;
-    return { top, bottom: top + block.height };
+    const { top, height } = part.code.lineBlockAt(at);
+    const { left, right } = part.code.dom.getBoundingClientRect();
+    const from = part.code.documentTop + top;
+    return { top: from, bottom: from + height, left, right };
   };
-  /** Whether `found` can be read where it is on screen, clear of the find bar. */
-  const readable = (found: PageMatch): boolean => {
-    const box = host.scroller();
-    if (!box) return true;
-    const { top, bottom } = spanOf(found);
-    const screen = box.getBoundingClientRect().top;
-    return top >= screen + FIND_ROOM && bottom <= screen + box.clientHeight;
+  /** Whether the match at `place` can be read where it is on screen, clear of the find bar. */
+  const readable = (place: PagePlace): boolean => {
+    const screen = host.scroller();
+    if (!screen) return true;
+    const { top, bottom } = rectAt(place);
+    const edge = screen.getBoundingClientRect().top;
+    if (top < edge + FIND_ROOM || bottom > edge + screen.clientHeight) return false;
+    return boxesAround(elementOf(place), screen).every((box) => {
+      const frame = box.getBoundingClientRect();
+      return top >= frame.top - 1 && bottom <= frame.bottom + 1;
+    });
   };
 
-  const finder = new Finder<PageMatch, PagePlace>({
+  /** The first line on screen. */
+  const topPlace = (all: readonly PagePart[]): FindPlace => {
+    const top = host.scroller()?.getBoundingClientRect().top ?? 0;
+    const index = all.findIndex(
+      (part) => part.panels.length === 0 && (boxOf(part)?.bottom ?? 0) > top,
+    );
+    const first = all[index];
+    if (first === undefined) return { part: Math.max(0, all.length - 1), at: Infinity };
+    return { part: index, at: (boxOf(first)?.top ?? top) < top ? placeUnder(first, top) : -1 };
+  };
+
+  /** Highlights the matches in the page's text, those near `from` where there are too many. */
+  const mark = (marks: Marks, from: FindPlace | undefined): void => {
+    const all = read();
+    const starts = (part: number) => (all[part] && 'nodes' in all[part] ? marks.starts(part) : []);
+    const count = all.reduce((sum, _part, index) => sum + starts(index).length, 0);
+    const near =
+      count > MARKED
+        ? nearest(from ?? topPlace(all), all.length, starts)
+        : all.flatMap((_part, part) => starts(part).map((at) => ({ part, at })));
+    const { current } = marks;
+    const ranges: StaticRange[] = [];
+    const one: StaticRange[] = [];
+    for (const { part: index, at } of near) {
+      const part = all[index]!;
+      if (!('nodes' in part)) continue;
+      const range = rangeOf(part.nodes, at, marks.sought.end(part.text, at));
+      if (current?.part === index && current.at === at) one.push(range);
+      else ranges.push(range);
+    }
+    CSS.highlights.set(MATCHES, new Highlight(...ranges));
+    CSS.highlights.set(CURRENT, new Highlight(...one));
+    marked = true;
+    follow?.();
+    follow = count > MARKED ? onScroll(host.scroller(), () => mark(marks, undefined)) : undefined;
+  };
+
+  const finder = new Finder({
+    parts: () => read().length,
+    part: (index) => read()[index],
+    missed: () => missedIn(host.root()),
     here() {
       const all = read();
       const place = on && placeOf(on, all);
-      if (place && readable({ ...on!, ...place, part: all[place.index]! })) return place;
       // Scrolled away from it, or it's gone: the top of the screen.
-      const top = host.scroller()?.getBoundingClientRect().top ?? 0;
-      const first = all.findIndex((part) => {
-        const element = 'code' in part ? part.code.dom : part.nodes[0]!.node.parentElement;
-        return (element?.getBoundingClientRect().bottom ?? 0) > top;
-      });
-      return { index: first === -1 ? all.length : first, start: -1 };
+      return place && readable({ part: all[place.part]!, at: place.at }) ? place : topPlace(all);
     },
-    compare: (found, place) => found.index - place.index || found.start - place.start,
-    matches(text): Matches<PageMatch> {
-      const shown: PageMatch[] = [];
-      let more = 0;
-      for (const found of matchesIn(read(), text)) {
-        const element = elementOf(found);
-        if (!drawn(element)) {
-          if (element?.closest(CLOSED)) more++;
-          continue;
-        }
-        if (shown.length === FIND_LIMIT) return { shown, over: true, more };
-        shown.push(found);
-      }
-      return { shown, over: false, more };
-    },
-    draw(text, shown, current) {
+    draw(marks) {
+      sought = marks?.sought;
       const codes = new Set<EditorView>();
-      const ranges: StaticRange[] = [];
-      for (const found of shown) {
-        if ('code' in found.part) codes.add(found.part.code);
-        else if (found !== current) ranges.push(rangeOf(found, found.part.nodes));
+      const all = marks ? read() : [];
+      const current = marks?.current;
+      for (const [index, part] of all.entries()) {
+        if (!('code' in part) || marks?.starts(index).length === 0) continue;
+        codes.add(part.code);
+        highlightMatches(part.code, sought, current?.part === index ? current.at : undefined);
       }
-      for (const code of codes) {
-        const at = current && 'code' in current.part && current.part.code === code;
-        highlightMatches(code, text, at ? current.start : null);
-      }
-      for (const code of lit) if (!codes.has(code)) highlightMatches(code, '', null);
+      for (const code of lit) if (!codes.has(code)) highlightMatches(code, undefined);
       lit = codes;
-      on = current;
-      if (text === '') stop();
-      if (text === '' && !marked) return;
-      marked = text !== '';
-      const one = current && 'nodes' in current.part ? [rangeOf(current, current.part.nodes)] : [];
-      CSS.highlights.set(MATCHES, new Highlight(...ranges));
-      CSS.highlights.set(CURRENT, new Highlight(...one));
+      if (marks) {
+        if (current) on = { part: all[current.part]!, at: current.at };
+        mark(marks, current);
+        return;
+      }
+      on = undefined;
+      stop();
+      if (!marked) return;
+      marked = false;
+      CSS.highlights.set(MATCHES, new Highlight());
+      CSS.highlights.set(CURRENT, new Highlight());
     },
-    go(found) {
-      const { part, start } = found;
+    go({ part: index, at }) {
+      const part = read()[index]!;
+      const place = { part, at };
+      for (const panel of part.panels) askToOpen(panel);
       // A block that cuts off what's too tall for it shows the match whole first.
-      if ('code' in part) askToShowLine(part.code, part.code.state.doc.lineAt(start).number);
-      else askToShow(elementOf(found)!, () => spanOf(found));
-      const box = host.scroller();
-      if (!box || readable(found)) return;
-      const down = Math.max(FIND_ROOM, box.clientHeight * LAND_AT);
-      if ('code' in part) {
-        // Its lines are as tall as the editor guesses until it draws them there.
-        part.code.dispatch({
-          effects: EditorView.scrollIntoView(start, { y: 'start', yMargin: down }),
-        });
-      } else box.scrollTop += spanOf(found).top - box.getBoundingClientRect().top - down;
-    },
-    open(text) {
-      const closed = new Set<HTMLDetailsElement>();
-      for (const found of matchesIn(read(), text)) {
-        let around = elementOf(found)?.closest<HTMLDetailsElement>(CLOSED);
-        for (; around; around = around.parentElement?.closest<HTMLDetailsElement>(CLOSED)) {
-          closed.add(around);
+      if ('code' in part) askToShowLine(part.code, part.code.state.doc.lineAt(at).number);
+      else askToShow(elementOf(place)!, () => rectAt(place));
+      const screen = host.scroller();
+      if (!screen) return;
+      const seen = readable(place);
+      for (const box of boxesAround(elementOf(place), screen)) {
+        const frame = box.getBoundingClientRect();
+        const { top, bottom, left, right } = rectAt(place);
+        if (top < frame.top || bottom > frame.bottom) {
+          box.scrollTop += (top + bottom - frame.top - frame.bottom) / 2;
+        }
+        if (left < frame.left || right > frame.right) {
+          box.scrollLeft += (left + right - frame.left - frame.right) / 2;
         }
       }
-      for (const details of closed) details.open = true;
+      if (seen) return;
+      if (!readable(place)) {
+        const down = Math.max(FIND_ROOM, screen.clientHeight * LAND_AT);
+        screen.scrollTop += rectAt(place).top - screen.getBoundingClientRect().top - down;
+      }
+      // Its lines are as tall as the editor guesses until it draws them there.
+      if ('code' in part) {
+        part.code.dispatch({
+          effects: EditorView.scrollIntoView(at, { y: 'nearest', yMargin: FIND_ROOM }),
+        });
+      }
+    },
+    open(starts) {
+      const all = read();
+      for (const [index, [at]] of starts) {
+        const element = at === undefined ? null : elementOf({ part: all[index]!, at });
+        for (let box = closedAround(element); box; box = closedAround(box)) box.open = true;
+      }
+      parts = undefined;
     },
   });
   return {
@@ -288,34 +451,54 @@ export function pageFinder(host: PageHost): PageFind {
   };
 }
 
-/** A fold that's closed, which hides all in it but its title. */
-const CLOSED = 'details:not([open])';
+/** Calls `scrolled` in the frame after `box` scrolls. Returns a function that stops. */
+function onScroll(box: HTMLElement | null, scrolled: () => void): () => void {
+  let frame = 0;
+  const listener = () => {
+    frame ||= requestAnimationFrame(scrolled);
+  };
+  box?.addEventListener('scroll', listener, { passive: true });
+  return () => {
+    box?.removeEventListener('scroll', listener);
+    cancelAnimationFrame(frame);
+  };
+}
+
+/** The nearest fold around `element` that's closed, and hides it: not the one it's the title of. */
+function closedAround(element: Element | null): HTMLDetailsElement | null {
+  return element?.parentElement?.closest<HTMLDetailsElement>('details:not([open])') ?? null;
+}
+
+/** What `root` has that isn't searched, by what it says itself. */
+function missedIn(root: HTMLElement | null): Missed {
+  const said = [...(root?.querySelectorAll(`[${UNSEARCHED_ATTRIBUTE}]`) ?? [])].map((each) =>
+    each.getAttribute(UNSEARCHED_ATTRIBUTE),
+  );
+  return UNSEARCHED.flatMap((what) => {
+    const count =
+      what === 'comments'
+        ? (root?.querySelectorAll(COMMENTS).length ?? 0)
+        : said.filter((each) => each === what).length;
+    return count === 0 ? [] : [{ what, count }];
+  });
+}
 
 /** Whether `node` is in a code editor, whose own drawing changes none of the page's text. */
-function inEditor(node: Node): boolean {
+function inEditor(node: globalThis.Node): boolean {
   const element = node instanceof Element ? node : node.parentElement;
   return element?.closest('.cm-editor') != null;
 }
 
-/** Each match of `text`, folded, in `parts`, down the page. */
-function* matchesIn(parts: readonly Part[], text: string): Generator<PageMatch> {
-  for (const [index, part] of parts.entries()) {
-    for (const start of startsIn(part.text, text)) {
-      yield { part, index, start, end: start + text.length };
-    }
-  }
-}
-
-/** Where the match `found` was is among `parts` now, if what it was in is still there. */
-function placeOf({ part, start }: PageMatch, parts: readonly Part[]): PagePlace | undefined {
+/** Where the match at `place` was is among `parts` now, if what it was in is still there. */
+function placeOf({ part, at }: PagePlace, parts: readonly PagePart[]): FindPlace | undefined {
   if ('code' in part) {
     const index = parts.findIndex((each) => 'code' in each && each.code === part.code);
-    return index === -1 ? undefined : { index, start };
+    return index === -1 ? undefined : { part: index, at };
   }
-  const [node, offset] = pointIn(part.nodes, start);
+  const [node, offset] = pointIn(part.nodes, at);
   for (const [index, each] of parts.entries()) {
-    const at = 'nodes' in each ? each.nodes.find((one) => one.node === node)?.at : undefined;
-    if (at !== undefined) return { index, start: at + offset };
+    const start = 'nodes' in each ? each.nodes.find((one) => one.node === node)?.at : undefined;
+    if (start !== undefined) return { part: index, at: start + offset };
   }
   return undefined;
 }

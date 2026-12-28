@@ -16,6 +16,7 @@ import {
   KEY_EVENT,
   Registry,
 } from '../commands/index.ts';
+import type { Found } from '../find.ts';
 import { iconElement } from '../iconElement.ts';
 import { menuOpener } from '../opener.ts';
 import type {
@@ -5195,6 +5196,11 @@ function foundFor(shown: DiffView, text: string) {
   return shown.finder.found;
 }
 
+/** What a search says of the files above, whose fourth is too large to be drawn unasked. */
+function counts(count: number, on: number, more = 0): Found {
+  return { count, at: on, more, looking: false, missed: [{ what: 'large', count: 1 }] };
+}
+
 /** The matches drawn on the side labelled `label`, the one the reader is at in brackets. */
 function matched(label: string): string[] {
   return [...parent!.querySelectorAll(`.cm-content[aria-label="${label}"] .lo-match`)].map(
@@ -5208,7 +5214,7 @@ function matched(label: string): string[] {
 describe('finding text', () => {
   test('both sides are searched, an unchanged line once, and collapsed lines are counted apart', () => {
     const shown = open();
-    expect(foundFor(shown, 'LINE 5')).toEqual({ count: 2, over: false, at: 1, more: 0 });
+    expect(foundFor(shown, 'LINE 5')).toEqual(counts(2, 1));
     // The change's old line first, then the new one.
     expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'old', 5) });
     expect([matched('Before'), matched('After')]).toEqual([['[line 5]'], ['line 5']]);
@@ -5217,15 +5223,15 @@ describe('finding text', () => {
     expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('a', 'new', 5) });
     expect([matched('Before'), matched('After')]).toEqual([['line 5'], ['[line 5]']]);
     // Lines 1, 18 and 19 show, and 10 to 17 are collapsed. It goes on from where the step went.
-    expect(foundFor(shown, 'line 1')).toEqual({ count: 3, over: false, at: 2, more: 8 });
+    expect(foundFor(shown, 'line 1')).toEqual(counts(3, 2, 8));
   });
 
   test('collapsed lines with a match in them show, with a few around each', () => {
     const shown = open();
     foundFor(shown, 'line 13');
-    expect(shown.finder.found).toEqual({ count: 0, over: false, at: 0, more: 1 });
+    expect(shown.finder.found).toEqual(counts(0, 0, 1));
     shown.finder.showMore();
-    expect(shown.finder.found).toEqual({ count: 1, over: false, at: 1, more: 0 });
+    expect(shown.finder.found).toEqual(counts(1, 1));
     expect(shown.keyState().target).toMatchObject({ kind: 'line', at: { line: 13 } });
   });
 
@@ -5235,16 +5241,38 @@ describe('finding text', () => {
     shown.finder.step(1);
     shown.setLayout('inline');
     await vi.waitFor(() => expect(matched('Changes')).toEqual(['line 5', '[line 5]']));
-    expect(shown.finder.found).toEqual({ count: 2, over: false, at: 2, more: 0 });
+    expect(shown.finder.found).toEqual(counts(2, 2));
   });
 
-  test('a closed file isn’t searched, and one opened is', async () => {
-    const shown = open();
-    expect(foundFor(shown, 'b 7').count).toBe(1);
+  test('a closed file’s matches count as collapsed, and showing them opens it', async () => {
+    const shown = open(events(), { layout: 'inline' });
+    expect(foundFor(shown, 'b 7')).toEqual(counts(1, 1));
     shown.setCollapsed('b', true);
-    await vi.waitFor(() => expect(shown.finder.found.count).toBe(0));
-    shown.setCollapsed('b', false);
-    await vi.waitFor(() => expect(shown.finder.found.count).toBe(1));
+    await vi.waitFor(() => expect(shown.finder.found).toEqual(counts(0, 0, 1)));
+    shown.finder.showMore();
+    expect(shown.finder.found).toEqual(counts(1, 1));
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('b', 'new', 7) });
+    expect(matched('Changes')).toEqual(['[b 7]']);
+  });
+
+  test('it says what it couldn’t look in, and goes to a match as the file it’s in comes', async () => {
+    const gaps = (['old', 'new'] as const).map((side) => ({ side, from: 12, to: 14 }));
+    const logo: DiffFile = { ...files[3]!, id: 'e', path: 'logo.png', skip: 'binary' };
+    const shown = open(events(), { files: [{ ...files[0]!, gaps }, files[1]!, files[3]!, logo] });
+    const lines = { old: [], new: numbered(12, 'b') };
+    // Its diff is of fewer lines, so it waits for the new one.
+    shown.setLines('b', lines);
+    expect(foundFor(shown, 'b 12')).toEqual({
+      ...counts(0, 0),
+      missed: [
+        { what: 'reading', count: 1 },
+        { what: 'large', count: 1 },
+        { what: 'unchanged', count: 1 },
+      ],
+    });
+    shown.setDiff('b', diffOf(lines));
+    await vi.waitFor(() => expect(shown.finder.found).toMatchObject({ count: 1, at: 1 }));
+    expect(shown.keyState().target).toMatchObject({ kind: 'line', at: at('b', 'new', 12) });
   });
 
   test('it ends with nothing marked, and the reader where it took them', () => {

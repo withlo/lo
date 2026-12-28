@@ -15,6 +15,7 @@ import { Button } from './Button.tsx';
 import { Chevron, type ChevronProps } from './Chevron.tsx';
 import { Collapse } from './Collapse.tsx';
 import { CommandButton } from './CommandButton.tsx';
+import { unsearched } from './find.ts';
 import { HintButton } from './HintButton.tsx';
 import { Glyphs, Icon } from './Icon.tsx';
 import type { IconName } from './icons.ts';
@@ -588,7 +589,7 @@ export function TimelineForcePush({
     >
       <Line when={when} menu={menu}>
         <TimelineName>{actor}</TimelineName>{' '}
-        <span>
+        <span {...(each?.open === false ? unsearched('row') : {})}>
           force-pushed{branch === 'base' && ' the base branch'}
           {each && ` ${each.pushes.length} times`}
         </span>{' '}
@@ -646,7 +647,10 @@ export interface TimelineHidden {
 
 function HiddenBody({ hidden }: { hidden: TimelineHidden }) {
   return (
-    <div className="flex items-center gap-8 px-12 py-8 text-fg-muted text-small">
+    <div
+      className="flex items-center gap-8 px-12 py-8 text-fg-muted text-small"
+      {...unsearched('hidden')}
+    >
       <span>
         {hidden.reason === undefined || hidden.reason === ''
           ? 'Hidden'
@@ -989,7 +993,10 @@ export function TimelineOlder({
 }: TimelineOlderProps) {
   return (
     <TimelineRow marker={{ glyph: 'more' }} focused={focused} {...row} {...shyScope(menu)}>
-      <div className="flex min-h-32 flex-wrap items-center gap-x-6 gap-y-2 text-fg-muted text-small">
+      <div
+        className="flex min-h-32 flex-wrap items-center gap-x-6 gap-y-2 text-fg-muted text-small"
+        {...unsearched(reading === true ? 'olderReading' : 'older')}
+      >
         {reading ? (
           <span className="inline-flex items-center gap-6" aria-busy="true">
             <Spinner />

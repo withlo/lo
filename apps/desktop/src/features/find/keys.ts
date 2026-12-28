@@ -51,7 +51,7 @@ export default defineCommands(
       when: inBar,
       repeat: true,
     },
-    /** Matches in unchanged lines a diff has collapsed, or in a fold in Markdown. */
+    /** Matches in a diff's collapsed lines and closed files, or in a fold in Markdown. */
     more: {
       label: 'Show collapsed matches',
       control: '“5 more collapsed” in the find bar',

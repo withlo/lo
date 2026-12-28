@@ -6,14 +6,19 @@ import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 
+import { OPEN_EVENT } from '../reveal.ts';
 import { matchMarks } from './find.ts';
 import { pageFinder, type PageFind } from './page.ts';
 
 /** A fold that's closed. */
 const CLOSED = 'details:not([open])';
 
-/** Where everything on the page is, in a pane 800 px tall. */
+/** Where everything on the page is, in a pane 800 px tall, unless one of the next two says. */
 const BELOW = new DOMRect(0, 100, 400, 20);
+/** Where an element is. */
+const boxes = new Map<Element, DOMRect>();
+/** Where an element's text is, by how far into it. */
+const texts = new Map<Element, (offset: number) => DOMRect>();
 
 /** The page's highlights by name, each the text its ranges cover: jsdom has none. */
 const highlights = new Map<string, Iterable<AbstractRange>>();
@@ -28,8 +33,9 @@ function highlighted(name: string): string[] {
 }
 
 beforeAll(() => {
-  // jsdom lays nothing out: only a closed fold hides what's in it.
+  // jsdom lays nothing out: only `hidden` and a closed fold hide what's in them.
   Element.prototype.checkVisibility = function (this: Element) {
+    if (this.closest('[hidden]')) return false;
     const title = this.closest('summary')?.parentElement;
     for (
       let fold = this.closest(CLOSED);
@@ -44,7 +50,11 @@ beforeAll(() => {
     value: () => Object.assign([], { item: () => null }),
   });
   // Everything's on screen, under the find bar.
-  Object.defineProperty(Range.prototype, 'getBoundingClientRect', { value: () => BELOW });
+  Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+    value(this: Range) {
+      return texts.get(this.startContainer.parentElement!)?.(this.startOffset) ?? BELOW;
+    },
+  });
 });
 
 let page: HTMLElement;
@@ -52,7 +62,7 @@ let find: PageFind;
 
 beforeEach(() => {
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    return this === page ? new DOMRect(0, 0, 400, 800) : BELOW;
+    return this === page ? new DOMRect(0, 0, 400, 800) : (boxes.get(this) ?? BELOW);
   });
   vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(800);
   vi.stubGlobal('CSS', { highlights });
@@ -65,6 +75,8 @@ beforeEach(() => {
     },
   );
   highlights.clear();
+  boxes.clear();
+  texts.clear();
   page = document.createElement('div');
   document.body.append(page);
   find = pageFinder({ root: () => page, scroller: () => page });
@@ -107,8 +119,65 @@ test('a closed fold’s text is counted apart, and opens as it’s shown', () =>
     '<details><summary>More</summary><p>retry</p></details></details>';
   expect(count('retry')).toEqual([1, 2]);
   find.finder.showMore();
-  expect(find.finder.found).toEqual({ count: 3, over: false, at: 1, more: 0 });
+  expect(find.finder.found).toMatchObject({ count: 3, at: 1, more: 0 });
   expect(page.querySelectorAll('details:not([open])')).toHaveLength(0);
+});
+
+test('a tab that isn’t shown is searched as the rest is, and going to a match in it shows it', () => {
+  page.innerHTML =
+    '<div role="tabpanel"><p>retry</p></div><div role="tabpanel" hidden><p>retry</p></div>' +
+    '<div hidden>retry</div>';
+  const panel = page.querySelectorAll<HTMLElement>('[role="tabpanel"]')[1]!;
+  panel.addEventListener(OPEN_EVENT, () => (panel.hidden = false));
+  expect(count('retry')).toEqual([2, 0]);
+  expect(panel.hidden).toBe(true);
+  find.finder.step(1);
+  expect([find.finder.found.at, panel.hidden]).toEqual([2, false]);
+});
+
+test('it says what the page has that isn’t searched, by what says so itself', () => {
+  page.innerHTML =
+    '<section data-lo-unsearched="section">Retries</section><p data-lo-unsearched="older">312 more</p>' +
+    '<section data-lo-unsearched="section">Logs</section>';
+  expect(count('retry')).toEqual([0, 0]);
+  expect(find.finder.found.missed).toEqual([
+    { what: 'older', count: 1 },
+    { what: 'section', count: 2 },
+  ]);
+});
+
+test('halfway down a long block, it goes on from the first line on screen', () => {
+  page.innerHTML = `<pre>${'retry\n'.repeat(40)}</pre>`;
+  const block = page.querySelector('pre')!;
+  // Each line is 20 px tall, and the first 20 are above the screen.
+  boxes.set(block, new DOMRect(0, -400, 400, 800));
+  texts.set(block, (at) => new DOMRect(0, Math.floor(at / 6) * 20 - 400, 40, 20));
+  expect(count('retry')).toEqual([40, 0]);
+  expect(find.finder.found.at).toBe(21);
+});
+
+test('a match a box around it cuts off scrolls that box too', () => {
+  page.innerHTML = '<div style="overflow-y: auto"><p>retry</p><p>retry</p></div>';
+  const box = page.querySelector<HTMLElement>('div')!;
+  Object.defineProperty(box, 'scrollHeight', { value: 2_000 });
+  boxes.set(box, new DOMRect(0, 100, 400, 280));
+  texts.set(box.querySelectorAll('p')[1]!, () => new DOMRect(0, 500, 40, 20));
+  count('retry');
+  expect(box.scrollTop).toBe(0);
+  find.finder.step(1);
+  // In the middle of it.
+  expect([find.finder.found.at, box.scrollTop]).toEqual([2, 270]);
+});
+
+test('every match is counted, and the browser given no more to paint than those near the reader', () => {
+  page.innerHTML = `<p>${'retry '.repeat(1_500)}</p>`;
+  expect(count('retry')).toEqual([1_500, 0]);
+  expect(highlighted('lo-match')).toHaveLength(1_499);
+  page.innerHTML = `<p>${'again '.repeat(5_000)}</p>`;
+  find.finder.end();
+  expect(count('again')).toEqual([5_000, 0]);
+  expect(highlighted('lo-match').length).toBeLessThan(2_000);
+  expect(highlighted('lo-match-current')).toEqual(['again']);
 });
 
 test('a code block’s lines are found among the text around it, and marked in the block', () => {

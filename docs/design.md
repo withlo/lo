@@ -1720,15 +1720,24 @@ the ends, and each lands as a jump does, clear of the bar. The bar is over the v
 of it.
 
 - **What it counts** is what the view shows. In a diff that's both sides, a line that didn't change
-  counted once, and the same in either layout. Matches in unchanged code that's collapsed, or in a
-  closed fold in Markdown, are said apart, "5 more collapsed", and `⌘⏎` opens those lines alone,
-  with three around each. A closed file, a closed section of an overview and events a long timeline
-  leaves out aren't counted: they're the reader's to open first.
+  counted once, and the same in either layout. In an overview it's every tab of a block, and going
+  to a match in one that isn't shown shows it.
+- **What's collapsed** is said apart, "5 more collapsed": unchanged code, closed files and closed
+  folds in Markdown. `⌘⏎` opens what has a match in it: of unchanged code, three lines around each,
+  or the whole of a run with matches all over it.
+- **What it can't look in** it says too: "2 files still reading", "1 file too large", "Older events
+  not read", "1 section collapsed". While some of it is on its way it's "No matches so far", not "No
+  matches", and the first match takes you there as its file comes, unless you've done something else
+  since. A diff's bar finds code, and not the comments on it or the files' names, so there it's "No
+  matches in code".
+- **However much there is,** the file you're in is searched at once and the rest a slice at a time
+  after it, so typing waits for nothing, and every match is counted.
 - **Where it starts.** On the text selected in the view, if it's within a line, or on what you
   searched for last in the tab. The first match is the first from where you are, and where you were
   goes in the tab's history, so `⌃o` comes back from a search.
 - **Closing it.** `Esc` closes it from the bar or from the view, with the cursor, or the keyboard's
-  row or block, at the match you were at. Left open, it's there again as its view comes back.
+  row or block, at the match you were at. Closed before it went to one, focus goes back where it
+  was, a comment box or the file tree. Left open, it's there again as its view comes back.
 - **In code,** `/`, `n` and `N` are the bar's too with Vim keys off. With them on they're Vim's own,
   and `⌘F` opens the bar all the same.
 
