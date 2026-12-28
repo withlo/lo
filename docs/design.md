@@ -1980,8 +1980,10 @@ view on screen; the line at the top of the diff, or of a file shown whole, and y
 file the tree marks, whichever view is on screen; your place in the overview and on the timeline;
 the sections you folded; and the revisions you compared. An overview you haven't read opens at its
 top, and a push you haven't seen shows what changed since you last looked. A line a push has moved
-is found again by short hashes of it and the lines around it, so none of the code is kept. A run of
-layers isn't kept.
+is found again by short hashes of it and the lines around it, so none of the code is kept. In a post
+or a block of an overview, your place is by the paragraph, item or picture at the top of the screen,
+so the same words are there though a picture above them is another height by then. A run of layers
+isn't kept.
 
 `⌘⇧T` opens the tab closed last again, where it was in the strip, at the layer it showed and where
 you were in it, or shows that layer in the tab whose stack has it, and then the one closed before

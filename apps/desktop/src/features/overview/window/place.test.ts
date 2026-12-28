@@ -54,6 +54,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** The second block of `scroller`, 100 pixels up: a picture, `tall`, and words under it. */
+function drawPicture(scroller: HTMLElement, tall: number): void {
+  const block = scroller.querySelector(`[${BLOCK_ATTRIBUTE}="1"]`)!;
+  block.innerHTML = '<img><blockquote></blockquote>';
+  at(block, -100, tall + 60);
+  at(block.firstElementChild!, -100, tall);
+  at(block.lastElementChild!, tall - 100, 60);
+}
+
 describe('where the reader is in an overview', () => {
   it('is the first of its blocks that ends on screen, or the last where they’re all above it', () => {
     expect(placeIn(overview([-160, -60, 40, 140]), 'one')).toEqual({ of: 'one', block: 2, top: 0 });
@@ -73,6 +82,15 @@ describe('where the reader is in an overview', () => {
     // A block that isn't there, as one in a section folded since, moves nothing.
     putAt(scroller, { of: 'one', block: 7, top: 0 });
     expect(scroller.scrollTop).toBe(550);
+  });
+
+  it('is put back by the part of its block at the top, as a picture above it is another height', () => {
+    const scroller = overview([-200, -100, 300]);
+    drawPicture(scroller, 120);
+    const place = placeIn(scroller, 'one')!;
+    drawPicture(scroller, 320);
+    putAt(scroller, place);
+    expect(scroller.scrollTop).toBe(200 + 200);
   });
 
   it('is kept in a newer one that comes in its place, as that is on screen', () => {

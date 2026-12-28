@@ -462,6 +462,37 @@ test('it opens where the reader last was in it once its rows are there, and keep
   expect(back.querySelector('[data-lo-scope="timeline"]')!.scrollTop).toBe(180);
 });
 
+test('going back to the row the keyboard is on leaves the timeline where it was, and to another shows that', async () => {
+  const registry = createRegistry(feature.commands, 'mac');
+  onTestFinished(holdRegistry(registry));
+  registry.history.tab(VIEW);
+  const host = await drawTimeline();
+  act(() => takeTimeline(read('IC_1', 'IC_2', 'IC_3')));
+  await settle();
+  layOut();
+  const pane = host.querySelector<HTMLElement>('[data-lo-scope="timeline"]')!;
+  pane.style.overflowY = 'auto';
+  Object.defineProperty(pane, 'clientHeight', { value: 400 });
+  Object.defineProperty(pane, 'scrollHeight', { value: 1200 });
+  // Its post is taller than the pane, and read down to its middle.
+  const row = host.querySelector('[data-key="IC_2"]')!;
+  row.getBoundingClientRect = () => DOMRect.fromRect({ y: -300, width: 700, height: 900 });
+  pane.scrollTop = 400;
+  const back = async (key: string) => {
+    registry.history.record({ view: 'timeline', at: { kind: 'row', row: key } });
+    act(() => {
+      registry.history.back({ view: 'diff', at: { kind: 'none' } });
+    });
+    await settle();
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+    return [focusedRows.get(VIEW), pane.scrollTop];
+  };
+  act(() => focusedRows.set(VIEW, 'IC_2'));
+  expect(await back('IC_2')).toEqual(['IC_2', 400]);
+  act(() => focusedRows.set(VIEW, 'IC_3'));
+  expect(await back('IC_2')).toEqual(['IC_2', 100]);
+});
+
 test('what splits its pushes, coming once it’s drawn, moves nothing the reader looks at', async () => {
   layOut();
   const commits = ['a', 'b', 'c'].map((letter) => ({
