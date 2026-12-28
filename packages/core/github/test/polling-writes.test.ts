@@ -208,19 +208,21 @@ test('a write reads the details, and what it changes, once each, when its own po
   expect(ran).toEqual([1, 20, 23, 31]);
 });
 
+/** Reads #1. */
+const readPull = (client: GithubClient) => client.get(pr(1).restPath(), readPullSummary);
+
 test('what a write reads before it goes waits for no place, and is as of then', async () => {
   const pull = { head: 'one', title: 'before' };
   const t = await Polling.start('write_reads_in_its_turn', recorded(), {
     delay: 2000,
     there: living(recorded(), pull),
   });
-  const read = (client: GithubClient) => client.get(pr(1).restPath(), readPullSummary);
-  const asked = t.poller.readOnce(read);
+  const asked = t.poller.readOnce(readPull);
   await t.runUntil(1);
   pull.title = 'after';
   // Every place a read may have is taken, one by the same read from before.
   const release = await hold(t.poller, 6);
-  const write = t.poller.writeChanging([pr(1)], read, { changes: [] });
+  const write = t.poller.writeChanging([pr(1)], readPull, { changes: [] });
   await t.runUntil(1.5);
   expect(t.requests()).toEqual(log([0, 'GET /pulls/1'], [1, 'GET /pulls/1']));
   expect((await t.finish(write)).title).toBe('after');
