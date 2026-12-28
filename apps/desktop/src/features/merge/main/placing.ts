@@ -21,25 +21,25 @@ import {
   type Poller,
   type PullRef,
   type ReadKind,
-  type ReadPriority,
+  type ReadPriorityNow,
   type RepoRef,
 } from '@lo/github';
 
 import type { CommitsKnown, Forest } from '../../stacks/service.ts';
 import { explained, rawOf } from './causes.ts';
-import { layerState, needsStacks, takingOf, type Taking } from './together.ts';
-import { leftToLookUp, mergedIn, placedBy, where, type Where } from './where.ts';
+import { layerState, needsStacks, NO_ANSWER, takingOf, type Taking } from './together.ts';
+import { leftToLookUp, mergedIn, placedBy, where, type Unsure, type Where } from './where.ts';
 
 /** What placing uses of an account's poller. */
 export interface PlacingPoller extends Pick<
   Poller,
-  'login' | 'listAgain' | 'openPullRequests' | 'readMergeFactsAgain'
+  'login' | 'listAgain' | 'openPullRequests' | 'readMergeFactsAgain' | 'waitedOn' | 'waitOn'
 > {
   cachedRead<T>(pull: PullRef, kind: ReadKind<T>): Cached<T> | undefined;
   readOnce<T>(
     request: (client: GithubClient) => Promise<T>,
     signal?: AbortSignal,
-    priority?: ReadPriority,
+    priority?: ReadPriorityNow,
   ): Promise<T>;
 }
 
@@ -63,6 +63,8 @@ export interface Place extends Worked {
    * which holds up nothing else here: `unread` too once GitHub hasn't said in time, until it does.
    */
   readonly commits: CommitsKnown;
+  /** How many times it was worked out, this the last. */
+  readonly tries: number;
 }
 
 export interface PlacingOptions {
@@ -93,6 +95,8 @@ interface From {
 interface Kept {
   from: From;
   place: Worked | undefined;
+  /** How many times {@link Kept.place} was worked out. */
+  tries: number;
   under: Promise<Worked> | undefined;
   /** When to work it out again though nothing it came from changed, as after a read that failed. */
   again: number | undefined;
@@ -119,10 +123,10 @@ interface Wait {
   over: boolean;
 }
 
-/** Whether Lo couldn't work `place` out, which working it out again may. */
+/** Whether Lo couldn't work `place` out, or not yet, which working it out again may. */
 function unsettled({ taking, onto }: Worked): boolean {
-  if (typeof onto !== 'function') return true;
-  return taking.kind === 'refused' && (taking.again === true || taking.details !== undefined);
+  if (typeof onto !== 'function' || taking.kind === 'unread') return true;
+  return taking.kind === 'refused' && taking.reading === true;
 }
 
 export class Placing {
@@ -142,8 +146,8 @@ export class Placing {
    * and says so once it has.
    */
   known(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Place | undefined {
-    const { place } = this.#keep(poller, pull, facts);
-    return place && this.#asOfNow(poller, pull, place);
+    const kept = this.#keep(poller, pull, facts);
+    return kept.place && this.#asOfNow(poller, pull, kept, kept.place);
   }
 
   /**
@@ -156,16 +160,32 @@ export class Placing {
     facts: MergeFacts,
     takes: (place: Place) => boolean = () => true,
   ): Promise<Place> {
-    const as = (worked: Worked) => this.#asOfNow(poller, pull, worked);
-    const { place, under } = this.#keep(poller, pull, facts);
-    if (under) return as(await under);
-    const known = place && as(place);
+    const kept = this.#keep(poller, pull, facts);
+    if (kept.under) return this.#asOfNow(poller, pull, kept, await kept.under);
+    const known = kept.place && this.#asOfNow(poller, pull, kept, kept.place);
     if (known && takes(known)) return known;
-    return as((await this.#keep(poller, pull, facts, true).under) ?? unread());
+    const next = this.#keep(poller, pull, facts, true);
+    return this.#asOfNow(poller, pull, next, (await next.under) ?? unread());
+  }
+
+  /**
+   * Works out where `pull` sits again, for someone who waits on it, once Lo couldn't: as it's being
+   * worked out, if it is. What GitHub's list of open pull requests last said isn't taken for it.
+   */
+  async again(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Promise<void> {
+    const done = poller.waitOn(pull);
+    try {
+      if (this.#options.forest(pull.repo, poller.login)?.covers(pull.number) !== true) {
+        poller.listAgain(pull.repo);
+      }
+      await this.of(poller, pull, facts, () => false);
+    } finally {
+      done();
+    }
   }
 
   /** Has `pull`'s place worked out again the next time it's asked for: it's elsewhere on GitHub. */
-  again(pull: PullRef): void {
+  moved(pull: PullRef): void {
     for (const [key, kept] of this.#kept) {
       if (key.endsWith(`\n${pull.key}`)) kept.from = { ...kept.from, placed: '' };
     }
@@ -184,8 +204,8 @@ export class Placing {
   }
 
   /** `worked`, where `pull` sits, with whether it's known whose commits its merge takes, as of now. */
-  #asOfNow(poller: PlacingPoller, pull: PullRef, worked: Worked): Place {
-    return { ...worked, commits: this.#commits(poller, pull) };
+  #asOfNow(poller: PlacingPoller, pull: PullRef, { tries }: Kept, worked: Worked): Place {
+    return { ...worked, commits: this.#commits(poller, pull), tries };
   }
 
   /**
@@ -236,7 +256,8 @@ export class Placing {
     if (was && same && (was.under !== undefined || (!afresh && !due))) return was;
     // Worked out again where GitHub still puts it there, it stands meanwhile.
     const stands = was?.from.placed === from.placed ? was.place : undefined;
-    const kept: Kept = { from, place: stands, under: undefined, again: undefined };
+    const tries = was?.tries ?? 0;
+    const kept: Kept = { from, place: stands, tries, under: undefined, again: undefined };
     this.#kept.set(key, kept);
     kept.under = this.#workOut(poller, pull, facts)
       .catch((error: unknown): Worked => {
@@ -246,6 +267,7 @@ export class Placing {
       .then((place) => {
         kept.under = undefined;
         kept.place = place;
+        kept.tries += 1;
         if (unsettled(place)) kept.again = this.#now() + (this.#options.retryAfter ?? 10_000);
         if (!this.#stopped && this.#kept.get(key) === kept) {
           this.#options.changed(pull, poller.login);
@@ -270,7 +292,8 @@ export class Placing {
   async #where(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Promise<Where> {
     const placed = placedBy(facts);
     const mergedFrom = new Map<string, boolean>();
-    let listed = false;
+    /** Whether the list Lo waited for came in time, once it did wait. */
+    let came: boolean | undefined;
     for (;;) {
       const forest = this.#options.forest(pull.repo, poller.login);
       const list = poller.openPullRequests(pull.repo)?.value;
@@ -287,7 +310,7 @@ export class Placing {
       if (why.kind === 'unlooked' && !mergedFrom.has(why.branch)) {
         const { branch } = why;
         try {
-          const read = await this.#read(poller, (client) =>
+          const read = await this.#read(poller, pull, (client) =>
             mergedPullRequests(client, pull.repo, [branch]),
           );
           mergedFrom.set(
@@ -297,25 +320,27 @@ export class Placing {
         } catch (error) {
           this.#options.log(`${pull.toString()}: ${describe(error)}`);
           const asker = { login: poller.login, owner: pull.repo.owner };
-          const text = explained(error, asker) || 'GitHub returned an error.';
-          return { kind: 'unknown', why, text, listAgain: true };
+          const text = explained(error, asker);
+          return { ...found, text, gaveUp: true, details: rawOf(error) };
         }
         continue;
       }
       // Its first listing is under way.
       const listing = why.kind === 'unread';
-      if (!(found.listAgain || listing) || listed || this.#stopped) {
-        // Nothing more is read of it now, and nothing says why it isn't known.
-        return found.text === '' ? { ...found, text: UNREAD, listAgain: true } : found;
+      if (!found.listAgain && !listing) return found;
+      if (came !== undefined || this.#stopped) {
+        // The lookups go on by themselves.
+        if (why.kind === 'lookups') return found;
+        const text = found.text || (came ? unlisted(why, pull.number) : NO_ANSWER);
+        return { ...found, text, gaveUp: true };
       }
-      listed = true;
       if (listing) {
-        await this.#listed(pull.repo, poller.login, (now) => now.covers(pull.number));
+        came = await this.#listed(pull.repo, poller.login, (now) => now.covers(pull.number));
       } else {
         const asked = this.#now();
         poller.listAgain(pull.repo);
         // A read under way since before may have them as they were.
-        await this.#listed(pull.repo, poller.login, (now) => now.listedAt >= asked);
+        came = await this.#listed(pull.repo, poller.login, (now) => now.listedAt >= asked);
       }
     }
   }
@@ -330,13 +355,13 @@ export class Placing {
     let github: Awaited<ReturnType<typeof stacksHolding>> | 'unread' = 'unread';
     if (needsStacks(found)) {
       try {
-        github = await this.#read(poller, (client) =>
+        github = await this.#read(poller, pull, (client) =>
           stacksHolding(client, pull.repo, pull.number),
         );
       } catch (error) {
         this.#options.log(`${pull.toString()}: ${describe(error)}`);
         return {
-          kind: 'refused',
+          kind: 'unread',
           why: explained(error, { login: poller.login, owner: pull.repo.owner }),
           details: rawOf(error),
         };
@@ -363,7 +388,9 @@ export class Placing {
     const before = taking.kind === 'chain' ? taking.plan.retargetBefore : undefined;
     if (before === undefined) return asTheyAre;
     try {
-      const onto = await this.#read(poller, (client) => rulesOnto(client, pull.repo, before.to));
+      const onto = await this.#read(poller, pull, (client) =>
+        rulesOnto(client, pull.repo, before.to),
+      );
       return (facts) => factsOnto(facts, onto);
     } catch (error) {
       this.#options.log(`${pull.toString()}: ${describe(error)}`);
@@ -374,34 +401,52 @@ export class Placing {
     }
   }
 
-  /** Reads `request`, for someone at the screen, once what they wait on first is in. */
-  #read<T>(poller: PlacingPoller, request: (client: GithubClient) => Promise<T>): Promise<T> {
-    return poller.readOnce(request, undefined, 'next');
+  /**
+   * Reads `request`, of where `pull` sits, for someone at the screen: once what they wait on first is
+   * in, unless this is what they wait on.
+   */
+  #read<T>(
+    poller: PlacingPoller,
+    pull: PullRef,
+    request: (client: GithubClient) => Promise<T>,
+  ): Promise<T> {
+    return poller.readOnce(request, undefined, () =>
+      poller.waitedOn(pull) ? 'foreground' : 'next',
+    );
   }
 
   /**
    * Waits for `login`'s stacks in `repo` to be ones that `will` do, looking every quarter second,
-   * for {@link PlacingOptions.listWait} at most.
+   * for {@link PlacingOptions.listWait} at most, and says whether they came to be.
    */
-  async #listed(repo: RepoRef, login: string, will: (forest: Forest) => boolean): Promise<void> {
+  async #listed(repo: RepoRef, login: string, will: (forest: Forest) => boolean): Promise<boolean> {
     const every = 250;
     for (let waited = 0; waited < (this.#options.listWait ?? 15_000); waited += every) {
-      if (this.#stopped) return;
+      if (this.#stopped) return false;
       const forest = this.#options.forest(repo, login);
-      if (forest && will(forest)) return;
+      if (forest && will(forest)) return true;
       await new Promise((resolve) => setTimeout(resolve, every));
     }
+    return false;
   }
 }
 
-/** Why Lo doesn't know where a pull request sits, where nothing says why. */
-const UNREAD = 'Couldn’t check what it’s stacked on.';
+/** Why Lo can't tell where pull request `number` sits, once the list it waited for came, if that says. */
+function unlisted(why: Unsure, number: number): string {
+  return why.kind === 'missing' ? `GitHub’s open pull requests don’t include #${number}.` : '';
+}
 
-/** A place Lo couldn't work out, for no reason it can name: it's worked out again later. */
+/** A place Lo couldn't work out, for no reason it knows: it's worked out again later. */
 function unread(): Worked {
   return {
-    where: { kind: 'unknown', why: { kind: 'unread' }, text: UNREAD, listAgain: false },
-    taking: { kind: 'refused', why: UNREAD, again: true },
+    where: {
+      kind: 'unknown',
+      why: { kind: 'unread' },
+      text: '',
+      listAgain: true,
+      gaveUp: true,
+    },
+    taking: { kind: 'unread', why: '' },
     onto: asTheyAre,
   };
 }

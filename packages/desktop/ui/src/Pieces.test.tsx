@@ -554,6 +554,21 @@ describe('CopyButton', () => {
   });
 });
 
+describe('a problem', () => {
+  it('says only why where what it’s in is titled what failed', () => {
+    const alert = (host: HTMLElement) => host.querySelector('[role="alert"]');
+    const titled = render(<Problem layout="inline" title="Can’t merge #264" reason="Offline." />);
+    expect(alert(titled)?.textContent).toBe('Can’t merge #264 Offline.');
+    cleanUp();
+    const only = render(
+      <Problem layout="inline" reason="Offline." others={[{ label: 'Open', onClick: () => {} }]} />,
+    );
+    expect(alert(only)?.textContent).toBe('Offline.');
+    expect(alert(only)?.children).toHaveLength(1);
+    expect(buttons(only)).toEqual(['Open']);
+  });
+});
+
 const popup = () => document.body.querySelector<HTMLElement>('[role="dialog"]')!;
 
 /** The dialog's button that says `name`, before its key. */

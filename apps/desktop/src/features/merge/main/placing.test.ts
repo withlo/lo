@@ -10,6 +10,7 @@ import {
   noBranchRules,
   PullRef,
   type ReadKind,
+  type ReadPriority,
   STACK_LAYERS,
 } from '@lo/github';
 import { findStacks } from '@lo/stacks';
@@ -112,6 +113,8 @@ function setup(options: Setup) {
       return { data: { repository: Object.fromEntries(lists) }, errors: [] };
     },
   };
+  let waiting = 0;
+  const priorities: ReadPriority[] = [];
   const poller: PlacingPoller = {
     login: 'rozed-bot',
     listAgain: () => {
@@ -119,13 +122,24 @@ function setup(options: Setup) {
     },
     openPullRequests: () => undefined,
     readMergeFactsAgain: () => undefined,
+    waitOn: () => {
+      waiting += 1;
+      return () => {
+        waiting -= 1;
+      };
+    },
+    waitedOn: () => waiting > 0,
     cachedRead<T>(_pull: PullRef, kind: ReadKind<T>): Cached<T> | undefined {
       if (kind.name !== STACK_LAYERS.name || layers === undefined) return undefined;
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what STACK_LAYERS reads.
       return { value: layers as T, fetchedAt: clock.now };
     },
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what the reads here use.
-    readOnce: (request) => request(stand as unknown as GithubClient),
+    readOnce(request, _signal, priority) {
+      if (priority !== undefined)
+        priorities.push(typeof priority === 'function' ? priority() : priority);
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what the reads here use.
+      return request(stand as unknown as GithubClient);
+    },
   };
   const placing = new Placing({
     forest: () => forest,
@@ -141,7 +155,14 @@ function setup(options: Setup) {
     asked,
     said,
     /** Where #138 sits, as its merge panel says it: worked out, once it is. */
-    place: async (facts: MergeFacts) => placementOf((await placing.of(poller, PULL, facts)).taking),
+    place: async (facts: MergeFacts) => {
+      const { taking, tries } = await placing.of(poller, PULL, facts);
+      return placementOf(taking, tries);
+    },
+    /** What each read of it waited behind, in order. */
+    priorities,
+    /** How many wait on what its merge takes now. */
+    waiting: () => waiting,
     set: {
       forest: (next: Forest | undefined) => {
         forest = next;
@@ -229,7 +250,7 @@ test('works it out again when the stacks, its stack’s layers or its base branc
 test('works it out again when a write found it elsewhere, or a press can’t take it as it is', async () => {
   const run = setup({ forest: stacked(), stacks: [STACK] });
   await run.place(IN_STACK);
-  run.placing.again(PULL);
+  run.placing.moved(PULL);
   await run.place(IN_STACK);
   expect(run.asked).toHaveLength(2);
   // What it takes is kept, and what it doesn't is asked again, once.
@@ -257,29 +278,69 @@ test('asked once for everyone who waits, and an answer from before a change isn�
 test('asks again a while after GitHub wouldn’t say', async () => {
   const down = new GithubError({ kind: 'api', status: 502, message: 'Bad gateway', errors: [] });
   const run = setup({ forest: stacked(), stacks: down });
-  expect(await run.place(IN_STACK)).toMatchObject({ kind: 'refused' });
+  const unread = {
+    kind: 'unread',
+    why: 'GitHub returned an error.',
+    details: 'GitHub answered 502: Bad gateway',
+  };
+  expect(await run.place(IN_STACK)).toEqual({ ...unread, tries: 1 });
   run.set.stacks([STACK]);
   run.clock.now += 9_999;
-  expect(run.placing.known(run.poller, PULL, IN_STACK)?.taking.kind).toBe('refused');
+  expect(run.placing.known(run.poller, PULL, IN_STACK)?.taking.kind).toBe('unread');
   expect(run.asked).toHaveLength(1);
   run.clock.now += 1;
   run.placing.known(run.poller, PULL, IN_STACK);
   expect(await run.place(IN_STACK)).toMatchObject({ kind: 'stack' });
 });
 
+test('tried again for someone who waits on it, it’s read ahead of what nobody does, and each try counts', async () => {
+  const down = new GithubError({ kind: 'api', status: 502, message: 'Bad gateway', errors: [] });
+  const run = setup({ forest: stacked(), stacks: down });
+  await run.place(IN_STACK);
+  await run.placing.again(run.poller, PULL, IN_STACK);
+  expect(await run.place(IN_STACK)).toMatchObject({ kind: 'unread', tries: 2 });
+  run.set.stacks([STACK]);
+  await run.placing.again(run.poller, PULL, IN_STACK);
+  expect(await run.place(IN_STACK)).toMatchObject({ kind: 'stack' });
+  expect(run.priorities).toEqual(['next', 'foreground', 'foreground']);
+  // The list has it, so that isn't asked for again, and nobody waits on it once it's read.
+  expect(run.asked).toEqual(['stacks', 'stacks', 'stacks']);
+  expect(run.waiting()).toBe(0);
+});
+
+test('gives no reason for what it can’t name, and what the error said for Details', async () => {
+  const refused = 'unable to verify the first certificate';
+  const stacks = new GithubError({ kind: 'network', failure: 'refused', message: refused });
+  const run = setup({ forest: stacked(), stacks });
+  expect(await run.place(IN_STACK)).toEqual({
+    kind: 'unread',
+    why: '',
+    details: expect.stringContaining(refused),
+    tries: 1,
+  });
+});
+
+test('tried again where the list hasn’t come, it asks for that again too', async () => {
+  const run = setup({ forest: undefined });
+  await run.place(factsOf());
+  expect(run.asked).toEqual([]);
+  const again = run.placing.again(run.poller, PULL, factsOf());
+  expect([run.asked, run.waiting()]).toEqual([['list again'], 1]);
+  run.set.forest(forestOf('main'));
+  await again;
+  expect(run.waiting()).toBe(0);
+  expect(await run.place(factsOf())).toEqual({ kind: 'alone' });
+});
+
 test('before the open pull requests are listed there’s nothing to ask, and it’s said once that takes too long', async () => {
   const run = setup({ forest: undefined });
-  const unread = {
-    kind: 'refused',
-    why: 'Couldn’t check what it’s stacked on.',
-    again: false,
-  };
+  const unread = { kind: 'unread', why: 'GitHub didn’t respond.', details: null };
   // Lo is still reading them.
   expect(run.placing.known(run.poller, PULL, factsOf())).toBeUndefined();
-  expect(await run.place(factsOf())).toEqual(unread);
+  expect(await run.place(factsOf())).toEqual({ ...unread, tries: 1 });
   // Nor while only another tab's stack in the repository was read.
   run.set.forest({ ...forestOf('main'), covers: () => false });
-  expect(await run.place(factsOf())).toEqual(unread);
+  expect(await run.place(factsOf())).toEqual({ ...unread, tries: 2 });
   expect(run.asked).toEqual([]);
   run.set.forest(forestOf('main'));
   expect(await run.place(factsOf())).toEqual({ kind: 'alone' });

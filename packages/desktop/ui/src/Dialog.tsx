@@ -82,8 +82,8 @@ export interface DialogAction {
    */
   keeps?: boolean | undefined;
   /**
-   * It only looks, as "Check again" does at what was sent before: there's nothing to cancel, so the
-   * button that leaves says `Close`.
+   * It only looks, as "Check again" does at what was sent before, or "Try again" at what couldn't be
+   * read: there's nothing to cancel, so the button that leaves says `Close`.
    */
   looks?: boolean | undefined;
   /**

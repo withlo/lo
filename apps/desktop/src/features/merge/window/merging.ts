@@ -47,17 +47,20 @@ import {
   askedOf,
   CHECKING,
   goesNow,
+  isTrying,
   litOf,
   pressShown,
+  titleOf,
   type Lit,
   type PanelNow,
   type Press,
   type PressShown,
+  type TitleOf,
 } from './lit.ts';
 import { main } from './main.ts';
 import { headerSays, noteEnd, seen, sentOf } from './sent.ts';
 import { approving } from './standing.ts';
-import { jobOf, merging, panels, pullKey, statuses } from './store.ts';
+import { jobOf, merging, panels, placementIn, pullKey, statuses } from './store.ts';
 import {
   APPROVING,
   cantAutoMerge,
@@ -103,19 +106,56 @@ function nowIn(tab: PullTab, state: MergeState): PanelNow {
   };
 }
 
-/** The main button of `tab`'s merge panel, whose status it shows as `state`. */
-export function litIn(tab: PullTab, state: MergeState): Lit | undefined {
-  return litOf(nowIn(tab, state));
+/** The main button of `tab`'s merge panel, whose status it shows as `state`, and what its title is of. */
+export function litIn(tab: PullTab, state: MergeState): { lit: Lit | undefined; titled: TitleOf } {
+  const now = nowIn(tab, state);
+  const lit = litOf(now);
+  return { lit, titled: titleOf(now, lit) };
 }
 
-/** What the panel's main button does, pressed in `tab`: sends what it says, or checks a merge again. */
+/**
+ * What the panel's main button does, pressed in `tab`: sends what it says, checks a merge again, or
+ * reads what the merge takes again.
+ */
 export function pressLit(tab: PullTab, lit: Lit): void {
   if (lit.press) {
     void send(tab, lit.press, true);
     return;
   }
+  if (lit.does === 'tryAgain') {
+    tryAgain(tab);
+    return;
+  }
   const job = lit.does === 'check' ? jobOf(tab) : undefined;
   if (job) void askAgain(job.key);
+}
+
+/**
+ * Has main read what the merge of `tab`'s pull request takes again, once it couldn't: nothing is sent,
+ * so a press before this one, which never went for that, has had its say. It's under way until the
+ * status says how the next try went.
+ */
+function tryAgain(tab: PullTab): void {
+  const { id } = tab;
+  const view = statuses.getState().views.get(id);
+  const place = placementIn(view);
+  if (view?.kind !== 'known' || place?.kind !== 'unread') return;
+  if (isTrying(view.state, panels.get(id))) return;
+  const { tries } = place;
+  const sent = sentOf(tab);
+  if (sent?.needs && sent.job.state.kind === 'notSent') seen(sent.job.key);
+  panels.update(id, (now) => ({ ...now, trying: tries, note: undefined, trouble: undefined }));
+  const over = () =>
+    panels.update(id, (now) => (now.trying === tries ? { ...now, trying: undefined } : now));
+  main()
+    .tryAgain({ id })
+    .then((tried) => {
+      if (!tried) over();
+    })
+    .catch((error: unknown) => {
+      console.error('Lo couldn’t read the stack again:', error);
+      over();
+    });
 }
 
 /** What failed, for a merge write main refused as it was pressed. */
@@ -202,9 +242,11 @@ async function send(tab: PullTab, press: Press, closes: boolean): Promise<void> 
     }));
   };
   leaving.delete(id);
+  // Main holds it while anything it takes is still being read, whose commits those are too.
+  const holds = press.key === undefined || press.shown.commits === 'reading';
   panels.update(id, (now) => ({
     ...now,
-    sending: press.key === undefined ? 'hold' : 'confirm',
+    sending: holds ? 'hold' : 'confirm',
     note: undefined,
     trouble: undefined,
   }));
@@ -555,6 +597,19 @@ export function newerLabel(id: string, newer: Newer): string {
  */
 export function seeNewer(id: string, { to }: Newer): void {
   if (to !== undefined) seeRevision(id, to);
+}
+
+/**
+ * `⌘R` with view `id`'s merge panel open on a revision that's out of date shows the newer one, as the
+ * panel's own button does. Says whether it did: anything else is the tab's to refresh.
+ */
+export function refreshed(id: string): boolean {
+  const view = statuses.getState().views.get(id);
+  if (view?.kind !== 'known' || !panels.get(id).open) return false;
+  const newer = newerThan(id, view.state);
+  if (newer?.to === undefined) return false;
+  seeNewer(id, newer);
+  return true;
 }
 
 /** Shows what the push `newer` changed in view `id`, of the revision the reader approved. */

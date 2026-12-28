@@ -169,8 +169,10 @@ export function shipActionOf(
   if (!approves(approval)) return no(approval.kind === 'ownPullRequest' ? 'own' : 'approved');
   if (follows.kind === 'stop') return no(follows.stop.kind);
   const then = followsOf(follows, approved);
-  // While Lo is still reading where it sits, what the panel offers says so.
-  if (!then || !place || stillReading(place, isAuto(then.kind))) return { kind: 'ship' };
+  // While Lo is still reading where it sits, or couldn't, what the panel offers says so.
+  if (!then || !place) return { kind: 'ship' };
+  const auto = isAuto(then.kind);
+  if (stillReading(place, auto) || couldntRead(place, auto)) return { kind: 'ship' };
   const why = shipFrom(place, number, then);
   return why === undefined ? { kind: 'ship' } : { kind: 'where', why };
 }
@@ -187,6 +189,12 @@ export function isAuto(kind: WriteKind): kind is 'autoMerge' | 'whenReady' {
 export function stillReading({ where, taking }: Place, alone: boolean): boolean {
   const reading = taking.kind === 'refused' && taking.reading === true;
   return reading && (!alone || where.kind === 'unknown');
+}
+
+/** Whether Lo couldn't read what {@link stillReading} is of, for now: trying again may. */
+export function couldntRead({ where, taking, onto }: Place, alone: boolean): boolean {
+  if (alone) return where.kind === 'unknown' && where.gaveUp === true;
+  return taking.kind === 'unread' || typeof onto !== 'function';
 }
 
 /**
@@ -215,6 +223,7 @@ export function shipFrom(
     case 'convert':
       return convertFirst();
     case 'refused':
+    case 'unread':
       return taking.why;
     default:
       taking satisfies never;

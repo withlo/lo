@@ -6,12 +6,14 @@
 // the header say so until it goes, `Esc` takes it back, and leaving the panel any other way doesn't.
 // Where anything it named had changed, nothing goes, and the panel says what, for another press; and
 // where main refuses it, why. One that didn't go is in the header, and in the panel it opens until the
-// reader has seen it. Auto-merge is the main button while waits are all that's in the way, and `a`
+// reader has seen it: the title says how it ended, and one box why. Where Lo couldn't read what the
+// merge takes, `⌘⏎` only reads it again. `⌘R` with the panel open on a revision that's out of date shows
+// the newest. Auto-merge is the main button while waits are all that's in the way, and `a`
 // turns it on with the panel left open. Where your approval is missing, its own button, or `⌘⇧⏎`, has
 // the main button give that first. A merge past the rules goes only with the number typed under the list
 // on screen. The commit's text as the reader typed it is kept.
 
-import { holdRegistry } from '@lo/ui/commands';
+import { commandsOf, holdRegistry } from '@lo/ui/commands';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
@@ -21,6 +23,7 @@ import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type * as CommentsShared from '../../comments/window/shared.ts';
 import type * as RevisionsShared from '../../revisions/window/shared.ts';
+import tabKeys from '../../tab/keys.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type {
@@ -35,7 +38,7 @@ import type {
 import { closePanel, leaveCommit, openPanel } from './actions.ts';
 import feature from './index.ts';
 import { MergeHeader } from './MergeHeader.tsx';
-import { autoMergeFromPanel, canAutoMerge, canShip, ship } from './merging.ts';
+import { autoMergeFromPanel, canAutoMerge, canShip, refreshed, ship } from './merging.ts';
 import { merging, panels, statuses } from './store.ts';
 import { APPROVAL, HEAD, jobOf, KEYS, owedOf, stateOf, waitingOf } from './test/states.ts';
 
@@ -91,6 +94,9 @@ let confirming: () => Confirmed | Promise<Confirmed> = () => ({ kind: 'sent' });
 const HELD = '00000000-0000-4000-8000-000000000009';
 let holding: () => Confirmed | Promise<Confirmed> = () => ({ kind: 'held', key: HELD });
 
+/** How main answers that what the merge takes is to be read again: that it was, unless a test says. */
+let trying: () => boolean | Promise<boolean> = () => true;
+
 /** The commit's text main kept for #138 before. */
 let kept: TypedText | undefined;
 
@@ -102,6 +108,7 @@ const bridge = installBridge({
   'merge.confirm': () => confirming(),
   'merge.hold': () => holding(),
   'merge.letGo': () => undefined,
+  'merge.tryAgain': () => trying(),
   'merge.typed': () => kept,
   'merge.keepTyped': () => undefined,
   'tab.open': () => 't2',
@@ -117,13 +124,15 @@ const bridge = installBridge({
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
-  holdRegistry(createRegistry(feature.commands, 'mac'));
+  // `⌘R` is the tab's, which the panel shows on "Show r5".
+  holdRegistry(createRegistry([...feature.commands, ...commandsOf(tabKeys)], 'mac'));
   feature.start?.();
 });
 
 beforeEach(() => {
   confirming = () => ({ kind: 'sent' });
   holding = () => ({ kind: 'held', key: HELD });
+  trying = () => true;
   kept = undefined;
   on.shown = HEAD;
   on.newer = null;
@@ -189,6 +198,16 @@ function panel(): HTMLElement | null {
 /** Its main button. */
 function primary(): HTMLButtonElement | null {
   return panel()?.querySelector<HTMLButtonElement>('[data-lo-main]') ?? null;
+}
+
+/** The panel's title. */
+function titled(): string | undefined {
+  return panel()?.querySelector('h2')?.textContent;
+}
+
+/** What the panel says went wrong, a box each. */
+function problems(): (string | null)[] {
+  return [...(panel()?.querySelectorAll('[role="alert"]') ?? [])].map((box) => box.textContent);
 }
 
 /** What the main button says it's doing, while it's busy. */
@@ -332,11 +351,6 @@ function heldJob(state: JobView['state']): JobView {
   return jobOf(state, { key: HELD });
 }
 
-/** The panel's title. */
-function titled(): string | undefined {
-  return panel()?.querySelector('h2')?.textContent;
-}
-
 it('holds a press made while Lo is still reading, with all the panel said, and closes as it goes', async () => {
   const page = await opened(stateOf({ place: null }));
   expect(working()).toBe('Checking…');
@@ -452,13 +466,100 @@ it('says why a held press never went, in the header and in the panel it opens', 
   goes(heldJob({ kind: 'notSent', why: '#139 would move with it.' }));
   await until(() => panel()?.querySelector('[role="alert"]') !== null);
   expect(header(page)).toBe('Not merged · #139 would move with it.');
-  const problem = panel()?.querySelector('[role="alert"]')?.textContent;
-  expect(problem).toContain('#138 not merged');
-  expect(problem).toContain('#139 would move with it.');
+  // The title says how it ended, and the box only why.
+  expect(titled()).toBe('Not merged');
+  expect(problems()).toEqual(['#139 would move with it.']);
   // The panel stayed open on it, and a press now is for that too.
   expect(primary()?.textContent).toContain('Merge #138');
   send();
   await until(() => asked('merge.confirm').length === 1);
+});
+
+it('says once why a held press stopped, where that’s where the pull request sits', async () => {
+  await opened(stateOf({ place: null }));
+  send();
+  goes(heldJob({ kind: 'checking' }));
+  const why = 'Merge #137 first';
+  says(stateOf({ place: { kind: 'refused', why, again: false } }));
+  goes(heldJob({ kind: 'notSent', why }));
+  await until(() => problems().length > 0);
+  expect(titled()).toBe('Not merged');
+  expect(problems()).toEqual([why]);
+  expect(button('Open on GitHub')).toBeDefined();
+});
+
+/** Where #138 sits, once Lo couldn't read it `tries` times. */
+function unread(tries: number, details: string | null = null): MergeState {
+  return stateOf({ place: { kind: 'unread', why: 'GitHub didn’t respond.', details, tries } });
+}
+
+it('says once that it couldn’t read what the merge takes, and `⌘⏎` reads it again, sending nothing', async () => {
+  const page = await opened(stateOf({ place: null }));
+  send();
+  goes(heldJob({ kind: 'checking' }));
+  await later();
+  says(unread(1));
+  goes(heldJob({ kind: 'notSent', why: 'Couldn’t check the stack.' }));
+  await until(() => problems().length > 0);
+  // The header has how the press ended; the panel, what to do about it.
+  expect(header(page)).toBe('Not merged · Couldn’t check the stack.');
+  expect(titled()).toBe('Couldn’t check the stack');
+  expect(problems()).toEqual(['GitHub didn’t respond.']);
+  expect(primary()?.textContent).toContain('Try again');
+  expect(primary()?.getAttribute('aria-disabled')).toBeNull();
+  expect(button('Open on GitHub')).toBeDefined();
+
+  await later();
+  send();
+  // Title and button change together, from the press.
+  expect([titled(), working()]).toEqual(['Checking…', 'Checking…']);
+  expect(problems()).toEqual([]);
+  expect(asked('merge.tryAgain')).toEqual([{ id: TAB.id }]);
+  // What the press before it came to has been seen.
+  expect(header(page)).toBe('Ready to merge');
+  send();
+  await later();
+  expect(asked('merge.tryAgain')).toHaveLength(1);
+  // It couldn't again, and says so again.
+  says(unread(2));
+  expect([titled(), working()]).toEqual(['Couldn’t check the stack', undefined]);
+  await later();
+  send();
+  says(stateOf());
+  expect(titled()).toBe('Ready to merge');
+  expect(primary()?.textContent).toContain('Merge #138');
+  expect([asked('merge.tryAgain').length, asked('merge.confirm'), asked('merge.hold')]).toEqual([
+    2,
+    [],
+    [expect.anything()],
+  ]);
+});
+
+it('can be tried again at once where main read nothing', async () => {
+  await opened(unread(1));
+  trying = () => false;
+  send();
+  expect(titled()).toBe('Checking…');
+  await until(() => titled() === 'Couldn’t check the stack');
+  expect(primary()?.textContent).toContain('Try again');
+});
+
+it('changes the title and the button in one step, from the press', async () => {
+  await opened(stateOf());
+  expect(titled()).toBe('Ready to merge');
+  send();
+  expect([titled(), working()]).toEqual(['Merging…', 'Merging…']);
+  await until(() => panel() === null);
+
+  // Held until it's known whose commits it takes, it's checking, from the press too.
+  confirming = () => ({ kind: 'held', key: HELD });
+  says(stateOf({ commits: 'reading' }));
+  act(() => openPanel());
+  await until(() => panel() !== null);
+  await later();
+  expect(titled()).toBe('Ready to merge');
+  send();
+  expect([titled(), working()]).toEqual(['Checking…', 'Checking…']);
 });
 
 it('closes as its tab leaves the screen, and what was pressed in it goes on', async () => {
@@ -537,7 +638,8 @@ it('has a merge GitHub refused in the header, and in its panel until that closes
   expect(notices()).toEqual([]);
   act(() => page.querySelector('button')?.click());
   await until(() => panel()?.querySelector('[role="alert"]') !== null);
-  expect(panel()?.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t merge #138');
+  expect(titled()).toBe('Couldn’t merge');
+  expect(problems()).toEqual(['Required status check ci is expected.']);
   // It can be tried again from there, as it stands now.
   expect(primary()?.textContent).toContain('Merge #138');
   act(() => button('Cancel')?.click());
@@ -576,6 +678,22 @@ it('merges nothing once a newer push is on GitHub, and offers to show it', async
   expect(asked('merge.confirm')).toHaveLength(0);
   expect(asked('merge.hold')).toHaveLength(0);
   expect(button('Show r5')?.getAttribute('aria-busy')).toBeNull();
+});
+
+it('shows the newer push on `⌘R` too, while the panel is open on the one before', async () => {
+  // Nothing newer, or no panel: it's the tab's to refresh.
+  await opened(stateOf());
+  expect(refreshed(TAB.id)).toBe(false);
+  act(() => closePanel(TAB.id));
+  on.newer = NEWER;
+  expect(refreshed(TAB.id)).toBe(false);
+  act(() => openPanel());
+  await until(() => panel() !== null);
+  expect(button('Show r5')?.querySelector('kbd')).not.toBeNull();
+  act(() => {
+    expect(refreshed(TAB.id)).toBe(true);
+  });
+  await until(() => on.shown === NEWER);
 });
 
 it('shows the newer push from the panel, which then merges it', async () => {
@@ -854,7 +972,8 @@ it('holds a press to approve first made while Lo still reads where it sits, once
   expect(panel()?.textContent).toContain('Approve r3.');
   goes({ ...waits, state: { kind: 'notSent', why: '#137 would merge too' } });
   expect(header(page)).toBe('Not approved · #137 would merge too');
-  expect(panel()?.querySelector('[role="alert"]')?.textContent).toContain('#138 not approved');
+  expect(titled()).toBe('Not approved');
+  expect(problems()).toEqual(['#137 would merge too']);
 });
 
 it('stays on approving first where what it named has changed, and closes back to merging', async () => {

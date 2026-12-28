@@ -73,6 +73,7 @@ import {
   type PageTab,
   type TabsState,
 } from './store.ts';
+import { onRefresh as hearRefreshes, type TakesRefresh } from './refreshes.ts';
 import { onSwitch as hearSwitches, type OnSwitch } from './switched.ts';
 
 export type {
@@ -670,6 +671,14 @@ export function onFront(
  */
 export function onClosing(leaving: Leaving): () => void {
   return hearClosings(leaving);
+}
+
+/**
+ * Has `takes` asked first each time the reader refreshes a pull request's tab, until the function it
+ * returns is called: what's open over a view may do its refresh in its place, and says whether it did.
+ */
+export function onRefresh(takes: TakesRefresh): () => void {
+  return hearRefreshes(takes);
 }
 
 /** A pull request's tab's local copy, as main last said, read once. */

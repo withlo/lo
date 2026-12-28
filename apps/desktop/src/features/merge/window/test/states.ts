@@ -57,10 +57,11 @@ export const NO_OFFERS: Offers = {
   ship: { kind: 'status' },
 };
 
-/** Why nothing is offered from `place`, or that Lo is still reading it. */
+/** Why nothing is offered from `place`, or that Lo is still reading it, or couldn’t. */
 function placedAt(place: MergeState['place']): Offering | undefined {
   if (place === null) return { kind: 'reading', what: null };
   if (place.kind === 'convert') return { kind: 'no', why: 'Convert to GitHub stack first' };
+  if (place.kind === 'unread') return { kind: 'unread' };
   if (place.kind !== 'refused') return undefined;
   return place.again
     ? { kind: 'reading', what: place.why || null }

@@ -340,6 +340,7 @@ test('commits it may take from a pull request Lo couldn’t read are said once t
     { commits: 'read' },
     { commits: 'unread', place: above },
     { commits: 'unread', place: { kind: 'convert', offer: 'x' } },
+    { commits: 'unread', place: { kind: 'unread', why: 'x', details: null, tries: 1 } },
     { commits: 'unread', place: null },
     { commits: 'unread', verdict: 'merged' },
   ];
