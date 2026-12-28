@@ -310,6 +310,7 @@ export { ThreadCount, type ThreadCountProps } from './ThreadCount.tsx';
 export { CLOSE_NOTE, Note, type NoteProps } from './Note.tsx';
 export {
   CLOSE_THREAD,
+  type CommentGoing,
   SentPost,
   type SentPostProps,
   Thread,

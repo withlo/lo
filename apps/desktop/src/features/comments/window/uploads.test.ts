@@ -590,7 +590,7 @@ function closedWith(text: string, view = 'v1') {
     },
     rewrite(next) {
       kept.push(next);
-      return Promise.resolve(true);
+      return Promise.resolve('saved');
     },
     missed: (title, why) => missed.push(`${title}: ${why}`),
   };
@@ -614,7 +614,7 @@ async function left(...files: File[]) {
     rewrite(next) {
       text = next;
       kept.push(next);
-      return Promise.resolve(true);
+      return Promise.resolve('saved');
     },
     missed: (title, why) => missed.push(`${title}: ${why}`),
   };

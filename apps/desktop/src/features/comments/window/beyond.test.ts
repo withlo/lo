@@ -10,8 +10,9 @@ import type * as DiffShared from '../../diff/window/shared.ts';
 import type { Compared, ComparisonView, RevisionRow } from '../../revisions/contract.ts';
 import type * as RevisionsShared from '../../revisions/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
-import type { ThreadRow, ThreadsView } from '../contract.ts';
-import { lastStop, stoppedOn, stopsAt, strayed, threadsSpent } from './panel.ts';
+import type { ThreadCommentRow, ThreadRow, ThreadsView } from '../contract.ts';
+import { sentId } from './outbox.ts';
+import { lastStop, renameRows, stoppedOn, stopsAt, strayed, threadsSpent } from './panel.ts';
 import type * as Threads from './threads.ts';
 import { held, listed } from './threads.ts';
 
@@ -280,6 +281,15 @@ test('a diff drawn anew is told where `]t` is, while it compares the same and th
     strayed(VIEW, by);
     expect(lastStop(VIEW)).toBeUndefined();
   }
+});
+
+test('`]t` goes on from a comment that was on its way by the ID GitHub gave its thread', () => {
+  stoppedOn(VIEW, sentId('s1'));
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only this is read.
+  const comment = { sent: 's1' } as ThreadCommentRow;
+  const made = { ...row('made', 4), comments: [comment] };
+  renameRows(VIEW, [row('two', 9), made]);
+  expect(lastStop(VIEW)).toBe('made');
 });
 
 test('a click, or a line key into another file, beside an outdated thread doesn’t lose the place in the panel’s list', () => {

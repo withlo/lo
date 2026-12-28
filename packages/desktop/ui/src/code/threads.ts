@@ -11,6 +11,7 @@
 // there, clipping what grew in it, so it moves no line on screen.
 
 import type { RenderThread, ThreadContent, ThreadView } from './api.ts';
+import type { LitRange } from './ranges.ts';
 
 /**
  * The comment of the thread drawn in `card` that `element` is in, by the id its element's
@@ -21,12 +22,47 @@ export function commentIn(card: Element, element: Element): string | undefined {
   return comment && card.contains(comment) ? comment.dataset['comment'] : undefined;
 }
 
+/**
+ * The ids of the threads among `next` that had another until now (`was`), by the one each had, of
+ * those `drawn` says are drawn with it: what's drawn goes by the new one from here on.
+ */
+export function newNames(
+  next: readonly ThreadView[],
+  drawn: (id: string) => boolean,
+): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  for (const { id, was } of next) {
+    if (was !== undefined && was !== id && drawn(was) && !drawn(id)) names.set(was, id);
+  }
+  return names;
+}
+
+/** `threads` with the ids `names` has for them now. */
+export function named(
+  threads: readonly ThreadView[],
+  names: ReadonlyMap<string, string>,
+): ThreadView[] {
+  return threads.map((thread) => {
+    const id = names.get(thread.id);
+    return id === undefined ? thread : { ...thread, id };
+  });
+}
+
+/** Lit range `range` with the id `names` has now for the thread it's of, if it's one's. */
+export function rangeNamed(
+  range: LitRange | undefined,
+  names: ReadonlyMap<string, string>,
+): LitRange | undefined {
+  const key = range?.lane === 'threads' ? names.get(range.key) : undefined;
+  return key === undefined ? range : { lane: 'threads', key };
+}
+
 /** About how tall a thread is before it's been measured: open, or collapsed to one line. */
 const GUESS = { open: 120, closed: 36 } as const;
 
 /** One thread's element, and what the caller drew in it. */
 export class ThreadHost {
-  readonly id: string;
+  #id: string;
   /** The view's element, which holds its height while the view holds it. */
   readonly dom: HTMLElement;
   /** The caller's element, inside it. */
@@ -67,7 +103,7 @@ export class ThreadHost {
   #touches = 0;
 
   constructor(thread: ThreadView) {
-    this.id = thread.id;
+    this.#id = thread.id;
     this.#given = thread;
     this.#open = thread.open;
     this.dom = document.createElement('div');
@@ -76,6 +112,16 @@ export class ThreadHost {
     this.host = document.createElement('div');
     this.host.className = 'lo-diffthread__host';
     this.dom.append(this.host);
+  }
+
+  get id(): string {
+    return this.#id;
+  }
+
+  /** Its thread goes by `id` from now on: it's the thread it was, drawn in the same element. */
+  rename(id: string): void {
+    this.#id = id;
+    this.dom.dataset.threadId = id;
   }
 
   /**
@@ -275,6 +321,17 @@ export class Threads {
     return false;
   }
 
+  /** The threads go by the ids `names` has for them now, each in the element it has. */
+  rename(names: ReadonlyMap<string, string>): void {
+    for (const [was, id] of names) {
+      const host = this.#hosts.get(was);
+      if (!host) continue;
+      this.#hosts.delete(was);
+      this.#hosts.set(id, host);
+      host.rename(id);
+    }
+  }
+
   /** Takes down the threads `gone` says are gone. */
   drop(gone: (host: ThreadHost) => boolean): void {
     for (const host of this.#hosts.values()) {
@@ -345,12 +402,18 @@ export class Threads {
   }
 }
 
-/** Whether a thread draws the same: its version, whether it's open, and its line or file. */
+/** Whether a thread draws the same: its id, its version, whether it's open, and its line or file. */
 function sameThread(a: ThreadView, b: ThreadView): boolean {
   const [at, other] = [a.at, b.at];
   const sameLine =
     'line' in at
       ? 'line' in other && at.side === other.side && at.line === other.line
       : !('line' in other);
-  return a.version === b.version && a.open === b.open && at.file === other.file && sameLine;
+  return (
+    a.id === b.id &&
+    a.version === b.version &&
+    a.open === b.open &&
+    at.file === other.file &&
+    sameLine
+  );
 }
