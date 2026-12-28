@@ -1918,6 +1918,11 @@ async function onOldFive(text: string) {
   return { ...fake, first: box!, box: boxIn(box!) };
 }
 
+/** A comment at `place` on a pull request, which rozed-bot sent, that waited as its window went. */
+function unsaidOn(repo: string, number: number, place: DraftPlaceRow) {
+  return { pull: { kind: 'pull', owner: 'rozed-dev', repo, number }, as: 'rozed-bot', place };
+}
+
 /** Every tab closes, as main says it. */
 function close(): void {
   keepBoxesOf(new Set());
@@ -2030,9 +2035,9 @@ describe('its tab closing', () => {
 
   test('says once, as the window opens, that a comment that waited for its file when the last one went didn’t go', async () => {
     const { drawn } = fakeDiff();
-    const pullRequest = { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 };
     const place = onLines(null, 5);
-    answers['comments.unsaid'] = () => [{ pull: pullRequest, as: 'rozed-bot', place }];
+    const unsaid = unsaidOn('e2e', 94, place);
+    answers['comments.unsaid'] = () => [unsaid];
     await sayUnsaid();
     expect(notices()).toMatchObject([
       {
@@ -2046,7 +2051,7 @@ describe('its tab closing', () => {
     notice()!.action!.onClick();
     expect(notices()).toEqual([]);
     await vi.waitFor(() =>
-      expect(asked('comments.openAgain')).toEqual([{ pull: pullRequest, as: 'rozed-bot' }]),
+      expect(asked('comments.openAgain')).toEqual([{ pull: unsaid.pull, as: 'rozed-bot' }]),
     );
     openedAgain('again', [row(place, 'Ship it?', { restored: true })]);
     await vi.waitFor(() => expect(drawn.at(-1)?.composer).toMatchObject({ text: 'Ship it?' }));
@@ -2054,14 +2059,10 @@ describe('its tab closing', () => {
   });
 
   test('says how many of a pull request’s waited so, an edit with them, in one toast, and opens the first', async () => {
-    const on = (repo: string, number: number, place: DraftPlaceRow) => {
-      const pullRequest = { kind: 'pull', owner: 'rozed-dev', repo, number };
-      return { pull: pullRequest, as: 'rozed-bot', place };
-    };
     answers['comments.unsaid'] = () => [
-      on('e2e', 94, onLines(null, 5)),
-      on('docs', 7, onLines(null, 5)),
-      on('e2e', 94, { kind: 'edit', thread: 'T1', comment: 'C1' }),
+      unsaidOn('e2e', 94, onLines(null, 5)),
+      unsaidOn('docs', 7, onLines(null, 5)),
+      unsaidOn('e2e', 94, { kind: 'edit', thread: 'T1', comment: 'C1' }),
     ];
     await sayUnsaid();
     const body = 'A file was still uploading.';
