@@ -564,8 +564,9 @@ same in every tab, and kept when Lo restarts.
 
 ### Using it
 
-- **Changed files.** Selecting one scrolls the diff to it. As the diff scrolls, the tree follows and
-  highlights the file on screen.
+- **Changed files.** Selecting one scrolls the diff to it. The tree follows the diff and highlights
+  the file the keys act on: the cursor's while its line is on screen, or else the one at the top,
+  which the header pinned there names too.
 - **Unchanged files.** Selecting one opens it read-only in the whole-file view, and `⌃o` returns to
   where you were.
 - **Finding files.** `⌘P` finds any file in the repo, with changed files listed first.
@@ -593,7 +594,23 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   them out. As the sides change width, the first row under the file's header stays where it is, and
   the rows stay level.
 - **Changes.** Changed words are highlighted within changed lines.
-- **Context.** Unchanged code is collapsed and expands in place. One key shows the whole file.
+- **Context.** Unchanged code is collapsed and expands in place: 20 lines at a time from the end you
+  click, or the one the cursor is nearer, or all of it. The code at that end stays where it is on
+  screen. From a change, the keys act on the unchanged code around it. One key shows the whole file.
+  Collapsed code opens only when you ask: a line at the top of the screen that a new push or the
+  local copy's diff would collapse stays drawn, that line alone. Selecting from or to collapsed code
+  takes all its lines.
+- **Jumps.** A jump lands where what it goes to can be read. A file's header goes to the top of the
+  screen. A change, a thread, a match or a definition goes a quarter of the way down, unless all of
+  it is on screen already, with a few lines under it: then nothing scrolls. Where there's no further
+  to go that way, the cursor stays and a note says so: "No more changes below", or "No more changes
+  in open files" where a file that way is closed or not drawn.
+- **The cursor out of sight.** Scrolling leaves the cursor where it was, and no key acts on what you
+  can't see, whatever else at the cursor you can. One on a file, as `e`, `za`, `gf` or `yp`, takes
+  the one the file tree marks: the cursor's while its line is on screen, and otherwise the one at
+  the top. One on a line, as `c`, `s` or `yy`, or on a thread, as `r` or `x`, brings it back first,
+  and the next press acts. In sight means some of it can be seen: not under the header pinned at the
+  top, nor behind anything over it. A popover over the line closes, keeping what's written in it.
 - **Whitespace.** Whitespace changes are shown, and a key hides them.
 - **Renames.** A renamed file shows as a rename, with any changes to its contents.
 - **Generated files.** Files the repo's `.gitattributes` marks `linguist-generated`, and common
@@ -1145,24 +1162,25 @@ trust.
   Vim's mode and the buttons that send: `⌘⏎` presses the filled one, and `⌥⏎` the other. While a
   comment is sent, its text can't be changed, and focus goes back to its line, so the next key acts
   on the code. Its popover stays until GitHub has the comment, and then closes if you've left the
-  line. A box you're writing in stays where it is as comments come and go above it. If it isn't
-  sent, focus comes back to the box only if you've done nothing since, and if the box is out of
-  sight, a toast says so and shows it. One sent before Lo has read the PR waits for that. One write
-  to a PR goes at a time, so a second comment waits for the first's answer, and joins the review
-  that says is pending. When GitHub's answer is lost, the comment is settled by the first read that
-  shows it. If none has after a while, Lo reads your comments to find out whether it posted, after a
-  restart too, and until it knows, the comment can't be sent again. Lo never sends it again by
-  itself. The same goes for a lost answer to an edit, a resolve or a delete: Lo reads the comment or
-  the thread again after a while to see whether it went, says it's checking meanwhile, and if it
-  can't tell, says so and offers to try again. A comment on lines is sent only where they're the
-  lines it was written on. When you load a newer push, or the base branch changes under the same
-  commits, Lo looks at the file on each side the comment is on, and where that differs or Lo can't
-  tell, it sends nothing, keeps the text and says why. Its "Show latest" starts the diff from the
-  new base, where a draft on the old side is on its lines, and one whose lines are gone says so and
-  offers the file. The window says which diff each of those lines was chosen in, so a draft first
-  saved after the diff came to start elsewhere is on its lines too. A comment that GitHub puts on a
-  later revision than the one it was written on, as it does with one on a whole file that joins your
-  pending review, is labeled with that revision: "On r5".
+  line, or at once if it's over the line you go to. A box you're writing in stays where it is as
+  comments come and go above it. If it isn't sent, focus comes back to the box only if you've done
+  nothing since, and if the box is out of sight, a toast says so and shows it. One sent before Lo
+  has read the PR waits for that. One write to a PR goes at a time, so a second comment waits for
+  the first's answer, and joins the review that says is pending. When GitHub's answer is lost, the
+  comment is settled by the first read that shows it. If none has after a while, Lo reads your
+  comments to find out whether it posted, after a restart too, and until it knows, the comment can't
+  be sent again. Lo never sends it again by itself. The same goes for a lost answer to an edit, a
+  resolve or a delete: Lo reads the comment or the thread again after a while to see whether it
+  went, says it's checking meanwhile, and if it can't tell, says so and offers to try again. A
+  comment on lines is sent only where they're the lines it was written on. When you load a newer
+  push, or the base branch changes under the same commits, Lo looks at the file on each side the
+  comment is on, and where that differs or Lo can't tell, it sends nothing, keeps the text and says
+  why. Its "Show latest" starts the diff from the new base, where a draft on the old side is on its
+  lines, and one whose lines are gone says so and offers the file. The window says which diff each
+  of those lines was chosen in, so a draft first saved after the diff came to start elsewhere is on
+  its lines too. A comment that GitHub puts on a later revision than the one it was written on, as
+  it does with one on a whole file that joins your pending review, is labeled with that revision:
+  "On r5".
 - **Suggestions.** `s` opens the comment box with the selected lines in a `suggestion` block, ready
   to edit. It works on the new side only, because GitHub can only apply suggestions there. Applying
   them happens on GitHub. A thread shows a suggested change as the diff shows a change: the lines it
@@ -1261,15 +1279,26 @@ labeled with the revision and line they were written on. It lists the unresolved
 and `f` steps to all threads, then to yours: the ones you started or replied in.
 
 `j` and `k` move through it, and `x` resolves or unresolves the thread the keyboard is on. `⏎` or a
-click shows the thread in the diff, opened, at the top of the screen, and focus stays in the panel;
-with code beside, its line Lands. It's a jump, so `⌃o` goes back. A thread the diff on screen
-doesn't show, such as an outdated one, shows in the whole diff of the revision it's on, which Lo
-compares first, saying so: "Showing r1 for this thread", with Back. `⌃o` then goes back to the
-comparison before and the place in it, and `⌃i` comes forward again. The last move wins: a
-comparison still coming is called off, with what Lo said of it, when the diff on screen shows the
-next thread asked for, or when `⌃o` or `⌃i` goes elsewhere first. A file-level thread shows its
-file's header. In the diff, `]t` and `[t` jump between threads, a stop for each, a file's threads
-under its header included, and the thread landed on is ringed.
+click shows the thread in the diff, opened, where a jump lands, and focus stays in the panel; with
+code beside, its line Lands. It's a jump, so `⌃o` goes back. A thread the diff on screen doesn't
+show, such as an outdated one, shows in the whole diff of the revision it's on, which Lo compares
+first, saying so: "Showing r1 for this thread", with Back. `⌃o` then goes back to the comparison
+before and the place in it, and `⌃i` comes forward again. The last move wins: a comparison still
+coming is called off, with what Lo said of it, when the diff on screen shows the next thread asked
+for, or when `⌃o` or `⌃i` goes elsewhere first. A file-level thread shows its file's header. In the
+diff, `]t` and `[t` jump between the threads the panel lists, as its filter says, a stop for each, a
+file's threads under its header included. The thread landed on is ringed, the panel goes to it, and
+the status bar says which it is: "Unresolved thread 4 of 31". A closed file opens for a thread in
+it. After the diff's last, `]t` goes on to those the diff doesn't show, such as outdated ones, as
+`⏎` on them in the panel does, and `[t` from the first of them comes back to the diff it left. One
+you scrolled away from as its revision loaded is the next. Both go on from the last thread they went
+to, there or still loading, while you stay in its file and revision, so moving about to read one
+doesn't lose the place: by lines, by scrolling, or by `{`, `}`, `%` and the keys for the lines on
+screen. After a click in the code, a search, `G`, going into another file, or another jump, they go
+on from the cursor. Beyond the diff, where they go by the panel's list, only that other jump loses
+the place, so each outdated thread still comes, wherever you click to read one. Another jump is a
+change, a file, a note, a definition or a thread from the panel, and `⌃o` and `⌃i`. Where `]t` can't
+get to some, it says how many: "3 more unresolved threads in the panel".
 
 ### Timeline
 
@@ -1585,7 +1614,7 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | Terms           | `i` edit a term, or add one to the glossary, `D` define the text selected in an overview, `a`/`x` accept and dismiss a suggestion, `dd` delete. In the glossary's tab, `I` new term                                                                                                                                                    |
 | Timeline        | `j`/`k` move between events, `]n` the next new one, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's comments in the diff, `za` expand force-pushes one after another, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment                     |
 | Panels          | `⌘\` left panel, `⌘⇧\` threads panel. In the threads panel: `j`/`k` move, `⏎` show the thread in the diff, `x` resolve or unresolve, `f` unresolved, all or yours. In the stack tree: `j`/`k` move, `⏎` show the layer, `gx` open it on GitHub, `Esc` back, `v` choose a run of layers, `j`/`k` to grow it, `⏎` to view it as one diff |
-| Diff view       | `gi` inline or side by side, `gw` hide or show whitespace, `zo`/`zc` expand and collapse unchanged code, `zR` the whole file, `za` open or close a collapsed file, or between lines the thread at the cursor                                                                                                                           |
+| Diff view       | `gi` inline or side by side, `gw` hide or show whitespace, `zo`/`zc` expand (20 lines at a time) and collapse unchanged code, `zO` all of it, `zR` the whole file, `za` open or close a collapsed file, or between lines the thread at the cursor                                                                                      |
 | Comment box     | `⌘⏎` send as the filled button says (Add to review after `c`, Send now after `C`, Send in the timeline), `⌥⏎` send the other way, `⇥`/`⇧⇥` or `⌘]`/`⌘[` indent and outdent, `⌘⇧V` write or preview, `⌘⇧A` attach files, `Esc` leave insert mode, `Esc Esc` close and keep the draft                                                    |
 | Merge panel     | `⌘⏎` merge, add to the merge queue or turn on auto-merge, `a` turn auto-merge on or off, `⇥`/`⇧⇥` next and previous method, `e` edit the commit's title and message, `j`/`k` move between reasons, `o` open the reason's page, `]t` next unresolved conversation, `Esc` close, or back from the commit's fields                        |
 | Merge queue     | `j`/`k` move, `⏎` open the PR, `x` remove, `J` to the front (admins), `a` turn auto-merge off, or on for a PR that left the queue, `⇥`/`⇧⇥` next and previous branch, `gx` open on GitHub                                                                                                                                              |

@@ -77,6 +77,7 @@ export default defineCommands(
       group: 'Code',
       keys: ['g O'],
       targets: ['line', 'header'],
+      acts: 'file',
       when: code,
       menu: { on: 'header', order: 15 },
     },
