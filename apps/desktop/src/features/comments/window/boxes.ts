@@ -202,6 +202,7 @@ import {
   NOTHING_TO_UNDO,
   OPEN_DRAFT,
   notFollowed,
+  UNMOVED,
 } from './writing.ts';
 
 /**
@@ -3090,9 +3091,10 @@ export function changeLines(box: Box, how: LinesChange): void {
 
 /**
  * The last change to each box's lines in the diff that waits for main to say which lines take a
- * comment, done once it is.
+ * comment, done once it is. Gives why one of them couldn't be, where nothing has said it: a send
+ * waits for them, so its box does.
  */
-const relinings = new WeakMap<Box, Promise<void>>();
+const relinings = new WeakMap<Box, Promise<string | undefined>>();
 
 /**
  * Moves box `box`, on lines of the diff, to those `change` gives for them as they are then, or says
@@ -3103,33 +3105,41 @@ function relineInDiff(box: Box, change: (relining: Relining) => Lines | string):
   const relining = reliningOf(box);
   const before = relinings.get(box);
   if (typeof relining === 'string' || (!before && relining.kind === 'diff')) {
-    relineAs(relining, change);
+    const why = relineAs(relining, change);
+    if (why !== undefined && why !== '') refuse(why);
     return;
   }
   const done = (async () => {
-    await before;
-    relineAs(await onceTaken(box), change);
+    const first = await before;
+    const why = relineAs(await onceTaken(box), change);
+    if (why === undefined) return first;
+    if (sendsWaiting.has(box)) return first ?? (why === '' ? UNMOVED : why);
+    if (why !== '') refuse(why);
+    return first;
   })()
-    .catch((error: unknown) => console.error("Lo couldn't change a comment's lines:", error))
+    .catch((error: unknown) => {
+      console.error("Lo couldn't change a comment's lines:", error);
+      return UNMOVED;
+    })
     .finally(() => {
       if (relinings.get(box) === done) relinings.delete(box);
     });
   relinings.set(box, done);
 }
 
-/** {@link relineInDiff}, of a box as `relining` has it. */
+/**
+ * {@link relineInDiff}, of a box as `relining` has it. Gives why it didn't move, if it didn't: `''`
+ * where nothing need be said.
+ */
 function relineAs(
   relining: Relining | BlockRelining | string,
   change: (relining: Relining) => Lines | string,
-): void {
-  if (typeof relining === 'string') {
-    if (relining !== '') refuse(relining);
-    return;
-  }
-  if (relining.kind === 'block') return;
+): string | undefined {
+  if (typeof relining === 'string') return relining;
+  if (relining.kind === 'block') return '';
   const lines = change(relining);
-  if (typeof lines === 'string') refuse(lines);
-  else moveTo(relining, lines);
+  if (typeof lines === 'string') return lines;
+  return moveTo(relining, lines) ? undefined : UNMOVED;
 }
 
 /**
@@ -3146,7 +3156,8 @@ async function onceTaken(box: Box): Promise<Relining | BlockRelining | string> {
     await relining.ask();
     relining = reliningOf(box, true);
   }
-  return relining;
+  // Still open, but its diff has gone from the screen, or shows another push.
+  return relining === '' && box.open ? UNMOVED : relining;
 }
 
 /**
@@ -3181,19 +3192,19 @@ export function dragLines(box: Box, at: Place | Span): void {
  * its draft goes with it, to its new place, with its text, its uploads and how it's open. Nothing
  * stays under its old place. A suggestion block whose text is still the old lines' is written
  * again from the new lines, as no step of the box's undo; one the reader changed is left. A screen
- * reader hears the new words.
+ * reader hears the new words. Says whether it's there now: not where the diff doesn't draw them.
  */
-function moveTo(relining: Relining, lines: Lines): void {
+function moveTo(relining: Relining, lines: Lines): boolean {
   const { box, diff, drawn, path } = relining;
   const { view, composer } = box;
   const was = box.state.place;
   const place = placeOf(drawn.at, path, lines);
   const key = placeKey(place);
-  if (!composer || key === box.key) return;
+  if (key === box.key) return true;
   const at = boxAt(drawn, screenFor(view, diff, false), place)?.at;
-  if (!at || 'thread' in at || !('side' in at)) return;
+  if (!composer || !at || 'thread' in at || !('side' in at)) return false;
   const before = suggestionOf(diff, at, relining.lines);
-  if (!composer.move(at)) return;
+  if (!composer.move(at)) return false;
   const own = boxesOf(view);
   const old = box.key;
   // An empty box closed there, which nothing shows, gives way.
@@ -3221,6 +3232,7 @@ function moveTo(relining: Relining, lines: Lines): void {
   markDrafts(view);
   replyingChanged(view);
   tell(whereText(place));
+  return true;
 }
 
 /**
@@ -3404,20 +3416,16 @@ export async function send(box: Box, how: Send): Promise<void> {
   }
 }
 
-/** What a send of box `box`'s comment waits for, if anything, before its lines are where they go. */
-function linesWait(box: Box): Promise<void> | undefined {
-  return relinings.get(box) ?? placings.get(box)?.done;
-}
-
 /** {@link send}, of box `box`, which can go: calls `handed` once main has been asked to send it. */
 async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
   const { view } = box;
   // Held from the press, where it waits for where its lines go.
-  const waits = linesWait(box) !== undefined;
+  const waits = relinings.has(box) || placings.has(box);
   // Lo doesn't know for sure yet where its comment goes, as on a code block's lines it just opened
   // on or moved to: it's held until Lo does, as it's on its way, its text as it was at the press. It
   // goes where the box said as it was pressed, or not at all. In the diff, a change of its lines
-  // pressed before the send is done first.
+  // pressed before the send is done first: where it can't be, nothing goes, as the reader asked for
+  // other lines than the box is on.
   if (waits) {
     const said = saysOf(box);
     box.saveNow();
@@ -3425,8 +3433,12 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
     drawing.add(box);
     sendsWaiting.add(box);
     box.set({ busy: true, refusal: undefined });
+    let why: string | undefined;
     try {
-      for (let wait = linesWait(box); wait; wait = linesWait(box)) await wait;
+      why = await relinings.get(box);
+      for (let placing = placings.get(box); placing; placing = placings.get(box)) {
+        await placing.done;
+      }
     } finally {
       sendsWaiting.delete(box);
       drawing.delete(box);
@@ -3434,6 +3446,10 @@ async function sendOn(box: Box, how: Send, handed: () => void): Promise<void> {
     // Gone meanwhile, as with its tab, or it can't go now, as offline: it's let go, and nothing goes.
     if (boxesOf(view).get(box.key) !== box || !sendable(box, true)) {
       letGo(box);
+      return;
+    }
+    if (why !== undefined) {
+      box.set({ busy: false, refusal: { kind: 'lines', why } });
       return;
     }
     if (saysOf(box) !== said) {
