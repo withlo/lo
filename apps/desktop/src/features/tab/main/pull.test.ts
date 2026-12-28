@@ -1,6 +1,7 @@
-import { renameSync } from 'node:fs';
+import { cpSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { parseOid } from '@lo/git';
 import {
   GithubClient,
   GithubError,
@@ -15,7 +16,7 @@ import { MemoryPollCache, replayFetch } from '@lo/testing';
 import { APP_PULL, writeAppRemote } from '@lo/testing/git';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import type { LocalGit } from '../../../main/git.ts';
+import type { LocalGit, MainGit } from '../../../main/git.ts';
 import { PullTab, type Kept, type TabGithub } from './pull.ts';
 import { folder, published, replayGithub, testGit, TOKEN } from './test/support.ts';
 
@@ -83,12 +84,12 @@ function keptFromTheFirstPush(cache: MemoryPollCache): number {
 
 /**
  * A cache from a run that opened the pull request, as before the last push when `stale`, and
- * git with the clone that run fetched.
+ * git, a new one unless `on` is given, with the clone that run fetched.
  */
-async function saved(stale: boolean) {
+async function saved(stale: boolean, on?: MainGit) {
   const cache = new MemoryPollCache();
   const first = replayGithub('app_e2e', { cache });
-  const git = await testGit();
+  const git = on ?? (await testGit());
   const before = tabFor({ github: first.github, git });
   before.tab.show();
   await expect.poll(() => before.sent.local, { timeout: 40_000 }).toMatchObject({ kind: 'ready' });
@@ -590,6 +591,51 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     tab.close();
   });
 
+  it('draws what it saved by its repository’s old name, then goes over to the clone by its new one', async () => {
+    const remote = folder();
+    const remoteUrl = writeAppRemote(remote);
+    cpSync(join(remote, 'rozed-dev'), join(remote, 'old-org'), { recursive: true });
+    const { cache, git } = await saved(false, await testGit(remoteUrl));
+    // As saved before the repository was renamed: its clone, and what the poller kept.
+    const old = await git.cache!.open('old-org', 'e2e', {});
+    await old.fetchPull({
+      number: APP_PULL.number,
+      head: parseOid(APP_PULL.head),
+      baseBranch: 'app/base',
+      base: parseOid(APP_PULL.base),
+    });
+    old.close();
+    for (const [key, entry] of cache.entries) {
+      cache.entries.set(key.replace('rozed-dev/', 'old-org/'), entry);
+    }
+    const gate = gated('app_e2e');
+    const { github } = replayGithub('app_e2e', {
+      cache,
+      fetch: (input, init) =>
+        gate.fetch(byItsNewName(input instanceof Request ? input.url : String(input)), {
+          ...init,
+          ...(typeof init?.body === 'string' ? { body: byItsNewName(init.body) } : {}),
+        }),
+    });
+    const { tab, sent } = tabFor({
+      github,
+      git,
+      login: 'rozed-bot',
+      link: { ...E2E, owner: 'old-org' },
+    });
+    tab.show();
+    await expect
+      .poll(() => sent.local, { timeout: 40_000 })
+      .toMatchObject({ kind: 'ready', folder: expect.stringMatching(/old-org\/e2e\.git$/) });
+
+    gate.open();
+    await expect
+      .poll(() => sent.local, { timeout: 40_000 })
+      .toMatchObject({ kind: 'ready', head: APP_PULL.head, folder: CLONE });
+    expect((await tab.clone())?.folder).toBe(git.cache?.repoFolder('rozed-dev', 'e2e'));
+    tab.close();
+  });
+
   it("opens at the head it saved, then at GitHub's once it answers, without a newer push", async () => {
     const cache = new MemoryPollCache();
     const first = replayGithub('app_e2e', { cache });
@@ -822,6 +868,12 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     tab.show();
 
     await expect.poll(() => sent.pull?.shown, { timeout: 10_000 }).toBe(APP_PULL.firstHead);
+    // A push may have passed it since: GitHub hasn't said since the tab was shown.
+    expect(tab.info()).toMatchObject({
+      latest: APP_PULL.firstHead,
+      provisional: true,
+      saved: true,
+    });
     tab.close();
   });
 

@@ -212,6 +212,11 @@ export class PullTab {
    * GitHub answers, since a push since would make it an old head.
    */
   #saved: { head: string; base: { branch: string; sha: string } } | undefined;
+  /**
+   * The head and base GitHub last gave a poll before the tab was first shown: they stand in too,
+   * ahead of the cache's, which are older. A push since would make it an old head as well.
+   */
+  #polled: { head: string; base: { branch: string; sha: string } } | undefined;
   /** The head on screen: GitHub's when the tab opened, until the newer push is loaded. */
   #shown: string | undefined;
   /** The commit its diff starts from, for a stack's layer the stacks feature compares with another. */
@@ -223,9 +228,9 @@ export class PullTab {
    * GitHub gives replaces it, without saying there's a newer push.
    */
   #provisional = false;
-  /** Whether what the cache had stands in for GitHub's answers, which it does only until one. */
+  /** Whether what Lo had stands in for GitHub's answers, which it does only until one. */
   #usingSaved = false;
-  /** GitHub's newest head. */
+  /** GitHub's newest head, as it has said since the tab was shown, or until it has, as Lo had it. */
   #latest: string | undefined;
   /** The base branch and its tip, as GitHub last said. */
   #base: { branch: string; sha: string } | undefined;
@@ -630,7 +635,7 @@ export class PullTab {
       mergedAt: this.#mergedAt,
       stackSize: this.#stackSize,
       shown: this.#started ? this.#shown : undefined,
-      latest: this.#started ? this.#latest : undefined,
+      latest: this.#latest,
       provisional: this.#provisional,
       ...(this.#usingSaved ? { saved: true } : {}),
       local: this.#localState(),
@@ -1159,10 +1164,7 @@ export class PullTab {
     if (this.#started) {
       this.#adopt(summary.head.sha, base);
       this.#startLocal();
-    } else {
-      this.#latest = summary.head.sha;
-      this.#base = base;
-    }
+    } else this.#polled = { head: summary.head.sha, base };
   }
 
   /**
@@ -1175,14 +1177,10 @@ export class PullTab {
     this.#savedAt = fetchedAt;
     this.#keepHeader();
     const base = { branch: details.baseRefName, sha: details.baseRefOid };
-    if (live && this.#started) {
-      this.#adopt(details.headRefOid, base);
-    } else if (live) {
-      this.#latest = details.headRefOid;
-      this.#base = base;
-    } else {
-      this.#saved = { head: details.headRefOid, base };
-    }
+    const said = { head: details.headRefOid, base };
+    if (!live) this.#saved = said;
+    else if (this.#started) this.#adopt(said.head, base);
+    else this.#polled = said;
     // A run of layers has no viewed marks: the top layer's files, with its marks, aren't the run's.
     const files = this.#options.run ? undefined : filesFromDetails(this.id, details);
     if (files) this.#sayFiles(files);
@@ -1190,19 +1188,18 @@ export class PullTab {
   }
 
   /**
-   * GitHub hasn't answered yet, or can't be reached: the head and base it last gave, from a poll
-   * since Lo started or else from the cache, stand in for its answer, so the tab shows what it
-   * fetched before.
+   * GitHub hasn't answered yet, or can't be reached: the head and base it last gave, to a poll
+   * before the tab was shown or else in the cache, stand in for its answer, so the tab shows what
+   * it fetched before.
    */
   #useSaved(): void {
-    const saved = this.#saved;
-    if (saved && (this.#latest === undefined || this.#usingSaved)) {
+    const had = this.#polled ?? this.#saved;
+    if (had && (this.#latest === undefined || this.#usingSaved)) {
       this.#usingSaved = true;
-      this.#latest = saved.head;
-      this.#base = saved.base;
+      this.#latest = had.head;
+      this.#base = had.base;
     }
-    // A head GitHub gave a poll before the tab was shown stands in too, ahead of the cache's: it's
-    // newer. Either is GitHub's head only as it was, so the first answer now replaces it.
+    // It's GitHub's head only as it was, so the first answer now replaces it.
     if (this.#shown === undefined && this.#latest !== undefined) {
       this.#shown = this.#latest;
       this.#provisional = true;
@@ -1255,8 +1252,8 @@ export class PullTab {
       this.#options.log(`GitHub named a commit Lo can't use: ${describe(error)}`);
       return;
     }
-    // Nothing was fetched by the name its link gave: it's another's now.
-    if (this.#local?.state.kind !== 'ready' && this.#localOf?.key !== repository.key) {
+    // Git follows no redirect from a name the repository had before: a clone by it fetches nothing.
+    if (this.#localOf?.key !== repository.key) {
       this.#local?.close();
       this.#local = undefined;
     }
