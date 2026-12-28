@@ -100,12 +100,12 @@ describe('catch-up on the command line', () => {
       status: 2,
       err: expect.stringContaining("--pr takes a pull request's number"),
     });
-    for (const more of [['--stack', '3'], ['--json'], ['folder']]) {
-      expect(await ran(['catch-up', ...more])).toMatchObject({
-        status: 2,
-        err: expect.stringContaining('catch-up takes only --pr'),
-      });
+    const only = expect.stringContaining('catch-up takes only --pr');
+    for (const more of [['--stack', '3'], ['folder']]) {
+      expect(await ran(['catch-up', ...more])).toMatchObject({ status: 2, err: only });
     }
+    // Answered as JSON, as every mistake is with it.
+    expect(await ran(['catch-up', '--json'])).toMatchObject({ status: 2, out: only });
   });
 
   test('says, as the runner shows an error, that it runs in the workflow', async () => {
@@ -126,6 +126,7 @@ describe('catch-up on the command line', () => {
 
 describe('the workflow’s environment', () => {
   const env = { GITHUB_REPOSITORY: 'us/repo', GITHUB_TOKEN: 'ghs_x' };
+  const workflowOf = (ref: string) => actionsContext({ ...env, GITHUB_WORKFLOW_REF: ref }).workflow;
 
   test('names the repository, GitHub and its API, and the token', () => {
     expect(actionsContext(env)).toEqual({
@@ -145,12 +146,14 @@ describe('the workflow’s environment', () => {
   });
 
   test('names the workflow’s file and the branch it’s from', () => {
-    const from = (ref: string) => actionsContext({ ...env, GITHUB_WORKFLOW_REF: ref }).workflow;
     const file = 'us/repo/.github/workflows/lo-overview.yml';
-    expect(from(`${file}@refs/heads/main`)).toEqual({ file: 'lo-overview.yml', branch: 'main' });
-    expect(from(`${file}@refs/heads/release/2.x`)?.branch).toBe('release/2.x');
+    expect(workflowOf(`${file}@refs/heads/main`)).toEqual({
+      file: 'lo-overview.yml',
+      branch: 'main',
+    });
+    expect(workflowOf(`${file}@refs/heads/release/2.x`)?.branch).toBe('release/2.x');
     // Run by hand from a tag, it has no branch.
-    expect(from(`${file}@refs/tags/v1`)).toBeUndefined();
+    expect(workflowOf(`${file}@refs/tags/v1`)).toBeUndefined();
   });
 
   test('refuses anything but HTTPS addresses and a repository’s name', () => {
