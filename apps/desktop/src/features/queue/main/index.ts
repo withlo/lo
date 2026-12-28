@@ -2,27 +2,29 @@
 // the account a pull request's tab acts as, and reads the queue of the branch each such tab shows
 // while that tab is on screen, and why each entry it saw leave left, telling the window what it
 // read. And it changes the queue as the reader confirms (`./acts.ts`), each change in its pull
-// requests' turns among merge writes, which the merge feature hands out.
+// requests' turns among merge writes, which the merge feature hands out. One pressed right before Lo
+// quits is waited for, and one that no window heard the end of is kept for the next that loads.
 
 import { queueView, queueWaiting, RepoRef } from '@lo/github';
-import { app } from 'electron';
+import { app, BrowserWindow } from 'electron';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { pollEvery } from '../../../main/environment.ts';
 import { defineFeature } from '../../../main/features.ts';
+import { quitLeft } from '../../../main/quitting.ts';
 import { github } from '../../accounts/service.ts';
 import { writes } from '../../merge/service.ts';
 import { forest } from '../../stacks/service.ts';
 import { tabs } from '../../tab/service.ts';
 import { contract } from '../contract.ts';
 import { QueueActs } from './acts.ts';
+import { PressedStore } from './pressed.ts';
 import { Queues } from './queues.ts';
 import { sourceFor } from './source.ts';
 
 let queues: Queues | undefined;
 let acts: QueueActs | undefined;
-/** Stops the merge queues' tabs reading again as the reader asks. */
-let stopRefresh: (() => void) | undefined;
+const stops: (() => void)[] = [];
 
 /** The merge queues, once the feature has started. */
 function started(): Queues {
@@ -49,6 +51,7 @@ export default defineFeature(contract, {
     },
     autoMergeOff: ({ id, as, number }) => acting().autoMergeOff(id, as, number),
     look: ({ id }) => started().look(id),
+    unsaid: () => acts?.unsaid() ?? [],
   },
   start(context) {
     const access = context.use(github);
@@ -65,11 +68,15 @@ export default defineFeature(contract, {
       every: pollEvery({ packaged: app.isPackaged, env: process.env }),
     });
     queues = shown;
-    // The reader's refresh of a merge queue's tab reads it as "Check again" does, which says why a
-    // read failed on the tab itself.
-    stopRefresh = context
-      .use(tabs)
-      .onRefresh((id) => (shown.found(id) ? shown.look(id) : undefined));
+    const pressed = new PressedStore(context.database);
+    stops.push(
+      // The reader's refresh of a merge queue's tab reads it as "Check again" does, which says why a
+      // read failed on the tab itself.
+      context.use(tabs).onRefresh((id) => (shown.found(id) ? shown.look(id) : undefined)),
+      access.onEvent((event) => {
+        if (event.kind === 'removed') pressed.forget(event.login);
+      }),
+    );
     acts = new QueueActs({
       tab: (id) => shown.found(id),
       poller: (login) => access.poller(login),
@@ -83,14 +90,18 @@ export default defineFeature(contract, {
           ? poller.readOnce((client) => queueView(client, repo, branch))
           : poller.readOnce((client) => queueWaiting(client, repo, branch)));
       },
+      pressed,
+      listening: () => BrowserWindow.getAllWindows().length > 0,
       log: (line) => console.error(`queue: ${line}`),
       sent: (key) => context.publish('sent', { key }),
     });
     shown.start();
   },
-  stop() {
-    stopRefresh?.();
-    stopRefresh = undefined;
+  async stop({ use }) {
+    // What was pressed goes, before anything it needs stops, and no poll holds it up.
+    use(github).finishing();
+    await acts?.finish(quitLeft());
+    for (const stop of stops.splice(0)) stop();
     acts?.stop();
     acts = undefined;
     queues?.stop();

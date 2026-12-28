@@ -5,13 +5,13 @@
 // change is checked and sent; a change that went closes it with
 // a toast; one that didn't says why above the foot, with what can be done; one whose answer was
 // lost reads "Check again", which only looks; `Esc` before confirming forgets it; and a question
-// that no longer stands says why, or is asked again.
+// that no longer stands says why, or is asked again. What didn't go as Lo last quit, a toast says.
 
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
-import { notice } from '../../../window/commands/notices.tsx';
+import { notice, notices, withdraw } from '../../../window/commands/notices.tsx';
 import { IpcError } from '../../../ipc/contract.ts';
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
@@ -23,6 +23,7 @@ import type {
   Looked,
   QueueRead,
   QueueState,
+  Unsaid,
 } from '../contract.ts';
 import {
   acting,
@@ -36,6 +37,7 @@ import {
   effectsOf,
   heardQueue,
   ordinal,
+  sayUnsaid,
   settledBy,
   type Sketch,
   type Step,
@@ -53,7 +55,12 @@ let planning: () => ActPlanned = () => ({ kind: 'plan', plan: planOf() });
 /** How main answers a look: with what the tab has read, unless a test says. */
 let looking: () => Looked = () => ({ read: queueOf('q')?.read, failed: undefined });
 
+/** What main has that no window heard: nothing, unless a test says. */
+let unheard: Unsaid[] = [];
+
 const bridge = installBridge({
+  'queue.unsaid': () => unheard,
+  'tab.open': () => 't9',
   'queue.plan': () => planning(),
   'queue.confirm': () => confirming(),
   'queue.cancel': () => undefined,
@@ -694,3 +701,32 @@ function triangle(): string | null | undefined {
     )
     ?.getAttribute('class');
 }
+
+it('says in a toast each what was pressed that didn’t go as Lo last quit, with a way to it', async () => {
+  const on = { owner: 'rozed-dev', repo: 'e2e' };
+  unheard = [
+    { ...on, number: 260, kind: 'remove', unknown: false, why: 'It wasn’t sent before Lo quit.' },
+    { ...on, number: 261, kind: 'jump', unknown: true, why: '', cause: { kind: 'offline' } },
+    { ...on, number: 258, kind: 'autoMergeOff', unknown: true, why: 'GitHub didn’t respond.' },
+  ];
+  onTestFinished(() => {
+    unheard = [];
+    for (const { title, body } of notices()) withdraw(title, body);
+  });
+  sayUnsaid();
+  await expect
+    .poll(() => notices())
+    .toMatchObject([
+      {
+        title: 'Couldn’t remove #260 from the merge queue',
+        body: 'It wasn’t sent before Lo quit.',
+        tone: 'danger',
+        action: { label: 'Open #260' },
+      },
+      { title: 'Move not confirmed', tone: 'warning', action: { label: 'Open #261' } },
+      { title: 'Auto-merge not confirmed', tone: 'warning', action: { label: 'Open #258' } },
+    ]);
+  notices()[0]?.action?.onClick();
+  expect(notices()).toHaveLength(2);
+  expect(bridge.calls).toContainEqual(['tab.open', { ...on, kind: 'pull', number: 260 }]);
+});

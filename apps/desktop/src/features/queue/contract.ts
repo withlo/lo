@@ -7,7 +7,8 @@
 // plan from what it read, which main keeps under a key for the reader to confirm; the window
 // confirms the key and never sends the change itself. Main checks the plan again as it's confirmed,
 // sends it once, and answers how it went. `a` on a pull request waiting to join turns its auto-merge
-// off at once (`autoMergeOff`), asking nothing, since that merges nothing.
+// off at once (`autoMergeOff`), asking nothing, since that merges nothing. What was pressed right
+// before Lo last quit and didn't go, or isn't known to have, the window asks for as it loads (`unsaid`).
 
 import { z } from 'zod';
 
@@ -293,6 +294,23 @@ export type Acted =
   | ({ readonly kind: 'unknown' } & ActWhy);
 
 /**
+ * A change to the queue pressed that no window heard the end of, as when Lo quit first: `kind`, on
+ * pull request `number`; `unknown` where it may have gone, else it didn't, or not all of it, both for
+ * what {@link ActWhy} says.
+ */
+export const unsaid = z.strictObject({
+  owner: z.string(),
+  repo: z.string(),
+  number: pullNumber,
+  kind: z.enum([...actKind.options, 'autoMergeOff']),
+  unknown: z.boolean(),
+  why: z.string(),
+  cause: cause.optional(),
+  details: z.string().optional(),
+});
+export type Unsaid = z.output<typeof unsaid>;
+
+/**
  * What a look found, once the queue and those waiting to join it were read again: what the merge
  * queue's tab has read then (`read`), and why a read failed, if one did (`failed`).
  */
@@ -349,6 +367,11 @@ export const contract = defineContract('queue', {
       input: z.strictObject({ id: tabId, as: account, number: pullNumber }),
       reply: reply<Acted>(),
     },
+    /**
+     * The changes pressed that didn't go, or aren't known to have, which no window heard: each is
+     * said once, by the window that asks.
+     */
+    unsaid: { input: z.strictObject({}), reply: reply<Unsaid[]>() },
   },
   topics: {
     /** A merge queue's tab, each time what it shows changes. */
