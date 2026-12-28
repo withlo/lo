@@ -3,8 +3,6 @@
 // once.
 
 import { readFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
 
 import { RepoRef } from '@lo/github';
 import { expect, it } from 'vitest';
@@ -15,13 +13,13 @@ import { workflowIn, workflowOf } from './workflow.ts';
 const REPO = new RepoRef('rozed-dev', 'e2e');
 const PATH = 'rozed-dev/e2e/contents/.github/workflows/lo-overview.yml';
 
-const installer = createRequire(import.meta.url).resolve('@withlo/overview/install');
+/** The installer's file, in the package of the module that writes it. */
+const file = new URL(
+  '../workflow/lo-overview.yml',
+  import.meta.resolve('@withlo/overview/install'),
+);
 /** The installer's file as it's written, which runs the checker's `version`. */
-const written = (version: string) =>
-  readFileSync(join(dirname(installer), '../workflow/lo-overview.yml'), 'utf8').replaceAll(
-    '{version}',
-    version,
-  );
+const written = (version: string) => readFileSync(file, 'utf8').replaceAll('{version}', version);
 
 /** What GitHub answers for a file of `text`. */
 function fileOf(text: string): Response {
