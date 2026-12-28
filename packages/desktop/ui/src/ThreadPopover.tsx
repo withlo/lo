@@ -55,35 +55,40 @@ export function ThreadPopover({ label, threads, notes = [], box = false }: Threa
       tabIndex={-1}
       className="thread-pop rounded-md border border-border bg-bg-overlay text-fg shadow-pop outline-none text-ui"
     >
-      {threads.map(({ id, card }, index) => (
-        <div
-          key={id}
-          data-thread-id={id}
-          className={index === 0 ? undefined : 'mt-12 border-t border-border-subtle'}
-        >
-          {card}
-        </div>
-      ))}
-      {notes.map(({ key, card }, index) => (
-        <div
-          key={key}
-          data-note-key={key}
-          className={
-            index === 0 && threads.length === 0 ? undefined : 'mt-12 border-t border-border-subtle'
-          }
-        >
-          {card}
-        </div>
-      ))}
-      {box && (
-        <div
-          ref={announceSlot}
-          {...{ [NEW_SLOT]: '' }}
-          className={
-            threads.length === 0 ? 'p-8' : 'mt-12 border-t border-border-subtle px-12 py-8'
-          }
-        />
-      )}
+      {/* As tall as all it holds, however little of it shows, for the comment box to follow. */}
+      <div>
+        {threads.map(({ id, card }, index) => (
+          <div
+            key={id}
+            data-thread-id={id}
+            className={index === 0 ? undefined : 'mt-12 border-t border-border-subtle'}
+          >
+            {card}
+          </div>
+        ))}
+        {notes.map(({ key, card }, index) => (
+          <div
+            key={key}
+            data-note-key={key}
+            className={
+              index === 0 && threads.length === 0
+                ? undefined
+                : 'mt-12 border-t border-border-subtle'
+            }
+          >
+            {card}
+          </div>
+        ))}
+        {box && (
+          <div
+            ref={announceSlot}
+            {...{ [NEW_SLOT]: '' }}
+            className={
+              threads.length === 0 ? 'p-8' : 'mt-12 border-t border-border-subtle px-12 py-8'
+            }
+          />
+        )}
+      </div>
     </div>
   );
 }

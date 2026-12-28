@@ -445,12 +445,18 @@ export type Fold = 'open' | 'close' | 'file' | 'toggle';
 /** How a comment box's text is sent: added to the pending review, or posted now. */
 export type Send = 'review' | 'now';
 
+/** Which of a comment box's two sends: the filled button's, `⌘⏎`, or the other's, `⌥⏎`. */
+export type SendKey = 'main' | 'other';
+
 /** What a comment box tells its caller. */
 export interface ComposerEvents {
   /** The text changed. */
   change(text: string): void;
-  /** `⌘⏎` adds the comment to the review; `⌥⏎` posts it now. The box stays until it's closed. */
-  submit(how: Send): void;
+  /**
+   * `⌘⏎` sends it as the frame's filled button does, and `⌥⏎` as its other one. The box stays until
+   * it's closed.
+   */
+  submit(key: SendKey): void;
   /**
    * `Esc` closed the box, or its handle's `leave()` did: `keep` when it held text, which the
    * caller keeps as the draft for the next box there. With Vim keys on, `Esc` closes it from
@@ -519,12 +525,18 @@ export interface Composer {
    */
   preview(on: boolean): void;
   /**
+   * Takes the text as it is, to be sent: no key changes it, and focus in the box goes back to its
+   * line, as `hold` has it, while the box still shows it as it was written. `hold` follows: `true`
+   * as the comment is ready to draw, or `false` to write on.
+   */
+  freeze(): void;
+  /**
    * Holds the text as it is, as while it's being sent, so that nothing typed then is lost as the
    * box closes once it's sent: no key changes it, and insert mode ends. While it's held the box
    * shows only its `sent` part, the comment as its card will draw it, as tall as that card, its
-   * frame stepping aside where a card or a popover holds it. `Esc` in it then leaves it where it
-   * is, and gives focus back to its line. `false` lets it go, and the box is back as it was, with
-   * its text.
+   * frame stepping aside where a card or a popover holds it. In a code view, focus in it goes back
+   * to its line at once, so the next key is the code's; `Esc` in it does the same. `false` lets it
+   * go, and the box is back as it was, with its text.
    *
    * Held with `text`, as a review's summary is while the review is sent, the box stays as it was
    * written, in the room it took, head and foot too: only its text is held, read-only and muted.
@@ -551,6 +563,8 @@ export interface Composer {
    * draft when it holds text.
    */
   leave(): void;
+  /** Whether any of the box is on screen, as far as its pane shows. */
+  readonly onScreen: boolean;
   /**
    * The box as it is, for another to open as it was ({@link ComposeOptions.kept}), as when the view
    * it's in is about to be drawn anew.

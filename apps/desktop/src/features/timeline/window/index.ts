@@ -25,6 +25,7 @@ import {
   onRow,
   onScreen,
   openOnGithub,
+  READING,
   revealHidden,
   showReviewInDiff,
   stillHidden,
@@ -37,10 +38,17 @@ import { claim, shownTimelines, takeRevisions, takeSidebar, takeTimeline } from 
 import { TIMELINE_VIEW, TimelineMiddle } from './TimelineView.tsx';
 import { changeTarget, loginOf } from './yours.ts';
 
-/** Whether there's a timeline on screen for a key to act on, or why not. */
-function timelineNow(): true | string {
+/** Whether there's a timeline on screen, its rows read or not, or why not. */
+function timelineShown(): true | string {
   const timeline = onScreen();
   return typeof timeline === 'string' ? timeline : true;
+}
+
+/** Whether there's a timeline on screen with rows for a key to act on, or why not. */
+function timelineNow(): true | string {
+  const timeline = onScreen();
+  if (typeof timeline === 'string') return timeline;
+  return timeline.rows.length === 0 ? READING : true;
 }
 
 /** `i` or `dd` on `row` of tab `tab`'s timeline: your comment it is, or why it can't be changed. */
@@ -86,7 +94,7 @@ export default {
         const timeline = onScreen();
         if (typeof timeline !== 'string') focusCommentBox(timeline.tab);
       },
-      enabled: timelineNow,
+      enabled: timelineShown,
     },
     editComment: onRow(
       (row, { tab }) => whyNot(tab, row, 'edit'),

@@ -7,6 +7,7 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { buffer } from 'node:stream/consumers';
+import { setTimeout as wait } from 'node:timers/promises';
 
 import { Replay, ReplayError } from './replay.ts';
 
@@ -49,6 +50,11 @@ export const IMAGE_HOSTS: readonly string[] = [
 ];
 
 export interface ReplayServer {
+  /**
+   * How long each answer takes, in milliseconds: none, until a test says otherwise, as once the
+   * app has opened, to see what the reader sees while GitHub is slow.
+   */
+  delay: number;
   /** The server's stand-ins for GitHub's addresses, such as `http://127.0.0.1:53124/api`. */
   readonly urls: GitHubUrls;
   readonly replay: Replay;
@@ -95,6 +101,7 @@ export async function serveReplay(cassette: string | Replay): Promise<ReplayServ
       headers,
       body: new Uint8Array(body),
     });
+    if (served.delay > 0) await wait(served.delay);
     // An image host's redirects stay as they were: Lo reads them against the host's own address.
     const moved = !isImagePath(path);
     const out: Record<string, string> = {};
@@ -118,7 +125,8 @@ export async function serveReplay(cassette: string | Replay): Promise<ReplayServ
     });
   });
 
-  return {
+  const served: ReplayServer = {
+    delay: 0,
     urls,
     replay,
     failures,
@@ -135,6 +143,7 @@ export async function serveReplay(cassette: string | Replay): Promise<ReplayServ
       }
     },
   };
+  return served;
 }
 
 /** Whether a request to the server is for an image, under {@link IMAGES_PREFIX}. */
