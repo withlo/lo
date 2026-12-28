@@ -30,6 +30,7 @@ export type {
   FileProblem,
   FileView,
   FileViewport,
+  FindKey,
   Fold,
   HeaderTarget,
   HeldText,
@@ -90,5 +91,6 @@ export { createComposer } from './composer.ts';
 export { createExcerptView } from './excerpt.ts';
 export { createFileView } from './file.ts';
 export { createDiffView } from './view.ts';
+export { pageFinder, type PageFind, type PageHost } from './page.ts';
 export { focusedMode, onFocusedMode, onVim, setVim, vimOn, type ModeName } from './mode.ts';
 export { codeTypeface } from './typeface.ts';

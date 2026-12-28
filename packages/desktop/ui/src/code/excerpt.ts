@@ -43,6 +43,7 @@ import {
   setScopeSource,
   type Target,
 } from '../commands/index.ts';
+import { UNSEARCHED_ATTRIBUTE } from '../find.ts';
 import { handOffFocus } from '../focus.ts';
 import { reveal, ROWS_ATTRIBUTE } from '../reveal.ts';
 import { inSight } from '../sight.ts';
@@ -79,6 +80,7 @@ import { CommentBox, placeKey } from './comments.ts';
 import { boxDraftKey, handleEnd, HandleTips, handleTip, linesWords } from './handles.ts';
 import { fileMarks } from './decorations.ts';
 import { askToShowLine, codeEditor } from './editor.ts';
+import { hearFind } from './find.ts';
 import { type FileTokens, highlighting, lineStarts, tokensChanged } from './highlight.ts';
 import {
   addCodeEditor,
@@ -495,6 +497,7 @@ class Excerpt implements ExcerptView {
       }),
     });
     this.#view = view;
+    hearFind(view, on.find);
     addCodeEditor(view, {
       // Lo's motions stop at changes, files and threads, which an excerpt doesn't go between.
       jump: () => undefined,
@@ -948,6 +951,9 @@ class Excerpt implements ExcerptView {
     if (options.popover) this.#beside.render = options.popover;
     this.#rename(threads);
     const next = this.#placed(threads);
+    // A search of the page looks at its code, and not at what's said on it.
+    if (next.size > 0) this.dom.setAttribute(UNSEARCHED_ATTRIBUTE, 'comments');
+    else this.dom.removeAttribute(UNSEARCHED_ATTRIBUTE);
     if (this.#mode === 'beside') {
       this.#placeBeside(next);
       return;

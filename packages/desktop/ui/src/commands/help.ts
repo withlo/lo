@@ -63,6 +63,7 @@ const areas: readonly (readonly [scope: string, name: string])[] = [
   ['peek', 'Definitions'],
   ['references', 'References'],
   ['box', 'Comment box'],
+  ['find', 'Find'],
   ['threads', 'Threads panel'],
   ['tree', 'Files'],
   ['stack', 'Stack'],

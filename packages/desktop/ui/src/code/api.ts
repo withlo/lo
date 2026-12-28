@@ -16,6 +16,7 @@ import type {
   Target,
   VimKey,
 } from '../commands/index.ts';
+import type { ViewFinder } from '../find.ts';
 import type { IconName } from '../icons.ts';
 
 export type {
@@ -463,6 +464,9 @@ export type JumpTo = 'change' | 'file' | 'thread' | 'note';
 /** How the reader went from the thread `]t` took them to: see `strayed`. */
 export type Strayed = 'moved' | 'jump';
 
+/** What a code view's own key that searches asks for: the find bar, or a match on or back. */
+export type FindKey = 'open' | 'next' | 'previous';
+
 /**
  * What `fold` does at a place. To the unchanged lines there, or those above and below what's shown
  * around it: `open` 20 more (`zo`), `all` of them (`zO`), or `close` them (`zc`). To the `file`,
@@ -762,6 +766,10 @@ export interface Probe {
 export interface DiffView extends KeySource {
   /** Shows a file's diff. Its lines must be in the view already. */
   setDiff(file: string, diff: FileDiff): void;
+  /**
+   * Whether its files are only some of the diff's, the rest still to come: a search says so.
+   */
+  setPartial(partial: boolean): void;
   /** Shows the code the pull request moves. */
   setMoves(moves: readonly MovedCode[]): void;
   /** Highlights a side of a file from `@lo/syntax`'s `[from, to, token]` triples over its text. */
@@ -1127,11 +1135,8 @@ export interface DiffView extends KeySource {
    */
   seen(): void;
   focus(): void;
-  /**
-   * Focuses the code where `focus` puts it and opens its search there, as `/` does: Vim's prompt
-   * with Vim keys on, the search field at the foot of the code with them off.
-   */
-  find(): void;
+  /** Finds text in it, for its find bar: what it shows, on both sides, and in either layout. */
+  readonly finder: ViewFinder;
   destroy(): void;
   readonly probe: Probe;
 }
@@ -1178,6 +1183,8 @@ export interface DiffEvents {
   load(file: string): void;
   /** A right-click: the registry's menu for what was clicked. */
   menu(target: Target, x: number, y: number): void;
+  /** A key that searches, pressed in the code with Vim keys off. */
+  find?: ((key: FindKey) => void) | undefined;
   /**
    * The reader moved the edge between the sides somewhere new, side by side, and let go, or put it
    * back with a double-click: keep the old side's share for every side-by-side diff, or the
@@ -1452,8 +1459,8 @@ export interface FileView extends KeySource {
   /** Where the word at `at` is drawn, as the diff view finds it (`DiffView.anchor`). */
   anchor(at: Place): Anchor | undefined;
   focus(): void;
-  /** Focuses the code and opens its search, as the diff view does (`DiffView.find`). */
-  find(): void;
+  /** Finds text in it, for its find bar. */
+  readonly finder: ViewFinder;
   destroy(): void;
 }
 
@@ -1470,6 +1477,8 @@ export interface FileEvents {
   jumped(from: Spot, to: Spot): void;
   /** A right-click: the registry's menu for what was clicked. */
   menu(target: Target, x: number, y: number): void;
+  /** A key that searches, pressed in the code with Vim keys off. */
+  find?: ((key: FindKey) => void) | undefined;
   /** The pointer rested on a word, or left it: see {@link Rested}. */
   rested?: Rested;
 }

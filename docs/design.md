@@ -1305,13 +1305,13 @@ trust.
   with your summary, to list that one too. Where GitHub leaves one out of what it gives, so Lo can't
   list it, the dialog says so, with "Submit it on GitHub", and so does the merge panel for an
   approval that goes before a merge. Ones you wrote in Lo since go. A review that hasn't left within
-  30 seconds of the press, sleep included, never goes: one that landed hours later would be a
-  surprise. A pull request's tabs share one summary. If it fails, the header says so and opens the
-  dialog again, your summary in it, with why, until GitHub shows that verdict as yours, as when you
-  give it on github.com. Away from that header, or once its tab closes or its repo's account is
-  switched with GitHub's answer lost, a toast says how it went. If the window closes while a review
-  is on its way, the next one shows it so, and says if it didn't go: in the header, or in a toast
-  where that isn't on screen.
+  30 seconds of the press, sleep included, never goes, and that's said then: one that landed hours
+  later would be a surprise. A pull request's tabs share one summary. If it fails, the header says
+  so and opens the dialog again, your summary in it, with why, until GitHub shows that verdict as
+  yours, as when you give it on github.com. Away from that header, or once its tab closes or its
+  repo's account is switched with GitHub's answer lost, a toast says how it went. If the window
+  closes while a review is on its way, the next one shows it so, and says if it didn't go, or if Lo
+  can't tell: in the header, or in a toast where that isn't on screen.
 - **Quitting.** What you pressed goes: the window closes at once, Lo stops polling, and it waits up
   to 5 seconds for the comments, reviews and merges under way. A review that still didn't go is said
   when Lo next starts, in its pull request's header, "Couldn't approve r5", with your summary in the
@@ -1701,9 +1701,10 @@ the main button says "Checking…". Where it can't tell, the panel says why.
 
 ### The merge queue
 
-- **Opening it.** `gq` opens the merge queue for the base branch of the PR on screen, in a tab of
-  its own, read as the account that PR's tab acts as. There's one per repo and account: `gq` from a
-  PR into another branch moves it there, and it comes back after a restart.
+- **Opening it.** `gq` opens the merge queue of the branch the PR on screen merges into, in a tab of
+  its own, read as the account that PR's tab acts as, or says that the branch has none. There's one
+  per repo and account: `gq` from a PR into another branch moves it there, and it comes back after a
+  restart.
 - **What it shows.** The page's head names the account, the repo and branch, and the queue's
   settings when your account can read them ("Squash · groups of up to 5 · next merge in about 6
   min"). With more than one branch that has a queue, among those the repo's 100 newest open PRs go
@@ -1712,9 +1713,9 @@ the main button says "Checking…". Where it can't tell, the panel says why.
   "Waiting", "Will be removed"), time in the queue and estimated time to merge. The entries GitHub
   is testing together at the front are boxed as one group, "Testing together · 3 PRs", your PRs are
   marked, and a stack's layers are named. Past 100 entries, a note links to the rest on GitHub. A
-  branch with no queue says its PRs merge on their own. What can be done to an entry, as removing
-  it, is in its menu, from a right-click or the `⋯` that shows on the row under the pointer or the
-  keyboard, each with its key; the status bar lists only moving between entries and opening one.
+  branch with no queue says so. What can be done to an entry, as removing it, is in its menu, from a
+  right-click or the `⋯` that shows on the row under the pointer or the keyboard, each with its key;
+  the status bar lists only moving between entries and opening one.
 - **Waiting to join.** The open PRs into the branch with auto-merge on that aren't in the queue yet,
   from the 100 most recently updated, each with what it waits for ("when approved").
 - **Removals.** "Left the queue" lists up to 20 PRs per branch that Lo saw leave while it was
@@ -1772,7 +1773,7 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | References      | In the references panel, which `gr` opens: `j`/`k` move, `⏎` go there, `Esc` back to the threads, or close the panel                                                                                                                                                                                                                                                  |
 | Copy and open   | `yy` the line, `yl` a link to it, `yp` the file's path, `gf` the whole file, `gx` on GitHub: what you're on, or the PR itself where nothing smaller has focus                                                                                                                                                                                                         |
 | Review          | `A` approve, `⌘⏎` submit review, in its dialog `⇥`/`⇧⇥` next and previous verdict, `m` merge panel, `⌘⇧⏎` approve and merge, `gq` the merge queue, `gS` make this a GitHub stack                                                                                                                                                                                      |
-| Find            | `⌘L` open PR (`⌘T` and `⌘O` too on macOS), `⌘P` files, `⌘⇧P` command palette (`⌘K` too), `/` search, `n`/`N` next and previous match                                                                                                                                                                                                                                  |
+| Find            | `⌘L` open PR (`⌘T` and `⌘O` too on macOS), `⌘P` files, `⌘⇧P` command palette (`⌘K` too), `⌘F` text in the view on screen, `⏎`/`⇧⏎` next and previous match in its bar, `/` and `n`/`N` the same from code                                                                                                                                                             |
 | View            | `g1` overview, `g2` diff, `g3` timeline, `` ` `` the next of the three, `~` previous, `o` code beside, `\` the other view, `gv` compare revisions, `>`/`<` widen and narrow what has focus, `=` reset its width                                                                                                                                                       |
 | Files           | `-` go to the file tree at the file on screen, and `-` again up to the stack tree. In the tree: `t` tree or review order, `f` changed files only, `l`/`h` (or `→`/`←`) open and close a folder, `zR`/`zM` open and close all, `⏎` show the file, `e` mark viewed, `Esc` back                                                                                          |
 | Overview        | `]b`/`[b` next and previous block, `⏎` follow a block to its code, `c` comment on a block's lines, `⇥` next part of a figure, `←`/`→` walkthrough step or tab, `ya` copy a prompt for an agent                                                                                                                                                                        |
@@ -1829,6 +1830,38 @@ same as `⌘⏎`, which only sends. `⌃⇥` and `⌃⇧⇥` also switch tabs on
 insert mode, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A and Ctrl+Z keep their usual editing meanings, and Ctrl+W
 deletes the previous word, as in Vim, instead of closing the tab. Every action that has a key is
 also in a right-click menu where one makes sense.
+
+### Finding text
+
+`⌘F` opens a find bar at the top right of the view on screen, whichever it is: the overview, the
+diff, a whole file or the timeline. It searches as you type, whatever the case, marks every match,
+and says which one you're at, "3 of 12". `⏎` and `⇧⏎` go to the next match and the one before, round
+the ends, and each lands as a jump does, clear of the bar. The bar is over the view and moves none
+of it.
+
+- **What it counts** is what the view shows. In a diff that's both sides, a line that didn't change
+  counted once, and the same in either layout. In an overview it's every tab of a block, and going
+  to a match in one that isn't shown shows it.
+- **What's collapsed** is said apart, "5 more collapsed": unchanged code, closed files and closed
+  folds in Markdown. `⌘⏎` opens what has a match in it: of unchanged code, three lines around each,
+  or the whole of a run with matches all over it.
+- **What it can't look in** it says too: "2 files still to come", "1 file too large", "Older events
+  not read", "1 section collapsed". While some of it is on its way it's "No matches so far", not "No
+  matches", and the first match takes you there as its file comes, unless you've done something else
+  since. A diff's bar finds code, and not the comments on it or the files' names, so there it's "No
+  matches in code".
+- **However much there is,** it's searched from where you are on, a few milliseconds at a time, so
+  typing waits for nothing, and every match is counted. `⏎`, `⇧⏎` or `⌘⏎` pressed before it's done
+  goes where it would have, as soon as that's known. Until a view that comes back has been searched,
+  the bar says nothing of it.
+- **Where it starts.** On the text selected in the view, if it's within a line, or on what you
+  searched for last in the tab. The first match is the first from where you are, and where you were
+  goes in the tab's history, so `⌃o` comes back from a search.
+- **Closing it.** `Esc` closes it from the bar or from the view, with the cursor, or the keyboard's
+  row or block, at the match you were at. Closed before it went to one, focus goes back where it
+  was, a comment box or the file tree. Left open, it's there again as its view comes back.
+- **In code,** `/`, `n` and `N` are the bar's too with Vim keys off. With them on they're Vim's own,
+  and `⌘F` opens the bar all the same.
 
 ### Window
 
