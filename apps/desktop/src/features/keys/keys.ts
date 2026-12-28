@@ -52,8 +52,8 @@ export default defineCommands('keys', {
   },
   /**
    * Back to the middle view, from anywhere but the widgets that close on `Esc` themselves (menus,
-   * dialogs, the palette), a comment box, whose `Esc` is Vim's, and Vim's visual mode. In the
-   * middle view, it first closes what that has open, such as a note in the diff.
+   * dialogs, the merge panel, the palette), a comment box, whose `Esc` is Vim's, and Vim's visual
+   * mode. In the middle view, it first closes what that has open, such as a note in the diff.
    */
   escape: {
     label: 'Go to view',
@@ -61,7 +61,7 @@ export default defineCommands('keys', {
     control: 'A click in the middle view',
     group: 'Go',
     keys: ['esc'],
-    when: { except: ['menu', 'dialog', 'palette', 'box'], mode: 'normal' },
+    when: { except: ['menu', 'dialog', 'palette', 'merge', 'box'], mode: 'normal' },
   },
   /** Back through the tab's history. In a comment box, `⌃o` is Vim's, on the box's own list. */
   back: {

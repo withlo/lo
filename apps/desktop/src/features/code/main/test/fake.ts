@@ -4,7 +4,7 @@
 
 import { createHash } from 'node:crypto';
 
-import { GitError, parseOid, type Oid, type TreeEntry } from '@lo/git';
+import { type ChangedEntry, GitError, parseOid, type Oid, type TreeEntry } from '@lo/git';
 
 import { IpcError } from '../../../../ipc/contract.ts';
 import type { FileJob, FileSymbols, Tagged, Uses } from '../../jobs.ts';
@@ -22,6 +22,26 @@ export function blobOf(text: string): Oid {
 /** A commit's ID for a name, so a test names its commits. */
 export function commitOf(name: string): Oid {
   return parseOid(createHash('sha1').update(`commit ${name}`).digest('hex'));
+}
+
+/** Each path that differs from `before` to `after`, files' blobs by path, as git lists them. */
+export function changedBetween(
+  before: ReadonlyMap<string, Oid>,
+  after: ReadonlyMap<string, Oid>,
+): ChangedEntry[] {
+  const none = parseOid('0'.repeat(40));
+  return [...new Set([...before.keys(), ...after.keys()])].flatMap((path) => {
+    const [oldOid, newOid] = [before.get(path), after.get(path)];
+    if (oldOid === newOid) return [];
+    return {
+      path: Buffer.from(path, 'utf8'),
+      status: oldOid === undefined ? 'A' : newOid === undefined ? 'D' : 'M',
+      oldMode: oldOid === undefined ? undefined : ('regular' as const),
+      newMode: newOid === undefined ? undefined : ('regular' as const),
+      oldOid: oldOid ?? none,
+      newOid: newOid ?? none,
+    };
+  });
 }
 
 export interface FakeRepo extends CodeRepo {
@@ -107,8 +127,11 @@ export function fakeRepo(options: {
         path: Buffer.from(path, 'utf8'),
         oid,
         mode: 'regular',
-        size: has(oid) ? blobs.get(oid)?.byteLength : undefined,
       }));
+    },
+    async changedEntries(from, to) {
+      const [before, after] = [treeOf(from), treeOf(to)];
+      return changedBetween(before, after);
     },
     async missingObjects(oids) {
       return oids.filter((oid) => !has(oid));

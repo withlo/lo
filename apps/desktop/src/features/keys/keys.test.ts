@@ -56,7 +56,7 @@ describe("the registry's own keys", () => {
     expect(runs('esc', { scope: 'window', text: false })).toBe('keys.escape');
     expect(runs('esc', { scope: 'tree', text: false })).toBe('keys.escape');
     expect(runs('esc', view('diff'))).toBe('keys.escape');
-    for (const scope of ['menu', 'dialog', 'palette']) {
+    for (const scope of ['menu', 'dialog', 'palette', 'merge']) {
       expect(runs('esc', { scope, text: false })).toBeUndefined();
     }
     expect(runs('esc', view('box'))).toBeUndefined();

@@ -294,7 +294,8 @@ test('a comment sent as its file uploads is its card, which goes only once thatâ
   await expect(box).toHaveCount(0);
   expect(writes(github)).toEqual([]);
   // Taken back, it's written in again, its file still on its way.
-  await page.keyboard.press('i');
+  await card.getByRole('button', { name: /^More actions/ }).click();
+  await page.getByRole('menuitem', { name: /^Edit/ }).click();
   await expect(card).toHaveCount(0);
   await expect(box.locator('.cm-content')).toBeFocused();
   await expect(rows.getByRole('button', { name: 'Cancel' })).toBeVisible();

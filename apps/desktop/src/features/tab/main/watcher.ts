@@ -237,8 +237,9 @@ export class Watcher {
     this.#tabs.get(id)?.ownStart(commit);
   }
 
-  reload(id: string): void {
-    this.#tabs.get(id)?.reload();
+  async reload(id: string, head?: string): Promise<string | undefined> {
+    const tab = this.#tabs.get(id);
+    return tab && (await tab.reload(head));
   }
 
   /** A view's diff starts where GitHub has it start: {@link PullTab.takeStart}. */

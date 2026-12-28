@@ -6,7 +6,7 @@
 // again once the view is back online. A tree with more files than git lists for Lo is left
 // partial, unread. Nothing here calls Electron.
 
-import { GitError, type Oid, type Repo, type TreeEntry } from '@lo/git';
+import { GitError, type Oid, type Repo } from '@lo/git';
 import type { TaggedLanguage } from '@lo/syntax';
 
 import { IpcError } from '../../../ipc/contract.ts';
@@ -19,11 +19,10 @@ import {
   type TreeRepo,
   type TreeStore,
 } from './build.ts';
-import { changedPaths } from './select.ts';
 
 /** What the index and its answers read of a view's local copy. */
 export type CodeRepo = TreeRepo &
-  Pick<Repo, 'fileVersion' | 'fileVersions' | 'readBlob' | 'downloadFiles'>;
+  Pick<Repo, 'changedEntries' | 'fileVersion' | 'fileVersions' | 'readBlob' | 'downloadFiles'>;
 
 /** A view, as the index follows it. */
 export type ViewInput =
@@ -102,10 +101,10 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** The files of `commit`, or `undefined` when it has more than git lists for Lo. */
-async function listed(repo: CodeRepo, commit: Oid): Promise<TreeEntry[] | undefined> {
+/** What `listing` lists, or `undefined` when that's more than git lists for Lo. */
+async function listed<T>(listing: Promise<readonly T[]>): Promise<readonly T[] | undefined> {
   try {
-    return await repo.tree(commit);
+    return await listing;
   } catch (error) {
     if (error instanceof GitError && error.detail.kind === 'tooLarge') return undefined;
     throw error;
@@ -306,16 +305,18 @@ export class CodeIndex {
       if (!repo) throw new Error('The pull request’s local copy isn’t open.');
       const tree = await repo.treeId(build.commit);
       build.tree = tree;
-      const entries = await listed(repo, build.commit);
+      const entries = await listed(repo.tree(build.commit));
       const other = view.new === build.commit ? view.old : view.new;
-      const theirs = entries && other !== undefined ? await listed(repo, other) : undefined;
+      const changed =
+        entries && other !== undefined
+          ? await listed(repo.changedEntries(other, build.commit))
+          : undefined;
       const built: Built = entries
         ? await buildTree({
             repo,
             commit: build.commit,
             entries,
-            // Without the other side's listing, nothing is known to have changed.
-            changed: other === undefined || theirs ? await changedPaths(entries, theirs) : [],
+            changed: (changed ?? []).map((entry) => entry.path.toString('utf8')),
             store: this.#options.store,
             read: this.#options.read,
             version: await this.version(),
