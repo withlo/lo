@@ -115,7 +115,8 @@ export type RevisionsProblem = z.output<typeof revisionsProblem>;
  * - `status`: `signIn` for a tab that acts as nobody, which can't read revisions; `loading` until
  *   GitHub's push history is read; `ready`; `failed` when it couldn't be read, with why in
  *   `problem`.
- * - `revisions`, oldest first, and the base branch with its tip as the local copy last fetched it.
+ * - `revisions`, oldest first, and the base branch with the commit of it the local copy compares the
+ *   head on screen with: the one GitHub has it on.
  * - `markers`: the commit of the account's last review, and the newest revision on screen when the
  *   account last left the pull request here, each when there is one.
  * - `shown`: the head on screen. `comparison`: what's compared, once it's known. `pending`: a
@@ -138,7 +139,7 @@ export const comparisonView = z.strictObject({
   id: tabId,
   status: z.enum(['signIn', 'loading', 'ready', 'failed']),
   revisions: z.array(revision),
-  base: z.strictObject({ branch: z.string(), tip: oid.nullable() }).nullable(),
+  base: z.strictObject({ branch: z.string(), commit: oid.nullable() }).nullable(),
   markers: z.strictObject({ review: oid.nullable(), lastSeen: oid.nullable() }),
   shown: oid.nullable(),
   comparison: comparison.nullable(),

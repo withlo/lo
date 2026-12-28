@@ -31,10 +31,10 @@ import termKeys from '../../terms/keys.ts';
 import { showPlace, type ShowHow } from '../../diff/window/shared.ts';
 import { holdLimit } from '../../revisions/window/shared.ts';
 import { settingNow } from '../../settings/window/shared.ts';
-import { activeTab, showInstead, showMiddle, tabState } from '../../tab/window/shared.ts';
+import { activeTab, showMiddle, tabState } from '../../tab/window/shared.ts';
 import { on } from '../settings.ts';
 import { blockId, blockIn, codeOf, type CodeAt } from './blocks.ts';
-import { OVERVIEW_VIEW } from './labels.ts';
+import { OVERVIEW_VIEW, WITHOUT_VIEW } from './labels.ts';
 import { main } from './main.ts';
 import { openings, overviewPlace } from './opening.ts';
 import { NOTHING_ON_TERM } from './says.ts';
@@ -758,8 +758,8 @@ const registered = new Set<string>();
 /**
  * Lets tab `tab`'s history reveal its places in the overview for as long as the tab is open: a
  * block of the overview it shows, which comes on screen with the block given focus, or the
- * overview itself, left at no block, which goes to the timeline where the tab went there without
- * ever showing its overview. A block a newer overview doesn't have is gone, and every place is
+ * overview itself, left at no block, which goes to the view the tab went to where it never showed
+ * its overview. A block a newer overview doesn't have is gone, and every place is
  * while Settings turns overviews off.
  */
 export function placesFor(tab: string): void {
@@ -775,9 +775,8 @@ export function placesFor(tab: string): void {
       if (stack && !hasStackOverview(tab)) return false;
       if (at.kind === 'none') {
         subjects.set(tab, stack ? 'stack' : 'pull');
-        return !stack && overviewPlace(openings.get(tab)) === 'timeline'
-          ? showInstead(tab)
-          : showMiddle(tab, OVERVIEW_VIEW);
+        const place = stack ? 'overview' : overviewPlace(openings.get(tab));
+        return showMiddle(tab, place === 'overview' ? OVERVIEW_VIEW : WITHOUT_VIEW[place]);
       }
       const tree = (stack ? stackTrees : trees).get(tab);
       const index = at.kind === 'block' && tree !== undefined ? blockIn(at.block, tree) : undefined;

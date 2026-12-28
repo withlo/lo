@@ -554,7 +554,8 @@ in the overview.
 ### Revisions
 
 Each push to a PR's branch is a revision, numbered r1, r2 and so on, taken from the PR's timeline of
-pushed commits and force-pushes. A revision's base is where its head branched off the base branch.
+pushed commits and force-pushes. A revision's base is where its head branched off the base branch:
+for the latest, where GitHub's own diff starts, so both number the old side's lines alike.
 
 - **Picker.** Compare any two revisions. Two markers show where you left off: "your last review"
   (the commit your latest review was made on) and "last seen here" (the newest revision on screen
@@ -754,13 +755,21 @@ A repo's or a user's instructions can drop, add or reorder everything except the
 ### In the PR tab
 
 The overview is a third view in the middle of the tab, beside the diff and the timeline. When a PR
-has one, it opens first. Without one, the PR opens on its timeline, where its description is first.
-Until Lo knows which, for a second at most, the tab waits as any tab does while it opens: it shows
-nothing of an overview, and no view is chosen in the header unless you choose one. Choose Overview,
-and the wait says it's fetching one. With the code beside, the diff is chosen once it's there, and
-what's waiting beside it isn't. A setting makes the timeline or the diff open first instead, and
-another turns overviews off: then there's no Overview view, no overview anywhere else in Lo, and Lo
-reads none.
+has one, it opens first. Without one, the PR opens on its timeline, where its description is first,
+or signed out, where the timeline only asks you to sign in, on its diff.
+
+- **Lo remembers which,** so a PR you've read opens on the right view in its first frame.
+- **For any other, it asks GitHub first.** The tab waits as any tab does while it opens: it shows
+  nothing of an overview, and no view is chosen in the header unless you choose one. Choose
+  Overview, and the wait says it's fetching one. With the code beside, the diff is chosen once it's
+  there, and what's waiting beside it isn't. Once GitHub says there's an overview, the tab waits for
+  it as its skeleton, however long it takes to come. If GitHub has given the PR but says nothing of
+  an overview for a second, the tab opens without one.
+- **One that comes later is never switched to,** since you're reading by then: its segment in the
+  view switch lights up until you've seen it.
+
+A setting makes the timeline or the diff open first instead, and another turns overviews off: then
+there's no Overview view, no overview anywhere else in Lo, and Lo reads none.
 
 It appears as soon as its text arrives, and its code blocks fill in as the code loads. A block on
 screen, with more under it, whose code comes taller than the room it kept, keeps that room, so
@@ -1070,8 +1079,14 @@ trust.
   it posted, after a restart too, and until it knows, the comment can't be sent again. Lo never
   sends it again by itself. The same goes for a lost answer to an edit, a resolve or a delete: Lo
   reads the comment or the thread again after a while to see whether it went, says it's checking
-  meanwhile, and if it can't tell, says so and offers to try again. A comment that GitHub puts on a
-  later revision than the one it was written on is labeled with that revision: "On r5".
+  meanwhile, and if it can't tell, says so and offers to try again. A comment on lines is sent only
+  where they're the lines it was written on. When you load a newer push, or the base branch changes
+  under the same commits, Lo looks at the file on each side the comment is on, and where that
+  differs or Lo can't tell, it sends nothing, keeps the text and says why. Once the diff starts from
+  the new base, a draft on the old side is on its lines there, and one whose lines are gone says so
+  and offers the file. A comment that GitHub puts on a later revision than the one it was written
+  on, as it does with one on a whole file that joins your pending review, is labeled with that
+  revision: "On r5".
 - **Suggestions.** `s` opens the comment box with the selected lines in a `suggestion` block, ready
   to edit. It works on the new side only, because GitHub can only apply suggestions there. Applying
   them happens on GitHub. A thread shows a suggested change as the diff shows a change: the lines it

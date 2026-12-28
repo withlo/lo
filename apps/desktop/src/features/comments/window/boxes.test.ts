@@ -1239,6 +1239,81 @@ describe('drafts', () => {
     }
   });
 
+  describe('whose lines main found elsewhere in the diff', () => {
+    const moved = [{ from: onOldLine(5), to: onOldLine(7) }];
+    const says = (text: string) =>
+      takeDrafts({
+        id: VIEW,
+        login: 'rozed-bot',
+        drafts: [row(onOldLine(7), text)],
+        moved,
+      });
+
+    test('an open box goes with it, what’s typed since saved there and nowhere else', async () => {
+      const { drawn, first, box } = await onOldFive('Why?');
+      box.saveNow();
+      const to: unknown[] = [];
+      first.composer.move = (at) => {
+        to.push(at);
+        return true;
+      };
+      // Typed as main moved it: main has yet to say it saved it, at the line it was on.
+      first.composer.replace(0, 4, 'Why was it?');
+      box.saveNow();
+      says('Why?');
+      expect(to).toEqual([{ file: 'f0', side: 'old', line: 7 }]);
+      expect(drawn).toHaveLength(1);
+      expect(box.state).toMatchObject({ place: onOldLine(7), text: 'Why was it?' });
+      expect(asked('comments.draft').slice(-2)).toMatchObject([
+        { place: onOldLine(5), text: '' },
+        { place: onOldLine(7), text: 'Why was it?' },
+      ]);
+      // What main made of the save before it heard brings no second box.
+      takeDrafts({
+        id: VIEW,
+        login: 'rozed-bot',
+        drafts: [row(onOldLine(5), 'Why was it?'), row(onOldLine(7), 'Why?')],
+      });
+      expect(draftsIn(VIEW)).toBe(1);
+    });
+
+    test('one the diff can’t move there is drawn there anew, and one shut stays shut', async () => {
+      const { drawn, first, box } = await onOldFive('Why?');
+      says('Why?');
+      expect(first.composer.closed).toBe('dismiss');
+      expect(drawn[1]).toMatchObject({
+        at: { file: 'f0', side: 'old', line: 7 },
+        composer: { text: 'Why?' },
+      });
+      expect(boxIn(drawn[1]!)).toBe(box);
+      shut(drawn[1]!, true);
+      const back = [{ from: onOldLine(7), to: onOldLine(5) }];
+      takeDrafts({
+        id: VIEW,
+        login: 'rozed-bot',
+        drafts: [row(onOldLine(5), 'Why?')],
+        moved: back,
+      });
+      expect(drawn).toHaveLength(2);
+      expect(box).toMatchObject({ open: false, state: { place: onOldLine(5) } });
+    });
+
+    test('where the reader has begun another there, that’s a comment of its own', async () => {
+      const { drawn, writing, first } = await onOldFive('Why?');
+      openAt(VIEW, writing, { kind: 'diff' }, onOldLine(7), 'review');
+      drawn[1]!.composer.replace(0, 0, 'And here?');
+      first.composer.move = () => true;
+      says('Why?');
+      const second = { ...onOldLine(7), nth: 1 };
+      expect(boxIn(first).state).toMatchObject({ place: onOldLine(7), text: 'Why?' });
+      expect(boxIn(drawn[1]!).state).toMatchObject({ place: second, text: 'And here?' });
+      expect(asked('comments.draft').slice(-2)).toMatchObject([
+        { place: onOldLine(7), text: 'Why?' },
+        { place: second, text: 'And here?' },
+      ]);
+    });
+  });
+
   test('a box with no text has nothing to discard, and one being sent is held', async () => {
     const { drawn, box } = await opened();
     const target = { kind: 'box', box: box.id } as const;
@@ -1336,6 +1411,15 @@ async function opened() {
   await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'new', line: 5 } }, 'review');
   fake.drawn[0]!.on.change('Ship it?');
   return { ...fake, box: boxIn(fake.drawn[0]!) };
+}
+
+/** `c` on old line 5, which the diff has on line 7 once it starts elsewhere, `text` typed. */
+async function onOldFive(text: string) {
+  const fake = fakeDiff();
+  await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'old', line: 5 } }, 'review');
+  const [box] = fake.drawn;
+  box!.composer.replace(0, 0, text);
+  return { ...fake, first: box!, box: boxIn(box!) };
 }
 
 /** Every tab closes, as main says it. */
