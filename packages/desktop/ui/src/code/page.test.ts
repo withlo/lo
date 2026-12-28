@@ -147,6 +147,42 @@ test('a tab that isn’t shown is searched as the rest is, and going to a match 
   expect([find.finder.found?.at, panel.hidden]).toEqual([2, false]);
 });
 
+test('typing on past a match at the end of a block finds nothing, and what’s typed next is found', () => {
+  page.innerHTML = '<p>again</p><p>retry</p>';
+  expect(count('retry')).toEqual([1, 0]);
+  expect(count('retrying')).toEqual([0, 0]);
+  expect(count('again')).toEqual([1, 0]);
+});
+
+test('with no match, the scroll, a tab and a box a match moved are back as they were', () => {
+  page.innerHTML =
+    '<p>Before</p><div><div role="tabpanel"><p>One</p></div>' +
+    '<div role="tabpanel" hidden><div style="overflow-y: auto"><p>retry</p></div></div></div>';
+  const panels = [...page.querySelectorAll<HTMLElement>('[role="tabpanel"]')];
+  for (const panel of panels) {
+    panel.addEventListener(OPEN_EVENT, () => {
+      for (const each of panels) each.hidden = each !== panel;
+    });
+  }
+  const box = page.querySelector<HTMLElement>('[style]')!;
+  Object.defineProperty(box, 'scrollHeight', { value: 2_000 });
+  // Each is as far up as the page is scrolled, and the match a long way down its box, under the
+  // foot of the screen.
+  const down = (top: number) => top - page.scrollTop;
+  page.querySelector('p')!.getBoundingClientRect = () => new DOMRect(0, down(50), 400, 20);
+  box.getBoundingClientRect = () => new DOMRect(0, down(2_000), 400, 280);
+  texts.set(
+    box.querySelector('p')!,
+    () => new DOMRect(0, down(2_000) + 1_400 - box.scrollTop, 40, 20),
+  );
+  page.scrollTop = 40;
+  expect(count('retry')).toEqual([1, 0]);
+  expect([panels[1]!.hidden, box.scrollTop > 0, page.scrollTop > 40]).toEqual([false, true, true]);
+  expect(count('retrying')).toEqual([0, 0]);
+  expect([panels[0]!.hidden, box.scrollTop, page.scrollTop]).toEqual([false, 0, 40]);
+  expect(find.on()).toBeUndefined();
+});
+
 test('it says what the page has that isn’t searched, by what says so itself', () => {
   page.innerHTML =
     '<section data-lo-unsearched="section">Retries</section><p data-lo-unsearched="older">312 more</p>' +

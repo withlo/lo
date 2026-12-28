@@ -587,6 +587,17 @@ class View implements DiffView {
     file: (file) => this.#searchedAt(file),
     missed: () => this.#unsearched(),
     reader: () => this.#readerAt(),
+    keep: () => {
+      const { column, ...place } = this.#cursorPlace();
+      const cursor = this.#spot(place, column);
+      const top = this.viewport();
+      return () => {
+        // Its file can be gone since, or in another place.
+        const found = this.#atOf(cursor);
+        if (found) this.#moveCursor(found, 'still');
+        if (this.scrollTo(top)) this.#putBack(top);
+      };
+    },
     go: ({ file, side, line, column }) => {
       this.#stray('jump');
       this.#moveCursor({ place: { file, side, line }, column });
@@ -3634,8 +3645,11 @@ class View implements DiffView {
     sought?.waiting.drop();
   }
 
-  /** Moves the cursor to `found`, and brings its line on screen, as `how` says (`#bring`). */
-  #moveCursor({ place, column }: { place: At; column: number }, how: Landing = {}): void {
+  /**
+   * Moves the cursor to `found`, and brings its line on screen, as `how` says (`#bring`), or with
+   * `still`, leaves the scroll to what comes right after.
+   */
+  #moveCursor({ place, column }: { place: At; column: number }, how: Landing | 'still' = {}): void {
     // The move starts from what the reader sees: what the text changing width moved goes back.
     this.#unwrap();
     // What's at the top is wherever this puts it now.
@@ -3653,7 +3667,7 @@ class View implements DiffView {
     this.#lastSide = place.side;
     this.#aligner.follow(pane === 'inline' ? undefined : pane);
     view.dispatch({ selection: { anchor: line.from + Math.min(column, line.length) } });
-    this.#bring(pane, line.number, how);
+    if (how !== 'still') this.#bring(pane, line.number, how);
     // The ring goes onto a header the cursor moves to, or off one, with focus here or elsewhere.
     this.#markKeyed(place);
     this.#watchFile();
@@ -4185,6 +4199,11 @@ class View implements DiffView {
         return { file: this.#fileOf(file), side, line, column: -1 };
       }
     }
+    return this.#cursorPlace();
+  }
+
+  /** The cursor, or the start of what's selected, in the pane the keys go to. */
+  #cursorPlace(): DiffPlace {
     const pane = this.#activePane();
     const { doc, selection } = this.#viewOf(pane).state;
     const { from } = selection.main;
@@ -6370,8 +6389,8 @@ class View implements DiffView {
   }
 
   /**
-   * Puts the line `#hold` holds, `top`, where it goes before the frame is drawn, the layout having
-   * just changed: the editors measure what they now draw, the sides line up, and the scroll takes
+   * Puts the line `#hold` holds, `top`, where it goes before the frame is drawn, as after a change
+   * of layout, or from far away: the editors measure what they now draw, the sides line up, and the scroll takes
    * what the line moved, again as what comes on screen is measured. The hold keeps it there after.
    */
   #putBack(top: Viewport): void {

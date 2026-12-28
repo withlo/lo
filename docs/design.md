@@ -1911,9 +1911,12 @@ of it.
 - **Where it starts.** On the text selected in the view, if it's within a line, or on what you
   searched for last in the tab. The first match is the first from where you are, and where you were
   goes in the tab's history, so `⌃o` comes back from a search.
+- **With no match** for what you've typed, or nothing typed, the view goes back to where the search
+  began: the cursor, the scroll, and a tab a match had shown. Take back the wrong letter, and you're
+  at the match again.
 - **Closing it.** `Esc` closes it from the bar or from the view, with the cursor, or the keyboard's
-  row or block, at the match you were at. Closed before it went to one, focus goes back where it
-  was, a comment box or the file tree. Left open, it's there again as its view comes back.
+  row or block, at the match you were at. Closed with none, focus goes back where it was, a comment
+  box or the file tree. Left open, it's there again as its view comes back.
 - **In code,** `/`, `n` and `N` are the bar's too with Vim keys off. With them on they're Vim's own,
   and `⌘F` opens the bar all the same.
 

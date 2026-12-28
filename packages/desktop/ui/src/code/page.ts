@@ -53,6 +53,11 @@ interface PagePlace {
   readonly at: number;
 }
 
+/** A match in a part of the page, up to `to`. */
+interface PageMatch extends PagePlace {
+  readonly to: number;
+}
+
 /** The names the page's stylesheet highlights matches by. */
 const MATCHES = 'lo-match';
 const CURRENT = 'lo-match-current';
@@ -268,7 +273,9 @@ export function pageFinder(host: PageHost): PageFind {
   /** What's searched for. */
   let sought: Sought | undefined;
   /** The match the reader was last taken to. */
-  let on: PagePlace | undefined;
+  let on: PageMatch | undefined;
+  /** What puts back each tab and box a match moved since the search began, first to last. */
+  let moved: (() => void)[] = [];
   /** The code blocks highlighted, to clear those with no match since. */
   let lit: ReadonlySet<EditorView> = new Set();
   /** Whether it has any of the page's text highlighted, which is one view's at a time. */
@@ -311,9 +318,13 @@ export function pageFinder(host: PageHost): PageFind {
     follow = undefined;
   };
 
-  /** Where the match at `place` is on screen: its text, or its line in a code block. */
-  const rectAt = ({ part, at }: PagePlace) => {
-    if ('nodes' in part) return rectOf(part.nodes, at, sought?.end(part.text(0), at) ?? at + 1);
+  /** The match of what's searched for at `at` in `part`. */
+  const matchAt = (part: PagePart, at: number): PageMatch => {
+    return { part, at, to: sought?.end(part.text(0), at) ?? at + 1 };
+  };
+  /** Where `match` is on screen: its text, or its line in a code block. */
+  const rectAt = ({ part, at, to }: PageMatch) => {
+    if ('nodes' in part) return rectOf(part.nodes, at, to);
     const line = part.code.coordsAtPos(at);
     if (line) return line;
     const { top, height } = part.code.lineBlockAt(at);
@@ -321,8 +332,8 @@ export function pageFinder(host: PageHost): PageFind {
     const from = part.code.documentTop + top;
     return { top: from, bottom: from + height, left, right };
   };
-  /** Whether the match at `place` can be read where it is on screen, clear of the find bar. */
-  const readable = (place: PagePlace): boolean => {
+  /** Whether the match `place` can be read where it is on screen, clear of the find bar. */
+  const readable = (place: PageMatch): boolean => {
     const screen = host.scroller();
     if (!screen) return true;
     const { top, bottom } = rectAt(place);
@@ -378,8 +389,39 @@ export function pageFinder(host: PageHost): PageFind {
     here() {
       const all = read();
       const place = on && placeOf(on, all);
+      if (place) {
+        const part = all[place.part]!;
+        // As long as it was found, whatever is typed since.
+        const to = place.at + on!.to - on!.at;
+        const whole = 'code' in part || to <= part.text(0).length;
+        if (whole && readable({ part, at: place.at, to })) return place;
+      }
       // Scrolled away from it, or it's gone: the top of the screen.
-      return place && readable({ part: all[place.part]!, at: place.at }) ? place : topPlace(all);
+      return topPlace(all);
+    },
+    keep() {
+      const was = on;
+      const screen = host.scroller();
+      const all = read();
+      const first = all[topPlace(all).part];
+      const under = () => {
+        const box = first && boxOf(first);
+        return screen && box && box.height > 0
+          ? box.top - screen.getBoundingClientRect().top
+          : undefined;
+      };
+      const kept = { under: under(), scrolled: screen?.scrollTop ?? 0 };
+      moved = [];
+      return () => {
+        on = was;
+        for (const back of moved.toReversed()) back();
+        moved = [];
+        if (!screen) return;
+        // What was at the top is there again, though what's above it changed height meanwhile.
+        const now = under();
+        if (now === undefined || kept.under === undefined) screen.scrollTop = kept.scrolled;
+        else screen.scrollTop += now - kept.under;
+      };
     },
     draw(marks) {
       sought = marks?.sought;
@@ -394,7 +436,7 @@ export function pageFinder(host: PageHost): PageFind {
       for (const code of lit) if (!codes.has(code)) highlightMatches(code, undefined);
       lit = codes;
       if (marks) {
-        if (current) on = { part: all[current.part]!, at: current.at };
+        if (current) on = matchAt(all[current.part]!, current.at);
         mark(marks, current);
         return;
       }
@@ -407,8 +449,14 @@ export function pageFinder(host: PageHost): PageFind {
     },
     go({ part: index, at }) {
       const part = read()[index]!;
-      const place = { part, at };
-      for (const panel of part.panels) askToOpen(panel);
+      const place = matchAt(part, at);
+      for (const panel of part.panels) {
+        const shown = panel.parentElement?.querySelector(
+          ':scope > [role="tabpanel"]:not([hidden])',
+        );
+        if (shown) moved.push(() => askToOpen(shown));
+        askToOpen(panel);
+      }
       // A block that cuts off what's too tall for it shows the match whole first.
       if ('code' in part) askToShowLine(part.code, part.code.state.doc.lineAt(at).number);
       else askToShow(elementOf(place)!, () => rectAt(place));
@@ -418,6 +466,11 @@ export function pageFinder(host: PageHost): PageFind {
       for (const box of boxesAround(elementOf(place), screen)) {
         const frame = box.getBoundingClientRect();
         const { top, bottom, left, right } = rectAt(place);
+        const { scrollTop, scrollLeft } = box;
+        moved.push(() => {
+          box.scrollTop = scrollTop;
+          box.scrollLeft = scrollLeft;
+        });
         if (top < frame.top || bottom > frame.bottom) {
           box.scrollTop += (top + bottom - frame.top - frame.bottom) / 2;
         }
