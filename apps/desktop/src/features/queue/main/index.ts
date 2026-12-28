@@ -4,10 +4,10 @@
 // read. And it changes the queue as the reader confirms (`./acts.ts`), each change in its pull
 // requests' turns among merge writes, which the merge feature hands out; a queued pull request's
 // own tab can take it out too (`./pulls.ts`). One pressed right before Lo quits is waited for, and
-// one that no window heard the end of is kept for the next that loads.
+// one that no page heard the end of is kept for the next that loads.
 
 import { queueView, queueWaiting, RepoRef } from '@lo/github';
-import { app, BrowserWindow } from 'electron';
+import { app } from 'electron';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { pollEvery } from '../../../main/environment.ts';
@@ -51,11 +51,12 @@ export default defineFeature(contract, {
       if (branch !== undefined) pulls?.ask(id, branch);
       return acting().plan(id, as, number, kind);
     },
-    confirm: ({ key }) => acting().confirm(key),
+    confirm: ({ key }, _context, { page }) => acting().confirm(key, page),
     cancel({ key }) {
       acts?.cancel(key);
     },
-    autoMergeOff: ({ id, as, number }) => acting().autoMergeOff(id, as, number),
+    autoMergeOff: ({ id, as, number }, _context, { page }) =>
+      acting().autoMergeOff(id, as, number, page),
     look: ({ id }) => (pulls?.found(id) ? pulls.look(id) : started().look(id)),
     unsaid: () => acts?.unsaid() ?? [],
   },
@@ -110,7 +111,6 @@ export default defineFeature(contract, {
         );
       },
       pressed,
-      listening: () => BrowserWindow.getAllWindows().length > 0,
       log: (line) => console.error(`queue: ${line}`),
       sent: (key) => context.publish('sent', { key }),
     });

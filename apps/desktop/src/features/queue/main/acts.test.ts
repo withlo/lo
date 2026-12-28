@@ -23,6 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { openDatabase } from '../../../main/database.ts';
 import { migrate } from '../../../main/migrations.ts';
+import { TestWindow } from '../../../main/test/window.ts';
 import { ACCOUNT_CHANGED } from '../../accounts/service.ts';
 import type { MergeTurn, MergeWrites } from '../../merge/service.ts';
 import type { Converting } from '../../stacks/service.ts';
@@ -338,8 +339,6 @@ function setup(pressed = pressedStore()) {
     readBranch: undefined as Error | undefined,
     /** The reads apart from the tab, in order. */
     reads: [] as { branch: string; kind: string }[],
-    /** Whether a window is open. */
-    listening: true,
   };
   let keys = 0;
   const acts = new QueueActs({
@@ -362,7 +361,6 @@ function setup(pressed = pressedStore()) {
       return state.readBranch ? Promise.reject(state.readBranch) : Promise.resolve();
     },
     pressed,
-    listening: () => state.listening,
     log: () => undefined,
     newKey: () => `00000000-0000-0000-0000-${String(++keys).padStart(12, '0')}`,
   });
@@ -1166,12 +1164,11 @@ describe('a change pressed right before Lo quits', () => {
   const REMOVAL = { owner: 'rozed-dev', repo: 'e2e', number: 260, kind: 'remove' } as const;
 
   it('is waited for, and one that went is no news', async () => {
-    const { acts, poller, state, pressed } = setup();
+    const { acts, poller, pressed } = setup();
     const { answer, give } = held<Dequeued | MergeRefusal>();
     poller.dequeued = answer;
     const { key } = await planned(acts, 260);
     const confirmed = acts.confirm(key);
-    state.listening = false;
     let over = false;
     void acts.finish(4_500).then(() => (over = true));
     await vi.advanceTimersByTimeAsync(1_000);
@@ -1187,11 +1184,10 @@ describe('a change pressed right before Lo quits', () => {
   });
 
   it('isn’t waited for past the wait, and the next Lo says once that it can’t tell', async () => {
-    const { acts, poller, state, pressed } = setup();
+    const { acts, poller, pressed } = setup();
     poller.dequeued = held<Dequeued | MergeRefusal>().answer;
     const { key } = await planned(acts, 260);
     void acts.confirm(key);
-    state.listening = false;
     let over = false;
     void acts.finish(4_500).then(() => (over = true));
     await vi.advanceTimersByTimeAsync(4_500);
@@ -1207,12 +1203,9 @@ describe('a change pressed right before Lo quits', () => {
   });
 
   it('never goes once Lo stopped checking it, and the next Lo says so', async () => {
-    const { acts, watch, poller, state, pressed } = setup();
+    const { acts, watch, poller, pressed } = setup();
     const { key } = await planned(acts, 260);
-    watch.onFresh = () => {
-      state.listening = false;
-      acts.stop();
-    };
+    watch.onFresh = () => acts.stop();
     await acts.confirm(key);
     expect(poller.sent).toEqual([]);
     expect(setup(pressed).acts.unsaid()).toEqual([
@@ -1220,22 +1213,25 @@ describe('a change pressed right before Lo quits', () => {
     ]);
   });
 
-  it('refused with no window open is said by the next that opens; with one, by its answer', async () => {
-    const { acts, poller, state } = setup();
+  it('refused is said by its answer, or, once its page has gone, by the next that loads', async () => {
+    const { acts, poller } = setup();
+    const window = new TestWindow();
+    const page = window.page();
     poller.dequeued = { refusal: 'stackBusy' };
-    await acts.confirm((await planned(acts, 260)).key);
+    await acts.confirm((await planned(acts, 260)).key, page);
     expect(acts.unsaid()).toEqual([]);
-    state.listening = false;
-    await acts.confirm((await planned(acts, 260)).key);
+    // Its page crashes, and loads again in the same window.
+    window.crash();
+    window.load();
+    await acts.confirm((await planned(acts, 260)).key, page);
     expect(acts.unsaid()).toMatchObject([
       { ...REMOVAL, unknown: false, why: 'GitHub is still changing this stack.' },
     ]);
   });
 
   it('is kept for auto-merge turned off too, until its account is removed', async () => {
-    const { acts, poller, state, pressed } = setup();
+    const { acts, poller, pressed } = setup();
     poller.turnedOff = LOST;
-    state.listening = false;
     await acts.autoMergeOff(TAB.id, TAB.login, 258);
     expect(pressed.list()).toMatchObject([
       {

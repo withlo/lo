@@ -158,7 +158,6 @@ async function pushed() {
     jobs,
     pressed: new PressedStore(database()),
     publish: () => undefined,
-    listening: () => true,
     log: () => undefined,
   });
   onTestFinished(() => {
