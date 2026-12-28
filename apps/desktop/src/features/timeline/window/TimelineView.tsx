@@ -67,6 +67,7 @@ import {
   useEditsOnPull,
   useSentOnPull,
 } from '../../comments/window/shared.ts';
+import { FindInPage } from '../../find/window/shared.ts';
 import {
   besideNow,
   focusNowhereFor,
@@ -688,52 +689,68 @@ function Rows({
     return { kind: 'row', row: key };
   });
   return (
-    <div
-      ref={root}
-      // A skeleton is cut off at the pane's foot: a wait never scrolls.
-      className={`relative h-full gutter-stable ${waiting && !ahead ? 'overflow-y-hidden' : 'overflow-y-auto'}`}
-      data-lo-scope="timeline"
-      {...menu}
-    >
-      <Timeline
-        listRef={list}
-        tabIndex={0}
-        focused={focused}
-        aria-label="Timeline"
-        aria-busy={waiting || undefined}
-        lead={lead}
-        news={!waiting && <NewsButton tab={tab.id} shown={shown} find={findSpot} />}
-        end={
-          login !== undefined &&
-          ends && (
-            <div ref={end}>
-              <BoxAtEnd tab={tab} shown={shown} marker={{ login, image: marker }} leave={leave} />
-            </div>
-          )
-        }
+    <>
+      <div
+        ref={root}
+        // A skeleton is cut off at the pane's foot: a wait never scrolls.
+        className={`relative h-full gutter-stable ${waiting && !ahead ? 'overflow-y-hidden' : 'overflow-y-auto'}`}
+        data-lo-scope="timeline"
+        {...menu}
       >
-        {rows.map((row) => (
-          <RowOf
-            key={row.key}
-            tab={tab}
-            pull={pull}
-            row={row}
-            now={now}
-            login={login}
-            editing={row.kind === 'comment' && edits.has(row.id)}
-            saving={row.kind === 'comment' ? saving.get(row.id) : undefined}
-            leave={leave}
-            onFocus={(event) => {
-              // The keyboard moves to what was clicked, which stays where it is on screen.
-              focusedRows.set(tab.id, row.key);
-              // A link or button clicked in the row keeps focus, for what it does.
-              if (!inStop(event.target)) list.current?.focus({ preventScroll: true });
-            }}
-            onReveal={() => revealHidden(drawn, row.key)}
-          />
-        ))}
-      </Timeline>
-    </div>
+        <Timeline
+          listRef={list}
+          tabIndex={0}
+          focused={focused}
+          aria-label="Timeline"
+          aria-busy={waiting || undefined}
+          lead={lead}
+          news={!waiting && <NewsButton tab={tab.id} shown={shown} find={findSpot} />}
+          end={
+            login !== undefined &&
+            ends && (
+              <div ref={end}>
+                <BoxAtEnd tab={tab} shown={shown} marker={{ login, image: marker }} leave={leave} />
+              </div>
+            )
+          }
+        >
+          {rows.map((row) => (
+            <RowOf
+              key={row.key}
+              tab={tab}
+              pull={pull}
+              row={row}
+              now={now}
+              login={login}
+              editing={row.kind === 'comment' && edits.has(row.id)}
+              saving={row.kind === 'comment' ? saving.get(row.id) : undefined}
+              leave={leave}
+              onFocus={(event) => {
+                // The keyboard moves to what was clicked, which stays where it is on screen.
+                focusedRows.set(tab.id, row.key);
+                // A link or button clicked in the row keeps focus, for what it does.
+                if (!inStop(event.target)) list.current?.focus({ preventScroll: true });
+              }}
+              onReveal={() => revealHidden(drawn, row.key)}
+            />
+          ))}
+        </Timeline>
+      </div>
+      <FindInPage
+        tab={tab.id}
+        view={TIMELINE_VIEW}
+        shown={shown}
+        of={waiting ? undefined : 'rows'}
+        root={() => list.current}
+        scroller={() => root.current}
+        focus={(on) => {
+          // The keyboard's on the row it's in.
+          const row = on?.closest<HTMLElement>('li[data-key]')?.dataset['key'];
+          if (row !== undefined) focusedRows.set(tab.id, row);
+          list.current?.focus({ preventScroll: true });
+        }}
+      />
+    </>
   );
 }
 

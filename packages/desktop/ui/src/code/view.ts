@@ -54,6 +54,7 @@ import { EDIT_SLOT_EVENT } from '../edits.ts';
 import { keepEnd } from '../ends.ts';
 import { fitSides, shareOf, SIDE_MIN } from '../fit.ts';
 import { openingFrom } from '../opener.ts';
+import { diffFinder, type DiffPlace, findRoom, hearFind, highlightMatches } from './find.ts';
 import { boxDraftKey, handleEnd, HandleTips, handleTip } from './handles.ts';
 import { type Tip, TIPPED, tips } from './tip.ts';
 import type {
@@ -153,7 +154,6 @@ import {
   idle,
   installVim,
   onVimMode,
-  openFind,
   ownChange,
   passToVim,
   readsAround,
@@ -563,6 +563,35 @@ class View implements DiffView {
   readonly dom: HTMLElement;
   readonly views: { old: EditorView; new: EditorView };
   readonly probe: Probe;
+  readonly finder = diffFinder({
+    files: () => this.#ids.length,
+    shown: (file) => {
+      const diff = this.#diffs[file];
+      if (!diff || this.#noteOf(file)) return undefined;
+      const runs = shownRuns(diff, this.#keep[file], this.#open[file], this.#gaps[file]);
+      return { lines: this.#lines[file]!, diff, runs };
+    },
+    reader: () => this.#readerAt(),
+    go: ({ file, side, line, column }) => {
+      this.#stray('jump');
+      this.#moveCursor({ place: { file, side, line }, column });
+    },
+    draw: (text, at) => this.#drawMatches(text, at),
+    open: (lines) => {
+      this.#keepTop(
+        () => {
+          for (const [file, open] of lines) {
+            this.#open[file] = open.reduce(opening, this.#open[file]!);
+            this.#refresh(file);
+          }
+        },
+        true,
+        true,
+      );
+    },
+  });
+  /** Whether the search under way has its matches to find again, once what draws anew is done. */
+  #findingAgain = false;
   readonly #on: DiffEvents;
   readonly #nonce: string;
   readonly #ids: readonly string[];
@@ -3413,7 +3442,9 @@ class View implements DiffView {
     if (!top && !anew && this.#readable(shows, edge ? 0 : LAND_ROOM)) return;
     const [first] = shows;
     const down =
-      top || first.line === 0 ? 0 : Math.max(HEADER_HEIGHT, Math.round(height * LAND_AT));
+      top || first.line === 0
+        ? 0
+        : Math.max(HEADER_HEIGHT + findRoom(view), Math.round(height * LAND_AT));
     // Room for it to come to the top, there before the editor scrolls: what's left below the screen
     // goes as the scroll comes.
     if (down === 0) this.#setRoom(Math.max(this.#roomHeight, height));
@@ -3465,7 +3496,7 @@ class View implements DiffView {
 
   /**
    * Whether the lines from `first` to `last` are on screen whole as it shows now, clear of the
-   * header pinned over its top, with `room` lines more under them.
+   * header pinned over its top and of the find bar, with `room` lines more under them.
    */
   #readable([first, last]: readonly [first: At, last: At], room: number): boolean {
     const top = this.#spotTop(this.#spot(first));
@@ -3473,10 +3504,8 @@ class View implements DiffView {
     if (top === undefined || bottom === undefined) return false;
     const screen = this.dom.getBoundingClientRect().top;
     const under = room * this.views.new.defaultLineHeight;
-    return (
-      top >= screen + (first.line === 0 ? 0 : HEADER_HEIGHT) - 1 &&
-      bottom + under <= screen + this.dom.clientHeight + 1
-    );
+    const over = first.line === 0 ? 0 : HEADER_HEIGHT + findRoom(this.views.new);
+    return top >= screen + over - 1 && bottom + under <= screen + this.dom.clientHeight + 1;
   }
 
   /** The place `at` names, and the column on it, if the view has it. */
@@ -3850,8 +3879,49 @@ class View implements DiffView {
     this.#focusPane();
   }
 
-  find(): void {
-    openFind(this.#focusPane());
+  /**
+   * Where the reader is, for a search to go on from: at the cursor, or the start of what's selected,
+   * or, once they've scrolled away from its line, at the top of the screen.
+   */
+  #readerAt(): DiffPlace {
+    if (this.#showing() && !this.#bringing) {
+      // One a key just moved comes on screen as its editor measures.
+      if (this.#cursorFile() === undefined) this.#measured();
+      if (this.#cursorFile() === undefined) {
+        const spot = this.#topSpot();
+        if (spot.kind === 'header')
+          return { ...this.#headerOf(this.#fileOf(spot.file)), column: -1 };
+        const { file, side, line } = spot.at;
+        return { file: this.#fileOf(file), side, line, column: -1 };
+      }
+    }
+    const pane = this.#activePane();
+    const { doc, selection } = this.#viewOf(pane).state;
+    const { from } = selection.main;
+    const line = doc.lineAt(from);
+    return { ...this.#placeAt(pane, line.number), column: from - line.from };
+  }
+
+  /** Highlights the matches of `text` in every editor, the one at `at` as where the reader is. */
+  #drawMatches(text: string, at: DiffPlace | undefined): void {
+    for (const pane of ['old', 'new', 'inline'] as const) {
+      if (pane === 'inline' && !this.#inline) continue;
+      const view = this.#viewOf(pane);
+      const on =
+        at !== undefined && this.#panes().includes(pane) && (pane === 'inline' || pane === at.side);
+      const pos = on ? view.state.doc.line(this.#docLine(pane, at)).from + at.column : null;
+      highlightMatches(view, text, pos);
+    }
+  }
+
+  /** The view draws something else: a search under way finds its matches again, once it's done. */
+  #findAgain(): void {
+    if (this.#findingAgain) return;
+    this.#findingAgain = true;
+    queueMicrotask(() => {
+      this.#findingAgain = false;
+      if (!this.#gone.signal.aborted) this.finder.changed();
+    });
   }
 
   /** Focuses the editor where `reveal` last put the cursor, or the one that had focus last. */
@@ -5644,6 +5714,7 @@ class View implements DiffView {
 
   /** Makes `view` one of the view's own editors, showing `pane`. */
   #addEditor(pane: Pane, view: EditorView): void {
+    hearFind(view, this.#on.find);
     addCodeEditor(view, {
       jump: (to, forward, line, count) => {
         // Read first: a file that opens on the way can move the line it goes from.
@@ -6080,6 +6151,7 @@ class View implements DiffView {
     this.#reach();
     this.#drawSeam();
     this.#moveBoxes();
+    this.#findAgain();
   }
 
   /**
@@ -6819,6 +6891,7 @@ class View implements DiffView {
     }
     // Its lines may have changed under what's lit, whose rows are lit again where they are now.
     this.#relight();
+    this.#findAgain();
     this.#aligner.schedule();
   }
 

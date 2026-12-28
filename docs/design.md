@@ -1587,7 +1587,7 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | References      | In the references panel, which `gr` opens: `j`/`k` move, `⏎` go there, `Esc` back to the threads, or close the panel                                                                                                                                                                                                                   |
 | Copy and open   | `yy` the line, `yl` a link to it, `yp` the file's path, `gf` the whole file, `gx` on GitHub                                                                                                                                                                                                                                            |
 | Review          | `A` approve, `⌘⏎` submit review, in its dialog `⇥`/`⇧⇥` next and previous verdict, `m` merge panel, `⌘⇧⏎` approve and ship, `gq` the merge queue, `gS` make this a GitHub stack                                                                                                                                                        |
-| Find            | `⌘L` open PR (`⌘O` too on macOS), `⌘P` files, `⌘⇧P` command palette (`⌘K` too), `/` search, `n`/`N` next and previous match                                                                                                                                                                                                            |
+| Find            | `⌘L` open PR (`⌘O` too on macOS), `⌘P` files, `⌘⇧P` command palette (`⌘K` too), `⌘F` text in the view on screen, `⏎`/`⇧⏎` next and previous match in its bar, `/` and `n`/`N` the same from code                                                                                                                                       |
 | View            | `` ` `` next middle view (overview, diff, timeline), `~` previous, `o` code beside, `\` the other view, `gv` compare revisions, `>`/`<` widen and narrow what has focus, `=` reset its width                                                                                                                                           |
 | Files           | `-` go to the file tree at the file on screen, and `-` again up to the stack tree. In the tree: `t` tree or review order, `f` changed files only, `l`/`h` (or `→`/`←`) open and close a folder, `zR`/`zM` open and close all, `⏎` show the file, `e` mark viewed, `Esc` back                                                           |
 | Overview        | `]b`/`[b` next and previous block, `⏎` follow a block to its code, `c` comment on a block's lines, `⇥` next part of a figure, `←`/`→` walkthrough step or tab, `ya` copy a prompt for an agent                                                                                                                                         |
@@ -1639,6 +1639,27 @@ action's key in the palettes, because `⌃⏎` would be the same as `⌘⏎`. `�
 tabs on both systems. In a comment box in insert mode, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A and Ctrl+Z
 keep their usual editing meanings, and Ctrl+W deletes the previous word, as in Vim, instead of
 closing the tab. Every action that has a key is also in a right-click menu where one makes sense.
+
+### Finding text
+
+`⌘F` opens a find bar at the top right of the view on screen, whichever it is: the overview, the
+diff, a whole file or the timeline. It searches as you type, whatever the case, marks every match,
+and says which one you're at, "3 of 12". `⏎` and `⇧⏎` go to the next match and the one before, round
+the ends, and each lands as a jump does, clear of the bar. The bar is over the view and moves none
+of it.
+
+- **What it counts** is what the view shows. In a diff that's both sides, a line that didn't change
+  counted once, and the same in either layout. Matches in unchanged code that's collapsed, or in a
+  closed fold in Markdown, are said apart, "5 more collapsed", and `⌘⏎` opens those lines alone,
+  with three around each. A closed file, a closed section of an overview and events a long timeline
+  leaves out aren't counted: they're the reader's to open first.
+- **Where it starts.** On the text selected in the view, if it's within a line, or on what you
+  searched for last in the tab. The first match is the first from where you are, and where you were
+  goes in the tab's history, so `⌃o` comes back from a search.
+- **Closing it.** `Esc` closes it from the bar or from the view, with the cursor, or the keyboard's
+  row or block, at the match you were at. Left open, it's there again as its view comes back.
+- **In code,** `/`, `n` and `N` are the bar's too with Vim keys off. With them on they're Vim's own,
+  and `⌘F` opens the bar all the same.
 
 ### Window
 

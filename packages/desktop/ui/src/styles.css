@@ -752,6 +752,17 @@
   }
 }
 
+/* The find bar (`FindBar`): at the top right of its view, over all the view pins there, and never
+   wider than it. `FIND_ROOM` in `find.ts` is the height it takes from the view's top, with the room
+   around it. */
+@utility find-bar {
+  position: absolute;
+  inset-block-start: var(--lo-sp-8);
+  inset-inline-end: var(--lo-sp-16);
+  z-index: calc(var(--lo-z-sticky) + 1);
+  max-width: calc(100% - 2 * var(--lo-sp-16));
+}
+
 /* A thread's popover over the code (`ThreadPopover`): as wide as the code view places it, and as
    tall as its threads, up to the most the view lets it be (`--lo-pop-max`), past which they scroll
    inside it. */

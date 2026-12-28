@@ -75,6 +75,7 @@ import { CommentBox, placeKey } from './comments.ts';
 import { boxDraftKey, handleEnd, HandleTips, handleTip, linesWords } from './handles.ts';
 import { fileMarks } from './decorations.ts';
 import { askToShowLine, codeEditor } from './editor.ts';
+import { hearFind } from './find.ts';
 import { type FileTokens, highlighting, lineStarts, tokensChanged } from './highlight.ts';
 import {
   addCodeEditor,
@@ -475,6 +476,7 @@ class Excerpt implements ExcerptView {
       }),
     });
     this.#view = view;
+    hearFind(view, on.find);
     addCodeEditor(view, {
       // Lo's motions stop at changes, files and threads, which an excerpt doesn't go between.
       jump: () => undefined,

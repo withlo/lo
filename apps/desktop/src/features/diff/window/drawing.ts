@@ -28,6 +28,7 @@ import { menuStale } from '../../../window/commands/bar.ts';
 import { openMenu } from '../../../window/commands/menus.tsx';
 import { refuse } from '../../../window/commands/notices.tsx';
 import { focusAgain, inCodeOf, registry, setMiddle } from '../../../window/commands/registry.ts';
+import { findKey } from '../../find/window/shared.ts';
 import {
   comparisonHere,
   type ShownMarks,
@@ -552,6 +553,7 @@ export function draw(options: DrawOptions): Drawing {
       menu: (target, x, y) => {
         openMenu(target, { x, y });
       },
+      find: findKey,
       // The edge between the sides, let go somewhere new or put back: for every side-by-side diff.
       sides: keepSides,
       // Too narrow for side by side, or wide enough again: the menu's Side by side says so.

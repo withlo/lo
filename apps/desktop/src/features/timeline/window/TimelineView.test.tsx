@@ -3,6 +3,7 @@
 // rows come above it with the box, what's typed in it and its focus as they were. And while it's on
 // screen: what would move something there is held, and a button says so until it's pressed.
 
+import type * as Code from '@lo/ui/code';
 import type { ComposerEvents, ComposerInit } from '@lo/ui/code';
 import { holdRegistry, NO_TARGET } from '@lo/ui/commands';
 import { act } from 'react';
@@ -24,7 +25,8 @@ let VIEW = 't0';
 
 /** The editors drawn, each a text field. */
 const editors = vi.hoisted(() => ({ drawn: [] as HTMLTextAreaElement[] }));
-vi.mock('@lo/ui/code', () => ({
+vi.mock('@lo/ui/code', async (original) => ({
+  ...(await original<typeof Code>()),
   createComposer: (parent: HTMLElement, init: ComposerInit, on: ComposerEvents) => {
     const field = document.createElement('textarea');
     field.value = init.draft;

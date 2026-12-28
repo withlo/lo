@@ -964,24 +964,3 @@
 .lo-diffcomposer [hidden] {
   display: none !important;
 }
-/*
- * The search of a code view's text with Vim keys off: one field, docked at the foot of the code as
- * Vim's command line is with them on.
- */
-.lo-codesearch {
-  display: flex;
-  padding: 0 10px;
-}
-.lo-codesearch__field {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  background: none;
-  color: var(--lo-fg);
-  font: 400 12px/24px var(--lo-font-mono);
-  font-variant-ligatures: none;
-  outline: none;
-}
-.lo-codesearch__field::placeholder {
-  color: var(--lo-fg-subtle);
-}

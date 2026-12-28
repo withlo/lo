@@ -43,6 +43,7 @@ import {
 
 import { openMenu } from '../../../window/commands/menus.tsx';
 import { registry } from '../../../window/commands/registry.ts';
+import { findKey, useSearching } from '../../find/window/shared.ts';
 import { useLocalCopy, usePull, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import { findFile, showFile } from '../../tree/window/shared.ts';
 import { onStep, setStep, stepOf } from './blocks.ts';
@@ -50,7 +51,7 @@ import type { CodeRead } from './checking.ts';
 import { drawnLines } from './copying.ts';
 import { useFirstDraw, type FirstDraw } from './drawing.ts';
 import { holdFile, type FileCode, type FileHold } from './files.ts';
-import { keyOf } from './labels.ts';
+import { keyOf, OVERVIEW_VIEW } from './labels.ts';
 import { blockChange, linesIn, type BlockChange } from './mapping.ts';
 import { CompareButton } from './OutOfDate.tsx';
 import { usePage } from './page.ts';
@@ -131,14 +132,15 @@ const QUIET = {
 
 /**
  * The events of a code block's excerpt: a right-click on a thread, its mark or one of its comments,
- * and the `⋯` on its card or on your comment, open the thread's menu, as in the diff. Nothing else
- * acts yet.
+ * and the `⋯` on its card or on your comment, open the thread's menu, as in the diff, and its own
+ * keys that search do so in the overview. Nothing else acts yet.
  */
 const EXCERPT: ExcerptEvents = {
   ...QUIET,
   menu(target, x, y) {
     if (target.kind === 'thread') openMenu(target, { x, y });
   },
+  find: findKey,
 };
 
 /** No lines changed since. */
@@ -247,13 +249,14 @@ function turn(first: FirstDraw | undefined): { ready: Promise<void>; done: () =>
 }
 
 /**
- * A code block's code: drawn once it's in, near the screen; far from it, drawn once in turn for its
- * height, and let go, keeping its room. Near the screen as the overview is first laid out, it
- * draws before the overview is seen. When `head`, the head on screen, isn't the overview's commit,
- * it's drawn once what changed in its file by the head is in too, its changed lines marked, and
- * says which to `changed` as it's drawn, for its flag. The review threads on its lines at the
- * overview's commit show as they do in the diff, beside its lines or between them, waiting a moment
- * for their first read before it's drawn, and comments are written under its lines.
+ * A code block's code: drawn once it's in, near the screen, or while the overview is searched; far
+ * from it, drawn once in turn for its height, and let go, keeping its room. Near the screen as the
+ * overview is first laid out, it draws before the overview is seen. When `head`, the head on screen,
+ * isn't the overview's commit, it's drawn once what changed in its file by the head is in too, its
+ * changed lines marked, and says which to `changed` as it's drawn, for its flag. The review threads
+ * on its lines at the overview's commit show as they do in the diff, beside its lines or between
+ * them, waiting a moment for their first read before it's drawn, and comments are written under its
+ * lines.
  */
 function ExcerptCode({
   tab,
@@ -278,7 +281,8 @@ function ExcerptCode({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const nearness = useNearness(box);
-  const near = nearness === 'near';
+  // A search of the overview finds what's drawn, so its code is, however far.
+  const near = useSearching(tab, OVERVIEW_VIEW) || nearness === 'near';
   const page = usePage();
   const first = useFirstDraw();
   const id = `overview-code${useId()}`;
@@ -593,7 +597,8 @@ function StepCode({
   stack?: CodeContext['stack'];
 }) {
   const box = useRef<HTMLDivElement>(null);
-  const near = useNear(box);
+  const onScreen = useNear(box);
+  const near = useSearching(tab, OVERVIEW_VIEW) || onScreen;
   const page = usePage();
   const first = useFirstDraw();
   const id = `overview-step${useId()}`;

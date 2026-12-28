@@ -47,6 +47,8 @@ let view: DiffView | undefined;
 let parent: HTMLElement | undefined;
 /** What the view drawn last says its jumps with. */
 let jumped = vi.fn<DiffEvents['jumped']>();
+/** What the view drawn last asks of the find bar with. */
+let finding = vi.fn<NonNullable<DiffEvents['find']>>();
 
 afterEach(() => {
   view?.destroy();
@@ -81,10 +83,11 @@ function open(): { shown: DiffView; editor: EditorView; content: HTMLElement } {
   parent.className = 'lo-app';
   document.body.append(parent);
   jumped = vi.fn<DiffEvents['jumped']>();
+  finding = vi.fn<NonNullable<DiffEvents['find']>>();
   view = createDiffView(
     parent,
     { files: [file], layout: 'split', vimKeys: [], nonce: 'n' },
-    { ...events(), jumped },
+    { ...events(), jumped, find: finding },
   );
   view.setDiff('a', diffText(undefined, `${lines.join('\n')}\n`));
   return { shown: view, ...editorOf('After') };
@@ -149,8 +152,8 @@ describe('a code view with Vim keys off', () => {
     content.focus();
     const taken = ['j', 'k', '/', 'n', 'N'].filter((key) => press(content, key).defaultPrevented);
     expect(taken).toEqual(['j', 'k', '/', 'n', 'N']);
-    // Its search has a field, at the foot of the code.
-    expect(parent!.querySelector('input[name="search"]')).not.toBeNull();
+    // Those that search are the find bar's to answer.
+    expect(finding.mock.calls).toEqual([['open'], ['next'], ['previous']]);
     // A letter that's a command of Lo's isn't typed, and isn't the editor's: the registry's
     // listener, on the window, has already run it.
     expect(press(content, 'e').defaultPrevented).toBe(false);
