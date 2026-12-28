@@ -1,8 +1,8 @@
 // A pull request's local copy, as its tab keeps it: the clone opened with the tab's account's token,
 // the pull request fetched into it with what git is doing, failures said and tried again, and the
-// head on screen with the base branch's tip it was fetched with, and where its changes start: where
-// it branched off the base branch, or, for a stack's layer, where it meets the commit it's compared
-// with. Nothing here calls Electron.
+// head on screen with the base branch's commit GitHub compares it with, and where its changes start:
+// where the two meet, as GitHub's own diff does, so both number the old side's lines alike; or, for
+// a stack's layer, where it meets the commit it's compared with. Nothing here calls Electron.
 
 import { homedir } from 'node:os';
 
@@ -212,8 +212,9 @@ export interface LocalCopyOptions<R extends Clone = Repo> {
 }
 
 /**
- * The head on screen, ready to read: with the base branch's tip it was fetched with, where its
- * changes start, worked out with the commit it's compared with, if any, and the clone's folder.
+ * The head on screen, ready to read: with the base branch's commit it's compared with, where its
+ * changes start, worked out with the commit it's compared with instead, if any, and the clone's
+ * folder.
  */
 interface Ready {
   readonly head: Oid;
@@ -246,7 +247,10 @@ export class LocalCopy<R extends Clone = Repo> {
   #shown: Oid | undefined;
   /** The commit a stack's layer is compared with, if it isn't compared with its base branch. */
   #from: Oid | undefined;
-  /** The base branch's tip each head was fetched with, while Lo runs. */
+  /**
+   * The base branch's commit each head is compared with, while Lo runs: the one GitHub had it on as
+   * it was fetched, or, where the clone can't get that, the branch's tip then.
+   */
   readonly #bases = new Map<Oid, Oid>();
   #ready: Ready | undefined;
   #fetching: Fetching = { kind: 'idle' };
@@ -448,17 +452,19 @@ export class LocalCopy<R extends Clone = Repo> {
       const repo = await this.#open(cache);
       const fetched = await repo.fetchPull(wanted);
       if (this.#closed) return;
-      this.#bases.set(fetched.head, fetched.baseTip);
-      if (wanted.head !== undefined && !this.#bases.has(wanted.head)) {
-        this.#bases.set(wanted.head, fetched.baseTip);
-      }
+      const { base: github } = wanted;
+      const has =
+        github !== undefined && (await this.#have(repo, github, 'the base GitHub has it on'));
+      const base = has ? github : fetched.baseTip;
+      this.#bases.set(fetched.head, base);
+      if (wanted.head !== undefined) this.#bases.set(wanted.head, base);
       // The head on screen, if GitHub has moved on from it since, by its ID.
       const shown = this.#shown;
       if (shown !== undefined && !(await repo.hasCommit(shown))) {
         const lost = await repo.fetchCommits(wanted.number, [shown]);
         if (lost.includes(shown)) throw new GitError({ kind: 'unavailable', oid: shown });
       }
-      if (shown !== undefined && !this.#bases.has(shown)) this.#bases.set(shown, fetched.baseTip);
+      if (shown !== undefined && !this.#bases.has(shown)) this.#bases.set(shown, base);
       if (this.#closed) return;
       this.#fetched = wanted;
       this.#failures = 0;
@@ -507,8 +513,8 @@ export class LocalCopy<R extends Clone = Repo> {
   }
 
   /**
-   * Works out whether the head on screen is ready: in the clone, with a base branch tip, whether
-   * this fetch brought it or an earlier one did.
+   * Works out whether the head on screen is ready: in the clone, with the base branch's commit it's
+   * compared with, whether this fetch brought them or an earlier one did.
    */
   async #settle(): Promise<void> {
     const head = this.#shown;
@@ -520,8 +526,7 @@ export class LocalCopy<R extends Clone = Repo> {
     }
     try {
       const opened = await repo;
-      const base =
-        this.#bases.get(head) ?? (await opened.branchBase(wanted.number, wanted.baseBranch));
+      const base = this.#bases.get(head) ?? (await this.#earlierBase(opened, wanted));
       if (
         base === undefined ||
         !(await opened.hasCommit(head)) ||
@@ -531,26 +536,12 @@ export class LocalCopy<R extends Clone = Repo> {
         return;
       }
       let mergeBase = await opened.mergeBase(head, base);
-      // A pull request merged into its base branch is in the branch's tip, which can't say where
-      // it branched: GitHub's base, from before it merged, can, fetched by its ID if the branch
-      // no longer holds it.
-      const githubBase = wanted.base;
-      if (mergeBase === head && githubBase !== undefined && githubBase !== base) {
-        if (!(await opened.hasCommit(githubBase)) && !opened.offline) {
-          await opened.fetchCommit(githubBase).catch((error: unknown) => {
-            this.#options.log(`fetching GitHub's base ${githubBase}: ${failureOf(error).message}`);
-          });
-        }
-        if (await opened.hasCommit(githubBase)) {
-          mergeBase = await opened.mergeBase(head, githubBase);
-        }
-      }
       const from = this.#from;
       let compared: Compared | undefined;
       if (from !== undefined) {
         const branched = mergeBase;
         try {
-          const has = await this.#have(opened, from);
+          const has = await this.#have(opened, from, 'the commit to compare it with');
           compared = { commit: from, missing: !has };
           if (has) {
             mergeBase = this.#options.run
@@ -565,21 +556,38 @@ export class LocalCopy<R extends Clone = Repo> {
         }
       }
       if (this.#closed || this.#shown !== head || this.#from !== from) return;
-      this.#ready = { head, base, mergeBase, from: compared, folder: opened.folder };
+      // Its diff is drawn from where it started first, and stays as it is while its base branch
+      // changes under it: that's where it starts for everything that reads it, until it's shown anew.
+      const drawn = this.#ready;
+      const stays =
+        drawn?.head === head && drawn.from?.commit === from && drawn.mergeBase !== undefined;
+      this.#ready = stays
+        ? { ...drawn, base }
+        : { head, base, mergeBase, from: compared, folder: opened.folder };
     } catch (error) {
       this.#options.log(`reading ${this.#name()}: ${failureOf(error).message}`);
     }
     this.#changed();
   }
 
-  /** Whether the clone has commit `oid`, fetched by its ID if it lacked it. */
-  async #have(opened: R, oid: Oid): Promise<boolean> {
+  /**
+   * The base branch's commit to compare a head with before this run of Lo has fetched it: GitHub's,
+   * if an earlier fetch brought it, or else the branch's tip as that left it.
+   */
+  async #earlierBase(opened: R, wanted: PullRequestRefs): Promise<Oid | undefined> {
+    const { number, baseBranch, base } = wanted;
+    if (base !== undefined && (await opened.hasCommit(base))) return base;
+    return opened.branchBase(number, baseBranch);
+  }
+
+  /** Whether the clone has commit `oid`, `what`, fetched by its ID if it lacked it. */
+  async #have(opened: R, oid: Oid, what: string): Promise<boolean> {
     if (await opened.hasCommit(oid)) return true;
     if (opened.offline) return false;
     try {
       await opened.fetchCommit(oid);
     } catch (error) {
-      this.#options.log(`fetching ${oid}, which it's compared with: ${failureOf(error).message}`);
+      this.#options.log(`fetching ${what}, ${oid}: ${failureOf(error).message}`);
     }
     return opened.hasCommit(oid);
   }
