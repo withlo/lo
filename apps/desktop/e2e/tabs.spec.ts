@@ -623,7 +623,9 @@ test('the tabs that don’t fit are in the "N more" menu, and choosing one shows
   app,
   page,
 }) => {
-  await resize(app, page, 1440);
+  // Narrow enough that eight fit at most wherever the system draws its buttons, so ⌘1 to ⌘8 reach
+  // every tab the strip shows.
+  await resize(app, page, 1300);
   await open(page, ...many(16));
   await page.keyboard.press(`${cmd}+Digit1`);
   await expect(shown(page)).toHaveText('r1 #1');
@@ -648,8 +650,9 @@ test('the tabs that don’t fit are in the "N more" menu, and choosing one shows
   await expect.poll(() => numbersIn(items)).toEqual([...upFrom(16 - folded, folded - 1), 16]);
   await page.keyboard.press('Escape');
 
-  // Its number is the place it's drawn in, among the eight at most that fit.
+  // Its number is the place it's drawn in.
   const before = await tabs(page).allTextContents();
+  expect(before.length).toBeLessThanOrEqual(8);
   await page.keyboard.press(`${cmd}+Digit1`);
   await expect(shown(page)).toHaveText('r1 #1');
   await page.keyboard.press(`${cmd}+Digit${before.length}`);
@@ -660,7 +663,7 @@ test('the tabs that don’t fit are in the "N more" menu, and choosing one shows
   await expect.poll(() => tabs(page).count()).toBeLessThan(before.length);
   await expect(shown(page)).toHaveText('r15 #15');
   await expectFits(page);
-  await resize(app, page, 1440);
+  await resize(app, page, 1300);
   await expect(tabs(page)).toHaveText(before);
   expect(await inOrder(page)).toEqual(upFrom(1, 16).map((number) => `r${number} #${number}`));
 });
