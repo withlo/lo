@@ -376,6 +376,20 @@ describe('ThreadPop', () => {
     expect(pop.dom.style.getPropertyValue('--lo-pop-max')).toBe('246px');
   });
 
+  test('its lines gone as it’s placed, as their file closed, it closes just after, once the editors take changes', async () => {
+    const { host, mark, shown } = hostOf();
+    let drawn: PopLines | undefined = lines;
+    pop = new ThreadPop({ ...drawnBy(host, drawing().render), lines: () => drawn });
+    pop.pin(mark(5).at);
+    drawn = undefined;
+    pop.place();
+    expect(shown.at(-1)).toBe('l5');
+    await Promise.resolve();
+    expect(pop.open).toBe(false);
+    expect(pop.dom.hidden).toBe(true);
+    expect(shown.at(-1)).toBeUndefined();
+  });
+
   test('focus on a thread that goes from it comes back to it, not to the page', async () => {
     const { host, mark } = hostOf();
     let ids = ['t5', 'u5'];

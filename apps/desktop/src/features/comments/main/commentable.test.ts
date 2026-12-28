@@ -64,9 +64,9 @@ function info(overrides: Partial<PullTabInfo> = {}): PullTabInfo {
   };
 }
 
-function reads(view: PullTabInfo, comparing?: { head: string; base: string }) {
+function reads(view: PullTabInfo, comparing?: { head: string; base: string }, listing = file({})) {
   const listed = vi.fn<() => Promise<unknown>>(() =>
-    Promise.resolve({ files: [file({ patch: undefined })], head: HEAD, cutShort: undefined }),
+    Promise.resolve({ files: [listing], head: HEAD, cutShort: undefined }),
   );
   const patch = vi.fn<() => Promise<unknown>>(() =>
     Promise.resolve({ binary: false as const, hunks: Buffer.from(`${PATCH}\n`) }),
@@ -77,7 +77,7 @@ function reads(view: PullTabInfo, comparing?: { head: string; base: string }) {
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only these are read.
       Promise.resolve({
         pullRequest: () => ({ details: { headRefOid: HEAD } }),
-        readOnce: listed,
+        pullFiles: listed,
       } as unknown as CommentablePoller),
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- only `patch` is read.
     clone: () => Promise.resolve({ patch } as unknown as Repo),
@@ -87,14 +87,12 @@ function reads(view: PullTabInfo, comparing?: { head: string; base: string }) {
   return { made, listed, patch };
 }
 
-test('where GitHub gave no patch, the local copy’s comes from where the revision branched off', async () => {
+test('the local copy says which lines take a comment, from where the revision branched off, with GitHub not asked', async () => {
   const { made, listed, patch } = reads(info());
   const said = await made.read('t1', HEAD, 'src/a.ts', null);
   expect(said).toEqual({ kind: 'diff', hunks: [{ old: 0, new: 0, kinds: ' -++ ' }] });
-  await made.read('t1', HEAD, 'src/a.ts', null);
-  // GitHub's listing is read once for the view and head.
-  expect(listed).toHaveBeenCalledOnce();
   expect(patch).toHaveBeenCalledWith(BASE, HEAD, expect.anything(), undefined);
+  expect(listed).not.toHaveBeenCalled();
 
   // An older revision compared in the newer column diffs from where it branched off.
   const compared = reads(info(), { head: OLDER, base: '9'.repeat(40) });
@@ -107,8 +105,23 @@ test('where GitHub gave no patch, the local copy’s comes from where the revisi
     expect.anything(),
   );
 
-  // Without a local copy, or a revision Lo knows the start of, it can't tell.
-  const waiting = reads(info({ local: { kind: 'waiting' } }));
-  expect(await waiting.made.read('t1', HEAD, 'src/a.ts', null)).toEqual({ kind: 'unknown' });
-  expect(await reads(info()).made.read('t1', OLDER, 'src/a.ts', null)).toEqual({ kind: 'unknown' });
+  // An older revision whose start Lo doesn't know: GitHub lists the head's files alone.
+  const older = reads(info());
+  expect(await older.made.read('t1', OLDER, 'src/a.ts', null)).toEqual({ kind: 'unknown' });
+  expect(older.listed).not.toHaveBeenCalled();
+});
+
+test('until the local copy is in, GitHub’s listing of the head’s files says, asked for once', async () => {
+  const waiting = info({ local: { kind: 'waiting' } });
+  const { made, listed } = reads(waiting);
+  for (let times = 0; times < 2; times += 1) {
+    expect(await made.read('t1', HEAD, 'src/a.ts', null)).toEqual({
+      kind: 'diff',
+      hunks: [{ old: 0, new: 0, kinds: ' -++ ' }],
+    });
+  }
+  expect(listed).toHaveBeenCalledOnce();
+  // With no patch from GitHub either, Lo can't tell.
+  const without = reads(waiting, undefined, file({ patch: undefined }));
+  expect(await without.made.read('t1', HEAD, 'src/a.ts', null)).toEqual({ kind: 'unknown' });
 });

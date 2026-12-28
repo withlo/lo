@@ -2345,17 +2345,11 @@ class View implements DiffView {
    * comment box focus is in, or the thread; or else the cursor's line.
    */
   #reading(clicked: EventTarget | null): Reading | undefined {
-    const box = [...this.#boxes.values()].find((open) => open.box.hasFocus);
-    const read = [
-      this.#threadAround(clicked),
-      box && { place: box.place, element: box.box.dom },
-      this.#threadAround(this.dom.ownerDocument.activeElement),
-    ].find((each) => each && this.#onScreen(each.element));
-    if (read) {
-      const pane: Pane = this.#pane === 'inline' ? 'inline' : read.place.side;
-      const line = this.#viewOf(pane).state.doc.line(this.#docLine(pane, read.place));
-      return { pane, pos: line.from, element: read.element };
-    }
+    const read =
+      this.#readingAt(this.#threadAround(clicked)) ??
+      this.#writing() ??
+      this.#readingAt(this.#threadAround(this.dom.ownerDocument.activeElement));
+    if (read) return read;
     const pane = this.#activePane();
     const view = this.#viewOf(pane);
     const pos = view.lineBlockAt(view.state.selection.main.head).from;
@@ -2363,6 +2357,21 @@ class View implements DiffView {
     const screen = this.dom.getBoundingClientRect();
     if (top !== undefined && top >= screen.top && top < screen.bottom) return { pane, pos };
     return undefined;
+  }
+
+  /** The comment box the reader writes in, if it's on screen. */
+  #writing(): Reading | undefined {
+    const open = [...this.#boxes.values()].find(({ box }) => box.hasFocus);
+    return this.#readingAt(open && { place: open.place, element: open.box.dom });
+  }
+
+  /** What's drawn under a line, a thread or a comment box, as what the reader reads, on screen. */
+  #readingAt(what: { place: At; element: HTMLElement } | undefined): Reading | undefined {
+    if (!what || !this.#onScreen(what.element)) return undefined;
+    const { place, element } = what;
+    const pane: Pane = this.#pane === 'inline' ? 'inline' : place.side;
+    const line = this.#viewOf(pane).state.doc.line(this.#docLine(pane, place));
+    return { pane, pos: line.from, element };
   }
 
   /** The thread `target` is in, and the line it's under. */
@@ -2459,12 +2468,18 @@ class View implements DiffView {
    * the screen, does both in either layout, with the room after the last file that it needs.
    * Inline, once the editor's text has changed width since the view last settled, what's drawn has
    * moved as its lines wrapped anew: the line that was at the top goes back where it was, and is
-   * held there.
+   * held there. A comment box the reader writes in is what stays instead, whatever comes or goes
+   * above it, unless they asked for a `fold`.
    */
   #keepTop(change: () => void, hold = true, fold = false): void {
     // What the reader reads is kept instead.
     if (this.#keptForReader) {
       change();
+      return;
+    }
+    const writing = fold || this.#rewrappedTop() ? undefined : this.#writing();
+    if (writing) {
+      this.#keepPos(writing.pane, writing.pos, change, writing.element);
       return;
     }
     const split = this.#pane === 'split';

@@ -252,8 +252,10 @@ export function Menus() {
       onClosed={(chosen) => {
         const done = closing;
         closing = undefined;
-        // Focus is back where it was, so the command acts where its key would have.
-        if (chosen !== undefined && done) registry().run(chosen, done.target);
+        // Focus is back where it was, so the command acts where its key would have: once React is
+        // done closing the menu, as a command that draws at once, such as a comment box, can't in it.
+        if (chosen === undefined || !done) return;
+        queueMicrotask(() => registry().run(chosen, done.target));
       }}
       container={container}
     />

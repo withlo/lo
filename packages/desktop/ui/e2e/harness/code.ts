@@ -102,8 +102,22 @@ const ignore = (): void => {};
  * the slot a new comment's box goes in, where one is open in it.
  */
 const popover: RenderPopover = (host, shown) => {
+  const pane = document.createElement('div');
+  pane.setAttribute('data-thread-pop', '');
+  pane.style.maxHeight = 'var(--lo-pop-max)';
+  pane.style.overflowY = 'auto';
+  const list = document.createElement('div');
+  pane.append(list);
+  const slot = document.createElement('div');
+  slot.setAttribute('data-new-slot', '');
   const draw = (now: typeof shown): void => {
+    // What's drawn already stays where it is, as a component keeps it.
+    const had = new Map(
+      [...list.querySelectorAll<HTMLElement>('.card')].map((each) => [each.dataset.threadId, each]),
+    );
     const drawn = now.threads.map(({ id }) => {
+      const kept = had.get(id);
+      if (kept) return kept;
       const card = document.createElement('div');
       card.className = 'card';
       card.dataset.threadId = id;
@@ -111,10 +125,15 @@ const popover: RenderPopover = (host, shown) => {
       card.style.height = '120px';
       return card;
     });
-    const slot = document.createElement('div');
-    slot.setAttribute('data-new-slot', '');
-    host.replaceChildren(...drawn, ...(now.box && now.box.thread === undefined ? [slot] : []));
+    const all = [...drawn, ...(now.box && now.box.thread === undefined ? [slot] : [])];
+    for (const each of list.querySelectorAll(':scope > *')) {
+      if (!all.some((one) => one === each)) each.remove();
+    }
+    all.forEach((each, at) => {
+      if (list.children[at] !== each) list.insertBefore(each, list.children[at] ?? null);
+    });
   };
+  host.replaceChildren(pane);
   draw(shown);
   return { update: draw, destroy: () => host.replaceChildren() };
 };
