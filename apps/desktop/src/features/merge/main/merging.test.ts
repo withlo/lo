@@ -144,6 +144,8 @@ interface Setup {
   /** What GitHub answers to turning auto-merge on, and off. */
   autoOn?: () => Promise<AutoMergeState | MergeRefusal>;
   autoOff?: () => Promise<AutoMergeState | MergeRefusal>;
+  /** Why auto-merge can't be kept for the watch, as on a full disk: it can. */
+  unwatched?: string;
   /** What came of approving: approved, unless it says. */
   approve?: () => Promise<Approved>;
   /** The summary that would go with an approval: none. */
@@ -580,6 +582,7 @@ function setup(options: Setup = {}) {
       },
     },
     keep(shipped) {
+      if (options.unwatched) throw new Error(options.unwatched);
       const heard: AutoAnswer[] = [];
       watched.push({ shipped, heard });
       return (told) => heard.push(told);
@@ -2754,6 +2757,48 @@ describe('approve and ship', () => {
       expect((await each.ended('autoMergeOn')).approval).toBeUndefined();
       expect(each.watched).toEqual([{ shipped, heard: [autoState('SQUASH')] }]);
     }
+  });
+
+  it('leaves auto-merge off where it can’t be watched, saying so and why, after an approval and by itself', async () => {
+    const unwatched = 'database or disk is full';
+    const refusal = {
+      kind: 'unwatched',
+      text: 'It couldn’t be watched for later pushes.',
+      details: unwatched,
+    };
+    const first = setup({ facts: reviewing(CHECKING), unwatched });
+    first.confirm(await first.offer('ship'));
+    expect(await first.ended('refused')).toMatchObject({ approval: 'done', state: { refusal } });
+    expect(first.approved).toHaveLength(1);
+
+    const reviews = mine('APPROVED');
+    const facts = reviewing({ ...CHECKING, reviews, reviewDecision: 'APPROVED' });
+    const alone = setup({ facts, unwatched });
+    const offer = await alone.offer('autoMerge');
+    expect(alone.confirm(offer)).toMatchObject({ kind: 'refused', refusal });
+    // Held first, it's `jobs` that says so.
+    const held = reading({ unwatched }, facts);
+    await press(held, { kind: 'autoMerge', named: offer.named });
+    held.release();
+    expect((await held.ended('refused')).state).toMatchObject({ refusal });
+    for (const run of [first, alone, held]) {
+      expect([run.auto, run.sent, run.turns.busy(PULL.repo, [138])]).toEqual([[], [], []]);
+    }
+  });
+
+  it('says that what follows an approval couldn’t be sent, whatever fails before it goes', async () => {
+    const { approve, says } = approving();
+    const run = setup({ facts: reviewing(), approve });
+    run.confirm(await run.offer('ship'));
+    vi.spyOn(run.jobs, 'merge').mockImplementation(() => {
+      throw new Error('boom');
+    });
+    says({ kind: 'approved' });
+    expect(await run.ended('refused')).toMatchObject({
+      approval: 'done',
+      state: { refusal: { kind: 'failed', text: 'It couldn’t be sent.', details: 'boom' } },
+    });
+    expect([run.sent, run.turns.busy(PULL.repo, [138])]).toEqual([[], []]);
   });
 
   it('merges, once, where GitHub won’t turn auto-merge on as it can merge now', async () => {

@@ -308,9 +308,10 @@ export class ShipWatch {
           method:
             watching.row.method === null || !isMethod(on.method) ? watching.row.method : on.method,
         };
-        this.#options.store.put(watching.row);
       }
+      // First, as it's watched whether or not that can be kept.
       this.#answered(watching);
+      if (on) this.#options.store.put(watching.row);
     };
   }
 
