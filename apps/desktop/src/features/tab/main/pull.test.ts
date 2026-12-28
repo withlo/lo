@@ -1058,7 +1058,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     tab.show();
     await expect.poll(() => sent.local, { timeout: 40_000 }).toMatchObject({ kind: 'ready' });
     // What's on screen already asks for nothing.
-    await tab.reload(APP_PULL.head);
+    expect(await tab.reload(APP_PULL.head)).toBe(APP_PULL.head);
     expect(sent.pull?.shown).toBe(APP_PULL.head);
 
     const loaded = tab.reload(APP_PULL.firstHead);
@@ -1072,7 +1072,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       base: { ref: 'app/base', sha: APP_PULL.firstBase },
     };
     replay.pollEvent('rozed-bot', { kind: 'summary', pull: tab.pull, summary });
-    await loaded;
+    expect(await loaded).toBe(APP_PULL.firstHead);
     expect(sent.pull).toMatchObject({ shown: APP_PULL.firstHead, newer: null });
     tab.close();
   });

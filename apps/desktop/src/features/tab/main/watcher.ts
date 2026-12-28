@@ -232,8 +232,9 @@ export class Watcher {
     if (pull?.info().run === undefined) pull?.compareFrom(commit, below);
   }
 
-  async reload(id: string, head?: string): Promise<void> {
-    await this.#tabs.get(id)?.reload(head);
+  async reload(id: string, head?: string): Promise<string | undefined> {
+    const tab = this.#tabs.get(id);
+    return tab && (await tab.reload(head));
   }
 
   /** A view's diff starts where GitHub has it start: {@link PullTab.takeStart}. */

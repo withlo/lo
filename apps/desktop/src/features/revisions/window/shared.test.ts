@@ -44,12 +44,14 @@ const LATEST = 'l'.repeat(40);
 
 /** What main was asked for, in order: to compare, or to load the newest push. */
 const asks: [string, unknown][] = [];
+/** The head main says it loaded. */
+let loaded = NEWER;
 vi.mock('../../../window/ipc.ts', async (original) => ({
   ...(await original<typeof Ipc>()),
   client: () => ({
     reload: (input: unknown) => {
       asks.push(['reload', input]);
-      return Promise.resolve();
+      return Promise.resolve(loaded);
     },
   }),
 }));
@@ -193,7 +195,7 @@ function shows(comparison: ComparisonView['comparison'], head: string, from?: st
 describe('showing one revision', () => {
   it('loads a newer push, and what’s compared up to the last one goes on up to it', async () => {
     for (const from of [null, FIRST]) {
-      await shows({ from, to: HEAD }, NEWER);
+      expect(await shows({ from, to: HEAD }, NEWER)).toBe(NEWER);
       expect(asks).toEqual([['reload', { id: 'tab', head: NEWER }]]);
     }
   });
@@ -228,6 +230,23 @@ describe('showing one revision', () => {
         ['compare', { id: 'tab', from: FIRST, to: NEWER }],
       ]),
     );
+  });
+
+  it('goes by the head main loaded, which another push may have made a later one', async () => {
+    loaded = LATEST;
+    onTestFinished(() => {
+      loaded = NEWER;
+    });
+    expect(await shows(null, NEWER)).toBe(LATEST);
+    const compared = shows({ from: null, to: FIRST }, NEWER);
+    await vi.waitFor(() =>
+      expect(asks).toEqual([
+        ['reload', { id: 'tab', head: NEWER }],
+        ['compare', { id: 'tab', from: null, to: LATEST }],
+      ]),
+    );
+    answers.at(-1)?.();
+    expect(await compared).toBe(LATEST);
   });
 
   it('shows an older one whole', async () => {
