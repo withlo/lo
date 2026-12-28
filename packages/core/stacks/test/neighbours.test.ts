@@ -440,19 +440,17 @@ test('one GitHub names, and gives nothing of when asked about it, leaves it unkn
 
 test('every commit of the one on screen, and of those below it, is asked about', async () => {
   // #2 is #1's oldest commit but for the latest twenty, and #3 is one of #2's.
-  const names = Array.from({ length: 60 }, (_, index) => `k${index}`);
   const open = [
-    openPr(1, 'main', 'top', names),
-    openPr(2, 'main', 'low', names.slice(0, 30)),
-    openPr(3, 'main', 'lowest', names.slice(0, 2)),
+    openPr(1, 'main', 'top', named('k', 60)),
+    openPr(2, 'main', 'low', named('k', 30)),
+    openPr(3, 'main', 'lowest', named('k', 2)),
   ];
   const { list } = await new Changing({ open }).read([1]);
   const stacks = stacksOf(list, noTrunkRules());
   expect(stackOf(stacks, 1)?.layers).toEqual([3, 2, 1]);
   expect(list.commits.unread).toEqual([]);
   // GitHub gives no more than two hundred of one's commits this way.
-  const long = Array.from({ length: 230 }, (_, index) => `k${index}`);
-  const github = new Changing({ open: [openPr(1, 'main', 'top', long)] });
+  const github = new Changing({ open: [openPr(1, 'main', 'top', named('k', 230))] });
   expect((await github.read([1])).list.commits.unread).toEqual([1]);
   // Asking for them again would bring no more.
   github.clear();
@@ -461,31 +459,35 @@ test('every commit of the one on screen, and of those below it, is asked about',
   expect(github.points).toBe(0);
 });
 
+/** The names of `count` commits. */
+function named(prefix: string, count: number): string[] {
+  return Array.from({ length: count }, (_, index) => `${prefix}${index}`);
+}
+
+/** What #2 sits on, once #1 merged with the commits `merged`, and #2 has `commits`. */
+async function overMerged(merged: string[], commits: string[]) {
+  const github = new Changing({
+    open: [openPr(2, 'main', 'upper', commits)],
+    merged: [mergedPr(1, 'main', 'lower', merged, 'squash')],
+  });
+  const { list } = await github.read([2]);
+  const layer = layerOf(stacksOf(list, noTrunkRules()), 2);
+  return { github, list, needsRebase: layer?.needsRebase };
+}
+
 test('a merged layer is found by any commit it shares, however many each has', async () => {
-  const names = (prefix: string, count: number) =>
-    Array.from({ length: count }, (_, index) => `${prefix}${index}`);
-  /** What #2 sits on, once #1 merged with the commits `merged`, and #2 has `commits`. */
-  const read = async (merged: string[], commits: string[]) => {
-    const github = new Changing({
-      open: [openPr(2, 'main', 'upper', commits)],
-      merged: [mergedPr(1, 'main', 'lower', merged, 'squash')],
-    });
-    const { list } = await github.read([2]);
-    const layer = layerOf(stacksOf(list, noTrunkRules()), 2);
-    return { github, list, needsRebase: layer?.needsRebase };
-  };
   const shared = ['m0', 'm1'];
-  const onto = { merged: 1, compareAgainst: oid('m1') };
+  const needsRebase = { merged: 1, compareAgainst: oid('m1') };
   // Twenty-five of its own above them, where GitHub lists the latest twenty with it.
-  const upper = await read(shared, [...shared, ...names('own', 25)]);
-  expect(upper.needsRebase).toEqual(onto);
+  const upper = await overMerged(shared, [...shared, ...named('own', 25)]);
+  expect(upper.needsRebase).toEqual(needsRebase);
   expect(upper.list.commits).toEqual({ reading: [], unread: [] });
   // Twenty-five more pushed to the one below before it merged.
-  const lower = await read([...shared, ...names('later', 25)], [...shared, 'own']);
-  expect(lower.needsRebase).toEqual(onto);
+  const lower = await overMerged([...shared, ...named('later', 25)], [...shared, 'own']);
+  expect(lower.needsRebase).toEqual(needsRebase);
   expect(lower.list.commits).toEqual({ reading: [], unread: [] });
   // One in the middle of more than GitHub lists can't be told, and isn't asked about again.
-  const many = await read([...names('a', 110), 'm0', ...names('b', 110)], ['m0', 'own']);
+  const many = await overMerged([...named('a', 110), 'm0', ...named('b', 110)], ['m0', 'own']);
   expect([many.needsRebase, many.list.commits.unread]).toEqual([undefined, [2]]);
   many.github.clear();
   many.github.later();
@@ -722,23 +724,28 @@ test('what changed with no points left is read for the one on screen, and unknow
   });
 });
 
+/**
+ * Which of six reads two minutes apart first shows `change`, made just after one, with #2's tab on
+ * screen (`seen`) or not; then what's told, and what's told of the same repository read anew.
+ */
+async function showing(change: (before: Repository) => Repository, seen: boolean) {
+  const github = new Changing({ open: [...chain(3), ...onto('main', 10, 3)] });
+  const before = JSON.stringify(told(await github.read([2], { seen })));
+  github.later(change, 2 * MINUTE);
+  const shows: boolean[] = [];
+  for (let each = 0; each < 6; each++) {
+    shows.push(JSON.stringify(told(await github.read([2], { seen }))) !== before);
+    github.later(undefined, 2 * MINUTE);
+  }
+  return {
+    first: shows.indexOf(true),
+    now: told(await github.read([2], { seen })),
+    anew: told(await new Changing(github.repository).read([2])),
+  };
+}
+
 test('the stack on screen is read whole every ten minutes, for what GitHub’s lists don’t say', async () => {
   const early = { updatedAt: '2026-11-06T08:00:00Z' };
-  /** Whether each change shows within `minutes`, on screen or, unless `seen`, not. */
-  const shows = async (change: (before: Repository) => Repository, seen = true) => {
-    const github = new Changing({ open: [...chain(3), ...onto('main', 10, 3)] });
-    const before = told(await github.read([2], { seen }));
-    github.later(change, 2 * MINUTE);
-    const after: boolean[] = [];
-    for (let each = 0; each < 6; each++) {
-      after.push(JSON.stringify(told(await github.read([2], { seen }))) !== JSON.stringify(before));
-      github.later(undefined, 2 * MINUTE);
-    }
-    const anew = new Changing(github.repository);
-    if (after.at(-1))
-      expect(told(await github.read([2], { seen }))).toEqual(told(await anew.read([2])));
-    return after.indexOf(true);
-  };
   const add =
     (...more: JsonObject[]) =>
     ({ open }: Repository): Repository => ({
@@ -762,8 +769,9 @@ test('the stack on screen is read whole every ten minutes, for what GitHub’s l
   ];
   for (const [index, change] of changes.entries()) {
     // Ten minutes after the first read, which is the fifth.
-    expect([index, await shows(change)]).toEqual([index, 4]);
-    expect([index, await shows(change, false)]).toEqual([index, -1]);
+    const { first, now, anew } = await showing(change, true);
+    expect([index, first, now]).toEqual([index, 4, anew]);
+    expect([index, (await showing(change, false)).first]).toEqual([index, -1]);
   }
 });
 
@@ -862,15 +870,16 @@ test('a pull request GitHub leaves out of a branch’s is one that isn’t known
     };
     return github;
   };
-  // A merge may take the commits of the one below, and nothing of the one above.
-  for (const [number, unread] of [
-    [1, [2]],
-    [3, []],
+  // A merge may take the commits of the one below, and nothing of the one above. #3 may sit on #1 as
+  // #2 does.
+  for (const [number, leftOut, unread] of [
+    [1, [2, 3], [2]],
+    [3, [2], []],
   ] as const) {
     const github = without(number);
     const { list } = await github.read([2]);
     expect(list.pullRequests.map((pr) => pr.number)).toEqual(number === 1 ? [3, 2] : [2, 1]);
-    expect([list.leftOut, list.commits.unread]).toEqual([[2], unread]);
+    expect([list.leftOut, list.commits.unread]).toEqual([leftOut, unread]);
     github.change = undefined;
     github.later();
     const after = await github.read([2]);
@@ -1074,15 +1083,16 @@ function commitsOf(pr: JsonObject | undefined): string[] {
 /** What each layer above, below and at `number` sits on in `stacks`: another's number, or a branch. */
 function lineOf(stacks: Stacks, number: number): { [number: number]: number | string } {
   const line: { [number: number]: number | string } = {};
-  const add = (at: number): void => {
-    const parent = layerOf(stacks, at)?.parent;
-    if (parent) line[at] = parent.kind === 'pr' ? parent.number : parent.branch;
+  const add = (layer: number): void => {
+    const parent = layerOf(stacks, layer)?.parent;
+    if (parent) line[layer] = parent.kind === 'pr' ? parent.number : parent.branch;
   };
-  for (let at: number | string | undefined = number; typeof at === 'number'; at = line[at]) add(at);
+  let below: number | string | undefined = number;
+  for (; typeof below === 'number'; below = line[below]) add(below);
   const above = [...(layerOf(stacks, number)?.children ?? [])];
-  for (let at = above.pop(); at !== undefined; at = above.pop()) {
-    add(at);
-    above.push(...(layerOf(stacks, at)?.children ?? []));
+  for (let layer = above.pop(); layer !== undefined; layer = above.pop()) {
+    add(layer);
+    above.push(...(layerOf(stacks, layer)?.children ?? []));
   }
   return line;
 }
@@ -1342,11 +1352,11 @@ test(
         const missing = repository.open[roll(repository.open.length)];
         const commit = `commit ${commitsOf(missing)[0] ?? ''}`;
         const how = roll(4);
+        const leaveOut = (nodes: Json | undefined): Json =>
+          (Array.isArray(nodes) ? nodes : []).map((node) =>
+            isObject(node) && node['id'] === missing?.['id'] ? null : node,
+          );
         github.change = (what, data) => {
-          const leaveOut = (nodes: Json | undefined): Json =>
-            (Array.isArray(nodes) ? nodes : []).map((node) =>
-              isObject(node) && node['id'] === missing?.['id'] ? null : node,
-            );
           if (what === 'StackNeighbours' && how === 1) data['nodes'] = leaveOut(data['nodes']);
           if (what === 'StackNeighbours' && how === 2) {
             for (const page of Object.values(object(data['repository']))) {
@@ -1363,15 +1373,9 @@ test(
         const layers = [number, ...Object.keys(line).map(Number)];
         const unknown = layers.some((layer) => list.leftOut.includes(layer));
         said[unknown ? 'unknown' : 'known'] += 1;
-        if (!unknown) {
-          expect([seed, each, number, how, line]).toEqual([
-            seed,
-            each,
-            number,
-            how,
-            lineOf(whole, number),
-          ]);
-        }
+        const right = lineOf(whole, number);
+        const found = [seed, each, number, how, unknown ? right : line];
+        expect(found).toEqual([seed, each, number, how, right]);
       }
     }
     // Most are whole all the same.

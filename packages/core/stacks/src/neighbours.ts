@@ -1068,10 +1068,10 @@ class Walk {
       open.set(pr.number, this.#withAllCommits(pr));
       pending.push({ ...branchesOf(pr), id: pr.id, pr, seed: false });
     };
-    /** Follows `pr`, read by its ID `id` if it was, which `from` led to unless it's a seed. */
-    const visitMerged = (pr: MergedPullRequest, id: string | undefined, from?: number) => {
-      const seed = from === undefined;
-      if (!seed) leads.set(pr.number, (leads.get(pr.number) ?? new Set()).add(from));
+    /** Follows `pr`, read by its ID `id` if it was, which `leader` led to unless it's a seed. */
+    const visitMerged = (pr: MergedPullRequest, id: string | undefined, leader?: number) => {
+      const seed = leader === undefined;
+      if (!seed) leads.set(pr.number, (leads.get(pr.number) ?? new Set()).add(leader));
       if (merged.has(pr.number)) return;
       merged.set(pr.number, this.#withAllCommits(pr));
       if (id !== undefined) mergedRead.push(pr);

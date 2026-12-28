@@ -329,9 +329,8 @@ describe('the stacks tabs show', () => {
     await settle();
     expect(sent.slice(told)).toEqual([]);
     // More of it shows at once.
-    const onto = (list: OpenPullRequestList) =>
-      changePull(list, 19, (pr) => ({ ...pr, baseRefName: 'e2/d' }));
-    poller.set(E2E, { list: { ...onto(found.list), partial: true, commits } });
+    const more = changePull(found.list, 19, (pr) => ({ ...pr, baseRefName: 'e2/d' }));
+    poller.set(E2E, { list: { ...more, partial: true, commits } });
     await settle();
     expect(rows(finder, 't19')).toEqual([2, 3, 4, 6, 19, 5]);
     // Once GitHub said, it's as it is now.

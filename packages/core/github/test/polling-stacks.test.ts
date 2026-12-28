@@ -67,10 +67,10 @@ test('what’s found so far shows before the rest is, and only the whole is kept
   const rest = Promise.withResolvers<void>();
   const t = await Polling.start('stack_so_far', recorded(), {
     readNeighbours: async (client, repo, ask) => {
-      const found = await readSeeds(client, repo, ask);
-      ask.part?.({ ...found.list, partial: true }, found.rules ?? noTrunkRules());
+      const read = await readSeeds(client, repo, ask);
+      ask.part?.({ ...read.list, partial: true }, read.rules ?? noTrunkRules());
       await rest.promise;
-      return found;
+      return read;
     },
   });
   void t.poller.setOpen(pr(1));
@@ -92,11 +92,11 @@ test('the stack on screen is found ahead of what nobody waits on, up to who hold
   const held = Promise.withResolvers<() => void>();
   const t = await Polling.start('stack_priority', recorded(), {
     readNeighbours: async (client, repo, ask) => {
-      const found = await readSeeds(client, repo, ask);
-      const rules = found.rules ?? noTrunkRules();
+      const read = await readSeeds(client, repo, ask);
+      const rules = read.rules ?? noTrunkRules();
       // Something nobody waits on is under way from now on, and nothing else like it goes meanwhile.
       held.resolve(await t.poller.gate('background')(false));
-      const list = { ...found.list, partial: true };
+      const list = { ...read.list, partial: true };
       ask.part?.({ ...list, commits: { reading: [1], unread: [] } }, rules);
       await readSeeds(client, repo, { ...ask, readRules: false });
       ask.part?.(list, rules);

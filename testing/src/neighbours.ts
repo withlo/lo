@@ -2,8 +2,9 @@
  * Answers what Lo asks about the pull requests around one (`StackNeighbours`, who holds their
  * commits, `CommitHolders`, every commit of one, `PullCommits`, the merged ones from a branch,
  * `MergedPullRequests`, and what changed in the repository, over REST) out of the whole lists of open
- * ones a cassette recorded, as GitHub would have when it gave them (`testing/README.md`, "The pull
- * requests around one").
+ * ones a cassette recorded, as GitHub would have when it gave them, and what it asks about some of a
+ * stack's layers out of what it recorded of all of them (`testing/README.md`, "The pull requests
+ * around one").
  */
 
 import { createHash } from 'node:crypto';
@@ -116,6 +117,8 @@ export class RecordedLists {
         return this.#commits(variables);
       case 'MergedPullRequests':
         return this.#mergedFrom(variables);
+      case 'StackLayers':
+        return this.#layersOf(variables);
       default:
         return undefined;
     }
@@ -359,6 +362,30 @@ export class RecordedLists {
       repository[`b${index}`] = { nodes: found };
     }
     return answerOf(headers, { rateLimit: null, repository });
+  }
+
+  /**
+   * Some of a stack's layers, once the recording asked for them with others: Lo asks for those it has
+   * found, and once it has found more, for them all.
+   */
+  #layersOf(variables: Json): RecordedResponse | undefined {
+    const asked = field(variables, 'ids');
+    const ids = Array.isArray(asked) ? asked : [];
+    const next = this.#writes.find((at) => at > this.#wrote) ?? Infinity;
+    const recorded = this.#interactions
+      .map(({ request, response }, at) => ({ request, response, at }))
+      .filter(({ request, at }) => request.operation === 'StackLayers' && at < next);
+    // From since the last write first, as the lists are.
+    const since = recorded.filter(({ at }) => at > this.#wrote);
+    const before = recorded.filter(({ at }) => at < this.#wrote).toReversed();
+    for (const { response } of [...since, ...before]) {
+      const layers = field(response.body, 'data', 'nodes');
+      const given = (Array.isArray(layers) ? layers : []).filter(isObject);
+      const found = ids.flatMap((id) => given.find((layer) => layer['id'] === id) ?? []);
+      if (found.length < ids.length) continue;
+      return answerOf(response.headers, { rateLimit: null, nodes: found });
+    }
+    return undefined;
   }
 }
 

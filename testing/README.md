@@ -67,9 +67,11 @@ instead (`OpenPullRequests`), which Lo no longer asks for. The replay answers ou
 (`src/neighbours.ts`), as GitHub would have when it gave it: from the first list recorded since the
 last write that was answered, then from the next one each time Lo asks what changed, and from none
 recorded after a write Lo hasn't sent. It cuts what it gives where GitHub does: the last twenty
-commits of a pull request, and twenty of those that hold a commit, a page at a time. An answer a
-cassette did record always comes first. The `neighbours` cassette holds GitHub's own answers to
-every step, asked one at a time, so their order doesn't turn on how long GitHub took over each.
+commits of a pull request, and twenty of those that hold a commit, a page at a time. What the tree
+shows of the layers (`StackLayers`) is asked for as they're found, so some of those a cassette
+recorded together are answered out of that. An answer a cassette did record always comes first. The
+`neighbours` cassette holds GitHub's own answers to every step, asked one at a time, so their order
+doesn't turn on how long GitHub took over each.
 
 ### When a query changes
 
