@@ -1,10 +1,11 @@
 // How `gi` and the menu lay out the diff on screen, by the room it has for two sides: with enough,
-// it's the setting, every tab's; where they're tight, it's kept beside the setting, which stays.
+// it's the setting, every tab's; where they're tight, it's kept beside the setting, which stays. The
+// setting changed to inline forgets what was kept.
 
 import type { DiffView } from '@lo/ui/code';
 import { beforeEach, expect, it, vi } from 'vitest';
 
-import { setLayout } from './layout.ts';
+import { followLayout, setLayout } from './layout.ts';
 
 type Layout = 'split' | 'inline';
 
@@ -12,6 +13,11 @@ type Layout = 'split' | 'inline';
 const kept = vi.hoisted((): { setting: 'split' | 'inline'; tight: 'split' | 'inline' } => ({
   setting: 'split',
   tight: 'inline',
+}));
+
+/** What hears the setting's value as it's known, and as it changes. */
+const heard = vi.hoisted((): { by: ((next: 'split' | 'inline') => void) | undefined } => ({
+  by: undefined,
 }));
 
 vi.mock('../../settings/window/shared.ts', () => ({
@@ -22,6 +28,9 @@ vi.mock('../../settings/window/shared.ts', () => ({
       return Promise.resolve();
     },
   }),
+  watchSetting: (_: unknown, listener: (next: Layout) => void) => {
+    heard.by = listener;
+  },
 }));
 vi.mock('../../tab/window/shared.ts', () => ({
   tightNow: () => kept.tight,
@@ -64,4 +73,16 @@ it('asked for with room for two sides, changes the setting alone', async () => {
   await setLayout(view, 'inline');
   expect(kept).toEqual({ setting: 'inline', tight: 'inline' });
   expect(view.given).toEqual([['inline', 'inline']]);
+});
+
+it('forgets the layout kept for where two sides are tight as the setting changes to inline', () => {
+  followLayout();
+  kept.tight = 'split';
+  // The file's own value, as Lo starts.
+  heard.by?.('inline');
+  expect(kept.tight).toBe('split');
+  heard.by?.('split');
+  expect(kept.tight).toBe('split');
+  heard.by?.('inline');
+  expect(kept.tight).toBe('inline');
 });

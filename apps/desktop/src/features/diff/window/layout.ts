@@ -1,9 +1,9 @@
 // The diff's layout as the window shows it: `gi` and the menu change it at once in the view on
 // screen, then for every tab. Where a diff has room for two sides it's the setting; where they're
 // tight, it's inline whatever that says, until the reader asks for side by side there, which the
-// window's layout keeps.
+// window's layout keeps until they ask for inline, there or in every diff.
 
-import { shownAtOnce } from '../../settings/window/shared.ts';
+import { shownAtOnce, watchSetting } from '../../settings/window/shared.ts';
 import { keepTight, tightNow } from '../../tab/window/shared.ts';
 import { layout } from '../settings.ts';
 import type { Drawn } from './tabs.ts';
@@ -26,4 +26,17 @@ export async function setLayout(view: View, next: 'split' | 'inline'): Promise<v
   }
   view.setLayout(next, { tight: tightNow() });
   await shownLayout.change(next);
+}
+
+/**
+ * Follows the setting as it changes, by `gi`, the menu, Settings or the file: whoever wants inline
+ * where there's plenty of room wants it where there's little, so a diff where two sides are tight is
+ * inline again too, until side by side is asked for there. What the file held before says nothing.
+ */
+export function followLayout(): void {
+  let known = false;
+  watchSetting(layout, (next) => {
+    if (known && next === 'inline') keepTight('inline');
+    known = true;
+  });
 }

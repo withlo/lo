@@ -32,7 +32,7 @@ import keys from '../keys.ts';
 import { layout, whitespace } from '../settings.ts';
 import { Diff } from './Diff.tsx';
 import { drawnElsewhere, linesElsewhere } from './elsewhere.ts';
-import { setLayout, shownLayout } from './layout.ts';
+import { followLayout, setLayout, shownLayout } from './layout.ts';
 import { changesLink, fileLink } from './links.ts';
 import { main } from './main.ts';
 import { fromMoved, movedNow } from './moved.ts';
@@ -519,6 +519,7 @@ export default {
       ),
     );
     main().subscribe('state', takeState);
+    followLayout();
     showTreeFiles();
     // `>`, `<` and `=` size the side the cursor is on, in a side-by-side diff with focus.
     sizeInView(sidesEdge);
