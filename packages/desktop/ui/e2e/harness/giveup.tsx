@@ -134,7 +134,15 @@ function Scene() {
               </Button>
             </>
           }
-        />
+        >
+          <span id="chip" className="inline-flex flex-none gap-6 whitespace-nowrap">
+            <span>base → r2</span>
+            <span data-gives="detail" data-heard>
+              nothing new since your review
+            </span>
+          </span>
+          <span className="min-w-8 flex-1" />
+        </PRHeader>
       </div>
       <div id="note" style={{ width: '1440px' }}>
         <NoteRow />

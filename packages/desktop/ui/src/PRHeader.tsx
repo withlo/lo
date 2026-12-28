@@ -112,8 +112,8 @@ export function PRHeader({
 }: PRHeaderProps) {
   const top = useRef<HTMLDivElement>(null);
   useGiveUp(top, TOP_STEPS);
-  const merges = useRef<HTMLSpanElement>(null);
-  useGiveUp(merges, BRANCH_STEPS);
+  const second = useRef<HTMLDivElement>(null);
+  useGiveUp(second, SECOND_STEPS);
   return (
     <header className="pr-header h-header-h min-w-0 flex-none bg-bg-chrome ps-16 pe-12 pb-6">
       <div ref={top} className="give-up flex min-w-0 items-center gap-12">
@@ -136,10 +136,10 @@ export function PRHeader({
         {status}
         {account}
       </div>
-      <div className="flex min-w-0 items-center gap-12">
+      <div ref={second} className="give-up flex min-w-0 items-center gap-12">
         <span
-          ref={merges}
-          className="give-up flex min-w-0 items-center gap-6 whitespace-nowrap text-fg-muted text-small"
+          data-fit
+          className="flex min-w-0 items-center gap-6 whitespace-nowrap text-fg-muted text-small"
         >
           {head === undefined || base === undefined ? (
             missing === undefined && <Skeleton className="w-tab-w" />
@@ -149,7 +149,7 @@ export function PRHeader({
                 // Its room, held until GitHub names the author, who is never assumed deleted.
                 <Skeleton className="w-48 flex-none" />
               ) : (
-                // Whole until the branches have gone (`cut`).
+                // Whole until all else the row gives up has gone (`cut`).
                 <strong data-cuts className="min-w-cut truncate font-semibold text-fg">
                   {author ?? 'Deleted account'}
                   {/* Merged, its branch is the subject: who merged it isn't always its author. */}
@@ -198,10 +198,12 @@ const TOP_STEPS = ['keys', 'detail', 'as', 'cut', 'title', 'account'] as const;
 
 /**
  * What the header's second row gives up where its branches can't show a few letters each: "wants
- * to merge" and both branches, whole, so a branch is never cut to a letter; then its author's end,
- * which is cut down to `min-w-cut` (`cut`), so what comes after is never drawn over it.
+ * to merge" and both branches, whole, so a branch is never cut to a letter; then what a feature's
+ * control there says besides its own words, as why a comparison starts where it does (`detail`);
+ * then its author's end, which is cut down to `min-w-cut` (`cut`), so what comes after is never
+ * drawn over it.
  */
-const BRANCH_STEPS = ['branches', 'cut'] as const;
+const SECOND_STEPS = ['branches', 'detail', 'cut'] as const;
 
 /** A branch in the header: cut short no further than a few letters, and given up whole after. */
 function BranchAtLeast({ name, base = false }: { name: string; base?: boolean }) {

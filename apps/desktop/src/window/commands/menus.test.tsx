@@ -21,6 +21,7 @@ import {
   currentMenu,
   Menus,
   openMenu,
+  openLinkMenu,
   openMenuAtFocus,
   openMenuOf,
   useMenuTarget,
@@ -35,8 +36,8 @@ beforeAll(() => {
 });
 
 /**
- * A feature declared only for these tests: commands with a menu on a file, a line, a thread and an
- * offer.
+ * A feature declared only for these tests: commands with a menu on a file, a line, a thread, an
+ * offer and a link.
  */
 const declared = defineCommands(
   'tree',
@@ -76,6 +77,13 @@ const declared = defineCommands(
       targets: ['notice'],
       menu: { on: 'notice', order: 10 },
     },
+    copyLink: {
+      label: 'Copy link',
+      group: 'Go',
+      keys: [],
+      targets: ['link'],
+      menu: { on: 'link', order: 10 },
+    },
     open: { label: 'Open a PR', group: 'Go', keys: ['cmd+l'] },
     quit: {
       label: 'Quit Lo',
@@ -113,6 +121,7 @@ function commands() {
         },
       },
       copyPath: record('tree.copyPath'),
+      copyLink: record('tree.copyLink'),
       comment: record('tree.comment'),
       dismiss: record('tree.dismiss'),
       open: record('tree.open'),
@@ -197,6 +206,16 @@ function Clickable({
 }
 
 const file: Target = { kind: 'file', file: 'plugins/rate-limit.ts' };
+
+/** Opens the menu the keyboard opens for what has focus, and closes it: where it opened. */
+function openedAt() {
+  act(() => {
+    openMenuAtFocus();
+  });
+  const anchor = currentMenu()?.anchor;
+  act(closeMenu);
+  return anchor;
+}
 
 describe('a right-click', () => {
   it('opens the menu of the target clicked, with its keys in this system’s form', () => {
@@ -467,6 +486,53 @@ describe('from the keyboard', () => {
     await vi.waitFor(() => expect(ran).toEqual([{ id: 'tree.show', target: file }]));
   });
 
+  it('opens at the row or line it’s for, on what of it is on screen, however far its pane is scrolled', () => {
+    const page = mount(
+      <>
+        <div id="pane" style={{ overflowY: 'auto' }}>
+          <div id="list" data-lo-scope="tree" tabIndex={-1}>
+            <div id="row" />
+          </div>
+          <div id="code" data-lo-scope="diff">
+            <div className="cm-content" tabIndex={-1} />
+          </div>
+        </div>
+        <Menus />
+      </>,
+    );
+    /** Element `id` is `height` tall from `y`. */
+    const at = (id: string, y: number, height: number) => {
+      const element = page.querySelector<HTMLElement>(`#${id}`)!;
+      element.getBoundingClientRect = () => DOMRect.fromRect({ x: 40, y, width: 600, height });
+      return element;
+    };
+    Object.defineProperty(at('pane', 100, 700), 'scrollHeight', { value: 5000 });
+    const list = at('list', -2000, 5000);
+    setScopeSource(list, { target: () => file });
+    list.focus();
+    // On no row, near the corner of what's on screen of the list.
+    expect(openedAt()).toEqual({ x: 56, y: 116 });
+    list.setAttribute('aria-activedescendant', 'row');
+    at('row', 300, 24);
+    expect(openedAt()).toEqual({ x: 40, y: 300, width: 600, height: 24 });
+    // A row that starts over the pane, and one that isn't in it at all.
+    at('row', 60, 90);
+    expect(openedAt()).toEqual({ x: 40, y: 100, width: 600, height: 50 });
+    at('row', -900, 90);
+    expect(openedAt()).toEqual({ x: 340, y: 450 });
+
+    const diff = at('code', -2000, 5000);
+    setScopeSource(diff, {
+      keyState: () => ({ mode: 'normal', pending: false, target: file }),
+      atCursor: () => new DOMRect(200, 320, 0, 20),
+      passKeys: () => {},
+      clearPending: () => {},
+      setVimKeys: () => {},
+    });
+    diff.querySelector<HTMLElement>('.cm-content')!.focus();
+    expect(openedAt()).toEqual({ x: 200, y: 320, width: 0, height: 20 });
+  });
+
   it('opens from a `⋯` a key pressed as it does from the keyboard, and from one the pointer pressed with nothing highlighted', async () => {
     const page = mount(
       <>
@@ -524,6 +590,44 @@ describe('from the keyboard', () => {
       expect(thread).not.toHaveBeenCalled();
     },
   );
+
+  it('opens the menu of the link with focus, though the keyboard’s row is out of sight, and brings back a link that is', () => {
+    const page = mount(
+      <>
+        <div id="pane" data-lo-scope="timeline" style={{ overflowY: 'auto' }}>
+          <a
+            role="link"
+            tabIndex={0}
+            onContextMenu={(event) => {
+              openLinkMenu({ url: 'https://example.com' }, { x: 0, y: 0 });
+              event.preventDefault();
+            }}
+          />
+        </div>
+        <Menus />
+      </>,
+    );
+    const pane = page.querySelector<HTMLElement>('#pane')!;
+    Object.defineProperty(pane, 'scrollHeight', { value: 5000 });
+    pane.getBoundingClientRect = () => new DOMRect(0, 100, 600, 700);
+    const row = vi.fn<() => void>();
+    setScopeSource(pane, { target: () => ({ ...file, away: { line: row } }) });
+    const link = page.querySelector<HTMLElement>('[role="link"]')!;
+    link.getBoundingClientRect = () => new DOMRect(40, -300, 60, 18);
+    link.focus();
+    act(() => {
+      openMenuAtFocus();
+    });
+    expect(currentMenu()).toBeUndefined();
+    // It's 400 px over the pane.
+    expect(pane.scrollTop).toBe(-400);
+    link.getBoundingClientRect = () => new DOMRect(40, 300, 60, 18);
+    act(() => {
+      openMenuAtFocus();
+    });
+    expect(currentMenu()?.target.kind).toBe('link');
+    expect(row).not.toHaveBeenCalled();
+  });
 
   it('returns focus to the element it was opened from', async () => {
     const page = mount(

@@ -58,21 +58,40 @@ test('a row that gave something up has it back as the room beside it grows, thou
   expect(await at(page, 1440)).toEqual(['', '']);
 });
 
-test('the header’s second row cuts its author’s name once its branches have gone and it still doesn’t fit, so nothing after is drawn over it', async () => {
+test('narrowed, the header’s second row gives up its branches, then what the chip after them says besides the revisions, then cuts its author’s name, and the chip is never drawn over that', async () => {
   const page = await open();
-  expect((await at(page, 160))[0]).toBe('branches');
-  // What the spacer beside it has to spare, past its least.
-  const spare = await page.evaluate(() => {
-    const row = document.querySelector('#frame .give-up:not(:has(h1))')!;
-    return row.nextElementSibling!.getBoundingClientRect().width - 8;
-  });
-  expect((await at(page, 160 - Math.floor(spare) - 4))[0]).toBe('branches cut');
-  const [author, after] = await page.evaluate(() => {
-    const row = document.querySelector('#frame .give-up:not(:has(h1))')!;
-    const name = row.querySelector('strong')!.getBoundingClientRect();
-    return [name.right, row.nextElementSibling!.getBoundingClientRect().left];
-  });
-  expect(author).toBeLessThanOrEqual(after);
+  const widths = Array.from({ length: 63 }, (_, step) => 1440 - step * 20);
+  const seen = await page.evaluate(async (each) => {
+    const frame = document.getElementById('header')!;
+    const row = frame.querySelector('.give-up:not(:has(h1))')!;
+    const name = row.querySelector('strong')!;
+    const chip = document.getElementById('chip')!;
+    const [revisions, reason] = chip.querySelectorAll('span');
+    const found = [];
+    for (const width of each) {
+      frame.style.width = `${width}px`;
+      await window.waits.resized(`the header laid out ${width} px wide`, frame);
+      found.push({
+        width,
+        gave: row.getAttribute('data-gave-up') ?? '',
+        cut: name.scrollWidth > name.clientWidth,
+        apart: name.getBoundingClientRect().right <= chip.getBoundingClientRect().left,
+        revisions: revisions!.offsetWidth,
+        heard: getComputedStyle(reason!).display !== 'none',
+      });
+    }
+    return found;
+  }, widths);
+  const gave = seen.map((each) => each.gave).filter((each, nth, all) => each !== all[nth - 1]);
+  expect(gave).toEqual(['', 'branches', 'branches detail', 'branches detail cut']);
+  for (const { width, gave: steps, cut, apart, revisions, heard } of seen) {
+    expect([cut, apart, revisions, heard], `${width} px`).toEqual([
+      steps.endsWith('cut'),
+      true,
+      seen[0]!.revisions,
+      true,
+    ]);
+  }
 });
 
 /** The first row of the header in its own frame, which holds the merge status. */

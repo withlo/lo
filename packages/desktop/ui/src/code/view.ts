@@ -230,7 +230,7 @@ import {
 } from './rows.ts';
 import { heldByScreenKey } from './screen.ts';
 import { searchesWait, type Waiting } from './search.ts';
-import { lineInSight, lineOn } from './sight.ts';
+import { cursorBox, lineInSight, lineOn } from './sight.ts';
 import { commentIn, named, newNames, rangeNamed, type ThreadHost, Threads } from './threads.ts';
 import {
   type BoxHost,
@@ -4435,6 +4435,10 @@ class View implements DiffView {
       away: this.#away(target),
       plain: !vimOn(),
     };
+  }
+
+  atCursor(): DOMRect | undefined {
+    return cursorBox(this.#viewOf(this.#activePane()));
   }
 
   passKeys(keys: readonly string[]): void {
