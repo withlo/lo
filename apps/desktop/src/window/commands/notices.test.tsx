@@ -356,7 +356,9 @@ describe('why a press did nothing', () => {
     expect(said()).toBe('');
     // The pointer's is one.
     press('c', () => refuse('No more changes'));
-    act(() => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+    act(() => {
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    });
     expect(said()).toBe('');
   });
 

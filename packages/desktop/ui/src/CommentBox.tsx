@@ -725,9 +725,9 @@ export function CommentBoxFootBar({
       >
         {foot.attach !== undefined && <Attach attach={foot.attach} />}
         {foot.discard !== undefined && (
-          <span className={foot.discard.empty === true ? 'invisible flex' : 'flex'}>
+          <div className={foot.discard.empty === true ? 'invisible flex' : 'flex'}>
             <Discard discard={foot.discard} reason={reasonId(id, reasons, foot.discard.why)} />
-          </span>
+          </div>
         )}
         {vim && focused && foot.mode !== undefined && (
           <span className={`ms-4 ${mode({ kind: foot.mode.kind })}`}>{foot.mode.name}</span>

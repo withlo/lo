@@ -62,8 +62,9 @@ const said = vi.hoisted(() => ({
   blockDraws: true,
   /** How many keys, clicks and wheel turns the reader has made. */
   inputs: 0,
-  /** What was refused, and said so. */
+  /** What a press couldn't do, and what GitHub refused once it was asked, as each was said. */
   refused: [] as string[],
+  remarked: [] as string[],
   /** Whether a draft of the edit was kept from before. */
   hadDraft: false,
   /** The edits whose drafts `i` started went, as no box opened for them, and the accounts'. */
@@ -78,6 +79,7 @@ vi.mock('../../../window/commands/notices.tsx', async (original) => ({
   notify: (title: string, body: string, more: Parameters<typeof Notices.notify>[2]) =>
     said.toasts.push({ title, body, more }),
   refuse: (title: string) => said.refused.push(title),
+  remark: (title: string) => said.remarked.push(title),
 }));
 vi.mock('./threads.ts', async (original) => ({
   ...(await original<typeof Threads>()),
@@ -248,6 +250,7 @@ beforeEach(() => {
     blockDraws: true,
     inputs: 0,
     refused: [],
+    remarked: [],
     hadDraft: false,
     dropped: [],
     droppedAs: [],
@@ -654,7 +657,7 @@ describe('what main’s acts said of a change before its answer, coming after it
     const going = resolveThread(TAB, row());
     main.answer(REFUSED);
     await going;
-    expect(said.refused).toHaveLength(1);
+    expect(said.remarked).toHaveLength(1);
     takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('waiting')] });
     takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
     expect(acting.get(VIEW).size).toBe(0);
@@ -734,7 +737,7 @@ describe('what main’s acts said of a change before its answer, coming after it
     takeActs({ id: VIEW, login: 'rozed-bot', acts: [deleting('sending')] });
     takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
     expect(said.told).toEqual([]);
-    expect(said.refused).toHaveLength(2);
+    expect(said.remarked).toHaveLength(2);
   });
 
   test('a delete on the pull request GitHub took says so once, as its answer comes, in either order', async () => {
@@ -843,7 +846,7 @@ describe('a switch of the repo’s account', () => {
     takeActs({ id: VIEW, login: 'elle-kzn', acts: [deleting('checking')] });
     refused.answer({ kind: 'refused', refusal: { kind: 'notAllowed', reasons: [] } });
     await deletingIt;
-    expect(said.refused.at(-1)).toContain('rozed-bot');
+    expect(said.remarked.at(-1)).toContain('rozed-bot');
     expect(acting.get(VIEW).get('IC_1')?.stands).toBe('checking');
   });
 

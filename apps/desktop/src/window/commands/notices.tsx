@@ -7,15 +7,14 @@
 // alone, in the status bar, and the next press takes it away: what it says is of the last one. Where
 // the bar can't, it's a toast, which goes the same way.
 //
-// A note is one line: the result (`announce`), what came with it (`remark`), or the reason (`refuse`).
-// A failure is said where it
-// happened, in a `Problem` or on the control that was pressed. Only one with nothing in view to
-// host it is a note, at danger tone, with what main said behind Details where it said something:
-// `fail` for what failed alone, as for a key pressed with no control for it on screen, and `notify`
-// for what failed with why under it, as for a command run from the menu. What a note says first is
-// what happened, never a command's name. Its icon says which a note is: a tick for what's done, a
-// failure's for what failed, a warning's for what can't be done here at all or wants a look, and an
-// info icon for a reason.
+// A note is one line: the result (`announce`), what came with it (`remark`), or the reason
+// (`refuse`). A failure is said where it happened, in a `Problem` or on the control that was
+// pressed. Only one with nothing in view to host it is a note, at danger tone, with what main said
+// behind Details where it said something: `fail` for what failed alone, as for a key pressed with
+// no control for it on screen, and `notify` for what failed with why under it, as for a command run
+// from the menu. What a note says first is what happened, never a command's name. Its icon says
+// which a note is: a tick for what's done, a failure's for what failed, a warning's for what can't
+// be done here at all or wants a look, and an info icon for a reason.
 
 import {
   StatusItem,
