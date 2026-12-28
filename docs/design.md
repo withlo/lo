@@ -521,7 +521,8 @@ same in every tab, and kept when Lo restarts.
 ### Using it
 
 - **Changed files.** Selecting one scrolls the diff to it. The tree follows the diff and highlights
-  the file the keys act on: the cursor's while its line is on screen, or else the one at the top.
+  the file the keys act on: the cursor's while its line is on screen, or else the one at the top,
+  which the header pinned there names too.
 - **Unchanged files.** Selecting one opens it read-only in the whole-file view, and `⌃o` returns to
   where you were.
 - **Finding files.** `⌘P` finds any file in the repo, with changed files listed first.
@@ -552,10 +553,18 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
 - **Context.** Unchanged code is collapsed and expands in place: 20 lines at a time from the end you
   click, or the one the cursor is nearer, or all of it. The code at that end stays where it is on
   screen. From a change, the keys act on the unchanged code around it. One key shows the whole file.
+  Collapsed code opens only when you ask: a line at the top of the screen that a new push or the
+  local copy's diff would collapse stays drawn, that line alone. Selecting from or to collapsed code
+  takes all its lines.
 - **Jumps.** A jump lands where what it goes to can be read. A file's header goes to the top of the
   screen. A change, a thread, a match or a definition goes a quarter of the way down, unless all of
   it is on screen already, with a few lines under it: then nothing scrolls. Where there's no further
-  to go that way, the cursor stays and a note says so.
+  to go that way, the cursor stays and a note says so: "No more changes below", or "No more changes
+  in open files" where a file that way is closed or not drawn.
+- **The cursor out of sight.** Scrolling leaves the cursor where it was, and no key acts on a line
+  or a thread you can't see. One on a file, as `e`, `za`, `gf` or `yp`, takes the file at the top of
+  the screen. One on a line or a thread, as `c`, `r` or `x`, scrolls back to it, and the next press
+  acts. A thread is in sight while any of its card is.
 - **Whitespace.** Whitespace changes are shown, and a key hides them.
 - **Renames.** A renamed file shows as a rename, with any changes to its contents.
 - **Generated files.** Files the repo's `.gitattributes` marks `linguist-generated`, and common
@@ -1226,7 +1235,10 @@ coming is called off, with what Lo said of it, when the diff on screen shows the
 for, or when `⌃o` or `⌃i` goes elsewhere first. A file-level thread shows its file's header. In the
 diff, `]t` and `[t` jump between the threads the panel lists, as its filter says, a stop for each, a
 file's threads under its header included. The thread landed on is ringed, the panel goes to it, and
-the status bar says which it is: "Unresolved thread 4 of 31".
+the status bar says which it is: "Unresolved thread 4 of 31". A closed file opens for a thread in
+it. After the diff's last, `]t` goes on to those the diff doesn't show, such as outdated ones, as
+`⏎` on them in the panel does, and `[t` from the first of them comes back to the diff it left. Where
+it can't get to some, it says how many: "3 more unresolved threads in the panel".
 
 ### Timeline
 

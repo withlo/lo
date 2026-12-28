@@ -119,6 +119,12 @@ export interface Declaration {
   readonly keys: readonly KeySpec[];
   /** What it acts on. Without it, nothing in particular (`none`). */
   readonly targets?: readonly TargetKind[];
+  /**
+   * It acts on the file a line or a header is in, whichever line that is: `e` marks the file viewed.
+   * So with the cursor out of sight it takes the file on screen, as the tree marks it, where a
+   * command on a line or a thread shows that first (`Away`).
+   */
+  readonly onFile?: true;
   readonly when?: When;
   /**
    * `own`: one of Vim's keys, documented and never taken. `motion`: one of Lo's jumps, which a

@@ -23,6 +23,18 @@ export interface Span {
 }
 
 /**
+ * What a key does about a line, a header or a thread that's out of sight, as the cursor's is once the
+ * reader has scrolled away from it: it never acts on it unseen. One on the file (`onFile`) takes the
+ * file on screen; any other brings what it's for back on screen, and the next press acts on it.
+ */
+export interface Away {
+  /** The file on screen, by the line or header at the top of it. */
+  readonly file: LineTarget | HeaderTarget;
+  /** Brings what the key is for back on screen. */
+  show(): void;
+}
+
+/**
  * A line, or the lines `v` selected, with the thread on it when there's one to act on, and the
  * comment box a key in one under it is in.
  */
@@ -55,6 +67,8 @@ export interface LineTarget {
    * the commands that comment take. `at` is the line and column clicked, for the rest.
    */
   selected?: Span;
+  /** From a key, the line is out of sight. */
+  away?: Away;
 }
 
 /** A draft's mark beside lines, by the line it's on: what `⏎` there opens. */
@@ -91,6 +105,8 @@ export interface HeaderTarget {
   thread?: string;
   /** The comment box the key is in, by its caller's name for it. */
   box?: string;
+  /** From a key, the header is out of sight, and none is pinned for its file. */
+  away?: Away;
 }
 
 export interface ThreadTarget {
@@ -273,9 +289,11 @@ export function fit<K extends TargetKind>(
  * one, or a line that gives one. A header names its file before anything on it. A term's row in a
  * glossary, with focus on its term, is on a row too, though it gives none: the commands that take a
  * row, as a queue's, never take a term's, but a key for what's on a row holds there, as `⏎`
- * expanding it does.
+ * expanding it does. One out of sight has no keys of its own: they're those of the file on screen.
  */
 export function isOn(target: Target, kind: TargetKind): boolean {
+  const away = awayOf(target);
+  if (away) return isOn(away.file, kind);
   if (target.kind === 'selection' && kind !== 'selection') {
     return isOn(target.on ?? NO_TARGET, kind);
   }
@@ -283,6 +301,11 @@ export function isOn(target: Target, kind: TargetKind): boolean {
     return true;
   }
   return target.kind === kind || (target.kind === 'line' && fit([kind], target) !== undefined);
+}
+
+/** What a key does about `target` while it's out of sight, or nothing while it's in sight. */
+export function awayOf(target: Target): Away | undefined {
+  return target.kind === 'line' || target.kind === 'header' ? target.away : undefined;
 }
 
 function isOneOf<K extends TargetKind>(target: Target, kinds: readonly K[]): target is TargetOf<K> {

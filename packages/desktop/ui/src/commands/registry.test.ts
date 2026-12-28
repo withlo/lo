@@ -49,6 +49,74 @@ function setup(
   return { registry, ran, errors, refused, press, pressRead };
 }
 
+describe('a target out of sight', () => {
+  const on = { scope: 'diff', mode: 'normal' } as const;
+  const commands = defineCommands('sight', {
+    fold: {
+      label: 'Collapse file',
+      group: 'View',
+      keys: ['z a'],
+      targets: ['line'],
+      onFile: true,
+      when: on,
+    },
+    foldThread: {
+      label: 'Collapse thread',
+      group: 'View',
+      keys: ['z a'],
+      targets: ['thread'],
+      when: { ...on, on: 'thread' },
+    },
+  });
+
+  /** A view on `target`, out of sight until its line is brought back, with a.ts's line 90 on top. */
+  function scrolledAway(target: LineTarget) {
+    const ran: Ran[] = [];
+    const made = setup({ commands: testCommands(ran, [commands]) });
+    const view = new FakeView();
+    view.target = target;
+    const away = { file: place(90), show: vi.fn(() => void (view.away = undefined)) };
+    view.away = away;
+    return { ...made, ran, view, away, at: scope('diff', view) };
+  }
+
+  test('is brought back by a key on it, which acts at the next press', () => {
+    const { press, ran, refused, away, at } = scrolledAway({ ...place(4), thread: 't1' });
+    press(['r'], at);
+    expect(ran).toEqual([]);
+    expect(refused).toEqual([]);
+    expect(away.show).toHaveBeenCalledOnce();
+    press(['r'], at);
+    expect(ran).toEqual([['diff.reply', { kind: 'thread', thread: 't1' }]]);
+    expect(away.show).toHaveBeenCalledOnce();
+  });
+
+  test('gives a key on the file the file on screen, and one on neither its own way', () => {
+    const { registry, press, ran, away, at } = scrolledAway({ ...place(4), thread: 't1' });
+    // The file's, though the line out of sight has a thread, which is the key's while it's in sight.
+    press(['z', 'a', 'g', 'i'], at);
+    expect(ran).toEqual([
+      ['sight.fold', place(90)],
+      ['diff.inline', { kind: 'none' }],
+    ]);
+    registry.run('diff.nextFile', { ...place(4), away }, undefined, true);
+    expect(ran.at(-1)?.[0]).toBe('diff.nextFile');
+    expect(away.show).not.toHaveBeenCalled();
+    away.show();
+    press(['z', 'a'], at);
+    expect(ran.at(-1)?.[0]).toBe('sight.foldThread');
+  });
+
+  test('is brought back by the palette and the app menu too', () => {
+    const { registry, ran, away } = scrolledAway(place(4));
+    const target = { ...place(4), away };
+    expect(registry.enabled('diff.comment', target, true)).toBe(true);
+    expect(registry.run('diff.comment', target, undefined, true)).toBe('');
+    expect(ran).toEqual([]);
+    expect(away.show).toHaveBeenCalledOnce();
+  });
+});
+
 describe('running a command', () => {
   test('its handler gets the target as a kind it takes', () => {
     const { registry, ran } = setup();

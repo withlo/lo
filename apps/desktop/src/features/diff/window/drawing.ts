@@ -375,8 +375,9 @@ export function draw(options: DrawOptions): Drawing {
   const steady = (change: () => void) => {
     const top = view.viewport();
     change();
-    // A line that was on screen stays drawn, though the new diff collapses the lines around it.
-    if (top.at.kind === 'line') view.fold({ kind: 'line', at: top.at.at }, 'open');
+    // A line that was on screen stays drawn, though the new diff collapses the lines around it: that
+    // one line, as the reader opened nothing.
+    if (top.at.kind === 'line') view.uncover(top.at.at);
     view.holdTop(top);
   };
 
@@ -552,10 +553,11 @@ export function draw(options: DrawOptions): Drawing {
       commentLines: (file) => threader()?.commentLines?.(tab.id, file),
       stopsAt: (thread) => threader()?.stopsAt?.(tab.id, thread) ?? true,
       landed: (thread) => threader()?.landed?.(tab.id, thread),
-      spent(of, forward) {
+      entering: (id) => enter(id),
+      spent(of, forward, out) {
         const given = threader();
-        if (of === 'thread' && given?.spent) given.spent(forward);
-        else refuse(noMore(STOPS[of], forward));
+        if (of === 'thread' && given?.spent) given.spent(tab.id, forward, out);
+        else refuse(noMore(STOPS[of], forward, out > 0));
       },
       // "Show in overview": a jump, from the line the note is under.
       explained(block, line) {
@@ -734,19 +736,6 @@ export function draw(options: DrawOptions): Drawing {
     onThreads(tab.id, () => showThreads()),
     hintsShown.subscribe(hint),
   ];
-  /** The file `target` is in, while it's on screen, or else the one at the top of it. */
-  const fileAt = (target: Target): string => {
-    const spot = spotOf(target);
-    const top = spot && view.probe.spotTop(spot);
-    const box = parent.getBoundingClientRect();
-    if (spot && top !== undefined && top >= box.top && top < box.bottom) {
-      return spot.kind === 'header' ? spot.file : spot.at.file;
-    }
-    const [first] = view.filesOnScreen();
-    if (first !== undefined) return first;
-    const there = spot ?? view.viewport().at;
-    return there.kind === 'header' ? there.file : there.at.file;
-  };
   const setShown = (shown: boolean) => {
     if (shown === (showing !== undefined)) return;
     if (!shown) {
@@ -765,7 +754,6 @@ export function draw(options: DrawOptions): Drawing {
         acted,
         enter,
         toTop,
-        fileAt,
         viewedHere(id, viewed, next) {
           // The next file's header stays where it is on screen, if it's there, and otherwise
           // comes to the top, as the next thing to read; with no file left to read, this one's.
@@ -820,7 +808,7 @@ export function draw(options: DrawOptions): Drawing {
       }),
     ];
     // The tree marks the file the keys act on again.
-    followFile(tab.id, loader.ids.keyOf(fileAt(view.keyState().target)));
+    followFile(tab.id, loader.ids.keyOf(view.keysFile()));
     // A place asked for while another middle view was on screen, as `⌃o` back from a whole file
     // asks for the place it left. The cursor already there stays as it is: revealing it again
     // would scroll it to the screen's edge, moving what's on screen. A file the tree or a link asked
@@ -899,6 +887,8 @@ export function draw(options: DrawOptions): Drawing {
     }
     settle();
   };
+  // Drawn anew, its cursor is on no thread `]t` took the last one's to.
+  threader()?.landed?.(tab.id, undefined);
   showThreads(true);
   return {
     view,

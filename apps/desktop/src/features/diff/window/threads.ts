@@ -94,8 +94,11 @@ export interface Threader {
   stopsAt?(tab: string, thread: string): boolean;
   /** `]t` took tab `tab`'s cursor to thread `thread`, or it left the one it was on. */
   landed?(tab: string, thread: string | undefined): void;
-  /** `]t`, going `forward`, or `[t` found no more threads to stop at. */
-  spent?(forward: boolean): void;
+  /**
+   * `]t`, going `forward`, or `[t` found no more threads to stop at in tab `tab`'s diff. `out` is how
+   * many it has in files that show none of their lines, which it couldn't get to.
+   */
+  spent?(tab: string, forward: boolean, out: number): void;
 }
 
 /**

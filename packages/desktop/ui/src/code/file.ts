@@ -22,6 +22,7 @@ import {
 import { Decoration, type DecorationSet, EditorView, lineNumbers } from '@codemirror/view';
 
 import {
+  type Away,
   type HeaderTarget,
   KEY_EVENT,
   type KeySource,
@@ -572,7 +573,25 @@ class WholeFile implements FileView {
       pending: vimPending(view),
       count: vimCount(view),
       target,
+      away: this.#away(target),
       plain: !vimOn(),
+    };
+  }
+
+  /** While the cursor's line is out of sight: its file still, and what brings the line back. */
+  #away(target: LineTarget | HeaderTarget): Away | undefined {
+    const view = this.#view;
+    if (!this.#showing()) return undefined;
+    // One a key just moved comes on screen as the editor measures.
+    view.lineBlockAtHeight(0);
+    const { number, from } = view.state.doc.lineAt(view.state.selection.main.head);
+    if (partlyOnScreen(view, from, this.dom.getBoundingClientRect())) return undefined;
+    return {
+      file: target,
+      show: () => {
+        this.#showAt(number, this.dom.clientHeight * LAND_AT);
+        landLine(view, number);
+      },
     };
   }
 

@@ -30,6 +30,7 @@ import { Decoration, type DecorationSet, EditorView, gutter, GutterMarker } from
 import type { FileDiff } from '@lo/diff';
 
 import {
+  type Away,
   controlOf,
   type HeaderTarget,
   KEY_EVENT,
@@ -90,6 +91,7 @@ import {
   vimOn,
   vimPending,
 } from './keys.ts';
+import { landLine } from './landing.ts';
 import { laneUpdate, setLane, threadLane } from './lanes.ts';
 import { marking } from './marks.ts';
 import { type Band, pickLines, restingEnd } from './pick.ts';
@@ -1812,8 +1814,32 @@ class Excerpt implements ExcerptView {
       pending: vimPending(view),
       count: vimCount(view),
       target: this.#target(),
+      away: this.#away(),
       plain: !vimOn(),
     };
+  }
+
+  /**
+   * While the cursor's line, and what's drawn under it, is scrolled out of sight with the page
+   * around the block: the block's file still, and what brings the line back.
+   */
+  #away(): Away | undefined {
+    const view = this.#view;
+    const { number, from } = view.state.doc.lineAt(view.state.selection.main.head);
+    if (!this.#drawn() || this.#lineOnScreen(number)) return undefined;
+    return {
+      file: this.#targetAt(number),
+      show: () => {
+        this.#show(number);
+        view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'center' }) });
+        landLine(view, number);
+      },
+    };
+  }
+
+  /** Whether the block is laid out, not hidden with the view it's in. */
+  #drawn(): boolean {
+    return this.dom.isConnected && this.dom.getClientRects().length > 0;
   }
 
   passKeys(keys: readonly string[]): void {

@@ -800,6 +800,11 @@ export class Beside {
     return this.#pop?.pinned ?? false;
   }
 
+  /** The popover's element, while it's pinned with thread `id` in it. */
+  pinnedOver(id: string): HTMLElement | undefined {
+    return this.pinned().includes(id) ? this.#pop?.dom : undefined;
+  }
+
   closePopover(): boolean {
     if (!this.#pop?.open) return false;
     this.#pop.close();

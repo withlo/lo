@@ -996,6 +996,24 @@ test('the next file’s header pushes the pinned row up as it comes under it, an
   expect(await pinned()).toEqual({ path: 'src/c.ts', transform: '' });
 });
 
+test('beside a deleted file’s lines, with the cursor two files down, a key on a file acts on the one the pinned header and the tree name', async () => {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  await page.evaluate(() => window.harness.openDeleted());
+  await frames(page);
+  const on = () => page.evaluate(() => window.harness.keysOn());
+  expect(await on()).toEqual({ key: 'c', tree: 'c', away: undefined });
+  // `src/a.ts`'s removed lines to 400 px down, with nothing beside them, and `src/b.ts` from there.
+  await page.mouse.move(150, 300);
+  await page.mouse.wheel(0, -5000);
+  await frames(page);
+  await page.evaluate(() => window.harness.headerAt('src/b.ts', 400));
+  await frames(page);
+  expect((await page.evaluate(() => window.harness.pinned()))?.path).toBe('src/a.ts');
+  expect(await on()).toEqual({ key: 'a', tree: 'a', away: 'a' });
+});
+
 /** Each box on `page`: its width, and whether what's drawn at either end of its middle is the box. */
 function boxesOn(page: Page) {
   return page.evaluate(() =>
@@ -2067,6 +2085,35 @@ test('Shift alone leaves the `+` where it is, and a key a command takes after it
   await frames(page);
   expect((await picking(page)).commented).toHaveLength(1);
   await expect(add).toBeHidden();
+});
+
+test('with the cursor scrolled out of sight, `c` brings its line back, and comments only once it, or its thread’s card, is on screen', async () => {
+  const page = await openPicking('split');
+  const wheel = async () => {
+    await page.mouse.move(150, 100);
+    await page.mouse.wheel(0, 260);
+    await frames(page);
+    expect(await page.evaluate(() => window.harness.cursorOnScreen())).toBe(false);
+  };
+  const comment = async () => {
+    await page.keyboard.press('c');
+    await frames(page);
+    return (await picking(page)).commented.length;
+  };
+  await page.evaluate(() => {
+    window.harness.setHeight(200);
+    window.harness.cursor(7);
+  });
+  await frames(page);
+  await wheel();
+  expect(await comment()).toBe(0);
+  expect(await page.evaluate(() => window.harness.cursorOnScreen())).toBe(true);
+  expect(await comment()).toBe(1);
+  // Under a thread taller than the screen, the line is gone and its card isn't.
+  await page.evaluate(() => window.harness.threads([{ id: 't', line: 7, height: 900 }], true));
+  await drawn(page, ['t']);
+  await wheel();
+  expect(await comment()).toBe(2);
 });
 
 test('inline, Shift with a click on the `+` of a line no range from the cursor’s line can end on comments on that line alone', async () => {

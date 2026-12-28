@@ -117,6 +117,9 @@ in Settings.
   toggle, leaves focus where it was, and a key pressed on a control there, or on nothing, goes to
   what's in front: the view, or a dialog, menu or popover that's open. Chrome is what can't be
   selected (`user-select: none`), so anything in it to type in or copy still takes a click.
+- **A key never acts on what you can't see.** With the cursor scrolled out of sight in code, a key
+  on a file takes the file at the top of the screen, and one on a line or a thread scrolls back to
+  it, so the next press acts. A command on a file says so in its `keys.ts` (`onFile`).
 - **A view, a tab and a popup give focus back where it was.** A tab or a view comes back with focus
   on what had it there, a half-written comment first of all; a click on nothing in a view leaves
   that behind. A popover or menu gives it back to what had it as it opened, or else to its trigger.

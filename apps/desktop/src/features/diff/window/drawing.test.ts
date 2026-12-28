@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { diffText, type FileDiff } from '@lo/diff';
-import type { DiffView, Probe, ThreadView } from '@lo/ui/code';
+import type { DiffView, Probe, ThreadView, Viewport } from '@lo/ui/code';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PullTab } from '../../tab/window/shared.ts';
@@ -24,6 +24,9 @@ const focused: string[] = [];
 /** The threads the stand-in view was given, and what each header counts of them, in order. */
 const threadsTold: string[] = [];
 const counted: string[] = [];
+/** What's at the top of the stand-in's screen. */
+const HEADER_ON_TOP: Viewport = { at: { kind: 'header', file: 'd0', side: 'new' }, offset: 0 };
+let onTop = HEADER_ON_TOP;
 /** How far down the page each file's header is drawn, by its id. */
 const tops = new Map<string, number>();
 /** How tall the stand-in's headers are, in pixels. */
@@ -39,7 +42,7 @@ vi.mock('@lo/ui/code', () => ({
   createDiffView: (): Partial<Omit<DiffView, 'probe'>> & {
     probe: Pick<Probe, 'spotTop' | 'spotBottom'>;
   } => ({
-    viewport: () => ({ at: { kind: 'header', file: 'd0', side: 'new' }, offset: 0 }),
+    viewport: () => onTop,
     scrollTo: (viewport) => {
       const { at } = viewport;
       moved.push(`scroll ${at.kind === 'header' ? at.file : at.at.file} ${viewport.offset}`);
@@ -54,8 +57,10 @@ vi.mock('@lo/ui/code', () => ({
         return top === undefined ? undefined : top + HEADER;
       },
     },
-    fold: () => undefined,
+    fold: (_at, how) => void told.push(`fold ${how}`),
+    uncover: ({ file, line }) => void told.push(`uncover ${file} ${line}`),
     filesOnScreen: () => onScreen,
+    keysFile: () => onScreen[0] ?? 'd0',
     // As a swap that adds a row would, unless the test says otherwise.
     keepsShape: () => keeps,
     keyState: () => ({ mode: 'normal', pending: false, target: { kind: 'none' } }),
@@ -288,6 +293,7 @@ beforeEach(() => {
   tops.clear();
   tookLines = undefined;
   keeps = false;
+  onTop = HEADER_ON_TOP;
   onScreen = ['d0'];
   highlighting = true;
 });
@@ -401,6 +407,19 @@ describe('the local copy’s files swapped in place', () => {
     expect(closing.map((share) => share.join(', '))).toEqual(
       ['d0', 'd1', 'd2', 'd3', 'd4'].map((id) => `collapsed ${id} true`),
     );
+  });
+});
+
+describe('the line at the top of the screen', () => {
+  it('stays shown as a change comes from the background, which opens no fold beside it', async () => {
+    keeps = true;
+    const loader = await drawnGithub(work, ['src/a.ts']);
+    onTop = { at: { kind: 'line', at: { file: 'd0', side: 'new', line: 4 } }, offset: 6 };
+    told.length = 0;
+    loader.take(state('shown', 'local'));
+    await waitFor(() => told.includes('uncover d0 4'));
+    expect(told).toContain('lines d0 local shown');
+    expect(told.filter((each) => each.startsWith('fold'))).toEqual([]);
   });
 });
 

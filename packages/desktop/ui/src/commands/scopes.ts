@@ -2,7 +2,7 @@
 // commands its keys can run. A scope's element can also have a source: a code view's `KeySource`,
 // which reports Vim's state, or a `TargetSource` for what a key there acts on.
 
-import type { Target } from './targets.ts';
+import type { Away, Target } from './targets.ts';
 
 /** The attribute that names a scope. */
 export const SCOPE_ATTRIBUTE = 'data-lo-scope';
@@ -35,13 +35,15 @@ export interface KeySource {
    * line, the lines `v` selected, a thread. `plain` says the view has no Vim, as with Vim keys off:
    * it's in normal mode to Lo's keys, in visual mode while lines are selected, or, where every key
    * types, in insert mode; nothing is pending but a key of its own it was handed back (the first
-   * `g` of `g g`), and Lo's motions are the registry's to run.
+   * `g` of `g g`), and Lo's motions are the registry's to run. `away` says the target is out of
+   * sight, and what a key does then.
    */
   keyState(): {
     mode: Mode;
     pending: boolean;
     count?: number | undefined;
     target: Target;
+    away?: Away | undefined;
     plain?: boolean | undefined;
   };
   /** Keys the registry held back, replayed into Vim, in Vim's key notation (`y`, `<C-o>`). */
@@ -122,11 +124,17 @@ export function scopesOver(scope: FoundScope): readonly string[] {
   return names;
 }
 
-/** What a key in `scope` acts on. */
+/** What a key in `scope` acts on, or what it's for while that's out of sight (`away`). */
 export function scopeTarget(scope: FoundScope): Target {
   const { source } = scope;
   if (source === undefined) return { kind: 'none' };
-  return isKeySource(source) ? source.keyState().target : source.target();
+  return isKeySource(source) ? sighted(source.keyState()) : source.target();
+}
+
+/** What a key acts on in a code view in the state it says, saying itself whether it's in sight. */
+export function sighted({ target, away }: ReturnType<KeySource['keyState']>): Target {
+  if (away === undefined) return target;
+  return target.kind === 'line' || target.kind === 'header' ? { ...target, away } : target;
 }
 
 /** Input types that don't take text. */

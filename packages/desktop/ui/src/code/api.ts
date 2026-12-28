@@ -5,6 +5,7 @@
 import type { FileDiff, WordRange } from '@lo/diff';
 
 import type {
+  Away,
   HeaderTarget,
   KeySource,
   LineTarget,
@@ -18,6 +19,7 @@ import type {
 import type { IconName } from '../icons.ts';
 
 export type {
+  Away,
   FileDiff,
   HeaderTarget,
   KeySource,
@@ -867,9 +869,9 @@ export interface DiffView extends KeySource {
   pinThread(id: string, focus?: boolean): boolean;
   /**
    * Moves the cursor to the line thread `id` is on, lands it, and shows the thread: beside lines,
-   * its popover pinned under the line, as `pinThread` pins it; between lines, opened, its line put
-   * at the top of the screen. Focus stays where it is. A jump the reader asked for. Says whether
-   * the view has it.
+   * its popover pinned under the line, as `pinThread` pins it; between lines, opened. Its file opens
+   * too, if it's closed, and its line lands as `]t`'s does, the thread the keys act on. Focus stays
+   * where it is. A jump the reader asked for. Says whether the view has it.
    */
   showThread(id: string): boolean;
   /**
@@ -970,6 +972,11 @@ export interface DiffView extends KeySource {
    * a cursor a key or `reveal` just moved on screen, though the editor hasn't scrolled to it yet.
    */
   filesOnScreen(): readonly string[];
+  /**
+   * The file the keys act on, as the tree and the header pinned over the top show it: the one the
+   * cursor is in while its line is in sight, or else the one at the top of the screen.
+   */
+  keysFile(): string;
   /** What's at the top of the screen as the next frame shows it, as `filesOnScreen` reads it. */
   viewport(): Viewport;
   /**
@@ -1005,6 +1012,11 @@ export interface DiffView extends KeySource {
    * or a file.
    */
   fold(at: Target, how: Fold): void;
+  /**
+   * Shows line `at` if its file collapses it, as a new diff can: that line and no more, however many
+   * are collapsed around it. No jump and no key: neither the cursor nor the scroll moves for it.
+   */
+  uncover(at: Place): void;
   /** Whether there are lines for `fold` to open or close at `at`. */
   canFold(at: Target, how: 'open' | 'all' | 'close'): boolean;
   /**
@@ -1103,16 +1115,24 @@ export interface DiffEvents {
   /** Vim's mode changed in the view's code: for the status bar. */
   mode(mode: Mode): void;
   /**
-   * The file the keys act on changed: the one the cursor is in while it's on screen, else the one at
-   * the top of it. The tree follows.
+   * The file the keys act on (`keysFile`) changed. The tree follows.
    */
   file(id: string): void;
   /** Whether `]t` stops at thread `id`: at every one, unless the caller says. */
   stopsAt?(id: string): boolean;
   /** The cursor is on thread `id`, which `]t` or `[t` took it to, or, with none, left the one it was on. */
   landed?(id: string | undefined): void;
-  /** `]c` and kin found no more `of` what they go to, `forward` or back, so the cursor stayed. */
-  spent?(of: JumpTo, forward: boolean): void;
+  /**
+   * `]t`, or `showThread`, goes into file `id` for a thread in it, which shows none of its lines: a
+   * caller that keeps lines of it out gives them now. The view opens it after, if it's closed.
+   */
+  entering?(id: string): void;
+  /**
+   * `]c` and kin found no more `of` what they go to, `forward` or back, so the cursor stayed. `out`
+   * is how many are out of their reach, in files that show none of their lines: threads in any that
+   * doesn't open, or for the rest, the files that way that aren't open.
+   */
+  spent?(of: JumpTo, forward: boolean, out: number): void;
   /**
    * A jump, from one spot to another: a motion that jumps (`G`, `/`, `]f`), `jump` or
    * `otherSide`. The caller records `from` in the tab's history, which `⌃o` walks back with

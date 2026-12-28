@@ -75,6 +75,10 @@ function setLines(wrapped: number, added = 0): void {
 
 const textOf = (lines: readonly string[]): string => `${lines.join('\n')}\n`;
 
+/** `count` lines: `name` and the line's number on each. */
+const linesOf = (name: string, count: number): string[] =>
+  Array.from({ length: count }, (_, index) => `${name} ${index + 1}`);
+
 /** How tall each thread's card is drawn, by its id. */
 const heights = new Map<string, number>();
 /** The threads whose card is drawn two frames after it's asked for, as a component may be. */
@@ -182,6 +186,8 @@ const narrows: boolean[] = [];
 
 let shown: DiffView | undefined;
 let whole: FileView | undefined;
+/** The file the view had the tree follow last, in the scene with a deleted file. */
+let followed: string | undefined;
 
 /** The comment command the `+` runs, in the scene that picks lines, and what it ran on. */
 const commenting = defineCommands('comments', {
@@ -355,6 +361,58 @@ const harness = {
       const before = lines.old.length === 0 ? undefined : textOf(lines.old);
       shown.setDiff(id, diffText(before, textOf(lines.new)));
     }
+  },
+  /**
+   * Draws three files side by side: `src/a.ts`, 40 lines, deleted, and `src/b.ts` and `src/c.ts`, 60
+   * lines each, added, with focus in the code and the cursor on `src/c.ts`'s line 30.
+   */
+  openDeleted(): void {
+    const files = [
+      { id: 'a', change: 'deleted' as const, lines: { old: linesOf('a', 40), new: [] } },
+      { id: 'b', change: 'added' as const, lines: { old: [], new: linesOf('b', 60) } },
+      { id: 'c', change: 'added' as const, lines: { old: [], new: linesOf('c', 60) } },
+    ];
+    shown = createDiffView(
+      root(),
+      {
+        files: files.map((each) => ({
+          ...each,
+          path: `src/${each.id}.ts`,
+          header: { additions: each.lines.new.length, deletions: each.lines.old.length },
+        })),
+        layout: 'split',
+        vimKeys: [],
+        nonce: 'harness',
+      },
+      {
+        cursor: ignore,
+        mode: ignore,
+        file: (id) => void (followed = id),
+        jumped: ignore,
+        load: ignore,
+        menu: ignore,
+      },
+    );
+    for (const { id, lines: sides } of files) {
+      const [before, after] = [sides.old, sides.new].map((side) =>
+        side.length === 0 ? undefined : textOf(side),
+      );
+      shown.setDiff(id, diffText(before, after));
+    }
+    shown.reveal({ kind: 'line', at: { file: 'c', side: 'new', line: 30 } });
+    shown.focus();
+  },
+  /**
+   * The file a key on a file acts on, the one the view had the tree follow last, and with the cursor
+   * out of sight, the one it says such a key takes, in the scene with a deleted file.
+   */
+  keysOn(): { key: string; tree: string | undefined; away: string | undefined } {
+    const file = view().keyState().away?.file;
+    return {
+      key: view().keysFile(),
+      tree: followed,
+      away: file && (file.kind === 'header' ? file.file : file.at.file),
+    };
   },
   /**
    * Draws two files in `layout` for picking lines with the `+`: `src/a.ts`, 80 lines, line 6 and

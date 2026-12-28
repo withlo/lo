@@ -513,7 +513,7 @@ describe('jumps', () => {
   test('`]t` goes past the threads the caller has it pass, and says where it is, or that there are no more', () => {
     const passed = new Set(['old']);
     const landed = vi.fn<(thread: string | undefined) => void>();
-    const spent = vi.fn<(of: string, forward: boolean) => void>();
+    const spent = vi.fn<(of: string, forward: boolean, out: number) => void>();
     const shown = open({ ...events(), stopsAt: (id) => !passed.has(id), landed, spent });
     shown.setThreads(
       [
@@ -533,13 +533,84 @@ describe('jumps', () => {
     expect(landed).toHaveBeenLastCalledWith('two');
     expect(spent).not.toHaveBeenCalled();
     shown.jump('thread', 1);
-    expect(spent).toHaveBeenLastCalledWith('thread', true);
+    expect(spent).toHaveBeenLastCalledWith('thread', true, 0);
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 4));
     shown.jump('file', 1);
     expect(landed).toHaveBeenLastCalledWith(undefined);
     shown.reveal(onLine('a', 'new', 1));
     shown.jump('change', -1);
-    expect(spent).toHaveBeenLastCalledWith('change', false);
+    expect(spent).toHaveBeenLastCalledWith('change', false, 0);
+  });
+
+  test('`]t` opens a closed file for the threads in it, and counts those in files that don’t open', () => {
+    const entering = vi.fn<(id: string) => void>();
+    const spent = vi.fn<(of: string, forward: boolean, out: number) => void>();
+    const shown = open({ ...events(), entering, spent });
+    shown.setThreads(
+      [
+        thread('one', at('a', 'new', 3)),
+        thread('two', at('b', 'new', 4)),
+        thread('three', at('b', 'new', 8)),
+        // On a file too large to draw unasked, whose lines the view doesn't have.
+        thread('large', at('d', 'new', 40)),
+      ],
+      plain().render,
+    );
+    shown.setCollapsed('b', true);
+    shown.reveal(onLine('a', 'new', 1));
+    shown.jump('thread', 1);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 3));
+    expect(entering).not.toHaveBeenCalled();
+    expect(shown.foldOf('b')).toBe('expand');
+    vimIn('After').keys(']', 't');
+    expect(shown.foldOf('b')).toBe('collapse');
+    expect(entering.mock.calls).toEqual([['b']]);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 4));
+    shown.jump('thread', 1);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 8));
+    expect(spent).not.toHaveBeenCalled();
+    shown.jump('thread', 1);
+    expect(spent).toHaveBeenLastCalledWith('thread', true, 1);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 8));
+    // Closed over the cursor, the file is behind `[t` and ahead of `]t`, from its first thread.
+    shown.setCollapsed('b', true);
+    shown.jump('thread', -1);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 3));
+    expect(shown.foldOf('b')).toBe('expand');
+    shown.reveal(onLine('b', 'new', 8));
+    shown.jump('thread', 1);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 4));
+    // Asked for by name, as from the threads panel, it opens the same way.
+    shown.setCollapsed('b', true);
+    expect(shown.showThread('three')).toBe(true);
+    expect(shown.foldOf('b')).toBe('collapse');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('b', 'new', 8));
+    expect(shown.keyState().target).toMatchObject({ thread: 'three' });
+  });
+
+  test('inline, `[t` into a file that starts closed says where it came from, though its lines come in above', () => {
+    const on = events();
+    const [a, b] = files;
+    const shown = open(on, { layout: 'inline', files: [{ ...a!, collapsed: true }, b!] });
+    shown.setThreads([thread('one', at('a', 'new', 36))], plain().render);
+    shown.reveal(onLine('b', 'new', 4));
+    vimIn('Changes').keys('[', 't');
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 36));
+    expect(on.jumped).toHaveBeenLastCalledWith(onLine('b', 'new', 4), onLine('a', 'new', 36));
+  });
+
+  test('`]c` says there are files that way it passed over, closed or not drawn', () => {
+    const spent = vi.fn<(of: string, forward: boolean, out: number) => void>();
+    const shown = open({ ...events(), spent });
+    shown.setCollapsed('b', true);
+    shown.setCollapsed('c', true);
+    shown.reveal(onLine('a', 'new', 37));
+    shown.jump('change', 1);
+    expect(spent).toHaveBeenLastCalledWith('change', true, 3);
+    // Those behind it are open.
+    shown.reveal(onLine('a', 'new', 1));
+    shown.jump('change', -1);
+    expect(spent).toHaveBeenLastCalledWith('change', false, 0);
   });
 
   test("Vim runs Lo's motions with counts, under the keys it's given", () => {
@@ -672,6 +743,22 @@ describe('folds', () => {
       expect(runs()).toEqual(before);
     });
 
+    test('a line hidden by a change nobody asked for shows alone, and one in sight opens nothing', () => {
+      const on = events();
+      const shown = show(on);
+      shown.reveal(longLine(60));
+      on.cursor.mockClear();
+      shown.uncover(at('l', 'new', 63));
+      expect(runs()).toEqual(before);
+      shown.uncover(at('l', 'new', 100));
+      const apart = [before[0], '36 unchanged lines', '36 unchanged lines', before[2]];
+      expect(runs()).toEqual(apart);
+      shown.uncover(at('l', 'new', 100));
+      expect(runs()).toEqual(apart);
+      expect(shown.probe.cursor()?.at).toMatchObject(longLine(60));
+      expect(on.cursor).not.toHaveBeenCalled();
+    });
+
     test('its row names what each word shows, and a click takes the one lit or pressed', () => {
       const asked: Ran[] = [];
       const fold = { group: 'View', targets: ['line'], when: { scope: 'diff' } } as const;
@@ -789,6 +876,27 @@ describe('targets', () => {
     });
     after.keys('<Esc>');
     expect(shown.keyState().mode).toBe('normal');
+  });
+
+  test('collapsed lines at an end of those selected are selected whole, as they show', () => {
+    const shown = open();
+    const after = vimIn('After');
+    // From new line 9 down onto the fold of lines 10 to 17, by its first line, document line 11.
+    shown.reveal(onLine('a', 'new', 9));
+    after.keys('V', '1', '1', 'G');
+    const down = { kind: 'line', at: { file: 'a', side: 'new', from: 9, to: 17 } };
+    expect(shown.keyState().target).toEqual(down);
+    // Up onto it from line 18, by its last, and on it alone.
+    after.keys('<Esc>');
+    shown.reveal(onLine('a', 'new', 18));
+    after.keys('V', '1', '8', 'G');
+    const up = { kind: 'line', at: { file: 'a', side: 'new', from: 10, to: 18 } };
+    expect(shown.keyState().target).toEqual(up);
+    after.keys('<Esc>');
+    shown.reveal(onLine('a', 'new', 12));
+    after.keys('V');
+    const alone = { kind: 'line', at: { file: 'a', side: 'new', from: 10, to: 17 } };
+    expect(shown.keyState().target).toEqual(alone);
   });
 
   test('lines selected across files are the cursor’s line, with each file’s lines across', () => {

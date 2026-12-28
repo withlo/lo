@@ -165,11 +165,13 @@ export {
   type VimKey,
 } from './scopes.ts';
 export {
+  awayOf,
   fit,
   NO_TARGET,
   plainTarget,
   targetKinds,
   together,
+  type Away,
   type BlockTarget,
   type Selected,
   type SelectionTarget,
