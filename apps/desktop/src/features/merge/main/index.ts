@@ -8,11 +8,10 @@
 // layers below it, or a chain's bottom layer, whose layers above Lo then moves onto the root
 // (`./chains.ts`), or any of them once you've approved it, through the review feature; for a pull
 // request in a merge queue, its place there and why it left (`./queued.ts`); and the watch over
-// auto-merge turned on after your approval (`./watch.ts`), kept in `merge_shipped` for a Lo started
-// again. A merge whose end the window hasn't
-// heard is kept too, in `merge_pressed` (`./pressed.ts`): quitting waits a while for it, and a Lo
-// started again says how it ended, and what it left. The squash commit's text the reader typed is kept
-// until the pull request merges, in `merge_typed` (`./typed.ts`).
+// auto-merge turned on for a head you approved (`./watch.ts`), kept in `merge_shipped` for a Lo started
+// again. A merge whose end the window hasn't heard is kept too, in `merge_pressed` (`./pressed.ts`):
+// quitting waits a while for it, and a Lo started again says how it ended, and what it left. The squash
+// commit's text the reader typed is kept until the pull request merges, in `merge_typed` (`./typed.ts`).
 
 import { MergeJobs, PullRef, squashText, type Poller } from '@lo/github';
 import { app, BrowserWindow } from 'electron';
@@ -229,7 +228,7 @@ export default defineFeature(contract, {
       log,
     });
     watch = watching;
-    // Auto-merge turned on after your approval before Lo last quit is watched again.
+    // Auto-merge turned on for a head you approved, before Lo last quit, is watched again.
     watching.start();
     stops.push(
       use(github).onEvent((event) => {

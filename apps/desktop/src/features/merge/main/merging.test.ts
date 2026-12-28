@@ -560,6 +560,9 @@ function setup(options: Setup = {}) {
         const now = yoursIn(value);
         return now === undefined || now === given.was || now === 'APPROVED';
       },
+      took(_login, _pull, head) {
+        given = { head, was: undefined };
+      },
       unsure: () => unsure,
       settled: () => new Promise((resolve) => settling.push(resolve)),
       look() {
@@ -1265,7 +1268,7 @@ describe('a press while Lo is still reading what it takes', () => {
     for (const [run, change] of presses) {
       expect(await press(run, change)).toMatchObject({ kind: 'held' });
       expect(await run.ended('notSent')).toMatchObject({
-        state: { why: 'Couldn’t check it in time.' },
+        state: { why: 'It took too long.' },
         together: null,
       });
       await moment();
@@ -1279,13 +1282,32 @@ describe('a press while Lo is still reading what it takes', () => {
     const run = asleep(onMerged, 2);
     await press(run, { together });
     expect(await run.ended('notSent')).toMatchObject({
-      state: { why: 'Couldn’t check it in time.' },
+      state: { why: 'It took too long.' },
       together: { phase: 'stopped', text: '#138’s base branch is now main.' },
     });
     await moment();
     expect(run.sent).toEqual([]);
     expect(run.moves.map((move) => move.pr)).toEqual([138]);
     expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
+  });
+
+  it('goes no later when it isn’t held: a merge, a queue entry, auto-merge, or one past the rules', async () => {
+    const queued = factsOf({ queueRequired: true });
+    const presses: [Run, Asked][] = [
+      [asleep(setup), 'merge'],
+      [asleep((options) => setup({ facts: queued, ...options })), 'merge'],
+      [asleep((options) => setup({ facts: factsOf(WAITING), ...options })), 'autoMerge'],
+      [asleep((options) => setup({ facts: factsOf(REVIEW_OWED), ...options })), 'override'],
+      [asleep(onMerged), 'merge'],
+    ];
+    for (const [run, asked] of presses) {
+      const offer = await run.offer(asked);
+      expect(run.confirm(offer, SQUASH, '138')).toEqual({ kind: 'sent' });
+      expect((await run.ended('notSent')).state).toMatchObject({ why: 'It took too long.' });
+      await moment();
+      expect([...run.sent, ...run.auto, ...run.moves]).toEqual([]);
+      expect(run.turns.busy(PULL.repo, [138, 139])).toEqual([]);
+    }
   });
 
   it('never goes once its account is signed out, or removed', async () => {
@@ -2079,6 +2101,13 @@ function approving() {
   return { approve: () => promise, says: resolve };
 }
 
+/** What GitHub answers to a merge: it refuses the first, and takes the next. */
+function refusedOnce(): () => Promise<Submitted | MergeRefusal> {
+  const answers: (Submitted | MergeRefusal)[] = [{ refusal: 'other', message: 'Try again.' }];
+  const taken = answer('pending', { uuid: UUID });
+  return () => Promise.resolve(answers.shift() ?? { kind: 'accepted', uuid: UUID, answer: taken });
+}
+
 /** Your pending review of `head`, with `comments` in it. */
 function pendingOn(head: string, comments: number) {
   return { id: 'PRR_1', commit: { oid: head }, comments: { totalCount: comments } };
@@ -2155,7 +2184,7 @@ describe('approve and ship', () => {
     expect([run.approved.length, run.sent.length]).toEqual([1, 1]);
   });
 
-  it('held, approves nothing once the computer slept past its 15 seconds, and merges nothing where it slept before that', async () => {
+  it('held, approves nothing once the computer slept as it went, and merges nothing where it slept after that', async () => {
     // In the approval's own turn, then in the merge's.
     for (const [sleeps, approval] of [
       [1, 'waits'],
@@ -2366,6 +2395,40 @@ describe('approve and ship', () => {
     }
   });
 
+  it('gives what’s left the same 30 seconds, from its own press', async () => {
+    const submitted = refusedOnce();
+    const run = asleep((options) => setup({ facts: reviewing(), submitted, ...options }), 3);
+    run.confirm(await run.offer('ship'));
+    await run.ended('refused');
+    // The computer sleeps while the merge waits for GitHub to count the approval.
+    run.confirm(await run.offer());
+    expect(await run.ended('notSent')).toMatchObject({ state: { why: 'It took too long.' } });
+    await moment();
+    expect([run.approved.length, run.sent.length]).toEqual([1, 1]);
+    expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+  });
+
+  it('gives a merge in auto-merge’s place no longer than the press had', async () => {
+    for (const [answered, kind] of [
+      [999, 'merged'],
+      [11_000, 'notSent'],
+    ] as const) {
+      const { approve, says } = approving();
+      const on = Promise.withResolvers<MergeRefusal>();
+      const run = setup({ facts: reviewing(CHECKING), approve, autoOn: () => on.promise });
+      run.confirm(await run.offer('ship'));
+      run.set.slept(29_000);
+      says({ kind: 'approved' });
+      await vi.waitFor(() => expect(run.auto).toHaveLength(1));
+      run.set.slept(answered);
+      on.resolve({ refusal: 'canMergeNow' });
+      expect(await run.ended(kind)).toMatchObject({ kind: 'merge', approval: 'done' });
+      await moment();
+      expect(run.sent).toHaveLength(kind === 'merged' ? 1 : 0);
+      expect(run.turns.busy(PULL.repo, [138])).toEqual([]);
+    }
+  });
+
   it('never approves twice: once GitHub took the approval, only what’s left is offered, until a read says it was dismissed', async () => {
     const down = new GithubError({ kind: 'network', failure: 'offline', message: 'ENOTFOUND' });
     const failures: (() => Promise<MergeRefusal>)[] = [
@@ -2390,23 +2453,18 @@ describe('approve and ship', () => {
       run.confirm(left);
       await run.ended('autoMergeOn');
       expect([run.approved.length, run.auto.length]).toEqual([1, 2]);
+      // Your approval goes with it all the same, so it's watched as the first was.
+      expect(run.watched).toHaveLength(2);
+      expect(run.watched[1]).toMatchObject({
+        shipped: { head: HEAD },
+        heard: [autoState('SQUASH')],
+      });
       run.set.facts(reviewing({ ...CHECKING, reviews: mine('DISMISSED') }));
       expect((await run.offer('ship')).approval).toMatchObject({ again: true });
     }
 
     // The merge that's left still waits for GitHub to count the approval.
-    const refusing: (() => Promise<MergeRefusal>)[] = [
-      () => Promise.resolve({ refusal: 'other', message: 'Try again.' }),
-    ];
-    const accepted: Submitted = {
-      kind: 'accepted',
-      uuid: UUID,
-      answer: answer('pending', { uuid: UUID }),
-    };
-    const merge = setup({
-      facts: reviewing(),
-      submitted: () => refusing.shift()?.() ?? Promise.resolve(accepted),
-    });
+    const merge = setup({ facts: reviewing(), submitted: refusedOnce() });
     merge.confirm(await merge.offer('ship'));
     await merge.ended('refused');
     expect((await merge.offers()).ship).toEqual({ kind: 'status' });
@@ -2489,6 +2547,8 @@ describe('approve and ship', () => {
       state: { refusal: { kind: 'approvedLate' } },
     });
     expect(run.sent).toEqual([]);
+    // Kept for a Lo started again before the reader is told.
+    expect(run.pressed.list()).toMatchObject([{ approved: NOW }]);
     // Pressed again, only what's left goes.
     expect((await run.offers()).ship).toEqual({ kind: 'status' });
     run.confirm(await run.offer());
@@ -2535,11 +2595,31 @@ describe('approve and ship', () => {
         heard: [autoState('SQUASH')],
       },
     ]);
-    // Turned on without an approval, a push merges with nothing of yours.
-    const alone = setup({ facts: factsOf(WAITING) });
-    alone.confirm(await alone.offer('autoMerge'));
-    await alone.ended('autoMergeOn');
-    expect(alone.watched).toEqual([]);
+    // Turned on without an approval of that head, a push merges with nothing of yours.
+    const older = reviewing({ ...CHECKING, reviews: mine('APPROVED', NEWER) });
+    for (const facts of [factsOf(WAITING), older]) {
+      const alone = setup({ facts });
+      alone.confirm(await alone.offer('autoMerge'));
+      await alone.ended('autoMergeOn');
+      expect(alone.watched).toEqual([]);
+    }
+  });
+
+  it('turns auto-merge on by itself for a head you approved before, kept for the watch too', async () => {
+    const reviews = mine('APPROVED');
+    const facts = reviewing({ ...CHECKING, reviews, reviewDecision: 'APPROVED' });
+    const run = setup({ facts });
+    const offer = await run.offer('autoMerge');
+    run.confirm(offer);
+    // Pressed before all of it was read, too.
+    const held = reading({}, facts);
+    await press(held, { kind: 'autoMerge', named: offer.named });
+    held.release();
+    const shipped = { login: 'rozed-bot', pull: PULL, head: HEAD, base: 'main', method: 'SQUASH' };
+    for (const each of [run, held]) {
+      expect((await each.ended('autoMergeOn')).approval).toBeUndefined();
+      expect(each.watched).toEqual([{ shipped, heard: [autoState('SQUASH')] }]);
+    }
   });
 
   it('merges, once, where GitHub won’t turn auto-merge on as it can merge now', async () => {
@@ -2602,6 +2682,9 @@ describe('approve and ship', () => {
     again.merging.resume();
     expect(await again.ended('notSent')).toMatchObject({ ...never, approval: 'done' });
     expect([next.approved, again.approved]).toEqual([[], []]);
+    // What it reads may be from before the approval: only what's left is offered, not another.
+    expect((await again.offers()).ship).toEqual({ kind: 'status' });
+    expect((await next.offers()).ship).toMatchObject({ kind: 'goes' });
 
     // Refused with no window left to hear it, the review says why: the merge, that it wasn't approved.
     const closed = setup({

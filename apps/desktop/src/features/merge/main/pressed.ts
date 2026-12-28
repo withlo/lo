@@ -10,14 +10,14 @@ import { plan, progress, refusal, writeKind, type Progress, type Refusal } from 
 export const sentPlan = plan.extend({ kind: writeKind });
 export type SentPlan = z.output<typeof sentPlan>;
 
-/** A plan as it's kept: `approved` once GitHub took the approval that goes first. */
-const keptPlan = sentPlan.extend({ approved: z.literal(true).optional() });
+/** A plan as it's kept: `approved`, when it was pressed, once GitHub took the approval that goes first. */
+const keptPlan = sentPlan.extend({ approved: z.number().optional() });
 
 /** A merge confirmed, as Lo keeps it. */
 export interface PressedMerge {
   readonly plan: SentPlan;
-  /** Whether GitHub took the approval that goes first, for a plan with one. */
-  readonly approved: boolean;
+  /** When it was pressed, for a plan whose approval goes first, once GitHub took that. */
+  readonly approved: number | undefined;
   /** Whether Lo knows it never went. Where it doesn't, it may be on GitHub. */
   readonly unsent: boolean;
   /** What GitHub calls it, once it took it. */
@@ -48,7 +48,7 @@ export class PressedStore {
         return [
           {
             plan: confirmed,
-            approved: approved === true,
+            approved,
             unsent: unsent === 1,
             uuid: typeof uuid === 'string' ? uuid : undefined,
             refusal: refusal.safeParse(read(row['refusal'])).data,
@@ -59,10 +59,10 @@ export class PressedStore {
   }
 
   /**
-   * Keeps what `confirmed` asks for, right before it's sent, in place of its pull request's last, and
-   * whether GitHub took the approval that goes first (`approved`).
+   * Keeps what `confirmed` asks for, right before it's sent, in place of its pull request's last, and,
+   * where GitHub took the approval that goes first, when it was pressed (`approved`).
    */
-  keep(confirmed: SentPlan, approved = false): void {
+  keep(confirmed: SentPlan, approved?: number): void {
     const { owner, repo, number, login, key } = confirmed;
     this.#database
       .prepare(
@@ -74,11 +74,11 @@ export class PressedStore {
       .run(owner, repo, number, login, key, asKept(confirmed, approved));
   }
 
-  /** GitHub took the approval that goes first, before what `confirmed` asks for. */
-  approved(confirmed: SentPlan): void {
+  /** GitHub took the approval that goes first, before what `confirmed`, pressed at `at`, asks for. */
+  approved(confirmed: SentPlan, at: number): void {
     this.#database
       .prepare('UPDATE merge_pressed SET plan = ? WHERE key = ?')
-      .run(asKept(confirmed, true), confirmed.key);
+      .run(asKept(confirmed, at), confirmed.key);
   }
 
   /** The merge named `key` never went, and won't. */
@@ -117,8 +117,8 @@ export class PressedStore {
 }
 
 /** `confirmed` as the column holds it. */
-function asKept(confirmed: SentPlan, approved: boolean): string {
-  return JSON.stringify({ ...confirmed, ...(approved && { approved }) });
+function asKept(confirmed: SentPlan, approved: number | undefined): string {
+  return JSON.stringify({ ...confirmed, approved });
 }
 
 /** What `text`, a column kept as JSON, holds: nothing for one that can't be read. */

@@ -18,9 +18,9 @@
 //
 // And approve and ship, `⌘⇧⏎`: a plan of the same kind, `ship`, whose first step approves the revision
 // on screen, through the review feature. What follows, a merge, the queue or auto-merge, goes through
-// the same jobs once GitHub has taken the approval, and `jobs` says how both go. Auto-merge it turned
-// on after your approval is watched, and what Lo does about a push after that approval is said on
-// `watched`.
+// the same jobs once GitHub has taken the approval, and `jobs` says how both go. Auto-merge turned on
+// for a head you approved, then or before, is watched, and what Lo does about a push after that approval
+// is said on `watched`.
 
 import { z } from 'zod';
 
@@ -863,7 +863,7 @@ export type JobView = z.output<typeof job>;
 
 /**
  * What the auto-merge watch did about a push, `head`, after you approved `approved`, on a pull
- * request whose auto-merge approve and ship turned on: turned auto-merge off; couldn't
+ * request whose auto-merge Lo turned on for that head: turned auto-merge off; couldn't
  * (`notTurnedOff`, for `why`); couldn't tell whether the push would merge with your approval
  * (`cantTell`), so it reads again; or watches no more, since GitHub doesn't show the pull request to
  * the account that turned it on (`cantWatch`, for `cause`), whether or not anything was pushed.

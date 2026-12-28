@@ -116,6 +116,7 @@ import {
   thenGoes,
   troubleLine,
   wantsYours,
+  youApproved,
   type HeaderLine,
   type HeldPress,
   type PanelHead,
@@ -482,9 +483,9 @@ function How({
 }
 
 /** What auto-merge, as the panel has it `shown`, waits for, and what a commit pushed before then would do. */
-function Waits({ shown, number }: { shown: PressShown; number: number }) {
+function Waits({ state, shown, number }: { state: MergeState; shown: PressShown; number: number }) {
   const said = saidOf(shown);
-  const warning = said && pushWarning(said);
+  const warning = said && pushWarning(said, youApproved(state, shown.head));
   return (
     <>
       <p className="m-0 text-fg text-small">{withBranch(onceLine(shown, number), shown.base)}</p>
@@ -743,7 +744,7 @@ function Body({
         </p>
       )}
       {goes && asked !== 'ship' && <Taking offer={shown} number={tab.number} title={title} />}
-      {asked === 'autoMerge' && <Waits shown={shown} number={tab.number} />}
+      {asked === 'autoMerge' && <Waits state={state} shown={shown} number={tab.number} />}
       {state.verdict === 'queued' && state.queue.method !== null && (
         <p className="m-0 text-fg-muted text-small">{queueLine(state.queue.method)}</p>
       )}

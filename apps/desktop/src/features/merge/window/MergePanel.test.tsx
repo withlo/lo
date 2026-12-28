@@ -714,6 +714,31 @@ it('goes on to the pull request above a merged one', async () => {
   ]);
 });
 
+/** It waits, and a push would merge with the approvals given, yours of `at` as `event`, with `change`. */
+function reviewedAt(
+  event: 'APPROVE' | 'REQUEST_CHANGES',
+  at: string,
+  change: Partial<MergeState> = {},
+): MergeState {
+  return waitingOf({ afterPush: 'keepsApprovals', yours: { event, on: at }, ...change });
+}
+
+it('says that auto-merge turns off after a push where you approved the head it goes at, and only there', async () => {
+  const off = 'auto-merge turns off if a commit is pushed after your approval.';
+  await opened(reviewedAt('APPROVE', HEAD));
+  expect(panel()?.textContent).toContain(`with the same approvals. While Lo is open, ${off}`);
+  for (const state of [
+    reviewedAt('APPROVE', NEWER),
+    reviewedAt('REQUEST_CHANGES', HEAD),
+    // The base branch wants a new approval then, so a push merges with none of yours.
+    reviewedAt('APPROVE', HEAD, { afterPush: 'newApproval' }),
+  ]) {
+    says(state);
+    expect(panel()?.textContent).toContain('GitHub merges #138 into main once');
+    expect(panel()?.textContent).not.toContain(off);
+  }
+});
+
 it('turns on auto-merge as its main button while waits are all that’s in the way', async () => {
   await opened(waitingOf({ afterPush: 'keepsApprovals' }));
   expect(primary()?.textContent).toContain('Turn on auto-merge');

@@ -1111,17 +1111,26 @@ export function onceLine(plan: Pick<Offer, 'kind' | 'named' | 'base'>, number: n
     : `GitHub merges #${number} into ${plan.base} once ${once}.`;
 }
 
-/** What turning auto-merge on warns of a commit pushed before it merges, if anything. */
-export function pushWarning(state: Pick<Said, 'afterPush' | 'base'>): string | undefined {
-  switch (state.afterPush) {
+/**
+ * What turning auto-merge on warns of a commit pushed before it merges, if anything. Where you approved
+ * the head it goes at (`yours`), it turns off when one comes, while Lo is open, and this says so.
+ */
+export function pushWarning(
+  { afterPush }: Pick<Said, 'afterPush'>,
+  yours: boolean,
+): string | undefined {
+  const off = yours
+    ? ' While Lo is open, auto-merge turns off if a commit is pushed after your approval.'
+    : '';
+  switch (afterPush) {
     case 'keepsApprovals':
-      return 'A commit pushed before it merges will merge with the same approvals.';
+      return `A commit pushed before it merges will merge with the same approvals.${off}`;
     case 'noReview':
-      return 'A commit pushed before it merges will merge without review.';
+      return `A commit pushed before it merges will merge without review.${off}`;
     case 'newApproval':
       return undefined;
     default:
-      state.afterPush satisfies never;
+      afterPush satisfies never;
       return undefined;
   }
 }
@@ -1277,6 +1286,11 @@ export function cantOverride(
  */
 export function nothingToApprove({ ship }: MergeState): boolean {
   return ship.kind === 'notPossible' && (ship.reason === 'own' || ship.reason === 'approved');
+}
+
+/** Whether you've approved `head`, as far as Lo knows. */
+export function youApproved({ yours }: Pick<MergeState, 'yours'>, head: string): boolean {
+  return yours?.event === 'APPROVE' && yours.on === head;
 }
 
 /** Whether your approval is what `state` is missing, and approving would let a merge follow. */
@@ -1488,16 +1502,10 @@ export function shipSteps(
   return [...steps, { ...follows, title: `${followTitle(kind, number, base)} once ${once}.` }];
 }
 
-/**
- * What approving and merging `offer` warns of a commit pushed before it merges, if anything: and that
- * auto-merge turns off when one comes, while Lo is open.
- */
+/** What approving and merging `offer` warns of a commit pushed before it merges, if anything. */
 export function shipWarning(offer: Pick<Offer, 'named' | 'base' | 'approval'>): string | undefined {
   const said = saidOf(offer);
-  if (!said || offer.approval?.alone !== false) return undefined;
-  const warning = pushWarning(said);
-  if (warning === undefined) return undefined;
-  return `${warning} While Lo is open, auto-merge turns off if a commit is pushed after your approval.`;
+  return said && offer.approval?.alone === false ? pushWarning(said, true) : undefined;
 }
 
 /**

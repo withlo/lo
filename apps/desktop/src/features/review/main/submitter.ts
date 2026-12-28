@@ -8,10 +8,15 @@
 // The summary is kept until GitHub takes it, and is marked with the text sent, and when, while it's
 // sent. When GitHub's answer is lost, the mark stays, a restart included, and once a while has
 // passed since it was sent, Lo reads your latest reviews afresh and looks among them for it, by
-// GitHub's clock: found, it was submitted, and the summary goes; otherwise the reader is told, and
-// may submit it again. A read that can't be made, as while offline, is tried again in a while; one
-// GitHub refuses says Lo can't tell, and then only the reader's "Check again" looks again. Until Lo
-// knows it wasn't submitted, nothing more is sent. Nothing is ever sent again by itself.
+// GitHub's clock: found, it was submitted, and the summary goes; still not there once GitHub would show
+// it, the reader is told, and may submit it again. A read that can't be made, as while offline, is
+// tried again in a while; one GitHub refuses says Lo can't tell, and then only the reader's "Check
+// again" looks again. Until Lo knows it wasn't submitted, nothing more is sent. Nothing is ever sent
+// again by itself.
+// An approval GitHub took counts from then on, whatever a read that may be from before it says, so
+// nothing approves that revision again by mistake. What the merge needs leaves a dismissed review out,
+// as it does one GitHub doesn't show yet, so where it shows none of yours for long, Lo asks GitHub for
+// your reviews, which say which it is.
 // As Lo quits, what was pressed still goes, for as long as the comments feature waits for the writes
 // under way. Each review pressed is kept until it settles (`./pressed.ts`), so a Lo started again
 // says one that never went, or that GitHub refused once the window had gone. Nothing here calls
@@ -135,8 +140,8 @@ export const LOOKS = 3;
 export const CLOCK_SLACK = 5_000;
 
 /**
- * How long after GitHub took an approval what it says of the pull request may still be from before it:
- * from then on, a review it doesn't show was taken back.
+ * How long after GitHub took a review what it says may still be from before it. A read sent sooner that
+ * doesn't show the review says nothing of whether GitHub has it.
  */
 export const SHOWN_IN = 30_000;
 
@@ -147,26 +152,60 @@ const STATES: Readonly<Record<ReviewEvent, string>> = {
   REQUEST_CHANGES: 'CHANGES_REQUESTED',
 };
 
+/** The state of an approval, or a request for changes, once it was dismissed. */
+const DISMISSED = 'DISMISSED';
+
 /** The verdict a submitted review's state says, if it says one. */
 function eventOf(state: string): ReviewEvent | null {
   return REVIEW_EVENTS.find((event) => STATES[event] === state) ?? null;
 }
 
-/** An approval GitHub took. */
-interface Given {
+/** The last review GitHub took that approves or asks for changes. */
+interface Taken {
+  /** GraphQL's `PullRequestReviewState` of it, as it was submitted. */
+  readonly state: string;
   /** The head it's of. */
   readonly head: string;
-  /** When GitHub took it, by this computer's clock. */
+  /** When it was sent, and when GitHub had taken it, by this computer's clock. */
+  readonly sentAt: number;
   readonly at: number;
-  /** What your review of that head said before it, as Lo had it: what still says so is from before. */
-  readonly was: string | undefined;
+  /** What your reviews of that head said before it, as far as Lo knows: what still says so is from before. */
+  readonly was: ReadonlySet<string>;
 }
 
-/** What `facts` say of `login`'s latest review, where it's of the pull request's head: its state. */
-function yoursOnHead({ pullRequest }: MergeFacts, login: string): string | undefined {
-  const { head, reviews } = pullRequest;
-  const yours = reviews.findLast((review) => sameLogin(review.author, login));
-  return yours?.commit?.toLowerCase() === head.toLowerCase() ? yours.state : undefined;
+/**
+ * What `facts` say of `login`'s latest review, where it's of `head`, the pull request's: its state. None
+ * where it was dismissed: GitHub leaves it out.
+ */
+function yoursOn(
+  { pullRequest }: MergeFacts,
+  login: string,
+  head = pullRequest.head,
+): string | undefined {
+  if (!sameCommit(pullRequest.head, head)) return undefined;
+  const yours = pullRequest.reviews.findLast((review) => sameLogin(review.author, login));
+  return sameCommit(yours?.commit, head) ? yours?.state : undefined;
+}
+
+/** Whether a read sent at `readAt` that has `shown` as your review may be from before `taken`. */
+function mayPredate(shown: string, readAt: number, { state, at, was }: Taken): boolean {
+  if (readAt < at) return true;
+  return readAt <= at + SHOWN_IN && (shown === state || was.has(shown));
+}
+
+/**
+ * Whether `read`, your latest reviews, has `taken` as dismissed: by GitHub's clock, none of that head
+ * from when it was sent on stands.
+ */
+function dismissedIn({ reviews, ahead = 0 }: ReviewsRead, { head, sentAt }: Taken): boolean {
+  const since = reviews.filter(
+    ({ state, commit, submittedAt }) =>
+      (state === DISMISSED || state === STATES.APPROVE || state === STATES.REQUEST_CHANGES) &&
+      sameCommit(commit, head) &&
+      submittedAt !== null &&
+      Date.parse(submittedAt) >= sentAt + ahead - CLOCK_SLACK,
+  );
+  return since.length > 0 && since.every(({ state }) => state === DISMISSED);
 }
 
 /** A view's account and pull request. */
@@ -181,6 +220,11 @@ function describe(error: unknown): string {
 
 /** Whether two logins name one account: GitHub's ignore case. */
 function sameLogin(a: string | null | undefined, b: string): boolean {
+  return a != null && a.toLowerCase() === b.toLowerCase();
+}
+
+/** Whether two names of a commit are one's: GitHub's ignore case. */
+function sameCommit(a: string | null | undefined, b: string): boolean {
   return a != null && a.toLowerCase() === b.toLowerCase();
 }
 
@@ -338,10 +382,15 @@ export class Submitter {
   readonly #looking = new Set<ReturnType<typeof setTimeout>>();
   /** Who waits to hear how an approval whose answer was lost settles, by account and pull request. */
   readonly #settling = new Map<string, ((approved: Approved) => void)[]>();
-  /** The last approval GitHub took, by account and pull request. */
-  readonly #given = new Map<string, Given>();
-  /** What your review of the head said as one was sent, by account and pull request. */
-  readonly #before = new Map<string, string | undefined>();
+  /** The last approval GitHub took, or request for changes, by account and pull request. */
+  readonly #taken = new Map<string, Taken>();
+  /**
+   * The last look for whether an approval was dismissed, by account and pull request: after which read
+   * of what the merge needs, sent when, and what it's over with.
+   */
+  readonly #looks = new Map<string, { readonly readAt: number; readonly over: Promise<void> }>();
+  /** What your reviews of the head said as one was sent, by account and pull request. */
+  readonly #before = new Map<string, ReadonlySet<string>>();
   #stopped = false;
 
   constructor(options: SubmitterOptions) {
@@ -512,7 +561,7 @@ export class Submitter {
         if (event === 'APPROVE' && !says && (await this.#gave(target, at))) {
           return refuse({ kind: 'approved' });
         }
-        this.#before.set(key, await this.#yours(target));
+        this.#before.set(key, await this.#said(target, at));
         // From here it may be on GitHub, until GitHub says otherwise: a restart keeps that.
         const sentAt = this.#now();
         this.#options.drafts.markSummarySent(login, pull, body, sentAt);
@@ -522,7 +571,7 @@ export class Submitter {
           sent = await turn.send(planned, going);
         } catch (error) {
           if (!(error instanceof GithubError) || !error.mayHavePosted()) throw error;
-          this.#lost(target, body, sentAt);
+          this.#lost(target, body, sentAt, this.#now());
           return { kind: 'lost' };
         }
         if ('refusal' in sent) {
@@ -530,7 +579,7 @@ export class Submitter {
           this.#unsent(target, refused);
           return { kind: 'refused', refusal: refused };
         }
-        this.#submitted(target, body, { event, on: at });
+        this.#submitted(target, body, sentAt, { event, on: at });
         return { kind: 'submitted', event };
       });
     } catch (error) {
@@ -566,15 +615,51 @@ export class Submitter {
 
   /**
    * Whether GitHub took an approval of `pull`'s head from `login` that `read` may be from before of. A
-   * review of yours that `read` has of it, other than one from before, came after: as dismissed, or
-   * asking for changes.
+   * review of yours that `read` has of it, other than one from before, came after. One that has none
+   * says nothing of the approval however late it's sent: GitHub doesn't show it yet, or it was
+   * dismissed. Sent late, it has Lo ask which, and the approval counts until GitHub says it was.
    */
   given(login: string, pull: PullRef, { value, fetchedAt }: Cached<MergeFacts>): boolean {
-    const given = this.#given.get(keyOf({ login, pull }));
-    if (given?.head !== value.pullRequest.head.toLowerCase()) return false;
-    if (fetchedAt > given.at + SHOWN_IN) return false;
-    const now = yoursOnHead(value, login);
-    return now === undefined || now === given.was || now === STATES.APPROVE;
+    const target = { login, pull };
+    const taken = this.#taken.get(keyOf(target));
+    if (taken?.state !== STATES.APPROVE) return false;
+    if (!sameCommit(value.pullRequest.head, taken.head)) return false;
+    const shown = yoursOn(value, login);
+    if (shown !== undefined) return mayPredate(shown, fetchedAt, taken);
+    if (fetchedAt > taken.at + SHOWN_IN) this.#lookDismissed(target, taken, fetchedAt);
+    return true;
+  }
+
+  /** {@link Submissions.took}. */
+  took(login: string, pull: PullRef, head: string, at: number): void {
+    const key = keyOf({ login, pull });
+    if ((this.#taken.get(key)?.at ?? 0) > at) return;
+    const state = STATES.APPROVE;
+    this.#taken.set(key, { state, head: head.toLowerCase(), sentAt: at, at, was: new Set() });
+    this.#options.approvalChanged(pull, login);
+  }
+
+  /**
+   * Asks GitHub whether `taken`, `target`'s approval, was dismissed, once for each read of what the
+   * merge needs that shows none, sent at `readAt`, and one at a time: then it counts no more.
+   */
+  #lookDismissed(target: Target, taken: Taken, readAt: number): void {
+    const key = keyOf(target);
+    const last = this.#looks.get(key);
+    if (this.#stopped || (last && last.readAt >= readAt)) return;
+    const look = async (): Promise<void> => {
+      await last?.over;
+      if (this.#stopped || this.#taken.get(key) !== taken) return;
+      try {
+        const read = await this.#options.readReviews(target.login, target.pull);
+        if (this.#stopped || this.#taken.get(key) !== taken || !dismissedIn(read, taken)) return;
+        this.#taken.delete(key);
+        this.#options.approvalChanged(target.pull, target.login);
+      } catch (error) {
+        this.#options.log(`looking whether an approval was dismissed: ${describe(error)}`);
+      }
+    };
+    this.#looks.set(key, { readAt, over: look() });
   }
 
   /** Whether Lo can't tell yet whether GitHub took the last review `login` sent to `pull`. */
@@ -584,17 +669,35 @@ export class Submitter {
     return stands === 'checking' || stands === 'unknown';
   }
 
-  /** Whether `target`'s account approved `head` a moment ago, as far as anything read since says. */
+  /**
+   * Whether `target`'s account approved `head`, as Lo last read it, or, where that may be from before
+   * what it sent, as that says, unless GitHub says it was dismissed since.
+   */
   async #gave(target: Target, head: string): Promise<boolean> {
-    if (this.#given.get(keyOf(target))?.head !== head) return false;
+    const { login, pull } = target;
+    const key = keyOf(target);
     const read = await this.#facts(target);
-    return !read || this.given(target.login, target.pull, read);
+    const shown = read && yoursOn(read.value, login, head);
+    const taken = this.#taken.get(key);
+    if (taken?.head !== head) return shown === STATES.APPROVE;
+    if (read && shown !== undefined && !mayPredate(shown, read.fetchedAt, taken)) {
+      return shown === STATES.APPROVE;
+    }
+    if (taken.state !== STATES.APPROVE) return false;
+    if (read && this.given(login, pull, read)) await this.#looks.get(key)?.over;
+    return this.#taken.get(key) === taken;
   }
 
-  /** What `target`'s review of the head says, as Lo last read it. */
-  async #yours(target: Target): Promise<string | undefined> {
+  /**
+   * What a read of `target`'s review of `head` may still say from before the one about to go: what it
+   * says as Lo last read it, and what those Lo sent of it say, which that read may be from before of.
+   */
+  async #said(target: Target, head: string): Promise<ReadonlySet<string>> {
     const read = await this.#facts(target);
-    return read && yoursOnHead(read.value, target.login);
+    const shown = read && yoursOn(read.value, target.login, head);
+    const taken = this.#taken.get(keyOf(target));
+    const sent = taken?.head === head ? [taken.state, ...taken.was] : [];
+    return new Set(shown === undefined ? sent : [shown, ...sent]);
   }
 
   /** What `target`'s merge needs, its reviews among it, as Lo last read it, if a tab shows it still. */
@@ -744,16 +847,29 @@ export class Submitter {
     };
   }
 
-  /** The review sent with the summary `sent` was submitted: the summary goes, unless it changed. */
-  #submitted(target: Target, sent: string, submitted: Submission['submitted']): void {
+  /**
+   * The review sent with the summary `sent`, at `sentAt`, was `submitted`: the summary goes, unless it
+   * changed.
+   */
+  #submitted(
+    target: Target,
+    sent: string,
+    sentAt: number,
+    submitted: Submission['submitted'],
+  ): void {
     const { login, pull } = target;
     const key = keyOf(target);
-    if (submitted?.event === 'APPROVE' && submitted.on !== null) {
-      const was = this.#before.get(key);
-      this.#given.set(key, { head: submitted.on, at: this.#now(), was });
+    if (submitted?.event && submitted.event !== 'COMMENT' && submitted.on !== null) {
+      this.#taken.set(key, {
+        state: STATES[submitted.event],
+        head: submitted.on,
+        sentAt,
+        at: this.#now(),
+        was: this.#before.get(key) ?? new Set(),
+      });
     } else if (submitted?.event !== 'COMMENT') {
-      // It took the approval's place, or Lo can't tell what it says.
-      this.#given.delete(key);
+      // It took the last one's place, or Lo can't tell what it says.
+      this.#taken.delete(key);
     }
     this.#summaryChanges(target, () => {
       const kept = this.#options.drafts.summary(login, pull);
@@ -799,10 +915,12 @@ export class Submitter {
    * GitHub's answer to the review sent with the summary `sent`, at `sentAt` by this computer's
    * clock, was lost: the summary stays marked sent, and submitting is `checking` until Lo knows.
    * Once the wait after it was sent has passed, Lo reads your reviews afresh, then, and looks for
-   * it. When the read can't be made, as while offline, it stays `checking` and Lo tries again in a
-   * while, {@link LOOKS} times in all, and then it's `unknown`.
+   * it, and again after each such wait while a read may be from before it. GitHub may have taken it as
+   * late as `lostAt`, so only a read sent {@link SHOWN_IN} after that says it wasn't submitted. When the
+   * read can't be made, as while offline, it stays `checking` and Lo tries again in a while,
+   * {@link LOOKS} times in all, and then it's `unknown`.
    */
-  #lost(target: Target, sent: string, sentAt: number): void {
+  #lost(target: Target, sent: string, sentAt: number, lostAt = sentAt): void {
     const { login, pull } = target;
     const settleAfter = this.#options.settleAfter ?? SETTLE_AFTER;
     const retryAfter = this.#options.retryAfter ?? RETRY_AFTER;
@@ -810,16 +928,17 @@ export class Submitter {
     // Settled, or sent again, meanwhile: what's found says nothing of it.
     const still = () =>
       !this.#stopped && this.#options.drafts.summary(login, pull)?.sentAt === sentAt;
-    let looks = 0;
+    let failed = 0;
     const look = async (): Promise<void> => {
       if (!still()) return;
-      looks += 1;
+      const lookedAt = this.#now();
       let read: ReviewsRead;
       try {
         read = await this.#options.readReviews(login, pull);
       } catch (error) {
         if (!still()) return;
-        if ((!(error instanceof GithubError) || error.isWaitable()) && looks < LOOKS) {
+        failed += 1;
+        if ((!(error instanceof GithubError) || error.isWaitable()) && failed < LOOKS) {
           later(retryAfter);
           return;
         }
@@ -833,7 +952,11 @@ export class Submitter {
       const asked = this.#pressed.get(keyOf(target));
       const found = submittedAmong(read.reviews, sent, sentThere, asked);
       if (found) {
-        this.#submitted(target, sent, found);
+        this.#submitted(target, sent, sentAt, found);
+        return;
+      }
+      if (lookedAt < lostAt + SHOWN_IN) {
+        later(Math.min(settleAfter, Math.max(0, lostAt + SHOWN_IN - this.#now())));
         return;
       }
       this.#options.drafts.markSummarySent(login, pull, null, this.#now());

@@ -625,12 +625,16 @@ describe('a lost answer', () => {
     // GitHub's clock is a minute ahead: a review it says was submitted 50 s after this computer's
     // send time is from before the send.
     const before = review({ submittedAt: new Date(Date.now() + 50_000).toISOString() });
-    const { made, summary, state, sent } = setup({
+    const { made, summary, state, sent, readAt } = setup({
       answers: [lost(), { review: 'PRR_9' }],
       reads: [{ reviews: [before], ahead: 60_000 }],
     });
     await made.submit('t1', HEAD, 'COMMENT', 'Reads well.');
-    await vi.advanceTimersByTimeAsync(10_000);
+    // Until GitHub would show it, a read that doesn't says nothing of it.
+    await vi.advanceTimersByTimeAsync(SHOWN_IN - 1);
+    expect(state()).toBe('checking');
+    expect(readAt).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
     expect(state()).toBe('notSubmitted');
     expect(summary()).toMatchObject({ text: 'Reads well.', sent: null });
     await expect(made.submit('t1', HEAD, 'COMMENT', 'Reads well.')).resolves.toEqual({
@@ -696,11 +700,14 @@ describe('a lost answer', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(readAt).toHaveLength(2);
     expect(sent).toHaveLength(1);
-    // Not found, it wasn't submitted: now it can go again.
+    // Not found once GitHub would show it, it wasn't submitted: now it can go again.
+    expect(state()).toBe('checking');
+    await vi.advanceTimersByTimeAsync(SHOWN_IN - 10_000);
     expect(state()).toBe('notSubmitted');
+    expect(readAt).toHaveLength(4);
     // A look asked for while nothing is unknown does nothing, and says so.
     expect(made.check('t1')).toBe(false);
-    expect(readAt).toHaveLength(2);
+    expect(readAt).toHaveLength(4);
     await expect(made.submit('t1', HEAD, 'COMMENT', 'Reads well.')).resolves.toMatchObject({
       kind: 'submitted',
     });
@@ -1020,12 +1027,21 @@ describe('approving, as approve and ship does', () => {
     expect(sent).toHaveLength(1);
   });
 
-  test('a lost answer found not submitted approves nothing, and Lo quitting leaves it unknown', async () => {
+  test('a lost answer found not submitted approves nothing, but not before GitHub would show it, and Lo quitting leaves it unknown', async () => {
     vi.useFakeTimers();
-    const missing = setup({ answers: [lost()], reads: [{ reviews: [], ahead: 0 }] });
+    const missing = setup({
+      answers: [lost(), { review: 'PRR_4' }],
+      reads: [{ reviews: [], ahead: 0 }],
+    });
     const notFound = missing.made.approve('t1', HEAD);
     await vi.advanceTimersByTimeAsync(10_000);
+    // One read that doesn't show it yet, and GitHub may have it: nothing goes.
+    expect(missing.readAt).toHaveLength(1);
+    await expect(missing.made.approve('t1', HEAD)).resolves.toMatchObject({ kind: 'refused' });
+    expect(missing.sent).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(SHOWN_IN - 10_000);
     await expect(notFound).resolves.toMatchObject({ kind: 'refused' });
+    await expect(missing.made.approve('t1', HEAD)).resolves.toEqual({ kind: 'approved' });
     const quitting = setup({ answers: [lost()] });
     const unknown = quitting.made.approve('t1', HEAD);
     await vi.advanceTimersByTimeAsync(0);
@@ -1052,29 +1068,90 @@ describe('approving, as approve and ship does', () => {
   });
 });
 
+/** A read of your reviews that has your approval as `state`. */
+function approvalAs(state: string): ReviewsRead {
+  return { reviews: [review({ state, body: '' })], ahead: 0 };
+}
+
 describe('an approval GitHub took', () => {
-  test('is never given again, until a read says it was dismissed', async () => {
+  test('is never given again, until GitHub says it was dismissed', async () => {
+    vi.useFakeTimers();
     let yours: string | undefined;
     const answers = [{ review: 'PRR_3' }, { review: 'PRR_4' }];
-    const { made, sent, approvals } = setup({ answers, yours: () => yours });
+    const { made, sent, readAt } = setup({
+      answers,
+      yours: () => yours,
+      // It doesn't show the first of these, and then the approval as it was given, and dismissed.
+      reads: [{ reviews: [], ahead: 0 }, approvalAs('APPROVED'), approvalAs('DISMISSED')],
+    });
     await expect(made.approve('t1', HEAD)).resolves.toEqual({ kind: 'approved' });
-    expect(approvals).toEqual([`rozed-bot on ${PULL.toString()}`]);
-    // Not read yet, or shown: neither from the merge panel, nor from the dialog with nothing in it.
-    for (const said of [undefined, 'APPROVED']) {
+    // Not shown yet, or shown, then and later: neither from the merge panel, nor from the dialog with
+    // nothing in it.
+    for (const [said, wait] of [
+      [undefined, 1_000],
+      ['APPROVED', 1_000],
+      ['APPROVED', SHOWN_IN],
+      [undefined, 1_000],
+    ] as const) {
       yours = said;
+      await vi.advanceTimersByTimeAsync(wait);
       await expect(made.approve('t1', HEAD)).resolves.toEqual({
         kind: 'refused',
         why: 'You already approved this revision.',
       });
+      await vi.advanceTimersByTimeAsync(1);
       await expect(made.submit('t1', HEAD, 'APPROVE', ' ')).resolves.toEqual({
         kind: 'refused',
         refusal: { kind: 'approved' },
       });
     }
     expect(sent).toHaveLength(1);
-    yours = 'DISMISSED';
+    expect(readAt).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
     await expect(made.approve('t1', HEAD)).resolves.toEqual({ kind: 'approved' });
     expect(sent).toHaveLength(2);
+  });
+
+  test('is asked about once for each late read that shows none of yours, and says so once dismissed', async () => {
+    vi.useFakeTimers();
+    const offline = new GithubError({ kind: 'network', failure: 'offline', message: 'ENOTFOUND' });
+    // Dismissed, but given before this one was.
+    const older = review({ state: 'DISMISSED', submittedAt: '2026-01-01T00:00:00Z' });
+    const { made, approvals, readAt } = setup({
+      answers: [{ review: 'PRR_3' }],
+      reads: [offline, { reviews: [older], ahead: 0 }, approvalAs('DISMISSED')],
+    });
+    const given = (after: number) => made.given('rozed-bot', PULL, facts(undefined, { after }));
+    await made.approve('t1', HEAD);
+    expect(given(SHOWN_IN)).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect([approvals.length, readAt.length]).toEqual([1, 0]);
+    for (const [at, reads] of [
+      [1, 1],
+      [1, 1],
+      [2, 2],
+    ] as const) {
+      expect(given(SHOWN_IN + at)).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect([approvals.length, readAt.length]).toEqual([1, reads]);
+    }
+    expect(given(SHOWN_IN + 3)).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(approvals).toHaveLength(2);
+    expect(given(SHOWN_IN + 4)).toBe(false);
+  });
+
+  test('before Lo last quit counts from its start, unless a later one took its place', async () => {
+    const { made, sent, approvals } = setup({ answers: [{ review: 'PRR_3' }] });
+    const at = Date.now();
+    made.took('Rozed-Bot', PULL, HEAD.toUpperCase(), at - 1_000);
+    expect(approvals).toHaveLength(1);
+    expect(made.given('rozed-bot', PULL, facts())).toBe(true);
+    await expect(made.approve('t1', HEAD)).resolves.toMatchObject({ kind: 'refused' });
+    expect(sent).toEqual([]);
+    await made.submit('t1', HEAD, 'REQUEST_CHANGES', 'Hold on.');
+    made.took('rozed-bot', PULL, HEAD, at - 500);
+    expect(made.given('rozed-bot', PULL, facts())).toBe(false);
   });
 
   test('goes again from the dialog with words of its own, or another verdict', async () => {
@@ -1086,21 +1163,31 @@ describe('an approval GitHub took', () => {
     expect(sent).toHaveLength(3);
   });
 
-  test('counts until a read of that head could no longer be from before it, for its account only', async () => {
-    const { made } = setup({ answers: [{ review: 'PRR_3' }], yours: () => 'DISMISSED' });
+  test('counts until a read of that head shows what came after it, for its account only', async () => {
+    const { made } = setup({ answers: [{ review: 'PRR_3' }], yours: () => 'CHANGES_REQUESTED' });
     const given = (read: Cached<MergeFacts>, login = 'rozed-bot') => made.given(login, PULL, read);
+    const said = [undefined, 'CHANGES_REQUESTED', 'APPROVED'];
     expect(given(facts())).toBe(false);
     await made.approve('t1', HEAD);
     // What it said before the approval may still be from before it.
-    expect([undefined, 'DISMISSED', 'APPROVED'].map((each) => given(facts(each)))).toEqual([
-      true,
-      true,
-      true,
-    ]);
-    expect(given(facts('CHANGES_REQUESTED'))).toBe(false);
+    expect(said.map((each) => given(facts(each)))).toEqual([true, true, true]);
+    expect(given(facts('DISMISSED'))).toBe(false);
+    expect(given(facts('DISMISSED', { after: -1_000 }))).toBe(true);
     expect(given(facts(undefined, { on: OLDER }))).toBe(false);
-    expect(given(facts(undefined, { after: SHOWN_IN + 1_000 }))).toBe(false);
     expect(given(facts(), 'elle-kzn')).toBe(false);
+    // Long after, what it shows is newer, and where it shows none, GitHub may not show it yet.
+    const after = SHOWN_IN + 1_000;
+    expect(said.map((each) => given(facts(each, { after })))).toEqual([true, false, false]);
+  });
+
+  test('counts over the request for changes Lo sent right before it, which a read may still show', async () => {
+    const { made } = setup({ answers: [{ review: 'PRR_3' }, { review: 'PRR_4' }] });
+    await made.submit('t1', HEAD, 'REQUEST_CHANGES', 'Hold on.');
+    await made.approve('t1', HEAD);
+    const given = (after: number) =>
+      made.given('rozed-bot', PULL, facts('CHANGES_REQUESTED', { after }));
+    expect(given(0)).toBe(true);
+    expect(given(SHOWN_IN + 1_000)).toBe(false);
   });
 
   test('no longer counts once a review of yours takes its place', async () => {

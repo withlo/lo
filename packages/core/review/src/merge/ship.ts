@@ -305,8 +305,8 @@ function mayPredateYourApproval(blocker: Blocker): boolean {
 }
 
 /**
- * Auto-merge that approve and ship turned on after you approved, or that it may have turned on
- * (its answer was lost, or never came), as Lo keeps it to watch for a push ({@link afterPush}).
+ * Auto-merge that Lo turned on for a head you approved, or that it may have turned on (its answer
+ * was lost, or never came), as Lo keeps it to watch for a push ({@link afterPush}).
  */
 export interface ShippedAutoMerge {
   /**
@@ -314,18 +314,15 @@ export interface ShippedAutoMerge {
    * review approves (`youApproved`).
    */
   readonly head: string;
-  /**
-   * Who turned it on: the account approve and ship ran as, with GitHub's spelling once it
-   * answered.
-   */
+  /** Who turned it on: the account that approved, with GitHub's spelling once it answered. */
   readonly enabledBy: string;
   /** The method it was turned on with: as GitHub named it once it answered, or as Lo sent it. */
   readonly method: MergeMethod;
 }
 
 /**
- * What to do about a pull request on which approve and ship turned on auto-merge after you
- * approved ({@link ShippedAutoMerge}), from a snapshot read since.
+ * What to do about a pull request on which Lo turned on auto-merge for a head you approved
+ * ({@link ShippedAutoMerge}), from a snapshot read since.
  */
 export type AfterPush =
   /**
@@ -352,7 +349,7 @@ export type AfterPush =
   /** Nothing more to watch, and why. */
   | { readonly kind: 'ended'; readonly ended: Ended };
 
-/** Why Lo stops watching auto-merge approve and ship turned on. */
+/** Why Lo stops watching auto-merge it turned on. */
 export type Ended =
   | { readonly kind: 'merged' }
   | { readonly kind: 'closed' }
@@ -380,8 +377,8 @@ function ended(why: Ended): AfterPush {
 }
 
 /**
- * What to do when Lo reads a pull request on which approve and ship turned on auto-merge after you
- * approved, as `shipped` says.
+ * What to do when Lo reads a pull request on which it turned on auto-merge for a head you approved,
+ * as `shipped` says.
  *
  * GitHub keeps auto-merge on when someone with write access pushes. Unless the base branch's rules
  * want a new approval after a push (`pushNeedsNewApproval`), the new head then merges with the

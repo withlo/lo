@@ -1,20 +1,19 @@
-// The auto-merge watch: auto-merge that approve and ship turned on after you approved is kept in
-// `merge_shipped`, a restart included. GitHub keeps auto-merge on when someone with write access
-// pushes, and unless the base branch's rules want a new approval after a push, the push merges with
-// the approvals already given, yours included. So while Lo runs, it reads each watched pull
-// request's merge facts every 2 minutes, 5 while Lo is off screen, with a tab on it or without, as
-// the account that turned it on, whoever the tabs act as since, and at once when a tab shows a push
-// it hasn't read; and hands each read that came after auto-merge went on to `@lo/review`'s
-// `afterPush`. On a push that would merge with your approval, Lo turns auto-merge off,
+// The auto-merge watch: auto-merge Lo turned on for a head you had approved, by the same press or
+// before it, is kept in `merge_shipped`, a restart included. GitHub keeps auto-merge on when someone
+// with write access pushes, and unless the base branch's rules want a new approval after a push, the
+// push merges with the approvals already given, yours included. So while Lo runs, it reads each
+// watched pull request's merge facts every 2 minutes, 5 while Lo is off screen, with a tab on it or
+// without, as the account that turned it on, whoever the tabs act as since, and at once when a tab
+// shows a push it hasn't read; and hands each read that came after auto-merge went on to
+// `@lo/review`'s `afterPush`. On a push that would merge with your approval, Lo turns auto-merge off,
 // in the pull request's turn among merge writes, and says so; when it can't tell, it says that and
-// reads again; once there's nothing more to watch, the row goes. It watches only what approve and
-// ship turned on: auto-merge someone else turned on, before or after, or turned on again with
-// another method, ends the watch, as does auto-merge GitHub refused to turn on. Once GitHub doesn't
-// show the account the pull request any more, it reads no more until Lo starts again, and says so,
-// unless the reader dismissed the same before. That's over once the pull request is merged or closed;
-// what it said of a push isn't, since a push that merged with your approval may have no other word.
-// Anything it said is over once another watch of the pull request starts, or auto-merge is off.
-// Nothing here calls Electron.
+// reads again; once there's nothing more to watch, the row goes. It watches only what Lo turned on so:
+// auto-merge someone else turned on, before or after, or turned on again with another method, ends the
+// watch, as does auto-merge GitHub refused to turn on. Once GitHub doesn't show the account the pull
+// request any more, it reads no more until Lo starts again, and says so, unless the reader dismissed
+// the same before. That's over once the pull request is merged or closed; what it said of a push
+// isn't, since a push that merged with your approval may have no other word. Anything it said is over
+// once another watch of the pull request starts, or auto-merge is off. Nothing here calls Electron.
 
 import {
   causeOf,
@@ -52,7 +51,7 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** What approve and ship keeps for the auto-merge it turns on: as {@link ShipWatch.keep} takes it. */
+/** What's kept of auto-merge turned on for a head you approved: as {@link ShipWatch.keep} takes it. */
 export interface Shipped {
   readonly login: string;
   readonly pull: PullRef;
@@ -67,7 +66,7 @@ export interface Shipped {
   readonly method: Method | null;
 }
 
-/** Auto-merge approve and ship turned on, as `merge_shipped` keeps it. */
+/** Auto-merge Lo turned on for a head you approved, as `merge_shipped` keeps it. */
 export interface ShippedRow extends Shipped {
   /** Who turned it on, as GitHub spells the account once it answered. */
   readonly enabledBy: string;
@@ -266,8 +265,8 @@ export class ShipWatch {
   }
 
   /**
-   * Keeps `shipped`, auto-merge approve and ship is about to turn on after your approval, and
-   * returns what hears GitHub's answer: on, and the watch starts, with the method GitHub reports,
+   * Keeps `shipped`, auto-merge Lo is about to turn on for a head you approved, and returns what
+   * hears GitHub's answer: on, and the watch starts, with the method GitHub reports,
    * unless another account turned it on, and the row goes; refused, and the row goes; lost, and
    * the watch starts, for its reads to settle it.
    */
@@ -293,7 +292,7 @@ export class ShipWatch {
       }
       const on = answer.autoMerge;
       if (on) {
-        // Another account's auto-merge isn't the one approve and ship turned on.
+        // Another account's auto-merge isn't the one Lo turned on.
         if (
           on.enabledBy !== undefined &&
           on.enabledBy.toLowerCase() !== watching.row.login.toLowerCase()
