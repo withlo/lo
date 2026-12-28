@@ -172,6 +172,7 @@ export default {
       id: TIMELINE_VIEW,
       order: 30,
       label: 'Timeline',
+      command: 'timeline.show',
       kind: 'reading',
       render: ({ tab, shown }) => createElement(TimelineMiddle, { tab, shown }),
     }),

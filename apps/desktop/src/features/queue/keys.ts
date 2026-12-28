@@ -3,14 +3,15 @@
 // views in normal mode, where `gq` would format lines, which Lo's read-only code never does. In the
 // queue's tab, `j` and `k` move between the pull requests, `⏎` opens the one the keyboard is on in
 // its own tab, `Tab` and `⇧Tab` show the next and previous branch's queue, and `gx` opens the pull
-// request on GitHub, or the queue itself when there's none to open. `x` removes the entry the
-// keyboard is on from the queue and `J` moves it to the front, each once the dialog it opens is
-// confirmed; `a` turns auto-merge off at once for one waiting to join, and for one that left the
-// queue opens its tab and asks to turn auto-merge on there, as `a` in its merge panel does.
+// request on GitHub, or the queue itself when there's none to open. `dd` removes the entry the
+// keyboard is on from the queue, as it does the pull request on screen in its own merge panel, and
+// `J` moves it to the front, each once the dialog it opens is confirmed; `a` turns auto-merge off at
+// once for one waiting to join, and for one that left the queue opens its tab and asks to turn
+// auto-merge on there, as `a` in its merge panel does.
 //
 // Each has a control where its target is drawn: a row's menu, from a right-click or its `⋯`, for
 // what changes the row, the hints in the queue's status bar for moving, opening and GitHub, the
-// branch switch in its head, and the merge panel's button for the queue.
+// branch switch in its head, and the merge panel's buttons for the queue and for leaving it.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
@@ -57,13 +58,18 @@ export default defineCommands(
       when: queue,
       menu: { on: 'row', order: 0 },
     },
-    /** Removes the entry the keyboard is on, or the one right-clicked, from the queue, once confirmed. */
+    /**
+     * Removes the entry the keyboard is on, or the one right-clicked, from the queue, once
+     * confirmed; and in the merge panel of a queued pull request, that one. The key that deletes, as
+     * an entry removed loses its place.
+     */
     remove: {
       label: 'Remove from merge queue…',
+      control: 'Remove from merge queue… in a queued pull request’s merge panel',
       group: 'Merge',
-      keys: ['x'],
-      targets: ['row'],
-      when: queue,
+      keys: ['d d'],
+      targets: ['row', 'none'],
+      when: { scope: ['queue', 'merge'] },
       menu: { on: 'row', order: 10, label: 'Remove…' },
     },
     /**

@@ -302,7 +302,9 @@ where the action's target is.
   "Reading files…" is; its key chip stays, dimmed with it, as a dimmed `Button`'s does, so it never
   blinks out. One segment that can't be chosen while the others can has its reason as `off`, as
   Approve has on your own pull request: it's dimmed, with that as its tooltip, and the keys pass it
-  over. One thing on or off, as "Changed files only" is, stays a toggle of its own.
+  over. One with a key that goes straight to it, as each of the header's views has, gives it as its
+  `keys`: its tooltip is then its name with that key. One thing on or off, as "Changed files only"
+  is, stays a toggle of its own.
 - **A segment can be its icon alone.** Where a `SegmentedControl` has to narrow, as a comment box's
   Write and Preview do, each segment's label holds its icon and its words, the words marked as a row
   that gives up marks them (`data-gives`). Give the segment its `name`, which a screen reader hears
@@ -690,9 +692,11 @@ that floats.
   does one of two things is named there by which it would do, from its handler's `labelled`:
   "Unresolve thread" on a resolved thread. Its foot's `PaletteHint`s say what a key does, then the
   key, and one given `onClick` is that key's control too. Its field shows no key: the key that
-  opened it is in the menu bar and Keyboard shortcuts. While its text stays, items that come later
-  go under those there, and its `message` is under them all, so nothing the keys are on moves. With
-  nothing under its field, the box is the field alone, with no line and no room under it.
+  opened it is in the menu bar and Keyboard shortcuts. One with keys no other palette has, as the
+  file finder, takes a `scope` of its own for them, inside `palette`'s. While its text stays, items
+  that come later go under those there, and its `message` is under them all, so nothing the keys are
+  on moves. With nothing under its field, the box is the field alone, with no line and no room under
+  it.
 - **`ThreadPopover`** is the review threads or the overview notes that end on a line, over the code,
   beside lines: a thread, a reply and a new comment's box open in it, and nothing in the flow moves.
   A code view draws one, in a layer of its own scroll, so it moves with its line and passes under
