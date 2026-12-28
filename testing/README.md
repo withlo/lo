@@ -208,7 +208,7 @@ What the app's own tests replay is recorded from the app, so the app holds no re
 
 ```sh
 LO_FIXTURE_TOKEN_FILE=<file holding rozed-bot's token> \
-  node testing/scripts/record-proxy.ts <cassette> <repository> <description>
+  node testing/scripts/record-proxy.ts <cassette> <repository> <pull requests> <description>
 ```
 
 starts a proxy on `127.0.0.1` that stands in for GitHub as the replay server does, its image hosts
@@ -221,6 +221,13 @@ long enough for its polls to repeat, then stop the proxy with Ctrl+C. It checks 
 and every file as `record.ts` does, and sends nothing that writes to GitHub unless
 `LO_RECORD_WRITES=1` is set: then each write Lo sends goes to GitHub and is recorded, so record
 writes only to rozed-dev's fixtures, and put them back after.
+
+`<pull requests>` are the open ones the cassette is about, by number, such as `94,95`. Lo reads the
+whole list of a repository's open pull requests, and rozed-dev/e2e has hundreds, so the proxy
+answers as though it had only those, in one page (`src/pulls.ts`): what Lo sees, and what's
+recorded, is a small repository's list. Name every one the tests need, such as each layer of a
+stack, or `all` for a test of the whole list. `cassette.json` keeps the numbers (`pulls`), and
+`rerecord.ts` and `add-answers.ts` cut what they record there the same way.
 
 The pull request the app's tests open, rozed-dev/e2e#80, comes from `fixtures/app.sh`, which builds
 its repository with fixed names, dates and contents, so every commit has the ID GitHub has for it: a
@@ -278,17 +285,17 @@ outdated, and written on the second push; and #95, which renames a file, with a 
 side. Every comment on them starts with `Fixture C:`. `writeCommentsRemote` from `@lo/testing/git`
 builds the remote, and `COMMENTS_PULL` and `COMMENTS_RENAME_PULL` name their commits. Their cassette
 is `app_comments`, and `app_comments_write` was recorded with writes, as Lo started rozed-bot's
-pending review on #94 with a comment on a line and then submitted it as a comment, and
-`app_comments_now` as Lo posted one at once. `app_comments_act` was recorded with writes as Lo acted
-on #94's threads: a reply posted at once on line 2's thread, then edited, then deleted, and line 5's
-resolved thread unresolved and resolved again, and `app_comments_box` as Lo wrote on #94 itself from
-its timeline: a comment posted from the box at its end, then edited, then deleted.
-`fixtures/comments-reset.sh`, run with `LO_FIXTURE_TOKEN_FILE` as `record.ts` is, deletes what a
-recording with writes added there and resolves and unresolves the threads as `comments.sh` left
-them. A submitted review can't be deleted, so each recording of `app_comments_write` leaves one more
-on #94. Which posts the window asks GitHub to render at once depends on what's near the screen, so
-the app's tests answer those reads from every post the cassette recorded
-(`apps/desktop/e2e/bodies.ts`).
+pending review on #94 with a comment on a line and then submitted it as a comment,
+`app_comments_two` as Lo added a second comment to that review instead, and `app_comments_now` as Lo
+posted one at once. `app_comments_act` was recorded with writes as Lo acted on #94's threads: a
+reply posted at once on line 2's thread, then edited, then deleted, and line 5's resolved thread
+unresolved and resolved again, and `app_comments_box` as Lo wrote on #94 itself from its timeline: a
+comment posted from the box at its end, then edited, then deleted. `fixtures/comments-reset.sh`, run
+with `LO_FIXTURE_TOKEN_FILE` as `record.ts` is, deletes what a recording with writes added there and
+resolves and unresolves the threads as `comments.sh` left them. A submitted review can't be deleted,
+so each recording of `app_comments_write` leaves one more on #94. Which posts the window asks GitHub
+to render at once depends on what's near the screen, so the app's tests answer those reads from
+every post the cassette recorded (`apps/desktop/e2e/bodies.ts`).
 
 The code features' pull requests, rozed-dev/e2e#98, #99 and #100, come from `fixtures/code.sh`,
 `fixtures/code-hostile.sh` and `fixtures/code-reset.sh`, which write to GitHub rather than only

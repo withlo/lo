@@ -5,7 +5,7 @@
 import { z } from 'zod';
 
 import type { Result } from '../ipc/contract.ts';
-import { jobPath, plainDataProblem, type JobReply } from '../ipc/jobs.ts';
+import { jobPath, plainDataProblem, type JobReply, type Working } from '../ipc/jobs.ts';
 import { findJob, type Limits, type Runner } from './runners.ts';
 
 const request = z.strictObject({
@@ -25,6 +25,22 @@ export type Execute = (
 const cancel = z.strictObject({
   cancel: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 });
+
+/**
+ * Counts what the process is at, over every port: call it as a message comes, and what it gives once
+ * that's answered. `tell` hears as the first comes, and once none is left.
+ */
+export function atWork(tell: (working: Working) => void): () => () => void {
+  let left = 0;
+  return () => {
+    left += 1;
+    if (left === 1) tell('busy');
+    return () => {
+      left -= 1;
+      if (left === 0) tell('idle');
+    };
+  };
+}
 
 /**
  * One port's side of the process: answers each job sent on it, and stops one its sender cancels,

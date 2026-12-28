@@ -30,6 +30,12 @@ export interface CassetteInfo {
   recorded_at?: string;
   /** The repository it was recorded from, `owner/name`. */
   repo?: string;
+  /**
+   * The open pull requests its lists of the repository's were cut down to, by number
+   * (`testing/src/pulls.ts`): an answer recorded again or added is cut down to the same. Without
+   * it, the lists hold all the repository had.
+   */
+  pulls?: number[];
   /** The `github/docs` commit the GraphQL schema came from, when it was recorded. */
   schema?: string;
   /**

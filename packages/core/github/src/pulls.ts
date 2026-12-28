@@ -9,6 +9,7 @@
 import type { GithubClient, RestResponse } from './client.ts';
 import { GithubError } from './errors.ts';
 import { Fields } from './json.ts';
+import type { PullRequest } from './queries.ts';
 import { RepoRef, type PullRef } from './refs.ts';
 
 /** One side of a pull request. */
@@ -100,6 +101,21 @@ export function pullIdentity(client: GithubClient, pull: PullRef): Promise<PullI
       id: fields.text('node_id'),
       head: fields.fields('head').text('sha'),
       author: fields.maybeFields('user')?.text('login'),
+    };
+  });
+}
+
+/** What a comment on a pull request is planned from: its node ID, and the commits it's on now. */
+export type PullAt = Pick<PullRequest, 'id' | 'headRefOid' | 'baseRefOid'>;
+
+/** What pull request `pull` is at, by one request, as its details would say. */
+export function pullAt(client: GithubClient, pull: PullRef): Promise<PullAt> {
+  return client.get(pull.restPath(), (json) => {
+    const read = new Fields(json, 'pull');
+    return {
+      id: read.text('node_id'),
+      headRefOid: read.fields('head').text('sha'),
+      baseRefOid: read.fields('base').text('sha'),
     };
   });
 }

@@ -7,24 +7,41 @@
       "subjectId": "PR_kwDOVleUfc8AAAABNeGO7Q",
       "body": "Fixture E11: a comment on the pull request itself."
     },
-    "query_sha256": "f1c96b6f143c9ccca0b887bd13de65aef8361387358d9d1b8fd4ed4c929cb739"
+    "query_sha256": "6b06ea85c79e89d073e55716c3214e686c552a0f242442f8394df3258d3672d4"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4961",
-      "x-ratelimit-reset": "1794201713",
+      "x-ratelimit-remaining": "4921",
+      "x-ratelimit-reset": "1798416780",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "39"
+      "x-ratelimit-used": "79"
     },
     "body": {
       "data": {
         "addComment": {
           "commentEdge": {
             "node": {
-              "id": "IC_kwDOVleUfc8AAAABkUT0ig"
+              "id": "IC_kwDOVleUfc8AAAAB5MMReA"
+            }
+          },
+          "now": {
+            "node": {
+              "id": "IC_kwDOVleUfc8AAAAB5MMReA",
+              "author": {
+                "__typename": "User",
+                "login": "rozed-bot"
+              },
+              "body": "Fixture E11: a comment on the pull request itself.",
+              "createdAt": "2026-12-27T23:16:20Z",
+              "lastEditedAt": null,
+              "url": "https://github.com/rozed-dev/e2e/pull/23#issuecomment-8132956536",
+              "isMinimized": false,
+              "minimizedReason": null,
+              "viewerCanUpdate": true,
+              "viewerCanDelete": true
             }
           }
         }

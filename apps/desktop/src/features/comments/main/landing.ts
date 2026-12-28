@@ -10,19 +10,12 @@
 import { type Oid, parseOid, type Repo } from '@lo/git';
 import { type Hunk, parsePatch } from '@lo/github';
 
-import type { Side } from '../../revisions/service.ts';
+import type { Comparing } from '../../revisions/service.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
-import type { ThreadPlaceRow } from '../contract.ts';
+import { type Numbered, type OldSide, onOldSide, type ThreadPlaceRow } from '../contract.ts';
 
-/**
- * What the old side's lines are numbered in, as a view shows a revision: `at`, where the revision
- * branched off, as the local copy the diff is drawn from says, and `base`, the base branch's commit
- * GitHub had it on, from which GitHub draws its own. Either is null while it isn't known.
- */
-export interface OldSide {
-  readonly at: string | null;
-  readonly base: string | null;
-}
+/** Lines numbered in nothing Lo will ever know. */
+const UNSURE: OldSide = { at: null, base: null, unsure: true };
 
 /** Where GitHub would put a comment: revision `head`, compared with its base branch's `base`. */
 export interface Destination {
@@ -43,13 +36,15 @@ export interface LandingOptions {
   readonly view: (id: string) => PullTabInfo | undefined;
   /** View `id`'s local copy, once it's opened. */
   readonly clone: (id: string) => Promise<Clone> | undefined;
-  /** The newer of the revisions view `id` compares, if it compares any. */
-  readonly comparing: (id: string) => Side | undefined;
+  /** The two revisions view `id` compares: nothing for the whole pull request. */
+  readonly comparing: (id: string) => Pick<Comparing, 'key' | 'new'> | undefined;
 }
 
-/** Whether a comment at `place` is on a line of the old side. */
-export function onOldSide({ lines }: ThreadPlaceRow): boolean {
-  return lines?.end.side === 'LEFT' || lines?.start?.side === 'LEFT';
+/** Whether `a` and `b` number a revision's lines on the old side alike, as far as Lo knows. */
+export function sameOldSide(a: OldSide | null, b: OldSide | null): boolean {
+  if (!a || !b) return false;
+  if (a.at !== null && b.at !== null) return a.at === b.at;
+  return a.base !== null && a.base === b.base;
 }
 
 /**
@@ -76,14 +71,24 @@ export function lineAfter(hunks: readonly Hunk[], line: number): number | undefi
   return line + shift;
 }
 
+/** The base branch's commit GitHub has a head on, `base`, as a view last heard. */
+interface HeardBase {
+  readonly base: string;
+  /** Whether GitHub has had the head on no other since the view first heard of it. */
+  readonly only: boolean;
+  /**
+   * Whether the view's diff starts where GitHub's own does: its local copy may start where Lo saved
+   * that it did, or where another base branch had it start, until the reader takes the new start.
+   */
+  readonly shown: boolean;
+}
+
 export class Landing {
   readonly #options: LandingOptions;
-  /**
-   * The base branch's commit GitHub had each head on as each view first heard of it, by its ID and
-   * the head: `null` once GitHub has it on another, as Lo can't tell which the view shows GitHub's
-   * own diff from.
-   */
-  readonly #bases = new Map<string, Map<string, string | null>>();
+  /** What each view last heard of the base branch's commit GitHub has each head on, by the head. */
+  readonly #bases = new Map<string, Map<string, HeardBase>>();
+  /** The views of those that have closed since. */
+  readonly #closed = new Set<string>();
 
   constructor(options: LandingOptions) {
     this.#options = options;
@@ -92,28 +97,65 @@ export class Landing {
   /** Notes what GitHub has view `id`'s newest head on, as it says it. */
   heard(id: string): void {
     const info = this.#options.view(id);
+    // One opened again shows GitHub's diff anew.
+    if (info && this.#closed.delete(id)) this.#bases.delete(id);
     if (info?.latest === undefined || info.base === undefined || info.provisional) return;
-    const heads = this.#bases.get(id) ?? new Map<string, string | null>();
+    const { local, base } = info;
+    const heads = this.#bases.get(id) ?? new Map<string, HeardBase>();
     const was = heads.get(info.latest);
-    heads.set(info.latest, was === undefined || was === info.base ? info.base : null);
+    const only = was === undefined || (was.only && was.base === base);
+    const copy = local.kind === 'ready' && local.head === info.latest ? local : undefined;
+    const shown = copy ? copy.base === base && copy.newStart === undefined : only;
+    heads.set(info.latest, { base, only, shown });
     this.#bases.set(id, heads);
   }
 
-  /** Forgets what it heard for views that have closed: one opened again shows GitHub's diff anew. */
-  forgetClosed(): void {
-    for (const id of this.#bases.keys()) if (!this.#options.view(id)) this.#bases.delete(id);
+  /**
+   * Notes which views have closed: what they heard still says what was typed last there was numbered
+   * in, which can come as the tab goes.
+   */
+  closed(): void {
+    for (const id of this.#bases.keys()) if (!this.#options.view(id)) this.#closed.add(id);
   }
 
-  /** What the old side's lines are numbered in on revision `commit`, as view `id` shows it now. */
+  /**
+   * What the old side's lines of a comment on revision `commit` in view `id` are numbered in, by what
+   * the window says numbered them as they were chosen, `on`, whatever the view shows by now. Where
+   * that's GitHub's files, they start where GitHub has had the revision all along. Unsure where it
+   * has had it elsewhere too, as nothing says which they were from, or the window doesn't say.
+   */
+  asWritten(id: string, commit: string, on: Numbered | undefined): OldSide {
+    if (on && 'at' in on) return on;
+    if (on?.commit !== commit) return UNSURE;
+    const now = this.oldSide(id, commit);
+    if (on.comparison !== null) {
+      const same = this.#options.comparing(id)?.key === on.comparison;
+      return same && now ? now : UNSURE;
+    }
+    if (on.start !== null) return now?.at === on.start ? now : { at: on.start, base: null };
+    const heard = this.#bases.get(id)?.get(commit);
+    return heard?.only ? { at: null, base: heard.base } : UNSURE;
+  }
+
+  /**
+   * What the old side's lines are numbered in on revision `commit`, as view `id` shows it now. A
+   * stack's layer compared with the layer below it has no line of GitHub's old side on screen: a
+   * draft on one is numbered as GitHub does.
+   */
   oldSide(id: string, commit: string): OldSide | undefined {
     const info = this.#options.view(id);
     if (!info) return undefined;
-    const base = this.#bases.get(id)?.get(commit) ?? null;
-    const comparing = this.#options.comparing(id);
+    const heard = this.#bases.get(id)?.get(commit);
+    const base = heard?.shown ? heard.base : null;
+    const comparing = this.#options.comparing(id)?.new;
     if (comparing?.head === commit) return { at: comparing.base, base };
     if (info.shown !== commit) return undefined;
     const { local } = info;
-    return { at: local.kind === 'ready' && local.head === commit ? local.mergeBase : null, base };
+    const drawn = local.kind === 'ready' && local.head === commit ? local : undefined;
+    const layer = drawn?.from !== undefined && !drawn.from.missing;
+    const at = layer ? null : (drawn?.mergeBase ?? null);
+    if (at === null && heard && !heard.shown) return UNSURE;
+    return { at, base };
   }
 
   /**

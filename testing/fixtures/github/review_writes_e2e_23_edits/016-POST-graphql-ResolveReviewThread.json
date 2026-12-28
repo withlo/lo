@@ -4,26 +4,42 @@
     "url": "https://api.github.com/graphql",
     "operation": "ResolveReviewThread",
     "variables": {
-      "threadId": "PRRT_kwDOVleUfc68qAHL"
+      "threadId": "PRRT_kwDOVleUfc7JZ1UM"
     },
-    "query_sha256": "636e8530dffc61f3802e8cf346e7276d78edbe7eaff7c8cc4efbf1b3b3f1b8ca"
+    "query_sha256": "dd29a2e197646d13c37552dddabaf89676b51cb2c0c878b19e1c31bd3639037b"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4926",
-      "x-ratelimit-reset": "1795760687",
+      "x-ratelimit-remaining": "4884",
+      "x-ratelimit-reset": "1798416780",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "74"
+      "x-ratelimit-used": "116"
     },
     "body": {
       "data": {
         "resolveReviewThread": {
           "thread": {
-            "id": "PRRT_kwDOVleUfc68qAHL",
+            "id": "PRRT_kwDOVleUfc7JZ1UM",
             "isResolved": true
+          },
+          "now": {
+            "id": "PRRT_kwDOVleUfc7JZ1UM",
+            "path": "e11/review.txt",
+            "subjectType": "LINE",
+            "diffSide": "RIGHT",
+            "startDiffSide": null,
+            "line": 50,
+            "startLine": 50,
+            "originalLine": 50,
+            "originalStartLine": null,
+            "isOutdated": false,
+            "isResolved": true,
+            "viewerCanReply": true,
+            "viewerCanResolve": false,
+            "viewerCanUnresolve": true
           }
         }
       }

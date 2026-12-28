@@ -5,7 +5,21 @@
  * recorded, variables and all, so each test also checks what Lo sends.
  */
 
-import { GithubClient, type PullRequestCheck, type ReviewThreadList, Token } from '@lo/github';
+import {
+  type Done,
+  GithubClient,
+  type Now,
+  type PendingReviewRead,
+  type PullRequestCheck,
+  type PullRequestTimeline,
+  type ReviewThreadList,
+  type TimelineItem,
+  Token,
+  withComment,
+  withFields,
+  withReply,
+  withThread,
+} from '@lo/github';
 import { replayFetch, type ReplayFetch } from '@lo/testing';
 import { expect, test } from 'vitest';
 
@@ -15,6 +29,8 @@ import {
   conversation,
   edits,
   EDIT_PENDING_EDITED,
+  EDITED,
+  FIRST_EDITED,
   MARK,
   NOTES,
   pending,
@@ -69,12 +85,48 @@ function variables(fetch: ReplayFetch, operation: string): unknown[] {
   });
 }
 
+/** Checks that GitHub took each write `done` answers. */
+function expectTaken(...done: readonly Done[]): void {
+  for (const answer of done) expect(answer).not.toHaveProperty('refusal');
+}
+
+/** What the accepted edit, delete or resolve `done` answers left. */
+function left(done: Done): Now {
+  if ('refusal' in done || done.now === undefined) throw new Error('GitHub said nothing of it');
+  return done.now;
+}
+
+/** The review and comment items of `timeline`, by ID. */
+function itemsById(timeline: PullRequestTimeline): Map<string, TimelineItem> {
+  const items = new Map<string, TimelineItem>();
+  for (const { item } of timeline.items) {
+    if (item.kind === 'comment') items.set(item.comment.id, item);
+    if (item.kind === 'review') items.set(item.review.id, item);
+  }
+  return items;
+}
+
+/** `list` without where each thread's comments end, which nothing reads once it holds them all. */
+function withoutCursors(list: ReviewThreadList): ReviewThreadList {
+  const pageInfo = { hasNextPage: false, endCursor: null };
+  const nodes = list.nodes.map((thread) => ({
+    ...thread,
+    comments: { ...thread.comments, pageInfo },
+  }));
+  return { ...list, nodes };
+}
+
 /** The comments of every thread in `list`, by ID. */
 function commentIds(list: ReviewThreadList): string[] {
   return list.nodes
     .flatMap((thread) => thread.comments.nodes ?? [])
     .filter((comment) => comment !== null)
     .map((comment) => comment.id);
+}
+
+/** The pending review `read` found. */
+function reviewIn(read: PendingReviewRead): unknown {
+  return read.kind === 'read' ? read.review : read;
 }
 
 /** The comment a read found, and its thread, for a read that found them. */
@@ -130,6 +182,15 @@ test('a pending review starts with a line thread and gathers threads and replies
     expect(sent.thread).toBeDefined();
     expect(sent.comment).toBeDefined();
   }
+  // Each write's answer says what the reads after it do, of the thread and of the review.
+  const read = new Map(seen.threads.nodes.map((node) => [node.id, node]));
+  for (const sent of [seen.started, seen.range, seen.file]) {
+    const made = sent.now?.thread;
+    expect(made).toEqual(read.get(made?.id ?? ''));
+  }
+  expect(seen.started.now?.pending).toEqual({ review: reviewIn(seen.afterStart) });
+  expect(seen.reply.now?.pending).toEqual({ review: reviewIn(seen.beforeSubmit) });
+  expect(seen.started.now?.item, 'nobody sees a pending review').toBeUndefined();
   // Nobody pushed: GitHub's answer names the head the line thread was written on, the commit the
   // poller checks a new thread against before it keeps it.
   expect(seen.range.commit).toBe(seen.head);
@@ -190,6 +251,11 @@ test('a pending review starts with a line thread and gathers threads and replies
   expect(seen.reply.joinedPending).toBeUndefined();
 
   expect(seen.submitted.review).toBe(review);
+  expect(seen.submitted.now).toMatchObject({
+    submitted: review,
+    pending: { review: undefined },
+    item: { kind: 'review', review: { id: review, state: 'COMMENTED', comments: 5 } },
+  });
   expect(seen.after).toEqual({ kind: 'read', review: undefined });
   expect(seen.review.pending).toBeUndefined();
 });
@@ -212,6 +278,7 @@ test('comments and reviews post at once and its author can only comment', async 
     'AddPullRequestReviewThreadReply',
     'SubmitPullRequestReview',
     'PendingReview',
+    'Timeline',
   ]);
   // A reply posted at once is a review of its own, as is a line comment.
   for (const review of [seen.reply.review, seen.line.review, seen.summary.review]) {
@@ -247,6 +314,18 @@ test('comments and reviews post at once and its author can only comment', async 
   const submits = variables(fetch, 'SubmitPullRequestReview');
   expect(submits[0]).not.toHaveProperty('body');
   expect(seen.after).toEqual({ kind: 'read', review: undefined });
+
+  // Each review's answer is the item the timeline has it as. It has none that only replies.
+  const items = itemsById(seen.timeline);
+  for (const sent of [seen.line, seen.summary]) {
+    expect(sent.now?.item).toBeDefined();
+    expect(sent.now?.item).toEqual(items.get(sent.review ?? ''));
+  }
+  for (const sent of [seen.reply, seen.submittedEmpty]) {
+    expect(items.has(sent.review ?? '')).toBe(false);
+    expect(sent.now).toBeDefined();
+    expect(sent.now?.item).toBeUndefined();
+  }
 });
 
 test('threads resolve and comments edit and delete and the check sees some', async () => {
@@ -268,10 +347,7 @@ test('threads resolve and comments edit and delete and the check sees some', asy
     'DeletePullRequestReviewComment',
     'ReviewThreads',
   ]);
-  expect(seen.resolved).toBeUndefined();
-  expect(seen.unresolved).toBeUndefined();
-  expect(seen.edited).toBeUndefined();
-  expect(seen.deleted).toBeUndefined();
+  expectTaken(seen.resolved, seen.unresolved, seen.edited, seen.deleted);
   expect(seen.blank).toEqual({ refusal: 'other', message: "Body can't be blank" });
   // GitHub says "not found".
   expect(seen.deletedAgain).toEqual({ refusal: 'gone' });
@@ -287,17 +363,25 @@ test('threads resolve and comments edit and delete and the check sees some', asy
   };
   expect(state(resolved)?.isResolved).toBe(true);
   expect(state(unresolved)).toEqual(state(initial));
-  // An edit moves nothing the threads watch, only the pull request's time: Lo reads them again
-  // itself.
+  // An edit moves nothing the threads watch, and not always the pull request's time: Lo reads them
+  // again itself.
   expect(edited.reviewThreads).toEqual(unresolved.reviewThreads);
   expect(edited.timelineEvents).toEqual(unresolved.timelineEvents);
-  expect(edited.updatedAt).not.toBe(unresolved.updatedAt);
-  // Resolving doesn't move even that.
+  // Nor does resolving move that.
   expect(resolved.updatedAt).toBe(initial.updatedAt);
   // A deleted reply moves its thread's count.
   expect(count(deleted)).toBe(count(edited) - 1);
   expect(commentIds(seen.before)).toContain(seen.comment);
   expect(commentIds(seen.after)).not.toContain(seen.comment);
+  // What the writes answered makes of the threads read before them what's read after.
+  const [resolvedTo, unresolvedTo] = [left(seen.resolved).fields, left(seen.unresolved).fields];
+  if (!resolvedTo || !unresolvedTo) throw new Error('a thread answered without itself');
+  expect(resolvedTo).toMatchObject({ id: seen.thread, isResolved: true });
+  expect(left(seen.edited).edited?.body).toContain(EDITED);
+  expect(left(seen.deleted).deleted).toContain(seen.comment);
+  const again = withFields(withFields(seen.before, resolvedTo), unresolvedTo);
+  const without = withComment(again, seen.comment, () => undefined);
+  expect(withoutCursors(without)).toEqual(withoutCursors(seen.after));
 });
 
 test('an edit of a conversation comment moves only the pull requests time', async () => {
@@ -310,6 +394,7 @@ test('an edit of a conversation comment moves only the pull requests time', asyn
     'AddComment',
     'AddComment',
     'PullRequestCheck',
+    'Timeline',
     'UpdateIssueComment',
     'PullRequestCheck',
     'DeleteIssueComment',
@@ -318,8 +403,13 @@ test('an edit of a conversation comment moves only the pull requests time', asyn
   ]);
   expect(seen.first).toMatch(/^IC_/);
   expect(seen.second).toMatch(/^IC_/);
-  expect(seen.edited).toBeUndefined();
-  expect(seen.deleted).toEqual([undefined, undefined]);
+  expectTaken(seen.edited, ...seen.deleted);
+  // The comment's answer is the item the timeline has it as.
+  expect(seen.answered?.item).toBeDefined();
+  expect(seen.answered?.item).toEqual(itemsById(seen.timeline).get(seen.second));
+  expect(left(seen.edited).changed).toMatchObject({
+    comment: { id: seen.first, body: `${MARK} ${FIRST_EDITED}` },
+  });
   const [initial, commented, edited, deleted] = seen.checks;
   expect(commented.timelineEvents.filteredCount).toBe(initial.timelineEvents.filteredCount + 2);
   expect(commented.timelineEvents.updatedAt).not.toBe(initial.timelineEvents.updatedAt);
@@ -364,7 +454,7 @@ test('writes naming what changed elsewhere are refused as gone', async () => {
   expect(seen.threadOnSubmitted).toEqual({ refusal: 'gone' });
   expect(seen.replyOnSubmitted).toEqual({ refusal: 'gone' });
   // A thread whose only comment was deleted since: "not found".
-  expect(seen.deletedComment).toBeUndefined();
+  expectTaken(seen.deletedComment);
   expect(seen.replyToDeleted).toEqual({ refusal: 'gone' });
   expect(seen.after).toEqual({ kind: 'read', review: undefined });
 });
@@ -420,14 +510,15 @@ test('comments edited and deleted read as lo reads them', async () => {
     state: 'PENDING',
     comments: { totalCount: 1 },
   });
-  expect(seen.pendingEdited).toBeUndefined();
+  expectTaken(seen.pendingEdited, seen.pendingDeleted);
   const edited = here(seen.pendingAfterEdit).comment;
   expect(edited.body).toBe(`${MARK} ${EDIT_PENDING_EDITED}`);
   // GitHub records no edit of a pending comment.
   expect([edited.lastEditedAt, edited.editor]).toEqual([null, null]);
-  expect(seen.pendingDeleted).toBeUndefined();
   expect(seen.pendingGone).toEqual({ kind: 'gone' });
   expect(seen.reviewAfterDelete).toEqual({ kind: 'read', review: undefined });
+  // GitHub's answer still has the review the deleted comment took with it.
+  expect(left(seen.pendingDeleted).pending).toEqual({ review: undefined });
 
   const replyNow = here(seen.replyRead);
   // A posted comment's review isn't pending.
@@ -437,22 +528,38 @@ test('comments edited and deleted read as lo reads them', async () => {
     replyNow.thread.comments.totalCount,
     replyNow.thread.isResolved,
   ]).toEqual(['SUBMITTED', 2, false]);
-  expect(seen.resolved).toBeUndefined();
-  expect(seen.replyEdited).toBeUndefined();
+  expectTaken(seen.resolved, seen.replyEdited, seen.firstDeleted, seen.replyDeleted);
   const replyEdited = here(seen.replyAfterEdit);
   expect(replyEdited.thread.isResolved).toBe(true);
   expect(replyEdited.comment.editor?.login).toBe(BOT);
   // GitHub says when, to the second.
   expect(replyEdited.comment.lastEditedAt).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
-  expect(seen.firstDeleted).toBeUndefined();
   const after = seen.threadsAfter.nodes.find((thread) => thread.id === seen.postedThread);
   expect(after, 'the thread stays').toBeDefined();
   const ids = (after?.comments.nodes ?? []).filter((comment) => comment !== null).map((c) => c.id);
   expect(ids).toEqual([seen.reply]);
   expect(ids).not.toContain(seen.first);
-  expect(seen.replyDeleted).toBeUndefined();
   expect(
     seen.threadsEnd.nodes.every((thread) => thread.id !== seen.postedThread),
     'the thread goes with its last comment',
   ).toBe(true);
+
+  // Laid over the threads read before it, what each write answered makes them what's read after.
+  const { sent, lists } = seen;
+  const [started, posting] = [sent.started.now?.thread, sent.posted.now?.thread];
+  const replied = sent.replied.now?.reply;
+  const resolved = left(seen.resolved).fields;
+  const text = left(seen.replyEdited).edited;
+  if (!started || !posting || !replied || !resolved || !text) throw new Error('left out');
+  expect(started).toEqual(lists.started.nodes.find((node) => node.id === seen.pendingThread));
+  const withoutPending = withComment(lists.started, seen.pending, () => undefined);
+  const withPosted = withThread(withoutPending, posting);
+  expect(withoutCursors(withPosted)).toEqual(withoutCursors(lists.posted));
+  const withAnswer = withReply(withPosted, replied.thread, replied.comment);
+  expect(withoutCursors(withAnswer)).toEqual(withoutCursors(lists.replied));
+  const withEdit = withComment(withFields(withAnswer, resolved), text.id, () => text);
+  const withoutFirst = withComment(withEdit, seen.first, () => undefined);
+  expect(withoutCursors(withoutFirst)).toEqual(withoutCursors(seen.threadsAfter));
+  const withNeither = withComment(withoutFirst, seen.reply, () => undefined);
+  expect(withoutCursors(withNeither)).toEqual(withoutCursors(seen.threadsEnd));
 });

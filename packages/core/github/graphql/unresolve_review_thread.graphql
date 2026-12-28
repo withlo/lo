@@ -1,9 +1,13 @@
 # Unresolves a review thread.
+# `now` is what Lo's reads would say of it, as in add_pull_request_review.graphql.
 mutation UnresolveReviewThread($threadId: ID!) {
   unresolveReviewThread(input: { threadId: $threadId }) {
     thread {
       id
       isResolved
+    }
+    now: thread {
+      ...ThreadFields
     }
   }
 }

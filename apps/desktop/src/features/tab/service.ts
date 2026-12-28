@@ -170,6 +170,12 @@ export interface TabService {
    */
   compareFrom(id: string, commit: string | undefined): void;
   /**
+   * Says where the own changes of view `id`'s pull request, a stack's layer, start: `commit`, or at
+   * its base branch for nothing. While its diff starts there, the reader isn't offered another start
+   * as its base branch changes, such as once the layer below is squashed into the branch below that.
+   */
+  ownStart(id: string, commit: string | undefined): void;
+  /**
    * Calls `listener` with a view's id each time what {@link TabService.pull} says of it may have
    * changed, and once it's closed, with its tab. Returns a function that stops it.
    */
