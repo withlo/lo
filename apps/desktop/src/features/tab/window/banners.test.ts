@@ -2,6 +2,7 @@ import { clock as timeOfDay } from '@lo/ui';
 import { describe, expect, it } from 'vitest';
 
 import type { Cause } from '../../../ipc/cause.ts';
+import { explain } from '../../../window/explain.ts';
 import type { LocalState, PullView } from '../contract.ts';
 import {
   accountChoice,
@@ -286,6 +287,20 @@ describe('how a tab stands with GitHub', () => {
       line: 'Offline.',
       action: { label: 'Try again', do: { kind: 'retry' } },
     });
+  });
+
+  it('says GitHub answers its checks with an error, and why, with Try again', () => {
+    const failing = (cause: Cause, error = '502 Bad Gateway') =>
+      connectionNote({ kind: 'failing', cause, error }, clockAt);
+    expect(failing({ kind: 'github' })).toEqual({
+      kind: 'failed',
+      tone: 'warn',
+      label: 'GitHub error',
+      line: explain({ kind: 'github' }),
+      details: '502 Bad Gateway',
+      action: { label: 'Try again', do: { kind: 'retry' } },
+    });
+    expect(failing({ kind: 'github' }, '')?.details).toBeUndefined();
   });
 
   it('says “No response” where GitHub took a read and never answered, and why else it gave none', () => {

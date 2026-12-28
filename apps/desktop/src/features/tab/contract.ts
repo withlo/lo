@@ -518,8 +518,9 @@ export type Header = z.output<typeof header>;
 /**
  * How what a tab shows stands with GitHub, worst first: the account is signed out, the rate limit
  * is used up or GitHub asked Lo to slow down, GitHub gives no answer (`offline`, with its `cause`:
- * no connection at all, no answer in time, a proxy in the way, and so on), or the rate limit is
- * low, so Lo asks less often. `live` when none of these is so.
+ * no connection at all, no answer in time, a proxy in the way, and so on), GitHub has answered each
+ * check of the pull request with an error for a while (`failing`), so what's shown may be out of
+ * date, or the rate limit is low, so Lo asks less often. `live` when none of these is so.
  */
 export const connection = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('live') }),
@@ -537,6 +538,7 @@ export const connection = z.discriminatedUnion('kind', [
     cause,
     error: z.string(),
   }),
+  z.strictObject({ kind: z.literal('failing'), cause, error: z.string() }),
   z.strictObject({ kind: z.literal('limitLow'), remaining: z.number().int(), reset: time }),
 ]);
 export type Connection = z.output<typeof connection>;
@@ -603,8 +605,8 @@ export const pull = z.strictObject({
   moved: z.literal(true).optional(),
   /**
    * When GitHub last confirmed what's shown, while what's shown may be out of date: offline, signed
-   * out, the rate limit reached, or its last read failed. Nothing while it's live, or before GitHub
-   * confirmed anything.
+   * out, the rate limit reached, its checks failing, or its last read failed. Nothing while it's
+   * live, or before GitHub confirmed anything.
    */
   checked: time.optional(),
 });

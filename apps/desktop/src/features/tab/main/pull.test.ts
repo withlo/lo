@@ -1691,6 +1691,58 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     });
   });
 
+  it('says GitHub has answered its checks with an error for a minute, until one comes in, and checks again as asked', async () => {
+    const replay = replayGithub('app_e2e');
+    const git = await testGit();
+    const { tab, sent } = tabFor({ github: replay.github, git });
+    tab.show();
+    await expect.poll(() => sent.pull?.header?.title).toBe(TITLE);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const start = Date.now();
+    /** A check GitHub answers with an error, `after` the first that did. */
+    const fails = (after: number) => {
+      vi.setSystemTime(start + after);
+      const error = { kind: 'api' as const, status: 502, message: 'Bad Gateway', errors: [] };
+      replay.pollEvent('rozed-bot', { kind: 'failed', target: tab.pull, error });
+    };
+    const checkComesIn = () =>
+      replay.pollEvent('rozed-bot', { kind: 'recovered', target: tab.pull });
+    fails(0);
+    fails(50_000);
+    expect(sent.pull?.connection).toEqual({ kind: 'live' });
+    // One that comes in starts it over, and one that fails says nothing however long ago it was.
+    checkComesIn();
+    fails(55_000);
+    vi.setSystemTime(start + 200_000);
+    tab.accountAdded();
+    expect(sent.pull?.connection).toEqual({ kind: 'live' });
+    fails(200_000);
+    const failing = {
+      connection: {
+        kind: 'failing',
+        cause: { kind: 'github' },
+        error: expect.stringMatching('502'),
+      },
+      // What's on screen stays, with when it was last checked.
+      header: { title: TITLE },
+      problem: null,
+      checked: expect.any(Number),
+    };
+    expect(sent.pull).toMatchObject(failing);
+    // Trying again has it checked now, and goes on saying so until a check comes in.
+    const refresh = vi.spyOn(replay.pollers.get('rozed-bot')!, 'refresh').mockResolvedValue();
+    tab.retry();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(sent.pull).toMatchObject(failing);
+    checkComesIn();
+    expect(sent.pull?.connection).toEqual({ kind: 'live' });
+    expect(sent.pull).not.toHaveProperty('checked');
+    tab.close();
+  });
+
   it('says what reading it ran into, and an organization’s link to fix it, until it can be read', async () => {
     const replay = replayGithub('app_e2e');
     const git = await testGit();

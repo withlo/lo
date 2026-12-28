@@ -267,8 +267,8 @@ export function accountChoice(view: PullView | undefined, shown: Shown): Account
 /** How a tab stands with GitHub, when it isn't as usual: the header's chip, and its details. */
 export interface ConnectionNote {
   /**
-   * What's wrong, which picks the chip's icon: no connection to GitHub (`offline`), or a read GitHub
-   * didn't answer in time (`failed`), as for a read that failed.
+   * What's wrong, which picks the chip's icon: no connection to GitHub (`offline`), or one GitHub
+   * didn't answer in time or answers with errors (`failed`), as for a read that failed.
    */
   readonly kind: 'signedOut' | 'rateLimited' | 'offline' | 'failed';
   readonly tone: 'warn' | 'danger';
@@ -326,6 +326,15 @@ export function connectionNote(
         action: connection.retryAt === null ? retry : tryNow,
       };
     }
+    case 'failing':
+      return {
+        kind: 'failed',
+        tone: 'warn',
+        label: chipLabel(connection.cause, GITHUB_ERROR),
+        line: explain(connection.cause),
+        details: connection.error === '' ? undefined : connection.error,
+        action: retry,
+      };
     case 'live':
     case 'limitLow':
     case undefined:
