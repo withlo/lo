@@ -17,9 +17,9 @@ import {
 import { middle, showingMiddle, type PullTab } from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
 import {
-  canExpand,
   compare,
-  focusRow,
+  enterName,
+  enterRow,
   hasCode,
   move,
   nextLink,
@@ -29,11 +29,15 @@ import {
   openOnGithub,
   READING,
   revealHidden,
-  showReviewInDiff,
+  resolveName,
+  resolveRow,
   stillHidden,
   stopWithFocus,
   toggleName,
   toggleRow,
+  whyNotEnter,
+  whyNotExpand,
+  whyNotResolve,
 } from './actions.ts';
 import { main, revisions } from './main.ts';
 import type { Row } from './rows.ts';
@@ -80,11 +84,11 @@ function whyNot(tab: PullTab, row: Row, change: 'edit' | 'delete'): string | und
   return typeof comment === 'string' ? comment : undefined;
 }
 
-/** Show in diff, on a review with comments. */
-const inDiff = onRow(
-  (row) => (hasCode(row) ? undefined : 'No comments from this event'),
-  (row, { tab }) => showReviewInDiff(tab.id, row, 'go'),
-);
+/** Show in diff, on a review with comments, or a thread of its. */
+const inDiff = onRow((row) => (hasCode(row) ? undefined : 'No comments from this event'), enterRow);
+
+/** `⏎` on a row, which is Show in diff on those. */
+const entered = onRow(whyNotEnter, enterRow);
 
 /**
  * Show in diff, and `⏎` on the timeline: on a link or button in a row that has focus, the key is
@@ -94,10 +98,11 @@ const shownInDiff = {
   run: async (target: RowTarget) => {
     const stop = stopWithFocus();
     if (stop) stop.click();
-    else await inDiff.run(target);
+    else await entered.run(target);
   },
-  enabled: (target: RowTarget) => stopWithFocus() !== undefined || inDiff.enabled(target),
+  enabled: (target: RowTarget) => stopWithFocus() !== undefined || entered.enabled(target),
   listed: inDiff.listed,
+  labelled: enterName,
 };
 
 export default {
@@ -132,18 +137,18 @@ export default {
     showComment: onRow(
       (row, { tab }) =>
         stillHidden(tab.id, row) ? undefined : 'This event isn’t a hidden comment',
-      (row, timeline) => {
-        revealHidden(timeline, row.key);
-        // Asked for by name, as from the palette, its row may be off screen.
-        focusRow(timeline, row.key);
-      },
+      (row, timeline) => revealHidden(timeline, row.key),
     ),
     showInDiff: shownInDiff,
+    resolveThread: {
+      ...onRow(whyNotResolve, (row, { tab }) => resolveRow(tab, row)),
+      // While it can't be asked for, as while it's at work, its menu says why.
+      listed: (target: RowTarget) => resolveName(target) !== undefined,
+      named: resolveName,
+      labelled: resolveName,
+    },
     expand: {
-      ...onRow(
-        (row) => (canExpand(row) ? undefined : 'Nothing to expand on this event'),
-        (row, timeline) => toggleRow(timeline, row),
-      ),
+      ...onRow(whyNotExpand, (row, timeline) => toggleRow(timeline, row)),
       named: toggleName,
       labelled: toggleName,
     },

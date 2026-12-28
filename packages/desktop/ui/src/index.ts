@@ -243,6 +243,8 @@ export {
   type Motion,
 } from './motion.ts';
 export { reveal, scrollPane, type RevealBlock, type RevealOptions } from './reveal.ts';
+export { isSelected } from './selection.ts';
+export { inSight } from './sight.ts';
 export { keepEnd, scrollWithEnd } from './ends.ts';
 export { Steps, type StepItem, type StepsProps, type StepState } from './Steps.tsx';
 export { Mark, type MarkProps } from './Mark.tsx';
@@ -368,6 +370,7 @@ export {
   TimelineEvent,
   TimelineForcePush,
   TimelineLink,
+  TimelineMoreThreads,
   TimelineName,
   TimelineNews,
   TimelineOlder,
@@ -375,6 +378,8 @@ export {
   TimelineReview,
   TimelineRow,
   TimelineSkeleton,
+  TimelineThread,
+  TimelineUnread,
   type TimelineChecksProps,
   type TimelineCommentProps,
   type TimelineCommit,
@@ -387,6 +392,7 @@ export {
   type TimelineHidden,
   type TimelineLinks,
   type TimelineMarker,
+  type TimelineMoreThreadsProps,
   type TimelineNewsProps,
   type TimelineOlderProps,
   type TimelineProps,
@@ -396,6 +402,9 @@ export {
   type TimelineReviewerState,
   type TimelineRowAttributes,
   type TimelineRowProps,
+  type TimelineThreadProps,
+  type TimelineThreadWords,
+  type TimelineUnreadProps,
   type TimelineTone,
   type TimelineVerdict,
 } from './Timeline.tsx';
