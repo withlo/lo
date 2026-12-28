@@ -1186,11 +1186,13 @@ test.describe('a code block between lines', () => {
 });
 
 /**
- * What the browser draws under text selected in `within`, in dark and in light: Lo's color for it,
- * `lo`, nothing, `none`, or another color; and the color it gives that text, where it isn't its own.
+ * What the browser draws under text selected in the first of `within` that shows, in dark and in
+ * light: Lo's color for it, `lo`, nothing, `none`, or another color; and the color it gives that text,
+ * where it isn't its own. A code block keeps rows nobody sees, for room, ahead of its code's lines.
  */
 function selectedIn(within: Locator): Promise<string[]> {
-  return within.first().evaluate((element) => {
+  const shown = within.filter({ visible: true }).first();
+  return shown.evaluate((element) => {
     const root = document.documentElement;
     const theme = root.getAttribute('data-theme');
     const probe = document.body.appendChild(document.createElement('i'));
