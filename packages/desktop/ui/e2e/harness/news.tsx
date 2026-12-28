@@ -2,6 +2,7 @@
 // and the button that says what's new between them. The spec works it through `window.news`. Nothing
 // moves, so what it measures is where things come to rest.
 
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
 import { testCommands } from '../../test/commands.ts';
@@ -27,8 +28,9 @@ interface Drawn {
 
 const root = createRoot(document.getElementById('root')!);
 
+/** Draws the timeline at once: React would do it when it gets to it, frames late on a slow machine. */
 function draw({ says, above = false, box }: Drawn): void {
-  root.render(
+  const timeline = (
     <div
       id="pane"
       className="relative overflow-y-auto bg-bg text-fg"
@@ -52,8 +54,9 @@ function draw({ says, above = false, box }: Drawn): void {
           </TimelineRow>
         ))}
       </Timeline>
-    </div>,
+    </div>
   );
+  flushSync(() => root.render(timeline));
 }
 
 const news = {
