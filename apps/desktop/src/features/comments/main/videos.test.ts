@@ -68,6 +68,9 @@ interface Sent {
 /** Small enough that a file of a kilobyte has a start, an end and a middle. */
 const SMALL: Partial<VideoLimits> = { head: 100, tail: 50, waits: [], idle: 60_000 };
 
+/** How many redirects `fetch` follows by itself before it gives up. */
+const REDIRECTS = 20;
+
 /**
  * `Videos` over a GitHub that answers each request as `answer` says, on a clock the test moves. A
  * redirect is followed as `fetch` follows one, with all that was sent, unless it's asked not to.
@@ -82,7 +85,8 @@ function videos(
   const loader = new Videos({
     fetch: async (input, init) => {
       const { url, headers, signal, redirect } = new Request(input, init);
-      for (let at = url; ;) {
+      let at = url;
+      for (let redirects = 0; redirects <= REDIRECTS; redirects += 1) {
         signal.throwIfAborted();
         const one = {
           url: at,
@@ -96,6 +100,7 @@ function videos(
         if (location === null || redirect === 'manual') return answered;
         at = location;
       }
+      throw new TypeError('redirect count exceeded');
     },
     acting: (view) => ACTING[view],
     token: (login) => Promise.resolve(new Token(TOKENS[login] ?? '')),

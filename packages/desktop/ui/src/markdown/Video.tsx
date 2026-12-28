@@ -48,27 +48,27 @@ const NEAR = '100% 0px';
  */
 const FETCHED_AT_ONCE = 3;
 
-/** How many are being fetched, and what starts each one waiting, in the order they came near. */
+/** How many are being fetched, and what starts each one in line, in the order they came near. */
 let fetching = 0;
-const waiting = new Set<() => void>();
+const line = new Set<() => void>();
 
 /** Calls `start` once a first picture may be fetched. What it returns ends that turn, or the wait. */
 function inTurn(start: () => void): () => void {
   let began = false;
   const begin = () => {
-    waiting.delete(begin);
+    line.delete(begin);
     began = true;
     fetching += 1;
     start();
   };
-  waiting.add(begin);
+  line.add(begin);
   const next = () => {
-    const [first] = waiting;
+    const [first] = line;
     if (first && fetching < FETCHED_AT_ONCE) first();
   };
   next();
   return () => {
-    waiting.delete(begin);
+    line.delete(begin);
     if (began) fetching -= 1;
     began = false;
     next();

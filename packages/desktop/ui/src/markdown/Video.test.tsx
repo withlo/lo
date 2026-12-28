@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 
 import { cleanUp, click, press, render, rerender } from '../../test/dom.ts';
-import { createComposer } from '../code/composer.ts';
+import { createComposer } from '../code/index.ts';
 import { listen } from '../commands/listener.ts';
 import { Registry } from '../commands/registry.ts';
 import { Dialog } from '../Dialog.tsx';
@@ -258,10 +258,8 @@ test('large, no key with a modifier acts on what’s behind it: not a comment bo
   );
   const pasted = vi.fn<() => void>();
   document.body.addEventListener('paste', pasted);
-  const paste = (at: Element) => at.dispatchEvent(new Event('paste', { bubbles: true }));
-  const [behind, over] = [host, document.querySelector('[role="dialog"]')!].map((each) =>
-    each.querySelector<HTMLElement>('.video-screen')!,
-  ) as [HTMLElement, HTMLElement];
+  const behind = host.querySelector<HTMLElement>('.video-screen')!;
+  const over = document.querySelector<HTMLElement>('[role="dialog"] .video-screen')!;
   for (const screen of [behind, over]) {
     act(() => screen.focus());
     press(screen, 'Enter');
@@ -271,7 +269,7 @@ test('large, no key with a modifier acts on what’s behind it: not a comment bo
       expect(press(screen, 'Enter', held).defaultPrevented).toBe(false);
       expect(press(screen, 'v', { ...held, shiftKey: true }).defaultPrevented).toBe(false);
     }
-    paste(screen);
+    screen.dispatchEvent(new Event('paste', { bubbles: true }));
     expect(screen.parentElement?.popover).toBe('manual');
     expect([submit.mock.calls, run.mock.calls, pasted.mock.calls, box.previewing, onward]).toEqual([
       [],
