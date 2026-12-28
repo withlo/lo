@@ -38,6 +38,7 @@ const R4 = 'a'.repeat(40);
 const R5 = 'b'.repeat(40);
 const R2 = '2'.repeat(40);
 const START = 'd'.repeat(40);
+const OTHER_START = 'f'.repeat(40);
 
 /** Each head's files, by path: their lines, before and after. */
 const OLD = Array.from({ length: 40 }, (_, at) => `line ${at + 1}`);
@@ -123,12 +124,13 @@ function versions(path: string): FileVersions {
 
 /**
  * Main says the diff is at `at`, with its files, or, with none, that it's on its way, or can't be
- * read for `problem`.
+ * read for `problem`. Its changes start at `start`.
  */
 function mainAt(
   at: string,
   files: readonly FileVersions[] | null,
   problem: DiffState['problem'] = null,
+  start = START,
 ): void {
   const state: DiffState = {
     id: TAB.id,
@@ -138,7 +140,7 @@ function mainAt(
     since: null,
     waiting: null,
     from: files ? 'local' : null,
-    start: files ? START : null,
+    start: files ? start : null,
     files: files ? [...files] : null,
     partial: false,
     uncompared: false,
@@ -517,6 +519,28 @@ test('`⌘R` shows the push that waits for a comment, which is kept as a draft',
   await settled();
   expect(boxes(host)).toEqual([{ text: 'Why?', focused: true }]);
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+});
+
+test('a comment with nothing typed goes to its line as the changes start elsewhere, once main has said where that is', async () => {
+  const { host } = await opened();
+  const old = { file: fileAt(0), side: 'old', line: 20 } as const;
+  await act(() => comment(TAB, { kind: 'line', at: old }, 'review'));
+  await settled();
+  const { promise, resolve } = Promise.withResolvers<unknown>();
+  answers['comments.numbered'] = () => promise;
+  act(() => mainAt(R4, FILES, null, OTHER_START));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  const asked = bridge.calls.filter(([channel]) => channel === 'comments.numbered');
+  expect(asked).toHaveLength(1);
+  const { place } = asked[0]![1] as { place: DraftPlaceRow };
+  resolve({
+    place: { ...place, lines: { start: null, end: { side: 'LEFT', number: 21 } } },
+    old: { at: OTHER_START, base: null },
+  });
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false });
+  expect(boxes(host)).toMatchObject([{ focused: true }]);
 });
 
 test('the push waits for the lines of the file the reader has gone to', async () => {

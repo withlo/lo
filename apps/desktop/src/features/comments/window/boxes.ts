@@ -1804,7 +1804,10 @@ export function restore(view: string): void {
       continue;
     }
     if (box.kept) {
-      if (seeksLines(box, diff.drawn())) continue;
+      if (seeksLines(box, diff.drawn())) {
+        seekLines(box, diff.drawn());
+        continue;
+      }
       const went = placeKept(box, box.kept, diff);
       if (went === 'block') moved = true;
       else if (went === 'gone') {
@@ -1849,20 +1852,31 @@ type Renumbered = { readonly place: ThreadPlaceRow; readonly old: Numbered } | n
 
 /**
  * Whether box `box`, open in a diff as `drawn`, another, is ready to take its place, or kept as
- * that was drawn, waits for main to say where its lines are: it's on the old side, which `drawn`
+ * that was drawn, needs main to say where its lines are: it's on the old side, which `drawn`
  * numbers otherwise, and has nothing typed in it, so main has no draft of it to move as it moves
- * the others. Once main says, it opens there, and where its lines are no longer there, one kept
- * closes, and one open stays as it is.
+ * the others. {@link seekLines} asks.
  */
 function seeksLines(box: Box, { at, start }: DrawnDiff): boolean {
   if (seeking.has(box)) return true;
-  const { view, numbered: was } = box;
+  const { numbered: was } = box;
   const { place, text } = box.state;
   if (!was || !onOldSide(place) || text.trim() !== '') return false;
   if (place.commit.toLowerCase() !== at.toLowerCase()) return false;
-  if (start === null || startOf(was) === start || askedFor.diff.get(box) === start) return false;
+  return start !== null && startOf(was) !== start && askedFor.diff.get(box) !== start;
+}
+
+/**
+ * Asks main where the lines of box `box` are as `drawn` numbers them, if it needs them
+ * ({@link seeksLines}) and hasn't asked. Once main says, the box opens there, and where its lines
+ * are no longer there, one kept closes, and one open stays as it is.
+ */
+function seekLines(box: Box, drawn: DrawnDiff): void {
+  const { view, numbered: was } = box;
+  const { place } = box.state;
+  if (seeking.has(box) || !seeksLines(box, drawn) || !was || !onOldSide(place)) return;
+  if (drawn.start === null) return;
   seeking.add(box);
-  askedFor.diff.set(box, start);
+  askedFor.diff.set(box, drawn.start);
   numberedNow(view, place, was)
     .then((now) => {
       seeking.delete(box);
@@ -1877,7 +1891,6 @@ function seeksLines(box: Box, { at, start }: DrawnDiff): boolean {
     })
     .catch((error: unknown) => console.error("Lo couldn't open a comment box again:", error))
     .finally(() => boxesChanged(view));
-  return true;
 }
 
 /**
@@ -1898,6 +1911,17 @@ export function keepsDiff(view: string, next: DrawnDiff): boolean {
     if (box.composing || seeksLines(box, next) || numbersElse(box, next)) return true;
     return !(placedOn(box, next, placed) ?? headerAt(box, next));
   });
+}
+
+/**
+ * Asks main where the lines are, as `next` numbers them, of the box the reader is in in view
+ * `view`'s diff, which `next` is ready to take the place of: until main says, it keeps it
+ * ({@link keepsDiff}).
+ */
+export function seekForNext(view: string, next: DrawnDiff): void {
+  for (const box of inDiffNow(view)) {
+    if (box.state.focused && !sendingNow(box.state)) seekLines(box, next);
+  }
 }
 
 /** View `view`'s boxes open in its diff on screen, or kept as that went from the screen. */

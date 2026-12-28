@@ -107,6 +107,7 @@ import {
   SAVE_AGAIN,
   saveAll,
   sayUnsaid,
+  seekForNext,
   send,
   sendingNow,
   showKeptDrafts,
@@ -2060,10 +2061,13 @@ describe('as another diff takes the place of the one on screen', () => {
     const box = boxIn(drawn[0]!);
     box.set({ focused: true });
     const next = nextDiff({ start: LAYER });
-    // With nothing typed, main is asked, once.
+    // With nothing typed, main is asked, once, and not by whoever only looks.
     let say!: (answer: unknown) => void;
     answers['comments.numbered'] = () => new Promise((resolve) => (say = resolve));
     expect(keepsDiff(VIEW, next)).toBe(true);
+    expect(asked('comments.numbered')).toEqual([]);
+    seekForNext(VIEW, next);
+    seekForNext(VIEW, next);
     expect(keepsDiff(VIEW, next)).toBe(true);
     expect(asked('comments.numbered')).toHaveLength(1);
     say({ place: onOldLine(7), old: { at: LAYER, base: null } });
@@ -2072,6 +2076,7 @@ describe('as another diff takes the place of the one on screen', () => {
     // With words, main moves its draft: until it has, or where the line is gone, it's on that one.
     drawn[0]!.composer.replace(0, 0, 'Why?');
     const again = nextDiff({ start: OLDER });
+    seekForNext(VIEW, again);
     expect(keepsDiff(VIEW, again)).toBe(true);
     expect(asked('comments.numbered')).toHaveLength(1);
   });

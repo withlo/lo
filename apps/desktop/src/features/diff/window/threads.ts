@@ -85,6 +85,11 @@ export interface Threader {
    */
   keeps?(tab: string, next: DrawnDiff): boolean;
   /**
+   * Has the threader ask for what it needs to know before `next` takes the place of tab `tab`'s
+   * diff on screen, which `keeps` waits for: where the lines of a comment box are in it.
+   */
+  seeks?(tab: string, next: DrawnDiff): void;
+  /**
    * Tab `tab`'s diff on screen gives way to another, drawn right after this: the comment boxes open
    * in it open there as they are.
    */

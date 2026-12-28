@@ -110,6 +110,7 @@ import {
   restoreBlock,
   saveAll,
   sayUnsaid,
+  seekForNext,
   showKeptDrafts,
   takeDrafts,
   takeEarlyDrafts,
@@ -558,6 +559,7 @@ export default {
       sought: fileSought,
       written: filesWritten,
       keeps: keepsDiff,
+      seeks: seekForNext,
       crosses: crossBoxes,
       render(tab, toggle) {
         knowPull(tab);

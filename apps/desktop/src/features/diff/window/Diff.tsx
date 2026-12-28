@@ -298,6 +298,13 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
         ? waitsFor(tab.id, loader, want === undefined ? undefined : next)
         : undefined,
   );
+  // What that waits to know is asked for here, as the boxes open change: drawing asks nothing.
+  useEffect(() => {
+    if (!again || !next) return undefined;
+    const seek = () => threader()?.seeks?.(tab.id, diffOf(next.ready, next.entries, loader));
+    seek();
+    return onBoxes(tab.id, seek);
+  }, [again, next, loader, tab.id]);
   // Once it's drawn, another like it waits again.
   useEffect(() => {
     if (again === undefined) setAsked(undefined);
