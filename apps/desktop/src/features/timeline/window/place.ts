@@ -87,12 +87,10 @@ function boxOf(root: HTMLElement, key: string): DOMRect | undefined {
 
 /** The foot of the row `key`, where `root` draws it, and of the threads under it, for a review. */
 function footOf(root: HTMLElement, key: string): number | undefined {
+  const isUnder = (element: Element | null | undefined): element is HTMLElement =>
+    element instanceof HTMLElement && element.dataset['key']?.startsWith(`${key}/`) === true;
   let last = root.querySelector(`li[data-key="${CSS.escape(key)}"]`);
-  let next = last?.nextElementSibling;
-  while (next instanceof HTMLElement && next.dataset['key']?.startsWith(`${key}/`)) {
-    last = next;
-    next = next.nextElementSibling;
-  }
+  while (isUnder(last?.nextElementSibling)) last = last.nextElementSibling;
   return last?.getBoundingClientRect().bottom;
 }
 

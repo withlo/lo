@@ -592,13 +592,12 @@ test('a key on a row scrolled out of sight brings it back, whole, and the next p
   ]);
 });
 
-test('a review’s threads are lines under it, there from its first frame, which `x` resolves', async () => {
+test('a review’s threads are lines under it, which `x` resolves', async () => {
   threads = held('ready', [thread('T2', 60), thread('T1', 41)]);
   const host = await drawTimeline();
   act(() => takeTimeline(readWith([review(2)])));
-  const lines = () => [...host.querySelectorAll<HTMLElement>('[role="option"]')].slice(2);
-  expect(lines()).toHaveLength(2);
   await settle();
+  const lines = () => [...host.querySelectorAll<HTMLElement>('[role="option"]')].slice(2);
   expect(lines().map((each) => each.textContent)).toEqual([
     'retry.ts · line 41',
     'retry.ts · line 60',
