@@ -1120,7 +1120,7 @@ async function mergeMutation<TResult, TVariables>(
 ): Promise<{ data: TResult } | MergeRefusal> {
   const { data, errors, headers } = await client.graphqlPartial(document, variables);
   if (errors.some((error) => !isBelow(error, 1))) {
-    return refusedOrThrow(GithubError.fromGraphQL(errors, headers));
+    return refusedOrThrow(GithubError.fromMutation(errors, headers));
   }
   if (data === undefined) {
     throw new GithubError({

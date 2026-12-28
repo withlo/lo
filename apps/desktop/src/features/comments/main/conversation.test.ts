@@ -396,7 +396,7 @@ describe('editing your comment on the pull request', () => {
       fake.timeline.now = [{ id: MINE, body: 'Looks right.' }];
       expect(await made.edit('t1', EDIT, 'Mine.')).toEqual({ kind: 'lost' });
       fake.timeline.now = [{ id: MINE, body: found }];
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(30_000);
       expect(last()).toMatchObject(drafts);
       expect(fake.sent).toHaveLength(1);
     }

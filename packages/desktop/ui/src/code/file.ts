@@ -207,6 +207,15 @@ class WholeFile implements FileView {
         const line = view.state.doc.lineAt(pos);
         this.#goTo(line.number, pos - line.from);
       },
+      keep: () => {
+        const { from } = view.state.selection.main;
+        const line = view.state.doc.lineAt(from);
+        const top = this.viewport();
+        return () => {
+          this.#goTo(line.number, from - line.from);
+          this.scrollTo(top);
+        };
+      },
     });
     this.#stops.push(
       onVimMode(view, (mode) => {

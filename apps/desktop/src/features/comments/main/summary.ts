@@ -33,8 +33,8 @@ export function summaries(store: () => DraftStore): DraftsService {
       const kept = store().get(login, pull, SUMMARY);
       if (kept && empty(kept)) store().take(login, pull, SUMMARY);
     },
-    takeSummary(login, pull) {
-      store().take(login, pull, SUMMARY);
+    tookSummary(login, pull, sent, also) {
+      store().took(login, pull, SUMMARY, sent, also);
     },
     markedSummaries: () =>
       store()

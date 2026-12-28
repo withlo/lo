@@ -530,6 +530,34 @@ test('a mutation answered in part was done, and a query answered in part has its
   expect(await failing(read)).toEqual(['notFound', false]);
 });
 
+test('a mutation one error refuses and another doesn’t may have been done', async () => {
+  const errors = [
+    { type: 'NOT_FOUND', path: ['addComment'], message: 'Could not resolve' },
+    { path: ['addComment'], message: 'Something went wrong while executing your query.' },
+  ];
+  const body = JSON.stringify({ data: { addComment: null }, errors });
+  const github = client(() => Promise.resolve(new Response(body, { status: 200 })));
+
+  expect(
+    await failing(github.graphql(AddCommentDocument, { subjectId: 'PR_1', body: 'Hm' })),
+  ).toEqual(['graphql', true]);
+});
+
+test('a write that never started wasn’t done, whatever the system says of it', async () => {
+  const unsent = Object.assign(new Error('read ECONNRESET'), {
+    name: 'NeverSent',
+    code: 'ECONNRESET',
+  });
+  const github = client(() => Promise.reject(unsent));
+
+  const error: unknown = await github
+    .write('POST', '/repos/o/r/pulls/1/comments', '{}', json)
+    .catch((failed: unknown) => failed);
+
+  expect(error instanceof GithubError && error.detail).toMatchObject({ failure: 'lost' });
+  expect(error instanceof GithubError && error.mayHavePosted()).toBe(false);
+});
+
 test('a write whose answer can’t be read may have been done', async () => {
   const github = client(() => Promise.resolve(new Response('{}', { status: 201 })));
   const made = github.write('POST', '/repos/o/r/pulls/1/comments', '{}', () => {

@@ -310,8 +310,11 @@ beforeAll(() => {
       this.toggleAttribute('inert', on);
     },
   });
-  startCommands();
+  const stop = startCommands();
   for (const feature of [comments, diff, revisions, tree]) feature.start?.();
+  // Once the last test's diff is gone: what follows focus as it goes would look in a window that's
+  // gone too.
+  return stop;
 });
 
 beforeEach(() => {

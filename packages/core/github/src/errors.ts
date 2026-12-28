@@ -44,6 +44,8 @@ const REFUSALS: ReadonlySet<string> = new Set([
   'FORBIDDEN',
   'INSUFFICIENT_SCOPES',
   'NOT_FOUND',
+  'RATE_LIMIT',
+  'RATE_LIMITED',
   'UNPROCESSABLE',
 ]);
 
@@ -107,12 +109,16 @@ export type GithubErrorDetail =
   | { kind: 'inconsistent'; message: string }
   /** A request to somewhere other than GitHub's API. Lo sends its token nowhere else, so it never sent this one. */
   | { kind: 'refusedUrl'; host: string }
-  /** The request didn't get an answer, through a `proxy` that's why, if one is. */
+  /**
+   * The request didn't get an answer, through a `proxy` that's why, if one is. One `unsent` failed
+   * before it started, whatever the failure, so GitHub never had it ({@link neverSent}).
+   */
   | {
       kind: 'network';
       failure: NetworkFailure;
       message: string;
       proxy?: ProxyFailure | undefined;
+      unsent?: boolean | undefined;
     }
   /**
    * The account's token couldn't be read, such as from a locked keychain. The account is still
@@ -279,7 +285,9 @@ export class GithubError extends Error {
    */
   mayHavePosted(): boolean {
     const { detail } = this;
-    if (detail.kind === 'network') return detail.failure === 'lost' || detail.failure === 'unknown';
+    if (detail.kind === 'network') {
+      return detail.unsent !== true && (detail.failure === 'lost' || detail.failure === 'unknown');
+    }
     if (detail.kind === 'api') return detail.status >= 500;
     if (detail.kind === 'graphql') {
       return !detail.errors.every(refuses);
@@ -375,6 +383,18 @@ export class GithubError extends Error {
     const notFound = errors.find((error) => error.type === 'NOT_FOUND');
     if (notFound) return new GithubError({ kind: 'notFound', message: notFound.message });
     return new GithubError({ kind: 'graphql', errors });
+  }
+
+  /**
+   * {@link GithubError.fromGraphQL} for a mutation. Where some of its errors refuse it and others
+   * don't, it's of those that don't: GitHub may have made the change, whatever the rest say.
+   */
+  static fromMutation(errors: GraphQLError[], headers: Headers): GithubError {
+    const unsure = errors.filter((error) => !refuses(error));
+    if (unsure.length === 0 || unsure.length === errors.length) {
+      return GithubError.fromGraphQL(errors, headers);
+    }
+    return new GithubError({ kind: 'graphql', errors: unsure });
   }
 }
 
@@ -715,6 +735,14 @@ export function classifyProxy(error: unknown): ProxyFailure | undefined {
     return 'refused';
   }
   return undefined;
+}
+
+/**
+ * Whether `error`, which `fetch` threw, is of a request that never started, so GitHub never had it:
+ * Lo's own writes throw a `NeverSent` then, whatever failed.
+ */
+export function neverSent(error: unknown): boolean {
+  return error instanceof Error && error.name === 'NeverSent';
 }
 
 /**

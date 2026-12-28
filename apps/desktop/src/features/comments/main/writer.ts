@@ -8,9 +8,10 @@
 // now. A draft stays until GitHub takes its comment, and is marked with the text sent, and when,
 // while it's sent: when GitHub's answer is lost, the mark stays, a restart included, and it's
 // settled by the first read that holds it, by GitHub's clock: found, the draft goes. Once a while
-// has passed since it was sent, Lo reads the threads afresh to look for it, and where it isn't
-// there the reader is told, and may send it again. Until then it can't be sent again. Text that
-// changed since it was sent is never dropped. Nothing GitHub may have taken is ever sent again.
+// has passed since it was sent, Lo reads the threads afresh to look for it, and where one read long
+// enough after the answer was lost doesn't have it, the reader is told, and may send it again. Until
+// then it can't be sent again. Text that changed since it was sent is never dropped. Nothing GitHub
+// may have taken is ever sent again.
 //
 // Replies go as comments do. Editing your comment, resolving or unresolving a thread and deleting
 // your comment take their turn among the pull request's writes too. An edit is kept as a draft with
@@ -96,6 +97,7 @@ import {
   type ThreadRow,
   type UnsaidAct,
 } from '../contract.ts';
+import { CATCHES_UP } from '../../review/contract.ts';
 import { actRefusal, asAsked, changeRefused, inThread, readComment } from './acting.ts';
 import {
   holdsPullComment,
@@ -173,6 +175,8 @@ export interface WriterOptions {
   readonly now?: () => number;
   /** How long after sending a comment whose answer was lost Lo waits before it looks for it. */
   readonly settleAfter?: number;
+  /** How long after a write's answer was lost only a read made then says it didn't go. */
+  readonly catchesUp?: number | undefined;
   /** How long Lo waits for your pending review to be read again before it plans a write. */
   readonly readWait?: number;
   /** How long Lo waits to look again when it couldn't read the threads, as while offline. */
@@ -537,9 +541,15 @@ export class Writer {
   readonly #made = new Map<string, string>();
   /**
    * The comments GitHub put on a newer push whose delete may have been done or not, by their drafts'
-   * keys, until each is settled, with when its answer was lost.
+   * keys, until each is settled.
    */
-  readonly #maybeGone = new Map<string, { thread: string; comment: string; at: number }>();
+  readonly #maybeGone = new Map<string, { thread: string; comment: string }>();
+  /**
+   * When the answer to each write Lo looks for was lost, by its draft's key, or its act's: by
+   * `performance.now()`, which nobody can set, and which may stand still while the computer sleeps, so
+   * Lo looks for longer.
+   */
+  readonly #lostAt = new Map<string, number>();
   /** The comments in threads not answered for, by their drafts' keys, until each is settled. */
   readonly #unanswered = new Map<string, Unanswered>();
   /** The threads just sent on removed lines, by ID: from which view, where, and by which base. */
@@ -908,7 +918,7 @@ export class Writer {
     return this.#inTurn(pull, () =>
       this.#send(id, target, going, text, how, known).catch((error: unknown): SendOutcome => {
         this.#options.log(`sending a comment: ${describe(error)}`);
-        // It didn't post: what may have came back as lost.
+        // It didn't post: what may have came back as lost, and what did, as sent.
         this.#unsent(target, going.key, going.place);
         return { kind: 'refused', refusal: { kind: 'github', message: describe(error) } };
       }),
@@ -1375,7 +1385,11 @@ export class Writer {
     }
   }
 
-  /** Forgets every draft of `login`, and every change it pressed, as the account is removed. */
+  /**
+   * Forgets every draft of `login`, and every change it pressed, as the account is removed: signed in
+   * again, it writes where one was. One on its way holds its place until its answer has come, or was
+   * lost ({@link Writer.#lost}).
+   */
   forget(login: string): void {
     this.#options.drafts.forget(login);
     this.#keepsActs((pressed) => pressed.forget(login));
@@ -1383,6 +1397,13 @@ export class Writer {
     for (const keys of [this.#acts, this.#unsaidActs, this.#unread]) {
       for (const key of keys.keys()) if (key.startsWith(own)) keys.delete(key);
     }
+    for (const [key, stands] of this.#sending) {
+      if (!key.startsWith(own) || stands === 'waiting' || stands === 'sending') continue;
+      for (const kept of [this.#sending, this.#sends, this.#unanswered, this.#maybeGone]) {
+        kept.delete(key);
+      }
+    }
+    for (const key of this.#lostAt.keys()) if (key.startsWith(own)) this.#lostAt.delete(key);
     for (const id of this.#views) this.#publish(id);
   }
 
@@ -1511,7 +1532,7 @@ export class Writer {
         const made = (answer: Sent) => this.#knowMade(key, answer.comment);
         sent = await this.#sendReview(poller, target, write, { made });
       } catch (error) {
-        if (!(error instanceof GithubError) || !error.mayHavePosted()) throw error;
+        this.#expectLost(error, 'a comment');
         this.#lost(target, key, place, text, sentAt, how);
         return { kind: 'lost' };
       }
@@ -1538,7 +1559,7 @@ export class Writer {
       // one Lo added yet, so a review submitted meanwhile doesn't publish it unseen.
       if (landedOn?.unsure) {
         if (thread !== undefined && sent.comment !== undefined) {
-          this.#maybeGone.set(key, { thread, comment: sent.comment, at: this.#now() });
+          this.#maybeGone.set(key, { thread, comment: sent.comment });
         }
         this.#lost(target, key, place, text, sentAt, how);
         return { kind: 'lost', thread };
@@ -1722,7 +1743,7 @@ export class Writer {
     try {
       sent = await postOnPull(poller, pull, on, text);
     } catch (error) {
-      if (!(error instanceof GithubError) || !error.mayHavePosted()) throw error;
+      this.#expectLost(error, 'a comment on the pull request');
       this.#lost(target, key, place, text, sentAt);
       return { kind: 'lost' };
     }
@@ -1796,7 +1817,7 @@ export class Writer {
     try {
       answer = await poller.editComment(pull, commentId(thread, comment), text);
     } catch (error) {
-      if (!(error instanceof GithubError) || !error.mayHavePosted()) throw error;
+      this.#expectLost(error, 'an edit');
       this.#lost(target, key, place, text, sentAt);
       return { kind: 'lost' };
     }
@@ -1892,7 +1913,7 @@ export class Writer {
       try {
         answer = await next();
       } catch (error) {
-        if (!(error instanceof GithubError) || !error.mayHavePosted()) throw error;
+        this.#expectLost(error, 'a change to a thread');
         if (!isForgotten()) this.#actLost(target, asked, { sentAt, page });
         return { kind: 'lost' };
       }
@@ -2008,11 +2029,12 @@ export class Writer {
 
   /**
    * GitHub's answer to `asked`, sent at `sentAt`, was lost: it's `checking` until a read shows it
-   * went, or one made a while after it was sent says whether it did. Done, the threads have it
-   * before it's said to be, since what's asked next goes by them, and are read again; otherwise it's
-   * `notDone`, or `unknown` when GitHub refuses the read, which a view of it on `page`, where it was
-   * pressed, hears as it comes. A resolve sent `earlier`, before Lo started, may have gone and been
-   * taken back since: where the thread doesn't show it, it's `notShown`. Nothing's sent again.
+   * went, or one made long enough after the answer was lost says it didn't
+   * ({@link Writer.#lookAfter}). Done, the threads have it before it's said to be, since what's asked
+   * next goes by them, and are read again; otherwise it's `notDone`, or `unknown` when GitHub refuses
+   * the read, which a view of it on `page`, where it was pressed, hears as it comes. A resolve sent
+   * `earlier`, before Lo started, may have gone and been taken back since: where the thread doesn't
+   * show it, it's `notShown`. Nothing's sent again.
    */
   #actLost(
     target: Target,
@@ -2039,12 +2061,12 @@ export class Writer {
       this.#keepsActs((pressed) => pressed.drop(login, pull, actKey(asked)));
     };
     const { thread, comment } = asked;
-    const look = async (poller: WriterPoller): Promise<'again' | undefined> => {
+    const look = async (poller: WriterPoller, sure: boolean): Promise<'again' | undefined> => {
       const id = changedBy(asked);
       const now = (await poller.readOnce((client) => writtenNow(client, pull, [id]))).get(id);
       const done = shows(now, asked);
       if (!still()) return undefined;
-      if (done === undefined) return 'again';
+      if (done === undefined || (!done && !sure)) return 'again';
       if (done) {
         const fields = now?.kind === 'thread' ? now.fields : undefined;
         poller.took(pull, tookOf(comment === null ? { fields } : { deleted: [comment] }));
@@ -2059,7 +2081,7 @@ export class Writer {
       const done = comment === null && row?.resolved === (asked.change === 'resolve');
       if (done) this.#actDone(target, asked);
     };
-    this.#lookAfter(target, sentAt, still, { held, look }, (error) => {
+    this.#lookAfter(target, key, sentAt, still, { held, look }, (error) => {
       this.#options.log(`looking whether a change to a thread went: ${describe(error)}`);
       ended('unknown');
     });
@@ -2067,6 +2089,7 @@ export class Writer {
 
   /** How the change to the thread at `key` stands now, or that there's none. */
   #setAct(target: Target, key: string, row: ActRow | undefined): void {
+    if (row?.stands !== 'checking' && row?.stands !== 'unknown') this.#lostAt.delete(key);
     if (row) this.#acts.set(key, { target, row });
     else if (!this.#acts.delete(key)) return;
     for (const id of this.#viewsOf(target)) this.#publishActs(id);
@@ -2175,35 +2198,59 @@ export class Writer {
 
   /**
    * The comment sent from the draft at `place` posted: the draft goes, unless its text changed
-   * since.
+   * since. GitHub has it, so whatever fails here is only logged.
    */
   #posted(target: Target, key: string, place: DraftPlaceRow, text: string): void {
-    const { login, pull } = target;
-    const kept = this.#options.drafts.get(login, pull, place);
-    if (kept?.text === text) this.#options.drafts.take(login, pull, place);
-    else this.#options.drafts.markSent(login, pull, place, null);
-    this.#settled(target, key, null);
+    this.#safely(() => this.#options.drafts.took(target.login, target.pull, place, text));
+    this.#safely(() => this.#settled(target, key, null));
   }
 
-  /** The comment sent from the draft at `place` didn't post: the draft stays, as it is. */
-  #unsent(target: Target, key: string, place: DraftPlaceRow): void {
-    this.#options.drafts.markSent(target.login, target.pull, place, null);
-    this.#settled(target, key, null);
+  /**
+   * The comment sent from the draft at `place` didn't post: the draft stays, as it is, and stands as
+   * `now`.
+   */
+  #unsent(target: Target, key: string, place: DraftPlaceRow, now: Sending | null = null): void {
+    this.#safely(() => this.#options.drafts.markSent(target.login, target.pull, place, null));
+    this.#settled(target, key, now);
+  }
+
+  /**
+   * Runs `follow`, which notes how a write went. What it throws, as for a full disk, is logged and goes
+   * no further: the write went as it did.
+   */
+  #safely(follow: () => void): void {
+    try {
+      follow();
+    } catch (error) {
+      this.#options.log(`keeping how a comment went: ${describe(error)}`);
+    }
+  }
+
+  /**
+   * Throws `error`, which `what` failed with, unless GitHub may have taken it all the same: its answer
+   * is lost then, and as no window says what GitHub, or the system, said, that's logged.
+   */
+  #expectLost(error: unknown, what: string): void {
+    if (!(error instanceof GithubError) || !error.mayHavePosted()) throw error;
+    this.#options.log(`sending ${what}, which may have gone: ${describe(error)}`);
   }
 
   /**
    * GitHub's answer to sending `text` at `place`, at `sentAt` by this computer's clock, was lost:
    * the draft stays marked sent, and is `checking` until Lo knows. Any read of what's on screen that
    * shows it settles it: it posted. Once the wait after it was sent has passed, Lo reads the threads
-   * afresh, then, and looks for it, or for an edit, reads the comment. When the read can't be made,
-   * as while offline, it stays `checking` and Lo tries again in a while. A comment sent `how` to
-   * post at once that's found in your pending review says so, as its answer would have; one marked
+   * afresh, then, and looks for it, or for an edit, reads the comment, as {@link Writer.#lookAfter}
+   * does: only a read long enough after the answer was lost says it didn't post. When the read can't
+   * be made, as while offline, it stays `checking` and Lo tries again in a while. A comment sent `how`
+   * to post at once that's found in your pending review says so, as its answer would have; one marked
    * sent before Lo started has no `how`, and says nothing.
    *
-   * One whose own delete may have been done ({@link Writer.#maybeGone}) is settled only by reading it
-   * once the wait after that has passed: a read before then may show it as it goes. With `afresh`, as
+   * One whose own delete may have been done ({@link Writer.#maybeGone}) is settled only by such a
+   * late read of it, whatever that finds: one before then may show it as it goes. With `afresh`, as
    * for one sent before Lo started, only what Lo reads for it from now on settles it: what's kept of
    * the pull request may be from before such a delete.
+   *
+   * One whose draft has gone meanwhile, as with its account, is looked for no more.
    */
   #lost(
     target: Target,
@@ -2215,6 +2262,10 @@ export class Writer {
     afresh = false,
   ): void {
     const { login, pull } = target;
+    if (this.#options.drafts.get(login, pull, place)?.sent == null) {
+      this.#settled(target, key, null);
+      return;
+    }
     const at = sentAt ?? this.#now();
     this.#sending.set(key, 'checking');
     // One sent before Lo started has no name: the window draws it by one from here.
@@ -2230,7 +2281,7 @@ export class Writer {
     if (place.kind === 'edit') {
       const base = this.#options.drafts.get(login, pull, place)?.base ?? null;
       const { thread, comment } = place;
-      const look = async (poller: WriterPoller) => {
+      const look = async (poller: WriterPoller, sure: boolean) => {
         const found = await poller.readOnce((client) =>
           readYours(client, pull, thread, comment, login),
         );
@@ -2243,45 +2294,39 @@ export class Writer {
           readAgain(poller, pull, thread);
           return undefined;
         }
-        this.#options.drafts.markSent(login, pull, place, null);
+        if (!sure) return 'again';
         const now = { notTaken: 'notPosted', changed: 'changed', gone: 'gone' } as const;
-        this.#settled(target, key, now[after.kind]);
+        this.#unsent(target, key, place, now[after.kind]);
         return undefined;
       };
       const held = (poller: WriterPoller): void => {
         const shown = heldComment(poller, pull, thread, comment);
         if (shown && sameCommentText(shown.body, text)) this.#posted(target, key, place, text);
       };
-      this.#lookAfter(target, at, still, { look, held: afresh ? undefined : held }, unknown);
+      this.#lookAfter(target, key, at, still, { look, held: afresh ? undefined : held }, unknown);
       return;
     }
     if (place.kind === 'conversation') {
       const posted = (timeline: Pick<PullRequestTimeline, 'items'>, sentThere: number) =>
         holdsPullComment(timeline, login, text, sentThere, CLOCK_SLACK, this.#added);
-      const look = async (poller: WriterPoller) => {
+      const look = async (poller: WriterPoller, sure: boolean) => {
         const read = await this.#timelineNow(poller, pull);
         if (!still() || read === 'again') return still() ? 'again' : undefined;
-        // Only a read made the wait after it was sent, once GitHub has stored it, says whether it
-        // posted.
-        if (read.fetchedAt < at + (this.#options.settleAfter ?? SETTLE_AFTER)) return 'again';
         // When it was sent, by GitHub's clock.
         const ahead = await poller.readOnce((client) => Promise.resolve(client.githubAhead()));
         const sentThere = at + (ahead ?? 0);
         if (!still()) return undefined;
         if (ahead !== undefined) this.#knowAhead(login, ahead);
-        if (posted(read.value, sentThere)) {
-          this.#posted(target, key, place, text);
-        } else {
-          this.#options.drafts.markSent(login, pull, place, null);
-          this.#settled(target, key, 'notPosted');
-        }
+        if (posted(read.value, sentThere)) this.#posted(target, key, place, text);
+        else if (sure) this.#unsent(target, key, place, 'notPosted');
+        else return 'again';
         return undefined;
       };
       const held = (poller: WriterPoller, ahead: number): void => {
         const timeline = poller.cachedRead<PullRequestTimeline>(pull, TIMELINE)?.value;
         if (timeline && posted(timeline, at + ahead)) this.#posted(target, key, place, text);
       };
-      this.#lookAfter(target, at, still, { look, held: afresh ? undefined : held }, unknown);
+      this.#lookAfter(target, key, at, still, { look, held: afresh ? undefined : held }, unknown);
       return;
     }
     // The threads may have named it already.
@@ -2291,7 +2336,8 @@ export class Writer {
     const left = this.#maybeGone.get(key);
     if (left) {
       const { thread, comment } = left;
-      const look = async (poller: WriterPoller) => {
+      const look = async (poller: WriterPoller, sure: boolean) => {
+        if (!sure) return 'again';
         const now = await poller.readOnce((client) =>
           readYours(client, pull, thread, comment, login),
         );
@@ -2299,10 +2345,10 @@ export class Writer {
         if (still()) this.#look(target, key, place, text, found, how);
         return undefined;
       };
-      this.#lookAfter(target, left.at, still, { look }, unknown);
+      this.#lookAfter(target, key, at, still, { look }, unknown);
       return;
     }
-    const look = async (poller: WriterPoller) => {
+    const look = async (poller: WriterPoller, sure: boolean) => {
       const read = await poller.readOnce(async (client) => ({
         list: await reviewThreads(client, pull),
         ahead: client.githubAhead(),
@@ -2318,8 +2364,8 @@ export class Writer {
       // One alike still on its way may have made it, which its answer says.
       const rivals = like && !missing.found ? this.#rivals(missing, like, rows, ahead) : [];
       if (rivals.some(({ lost }) => !lost)) return 'again';
-      // Not found where GitHub left threads out: it may be among them.
-      if (read.list.missing > 0 && !found) return 'again';
+      // Not found where GitHub left threads out, it may be among them.
+      if (!found && (!sure || read.list.missing > 0)) return 'again';
       this.#look(target, key, place, text, found, how);
       return undefined;
     };
@@ -2328,20 +2374,26 @@ export class Writer {
       const found = list && this.#which(missing, threadRows(list), ahead);
       if (found) this.#look(target, key, place, text, found, how);
     };
-    this.#lookAfter(target, at, still, { look, held: afresh ? undefined : held }, unknown);
+    this.#lookAfter(target, key, at, still, { look, held: afresh ? undefined : held }, unknown);
   }
 
   /**
-   * Looks whether a write whose answer was lost went, once the wait after `at`, when it was sent
-   * by this computer's clock, has passed: `look` reads GitHub through the account's poller and
-   * settles it, or says to look `again` in a while, as when the read left something out. When
-   * GitHub can't be read, as while offline, Lo looks again in a while too; when it refuses the
-   * read, `unknown` settles it. `held`, if there's one, settles it sooner, where what the poller reads
-   * meanwhile of the pull request shows it went, by GitHub's clock, `ahead` of this computer's: that
-   * it doesn't yet says nothing. Nothing more once `still` says it's no longer wanted, or Lo stops.
+   * Looks whether the write at `key`, whose answer was lost, went, once the wait after `at`, when it
+   * was sent by this computer's clock, has passed: `look` reads GitHub through the account's poller
+   * and settles it, or says to look `again` in a while, as when the read left something out. GitHub may
+   * have taken it until its answer was lost, so a read that starts sooner than {@link CATCHES_UP}
+   * after that is `sure` only of what it shows, and Lo looks again after each such wait until one is.
+   * That's nearly always enough. But the system, or a proxy, goes on delivering what Lo wrote to a
+   * connection it has given up on: on a network that stalled just then, GitHub can take it later still.
+   * For a write sent before Lo started that's when Lo started: nothing of the last one's was on its way
+   * by then. When GitHub can't be read, as while offline, Lo looks again in a while too; when it refuses
+   * the read, `unknown` settles it. `held`, if there's one, settles it sooner, where what the poller
+   * reads meanwhile of the pull request shows it went, by GitHub's clock, `ahead` of this computer's:
+   * that it doesn't yet says nothing. Nothing more once `still` says it's no longer wanted, or Lo stops.
    */
   #lookAfter(
     { login, pull }: Target,
+    key: string,
     at: number,
     still: () => boolean,
     {
@@ -2349,17 +2401,21 @@ export class Writer {
       look,
     }: {
       held?: ((poller: WriterPoller, ahead: number) => void) | undefined;
-      look: (poller: WriterPoller) => Promise<'again' | undefined>;
+      look: (poller: WriterPoller, sure: boolean) => Promise<'again' | undefined>;
     },
     unknown: (error: unknown) => void,
   ): void {
     const settleAfter = this.#options.settleAfter ?? SETTLE_AFTER;
     const retryAfter = this.#options.retryAfter ?? RETRY_AFTER;
+    const catchesUp = this.#options.catchesUp ?? CATCHES_UP;
+    const lostAt = this.#lostAt.get(key) ?? performance.now();
+    this.#lostAt.set(key, lostAt);
     const once = async (): Promise<void> => {
       if (!still()) return;
+      const unsureFor = lostAt + catchesUp - performance.now();
       let again;
       try {
-        again = await look(await this.#options.poller(login));
+        again = await look(await this.#options.poller(login), unsureFor <= 0);
       } catch (error) {
         if (!still()) return;
         if (!(error instanceof GithubError) || error.isWaitable()) {
@@ -2369,7 +2425,8 @@ export class Writer {
         unknown(error);
         return;
       }
-      if (again === 'again' && still()) later(retryAfter);
+      if (again !== 'again' || !still()) return;
+      later(unsureFor > 0 ? Math.min(settleAfter, unsureFor) : retryAfter);
     };
     const later = (wait: number): void => {
       if (this.#stopped) return;
@@ -2381,7 +2438,8 @@ export class Writer {
       }, wait);
       this.#looking.add(timer);
     };
-    later(Math.max(0, at + settleAfter - this.#now()));
+    // No longer than that, though the clock was set back since.
+    later(Math.min(settleAfter, Math.max(0, at + settleAfter - this.#now())));
     if (!held) return;
     const follow = async (): Promise<void> => {
       const poller = await this.#options.poller(login);
@@ -2458,8 +2516,7 @@ export class Writer {
       this.#posted(target, key, place, sent);
       return;
     }
-    this.#options.drafts.markSent(login, pull, place, null);
-    this.#settled(target, key, 'notPosted');
+    this.#unsent(target, key, place, 'notPosted');
   }
 
   /**
@@ -2489,6 +2546,7 @@ export class Writer {
   #forgetSend({ login, pull }: Target, key: string): void {
     this.#unanswered.delete(key);
     this.#maybeGone.delete(key);
+    this.#lostAt.delete(key);
     // What was read before Lo knew what became of it may hold it under no send's name.
     if (this.#sends.delete(key)) this.#options.found?.(login, pull);
   }
