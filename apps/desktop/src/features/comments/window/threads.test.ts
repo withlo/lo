@@ -272,9 +272,9 @@ describe('threads with a comment the reader sent', () => {
     takeThreads(read);
     expect(held.get(id).threads).toBe(read);
     expect(held.get(id).review?.review).toMatchObject({ comments: 2 });
-    const counted = pending(id, 2, ['one']);
-    takeReview(counted);
-    expect(held.get(id).review).toBe(counted);
+    const review = pending(id, 2, ['one']);
+    takeReview(review);
+    expect(held.get(id).review).toBe(review);
     // Its answer is heard last: nothing's drawn for it.
     layComment(id, going('one', { state: 'sent' }));
     expect(drawn).toEqual([id]);
