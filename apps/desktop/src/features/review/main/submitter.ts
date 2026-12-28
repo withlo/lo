@@ -21,10 +21,10 @@
 // your reviews, which say which it is.
 // As Lo quits, what was pressed still goes, for as long as the comments feature waits for the writes
 // under way. Each review pressed is kept until it settles (`./pressed.ts`), and one that didn't go
-// until a window has been told: the one that pressed it hears from its answer, and once that has
-// closed, the next one asks as it opens (`Submitter.unsaid`), in a later run of Lo too. Another feature
-// that asked for one, as approve and ship does, says that itself, so nothing here says it again. Nothing
-// here calls Electron.
+// until a page has been told: the one that pressed it hears from its answer, and once that has gone
+// with its window, or crashed, the next one asks as it loads (`Submitter.unsaid`), in a later run of
+// Lo too. Another feature that asked for one, as approve and ship does, says that itself, so nothing
+// here says it again. Nothing here calls Electron.
 
 import {
   GithubError,
@@ -54,6 +54,7 @@ import {
 } from '@lo/review';
 
 import { IpcError } from '../../../ipc/contract.ts';
+import type { Page } from '../../../main/pages.ts';
 import type { DraftsService, ReviewsService, WriteTurn } from '../../comments/service.ts';
 import type { PullTabInfo, Written } from '../../tab/service.ts';
 import {
@@ -125,8 +126,6 @@ export interface SubmitterOptions {
   readonly summaryChanged: (pull: PullRef, login: string) => void;
   /** GitHub took an approval of `login`'s on `pull`, or whether it did can't be told, or can again. */
   readonly approvalChanged: (pull: PullRef, login: string) => void;
-  /** Whether `window` is still open, as Electron numbers windows, or, for nothing, any window. */
-  readonly listening: (window: number | undefined) => boolean;
   /** A review didn't go, and nobody was told: the windows ask which ({@link Submitter.unsaid}). */
   readonly refused: () => void;
   /** The view on screen. */
@@ -242,8 +241,8 @@ interface Target {
 
 /** How a review was pressed in the dialog, beside what it says. */
 export interface Press {
-  /** The window it was pressed in, which says what comes of it, as Electron numbers windows. */
-  readonly window: number | undefined;
+  /** The page it was pressed in, which says what comes of it. */
+  readonly page: Page | undefined;
   /** When, by this computer's clock. */
   readonly at: number;
   /** The comments of your pending review the dialog showed. */
@@ -464,10 +463,10 @@ export class Submitter {
   /** What each review pressed is, by account and pull request, while submitting it stands. */
   readonly #pressed = new Map<string, PressedReview>();
   /**
-   * The window each was pressed in, or nothing where any window says what comes of it, or
-   * {@link ITSELF}, by account and pull request: none for one pressed before Lo started.
+   * The page each was pressed in, which says what comes of it, or {@link ITSELF}, by account and
+   * pull request: none for one pressed before Lo started.
    */
-  readonly #askers = new Map<string, number | typeof ITSELF | undefined>();
+  readonly #askers = new Map<string, Page | typeof ITSELF | undefined>();
   /**
    * What was kept as each view first wrote a summary since it last asked for one, by the view: a press
    * before it heard the answer never replaces that, but what it wrote itself it does.
@@ -663,9 +662,6 @@ export class Submitter {
     if (stands === 'sending' || stands === 'checking' || stands === 'unknown') {
       return { kind: 'refused', refusal: { kind: 'busy', why: stands } };
     }
-    if (this.#options.reviews.uploading(login, pull)) {
-      return { kind: 'refused', refusal: { kind: 'uploading' } };
-    }
     this.#options.drafts.writesSummary(login, pull, id);
     const at = on.toLowerCase();
     const notShown = press.known ? '' : (this.#wroteOver.get(id) ?? kept?.text ?? '');
@@ -675,13 +671,17 @@ export class Submitter {
       const both = has ? notShown : `${notShown}\n\n${body}`;
       this.#summaryChanges(target, () => this.#options.drafts.saveSummary(login, pull, both));
       const refusal: SubmitRefusal = { kind: 'summaryUnseen' };
-      if (!this.#options.listening(press.window)) {
+      if (press.page?.listening() !== true) {
         this.#press(target, { event, on: at, pending: undefined }, press);
         this.#refused(target, refusal);
       }
       return { kind: 'refused', refusal };
     }
+    // Whatever comes of it: as it's pressed, its window leaves keeping the summary to main.
     this.#summaryChanges(target, () => this.#options.drafts.saveSummary(login, pull, body));
+    if (this.#options.reviews.uploading(login, pull)) {
+      return { kind: 'refused', refusal: { kind: 'uploading' } };
+    }
     this.#press(target, { event, on: at, pending: undefined }, press);
     this.#settled(target, 'sending', null);
     // Its tab may close before its turn comes, and the poller lets go of the pull request then.
@@ -746,7 +746,7 @@ export class Submitter {
   check(id: string): boolean {
     const target = this.#targetOf(id);
     if (!target || !this.look(target.login, target.pull)) return false;
-    // The dialog asks now, so a window says what the look finds, whoever asked for the review.
+    // The dialog asks now, so a page says what the look finds, whoever asked for the review.
     const key = keyOf(target);
     if (this.#askers.get(key) === ITSELF) this.#askers.delete(key);
     return true;
@@ -899,7 +899,7 @@ export class Submitter {
       if (target && (await this.#gave(target, head.toLowerCase()))) {
         return notApproved(approvalRefusal({ kind: 'approved' }));
       }
-      const press = { window: undefined, at, shown, known: true, asker: { going } };
+      const press = { page: undefined, at, shown, known: true, asker: { going } };
       outcome = await this.submit(id, head, 'APPROVE', kept ?? '', press);
     } catch (error) {
       return notApproved(describe(error));
@@ -1066,9 +1066,9 @@ export class Submitter {
   }
 
   /**
-   * The review pressed on `target` didn't go, for `refusal`, which the window that pressed it hears
-   * from its answer, as whoever else asked for it does. Once that window has closed, another says it,
-   * or, as Lo quits, a Lo started again.
+   * The review pressed on `target` didn't go, for `refusal`, which the page that pressed it hears
+   * from its answer, as whoever else asked for it does. Once that page has gone, another says it, or,
+   * as Lo quits, a Lo started again.
    */
   #refused(target: Target, refusal: SubmitRefusal): void {
     if (this.#hears(target)) this.#settled(target, null, null);
@@ -1077,11 +1077,10 @@ export class Submitter {
 
   /** Whether who pressed the review on `target`, or asked for it, is there to say what comes of it. */
   #hears(target: Target): boolean {
-    const key = keyOf(target);
-    const asker = this.#askers.get(key);
+    const asker = this.#askers.get(keyOf(target));
     // It says so in a Lo started again, too.
     if (asker === ITSELF) return true;
-    return !this.#stopped && this.#askers.has(key) && this.#options.listening(asker);
+    return !this.#stopped && asker?.listening() === true;
   }
 
   /** Keeps why the review pressed on `target` didn't go until a window has been told. */
@@ -1094,15 +1093,15 @@ export class Submitter {
   }
 
   /**
-   * Keeps `review`, as it was pressed on `target`, until it settles: in the press's window, which says
-   * what comes of it, or, without one, any does. One another feature asked for is kept only once it
-   * `goes`, for a Lo started again to look for: until then that feature keeps that it never went.
+   * Keeps `review`, as it was pressed on `target`, until it settles: in the press's page, which says
+   * what comes of it. One another feature asked for is kept only once it `goes`, for a Lo started
+   * again to look for: until then that feature keeps that it never went.
    */
-  #press(target: Target, review: PressedReview, { window, asker }: Press, goes = false): void {
+  #press(target: Target, review: PressedReview, { page, asker }: Press, goes = false): void {
     const { login, pull } = target;
     const key = keyOf(target);
     this.#pressed.set(key, review);
-    this.#askers.set(key, asker ? ITSELF : window);
+    this.#askers.set(key, asker ? ITSELF : page);
     this.#refusals.delete(key);
     if (asker && !goes) this.#options.pressed.drop(login, pull);
     else this.#options.pressed.keep(login, pull, review);

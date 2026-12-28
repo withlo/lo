@@ -163,7 +163,11 @@ test('a read GitHub left part of out, or whose checks were cut short, says so', 
 });
 
 /** It merges under the rules it's under now, with no commits but those of what it's stacked on. */
-const moves: Pick<Place, 'onto' | 'commits'> = { onto: (facts) => facts, commits: 'read' };
+const moves: Pick<Place, 'onto' | 'commits' | 'tries'> = {
+  onto: (facts) => facts,
+  commits: 'read',
+  tries: 1,
+};
 
 test('auto-merge and a merge past the rules, which take nothing with them, say why where it sits', () => {
   const waiting = {
@@ -197,6 +201,15 @@ test('auto-merge and a merge past the rules, which take nothing with them, say w
   });
   expect(above.auto).toEqual({ kind: 'where', why: expect.stringContaining('#137') });
   expect(above.override).toEqual({ kind: 'where', why: expect.stringContaining('#137') });
+  // Lo couldn't read it: what the panel offers says so, rather than that it can't be done.
+  const why = 'GitHub didn’t respond.';
+  const unread = at({
+    where: { kind: 'unknown', why: { kind: 'unread' }, text: why, listAgain: false, gaveUp: true },
+    taking: { kind: 'unread', why },
+    ...moves,
+    tries: 2,
+  });
+  expect(unread).toEqual({ ...go, sits: { kind: 'unread', why, details: null, tries: 2 } });
 });
 
 test('whose commits it takes is as its place has it, and being read until Lo knows that', () => {

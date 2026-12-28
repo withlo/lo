@@ -933,6 +933,11 @@ export class Beside {
     if (this.#pop?.open) this.#pop.refresh();
   }
 
+  /** Whether file `file` has a draft, on it, on its lines or in one of its threads. */
+  hasDrafts(file: number): boolean {
+    return this.#drafts.some((draft) => this.#draftAt(draft)?.end.file === file);
+  }
+
   openDraft(at: Place | { readonly thread: string }): boolean {
     let place: At | undefined;
     if ('thread' in at) place = this.#popOf(at.thread);
@@ -1271,6 +1276,12 @@ export class Beside {
     if (!box || box.sent || box.box.thread !== undefined || box.place.line === 0) return undefined;
     if (!this.#pop?.pinned || this.#pop.at?.key !== box.at.key) return undefined;
     return { box: box.box, place: box.place, from: box.from };
+  }
+
+  /** The line, or the file's header, whose popover has a comment box the reader writes in. */
+  written(): At | undefined {
+    const box = this.#box;
+    return box && !box.sent && box.box.hasFocus ? box.place : undefined;
   }
 
   /** The thread of the card in the popover the keyboard is on, if focus is in one. */

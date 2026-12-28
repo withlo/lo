@@ -730,8 +730,10 @@ export const contract = defineContract('comments', {
       }>(),
     },
     /**
-     * Reads view `id`'s review threads and your pending review again now, after a read that failed,
-     * which `threads` then says as it goes: it reads nothing for a view whose last read didn't fail.
+     * Reads view `id`'s review threads again now: with your pending review, after a read that failed,
+     * which `threads` then says as it goes; or, after one that left some comments out, keeping what
+     * it gave, and answering once that's read or can't be. It reads nothing for a view whose last
+     * read gave everything.
      */
     reread: { input: z.strictObject({ id: tabId }), reply: reply<void>() },
     /**

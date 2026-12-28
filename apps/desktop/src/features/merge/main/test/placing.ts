@@ -2,8 +2,9 @@
 
 import type { Placing } from '../placing.ts';
 
-export const UNPLACED: Pick<Placing, 'known' | 'of' | 'again'> = {
+export const UNPLACED: Pick<Placing, 'known' | 'of' | 'again' | 'moved'> = {
   known: () => undefined,
   of: () => Promise.reject(new Error('not here')),
-  again: () => undefined,
+  again: () => Promise.reject(new Error('not here')),
+  moved: () => undefined,
 };

@@ -14,7 +14,7 @@
 // commit's text the reader typed is kept until the pull request merges, in `merge_typed` (`./typed.ts`).
 
 import { MergeJobs, PullRef, squashText, type Poller } from '@lo/github';
-import { app, BrowserWindow } from 'electron';
+import { app } from 'electron';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { openPage } from '../../../main/browser.ts';
@@ -81,6 +81,7 @@ export default defineFeature(contract, {
   provide: () => [provides(writes, turns)],
   handlers: {
     state: ({ id }) => started().current(id),
+    tryAgain: ({ id }) => started().tryAgain(id),
     async panel({ id }) {
       const reader = started().reader(id);
       // The merge status reads "Checking…" until it's read.
@@ -121,7 +122,7 @@ export default defineFeature(contract, {
       texts?.set(id, { title, message });
     },
     autoMergeOff: ({ id, as }) => merges().autoMergeOff(id, as),
-    sent: () => merging?.list() ?? [],
+    sent: (_input, _context, { page }) => merging?.list(page) ?? [],
     askAgain: ({ key }) => merges().askAgain(key),
     moveLayers: ({ key, as }) => merges().moveLayers(key, as),
     dismiss({ key }) {
@@ -211,7 +212,6 @@ export default defineFeature(contract, {
         commits.heardJob(job);
         publish('jobs', job);
       },
-      listening: () => BrowserWindow.getAllWindows().length > 0,
       log,
     });
     merging = made;

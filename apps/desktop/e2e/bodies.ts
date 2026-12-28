@@ -65,6 +65,8 @@ export interface BodiesOptions {
   readonly cut?: string | undefined;
   /** The GraphQL operation answered a second late, for what a reader does before it's in. */
   readonly slow?: string | undefined;
+  /** Posts' HTML, by their IDs, in place of what the cassette recorded of them. */
+  readonly drawn?: Readonly<Record<string, string>> | undefined;
   /** The GraphQL operation that comes and goes no further until the test says. */
   readonly held?: { readonly operation: string; readonly until: Promise<void> } | undefined;
   /** The GraphQL operation passed on at once, whose answer comes only when the test says. */
@@ -90,6 +92,11 @@ export async function serveBodies(
   options: BodiesOptions = {},
 ): Promise<BodiesServer> {
   const { data, posts } = recordedBodies(cassette);
+  for (const [id, bodyHTML] of Object.entries(options.drawn ?? {})) {
+    const post = objectOf(posts.get(id));
+    if (!post) throw new Error(`${cassette} has no HTML of ${id}`);
+    posts.set(id, { ...post, bodyHTML });
+  }
   const operations: string[] = [];
   const started = Date.now();
   const { clock, unanswered } = options;

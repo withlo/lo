@@ -119,13 +119,16 @@ export type Where =
   /**
    * Lo can't tell, for the reason `why`, which `text` says. `listAgain` says whether listing the
    * open pull requests around it again may settle it, as the text says Lo does. Branch names in
-   * `text` are GitHub's text.
+   * `text` are GitHub's text. `gaveUp` once Lo has read all it could and still can't, for now: `text`
+   * then says why, if Lo knows, `details` has what an error said, and trying again may settle it.
    */
   | {
       readonly kind: 'unknown';
       readonly why: Unsure;
       readonly text: string;
       readonly listAgain: boolean;
+      readonly gaveUp?: boolean;
+      readonly details?: string;
     };
 
 /** Why Lo can't tell where a pull request sits. */

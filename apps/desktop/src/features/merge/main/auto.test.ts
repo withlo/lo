@@ -161,7 +161,7 @@ test('approving and merging goes when your approval lets the merge follow, now o
 
 /** Where a pull request sits, whose merge is decided by what decides it as it stands. */
 function at(where: Place['where'], taking: Place['taking']): Place {
-  return { where, taking, onto: (facts) => facts, commits: 'read' };
+  return { where, taking, onto: (facts) => facts, commits: 'read', tries: 1 };
 }
 
 /** An open layer below in a GitHub stack. */
@@ -190,9 +190,20 @@ test('approving and merging says where it can’t go, and nothing while Lo still
   // While it's read, however far that has got, what the panel offers says so.
   for (const text of ['', 'Checking 4 base branches']) {
     const notYet = { kind: 'unknown', why: { kind: 'lookups' }, text, listAgain: false } as const;
-    const reading = at(notYet, { kind: 'refused', why: text, reading: true, again: true });
+    const reading = at(notYet, { kind: 'refused', why: text, reading: true });
     for (const pull of [{}, waits]) expect(shipFor(pull, reading)).toEqual({ kind: 'ship' });
   }
+  // Nor once Lo couldn't read it, which may be read again.
+  const why = 'GitHub didn’t respond.';
+  const gaveUp = {
+    kind: 'unknown',
+    why: { kind: 'unread' },
+    text: why,
+    listAgain: false,
+    gaveUp: true,
+  } as const;
+  const unread = at(gaveUp, { kind: 'unread', why });
+  for (const pull of [{}, waits]) expect(shipFor(pull, unread)).toEqual({ kind: 'ship' });
   expect(shipFor({}, at({ kind: 'alone' }, { kind: 'alone' }))).toEqual({ kind: 'ship' });
 });
 

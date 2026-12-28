@@ -107,7 +107,7 @@ view = createDiffView(
       markLoad(index, 'asked');
       window.perf.load(index).then(
         (loaded) => {
-          opened().setLines(id, { old: lines(loaded.old), new: lines(loaded.new) });
+          opened().setLines([{ id, lines: { old: lines(loaded.old), new: lines(loaded.new) } }]);
           markLoad(index, 'lines');
         },
         () => opened().loadFailed(id),

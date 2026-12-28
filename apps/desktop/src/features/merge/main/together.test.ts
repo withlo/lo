@@ -130,7 +130,7 @@ describe('a GitHub stack’s layer', () => {
       above: [],
     });
     expect(togetherOf(taking)).toMatchObject({ kind: 'stack', stack: 90 });
-    expect(placementOf(taking)).toEqual({ kind: 'stack', stack: 90, below: [10, 11] });
+    expect(placementOf(taking, 1)).toEqual({ kind: 'stack', stack: 90, below: [10, 11] });
 
     // From the middle, the one above stays open, and moves onto main.
     expect(
@@ -165,19 +165,18 @@ describe('a GitHub stack’s layer', () => {
       kind: 'refused',
       why: 'The stack’s base branch is now main.',
       reading: true,
-      again: true,
       readAgain: true,
     });
   });
 
-  it('refuses when GitHub’s stack no longer holds it, or the Stacks API doesn’t answer', () => {
+  it('isn’t known when GitHub’s stack no longer holds it, or the Stacks API doesn’t answer', () => {
     const where: Where = { kind: 'githubStack', stack: 90, below: [10, 11] };
     expect(takingOf(view(12, where, { github: [] }))).toEqual({
-      kind: 'refused',
+      kind: 'unread',
       why: 'The stack has changed.',
     });
     expect(takingOf(view(12, where, { github: undefined }))).toEqual({
-      kind: 'refused',
+      kind: 'unread',
       why: 'GitHub didn’t respond.',
     });
   });
@@ -221,7 +220,7 @@ describe('a chain that isn’t a GitHub stack', () => {
       after: [{ pr: 3, from: 'c2', to: 'main' }],
       needsRebase: [3],
     });
-    expect(placementOf(taking)).toEqual({
+    expect(placementOf(taking, 1)).toEqual({
       kind: 'chain',
       into: 'main',
       above: [3],

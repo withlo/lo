@@ -124,6 +124,8 @@ function setup(opened: Database = database(), facts: MergeFacts = on(), every = 
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what MERGE_FACTS reads.
       return { kind: 'read', read: cached as Cached<T> };
     },
+    waitOn: () => () => undefined,
+    waitedOn: () => false,
     readMergeFactsAgain: () => {
       again += 1;
     },
@@ -459,7 +461,6 @@ async function realWatch() {
     jobs,
     pressed: new PressedStore(database()),
     publish: () => undefined,
-    listening: () => true,
     log: () => undefined,
   });
   onTestFinished(() => merging.stop());

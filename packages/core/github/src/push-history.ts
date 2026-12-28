@@ -42,6 +42,14 @@ export const MAX_HEAD_PAGES = 10;
  */
 export const MAX_BASE_PAGES = 3;
 
+/**
+ * About as many pages of its force-pushes and retargets as a pull request can have, a hundred a
+ * page: past it, the read fails, saying GitHub had more. Their own count (`filteredCount`) can't be
+ * the limit, as GitHub can give it short with the first page: 110 for pytorch/pytorch#115316's 310,
+ * which its four pages bring all the same.
+ */
+export const MAX_EVENT_PAGES = 50;
+
 /** The most pages of the issue timeline read for the heads of force-pushes GitHub lost. */
 const MAX_LOST_HEAD_PAGES = 10;
 
@@ -240,7 +248,7 @@ export async function pullRequestRevisionsPaged(
   const pull = await fetch(null, null);
   let timeline = pull.timelineItems;
   const events = [...(timeline.nodes ?? [])];
-  const timelinePager = new Pager('timeline events', timeline.filteredCount, pageSize);
+  const timelinePager = new Pager('timeline events', MAX_EVENT_PAGES * pageSize, pageSize);
   let timelineAfter = timelinePager.next(
     timeline.pageInfo.hasNextPage,
     timeline.pageInfo.endCursor,

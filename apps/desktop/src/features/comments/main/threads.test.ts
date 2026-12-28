@@ -127,6 +127,10 @@ function fakePoller(threads: ReviewThreadList | Error, review: PendingReviewRead
       asked.push(`review ${pull.key}`);
       return Promise.resolve({ value: held.review, fetchedAt: 0 });
     },
+    readAfresh(pull, kind) {
+      asked.push(`afresh ${kind.name} ${pull.key}`);
+      return { read: 1, generation: 1 };
+    },
     onEvent(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -246,20 +250,64 @@ test('follows the poller’s reads of the pull request, and says when the first 
   expect(second.reviews.at(-1)).toEqual({ id: 't1', review: { kind: 'unknown' } });
   expect(second.logged).toEqual([`${PULL.toString()}: GitHub refused it`]);
 
-  // Asked again, after the read failed, it reads again from the start; a read that worked isn't.
+  // Asked again, after the read failed, it reads again from the start; one that gave all isn't.
   failing.held.threads = list('T2');
   failing.asked.length = 0;
-  second.reading.reread('t1');
+  void second.reading.reread('t1');
   expect(second.threads.at(-1)?.status).toBe('loading');
   await settled();
   expect(second.threads.at(-1)).toMatchObject({ status: 'ready', problem: null });
   expect(second.threads.at(-1)?.threads.map((row) => row.id)).toEqual(['T2']);
   expect(failing.asked).toEqual([`threads ${PULL.key}`, `review ${PULL.key}`]);
-  second.reading.reread('t1');
+  void second.reading.reread('t1');
   await settled();
   expect(failing.asked).toHaveLength(2);
   second.reading.stop();
   expect(failing.listeners.size).toBe(0);
+});
+
+test('asked again after GitHub left some comments out, it reads them again, keeping what it has', async () => {
+  const github = fakePoller({ ...list('T1'), missing: 1 }, { kind: 'read', review: undefined });
+  const { reading, threads } = reads(github.poller);
+  reading.follow('t1');
+  await settled();
+  expect(threads.at(-1)).toMatchObject({ status: 'ready', missing: 1 });
+  const sent = threads.length;
+  github.asked.length = 0;
+  let isRead = false;
+  const again = () => {
+    isRead = false;
+    void reading.reread('t1').then(() => (isRead = true));
+  };
+
+  again();
+  await settled();
+  expect(github.asked).toEqual([`afresh ${REVIEW_THREADS.name} ${PULL.key}`]);
+  expect(threads).toHaveLength(sent);
+  expect(isRead).toBe(false);
+  // It says once GitHub answered, though that's the same.
+  github.send({ kind: 'confirmed', name: PENDING_REVIEW.name, pull: PULL });
+  await settled();
+  expect(isRead).toBe(false);
+  github.send({ kind: 'confirmed', name: REVIEW_THREADS.name, pull: PULL });
+  await settled();
+  expect(isRead).toBe(true);
+
+  // Or once nothing can be read, and at once while nothing can.
+  again();
+  await settled();
+  expect(isRead).toBe(false);
+  github.change({
+    offline: { since: 0, retryAt: 1, cause: { kind: 'offline' }, error: 'The network is down.' },
+  });
+  await settled();
+  expect(isRead).toBe(true);
+  again();
+  await settled();
+  expect(isRead).toBe(true);
+  expect(github.asked).toHaveLength(2);
+  reading.stop();
+  expect(github.listeners.size).toBe(0);
 });
 
 test('names the sends that made the comments it reads, and those your pending review counts', async () => {
