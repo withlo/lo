@@ -25,8 +25,14 @@ export interface GitObject extends ObjectInfo {
   readonly data: Buffer;
 }
 
-/** The names the reader asks for: an object ID, or the tree a commit names. */
-const NAME = /^(?:[0-9a-f]{40}|[0-9a-f]{64})(?:\^\{tree\})?$/;
+/** The names the reader asks for: an object ID or one of Lo's refs, or the commit or tree it names. */
+const NAME = /^(?:[0-9a-f]{40}|[0-9a-f]{64}|refs\/lo\/[\w/-]+)(?:\^\{(?:commit|tree)\})?$/;
+
+/**
+ * How many names one request asks about. Looking one up takes about 20 µs, longest for one the clone
+ * lacks, so whoever asks meanwhile waits about 20 ms at most, however many a caller asks about.
+ */
+const NAMES_PER_REQUEST = 1000;
 
 /** The reader's process stopped answering: it exited, and `stderr` may say why. */
 class Died extends Error {
@@ -57,11 +63,29 @@ export class ObjectReader {
   }
 
   /** What object `name` is, or `undefined` when the clone lacks it. */
-  info(name: string): Promise<ObjectInfo | undefined> {
-    return this.#request([name], async (running) => {
-      running.send(`info ${name}\n`);
-      return parseHeader(await running.output.line(), name, running.display);
-    });
+  async info(name: string): Promise<ObjectInfo | undefined> {
+    return (await this.infos([name]))[0];
+  }
+
+  /**
+   * What each of `names` is, in the order asked, or `undefined` for one the clone lacks:
+   * {@link NAMES_PER_REQUEST} at a time, every name of a request sent at once.
+   */
+  async infos(names: readonly string[]): Promise<(ObjectInfo | undefined)[]> {
+    const found: (ObjectInfo | undefined)[] = [];
+    for (let at = 0; at < names.length; at += NAMES_PER_REQUEST) {
+      const asked = names.slice(at, at + NAMES_PER_REQUEST);
+      const infos = await this.#request(asked, async (running) => {
+        running.send(asked.map((name) => `info ${name}\n`).join(''));
+        const answers: (ObjectInfo | undefined)[] = [];
+        for (const name of asked) {
+          answers.push(parseHeader(await running.output.line(), name, running.display));
+        }
+        return answers;
+      });
+      for (const info of infos) found.push(info);
+    }
+    return found;
   }
 
   /**
@@ -89,8 +113,8 @@ export class ObjectReader {
   /**
    * Objects `names` with their contents, in the order asked, each `undefined` when the clone lacks
    * it: one request, with every name sent at once, so the answers come back without a round trip
-   * each. Each is read whole, so the caller looks at their sizes first, as {@link ObjectReader.info}
-   * or `git cat-file --batch-check` gives them.
+   * each. Each is read whole, so the caller looks at their sizes first, as
+   * {@link ObjectReader.infos} gives them.
    */
   readAll(names: readonly string[]): Promise<(GitObject | undefined)[]> {
     if (names.length === 0) return Promise.resolve([]);

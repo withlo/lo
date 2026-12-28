@@ -234,7 +234,7 @@ describe('a push that comes on screen behind the dialog', () => {
 
   test('is, once the reader has the dialog show it', async () => {
     let shows: (() => void) | undefined;
-    answers['revisions.compare'] = () => new Promise<void>((resolve) => (shows = resolve));
+    answers['tab.reload'] = () => new Promise<void>((resolve) => (shows = resolve));
     open('APPROVE');
     showRevision('v0', PUSHED);
     await answered();
@@ -242,6 +242,32 @@ describe('a push that comes on screen behind the dialog', () => {
     shows?.();
     await answered();
     expect(subjectOf('v0')?.on).toBe(PUSHED);
+  });
+
+  test('is the one main shows, where there’s been another push since the reader asked', async () => {
+    const newest = 'c'.repeat(40);
+    answers['tab.reload'] = () => newest;
+    open('APPROVE');
+    showRevision('v0', PUSHED);
+    await answered();
+    expect(subjectOf('v0')?.on).toBe(newest);
+    submit();
+    await answered();
+    expect(sent()).toMatchObject([{ event: 'APPROVE', on: newest }]);
+    said('APPROVE');
+  });
+
+  test('isn’t where it can’t be loaded: the dialog says why, and approves the one before', async () => {
+    answers['tab.reload'] = () => Promise.reject(new Error('GitHub hasn’t given it yet.'));
+    open('APPROVE');
+    showRevision('v0', PUSHED);
+    await answered();
+    expect(dialog()?.unshown).toEqual({ head: PUSHED, details: 'GitHub hasn’t given it yet.' });
+    expect(subjectOf('v0')?.on).toBe(HEAD);
+    submit();
+    await answered();
+    expect(sent()).toMatchObject([{ event: 'APPROVE', on: HEAD }]);
+    said('APPROVE');
   });
 });
 

@@ -5,22 +5,13 @@ import { parseListed, parseTree } from './tree.ts';
 
 const OID = 'a'.repeat(40);
 
-test('records are read with or without sizes', () => {
-  const withSize = parseListed(Buffer.from(`100644 blob ${OID}      12\tsrc/lib.rs`));
-  expect([withSize.mode, withSize.kind, withSize.size]).toEqual(['100644', 'blob', 12]);
-  expect(withSize.path.toString('utf8')).toBe('src/lib.rs');
-  expect(withSize.oid).toBe(OID);
-
-  // A blob the clone lacks, and a submodule, have no size to read.
-  for (const size of ['     BAD', '       -']) {
-    const listed = parseListed(Buffer.from(`100644 blob ${OID} ${size}\ta\tb`));
-    expect(listed.size).toBeUndefined();
-    // Tabs and spaces in a path stay in it.
-    expect(listed.path.toString('utf8')).toBe('a\tb');
-  }
-
-  const without = parseListed(Buffer.from(`040000 tree ${OID}\tsrc`));
-  expect([without.kind, without.size]).toEqual(['tree', undefined]);
+test('records are read with their paths as they are', () => {
+  const listed = parseListed(Buffer.from(`100644 blob ${OID}\tsrc/lib.rs`));
+  expect([listed.mode, listed.kind, listed.oid]).toEqual(['100644', 'blob', OID]);
+  expect(listed.path.toString('utf8')).toBe('src/lib.rs');
+  // Tabs and spaces in a path stay in it.
+  const odd = parseListed(Buffer.from(`040000 tree ${OID}\ta\tb c`));
+  expect([odd.kind, odd.path.toString('utf8')]).toEqual(['tree', 'a\tb c']);
 });
 
 test('records that arent entries are refused', () => {
@@ -30,6 +21,7 @@ test('records that arent entries are refused', () => {
     '100644 blob\tpath',
     `100644 blob ${'z'.repeat(40)}\tpath`,
     `100644 blob ${OID}`,
+    `100644 blob ${OID}      12\tsrc/lib.rs`,
   ]) {
     expect.soft(() => parseListed(Buffer.from(record))).toThrow(GitError);
   }

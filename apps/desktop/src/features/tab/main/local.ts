@@ -165,6 +165,7 @@ function progressLine(progress: Progress): string {
 /** What a local copy uses of a clone. */
 export type Clone = Pick<
   Repo,
+  | 'hasPull'
   | 'fetchPull'
   | 'fetchCommit'
   | 'fetchCommits'
@@ -279,7 +280,8 @@ type Fetching =
 
 /**
  * One pull request's local copy. It waits for git and its cache, then fetches what it's asked to
- * want, one fetch at a time, and says the head on screen is ready once the clone has it. A fetch
+ * want and the clone lacks, one fetch at a time, and says the head on screen is ready once the clone
+ * has it. A fetch
  * that fails is tried again after 5 s, doubling to 5 minutes, unless waiting won't help; while
  * GitHub can't be reached, the head on screen is still ready if an earlier fetch brought it.
  */
@@ -610,7 +612,7 @@ export class LocalCopy<R extends Clone = Repo> {
         await looking;
         return;
       }
-      await repo.fetchPull(wanted);
+      if (!(await repo.hasPull(wanted))) await repo.fetchPull(wanted);
       if (this.#closed) return;
 
       // The head on screen, if GitHub has moved on from it since, by its ID.
@@ -685,6 +687,7 @@ export class LocalCopy<R extends Clone = Repo> {
       if (this.#closed || this.#shown !== shown) return;
       if (found) this.#found(opened, found);
     } catch (error) {
+      if (this.#closed) return;
       this.#options.log(`reading ${this.#name()}: ${failureOf(error).message}`);
       if (this.#shown !== shown) return;
     }
