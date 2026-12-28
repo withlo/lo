@@ -1,10 +1,11 @@
 // The header's merge status, a dot and one line, and the merge panel that hangs from it, which a click
 // on it opens where it was clicked, and `m` at its end. Before the first read it says "Checking…". A
-// merge Lo sent shows there from the press: "Merging…", then "Merged", or that it couldn't, and why.
+// merge Lo sent shows there from the press: "Checking…" while it's held, "Merging…", then "Merged", with
+// the way on to the pull request above it, or that it couldn't, and why.
 
-import { MergeStatus } from '@lo/ui';
+import { Button, MergeStatus } from '@lo/ui';
 import { keyLabels } from '@lo/ui/commands';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { useStore } from 'zustand';
 
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
@@ -13,10 +14,13 @@ import { usePull, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import { closePanel, openPanel, STATUS_ROW } from './actions.ts';
 import { main } from './main.ts';
 import { MergePanel } from './MergePanel.tsx';
+import { endedWhy, openPull } from './merging.ts';
 import { catchUpQueue, queues } from './queued.ts';
-import { sentOf } from './sent.ts';
+import { headerDrawn, sentOf } from './sent.ts';
 import { standingLine } from './standing.ts';
 import { merging, panels, shipping, statuses, takeStatus } from './store.ts';
+import { readTyped } from './typed.ts';
+import { nextOf } from './words.ts';
 
 /** The first key of command `id`, as this system shows it. */
 function keyOf(id: string): string[] | undefined {
@@ -62,9 +66,14 @@ export function MergeHeader({ tab }: { tab: PullTab }) {
   useEffect(() => {
     if (!statuses.getState().views.has(tab.id)) catchUp(tab.id);
     if (!queues.getState().views.has(tab.id)) catchUpQueue(tab.id);
-    // The panel closes as its tab leaves the screen.
+    // The panel closes as its tab leaves the screen, and what was pressed in it goes on.
     return () => closePanel(tab.id);
   }, [tab.id]);
+  const login = pull?.acting?.kind === 'account' ? pull.acting.login : undefined;
+  // What was typed for its commit before is in the panel as it opens.
+  useEffect(() => {
+    if (login !== undefined) readTyped(tab.id, login);
+  }, [tab.id, login]);
   const sent = sentOf(tab);
   const state = pull?.header?.state;
   const ended =
@@ -73,9 +82,14 @@ export function MergeHeader({ tab }: { tab: PullTab }) {
       : state === 'closed'
         ? 'closed'
         : undefined;
-  const line = standingLine(view, queue, sent, ended);
+  const why = sent?.needs ? endedWhy(tab.id, sent.job) : '';
+  const line = standingLine(view, queue, sent, ended, why);
   const landed = useLanded(line?.kind);
+  const drawn = line !== undefined;
+  // How a merge ended is said in a toast while this isn't here to say it.
+  useLayoutEffect(() => (drawn ? headerDrawn(tab.id) : undefined), [drawn, tab.id]);
   if (!line) return null;
+  const next = line.kind === 'merged' && sent && !sent.job.earlier ? nextOf(sent.job) : undefined;
   return (
     <>
       <span className="contents" {...(line.opens ? statusMenu : {})}>
@@ -97,6 +111,11 @@ export function MergeHeader({ tab }: { tab: PullTab }) {
           landed={landed}
         />
       </span>
+      {next !== undefined && sent && (
+        <Button size="sm" onClick={() => openPull(sent.job, next)}>
+          Open #{next}
+        </Button>
+      )}
       <MergePanel tab={tab} view={view} queue={queue} line={line} over={button} />
     </>
   );

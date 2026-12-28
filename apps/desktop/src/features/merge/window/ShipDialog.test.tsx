@@ -25,6 +25,7 @@ import { heardJob } from './merging.ts';
 import { ShipDialog } from './ShipDialog.tsx';
 import { followShipJobs, heardShip, leaveShipping } from './shipping.ts';
 import { merging, panels, shipping, statuses, takeStatus } from './store.ts';
+import { NO_OFFERS } from './test/states.ts';
 
 const HEAD = 'a'.repeat(40);
 const NEWER = 'b'.repeat(40);
@@ -196,7 +197,7 @@ function readAt(head: string): MergeState {
     stall: null,
     off: null,
     place: { kind: 'alone' },
-    offers: { merge: null, autoMerge: null, override: null },
+    offers: NO_OFFERS,
   };
 }
 

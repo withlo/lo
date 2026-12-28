@@ -6,6 +6,7 @@ import type {
   MergeState,
   Method,
   Offer,
+  Offering,
   Offers,
   PlanKind,
   Together,
@@ -42,43 +43,65 @@ function togetherAt({ place, base }: Pick<MergeState, 'place' | 'base'>): Togeth
   return { kind: 'chain', before: null, after, needsRebase: place.above };
 }
 
+/** What main offers where the status says why there's nothing. */
+export const NO_OFFERS: Offers = {
+  merge: { kind: 'status' },
+  autoMerge: { kind: 'status' },
+  override: { kind: 'status' },
+};
+
+/** Why nothing is offered from `place`, or that Lo is still reading it. */
+function placedAt(place: MergeState['place']): Offering | undefined {
+  if (place === null) return { kind: 'reading', what: null };
+  if (place.kind === 'convert') return { kind: 'no', why: 'Convert to GitHub stack first' };
+  if (place.kind !== 'refused') return undefined;
+  return place.again
+    ? { kind: 'reading', what: place.why || null }
+    : { kind: 'no', why: place.why };
+}
+
 /** What main offers of `state`: what goes by its actions, once it has worked out where it sits. */
 function offersOf(state: Omit<MergeState, 'offers'>): Offers {
   const { action, auto, override, place, queue, picked, base, head } = state;
   const { blockers, unchecked, partial, afterPush } = state;
-  const offer = (key: string, kind: PlanKind, method: Method | null): Offer => ({
-    key,
-    login: 'rozed-bot',
-    kind,
-    method,
-    base,
-    head,
-    named: null,
-    together: null,
+  const goes = (
+    key: string,
+    kind: PlanKind,
+    method: Method | null,
+    said: Partial<Pick<Offer, 'named' | 'together'>>,
+  ): Offering => ({
+    kind: 'goes',
+    offer: {
+      key,
+      login: 'rozed-bot',
+      kind,
+      method,
+      base,
+      head,
+      named: null,
+      together: null,
+      ...said,
+    },
   });
   const named = { blockers, unchecked, partial, afterPush, queue };
-  const placed = place !== null && place.kind !== 'convert' && place.kind !== 'refused';
+  const status: Offering = { kind: 'status' };
   return {
     merge:
-      action.kind === 'notPossible' || !placed
-        ? null
-        : {
-            ...offer(KEYS.merge, action.kind, action.method),
-            together: togetherAt(state),
-          },
+      action.kind === 'notPossible'
+        ? status
+        : (placedAt(place) ??
+          goes(KEYS.merge, action.kind, action.method, { together: togetherAt(state) })),
     autoMerge:
       auto.kind === 'on'
-        ? {
-            ...offer(
-              KEYS.autoMerge,
-              queue.required ? 'whenReady' : 'autoMerge',
-              queue.required ? queue.method : picked,
-            ),
-            named,
-          }
-        : null,
+        ? goes(
+            KEYS.autoMerge,
+            queue.required ? 'whenReady' : 'autoMerge',
+            queue.required ? queue.method : picked,
+            { named },
+          )
+        : status,
     override:
-      override.kind === 'override' ? { ...offer(KEYS.override, 'override', picked), named } : null,
+      override.kind === 'override' ? goes(KEYS.override, 'override', picked, { named }) : status,
   };
 }
 

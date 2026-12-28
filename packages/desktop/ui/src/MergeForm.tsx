@@ -19,6 +19,8 @@ export interface MergeMethodsProps<T extends string> {
   note?: ReactNode;
   /** The key that steps through the methods, shown after the control. */
   keys?: readonly string[] | undefined;
+  /** It can't be changed now, as once it was pressed with: dimmed, the chosen one still marked. */
+  disabled?: boolean | undefined;
 }
 
 /** The methods a repository allows, as a segmented control, with a note on any it doesn't. */
@@ -28,6 +30,7 @@ export function MergeMethods<T extends string>({
   onChange,
   note,
   keys,
+  disabled,
 }: MergeMethodsProps<T>) {
   return (
     <div className="flex items-center gap-8">
@@ -39,6 +42,7 @@ export function MergeMethods<T extends string>({
         value={value}
         onChange={onChange}
         keys={keys}
+        disabled={disabled}
       />
       {note !== undefined && <span className="text-fg-muted text-small">{note}</span>}
     </div>
@@ -62,6 +66,8 @@ export interface CommitTextProps {
   titleRef?: Ref<HTMLInputElement> | undefined;
   /** The message's field, for a key that moves on to it to focus. */
   messageRef?: Ref<HTMLTextAreaElement> | undefined;
+  /** What they hold was pressed with: they keep it, in the quieter colour, and nothing changes it. */
+  readOnly?: boolean | undefined;
 }
 
 /**
@@ -69,7 +75,13 @@ export interface CommitTextProps {
  * and only what the reader types is sent. The window takes the characters that turn text around
  * out of GitHub's text before it goes here, so what's shown is what's sent.
  */
-export function CommitText({ title, message, titleRef, messageRef }: CommitTextProps) {
+export function CommitText({
+  title,
+  message,
+  titleRef,
+  messageRef,
+  readOnly = false,
+}: CommitTextProps) {
   const id = useId();
   return (
     <div className="flex flex-col gap-12">
@@ -82,6 +94,7 @@ export function CommitText({ title, message, titleRef, messageRef }: CommitTextP
           ref={titleRef}
           value={title.value}
           placeholder={title.placeholder}
+          readOnly={readOnly}
           onChange={(event) => title.onChange(event.currentTarget.value)}
           onKeyDown={title.onKeyDown}
         />
@@ -96,9 +109,10 @@ export function CommitText({ title, message, titleRef, messageRef }: CommitTextP
           rows={3}
           value={message.value}
           placeholder={message.placeholder}
+          readOnly={readOnly}
           onChange={(event) => message.onChange(event.currentTarget.value)}
           onKeyDown={message.onKeyDown}
-          className="w-full min-w-0 resize-none rounded-sm border border-border bg-bg-well px-8 py-6 text-fg code-text placeholder:text-fg-subtle hover:border-border-strong focus-visible:shadow-ring"
+          className="w-full min-w-0 resize-none rounded-sm border border-border bg-bg-well px-8 py-6 text-fg code-text placeholder:text-fg-subtle read-only:text-fg-muted hover:border-border-strong read-only:hover:border-border focus-visible:shadow-ring read-only:focus-visible:shadow-none"
         />
       </div>
     </div>

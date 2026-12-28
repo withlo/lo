@@ -13,6 +13,7 @@ import type {
   QueuePlace,
   Together,
 } from '../contract.ts';
+import { NO_OFFERS, jobOf } from './test/states.ts';
 import {
   cantAutoMerge,
   cantMerge,
@@ -20,13 +21,13 @@ import {
   chainSteps,
   confirmLabel,
   doneLine,
-  goesAs,
   headerLine,
   layerLine,
   leftLayers,
   methodNote,
   methodsOf,
   moveLabel,
+  nextOf,
   onceLine,
   ordinal,
   outcomeDetail,
@@ -34,7 +35,6 @@ import {
   panelHead,
   panelLabel,
   passedLine,
-  placedWhy,
   queueLine,
   refusalText,
   rowPage,
@@ -42,6 +42,7 @@ import {
   shownMethod,
   skipsOf,
   steppedMethod,
+  thenGoes,
   type Said,
   type Who,
 } from './words.ts';
@@ -84,7 +85,7 @@ function state(change: Partial<MergeState> = {}): MergeState {
     stall: null,
     off: null,
     place: { kind: 'alone' },
-    offers: { merge: null, autoMerge: null, override: null },
+    offers: NO_OFFERS,
     ...change,
   };
 }
@@ -332,21 +333,23 @@ test('a ready pull request that can’t merge names the account or the repo why'
   ).toBe('rozed-dev/e2e allows no merge method');
 });
 
-test('the panel’s head says what it merges into, as whom and at which revision', () => {
-  expect(panelHead(state(), goesAs('rozed-bot', 'r5'))).toEqual({
+test('the panel’s head says which revision merges into what, and as whom', () => {
+  const goes = { revision: 'r5', login: 'rozed-bot' };
+  expect(panelHead(state(), goes)).toEqual({
     kind: 'ready',
     verdict: 'Ready to merge',
-    before: 'into',
+    before: 'r5 into',
     branch: 'main',
-    after: 'as rozed-bot · r5',
+    after: 'as rozed-bot',
   });
-  expect(goesAs('rozed-bot', undefined)).toBe('as rozed-bot');
-  expect(goesAs(undefined, 'r5')).toBe('r5');
-  expect(goesAs(undefined, undefined)).toBeUndefined();
+  // Held until Lo has checked it, it says what it does then.
+  expect(thenGoes('merge', goes)).toEqual({ before: 'Then merges r5 into', after: 'as rozed-bot' });
+  expect(thenGoes('enqueue', goes).before).toBe('Then adds r5 to the merge queue for');
+  expect(thenGoes('autoMerge', goes).before).toBe('Then turns on auto-merge into');
   expect(panelHead(state())).toEqual({
     kind: 'ready',
     verdict: 'Ready to merge',
-    before: 'into',
+    before: 'Into',
     branch: 'main',
     after: undefined,
   });
@@ -855,14 +858,49 @@ test('a chain’s merge that left layers where they were names them, with what m
   expect(leftLayers(left(['skipped'], { kind: 'enqueued' }))).toEqual([]);
 });
 
-test('the merge panel doesn’t merge a chain stacks could make a GitHub stack first', () => {
-  expect(placedWhy({ kind: 'convert', offer: 'These PRs share commits.' })).toBe(
-    'Convert to GitHub stack first',
+test('a press that never went says what it didn’t do, and why, but one taken back', () => {
+  const unsent = (kind: JobView['kind'], why: string) =>
+    outcomeTitle(jobOf({ kind: 'notSent', why }, { kind }));
+  const late = 'Couldn’t check it in time.';
+  expect(unsent('merge', late)).toBe('#138 not merged');
+  expect(unsent('enqueue', late)).toBe('#138 not added to merge queue');
+  expect(unsent('autoMerge', late)).toBe('Auto-merge not turned on');
+  expect(unsent('autoMergeOff', late)).toBe('Auto-merge not turned off');
+  expect(outcomeDetail(jobOf({ kind: 'notSent', why: late }))).toBe(late);
+  expect(unsent('merge', '')).toBeUndefined();
+});
+
+test('a chain’s merge that isn’t confirmed says Lo still checks, and what moves then', () => {
+  const lost = { kind: 'unknown', why: 'noAnswer', text: 'GitHub didn’t respond.' } as const;
+  const waits = jobOf(
+    { ...lost, askAgain: false, shows: null },
+    {
+      together: { kind: 'chain', phase: 'waiting', moves: [], needsRebase: [139], text: null },
+    },
   );
-  expect(placedWhy({ kind: 'refused', why: 'Merge #137 first.', again: false })).toBe(
-    'Merge #137 first.',
+  expect(outcomeDetail(waits)).toBe(
+    'GitHub didn’t respond. Still checking. The layers above move once it merges.',
   );
-  expect(placedWhy({ kind: 'chain', into: 'main', above: [139], reasons: [] })).toBeUndefined();
+  expect(outcomeDetail({ ...waits, together: null })).toBe('GitHub didn’t respond.');
+});
+
+test('what’s next after a merge is the pull request above it, where one sat on it', () => {
+  const merged = (together: JobView['together']) => nextOf(jobOf({ kind: 'merged' }, { together }));
+  expect(merged(null)).toBeUndefined();
+  expect(
+    merged({ kind: 'stack', layers: [], above: [139, 140], takenAt: null, landed: [138] }),
+  ).toBe(139);
+  const chain = { kind: 'chain', phase: 'done', text: null } as const;
+  const move = { pr: 139, from: 'merge/5/squash', to: 'main' };
+  expect(
+    merged({
+      ...chain,
+      moves: [{ move, before: false, status: 'done', detail: null }],
+      needsRebase: [139, 140],
+    }),
+  ).toBe(139);
+  expect(merged({ ...chain, moves: [], needsRebase: [139] })).toBe(139);
+  expect(nextOf(jobOf({ kind: 'pending', trouble: null }))).toBeUndefined();
 });
 
 test('a GitHub stack’s layer says where it stands as it merges, once its state was read', () => {

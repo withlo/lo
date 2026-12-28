@@ -16,6 +16,7 @@ import {
   queueHead,
   queueRows,
 } from './places.ts';
+import { NO_OFFERS } from './test/states.ts';
 import { panelHead } from './words.ts';
 
 const RUN = 'https://github.com/rozed-dev/e2e/actions/runs/1';
@@ -49,7 +50,7 @@ function state(change: Partial<MergeState> = {}): MergeState {
     stall: null,
     off: null,
     place: { kind: 'alone' },
-    offers: { merge: null, autoMerge: null, override: null },
+    offers: NO_OFFERS,
     ...change,
   };
 }

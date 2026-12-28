@@ -33,7 +33,6 @@ import { autoMergeFromPanel, canAutoMerge, turnOffAutoMerge } from './merging.ts
 import { canShip } from './shipping.ts';
 import { merging, panels, shipping } from './store.ts';
 import { HEAD, NOW, stateOf } from './test/states.ts';
-import { placedWhy } from './words.ts';
 
 // The tab on screen, as the tab feature names it: none, unless a test says. And the view of each,
 // read as its account unless a test says it isn't yet.
@@ -48,6 +47,8 @@ const on = vi.hoisted(() => {
     acting: { kind: 'account', login: 'rozed-bot' },
     connection: { kind: 'live' },
     reading: tabs.reading,
+    shown: 'a'.repeat(40),
+    newer: null,
   });
   return Object.assign(tabs, { view });
 });
@@ -132,6 +133,7 @@ const bridge = installBridge({
   'merge.dismiss': () => undefined,
   'merge.queue': (input) =>
     queues.get(String(Reflect.get(Object(input), 'id'))) ?? { place: null, left: null },
+  'merge.typed': () => undefined,
   'merge.ahead': () => ({ kind: 'queue', count: 4, atLeast: false, timeToMerge: 1080 }),
   'merge.forgetLeft': () => undefined,
   'merge.autoMergeOff': async () => {
@@ -267,7 +269,7 @@ it('shows nothing until main says, then opens the panel with each reason', async
     'checks-failed',
     'conversations',
   ]);
-  expect(panel()?.textContent).toContain('into e4/gated as rozed-bot');
+  expect(panel()?.textContent).toContain('aaaaaaa into e4/gated as rozed-bot');
   // The threads' reason goes to the next one, and the keys between the reasons are buttons too.
   const threads = panel()?.querySelector('[data-key="conversations"]') ?? undefined;
   expect(threads && buttonSaying('Next thread', threads)).toBeDefined();
@@ -348,6 +350,7 @@ it('dims what merges, each saying why, until the tab is read as the account its 
   expect(primary()?.getAttribute('aria-description')).toBe(off);
   act(() => primary()?.click());
   expect(asks('merge.confirm')).toBe(0);
+  expect(asks('merge.hold')).toBe(0);
   // Nothing else in the panel says why, so a press of the dimmed button does.
   expect(panel()?.querySelector('[role="status"]')?.textContent).toBe(`${off}.`);
 
@@ -369,7 +372,7 @@ it('closes the panel as the tab’s repo is switched to another account, and kee
     panels.update('t48', (each) => ({
       ...each,
       open: true,
-      bypass: '138',
+      bypass: { typed: '138', list: undefined, before: undefined },
       trouble: { title: 'x', reason: 'x', details: undefined },
     }));
     shipping.setState({ dialog: { kind: 'planning', id: 't48', number: 138 } });
@@ -668,7 +671,7 @@ it('makes the offer to convert only while the stacks make it, and otherwise has 
   expect(panel()?.querySelector('button[aria-label="Dismiss"]')).toBeNull();
   // It still merges nothing until the chain is a GitHub stack, and says so on its main button.
   expect(primary()?.getAttribute('aria-disabled')).toBe('true');
-  expect(primary()?.getAttribute('aria-description')).toBe(placedWhy(placement));
+  expect(primary()?.getAttribute('aria-description')).toBe('Convert to GitHub stack first');
   // Offered, as when Settings turns it on again, it's there; dismissed over the tree, it goes.
   offerConvert('t22', true);
   await until(() => panel()?.textContent?.includes('As one, they’d merge together.') === true);

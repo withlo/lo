@@ -11,12 +11,13 @@ import { activeTab, namedIn, pullOf, withoutBidi, type PullTab } from '../../tab
 import type { MergeState } from '../contract.ts';
 import { main } from './main.ts';
 import { panelRows } from './places.ts';
+import { listOf } from './bypass.ts';
 import { askedOf } from './lit.ts';
 import { queueOf } from './queued.ts';
 import { seenIn, sentOf } from './sent.ts';
 import { shownState } from './standing.ts';
 import { panels, statuses, type PanelTrouble } from './store.ts';
-import { leftLayers, rowPage, steppedMethod, type Row, type Who } from './words.ts';
+import { leftLayers, offerIn, rowPage, steppedMethod, type Row, type Who } from './words.ts';
 
 /** Why the panel's own commands can't run while it's closed. */
 export const PANEL_FIRST = 'Open the merge panel first';
@@ -145,6 +146,7 @@ export function closePanel(id: string): void {
   panels.update(id, (panel) => ({
     ...panel,
     open: false,
+    held: undefined,
     bypass: undefined,
     note: undefined,
     trouble: undefined,
@@ -154,7 +156,15 @@ export function closePanel(id: string): void {
 
 /** "Bypass rules…" in view `id`'s merge panel: its field, for the number, comes up in its place. */
 export function startBypass(id: string): void {
-  panels.update(id, (panel) => ({ ...panel, bypass: '', note: undefined, trouble: undefined }));
+  const open = opened();
+  const offering = open?.id === id ? open.state.offers.override : undefined;
+  const list = listOf(offering && offerIn(offering));
+  panels.update(id, (panel) => ({
+    ...panel,
+    bypass: { typed: '', list, before: undefined },
+    note: undefined,
+    trouble: undefined,
+  }));
 }
 
 /** Moves the keyboard `step` reasons on in the open panel, stopping at either end. */
@@ -224,11 +234,19 @@ export function canStep(): true | string {
   return opened() ? true : PANEL_FIRST;
 }
 
+/** Whether view `id`'s pull request has a press that's held until Lo has read what it takes. */
+function heldIn(id: string): boolean {
+  const pull = namedIn(id);
+  return pull !== undefined && sentOf({ ...pull, id })?.held === true;
+}
+
 /** Chooses the method `step` places on from the one shown. */
 export function stepMethod(step: 1 | -1): void {
   const open = opened();
   if (!open) return;
-  const { method: chosen, bypass } = panels.get(open.id);
+  const { method: chosen, bypass, sending } = panels.get(open.id);
+  // It was pressed with the one shown.
+  if (sending !== undefined || heldIn(open.id)) return;
   const method = steppedMethod(open.state, chosen, askedOf(open.state, bypass), step);
   if (method !== undefined) panels.update(open.id, (panel) => ({ ...panel, method }));
 }

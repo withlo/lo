@@ -29,6 +29,7 @@ import type {
   Named,
   Off,
   Offers,
+  Placement,
   Reviewer,
   Unchecked,
   YourVerdict,
@@ -180,7 +181,10 @@ export function bypassedOf(
 
 /** What a view's status is made from. */
 export interface StatusInput {
-  /** What GitHub said, as the account's poller read it. */
+  /**
+   * What GitHub said, as the account's poller read it, under the rules it would merge by: for a
+   * chain's bottom layer that moves onto the root first, the root's.
+   */
   readonly facts: MergeFacts;
   /** What GitHub doesn't say: the head on screen, the method remembered, the local copy's answer. */
   readonly local: Local;
@@ -213,8 +217,19 @@ function yoursIn(snapshot: MergeSnapshot, login: string): YourVerdict | null {
   return event ? { event, on: commitOf(review.commit ?? '') || null } : null;
 }
 
-/** What the panel offers while it offers nothing. */
-export const NO_OFFERS: Offers = { merge: null, autoMerge: null, override: null };
+/** What the panel offers where the status says why it offers nothing. */
+export const NO_OFFERS: Offers = {
+  merge: { kind: 'status' },
+  autoMerge: { kind: 'status' },
+  override: { kind: 'status' },
+};
+
+/** Where it sits, as {@link placementOf} says it, or why the rules it would merge under aren't known. */
+function placedAs({ taking, onto }: Place): Placement {
+  return typeof onto === 'function'
+    ? placementOf(taking)
+    : { kind: 'refused', why: onto.why || 'GitHub returned an error.', again: false };
+}
 
 /** Where the pull request's merge stands, for the window to word. */
 export function stateOf({
@@ -286,7 +301,7 @@ export function stateOf({
     stale: stall === undefined && stale !== undefined ? text(stale) : null,
     stall: stall ?? null,
     off: off ?? null,
-    place: place ? placementOf(place.taking) : null,
+    place: place ? placedAs(place) : null,
     offers,
   };
 }

@@ -649,7 +649,7 @@ describe('a dialog that does something', () => {
   });
 
   it('can’t be left while it works: Esc asks nothing until the work is done', async () => {
-    const change = vi.fn<(open: boolean) => void>();
+    const change = vi.fn<(open: boolean, by: 'leave' | 'outside') => void>();
     const asking = (state: DialogState) => (
       <Dialog
         open
@@ -667,7 +667,7 @@ describe('a dialog that does something', () => {
     expect(change).not.toHaveBeenCalled();
     rerender(host, asking('failed'));
     escape();
-    expect(change).toHaveBeenCalledWith(false);
+    expect(change).toHaveBeenCalledWith(false, 'leave');
   });
 
   const copying = (state: DialogState) => (

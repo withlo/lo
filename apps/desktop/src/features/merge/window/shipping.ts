@@ -46,6 +46,7 @@ export function canShip(): true | string {
   if (off !== undefined) return off;
   if (shipping.getState().dialog !== undefined) return true;
   const job = merging.getState().jobs.get(pullKey(tab.owner, tab.repo, tab.number));
+  if (job?.state.kind === 'checking') return `#${tab.number} is still being checked`;
   return job?.state.kind === 'sending' || job?.state.kind === 'pending'
     ? `#${tab.number} is still merging`
     : true;

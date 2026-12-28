@@ -11,7 +11,8 @@
 // merges through the same jobs; and the watch over auto-merge it turned on after your approval
 // (`./watch.ts`), kept in `merge_shipped` for a Lo started again. A merge whose end the window hasn't
 // heard is kept too, in `merge_pressed` (`./pressed.ts`): quitting waits a while for it, and a Lo
-// started again says how it ended, and what it left.
+// started again says how it ended, and what it left. The squash commit's text the reader typed is kept
+// until the pull request merges, in `merge_typed` (`./typed.ts`).
 
 import { MergeJobs, PullRef, squashText, type Poller } from '@lo/github';
 import { app, BrowserWindow } from 'electron';
@@ -40,6 +41,7 @@ import { MergeReads } from './reads.ts';
 import { Shipping } from './ship.ts';
 import { NO_OFFERS } from './status.ts';
 import { MergeTurns } from './turns.ts';
+import { TypedStore } from './typed.ts';
 import { ShippedStore, ShipWatch } from './watch.ts';
 
 const log = (line: string) => console.error(`merge: ${line}`);
@@ -51,6 +53,7 @@ let placing: Placing | undefined;
 let jobs: MergeJobs | undefined;
 let shipping: Shipping | undefined;
 let watch: ShipWatch | undefined;
+let typed: TypedStore | undefined;
 /** The turns of merge writes to pull requests, which other features take too. */
 const turns = new MergeTurns();
 const stops: (() => void)[] = [];
@@ -117,6 +120,14 @@ export default defineFeature(contract, {
     },
     confirm: ({ key, method, title, message, typed }) =>
       merges().confirm(key, { method, title, message }, typed),
+    hold: ({ id, shown, title, message }) => merges().hold(id, shown, { title, message }),
+    letGo({ key }) {
+      merging?.letGo(key);
+    },
+    typed: ({ id }) => typed?.get(id),
+    keepTyped({ id, title, message }) {
+      typed?.set(id, { title, message });
+    },
     autoMergeOff: ({ id, as }) => merges().autoMergeOff(id, as),
     cancel({ key }) {
       shipping?.cancel(key);
@@ -157,6 +168,13 @@ export default defineFeature(contract, {
       log,
     });
     placing = places;
+    const commits = new TypedStore(database, (id) => {
+      const view = service.pull(id);
+      if (view?.acting?.kind !== 'account') return undefined;
+      const { owner, name: repo } = view.repository;
+      return { login: view.acting.login, owner, repo, number: view.number };
+    });
+    typed = commits;
     const followed = new MergeReads({
       poller: (login) => use(github).poller(login),
       view: (id) => service.pull(id),
@@ -173,6 +191,7 @@ export default defineFeature(contract, {
       publish(status) {
         publish('status', status);
         inQueue.heard(status);
+        commits.heardStatus(status);
       },
       log,
     });
@@ -197,7 +216,10 @@ export default defineFeature(contract, {
       undo: (login, repo) => use(github).sends.begin(login, repo, { offScreen: true }),
       jobs: following,
       pressed,
-      publish: (job) => publish('jobs', job),
+      publish(job) {
+        commits.heardJob(job);
+        publish('jobs', job);
+      },
       listening: () => BrowserWindow.getAllWindows().length > 0,
       log,
     });
@@ -237,7 +259,9 @@ export default defineFeature(contract, {
     watching.start();
     stops.push(
       use(github).onEvent((event) => {
-        if (event.kind === 'removed') pressed.forget(event.login);
+        if (event.kind !== 'removed') return;
+        pressed.forget(event.login);
+        commits.forget(event.login);
       }),
       // A conversion to a GitHub stack doesn't change the base branches of what Lo is merging.
       stacks.holdConversions((repo, prs) => turns.busy(repo, prs)),
@@ -282,5 +306,6 @@ export default defineFeature(contract, {
     placing = undefined;
     queues?.stop();
     queues = undefined;
+    typed = undefined;
   },
 });

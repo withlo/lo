@@ -200,7 +200,8 @@ export class Placing {
   /**
    * Where `pull` sits, as the account's stacks have it, and whether a merged pull request came from
    * its root branch, where the list's lookups haven't got to it. When the list doesn't hold it where
-   * GitHub says, Lo lists the repository's open pull requests again, once, and waits for that.
+   * GitHub says, Lo lists the repository's open pull requests again, once, and waits for that, as it
+   * does for their first listing.
    */
   async #where(poller: PlacingPoller, pull: PullRef, facts: MergeFacts): Promise<Where> {
     const placed = placedBy(facts);
@@ -232,14 +233,20 @@ export class Placing {
           );
         } catch (error) {
           this.#options.log(`${pull.toString()}: ${describe(error)}`);
-          const text = explained(error, { login: poller.login, owner: pull.repo.owner });
+          const asker = { login: poller.login, owner: pull.repo.owner };
+          const text = explained(error, asker) || 'GitHub returned an error.';
           return { kind: 'unknown', why, text, listAgain: true };
         }
         continue;
       }
-      if (!found.listAgain || listed || this.#stopped) return found;
+      // Its first listing is under way.
+      const listing = why.kind === 'unread';
+      if (!(found.listAgain || listing) || listed || this.#stopped) {
+        // Nothing more is read of it now, and nothing says why it isn't known.
+        return found.text === '' ? { ...found, text: UNREAD, listAgain: true } : found;
+      }
       listed = true;
-      poller.listAgain(pull.repo);
+      if (!listing) poller.listAgain(pull.repo);
       await this.#relisted(pull.repo, poller.login, forest?.listedAt);
     }
   }
@@ -318,11 +325,14 @@ export class Placing {
   }
 }
 
-/** A place Lo has no word of yet, as it's still being worked out. */
+/** Why Lo doesn't know where a pull request sits, where nothing says why. */
+const UNREAD = 'Couldn’t check what it’s stacked on.';
+
+/** A place Lo couldn't work out, for no reason it can name: it's worked out again later. */
 function unread(): Place {
   return {
-    where: { kind: 'unknown', why: { kind: 'unread' }, text: '', listAgain: false },
-    taking: { kind: 'refused', why: '', again: true },
+    where: { kind: 'unknown', why: { kind: 'unread' }, text: UNREAD, listAgain: false },
+    taking: { kind: 'refused', why: UNREAD, again: true },
     onto: asTheyAre,
   };
 }

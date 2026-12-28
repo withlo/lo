@@ -13,7 +13,7 @@ beforeAll(() => {
 });
 
 const run = vi.fn<() => void>();
-const leave = vi.fn<(open: boolean) => void>();
+const leave = vi.fn<(open: boolean, by: 'leave' | 'outside') => void>();
 
 beforeEach(() => {
   run.mockClear();
@@ -114,7 +114,7 @@ it('does what the button does: nothing while it works, why it can’t yet, and D
   expect(run).not.toHaveBeenCalled();
   rerender(host, merge({}, 'done'));
   send();
-  expect(leave).toHaveBeenCalledWith(false);
+  expect(leave).toHaveBeenCalledWith(false, 'leave');
 });
 
 it('keeps a press made while it’s checked, and sends once the check ends with nothing changed', async () => {
@@ -161,24 +161,104 @@ it('drops a press made while it’s checked once what it was for has changed', a
   }
 });
 
-it('takes a click that follows another in the same place only once the button has been there a moment', async () => {
+it('takes a click on a button that comes up under it only once that’s been there a moment, and a double click never', async () => {
+  const clock = vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(1_000);
+  const opener = document.createElement('button');
+  document.body.append(opener);
+  render(
+    <Dialog
+      open
+      onOpenChange={leave}
+      over={opener}
+      title="Ready to merge"
+      action={{ label: 'Merge #264', onRun: run }}
+    />,
+  );
+  await settle();
+  /** A click `ms` after the button came, the pointer's `detail`th in a row. */
+  const clicked = (ms: number, detail: number) => {
+    clock.mockReturnValue(1_000 + ms);
+    act(() => {
+      main().dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
+    });
+  };
+  // What opened it, clicked twice, however the system counts the clicks.
+  clicked(120, 2);
+  clicked(200, 1);
+  clicked(400, 2);
+  expect(run).not.toHaveBeenCalled();
+  // A second click made on purpose.
+  clicked(900, 1);
+  expect(run).toHaveBeenCalledTimes(1);
+  clock.mockRestore();
+});
+
+it('takes a key typed as soon as it’s there, and a click where nothing was clicked before', async () => {
   const clock = vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(1_000);
   render(merge());
   await settle();
-  /** The second click of a pair, `ms` after the button came. */
-  const again = (ms: number) => {
-    clock.mockReturnValue(1_000 + ms);
-    act(() => {
-      main().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
-    });
-  };
-  // A double click on what opened it.
-  again(120);
-  expect(run).not.toHaveBeenCalled();
-  // A second click made on purpose.
-  again(400);
+  clock.mockReturnValue(1_010);
+  send();
   expect(run).toHaveBeenCalledTimes(1);
+  const clicked = (detail: number) =>
+    act(() => {
+      main().dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
+    });
+  clicked(1);
+  expect(run).toHaveBeenCalledTimes(2);
+  // The second of a double click on what opened it still isn't its own.
+  clicked(2);
+  expect(run).toHaveBeenCalledTimes(2);
   clock.mockRestore();
+});
+
+it('leaves every press to an action that keeps them, for what was on screen as each was made', async () => {
+  const ran = vi.fn<(which: string) => void>();
+  const refused = vi.fn<() => void>();
+  const keeps = (which: string, action: Partial<DialogAction> = {}) =>
+    merge({ keeps: true, onRun: () => ran(which), onRefused: refused, asks: undefined, ...action });
+  const host = render(keeps('checked', { busy: true }));
+  await settle();
+  send();
+  expect(ran.mock.calls).toEqual([['checked']]);
+  // It says what it did with it: nothing waits here.
+  expect(says()).toBe('Checking…');
+  // Pressed as it was checked, and heard once something else came in its place.
+  const event = sending();
+  await later();
+  rerender(host, keeps('read', { label: 'Merge 2 layers' }));
+  act(() => {
+    popup().dispatchEvent(event);
+  });
+  expect(ran.mock.calls).toEqual([['checked'], ['checked']]);
+  send();
+  expect(ran.mock.calls.at(-1)).toEqual(['read']);
+  rerender(host, keeps('read', { disabled: 'Offline' }));
+  send();
+  expect(ran).toHaveBeenCalledTimes(3);
+  expect(refused).toHaveBeenCalledTimes(1);
+});
+
+it('says `Close` beside an action that only looks, and which way it was left', async () => {
+  const host = render(merge());
+  await settle();
+  const leaves = () => popup().querySelector<HTMLElement>('[data-lo-leave]')!;
+  expect(leaves().textContent).toBe('CancelEsc');
+  rerender(host, merge({ label: 'Check again', looks: true }));
+  expect(leaves().textContent).toBe('CloseEsc');
+  press(popup(), 'Escape');
+  click(leaves());
+  expect(leave.mock.calls).toEqual([
+    [false, 'leave'],
+    [false, 'leave'],
+  ]);
+  leave.mockClear();
+  act(() => {
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+      document.body.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+    }
+  });
+  expect(leave.mock.calls).toEqual([[false, 'outside']]);
 });
 
 it('takes `⌘⏎` after itself only once the button has been there a moment, as it is now', async () => {
@@ -245,23 +325,31 @@ it('hangs from the control it’s over, its buttons in its head over it, and the
   document.body.append(opener);
   opener.getBoundingClientRect = () => new DOMRect(700, 40, 100, 28);
   Object.defineProperty(document.documentElement, 'clientWidth', { value: 1_000 });
-  render(
+  const review = (description?: string) => (
     <Dialog
       open
       onOpenChange={leave}
       over={opener}
       title="Review"
+      description={description}
       action={{ label: 'Approve', onRun: run }}
     >
       <p>Summary</p>
-    </Dialog>,
+    </Dialog>
   );
+  const host = render(review());
   await settle();
   const place = popup().parentElement!;
   // The main button's top and end are the control's: 12 px of room round it.
   expect([place.style.paddingTop, place.style.paddingRight]).toEqual(['28px', '188px']);
   const first = popup().firstElementChild!;
   expect(first.contains(main())).toBe(true);
+  // Its line is over the button, which stays where it is: 24 px of its own.
+  rerender(host, review('#264 at r5'));
+  expect(place.style.paddingTop).toBe('4px');
+  const head = first.textContent ?? '';
+  expect(head.indexOf('#264 at r5')).toBeLessThan(head.indexOf('Review'));
+  expect(popup().getAttribute('aria-describedby')).toBeTruthy();
   expect(document.querySelector('.move-scrim')).toBeNull();
   expect(popup().getAttribute('aria-modal')).toBeNull();
   Reflect.deleteProperty(document.documentElement, 'clientWidth');
@@ -318,7 +406,7 @@ it('has its keys in the scope it’s given, and with nothing to send only Close'
   send();
   expect(leave).not.toHaveBeenCalled();
   click(main());
-  expect(leave.mock.calls).toEqual([[false]]);
+  expect(leave.mock.calls).toEqual([[false, 'leave']]);
 });
 
 it('takes a press heard late for what was on screen as it was made', async () => {

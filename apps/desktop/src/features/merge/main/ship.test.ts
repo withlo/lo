@@ -107,6 +107,7 @@ const CHAIN_ABOVE: Goes = {
   kind: 'where',
   why: 'Merge #137 first',
   unknown: false,
+  reading: false,
 };
 
 /** GitHub's answer to the approval is lost, and a read of your reviews couldn't settle it. */
@@ -414,7 +415,9 @@ describe('the plan', () => {
   });
 
   it('refuses, approving nothing, while Lo can’t tell where the pull request sits', async () => {
-    const { shipping } = setup({ goes: { kind: 'where', why: 'Lo can’t tell.', unknown: true } });
+    const { shipping } = setup({
+      goes: { kind: 'where', why: 'Lo can’t tell.', unknown: true, reading: false },
+    });
     await expect(shipping.plan(ID)).resolves.toMatchObject({
       kind: 'refused',
       refusal: { kind: 'where', text: 'Lo can’t tell.' },
