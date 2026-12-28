@@ -1019,7 +1019,9 @@ trust.
   once, and `⏎` then comments on the file instead. The box opens at once and the next key goes in
   it, before Lo has asked which lines take a comment: if it finds that these don't, the box says so
   and offers the file, the text kept. On lines whose last comment is still being sent, `c` opens
-  another box. Comments can also be written on an overview's code blocks (section 8).
+  another box. Otherwise it opens the draft kept on that line, or, where a comment there goes on the
+  file or the PR itself, the newest draft kept for it. Comments can also be written on an overview's
+  code blocks (section 8).
 - **In the diff.** A thread is its mark beside the code, and opens over the code in a popover under
   its last line: the pointer resting on the mark previews it, and a click, `⏎` on its line or `]t`
   pins it. A reply's, an edit's and a new comment's box open in the popover too, so no line moves
@@ -1191,7 +1193,8 @@ changes shows as it comes.
   its lines, the box says so, and `c` brings it here. While Lo is still checking the overview for
   that block, the box says that instead. A draft the box shows stays in it while it's open, with
   your focus, whatever the overview does. It goes back to its block, if the overview has it, only
-  once the timeline goes, as after a restart.
+  once the timeline goes, as after a restart. Of several drafts, the box shows the newest once the
+  one in it goes.
 - **Your comments.** Your own comments on the PR say so and have Edit and Delete in their menu, from
   a right-click or their `⋯`. `i` on one opens a box with its text in its card, and `dd` asks first,
   as a review comment's delete does. Each reads the comment again first and goes only if GitHub
