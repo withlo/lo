@@ -296,12 +296,14 @@ test('a first read is compared with the check on each field it watches, but for 
   }
 });
 
+/** Whether a read sent half a second after noon has the last change of the check with `edit` made. */
+function dated(edit: (pull: Json) => void): boolean {
+  const pull = checked();
+  edit(pull);
+  return changedBefore(unchecked<PullRequestCheck>(pull), Date.parse('2026-11-07T12:00:00.500Z'));
+}
+
 test('a first read has a change github dates to well before it was sent', () => {
-  const dated = (edit: (pull: Json) => void) => {
-    const pull = checked();
-    edit(pull);
-    return changedBefore(unchecked<PullRequestCheck>(pull), Date.parse('2026-11-07T12:00:00.500Z'));
-  };
   const at = (time: string) => dated((pull) => (pull.updatedAt = `2026-11-07T${time}Z`));
   expect([at('11:50:00'), at('11:59:59'), at('12:00:00'), at('12:00:03')]).toEqual([
     true,

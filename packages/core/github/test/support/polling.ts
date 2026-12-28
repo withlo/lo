@@ -148,11 +148,11 @@ export class Network {
       const down = Object.assign(new Error('the network is down'), { code: 'ENETDOWN' });
       throw new TypeError('fetch failed', { cause: down });
     }
-    const answer = there
+    const answered = there
       ? new Response(JSON.stringify(there.body), there)
       : await this.#replayed(input, init);
-    answer.headers.set('date', new Date(Date.now() + this.#ahead * 1000).toUTCString());
-    return answer;
+    answered.headers.set('date', new Date(Date.now() + this.#ahead * 1000).toUTCString());
+    return answered;
   };
 }
 

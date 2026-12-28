@@ -212,7 +212,7 @@ test.for<[string, number, number[][]]>([
   const reading = readPullFiles(client, PULL, ALL_PAGES, count);
   for (const [at, round] of rounds.entries()) {
     await vi.waitFor(() => expect(github.asked).toEqual(rounds.slice(0, at + 1).flat()));
-    for (const page of round) github.answer(page);
+    for (const asked of round) github.answer(asked);
   }
   const { files, cutShort } = await reading;
   expect(files.map(({ filename }) => filename)).toEqual(['1.ts', '2.ts', '3.ts', '4.ts']);
