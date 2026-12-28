@@ -74,7 +74,8 @@ export const MISSING = 99999;
 
 /**
  * The cassette of the stack lookups Lo makes before merging, enqueuing or turning auto-merge on
- * for the pull requests the scenarios recorded before it made them.
+ * for the pull requests the scenarios recorded before it made them, and of the open pull requests
+ * from the branches those go into, and whether their rules protect them.
  */
 export const LOOKUPS = 'merge_writes_e2e_lookups';
 
@@ -216,9 +217,10 @@ function requested(request: MergeRequest | { refusal: string }): MergeRequest {
   return request;
 }
 
-/** A merge into `branch`, on which no pull request's branch was made. */
+/** A merge into `branch`: the default one, or one whose rules protect it, but for {@link BASE}. */
 export function into(branch: string): Into {
-  return { branch, trunk: true };
+  if (branch === 'main') return { branch, known: 'default' };
+  return { branch, known: branch === BASE ? 'other' : 'protected' };
 }
 
 export function direct(sha: string, method: PullRequestMergeMethod, branch = BASE): MergeRequest {

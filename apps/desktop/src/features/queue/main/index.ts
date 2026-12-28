@@ -56,7 +56,7 @@ export default defineFeature(contract, {
     const shown = new Queues({
       tabs: context.use(tabs),
       github: access,
-      sourceFor: (tab) => sourceFor({ access, stacks, tabs: context.use(tabs) }, tab),
+      sourceFor: (tab) => sourceFor({ access, tabs: context.use(tabs) }, tab),
       publish: (state) => context.publish('queue', state),
       heard(id, read) {
         if (read.kind === 'queue') acts?.heard(id, read.view);

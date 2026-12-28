@@ -40,6 +40,15 @@ test('follows merged prs down to a trunk', () => {
   expect(branchesToLookUp([...prs, pr(1, 'main', 'a').merged(false)], ['main'])).toEqual([]);
 });
 
+test('follows a squashed pr an open one holds commits of', () => {
+  // #3 was cut from #2, squashed into `a`, and moved onto `main`.
+  const moved = pr(3, 'main', 'c').withCommits(['b1', 'c1']);
+  const below = pr(2, 'a', 'b').withCommits(['b1']);
+  expect(branchesToLookUp([below.merged(false), moved], ['main'])).toEqual(['a']);
+  // Merge-committed, its commits are `a`'s own.
+  expect(branchesToLookUp([below.merged(true), moved], ['main'])).toEqual([]);
+});
+
 test('ignores merged prs no open pr sits on', () => {
   const prs = [pr(1, 'release-1', 'x').merged(true), pr(2, 'main', 'y')];
 

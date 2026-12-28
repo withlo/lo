@@ -69,8 +69,8 @@ export const entry = z.strictObject({
   /** Whether GitHub tests it together with the entries around it, from the front of the queue. */
   testedTogether: z.boolean(),
   /**
-   * The GitHub stack it's a layer of, as the repository's open pull requests list it: how many
-   * open layers it has, and its first and last, bottom up. Null for a pull request in no stack.
+   * The GitHub stack it's a layer of: how many open layers it has, and its first and last, bottom
+   * up. Null for a pull request in no stack, and until that's read.
    */
   stack: z
     .strictObject({ layers: z.number().int().min(2), first: pullNumber, last: pullNumber })

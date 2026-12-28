@@ -46,6 +46,23 @@ can't answer fails the test, even when the code under test catches the error, an
 the nearest recorded request and, for a write, the body that was sent. The server answers such a
 request with a 500, and `close()` then rejects.
 
+### The pull requests around one
+
+Lo finds a pull request's stack by asking about the pull requests around it, a step at a time
+(`StackNeighbours`), who else holds their commits (`CommitHolders`, `PullCommits`) and the merged
+ones (`MergedPullRequests`), and asks first what changed in the repository since it last looked
+(`GET pulls`, by when they changed, and `GET stacks`). Which of these it sends depends on what's
+open. The cassettes recorded before that hold the repository's whole list of open pull requests
+instead (`OpenPullRequests`), which Lo no longer asks for. The replay answers out of that list
+(`src/neighbours.ts`), as GitHub would have when it gave it: from the first list recorded since the
+last write that was answered, then from the next one each time Lo asks what changed, and from none
+recorded after a write Lo hasn't sent. It cuts what it gives where GitHub does: the last twenty
+commits of a pull request, and twenty of those that hold a commit, a page at a time. What the tree
+shows of the layers (`StackLayers`) is asked for as they're found, so some of those a cassette
+recorded together are answered out of that. An answer a cassette did record always comes first. The
+`neighbours` cassette holds GitHub's own answers to every step, asked one at a time, so their order
+doesn't turn on how long GitHub took over each.
+
 ### When a query changes
 
 Each recorded GraphQL request keeps `query_sha256`, a hash of its query normalized: parsed and

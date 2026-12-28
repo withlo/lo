@@ -362,20 +362,30 @@ export const plan = z.strictObject({
 export type MergePlan = z.output<typeof plan>;
 
 /**
+ * Whether Lo knows every open pull request whose commits a merge takes: `read`; `reading`, while
+ * GitHub is being asked, which a press waits for; or `unread`, once GitHub gave no full answer or none
+ * in time, so it may take commits of one the panel doesn't name, as the panel says.
+ */
+export const commitsKnown = z.enum(['read', 'reading', 'unread']);
+export type CommitsKnown = z.output<typeof commitsKnown>;
+
+/**
  * A plan main made as it read the merge status, which the panel shows and a press confirms by its
  * `key`: everything it names, with the method Lo picks first, for which the reader may choose
- * another, and none of what they type.
+ * another, and none of what they type; and whether what it names is all it takes, in `commits`.
  */
-export const offer = plan.pick({
-  key: true,
-  login: true,
-  kind: true,
-  method: true,
-  base: true,
-  head: true,
-  named: true,
-  together: true,
-});
+export const offer = plan
+  .pick({
+    key: true,
+    login: true,
+    kind: true,
+    method: true,
+    base: true,
+    head: true,
+    named: true,
+    together: true,
+  })
+  .extend({ commits: commitsKnown });
 export type Offer = z.output<typeof offer>;
 
 /**
@@ -449,6 +459,7 @@ export type Shown = z.output<typeof shown>;
  *   the merge; `afterPush`, what a push before it merges does to the approvals, which auto-merge's
  *   offer warns of.
  * - `place`: where it sits, which decides what merges with it, or none until Lo has worked it out.
+ * - `commits`: whether Lo knows whose commits merge with it.
  * - `offers`: what the panel offers now, each to confirm by its key.
  */
 export const mergeState = z.strictObject({
@@ -479,6 +490,7 @@ export const mergeState = z.strictObject({
   stall: cause.nullable(),
   off: off.nullable(),
   place: placement.nullable(),
+  commits: commitsKnown,
   offers,
 });
 export type MergeState = z.output<typeof mergeState>;

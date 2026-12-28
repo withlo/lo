@@ -49,6 +49,7 @@ export const REPO = new RepoRef('rozed-dev', 'e2e');
 const SCHEMA = 'github/docs@03caf3ce9bc56af9d147500036b0bb6dda352674';
 /** The branch whose queue is read. */
 export const BRANCH = 'e4/queued';
+const INTO = { branch: BRANCH, known: 'protected' } as const;
 
 /** The generation's pull requests into {@link BRANCH}, by their name in `merge.sh`. */
 export const NAMES = ['queued-slow-1', 'queued-slow-2', 'queued-pass', 'queued-fail'] as const;
@@ -302,7 +303,7 @@ export const scenarios: Scenario[] = [
       if ((await ciOn(github, slow.head)) !== undefined) await rerunCi(github, slow.head);
       const enabled = await enableAutoMerge(github, pullOf(slow), slow.id, {
         expectedHead: slow.head,
-        into: { branch: BRANCH, trunk: true },
+        into: INTO,
         method: 'SQUASH',
       });
       if (isRefusal(enabled) || enabled.autoMerge === undefined || enabled.inQueue) {
@@ -343,7 +344,7 @@ export const scenarios: Scenario[] = [
       const client = new GithubClient({ fetch, token: new Token(token) });
       for (const name of NAMES) {
         const pr = setup.pulls[name];
-        const request = queueMerge(pr.head, { branch: BRANCH, trunk: true });
+        const request = queueMerge(pr.head, INTO);
         if (isRefusal(request)) throw new Error(`${name}'s head isn't a commit`);
         const submitted = await mergeAsync(client, pullOf(pr), request);
         if (isRefusal(submitted) || submitted.kind !== 'accepted') {

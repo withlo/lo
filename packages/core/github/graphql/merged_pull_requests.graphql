@@ -128,7 +128,7 @@ query MergedPullRequests(
   }
 }
 
-# What finding stacks reads of a merged pull request. `OpenPullRequests` reads the same.
+# What finding stacks reads of a merged pull request.
 fragment MergedPullRequestFields on PullRequest {
   number
   createdAt

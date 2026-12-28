@@ -381,13 +381,12 @@ test('a read that waits for its place as writes end is none the later for them',
   expect(ran).toEqual([0, 22, 23]);
 });
 
+/** What the merges here go into. */
+const INTO = { branch: 'main', known: 'default' } as const;
+
 /** Each write that merges, or changes what a merge does, asked for on #1. */
 const MERGES: Record<string, (t: Polling) => Promise<unknown>> = {
-  merge: (t) =>
-    t.poller.mergeAsync(
-      pr(1),
-      mergeOf(directMerge('a'.repeat(40), { branch: 'main', trunk: true }, 'SQUASH')),
-    ),
+  merge: (t) => t.poller.mergeAsync(pr(1), mergeOf(directMerge('a'.repeat(40), INTO, 'SQUASH'))),
   enqueue: (t) => t.poller.enqueue(pr(1), 'PR_1', 'a'.repeat(40), false),
   dequeue: (t) => t.poller.dequeue(pr(1), 'PR_1', 'main', []),
   jump: (t) => t.poller.jump(pr(1), 'PR_1', 'a'.repeat(40)),
@@ -544,7 +543,7 @@ test('a write fetches what it changed again', async () => {
   expect(t.requests()).toEqual(log([6, 'POST /issues/1/comments']));
   void t.poller.setOpen(pr(1));
   await t.run();
-  expect(t.requests().filter(([, what]) => !what.includes('/pulls?'))).toEqual(
+  expect(t.requests().filter(([, what]) => what !== 'StackNeighbours')).toEqual(
     log([6, 'GET /pulls/1 (since)'], [6, 'PullRequestCheck'], [6, 'PullRequest']),
   );
 });
@@ -598,28 +597,26 @@ test('a stack write reads each pull request and their repository again', async (
       [5, 'PullRequestCheck'],
       [5, 'PullRequest'],
       [5, 'GET /pulls/2 (since)'],
-      [5, 'GET /pulls?state=open&per_page=100'],
-      [5, 'OpenPullRequests'],
+      [5, 'StackNeighbours'],
     ),
   );
 });
 
 test('a repository poll that read its list before a stack write doesnt keep it', async () => {
   const r = recorded();
-  // The open pull requests as GitHub lists them once #1 and #2 are a stack, which leaves the REST
-  // pages, and so their ETags, as they were.
+  // The open pull requests as GitHub lists them once #1 and #2 are a stack.
   const after = withBody(at(r, 5), (body) => {
     object(body, 'data', 'repository', 'pullRequests', 'nodes', 0)['title'] = 'Stacked';
   });
   const t = await Polling.start(
     'stack_write_mid_poll',
-    [at(r, 3), at(r, 8), at(r, 4), at(r, 9), at(r, 5), after, at(r, 10), stacked(r)],
+    [at(r, 3), at(r, 8), at(r, 5), after, at(r, 10), stacked(r)],
     { delay: 1000 },
   );
   void t.poller.watch(pr(2));
   await t.run();
-  // The repository's poll reads its open pull requests (1–3 s); the write goes while it does.
-  await t.runUntil(2);
+  // The repository's poll reads its open pull requests and its rulesets (1–3 s); the write goes while it does.
+  await t.runUntil(1.5);
   const write = t.poller.createStack(PLAYGROUND, [1, 2]);
   await t.run();
   await t.finish(write);
@@ -627,62 +624,21 @@ test('a repository poll that read its list before a stack write doesnt keep it',
   expect(t.requests()).toEqual(
     log(
       [0, 'GET /pulls/2'],
-      [1, 'GET /pulls?state=open&per_page=100'],
-      [2, 'OpenPullRequests'],
-      [2, 'POST /stacks'],
-      [3, 'GET /pulls/2 (since)'],
-      [3, 'TrunkRules'],
-      // Not asked with the ETags the poll read before the write, which GitHub would answer `304`.
-      [4, 'GET /pulls?state=open&per_page=100'],
-      [5, 'OpenPullRequests'],
+      [1, 'StackNeighbours'],
+      [1, 'POST /stacks'],
+      [2, 'TrunkRules'],
+      [2, 'GET /pulls/2 (since)'],
+      [3, 'StackNeighbours'],
     ),
   );
   // Only the list read after the write is kept and sent.
   expect(t.poller.openPullRequests(PLAYGROUND)?.value.pullRequests[0]?.title).toBe('Stacked');
   expect(t.events().filter((event) => event.startsWith('open PRs'))).toEqual([
-    'open PRs of rozed-dev/playground: 2',
+    'open PRs of rozed-dev/playground: 1',
   ]);
 });
 
-test('a repository poll github found unchanged before a stack write is made again in full', async () => {
-  const r = recorded();
-  const after = withBody(at(r, 5), (body) => {
-    object(body, 'data', 'repository', 'pullRequests', 'nodes', 0)['title'] = 'Stacked';
-  });
-  const t = await Polling.start(
-    'stack_write_before_poll',
-    [at(r, 3), at(r, 8), at(r, 4), at(r, 9), at(r, 5), after, at(r, 10), stacked(r)],
-    { delay: 1000 },
-  );
-  void t.poller.watch(pr(2));
-  await t.run();
-  await t.runUntil(120);
-  t.requests();
-  const before = t.poller.openPullRequests(PLAYGROUND)?.value;
-  // At the next round, the repository's list is asked for again, with the ETags it read before, and
-  // the write goes while it is (121–122 s).
-  await t.runUntil(121.5);
-  t.poller.listAgain(PLAYGROUND);
-  const write = t.poller.createStack(PLAYGROUND, [1, 2]);
-  await t.run();
-  await t.finish(write);
-  await t.runUntil(130);
-  expect(t.requests()).toEqual(
-    log(
-      [121, 'GET /pulls/2 (since)'],
-      [121, 'POST /stacks'],
-      // GitHub's REST pages are the same, so its `304` says nothing about the stack.
-      [121, 'GET /pulls?state=open&per_page=100 (etag)'],
-      [122, 'GET /pulls/2 (since)'],
-      [122, 'GET /pulls?state=open&per_page=100'],
-      [123, 'OpenPullRequests'],
-    ),
-  );
-  expect(before?.pullRequests[0]?.title).not.toBe('Stacked');
-  expect(t.poller.openPullRequests(PLAYGROUND)?.value.pullRequests[0]?.title).toBe('Stacked');
-});
-
-test('a stack write while the cache loads leaves out the etags it held', async () => {
+test('a stack write while the cache loads has what it held read again', async () => {
   const r = recorded();
   const after = withBody(at(r, 5), (body) => {
     object(body, 'data', 'repository', 'pullRequests', 'nodes', 0)['title'] = 'Stacked';
@@ -690,8 +646,6 @@ test('a stack write while the cache loads leaves out the etags it held', async (
   const t = await Polling.start('stack_write_while_loading', [
     at(r, 3),
     at(r, 8),
-    at(r, 4),
-    at(r, 9),
     at(r, 5),
     after,
     at(r, 10),
@@ -716,13 +670,7 @@ test('a stack write while the cache loads leaves out the etags it held', async (
   await t.finish(write);
   await t.runUntil(15);
   expect(t.requests()).toEqual(
-    log(
-      [5, 'POST /stacks'],
-      [8, 'GET /pulls/2 (since)'],
-      // Not with the ETags the cache held from before the write.
-      [8, 'GET /pulls?state=open&per_page=100'],
-      [8, 'OpenPullRequests'],
-    ),
+    log([5, 'POST /stacks'], [8, 'GET /pulls/2 (since)'], [8, 'StackNeighbours']),
   );
   expect(t.poller.openPullRequests(PLAYGROUND)?.value.pullRequests[0]?.title).toBe('Stacked');
 });
@@ -896,7 +844,7 @@ test('while github asks lo to hold off comments and merges are refused', async (
   expect(await t.poller.addConversationComment(pr(1), 'PR_1', 'hi')).toEqual(paused);
   expect(await t.poller.resolveThread(pr(1), 'PRRT_1', true)).toEqual(paused);
   expect(await t.poller.enqueue(pr(1), 'PR_1', FULL_SHA, false)).toEqual(paused);
-  const merge = mergeOf(directMerge(FULL_SHA, { branch: 'main', trunk: true }, 'SQUASH'));
+  const merge = mergeOf(directMerge(FULL_SHA, INTO, 'SQUASH'));
   expect(await t.poller.mergeAsync(pr(1), merge)).toEqual(paused);
   expect(await t.poller.disableAutoMerge(pr(1), 'PR_1')).toEqual(paused);
   expect(t.requests()).toEqual(log([0, 'POST /issues/1/comments']));
@@ -931,8 +879,7 @@ test('auto merge is off in the merge facts as github answers turning it off', as
   // Given up on before its turn, neither turning it off nor on goes.
   const going = vi.fn<() => void>();
   const given = { signal: AbortSignal.abort(new Error('Lo is quitting.')), going };
-  const into = { branch: 'main', trunk: true };
-  const turnOn = { expectedHead: FULL_SHA, into, method: 'SQUASH' as const };
+  const turnOn = { expectedHead: FULL_SHA, into: INTO, method: 'SQUASH' as const };
   await expect(t.poller.disableAutoMerge(pr(1), id, given)).rejects.toThrow('quitting');
   await expect(t.poller.enableAutoMerge(pr(1), id, turnOn, given)).rejects.toThrow('quitting');
   expect(going).not.toHaveBeenCalled();
@@ -979,6 +926,39 @@ test('a step told right before it goes that it may not is read for and never sen
   await t.run();
   expect(await write).toEqual({ ok: false, error: why });
   expect(t.requests()).toEqual(log([0, 'GET /pulls/2']));
+});
+
+test('a review told right before it goes that it may not is never sent, however long it waited', async () => {
+  const t = await Polling.start('review_not_going', []);
+  const under = t.poller.writeChanging(
+    [pr(1)],
+    () => new Promise((resolve) => setTimeout(resolve, 2000)),
+    { changes: [] },
+  );
+  const why = new GithubError({ kind: 'notSent', message: 'Too late.' });
+  const asked: number[] = [];
+  const going = () => {
+    asked.push(t.now());
+    throw why;
+  };
+  const review: ReviewWrite = {
+    kind: 'review',
+    head: FULL_SHA,
+    variables: {
+      pullRequestId: 'PR_1',
+      commitOID: FULL_SHA,
+      event: 'APPROVE',
+      body: undefined,
+      threads: undefined,
+    },
+  };
+  const sent = outcome(t.poller.sendReview(pr(1), review, going));
+  await t.finish(under);
+  expect(await t.finish(sent)).toEqual({ ok: false, error: why });
+  // It's asked in its turn, once what went before it is over.
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).toBeGreaterThanOrEqual(2);
+  expect(t.requests()).toEqual([]);
 });
 
 test('a write waiting out a pause is never sent once polling stops', async () => {
@@ -1131,7 +1111,7 @@ test('writes waiting behind a poll github answers with a secondary limit are hel
   expect(await t.finish(conversation)).toEqual({ refusal: 'paused', until: wall(61) });
   expect(t.poller.writesHeldUntil()).toBe(wall(61));
   await t.runUntil(60);
-  expect(t.requests().map(([secs]) => secs)).toEqual([0, 0, 0]);
+  expect(t.requests().map(([secs]) => secs)).toEqual([0, 0]);
   expect(idOf(await t.finish(plain))).toBe(1);
   // It waited for the pause to end, then went once, between the polls that came due with it.
   const posted = t.requests().filter(([, what]) => what.startsWith('POST'));

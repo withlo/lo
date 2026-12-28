@@ -29,7 +29,7 @@ import { PullRef } from './refs.ts';
 import { Token } from './token.ts';
 
 const HEAD = '1c320a8fdea55a1322333aa89b2fe7a52bd49e20';
-const INTO = { branch: 'main', trunk: true };
+const INTO = { branch: 'main', known: 'default' } as const;
 
 function graphql(type: string, message: string): GithubErrorDetail {
   return { kind: 'graphql', errors: [{ message, type, path: [] }] };
