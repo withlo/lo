@@ -1402,6 +1402,8 @@ async function reviewing(
   const t = await Polling.start(name, [...recorded(), ...answers], options);
   const runs = new ReviewRuns();
   void t.poller.setOpen(pr(1));
+  // Once its check is in, however slow, which the made-up reads aren't as it says.
+  await t.runUntil(9);
   keepReviewReads(t, runs, threads);
   await t.run();
   await t.runUntil(10);
@@ -1558,6 +1560,8 @@ async function slowThreads(
   });
   let spent = 0;
   void t.poller.setOpen(pr(1));
+  // Once its check is in, which has none of its threads.
+  await t.run();
   void t.poller.readCached(pr(1), REVIEW_THREADS, async () => {
     const read = structuredClone(there.threads);
     for (let secs = 0; secs < takes; secs++) {

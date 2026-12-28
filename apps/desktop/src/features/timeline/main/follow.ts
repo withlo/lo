@@ -127,6 +127,8 @@ export class TimelineTab {
   #poller: TimelinePoller | undefined;
   #unsubscribe: (() => void) | undefined;
   #timeline: PullRequestTimeline | undefined;
+  /** Whether it puts right the first one read, so nothing it adds to that is news. */
+  #amends = false;
   /**
    * What has come of a first read of more than a page, while its older pages are read: its newest
    * page, which the window draws until the whole timeline replaces it.
@@ -165,6 +167,7 @@ export class TimelineTab {
       details: failure?.details ?? null,
       retryAt: failure?.retryAt ?? null,
       stalled: failure?.stalled ?? false,
+      ...(this.#amends && { amends: true }),
     };
   }
 
@@ -354,6 +357,7 @@ export class TimelineTab {
     this.#unsubscribe = undefined;
     this.#poller = undefined;
     this.#timeline = undefined;
+    this.#amends = false;
     this.#newest = undefined;
     this.#sidebar = undefined;
     this.#carried = {};
@@ -469,6 +473,7 @@ export class TimelineTab {
           // GitHub giving the same timeline again changes nothing, unless a failure showed.
           if (cached && (cached.value !== this.#timeline || this.#problem !== undefined)) {
             this.#timeline = cached.value;
+            this.#amends = event.kind === 'read' && event.amends === true;
             this.#newest = undefined;
             this.#problem = undefined;
             this.#publishTimeline();

@@ -217,6 +217,11 @@ export const timelineView = z.strictObject({
    * to try again, so the timeline offers none, and says no time.
    */
   stalled: z.boolean(),
+  /**
+   * It takes the place of the first one GitHub gave, which was from before something: what it adds
+   * was there as the reader came, so it's put on screen at once, and none of it is new.
+   */
+  amends: z.boolean().optional(),
 });
 export type TimelineView = z.output<typeof timelineView>;
 

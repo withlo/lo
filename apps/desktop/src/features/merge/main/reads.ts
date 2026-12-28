@@ -176,8 +176,8 @@ export class MergeReads<P extends MergePoller> {
 
   /**
    * Follows view `id` as it is now: a new pull request or account starts it afresh, and once it's
-   * on screen with the head GitHub gave, its read is asked for. A closed view is let go. A view
-   * already read is mapped again, as its head on screen or local copy may have moved.
+   * on screen, its read is asked for. A closed view is let go. A view already read is mapped again,
+   * as its head on screen or local copy may have moved.
    */
   follow(id: string): void {
     if (this.#stopped) return;
@@ -210,12 +210,10 @@ export class MergeReads<P extends MergePoller> {
     }
     if (followed.facts) this.#map(followed, info);
     else this.#send(followed);
-    // Read for the first time once it's on screen at the head GitHub gave: a pull request GitHub
-    // never answered for has nothing to read.
+    // Read for the first time once it's on screen, before GitHub says which head it's at.
     if (
       login !== undefined &&
       !followed.started &&
-      info.shown !== undefined &&
       this.#options.onScreen() === id &&
       this.#now() >= followed.retryAt
     ) {
@@ -467,10 +465,14 @@ export class MergeReads<P extends MergePoller> {
     if (info && this.#options.onScreen() === followed.id) this.#map(followed, info);
   }
 
-  /** Maps what was read into the view's status, with what the window and the local copy say. */
+  /**
+   * Maps what was read into the view's status, with what the window and the local copy say: once
+   * there's a head on screen to say it of.
+   */
   #map(followed: Followed<P>, info: PullTabInfo): void {
     const { facts: cached, poller } = followed;
-    if (!cached || !poller) return;
+    const headOnScreen = this.#options.headOnScreen(followed.id);
+    if (!cached || !poller || headOnScreen === undefined) return;
     const facts = cached.value;
     const open = facts.pullRequest.state === 'OPEN';
     const seen = this.#options.onScreen() === followed.id;
@@ -481,7 +483,7 @@ export class MergeReads<P extends MergePoller> {
     // it can, and why not, are theirs too.
     const rules = typeof place?.onto === 'function' ? place.onto(facts) : facts;
     const local: Local = {
-      headOnScreen: this.#options.headOnScreen(followed.id) ?? '',
+      headOnScreen,
       preferredMethod: this.#options.method(followed.pull.repo),
       headContainsBase: this.#holds(followed, info, rules),
       approved: this.#options.given(poller.login, followed.pull, cached),

@@ -182,6 +182,21 @@ test('a timeline read behind another view is there as the reader comes to it, as
   expect(unseen.get(id).size).toBe(1);
 });
 
+test('what puts the first answer right goes on screen at once, wherever the reader is, with nothing new', async () => {
+  showTimeline(tab());
+  takeTimeline(read('Plain words.', ['First']));
+  posts.ready();
+  await vi.waitFor(() => expect(shownTimelines.get(id)).toBeDefined());
+  const leave = look(id, { take() {}, still: () => false, seen: () => [] });
+  const right: TimelineView = { ...read('Plain words.', ['First', 'Second']), amends: true };
+  takeTimeline(right);
+  expect([shownTimelines.get(id), unseen.get(id).size]).toEqual([right, 0]);
+  // What comes after waits for the reader, and is new.
+  takeTimeline(read('Plain words.', ['First', 'Second', 'Third']));
+  expect([shownTimelines.get(id), unseen.get(id).size]).toEqual([right, 1]);
+  leave();
+});
+
 test('one read behind the diff has the review they submit there, and still waits for its posts', async () => {
   readTimeline(tab(), false);
   const all = read('Plain words.', ['First']);

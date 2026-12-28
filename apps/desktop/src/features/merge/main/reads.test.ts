@@ -226,6 +226,20 @@ test('a view reads once it’s on screen, and follows the poller’s reads after
   expect(on.fake.asked).toEqual([PULL.key]);
 });
 
+test('what’s read before GitHub says which head it’s at shows once it does', async () => {
+  const opening = reads({ view: info({ shown: undefined, latest: undefined }) });
+  opening.followed.follow('t1');
+  await settled();
+  expect(opening.fake.asked).toEqual([PULL.key]);
+  // It says nothing of a head before there's one on screen.
+  expect(opening.followed.current('t1')).toEqual({ kind: 'loading' });
+  opening.setView(info());
+  opening.followed.follow('t1');
+  const view = opening.followed.current('t1');
+  expect(view.kind === 'known' && view.state.verdict).toBe('ready');
+  expect(opening.fake.asked).toEqual([PULL.key]);
+});
+
 test('a first read that fails says why, and a later failure keeps what was read', async () => {
   const failing = reads({ poller: fakePoller(new Error('GitHub answered 502')) });
   failing.followed.follow('t1');
