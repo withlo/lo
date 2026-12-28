@@ -67,9 +67,10 @@ export function Fence({ node, copies, name }: { node: Code; copies: boolean; nam
   }
   return (
     <div className="relative" data-shy-scope={copies ? '' : undefined}>
-      {/* A diff's tints are for the code's own ground, and run across it. */}
+      {/* A diff's tints are for the code's own ground, and run across it. The code's lines are as
+          tall as its block's own, so the block's are its size too. */}
       <pre
-        className={`overflow-x-auto rounded-md py-8 ${isDiff ? 'bg-code-bg' : 'bg-hover px-12'}`}
+        className={`overflow-x-auto rounded-md py-8 code-small ${isDiff ? 'bg-code-bg' : 'bg-hover px-12'}`}
       >
         <code
           className={`rounded-none bg-transparent p-0 shadow-none code-small ${isDiff ? 'block w-max min-w-full' : ''}`}
