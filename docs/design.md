@@ -315,19 +315,22 @@ and the whole-file view.
   count against the rate limit. Between its checks Lo asks only that, by the ETag GitHub gave the PR
   last: every 3 seconds in front, and every 10 behind. A comment, a push, a new title, a merge or a
   close moves that, and has the PR checked at once, so it shows within seconds of GitHub having it.
-  One it doesn't answer within 10 seconds is dropped, and the next check asks the same. Once GitHub
-  says that a PR changed, there or while its tab was behind or closed, its timeline is read beside
-  the check, not after it, and held to that as a first read is. Where one of GitHub's servers is
-  behind the check, what it would take away stays, and is read once more 5 seconds later. A line
-  comment that's only edited, or a file marked viewed on github.com, moves nothing GitHub says of
-  the PR, so the details are read again as Lo comes back in front after a minute or more away, and
-  every 5 minutes: each shows then. Nor does GitHub say when it has gone over your marks for a push,
-  so they're read once more about 20 seconds after one. A PR in another tab is asked about every 30
-  seconds. A merge GitHub is running for you is asked about after half a second, then each time a
-  quarter as long again has gone by, half a second at least and 10 at most, for 10 minutes. A repo's
-  stacks are checked every 2 minutes while one of its PRs is on screen and for 10 minutes after, and
-  otherwise once one is shown again. Everything slows to every 5 minutes while Lo is off screen:
-  minimized, hidden or behind a locked screen.
+  One it doesn't answer within 10 seconds is dropped, and the next check asks the same. A CI job
+  that ends rarely moves what that asks, so while any of the head's check runs are going, Lo asks
+  beside it how many have finished. That's free too until another does, which has the PR checked at
+  once. A commit status, as Jenkins or Prow posts, waits for the next check. Once GitHub says that a
+  PR changed, there or while its tab was behind or closed, its timeline is read beside the check,
+  not after it, and held to that as a first read is. Where one of GitHub's servers is behind the
+  check, what it would take away stays, and is read once more 5 seconds later. A line comment that's
+  only edited, or a file marked viewed on github.com, moves nothing GitHub says of the PR, so the
+  details are read again as Lo comes back in front after a minute or more away, and every 5 minutes:
+  each shows then. Nor does GitHub say when it has gone over your marks for a push, so they're read
+  once more about 20 seconds after one. A PR in another tab is asked about every 30 seconds. A merge
+  GitHub is running for you is asked about after half a second, then each time a quarter as long
+  again has gone by, half a second at least and 10 at most, for 10 minutes. A repo's stacks are
+  checked every 2 minutes while one of its PRs is on screen and for 10 minutes after, and otherwise
+  once one is shown again. Everything slows to every 5 minutes while Lo is off screen: minimized,
+  hidden or behind a locked screen.
 - **Rate limit.** Lo tracks how much of the limit is left, slows polling when it runs low and tells
   you when it does.
 - **Refresh.** `⌘R`, or `F5`, reads the tab on screen again at once, whatever the interval: a PR's

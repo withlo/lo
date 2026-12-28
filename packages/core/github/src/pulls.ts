@@ -82,7 +82,7 @@ export interface PullAsked {
 }
 
 /** How long a glance waits for its answer, in milliseconds: the poll due soon after asks the same. */
-const GLANCE_WAIT = 10_000;
+export const GLANCE_WAIT = 10_000;
 
 /**
  * Asks GitHub whether `pull` changed since the answer `last`, at the address that came from, or

@@ -20,6 +20,7 @@
  * request based on it sits on, read through REST ({@link openPullsFromHead}).
  */
 
+import { runsIn } from './check-runs.ts';
 import type { GithubClient } from './client.ts';
 import { GithubError } from './errors.ts';
 import { nextLink } from './files.ts';
@@ -600,15 +601,10 @@ function pullRequestFacts(
   const { contexts } = rollup;
   const { checkRunCountsByState, statusContextCountsByState } = contexts;
   facts.checkCounts = { contexts: { checkRunCountsByState, statusContextCountsByState } };
-  const running = (checkRunCountsByState ?? []).some(
-    (count) =>
-      count.count > 0 &&
-      ['QUEUED', 'IN_PROGRESS', 'PENDING', 'WAITING', 'REQUESTED'].includes(count.state),
-  );
   const pendingStatus = (statusContextCountsByState ?? []).some(
     (count) => count.count > 0 && count.state === 'PENDING',
   );
-  if (running || pendingStatus) facts.checksPending = true;
+  if (runsIn(checkRunCountsByState).going > 0 || pendingStatus) facts.checksPending = true;
   const nodes = given(contexts.nodes);
   if (nodes.missing > 0) lists.leftOutAltogether('checks');
   const { checks, unknown } = requiredChecks(nodes.read);

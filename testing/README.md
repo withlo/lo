@@ -83,6 +83,14 @@ description (`src/timelines.ts`), so a test of the diff or the overview needs no
 a cassette's own for a test that looks at one. Once it has an answer to either about a pull request,
 only that answers it.
 
+### Check runs that go on
+
+While some of a head's check runs are going, Lo looks every few seconds whether another has finished
+(`GET commits/<head>/check-runs`), and checks the pull request at once when one has. How many times
+it does depends on how long it runs, and most cassettes were recorded before it did. For a head a
+cassette recorded none of, the replay says that none has since the last check it answered with
+(`src/runs.ts`), so what a test sees change comes with the checks recorded, as it did.
+
 ### When a query changes
 
 Each recorded GraphQL request keeps `query_sha256`, a hash of its query normalized: parsed and
