@@ -138,7 +138,10 @@ function three() {
   const at = (where: string): Element => host.querySelector(where)!;
   const send = (where: string, ...types: string[]) => {
     act(() => {
-      for (const type of types) at(where).dispatchEvent(new MouseEvent(type, { bubbles: true }));
+      for (const type of types) {
+        // By more than the pixel a hand at rest moves it.
+        at(where).dispatchEvent(new MouseEvent(type, { bubbles: true, movementX: 5 }));
+      }
     });
   };
   return {
@@ -233,6 +236,8 @@ test('a tooltip comes with focus a key moved, and goes with it, but never with f
   expect(said()).toEqual([]);
   focus('#two', true);
   expect(said()).toEqual(['Two']);
+  // Once what the key did is done.
+  rest(1);
   focus('#none', false);
   rest(1000);
   expect(said()).toEqual([]);
