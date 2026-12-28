@@ -1704,9 +1704,9 @@ export class Poller {
 
   /**
    * Lists a watched repository's open pull requests again at once, for a merge that waits on them, as
-   * when a pull request opened after the list was read, and goes on with the lookups of merged ones where they stopped
-   * short, whether or not the list changed. While Lo doesn't list them, it lists them as soon as it
-   * does again.
+   * when a pull request opened after the list was read, and goes on with the lookups of merged ones
+   * where they stopped short, whether or not the list changed. While Lo doesn't list them, it lists
+   * them as soon as it does again.
    */
   listAgain(repo: RepoRef): void {
     const state = this.#repos.get(repo.key);
@@ -2450,7 +2450,10 @@ export class Poller {
     this.#settleRefreshes();
   }
 
-  /** Has the loop look for what's due now, and the queue for what may go: who waits on a read may have changed. */
+  /**
+   * Has the loop look for what's due now, and the queue for what may go, since who waits on a read
+   * may have changed.
+   */
   #wake(): void {
     this.#woken = true;
     this.#wakeUp?.();
@@ -2513,8 +2516,8 @@ export class Poller {
     const open = this.#open && this.#pulls.get(this.#open.key);
     if (open && open.loading.length === 0) {
       const { pull, schedule, written } = open;
-      const priority = () => (this.#open?.equals(pull) ? 'foreground' : 'background');
-      poll(schedule, 'open', { kind: 'open', pull, written }, priority);
+      const own = () => (this.#open?.equals(pull) ? 'foreground' : 'background');
+      poll(schedule, 'open', { kind: 'open', pull, written }, own);
       for (const { job, at, priority } of this.#openJobs(open, now)) {
         add({
           key: keyOf(job),

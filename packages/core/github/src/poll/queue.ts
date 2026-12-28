@@ -50,7 +50,8 @@ const MINUTE = 60_000;
  * How much of the last minute GraphQL may have taken, in milliseconds, for a read of it of each
  * priority to go still. GitHub allows an account 60 seconds of its servers' time in each minute, and
  * says nothing of how much is left: how long the answers took is the most they can have used. Past
- * what a foreground read has, GraphQL's reads go one at a time, which can't use more than that.
+ * what a foreground read has, GraphQL's reads still go, one at a time, rather than leave the reader
+ * waiting for up to a minute: GitHub counts less than that, and has let 81 seconds of answers by.
  */
 const MOST_SPENT: Readonly<Record<ReadPriority, number>> = {
   foreground: MINUTE,
@@ -285,7 +286,7 @@ export class RequestQueue {
     return going.find(({ priority }) => priority === first)?.read;
   }
 
-  /** Looks for what may go again in `wait`, unless it already will: the waits of a second at most ask first. */
+  /** Looks for what may go again in `wait`, unless it already will: the shortest waits ask first. */
   #lookIn(wait: number): void {
     this.#timer ??= setTimeout(() => this.#start(), wait);
   }
