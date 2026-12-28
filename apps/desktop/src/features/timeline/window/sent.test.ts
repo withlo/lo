@@ -68,6 +68,7 @@ function rows(items: Item[]): Row[] {
             id: item.comment.id,
             author: item.comment.author,
             at: item.comment.createdAt,
+            edited: undefined,
             body: item.comment.body,
             url: item.comment.url,
             byAuthor: false,

@@ -85,6 +85,18 @@ export function clock(at: number): string {
   return timeFormat.format(at);
 }
 
+let exactFormat: Intl.DateTimeFormat | undefined;
+
+/**
+ * The day and time of `at`, as the system writes them: "Nov 12, 2026, 14:05". For the tooltip of
+ * what says how long ago it was. Nothing for no time.
+ */
+export function exactly(at: number): string {
+  if (!Number.isFinite(at)) return '';
+  exactFormat ??= new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  return exactFormat.format(at);
+}
+
 const SIZE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
 
 /**
