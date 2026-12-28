@@ -1,16 +1,18 @@
 // The diff, the middle of a pull request's tab: every changed file in one scroll, in the left
-// panel's order, drawn by `@lo/ui/code`'s view once each file that shows its lines has them. The
-// order is worked out from the diff's own files, as the panel works it out, so the view is drawn
-// in it from the start, and kept until the reader orders the files another way: what the files
-// say of themselves changing doesn't reorder them under the reader. A new order, or other files,
-// is a new view, which puts the cursor's line back where it was on the page, or else what was at
-// the top of the screen; a newer push's, on the lines they're on in it (`carried.ts`). What's drawn
-// stays while the next view's files load, or while main waits for what they need, marked as at work
-// in the diff bar and taking no input, with the bar's line and the tree held with it; a tab that
-// comes back on screen meanwhile draws it again, from what the loader kept of it. The next is drawn in a layer of its own over it, unseen until its editors
-// have laid it out, and then takes its place in one Swap, in the frame the bar's line and the tree
-// change in: no frame shows the box empty. A view is drawn before the frame it's first seen in, so
-// a tab coming back on screen shows its code at once.
+// panel's order, drawn by `@lo/ui/code`'s view once the files of its first screen have their lines:
+// those the reader comes to (`comesTo`). The rest draw their headers, and take their lines as they
+// come. The order is worked out from the diff's own files, as the panel works it out, so the view
+// is drawn in it from the start, and kept until the reader orders the files another way: what the
+// files say of themselves changing doesn't reorder them under the reader. A new order, or other
+// files, is a new view, which puts the cursor's line back where it was on the page, or else what
+// was at the top of the screen; a newer push's, on the lines they're on in it (`carried.ts`).
+// What's drawn stays while the next view's first files load, or while main waits for what they
+// need, marked as at work in the diff bar and taking no input, with the bar's line and the tree
+// held with it; a tab that comes back on screen meanwhile draws it again, from what the loader kept
+// of it. The next is drawn in a layer of its own over it, unseen until its editors have laid it
+// out, and then takes its place in one Swap, in the frame the bar's line and the tree change in: no
+// frame shows the box empty. A view is drawn before the frame it's first seen in, so a tab coming
+// back on screen shows its code at once.
 // What arrives after it's drawn goes into the view in place (`drawing.ts`). The tree follows the
 // file on screen, and asks the diff to show the files it picks.
 
@@ -24,6 +26,7 @@ import {
   swapIn,
   whenSettled,
 } from '@lo/ui';
+import type { Target } from '@lo/ui/commands';
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 
@@ -55,8 +58,9 @@ import { main } from './main.ts';
 import { usePage } from './page.ts';
 import { placesFor } from './places.ts';
 import { notes } from './shared.ts';
-import { loaderOf, onDrawn, useSnapshot } from './tabs.ts';
+import { drawnFor, loaderOf, onDrawn, revealWaiting, useSnapshot } from './tabs.ts';
 import { useSaysWaiting, useThreadsSettled } from './settled.ts';
+import { wantedIn } from './wanted.ts';
 
 /** Where each tab's view was when it last went, to come back to. */
 const places = tabState<Place | undefined>(() => undefined);
@@ -87,12 +91,29 @@ function comparedWith(comparison: string): string | undefined {
   return /^head:[^:]*:[^:]*:(.*)$/.exec(comparison)?.[1];
 }
 
-/** The file a view's cursor was in, when it was in one. */
-function cursorFile(place: Place | undefined): string | undefined {
-  const cursor = place?.cursor;
-  if (cursor?.kind === 'line') return cursor.at.file;
-  if (cursor?.kind === 'header' || cursor?.kind === 'file') return cursor.file;
+/** The file `target` is in, when it's in one. */
+function fileOf(target: Target | undefined): string | undefined {
+  if (target?.kind === 'line') return target.at.file;
+  if (target?.kind === 'header' || target?.kind === 'file') return target.file;
   return undefined;
+}
+
+/**
+ * The files the reader comes to as tab `tab`'s diff is next drawn, the one at the top of the screen
+ * first: a place asked for, and where they are, or were as it went from the screen.
+ */
+function comesTo(tab: string): string[] {
+  const wanted = wantedIn(tab);
+  const view = drawnFor(tab)?.view;
+  const place = view
+    ? { viewport: view.viewport(), cursor: view.keyState().target }
+    : places.get(tab);
+  return [
+    revealWaiting(tab),
+    wanted?.kind === 'place' ? wanted.target : undefined,
+    place?.viewport.at,
+    place?.cursor,
+  ].flatMap((target) => fileOf(target) ?? []);
 }
 
 /**
@@ -139,6 +160,8 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const coming = useRef<{ made: Kept; frame: number }>(undefined);
   /** Views the one on screen fades in over, until it has. */
   const going = useRef(new Set<Kept>());
+  // First, as whether whitespace shows is what loading waits for.
+  useEffect(() => loader.comesTo(() => comesTo(tab.id)), [loader, tab.id]);
   useEffect(() => loader.setWhitespace(whitespace === 'show'), [loader, whitespace]);
   // The tab's places in the diff and the whole-file view, for `⌃o` and `⌃i`.
   useEffect(() => placesFor(tab.id), [tab.id]);
@@ -252,7 +275,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     const last = compared.get(tab.id);
     const another = last !== undefined && last !== drawing.comparison;
     const listed = drawing.entries;
-    const file = cursorFile(was);
+    const file = fileOf(was?.cursor);
     const against = another ? comparedWith(last) : undefined;
     const pushed =
       against !== undefined &&

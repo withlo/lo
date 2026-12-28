@@ -252,7 +252,7 @@ describe('the other end of moved code', () => {
     // The lines come as the drawing brings them in.
     const brought = shown(aToB('out'), aToBMoves(2), {
       enter(made, file) {
-        made.setLines(file, lines, diffText(undefined, textOf(lines.new)));
+        made.setLines([{ id: file, lines, diff: diffText(undefined, textOf(lines.new)) }]);
       },
     });
     fromMoved(brought, line('a', 'old', 5));

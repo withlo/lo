@@ -101,6 +101,15 @@ describe('the files as the view gets them', () => {
     const large = diffFileOf(entry('d0', 'big.txt', 'large'), undefined);
     expect(large.skip).toBe('large');
     expect(large).not.toHaveProperty('lines');
+    // One that shows its lines is on its way until they're in, closed where it starts closed.
+    const coming = diffFileOf(entry('d0', 'a.ts'), undefined);
+    expect(coming).toMatchObject({ coming: true });
+    expect(coming).not.toHaveProperty('skip');
+    expect(coming).not.toHaveProperty('collapsed');
+    expect(diffFileOf(entry('d0', 'a.ts'), undefined, 'viewed')).toMatchObject({
+      coming: true,
+      collapsed: true,
+    });
     const loaded = diffFileOf(entry('d0', 'big.txt', 'large'), shown);
     expect(loaded.skip).toBe(undefined);
     expect(loaded.lines).toBe(shown.lines);

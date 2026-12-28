@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { DiffState, FileText, FileVersions, Source, Start } from '../contract.ts';
 import { type FileJob, type FileResult, JOB_LINES, patchReach } from '../jobs.ts';
 import { IpcError } from '../../../ipc/contract.ts';
-import { Loader, problemSays, type LoaderWork, type Shown, type Sink } from './loader.ts';
+import { Loader, problemSays, type LoaderWork, type Sink } from './loader.ts';
 
 const HEAD = 'a'.repeat(40);
 const NEXT = 'b'.repeat(40);
@@ -119,6 +119,11 @@ function work(order: readonly string[] = []) {
   };
 }
 
+/** The whole numbers from `first` to `last`. */
+function range(first: number, last: number): number[] {
+  return Array.from({ length: last - first + 1 }, (_, index) => first + index);
+}
+
 /** `count` things in runs of `size`, the last one shorter: the runs' lengths. */
 function chunks(count: number, size: number): number[] {
   return Array.from({ length: Math.ceil(count / size) }, (_, index) =>
@@ -126,11 +131,12 @@ function chunks(count: number, size: number): number[] {
   );
 }
 
-/** What the view hears, in order. */
-function sink() {
+/** What `loader`'s view hears, in order, the file `near` at the top of its screen. */
+function sink(loader: Loader, near = 'd0') {
   const heard: string[] = [];
   const made: Sink = {
-    lines: (id: string, shown: Shown) => heard.push(`lines ${id} ${shown.from}`),
+    near: () => near,
+    lines: (id) => heard.push(`lines ${id} ${loader.shown(id)?.from ?? 'none'}`),
     diff: (id: string, _diff: FileDiff) => heard.push(`diff ${id}`),
     failed: (id: string) => heard.push(`failed ${id}`),
     moves: (moves) => heard.push(`moves ${moves.length}`),
@@ -197,7 +203,6 @@ describe('a tab’s diff in the window', () => {
     expect(sizes).toEqual([3, 1, 1, 1]);
     expect(loader.shown('d0')).toBeDefined();
     expect(loader.shown('d2')).toBeDefined();
-    expect(loader.failed('d1')).toBe(true);
     // What was said, with no reason: its cause isn't known.
     expect(loader.failure('d1')).toEqual({ details: 'huge.ts ran out of memory' });
     expect(loader.snapshot().ready).toBeDefined();
@@ -252,20 +257,20 @@ describe('a tab’s diff in the window', () => {
     expect(signals.map((signal) => signal.aborted)).toEqual([true, true]);
   });
 
-  it('is ready to draw once the diffs are in, and highlights after, in bigger batches', async () => {
+  it('is ready once the files of the first screen are in, colors those next, and loads the rest with theirs', async () => {
     const files = Array.from({ length: 60 }, (_, index) => versions(`f${index}.ts`));
     const { done, asked, list } = work();
     list(files);
-    let release: (() => void) | undefined;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const rest = Promise.withResolvers<void>();
     const highlighted: number[] = [];
     const loader = new Loader({
       ...done,
-      highlight: async (input, signal) => {
+      async files(input, signal) {
+        if (input.highlight) await rest.promise;
+        return done.files(input, signal);
+      },
+      highlight: (input, signal) => {
         highlighted.push(input.files.length);
-        await held;
         return done.highlight(input, signal);
       },
     });
@@ -273,15 +278,98 @@ describe('a tab’s diff in the window', () => {
     loader.take(state(files));
     await settle(loader);
 
-    // Ready while the highlighting is still under way, and no diff job highlighted.
-    expect(loader.snapshot().ready).toBeDefined();
-    expect(asked.jobs.every((job) => !job.highlight)).toBe(true);
-    expect(asked.jobs.length).toBe(2);
-    expect(highlighted).toEqual([60]);
-    expect(loader.shown('d0')?.tokens.new).toBe(undefined);
-    release?.();
+    expect(asked.texts).toEqual([range(0, 11), range(12, 59)]);
+    const { ready, progress } = loader.snapshot();
+    expect(ready?.entries).toHaveLength(60);
+    expect(progress).toEqual({ done: 12, of: 60 });
+    // The moves between them came with them.
+    expect(loader.moves()).toHaveLength(1);
+    expect(highlighted).toEqual([12]);
+    expect(loader.shown('d11')?.tokens.new).toEqual(Uint32Array.from([0, 1, 1]));
+
+    const { made, heard } = sink(loader);
+    loader.attach(made);
+    rest.resolve();
     await settle(loader);
-    expect(loader.shown('d59')?.tokens.new).toEqual(Uint32Array.from([0, 1, 1]));
+    expect(loader.snapshot().progress).toEqual({ done: 60, of: 60 });
+    expect(heard.filter((each) => each.startsWith('lines'))).toEqual(
+      range(12, 59).map((place) => `lines d${place} local`),
+    );
+    expect(heard).toContain('moves 1');
+  });
+
+  it('loads from where the reader comes to outward, and then from where they are, those below first', async () => {
+    const files = Array.from({ length: 100 }, (_, index) => versions(`f${index}.ts`));
+    const { done, asked, list } = work();
+    list(files);
+    const loader = new Loader(done);
+    // The file at the top of the screen, and the cursor's, far above it.
+    loader.comesTo(() => ['d30', 'd5']);
+    loader.setWhitespace(true);
+    loader.subscribe(() => {
+      if (loader.snapshot().ready) loader.attach(sink(loader, 'd70').made);
+    });
+    loader.take(state(files));
+    await settle(loader);
+
+    // Twice as far below the first as above it.
+    expect(asked.texts[0]?.toSorted((a, b) => a - b)).toEqual([5, ...range(27, 37)]);
+    expect(asked.texts[1]?.slice(0, 5)).toEqual([70, 71, 69, 72, 73]);
+    expect(asked.texts.flat().toSorted((a, b) => a - b)).toEqual(range(0, 99));
+  });
+
+  it('goes on from the local copy as its files replace GitHub’s, with those that have no lines yet first', async () => {
+    const files = Array.from({ length: 16 }, (_, index) => versions(`f${index}.ts`));
+    const { done, asked, list } = work();
+    list(files);
+    const loader: Loader = new Loader({
+      ...done,
+      // GitHub's never come past the first screen's.
+      files: (input, signal) =>
+        input.highlight && loader.snapshot().ready?.from === 'github'
+          ? new Promise(() => undefined)
+          : done.files(input, signal),
+    });
+    loader.setWhitespace(true);
+    loader.take(state(files, 'github'));
+    await settle(loader);
+    expect(loader.snapshot()).toMatchObject({ ready: { from: 'github' }, progress: { done: 12 } });
+    const { made, heard } = sink(loader);
+    loader.attach(made);
+    asked.texts.length = 0;
+
+    loader.take(state(files, 'local'));
+    await settle(loader);
+    // The one the reader is at, then the others.
+    expect(asked.texts).toEqual([[0, ...range(12, 15), ...range(1, 11)]]);
+    expect(heard.filter((each) => each.startsWith('lines'))).toHaveLength(16);
+    expect(loader.snapshot().progress).toEqual({ done: 16, of: 16 });
+  });
+
+  it('loads what the list before hadn’t got to, as well as what changed, from a new list of the same files', async () => {
+    const files = Array.from({ length: 16 }, (_, index) => versions(`f${index}.ts`));
+    const { done, asked, list } = work();
+    list(files);
+    let answers = false;
+    const loader = new Loader({
+      ...done,
+      files: (input, signal) =>
+        input.highlight && !answers ? new Promise(() => undefined) : done.files(input, signal),
+    });
+    loader.setWhitespace(true);
+    loader.take(state(files));
+    await settle(loader);
+    asked.texts.length = 0;
+    answers = true;
+
+    // f3.ts shows from where it was viewed now.
+    const next = files.map((each, place) =>
+      place === 3 ? { ...each, since: { label: 'r1', why: 'viewed' as const } } : each,
+    );
+    list(next);
+    loader.take(state(next, 'local', HEAD, null, 'since:1'));
+    await settle(loader);
+    expect(asked.texts).toEqual([[...range(12, 15), 3]]);
   });
 
   it('gives the same id to a path in every list of the tab, and none to one it hasn’t seen', () => {
@@ -385,7 +473,7 @@ describe('a tab’s diff in the window', () => {
     await settle(loader);
     const github = loader.snapshot().ready;
     expect(github?.from).toBe('github');
-    const { made, heard } = sink();
+    const { made, heard } = sink(loader);
     loader.attach(made);
 
     loader.take(state(files, 'local'));
@@ -439,7 +527,7 @@ describe('a tab’s diff in the window', () => {
     loader.take(state(files, 'local'));
     await settle(loader);
     const drawn = loader.snapshot().ready;
-    const { made, heard } = sink();
+    const { made, heard } = sink(loader);
     loader.attach(made);
     asked.texts.length = 0;
 
@@ -482,7 +570,7 @@ describe('a tab’s diff in the window', () => {
     loader.take(state(github, 'github'));
     await settle(loader);
     const drawn = loader.snapshot().ready;
-    const { made, heard } = sink();
+    const { made, heard } = sink(loader);
     loader.attach(made);
 
     list(local);
@@ -500,7 +588,7 @@ describe('a tab’s diff in the window', () => {
     ]);
   });
 
-  it('keeps GitHub’s files drawn until the local copy’s other files are all in', async () => {
+  it('keeps GitHub’s files drawn until the first of the local copy’s other files are in', async () => {
     const githubFiles = [versions('a.ts'), versions('b.ts')];
     const localFiles = [versions('a.ts'), versions('b.ts'), versions('c.ts')];
     const { done, list } = work();
@@ -519,7 +607,7 @@ describe('a tab’s diff in the window', () => {
     list(githubFiles);
     loader.take(state(githubFiles, 'github'));
     await settle(loader);
-    const { made, heard } = sink();
+    const { made, heard } = sink(loader);
     loader.attach(made);
 
     list(localFiles);
@@ -587,7 +675,7 @@ describe('a tab’s diff in the window', () => {
     loader.setWhitespace(true);
     loader.take(state(files));
     await settle(loader);
-    const { made, heard } = sink();
+    const { made, heard } = sink(loader);
     loader.attach(made);
     asked.texts.length = 0;
 
@@ -625,7 +713,7 @@ describe('a tab’s diff in the window', () => {
     const drawn = loader.snapshot().ready;
     // They say where they start, and are what was drawn first all the same.
     expect(drawn).toMatchObject({ from: 'local', start: first, first: null });
-    const { made, heard } = sink();
+    const { made, heard } = sink(loader);
     loader.attach(made);
 
     // Main works the files out again from another start, and nothing of the last list is asked for.
@@ -678,7 +766,7 @@ describe('a tab’s diff in the window', () => {
     loader.setWhitespace(true);
     loader.take(state(files));
     await settle(loader);
-    const { made, heard } = sink();
+    const { made, heard } = sink(loader);
     loader.attach(made);
 
     loader.load('d0');
@@ -687,7 +775,6 @@ describe('a tab’s diff in the window', () => {
 
     expect(heard).toContain('lines d0 local');
     expect(heard).toContain('failed d1');
-    expect(loader.failed('d1')).toBe(true);
     // Main's own words for why, as it said them.
     expect(loader.failure('d1')).toEqual({ reason: undefined, details: 'gone' });
   });
@@ -696,7 +783,6 @@ describe('a tab’s diff in the window', () => {
     const files = [versions('big.txt', 'large')];
     const { done, list } = work();
     list(files);
-    const { made } = sink();
     const refusing = new Loader({
       ...done,
       texts: () =>
@@ -705,7 +791,7 @@ describe('a tab’s diff in the window', () => {
     refusing.setWhitespace(true);
     refusing.take(state(files));
     await settle(refusing);
-    refusing.attach(made);
+    refusing.attach(sink(refusing).made);
 
     refusing.load('d0');
     await settle(refusing);
@@ -721,7 +807,7 @@ describe('a tab’s diff in the window', () => {
     loader.setWhitespace(true);
     loader.take(state(files));
     await settle(loader);
-    const { made, heard } = sink();
+    const { made, heard } = sink(loader);
     loader.attach(made);
     const before = loader.shown('d0');
 
@@ -732,6 +818,31 @@ describe('a tab’s diff in the window', () => {
     expect(heard).toEqual(['diff d0', 'moves 0']);
     expect(loader.shown('d0')?.lines).toBe(before?.lines);
     expect(loader.snapshot().whitespace).toBe(false);
+  });
+
+  it('diffs a file again that was being diffed as whitespace was hidden', async () => {
+    const files = [versions('a.ts')];
+    const { done, asked, list } = work();
+    list(files);
+    const slow = Promise.withResolvers<void>();
+    const loader = new Loader({
+      ...done,
+      async files(input, signal) {
+        const result = await done.files(input, signal);
+        if (input.whitespace) await slow.promise;
+        return result;
+      },
+    });
+    loader.setWhitespace(true);
+    loader.take(state(files));
+    await settle(loader);
+    loader.setWhitespace(false);
+    slow.resolve();
+    await settle(loader);
+
+    expect(asked.jobs.map(({ whitespace }) => whitespace)).toEqual([true, false]);
+    expect(loader.shown('d0')?.whitespace).toBe(false);
+    expect(loader.snapshot().ready).toBeDefined();
   });
 });
 

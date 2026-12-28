@@ -576,6 +576,13 @@ rebase-aware comparisons and moved code. Both sides stay aligned, including arou
   Inline both refuse, saying to widen the window first: the menu dims them and the palette leaves
   them out. As the sides change width, the first row under the file's header stays where it is, and
   the rows stay level.
+- **Drawn from its first files.** The diff shows once the files of its first screen are in: those
+  you come back to or asked for, or else the first. The rest show their headers, with "Reading
+  file…" under them, and fill in from where you are outward, while what's at the top of the screen
+  stays where it is. A jump to the next change or thread stops at the header of a file still on its
+  way, so it passes nothing you haven't seen, and one to a line in that file goes on to it once it's
+  in, unless you do something else first. Moved code found after it's drawn is labelled once it's
+  off screen, or as you scroll.
 - **Changes.** Changed words are highlighted within changed lines.
 - **Context.** Unchanged code is collapsed and expands in place: 20 lines at a time from the end you
   click, or the one the cursor is nearer, or all of it. The code at that end stays where it is on

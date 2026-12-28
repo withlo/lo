@@ -146,6 +146,11 @@ export function revealWhenDrawn(id: string, reveal: Reveal): void {
   reveals.set(id, reveal);
 }
 
+/** The place tab `id`'s diff is to show as it's drawn, if one was asked for. */
+export function revealWaiting(id: string): Target | undefined {
+  return reveals.get(id)?.target;
+}
+
 /** The place to show in tab `id`'s diff as it's drawn, if one was asked for, once. */
 export function takeReveal(id: string): Reveal | undefined {
   const reveal = reveals.get(id);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { diffText, type FileDiff } from '@lo/diff';
-import type { DiffEvents, DiffView, Probe, ThreadView, Viewport } from '@lo/ui/code';
+import type { DiffEvents, DiffInit, DiffView, Probe, ThreadView, Viewport } from '@lo/ui/code';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { PullTab } from '../../tab/window/shared.ts';
@@ -24,6 +24,10 @@ const focused: string[] = [];
 /** The threads the stand-in view was given, and what each header counts of them, in order. */
 const threadsTold: string[] = [];
 const counted: string[] = [];
+/** The files the stand-in view was made with whose lines were still coming. */
+let madeComing: string[] = [];
+/** How many moves the stand-in view was given each time. */
+const movesTold: number[] = [];
 /** What's at the top of the stand-in's screen. */
 const HEADER_ON_TOP: Viewport = { at: { kind: 'header', file: 'd0', side: 'new' }, offset: 0 };
 let onTop = HEADER_ON_TOP;
@@ -41,75 +45,82 @@ const names = new WeakMap<FileDiff, string>();
 vi.mock('@lo/ui/code', () => ({
   createDiffView: (
     _parent: HTMLElement,
-    _init: unknown,
+    init: DiffInit,
     on: DiffEvents,
   ): Partial<Omit<DiffView, 'probe'>> & {
     probe: Pick<Probe, 'spotTop' | 'spotBottom'>;
-  } => ({
-    viewport: () => onTop,
-    scrollTo: (viewport) => {
-      const { at } = viewport;
-      moved.push(`scroll ${at.kind === 'header' ? at.file : at.at.file} ${viewport.offset}`);
-      return true;
-    },
-    // What's at the top kept through a change, which moves nothing.
-    holdTop: () => true,
-    probe: {
-      spotTop: (spot) => (spot.kind === 'header' ? tops.get(spot.file) : undefined),
-      spotBottom: (spot) => {
-        const top = spot.kind === 'header' ? tops.get(spot.file) : undefined;
-        return top === undefined ? undefined : top + HEADER;
+  } => {
+    madeComing = init.files.flatMap(({ id, coming }) => (coming ? [id] : []));
+    return {
+      viewport: () => onTop,
+      scrollTo: (viewport) => {
+        const { at } = viewport;
+        moved.push(`scroll ${at.kind === 'header' ? at.file : at.at.file} ${viewport.offset}`);
+        return true;
       },
-    },
-    fold: (_at, how) => void told.push(`fold ${how}`),
-    uncover: ({ file, line }) => void told.push(`uncover ${file} ${line}`),
-    filesOnScreen: () => onScreen,
-    keysFile: () => onScreen[0] ?? 'd0',
-    // As a swap that adds a row would, unless the test says otherwise.
-    keepsShape: () => keeps,
-    keyState: () => ({ mode: 'normal', pending: false, target: { kind: 'none' } }),
-    setLines: (id, lines, diff) => {
-      told.push(`lines ${id} ${lines.new.join(' ')} ${diff ? (names.get(diff) ?? '') : ''}`);
-      tookLines?.(id);
-    },
-    setDiff: (id, diff) => void told.push(`diff ${id} ${names.get(diff) ?? ''}`),
-    setTokens: (id, side) => void told.push(`tokens ${id} ${side}`),
-    setCollapsed: (id, collapsed) => void told.push(`collapsed ${id} ${String(collapsed)}`),
-    setHeader: (id, header) => {
-      headers.push(`${id} ${header.viewed ?? 'none'}`);
-      const threads = header.threads;
-      counted.push(`${id} ${threads ? `${threads.unresolved} of ${threads.total}` : 'none'}`);
-    },
-    setThreads: (threads, _render, options) => {
-      const described = threads.map(({ id, at }) =>
-        'line' in at ? `${id} ${at.file} ${at.side} ${at.line}` : `${id} ${at.file}`,
-      );
-      threadsTold.push(`${described.join(', ')}${options?.now ? ' now' : ''}`);
-    },
-    setThreadsMode: () => undefined,
-    setMoves: () => undefined,
-    loadFailed: (id) => void told.push(`failed ${id}`),
-    focus: () => void focused.push(moved.at(-1) ?? ''),
-    openThread: () => true,
-    showThread: (id) => {
-      moved.push(`show ${id}`);
-      return true;
-    },
-    walkFrom: (id) => void moved.push(`walk from ${id}`),
-    reveal: (target) => {
-      moved.push(`reveal ${target.kind === 'file' ? target.file : target.kind}`);
-      // The view says so of any jump, whoever asked for it.
-      on.strayed?.('jump');
-      return true;
-    },
-    revealAtTop: (target) => {
-      moved.push(`top ${target.kind === 'file' ? target.file : target.kind}`);
-      return true;
-    },
-    otherEnd: () => undefined,
-    setVimKeys: () => undefined,
-    destroy: () => undefined,
-  }),
+      // What's at the top kept through a change, which moves nothing.
+      holdTop: () => true,
+      probe: {
+        spotTop: (spot) => (spot.kind === 'header' ? tops.get(spot.file) : undefined),
+        spotBottom: (spot) => {
+          const top = spot.kind === 'header' ? tops.get(spot.file) : undefined;
+          return top === undefined ? undefined : top + HEADER;
+        },
+      },
+      fold: (_at, how) => void told.push(`fold ${how}`),
+      uncover: ({ file, line }) => void told.push(`uncover ${file} ${line}`),
+      filesOnScreen: () => onScreen,
+      keysFile: () => onScreen[0] ?? 'd0',
+      // As a swap that adds a row would, unless the test says otherwise.
+      keepsShape: () => keeps,
+      keyState: () => ({ mode: 'normal', pending: false, target: { kind: 'none' } }),
+      setLines: (files) => {
+        for (const { id, lines, diff, tokens } of files) {
+          told.push(`lines ${id} ${lines.new.join(' ')} ${diff ? (names.get(diff) ?? '') : ''}`);
+          if (tokens?.new) told.push(`tokens ${id} new`);
+          tookLines?.(id);
+        }
+      },
+      setSkip: (id, skip) => void told.push(`skip ${id} ${skip}`),
+      setDiff: (id, diff) => void told.push(`diff ${id} ${names.get(diff) ?? ''}`),
+      setTokens: (id, side) => void told.push(`tokens ${id} ${side}`),
+      setCollapsed: (id, collapsed) => void told.push(`collapsed ${id} ${String(collapsed)}`),
+      setHeader: (id, header) => {
+        headers.push(`${id} ${header.viewed ?? 'none'}`);
+        const threads = header.threads;
+        counted.push(`${id} ${threads ? `${threads.unresolved} of ${threads.total}` : 'none'}`);
+      },
+      setThreads: (threads, _render, options) => {
+        const described = threads.map(({ id, at }) =>
+          'line' in at ? `${id} ${at.file} ${at.side} ${at.line}` : `${id} ${at.file}`,
+        );
+        threadsTold.push(`${described.join(', ')}${options?.now ? ' now' : ''}`);
+      },
+      setThreadsMode: () => undefined,
+      setMoves: (moves) => void movesTold.push(moves.length),
+      loadFailed: (id) => void told.push(`failed ${id}`),
+      focus: () => void focused.push(moved.at(-1) ?? ''),
+      openThread: () => true,
+      showThread: (id) => {
+        moved.push(`show ${id}`);
+        return true;
+      },
+      walkFrom: (id) => void moved.push(`walk from ${id}`),
+      reveal: (target) => {
+        moved.push(`reveal ${target.kind === 'file' ? target.file : target.kind}`);
+        // The view says so of any jump, whoever asked for it.
+        on.strayed?.('jump');
+        return true;
+      },
+      revealAtTop: (target) => {
+        moved.push(`top ${target.kind === 'file' ? target.file : target.kind}`);
+        return true;
+      },
+      otherEnd: () => undefined,
+      setVimKeys: () => undefined,
+      destroy: () => undefined,
+    };
+  },
 }));
 
 vi.mock('../../../window/commands/registry.ts', () => ({
@@ -307,6 +318,7 @@ beforeEach(() => {
   moved.length = 0;
   focused.length = 0;
   headers.length = 0;
+  movesTold.length = 0;
   tops.clear();
   tookLines = undefined;
   keeps = false;
@@ -348,33 +360,10 @@ describe('the pacer', () => {
       ['more lines'],
     ]);
   });
-
-  it('runs a task asked for first in the next share, before the tasks waiting', async () => {
-    vi.useFakeTimers();
-    const pacer = new Pacer();
-    const shares = new Map<number, string[]>();
-    const task = (name: string) => () => {
-      const now = performance.now();
-      shares.set(now, [...(shares.get(now) ?? []), name]);
-    };
-    pacer.alone(() => {
-      task('lines')();
-      pacer.first(task('its colors'));
-    });
-    pacer.alone(task('more lines'));
-    pacer.run(task('other colors'));
-    await vi.advanceTimersByTimeAsync(200);
-    expect([...shares.values()]).toEqual([
-      ['lines'],
-      ['its colors'],
-      ['more lines'],
-      ['other colors'],
-    ]);
-  });
 });
 
 describe('the local copy’s files swapped in place', () => {
-  it('each take a frame’s share to themselves, and one on screen its colors in the next', async () => {
+  it('go in together, one on screen among them, each with its colors', async () => {
     // The file on screen draws its new lines in the rows it has, so it isn't held.
     keeps = true;
     const loader = await drawnGithub(colored, FIVE);
@@ -382,24 +371,36 @@ describe('the local copy’s files swapped in place', () => {
     told.length = 0;
     const watched = byFrame();
     loader.take(state('shown', 'local', FIVE));
-    await waitFor(() => told.filter((each) => each.startsWith('tokens ')).length >= FIVE.length);
+    await waitFor(() => told.length > 0);
     const seen = await watched.stop();
-    const swapping = seen.filter((share) => share.some((each) => each.startsWith('lines ')));
-    // A file's lines, first in a share, and the only lines in it.
-    expect(swapping.map((share) => share[0]?.split(' ').slice(0, 2).join(' '))).toEqual([
-      'lines d0',
-      'lines d1',
-      'lines d2',
-      'lines d3',
-      'lines d4',
+    expect(seen.filter((share) => share.length > 0)).toEqual([
+      ['d0', 'd1', 'd2', 'd3', 'd4'].flatMap((id) => [
+        `lines ${id} local shown`,
+        `tokens ${id} new`,
+      ]),
     ]);
-    expect(swapping.map((share) => share.filter((each) => each.startsWith('lines ')))).toEqual(
-      swapping.map((share) => [share[0]]),
+  });
+
+  it('take a frame’s share of their own past what one takes in lines', async () => {
+    const long = Array.from({ length: 6_000 }, (_, index) => `line ${index}`).join('\n');
+    const loader = await drawnGithub(
+      {
+        ...work,
+        texts: ({ files }) =>
+          Promise.resolve(files.map(() => ({ kind: 'texts', old: 'x\n', new: long }))),
+      },
+      FIVE.slice(0, 3),
     );
-    // The file on screen goes without its colors for one frame, not until the others are in.
-    const frameOf = (prefix: string) =>
-      seen.findIndex((share) => share.some((each) => each.startsWith(prefix)));
-    expect(frameOf('tokens d0') - frameOf('lines d0')).toBe(1);
+    onScreen = [];
+    await frames();
+    told.length = 0;
+    const watched = byFrame();
+    loader.take(state('shown', 'local', FIVE.slice(0, 3)));
+    await waitFor(() => told.length === 3);
+    const seen = await watched.stop();
+    expect(
+      seen.flatMap((share) => (share.length > 0 ? [share.map((each) => each.slice(0, 8))] : [])),
+    ).toEqual([['lines d0'], ['lines d1'], ['lines d2']]);
   });
 
   it('come in a frame’s share each once they’re off screen, after the work queued before', async () => {
@@ -424,6 +425,77 @@ describe('the local copy’s files swapped in place', () => {
     expect(closing.map((share) => share.join(', '))).toEqual(
       ['d0', 'd1', 'd2', 'd3', 'd4'].map((id) => `collapsed ${id} true`),
     );
+  });
+});
+
+describe('files whose lines come after the view is drawn', () => {
+  /** More files than the first screen's, and what's held back of the last two. */
+  const MANY = Array.from({ length: 14 }, (_, index) => `src/${index}.ts`);
+
+  /** Draws GitHub's diff of {@link MANY}, the last two still coming, and what lets them come. */
+  async function drawnFirst(): Promise<{ loader: Loader; come: () => void }> {
+    const rest = Promise.withResolvers<void>();
+    const loader = await drawnGithub(
+      {
+        ...work,
+        async files(input, signal) {
+          if (input.highlight) await rest.promise;
+          return work.files(input, signal);
+        },
+      },
+      MANY,
+    );
+    expect(madeComing).toEqual(['d12', 'd13']);
+    told.length = 0;
+    return { loader, come: () => rest.resolve() };
+  }
+
+  it('take them at once, though the reader is looking at one', async () => {
+    const { come } = await drawnFirst();
+    onScreen = ['d12'];
+    come();
+    await waitFor(() => told.length > 0);
+    expect(told).toEqual(['lines d12 github shown', 'lines d13 github shown']);
+  });
+
+  it('close and open meanwhile, and say so where the local copy shows none of their lines', async () => {
+    const { loader, come } = await drawnFirst();
+    drawnFor(TAB.id)?.viewedHere('d12', true, undefined);
+    expect(told).toEqual(['collapsed d12 true']);
+    loader.take({
+      ...state('shown', 'local'),
+      files: MANY.map((path, index) => versions(index === 13 ? 'binary' : 'shown', path)),
+    });
+    come();
+    await waitFor(() => told.some((each) => each.startsWith('lines d12')));
+    expect(told).toContain('skip d13 binary');
+    expect(linesOf('d13')).toEqual([]);
+  });
+});
+
+describe('moved code found once the view is drawn', () => {
+  it('waits at a file on screen for the reader’s next scroll, which hides what its label moves', async () => {
+    const found = Promise.withResolvers<void>();
+    const end = (file: number) => ({ file, path: '', first: 1, last: 1 });
+    let looks = 0;
+    await drawnGithub(
+      {
+        ...work,
+        async moves() {
+          looks += 1;
+          if (looks === 1) return [];
+          await found.promise;
+          return [{ from: end(0), to: end(12), edits: [], words: { old: [], new: [] } }];
+        },
+      },
+      Array.from({ length: 13 }, (_, index) => `src/${index}.ts`),
+    );
+    found.resolve();
+    await frames();
+    expect(movesTold).toEqual([0]);
+    document.body.firstElementChild?.dispatchEvent(new Event('wheel'));
+    await frames();
+    expect(movesTold).toEqual([0, 1]);
   });
 });
 
@@ -512,10 +584,10 @@ describe('a file the reader acts on', () => {
     }
     expect(told.filter((each) => each.startsWith('lines '))).toEqual([
       'lines d4 local shown',
-      'lines d0 local shown',
-      'lines d1 local shown',
-      'lines d2 local shown',
       'lines d3 local shown',
+      'lines d2 local shown',
+      'lines d1 local shown',
+      'lines d0 local shown',
     ]);
   });
 
