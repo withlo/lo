@@ -886,6 +886,22 @@ describe('ToastStack', () => {
     focused.mockRestore();
   });
 
+  it('goes on with a toast’s time at a press or a key in the window, where no focus says the reader’s back', () => {
+    vi.useFakeTimers();
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    for (const back of ['pointerdown', 'keydown']) {
+      const dismiss = vi.fn<(id: string) => void>();
+      const host = render(<ToastStack toasts={[toast('1')]} onDismiss={dismiss} />);
+      act(() => void window.dispatchEvent(new Event('blur')));
+      later(TOAST_LONG_MS);
+      expect(dismiss).not.toHaveBeenCalled();
+      act(() => void host.dispatchEvent(new Event(back, { bubbles: true })));
+      later(TOAST_MS);
+      expect(dismiss.mock.calls).toEqual([['1']]);
+    }
+    focused.mockRestore();
+  });
+
   it('starts a toast’s four seconds again when it’s shown again, and not when it’s drawn again', () => {
     vi.useFakeTimers();
     const dismiss = vi.fn<(id: string) => void>();

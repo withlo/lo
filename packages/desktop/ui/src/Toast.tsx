@@ -281,7 +281,7 @@ export function ToastStack({ toasts, onDismiss, waiting }: ToastStackProps) {
 
 /**
  * Whether the reader is in another window, or away, as at the lock screen: they're in this one from
- * the start, until focus leaves it.
+ * the start, until focus leaves it, and again as it comes back, or anything here is pressed.
  */
 function useAway(): boolean {
   const [away, setAway] = useState(false);
@@ -291,9 +291,14 @@ function useAway(): boolean {
     const comes = () => setAway(false);
     window.addEventListener('blur', leaves);
     window.addEventListener('focus', comes);
+    // Before anything here can keep them to itself.
+    window.addEventListener('pointerdown', comes, true);
+    window.addEventListener('keydown', comes, true);
     return () => {
       window.removeEventListener('blur', leaves);
       window.removeEventListener('focus', comes);
+      window.removeEventListener('pointerdown', comes, true);
+      window.removeEventListener('keydown', comes, true);
     };
   }, []);
   return away;

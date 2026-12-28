@@ -137,7 +137,8 @@ class SummaryBox implements Attachable {
   known = false;
   /**
    * The review sent with it whose answer was lost, while Lo looks for it: its verdict, where Lo
-   * knows it. It outlives the tab too, so a toast says it once no header does.
+   * knows it. It outlives the tab too, so a toast says it once no header does. None where a window is
+   * asked to say what Lo finds.
    */
   lost: { readonly event: ReviewEventRow | undefined } | undefined;
   #text = '';
@@ -209,9 +210,12 @@ function loginOf(view: string): string | undefined {
 /** Each view's summary. */
 const summaries = new Map<string, SummaryBox>();
 
-/** Has view `view`'s summary know whether Lo looks for the review sent with it. */
-function remember(view: string): void {
-  const looks = submitting.get(view) === 'checking';
+/**
+ * Has view `view`'s summary know whether Lo looks for the review sent with it, which is said as its tab
+ * closes unless it's `untold`: a window is asked to say what Lo finds.
+ */
+function remember(view: string, untold: boolean): void {
+  const looks = submitting.get(view) === 'checking' && !untold;
   summaryBox(view).lost = looks ? { event: sents.get(view)?.event } : undefined;
 }
 
@@ -357,7 +361,7 @@ export function readKept(view: string, opens = false): void {
       // What main said on its topic meanwhile is newer.
       if (submitting.get(view) === stood) {
         takeStanding(view, { ...kept, state: kept.submitting });
-        remember(view);
+        remember(view, kept.untold);
       }
       // A file on its way into it since its last tab closed changes it: it's read as it opens.
       if (opens || !uploadsIn(kept.summary?.text ?? '')) takeKept(view, kept);
@@ -508,7 +512,8 @@ export function leftScreen(now: { readonly id: string } | undefined): void {
 
 /**
  * View `view`'s tab closed: its dialog closes too, and its summary's files go on into the draft. A
- * review Lo still looks for is said in a toast, since nobody hears how it settles.
+ * review Lo still looks for is said in a toast, since nobody hears how it settles, unless a window is
+ * asked to say that.
  */
 export function leaveSummary(view: string): void {
   leaveDialog(view);
@@ -749,7 +754,7 @@ async function send(pressed: Pressed): Promise<void> {
   const open = tabHolding(view) !== undefined;
   if (answers.answered(asked, said !== undefined) && said && open) {
     submitting.set(view, said.state);
-    remember(view);
+    remember(view, false);
   }
   switch (outcome.kind) {
     case 'submitted':
@@ -1047,7 +1052,7 @@ function landed(
 /**
  * Takes what main says of submitting from a view: how it stands, which its header and its dialog
  * say, or a review submitted. One whose answer was lost, and that isn't on GitHub or can't be told
- * of, is said in a toast where its header isn't on screen.
+ * of, is said in a toast where its header isn't on screen, unless a window is asked to say it.
  */
 export function heard(submission: Submission): void {
   const { id, state, submitted, repo, number } = submission;
@@ -1059,14 +1064,14 @@ export function heard(submission: Submission): void {
   const was = submitting.get(id);
   if (submitted) submitting.set(id, state);
   else takeStanding(id, submission);
-  remember(id);
+  remember(id, submission.untold);
   if (state !== 'checking') changeDialog(id, { checking: false });
   if (submitted) {
     landed(id, pull, submitted);
     return;
   }
-  // Nobody was told of it: a toast says it where the header isn't on screen (`sayUnsaid`).
-  if (submission.refusal) return;
+  // Its page has gone: a toast says it where the header isn't on screen (`sayUnsaid`).
+  if (submission.untold) return;
   if (was !== 'checking' || (state !== 'notSubmitted' && state !== 'unknown')) return;
   const sent = sents.get(id);
   if (sent && state === 'notSubmitted') sents.set(id, { ...sent, stage: 'failed' });

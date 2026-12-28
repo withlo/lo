@@ -95,9 +95,10 @@ export type PressedReviewRow = z.output<typeof pressedReview>;
 /**
  * How submitting from a view stands, sent each time it changes, with the view's pull request's
  * number: while it does, the `review` that's of, if Lo knows, and for one that wasn't submitted,
- * why, where that wasn't its lost answer; and, once a review is submitted, what it was: its
- * verdict, or `null` for a review found among yours whose verdict Lo can't name, and the revision
- * it's `on`, if Lo knows.
+ * why, where that wasn't its lost answer; whether it's `untold`, the page that pressed it gone, so a
+ * window is asked to say it if it doesn't go or Lo can't tell (`unsaid`), and who hears it here
+ * doesn't; and, once a review is submitted, what it was: its verdict, or `null` for a review found
+ * among yours whose verdict Lo can't name, and the revision it's `on`, if Lo knows.
  */
 export const submission = z.strictObject({
   id: tabId,
@@ -111,6 +112,7 @@ export const submission = z.strictObject({
   state: submitting.nullable(),
   review: pressedReview.nullable(),
   refusal: submitRefusal.nullable(),
+  untold: z.boolean(),
   submitted: z.strictObject({ event: reviewEvent.nullable(), on: oid.nullable() }).nullable(),
 });
 export type Submission = z.output<typeof submission>;
@@ -168,8 +170,8 @@ export const SUBMIT_THERE = 'Submit it on GitHub';
 /**
  * What main keeps for the submit dialog on a view: the account it's from (`login`); the `summary`
  * kept from before, if any, and whether it was kept before Lo started; how `submitting` stands, of
- * which `review`, and its `refusal`, as {@link submission} says them; and until when GitHub asked Lo
- * to hold off writing, if it has. The rest, the window has already.
+ * which `review`, its `refusal`, and whether it's `untold`, as {@link submission} says them; and until
+ * when GitHub asked Lo to hold off writing, if it has. The rest, the window has already.
  */
 export interface KeptReview {
   login: string;
@@ -177,6 +179,7 @@ export interface KeptReview {
   submitting: Submitting | null;
   review: PressedReviewRow | null;
   refusal: SubmitRefusal | null;
+  untold: boolean;
   pausedUntil: number | null;
 }
 
