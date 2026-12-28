@@ -1,7 +1,9 @@
+// @vitest-environment jsdom
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { buildCss, hasRule } from '../scripts/stylesheet.ts';
+import { cleanUp, click, render, rerender } from '../test/dom.ts';
 import { FileTree, FileTreePanel, type FileTreeRow } from './FileTree.tsx';
 
 const rows: FileTreeRow[] = [
@@ -125,6 +127,54 @@ describe('FileTree', () => {
     expect(b).toContain('aria-label="1 resolved thread"');
     expect(b).not.toContain('data-open');
     expect(c).not.toContain('thread');
+  });
+
+  it('draws again only the rows that changed, each with what it says now', () => {
+    const drawn: string[] = [];
+    /** A file's row, noting each time its name is drawn. */
+    const noted = (name: string): FileTreeRow => ({
+      ...fileRow(name),
+      change: 'modified',
+      viewed: 'unviewed',
+      get name() {
+        drawn.push(name);
+        return name;
+      },
+    });
+    const names = ['a.ts', 'b.ts', 'c.ts', 'd.ts'];
+    const files = names.map(noted);
+    const clicked: string[] = [];
+    const tree = (current: string, rows = files, by = 'first') => (
+      <FileTree rows={rows} current={current} onRowClick={(key) => clicked.push(`${by} ${key}`)} />
+    );
+    const host = render(tree('a.ts'));
+    const said = (name: string) => host.querySelector(`[data-key="${name}"]`)!;
+    expect(new Set(drawn)).toEqual(new Set(names));
+    drawn.length = 0;
+    // The file on screen changed: it's the row it was, and the row it is.
+    rerender(host, tree('b.ts', files, 'second'));
+    expect(new Set(drawn)).toEqual(new Set(['a.ts', 'b.ts']));
+    expect(names.map((name) => said(name).getAttribute('aria-current'))).toEqual([
+      null,
+      'true',
+      null,
+      null,
+    ]);
+    // A row drawn before asks what the tree was given last.
+    click(said('d.ts'));
+    expect(clicked).toEqual(['second d.ts']);
+    // Marked viewed, with every row made anew.
+    const marked = names.map((name) => ({
+      ...fileRow(name),
+      change: 'modified' as const,
+      viewed: name === 'c.ts' ? ('viewed' as const) : ('unviewed' as const),
+      threads: name === 'd.ts' ? { total: 1, unresolved: 1 } : undefined,
+    }));
+    rerender(host, tree('b.ts', marked));
+    expect(names.map((name) => said(name).querySelector('[aria-label="Viewed"]') !== null)).toEqual(
+      [false, false, true, false],
+    );
+    expect(said('d.ts').querySelector('[data-open]')).not.toBeNull();
   });
 
   it('switches between the tree and review order with the one segmented control, its key after it', () => {
