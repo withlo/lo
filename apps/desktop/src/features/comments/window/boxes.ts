@@ -1999,8 +1999,8 @@ export function catchUpDrafts(view: string): void {
   if (caught.has(view)) return;
   caught.add(view);
   main()
-    .current({ id: view })
-    .then(({ drafts }) => {
+    .currentDrafts({ id: view })
+    .then((drafts) => {
       // Unless the drafts came meanwhile. A box drawn before main said anything, as the timeline's
       // own is, takes its draft's text.
       if (drafts && !heard.has(view)) takeDrafts(drafts);

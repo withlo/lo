@@ -12,6 +12,7 @@ import { terms, testCommands, type Ran } from '../test/commands.ts';
 import { cleanUp, click, render, rerender, tipOf } from '../test/dom.ts';
 import { holdRegistry } from './commands/control.ts';
 import { Registry } from './commands/registry.ts';
+import { UNSEARCHED_ATTRIBUTE } from './find.ts';
 import { exactly } from './formats.ts';
 import { Label, labelColor } from './Label.tsx';
 import { LOADING_DELAY_MS } from './Loading.tsx';
@@ -74,6 +75,13 @@ function button(within: Element, label: string): HTMLButtonElement {
   );
   if (found === undefined) throw new Error(`No button ${label}.`);
   return found;
+}
+
+/** What `host` says a search of it can't look in, down the page. */
+function leftOut(host: HTMLElement): (string | null)[] {
+  return [...host.querySelectorAll(`[${UNSEARCHED_ATTRIBUTE}]`)].map((each) =>
+    each.getAttribute(UNSEARCHED_ATTRIBUTE),
+  );
 }
 
 /** A timeline whose button for what's new says `says`. */
@@ -245,6 +253,7 @@ describe('Timeline', () => {
     // Its text isn't drawn, so nothing in it loads.
     expect(hidden.querySelector('[data-testid="body"]')).toBeNull();
     expect(row(hidden).textContent).toContain('Hidden · outdated');
+    expect(leftOut(hidden)).toEqual(['hidden']);
     click(button(row(hidden), 'Show comment'));
     expect(onShow).toHaveBeenCalledOnce();
   });
@@ -342,6 +351,8 @@ describe('Timeline', () => {
       '34 more',
       '34 more',
     ]);
+    // A search looks in the threads once they're shown.
+    expect([0, 1, 2].map((at) => leftOut(row(host, at)))).toEqual([['row'], [], ['row']]);
     click(row(host).querySelector('button')!);
     expect(ran).toHaveLength(1);
   });
@@ -481,6 +492,7 @@ describe('Timeline', () => {
     );
     const host = render(drawn(false));
     const only = row(host);
+    expect(leftOut(host)).toEqual(['row']);
     // Folded, what they did together, and the commits they brought.
     expect(only.textContent).toContain('ravi-k force-pushed 2 times 9c1d2aa→b2f19d4 r4');
     expect(only.textContent).not.toContain('a91c4e2');
@@ -530,6 +542,7 @@ describe('Timeline', () => {
     );
     const [many, one] = [...host.querySelectorAll('li')];
     expect(many?.textContent).toBe('120 older eventsOpen on GitHub');
+    expect(leftOut(host)).toEqual(['older', 'older']);
     expect(one?.textContent).toBe('1 older eventOpen on GitHub');
     click(button(many!, 'Open on GitHub'));
     expect(onSee).toHaveBeenCalledOnce();
@@ -543,6 +556,7 @@ describe('Timeline', () => {
     );
     const older = host.querySelector('li');
     expect(older?.textContent).toBe('Reading older events…');
+    expect(leftOut(host)).toEqual(['olderReading']);
     expect(older?.querySelector('.spinner')).not.toBeNull();
     expect(older?.querySelector('button')).toBeNull();
   });

@@ -20,10 +20,11 @@ import {
 } from '@lo/ui';
 import { keyLabels, NO_TARGET, setScopeSource, type Target } from '@lo/ui/commands';
 import { createFileView, type FileView, type Mark } from '@lo/ui/code';
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 import { openMenu } from '../../../window/commands/menus.tsx';
 import { inCodeOf, registry, setMiddle, useKeys } from '../../../window/commands/registry.ts';
+import { FindIn, findKey } from '../../find/window/shared.ts';
 import {
   besideNow,
   focusNowhere,
@@ -55,6 +56,7 @@ import {
   reads,
   readWhole,
   setWholeDrawn,
+  WHOLE_VIEW,
   wholeFrom,
   wholeNow,
   wholePlace,
@@ -153,6 +155,8 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
   const scope = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
   const view = useRef<FileView>(undefined);
+  /** The code view once more, for the find bar over it to follow. */
+  const [drawn, setDrawn] = useState<FileView>();
   // What a new code view is made with, read as it's made.
   const latest = useRef({ path, tokens, shown });
   latest.current = { path, tokens, shown };
@@ -270,6 +274,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
         menu: (target, x, y) => {
           openMenu(target, { x, y });
         },
+        find: findKey,
         // For a type hover, while the file is on screen.
         rested: (at) => {
           if (latest.current.shown || at === undefined) restedIn(tab.id, 'file', at);
@@ -277,6 +282,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
       },
     );
     view.current = made;
+    setDrawn(made);
     const stop = keys.subscribe(() => made.setVimKeys(keys.vimKeys()));
     // Shown again without a new ask, as when its tab's back, after a restart or at a newer push: where
     // the reader was.
@@ -296,6 +302,7 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
       if (parent.isConnected) keep();
       stop();
       view.current = undefined;
+      setDrawn(undefined);
       made.destroy();
     };
   }, [tab.id, lines, page, id, version, key]);
@@ -376,7 +383,16 @@ export function WholeFile({ tab, shown }: { tab: PullTab; shown: boolean }) {
         />
       )}
       {lines ? (
-        <div ref={box} className="min-h-0 flex-1" />
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div ref={box} className="min-h-0 flex-1" />
+          <FindIn
+            tab={tab.id}
+            view={WHOLE_VIEW}
+            shown={shown}
+            finder={drawn?.finder}
+            focus={() => drawn?.focus()}
+          />
+        </div>
       ) : (
         <Note
           tab={tab}

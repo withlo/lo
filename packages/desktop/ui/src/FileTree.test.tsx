@@ -4,7 +4,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { buildCss, hasRule } from '../scripts/stylesheet.ts';
 import { cleanUp, click, render, rerender } from '../test/dom.ts';
-import { FileTree, FileTreePanel, type FileTreeRow } from './FileTree.tsx';
+import {
+  FileTree,
+  FileTreePanel,
+  isRowOnScreen,
+  ROW_HEIGHT,
+  type FileTreeRow,
+} from './FileTree.tsx';
 
 afterEach(cleanUp);
 
@@ -67,6 +73,16 @@ function markup(): string {
 }
 
 describe('FileTree', () => {
+  it('says which rows are on its screen, whether or not they’re drawn', () => {
+    const tree = document.createElement('div');
+    // Not laid out, it can't say one isn't.
+    expect(isRowOnScreen(tree, 300)).toBe(true);
+    Object.defineProperty(tree, 'clientHeight', { value: ROW_HEIGHT * 10 });
+    tree.scrollTop = ROW_HEIGHT * 100.75;
+    const on = [100, 101, 109, 110, 111].filter((at) => isRowOnScreen(tree, at));
+    expect(on).toEqual([101, 109, 110]);
+  });
+
   it('draws folders, chains, counts and the marks of each change', () => {
     const html = markup();
     expect(html).toContain('role="tree"');

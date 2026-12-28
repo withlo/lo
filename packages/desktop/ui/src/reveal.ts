@@ -101,6 +101,17 @@ export function askToShow(from: Element, shown: Shown): void {
   from.dispatchEvent(new CustomEvent<Shown>(SHOW_EVENT, { bubbles: true, detail: shown }));
 }
 
+/** The event {@link askToOpen} sends to what it asks for. */
+export const OPEN_EVENT = 'lo-open';
+
+/**
+ * Asks for `panel`, which is hidden for another shown in its place, as a tab's is, to be the one
+ * shown. It is by the time this returns.
+ */
+export function askToOpen(panel: Element): void {
+  panel.dispatchEvent(new CustomEvent(OPEN_EVENT, { bubbles: true }));
+}
+
 /**
  * Marks an element whose children are rows, as a code view's lines and what's drawn between them:
  * a block that keeps its height cuts off what grew in it at the edge between two of them, never

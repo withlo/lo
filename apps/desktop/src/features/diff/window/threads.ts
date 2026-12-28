@@ -114,8 +114,8 @@ export interface Threader {
 }
 
 /**
- * How long a view's diff, the first time its files are ready, waits for its threads' first read
- * before it's drawn anyway.
+ * How long, in milliseconds, a view's threads' first read has, from the view's first coming on
+ * screen, before its diff is drawn without them.
  */
 export const WAIT_FOR_THREADS = 1_000;
 

@@ -34,6 +34,12 @@ describe('the room of an overview’s code block', () => {
     expect(roomOf('t3', COMMIT, target(9), 600)).toBe(220);
   });
 
+  it('stays as it is while code in a tab that isn’t shown is drawn, with no size', () => {
+    keepRoom('t4', COMMIT, target(1), { at: 1, width: 640, height: 200 });
+    keepRoom('t4', COMMIT, target(9), { at: 1, width: 0, height: 0 });
+    expect(roomOf('t4', COMMIT, target(1), 640)).toBe(200);
+  });
+
   it('is kept across restarts for the 40 blocks nearest the reader’s place, whichever drew last', () => {
     const numbers = Array.from({ length: 100 }, (_, index) => index);
     const kept = {

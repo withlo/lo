@@ -47,6 +47,8 @@ let view: DiffView | undefined;
 let parent: HTMLElement | undefined;
 /** What the view drawn last says its jumps with. */
 let jumped = vi.fn<DiffEvents['jumped']>();
+/** What the view drawn last asks of the find bar with. */
+let finding = vi.fn<NonNullable<DiffEvents['find']>>();
 
 afterEach(() => {
   view?.destroy();
@@ -75,20 +77,17 @@ function composerEvents() {
   };
 }
 
-/** A diff view of the file above, and any others `after` it, drawn, with its newer side's editor. */
-function open(after: readonly DiffFile[] = []): {
-  shown: DiffView;
-  editor: EditorView;
-  content: HTMLElement;
-} {
+/** A diff view of the file above, drawn, with its newer side's editor. */
+function open(): { shown: DiffView; editor: EditorView; content: HTMLElement } {
   parent = document.createElement('div');
   parent.className = 'lo-app';
   document.body.append(parent);
   jumped = vi.fn<DiffEvents['jumped']>();
+  finding = vi.fn<NonNullable<DiffEvents['find']>>();
   view = createDiffView(
     parent,
-    { files: [file, ...after], layout: 'split', vimKeys: [], nonce: 'n' },
-    { ...events(), jumped },
+    { files: [file], layout: 'split', vimKeys: [], nonce: 'n' },
+    { ...events(), jumped, find: finding },
   );
   view.setDiff('a', diffText(undefined, `${lines.join('\n')}\n`));
   return { shown: view, ...editorOf('After') };
@@ -153,8 +152,8 @@ describe('a code view with Vim keys off', () => {
     content.focus();
     const taken = ['j', 'k', '/', 'n', 'N'].filter((key) => press(content, key).defaultPrevented);
     expect(taken).toEqual(['j', 'k', '/', 'n', 'N']);
-    // Its search has a field, at the foot of the code.
-    expect(parent!.querySelector('input[name="search"]')).not.toBeNull();
+    // Those that search are the find bar's to answer.
+    expect(finding.mock.calls).toEqual([['open'], ['next'], ['previous']]);
     // A letter that's a command of Lo's isn't typed, and isn't the editor's: the registry's
     // listener, on the window, has already run it.
     expect(press(content, 'e').defaultPrevented).toBe(false);
@@ -194,39 +193,6 @@ describe('a code view with Vim keys off', () => {
     expect(keyState(shown).pending).toBe(false);
     expect(editor.state.selection.main.head).toBe(0);
     expect(jumped).toHaveBeenCalledTimes(2);
-  });
-
-  test('a search that finds nothing says so, or waits for the files still to come', async () => {
-    const header = { additions: 2, deletions: 0 };
-    const { shown, editor, content } = open([
-      { id: 'b', path: 'src/b.ts', change: 'added', coming: true, header },
-    ]);
-    content.focus();
-    press(content, '/');
-    const field = parent!.querySelector<HTMLInputElement>('input[name="search"]')!;
-    const search = (words: string) => {
-      field.value = words;
-      field.dispatchEvent(new Event('input'));
-      press(field, 'Enter');
-    };
-    const says = () => parent!.querySelector('.lo-codesearch__nomatch')?.textContent;
-    search('Beta');
-    expect(says()).toBe('1 file still to come');
-    shown.setLines([
-      {
-        id: 'b',
-        lines: { old: [], new: ['alpha', 'beta'] },
-        diff: diffText(undefined, 'alpha\nbeta\n'),
-      },
-    ]);
-    await Promise.resolve();
-    const { from, to } = editor.state.selection.main;
-    expect(editor.state.sliceDoc(from, to)).toBe('beta');
-    expect(says()).toBe('');
-    search('gamma');
-    expect(says()).toBe('No matches');
-    search('alpha');
-    expect(says()).toBe('');
   });
 
   test('marks the cursor line’s number, and its caret doesn’t blink', () => {

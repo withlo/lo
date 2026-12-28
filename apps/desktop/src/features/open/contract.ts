@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { cause, details } from '../../ipc/cause.ts';
 import { defineContract, reply } from '../../ipc/contract.ts';
 import { login } from '../accounts/contract.ts';
-import { helpLink, pullState } from '../tab/contract.ts';
+import { heading, helpLink, pullState } from '../tab/contract.ts';
 
 /** The longest text the window hands main to read as a link. */
 export const TEXT_LIMIT = 2048;
@@ -234,12 +234,14 @@ export const contract = defineContract('open', {
     /**
      * Opens `text`: a pull request in a tab, at once, as the account Lo chooses, or the one of the
      * row the reader `chose`, which is remembered for its owner, or for its repository alone, where
-     * the row was a choice between accounts; any other `https` link in the browser.
+     * the row was a choice between accounts; any other `https` link in the browser. The tab shows
+     * `heading`, what the row said of the pull request, until GitHub says how it is.
      */
     open: {
       input: z.strictObject({
         text: linkText,
         chose: z.strictObject({ login, remember: z.enum(['owner', 'repo']).optional() }).optional(),
+        heading: heading.optional(),
       }),
       reply: reply<Opened>(),
     },

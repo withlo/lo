@@ -18,6 +18,7 @@ import type { PullTab } from '../../tab/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { KeptReview, ReviewEventRow, Submission } from '../contract.ts';
 import {
+  approvable,
   checkAgain,
   closeDialog,
   handingFrom,
@@ -1118,6 +1119,16 @@ test('a lost answer heard away from its header is said in a toast as its tab clo
   tabs.open = [];
   leaveSummary('v0');
   expect(toasts()).toEqual(['Approved #94']);
+});
+
+test('whether it can be approved goes by GitHub, never by the state its tab was opened with', () => {
+  const tab: PullTab = { ...TAB, title: 'Limit each query', state: 'merged' };
+  tabs.active = tab;
+  view.now = { header: null };
+  expect(approvable()).toBe(tab);
+  view.now = { header: { state: 'merged', author: 'mira-chen' } };
+  tabs.active = { ...tab, state: 'open' };
+  expect(approvable()).toBe('Already merged');
 });
 
 test('a lost answer that turns out not to have gone is said where the reader is', async () => {

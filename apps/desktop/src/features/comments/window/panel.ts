@@ -335,7 +335,7 @@ export function moveRow(step: 1 | -1): void {
   moves.update(tab.id, (count) => count + 1);
 }
 
-/** What a key in view `view`'s panel acts on: the thread the keyboard is on, if it's listed. */
+/** The thread the keyboard is on in view `view`'s panel, if it's listed, as a command takes it. */
 export function panelTarget(view: string): Target {
   const { on } = panelRows(view);
   return on === undefined ? { kind: 'none' } : { kind: 'thread', thread: on };

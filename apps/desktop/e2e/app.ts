@@ -73,6 +73,9 @@ function binary(path: unknown): string {
 export const KEYCHAIN =
   process.platform === 'darwin' ? ['--use-mock-keychain'] : ['--password-store=basic'];
 
+/** Find…'s key: `⌘F`, and on Linux, where Ctrl+F is Vim's page down, Ctrl+Shift+F. */
+export const FIND = process.platform === 'darwin' ? 'Meta+KeyF' : 'Control+Shift+KeyF';
+
 /** A port on this machine nothing listens on: a GitHub that can't be reached. */
 export async function closedPort(): Promise<number> {
   const server = createServer();

@@ -39,6 +39,7 @@ import {
   registry,
   setMiddle,
 } from '../../../window/commands/registry.ts';
+import { FindInPage } from '../../find/window/shared.ts';
 import { afterHold } from '../../revisions/window/shared.ts';
 import {
   beforeBeside,
@@ -484,26 +485,43 @@ function Overview({ tab, shown }: { tab: PullTab; shown: boolean }) {
     );
   }
   return (
-    <div
-      ref={root}
-      className="h-full outline-none"
-      tabIndex={-1}
-      data-lo-scope="overview"
-      data-lo-overview={standing.kind}
-      {...menu}
-    >
-      {/* The layer's own overview and its stack's swap in place. */}
-      <Swap id={subject} className="h-full">
-        <Body
-          tab={tab}
-          subject={subject}
-          standing={standing}
-          picked={picked}
-          scroller={scroller}
-          onScreen={shown}
-          focused={focused}
-        />
-      </Swap>
-    </div>
+    <>
+      <div
+        ref={root}
+        className="h-full outline-none"
+        tabIndex={-1}
+        data-lo-scope="overview"
+        data-lo-overview={standing.kind}
+        {...menu}
+      >
+        {/* The layer's own overview and its stack's swap in place. */}
+        <Swap id={subject} className="h-full">
+          <Body
+            tab={tab}
+            subject={subject}
+            standing={standing}
+            picked={picked}
+            scroller={scroller}
+            onScreen={shown}
+            focused={focused}
+          />
+        </Swap>
+      </div>
+      <FindInPage
+        tab={tab.id}
+        view={OVERVIEW_VIEW}
+        shown={shown}
+        of={generation === undefined ? undefined : `${subject} ${generation}`}
+        root={() => article.current?.querySelector<HTMLElement>('.lo-ov__article') ?? null}
+        scroller={() => article.current}
+        focus={(on) => {
+          const box = article.current?.querySelector('.lo-ov__article');
+          const block = on && box && blockAround(box, on);
+          // The block it's in, which the block keys go on from.
+          if (block) block.focus({ preventScroll: true });
+          else focusAgain(root.current, () => article.current?.focus({ preventScroll: true }));
+        }}
+      />
+    </>
   );
 }
