@@ -6,9 +6,9 @@
 
 import type { ReactNode, Ref } from 'react';
 
+import { Chevron } from '../Chevron.tsx';
 import { runControl } from '../commands/control.ts';
 import { MoreButton } from '../MoreButton.tsx';
-import { Chevron } from './Chevron.tsx';
 import type { TermHint } from './TermCard.tsx';
 
 export interface SectionHeadProps {

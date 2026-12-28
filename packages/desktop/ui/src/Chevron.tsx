@@ -1,18 +1,19 @@
-// The chevron that folds and unfolds what it's beside: a term's row, an overview's section. It's
-// the command's control, as every control is: its name is what the command would do there now
-// ("Expand term", then "Collapse term"), its tooltip that and the command's key, and while the
-// command can't run it's dimmed, with why. It turns 90° while what it folds is open.
+// The chevron that folds and unfolds what it's beside: a term's row, an overview's section, an event
+// that stands for several. It's the command's control, as every control is: its name is what the
+// command would do there now ("Expand term", then "Collapse term"), its tooltip that and the
+// command's key, and while the command can't run it's dimmed, with why. It turns 90° while what it
+// folds is open.
 
-import { Button } from '../Button.tsx';
-import { runControl } from '../commands/control.ts';
-import { UNFOCUSABLE } from '../focus.ts';
-import { Icon } from '../Icon.tsx';
-import { useControl } from '../useControl.ts';
-import type { TermHint } from './TermCard.tsx';
+import { Button } from './Button.tsx';
+import { runControl } from './commands/control.ts';
+import type { Target } from './commands/targets.ts';
+import { UNFOCUSABLE } from './focus.ts';
+import { Icon } from './Icon.tsx';
+import { useControl } from './useControl.ts';
 
 export interface ChevronProps {
   /** The command that folds and unfolds it, by its id, and what it runs on. */
-  command: Pick<TermHint, 'command' | 'target'>;
+  command: { readonly command: string; readonly target?: Target | undefined };
   /** What it folds is open: it's turned down. */
   open: boolean;
   /** The element it folds, by its id. */

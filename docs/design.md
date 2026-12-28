@@ -706,7 +706,15 @@ says so. The same applies to a stacked layer when the layer below it gets a new 
   changed since your last review instead.
 - **Keys.** `e` marks a file viewed and moves to the next unviewed file. Pressing it again on a
   viewed file clears the mark. A count marks that many and clears none: `3e` marks three files
-  viewed, from this one on.
+  viewed, from this one on. After the last file there's nowhere to move on to, so one press too many
+  does nothing, rather than taking back the mark it just made: `e` within a second of that mark,
+  where the mark came within a second of the one before. A click on the file's viewed ball always
+  clears its mark, as does `e` after a mark that wasn't one of such a run, as in a PR of one file.
+- **Once they're all viewed,** a line under the diff says so, "All 7 files viewed", or "All 3 files
+  in r3 → r5 viewed" where it compares revisions, with what's next as buttons: "Approve…", unless
+  you've approved the revision on screen, "Submit review…" and "Merge panel". One you can't use, as
+  "Approve…" on your own PR, isn't there. The line goes as soon as a file isn't viewed. Where GitHub
+  listed only some of a large PR's files, it waits for the local copy, which has them all.
 
 ## 8. Overviews
 
@@ -1346,11 +1354,11 @@ get to some, it says how many: "3 more unresolved threads in the panel".
 
 The PR's full GitHub timeline: the description, comments, reviews, pushes and force-pushes, CI
 results, labels, assignments, review requests, cross-references, merges, queue events and
-deployments. A merge shows once, as GitHub's page shows it: without the close GitHub records with
-it. Markdown is rendered, GIFs play, and images and videos load through the main process as the
-tab's account, so attachments in private repos show. A video plays in its place once you play it,
-and `⏎` shows it large. The PR's title, description, labels, reviewers and draft status are
-read-only in Lo.
+deployments. A merge shows once, as GitHub's page shows it: without the close, or the pull request
+leaving the merge queue, that GitHub records with it. Markdown is rendered, GIFs play, and images
+and videos load through the main process as the tab's account, so attachments in private repos show.
+A video plays in its place once you play it, and `⏎` shows it large. The PR's title, description,
+labels, reviewers and draft status are read-only in Lo.
 
 It's the third middle view, after the overview and the diff. Lo reads it from GitHub when you first
 show it, before what it reads in the background, and keeps it current from then on. A long one shows
@@ -1369,6 +1377,15 @@ the same way until it's been on screen. An edit or a deletion held is "1 changed
 did yourself, in Lo or on GitHub, is never said to be new, and shows as it comes. Whatever comes,
 what you were reading stays where it is.
 
+- **What someone does at once.** The labels one person adds and removes within ten minutes, with
+  nothing between, are one event that says them all, and so are the people they assign and those
+  they ask for a review. Teams your account can't see are counted. Their force-pushes with nothing
+  between are one event too, which compares the revision before the first with the last's, and `za`
+  or its chevron lists each with its own comparison. The commits a force-push brought are in its
+  event.
+- **Reviews.** A review says which revision it was on. GitHub moves an approval to the commit that
+  brings the branch up to date, and Lo still says the revision there was when it was given. One
+  dismissed since says what it said, and that it was dismissed.
 - **The comment box.** A comment box at the bottom, beside your avatar, comments on the PR itself.
   `c` puts focus in it, before the timeline is read too: the box opens at once, and the events come
   in above it. `⌘⏎` or its Send button posts it at once, since it joins no review. It's the same box
@@ -1642,12 +1659,12 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | References      | In the references panel, which `gr` opens: `j`/`k` move, `⏎` go there, `Esc` back to the threads, or close the panel                                                                                                                                                                                                                   |
 | Copy and open   | `yy` the line, `yl` a link to it, `yp` the file's path, `gf` the whole file, `gx` on GitHub                                                                                                                                                                                                                                            |
 | Review          | `A` approve, `⌘⏎` submit review, in its dialog `⇥`/`⇧⇥` next and previous verdict, `m` merge panel, `⌘⇧⏎` approve and ship, `gq` the merge queue, `gS` make this a GitHub stack                                                                                                                                                        |
-| Find            | `⌘L` open PR (`⌘O` too on macOS), `⌘P` files, `⌘⇧P` command palette (`⌘K` too), `/` search, `n`/`N` next and previous match                                                                                                                                                                                                            |
+| Find            | `⌘L` open PR (`⌘T` and `⌘O` too on macOS), `⌘P` files, `⌘⇧P` command palette (`⌘K` too), `/` search, `n`/`N` next and previous match                                                                                                                                                                                                   |
 | View            | `` ` `` next middle view (overview, diff, timeline), `~` previous, `o` code beside, `\` the other view, `gv` compare revisions, `>`/`<` widen and narrow what has focus, `=` reset its width                                                                                                                                           |
 | Files           | `-` go to the file tree at the file on screen, and `-` again up to the stack tree. In the tree: `t` tree or review order, `f` changed files only, `l`/`h` (or `→`/`←`) open and close a folder, `zR`/`zM` open and close all, `⏎` show the file, `e` mark viewed, `Esc` back                                                           |
 | Overview        | `]b`/`[b` next and previous block, `⏎` follow a block to its code, `c` comment on a block's lines, `⇥` next part of a figure, `←`/`→` walkthrough step or tab, `ya` copy a prompt for an agent                                                                                                                                         |
 | Terms           | `i` edit a term, or add one to the glossary, `D` define the text selected in an overview, `a`/`x` accept and dismiss a suggestion, `dd` delete. In the glossary's tab, `I` new term                                                                                                                                                    |
-| Timeline        | `j`/`k` move between events, `]n` the next new one, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's comments in the diff, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment                                                                 |
+| Timeline        | `j`/`k` move between events, `]n` the next new one, `⇥` through its links and buttons, `Esc` back to the list, `⏎` show a review's comments in the diff, `za` expand force-pushes one after another, `gx` open the one you're on on GitHub, `c` comment on the PR, `i` edit your comment, `dd` delete your comment                     |
 | Panels          | `⌘\` left panel, `⌘⇧\` threads panel. In the threads panel: `j`/`k` move, `⏎` show the thread in the diff, `x` resolve or unresolve, `f` unresolved, all or yours. In the stack tree: `j`/`k` move, `⏎` show the layer, `gx` open it on GitHub, `Esc` back, `v` choose a run of layers, `j`/`k` to grow it, `⏎` to view it as one diff |
 | Diff view       | `gi` inline or side by side, `gw` hide or show whitespace, `zo`/`zc` expand (20 lines at a time) and collapse unchanged code, `zO` all of it, `zR` the whole file, `za` open or close a collapsed file, or between lines the thread at the cursor                                                                                      |
 | Comment box     | `⌘⏎` send as the filled button says (Add to review after `c`, Send now after `C`, Send in the timeline), `⌥⏎` send the other way, `⇥`/`⇧⇥` or `⌘]`/`⌘[` indent and outdent, `⌘⇧V` write or preview, `⌘⇧A` attach files, `Esc` leave insert mode, `Esc Esc` close and keep the draft                                                    |
@@ -1655,7 +1672,7 @@ the keymap file, `~/.config/lo/keymap`. `?` shows every key.
 | Merge queue     | `j`/`k` move, `⏎` open the PR, `x` remove, `J` to the front (admins), `a` turn auto-merge off, or on for a PR that left the queue, `⇥`/`⇧⇥` next and previous branch, `gx` open on GitHub                                                                                                                                              |
 | Revision picker | `j`/`k` move, `Space` set an end, `⏎` compare                                                                                                                                                                                                                                                                                          |
 | Palettes        | `⏎` open, `⌘⏎` the other way (a new window, the whole file), `⇥` changed files only in the file finder, `⌥⏎` show an action's key                                                                                                                                                                                                      |
-| Tabs and window | `⌘1`–`⌘9` a tab, `⌘⇧]`/`⌘⇧[` or `⌃⇥`/`⌃⇧⇥` next and previous tab, `⌘W` close the tab, `⌘,` settings, `?` every key, `Menu` or `⇧F10` the right-click menu of what has focus, `g ,` open the keymap file                                                                                                                                |
+| Tabs and window | `⌘1`–`⌘9` a tab, `⌘⇧]`/`⌘⇧[` or `⌃⇥`/`⌃⇧⇥` next and previous tab, `⌘W` close the tab, `⌘⇧T` reopen the last one closed, `⌘,` settings, `?` every key, `Menu` or `⇧F10` the right-click menu of what has focus, `g ,` open the keymap file                                                                                              |
 
 In code views, `m` and `gq` take the place of Vim's own keys in normal mode: Lo's code is read-only,
 so marks and formatting have no use there. The merge panel and the merge queue aren't code views, so
@@ -1689,17 +1706,20 @@ back down to the files.
 
 **On Linux,** Ctrl takes the place of `⌘` in every key above, and the app shows each platform its
 own. Vim's `⌃` keys keep their meanings, so two keys differ from what that rule would give, on both
-systems: `⌘L` opens a PR, because `⌘O` would become Ctrl+O, which is `⌃o` (back); and `⌥⏎` shows an
-action's key in the palettes, because `⌃⏎` would be the same as `⌘⏎`. `⌃⇥` and `⌃⇧⇥` also switch
-tabs on both systems. In a comment box in insert mode, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A and Ctrl+Z
-keep their usual editing meanings, and Ctrl+W deletes the previous word, as in Vim, instead of
-closing the tab. Every action that has a key is also in a right-click menu where one makes sense.
+systems: `⌘L` opens a PR, because `⌘O` would become Ctrl+O, which is `⌃o` (back), and `⌘T` Ctrl+T,
+which indents a line in a comment box; and `⌥⏎` shows an action's key in the palettes, because `⌃⏎`
+would be the same as `⌘⏎`. `⌃⇥` and `⌃⇧⇥` also switch tabs on both systems. In a comment box in
+insert mode, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A and Ctrl+Z keep their usual editing meanings, and Ctrl+W
+deletes the previous word, as in Vim, instead of closing the tab. Every action that has a key is
+also in a right-click menu where one makes sense.
 
 ### Window
 
 One window, with a tab per PR. A whole stack lives in one tab. Opening a link to a PR that's already
 open switches to its tab, at that layer. Drag a tab along the strip to move it, or move the tab on
-screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`; the tabs come back in that order after a restart.
+screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`; the tabs come back in that order after a restart. `⌘⇧T`
+opens the tab closed last again, where it was in the strip and at the layer it showed, or shows that
+layer in the tab whose stack has it, and then the one closed before it.
 
 - **Header.** The PR's title, number and author, the account you're acting as, whose menu changes
   it, the merge status and the revision picker.
@@ -1709,7 +1729,8 @@ screen a place with `⌃⇧PgUp` and `⌃⇧PgDn`; the tabs come back in that or
 - **Right.** The threads panel, or the references `gr` lists, one at a time.
 
 Each panel opens and closes with a key. With no PR open, Lo shows the PRs you opened recently,
-across all accounts.
+across all accounts, each with its state, its author and, while it's open, how many of its files
+you've viewed.
 
 On first launch, Lo shows a welcome: six steps, walked with "Continue", "Back" and "Skip", by mouse
 or with `⏎` and `⇧⏎`. It opens by itself until it's finished or an account is signed in, and
@@ -1742,9 +1763,29 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
 
 ### Opening links
 
-- **`⌘L`** (and `⌘O` on macOS) opens a box that's already filled in when the clipboard holds a PR
-  link. `⏎` opens the PR's tab at once, however the link came: nothing is asked of GitHub first, and
-  the tab fills in as GitHub answers, or says why it can't be read.
+- **`⌘L`** (and `⌘T` and `⌘O` on macOS) opens a box that finds a PR. Before anything's typed, it
+  lists the one the clipboard links to, those opened lately and the rest of the stack on screen.
+  What you type filters them, by title, repo, number and author, and GitHub's search adds the PRs
+  whose titles have those words: in the repos you've opened PRs of lately, and wherever you wrote,
+  were asked to review or took part in one. `80` or `#80` is a PR of the repo on screen, and
+  `e2e#80`, `owner/repo#80` and a link name any. `⏎` opens the PR's tab at once, however it was
+  found: nothing is asked of GitHub first, and the tab fills in as GitHub answers, or says why it
+  can't be read.
+- **What the box lists stays.** What Lo knows is drawn in the box's first frame. For as long as the
+  text is the same, a row never goes, moves or opens something else, and what comes later goes under
+  those there: what GitHub finds, the rest of the stack, or the clipboard's PR where it took more
+  than a frame. A PR that can't be opened keeps its row, which says why, and `⏎` on it only says so
+  again: what helps, such as "Add account…" or "Open on GitHub", has rows of its own under it. One
+  that two accounts can see opens as the one its repo's open tabs act as, or else the one that
+  opened it last, with a row for the other account under it, whose choice Lo remembers. With more
+  than one account signed in, each row names the one it opens as, where Lo can tell.
+- **What GitHub hears.** Words you type go to its search as you pause, as each account you're signed
+  in to. Words you paste don't: they filter what Lo knows, and a last row, "Search GitHub for
+  “retry”", sends them. A PR you type or paste by its link or its repo's name is looked up as you
+  pause, and so is a number you type. A number you paste may be a code to sign in with, so it's
+  looked up only as `⏎` opens it, and so is the clipboard's link, whose row has the title only where
+  Lo knows it already. A text with an address in it, with its scheme or without, is never searched
+  for, and of the clipboard Lo reads only the PR its link names.
 - **Link routers.** Lo registers as an app that can open web links, without becoming the default
   browser, so Finicky, Velja or Choosy can send PR links to it. Lo's docs include ready-made rules.
   Any link Lo can't show goes back to the default browser.
