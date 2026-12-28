@@ -1,12 +1,15 @@
 // What `a` and a merge past the rules do in the merge panel, from what GitHub said: auto-merge on when only waits
 // block, off when it's on, and a merge past the rules for an account that may, when rules are in
 // the way; either goes only where a merge's write can name it, alone or a GitHub stack's bottom.
+// Approving and merging goes when there's something of yours to approve and a merge can follow it,
+// from where that merge takes nothing you haven't approved.
 
 import { noBranchRules, type MergeFacts } from '@lo/github';
 import type { Local } from '@lo/review';
 import { expect, test } from 'vitest';
 
 import { aloneOrBottom } from './auto.ts';
+import type { Place } from './placing.ts';
 import { stateOf } from './status.ts';
 import { factsOf, HEAD } from './test/facts.ts';
 
@@ -103,23 +106,100 @@ test('a merge past the rules is there for an account that may bypass them, when 
   ).toEqual({ kind: 'override' });
 });
 
+/** A base branch's rule that wants one approval. */
+const REVIEW = {
+  requiredApprovals: 1,
+  codeOwnerReview: false,
+  conversationResolution: false,
+  dismissStaleReviews: false,
+  lastPushApproval: false,
+  allowedMethods: undefined,
+  requiredReviewers: false,
+  extraApprovalForCopilot: false,
+};
+
+function rulesWith(rule: typeof REVIEW): Partial<MergeFacts> {
+  return { rules: { ...noBranchRules('main'), rules: [{ kind: 'pullRequest', rule }] } };
+}
+
+/** What approving and merging does with mira-chen's #138, waiting on a review, from `place`. */
+function shipFor(pull: Pull = {}, place?: Place) {
+  const owed: Pull = { mergeState: 'BLOCKED', reviewDecision: 'REVIEW_REQUIRED' };
+  const theirs: Pull = { author: 'mira-chen', viewerDidAuthor: false, ...owed, ...pull };
+  const facts = factsOf(theirs, rulesWith(REVIEW));
+  return stateOf({ facts, local: LOCAL, readAt: 5, pull: PULL, ...(place && { place }) }).ship;
+}
+
+test('approving and merging goes when your approval lets the merge follow, now or after waits', () => {
+  expect(shipFor()).toEqual({ kind: 'ship' });
+  expect(shipFor({ checks: [RUNNING], checksPending: true })).toEqual({ kind: 'ship' });
+  // Nothing needs your approval, and it's still yours to give.
+  expect(shipFor({ mergeState: 'CLEAN', reviewDecision: undefined })).toEqual({ kind: 'ship' });
+
+  const yours = { author: 'rozed-bot', commit: HEAD, authorCanPush: true, onBehalfOf: [] };
+  const pendingReview = {
+    id: 'PRR_1',
+    commit: { oid: 'c'.repeat(40) },
+    comments: { totalCount: 1 },
+  };
+  const waits = { checks: [RUNNING], checksPending: true };
+  const without: [Pull, string][] = [
+    [{ state: 'MERGED' }, 'merged'],
+    [{ state: 'CLOSED' }, 'closed'],
+    [{ draft: true }, 'draft'],
+    [{ author: 'rozed-bot', viewerDidAuthor: true }, 'own'],
+    [{ reviews: [{ ...yours, state: 'APPROVED' }] }, 'approved'],
+    [{ pendingReview }, 'elsewhere'],
+    [{ head: 'c'.repeat(40) }, 'unread'],
+    [{ checks: [FAILED] }, 'blocked'],
+    [{ ...waits, viewerCanEnableAutoMerge: false }, 'noAutoMerge'],
+  ];
+  for (const [pull, reason] of without) {
+    expect(shipFor(pull)).toEqual({ kind: 'notPossible', reason });
+  }
+});
+
+/** Where a pull request sits, whose merge is decided by what decides it as it stands. */
+function at(where: Place['where'], taking: Place['taking']): Place {
+  return { where, taking, onto: (facts) => facts };
+}
+
+/** An open layer below in a GitHub stack. */
+function layer(number: number) {
+  return { number, title: '', head: HEAD, review: null, checks: null };
+}
+
+test('approving and merging says where it can’t go, and nothing while Lo still finds out', () => {
+  const above = at(
+    { kind: 'githubStack', stack: 7, below: [136, 137] },
+    { kind: 'stack', stack: 7, below: [layer(136), layer(137)], above: [] },
+  );
+  expect(shipFor({}, above)).toEqual({ kind: 'where', why: '#136 and #137 would merge too' });
+  // Auto-merge follows, which goes only from the bottom.
+  const waits = { checks: [RUNNING], checksPending: true };
+  expect(shipFor(waits, above)).toEqual({ kind: 'where', why: 'Merge #136 first' });
+  // On already, so nothing follows from here.
+  const autoMerge = { method: 'SQUASH', enabledBy: 'jun-park' };
+  expect(shipFor({ ...waits, autoMerge }, above)).toEqual({ kind: 'ship' });
+
+  const bottom = at(
+    { kind: 'chainAbove', bottom: 136 },
+    { kind: 'refused', why: 'Merge #136 first' },
+  );
+  expect(shipFor({}, bottom)).toEqual({ kind: 'where', why: 'Merge #136 first' });
+  // While it's read, however far that has got, what the panel offers says so.
+  for (const text of ['', 'Checking 4 base branches']) {
+    const notYet = { kind: 'unknown', why: { kind: 'lookups' }, text, listAgain: false } as const;
+    const reading = at(notYet, { kind: 'refused', why: text, reading: true, again: true });
+    for (const pull of [{}, waits]) expect(shipFor(pull, reading)).toEqual({ kind: 'ship' });
+  }
+  expect(shipFor({}, at({ kind: 'alone' }, { kind: 'alone' }))).toEqual({ kind: 'ship' });
+});
+
 test('a push before auto-merge merges keeps the approvals unless the rules dismiss them', () => {
   expect(stateFor().afterPush).toBe('noReview');
-  const review = {
-    requiredApprovals: 1,
-    codeOwnerReview: false,
-    conversationResolution: false,
-    dismissStaleReviews: false,
-    lastPushApproval: false,
-    allowedMethods: undefined,
-    requiredReviewers: false,
-    extraApprovalForCopilot: false,
-  };
-  const rulesWith = (rule: typeof review) => ({
-    rules: { ...noBranchRules('main'), rules: [{ kind: 'pullRequest' as const, rule }] },
-  });
-  expect(stateFor({}, rulesWith(review)).afterPush).toBe('keepsApprovals');
-  expect(stateFor({}, rulesWith({ ...review, dismissStaleReviews: true })).afterPush).toBe(
+  expect(stateFor({}, rulesWith(REVIEW)).afterPush).toBe('keepsApprovals');
+  expect(stateFor({}, rulesWith({ ...REVIEW, dismissStaleReviews: true })).afterPush).toBe(
     'newApproval',
   );
 });

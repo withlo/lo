@@ -187,9 +187,9 @@ export interface Turn extends Target {
   readonly added: ReadonlySet<string>;
   /**
    * Sends `write` with the poller, so the next write in turn plans from your pending review as
-   * read after its answer.
+   * read after its answer. `going` is called right before it goes, and nothing's sent where it throws.
    */
-  send(write: ReviewWrite): Promise<Sent | ReviewWriteRefusal>;
+  send(write: ReviewWrite, going?: () => void): Promise<Sent | ReviewWriteRefusal>;
 }
 
 function describe(error: unknown): string {
@@ -818,9 +818,9 @@ export class Writer {
         poller,
         review,
         added: this.#added,
-        send: async (each) => {
+        send: async (each, going) => {
           try {
-            return await poller.sendReview(pull, each);
+            return await poller.sendReview(pull, each, going);
           } finally {
             this.#written.add(key);
           }

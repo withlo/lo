@@ -3,6 +3,8 @@
 // the pull request, comments included, and an answer that's lost is settled by reading your
 // reviews, never by sending it again.
 
+import type { Cached, MergeFacts, PullRef } from '@lo/github';
+
 import { defineService } from '../../main/services.ts';
 import type { ShownComments } from './contract.ts';
 
@@ -10,8 +12,6 @@ import type { ShownComments } from './contract.ts';
 export type Approved =
   /** GitHub took the approval, or a read of your reviews since found it. */
   | { readonly kind: 'approved' }
-  /** GitHub's head is `head` now, not the one asked to approve: nothing was sent. */
-  | { readonly kind: 'moved'; readonly head: string }
   /**
    * It wasn't approved: Lo didn't send it, GitHub refused it, or a read of your reviews found it
    * wasn't submitted. `why` says so, in a sentence.
@@ -19,7 +19,8 @@ export type Approved =
   | { readonly kind: 'refused'; readonly why: string }
   /**
    * GitHub's answer was lost, and Lo can't tell whether it took the approval, or was stopped before
-   * it could: `why`, in a sentence. Nothing more is sent until Lo knows.
+   * it could: `why`, in a sentence. Nothing more is sent until Lo knows, as {@link Submissions.settled}
+   * hears.
    */
   | { readonly kind: 'unknown'; readonly why: string };
 
@@ -34,15 +35,40 @@ export interface Submissions {
   /** What would go with an approval from view `id` as its summary. */
   summary(id: string): SummaryKept;
   /**
-   * Approves `head`, the revision on screen in view `id`, as the view's account: your pending
-   * review, submitted as the approval, when it's recorded on `head`, else an approval with the
-   * summary kept for the submit dialog. It goes in its turn among the writes to the pull request,
-   * and only while `head` is both the revision on screen and GitHub's head, and your pending review
-   * holds only comments the reader was `shown`, or wrote here since. Resolves once Lo knows how it
-   * went: when GitHub's answer is lost, once a read of your reviews says, or that Lo can't tell.
-   * `lost`, if given, hears at once when it's lost, before that read.
+   * Calls `heard` as that, what's {@link Submissions.given} or whether one is {@link Submissions.unsure}
+   * changes for `login` on `pull`, until the returned function is called.
    */
-  approve(id: string, head: string, shown: ShownComments, lost?: () => void): Promise<Approved>;
+  onChange(heard: (pull: PullRef, login: string) => void): () => void;
+  /**
+   * Whether GitHub took an approval of `pull`'s head from `login` that `read`, what its merge needs as
+   * Lo last read it, may be from before of: it doesn't show it, nor any review of yours since.
+   */
+  given(login: string, pull: PullRef, read: Cached<MergeFacts>): boolean;
+  /**
+   * GitHub took `login`'s approval of `head`, a revision of `pull`, pressed at `at`, before Lo last
+   * quit, as who asked for it kept: {@link Submissions.given} says so from here on.
+   */
+  took(login: string, pull: PullRef, head: string, at: number): void;
+  /** Whether Lo can't tell yet whether GitHub took the last review `login` sent to `pull`. */
+  unsure(login: string, pull: PullRef): boolean;
+  /**
+   * Approves `head`, the revision on screen in view `id` as it's pressed, as the view's account: your
+   * pending review, submitted as the approval, when it's recorded on `head`, else an approval with
+   * the summary kept for the submit dialog. It goes in its turn among the writes to the pull request,
+   * though the view closes before then, and only while `head` is GitHub's head as Lo last read it, and
+   * your pending review holds only comments the reader was `shown`, or wrote here since. Resolves once
+   * Lo knows how it went: when GitHub's answer is lost, once a read of your reviews says, or that Lo
+   * can't tell. `going` is called right before it goes, and it's refused, with nothing sent, where
+   * that throws: with its message as why. A head the account just approved isn't approved again.
+   */
+  approve(id: string, head: string, shown: ShownComments, going?: () => void): Promise<Approved>;
+  /** How the review `login` sent to `pull`, whose answer was lost, settles as an approval, once it does. */
+  settled(login: string, pull: PullRef): Promise<Approved>;
+  /**
+   * Looks again whether GitHub took the review `login` sent to `pull`, once Lo couldn't tell, as
+   * {@link Submissions.settled} then hears: a read. Says whether it looks.
+   */
+  look(login: string, pull: PullRef): boolean;
 }
 
 export const submissions = defineService<Submissions>('review.submissions');

@@ -2,6 +2,7 @@
 // it: a merge status, with what the panel offers of it as main plans it, and a merge write Lo sent.
 
 import type {
+  Approval,
   JobView,
   MergeState,
   Method,
@@ -9,6 +10,7 @@ import type {
   Offering,
   Offers,
   PlanKind,
+  Shown,
   Together,
 } from '../../contract.ts';
 
@@ -23,7 +25,11 @@ export const KEYS = {
   merge: '00000000-0000-4000-8000-000000000001',
   autoMerge: '00000000-0000-4000-8000-000000000002',
   override: '00000000-0000-4000-8000-000000000003',
+  ship: '00000000-0000-4000-8000-000000000004',
 } as const;
+
+/** An approval of the revision on screen, with nothing else to go with it. */
+export const APPROVAL: Approval = { again: false, comments: null, summary: false, alone: false };
 
 /** What a merge takes with it, by where its pull request sits. */
 function togetherAt({ place, base }: Pick<MergeState, 'place' | 'base'>): Together | null {
@@ -48,6 +54,7 @@ export const NO_OFFERS: Offers = {
   merge: { kind: 'status' },
   autoMerge: { kind: 'status' },
   override: { kind: 'status' },
+  ship: { kind: 'status' },
 };
 
 /** Why nothing is offered from `place`, or that Lo is still reading it. */
@@ -60,9 +67,17 @@ function placedAt(place: MergeState['place']): Offering | undefined {
     : { kind: 'no', why: place.why };
 }
 
+/** What main offers of approving first, and then what `alone` says, from `place`. */
+function shipAt(place: MergeState['place'], alone: Shown): Offering {
+  const placed = placedAt(place);
+  if (!placed) return { kind: 'goes', offer: { key: KEYS.ship, ...alone } };
+  // What it approves is known before what the rest takes with it.
+  return placed.kind === 'reading' ? { ...placed, alone } : placed;
+}
+
 /** What main offers of `state`: what goes by its actions, once it has worked out where it sits. */
 function offersOf(state: Omit<MergeState, 'offers'>): Offers {
-  const { action, auto, override, place, queue, picked, base, head } = state;
+  const { action, auto, override, ship, place, queue, picked, base, head } = state;
   const { blockers, unchecked, partial, afterPush } = state;
   const goes = (
     key: string,
@@ -103,6 +118,20 @@ function offersOf(state: Omit<MergeState, 'offers'>): Offers {
         : status,
     override:
       override.kind === 'override' ? goes(KEYS.override, 'override', picked, { named }) : status,
+    ship:
+      ship.kind === 'ship'
+        ? shipAt(place, {
+            login: 'rozed-bot',
+            kind: 'merge',
+            method: picked,
+            base,
+            head,
+            named: null,
+            together: togetherAt(state),
+            approval: APPROVAL,
+            commits: state.commits,
+          })
+        : status,
   };
 }
 
@@ -118,6 +147,7 @@ export function stateOf(change: Partial<MergeState> = {}): MergeState {
     action: { kind: 'merge', methods: ['SQUASH', 'REBASE'], method: 'SQUASH' },
     auto: { kind: 'notPossible', reason: 'ready' },
     override: { kind: 'notPossible', reason: 'nothingToSkip' },
+    ship: { kind: 'notPossible', reason: 'own' },
     afterPush: 'noReview',
     picked: 'SQUASH',
     methods: { merge: false, squash: true, rebase: true },
@@ -151,6 +181,18 @@ export function waitingOf(change: Partial<MergeState> = {}): MergeState {
     ],
     action: { kind: 'notPossible', reason: 'blocked' },
     auto: { kind: 'on' },
+    ...change,
+  });
+}
+
+/** One that waits on your approval alone, which merges once you give it, with `change`. */
+export function owedOf(change: Partial<MergeState> = {}): MergeState {
+  return stateOf({
+    verdict: 'waiting',
+    blockers: [{ kind: 'approvals', more: 1, codeOwners: [], codeOwnerRule: false }],
+    action: { kind: 'notPossible', reason: 'blocked' },
+    auto: { kind: 'on' },
+    ship: { kind: 'ship' },
     ...change,
   });
 }

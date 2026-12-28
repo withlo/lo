@@ -113,6 +113,7 @@ it('a head behind a base whose rules want it up to date is out of date, from the
         setTimeout(answered.resolve, 0);
         return said;
       },
+      given: () => false,
       placing: UNPLACED,
       offers: () => NO_OFFERS,
       publish({ view }) {

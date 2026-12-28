@@ -633,38 +633,26 @@ function approvalAnswer(recorded: readonly Interaction[], number: number): Inter
 }
 
 /**
- * The places in `recorded` of each read of what decides pull request `number`'s merge, in order.
- */
-function snapshotsOf(recorded: readonly Interaction[], number: number): number[] {
-  return recorded.flatMap((each, index) => (about(each, 'MergeSnapshot', number) ? [index] : []));
-}
-
-/**
  * `app_merge_ship_queued`, `recorded`, as if {@link SOMEONE_ELSE} had opened {@link SHIPPED_PULL},
- * so approve and ship approves it before anything more: GitHub's answer to that approval, and its
- * reads of what decides the merge after the press one later than recorded, each with the approval
- * and as `change` makes it. The first of them, the read Lo makes once it approved, is the one before
- * "Merge when ready" went on, and the last is read twice.
+ * so approve and ship approves it before anything more: GitHub's answer to that approval, and each
+ * read of what decides the merge once "Merge when ready" went on with the approval, and as `change`
+ * makes it.
  */
 function approvedShip(
   recorded: Interaction[],
   change: (pull: JsonObject) => JsonObject = (pull) => pull,
 ): Interaction[] {
   const owner = readAs(recorded);
-  const opened = openedBySomeoneElse(recorded, SHIPPED_PULL);
-  const places = snapshotsOf(opened, SHIPPED_PULL);
-  // The first read is the tab's, the second the press's; the approval comes after it.
-  const after = places.slice(2);
-  if (after.length === 0) throw new Error(`no read of #${SHIPPED_PULL} after the press`);
-  const approved = (each: Interaction) =>
-    withBody(each, (body) => inPull(body, (pull) => change(approvedBy(pull, owner))));
-  const answers = places.map((place) => opened[place]!.response);
-  for (const [index, place] of after.entries()) {
-    opened[place] = approved({ request: opened[place]!.request, response: answers[index + 1]! });
+  const on = only(recorded, graphql('EnablePullRequestAutoMerge'), 'changes to auto-merge');
+  if (!recorded.some((each, index) => index > on && about(each, 'MergeSnapshot', SHIPPED_PULL))) {
+    throw new Error(`no read of #${SHIPPED_PULL} once “Merge when ready” went on`);
   }
-  // The last as recorded, after the approval, again.
-  const again = approved({ request: opened[places.at(-1)!]!.request, response: answers.at(-1)! });
-  return [...opened, approvalAnswer(recorded, SHIPPED_PULL), again];
+  const shipped = openedBySomeoneElse(recorded, SHIPPED_PULL).map((each, index) =>
+    index > on && about(each, 'MergeSnapshot', SHIPPED_PULL)
+      ? withBody(each, (body) => inPull(body, (pull) => change(approvedBy(pull, owner))))
+      : each,
+  );
+  return [...shipped, approvalAnswer(recorded, SHIPPED_PULL)];
 }
 
 /**
@@ -1050,49 +1038,17 @@ export const DERIVATIONS: readonly Derivation[] = [
   {
     name: 'app_merge_ship_queued_others',
     from: 'app_merge_ship_queued',
-    description: `app_merge_ship_queued as if ${SOMEONE_ELSE} had opened rozed-dev/e2e#${SHIPPED_PULL}: every read names ${SOMEONE_ELSE} as its author, so approve and ship approves the revision on screen first, as rozed-bot, which GitHub takes from no pull request's author. GitHub answers that approval as it answered app_comments_now's review posted at once, approving, and every read of what decides #${SHIPPED_PULL}'s merge after the press holds it. The first of them is the read before "Merge when ready" went on, which Lo makes once it approved; the rest are one later than recorded, the last read twice.`,
+    description: `app_merge_ship_queued as if ${SOMEONE_ELSE} had opened rozed-dev/e2e#${SHIPPED_PULL}: every read names ${SOMEONE_ELSE} as its author, so approve and ship approves the revision on screen first, as rozed-bot, which GitHub takes from no pull request's author. GitHub answers that approval as it answered app_comments_now's review posted at once, approving, and every read of what decides #${SHIPPED_PULL}'s merge once "Merge when ready" went on holds it.`,
     derive: (recorded) => approvedShip(recorded),
-  },
-  {
-    name: 'app_merge_ship_queued_conflict',
-    from: 'app_merge_ship_queued',
-    description: `app_merge_ship_queued_others with every read of what decides rozed-dev/e2e#${SHIPPED_PULL}'s merge after the press saying it conflicts with e4/queued, as after a push to the base meanwhile, and auto-merge off: approve and ship approves it, then stops, and turns nothing on.`,
-    derive: (recorded) =>
-      approvedShip(recorded, (pull) => ({
-        ...pull,
-        mergeable: 'CONFLICTING',
-        mergeStateStatus: 'DIRTY',
-        autoMergeRequest: null,
-      })),
-  },
-  {
-    name: 'app_merge_ship_queued_moved',
-    from: 'app_merge_ship_queued',
-    description: `app_merge_ship_queued as if ${SOMEONE_ELSE} had opened rozed-dev/e2e#${SHIPPED_PULL}, so approve and ship would approve it first, and had pushed ${SHIPPED_NEWER} to it after Lo planned it: every read of what decides its merge from the press on has that head, so the press approves nothing and turns nothing on.`,
-    derive(recorded) {
-      const opened = openedBySomeoneElse(recorded, SHIPPED_PULL);
-      const places = snapshotsOf(opened, SHIPPED_PULL).slice(1);
-      return opened.map((each, index) =>
-        places.includes(index)
-          ? withBody(each, (body) =>
-              inPull(body, (pull) => ({ ...pull, headRefOid: SHIPPED_NEWER })),
-            )
-          : each,
-      );
-    },
   },
   {
     name: 'app_merge_ship_watched',
     from: 'app_merge_ship_queued',
     description: `app_merge_ship_queued_others with ${SOMEONE_ELSE} pushing ${SHIPPED_NEWER} to rozed-dev/e2e#${SHIPPED_PULL} once "Merge when ready" went on: the reads of what decides its merge from then on have that head, with auto-merge still on as rozed-bot turned it on and rozed-bot's approval of the revision before. e4/queued's rules want no new approval after a push, so the push would merge with it, and the watch turns auto-merge off: GitHub answers as it answered app_merge_auto_off's, for #${SHIPPED_PULL} at that head. GitHub can't be made to push as someone else, nor take rozed-bot's approval of its own pull request.`,
-    derive(recorded) {
-      const shipped = approvedShip(recorded);
-      const last = shipped.length - 1;
-      shipped[last] = withBody(shipped[last]!, (body) =>
-        inPull(body, (pull) => ({ ...pull, headRefOid: SHIPPED_NEWER })),
-      );
-      return [...shipped, autoMergeOffAnswer(recorded, SHIPPED_PULL, SHIPPED_NEWER)];
-    },
+    derive: (recorded) => [
+      ...approvedShip(recorded, (pull) => ({ ...pull, headRefOid: SHIPPED_NEWER })),
+      autoMergeOffAnswer(recorded, SHIPPED_PULL, SHIPPED_NEWER),
+    ],
   },
   {
     name: 'app_queue_act_writer',

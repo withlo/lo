@@ -48,9 +48,10 @@ export interface WriteTurn {
   readonly added: ReadonlySet<string>;
   /**
    * Sends `write` through the account's poller (`sendReview`), so the next write plans from your
-   * pending review as read after its answer.
+   * pending review as read after its answer. `going` is called right before it goes, and nothing's
+   * sent where that throws.
    */
-  send(write: ReviewWrite): Promise<Sent | ReviewWriteRefusal>;
+  send(write: ReviewWrite, going?: () => void): Promise<Sent | ReviewWriteRefusal>;
 }
 
 /** Each view's threads and your pending review, and the writes to its pull request. */

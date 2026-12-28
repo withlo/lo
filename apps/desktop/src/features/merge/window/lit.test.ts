@@ -1,8 +1,9 @@
 // The merge panel's main button, by what's on screen: it merges, or adds to the merge queue; turns on
-// auto-merge while waits are all that's in the way; merges past the rules once the reader asked to and
-// typed the number under the list they read; and checks a merge Lo can't tell of. It's busy only while
-// Lo is reading what a press takes, or as it's pressed; otherwise it can be pressed, or says why not. A
-// press sends all the panel said, whether Lo had read what it takes by then or not.
+// auto-merge while waits are all that's in the way; approves first once the reader asked to; merges past
+// the rules once they asked to and typed the number under the list they read; and checks a merge Lo can't
+// tell of. It's busy only while Lo is reading what a press takes, or as it's pressed; otherwise it can be
+// pressed, or says why not. A press sends all the panel said, whether Lo had read what it takes by then or
+// not.
 
 import { describe, expect, it } from 'vitest';
 
@@ -10,7 +11,7 @@ import type { MergeState, Offer, Offering } from '../contract.ts';
 import { listOf, typeUnder, type Bypass } from './bypass.ts';
 import { litOf, type Lit, type LitNow, type PanelNow } from './lit.ts';
 import type { Sent } from './standing.ts';
-import { HEAD, KEYS, jobOf, stateOf, waitingOf } from './test/states.ts';
+import { APPROVAL, HEAD, KEYS, jobOf, owedOf, stateOf, waitingOf } from './test/states.ts';
 
 /** The main button of #138's panel on `state`, with `change`. */
 function lit(state: MergeState, change: Partial<PanelNow> = {}): Lit | undefined {
@@ -19,7 +20,7 @@ function lit(state: MergeState, change: Partial<PanelNow> = {}): Lit | undefined
     number: 138,
     who: { login: 'rozed-bot', repo: 'rozed-dev/e2e' },
     head: HEAD,
-    panel: { method: undefined, bypass: undefined, sending: undefined },
+    ...held({}),
     sent: undefined,
     checking: false,
     off: undefined,
@@ -30,7 +31,9 @@ function lit(state: MergeState, change: Partial<PanelNow> = {}): Lit | undefined
 
 /** What the panel holds of the reader's, with `change`. */
 function held(change: Partial<PanelNow['panel']>): Pick<PanelNow, 'panel'> {
-  return { panel: { method: undefined, bypass: undefined, sending: undefined, ...change } };
+  return {
+    panel: { method: undefined, bypass: undefined, ship: false, sending: undefined, ...change },
+  };
 }
 
 /** The field to merge `state` past the rules, with `typed` under the list it has now. */
@@ -119,6 +122,63 @@ describe('the merge panel’s main button', () => {
     // Even where waits are all that's in the way, and auto-merge would otherwise be it.
     const waits = waitingOf({ override: { kind: 'override' } });
     expect(lit(waits, held({ bypass: under(waits, '138') }))?.does).toBe('override');
+  });
+
+  it('approves first once the reader asked to, and does what’s left where there’s nothing to approve', () => {
+    expect(lit(owedOf())?.does).toBe('autoMerge');
+    const first = held({ ship: true });
+    expect(lit(owedOf(), first)).toMatchObject({
+      does: 'ship',
+      label: 'Approve and merge',
+      now: READY,
+      press: { asked: 'ship', key: KEYS.ship, shown: { kind: 'merge', approval: APPROVAL } },
+    });
+    // Auto-merge is on, so approving is all that's left to do from here.
+    const { ship } = owedOf().offers;
+    if (ship.kind !== 'goes') throw new Error('Nothing is offered.');
+    const offer = { ...ship.offer, approval: { ...APPROVAL, alone: true } };
+    const on = owedOf({ offers: { ...owedOf().offers, ship: { kind: 'goes', offer } } });
+    expect(lit(on, first)?.label).toBe('Approve');
+    for (const reason of ['own', 'approved'] as const) {
+      const state = stateOf({ ship: { kind: 'notPossible', reason } });
+      expect(lit(state, first)).toMatchObject({ does: 'merge', label: 'Merge #138' });
+    }
+    // Where it can't, it says why, rather than do something else.
+    const above = owedOf({ ship: { kind: 'where', why: '#137 would merge too' } });
+    expect(lit(above, first)).toMatchObject({
+      does: 'ship',
+      now: { kind: 'off', why: '#137 would merge too' },
+    });
+    const elsewhere = owedOf({ ship: { kind: 'notPossible', reason: 'elsewhere' } });
+    expect(lit(elsewhere, first)?.now).toEqual({
+      kind: 'off',
+      why: 'Your pending review is on another revision',
+    });
+  });
+
+  it('keeps a press to approve first only once the panel has said what it approves', () => {
+    const first = held({ ship: true });
+    // Only where it sits is still being read.
+    const placing = lit(owedOf({ place: null }), first);
+    expect(placing?.now).toEqual({ kind: 'busy', working: 'Checking…' });
+    expect(placing?.press).toMatchObject({ asked: 'ship', shown: { approval: APPROVAL } });
+    expect(placing?.press?.key).toBeUndefined();
+    const unread = { ...owedOf().offers, ship: { kind: 'reading', what: null } as const };
+    expect(lit(owedOf({ offers: unread }), first)).toMatchObject({
+      label: 'Approve and merge',
+      now: { kind: 'busy', why: 'What you’d approve is still being checked' },
+      press: undefined,
+    });
+  });
+
+  it('is “Approving…” as it’s pressed, and gone until GitHub has taken the approval, whatever follows', () => {
+    expect(lit(owedOf(), held({ ship: true, sending: 'confirm' }))).toMatchObject({
+      now: { kind: 'busy', working: 'Approving…' },
+      press: undefined,
+    });
+    const job = jobOf({ kind: 'sending' }, { key: KEYS.ship, kind: 'autoMerge', approval: 'now' });
+    const sent: Sent = { job, held: false, going: true, needs: false, back: false };
+    expect(lit(owedOf(), { sent })).toBeUndefined();
   });
 
   it('counts the number only under the list it was typed under, and never while that’s being read', () => {

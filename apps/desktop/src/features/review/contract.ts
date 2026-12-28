@@ -36,6 +36,7 @@ export type Submitting = z.output<typeof submitting>;
  * - `pendingUnseen`: your pending review, as GitHub has it, `review`, holds comments the dialog
  *   hadn't shown and that weren't written here since, as ones written on github.com;
  * - `ownPullRequest`: you opened it, and GitHub takes only comments from its author;
+ * - `approved`: it would approve again, saying nothing more, what GitHub just took your approval of;
  * - `paused`: GitHub asked Lo to hold off writing until `until`;
  * - `busy`: one is being sent, Lo is checking whether one whose answer was lost was submitted, or
  *   couldn't tell (`unknown`), which only a look that finds it wasn't submitted moves on from;
@@ -57,6 +58,7 @@ export const submitRefusal = z.discriminatedUnion('kind', [
     }),
   }),
   z.strictObject({ kind: z.literal('ownPullRequest') }),
+  z.strictObject({ kind: z.literal('approved') }),
   z.strictObject({ kind: z.literal('paused'), until: z.number() }),
   z.strictObject({
     kind: z.literal('busy'),
@@ -112,6 +114,9 @@ export const SIGN_IN = 'Sign in to submit a review';
 /** Why a run of a stack's layers can't take a review: each layer takes its own. */
 export const IN_A_LAYER = 'Show a single layer to submit a review';
 
+/** Why another approval doesn't go, right after one of the same revision. */
+export const APPROVED = 'You already approved this revision';
+
 /** Why a review pressed before Lo last quit didn't go. */
 export const QUIT = 'It wasn’t sent before Lo quit';
 
@@ -152,6 +157,7 @@ export function refusedAtOnce(refusal: SubmitRefusal): boolean {
     case 'pendingUnknown':
     case 'pendingUnseen':
     case 'ownPullRequest':
+    case 'approved':
     case 'paused':
     case 'quit':
     case 'github':

@@ -232,6 +232,29 @@ test('one that needs the reader is said once a tab is on screen, away from its o
   expect(notices()).toEqual([]);
 });
 
+test('one GitHub gives no answer about says so once, and how it ended once GitHub does', () => {
+  shown(RECENT);
+  const key = '00000000-0000-4000-8000-000000000017';
+  const silent = { kind: 'pending', trouble: 'offline' } as const;
+  // One confirmed since is still merging, as its tab's header says.
+  heardJob(job(key, 'merge', silent));
+  expect(notices()).toEqual([]);
+  heardJob(earlier(key, { kind: 'pending', trouble: null }));
+  expect(notices()).toEqual([]);
+  for (let ask = 0; ask < 2; ask++) heardJob(earlier(key, silent));
+  expect(notices()).toMatchObject([
+    {
+      title: 'Merge not confirmed',
+      body: 'GitHub didn’t respond.',
+      tone: 'warning',
+      action: { label: 'Open #225' },
+    },
+  ]);
+  notices()[0]?.action?.onClick();
+  heardJob(earlier(key, { kind: 'merged' }));
+  expect(notices()).toMatchObject([{ title: 'Merged #225', done: true }]);
+});
+
 test('a chain’s merge that left a layer says so, and that it moved once asked', async () => {
   shown(RECENT);
   const key = '00000000-0000-4000-8000-000000000014';
