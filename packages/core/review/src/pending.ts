@@ -50,8 +50,11 @@ import type {
 import { githubEnum } from './enums.ts';
 import type { Lines } from './threads.ts';
 
-/** What submitting a review does, in the order the submit dialog lists them. */
-export const REVIEW_EVENTS = ['COMMENT', 'APPROVE', 'REQUEST_CHANGES'] as const;
+/**
+ * What submitting a review does, in the order the submit dialog lists them. `⇥` goes on from one to
+ * the next, so none that's chosen for the reader has Approve after it.
+ */
+export const REVIEW_EVENTS = ['APPROVE', 'COMMENT', 'REQUEST_CHANGES'] as const;
 
 /**
  * What submitting a review does: GraphQL's `PullRequestReviewEvent`, without `DISMISS`, which
@@ -222,7 +225,7 @@ export type ReviewRefusal =
 
 /** What the submit dialog shows. */
 export interface SubmitDialog {
-  /** The choices, in order: Comment, Approve and Request changes, or only Comment on your own pull request. */
+  /** The choices, in order: Approve, Comment and Request changes, or only Comment on your own pull request. */
   choices: readonly ReviewEvent[];
   /** How many comments your pending review holds. */
   pendingComments: number;

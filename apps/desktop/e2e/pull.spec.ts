@@ -269,6 +269,7 @@ test("says why a pull request GitHub doesn't have, or one no account can see, ca
   await expect(header.locator('.skeleton')).toHaveCount(0);
   for (const gone of [
     /^Checking/,
+    /^Approve/,
     /^Submit review/,
     /^Reading revisions/,
     /^(Sign in|Add an account) to compare revisions/,

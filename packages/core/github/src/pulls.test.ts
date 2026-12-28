@@ -8,7 +8,7 @@ import {
   fetchPublicPull,
   fetchPullAs,
   pullBody,
-  pullNodeId,
+  pullIdentity,
   readPullBody,
   readPullToOpen,
   type PullToOpen,
@@ -133,13 +133,17 @@ test('reads the base branch head and clone url', async () => {
   expect(renamed.seen.map((seen) => seen.url)).toEqual([PULL_URL, moved]);
 });
 
-test('reads the node ID a mutation names it by', async () => {
-  const fetch = canned(200, '{"number":2212,"node_id":"PR_kwDOB1a2b3"}');
-  expect(await pullNodeId(new GithubClient({ fetch }), PULL)).toBe('PR_kwDOB1a2b3');
+test('reads what a write needs: its node ID, its head and who opened it', async () => {
+  const by = { number: 2212, node_id: 'PR_kwDOB1a2b3', head: { sha: 'abc' } };
+  const fetch = canned(200, JSON.stringify({ ...by, user: { login: 'mira-chen' } }));
+  const identity = { id: 'PR_kwDOB1a2b3', head: 'abc', author: 'mira-chen' };
+  expect(await pullIdentity(new GithubClient({ fetch }), PULL)).toEqual(identity);
+  const gone = new GithubClient({ fetch: canned(200, JSON.stringify({ ...by, user: null })) });
+  expect(await pullIdentity(gone, PULL)).toEqual({ ...identity, author: undefined });
   const [request] = fetch.seen;
   expect(request?.url).toBe(PULL_URL);
   await githubFailure(
-    pullNodeId(new GithubClient({ fetch: canned(200, '{"number":2212}') }), PULL),
+    pullIdentity(new GithubClient({ fetch: canned(200, '{"number":2212}') }), PULL),
   );
 });
 

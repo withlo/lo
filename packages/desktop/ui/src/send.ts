@@ -8,6 +8,7 @@ import {
   systemStrokes,
   type System,
 } from './commands/notation.ts';
+import { isSendKey, SEEN } from './commands/press.ts';
 
 // The key that sends what's in front, the same everywhere: `⌘⏎` on macOS, Ctrl+⏎ on Linux. It
 // presses the lit button of what's in front and nothing else does, but that button itself. Plain
@@ -24,14 +25,9 @@ export function sendKey(): { readonly keys: string[]; readonly shortcut: string 
   return { keys: keyLabels(strokes, system()), shortcut: ariaShortcut(strokes) };
 }
 
-/**
- * Whether `event` is the key that sends: never while an input method composes, whose text isn't in
- * the field until it's committed.
- */
+/** Whether `event` is the key that sends, in this system's form. */
 export function isSend(event: KeyboardEvent): boolean {
-  if (event.key !== 'Enter' || event.altKey || event.shiftKey) return false;
-  if (event.isComposing || event.keyCode === 229) return false;
-  return system() === 'mac' ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  return isSendKey(event, system());
 }
 
 /** Whether `event`, a key held down, would press the button or link it's on once more. */
@@ -61,8 +57,13 @@ export interface SendState {
 }
 
 export interface Send {
-  /** A fresh press of the key or the button, made at `at`, on the clock events are stamped by. */
-  readonly press: (at: number) => void;
+  /**
+   * A fresh press of the key or the button, made at `at`, on the clock events are stamped by.
+   * `double` for a click that follows another in the same place, as a double click's second does,
+   * or a key that follows itself: it counts only once what it presses has been there a moment
+   * ({@link SEEN}).
+   */
+  readonly press: (at: number, double?: boolean) => void;
   /** Whether a press waits for the check. */
   readonly waiting: boolean;
 }
@@ -83,14 +84,18 @@ function now(): number {
  * for what was there before, never for what came up in its place.
  */
 export function useSend(state: SendState | undefined): Send {
-  /** What's on screen, since when, and what was there before it. */
-  const shown = useRef<{ state: SendState | undefined; since: number; was: SendState | undefined }>(
-    {
-      state: undefined,
-      since: Number.POSITIVE_INFINITY,
-      was: undefined,
-    },
-  );
+  /** What's on screen, since when, and what was there before it; and since when its act was. */
+  const shown = useRef<{
+    state: SendState | undefined;
+    since: number;
+    was: SendState | undefined;
+    act: number;
+  }>({
+    state: undefined,
+    since: Number.POSITIVE_INFINITY,
+    was: undefined,
+    act: Number.POSITIVE_INFINITY,
+  });
   const [waiting, setWaiting] = useState(false);
   /** What a press that waits for the check asked for: read here, not as drawn, so it goes once. */
   const asked = useRef<SendState | undefined>(undefined);
@@ -108,14 +113,19 @@ export function useSend(state: SendState | undefined): Send {
     const { state: before } = shown.current;
     const same =
       before?.what === state?.what && before?.busy === state?.busy && before?.asks === state?.asks;
-    shown.current = same
-      ? { ...shown.current, state }
-      : { state, since: state ? now() : Number.POSITIVE_INFINITY, was: before };
+    if (same) {
+      shown.current = { ...shown.current, state };
+      return;
+    }
+    const since = state ? now() : Number.POSITIVE_INFINITY;
+    const act = state && before?.what === state.what ? shown.current.act : since;
+    shown.current = { state, since, was: before, act };
   });
   useEffect(settle);
   const press = useCallback(
-    (at: number) => {
-      const { state: is, since, was } = shown.current;
+    (at: number, double = false) => {
+      const { state: is, since, was, act } = shown.current;
+      if (double && at - act < SEEN) return;
       const seen = at < since ? was : is;
       if (!is || !seen) return;
       if (seen.busy) {

@@ -194,6 +194,14 @@ export type OverrideAction = z.output<typeof overrideAction>;
 export const afterPush = z.enum(['newApproval', 'keepsApprovals', 'noReview']);
 export type AfterPush = z.output<typeof afterPush>;
 
+/** An account's verdict on a pull request: an approval, or a request for changes, and on what. */
+export const yourVerdict = z.strictObject({
+  event: z.enum(['APPROVE', 'REQUEST_CHANGES']),
+  /** Nothing once GitHub no longer has the commit. */
+  on: oid.nullable(),
+});
+export type YourVerdict = z.output<typeof yourVerdict>;
+
 /**
  * Where a pull request's merge stands, from what GitHub said at `readAt`.
  *
@@ -214,6 +222,7 @@ export type AfterPush = z.output<typeof afterPush>;
  * - `base`: the branch it merges into, a GitHub stack's base for a layer of one.
  * - `queue`: whether that branch merges through a queue, and the queue's method when the account
  *   may read it.
+ * - `yours`: the account's own verdict, the one GitHub counts, and the revision it's on.
  * - `approvedBy`: who approved it, among those whose approval counts; `checks`: how many required
  *   checks passed, of how many.
  * - `stale`: why Lo couldn't read it again since `readAt`, while it can't: as `stall`, a cause,
@@ -240,6 +249,7 @@ export const mergeState = z.strictObject({
   unchecked: z.array(unchecked),
   base: text,
   queue: z.strictObject({ required: z.boolean(), method: method.nullable() }),
+  yours: yourVerdict.nullable(),
   approvedBy: z.array(text),
   checks: z.strictObject({ passed: count, total: count }),
   url: page,

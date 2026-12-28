@@ -5,6 +5,7 @@ import { act, type ReactNode } from 'react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { cleanUp, click, press, render, rerender } from '../test/dom.ts';
+import { pressedElsewhere, sinceSame } from './commands/press.ts';
 import { Dialog, type DialogAction, type DialogState } from './Dialog.tsx';
 
 beforeAll(() => {
@@ -54,9 +55,11 @@ const says = () => {
   const [rest, work] = main().querySelectorAll('span > span');
   return main().getAttribute('aria-busy') === 'true' ? work?.textContent : rest?.textContent;
 };
-/** `⌘⏎` in the dialog, or in `target`. */
-const send = (target: Element = popup(), init: KeyboardEventInit = {}) =>
-  press(target, 'Enter', { metaKey: true, ...init });
+/** `⌘⏎` in the dialog, or in `target`, on its own: never the last one doubled. */
+const send = (target: Element = popup(), init: KeyboardEventInit = {}) => {
+  pressedElsewhere();
+  return press(target, 'Enter', { metaKey: true, ...init });
+};
 const settle = () => act(async () => {});
 
 it('presses the main button from anywhere in the dialog, and shows its key there', async () => {
@@ -152,6 +155,106 @@ it('drops a press made while it’s checked once what it was for has changed', a
     expect(run).not.toHaveBeenCalled();
     rerender(host, merge({ busy: true, asks: 'r5 into main' }));
   }
+});
+
+it('takes a click that follows another in the same place only once the button has been there a moment', async () => {
+  const clock = vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(1_000);
+  render(merge());
+  await settle();
+  /** The second click of a pair, `ms` after the button came. */
+  const again = (ms: number) => {
+    clock.mockReturnValue(1_000 + ms);
+    act(() => {
+      main().dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }));
+    });
+  };
+  // A double click on what opened it.
+  again(120);
+  expect(run).not.toHaveBeenCalled();
+  // A second click made on purpose.
+  again(400);
+  expect(run).toHaveBeenCalledTimes(1);
+  clock.mockRestore();
+});
+
+it('takes `⌘⏎` after itself only once the button has been there, and the key let be, a moment', async () => {
+  const clock = vi.spyOn(Event.prototype, 'timeStamp', 'get').mockReturnValue(1_000);
+  pressedElsewhere();
+  const opener = document.createElement('button');
+  document.body.append(opener);
+  /** `key` pressed `ms` after the first, in what's in front. */
+  const at = (ms: number, key = 'Enter', init: KeyboardEventInit = { metaKey: true }) => {
+    clock.mockReturnValue(1_000 + ms);
+    press(document.body.querySelector('[role="dialog"]') ?? opener, key, init);
+  };
+  const host = render(<div />);
+  document.addEventListener('keydown', sinceSame, { capture: true, once: true });
+  // It opens the dialog, and comes again at once.
+  at(0);
+  rerender(host, merge());
+  await settle();
+  at(120);
+  at(300);
+  at(600);
+  expect(run).not.toHaveBeenCalled();
+  at(1_000);
+  expect(run).toHaveBeenCalledTimes(1);
+  // After another key, it goes as fast as it's typed.
+  at(1_100, 'Tab', {});
+  at(1_120, 'Meta', { metaKey: true });
+  at(1_140);
+  expect(run).toHaveBeenCalledTimes(2);
+  // Pressed again long after, it still sends nothing that has only just come up.
+  clock.mockReturnValue(4_000);
+  rerender(host, merge({ label: 'Merge 2 layers' }));
+  await settle();
+  at(3_100);
+  expect(run).toHaveBeenCalledTimes(2);
+  at(3_500);
+  expect(run).toHaveBeenCalledTimes(3);
+  clock.mockRestore();
+});
+
+it('steps to the next choice with `⇥` from anywhere in it, and back with `⇧⇥`', async () => {
+  const step = vi.fn<(by: 1 | -1) => void>();
+  render(
+    <Dialog open onOpenChange={leave} title="Review" onStep={step}>
+      <input aria-label="Summary" />
+    </Dialog>,
+  );
+  await settle();
+  const field = popup().querySelector('input')!;
+  expect(press(field, 'Tab').defaultPrevented).toBe(true);
+  press(field, 'Tab', { shiftKey: true });
+  press(field, 'Tab', { ctrlKey: true });
+  expect(step.mock.calls).toEqual([[1], [-1]]);
+});
+
+it('hangs from the control it’s over, its buttons in its head over it, and the view behind it live', async () => {
+  const opener = document.createElement('button');
+  document.body.append(opener);
+  opener.getBoundingClientRect = () => new DOMRect(700, 40, 100, 28);
+  Object.defineProperty(document.documentElement, 'clientWidth', { value: 1_000 });
+  render(
+    <Dialog
+      open
+      onOpenChange={leave}
+      over={opener}
+      title="Review"
+      action={{ label: 'Approve', onRun: run }}
+    >
+      <p>Summary</p>
+    </Dialog>,
+  );
+  await settle();
+  const place = popup().parentElement!;
+  // The main button's top and end are the control's: 12 px of room round it.
+  expect([place.style.paddingTop, place.style.paddingRight]).toEqual(['28px', '188px']);
+  const first = popup().firstElementChild!;
+  expect(first.contains(main())).toBe(true);
+  expect(document.querySelector('.move-scrim')).toBeNull();
+  expect(popup().getAttribute('aria-modal')).toBeNull();
+  Reflect.deleteProperty(document.documentElement, 'clientWidth');
 });
 
 it('takes a press heard late for what was on screen as it was made', async () => {

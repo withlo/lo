@@ -430,7 +430,7 @@ test('alice reviews r3 and approves', () => {
 
   // `⌘⏎`.
   const dialog = review.submitDialog('alice', false, R3);
-  expect(dialog.choices).toEqual(['COMMENT', 'APPROVE', 'REQUEST_CHANGES']);
+  expect(dialog.choices).toEqual(['APPROVE', 'COMMENT', 'REQUEST_CHANGES']);
   expect(dialog.pendingComments).toBe(4);
   expect([dialog.on, dialog.onScreen]).toEqual([R3, true]);
   const submit = planned(review.submit('APPROVE', '', false, R3, R3));

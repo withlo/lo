@@ -4,6 +4,7 @@
 // reviews, never by sending it again.
 
 import { defineService } from '../../main/services.ts';
+import type { ShownComments } from './contract.ts';
 
 /** What came of approving. */
 export type Approved =
@@ -36,11 +37,12 @@ export interface Submissions {
    * Approves `head`, the revision on screen in view `id`, as the view's account: your pending
    * review, submitted as the approval, when it's recorded on `head`, else an approval with the
    * summary kept for the submit dialog. It goes in its turn among the writes to the pull request,
-   * and only while `head` is both the revision on screen and GitHub's head. Resolves once Lo knows
-   * how it went: when GitHub's answer is lost, once a read of your reviews says, or that Lo can't
-   * tell. `lost`, if given, hears at once when it's lost, before that read.
+   * and only while `head` is both the revision on screen and GitHub's head, and your pending review
+   * holds only comments the reader was `shown`, or wrote here since. Resolves once Lo knows how it
+   * went: when GitHub's answer is lost, once a read of your reviews says, or that Lo can't tell.
+   * `lost`, if given, hears at once when it's lost, before that read.
    */
-  approve(id: string, head: string, lost?: () => void): Promise<Approved>;
+  approve(id: string, head: string, shown: ShownComments, lost?: () => void): Promise<Approved>;
 }
 
 export const submissions = defineService<Submissions>('review.submissions');

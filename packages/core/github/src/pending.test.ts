@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 
 import { GithubClient } from './client.ts';
 import { GithubError } from './errors.ts';
-import { pendingReview } from './pending.ts';
+import { pendingComments, pendingReview } from './pending.ts';
 import { PullRef } from './refs.ts';
 import { Token } from './token.ts';
 
@@ -24,6 +24,25 @@ function answering(body: Json): GithubClient {
         response: { status: 200, headers: {}, body },
       },
     ]),
+  );
+  return new GithubClient({ fetch, token: new Token('gho_FAKE') });
+}
+
+/** A client whose `PendingComments` requests, for `PRR_1` two a page, get `pages` in turn. */
+function paging(pages: { after: string | null; body: Json }[]): GithubClient {
+  const fetch = replayFetch(
+    new Replay(
+      'pending comments',
+      pages.map(({ after, body }) => ({
+        request: {
+          method: 'POST',
+          url: 'https://api.github.com/graphql',
+          operation: 'PendingComments',
+          variables: { id: 'PRR_1', first: 2, after },
+        },
+        response: { status: 200, headers: {}, body },
+      })),
+    ),
   );
   return new GithubClient({ fetch, token: new Token('gho_FAKE') });
 }
@@ -136,4 +155,57 @@ test('a pending review an error nulled is unknown', async () => {
     kind: 'unknown',
     why: 'Timeout',
   });
+});
+
+/** One page of the three comments a review holds: `ids`, and where the next one starts, if there is. */
+function page(ids: string[], endCursor: string | null): Json {
+  return {
+    data: {
+      node: {
+        __typename: 'PullRequestReview',
+        comments: {
+          totalCount: 3,
+          pageInfo: { hasNextPage: endCursor !== null, endCursor },
+          nodes: ids.map((id) => ({ id })),
+        },
+      },
+    },
+  };
+}
+
+test('the comments a review holds are read a page at a time, all of them', async () => {
+  const client = paging([
+    { after: null, body: page(['PRRC_1', 'PRRC_2'], 'two') },
+    { after: 'two', body: page(['PRRC_3'], null) },
+  ]);
+  expect(await pendingComments(client, 'PRR_1', 2)).toEqual(['PRRC_1', 'PRRC_2', 'PRRC_3']);
+});
+
+test('a review github no longer has holds no comments, and one it leaves a comment out of is not read', async () => {
+  const gone = {
+    data: { node: null },
+    errors: [
+      {
+        type: 'NOT_FOUND',
+        path: ['node'],
+        message: "Could not resolve to a node with the global id of 'PRR_1'",
+      },
+    ],
+  };
+  expect(await pendingComments(paging([{ after: null, body: gone }]), 'PRR_1', 2)).toEqual([]);
+  // Submitting the review would publish that one too.
+  const short = {
+    data: {
+      node: {
+        __typename: 'PullRequestReview',
+        comments: {
+          totalCount: 2,
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: [{ id: 'PRRC_1' }, null],
+        },
+      },
+    },
+  };
+  const error = await failure(pendingComments(paging([{ after: null, body: short }]), 'PRR_1', 2));
+  expect(error.detail.kind).toBe('decode');
 });

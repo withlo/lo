@@ -1,14 +1,15 @@
 // What the window knows of submitting reviews: for each view of a pull request's tab, your pending
-// review and its revisions, as main sends them, how submitting stands, and the banners dismissed;
-// and the submit dialog, while it's open. Only this feature writes here.
+// review and its revisions, as main sends them, how submitting stands, the review last sent, and the
+// banners dismissed; and the submit dialog, while it's open. Only this feature writes here.
 
 import { createStore } from 'zustand/vanilla';
 
 import type { PendingReviewRow, ReviewView } from '../../comments/contract.ts';
+import type { YourVerdict } from '../../merge/contract.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import { tabState } from '../../tab/window/shared.ts';
 import type {
-  DialogView,
+  KeptReview,
   ReviewEventRow,
   Submission,
   SubmitRefusal,
@@ -29,25 +30,62 @@ export const submitting = tabState<Submitting | null>(() => null);
 export const dismissed = tabState<ReadonlySet<string>>(() => new Set());
 
 /**
- * The submit dialog, for view `view` of pull request `number`: `read` is what main read as it
- * opened, once it has; `event` the verdict chosen; `text` the summary as typed; `busy` while main
- * is asked to submit; `sent`, the verdict it last sent, while its result isn't known; `checking`,
- * once the reader asked Lo to look again for it; `refusal`, why the last submit didn't go; `done`,
- * the verdict of an approval submitted, which the dialog stays open to show; `unread`, what went
- * wrong reading what it shows, which "Try again" reads again.
+ * The review last sent from a view in this window: its verdict, the revision it's `on`, and the
+ * pending review that went with it, by its ID. The header says it from the press. `going` until
+ * main answers; `done`, since `at`, once GitHub took it; `failed`, with why where it was refused,
+ * when it didn't go; and `lost` once GitHub's answer was, when how submitting stands says the rest.
+ * `had` is your verdict as GitHub had it at the press.
+ */
+export interface Sent {
+  readonly event: ReviewEventRow;
+  readonly on: string;
+  readonly pending: string | undefined;
+  readonly stage: 'going' | 'done' | 'failed' | 'lost';
+  readonly at?: number | undefined;
+  readonly refusal?: SubmitRefusal | undefined;
+  readonly had?: YourVerdict | null | undefined;
+}
+
+export const sents = tabState<Sent | undefined>(() => undefined);
+
+/** What main keeps for each view's dialog, as it last said: read as the view is first drawn. */
+export const kepts = tabState<KeptReview | undefined>(() => undefined);
+
+/**
+ * Your pending review on view `view` as it stands now: gone with the review it was sent with, from
+ * the press, before main has read that, and back if that didn't go.
+ */
+export function pendingNow(view: string): PendingReviewRow | undefined {
+  const pending = pendings.get(view);
+  const sent = sents.get(view);
+  if (pending?.kind !== 'pending' || pending.id !== sent?.pending) return pending;
+  const gone =
+    sent.stage === 'going' || sent.stage === 'done' || submitting.get(view) === 'checking';
+  return gone ? { kind: 'none' } : pending;
+}
+
+/**
+ * The submit dialog, for view `view` of pull request `number`, `over` the control it opened from,
+ * and which opening of it this is (`round`): `as`, who it's from; `on`, the revision it reviews;
+ * `event`, the verdict chosen; `text`, the summary as it stands; `tried`, once it was pressed while
+ * it couldn't go, which says why; and `checking`, once the reader asked Lo to look again for the
+ * review last sent.
  */
 export interface Dialog {
   readonly view: string;
   readonly number: number;
-  readonly read: DialogView | undefined;
+  readonly over: Element | null;
+  readonly round: number;
+  readonly as: string | undefined;
+  /**
+   * The revision that was on screen as it opened, or once that was known: a push that comes on
+   * screen behind it is never what the review is of.
+   */
+  readonly on: string | undefined;
   readonly event: ReviewEventRow;
   readonly text: string;
-  readonly busy: boolean;
-  readonly sent?: ReviewEventRow | undefined;
+  readonly tried: boolean;
   readonly checking?: boolean | undefined;
-  readonly refusal: SubmitRefusal | undefined;
-  readonly done?: ReviewEventRow | undefined;
-  readonly unread?: string | undefined;
   /** A revision "Show r3" couldn't show, and what went wrong. */
   readonly unshown?: { readonly head: string; readonly details: string } | undefined;
 }
@@ -75,18 +113,29 @@ export function takeRevisions(view: ComparisonView): void {
   if (revisions.get(view.id) !== view) revisions.set(view.id, view);
 }
 
-/** Takes how submitting from a view stands. */
-export function takeSubmission(submission: Submission): void {
-  if (submitting.get(submission.id) !== submission.state) {
-    submitting.set(submission.id, submission.state);
+/**
+ * Takes how submitting from view `view` stands, and the review that's of, where this window sent
+ * none from it: one pressed in another tab of the pull request, or before Lo last quit.
+ */
+export function takeStanding(
+  view: string,
+  { state, review, refusal }: Pick<Submission, 'state' | 'review' | 'refusal'>,
+): void {
+  if (submitting.get(view) !== state) submitting.set(view, state);
+  if (!review || sents.get(view)) return;
+  const sent = { ...review, pending: undefined };
+  if (state === 'notSubmitted') {
+    sents.set(view, { ...sent, stage: 'failed', refusal: refusal ?? undefined });
+  } else if (state === 'checking' || state === 'unknown') {
+    sents.set(view, { ...sent, stage: 'lost' });
   }
 }
 
 const asked = new Set<string>();
 
 /**
- * Asks main for a view's pending review and revisions, once, for a view drawn before main said
- * anything of them.
+ * Asks main for a view's pending review and revisions, and the summary it keeps, once, for a view
+ * drawn before main said anything of them.
  */
 export function catchUp(view: string): void {
   if (asked.has(view)) return;

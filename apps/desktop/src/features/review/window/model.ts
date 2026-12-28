@@ -1,27 +1,31 @@
-// What the submit dialog, the status bar's item and the banner say, worked out from what main sent:
-// the verdicts and their lines, why a review can't go before it's sent, where the dialog has got to
-// with its main button and what went wrong, and the result once it's done. Pure functions, so
-// they're tested without a window.
+// What the submit dialog, the header, the status bar's item and the banner say, worked out from what
+// main sent: the verdicts and their lines, the comments that go with a review, why it can't go
+// before it's sent, the dialog's main button and what went wrong, and how your review stands. Pure
+// functions, so they're tested without a window.
 
-import { REVIEW_EVENTS, YourReview, type ReviewRefusal } from '@lo/review';
-import { ago, clock, type DialogState } from '@lo/ui';
+import { sameLogin } from '@lo/github';
+import { lineRefText, REVIEW_EVENTS, YourReview, type ReviewRefusal } from '@lo/review';
+import { ago, clock } from '@lo/ui';
 
-import type { PendingReviewRow } from '../../comments/contract.ts';
+import type { PendingReviewRow, ThreadRow } from '../../comments/contract.ts';
+import type { VerdictRead } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import {
+  holdsNow,
   IN_A_LAYER,
+  QUIT,
   SIGN_IN,
-  type DialogView,
   type ReviewEventRow,
   type SubmitRefusal,
   type Submitting,
 } from '../contract.ts';
+import type { Sent } from './store.ts';
 
-/** Why the main button is off while the dialog reads what it shows. */
-export const READING = 'Reading pending review…';
+/** Why nothing goes while the pull request hasn't been read. */
+export const READING = 'Reading pull request…';
 
-/** What failed, once Lo knows the review didn't go. */
-export const COULDNT = 'Couldn’t submit the review';
+/** What failed, once Lo knows the review didn't go, where it doesn't know which it was. */
+const COULDNT = 'Couldn’t submit the review';
 
 /** Why a review isn't confirmed, or didn't go, when GitHub's answer never came. */
 export const NO_ANSWER = 'GitHub didn’t respond.';
@@ -45,9 +49,83 @@ export function counted(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
+/** What a review from a view is of, as the window has it now. */
+export interface Subject {
+  /** The pull request's repository's name. */
+  readonly repo: string;
+  /** The reader opened it, so GitHub takes comments only. */
+  readonly own: boolean;
+  /** The revision on screen, the newer column's head. */
+  readonly on: string;
+  /** Your pending review, which goes with it. */
+  readonly pending: PendingReviewRow;
+}
+
 /** The dialog's line under its title: the pull request, and the revision it reviews. */
-export function subtitleOf(view: DialogView, label: (head: string) => string): string {
-  return `${view.repo} #${view.number} · ${label(view.on)}`;
+export function subtitleOf(
+  subject: Subject,
+  number: number,
+  label: (head: string) => string,
+): string {
+  return `${subject.repo} #${number} · ${label(subject.on)}`;
+}
+
+/** Whether a pull request by `author` is `login`'s own: not while Lo doesn't know its author. */
+export function ownPull(author: string | null | undefined, login: string | undefined): boolean {
+  return author != null && login !== undefined && sameLogin(author, login);
+}
+
+/** A comment of your pending review, as the dialog lists it. */
+export interface PendingComment {
+  /** Its node ID. */
+  readonly id: string;
+  /** Its file's name. */
+  readonly file: string;
+  /** Where in the file: `line 41`, `line 30, removed`, or nothing for a comment on the file. */
+  readonly line: string | undefined;
+  /** Whether it replies to a thread. */
+  readonly reply: boolean;
+  /** Its first line of text. */
+  readonly opening: string;
+}
+
+/** A comment's first line that has text, as a line of plain words: Markdown's marks left as typed. */
+export function openingOf(body: string): string {
+  const line = body
+    .split(/\r?\n/)
+    .map((each) => each.trim())
+    .find((each) => each !== '' && !each.startsWith('```'));
+  return (line ?? '').slice(0, 200);
+}
+
+/** Where a thread is in its file, as the dialog's list says it after the file's name. */
+function lineOf(thread: ThreadRow): string | undefined {
+  const line = thread.subject === 'FILE' ? null : (thread.line ?? thread.originalLine);
+  if (line === null) return undefined;
+  return lineRefText({ lines: { end: { side: thread.side, number: line } } }, true);
+}
+
+/** The comments of `login`'s pending review among `threads`, in the threads' order. */
+export function pendingComments(
+  threads: readonly ThreadRow[],
+  login: string | undefined,
+): PendingComment[] {
+  if (login === undefined) return [];
+  return threads.flatMap((thread) =>
+    thread.comments.flatMap((comment, index) =>
+      comment.state === 'PENDING' && comment.author !== null && sameLogin(comment.author, login)
+        ? [
+            {
+              id: comment.id,
+              file: thread.path.slice(thread.path.lastIndexOf('/') + 1),
+              line: lineOf(thread),
+              reply: index > 0,
+              opening: openingOf(comment.body),
+            },
+          ]
+        : [],
+    ),
+  );
 }
 
 /** The line over the summary's foot for a summary kept from before: "Draft from 12 min ago". */
@@ -74,66 +152,95 @@ export const verdictNames: Readonly<Record<ReviewEventRow, string>> = {
 };
 
 /**
- * A verdict the dialog offers, with the line that explains it, or, for one that can't be chosen,
- * why (`off`), which its line says in its place.
- */
-export interface Verdict {
-  readonly event: ReviewEventRow;
-  readonly title: string;
-  readonly description: string;
-  readonly off: string | undefined;
-}
-
-/**
- * Why verdict `event` can't be chosen from `view`, whatever the summary says: Approve and Request
+ * Why verdict `event` can't be chosen for `subject`, whatever the summary says: Approve and Request
  * changes on your own pull request, which GitHub takes only comments on from its author, or while
  * your pending review is on another revision than the one on screen.
  */
 export function verdictRefusal(
-  view: DialogView,
+  subject: Subject,
   event: ReviewEventRow,
   label: (head: string) => string,
 ): string | undefined {
   // Any summary, so a blank one says nothing here: that's the main button's to say.
-  const refusal = plannedRefusal(view, event, 'summary');
+  const refusal = plannedRefusal(subject, event, 'summary');
   if (refusal?.kind !== 'ownPullRequest' && refusal?.kind !== 'otherRevision') return undefined;
   // Each verdict says what it is its author can't do.
   if (refusal.kind === 'ownPullRequest' && event === 'REQUEST_CHANGES') return OWN_CHANGES;
   return reasonOf(refusal, label);
 }
 
+/** Why your own pull request can't be approved. */
+export const OWN = 'Authors can’t approve their own pull request';
+
 /** Why Request changes is dimmed on your own pull request. */
 const OWN_CHANGES = 'Authors can’t request changes on their own pull request';
 
 /**
  * The verdicts the dialog offers, in `@lo/review`'s order, each dimmed with why where it can't be
- * chosen.
+ * chosen for `subject`.
  */
-export function verdictsOf(view: DialogView, label: (head: string) => string): Verdict[] {
-  const lines: Readonly<Record<ReviewEventRow, string>> = {
-    COMMENT: 'Feedback without a verdict.',
-    APPROVE: `Approves the changes at ${label(view.on)}.`,
-    REQUEST_CHANGES: 'Asks for changes before it merges.',
-  };
-  return REVIEW_EVENTS.map((event) => {
-    const off = verdictRefusal(view, event, label);
-    return { event, title: verdictNames[event], description: off ?? lines[event], off };
-  });
+export function verdictsOf(
+  subject: Subject | undefined,
+  label: (head: string) => string,
+): { value: ReviewEventRow; label: string; off: string | undefined }[] {
+  return REVIEW_EVENTS.map((event) => ({
+    value: event,
+    label: verdictNames[event],
+    off: subject && verdictRefusal(subject, event, label),
+  }));
+}
+
+/** The line under the verdicts: what the one chosen, `event`, does, or why it can't be chosen. */
+export function verdictLine(
+  subject: Subject | undefined,
+  event: ReviewEventRow,
+  label: (head: string) => string,
+): string {
+  const off = subject && verdictRefusal(subject, event, label);
+  if (off !== undefined) return `${off}.`;
+  switch (event) {
+    case 'COMMENT':
+      return 'Feedback without a verdict.';
+    case 'APPROVE':
+      return subject ? `Approves the changes at ${label(subject.on)}.` : 'Approves the changes.';
+    case 'REQUEST_CHANGES':
+      return 'Asks for changes before it merges.';
+    default:
+      event satisfies never;
+      return '';
+  }
+}
+
+/**
+ * The verdict after `event`, or with -1 the one before, among those that can be chosen for
+ * `subject`, round and round: `event` itself where there's no other.
+ */
+export function nextVerdict(
+  subject: Subject | undefined,
+  event: ReviewEventRow,
+  by: 1 | -1,
+): ReviewEventRow {
+  const count = REVIEW_EVENTS.length;
+  for (let step = 1; step < count; step += 1) {
+    const at = REVIEW_EVENTS[(REVIEW_EVENTS.indexOf(event) + by * step + count * step) % count];
+    if (at && (!subject || verdictRefusal(subject, at, (head) => head) === undefined)) return at;
+  }
+  return event;
 }
 
 /**
  * The revision your pending review is on, when it's one GitHub still has other than the one on
  * screen and showing it is what lets Approve and Request changes go: for "Show r3" under them.
  */
-export function showFor(view: DialogView): string | undefined {
-  const { pending } = view;
-  if (view.own || pending.kind !== 'pending' || pending.commit === null) return undefined;
-  return pending.commit.toLowerCase() === view.on.toLowerCase() ? undefined : pending.commit;
+export function showFor(subject: Subject): string | undefined {
+  const { own, on, pending } = subject;
+  if (own || pending.kind !== 'pending' || pending.commit === null) return undefined;
+  return pending.commit.toLowerCase() === on.toLowerCase() ? undefined : pending.commit;
 }
 
-/** Your review as the dialog plans it, from what main read as it opened. */
-function reviewOf(view: DialogView): YourReview {
-  const { pending } = view;
+/** Your review as the dialog plans it, from your pending review as main last read it. */
+function reviewOf(subject: Subject): YourReview {
+  const { pending } = subject;
   switch (pending.kind) {
     case 'unknown':
     case 'loading':
@@ -157,11 +264,12 @@ function reviewOf(view: DialogView): YourReview {
  * nothing when it can.
  */
 export function plannedRefusal(
-  view: DialogView,
+  subject: Subject,
   event: ReviewEventRow,
   body: string,
 ): SubmitRefusal | undefined {
-  const planned = reviewOf(view).submit(event, body, view.own, view.on, view.head);
+  const { own, on } = subject;
+  const planned = reviewOf(subject).submit(event, body, own, on, on);
   if (!('refusal' in planned)) return undefined;
   return refusalFrom(planned);
 }
@@ -188,7 +296,7 @@ function refusalFrom(refusal: ReviewRefusal): SubmitRefusal {
 
 /**
  * Why `refusal` keeps the review from going, as the dimmed control it's on says it, in a few words:
- * nothing for one that's a failure (`problemOf`) or that how submitting stands says already.
+ * nothing for one that's a failure (`whyOf`) or that how submitting stands says already.
  */
 export function reasonOf(
   refusal: SubmitRefusal,
@@ -203,13 +311,17 @@ export function reasonOf(
     case 'nothingToSubmit':
       return 'Write a summary or a comment first';
     case 'ownPullRequest':
-      return 'Authors can’t approve their own pull request';
+      return OWN;
     case 'paused':
       return refusal.until > now ? pausedReason(refusal.until) : undefined;
     case 'signIn':
       return SIGN_IN;
     case 'run':
       return IN_A_LAYER;
+    case 'pendingUnseen':
+      return holdsNow(refusal.review.comments);
+    case 'quit':
+      return QUIT;
     case 'pendingUnknown':
     case 'busy':
     case 'github':
@@ -225,173 +337,270 @@ export function pausedReason(until: number): string {
   return `GitHub’s rate limit resets at ${clock(until)}`;
 }
 
-/** What went wrong, as the line above the dialog's buttons says it. */
-export interface Problem {
-  readonly title: string;
+/** Why a review didn't go, or may not have. */
+export interface Why {
   readonly reason?: string | undefined;
   /** What GitHub, or the error, said, behind Details. */
   readonly details?: string | undefined;
 }
 
-/** What failed when what the dialog shows couldn't be read. */
-export const UNREAD = 'Couldn’t read the pending review';
+/** Why a review that was sent didn't go, for `refusal`: a sentence. */
+export function whyOf(
+  refusal: SubmitRefusal,
+  label: (head: string) => string,
+  now = Date.now(),
+): Why {
+  if (refusal.kind === 'pendingUnknown') return { reason: NO_ANSWER };
+  if (refusal.kind === 'github') return { reason: GITHUB_FAILED, details: refusal.message };
+  const reason = reasonOf(refusal, label, now);
+  return { reason: reason && `${reason}.` };
+}
 
-/** What went wrong when GitHub refused the review, or Lo couldn't plan it, if `refusal` says so. */
-export function problemOf(refusal: SubmitRefusal): Problem | undefined {
-  if (refusal.kind === 'pendingUnknown') return { title: COULDNT, reason: NO_ANSWER };
-  if (refusal.kind === 'github') {
-    return { title: COULDNT, reason: GITHUB_FAILED, details: refusal.message };
-  }
-  return undefined;
+/** What went wrong with the review last sent, as the line in the dialog says it. */
+export interface Problem extends Why {
+  readonly title: string;
+}
+
+/** What a review that didn't go is titled away from its pull request: "Couldn’t approve #94". */
+export function couldntSubmit(event: ReviewEventRow | undefined, number: number): string {
+  return event === undefined
+    ? `Couldn’t submit the review of #${number}`
+    : `${DIDNT[event]} #${number}`;
+}
+
+/** What a review that may be on GitHub is titled away from its pull request. */
+export function notConfirmedOn(event: ReviewEventRow | undefined, number: number): string {
+  return event === 'APPROVE'
+    ? `Approval of #${number} not confirmed`
+    : `Review of #${number} not confirmed`;
 }
 
 /** What a review that may be on GitHub is titled, by the verdict it was sent with. */
-export function notConfirmed(event: ReviewEventRow): string {
+export function notConfirmed(event: ReviewEventRow | undefined): string {
   return event === 'APPROVE' ? 'Approval not confirmed' : 'Review not confirmed';
 }
 
-/**
- * What the dialog's main button does: submit, look again for a review sent, read again what the
- * dialog shows, or close it.
- */
-export type Does = 'submit' | 'check' | 'read' | 'close';
+/** What the dialog's main button says of each verdict as it goes. */
+const WORKING: Readonly<Record<ReviewEventRow, string>> = {
+  COMMENT: 'Commenting…',
+  APPROVE: 'Approving…',
+  REQUEST_CHANGES: 'Requesting…',
+};
 
 /**
- * Where the dialog has got to, from the moment it opens until the review is done: its state, its
- * main button, the button that leaves it, what went wrong, above the buttons, and the result, for
- * an approval, which the dialog stays open to show.
+ * What the dialog's main button does now, and what went wrong before: it submits the review, named
+ * for its verdict, or, for one whose answer was lost, looks again whether it was submitted.
  */
 export interface Step {
-  readonly state: DialogState;
-  readonly primary: {
-    readonly label: string;
-    /** What it says while it's at work. */
-    readonly working: string;
-    readonly busy: boolean;
-    readonly does: Does;
-    /** Why it can't be pressed now, which dims it. */
-    readonly off: string | undefined;
-  };
+  readonly label: string;
+  /** What it says while it's at work. */
+  readonly working: string;
+  /** What it says once it's pressed while it's checked. */
+  readonly pressed: string;
+  readonly busy: boolean;
+  readonly does: 'submit' | 'check';
+  /**
+   * What a press sends, as the dialog says it: a press made while it's checked goes only if this
+   * is still so as the check ends. Nothing where a press then does nothing.
+   */
+  readonly asks: string | undefined;
+  /** Why it can't be pressed now, which dims it. */
+  readonly off: string | undefined;
   readonly problem: Problem | undefined;
-  /** What was done: "Approved #264". */
-  readonly result: string | undefined;
 }
 
 /** What the dialog is worked out from: what it holds, and how submitting stands. */
 export interface StepInput {
-  /** What main read as the dialog opened, once it has. */
-  readonly read: DialogView | undefined;
-  /** The pull request's number. */
-  readonly number: number;
+  /** What it reviews, once the pull request is read. */
+  readonly subject: Subject | undefined;
+  /** Whom it's from. */
+  readonly as: string | undefined;
   /** The verdict chosen. */
   readonly event: ReviewEventRow;
-  /** The verdict sent last from this dialog, while its result isn't known. */
-  readonly sent: ReviewEventRow | undefined;
   readonly text: string;
-  /** Main is being asked to submit it. */
-  readonly busy: boolean;
-  /** The reader asked to look again for the review sent. */
-  readonly checking: boolean;
-  /** Why the last submit didn't go. */
-  readonly refusal: SubmitRefusal | undefined;
-  /** The verdict submitted, for a review the dialog stays open to show done. */
-  readonly done: ReviewEventRow | undefined;
+  /** Whether main has said what summary it keeps, which is in `text` by then. */
+  readonly kept: boolean;
+  /** The review last sent from here, if any. */
+  readonly sent: Sent | undefined;
   /** How submitting stands, as main last said. */
   readonly state: Submitting | null;
+  /** The reader asked to look again for the review sent. */
+  readonly checking: boolean;
   /** Why nothing can be sent now: offline, signed out, a pause, a file uploading. */
   readonly blocked: string | undefined;
-  /** What went wrong reading what the dialog shows, if it couldn't be read. */
-  readonly unread?: string | undefined;
 }
 
-const SUBMIT = 'Submit review';
-const SUBMITTING = 'Submitting…';
 const CHECK = 'Check again';
 const CHECKING = 'Checking…';
 
-/**
- * Where the dialog has got to, and what it shows for it. `label` names a revision by its head. Its
- * state is the foot's: `working` while the review is sent, when nothing leaves it; `failed` while
- * what went wrong, or what isn't known, shows above the foot, with what to do; `done` once an
- * approval is.
- */
+/** What the dialog's main button does, and what went wrong. `label` names a revision by its head. */
 export function stepOf(input: StepInput, label: (head: string) => string, now = Date.now()): Step {
-  const { read, event, state } = input;
-  const step = (
-    at: DialogState,
-    primary: Partial<Step['primary']> & { label: string; does: Does },
-    rest: Partial<Omit<Step, 'state' | 'primary'>> = {},
-  ): Step => ({
-    state: at,
-    primary: { working: SUBMITTING, busy: false, off: undefined, ...primary },
+  const { subject, event, sent, state } = input;
+  const submits: Step = {
+    label: verdictNames[event],
+    working: CHECKING,
+    pressed: WORKING[event],
+    busy: false,
+    does: 'submit',
+    asks: JSON.stringify([
+      input.as,
+      event,
+      subject?.on,
+      input.text,
+      subject ? pendingCount(subject.pending) : 0,
+    ]),
+    off: undefined,
     problem: undefined,
-    result: undefined,
-    ...rest,
-  });
-  if (input.done !== undefined) {
-    return step(
-      'done',
-      { label: 'Done', does: 'close' },
-      { result: toastOf(input.done, input.number) },
-    );
+  };
+  // Its answer lost, Lo looks for it, by itself or as the reader asked. Only a read is at work.
+  const looking = state === 'checking' || (input.checking && state === 'unknown');
+  if (looking || state === 'unknown') {
+    const title = notConfirmed(sent?.event);
+    return {
+      ...submits,
+      label: CHECK,
+      does: 'check',
+      asks: undefined,
+      busy: looking,
+      problem: { title, reason: NO_ANSWER },
+    };
   }
-  if (input.busy || state === 'sending') {
-    return step('working', { label: SUBMIT, does: 'submit', busy: true });
+  // On its way, its text is held as it is.
+  if (sent?.stage === 'going' || state === 'sending') {
+    return { ...submits, busy: true, asks: undefined, working: WORKING[sent?.event ?? event] };
   }
-  const unconfirmed: Problem = { title: notConfirmed(input.sent ?? event), reason: NO_ANSWER };
-  // Its answer lost, Lo looks for it, by itself or as the reader asked: "Not confirmed" stays above
-  // the button, at work, until the look says. Only a read is at work, so the dialog can be left.
-  if (state === 'checking' || (input.checking && state === 'unknown')) {
-    return step(
-      'failed',
-      { label: CHECK, working: CHECKING, does: 'check', busy: true },
-      { problem: unconfirmed },
-    );
-  }
-  if (state === 'unknown') {
-    return step(
-      'failed',
-      { label: CHECK, working: CHECKING, does: 'check' },
-      { problem: unconfirmed },
-    );
-  }
-  if (state === 'notSubmitted') {
-    return step(
-      'failed',
-      { label: 'Try again', does: 'submit', off: input.blocked },
-      { problem: { title: COULDNT, reason: NO_ANSWER } },
-    );
-  }
-  const failed = input.refusal && problemOf(input.refusal);
-  if (failed) {
-    return step(
-      'failed',
-      { label: 'Try again', does: 'submit', off: input.blocked },
-      { problem: failed },
-    );
-  }
-  if (read === undefined && input.unread !== undefined) {
-    return step(
-      'failed',
-      { label: 'Try again', does: 'read' },
-      { problem: { title: UNREAD, details: input.unread } },
-    );
-  }
-  const refused = input.refusal && reasonOf(input.refusal, label, now);
-  // What `@lo/review` plans says why before anything's sent; a pending review that couldn't be read
-  // says nothing here, since main reads it again as it's sent.
-  const planned = read && plannedRefusal(read, event, input.text);
-  const off =
-    read === undefined
-      ? READING
-      : (input.blocked ?? refused ?? (planned && reasonOf(planned, label, now)));
-  return step('ask', { label: SUBMIT, does: 'submit', off });
+  const problem = lastProblem(sent, state, label, now);
+  if (subject === undefined) return { ...submits, off: READING, problem };
+  // What `@lo/review` plans says why before anything's sent. A pending review that isn't read, or
+  // couldn't be, holds nothing here: main reads it as it's sent.
+  const planned = plannedRefusal(subject, event, input.text);
+  // Until Lo knows of a summary it keeps, it can't say what goes, nor, till it has read your pending
+  // review, that there's nothing to.
+  const bare = event !== 'APPROVE' && input.text.trim() === '';
+  const unknown = !input.kept || (bare && subject.pending.kind === 'loading');
+  const why = unknown && planned?.kind === 'nothingToSubmit' ? undefined : planned;
+  const off = input.blocked ?? (why && reasonOf(why, label, now));
+  const busy = off === undefined && unknown;
+  return { ...submits, busy, off, problem };
 }
 
-/** Until when GitHub asked Lo to hold off writing, as the dialog read it, if that's still to come. */
-export function pausedUntil(view: DialogView, now: number): number | undefined {
-  const until = view.pausedUntil;
-  return until !== null && until > now ? until : undefined;
+/** What went wrong with the review last `sent`, if it didn't go: it says so until the next goes. */
+function lastProblem(
+  sent: Sent | undefined,
+  state: Submitting | null,
+  label: (head: string) => string,
+  now: number,
+): Problem | undefined {
+  if (sent?.stage !== 'failed') {
+    return state === 'notSubmitted' ? { title: COULDNT, reason: NO_ANSWER } : undefined;
+  }
+  const title = couldntOn(sent, label);
+  const { refusal } = sent;
+  // GitHub's answer was lost, and Lo found it wasn't submitted.
+  if (!refusal) return { title, reason: NO_ANSWER };
+  return { title, ...whyOf(refusal, label, now) };
+}
+
+/** What a review that didn't go is titled on its pull request: "Couldn’t approve r5". */
+function couldntOn({ event, on }: Sent, label: (head: string) => string): string {
+  return `${DIDNT[event]} ${label(on)}`;
+}
+
+/** How your review stands, as the header says it, in place of what approves. */
+export interface Standing {
+  /**
+   * `yours`: GitHub has it, or, while it's `going`, will as far as Lo knows; `failed`: it didn't
+   * go; `unknown`: it may have, and, while it's `going`, Lo looks.
+   */
+  readonly kind: 'yours' | 'failed' | 'unknown';
+  readonly event: ReviewEventRow | undefined;
+  readonly going: boolean;
+  readonly text: string;
+}
+
+/** What each verdict did, as the header says it: "You approved r5". */
+const DID: Readonly<Record<ReviewEventRow, string>> = {
+  COMMENT: 'You commented on',
+  APPROVE: 'You approved',
+  REQUEST_CHANGES: 'You requested changes on',
+};
+
+/** What each verdict didn't do. */
+const DIDNT: Readonly<Record<ReviewEventRow, string>> = {
+  COMMENT: 'Couldn’t comment on',
+  APPROVE: 'Couldn’t approve',
+  REQUEST_CHANGES: 'Couldn’t request changes on',
+};
+
+/** How long the header says a comment without a verdict went, in milliseconds. */
+export const SAYS_COMMENTED = 4_000;
+
+/**
+ * How long after a verdict went the merge status may still be as it was before: from then on, what
+ * GitHub says of it is so.
+ */
+const CATCHES_UP = 15_000;
+
+/**
+ * The review last `sent`, and how submitting stands, `state`, while they still say something: one
+ * that didn't go, as far as Lo knew, says nothing more once GitHub shows its verdict as yours,
+ * which it didn't at the press, as when it's given on github.com instead.
+ */
+export function stillSaid<S extends Submitting | null>(
+  sent: Sent | undefined,
+  state: S,
+  read: VerdictRead | undefined,
+): { readonly sent: Sent | undefined; readonly state: S | null } {
+  if (sent?.stage !== 'failed') return { sent, state };
+  const { event, on, had } = sent;
+  const says = (yours: Sent['had']) => yours?.event === event && yours.on === on;
+  return says(read?.yours) && !says(had) ? { sent: undefined, state: null } : { sent, state };
+}
+
+/**
+ * How your review of the revision on screen, `on`, stands: as the review last `sent` from here does,
+ * at once, and then as GitHub says in the merge status, `read`. Nothing where you haven't given a
+ * verdict on it.
+ */
+export function standingOf(
+  {
+    sent,
+    state,
+    on,
+    read,
+  }: {
+    readonly sent: Sent | undefined;
+    readonly state: Submitting | null;
+    readonly on: string | undefined;
+    readonly read: VerdictRead | undefined;
+  },
+  label: (head: string) => string,
+): Standing | undefined {
+  if (state === 'checking' || state === 'unknown') {
+    const text = notConfirmed(sent?.event);
+    return { kind: 'unknown', event: sent?.event, going: state === 'checking', text };
+  }
+  if (sent?.stage === 'failed') {
+    return { kind: 'failed', event: sent.event, going: false, text: couldntOn(sent, label) };
+  }
+  if (state === 'notSubmitted')
+    return { kind: 'failed', event: undefined, going: false, text: COULDNT };
+  const did = (event: ReviewEventRow, head: string, going: boolean): Standing => ({
+    kind: 'yours',
+    event,
+    going,
+    text: `${DID[event]} ${label(head)}`,
+  });
+  if (sent?.stage === 'going') return did(sent.event, sent.on, true);
+  const settled = read !== undefined && read.readAt > (sent?.at ?? 0) + CATCHES_UP;
+  if (sent?.stage === 'done' && sent.on === on && !settled) return did(sent.event, sent.on, false);
+  const yours = read?.yours;
+  return yours?.on != null && yours.on === on ? did(yours.event, yours.on, false) : undefined;
+}
+
+/** `until`, when GitHub asked Lo to hold off writing until, if that's still to come. */
+export function pausedUntil(until: number | null | undefined, now: number): number | undefined {
+  return until != null && until > now ? until : undefined;
 }
 
 /** Whether a review can't be sent now, as submitting stands: it's sent, or may be on GitHub. */
@@ -399,7 +608,7 @@ export function held(state: Submitting | null): boolean {
   return state === 'sending' || state === 'checking' || state === 'unknown';
 }
 
-/** What a review submitted did, as its toast, or an approval's dialog, says it: "Approved #4821". */
+/** What a review submitted did, as its toast says it, where its header isn't on screen: "Approved #4821". */
 export function toastOf(event: ReviewEventRow | null, number: number): string {
   switch (event) {
     case 'APPROVE':

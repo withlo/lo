@@ -203,6 +203,7 @@ export default defineFeature(contract, {
         watcher?.compareFrom(id, commit === undefined ? undefined : oid.parse(commit)),
       clone: (id) => watcher?.clone(id),
       drawn: (id, head) => watcher?.drawn(id, head),
+      stay: (id, head) => watcher?.stay(id, head),
       begin: (id, login) => sending().begin(id, login),
       sending: (id, login, send) => sending().sending(id, login, send),
       onRefresh: (refresher, shows) => refreshes.listen(refresher, shows),

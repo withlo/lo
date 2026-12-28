@@ -77,12 +77,12 @@ function button(text: string): HTMLButtonElement {
   return found;
 }
 
-/** Presses `⌘⏎` in the dialog. */
+/** Presses `⌘⏎` in the dialog, after another key, so it's never the last one doubled. */
 function send(): void {
   act(() => {
-    dialog()?.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }),
-    );
+    for (const each of [{ key: 'F13' }, { key: 'Enter', metaKey: true }]) {
+      dialog()?.dispatchEvent(new KeyboardEvent('keydown', { ...each, bubbles: true }));
+    }
   });
 }
 

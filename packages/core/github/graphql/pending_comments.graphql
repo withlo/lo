@@ -1,0 +1,26 @@
+# The comments a review holds, $first a page: right before your pending review is submitted, which
+# publishes them all.
+query PendingComments($id: ID!, $first: Int!, $after: String) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  node(id: $id) {
+    __typename
+    ... on PullRequestReview {
+      comments(first: $first, after: $after) {
+        totalCount
+        pageInfo {
+          hasNextPage
+          endCursor
+        }
+        nodes {
+          id
+        }
+      }
+    }
+  }
+}
