@@ -40,7 +40,7 @@ import {
   uploadsIn,
 } from '../../comments/window/shared.ts';
 import { saysApproval, yourVerdict } from '../../merge/window/shared.ts';
-import { showRevision as shows } from '../../revisions/window/shared.ts';
+import { headDrawn, showRevision as shows } from '../../revisions/window/shared.ts';
 import {
   activeTab,
   namedIn,
@@ -397,9 +397,10 @@ function takeKept(view: string, kept: KeptReview): void {
   else if (reviewStore.getState().dialog?.view === view) changeDialog(view, { text });
 }
 
-/** The revision on screen in view `view`, once it's known. */
+/** The revision on screen in view `view`, the one its diff there draws, once it's known. */
 function shownOn(view: string): string | undefined {
-  return (headOnScreen(revisions.get(view)) ?? pullOf(view)?.shown ?? undefined)?.toLowerCase();
+  const main = headOnScreen(revisions.get(view)) ?? pullOf(view)?.shown ?? undefined;
+  return (headDrawn(view) ?? main)?.toLowerCase();
 }
 
 /**

@@ -4,7 +4,8 @@
 // threader draw each one in an element of its own. A file's header counts what its threads hold.
 // A thread that comes on a line on screen waits for the line to leave the screen, so nothing the
 // reader is looking at moves: a diff waits a moment for its tab's threads before it's first drawn,
-// so those on its first screen come with it.
+// so those on its first screen come with it. As another diff takes the place of the one on screen,
+// the threader has the comment boxes open in it go across, or the other wait for one that can't.
 
 import type {
   CommentLines,
@@ -71,6 +72,21 @@ export interface Threader {
   pathOf?(tab: string, thread: string): string | undefined;
   /** The path of the file whose lines a comment box asked for in tab `tab`'s diff waits for, if any. */
   sought?(tab: string): string | undefined;
+  /**
+   * The paths of the files the comment boxes open in tab `tab`'s diff are on: what takes the diff's
+   * place needs their lines first.
+   */
+  written?(tab: string): readonly string[];
+  /**
+   * Whether `next`, the diff ready to take the place of tab `tab`'s on screen, has no place for a
+   * comment box the reader is writing there: it waits until that's sent or closed.
+   */
+  keeps?(tab: string, next: DrawnDiff): boolean;
+  /**
+   * Tab `tab`'s diff on screen gives way to another, drawn right after this: the comment boxes open in
+   * it open there as they are.
+   */
+  crosses?(tab: string): void;
   /**
    * Whether tab `tab`'s threads' first read has ended: with its threads, with why there are none,
    * or with none to read.
@@ -158,17 +174,39 @@ export function changed(tab: string): void {
  * that stops it.
  */
 export function onThreads(tab: string, listener: () => void): () => void {
-  let each = listeners.get(tab);
+  return listenIn(listeners, tab, listener);
+}
+
+/** Adds `listener` to those of tab `tab` in `among`. Returns a function that takes it out. */
+function listenIn(
+  among: Map<string, Set<() => void>>,
+  tab: string,
+  listener: () => void,
+): () => void {
+  let each = among.get(tab);
   if (!each) {
     each = new Set();
-    listeners.set(tab, each);
+    among.set(tab, each);
   }
   each.add(listener);
   return () => {
-    const kept = listeners.get(tab);
+    const kept = among.get(tab);
     kept?.delete(listener);
-    if (kept?.size === 0) listeners.delete(tab);
+    if (kept?.size === 0) among.delete(tab);
   };
+}
+
+/** What hears of tabs' comment boxes, by tab, while a diff waits for one. */
+const boxListeners = new Map<string, Set<() => void>>();
+
+/** Says tab `tab`'s comment boxes changed: a diff that waits for one looks again. */
+export function boxesChanged(tab: string): void {
+  for (const listener of boxListeners.get(tab) ?? []) listener();
+}
+
+/** Calls `listener` each time tab `tab`'s comment boxes change. Returns a function that stops it. */
+export function onBoxes(tab: string, listener: () => void): () => void {
+  return listenIn(boxListeners, tab, listener);
 }
 
 /** Whether two lists of threads place the same threads the same way, in the same order. */

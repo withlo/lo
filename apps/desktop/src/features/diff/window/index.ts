@@ -358,8 +358,8 @@ export default {
       checked: () => besideNow() || narrowNow() || shownLayout.shownNow() === 'inline',
     },
     whitespace: {
-      run: withDiff(async ({ loader }) => {
-        await changeSetting(whitespace, loader.whitespaceShown() ? 'hide' : 'show');
+      run: withDiff(async ({ tab }) => {
+        await changeSetting(whitespace, loaderOf(tab).whitespaceShown() ? 'hide' : 'show');
       }),
       enabled: drawnNow,
       checked: () => settingNow(whitespace) === 'hide',

@@ -14,7 +14,12 @@ describe('what the diff waits to show', () => {
   it('is the last thing asked for', () => {
     wantThread('tab', 'T1');
     wantPlace('tab', PLACE, drawnName('h', null));
-    expect(wantedIn('tab')).toEqual({ kind: 'place', target: PLACE, left: 'h|' });
+    expect(wantedIn('tab')).toEqual({
+      kind: 'place',
+      target: PLACE,
+      left: 'h|',
+      focus: true,
+    });
     wantThread('tab', 'T2');
     expect(wantedIn('tab')).toEqual({ kind: 'thread', thread: 'T2', focus: false });
     expect(wantedIn('other')).toBeUndefined();

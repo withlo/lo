@@ -8,7 +8,8 @@
 // reader moves the cursor, opens or closes it. `e` closes a file the reader marks viewed at once,
 // and puts the next file's header where the reader expects it. Review threads go under their lines
 // as the threader places them, now and each time they change, and each file's header counts what
-// its hold.
+// its hold. While the loader is on what's next, the view goes on as it is, on what the loader kept of
+// its files (`hold`): it takes every key, click and scroll until the next takes its place.
 
 import {
   createDiffView,
@@ -36,6 +37,7 @@ import { findKey } from '../../find/window/shared.ts';
 import {
   comparisonHere,
   type ShownMarks,
+  showsRevision,
   viewedFailureOf,
   viewedMarkOf,
 } from '../../revisions/window/shared.ts';
@@ -53,14 +55,14 @@ import { type Nearby, nearby } from './carried.ts';
 import { hintsShown, restedIn } from './code.ts';
 import { explainer, marksOf, onExplained, sameMarks } from './explained.ts';
 import { diffFileOf, drawnFrom, headerOf, skipOf, startWith } from './files.ts';
-import type { Entry, Loader, Moved, Ready, Shown } from './loader.ts';
+import type { Entry, Loader, Moved, Ready, Shown, Sink } from './loader.ts';
 import { main } from './main.ts';
 import { followLabel } from './moved.ts';
 import { renderNotes } from './notes.ts';
 import { renderProblem } from './problems.tsx';
 import { noMore, STOPS } from './spent.ts';
 import { linesCame, setDrawn, takeReveal } from './tabs.ts';
-import { drawnName, shown as shownWanted, wantedIn } from './wanted.ts';
+import { drawnName, shown as shownWanted, type Wanted, wantedIn } from './wanted.ts';
 import {
   type DiffThreads,
   type DrawnDiff,
@@ -140,6 +142,16 @@ export interface Drawing {
   setMarks(marks: ShownMarks): void;
   /** Where the view is, to come back to in another. */
   place(): Place;
+  /**
+   * The loader is on what's next: the view goes on as it is, of `copy`, what the loader kept of its
+   * files, until it's stopped.
+   */
+  hold(copy: Loader): void;
+  /**
+   * The large files the reader asked to load whose lines aren't in: of a view held, the next one's to
+   * load.
+   */
+  asks(): readonly string[];
   /**
    * Says whether the diff is the middle view on screen: while it's hidden, its keys and its place
    * in the window's history are another view's, and once it's shown again it takes them back,
@@ -289,6 +301,8 @@ export interface DrawOptions {
    * nothing of what's on screen, which is what's next.
    */
   held?: boolean | undefined;
+  /** Large files to load, as the reader asked for them in the view this takes the place of. */
+  asked?: readonly string[] | undefined;
 }
 
 /** How many views the page has drawn, for the smoke test. */
@@ -297,7 +311,10 @@ let draws = 0;
 /** Draws the view of `entries`, fills in what's been worked out, and hooks it up. */
 export function draw(options: DrawOptions): Drawing {
   draws += 1;
-  const { parent, tab, loader, entries, at, comparison, compareFrom } = options;
+  const { parent, tab, entries, at, comparison, compareFrom } = options;
+  /** What the files are of: the tab's loader, or once the view is held, what that kept of them. */
+  let { loader } = options;
+  let heldNow = options.held === true;
   /** A place in this view, as the tab's history keeps it: with the comparison it's in. */
   const entryAt = (target: Target): HistoryEntry => ({
     view: 'diff',
@@ -697,7 +714,8 @@ export function draw(options: DrawOptions): Drawing {
         pending.delete(id);
         if (waiting?.change === 'bring' && apply(id, 'bring', waiting.start)) return;
         asked.add(id);
-        loader.load(id);
+        // Held, the next view loads it.
+        if (!heldNow) loader.load(id);
       },
       menu: (target, x, y) => {
         openMenu(target, { x, y });
@@ -836,16 +854,19 @@ export function draw(options: DrawOptions): Drawing {
   /**
    * What the diff waits to show, once this view is on screen and can: a thread another feature
    * asked for, once it has it, shown as a jump to it shows it, with focus staying where it is, or in
-   * the code where a link from a view asked for it; or a place in the tab's history, in a view of another comparison than the one it was
-   * asked for in front of, with the cursor on it and focus in it. With code beside a reading view,
-   * the line Lands.
+   * the code where a link from a view asked for it; or a place asked for in front of another diff than
+   * this one, as one in the tab's history, in another comparison, with the cursor on it, and focus in
+   * it where that was asked for. With code beside a reading view, the line Lands. A thread shown in a
+   * view held is shown in the next too.
    */
+  let shownHeld: Wanted | undefined;
   const showWanted = () => {
     const wanted = wantedIn(tab.id);
-    if (showing === undefined || wanted === undefined) return;
+    if (showing === undefined || wanted === undefined || wanted === shownHeld) return;
     if (wanted.kind === 'thread') {
       if (!view.openThread(wanted.thread, true)) return;
-      shownWanted(tab.id);
+      if (heldNow) shownHeld = wanted;
+      else shownWanted(tab.id);
       view.showThread(wanted.thread);
       if (besideNow()) view.land({ kind: 'thread', thread: wanted.thread });
       if (wanted.focus) view.focus();
@@ -854,9 +875,10 @@ export function draw(options: DrawOptions): Drawing {
     if (wanted.left === drawnName(at, comparison)) return;
     shownWanted(tab.id);
     strayed();
-    view.reveal(wanted.target);
+    if (wanted.target.kind === 'file') toTop(wanted.target.file);
+    else view.reveal(wanted.target);
     if (besideNow()) view.land(wanted.target);
-    view.focus();
+    if (wanted.focus) view.focus();
   };
   // Each file's diff and highlighting came with it, or its failure.
   view.setMoves(shownMoves);
@@ -864,7 +886,7 @@ export function draw(options: DrawOptions): Drawing {
     const failure = loader.failure(id);
     if (failure) fail(id, failure);
   }
-  const detach = loader.attach({
+  const sink: Sink = {
     near: () => view.keysFile(),
     lines(id) {
       coming.add(id);
@@ -893,7 +915,15 @@ export function draw(options: DrawOptions): Drawing {
         if (held.has(id) || coming.has(id) || shownAs.get(id)?.tokens === tokens) return;
         setTokens(id, tokens);
       }),
-  });
+  };
+  /** Hears the loader, as it is now. Returns a function that stops it. */
+  const hear = () => {
+    const each = [loader.attach(sink), loader.subscribe(startNow), loader.subscribe(showPartial)];
+    return () => {
+      for (const stop of each) stop();
+    };
+  };
+  let deaf = hear();
   const scrolled = () => {
     rest();
     // The reader moves, by the wheel, a key or a jump: labels that waited come unseen with it. A
@@ -908,8 +938,6 @@ export function draw(options: DrawOptions): Drawing {
       parent.removeEventListener('scroll', scrolled, { capture: true });
       clearTimeout(still);
     },
-    loader.subscribe(startNow),
-    loader.subscribe(showPartial),
     keys.subscribe(() => view.setVimKeys(keys.vimKeys())),
     onExplained(tab.id, explain),
     onThreads(tab.id, () => showThreads()),
@@ -923,9 +951,15 @@ export function draw(options: DrawOptions): Drawing {
       return;
     }
     showing = [
+      showsRevision(tab.id, at, comparison === null),
       setDrawn(tab.id, {
         view,
-        loader,
+        get loader() {
+          return loader;
+        },
+        get held() {
+          return heldNow;
+        },
         tab: tab.id,
         pull: { owner: tab.owner, repo: tab.repo, number: tab.number },
         order: files.map((file) => file.id),
@@ -1087,6 +1121,10 @@ export function draw(options: DrawOptions): Drawing {
   showThreads(true);
   const last = threader()?.lastStop?.(tab.id);
   if (last !== undefined) view.walkFrom(last);
+  // Asked for in the view before, a file still kept out here loads, as `za` on it does.
+  for (const id of options.asked ?? []) {
+    if (drawn.get(id) === 'out') view.fold({ kind: 'header', file: id, side: 'new' }, 'toggle');
+  }
   made = true;
   return {
     view,
@@ -1102,11 +1140,19 @@ export function draw(options: DrawOptions): Drawing {
     },
     place: placeNow,
     setShown,
+    hold(copy) {
+      if (heldNow) return;
+      heldNow = true;
+      deaf();
+      loader = copy;
+      deaf = hear();
+    },
+    asks: () => [...asked],
     stop() {
       setShown(false);
       pacer.stop();
       if (testing && window.loDiff === testing) window.loDiff = undefined;
-      detach();
+      deaf();
       for (const stop of stops) stop();
     },
   };

@@ -20,7 +20,7 @@ import { offlineLabel } from '../../../window/explain.ts';
 import { PATH_LIMIT, pathBytes, type TreePath } from '../../tree/contract.ts';
 import type { Marked } from '../contract.ts';
 import { main } from './main.ts';
-import { views } from './store.ts';
+import { drawn, views } from './store.ts';
 
 /** A changed file's viewed mark: viewed, not yet, or changed since it was viewed. */
 export type Mark = 'viewed' | 'unviewed' | 'dismissed';
@@ -240,11 +240,28 @@ function connectionRefusal(pull: PullView): string | undefined {
 }
 
 /**
- * The head of what `tab`'s diff shows: the newer side of the comparison on screen, or the head on
- * screen.
+ * The head on screen in `tab`, whose pull request is `pull`: the one its diff there draws, or while no
+ * diff is, the newer side of what main compares, or the head it shows.
  */
-function headOf(tab: string, pull: PullView): string | undefined {
-  return views.get(tab)?.comparison?.to ?? pull.shown ?? undefined;
+export function headOf(tab: string, pull: PullView | undefined): string | undefined {
+  return drawn.get(tab)?.head ?? views.get(tab)?.comparison?.to ?? pull?.shown ?? undefined;
+}
+
+/**
+ * The head of the push loaded in `tab`, as its pull request `pull` has it, that's newer than the one
+ * its diff on screen still draws: none while that's the newest loaded.
+ */
+export function loadedPast(tab: string, pull: PullView | undefined): string | undefined {
+  const on = drawn.get(tab)?.head;
+  if (on === undefined) return undefined;
+  const view = views.get(tab);
+  const heads = view?.revisions.map(({ head }) => head) ?? [];
+  const at = heads.indexOf(on);
+  // One the revisions don't have yet was pushed since they were read.
+  const newer = (head: string) =>
+    head !== on && (!heads.includes(head) || (at !== -1 && heads.indexOf(head) > at));
+  for (const head of [pull?.shown, view?.comparison?.to]) if (head && newer(head)) return head;
+  return undefined;
 }
 
 /**
@@ -313,7 +330,12 @@ function writable(
   if (at === undefined) return refused('Opening pull request…');
   // GitHub marks a file viewed as of the newest push, so only a diff up to it can.
   if (marking && pull.newer !== null) return refused('This revision is out of date');
-  if (marking && at !== pull.shown) return refused('Compare up to the latest revision first');
+  if (marking && at !== pull.shown) {
+    const loading = loadedPast(tab, pull);
+    if (loading === undefined) return refused('Compare up to the latest revision first');
+    const number = views.get(tab)?.revisions.find((each) => each.head === loading)?.number;
+    return refused(`${number ? `r${number}` : 'The newest push'} isn’t on screen yet`);
+  }
   return { kind: 'can', as: pull.acting.login, model, path, marking, at };
 }
 

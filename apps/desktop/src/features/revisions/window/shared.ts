@@ -5,24 +5,27 @@
 // a pull request's tab holds back what it shows first, which the overview and the diff both keep.
 // Each tab's revisions and what it compares, for another feature to read, and to compare another
 // pair, as the threads panel does to show a thread, and the diff's history to go back; and to show one
-// revision, as "Show r5" does wherever a newer push stops what the reader is at.
+// revision, as "Show r5" does wherever a newer push stops what the reader is at. The revision on screen
+// is the one the diff there draws: while another loads, that's still the one before, for whoever asks.
 
 import type { ToastAction } from '@lo/ui';
 
 import { announce, withdraw } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
 import { contract as tabContract } from '../../tab/contract.ts';
-import { pullOf, useTabState } from '../../tab/window/shared.ts';
+import { pullOf, usePull, useTabState } from '../../tab/window/shared.ts';
 import type { TreePath } from '../../tree/contract.ts';
 import type { Compared, ComparisonView } from '../contract.ts';
 import { compareFailed } from './failed.ts';
 import { afterHold as heldAfter, holdLimit as heldFor } from './hold.ts';
 import { main } from './main.ts';
 import { problemWords } from './model.ts';
-import { catchUp, marked, views } from './store.ts';
+import { catchUp, drawn, marked, views } from './store.ts';
 import {
   countIn,
   failureIn,
+  headOf,
+  loadedPast,
   markable,
   markIn,
   markRefusal,
@@ -220,11 +223,41 @@ export function comparisonNamed(view: ComparisonView, name: string): Compared | 
   return { from: from === 'base' ? null : from, to };
 }
 
-/** What tab `tab` compares on screen, named as a place in its history keeps it: none until known. */
+/** What tab `tab` compares on screen, as its diff there draws it, or else as main says. */
+export function comparedHere(tab: string): Compared | undefined {
+  return drawn.get(tab)?.compared ?? comparedIn(views.get(tab));
+}
+
+/**
+ * What tab `tab` compares on screen, as its diff there draws it, named as a place in its history keeps
+ * it: none until known.
+ */
 export function comparisonHere(tab: string): string | undefined {
+  const view = views.get(tab);
+  // At the head it was drawn at, though main is on a newer one.
+  if (drawn.get(tab)?.whole) return view && 'whole';
+  const compared = comparedHere(tab);
+  return view && compared && comparisonName(view, compared);
+}
+
+/** What main has tab `tab` compare, named as {@link comparisonHere} names what's still on screen. */
+export function comparisonNext(tab: string): string | undefined {
   const view = views.get(tab);
   const compared = comparedIn(view);
   return view && compared && comparisonName(view, compared);
+}
+
+/**
+ * Tab `tab`'s diff on screen shows the revision with head `head`, against its base as the `whole` pull
+ * request or as main compares it, until the function it returns is called.
+ */
+export function showsRevision(tab: string, head: string, whole: boolean): () => void {
+  const compared = whole ? { from: null, to: head } : comparedIn(views.get(tab));
+  const shows = { head, compared: compared?.to === head ? compared : undefined, whole };
+  drawn.set(tab, shows);
+  return () => {
+    if (drawn.get(tab) === shows) drawn.set(tab, undefined);
+  };
 }
 
 /**
@@ -315,9 +348,42 @@ export function compareAgain(
   return compareTo(tab, compared);
 }
 
-/** The head on screen in tab `tab`, as main takes it: what it compares up to, or the head it shows. */
+/** The head tab `tab`'s diff on screen draws: none while it's on another view. */
+export function headDrawn(tab: string): string | undefined {
+  return drawn.get(tab)?.head;
+}
+
+/** Calls `listener` as any tab's diff on screen may draw another head. Returns a function that stops it. */
+export function onHeadDrawn(listener: () => void): () => void {
+  return drawn.subscribe(listener);
+}
+
+/** {@link headDrawn}, re-rendering as it changes. */
+export function useHeadDrawn(tab: string): string | undefined {
+  return useTabState(drawn, tab, (shows) => shows?.head);
+}
+
+/**
+ * The head on screen in tab `tab`: the one its diff there draws, or else, as main takes it, what it
+ * compares up to, or the head it shows.
+ */
 export function headOnScreen(tab: string): string | undefined {
-  return views.get(tab)?.comparison?.to ?? pullOf(tab)?.shown ?? undefined;
+  return headOf(tab, pullOf(tab));
+}
+
+/** {@link headOnScreen}, re-rendering as it changes. */
+export function useHeadOnScreen(tab: string): string | undefined {
+  useHeadDrawn(tab);
+  useRevisions(tab);
+  return headOf(tab, usePull(tab));
+}
+
+/**
+ * The head of the newer push that takes the place of the one tab `tab`'s diff on screen still draws,
+ * once that's ready: none while the diff draws the newest the tab has loaded.
+ */
+export function headLoading(tab: string): string | undefined {
+  return loadedPast(tab, pullOf(tab));
 }
 
 /** Whether revision `head` was pushed after the one tab `tab` shows, as one it doesn't know yet was. */

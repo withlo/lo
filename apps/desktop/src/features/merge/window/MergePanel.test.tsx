@@ -79,6 +79,7 @@ vi.mock('../../revisions/window/shared.ts', async (original) => ({
   ...(await original<typeof RevisionsShared>()),
   revisionLabel: (_view: unknown, head: string) => (head.startsWith('b') ? 'r5' : 'r3'),
   headOnScreen: () => on.compared ?? on.shown,
+  useHeadOnScreen: () => on.compared ?? on.shown,
 }));
 
 /** Whether a comment that goes in your pending review waits for a file to upload, and who hears it. */

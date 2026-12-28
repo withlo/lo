@@ -48,9 +48,9 @@ import { currentMenu, useMenuTarget } from '../../../window/commands/menus.tsx';
 import { registry } from '../../../window/commands/registry.ts';
 import { useReviewUploading } from '../../comments/window/shared.ts';
 import {
-  headOnScreen,
   revisionLabel,
   revisionsOf,
+  useHeadOnScreen,
   useRevisions,
 } from '../../revisions/window/shared.ts';
 import stacks from '../../stacks/keys.ts';
@@ -949,7 +949,7 @@ export function MergePanel({
     state && !merged ? litIn(tab, state) : { lit: undefined, titled: 'status' as const };
   const who = whoOf(tab);
   // The head on screen.
-  const on = headOnScreen(id) ?? '';
+  const on = useHeadOnScreen(id) ?? '';
   const rows =
     state && asked && !merged && !going
       ? shownRows(panelRows(state, queue, now, who), state, asked)

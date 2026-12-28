@@ -1,10 +1,11 @@
 // What a pull request's tab's diff waits to show, that the diff on screen can't show yet: a review
 // thread another feature asked for, such as the threads panel, when the diff isn't drawn, or is
 // about to be drawn anew, as for another comparison; or a place in the tab's history in another
-// comparison, which going back or forward asked for. The next diff drawn that has the thread opens
-// it and puts it at the top of the screen; the next diff drawn of another comparison than the one
-// on screen as it was asked for shows the place. The reader's next key, click or wheel drops what
-// still waits: they've moved on, and it would move what they're reading.
+// comparison, which going back or forward asked for, or in the push that's loading, as a link asks
+// for it. The next diff drawn that has the thread opens it and puts it at the top of the screen; the
+// next diff drawn of another head or comparison than the one on screen as it was asked for shows the
+// place. The reader's next key, click or wheel drops what still waits: they've moved on, and it would
+// move what they're reading.
 
 import { KEY_EVENT, type Target } from '@lo/ui/commands';
 
@@ -20,7 +21,12 @@ const INPUT = [KEY_EVENT, 'pointerdown', 'wheel'] as const;
  */
 export type Wanted =
   | { readonly kind: 'thread'; readonly thread: string; readonly focus: boolean }
-  | { readonly kind: 'place'; readonly target: Target; readonly left: string };
+  | {
+      readonly kind: 'place';
+      readonly target: Target;
+      readonly left: string;
+      readonly focus: boolean;
+    };
 
 /** What each tab's diff waits to show, and what stops it waiting. */
 const wanted = new Map<string, { readonly wanted: Wanted; readonly stop: () => void }>();
@@ -54,11 +60,11 @@ export function wantThread(tab: string, thread: string, focus = false): void {
 }
 
 /**
- * Has tab `tab`'s diff show `target`, with the cursor on it and focus in it, once a diff of another
- * comparison than `left`, the one on screen now, is drawn.
+ * Has tab `tab`'s diff show `target`, with the cursor on it, and focus in it unless `focus` is false,
+ * once a diff of another head or comparison than `left`, the one on screen now, is drawn.
  */
-export function wantPlace(tab: string, target: Target, left: string): void {
-  want(tab, { kind: 'place', target, left });
+export function wantPlace(tab: string, target: Target, left: string, focus = true): void {
+  want(tab, { kind: 'place', target, left, focus });
 }
 
 /** What tab `tab`'s diff waits to show, if anything. */

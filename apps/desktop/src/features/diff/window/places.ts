@@ -4,7 +4,9 @@
 // diff; a review thread another feature shows in the diff; and any file opened whole. A place in a
 // view not on screen waits for it to be drawn. With code beside a reading view, the code on screen
 // shows a link's place where it is, and the line Lands; and it follows what has focus in the reading
-// view, recording nothing and leaving focus there.
+// view, recording nothing and leaving focus there. While a push or another comparison loads, the diff
+// on screen is still the one before: what it has is shown in it, and what's of the next in that, once
+// it's drawn, unless the reader does anything else first.
 
 import { KEY_EVENT, type Side, type Target } from '@lo/ui/commands';
 
@@ -14,6 +16,7 @@ import {
   compareAgain,
   comparisonComing,
   comparisonHere,
+  comparisonNext,
   holdLimit,
 } from '../../revisions/window/shared.ts';
 import { besideNow, focusInView, showMiddle } from '../../tab/window/shared.ts';
@@ -21,7 +24,15 @@ import { fileKey, type TreePath } from '../../tree/contract.ts';
 import { onShowFile, pathOf } from '../../tree/window/shared.ts';
 import type { Version } from '../contract.ts';
 import { keyOf } from './loader.ts';
-import { drawnFor, loaderOf, onDrawn, revealWhenDrawn } from './tabs.ts';
+import {
+  type Drawn,
+  drawnFor,
+  filesOn,
+  givesWay,
+  loaderOf,
+  onDrawn,
+  revealWhenDrawn,
+} from './tabs.ts';
 import { drawnName, keepWanted, shown, wantPlace, wantThread } from './wanted.ts';
 import { changeAt, changedIn, DIFF_VIEW, known, opened, versionOf, WHOLE_VIEW } from './whole.ts';
 
@@ -100,7 +111,7 @@ export function openWhole(
   how: ShowHow = 'go',
 ): void {
   if (how === 'go') leave();
-  const loader = loaderOf(tab);
+  const loader = filesOn(tab);
   const change = changedIn(loader.snapshot().state?.files, file.key);
   asks += 1;
   known.update(tab, (paths) => new Map(paths).set(file.key, file.path));
@@ -133,7 +144,8 @@ export function showThread(tab: string, thread: string, when: ShowWhen): boolean
   const drawn = drawnFor(tab);
   if (drawn && when !== 'drawn') {
     const has = drawn.view.openThread(thread, true);
-    if (!has && when === 'now') return false;
+    // The diff that's loading may have it.
+    if (!has && when === 'now' && !drawn.held) return false;
     leave();
     shown(tab);
     if (has) {
@@ -144,7 +156,7 @@ export function showThread(tab: string, thread: string, when: ShowWhen): boolean
         if (focusInView()) drawn.view.focus();
       }
     }
-    if (when === 'both') wantThread(tab, thread);
+    if (when === 'both' || !has) wantThread(tab, thread);
     return true;
   }
   leave();
@@ -178,7 +190,13 @@ export function goToThread(tab: string, thread: string, how: ShowHow): boolean {
     });
     return true;
   }
-  if (!drawn.view.openThread(thread, true)) return false;
+  if (!drawn.view.openThread(thread, true)) {
+    if (!drawn.held) return false;
+    // The diff that's loading may have it.
+    leave();
+    wantThread(tab, thread, true);
+    return true;
+  }
   leave();
   shown(tab);
   drawn.view.showThread(thread);
@@ -281,6 +299,11 @@ function place(
         ? { kind: 'file', file }
         : { kind: 'line', at: { file, side, line } };
     const drawn = drawnFor(tab);
+    if (drawn && givesWay(tab)) {
+      // It's a place in the next diff, whose lines may have other numbers than those on screen.
+      wantPlace(tab, target, nameOf(drawn), focus);
+      return;
+    }
     if (drawn) {
       // The file's lines are under its header: brought on screen by the least scroll, it'd be at the
       // foot of it.
@@ -311,9 +334,15 @@ function place(
   );
 }
 
+/** Names the diff drawn, for what's to show in the next one in its place. */
+function nameOf(drawn: Drawn): string {
+  const { ready } = drawn.loader.snapshot();
+  return drawnName(ready?.at, ready?.comparison);
+}
+
 /** The whole path of the file `key` names in tab `tab`, as it was opened, the diff has it, or the tree. */
 function pathFor(tab: string, key: string): TreePath {
-  const change = changedIn(loaderOf(tab).snapshot().state?.files, key);
+  const change = changedIn(filesOn(tab).snapshot().state?.files, key);
   return known.get(tab).get(key) ?? change?.path ?? pathOf(tab, key);
 }
 
@@ -350,23 +379,27 @@ function placeOf(target: Target): { file: string; side: Side } | undefined {
  * Shows `target` in tab `tab`'s diff and focuses it: at once if the diff is drawn; otherwise once
  * it's drawn again, if it has the file, bringing it on screen. In another comparison than the one
  * on screen, `within`, it's compared again first, and shown once its diff is drawn. Going there is
- * the reader's last move, so another comparison still coming is called off, or replaced. Says
- * whether it could.
+ * the reader's last move, so another comparison still coming is called off, or replaced, though its
+ * diff only waits to be drawn. Says whether it could.
  */
 function revealInDiff(tab: string, target: Target, within: string | undefined): boolean {
   const onScreen = comparisonHere(tab);
   const name = within ?? onScreen;
-  if (name !== undefined && (name !== onScreen || comparisonComing(tab) !== undefined)) {
+  const drawn = drawnFor(tab);
+  // Main has the diff on screen give way to another comparison's.
+  const loading = drawn !== undefined && comparisonNext(tab) !== onScreen;
+  const other = name !== onScreen;
+  if (name !== undefined && (other || loading || comparisonComing(tab) !== undefined)) {
     const asked = compareAgain(tab, name);
     if (typeof asked !== 'string') return false;
-    if (asked === 'coming') {
-      const state = loaderOf(tab).snapshot().ready;
-      wantPlace(tab, target, drawnName(state?.at, state?.comparison));
-      if (!drawnFor(tab)) showMiddle(tab, DIFF_VIEW);
+    // The one on screen has the place, whatever's drawn next.
+    if (drawn ? other : asked === 'coming') {
+      const ready = loaderOf(tab).snapshot().ready;
+      wantPlace(tab, target, drawn ? nameOf(drawn) : drawnName(ready?.at, ready?.comparison));
+      if (!drawn) showMiddle(tab, DIFF_VIEW);
       return true;
     }
   }
-  const drawn = drawnFor(tab);
   if (drawn) {
     if (!drawn.view.reveal(target)) return false;
     drawn.view.focus();
