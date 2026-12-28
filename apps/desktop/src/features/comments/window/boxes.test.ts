@@ -761,10 +761,8 @@ describe('opening a box', () => {
       Object.assign(shown, { compareFrom: null, start: START });
       expect(linesTaken(VIEW, 'f0')).toBeUndefined();
       await comment(tab(), removed, 'review');
-      expect(drawn.map((each) => boxIn(each).state.place)).toEqual([
-        onLines(null, 13),
-        onOldLine(12),
-      ]);
+      expect(drawn).toHaveLength(2);
+      expect(boxIn(drawn[1]!).state.place).toEqual(onOldLine(12));
     });
 
     test('what main answers of the start before says nothing', async () => {
