@@ -1833,7 +1833,7 @@ test.for<[string, () => ReviewWrite, (like: Interaction) => Interaction]>([
     // Which comment it made is said before the reads hold it, for whoever draws them.
     const heard: unknown[] = [];
     const sent = t.poller.sendReview(pr(1), write(), {
-      made: ({ comment }) => heard.push([comment, comments()]),
+      made: (posted) => heard.push([posted.comment, comments()]),
     });
     expect(await t.finish(sent)).toMatchObject({ comment: 'PRRC_9' });
     expect(heard).toEqual([['PRRC_9', ['PRRC_0']]]);
