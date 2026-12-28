@@ -126,6 +126,8 @@ export class TimelineTab {
   #asked = false;
   /** Whether the reader waits on it while the tab is on screen: not while another view is. */
   #waited = false;
+  /** Whether it has been on screen: until then the reader may never come to it. */
+  #shown = false;
   /** Whether the description's HTML has been asked for ahead of the timeline. */
   #described = false;
   #poller: TimelinePoller | undefined;
@@ -259,16 +261,22 @@ export class TimelineTab {
       }
     }
     this.#asked = true;
-    this.#describe();
     return { timeline: this.timeline(), sidebar: this.sidebar() };
   }
 
+  /** The timeline is on screen, asked for before: its description's HTML is read beside it. */
+  shown(): void {
+    this.#shown = true;
+    this.#describe();
+  }
+
   /**
-   * Has the description's HTML read beside a first timeline the reader waits on, once GitHub has
-   * said that the pull request is there.
+   * Has the description's HTML read beside a first timeline, while nothing of that is in, once it's
+   * on screen and GitHub has said that the pull request is there.
    */
   #describe(): void {
-    if (this.#described || !this.#waited || !this.#poller || this.#timeline) return;
+    if (this.#described || !this.#shown || !this.#poller) return;
+    if (this.#timeline ?? this.#newest ?? this.#carried.timeline) return;
     if (this.#info?.state === undefined) return;
     this.#described = true;
     this.#options.describe().catch((error: unknown) => {

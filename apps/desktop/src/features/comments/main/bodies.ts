@@ -4,9 +4,11 @@
 // Either way its attachments are at their lasting addresses (`signatures.ts`).
 
 import { GithubError, PullRef, type Poller, type RenderedBodies } from '@lo/github';
+import { mayHoldHtml } from '@lo/markdown';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import type { PullTabInfo } from '../../tab/service.ts';
+import { READY_WITHIN } from '../contract.ts';
 import type { AskedPosts, KeptBodies } from '../service.ts';
 import type { Renderings } from './renderings.ts';
 import type { ReadAgain, Signatures } from './signatures.ts';
@@ -26,35 +28,39 @@ export interface BodiesSources {
 /** How many descriptions' HTML waits for its Markdown at once: the last ones read. */
 const MOST_AHEAD = 4;
 
-/** How long one still on its way is waited for once its Markdown is in, in milliseconds. */
-export const AHEAD_WITHIN = 100;
+/**
+ * How long one still on its way is waited for where its description may hold HTML, in milliseconds:
+ * half of what the window waits, which leaves it the rest to draw the posts from the answer.
+ */
+export const AHEAD_WITHIN = READY_WITHIN / 2;
+
+/** How long one is held, in milliseconds: the description may have been edited since. */
+export const AHEAD_FOR = 60_000;
 
 /** Descriptions' HTML read before their Markdown is in, each until it's first asked for. */
 export class Ahead {
-  /** By account and pull request, in the order they were read. */
-  readonly #reads = new Map<string, Promise<string | undefined>>();
+  /** By account and pull request, in the order they were read, each with when that was. */
+  readonly #reads = new Map<string, { at: number; html: Promise<string | undefined> }>();
 
   /** Holds what `read` brings of `pull`'s description as account `login`. One that fails says nothing. */
   hold(login: string, pull: PullRef, read: Promise<string | undefined>): void {
-    this.#reads.set(
-      keyOf(login, pull),
-      read.catch(() => undefined),
-    );
+    const html = read.catch(() => undefined);
+    this.#reads.set(keyOf(login, pull), { at: Date.now(), html });
     const [oldest] = this.#reads.keys();
     if (this.#reads.size > MOST_AHEAD && oldest !== undefined) this.#reads.delete(oldest);
   }
 
-  /** What was read of it, which it lets go of, or nothing if it's not in within {@link AHEAD_WITHIN}. */
-  async take(login: string, pull: PullRef): Promise<string | undefined> {
+  /** What was read of it, which it lets go of, or nothing if it isn't in `within` milliseconds. */
+  async take(login: string, pull: PullRef, within: number): Promise<string | undefined> {
     const key = keyOf(login, pull);
     const read = this.#reads.get(key);
-    if (read === undefined) return undefined;
     this.#reads.delete(key);
+    if (read === undefined || Date.now() - read.at > AHEAD_FOR) return undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<undefined>((resolve) => {
-      timer = setTimeout(() => resolve(undefined), AHEAD_WITHIN);
+      timer = setTimeout(() => resolve(undefined), within);
     });
-    const html = await Promise.race([read, late]);
+    const html = await Promise.race([read.html, late]);
     clearTimeout(timer);
     return html;
   }
@@ -91,12 +97,12 @@ export async function keptBodies(
   if (info?.acting?.kind !== 'account') return { description: undefined, bodies: new Map() };
   const { login } = info.acting;
   const pull = pullOf(info);
+  const describe = async (markdown: string) =>
+    (await sources.renderings.read(login, { post: pull.key, markdown })) ??
+    // One that can't hold HTML draws from its Markdown, so it waits for nothing.
+    (await sources.ahead.take(login, pull, mayHoldHtml(markdown) ? AHEAD_WITHIN : 0));
   const [described, ...read] = await Promise.all([
-    description === undefined
-      ? undefined
-      : sources.renderings
-          .read(login, { post: pull.key, markdown: description })
-          .then((html) => html ?? sources.ahead.take(login, pull)),
+    description === undefined ? undefined : describe(description),
     ...posts.map(({ id: post, markdown }) => sources.renderings.read(login, { post, markdown })),
   ]);
   const bodies = posts.flatMap((post, at) => {

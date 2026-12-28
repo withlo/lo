@@ -30,7 +30,7 @@ function follow(context: FeatureContext<typeof contract>, id: string): void {
 export default defineFeature(contract, {
   uses: [tabs, github, bodies],
   handlers: {
-    show({ id, waited }, context) {
+    show({ id, waited, shown }, context) {
       const info = context.use(tabs).pull(id);
       if (!info) throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
       let tab = followed.get(id);
@@ -50,7 +50,9 @@ export default defineFeature(contract, {
         followed.set(id, tab);
         tab.update(info);
       }
-      return tab.show(waited);
+      const answer = tab.show(waited);
+      if (shown) tab.shown();
+      return answer;
     },
     retry({ id }) {
       return followed.get(id)?.retry();

@@ -2,7 +2,7 @@ import { GithubError, PullRef, type Poller, type RenderedBodies } from '@lo/gith
 import { describe, expect, it, vi } from 'vitest';
 
 import type { PullTabInfo } from '../../tab/service.ts';
-import { Ahead, AHEAD_WITHIN, keptBodies, readAhead, readBodies } from './bodies.ts';
+import { Ahead, AHEAD_FOR, AHEAD_WITHIN, keptBodies, readAhead, readBodies } from './bodies.ts';
 import { postPlace, type Place } from './kept.ts';
 import { Renderings } from './renderings.ts';
 import { SIGNED_FOR, Signatures } from './signatures.ts';
@@ -329,23 +329,45 @@ describe('readAhead', () => {
     expect(await described(sources)).toBeUndefined();
   });
 
-  it('is waited for a moment while it’s on its way, and no longer', async () => {
+  it('is waited for a moment while it’s on its way where the description may hold HTML, and never elsewhere', async () => {
     vi.useFakeTimers();
     try {
       const { sources } = sourcesOf(
         info(),
         () => new Promise((resolve) => setTimeout(() => resolve(READ), 1000)),
       );
-      await readAhead(sources, 't1');
-      await vi.advanceTimersByTimeAsync(1000 - AHEAD_WITHIN / 2);
-      const soon = described(sources);
-      await vi.advanceTimersByTimeAsync(AHEAD_WITHIN);
-      expect(await soon).toBe('<p>Hi</p>');
+      /** What it gives of a description of `markdown` asked for `before` ms before it's in, `after` ms later. */
+      const given = async (markdown: string, before: number, after: number) => {
+        await readAhead(sources, 't1');
+        await vi.advanceTimersByTimeAsync(1000 - before);
+        let said: string | undefined = 'nothing yet';
+        void keptBodies(sources, 't1', { posts: [], description: markdown }).then((kept) => {
+          said = kept.description;
+        });
+        await vi.advanceTimersByTimeAsync(after);
+        return said;
+      };
+      expect(await given('<b>Hi</b>', AHEAD_WITHIN / 2, AHEAD_WITHIN / 2)).toBe('<p>Hi</p>');
+      expect(await given('<b>Hi</b>', 1000, AHEAD_WITHIN)).toBeUndefined();
+      expect(await given('Hi', 1000, 0)).toBeUndefined();
+      expect(await given('Hi', 0, 0)).toBe('<p>Hi</p>');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
-      await readAhead(sources, 't1');
-      const never = described(sources);
-      await vi.advanceTimersByTimeAsync(AHEAD_WITHIN);
-      expect(await never).toBeUndefined();
+  it('is held a minute, since the description may be edited', async () => {
+    vi.useFakeTimers();
+    try {
+      const { sources } = sourcesOf(info(), readIt);
+      for (const [after, html] of [
+        [AHEAD_FOR, '<p>Hi</p>'],
+        [AHEAD_FOR + 1, undefined],
+      ] as const) {
+        await readAhead(sources, 't1');
+        vi.advanceTimersByTime(after);
+        expect(await described(sources)).toBe(html);
+      }
     } finally {
       vi.useRealTimers();
     }
