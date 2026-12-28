@@ -401,7 +401,10 @@ describe('the local copy, on a full disk', () => {
     await settle();
     const details = () => document.querySelector('[role="dialog"]');
     const button = () => [...(details()?.querySelectorAll('button') ?? [])].at(-1);
-    const says = () => [details()?.querySelector('strong')?.textContent, button()?.textContent];
+    const says = () => [
+      details()?.querySelector('[role="alert"] p')?.textContent,
+      button()?.textContent,
+    ];
     return { says, press: () => click(button() ?? null) };
   }
 

@@ -120,13 +120,11 @@ async function started() {
     accounts,
     measured,
     said,
-    /** How many pictures each folder there holds. */
+    /** What kind of folder each picture is in: an account's, or avatars'. */
     async held() {
       const names = await readdir(join(folder, 'images'), { recursive: true });
       const files = names.filter((name) => name.includes('/'));
-      return Object.entries(Object.groupBy(files, (name) => name.replace(/[-/].*/, ''))).map(
-        ([kind, all = []]) => `${kind} ${all.length}`,
-      );
+      return files.map((name) => name.replace(/[-/].*/, '')).toSorted();
     },
   };
 }
@@ -143,7 +141,7 @@ describe('startImages', () => {
     lo.remove('octocat');
     // What's deleted is before Lo has stopped.
     await lo.served.stop();
-    expect(await held()).toEqual(['account 1', 'avatars 1']);
+    expect(await held()).toEqual(['account', 'avatars']);
     expect(lo.served.sizes()).toEqual([]);
     expect([lo.heard, lo.clears]).toEqual([[], []]);
   });
@@ -158,7 +156,7 @@ describe('startImages', () => {
     const next = run();
     await new Promise((resolve) => setTimeout(resolve, 0));
     await next.served.stop();
-    expect(await held()).toEqual(['account 1']);
+    expect(await held()).toEqual(['account']);
   });
 
   it('keeps nothing as the cache is cleared, and measures each image again after', async () => {
@@ -179,7 +177,7 @@ describe('startImages', () => {
     expect(measured).toEqual([size]);
     expect(lo.served.sizes()).toEqual([size]);
     await lo.served.stop();
-    expect(await held()).toEqual(['account 1']);
+    expect(await held()).toEqual(['account']);
     expect(said).toEqual([]);
   });
 

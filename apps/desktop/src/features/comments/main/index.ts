@@ -274,7 +274,7 @@ export default defineFeature(contract, {
       },
       signatures,
     };
-    const { images } = (served = startImages({
+    served = startImages({
       asking: { ...asking, fetch },
       database,
       folder: join(cacheFolder, 'images'),
@@ -283,7 +283,8 @@ export default defineFeature(contract, {
       changed: (bot) => publish('bots', bot),
       measured: (image) => publish('measured', image),
       log,
-    }));
+    });
+    const { images } = served;
     const windowSession = session.fromPartition(windowPartition);
     stops.push(
       serveImages(windowSession, async (address): Promise<ServedImage | undefined> => {

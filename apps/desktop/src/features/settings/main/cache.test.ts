@@ -88,7 +88,9 @@ describe('clear', () => {
         await Promise.resolve();
         order.push('images');
       },
-      () => order.push('overviews'),
+      () => {
+        order.push('overviews');
+      },
     ];
     await clear({ cache }, saved, others);
     expect(order).toEqual(['copies', 'answers', 'images', 'overviews']);
