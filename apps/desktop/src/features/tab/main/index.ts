@@ -209,13 +209,15 @@ export default defineFeature(contract, {
       drawn: (id, head) => watcher?.drawn(id, head),
       stay: (id, head) => watcher?.stay(id, head),
       takeStart: (id) => watcher?.takeStart(id),
+      place: (id, part) => tabsOf(context).place(id, part),
+      keepPlace: (id, part, place) => tabsOf(context).keepPlace(id, part, place),
       begin: (id, login) => sending().begin(id, login),
       sending: (id, login, send) => sending().sending(id, login, send),
       onRefresh: (refresher, shows) => refreshes.listen(refresher, shows),
     }),
   ],
   handlers: {
-    list: (_input, context) => tabsOf(context).list(),
+    list: (_input, context) => tabsOf(context).whole(),
     open: (opening, context) => tabsOf(context).open(opening),
     close({ id }, context) {
       tabsOf(context).close(id);
@@ -261,6 +263,9 @@ export default defineFeature(contract, {
     layout: (_input, context) => windowOf(context).layout(),
     keepLayout(layout, context) {
       windowOf(context).keepLayout(layout);
+    },
+    keepPlace({ id, part, place }, context) {
+      tabsOf(context).keepPlace(id, part, place ?? undefined);
     },
     async openExternal({ url }) {
       // The contract refuses anything else; this holds even if it's loosened.
@@ -308,6 +313,7 @@ export default defineFeature(contract, {
             list.remember(id, { login, repository });
           }
         },
+        forgetAccount: (login) => list.forgetAccount(login),
       },
       starts: new Starts(context.database),
       log,

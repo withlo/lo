@@ -60,6 +60,8 @@ export interface JobConfig {
   now: () => number;
   /** A clock that only moves forward, for how long a job has followed its merge. */
   monotonic: () => number;
+  /** Where the jobs say what a listener threw. */
+  log: (message: string) => void;
 }
 
 /** How long GitHub asks to wait after a secondary rate limit that doesn't say: at least a minute. */
@@ -225,6 +227,7 @@ export class MergeJobs {
       followFor: 10 * 60_000,
       now: () => Date.now(),
       monotonic: () => performance.now(),
+      log: () => {},
       ...config,
     };
   }
@@ -351,8 +354,18 @@ export class MergeJobs {
     }
   }
 
+  /**
+   * Tells every listener `pull`'s job changed. What one throws is logged and goes no further: the job
+   * goes on all the same, rather than staying as it was with nothing following it.
+   */
   #emit(pull: PullRef, done: boolean): void {
-    for (const listener of this.#listeners) listener({ pull, done });
+    for (const listener of this.#listeners) {
+      try {
+        listener({ pull, done });
+      } catch (error) {
+        this.#config.log(`following what a merge came to: ${String(error)}`);
+      }
+    }
   }
 
   /** Whether `held` is still `pull`'s job, and still running: not ended, by stopping or otherwise. */

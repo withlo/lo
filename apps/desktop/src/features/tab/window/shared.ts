@@ -17,6 +17,7 @@ import {
 } from 'react';
 import { useStore } from 'zustand';
 
+import { fail, saidBy } from '../../../window/commands/notices.tsx';
 import { defineSlot } from '../../../window/slots.tsx';
 import {
   runViewId,
@@ -33,7 +34,7 @@ import { Account } from './Account.tsx';
 import { blocked, sendsOff as sendsOffIn } from './banners.ts';
 import { onClosing as hearClosings, type Leaving } from './closing.ts';
 import { holdAbove, holdRows, inSight, type HeldRows } from './heldAbove.ts';
-import { makeTabState, type TabState, useKept } from './kept.ts';
+import { makeTabState, type Saved, type TabState, useKept } from './kept.ts';
 import {
   besideDrawn,
   layout,
@@ -744,6 +745,21 @@ export function namedIn(
   return number === undefined ? undefined : { owner: held.owner, repo: held.repo, number };
 }
 
+/** Opens `url`, a page on GitHub, in the browser, and says so if that failed. */
+export async function openOnGithub(url: string): Promise<void> {
+  try {
+    await main().openExternal({ url });
+  } catch (error) {
+    console.error("Lo couldn't open a page on GitHub:", error);
+    fail('Couldn’t open GitHub’s page', saidBy(error));
+  }
+}
+
+/** Opens pull request `number` of `repo`, as owner/repo, on GitHub ({@link openOnGithub}). */
+export function openPullOnGithub(repo: string, number: number): void {
+  void openOnGithub(`https://github.com/${repo}/pull/${number}`);
+}
+
 /**
  * Shows the tab that holds view `id`, as a click on it in the strip does, for what opens in it to
  * be seen: settled once main has done so, or at once where it's on screen or no tab holds it.
@@ -865,16 +881,17 @@ export function onTabSwitch(listener: (id: string) => void): () => void {
  * State a feature keeps for each open tab: a value a tab, or a view of a pull request's tab, by its
  * id, forgotten as the tab closes.
  */
-export type { TabState } from './kept.ts';
+export type { Saved, TabState } from './kept.ts';
 
 /**
  * Makes a store of a feature's state for each tab, a Zustand store of its own: what the tree has
  * open, say, so a tab shows it again when it's back on screen. Each view of a pull request's tab
  * has its own value, by the view's id, so each layer keeps its own. A value starts as `initial()`
- * makes it, the first time it's asked for, and goes when its tab closes.
+ * makes it, the first time it's asked for, and goes when its tab closes. With `saved`, main keeps it
+ * across restarts, as one part of where the reader is in the view.
  */
-export function tabState<T>(initial: () => T): TabState<T> {
-  return makeTabState(initial);
+export function tabState<T, K = never>(initial: () => T, saved?: Saved<T, K>): TabState<T> {
+  return makeTabState(initial, saved);
 }
 
 /**

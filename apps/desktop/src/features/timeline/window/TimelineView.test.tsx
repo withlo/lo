@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // The timeline's view while it's read: `c` opens the box at its end with no row there yet, and the
-// rows come above it with the box, what's typed in it and its focus as they were. And while it's on
-// screen: what would move something there is held, and a button says so until it's pressed.
+// rows come above it with the box, what's typed in it and its focus as they were. While it's on
+// screen: what would move something there is held, and a button says so until it's pressed. And an
+// event that stands for several, which `za` expands.
 
 import type { ComposerEvents, ComposerInit } from '@lo/ui/code';
 import { holdRegistry, NO_TARGET } from '@lo/ui/commands';
@@ -11,16 +12,23 @@ import { afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } fr
 
 import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
+import type * as Comments from '../../comments/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
-import type { Item, TimelineView } from '../contract.ts';
+import type { Item, Timeline, TimelineView } from '../contract.ts';
 import { READING } from './actions.ts';
 import feature from './index.ts';
-import { takeTimeline } from './store.ts';
+import { focusedRows, places, takeTimeline } from './store.ts';
 import { TimelineMiddle } from './TimelineView.tsx';
 
 const HEAD = 'a'.repeat(40);
 let VIEW = 't0';
+
+// Its first rows wait for their posts to be ready to draw, which `store.test.ts` tests: here they are.
+vi.mock('../../comments/window/shared.ts', async (original) => ({
+  ...(await original<typeof Comments>()),
+  readyPosts: () => Promise.resolve(),
+}));
 
 /** The editors drawn, each a text field. */
 const editors = vi.hoisted(() => ({ drawn: [] as HTMLTextAreaElement[] }));
@@ -52,11 +60,15 @@ const said = vi.hoisted(() => ({ pull: undefined as unknown, tab: undefined as u
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   activeTab: () => said.tab,
+  namedIn: () => said.tab,
   pullOf: () => said.pull,
   usePull: () => said.pull,
   useLogin: () => 'rozed-bot',
   runOf: () => undefined,
 }));
+
+/** What main was asked to open. */
+const opened: unknown[] = [];
 
 installBridge({
   'app.info': () => ({ nonce: 'n0' }),
@@ -66,6 +78,10 @@ installBridge({
   'revisions.list': () => undefined,
   // GitHub hasn't answered.
   'timeline.show': () => new Promise(() => {}),
+  'open.open': (asked) => {
+    opened.push(asked);
+    return { kind: 'browser' };
+  },
 });
 
 function pull(): PullView {
@@ -111,16 +127,16 @@ const CLOSED: Item = {
   event: { actor: { login: 'mona', type: 'User' }, at: AT },
 };
 
-/** The timeline, read: its description, with no text, and the comments `ids` after it. */
-function read(...ids: string[]): TimelineView {
+/** The timeline, read: its description, with no text, and `items` after it. */
+function readWith(items: Timeline['items']): TimelineView {
   return {
     id: VIEW,
     status: 'ready',
     timeline: {
       description: { author: { login: 'mona', type: 'User' }, body: '', createdAt: AT },
-      items: ids.map((id) => ({ cursor: id, item: comment(id) })),
+      items,
       leftOut: 0,
-      count: ids.length,
+      count: items.length,
       shownUpdatedAt: AT,
       readInFullAt: AT,
     },
@@ -129,6 +145,11 @@ function read(...ids: string[]): TimelineView {
     retryAt: null,
     stalled: false,
   };
+}
+
+/** The timeline, read: its description, with no text, and the comments `ids` after it. */
+function read(...ids: string[]): TimelineView {
+  return readWith(ids.map((id) => ({ cursor: id, item: comment(id) })));
 }
 
 /** Lets what's under way settle: what's queued, and what React draws. */
@@ -248,6 +269,51 @@ test('`c` before the timeline is read opens its box at once, and its rows come a
   expect(field.value).toBe('Ship it');
 });
 
+test('it opens where the reader last was in it once its rows are there, and keeps where they rest', async () => {
+  layOut();
+  const rows = read('IC_1', 'IC_2', 'IC_3', 'IC_4');
+  const host = await drawTimeline();
+  act(() => takeTimeline(rows));
+  await settle();
+  const pane = host.querySelector('[data-lo-scope="timeline"]')!;
+  const keys = [...host.querySelectorAll<HTMLElement>('li[data-key]')].map(
+    (row) => row.dataset['key'] ?? '',
+  );
+  expect(pane.scrollTop).toBe(0);
+  expect(places.get(VIEW)).toBeUndefined();
+  pane.dispatchEvent(new Event('scrollend'));
+  expect(places.get(VIEW)).toEqual({ key: keys[0], offset: 0 });
+  unmount();
+
+  nextView();
+  const last = { key: keys[2]!, offset: 20 };
+  places.set(VIEW, last);
+  const back = await drawTimeline();
+  expect(places.get(VIEW)).toEqual(last);
+  act(() => takeTimeline({ ...rows, id: VIEW }));
+  await settle();
+  // The third row, 200 px down, goes 20 px under the top.
+  expect(back.querySelector('[data-lo-scope="timeline"]')!.scrollTop).toBe(180);
+});
+
+test('it opens on an event the reader was on, though that’s one with others by then, and the keyboard is on it', async () => {
+  layOut();
+  const event = { actor: { login: 'ravi-k', type: 'User' }, at: AT };
+  const pushed = ['c0', 'c1'].map((cursor) => ({
+    cursor,
+    item: { kind: 'forcePushed' as const, event, branch: 'head' as const },
+  }));
+  places.set(VIEW, { key: 'c1', offset: 20 });
+  focusedRows.set(VIEW, 'c1');
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([{ cursor: 'IC_1', item: comment('IC_1') }, ...pushed])));
+  await settle();
+  // The two are the third row, 200 px down, by the first's key.
+  expect(host.querySelectorAll('li[data-key]')).toHaveLength(3);
+  expect(host.querySelector('[data-lo-scope="timeline"]')!.scrollTop).toBe(180);
+  expect(focusedRows.get(VIEW)).toBe('c0');
+});
+
 test('a timeline that can’t be read leaves the box it was asked for with, under why', async () => {
   const host = await drawTimeline();
   await act(async () => {
@@ -260,6 +326,104 @@ test('a timeline that can’t be read leaves the box it was asked for with, unde
   expect(host.textContent).toContain('Can’t show the timeline');
   expect(editors.drawn).toHaveLength(1);
   expect(document.activeElement).toBe(editors.drawn[0]);
+});
+
+test('force-pushes one after another are one event, which `za` expands and collapses', async () => {
+  const host = await drawTimeline();
+  const [a, b, c] = ['a', 'b', 'c'].map((letter) => letter.repeat(40));
+  const event = { actor: { login: 'ravi-k', type: 'User' }, at: AT };
+  act(() =>
+    takeTimeline(
+      readWith([
+        { cursor: 'c0', item: { kind: 'forcePushed', event, branch: 'head', before: a, after: b } },
+        { cursor: 'c1', item: { kind: 'forcePushed', event, branch: 'head', before: b, after: c } },
+      ]),
+    ),
+  );
+  await settle();
+  expect(host.querySelectorAll('[role="option"]')).toHaveLength(2);
+  const row = host.querySelector('[data-key="c0"]')!;
+  expect(row.textContent).toContain('ravi-k force-pushed 2 times aaaaaaa→ccccccc');
+  const expand = command('timeline.expand');
+  const target = { kind: 'row', row: 'c0' } as const;
+  expect(expand.enabled?.({ kind: 'row', row: 'description' })).toBe(
+    'Nothing to expand on this event',
+  );
+  expect(expand.labelled?.(target)).toBe('Expand event');
+  await act(async () => {
+    await expand.run(target);
+  });
+  expect([...row.querySelectorAll('ol li')].map((each) => each.textContent)).toEqual([
+    expect.stringContaining('aaaaaaa→bbbbbbb'),
+    expect.stringContaining('bbbbbbb→ccccccc'),
+  ]);
+  expect(expand.labelled?.(target)).toBe('Collapse event');
+  await act(async () => {
+    await expand.run(target);
+  });
+  expect(expand.labelled?.(target)).toBe('Expand event');
+});
+
+test('a mention and a commit are links, which main opens', async () => {
+  const host = await drawTimeline();
+  const event = { actor: { login: 'renovate', type: 'Bot' }, at: AT };
+  const url = 'https://github.com/rozed-dev/other/pull/7';
+  const source = { kind: 'pullRequest', repository: 'rozed-dev/other', number: 7 } as const;
+  act(() =>
+    takeTimeline(
+      readWith([
+        {
+          cursor: 'c0',
+          item: {
+            kind: 'crossReference',
+            event,
+            source: { ...source, title: 'Cache misses', url },
+            willClose: false,
+          },
+        },
+        { cursor: 'c1', item: { kind: 'merged', event, commit: HEAD, into: 'main' } },
+      ]),
+    ),
+  );
+  await settle();
+  const links = [...host.querySelectorAll<HTMLElement>('[role="option"] [role="link"]')];
+  expect(links.map((each) => each.textContent)).toEqual([
+    'rozed-dev/other#7 Cache misses',
+    HEAD.slice(0, 7),
+  ]);
+  expect(host.querySelector('[data-key="c1"]')?.textContent).toContain('renovate Bot merged');
+  for (const link of links) act(() => link.click());
+  expect(opened).toEqual([
+    { text: url },
+    { text: `https://github.com/rozed-dev/e2e/commit/${HEAD}` },
+  ]);
+});
+
+test('a force-push that joins the last event is new, and `j` there shows it', async () => {
+  onTestFinished(holdRegistry(createRegistry(feature.commands, 'mac')));
+  layOut();
+  const event = { actor: { login: 'ravi-k', type: 'User' }, at: AT };
+  const pushed = ['c0', 'c1'].map((cursor) => ({
+    cursor,
+    item: { kind: 'forcePushed' as const, event, branch: 'head' as const },
+  }));
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith(pushed.slice(0, 1))));
+  await settle();
+  act(() => takeTimeline(readWith(pushed)));
+  await settle();
+  expect(newsButton(host)?.textContent).toContain('1 new event');
+  const down = async () => {
+    await act(async () => {
+      await command('timeline.down').run(NO_TARGET);
+    });
+    await settle();
+  };
+  await down();
+  expect(host.textContent).not.toContain('force-pushed 2 times');
+  await down();
+  expect(host.textContent).toContain('force-pushed 2 times');
+  expect(newsButton(host)).toBeUndefined();
 });
 
 test('a comment that comes while the reader types is said, and a press shows it with focus and what’s typed left in the box', async () => {

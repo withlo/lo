@@ -86,6 +86,7 @@ function row(changes: Partial<Extract<Row, { kind: 'comment' }>> = {}): Row {
     id: 'IC_1',
     author: { login: 'rozed-bot', type: 'User' },
     at: AT,
+    edited: undefined,
     body: 'Looks right.',
     url: 'https://github.com/rozed-dev/e2e/pull/94#issuecomment-1',
     byAuthor: false,

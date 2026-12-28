@@ -18,6 +18,7 @@ function comment(key: string, login = 'ravi-k', changes: Partial<Comment> = {}):
     id: key,
     author: { login, type: 'User' },
     at: AT,
+    edited: undefined,
     body: 'Looks right.',
     url: `https://github.com/rozed-dev/e2e/pull/94#${key}`,
     byAuthor: false,
@@ -35,9 +36,11 @@ function review(key: string, login = 'ravi-k'): Row {
     id: key,
     author: { login, type: 'User' },
     at: AT,
+    edited: undefined,
     body: '',
     url: `https://github.com/rozed-dev/e2e/pull/94#${key}`,
     verdict: 'approved',
+    dismissed: false,
     revision: 1,
     hidden: false,
     comments: 0,
@@ -48,7 +51,8 @@ function push(key: string, actor: string): Row {
   return {
     kind: 'push',
     key,
-    actor,
+    also: [],
+    actor: { login: actor, type: 'User' },
     at: AT,
     commits: [{ oid: 'a'.repeat(40), headline: 'Limit by cost' }],
     revision: 2,
@@ -59,14 +63,15 @@ function checks(key: string, state: 'passed' | 'running' = 'running'): Row {
   return { kind: 'checks', key, state, oid: 'a'.repeat(40), revision: 2 };
 }
 
-function labelled(key: string, login: string): Row {
+function labelled(key: string, login: string, also: readonly string[] = []): Row {
   return {
     kind: 'event',
     key,
+    also,
     glyph: 'tag',
     tone: 'neutral',
     parts: [
-      { kind: 'name', name: login },
+      { kind: 'name', name: login, bot: false },
       { kind: 'text', text: ' added ' },
     ],
     at: AT,
@@ -120,6 +125,31 @@ describe('newsOf', () => {
       first: 'p2',
     });
     expect(ownIn([FIRST], undefined).size).toBe(0);
+  });
+
+  it('takes one that others joined for the row that was drawn, whichever of them comes first', () => {
+    const [e1, e2] = [labelled('e1', 'mona'), labelled('e2', 'mona')];
+    const both = labelled('e1', 'mona', ['e2']);
+    // One joins it, two drawn become one, and it joins one that came after it, as a force-push does.
+    expect(changesOf([FIRST, e1], [FIRST, both], ME)).toMatchObject({
+      came: [],
+      changed: [both],
+      gone: [],
+    });
+    expect(changesOf([FIRST, e1, e2], [FIRST, both], ME)).toMatchObject({
+      came: [],
+      changed: [both],
+      gone: [],
+    });
+    const later = labelled('e2', 'mona', ['e1']);
+    expect(changesOf([FIRST, e1], [FIRST, later, comment('c2')], ME)).toMatchObject({
+      came: [{ key: 'c2' }],
+      under: new Set(['e1']),
+      changed: [later],
+      gone: [],
+    });
+    // The one that joined it is new, where it hasn't been on screen.
+    expect(news([FIRST, e1], [FIRST, both], ['e1'])).toEqual({ says: '1 new event', first: 'e1' });
   });
 
   it('says an edit or a deletion held is a change, and never that it’s new', () => {
