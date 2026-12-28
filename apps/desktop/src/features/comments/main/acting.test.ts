@@ -32,7 +32,7 @@ import {
   type UnsaidAct,
 } from '../contract.ts';
 import type { GoesWith } from '../service.ts';
-import { asAsked, changeRefused } from './acting.ts';
+import { changeRefused, sinceAsked } from './acting.ts';
 import { DraftStore } from './drafts.ts';
 import { PressedStore } from './pressed.ts';
 import { Writer, type WriterPoller } from './writer.ts';
@@ -677,8 +677,9 @@ describe('deleting', () => {
     });
     // A reply came meanwhile, so the thread no longer goes with it.
     fake.comments.set(MINE, { body: 'Start higher?', count: 2 });
-    expect(await made.remove('t1', THREAD, MINE, asked)).toMatchObject({
-      refusal: { kind: 'changed' },
+    expect(await made.remove('t1', THREAD, MINE, asked)).toEqual({
+      kind: 'refused',
+      refusal: { kind: 'replied' },
     });
     fake.threads.held = {
       nodes: [thread([{ id: MINE, author: 'ravi-k', body: 'Start higher?' }])],
@@ -1397,12 +1398,14 @@ test('Lo changes only your own comments, and checks a delete against what the qu
     resolved: false,
     reviewComments: 2,
   };
-  expect(asAsked({ body: 'Text', pending: true, onlyComment: true }, now)).toBe(true);
+  const asked = { body: 'Text', pending: true, onlyComment: true };
+  expect(sinceAsked(asked, now)).toBeUndefined();
   // Shown as posted while the review it's in was on its way, and pending still.
-  expect(asAsked({ body: 'Text', pending: false, onlyComment: true }, now)).toBe(true);
-  const posted = { ...now, state: 'SUBMITTED' as const };
-  expect(asAsked({ body: 'Text', pending: true, onlyComment: true }, posted)).toBe(false);
-  expect(asAsked({ body: 'Text', pending: true, onlyComment: false }, now)).toBe(false);
+  expect(sinceAsked({ ...asked, pending: false }, now)).toBeUndefined();
+  expect(sinceAsked(asked, { ...now, state: 'SUBMITTED' })).toBe('posted');
+  expect(sinceAsked(asked, { ...now, body: 'Texts' })).toBe('changed');
+  expect(sinceAsked(asked, { ...now, threadComments: 2 })).toBe('replied');
+  expect(sinceAsked({ ...asked, onlyComment: false }, now)).toBe('alone');
 });
 
 /** Whether each of `acts` says thread `THREAD`'s change is on its way. */

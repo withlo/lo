@@ -101,7 +101,7 @@ import {
 } from '../contract.ts';
 import { CATCHES_UP, LOOKS } from '../../review/contract.ts';
 import type { GoesWith, NotWith } from '../service.ts';
-import { actRefusal, asAsked, changeRefused, inThread, readComment } from './acting.ts';
+import { actRefusal, changeRefused, inThread, readComment, sinceAsked } from './acting.ts';
 import {
   holdsPullComment,
   onPull,
@@ -1173,12 +1173,12 @@ export class Writer {
         return { kind: 'refused', refusal: { kind: 'notAllowed', reasons: now.cannotUpdate } };
       }
       // A comment on the pull request itself is in no review and no thread: only its text counts.
-      const same = thread === null ? sameCommentText(asked.body, now.body) : asAsked(asked, now);
-      if (!same) {
+      const edited = sameCommentText(asked.body, now.body) ? undefined : 'changed';
+      const since = thread === null ? edited : sinceAsked(asked, now);
+      if (since) {
         // What the question showed may be older than GitHub's: the card is brought up to date.
         readAgain(poller, pull, thread);
-        const posted = asked.pending && now.state !== 'PENDING';
-        return { kind: 'refused', refusal: { kind: posted ? 'posted' : 'changed' } };
+        return { kind: 'refused', refusal: { kind: since } };
       }
       return async () => {
         try {

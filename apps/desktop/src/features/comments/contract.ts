@@ -612,6 +612,9 @@ export type UploadProgressRow = z.output<typeof uploadProgress>;
  *   asked;
  * - `posted`: the comment was in your pending review as its delete was asked, and has been posted with
  *   it since;
+ * - `replied`: it has a reply its delete's question didn't know of, which said the thread goes with it;
+ * - `alone`: it's its thread's only comment by now, so that would go with it, which the question didn't
+ *   say;
  * - `gone`: the thread or the comment is gone from GitHub;
  * - `busy`: it's being sent, or Lo is still looking whether it went;
  * - `noBase`: the edit's draft lost the text it started from, so it can only be discarded;
@@ -625,6 +628,8 @@ const actRefusal = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('cantResolve'), resolved: z.boolean() }),
   z.strictObject({ kind: z.literal('changed') }),
   z.strictObject({ kind: z.literal('posted') }),
+  z.strictObject({ kind: z.literal('replied') }),
+  z.strictObject({ kind: z.literal('alone') }),
   z.strictObject({ kind: z.literal('gone') }),
   z.strictObject({ kind: z.literal('busy') }),
   z.strictObject({ kind: z.literal('noBase') }),
@@ -665,6 +670,8 @@ export function refusedAtOnce(refusal: SendRefusal | ActRefusal): boolean {
     case 'cantResolve':
     case 'changed':
     case 'posted':
+    case 'replied':
+    case 'alone':
     case 'gone':
     case 'quit':
     case 'github':
