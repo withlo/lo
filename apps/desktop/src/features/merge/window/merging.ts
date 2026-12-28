@@ -16,7 +16,12 @@ import {
   withdraw,
 } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
-import { revisionLabel, revisionsOf, showRevision } from '../../revisions/window/shared.ts';
+import {
+  headOnScreen,
+  revisionLabel,
+  revisionsOf,
+  showRevision,
+} from '../../revisions/window/shared.ts';
 import { contract as tabContract } from '../../tab/contract.ts';
 import {
   activeTab,
@@ -76,7 +81,7 @@ function nowIn(tab: PullTab, state: MergeState): PanelNow {
     state,
     number: tab.number,
     who: whoOf(tab),
-    head: pull?.shown ?? '',
+    head: headOnScreen(tab.id) ?? '',
     panel: panels.get(tab.id),
     sent,
     checking: sent !== undefined && checking(sent.job.key),
@@ -494,8 +499,9 @@ export function newerThan(id: string, state: MergeState): Newer | undefined {
   // Main knows it of any revision on screen, as one compared with another.
   const { merge } = state.offers;
   if (merge.kind === 'old') return { from: merge.shown, to: merge.newest };
-  const pull = pullOf(id);
-  return pull?.shown && pull.newer ? { from: pull.shown, to: pull.newer } : undefined;
+  const newest = pullOf(id)?.newer;
+  const on = headOnScreen(id);
+  return on && newest && newest !== on ? { from: on, to: newest } : undefined;
 }
 
 /** "Show r6", or "Show latest" while Lo can't name the newer revision. */

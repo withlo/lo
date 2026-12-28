@@ -227,6 +227,8 @@ export class PullTab {
   #usingSaved = false;
   /** GitHub's newest head. */
   #latest: string | undefined;
+  /** Told once GitHub's newest head is another than the one on screen. */
+  #hears: (() => void) | undefined;
   /** The base branch and its tip, as GitHub last said. */
   #base: { branch: string; sha: string } | undefined;
   #repository: RepoRef | undefined;
@@ -371,8 +373,23 @@ export class PullTab {
     }
   }
 
-  /** Puts GitHub's newest head on screen, and the local copy at it. */
-  reload(): void {
+  /**
+   * Puts GitHub's newest head on screen, and the local copy at it. `head` is a push the reader was
+   * told of, which another read may have found first: where the tab hasn't heard of any, it's read.
+   */
+  async reload(head?: string): Promise<void> {
+    const unheard = () =>
+      head !== undefined && head !== this.#shown && this.#latest === this.#shown;
+    if (unheard()) {
+      // As soon as it's heard, whatever else is still being read again.
+      const heard = new Promise<void>((resolve) => {
+        this.#hears = resolve;
+      });
+      await Promise.race([heard, this.refresh()]);
+      if (!this.#closed && unheard()) {
+        throw new IpcError('unavailable', 'GitHub hasn’t given that revision yet.');
+      }
+    }
     const latest = this.#latest;
     if (this.#closed || latest === undefined || latest === this.#shown) return;
     this.#shown = latest;
@@ -1218,6 +1235,7 @@ export class PullTab {
       this.#provisional = false;
       this.#shown = head;
     }
+    if (head !== this.#shown) this.#hears?.();
   }
 
   #keepHeader(): void {

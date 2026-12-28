@@ -228,8 +228,8 @@ export class Watcher {
     if (pull?.info().run === undefined) pull?.compareFrom(commit);
   }
 
-  reload(id: string): void {
-    this.#tabs.get(id)?.reload();
+  async reload(id: string, head?: string): Promise<void> {
+    await this.#tabs.get(id)?.reload(head);
   }
 
   retry(id: string): void {

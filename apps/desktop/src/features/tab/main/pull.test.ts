@@ -700,7 +700,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     expect(sent.pull?.shown).toBe(APP_PULL.head);
     expect(sent.local).toMatchObject({ kind: 'ready', head: APP_PULL.head });
 
-    tab.reload();
+    await tab.reload();
 
     await expect
       .poll(() => sent.local)
@@ -765,6 +765,41 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
         'PullRequest',
       ]),
     );
+    expect(sent.pull?.shown).toBe(APP_PULL.head);
+    tab.close();
+  });
+
+  it('loads a push the reader was told of before the tab heard, as soon as it has', async () => {
+    const replay = replayGithub('app_e2e');
+    const { tab, sent } = tabFor({ github: replay.github, git: await testGit() });
+    tab.show();
+    await expect.poll(() => sent.local, { timeout: 40_000 }).toMatchObject({ kind: 'ready' });
+    // What's on screen already asks for nothing.
+    await tab.reload(APP_PULL.head);
+    expect(sent.pull?.shown).toBe(APP_PULL.head);
+
+    const loaded = tab.reload(APP_PULL.firstHead);
+    const summary: PullSummary = {
+      number: APP_PULL.number,
+      title: TITLE,
+      state: 'open',
+      draft: false,
+      updated_at: '2026-11-11T14:00:00Z',
+      head: { ref: 'app/feature', sha: APP_PULL.firstHead },
+      base: { ref: 'app/base', sha: APP_PULL.firstBase },
+    };
+    replay.pollEvent('rozed-bot', { kind: 'summary', pull: tab.pull, summary });
+    await loaded;
+    expect(sent.pull).toMatchObject({ shown: APP_PULL.firstHead, newer: null });
+    tab.close();
+  });
+
+  it('says so where GitHub has no newer push to load', async () => {
+    const replay = replayGithub('app_e2e');
+    const { tab, sent } = tabFor({ github: replay.github, git: await testGit() });
+    tab.show();
+    await expect.poll(() => sent.local, { timeout: 40_000 }).toMatchObject({ kind: 'ready' });
+    await expect(tab.reload(APP_PULL.firstHead)).rejects.toMatchObject({ code: 'unavailable' });
     expect(sent.pull?.shown).toBe(APP_PULL.head);
     tab.close();
   });

@@ -721,8 +721,11 @@ export const contract = defineContract('tab', {
       input: byId,
       reply: reply<{ pull: PullView; files: Files | undefined; local: Local } | undefined>(),
     },
-    /** Shows the newer push on a pull request's tab, and the local copy at it. */
-    reload: { input: byId, reply: reply<void>() },
+    /**
+     * Shows the newer push on a pull request's tab, and the local copy at it. With `head`, a push
+     * something else may have heard of before the tab has: it's read first, then.
+     */
+    reload: { input: byId.extend({ head: oid.optional() }), reply: reply<void>() },
     /** Tries again now what failed on a pull request's tab: reading it, and its local copy. */
     retry: { input: byId, reply: reply<void>() },
     /**

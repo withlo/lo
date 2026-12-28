@@ -224,9 +224,7 @@ export default defineFeature(contract, {
         ? tabsOf(context).move(input.id, input.to, input.brought)
         : tabsOf(context).step(input.id, input.step, input.within),
     state: ({ id }) => watching().snapshot(id),
-    reload({ id }) {
-      pullTab(id).reload(id);
-    },
+    reload: ({ id, head }) => pullTab(id).reload(id, head),
     retry({ id }) {
       pullTab(id).retry(id);
     },

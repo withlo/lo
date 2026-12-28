@@ -42,7 +42,12 @@ import { useStore } from 'zustand';
 
 import { currentMenu, useMenuTarget } from '../../../window/commands/menus.tsx';
 import { registry } from '../../../window/commands/registry.ts';
-import { revisionLabel, revisionsOf, useRevisions } from '../../revisions/window/shared.ts';
+import {
+  headOnScreen,
+  revisionLabel,
+  revisionsOf,
+  useRevisions,
+} from '../../revisions/window/shared.ts';
 import stacks from '../../stacks/keys.ts';
 import { useConvertOffer } from '../../stacks/window/shared.ts';
 import { usePull, useTabState, withoutBidi, type PullTab } from '../../tab/window/shared.ts';
@@ -800,7 +805,7 @@ export function MergePanel({
   const lit = state && !merged ? litIn(tab, state) : undefined;
   const who = whoOf(tab);
   // The head on screen.
-  const on = pull?.shown ?? '';
+  const on = headOnScreen(id) ?? '';
   const rows = state && !merged && !going ? panelRows(state, queue, now, who) : [];
 
   const typed =

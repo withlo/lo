@@ -962,6 +962,10 @@ export class Merging {
     const head = this.#options.headOnScreen(view.id) ?? '';
     if (!isFullSha(head)) return readingOn('tab');
     const { latest } = view;
+    // Compared up to a push its tab hears of next, it's the newest: GitHub had it last.
+    if (latest === view.shown && facts.pullRequest.head === head && latest !== head) {
+      return readingOn('tab');
+    }
     if (latest !== undefined && latest !== head) {
       return isFullSha(latest) ? { kind: 'old', shown: head, newest: latest } : readingOn('tab');
     }
@@ -1163,9 +1167,16 @@ export class Merging {
   /** Sends what `held` holds, `pressed`, if `found` is all it was shown to be; else says why not. */
   #decide(held: Sent, pressed: Offered, found: Found, over: () => void): void {
     const { plan, pull, poller } = pressed;
-    if (!this.#options.view(plan.id)) {
+    const view = this.#options.view(plan.id);
+    if (!view) {
       held.end?.({ kind: 'notSent', why: 'Its tab closed first.' });
       return;
+    }
+    // Its tab hears of the push at once too, and shows it as soon as it's asked to.
+    if (found.kind === 'old' && view.latest !== found.newest) {
+      poller.changed(pull).catch((error: unknown) => {
+        this.#options.log(`${pull.toString()}: ${describe(error)}`);
+      });
     }
     // By what was just read, whatever read its tab keeps: that may be from before the head on screen.
     const cant =

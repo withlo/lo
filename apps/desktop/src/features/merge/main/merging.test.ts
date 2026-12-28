@@ -195,6 +195,9 @@ function setup(options: Setup = {}) {
   let placeGiven: (() => void) | undefined;
   /** How many times the open pull requests were asked to be listed again. */
   let listedAgain = 0;
+  /** How many times all that's read of #138 was asked to be read again. */
+  let readAnew = 0;
+  let onScreen = HEAD;
   /** Reads of the merge facts the poller doesn't keep, held back until they're let go. */
   let heldReads: (() => void)[] = [];
   /** What GitHub refuses such reads with, if it does. */
@@ -390,7 +393,10 @@ function setup(options: Setup = {}) {
       auto.push(['off', id, undefined]);
       return options.autoOff?.() ?? Promise.resolve(autoState(undefined));
     },
-    changed: () => Promise.resolve(),
+    changed: () => {
+      readAnew += 1;
+      return Promise.resolve();
+    },
     took: () => undefined,
   };
   function emit(event: PollEvent) {
@@ -443,7 +449,7 @@ function setup(options: Setup = {}) {
       return poller;
     },
     view: (id) => (id === ID && !closed ? view : undefined),
-    headOnScreen: () => HEAD,
+    headOnScreen: () => onScreen,
     headContainsBase: (_id, { pullRequest }) =>
       !closed && options.holds !== undefined && pullRequest.baseTip === options.holds
         ? true
@@ -513,6 +519,8 @@ function setup(options: Setup = {}) {
     place: async () => placementOf((await placing.of(poller, PULL, cached.value)).taking),
     /** How many times the open pull requests were asked to be listed again. */
     listedAgain: () => listedAgain,
+    /** How many times all that's read of #138 was asked to be read again. */
+    readAnew: () => readAnew,
     /** How many times the merge facts were read without being kept. */
     once: () => once,
     /** How many times what the panel offers was said to have changed. */
@@ -572,6 +580,10 @@ function setup(options: Setup = {}) {
       },
       acting: (acting: PullTabInfo['acting']) => {
         view = { ...view, acting };
+      },
+      /** The tab compares up to `head`, whichever it shows. */
+      onScreen: (head: string) => {
+        onScreen = head;
       },
       /** The tab hears of a newer push. */
       latest: (latest: string) => {
@@ -1032,6 +1044,8 @@ describe('a press while Lo is still reading what it takes', () => {
       });
       expect(run.sent).toEqual([]);
     }
+    // Its tab hears of it at once, too.
+    expect([heard.readAnew(), read.readAnew()]).toEqual([0, 1]);
     // What was last read is from before the head on screen: it's read again, not taken for newer.
     const behind = setup({ facts: factsOf({ head: NEWER }), reread: factsOf() });
     expect((await behind.offers()).merge).toEqual({ kind: 'reading', what: null });
@@ -1039,6 +1053,17 @@ describe('a press while Lo is still reading what it takes', () => {
     await press(behind);
     behind.release();
     await behind.ended('merged');
+  });
+
+  it('compared up to a push its tab hasn’t heard of, that’s never said to be older', async () => {
+    const run = setup({ facts: factsOf({ head: NEWER }) });
+    run.set.onScreen(NEWER);
+    expect((await run.offers()).merge).toEqual({ kind: 'reading', what: null });
+    run.set.latest(NEWER);
+    expect((await run.offers()).merge).toMatchObject({ kind: 'goes', offer: { head: NEWER } });
+    // Another push since is newer.
+    run.set.latest('d'.repeat(40));
+    expect((await run.offers()).merge).toMatchObject({ kind: 'old', shown: NEWER });
   });
 
   it('never goes as another account, nor once its tab closed', async () => {
