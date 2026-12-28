@@ -780,6 +780,17 @@ describe('a press on the window around the views', () => {
     body.append(words);
     expect(pressOn(words)).toBe(true);
   });
+
+  test('goes to a page from its ground, and leaves focus where it is on a control in it', () => {
+    const page = document.createElement('div');
+    page.dataset['loPage'] = '';
+    page.append(element('plain'));
+    document.body.append(page);
+    page.style.userSelect = 'none';
+    element('plain').style.userSelect = 'none';
+    expect(pressOn(page)).toBe(true);
+    expect(pressOn(element('plain'))).toBe(false);
+  });
 });
 
 describe('keyboard layouts', () => {

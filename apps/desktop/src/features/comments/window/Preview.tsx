@@ -10,7 +10,7 @@ import { followLink } from '../../open/window/shared.ts';
 import { usePostMedia } from '../../tab/window/shared.ts';
 import type { Rendered } from '../jobs.ts';
 import type { PostPull } from './Post.tsx';
-import { drawWritten, treeOf, writtenDrawn } from './store.ts';
+import { treeOf } from './store.ts';
 
 export interface PreviewProps {
   /** The view of a pull request's tab the box is in, whose account loads its images and videos. */
@@ -19,15 +19,8 @@ export interface PreviewProps {
   readonly text: string;
   /** The pull request it's on, which its references and relative links are read against. */
   readonly pull: PostPull;
-  /** With no padding of its own, as inside a card. */
-  readonly flush?: boolean | undefined;
   /** The lines a suggested change in it replaces, as the diff shows them, where known. */
   readonly replaced?: string | undefined;
-  /**
-   * It's the text as sent or saved, which the comment's card from GitHub then draws from the tree
-   * made here, from its first frame: it's kept, and one kept before is drawn at once.
-   */
-  readonly sent?: boolean | undefined;
 }
 
 /** Follows a link in the preview, as in the comment it will be. */
@@ -35,39 +28,21 @@ function follow(target: Followed) {
   return target.kind === 'web' ? followLink(target.url) : undefined;
 }
 
-export function Preview({
-  view,
-  text,
-  pull,
-  flush = false,
-  replaced,
-  sent = false,
-}: PreviewProps): ReactNode {
-  const [rendered, setRendered] = useState<{ text: string; rendered: Rendered } | undefined>(() => {
-    const kept = sent ? writtenDrawn(view, text) : undefined;
-    return kept && { text, rendered: kept.rendered };
-  });
+export function Preview({ view, text, pull, replaced }: PreviewProps): ReactNode {
+  const [rendered, setRendered] = useState<{ text: string; rendered: Rendered }>();
   const { owner, repo, number } = pull;
   const media = usePostMedia(view);
   useEffect(() => {
     const stop = new AbortController();
-    const at = { owner, repo, number };
-    // As sent, its tree is the one kept for its card from GitHub, made unless it was as it went.
-    const made = sent
-      ? drawWritten(view, text, at).then(() => writtenDrawn(view, text)?.rendered)
-      : treeOf(text, at);
-    made
+    treeOf(text, { owner, repo, number })
       .then((tree) => {
-        if (stop.signal.aborted || !tree) return;
-        setRendered((was) =>
-          was?.text === text && was.rendered === tree ? was : { text, rendered: tree },
-        );
+        if (!stop.signal.aborted) setRendered({ text, rendered: tree });
       })
       .catch((error: unknown) => {
         if (!stop.signal.aborted) console.error("Lo couldn't draw a preview:", error);
       });
     return () => stop.abort();
-  }, [view, text, sent, owner, repo, number]);
+  }, [text, owner, repo, number]);
   if (text.trim() === '') {
     return (
       <div className="px-12 py-8">
@@ -76,7 +51,7 @@ export function Preview({
     );
   }
   return (
-    <div className={flush ? undefined : 'px-12 py-8'}>
+    <div className="px-12 py-8">
       {rendered?.text === text ? (
         <Markdown
           tree={rendered.rendered.tree}

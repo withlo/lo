@@ -4,10 +4,9 @@
 
 import {
   EmptyState,
-  Input,
-  Key,
   Problem,
   reveal,
+  SearchField,
   SettingsCommand,
   SettingsGroup,
   SettingsPage,
@@ -85,11 +84,10 @@ function groupOnScreen(body: HTMLElement): string | undefined {
   return found?.dataset.settingsSection;
 }
 
-/** The key that goes to the search, as this system shows it now, at the field's end. */
-function SearchKey() {
-  useKeys();
+/** The key that goes to the search, as this system shows it now, if it has one. */
+function searchKey(): string[] | undefined {
   const [first] = registry().keysOf('settings.search');
-  return first ? <Key keys={keyLabels(first, registry().system)} quiet decorative /> : null;
+  return first && keyLabels(first, registry().system);
 }
 
 /** Puts `text` in the search, which filters the rows by it. */
@@ -97,13 +95,12 @@ const setQuery = (text: string) => searchStore.setState({ query: text });
 
 /** Settings, the page of the tab of that kind. */
 export function SettingsTab() {
+  useKeys();
   const views = useViews(rows);
   const root = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const query = useStore(searchStore, (state) => state.query);
-  /** Whether the field has focus, when the key that goes to it isn't shown. */
-  const [searching, setSearching] = useState(false);
   const [current, setCurrent] = useState<string>();
   /**
    * The group last gone to by the list or a key, which stays the one on screen while the body
@@ -183,37 +180,25 @@ export function SettingsTab() {
           setCurrent(groupOnScreen(scrolled));
         }}
         search={
-          // The key that goes to the field is at its end while it would do something there.
-          <div className="relative">
-            <Input
-              ref={field}
-              type="search"
-              aria-label="Search settings"
-              placeholder="Search settings"
-              value={query}
-              onFocus={() => setSearching(true)}
-              onBlur={() => setSearching(false)}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                body.current?.scrollTo?.({ top: 0 });
-              }}
-              onKeyDown={(event) => {
-                // Down from the field, to the first control of the rows it found.
-                if (event.key !== 'ArrowDown') return;
-                event.preventDefault();
-                body.current
-                  ?.querySelector<HTMLElement>(
-                    'button:not([tabindex="-1"]), input, [role="switch"]',
-                  )
-                  ?.focus();
-              }}
-            />
-            {!searching && query === '' && (
-              <span className="pointer-events-none absolute inset-y-0 end-8 flex items-center">
-                <SearchKey />
-              </span>
-            )}
-          </div>
+          <SearchField
+            ref={field}
+            aria-label="Search settings"
+            placeholder="Search settings"
+            keys={searchKey()}
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              body.current?.scrollTo?.({ top: 0 });
+            }}
+            onKeyDown={(event) => {
+              // Down from the field, to the first control of the rows it found.
+              if (event.key !== 'ArrowDown') return;
+              event.preventDefault();
+              body.current
+                ?.querySelector<HTMLElement>('button:not([tabindex="-1"]), input, [role="switch"]')
+                ?.focus();
+            }}
+          />
         }
         footer={
           <>
