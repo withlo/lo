@@ -4,7 +4,7 @@
     "url": "https://api.github.com/graphql",
     "operation": "SubmitPullRequestReview",
     "variables": {
-      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABhOGh0g",
+      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABhXbltA",
       "event": "COMMENT"
     },
     "query_sha256": "82a9e65015654967a140585747da11fdb44074cef0c35d492dc757848f0045a2"
@@ -14,30 +14,30 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4928",
-      "x-ratelimit-reset": "1798416780",
+      "x-ratelimit-remaining": "4779",
+      "x-ratelimit-reset": "1798480543",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "72"
+      "x-ratelimit-used": "221"
     },
     "body": {
       "data": {
         "submitPullRequestReview": {
           "pullRequestReview": {
-            "id": "PRR_kwDOVleUfc8AAAABhOGh0g",
+            "id": "PRR_kwDOVleUfc8AAAABhXbltA",
             "state": "COMMENTED"
           },
           "now": {
-            "id": "PRR_kwDOVleUfc8AAAABhOGh0g",
+            "id": "PRR_kwDOVleUfc8AAAABhXbltA",
             "author": {
               "__typename": "User",
               "login": "rozed-bot"
             },
             "body": "",
             "state": "COMMENTED",
-            "createdAt": "2026-12-27T23:15:58Z",
-            "submittedAt": "2026-12-27T23:15:59Z",
+            "createdAt": "2026-12-28T17:40:07Z",
+            "submittedAt": "2026-12-28T17:40:08Z",
             "lastEditedAt": null,
-            "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524346834",
+            "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6534129076",
             "isMinimized": false,
             "commit": {
               "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
@@ -49,7 +49,7 @@
               "nodes": [
                 {
                   "replyTo": {
-                    "id": "PRRC_kwDOVleUfc8AAAABLiLH_w"
+                    "id": "PRRC_kwDOVleUfc8AAAABLpuPIw"
                   }
                 }
               ]

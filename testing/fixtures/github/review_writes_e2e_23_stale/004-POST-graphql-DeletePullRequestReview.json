@@ -4,7 +4,7 @@
     "url": "https://api.github.com/graphql",
     "operation": "DeletePullRequestReview",
     "variables": {
-      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABhOGsmQ"
+      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABhXcHsg"
     },
     "query_sha256": "65dd68ded22de9bfb5f47e3cd5a36a0413377861e3c38d65d55ce25aedaee126"
   },
@@ -13,16 +13,16 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4909",
-      "x-ratelimit-reset": "1798416780",
+      "x-ratelimit-remaining": "4752",
+      "x-ratelimit-reset": "1798480543",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "91"
+      "x-ratelimit-used": "248"
     },
     "body": {
       "data": {
         "deletePullRequestReview": {
           "pullRequestReview": {
-            "id": "PRR_kwDOVleUfc8AAAABhOGsmQ"
+            "id": "PRR_kwDOVleUfc8AAAABhXcHsg"
           }
         }
       }

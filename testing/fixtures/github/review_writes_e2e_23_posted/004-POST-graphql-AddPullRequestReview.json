@@ -16,44 +16,44 @@
         }
       ]
     },
-    "query_sha256": "34b02eccbd82b962fe9338f3e3993b4fee9def1b41bc556477d15d3fde87f6eb"
+    "query_sha256": "e63496799c5eadfcedff3de9c5e4cdd1164e63a82436e8d59e15d12ccfa48d70"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4935",
-      "x-ratelimit-reset": "1798416780",
+      "x-ratelimit-remaining": "4787",
+      "x-ratelimit-reset": "1798480543",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "65"
+      "x-ratelimit-used": "213"
     },
     "body": {
       "data": {
         "addPullRequestReview": {
           "pullRequestReview": {
-            "id": "PRR_kwDOVleUfc8AAAABhOGgyw",
+            "id": "PRR_kwDOVleUfc8AAAABhXbhew",
             "state": "COMMENTED",
             "comments": {
               "nodes": [
                 {
-                  "id": "PRRC_kwDOVleUfc8AAAABLiLMGQ"
+                  "id": "PRRC_kwDOVleUfc8AAAABLpuZTg"
                 }
               ]
             }
           },
           "now": {
-            "id": "PRR_kwDOVleUfc8AAAABhOGgyw",
+            "id": "PRR_kwDOVleUfc8AAAABhXbhew",
             "author": {
               "__typename": "User",
               "login": "rozed-bot"
             },
             "body": "",
             "state": "COMMENTED",
-            "createdAt": "2026-12-27T23:15:55Z",
-            "submittedAt": "2026-12-27T23:15:54Z",
+            "createdAt": "2026-12-28T17:40:02Z",
+            "submittedAt": "2026-12-28T17:40:01Z",
             "lastEditedAt": null,
-            "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524346571",
+            "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6534127995",
             "isMinimized": false,
             "commit": {
               "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
@@ -62,10 +62,11 @@
               "totalCount": 1
             },
             "pullRequest": {
+              "baseRefOid": "5055651e117287d286d48a0eb3fa757ca359715f",
               "reviewThreads": {
                 "nodes": [
                   {
-                    "id": "PRRT_kwDOVleUfc7JZ0g-",
+                    "id": "PRRT_kwDOVleUfc7JsOdS",
                     "path": "e11/review.txt",
                     "subjectType": "LINE",
                     "diffSide": "RIGHT",
@@ -83,19 +84,19 @@
                       "totalCount": 1,
                       "pageInfo": {
                         "hasNextPage": false,
-                        "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yN1QyMzoxNTozOVrPAAAAAS4ix_8="
+                        "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yOFQxNzozOTo0NFrPAAAAAS6bjyM="
                       },
                       "nodes": [
                         {
-                          "id": "PRRC_kwDOVleUfc8AAAABLiLH_w",
+                          "id": "PRRC_kwDOVleUfc8AAAABLpuPIw",
                           "author": {
                             "__typename": "User",
                             "login": "rozed-bot"
                           },
                           "body": "Fixture E11: a range from the base's line 10 to the head's line 11.",
                           "state": "SUBMITTED",
-                          "createdAt": "2026-12-27T23:15:39Z",
-                          "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5068998655",
+                          "createdAt": "2026-12-28T17:39:44Z",
+                          "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5076913955",
                           "isMinimized": false,
                           "minimizedReason": null,
                           "viewerCanUpdate": true,
@@ -107,14 +108,14 @@
                             "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
                           },
                           "pullRequestReview": {
-                            "id": "PRR_kwDOVleUfc8AAAABhOGbhg"
+                            "id": "PRR_kwDOVleUfc8AAAABhXbRdw"
                           }
                         }
                       ]
                     }
                   },
                   {
-                    "id": "PRRT_kwDOVleUfc7JZ0hY",
+                    "id": "PRRT_kwDOVleUfc7JsOfS",
                     "path": "e11/notes.md",
                     "subjectType": "FILE",
                     "diffSide": "RIGHT",
@@ -132,19 +133,19 @@
                       "totalCount": 1,
                       "pageInfo": {
                         "hasNextPage": false,
-                        "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yN1QyMzoxNTo0MFrPAAAAAS4iyC8="
+                        "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yOFQxNzozOTo0NVrPAAAAAS6bj-k="
                       },
                       "nodes": [
                         {
-                          "id": "PRRC_kwDOVleUfc8AAAABLiLILw",
+                          "id": "PRRC_kwDOVleUfc8AAAABLpuP6Q",
                           "author": {
                             "__typename": "User",
                             "login": "rozed-bot"
                           },
                           "body": "Fixture E11: a file-level thread.",
                           "state": "SUBMITTED",
-                          "createdAt": "2026-12-27T23:15:40Z",
-                          "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5068998703",
+                          "createdAt": "2026-12-28T17:39:45Z",
+                          "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5076914153",
                           "isMinimized": false,
                           "minimizedReason": null,
                           "viewerCanUpdate": true,
@@ -156,14 +157,14 @@
                             "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
                           },
                           "pullRequestReview": {
-                            "id": "PRR_kwDOVleUfc8AAAABhOGbhg"
+                            "id": "PRR_kwDOVleUfc8AAAABhXbRdw"
                           }
                         }
                       ]
                     }
                   },
                   {
-                    "id": "PRRT_kwDOVleUfc7JZ0q2",
+                    "id": "PRRT_kwDOVleUfc7JsO0i",
                     "path": "e11/review.txt",
                     "subjectType": "LINE",
                     "diffSide": "RIGHT",
@@ -181,19 +182,19 @@
                       "totalCount": 1,
                       "pageInfo": {
                         "hasNextPage": false,
-                        "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yN1QyMzoxNTo1NVrPAAAAAS4izBk="
+                        "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yOFQxNzo0MDowMlrPAAAAAS6bmU4="
                       },
                       "nodes": [
                         {
-                          "id": "PRRC_kwDOVleUfc8AAAABLiLMGQ",
+                          "id": "PRRC_kwDOVleUfc8AAAABLpuZTg",
                           "author": {
                             "__typename": "User",
                             "login": "rozed-bot"
                           },
                           "body": "Fixture E11: a line thread posted at once, on line 50.",
                           "state": "SUBMITTED",
-                          "createdAt": "2026-12-27T23:15:55Z",
-                          "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5068999705",
+                          "createdAt": "2026-12-28T17:40:02Z",
+                          "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5076916558",
                           "isMinimized": false,
                           "minimizedReason": null,
                           "viewerCanUpdate": true,
@@ -205,7 +206,7 @@
                             "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
                           },
                           "pullRequestReview": {
-                            "id": "PRR_kwDOVleUfc8AAAABhOGgyw"
+                            "id": "PRR_kwDOVleUfc8AAAABhXbhew"
                           }
                         }
                       ]

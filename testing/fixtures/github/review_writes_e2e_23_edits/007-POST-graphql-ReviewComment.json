@@ -4,8 +4,8 @@
     "url": "https://api.github.com/graphql",
     "operation": "ReviewComment",
     "variables": {
-      "comment": "PRRC_kwDOVleUfc8AAAABLiLbhA",
-      "thread": "PRRT_kwDOVleUfc7JZ1Os"
+      "comment": "PRRC_kwDOVleUfc8AAAABLpu_OQ",
+      "thread": "PRRT_kwDOVleUfc7JsQPa"
     },
     "query_sha256": "deb080fbc9303856335b2b46188101e005c63af244908404be8dd0ce21d51e6c"
   },
@@ -14,23 +14,23 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4892",
-      "x-ratelimit-reset": "1798416622",
+      "x-ratelimit-remaining": "4425",
+      "x-ratelimit-reset": "1798480541",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "108"
+      "x-ratelimit-used": "575"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 4892,
-          "used": 108,
-          "resetAt": "2026-12-28T00:10:22Z"
+          "remaining": 4425,
+          "used": 575,
+          "resetAt": "2026-12-28T17:55:41Z"
         },
         "comment": {
           "__typename": "PullRequestReviewComment",
-          "id": "PRRC_kwDOVleUfc8AAAABLiLbhA",
+          "id": "PRRC_kwDOVleUfc8AAAABLpu_OQ",
           "author": {
             "__typename": "User",
             "login": "rozed-bot"

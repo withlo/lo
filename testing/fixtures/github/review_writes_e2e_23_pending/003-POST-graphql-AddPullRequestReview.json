@@ -15,44 +15,44 @@
         }
       ]
     },
-    "query_sha256": "34b02eccbd82b962fe9338f3e3993b4fee9def1b41bc556477d15d3fde87f6eb"
+    "query_sha256": "e63496799c5eadfcedff3de9c5e4cdd1164e63a82436e8d59e15d12ccfa48d70"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4946",
-      "x-ratelimit-reset": "1798416780",
+      "x-ratelimit-remaining": "4801",
+      "x-ratelimit-reset": "1798480543",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "54"
+      "x-ratelimit-used": "199"
     },
     "body": {
       "data": {
         "addPullRequestReview": {
           "pullRequestReview": {
-            "id": "PRR_kwDOVleUfc8AAAABhOGbhg",
+            "id": "PRR_kwDOVleUfc8AAAABhXbRdw",
             "state": "PENDING",
             "comments": {
               "nodes": [
                 {
-                  "id": "PRRC_kwDOVleUfc8AAAABLiLHSA"
+                  "id": "PRRC_kwDOVleUfc8AAAABLpuNGA"
                 }
               ]
             }
           },
           "now": {
-            "id": "PRR_kwDOVleUfc8AAAABhOGbhg",
+            "id": "PRR_kwDOVleUfc8AAAABhXbRdw",
             "author": {
               "__typename": "User",
               "login": "rozed-bot"
             },
             "body": "",
             "state": "PENDING",
-            "createdAt": "2026-12-27T23:15:36Z",
+            "createdAt": "2026-12-28T17:39:41Z",
             "submittedAt": null,
             "lastEditedAt": null,
-            "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524345222",
+            "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6534123895",
             "isMinimized": false,
             "commit": {
               "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
@@ -61,6 +61,7 @@
               "totalCount": 1
             },
             "pullRequest": {
+              "baseRefOid": "5055651e117287d286d48a0eb3fa757ca359715f",
               "reviewThreads": {
                 "nodes": [
                   {
@@ -162,7 +163,7 @@
                     }
                   },
                   {
-                    "id": "PRRT_kwDOVleUfc7JZ0fa",
+                    "id": "PRRT_kwDOVleUfc7JsOX4",
                     "path": "e11/review.txt",
                     "subjectType": "LINE",
                     "diffSide": "RIGHT",
@@ -180,19 +181,19 @@
                       "totalCount": 1,
                       "pageInfo": {
                         "hasNextPage": false,
-                        "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yN1QyMzoxNTozNlrPAAAAAS4ix0g="
+                        "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yOFQxNzozOTo0MVrPAAAAAS6bjRg="
                       },
                       "nodes": [
                         {
-                          "id": "PRRC_kwDOVleUfc8AAAABLiLHSA",
+                          "id": "PRRC_kwDOVleUfc8AAAABLpuNGA",
                           "author": {
                             "__typename": "User",
                             "login": "rozed-bot"
                           },
                           "body": "Fixture E11: a line thread, the first comment of a pending review.",
                           "state": "PENDING",
-                          "createdAt": "2026-12-27T23:15:36Z",
-                          "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5068998472",
+                          "createdAt": "2026-12-28T17:39:41Z",
+                          "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5076913432",
                           "isMinimized": false,
                           "minimizedReason": null,
                           "viewerCanUpdate": true,
@@ -204,7 +205,7 @@
                             "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
                           },
                           "pullRequestReview": {
-                            "id": "PRR_kwDOVleUfc8AAAABhOGbhg"
+                            "id": "PRR_kwDOVleUfc8AAAABhXbRdw"
                           }
                         }
                       ]

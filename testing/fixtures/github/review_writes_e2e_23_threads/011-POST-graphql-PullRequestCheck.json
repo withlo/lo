@@ -15,23 +15,23 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4926",
-      "x-ratelimit-reset": "1798416622",
+      "x-ratelimit-remaining": "4466",
+      "x-ratelimit-reset": "1798480541",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "74"
+      "x-ratelimit-used": "534"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 4926,
-          "used": 74,
-          "resetAt": "2026-12-28T00:10:22Z"
+          "remaining": 4466,
+          "used": 534,
+          "resetAt": "2026-12-28T17:55:41Z"
         },
         "repository": {
           "pullRequest": {
-            "updatedAt": "2026-12-27T23:15:59Z",
+            "updatedAt": "2026-12-28T17:40:09Z",
             "state": "OPEN",
             "isDraft": false,
             "baseRefName": "e11/base",
@@ -43,8 +43,8 @@
             "checkCounts": null,
             "mergeQueueEntry": null,
             "timelineItems": {
-              "updatedAt": "2026-12-27T23:15:56Z",
-              "totalCount": 33
+              "updatedAt": "2026-12-28T17:40:04Z",
+              "totalCount": 35
             },
             "revisionEvents": {
               "filteredCount": 0
@@ -53,10 +53,10 @@
               "totalCount": 1
             },
             "reviews": {
-              "totalCount": 21
+              "totalCount": 23
             },
             "submittedReviews": {
-              "totalCount": 21
+              "totalCount": 23
             },
             "reviewThreads": {
               "totalCount": 8,
@@ -120,8 +120,8 @@
             "changedFiles": 2,
             "lastEditedAt": null,
             "timelineEvents": {
-              "filteredCount": 26,
-              "updatedAt": "2026-12-27T23:15:56Z"
+              "filteredCount": 28,
+              "updatedAt": "2026-12-28T17:40:04Z"
             }
           }
         }

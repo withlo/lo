@@ -17,19 +17,19 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4932",
-      "x-ratelimit-reset": "1798416622",
+      "x-ratelimit-remaining": "4487",
+      "x-ratelimit-reset": "1798480541",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "68"
+      "x-ratelimit-used": "513"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 4932,
-          "used": 68,
-          "resetAt": "2026-12-28T00:10:22Z"
+          "remaining": 4487,
+          "used": 513,
+          "resetAt": "2026-12-28T17:55:41Z"
         },
         "repository": {
           "pullRequest": {
@@ -41,10 +41,10 @@
             "createdAt": "2026-11-07T05:58:18Z",
             "lastEditedAt": null,
             "timelineEvents": {
-              "updatedAt": "2026-12-27T23:15:56Z"
+              "updatedAt": "2026-12-28T17:40:04Z"
             },
             "timelineItems": {
-              "filteredCount": 26,
+              "filteredCount": 28,
               "pageInfo": {
                 "hasPreviousPage": false,
                 "startCursor": "Y3Vyc29yOnYyOpPPAAABobSWEMAH2gAzNTE5ODk0MTkzMzo1YTQ4ZDIyNTU4MTdmMGYxOWRmZGZjMzE2ODkyNWYwY2RiODVjNjMw"
@@ -577,55 +577,7 @@
                       "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
                     },
                     "comments": {
-                      "totalCount": 5
-                    }
-                  }
-                },
-                {
-                  "cursor": "Y3Vyc29yOnYyOpPPAAABornKBBAFqjY1MjQzNDY1NzE=",
-                  "node": {
-                    "__typename": "PullRequestReview",
-                    "id": "PRR_kwDOVleUfc8AAAABhOGgyw",
-                    "author": {
-                      "__typename": "User",
-                      "login": "rozed-bot"
-                    },
-                    "body": "",
-                    "state": "COMMENTED",
-                    "createdAt": "2026-12-27T23:15:55Z",
-                    "submittedAt": "2026-12-27T23:15:54Z",
-                    "lastEditedAt": null,
-                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524346571",
-                    "isMinimized": false,
-                    "commit": {
-                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
-                    },
-                    "comments": {
-                      "totalCount": 1
-                    }
-                  }
-                },
-                {
-                  "cursor": "Y3Vyc29yOnYyOpPPAAABornKC-AFqjY1MjQzNDY2NDg=",
-                  "node": {
-                    "__typename": "PullRequestReview",
-                    "id": "PRR_kwDOVleUfc8AAAABhOGhGA",
-                    "author": {
-                      "__typename": "User",
-                      "login": "rozed-bot"
-                    },
-                    "body": "",
-                    "state": "COMMENTED",
-                    "createdAt": "2026-12-27T23:15:56Z",
-                    "submittedAt": "2026-12-27T23:15:56Z",
-                    "lastEditedAt": null,
-                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524346648",
-                    "isMinimized": false,
-                    "commit": {
-                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
-                    },
-                    "comments": {
-                      "totalCount": 1
+                      "totalCount": 0
                     }
                   }
                 },
@@ -644,6 +596,102 @@
                     "submittedAt": "2026-12-27T23:15:56Z",
                     "lastEditedAt": null,
                     "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524346700",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 0
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABor28xfgFqjY1MzQxMjM4OTU=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABhXbRdw",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Fixture E11: the pending review's summary, submitted as a comment.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-12-28T17:39:41Z",
+                    "submittedAt": "2026-12-28T17:39:55Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6534123895",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 5
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABor283WgFqjY1MzQxMjc5OTU=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABhXbhew",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-12-28T17:40:02Z",
+                    "submittedAt": "2026-12-28T17:40:01Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6534127995",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 1
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABor285TgFqjY1MzQxMjgyOTU=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABhXbipw",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-12-28T17:40:03Z",
+                    "submittedAt": "2026-12-28T17:40:03Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6534128295",
+                    "isMinimized": false,
+                    "commit": {
+                      "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
+                    },
+                    "comments": {
+                      "totalCount": 1
+                    }
+                  }
+                },
+                {
+                  "cursor": "Y3Vyc29yOnYyOpPPAAABor286SAFqjY1MzQxMjg1NzU=",
+                  "node": {
+                    "__typename": "PullRequestReview",
+                    "id": "PRR_kwDOVleUfc8AAAABhXbjvw",
+                    "author": {
+                      "__typename": "User",
+                      "login": "rozed-bot"
+                    },
+                    "body": "Fixture E11: a review with only a summary.",
+                    "state": "COMMENTED",
+                    "createdAt": "2026-12-28T17:40:04Z",
+                    "submittedAt": "2026-12-28T17:40:04Z",
+                    "lastEditedAt": null,
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6534128575",
                     "isMinimized": false,
                     "commit": {
                       "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"

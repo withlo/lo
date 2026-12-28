@@ -9,17 +9,17 @@
       "event": "REQUEST_CHANGES",
       "body": "Fixture E11: never sent."
     },
-    "query_sha256": "34b02eccbd82b962fe9338f3e3993b4fee9def1b41bc556477d15d3fde87f6eb"
+    "query_sha256": "e63496799c5eadfcedff3de9c5e4cdd1164e63a82436e8d59e15d12ccfa48d70"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4932",
-      "x-ratelimit-reset": "1798416780",
+      "x-ratelimit-remaining": "4783",
+      "x-ratelimit-reset": "1798480543",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "68"
+      "x-ratelimit-used": "217"
     },
     "body": {
       "data": {

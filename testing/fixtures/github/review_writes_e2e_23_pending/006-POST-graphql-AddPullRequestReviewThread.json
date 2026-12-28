@@ -4,44 +4,44 @@
     "url": "https://api.github.com/graphql",
     "operation": "AddPullRequestReviewThread",
     "variables": {
-      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABhOGbhg",
+      "pullRequestReviewId": "PRR_kwDOVleUfc8AAAABhXbRdw",
       "path": "e11/notes.md",
       "body": "Fixture E11: a file-level thread.",
       "subjectType": "FILE"
     },
-    "query_sha256": "2b32730e7018f2660c88944cdbec624028941169f776969b3f753ef218a9312e"
+    "query_sha256": "08458f75de68143d9430a0d88a8611feefe81659d926c0dd71b356f401a5cbf6"
   },
   "response": {
     "status": 200,
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4944",
-      "x-ratelimit-reset": "1798416780",
+      "x-ratelimit-remaining": "4799",
+      "x-ratelimit-reset": "1798480543",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "56"
+      "x-ratelimit-used": "201"
     },
     "body": {
       "data": {
         "addPullRequestReviewThread": {
           "thread": {
-            "id": "PRRT_kwDOVleUfc7JZ0hY",
+            "id": "PRRT_kwDOVleUfc7JsOfS",
             "comments": {
               "nodes": [
                 {
-                  "id": "PRRC_kwDOVleUfc8AAAABLiLILw",
+                  "id": "PRRC_kwDOVleUfc8AAAABLpuP6Q",
                   "commit": {
                     "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
                   },
                   "pullRequestReview": {
-                    "id": "PRR_kwDOVleUfc8AAAABhOGbhg"
+                    "id": "PRR_kwDOVleUfc8AAAABhXbRdw"
                   }
                 }
               ]
             }
           },
           "now": {
-            "id": "PRRT_kwDOVleUfc7JZ0hY",
+            "id": "PRRT_kwDOVleUfc7JsOfS",
             "path": "e11/notes.md",
             "subjectType": "FILE",
             "diffSide": "RIGHT",
@@ -55,23 +55,26 @@
             "viewerCanReply": true,
             "viewerCanResolve": false,
             "viewerCanUnresolve": false,
+            "pullRequest": {
+              "baseRefOid": "5055651e117287d286d48a0eb3fa757ca359715f"
+            },
             "comments": {
               "totalCount": 1,
               "pageInfo": {
                 "hasNextPage": false,
-                "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yN1QyMzoxNTo0MFrPAAAAAS4iyC8="
+                "endCursor": "Y3Vyc29yOnYyOpK0MjAyNi0xMi0yOFQxNzozOTo0NVrPAAAAAS6bj-k="
               },
               "nodes": [
                 {
-                  "id": "PRRC_kwDOVleUfc8AAAABLiLILw",
+                  "id": "PRRC_kwDOVleUfc8AAAABLpuP6Q",
                   "author": {
                     "__typename": "User",
                     "login": "rozed-bot"
                   },
                   "body": "Fixture E11: a file-level thread.",
                   "state": "PENDING",
-                  "createdAt": "2026-12-27T23:15:40Z",
-                  "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5068998703",
+                  "createdAt": "2026-12-28T17:39:45Z",
+                  "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5076914153",
                   "isMinimized": false,
                   "minimizedReason": null,
                   "viewerCanUpdate": true,
@@ -83,20 +86,20 @@
                     "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
                   },
                   "pullRequestReview": {
-                    "id": "PRR_kwDOVleUfc8AAAABhOGbhg"
+                    "id": "PRR_kwDOVleUfc8AAAABhXbRdw"
                   },
                   "review": {
-                    "id": "PRR_kwDOVleUfc8AAAABhOGbhg",
+                    "id": "PRR_kwDOVleUfc8AAAABhXbRdw",
                     "author": {
                       "__typename": "User",
                       "login": "rozed-bot"
                     },
                     "body": "",
                     "state": "PENDING",
-                    "createdAt": "2026-12-27T23:15:36Z",
+                    "createdAt": "2026-12-28T17:39:41Z",
                     "submittedAt": null,
                     "lastEditedAt": null,
-                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524345222",
+                    "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6534123895",
                     "isMinimized": false,
                     "commit": {
                       "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"

@@ -4,7 +4,7 @@
     "url": "https://api.github.com/graphql",
     "operation": "UpdatePullRequestReviewComment",
     "variables": {
-      "id": "PRRC_kwDOVleUfc8AAAABLiLetA",
+      "id": "PRRC_kwDOVleUfc8AAAABLpvHQQ",
       "body": "Fixture E11: a reply posted at once, edited in a resolved thread."
     },
     "query_sha256": "3da3f14c412a2814feff8c3469930440d7dcb01264a54201984a9720542306b6"
@@ -14,27 +14,27 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4883",
-      "x-ratelimit-reset": "1798416780",
+      "x-ratelimit-remaining": "4735",
+      "x-ratelimit-reset": "1798480543",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "117"
+      "x-ratelimit-used": "265"
     },
     "body": {
       "data": {
         "updatePullRequestReviewComment": {
           "pullRequestReviewComment": {
-            "id": "PRRC_kwDOVleUfc8AAAABLiLetA"
+            "id": "PRRC_kwDOVleUfc8AAAABLpvHQQ"
           },
           "now": {
-            "id": "PRRC_kwDOVleUfc8AAAABLiLetA",
+            "id": "PRRC_kwDOVleUfc8AAAABLpvHQQ",
             "author": {
               "__typename": "User",
               "login": "rozed-bot"
             },
             "body": "Fixture E11: a reply posted at once, edited in a resolved thread.",
             "state": "SUBMITTED",
-            "createdAt": "2026-12-27T23:17:05Z",
-            "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5069004468",
+            "createdAt": "2026-12-28T17:41:19Z",
+            "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5076928321",
             "isMinimized": false,
             "minimizedReason": null,
             "viewerCanUpdate": true,
@@ -46,7 +46,7 @@
               "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
             },
             "pullRequestReview": {
-              "id": "PRR_kwDOVleUfc8AAAABhOG1Aw"
+              "id": "PRR_kwDOVleUfc8AAAABhXceQQ"
             }
           }
         }

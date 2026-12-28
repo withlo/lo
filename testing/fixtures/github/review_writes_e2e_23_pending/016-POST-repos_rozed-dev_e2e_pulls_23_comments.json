@@ -10,10 +10,10 @@
       "content-type": "application/json; charset=utf-8",
       "x-github-api-version-selected": "2022-11-28",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4970",
-      "x-ratelimit-reset": "1798416622",
+      "x-ratelimit-remaining": "4679",
+      "x-ratelimit-reset": "1798480541",
       "x-ratelimit-resource": "core",
-      "x-ratelimit-used": "30"
+      "x-ratelimit-used": "321"
     },
     "body": {
       "message": "Validation Failed",

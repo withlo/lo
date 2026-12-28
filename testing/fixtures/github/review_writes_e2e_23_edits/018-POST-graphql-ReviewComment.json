@@ -4,8 +4,8 @@
     "url": "https://api.github.com/graphql",
     "operation": "ReviewComment",
     "variables": {
-      "comment": "PRRC_kwDOVleUfc8AAAABLiLetA",
-      "thread": "PRRT_kwDOVleUfc7JZ1UM"
+      "comment": "PRRC_kwDOVleUfc8AAAABLpvHQQ",
+      "thread": "PRRT_kwDOVleUfc7JsQcq"
     },
     "query_sha256": "deb080fbc9303856335b2b46188101e005c63af244908404be8dd0ce21d51e6c"
   },
@@ -14,30 +14,30 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4882",
-      "x-ratelimit-reset": "1798416780",
+      "x-ratelimit-remaining": "4420",
+      "x-ratelimit-reset": "1798480541",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "118"
+      "x-ratelimit-used": "580"
     },
     "body": {
       "data": {
         "rateLimit": {
           "cost": 1,
           "limit": 5000,
-          "remaining": 4882,
-          "used": 118,
-          "resetAt": "2026-12-28T00:13:00Z"
+          "remaining": 4420,
+          "used": 580,
+          "resetAt": "2026-12-28T17:55:41Z"
         },
         "comment": {
           "__typename": "PullRequestReviewComment",
-          "id": "PRRC_kwDOVleUfc8AAAABLiLetA",
+          "id": "PRRC_kwDOVleUfc8AAAABLpvHQQ",
           "author": {
             "__typename": "User",
             "login": "rozed-bot"
           },
           "body": "Fixture E11: a reply posted at once, edited in a resolved thread.",
           "state": "SUBMITTED",
-          "lastEditedAt": "2026-12-27T23:17:11Z",
+          "lastEditedAt": "2026-12-28T17:41:26Z",
           "editor": {
             "__typename": "User",
             "login": "rozed-bot"

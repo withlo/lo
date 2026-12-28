@@ -4,7 +4,7 @@
     "url": "https://api.github.com/graphql",
     "operation": "ResolveReviewThread",
     "variables": {
-      "threadId": "PRRT_kwDOVleUfc7JZ0fa"
+      "threadId": "PRRT_kwDOVleUfc7JsOX4"
     },
     "query_sha256": "dd29a2e197646d13c37552dddabaf89676b51cb2c0c878b19e1c31bd3639037b"
   },
@@ -13,20 +13,20 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4927",
-      "x-ratelimit-reset": "1798416780",
+      "x-ratelimit-remaining": "4778",
+      "x-ratelimit-reset": "1798480543",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "73"
+      "x-ratelimit-used": "222"
     },
     "body": {
       "data": {
         "resolveReviewThread": {
           "thread": {
-            "id": "PRRT_kwDOVleUfc7JZ0fa",
+            "id": "PRRT_kwDOVleUfc7JsOX4",
             "isResolved": true
           },
           "now": {
-            "id": "PRRT_kwDOVleUfc7JZ0fa",
+            "id": "PRRT_kwDOVleUfc7JsOX4",
             "path": "e11/review.txt",
             "subjectType": "LINE",
             "diffSide": "RIGHT",

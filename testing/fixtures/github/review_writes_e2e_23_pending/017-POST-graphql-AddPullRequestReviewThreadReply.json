@@ -4,7 +4,7 @@
     "url": "https://api.github.com/graphql",
     "operation": "AddPullRequestReviewThreadReply",
     "variables": {
-      "pullRequestReviewThreadId": "PRRT_kwDOVleUfc7JZ0fa",
+      "pullRequestReviewThreadId": "PRRT_kwDOVleUfc7JsOX4",
       "body": "Fixture E11: a reply sent to be posted at once, which joined the pending review."
     },
     "query_sha256": "f8a0490d6385d479a8f5f082d032ee314b5e5108c8d0a5a2ed56dccc21850646"
@@ -14,32 +14,32 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4938",
-      "x-ratelimit-reset": "1798416780",
+      "x-ratelimit-remaining": "4790",
+      "x-ratelimit-reset": "1798480543",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "62"
+      "x-ratelimit-used": "210"
     },
     "body": {
       "data": {
         "addPullRequestReviewThreadReply": {
           "comment": {
-            "id": "PRRC_kwDOVleUfc8AAAABLiLKkw",
+            "id": "PRRC_kwDOVleUfc8AAAABLpuVYw",
             "state": "PENDING",
             "pullRequestReview": {
-              "id": "PRR_kwDOVleUfc8AAAABhOGbhg",
+              "id": "PRR_kwDOVleUfc8AAAABhXbRdw",
               "state": "PENDING"
             }
           },
           "now": {
-            "id": "PRRC_kwDOVleUfc8AAAABLiLKkw",
+            "id": "PRRC_kwDOVleUfc8AAAABLpuVYw",
             "author": {
               "__typename": "User",
               "login": "rozed-bot"
             },
             "body": "Fixture E11: a reply sent to be posted at once, which joined the pending review.",
             "state": "PENDING",
-            "createdAt": "2026-12-27T23:15:49Z",
-            "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5068999315",
+            "createdAt": "2026-12-28T17:39:55Z",
+            "url": "https://github.com/rozed-dev/e2e/pull/23#discussion_r5076915555",
             "isMinimized": false,
             "minimizedReason": null,
             "viewerCanUpdate": true,
@@ -51,20 +51,20 @@
               "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"
             },
             "pullRequestReview": {
-              "id": "PRR_kwDOVleUfc8AAAABhOGbhg"
+              "id": "PRR_kwDOVleUfc8AAAABhXbRdw"
             },
             "review": {
-              "id": "PRR_kwDOVleUfc8AAAABhOGbhg",
+              "id": "PRR_kwDOVleUfc8AAAABhXbRdw",
               "author": {
                 "__typename": "User",
                 "login": "rozed-bot"
               },
               "body": "",
               "state": "PENDING",
-              "createdAt": "2026-12-27T23:15:36Z",
+              "createdAt": "2026-12-28T17:39:41Z",
               "submittedAt": null,
               "lastEditedAt": null,
-              "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6524345222",
+              "url": "https://github.com/rozed-dev/e2e/pull/23#pullrequestreview-6534123895",
               "isMinimized": false,
               "commit": {
                 "oid": "5a48d2255817f0f19dfdfc3168925f0cdb85c630"

@@ -4,7 +4,7 @@
     "url": "https://api.github.com/graphql",
     "operation": "UpdatePullRequestReviewComment",
     "variables": {
-      "id": "PRRC_kwDOVleUfc8AAAABLiLLvQ",
+      "id": "PRRC_kwDOVleUfc8AAAABLpuYvg",
       "body": ""
     },
     "query_sha256": "3da3f14c412a2814feff8c3469930440d7dcb01264a54201984a9720542306b6"
@@ -14,10 +14,10 @@
     "headers": {
       "content-type": "application/json; charset=utf-8",
       "x-ratelimit-limit": "5000",
-      "x-ratelimit-remaining": "4924",
-      "x-ratelimit-reset": "1798416780",
+      "x-ratelimit-remaining": "4769",
+      "x-ratelimit-reset": "1798480543",
       "x-ratelimit-resource": "graphql",
-      "x-ratelimit-used": "76"
+      "x-ratelimit-used": "231"
     },
     "body": {
       "data": {
