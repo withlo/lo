@@ -69,6 +69,7 @@ export type {
   RenderThread,
   Rested,
   Send,
+  SendKey,
   Side,
   SideEdge,
   Span,

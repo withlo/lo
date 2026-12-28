@@ -18,7 +18,7 @@ import {
   useUploads as uploadsOf,
 } from './Attached.tsx';
 import type { BoxUploads } from './Attached.tsx';
-import { boxOpen, leavingFrom as leaving, takeOffer } from './boxes.ts';
+import { aheadOfRows, boxOpen, leavingFrom as leaving, takeOffer } from './boxes.ts';
 import { boxKeys as keysOf, type BoxKey } from './boxkeys.ts';
 import {
   editOnPull,
@@ -265,9 +265,17 @@ export function takeFileOffer(tab: PullTab): boolean {
   return takeOffer(tab);
 }
 
-/** Puts focus in the box at the end of the tab's timeline, as `c` there does. */
+/**
+ * Puts focus in the box at the end of the tab's timeline, as `c` there does: before its rows are
+ * read too, where {@link useBoxAhead} then says to draw it without them.
+ */
 export function focusCommentBox(tab: PullTab): void {
   focusPullBox(tab);
+}
+
+/** Whether view `view`'s timeline draws the box at its end before it has read its rows. */
+export function useBoxAhead(view: string): boolean {
+  return useTabState(aheadOfRows, view);
 }
 
 /**

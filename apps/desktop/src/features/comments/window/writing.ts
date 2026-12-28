@@ -98,8 +98,27 @@ export function linesAt(
   return range.kind === 'lines' ? range.lines : undefined;
 }
 
+/** Whether a comment goes on `lines` themselves, as GitHub takes it. */
+export function takesLines(commentable: CommentableLines, lines: CommentLinesRow): boolean {
+  const start = lines.start ?? lines.end;
+  const range = commentable.range(
+    Line.of(start.side, start.number),
+    Line.of(lines.end.side, lines.end.number),
+  );
+  return range.kind === 'lines' && linesKey(linesRow(range.lines)) === linesKey(lines);
+}
+
 function lineRow(line: Line): CommentLinesRow['end'] {
   return { side: line.side, number: line.number };
+}
+
+function linesRow(lines: Lines): CommentLinesRow {
+  return { start: lines.start ? lineRow(lines.start) : null, end: lineRow(lines.end) };
+}
+
+/** Lines as a key: the same for the same lines, however their object was made. */
+function linesKey({ start, end }: CommentLinesRow): string {
+  return `${lineKey(start)} ${lineKey(end)}`;
 }
 
 /**
@@ -111,9 +130,7 @@ export function placeOf(head: string, path: string, lines: Lines | undefined): T
     kind: 'thread',
     commit: head.toLowerCase(),
     path,
-    lines: lines
-      ? { start: lines.start ? lineRow(lines.start) : null, end: lineRow(lines.end) }
-      : null,
+    lines: lines ? linesRow(lines) : null,
   };
 }
 
@@ -145,12 +162,13 @@ export function placeKey(place: DraftPlaceRow): string {
         path,
         lines && lineKey(lines.start),
         lines && lineKey(lines.end),
+        place.nth,
       ]);
     }
     case 'reply':
-      return JSON.stringify([place.kind, place.thread]);
+      return JSON.stringify([place.kind, place.thread, place.nth]);
     case 'conversation':
-      return JSON.stringify([place.kind]);
+      return JSON.stringify([place.kind, place.nth]);
     case 'edit':
       return JSON.stringify([place.kind, place.thread, place.comment]);
     default:
@@ -294,8 +312,13 @@ const NO_BASE = 'The comment’s earlier text is missing.';
  */
 export const CHECK_FIRST = 'Check again first';
 
-/** Why a box's text, or a change to a thread, wasn't sent. */
-export type Refusal = SendRefusal | ActRefusal;
+/**
+ * Why a box's text, or a change to a thread, wasn't sent; or, as Lo finds while it's written, why it
+ * can't be: `unchanged`, the revision doesn't change its file, so GitHub takes no comment there; or
+ * why it didn't go: `elsewhere`, it would go elsewhere than the box said as it was sent.
+ */
+export type Refusal =
+  SendRefusal | ActRefusal | { readonly kind: 'unchanged' } | { readonly kind: 'elsewhere' };
 
 /** What was being done: a comment written, an edit saved, or a change to a thread. */
 export type Doing = 'comment' | 'edit' | 'resolve' | 'unresolve' | 'delete';
@@ -377,7 +400,12 @@ export function refusalNote(
     case 'headMoved':
       return note('This revision is out of date.', ['loadNewer'], COULDNT[doing]);
     case 'notInDiff':
-      return note('Those lines aren’t in the diff.', ['onFile']);
+      return note(`${NOT_IN_DIFF}.`, ['onFile']);
+    case 'unchanged':
+      return note(`${UNCHANGED_FILE}.`);
+    // The head says where it goes now, and why.
+    case 'elsewhere':
+      return note('Where it goes has changed.', undefined, COULDNT[doing]);
     case 'paused':
       return note(
         `GitHub’s rate limit resets at ${clock(refusal.until)}.`,
@@ -491,6 +519,9 @@ export function noReply(login = ACCOUNT): string {
 
 /** Why a line refuses a comment, after `c` on it: `⏎` comments on the file instead. */
 export const NOT_IN_DIFF = 'Those lines aren’t in the diff';
+
+/** Why GitHub takes no comment on a file in the revision on screen. */
+export const UNCHANGED_FILE = 'This revision doesn’t change this file';
 
 /** Why a line refuses a comment where Lo couldn't read its file's patch. */
 export const NO_LINES = 'Couldn’t check which lines take comments';

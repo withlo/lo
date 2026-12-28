@@ -876,22 +876,35 @@ describe('comment boxes', () => {
     expect(parent!.querySelectorAll('.lo-diffcomposer')).toHaveLength(2);
   });
 
-  test('⌘⏎ adds to the review, ⌥⏎ posts now, and Esc Esc closes, keeping the draft', () => {
+  test('⌘⏎ sends as the filled button does, ⌥⏎ the other way, and Esc Esc closes, keeping the draft', () => {
     const shown = open();
     const on = composerEvents();
     shown.compose(at('a', 'new', 10), 'Hello', on);
     const { content } = vimIn('Comment');
     // jsdom isn't a Mac, so `⌘` is Ctrl.
     press(content, 'Enter', { ctrlKey: true });
-    expect(on.submit).toHaveBeenLastCalledWith('review');
+    expect(on.submit).toHaveBeenLastCalledWith('main');
     press(content, 'Enter', { altKey: true });
-    expect(on.submit).toHaveBeenLastCalledWith('now');
+    expect(on.submit).toHaveBeenLastCalledWith('other');
     press(content, 'Escape');
     expect(vimIn('Comment').mode).toBe('normal');
     press(content, 'Escape');
     expect(on.close).toHaveBeenCalledWith(true);
     expect(parent!.querySelector('.lo-diffcomposer')).toBeNull();
     expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 10));
+  });
+
+  test('⌘⏎ held down, or doubled, sends once, and sends again once another key was pressed', () => {
+    const on = composerEvents();
+    open().compose(at('a', 'new', 10), 'Hello', on);
+    const { content } = vimIn('Comment');
+    press(content, 'Enter', { ctrlKey: true });
+    press(content, 'Enter', { ctrlKey: true, repeat: true });
+    press(content, 'Enter', { ctrlKey: true });
+    expect(on.submit).toHaveBeenCalledOnce();
+    press(content, 'a');
+    press(content, 'Enter', { ctrlKey: true });
+    expect(on.submit).toHaveBeenCalledTimes(2);
   });
 
   test('an empty box closes with nothing to keep, and close() closes it quietly', () => {
@@ -978,7 +991,7 @@ describe('comment boxes', () => {
     expect(parent!.querySelector<HTMLElement>('.lo-diffcomposer .cm-editor')!.hidden).toBe(true);
     expect(document.activeElement).toBe(preview);
     press(preview, 'Enter', { ctrlKey: true });
-    expect(on.submit).toHaveBeenLastCalledWith('review');
+    expect(on.submit).toHaveBeenLastCalledWith('main');
     press(preview, 'v', { ctrlKey: true, shiftKey: true });
     expect(on.preview).toHaveBeenLastCalledWith(false);
     expect(preview.hidden).toBe(true);
@@ -1030,9 +1043,9 @@ describe('comment boxes', () => {
       expect(comment.mode).toBe(mode);
       const { content } = comment;
       press(content, 'Enter', { ctrlKey: true });
-      expect(on.submit).toHaveBeenLastCalledWith('review');
+      expect(on.submit).toHaveBeenLastCalledWith('main');
       press(content, 'Enter', { altKey: true });
-      expect(on.submit).toHaveBeenLastCalledWith('now');
+      expect(on.submit).toHaveBeenLastCalledWith('other');
       press(content, 'v', { ctrlKey: true, shiftKey: true });
       expect(on.preview).toHaveBeenLastCalledWith(true);
       press(content, 'a', { ctrlKey: true, shiftKey: true });
@@ -1776,7 +1789,7 @@ describe('threads', () => {
     expect(box.text).toBe('ent as it is');
   });
 
-  test('held, the box shows only its sent part, with focus, and is the open box again once let go', () => {
+  test('held, the box shows only its sent part, focus on its line, and is the open box again once let go', () => {
     const shown = open();
     const box = shown.compose(at('a', 'new', 4), 'Sent as it is', composerEvents());
     box.focus();
@@ -1786,14 +1799,36 @@ describe('threads', () => {
     box.hold(true);
     expect(sent.hidden).toBe(false);
     expect(drawn.classList.contains('is-sent')).toBe(true);
-    expect(document.activeElement).toBe(sent);
-    // A send that failed: the editor is back, with its text and focus.
+    expect(drawn.contains(document.activeElement)).toBe(false);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 4));
+    // A send that failed: the editor is back, with its text, and focus only once it's given.
     box.hold(false);
     expect(sent.hidden).toBe(true);
     expect(drawn.classList.contains('is-sent')).toBe(false);
+    expect(drawn.contains(document.activeElement)).toBe(false);
+    box.focus();
     expect(drawn.contains(document.activeElement)).toBe(true);
     expect(document.activeElement).not.toBe(sent);
     expect(box.text).toBe('Sent as it is');
+  });
+
+  test('frozen, as its text is taken to be sent, the box draws as it was, takes no key, and focus is on its line', () => {
+    const shown = open();
+    const box = shown.compose(at('a', 'new', 4), 'Sent as it is', composerEvents());
+    const comment = vimIn('Comment');
+    box.focus();
+    box.freeze();
+    const drawn = parent!.querySelector<HTMLElement>('.lo-diffcomposer')!;
+    expect(drawn.querySelector<HTMLElement>('.lo-diffcomposer__sent')!.hidden).toBe(true);
+    expect(drawn.contains(document.activeElement)).toBe(false);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 4));
+    comment.keys('d', 'd');
+    box.replace(0, 4, '');
+    expect(box.text).toBe('Sent as it is');
+    // It couldn't go after all: it's written in again.
+    box.hold(false);
+    comment.keys('0', 'x');
+    expect(box.text).toBe('ent as it is');
   });
 
   test(']t lands on each thread drawn, of a line or a file, and keys act on the one it landed on', () => {
@@ -3826,6 +3861,30 @@ describe('writing beside lines', () => {
     expect(on.close).toHaveBeenCalledWith(true);
     expect(layer().hidden).toBe(true);
     expect(parent!.querySelector('.lo-diffcomposer')).toBeNull();
+  });
+
+  test('its comment on its way and its line left, the cursor stays as threads come, and the popover goes once it’s in', () => {
+    const shown = open(events(), { threads: 'beside' });
+    const { render } = slotted();
+    shown.setThreads([ranged('one', at('a', 'new', 8), undefined)], plain().render, {
+      popover: render,
+    });
+    const composer = shown.compose(at('a', 'new', 8), 'A comment', composerEvents());
+    composer.hold(true);
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('After');
+    shown.reveal(onLine('a', 'new', 3));
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 3));
+    // A thread changes while the comment is on its way: the popover's drawn again, and stays.
+    shown.setThreads(
+      [ranged('one', at('a', 'new', 8), undefined, { resolved: true })],
+      plain().render,
+      { popover: render },
+    );
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 3));
+    expect(layer().hidden).toBe(false);
+    composer.close(true);
+    expect(shown.probe.cursor()?.at).toMatchObject(onLine('a', 'new', 3));
+    expect(layer().hidden).toBe(true);
   });
 
   test('a reply’s box takes its Reply row’s place, and an edit’s is the comment, one box at a time', () => {

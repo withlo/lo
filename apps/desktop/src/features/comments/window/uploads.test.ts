@@ -106,6 +106,8 @@ function boxWith(text = 'Repro: ', view = 'v1'): Attachable & { text(): string }
     },
     mode: 'insert',
     previewing: false,
+    onScreen: true,
+    freeze() {},
     insert(more: string) {
       current += more;
     },
