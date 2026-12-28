@@ -1762,6 +1762,7 @@ class Excerpt implements ExcerptView {
       case 'box':
       case 'lines':
       case 'notice':
+      case 'link':
       case 'none':
         return undefined;
       default:

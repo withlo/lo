@@ -1,14 +1,13 @@
 // What the Recent list's keys, menu and buttons do: move through it, open a row, here or on GitHub,
 // open the link on the clipboard, and go to the filter.
 
-import { NO_TARGET, type NoTarget, type RowTarget } from '@lo/ui/commands';
-
 import type { CopySaid } from '@lo/ui';
+import { NO_TARGET, type LinkTarget, type NoTarget, type RowTarget } from '@lo/ui/commands';
 import { goingTo } from '@lo/ui/markdown';
 
-import { notify, refuse } from '../../../window/commands/notices.tsx';
+import { announce, fail, notify, refuse } from '../../../window/commands/notices.tsx';
 import { client } from '../../../window/ipc.ts';
-import { contract as tabs } from '../../tab/contract.ts';
+import { isGithubPage, contract as tabs } from '../../tab/contract.ts';
 import type { Opened, RecentPull } from '../contract.ts';
 import { main } from './main.ts';
 import { rowKey, rowLink } from './pulls.ts';
@@ -154,17 +153,49 @@ async function copyAddress(url: string): Promise<CopySaid> {
   }
 }
 
-/**
- * Opens `url`, an `https` page: a pull request in its tab, any other in the browser. Says why when
- * it opens nothing.
- */
-async function openAddress(url: string): Promise<void> {
+/** Runs `open`, which opens a link, and says so when it fails. */
+async function tryToOpen(open: () => Promise<void>): Promise<void> {
   try {
-    said('Couldn’t open the link', await main().open({ text: url }));
+    await open();
   } catch (error) {
     console.error("Lo couldn't open the link:", error);
     notify('Couldn’t open the link', '', { details: details(error), tone: 'danger' });
   }
+}
+
+/**
+ * Opens `url`, an `https` page: a pull request in its tab, any other in the browser. Says why when
+ * it opens nothing.
+ */
+function openAddress(url: string): Promise<void> {
+  return tryToOpen(async () => said('Couldn’t open the link', await main().open({ text: url })));
+}
+
+/**
+ * What the menu of a link calls opening its page in the browser, by where that is; nothing for an
+ * address Lo only copies (`goingTo`).
+ */
+export function pageName({ url }: LinkTarget): string | undefined {
+  const going = goingTo(url);
+  if (going?.kind !== 'opens') return undefined;
+  return isGithubPage(going.url) ? 'Open on GitHub' : 'Open in browser';
+}
+
+/** Opens the page a link is to in the browser: a pull request's too, which following it opens in Lo. */
+export async function openLinkOf({ url }: LinkTarget): Promise<void> {
+  const going = goingTo(url);
+  if (going?.kind !== 'opens') return;
+  if (isGithubPage(going.url)) {
+    await tryToOpen(() => client(tabs).openExternal({ url: going.url }));
+  } else await openAddress(going.url);
+}
+
+/** Copies the address a link's writer gave, and says so, or that it couldn't. */
+export async function copyLinkOf({ url }: LinkTarget): Promise<void> {
+  const going = goingTo(url);
+  const address = going?.kind === 'copies' ? going.url : url;
+  if ((await copyAddress(address)) === 'copied') announce('Copied link');
+  else fail('Couldn’t copy the link');
 }
 
 /** Opens the pull request link on the clipboard, which main reads; or says there's none. */

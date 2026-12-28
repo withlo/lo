@@ -63,6 +63,7 @@ export { ConnectionDetails, type ConnectionDetailsProps } from './ConnectionDeta
 export { Page, PageStatus, type PageFailure, type PageProps } from './Page.tsx';
 export { Branch, type BranchProps } from './Branch.tsx';
 export { branchShown } from './middle.ts';
+export { LinkMenu, type LinkPage, type OpenLinkMenu } from './Link.tsx';
 export { LinkButton } from './LinkButton.tsx';
 export {
   Checklist,

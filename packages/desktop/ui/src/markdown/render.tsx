@@ -64,7 +64,7 @@ import type { CopySaid } from '../CopyButton.tsx';
 import { withoutBidi } from '../controls.ts';
 import { Icon } from '../Icon.tsx';
 import type { IconName } from '../icons.ts';
-import { Link, modified } from '../Link.tsx';
+import { Link, modified, type LinkPage } from '../Link.tsx';
 import { TipsProvider } from '../Tips.tsx';
 import { Fence, FileLink, FileName } from './Fence.tsx';
 import type { NodeKeys } from './keys.ts';
@@ -829,11 +829,12 @@ function wordsOf<X extends Extension>(nodes: readonly Inline<X>[]): string | und
  */
 function source<X extends Extension>(from: CodeSource, r: Rendering<X>): ReactNode {
   const going = r.interactive && from.url !== undefined ? goingTo(from.url) : undefined;
-  if (!going) return <FileName file={from.file} />;
+  if (from.url === undefined || !going) return <FileName file={from.file} />;
   const link = (
     <FileLink
       file={from.file}
       tip={fileTip(going)}
+      page={{ url: from.url }}
       focusable={r.focusable}
       onFollow={(at) => r.follow({ kind: 'web', url: going.url }, at)}
     />
@@ -861,7 +862,12 @@ function drawLink<X extends Extension>(
     if (going === undefined) return children;
     const { url } = going;
     return (
-      <FollowLink target={{ kind: 'web', url }} label={label} tip={linkTip(going, words)}>
+      <FollowLink
+        target={{ kind: 'web', url }}
+        label={label}
+        tip={linkTip(going, words)}
+        page={{ url: plain.url }}
+      >
         {children}
       </FollowLink>
     );
@@ -881,6 +887,8 @@ export interface FollowLinkProps<X extends Extension> {
   label?: string | undefined;
   /** Where it goes, for its tooltip, and as its description to a screen reader. */
   tip?: string | undefined;
+  /** The web page it's to, for its menu. */
+  page?: LinkPage | undefined;
   className?: string | undefined;
 }
 

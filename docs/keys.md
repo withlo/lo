@@ -322,6 +322,9 @@ the window, and a key that isn't its own does nothing.
 | Open on GitHub         | `g x`                                                           | In `recent`                                                                            | `open.openOnGithub`     |
 | Next pull request      | `j`, `↓`                                                        | In `recent`                                                                            | `open.nextRecent`       |
 | Previous pull request  | `k`, `↑`                                                        | In `recent`                                                                            | `open.previousRecent`   |
+| Show in diff           | None: its right-click menu                                      | Anywhere                                                                               | `open.showLink`         |
+| Open in browser        | None: its right-click menu                                      | Anywhere                                                                               | `open.openLink`         |
+| Copy link              | None: its right-click menu                                      | Anywhere                                                                               | `open.copyLink`         |
 | Open on GitHub         | `g x`                                                           | In `stack`                                                                             | `stacks.openOnGithub`   |
 | Tab 1                  | `⌘1`                                                            | Anywhere but `dialog` and `palette`                                                    | `tab.show1`             |
 | Tab 2                  | `⌘2`                                                            | Anywhere but `dialog` and `palette`                                                    | `tab.show2`             |

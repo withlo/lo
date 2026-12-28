@@ -50,9 +50,9 @@ every code view and comment box follows at once.
   itself where nothing smaller has focus; `i` edits; `dd` deletes, or removes what loses its place,
   and asks first; `⌘⏎` only sends; and `⌥⏎` is the other way, in a comment box as in a palette.
 - **A right-click menu lists what its target can do, with the keys,** and greys what can't run
-  there, with the reason. `Menu` or `⇧F10` opens the menu of what has focus; `j`/`k` or the arrows
-  move, `⏎` runs, and `Esc` closes it and gives focus back where it was. A menu runs the same
-  command a key does, on what was clicked.
+  there, with the reason. `Menu` or `⇧F10` opens the menu of what has focus, a link's own on a link;
+  `j`/`k` or the arrows move, `⏎` runs, and `Esc` closes it and gives focus back where it was. A
+  menu runs the same command a key does, on what was clicked.
 - **A key that edits text never runs a command in a field that can be edited.** The keys are those
   that delete a word or to the line's start (`⌥⌫`, `⌘⌫`, `⌥⌦`; Ctrl+Backspace and Ctrl+Delete on
   Linux), select all, undo and redo, and move the caret or the selection by word, line, paragraph
