@@ -780,6 +780,15 @@ describe('sending', () => {
       expect(published.at(-1)).not.toHaveProperty('moved');
     });
 
+    test('one with nothing typed on it is on the line the window asks of', async () => {
+      const { drawn, made } = based(poller([]));
+      drawn.from = STARTS[1];
+      expect(await made.numbered('t1', removed, STARTS[0])).toEqual(at(7));
+      expect(await made.numbered('t1', removed, STARTS[1])).toEqual(removed);
+      drawn.down = undefined;
+      expect(await made.numbered('t1', removed, STARTS[0])).toBeNull();
+    });
+
     test('nor once it changed while Lo was closed, nor ever where its line is gone', async () => {
       const database = fresh();
       based(poller([]), database).made.save('t1', 'rozed-bot', removed, 'Why?');
@@ -934,6 +943,23 @@ describe('sending', () => {
     expect(await sent).toMatchObject({ kind: 'refused' });
     expect(last().map(({ text }) => text)).toEqual(['Kept.', 'Why?']);
     expect(drafts.of('rozed-bot', PULL)).toEqual([]);
+  });
+
+  test('by the repository’s new name, a draft goes after the one on its line, and so does what’s typed on', () => {
+    const database = fresh();
+    const renamed = new PullRef('new-org', 'e2e', PULL.number);
+    new DraftStore(database).save('rozed-bot', renamed, onLine(), 'Older');
+    const views = new Map([['t1', info()]]);
+    const { made, published, drafts } = writer(poller([]), views, database);
+    made.save('t1', 'rozed-bot', onLine(), 'Why?');
+    views.set('t1', info({ repository: { owner: 'new-org', name: 'e2e' } }));
+    made.follow('t1');
+    const after = { ...onLine(), nth: 1 };
+    // Its box is told, once.
+    expect(published.flatMap(({ moved }) => moved ?? [])).toEqual([{ from: onLine(), to: after }]);
+    made.save('t1', 'rozed-bot', after, 'Why is that?');
+    expect(drafts.get('rozed-bot', renamed, onLine())?.text).toBe('Older');
+    expect(drafts.get('rozed-bot', renamed, after)?.text).toBe('Why is that?');
   });
 
   test('a comment Lo can’t tell the lines of isn’t sent, with a newer push out', async () => {

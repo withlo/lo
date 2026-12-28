@@ -256,6 +256,8 @@ export interface DrawOptions {
   comparison: string | null;
   /** The commit a stack's layer is compared with, when it's that. */
   compareFrom: string | null;
+  /** The commit its changes start from, once the local copy has said. */
+  start?: string | null | undefined;
   layout: 'split' | 'inline';
   nonce: string;
   packaged: boolean;
@@ -283,7 +285,7 @@ let draws = 0;
 /** Draws the view of `entries`, fills in what's been worked out, and hooks it up. */
 export function draw(options: DrawOptions): Drawing {
   draws += 1;
-  const { parent, tab, loader, entries, at, comparison, compareFrom } = options;
+  const { parent, tab, loader, entries, at, comparison, compareFrom, start } = options;
   /** A place in this view, as the tab's history keeps it: with the comparison it's in. */
   const entryAt = (target: Target): HistoryEntry => ({
     view: 'diff',
@@ -593,7 +595,13 @@ export function draw(options: DrawOptions): Drawing {
   };
   // The review threads under the lines, placed as the threader says for what each column shows, and
   // drawn by it, now and each time they change. The headers count what each file's hold.
-  const threaded = (): DrawnDiff => ({ at, comparison, compareFrom, files: threadFiles(latest) });
+  const threaded = (): DrawnDiff => ({
+    at,
+    comparison,
+    compareFrom,
+    start,
+    files: threadFiles(latest),
+  });
   const toggle = (thread: string) => view.openThread(thread, 'toggle');
   let rendering:
     | {

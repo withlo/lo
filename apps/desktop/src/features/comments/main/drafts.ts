@@ -62,6 +62,13 @@ export interface DraftMove {
   readonly to: ThreadPlaceRow;
 }
 
+/** A draft of `account`'s that goes from a place to another. */
+export interface AccountMove {
+  readonly account: string;
+  readonly from: DraftPlaceRow;
+  readonly to: DraftPlaceRow;
+}
+
 function integer(value: unknown): number {
   return typeof value === 'bigint' ? Number(value) : typeof value === 'number' ? value : 0;
 }
@@ -357,15 +364,17 @@ export class DraftStore {
   /**
    * GitHub names the repository of pull request `from` anew, `to` its pull request by that: every
    * account's drafts on it, the summary's too, are kept by the new name, but those `stays` says are
-   * on their way, and any where the new name has one at the same place, which goes beside it where a
-   * place takes several. View `view`, which showed them, writes them from here on.
+   * on their way, and any where the new name has one at the same place, which goes after it where a
+   * place takes several. View `view`, which showed them, writes them from here on. Returns those that
+   * went after another, for what's typed on to go with them.
    */
   renamed(
     from: PullRef,
     to: PullRef,
     view: string,
     stays: (account: string, kept: Kept<StoredPlace>) => boolean,
-  ): void {
+  ): AccountMove[] {
+    const moved: AccountMove[] = [];
     for (const { account, pull } of this.#named.values()) {
       if (pull.key !== from.key) continue;
       for (const kept of this.#kept.get(keyOf(account, from))?.values() ?? []) {
@@ -374,9 +383,12 @@ export class DraftStore {
         let { place } = kept;
         // The same text there is this draft, kept by both names.
         if (taken(place)?.text !== kept.text) {
-          const { kind } = place;
-          if (kind === 'thread' || kind === 'reply' || kind === 'conversation') {
-            for (let nth = 1; taken(place); nth++) place = { ...place, nth };
+          if (place.kind !== 'summary' && place.kind !== 'edit') {
+            const was = place;
+            let now = place;
+            for (let nth = 1; taken(now); nth++) now = { ...was, nth };
+            if (now !== was) moved.push({ account, from: was, to: now });
+            place = now;
           }
           if (taken(place)) continue;
           this.#put(account, to, placeJson(place), { ...kept, place });
@@ -385,6 +397,7 @@ export class DraftStore {
         this.take(account, from, kept.place);
       }
     }
+    return moved;
   }
 
   /**

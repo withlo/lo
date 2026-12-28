@@ -311,8 +311,8 @@ export type DraftRow = z.output<typeof draftRow>;
 
 /**
  * The drafts of a view's account on its pull request, sent each time they change, with those that
- * just moved, `from` a place `to` where their lines are now that the diff starts elsewhere: a box
- * open on one goes with it.
+ * just moved, `from` a place `to` another: where their lines are now that the diff starts elsewhere,
+ * or after the draft another name of the repository has at `from`. A box open on one goes with it.
  */
 export const draftsView = z.strictObject({
   id: tabId,
@@ -659,6 +659,16 @@ export const contract = defineContract('comments', {
     commentable: {
       input: z.strictObject({ id: tabId, commit: oid, path, previous: path.nullable() }),
       reply: reply<Commentable>(),
+    },
+    /**
+     * Where the lines of `place`, a comment's on the diff's old side as numbered from commit `start`,
+     * are now that view `id`'s diff starts elsewhere: `null` where they're no longer there, and
+     * `place` itself where Lo can't tell. A draft goes there by itself (`moved`): this is for a box
+     * with nothing in it yet.
+     */
+    numbered: {
+      input: z.strictObject({ id: tabId, place: threadPlace, start: oid }),
+      reply: reply<ThreadPlaceRow | null>(),
     },
     /**
      * Sends `text` as the comment at `place` on view `id`'s pull request, as its account, `as`:

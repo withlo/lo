@@ -204,7 +204,10 @@ test('drafts go with a repository GitHub names anew, each once, but those on the
   store.save('rozed-bot', renamed, other, 'New');
   store.save('rozed-bot', PULL, going, 'On its way');
   store.save('mikescorn', PULL, SUMMARY, 'Another account’s');
-  store.renamed(PULL, renamed, 't1', (_account, { text }) => text === 'On its way');
+  // Only the one that went after another is elsewhere than it was.
+  expect(store.renamed(PULL, renamed, 't1', (_account, { text }) => text === 'On its way')).toEqual(
+    [{ account: 'rozed-bot', from: other, to: { ...other, nth: 1 } }],
+  );
   for (const each of [store, new DraftStore(db)]) {
     expect(each.of('rozed-bot', PULL).map(({ text }) => text)).toEqual(['On its way']);
     expect(each.of('rozed-bot', renamed).map(({ place, text }) => [place, text])).toEqual([

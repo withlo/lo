@@ -87,7 +87,14 @@ import {
   pullCommentRow,
   readPullComment,
 } from './conversation.ts';
-import { type DraftMove, type DraftStore, type Kept, placeJson, rowPlace } from './drafts.ts';
+import {
+  type AccountMove,
+  type DraftMove,
+  type DraftStore,
+  type Kept,
+  placeJson,
+  rowPlace,
+} from './drafts.ts';
 import { type Destination, type Landing, type OldSide, onOldSide } from './landing.ts';
 import { threadRows } from './threads.ts';
 
@@ -446,17 +453,27 @@ export class Writer {
 
   /**
    * Keeps the drafts on the pull request keyed `key` by the name GitHub gave its repository since, if
-   * it did: one on its way, or that Lo looks for on GitHub, once that's settled.
+   * it did, and tells the views of it by that name: one on its way, or that Lo looks for on GitHub,
+   * once that's settled.
    */
   #rename(key: string): void {
     const renamed = this.#renamed.get(key);
     if (!renamed) return;
     const { from, to, view } = renamed;
-    this.#options.drafts.renamed(from, to, view, (login, { place, sent }) => {
+    const moved = this.#options.drafts.renamed(from, to, view, (login, { place, sent }) => {
       if (sent !== null) return true;
       if (place.kind === 'summary') return false;
       return this.#onItsWay({ login, pull: from }, place);
     });
+    for (const id of this.#views) {
+      const target = this.#targetOf(id);
+      if (!target?.pull.equals(to)) continue;
+      const theirs = moved.filter(({ account }) => sameLogin(account, target.login));
+      this.#publish(
+        id,
+        theirs.map((move) => ({ from: move.from, to: move.to })),
+      );
+    }
   }
 
   /** The drafts of view `id`'s account on its pull request now. */
@@ -498,6 +515,17 @@ export class Writer {
   #oldSide(id: string, place: DraftPlaceRow): OldSide | null {
     if (place.kind !== 'thread' || !onOldSide(place)) return null;
     return this.#options.landing?.oldSide(id, place.commit) ?? null;
+  }
+
+  /**
+   * Where the lines of `place`, on the old side as numbered from commit `start`, are as view `id`
+   * numbers them now: nothing where they're gone, and as they were where Lo can't tell.
+   */
+  async numbered(id: string, place: ThreadPlaceRow, start: string): Promise<ThreadPlaceRow | null> {
+    const now = this.#oldSide(id, place);
+    if (!now) return place;
+    const to = await this.#numbered(id, place, { at: start, base: null }, now);
+    return to === 'gone' ? null : (to ?? place);
   }
 
   /**
@@ -1688,10 +1716,7 @@ export class Writer {
     if (now === null) this.#sending.delete(key);
     else this.#sending.set(key, now);
     this.#changed(target);
-    const renamed = this.#renamed.get(target.pull.key);
-    if (!renamed) return;
     this.#rename(target.pull.key);
-    this.#changed({ login: target.login, pull: renamed.to });
   }
 
   /** The account and pull request view `id` writes as and on, if it acts as an account. */
@@ -1759,7 +1784,7 @@ export class Writer {
    * Tells every view of `target`'s account on its pull request what its drafts are now, and which of
    * them just `moved` to where their lines are.
    */
-  #changed(target: Target, moved?: DraftMove[]): void {
+  #changed(target: Target, moved?: readonly DraftMove[]): void {
     for (const id of this.#views) {
       const other = this.#targetOf(id);
       if (other && sameLogin(other.login, target.login) && other.pull.equals(target.pull)) {
@@ -1829,10 +1854,13 @@ export class Writer {
     }
   }
 
-  #publish(id: string, moved?: DraftMove[]): void {
+  #publish(id: string, moved: readonly Omit<AccountMove, 'account'>[] = []): void {
     if (this.#stopped) return;
     try {
-      this.#options.publish({ ...this.draftsOf(id), ...(moved ? { moved } : {}) });
+      this.#options.publish({
+        ...this.draftsOf(id),
+        ...(moved.length === 0 ? {} : { moved: [...moved] }),
+      });
     } catch (error) {
       this.#options.log(`sending the drafts: ${describe(error)}`);
     }

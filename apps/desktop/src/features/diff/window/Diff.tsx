@@ -163,6 +163,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
   // What a new view is drawn with, read as it's drawn: a change of layout alone needs no new view.
   const comparison = ready && comparisonOf(ready);
   const compareFrom = ready?.compareFrom ?? null;
+  const start = ready?.start ?? null;
   const revisions = ready?.comparison ?? null;
   const latest = useRef({
     entries,
@@ -173,6 +174,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     comparison,
     revisions,
     compareFrom,
+    start,
     held: again,
   });
   latest.current = {
@@ -184,6 +186,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
     comparison,
     revisions,
     compareFrom,
+    start,
     held: again,
   };
 
@@ -231,6 +234,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
         at: kept.ready.at,
         comparison: kept.ready.comparison,
         compareFrom: kept.ready.compareFrom,
+        start: kept.ready.start,
         layout: drawing.layout,
         nonce: nonceValue,
         packaged: drawing.packaged,
@@ -268,6 +272,7 @@ export function Diff({ tab, shown }: { tab: PullTab; shown: boolean }) {
       at,
       comparison: drawing.revisions,
       compareFrom: drawing.compareFrom,
+      start: drawing.start,
       layout: drawing.layout,
       nonce: nonceValue,
       packaged: drawing.packaged,

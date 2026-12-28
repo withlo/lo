@@ -572,6 +572,11 @@ export class Box {
    * ({@link placeKept}).
    */
   kept: Kept | undefined;
+  /**
+   * The commit the diff it was last drawn in shows on its older side, which numbers its lines there,
+   * if that's known.
+   */
+  start: string | null | undefined;
   /** The pull request its tab showed, once that tab has closed with a draft in the box. */
   closedOn: PostPull | undefined;
   /** When its text was last written, here or as main kept it. */
@@ -1209,6 +1214,7 @@ function show(box: Box, diff: WritingDiff | undefined, preferred?: WritingBlock)
       if (!where) return false;
       const { text } = box.state;
       drew(box, diff.compose(where.at, text, eventsOf(box), framer?.(box), options), 'diff');
+      box.start = diff.drawn().start;
     }
   } catch {
     // Its line isn't drawn yet, as while its file's diff is worked out.
@@ -1383,6 +1389,7 @@ function showKept(
   };
   try {
     drew(box, diff.compose(at, box.state.text, eventsOf(box), framer?.(box), options), 'diff');
+    box.start = diff.drawn().start;
   } catch {
     // Its lines aren't drawn yet, as while its file's diff is worked out.
     return false;
@@ -1508,6 +1515,7 @@ export function restore(view: string): void {
       continue;
     }
     if (box.kept) {
+      if (seeksLines(box, diff)) continue;
       const went = placeKept(box, box.kept, diff);
       if (went === 'waits') again = true;
       else if (went === 'block') moved = true;
@@ -1532,6 +1540,59 @@ export function restore(view: string): void {
       }, RETRY_AFTER),
     );
   }
+}
+
+/** The boxes main is asked where the lines of are, now that their diff starts elsewhere. */
+const seeking = new WeakSet<Box>();
+
+/**
+ * Whether box `box`, kept as `diff` was drawn anew, waits for main to say where its lines are: it's
+ * on the older side, which `diff` shows at another commit, and has nothing typed in it, so main has
+ * no draft of it to move as it moves the others. It opens there once main says, and closes where
+ * its lines are no longer there.
+ */
+function seeksLines(box: Box, diff: WritingDiff): boolean {
+  if (seeking.has(box)) return true;
+  const { view, start: was } = box;
+  const { place, text } = box.state;
+  const { at, start } = diff.drawn();
+  if (place.kind !== 'thread' || text.trim() !== '') return false;
+  if (was == null || start == null || was === start) return false;
+  const { lines } = place;
+  const old = lines?.end.side === 'LEFT' || lines?.start?.side === 'LEFT';
+  if (!old || place.commit.toLowerCase() !== at.toLowerCase()) return false;
+  seeking.add(box);
+  main()
+    .numbered({ id: view, place, start: was })
+    .catch((error: unknown) => {
+      console.error("Lo couldn't look where a comment box's lines are now:", error);
+      return place;
+    })
+    .then((to) => {
+      seeking.delete(box);
+      box.start = start;
+      const own = boxesOf(view);
+      // It closed, or its tab did, meanwhile.
+      if (own.get(box.key) !== box || box.composer) return;
+      if (to === null) {
+        own.delete(box.key);
+        box.open = false;
+        box.kept = undefined;
+        unsay(box);
+        replyingChanged(view);
+        return;
+      }
+      if (placeKey(to) !== box.key) {
+        const next = nextAt(view, to);
+        own.delete(box.key);
+        box.key = placeKey(next);
+        own.set(box.key, box);
+        box.set({ place: next });
+      }
+      restoreSoon(view);
+    })
+    .catch((error: unknown) => console.error("Lo couldn't open a comment box again:", error));
+  return true;
 }
 
 /**
@@ -1695,8 +1756,10 @@ export function takeDrafts(given: DraftsView): void {
   const first = !heard.has(view);
   heard.add(view);
   takeUnsaved(view);
-  const left = (given.moved ?? []).filter(({ from, to }) => takeMoved(view, from, to));
   const rows = new Map(given.drafts.map((row) => [placeKey(row.place), row]));
+  const left = (given.moved ?? []).filter(({ from, to }) =>
+    takeMoved(view, from, to, rows.has(placeKey(from))),
+  );
   // A draft dropped here is gone, whatever main sent before it heard; once it says so, it's done.
   const dropping = dropped.get(view);
   for (const key of dropping ?? []) {
@@ -1780,9 +1843,9 @@ export function takeDrafts(given: DraftsView): void {
  * diff numbers them now: an open one under them, as it is, or drawn again there once they are. One
  * the reader has begun there meanwhile, which main hadn't heard of, is another comment there. Says
  * whether main may make it a draft at `from` again meanwhile, from what was typed before the window
- * heard: that goes.
+ * heard: that goes, but where `taken`, as another draft is there now, which this one went after.
  */
-function takeMoved(view: string, from: DraftPlaceRow, to: DraftPlaceRow): boolean {
+function takeMoved(view: string, from: DraftPlaceRow, to: DraftPlaceRow, taken: boolean): boolean {
   const own = boxesOf(view);
   const [old, key] = [placeKey(from), placeKey(to)];
   // What's there from here on is this draft, whichever was dropped there before.
@@ -1790,7 +1853,8 @@ function takeMoved(view: string, from: DraftPlaceRow, to: DraftPlaceRow): boolea
   const box = own.get(old);
   if (!box) return false;
   const { composer } = box;
-  const again = box.unsaved;
+  const typed = box.unsaved;
+  const again = typed && !taken;
   // On its way, it goes from there: main says how that stands by its new place.
   answers.get(view)?.moved(old, key);
   const text = composer?.text ?? box.state.text;
@@ -1803,15 +1867,15 @@ function takeMoved(view: string, from: DraftPlaceRow, to: DraftPlaceRow): boolea
   own.set(key, box);
   box.set({ place: to, ...(home ? { where: whereOf(view, home, to) } : {}) });
   // What the other had asked main to save there would be over it.
-  if (again || there?.unsaved) save(box, to, text, home);
+  if (typed || there?.unsaved) save(box, to, text, home);
   if (there) {
     const next = nextAt(view, to);
-    const { text: typed } = there.state;
+    const { text: begun } = there.state;
     there.dropSave();
     there.key = placeKey(next);
     own.set(there.key, there);
     there.set({ place: next });
-    if (typed.trim() !== '') save(there, next, typed, homeRow(there.home));
+    if (begun.trim() !== '') save(there, next, begun, homeRow(there.home));
   }
   if (keptAway.get(view).some((each) => each.box === box.id)) say(view, [box]);
   if (!composer || box.drawnIn !== 'diff') return again;

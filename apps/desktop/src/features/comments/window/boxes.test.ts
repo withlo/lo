@@ -1318,6 +1318,22 @@ describe('drafts', () => {
       expect(boxIn(drawn[0]!)).toBe(box);
     });
 
+    test('one that went after another, by the repository’s new name, leaves that one as it is', async () => {
+      const { first, box } = await onOldFive('Why?');
+      first.composer.move = () => true;
+      const after = { ...onOldLine(5), nth: 1 };
+      takeDrafts({
+        id: VIEW,
+        login: 'rozed-bot',
+        drafts: [row(onOldLine(5), 'Older'), row(after, 'Why')],
+        moved: [{ from: onOldLine(5), to: after }],
+      });
+      expect(box.state).toMatchObject({ place: after, text: 'Why?' });
+      // What was typed is saved where it went, and nothing is saved over the other.
+      expect(asked('comments.draft')).toMatchObject([{ place: after, text: 'Why?' }]);
+      expect(draftsIn(VIEW)).toBe(2);
+    });
+
     test('where the reader has begun another there, that’s a comment of its own', async () => {
       const { drawn, writing, first } = await onOldFive('Why?');
       openAt(VIEW, writing, { kind: 'diff' }, onOldLine(7), 'review');
@@ -1331,6 +1347,41 @@ describe('drafts', () => {
         { place: onOldLine(7), text: 'Why?' },
         { place: second, text: 'And here?' },
       ]);
+    });
+  });
+
+  describe('with nothing typed in it, on a line of the older side', () => {
+    /** The box on old line 5 of a diff that starts at `OLDER`, as one that starts at `NEWER` is drawn. */
+    async function drawnAnew(answer: DraftPlaceRow | null) {
+      const was = fakeDiff();
+      was.shown.start = OLDER;
+      await comment(tab(), { kind: 'line', at: { file: 'f0', side: 'old', line: 5 } }, 'review');
+      const [first] = was.drawn;
+      const box = boxIn(first!);
+      answers['comments.numbered'] = () => answer;
+      const now = fakeDiff();
+      now.shown.start = NEWER;
+      takenDown(box, first!.composer);
+      restore(VIEW);
+      // Not on a line it may not be on, while main looks where its line is.
+      expect(now.drawn).toEqual([]);
+      expect(asked('comments.numbered')).toEqual([{ id: VIEW, place: onOldLine(5), start: OLDER }]);
+      return { box, now };
+    }
+
+    test('it opens on its line where the diff drawn anew has that', async () => {
+      const { box, now } = await drawnAnew(onOldLine(7));
+      await vi.waitFor(() => expect(now.drawn).toHaveLength(1));
+      expect(now.drawn[0]!.at).toEqual({ file: 'f0', side: 'old', line: 7 });
+      expect(boxIn(now.drawn[0]!)).toBe(box);
+      expect(box.state.place).toEqual(onOldLine(7));
+    });
+
+    test('it closes where its line is no longer there', async () => {
+      const { box, now } = await drawnAnew(null);
+      await vi.waitFor(() => expect(box.open).toBe(false));
+      expect(now.drawn).toEqual([]);
+      expect(keptAway.get(VIEW)).toEqual([]);
     });
   });
 
