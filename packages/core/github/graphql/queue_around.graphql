@@ -1,0 +1,43 @@
+# What the merge queue view shows besides a base branch's queue (`docs/design.md`, "The merge
+# queue"): the layers of the GitHub stack each entry is in, and the branches the repository's newest
+# open pull requests go into, among which are the ones with a queue of their own. It costs 1 point.
+query QueueAround($owner: String!, $name: String!, $branch: String!) {
+  rateLimit {
+    cost
+    limit
+    remaining
+    used
+    resetAt
+  }
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef {
+      name
+    }
+    pullRequests(states: OPEN, first: 100, orderBy: { field: CREATED_AT, direction: DESC }) {
+      nodes {
+        baseRefName
+      }
+    }
+    mergeQueue(branch: $branch) {
+      entries(first: 100) {
+        nodes {
+          pullRequest {
+            number
+            stackEntry {
+              stack {
+                entries(first: 50) {
+                  nodes {
+                    pullRequest {
+                      number
+                      state
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

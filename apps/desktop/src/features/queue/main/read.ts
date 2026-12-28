@@ -4,7 +4,7 @@
 
 import {
   queueLeftOut,
-  type OpenPullRequestList,
+  type QueueAround,
   type QueueRemoval,
   type QueueView,
   type QueueWaiting,
@@ -19,7 +19,7 @@ import {
   type ReviewDecision,
   type WaitingRow,
 } from '@lo/review';
-import { queueBranches, type Stacks } from '@lo/stacks';
+import { queueBranches } from '@lo/stacks';
 
 import type {
   Entry,
@@ -64,26 +64,15 @@ export function timeOf(at: string | undefined): number | null {
 /** The GitHub stack a pull request is a layer of, as an entry's row names it. */
 export type StackOf = (number: number) => Entry['stack'];
 
-/**
- * The GitHub stack each pull request is a layer of, among the repository's open pull requests as
- * `stacks` found them: nothing for one in no stack, or until they're found.
- */
-export function stacksOf(stacks: Stacks | undefined): StackOf {
-  if (stacks === undefined) return () => null;
-  const byStack = new Map<number, { number: number; position: number }[]>();
-  for (const { number, nativeStack } of Object.values(stacks.layers)) {
-    if (nativeStack === undefined) continue;
-    const layers = byStack.get(nativeStack.stack) ?? [];
-    layers.push({ number, position: nativeStack.position });
-    byStack.set(nativeStack.stack, layers);
-  }
+/** The GitHub stack each pull request in the queue is a layer of, as `around` says, once it's read. */
+export function stacksOf(around: Pick<QueueAround, 'stacks'> | undefined): StackOf {
   return (number) => {
-    const native = stacks.layers[number]?.nativeStack;
-    const layers = native && byStack.get(native.stack)?.toSorted((a, b) => a.position - b.position);
-    const [first] = layers ?? [];
-    const last = layers?.at(-1);
-    if (!layers || layers.length < 2 || !first || !last) return null;
-    return { layers: layers.length, first: first.number, last: last.number };
+    const layers = around?.stacks.get(number) ?? [];
+    const [first] = layers;
+    const last = layers.at(-1);
+    // One with no other layer open is no stack to name.
+    if (layers.length < 2 || first === undefined || last === undefined) return null;
+    return { layers: layers.length, first, last };
   };
 }
 
@@ -267,16 +256,15 @@ export interface Queued {
 }
 
 /**
- * The bases of the repository's open pull requests, `list`, that a ruleset of `rules` gives a merge
- * queue, as far as the rulesets Lo has read say: nothing until both are read.
+ * The branches the repository's open pull requests go into, as `around` says, that a ruleset of
+ * `rules` gives a merge queue, as far as the rulesets Lo has read say: nothing until both are read.
  */
 export function queuedIn(
-  list: OpenPullRequestList | undefined,
+  around: Pick<QueueAround, 'bases' | 'defaultBranch'> | undefined,
   rules: TrunkRuleList | undefined,
 ): Queued | undefined {
-  if (list === undefined || rules === undefined) return undefined;
-  const { defaultBranch } = list;
-  const bases = list.pullRequests.map((pull) => pull.baseRefName);
+  if (around === undefined || rules === undefined) return undefined;
+  const { bases, defaultBranch } = around;
   return { branches: queueBranches(rules, bases, defaultBranch).queued, defaultBranch };
 }
 

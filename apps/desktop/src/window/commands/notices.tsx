@@ -139,6 +139,18 @@ export function notices(): readonly Note[] {
   return shown.map((each) => each.note);
 }
 
+/** Resolves once another note sends none away: now, or as one of three goes. */
+export function roomForNote(): Promise<void> {
+  if (shown.length < TOAST_MAX) return Promise.resolve();
+  return new Promise((resolve) => {
+    const stop = subscribe(() => {
+      if (shown.length === TOAST_MAX) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
 /**
  * Says why a command asked for by its key can't run now, with no control in view to say it: the
  * reason alone, in a line with no full stop, such as "Sign in to comment". Never the command's

@@ -3,9 +3,12 @@
  * trees and as the confirmations Lo shows.
  */
 
+import type { GithubClient, OpenPullRequestList, RepoRef, TrunkRuleList } from '@lo/github';
+import { everyOpen, type Interaction } from '@lo/testing';
 import { expect } from 'vitest';
 
 import { planConversion, type Conversion, type Plan } from '../src/convert.ts';
+import { readNeighbours } from '../src/neighbours.ts';
 import {
   findStacks,
   layerOf,
@@ -16,6 +19,25 @@ import {
   type Stacks,
   type State,
 } from '../src/stacks.ts';
+import { askAround } from './made.ts';
+
+/**
+ * `repo`'s open pull requests in `recorded`, every one of them looked around, with the merged ones
+ * their stacks link through, given its rulesets, `rules`, and the list read before, `known`.
+ */
+export async function readAll(
+  client: GithubClient,
+  repo: RepoRef,
+  recorded: Iterable<Interaction>,
+  {
+    rules,
+    known,
+    now = Date.now(),
+  }: { rules: TrunkRuleList; known?: OpenPullRequestList; now?: number },
+): Promise<OpenPullRequestList> {
+  const seeds = everyOpen(recorded);
+  return (await readNeighbours(client, repo, askAround(seeds, { known, rules, now }))).list;
+}
 
 /** A pull request built for a test, with ways to change it. */
 export class TestPr implements PullRequest {

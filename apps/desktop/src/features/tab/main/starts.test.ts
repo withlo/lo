@@ -29,7 +29,6 @@ const LAYER: Start = {
   head: 'a'.repeat(40),
   base: { branch: 'stack/root', sha: 'b'.repeat(40) },
   from: 'c'.repeat(40),
-  below: 'stack/b',
 };
 
 it('keeps the last start of each pull request for each account, in any case, for a Lo started again', () => {
@@ -38,7 +37,7 @@ it('keeps the last start of each pull request for each account, in any case, for
   expect(starts.get('rozed-bot', PULL)).toBeUndefined();
   starts.keep('rozed-bot', PULL, { ...LAYER, head: 'd'.repeat(40) }, 1);
   starts.keep('Rozed-Bot', new PullRef('Rozed-Dev', 'E2E', 84), LAYER, 2);
-  const onItsBase = { ...LAYER, from: undefined, below: undefined };
+  const onItsBase = { ...LAYER, from: undefined };
   starts.keep('elle-kzn', PULL, onItsBase, 3);
   const again = new Starts(opened);
   expect(again.get('rozed-bot', PULL)).toEqual(LAYER);
