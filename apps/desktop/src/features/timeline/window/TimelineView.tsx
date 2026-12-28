@@ -131,6 +131,7 @@ import {
   lookAgain,
   newsIn,
   NO_ROWS,
+  places,
   rowsIn,
   shownHidden,
   shownTimelines,
@@ -528,9 +529,7 @@ function useHolding(
   useLayoutEffect(() => {
     const kept = place.current;
     place.current = undefined;
-    if (kept && root.current) {
-      keepPlace(root.current, { ...kept, key: rowNamed(rows, kept.key)?.key ?? kept.key });
-    }
+    if (kept && root.current) keepPlace(root.current, kept, rows);
     if (shown) lookAgain(tab);
   }, [tab, shown, rows, root]);
   useLayoutEffect(findSpot, [findSpot, rows]);
@@ -541,11 +540,12 @@ function useHolding(
 const FOCUS = ['focusin', 'focusout'] as const;
 
 /**
- * As tab `tab`'s rows become `rows`, the keyboard stays on its row, or, once that's gone, as after
- * your `dd` or a delete that came while you looked, moves to its neighbour, with nothing scrolled:
- * never back to the first row. A comment just sent from the box at the end takes the keyboard as
- * it comes while focus is in the list, as the box gives it there, and GitHub's copy of it, which
- * takes its row's place (`landed`), takes the keyboard from it.
+ * As tab `tab`'s rows become `rows`, the keyboard stays on its row, or on the one that stands for it
+ * with others since, or, once that's gone, as after your `dd` or a delete that came while you
+ * looked, moves to its neighbour, with nothing scrolled: never back to the first row. A comment just
+ * sent from the box at the end takes the keyboard as it comes while focus is in the list, as the box
+ * gives it there, and GitHub's copy of it, which takes its row's place (`landed`), takes the
+ * keyboard from it.
  */
 function useKeptRow(
   tab: string,
@@ -566,8 +566,42 @@ function useKeptRow(
       return;
     }
     if (key === undefined || rows.some((row) => row.key === key)) return;
+    const joined = rowNamed(rows, key);
+    if (joined) {
+      focusedRows.set(tab, joined.key);
+      return;
+    }
+    // Not drawn before either, as the row it was on before a restart while its rows are read.
+    if (!was.some((row) => row.key === key)) return;
     focusedRows.set(tab, landed.get(key) ?? keptRow(was, rows, key));
   }, [tab, rows, landed, list]);
+}
+
+/**
+ * Opens tab `tab`'s timeline, scrolled in `root`, where the reader last was in it, once its `rows` are
+ * `there`, unless they're writing in the box at its end already (`ahead`); and keeps where they are
+ * from then on: as they stop scrolling, and as it goes from the screen.
+ */
+function useLastPlace(
+  tab: string,
+  root: RefObject<HTMLDivElement | null>,
+  rows: readonly Row[],
+  there: boolean,
+  ahead: boolean,
+): void {
+  useLayoutEffect(() => {
+    const own = root.current;
+    if (!there || !own) return undefined;
+    const last = places.get(tab);
+    if (last && !ahead) keepPlace(own, last, rows);
+    const keep = () => places.set(tab, readingPlace(own, focusedRows.get(tab)));
+    own.addEventListener('scrollend', keep);
+    return () => {
+      own.removeEventListener('scrollend', keep);
+      keep();
+    };
+    // Only as they come: `rows` are those, and `ahead` says how the box was then.
+  }, [tab, root, there]);
 }
 
 /** The command that shows what's new and goes to it. */
@@ -644,13 +678,15 @@ function Rows({
   const marker = login === undefined || !ends ? undefined : loginImage(login, 'xl');
   useReadyPicture(marker);
   const edits = useEditsOnPull(tab.id);
-  const findSpot = useHolding(tab.id, shown, root, rows, end);
-  useKeptRow(tab.id, rows, landed, list);
-  useRowsCome(waiting, ahead, list, end);
   // What its end loses on screen, as the box there shrinks, sends or closes, stays as room there,
   // which goes as the reader scrolls it off screen, and so does what was under the box as rows come
   // above it: not for a skeleton alone, which its rows may be shorter than.
   useLayoutEffect(() => (root.current && ends ? keepEnd(root.current) : undefined), [ends]);
+  // Before what's on screen is looked at, for what the reader has seen of what's new.
+  useLastPlace(tab.id, root, rows, !waiting, ahead);
+  const findSpot = useHolding(tab.id, shown, root, rows, end);
+  useKeptRow(tab.id, rows, landed, list);
+  useRowsCome(waiting, ahead, list, end);
   const { owner, repo, number } = tab;
   const pull = useMemo<PostPull>(() => ({ owner, repo, number }), [owner, repo, number]);
   const links = useMemo<TimelineLinks>(
