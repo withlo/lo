@@ -1620,7 +1620,9 @@ export class Poller {
     pull: PullRef,
     first?: ReadPriorityNow,
   ): Promise<Cached<ReviewThreadList> | undefined> {
-    return this.readCached(pull, REVIEW_THREADS, (client) => reviewThreads(client, pull), first);
+    const count = () => this.#pulls.get(pull.key)?.latestCheck?.reviewThreads.totalCount;
+    const read = (client: GithubClient) => reviewThreads(client, pull, count());
+    return this.readCached(pull, REVIEW_THREADS, read, first);
   }
 
   /**

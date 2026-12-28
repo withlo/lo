@@ -1,18 +1,20 @@
 /**
  * A pull request's review threads (`docs/design.md`, "Comments", "Threads panel"), each with every
- * comment, read with `ReviewThreads`. A thread with more comments than a page holds reads the rest
- * with `ReviewThreadComments`, whose comments have the same fields. They come back as GitHub gives
- * them; `@lo/review` maps them into its threads.
+ * comment, read with `ReviewThreads`: several pages at once where there are many, with
+ * `ReviewThreadCursors` for where each starts. A thread with more comments than a page holds reads the
+ * rest with `ReviewThreadComments`, whose comments have the same fields. They come back as GitHub
+ * gives them; `@lo/review` maps them into its threads.
  */
 
 import type { GithubClient } from './client.ts';
 import {
   ReviewThreadCommentsDocument,
+  ReviewThreadCursorsDocument,
   ReviewThreadsDocument,
   type ReviewThreadsQuery,
   type ThreadFieldsFragment,
 } from './generated/graphql.ts';
-import { notFound, PAGE_SIZE, Pager } from './pager.ts';
+import { inconsistent, notFound, PAGE_SIZE, Pager } from './pager.ts';
 import type { PullRef } from './refs.ts';
 
 type ReviewThreadConnection = NonNullable<
@@ -153,50 +155,122 @@ function withComments(
   };
 }
 
-/** `pull`'s review threads, each with every comment. */
-export function reviewThreads(client: GithubClient, pull: PullRef): Promise<ReviewThreadList> {
-  return reviewThreadsPaged(client, pull, PAGE_SIZE);
+/**
+ * How many threads a page holds where several are asked for at once. GitHub takes about 40 ms over
+ * each thread, so a hundred take it 4 seconds, and three such pages, one after another, 10.
+ */
+const THREADS_AT_ONCE = 50;
+
+/**
+ * `pull`'s review threads, each with every comment, several pages at once if there are more than one
+ * holds. `count` is how many Lo last knew of. One added or deleted meanwhile may be in the list or
+ * not: it changes the pull request's check, which has the list read again.
+ */
+export async function reviewThreads(
+  client: GithubClient,
+  pull: PullRef,
+  count = 0,
+): Promise<ReviewThreadList> {
+  if (count <= THREADS_AT_ONCE) return reviewThreadsPaged(client, pull, PAGE_SIZE);
+  return withEveryComment(client, await pagesFrom(client, pull, null), PAGE_SIZE);
 }
 
 /**
- * {@link reviewThreads}, reading `pageSize` threads a page, each with its first `pageSize`
- * comments, and a longer thread's other comments `pageSize` a page.
+ * {@link reviewThreads}, reading `pageSize` threads a page, one page after another, each with its
+ * first `pageSize` comments, and a longer thread's other comments `pageSize` a page.
  */
 export async function reviewThreadsPaged(
   client: GithubClient,
   pull: PullRef,
   pageSize: number,
 ): Promise<ReviewThreadList> {
-  const { owner, name } = pull.repo;
-  const read: ReviewThread[] = [];
-  let missing = 0;
+  const pages: ReviewThreadConnection[] = [];
   let pager: Pager | undefined;
-  let after: string | null = null;
-  for (;;) {
-    // `repository.pullRequest` is what was asked for; errors below it only leave out the threads
-    // and comments they're about.
-    const { data } = await client.graphqlWithErrors(
-      ReviewThreadsDocument,
-      { owner, name, number: pull.number, first: pageSize, after },
-      2,
-    );
+  let after: string | null | undefined = null;
+  while (after !== undefined) {
+    const page = await threadsPage(client, pull, pageSize, after);
+    pages.push(page);
+    pager ??= new Pager('review threads', page.totalCount, pageSize);
+    after = pager.next(page.pageInfo.hasNextPage, page.pageInfo.endCursor);
+  }
+  return withEveryComment(client, pages, pageSize);
+}
+
+/** The page of `first` of `pull`'s threads that comes after `after`, or the first. */
+async function threadsPage(
+  client: GithubClient,
+  pull: PullRef,
+  first: number,
+  after: string | null,
+): Promise<ReviewThreadConnection> {
+  const { owner, name } = pull.repo;
+  // `repository.pullRequest` is what was asked for; errors below it only leave out the threads and
+  // comments they're about.
+  const { data } = await client.graphqlWithErrors(
+    ReviewThreadsDocument,
+    { owner, name, number: pull.number, first, after },
+    2,
+  );
+  const threads = data.repository?.pullRequest?.reviewThreads;
+  if (!threads) throw notFound(`pull request ${pull.toString()}`);
+  return threads;
+}
+
+/**
+ * `pull`'s threads after `after`, in pages of {@link THREADS_AT_ONCE}, each asked for as soon as it's
+ * known where it starts: GitHub says that of a hundred threads well before it gives one page of them.
+ */
+async function pagesFrom(
+  client: GithubClient,
+  pull: PullRef,
+  after: string | null,
+  pager?: Pager,
+): Promise<ReviewThreadConnection[]> {
+  const ask = (from: string | null) => threadsPage(client, pull, THREADS_AT_ONCE, from);
+  const others = async (): Promise<ReviewThreadConnection[]> => {
+    const { owner, name } = pull.repo;
+    const variables = { owner, name, number: pull.number, after };
+    const data = await client.graphql(ReviewThreadCursorsDocument, variables);
     const threads = data.repository?.pullRequest?.reviewThreads;
     if (!threads) throw notFound(`pull request ${pull.toString()}`);
-    pager ??= new Pager('review threads', threads.totalCount, pageSize);
-    for (const node of threads.nodes ?? []) {
-      if (node === null) missing += 1;
-      else read.push(node);
-    }
-    const next = pager.next(threads.pageInfo.hasNextPage, threads.pageInfo.endCursor);
-    if (next === undefined) break;
-    after = next;
-  }
-  const nodes: ReviewThread[] = [];
-  for (const thread of read) nodes.push(await withOtherComments(client, thread, pageSize));
-  missing += nodes
-    .flatMap((thread) => thread.comments.nodes ?? [])
-    .filter((comment) => comment === null).length;
-  return { nodes, missing };
+    const { totalCount, pageInfo } = threads;
+    const pages = pager ?? new Pager('review threads', totalCount, PAGE_SIZE);
+    const next = pages.next(pageInfo.hasNextPage, pageInfo.endCursor);
+    // After every fiftieth but the last, which nothing follows, or the next hundred does.
+    const starts = (threads.edges ?? [])
+      .slice(0, -1)
+      .filter((_, index) => (index + 1) % THREADS_AT_ONCE === 0)
+      .map((edge) => {
+        if (!edge) throw inconsistent('a review thread had no cursor');
+        return edge.cursor;
+      });
+    const rest = next === undefined ? [] : pagesFrom(client, pull, next, pages);
+    const [here, further] = await Promise.all([Promise.all(starts.map(ask)), rest]);
+    return [...here, ...further];
+  };
+  const [first, more] = await Promise.all([ask(after), others()]);
+  return [first, ...more];
+}
+
+/**
+ * The threads `pages` hold, each once, in their order, with every comment: those past the ones a
+ * page held are read `pageSize` a page, for every thread at once.
+ */
+async function withEveryComment(
+  client: GithubClient,
+  pages: readonly ReviewThreadConnection[],
+  pageSize: number,
+): Promise<ReviewThreadList> {
+  const given = pages.flatMap((page) => page.nodes ?? []);
+  const threads = given.filter((node) => node !== null);
+  // One deleted between two pages has the first of them reach into the second.
+  const each = new Map(threads.map((thread) => [thread.id, thread]));
+  const nodes = await Promise.all(
+    [...each.values()].map((thread) => withOtherComments(client, thread, pageSize)),
+  );
+  const comments = nodes.flatMap((thread) => thread.comments.nodes ?? []);
+  const left = comments.filter((comment) => comment === null).length;
+  return { nodes, missing: given.length - threads.length + left };
 }
 
 /** `thread` with the comments past the ones its page held. */
