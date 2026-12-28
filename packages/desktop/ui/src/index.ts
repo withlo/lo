@@ -309,13 +309,11 @@ export {
   type StackTreeProps,
 } from './StackTree.tsx';
 export { Label, labelColor, type LabelProps } from './Label.tsx';
+export { type CommentGoing, CommentTime, type CommentTimeProps } from './CommentTime.tsx';
 export { ThreadCount, type ThreadCountProps } from './ThreadCount.tsx';
 export { CLOSE_NOTE, Note, type NoteProps } from './Note.tsx';
 export {
   CLOSE_THREAD,
-  type CommentGoing,
-  SentPost,
-  type SentPostProps,
   Thread,
   type ThreadComment,
   type ThreadKeys,

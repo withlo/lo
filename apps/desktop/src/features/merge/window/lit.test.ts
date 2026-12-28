@@ -35,6 +35,7 @@ function panelOf(state: MergeState, change: Partial<PanelNow>): PanelNow {
     sent: undefined,
     checking: false,
     off: undefined,
+    uploading: false,
     old: undefined,
     ...change,
   };
@@ -172,6 +173,22 @@ describe('the merge panel’s main button', () => {
       kind: 'off',
       why: 'Your pending review is on another revision',
     });
+  });
+
+  it('approves nothing while a comment that goes with your approval waits for a file, and merges as ever', () => {
+    const uploading = { uploading: true };
+    expect(nowOf(owedOf(), { ...held({ ship: true }), ...uploading })).toEqual({
+      kind: 'off',
+      why: 'A file is still uploading',
+    });
+    expect(nowOf(stateOf(), uploading)).toEqual(READY);
+    // Nor does it offer to read the stack again: that wouldn't help while the file is on its way.
+    const stack = owedOf({ place: unread(1) });
+    expect(lit(stack, { ...held({ ship: true }), ...uploading })).toMatchObject({
+      does: 'ship',
+      now: { kind: 'off', why: 'A file is still uploading' },
+    });
+    expect(lit(stack, held({ ship: true }))?.does).toBe('tryAgain');
   });
 
   it('keeps a press to approve first only once the panel has said what it approves', () => {

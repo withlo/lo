@@ -3,6 +3,7 @@
 // checks, one-line events and the note about older events. Labels take their color from the style
 // property, and only when it is six hex digits.
 
+import { act } from 'react';
 import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { buildCss } from '../scripts/stylesheet.ts';
@@ -13,6 +14,7 @@ import { holdRegistry } from './commands/control.ts';
 import { Registry } from './commands/registry.ts';
 import { exactly } from './formats.ts';
 import { Label, labelColor } from './Label.tsx';
+import { LOADING_DELAY_MS } from './Loading.tsx';
 import {
   Timeline,
   TimelineChecks,
@@ -838,7 +840,11 @@ describe('Timeline', () => {
     ]);
   });
 
-  it('says a comment is on its way in its time’s place, as it will be drawn, with its buttons held back', () => {
+  it('draws a comment on its way as it will be, a spinner in its time’s room once that takes a moment', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const host = render(
       <Timeline links={LINKS}>
         <TimelineComment
@@ -847,19 +853,22 @@ describe('Timeline', () => {
           at={AT}
           mine
           menu
-          sending="Sending…"
+          going={{ since: Date.now() }}
           body={<p>Mine.</p>}
         />
         <TimelineComment author="tess-okafor" when="now" at={AT} mine menu body={<p>Sent.</p>} />
       </Timeline>,
     );
-    const [sending, sent] = [row(host, 0), row(host, 1)];
-    expect(sending.textContent).toContain('tess-okafor (you) commented');
-    expect(sending.textContent).toContain('Sending…');
-    expect(sending.querySelector('time')).toBeNull();
-    expect(sending.querySelector('button')).toBeNull();
-    expect(sending.textContent).toContain('Mine.');
-    // Once GitHub has it, its time shows, and its `⋯` with it.
+    const [going, sent] = [row(host, 0), row(host, 1)];
+    expect(going.textContent).toContain('tess-okafor (you) commented');
+    expect(going.textContent).toContain('Mine.');
+    // In the room its time will take, nothing at first.
+    expect(going.querySelector('.invisible')?.textContent).toBe('now');
+    expect(going.querySelector('.spinner')).toBeNull();
+    act(() => void vi.advanceTimersByTime(LOADING_DELAY_MS));
+    expect(going.querySelector('.spinner')).not.toBeNull();
+    // Its `⋯` is there from the start, so nothing moves as GitHub has it.
+    expect(going.querySelectorAll('button')).toHaveLength(1);
     expect(sent.querySelector('time')?.textContent).toBe('now');
     expect(sent.querySelectorAll('button')).toHaveLength(1);
   });
