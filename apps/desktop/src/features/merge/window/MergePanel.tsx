@@ -378,6 +378,7 @@ function Troubles({
           title={panel.trouble.title}
           reason={panel.trouble.reason}
           details={panel.trouble.details}
+          action={panel.trouble.action}
         />
       )}
       {panel.note !== undefined && (

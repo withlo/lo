@@ -33,6 +33,7 @@ vi.mock('../../comments/window/shared.ts', async (original) => ({
 /** The editors drawn, each a text field. */
 const editors = vi.hoisted(() => ({ drawn: [] as HTMLTextAreaElement[] }));
 vi.mock('@lo/ui/code', () => ({
+  plainKeys: {},
   createComposer: (parent: HTMLElement, init: ComposerInit, on: ComposerEvents) => {
     const field = document.createElement('textarea');
     field.value = init.draft;

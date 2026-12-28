@@ -3,6 +3,7 @@ export * from './activity.ts';
 export * from './attachments.ts';
 export * from './bodies.ts';
 export * from './bots.ts';
+export * from './changes.ts';
 export * from './choice.ts';
 export * from './client.ts';
 export * from './comparisons.ts';
@@ -33,6 +34,7 @@ export {
   type Metadata,
   type RemovedMetadata,
 } from './metadata.ts';
+export * from './neighbours.ts';
 export * from './overviews.ts';
 export * from './pager.ts';
 export * from './patch.ts';
@@ -45,6 +47,7 @@ export { refreshGrant, type WebOptions } from './refresh.ts';
 export * from './refs.ts';
 export * from './repositories.ts';
 export * from './rules.ts';
+export * from './search.ts';
 export * from './sends.ts';
 export * from './sidebar.ts';
 export * from './stack-layers.ts';

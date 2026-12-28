@@ -57,6 +57,7 @@ export interface SendState {
   /**
    * Every press counts, for what was on screen as it was made, while that's checked and once it has
    * changed too: `run`, as it was drawn then, sends just that or says why not. Nothing waits here.
+   * `asks` tells one drawn from the next where the button says the same.
    */
   readonly keeps?: boolean | undefined;
 }
@@ -81,6 +82,15 @@ export interface Send {
   readonly waiting: boolean;
 }
 
+/** What was on screen, and since when a press is for it. */
+interface Drawn {
+  readonly state: SendState | undefined;
+  readonly since: number;
+}
+
+/** How many times what's on screen may have changed since a press that's only heard now. */
+const CHANGES = 8;
+
 /** Whether a press that `asked` for something as it was checked asks for what there `is` now. */
 function stands(asked: SendState, is: SendState | undefined): is is SendState {
   return asked.asks !== undefined && asked.asks === is?.asks && asked.what === is.what;
@@ -100,19 +110,13 @@ function now(): number {
  */
 export function useSend(state: SendState | undefined): Send {
   /**
-   * What's on screen, since when a press is for it, and what was there before it; and when it came
-   * up, and what it does came to be as it is.
+   * What's on screen, and what was there before it, the newest first; and when it came up, and what
+   * it does came to be as it is.
    */
-  const shown = useRef<{
-    state: SendState | undefined;
-    since: number;
-    was: SendState | undefined;
-    came: number;
-    act: number;
-  }>({
+  const shown = useRef<Drawn & { before: readonly Drawn[]; came: number; act: number }>({
     state: undefined,
     since: Number.POSITIVE_INFINITY,
-    was: undefined,
+    before: [],
     came: Number.POSITIVE_INFINITY,
     act: Number.POSITIVE_INFINITY,
   });
@@ -130,31 +134,33 @@ export function useSend(state: SendState | undefined): Send {
     if (same) is.run();
   }, []);
   useLayoutEffect(() => {
-    const { state: before } = shown.current;
+    const { state: last, since: lastSince, before, came, act } = shown.current;
     const same =
-      before?.what === state?.what && before?.busy === state?.busy && before?.asks === state?.asks;
+      last?.what === state?.what && last?.busy === state?.busy && last?.asks === state?.asks;
     if (same) {
       shown.current = { ...shown.current, state };
       return;
     }
     const drawn = state ? now() : Number.POSITIVE_INFINITY;
     const since = state ? (answering() ?? drawn) : drawn;
-    const known = state && before?.what === state.what && before.asks === state.asks;
-    const { came, act } = shown.current;
+    const known =
+      state && last?.what === state.what && (state.keeps === true || last.asks === state.asks);
     shown.current = {
       state,
       since,
-      was: before,
-      came: state && before ? came : drawn,
+      // Nothing's there while a dialog is closed: what it showed before counts for nothing after.
+      before: state ? [{ state: last, since: lastSince }, ...before].slice(0, CHANGES) : [],
+      came: state && last ? came : drawn,
       act: known ? act : drawn,
     };
   });
   useEffect(settle);
   const press = useCallback(
     (at: number, { click = false, double = false }: Pressed = {}) => {
-      const { state: is, since, was, came, act } = shown.current;
+      const { state: is, since, before, came, act } = shown.current;
       if (click ? double || at - came < SEEN : double && at - act < SEEN) return;
-      const seen = at < since ? was : is;
+      const drawn = at < since ? before.find((each) => at >= each.since) : shown.current;
+      const seen = (drawn ?? before.at(-1))?.state;
       if (!is || !seen) return;
       if (seen.keeps) {
         seen.run();

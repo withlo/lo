@@ -28,7 +28,6 @@ import { describe, expect, it } from 'vitest';
 
 import { stack as stackSchema, type StackState } from '../contract.ts';
 import {
-  MERGED_BELOW,
   OVERVIEW_REFRESH,
   OVERVIEW_REFS,
   StackFinder,
@@ -87,9 +86,6 @@ class FakePoller implements FinderPoller {
   readonly forgottenReads: [string, string][] = [];
   /** The repositories whose open pull requests were to be listed again at once. */
   readonly relisted: string[] = [];
-  /** What merged from the branch below each pull request, and those it was asked to be read for. */
-  readonly below = new Map<string, Cached<unknown>>();
-  readonly belowAsked: string[] = [];
   /** How often the poller lists repositories now. */
   schedule: ListSchedule = { every: 120_000, listing: true };
   readonly #listeners = new Set<() => void>();
@@ -128,10 +124,6 @@ class FakePoller implements FinderPoller {
       );
       return Promise.resolve(this.cachedRead(pull, kind));
     }
-    if (kind.name === MERGED_BELOW.name) {
-      this.belowAsked.push(pull.toString());
-      return Promise.resolve(this.cachedRead(pull, kind));
-    }
     if (kind.name !== OVERVIEW_REFS.name) throw new Error(`The finder read ${kind.name}`);
     this.overviewsAsked.push(pull.toString());
     this.overviewRequests.push(
@@ -147,7 +139,6 @@ class FakePoller implements FinderPoller {
       [OVERVIEW_REFS.name, this.overviews],
       [STACK_RECORD.name, this.records],
       [PUSH_HISTORY.name, this.histories],
-      [MERGED_BELOW.name, this.below],
     ]).get(kind.name);
     if (!reads) throw new Error(`The finder read ${kind.name}`);
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the read of the kind asked.
@@ -248,8 +239,6 @@ function started(
   const logged: string[] = [];
   /** Each start set, by the tab it's set for: a commit, or nothing for the base branch. */
   const starts: [string, string | undefined][] = [];
-  /** The branch of the layer below each start, in the same order. */
-  const belows: (string | undefined)[] = [];
   /** Where each tab's layer's own changes start, as last said. */
   const owns: [string, string | undefined][] = [];
   const finder = new StackFinder({
@@ -258,17 +247,14 @@ function started(
         ? Promise.resolve(poller)
         : Promise.reject(new Error(`Lo isn't signed in to ${login}`)),
     publish: (state) => sent.push(stackSchema.parse(state)),
-    compareFrom: (id, commit, below) => {
-      starts.push([id, commit]);
-      belows.push(below);
-    },
+    compareFrom: (id, commit) => starts.push([id, commit]),
     ownStart: (id, commit) => owns.push([id, commit]),
     log: (line) => logged.push(line),
     now,
     overviews,
     offers,
   });
-  return { finder, sent, logged, starts, belows, owns };
+  return { finder, sent, logged, starts, owns };
 }
 
 /** The tab of pull request `number` in rozed-dev/e2e, acting as rozed-bot. */
@@ -318,6 +304,60 @@ describe('the stacks tabs show', () => {
     await settle();
     expect(sent.map((state) => state.stack.kind)).toEqual(['unknown', 'stack']);
     expect(finder.state('t9')).toBeUndefined();
+  });
+
+  it('stay as they were while who holds their commits is read again, unless there’s more', async () => {
+    const found = await recorded('stacks_e2e', E2E, LAYERS);
+    const poller = new FakePoller();
+    poller.set(E2E, { list: found.list, rules: found.rules });
+    const { finder, sent } = started(poller);
+    // #6 is on #4 by its commits alone, and #19 is in no stack.
+    finder.follow([tab(6, { onScreen: true }), tab(19)]);
+    await settle();
+    expect(rows(finder, 't6')).toEqual([2, 3, 4, 6, 5]);
+    expect(rows(finder, 't19')).toBe('none');
+    const told = sent.length;
+    // Read again, nothing links #6 until GitHub says whose commits it has.
+    const pullRequests = found.list.pullRequests.filter(
+      ({ number }) => number === 6 || number === 19,
+    );
+    const commits = { reading: [6, 19], unread: [] };
+    const part = { ...found.list, partial: true, around: [6, 19], pullRequests, commits };
+    poller.set(E2E, { list: part });
+    await settle();
+    // Nor is anything said of a tab the list isn't around yet.
+    poller.set(E2E, {
+      list: { ...part, around: [6], commits: { reading: [6], unread: [] } },
+    });
+    await settle();
+    expect(sent.slice(told)).toEqual([]);
+    // More of it shows at once.
+    const more = changePull(found.list, 19, (pr) => ({ ...pr, baseRefName: 'e2/d' }));
+    poller.set(E2E, { list: { ...more, partial: true, commits } });
+    await settle();
+    expect(rows(finder, 't19')).toEqual([2, 3, 4, 6, 19, 5]);
+    // Once GitHub said, it's as it is now.
+    poller.set(E2E, { list: { ...part, partial: false, commits: { reading: [], unread: [] } } });
+    await settle();
+    expect(rows(finder, 't19')).toBe('none');
+  });
+
+  it('stay as they were while who holds the commits of a layer below is read again', async () => {
+    const found = await recorded('stacks_e2e', E2E, LAYERS);
+    const poller = new FakePoller();
+    poller.set(E2E, { list: found.list, rules: found.rules });
+    const { finder, sent } = started(poller);
+    finder.follow([tab(4, { onScreen: true })]);
+    await settle();
+    const told = sent.length;
+    // #4 is on #3 by its branch, and what's under #3 is still to come.
+    const pullRequests = found.list.pullRequests.filter(({ number }) => [3, 4].includes(number));
+    const commits = { reading: [3], unread: [] };
+    poller.set(E2E, {
+      list: { ...found.list, partial: true, around: [4], pullRequests, commits },
+    });
+    await settle();
+    expect(sent.slice(told)).toEqual([]);
   });
 
   it('are unknown for a tab that acts as nobody, or as an account without a poller', async () => {
@@ -677,28 +717,26 @@ const headIn = (list: OpenPullRequestList, number: number) =>
   openPullRequest(list, number)?.headRefOid ?? '';
 
 /**
- * `list` once GitHub moved #87 onto the branch #86 merged into, still holding #86's commits, with #86
- * merged too long ago to be listed; with #86, its branch, its head, and the branch it merged into.
+ * `list` once GitHub moved #87 onto the branch #86 merged into, still holding #86's commits; with #86's
+ * head, and that branch.
  */
 function movedOff(list: OpenPullRequestList) {
-  const merged = list.merged.filter(({ number }) => number === 86);
-  const branch = merged[0]?.headRefName ?? '';
-  const from = merged[0]?.headRefOid ?? '';
-  const base = merged[0]?.baseRefName ?? '';
-  const later = changePull(
-    { ...list, merged: list.merged.filter(({ number }) => number !== 86) },
-    87,
-    (pr) => ({
-      ...pr,
-      baseRefName: base,
-      baseRef: pr.baseRef && {
-        ...pr.baseRef,
-        target: { __typename: 'Commit', oid: 'f'.repeat(40) },
-      },
-      commits: { ...pr.commits, nodes: [{ commit: { oid: from } }, ...(pr.commits.nodes ?? [])] },
-    }),
-  );
-  return { merged, branch, from, base, later };
+  const merged = list.merged.find(({ number }) => number === 86);
+  const from = merged?.headRefOid ?? '';
+  const base = merged?.baseRefName ?? '';
+  const whole = changePull(list, 87, (pr) => ({
+    ...pr,
+    baseRefName: base,
+    baseRef: pr.baseRef && {
+      ...pr.baseRef,
+      target: { __typename: 'Commit', oid: 'f'.repeat(40) },
+    },
+    commits: {
+      ...pr.commits,
+      nodes: [{ commit: { id: 'M', oid: from } }, ...(pr.commits.nodes ?? [])],
+    },
+  }));
+  return { from, base, whole };
 }
 
 describe('where the layer on screen starts', () => {
@@ -706,7 +744,7 @@ describe('where the layer on screen starts', () => {
     const found = await recorded('app_stack', E2E);
     const { list, rules } = found;
     const poller = new FakePoller();
-    const { finder, starts, belows, owns } = started(poller);
+    const { finder, starts, owns } = started(poller);
     const c = { onScreen: true, head: headIn(list, 84) };
     // #84's diff was drawn before its stack was known.
     finder.follow([tab(84, { ...c, drawn: true })]);
@@ -726,7 +764,6 @@ describe('where the layer on screen starts', () => {
     expect(finder.useStart('t84', null)).toBe(false);
     expect(finder.useStart('t84', b)).toBe(true);
     expect(starts).toEqual([['t84', b]]);
-    expect(belows).toEqual([openPullRequest(list, 83)?.headRefName]);
     expect(finder.useStart('t84', b)).toBe(false);
     // The tab starts there now, and its diff starts again: nothing is offered.
     finder.follow([tab(84, { ...c, compareFrom: b })]);
@@ -778,54 +815,44 @@ describe('where the layer on screen starts', () => {
     expect(poller.relisted).toHaveLength(1);
   });
 
-  it('is looked up once below a layer that merged too long ago to be listed, and set with that', async () => {
+  it('waits, as a run does, for who holds its commits, which finds a layer that merged long ago', async () => {
     const { list, rules } = await recorded('app_stack', E2E);
-    const { merged, branch, from, base, later } = movedOff(list);
+    const { from, base, whole } = movedOff(list);
     const poller = new FakePoller();
-    poller.set(E2E, { list: later, rules });
-    const { finder, starts, belows } = started(poller);
-    const layer = tab(87, {
-      onScreen: true,
-      head: headIn(list, 87),
-      drawn: true,
-      compareFrom: from,
-      below: branch,
-      start: { kind: 'again', base, at: 0 },
-    });
-    finder.follow([layer]);
+    const reading = { reading: [87], unread: [] };
+    const part = { ...whole, partial: true, commits: reading, merged: [] };
+    poller.set(E2E, { list: part, rules });
+    const { finder, starts } = started(poller);
+    const start = { kind: 'again', base, at: 0 } as const;
+    const shown = { onScreen: true, head: headIn(list, 87), drawn: true };
+    finder.follow([tab(87, { ...shown, compareFrom: from, start })]);
     await settle();
-    finder.follow([layer]);
     expect(starts).toEqual([]);
-    expect(poller.belowAsked).toEqual(['rozed-dev/e2e#87']);
-    poller.below.set(layer.pull.key, { value: { branch, merged }, fetchedAt: 1 });
-    poller.changed();
+    expect(finder.run('t87', 82, 83)).toEqual({ why: 'Checking stack…' });
+    poller.set(E2E, { list: whole });
     await settle();
     expect(starts).toEqual([['t87', from]]);
-    expect(belows).toEqual([branch]);
-    // As any of its tab's reads, it goes with the tab.
-    finder.follow([]);
-    expect(poller.forgottenReads).toContainEqual(['rozed-dev/e2e#87', MERGED_BELOW.name]);
+    expect(finder.run('t87', 82, 83)).toMatchObject({ layers: [82, 83] });
   });
 
-  it('has a layer’s own changes start where they did while what came of the layer below is looked up', async () => {
+  it('has a layer’s own changes start where they did until it’s known that they don’t', async () => {
     const { list, rules } = await recorded('app_stack', E2E);
-    const { branch, from, later } = movedOff(list);
+    const { from, whole } = movedOff(list);
     const poller = new FakePoller();
-    poller.set(E2E, { list: { ...later, merged: list.merged }, rules });
+    poller.set(E2E, { list: whole, rules });
     const { finder, owns } = started(poller);
-    const head = headIn(list, 87);
-    const layer = tab(87, { onScreen: true, head, drawn: true, compareFrom: from, below: branch });
+    const layer = tab(87, { onScreen: true, head: headIn(list, 87), drawn: true });
     finder.follow([layer]);
     await settle();
     expect(owns).toEqual([['t87', from]]);
-    // A list read since no longer has the layer that merged.
-    poller.set(E2E, { list: later, rules });
+    // Read again, its stack comes before who holds its commits.
+    const without = { ...whole, merged: [] };
+    const commits = { reading: [87], unread: [] };
+    poller.set(E2E, { list: { ...without, partial: true, commits } });
     await settle();
-    expect(poller.belowAsked).toEqual(['rozed-dev/e2e#87']);
     expect(owns).toEqual([['t87', from]]);
-    // Nothing merged from its branch: they start at the layer's base branch.
-    poller.below.set(layer.pull.key, { value: { branch, merged: [] }, fetchedAt: 1 });
-    poller.changed();
+    // Nobody else holds them: they start at its base branch.
+    poller.set(E2E, { list: without });
     await settle();
     expect(owns).toEqual([
       ['t87', from],
@@ -1069,17 +1096,67 @@ describe("a repository's stacks, for the features that merge", () => {
     expect(finder.forest(E2E, 'someone')).toBeUndefined();
   });
 
-  it('say whether their list holds every open pull request', async () => {
+  it('say whether their list holds every pull request around the tabs’, and which it’s whole for', async () => {
+    const found = await recorded('stacks_e2e', E2E);
+    const poller = new FakePoller();
+    const { finder } = started(poller);
+    finder.follow([tab(4), tab(7)]);
+    await settle();
+    // Read around #4 alone, as #7's tab opens.
+    const list = { ...found.list, around: [4], leftOut: [2] };
+    poller.set(E2E, { list, rules: found.rules });
+    await settle();
+    const forest = finder.forest(E2E, LOGIN);
+    expect(forest?.whole).toBe(true);
+    expect([4, 7].map((number) => forest?.covers(number))).toEqual([true, false]);
+    expect(rows(finder, 't4')).toEqual([2, 3, 4, 6, 5]);
+    expect(finder.state('t7')?.stack).toEqual({ kind: 'unknown', layers: null });
+    expect(finder.found('t7')).toBeUndefined();
+    poller.set(E2E, { list: { ...list, around: [4, 7] } });
+    await settle();
+    expect(rows(finder, 't7')).toEqual([7, 8]);
+
+    poller.set(E2E, { list: { ...found.list, truncated: true } });
+    expect(finder.forest(E2E, LOGIN)).toMatchObject({
+      whole: false,
+      stacks: { gaps: [{ kind: 'openPullRequests' }] },
+    });
+  });
+
+  it('say whether everyone who shares a layer’s commits, or those of one below it, is known', async () => {
     const found = await recorded('stacks_e2e', E2E);
     const poller = new FakePoller();
     const { finder } = started(poller);
     finder.follow([tab(4)]);
     await settle();
-    poller.set(E2E, { list: { ...found.list, truncated: true }, rules: found.rules });
-    expect(finder.forest(E2E, LOGIN)).toMatchObject({
-      whole: false,
-      stacks: { gaps: [{ kind: 'openPullRequests' }] },
+    /** A layer, at the head it's listed at. */
+    const at = (number: number) => ({
+      number,
+      head: openPullRequest(found.list, number)?.headRefOid ?? '',
     });
+    // #2 is below #3, that below #4, and #5 and #6 are on #4 and #2.
+    const known = (reading: number[], unread: number[], around = [2, 3, 4, 5, 6]) => {
+      const list = { ...found.list, around, leftOut: [1], commits: { reading, unread } };
+      poller.set(E2E, { list, rules: found.rules });
+      const forest = finder.forest(E2E, LOGIN);
+      return [2, 3, 4].map((number) => forest?.commits(at(number)));
+    };
+    expect(known([], [])).toEqual(['read', 'read', 'read']);
+    expect(known([5, 6], [])).toEqual(['read', 'read', 'read']);
+    expect(known([3], [])).toEqual(['read', 'reading', 'reading']);
+    expect(known([4], [2])).toEqual(['unread', 'unread', 'unread']);
+    // Nothing is known of one whose tab just opened.
+    expect(known([], [], [4])).toEqual(['reading', 'reading', 'read']);
+
+    // Nor of a push, to it or to a layer GitHub merges with it, until it's listed there.
+    const pushed = 'f'.repeat(40);
+    for (const unread of [[], [4]]) {
+      known([], unread);
+      const forest = finder.forest(E2E, LOGIN);
+      expect(forest?.commits({ number: 4, head: pushed })).toBe('reading');
+      expect(forest?.commits(at(4), [at(2), { number: 3, head: pushed }])).toBe('reading');
+      expect(forest?.commits(at(4), [at(2), at(3)])).toBe(unread.length > 0 ? 'unread' : 'read');
+    }
   });
 
   it("say what converting a layer's chain to a GitHub stack would do, or why it can't, in words", async () => {
@@ -1141,8 +1218,10 @@ describe('what GitHub keeps of a stack', () => {
     const pollers = new Map(
       [LOGIN, 'elle-kzn', 'mira-chen'].map((login) => [login, new FakePoller(login)] as const),
     );
+    // It's read around its tab's pull request, whatever became of it.
+    const list = { ...found.list, around: [288] };
     for (const poller of pollers.values()) {
-      poller.set(E2E, { list: found.list, rules: found.rules });
+      poller.set(E2E, { list, rules: found.rules });
       // What its layers' state said once, which says nothing of when they merged.
       poller.read(PullRef.of(E2E, 288), { ...layers, layers: [] });
     }
@@ -1316,7 +1395,9 @@ describe('what GitHub keeps of a stack', () => {
       tab(330, { state: 'merged' }),
       tab(332, { state: 'merged' }),
     ]);
-    poller.set(E2E, await recorded('stacks_e2e', E2E, LAYERS));
+    const found = await recorded('stacks_e2e', E2E);
+    const list = { ...found.list, around: [331, 330, 332] };
+    poller.set(E2E, { list, rules: found.rules });
     poller.readRecord(PullRef.of(E2E, 331), record);
     await settle();
     expect(rows(finder, 't330')).toEqual([330, 331, 332]);

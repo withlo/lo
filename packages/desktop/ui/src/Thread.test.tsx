@@ -2,11 +2,13 @@
 // A review thread: open with its comments, collapsed to one line, pending, outdated, and the
 // actions that show only where they apply: a `⋯` of its own on each of your comments.
 
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { act } from 'react';
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { cleanUp, click, render, tipOf } from '../test/dom.ts';
+import { cleanUp, click, render, rerender, tipOf } from '../test/dom.ts';
 import { missingRules } from '../test/classes.ts';
 import { exactly } from './formats.ts';
+import { LOADING_DELAY_MS } from './Loading.tsx';
 import { SentPost, Thread, type ThreadComment, type ThreadProps } from './Thread.tsx';
 import { ringComment, ThreadPopover } from './ThreadPopover.tsx';
 
@@ -46,6 +48,20 @@ const MINE: ThreadComment = {
 
 const PROPS: ThreadProps = { comments: [MIRA, RAVI], resolved: false, open: true };
 
+/** Mira's thread with one of yours after hers, `mine` of it otherwise. */
+function withMine(mine: Partial<ThreadComment>) {
+  return <Thread {...PROPS} comments={[MIRA, { ...MINE, ...mine }]} canReply canResolve menu />;
+}
+
+/** What `host` draws beside its comments' times, but for the ids it gives what it draws. */
+function besideTime(host: HTMLElement): string {
+  const copy = document.createElement('div');
+  copy.innerHTML = host.innerHTML;
+  for (const each of copy.querySelectorAll('[data-gives="time"]')) each.remove();
+  for (const each of copy.querySelectorAll('[id]')) each.removeAttribute('id');
+  return copy.innerHTML;
+}
+
 /** How many steps the row `element` is in has given up. */
 function given(element: Element): number {
   const row = element.closest('[data-gave-up]');
@@ -59,13 +75,6 @@ function buttons(host: HTMLElement, label: string): HTMLButtonElement[] {
 
 // A thread's head row, the one row drawn with a border under it.
 const headRow = (host: HTMLElement) => host.querySelector('.border-b');
-
-/** What each button in `row` is named. */
-function names(row: Element | null | undefined): string[] {
-  return [...(row?.querySelectorAll('button') ?? [])].map(
-    (each) => each.getAttribute('aria-label') ?? each.textContent,
-  );
-}
 
 describe('Thread', () => {
   it('shows an unresolved thread open: its state, its comments and the slots for their text', () => {
@@ -173,100 +182,63 @@ describe('Thread', () => {
     expect(card?.querySelector('.key-focus kbd')?.textContent).toBe('x');
   });
 
-  it('draws a sent comment as its card will, with what’s being done where its time will be', () => {
+  it('draws a comment on its way as it will be, a spinner in its time’s room once that takes a moment', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const host = render(withMine({ id: 'sent:1', going: { since: Date.now() } }));
+    const time = () => host.querySelector('[data-comment^="sent:"] [data-gives="time"]');
+    // Nothing yet, in the room its time will take.
+    expect(time()?.querySelector('.invisible')?.textContent).toBe('just now');
+    expect(host.querySelector('.spinner')).toBeNull();
+    act(() => void vi.advanceTimersByTime(LOADING_DELAY_MS));
+    expect(time()?.querySelector('.spinner')).not.toBeNull();
+    expect(time()?.querySelector('.sr-only')?.textContent).toBe('Sending…');
+    // Its answer lost, it says what Lo does about it.
+    rerender(host, withMine({ id: 'sent:1', going: { since: Date.now(), checking: true } }));
+    expect(time()?.textContent).toBe('Checking…');
+    expect(host.querySelector('.spinner')).toBeNull();
+    // Nothing else of it is another's: its thread's head, its text and its `⋯`.
+    expect(besideTime(host)).toBe(besideTime(render(withMine({ id: 'sent:1' }))));
+  });
+
+  it('says no state of a thread whose only comment is being looked for, unless it’s pending', () => {
+    const only = (going: ThreadComment['going'], pending = false) => (
+      <Thread {...PROPS} comments={[{ ...MINE, going, pending }]} />
+    );
+    const looked = { since: 0, checking: true };
+    const host = render(only(looked));
+    expect(host.textContent).not.toContain('Unresolved');
+    expect(host.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe(
+      `Thread by ${MINE.author}`,
+    );
+    rerender(host, only(looked, true));
+    expect(host.textContent).toContain('Pending');
+    rerender(host, only(undefined));
+    expect(host.textContent).toContain('Unresolved');
+  });
+
+  it('keeps a comment’s elements as GitHub names it, and shows its time', () => {
+    const host = render(withMine({ id: 'sent:1', was: 'sent:1', going: { since: 0 } }));
+    const drawn = host.querySelector('[data-comment="sent:1"]');
+    rerender(host, withMine({ was: 'sent:1' }));
+    expect(host.querySelector('[data-comment="c3"]')).toBe(drawn);
+    expect(drawn?.querySelector('[data-gives="time"]')?.textContent).toBe('just now');
+  });
+
+  it('draws an edit being saved as its comment will be, with that where its time will be', () => {
     const host = render(<SentPost author="tess-okafor" body={<p>On its way</p>} />);
     const sent = host.querySelector('[data-sent]');
     expect(sent?.textContent).toContain('tess-okafor (you)');
-    expect(sent?.textContent).toContain('Sending…');
+    expect(sent?.textContent).toContain('Saving…');
     expect(sent?.textContent).toContain('On its way');
-    expect(render(<SentPost label="Saving…" body="x" />).textContent).toContain('Saving…');
+    expect(render(<SentPost label="Checking…" body="x" />).textContent).toContain('Checking…');
     expect(render(<SentPost byAuthor author="ravi-k" body="x" />).textContent).toContain('Author');
   });
 
-  it('draws a new thread’s sent comment under the head row its thread will have', () => {
-    const sent = render(<SentPost state="Pending" author="tess-okafor" body={<p>On its way</p>} />);
-    const thread = render(
-      <Thread {...PROPS} comments={[{ ...MINE, pending: true, body: <p>On its way</p> }]} />,
-    );
-    // The same row, by the same classes, with the same words.
-    expect(headRow(sent)?.className).toBe(headRow(thread)?.className);
-    expect(headRow(sent)?.textContent).toBe('Pending1 comment');
-    expect(headRow(thread)?.textContent).toContain('Pending1 comment');
-    expect(sent.querySelector('[data-sent]')?.previousElementSibling).toBe(headRow(sent));
-  });
-
-  it('keeps the room of the buttons a sent new thread’s card will have in its head row, out of reach', () => {
-    const body = <p>On its way</p>;
-    // Its words wrap where the card's will, in the room its buttons leave them.
-    for (const [state, pending] of [
-      ['Unresolved', false],
-      ['Pending', true],
-    ] as const) {
-      const sent = render(<SentPost state={state} author="tess-okafor" body={body} />);
-      const thread = render(
-        <Thread {...PROPS} comments={[{ ...MINE, pending, body }]} canResolve menu />,
-      );
-      const room = headRow(sent)?.lastElementChild;
-      expect(names(room)).toEqual(names(headRow(thread)?.lastElementChild));
-      expect(room?.hasAttribute('inert')).toBe(true);
-      expect(room?.getAttribute('aria-hidden')).toBe('true');
-      expect(room?.classList.contains('invisible')).toBe(true);
-    }
-  });
-
-  it('draws a sent new thread’s head beside lines as its popover’s, one line that gives up as it does', () => {
-    const body = <p>On its way</p>;
-    const sent = render(
-      <SentPost state="Unresolved" lines="Line 5" popover author="tess-okafor" body={body} />,
-    );
-    const thread = render(
-      <Thread
-        {...PROPS}
-        comments={[{ ...MINE, body }]}
-        lines="Line 5"
-        canResolve
-        menu
-        variant="popover"
-      />,
-    );
-    const [mine, theirs] = [headRow(sent), headRow(thread)];
-    // The same row, by the same classes, with the same words and the same buttons' room.
-    expect(mine?.hasAttribute('data-pop-head')).toBe(true);
-    expect(mine?.className).toBe(theirs?.className);
-    expect(mine?.firstElementChild?.textContent).toBe('UnresolvedLine 51 comment');
-    expect(theirs?.firstElementChild?.textContent).toBe('UnresolvedLine 51 comment');
-    expect(names(mine?.lastElementChild)).toEqual(names(theirs?.lastElementChild));
-    expect(mine?.lastElementChild?.hasAttribute('inert')).toBe(true);
-  });
-
-  it('says the lines a sent new thread is on in its head row, as its card will', () => {
-    const body = <p>On its way</p>;
-    const sent = render(
-      <SentPost state="Pending" lines="Lines 4–6" author="tess-okafor" body={body} />,
-    );
-    const thread = render(
-      <Thread {...PROPS} lines="Lines 4–6" comments={[{ ...MINE, pending: true, body }]} />,
-    );
-    expect(headRow(sent)?.textContent).toBe('PendingLines 4–61 comment');
-    expect(headRow(thread)?.textContent).toContain('PendingLines 4–61 comment');
-  });
-
-  it('draws a sent reply over the row its card will have that offers a reply, which takes nothing', () => {
-    const sent = render(<SentPost reply author="tess-okafor" body={<p>On its way</p>} />);
-    const thread = render(<Thread {...PROPS} canReply onReply={() => {}} />);
-    const row = sent.querySelector('[data-sent]')?.nextElementSibling;
-    const [reply] = buttons(thread, 'Reply');
-    // The same row, by the same classes: nothing moves as the card takes the comment's place.
-    expect(row?.className).toBe(reply?.parentElement?.className);
-    expect(row?.textContent).toBe('Reply');
-    expect(row?.firstElementChild?.hasAttribute('inert')).toBe(true);
-    expect(buttons(sent, 'Reply')).toHaveLength(0);
-  });
-
   it('draws a sent edit as its text alone, for a card whose head says it’s being saved', () => {
-    const host = render(
-      <SentPost bare label="Saving…" author="tess-okafor" body={<p>New text</p>} />,
-    );
+    const host = render(<SentPost bare author="tess-okafor" body={<p>New text</p>} />);
     expect(host.querySelector('[data-sent]')?.textContent).toBe('New text');
     expect(host.textContent).not.toContain('Saving…');
   });
@@ -509,13 +481,10 @@ describe('Thread', () => {
             menu
           />,
         ),
-        // A new thread's comment on its way, whose head is the one its card will have.
-        render(<SentPost state="Unresolved" author="tess-okafor" body={<p>On its way</p>} />),
       ].map((host) => headRow(host)!);
       expect(heads.map((head) => head.firstElementChild?.textContent)).toEqual([
         'Unresolved2 comments',
         'UnresolvedOut of date2 comments, 1 pending',
-        'Unresolved1 comment',
       ]);
       for (const head of heads)
         expect(head.getAttribute('data-gave-up')).toBe('keys detail labels');
@@ -543,6 +512,7 @@ describe('Thread', () => {
           keys={{ resolve: ['x'], reply: ['r'] }}
         />
         <Thread {...PROPS} resolved open={false} excerpt="Import order" />
+        <Thread {...PROPS} comments={[{ ...MINE, going: { since: 0 } }]} />
       </>,
     );
     expect(await missingRules(host)).toEqual([]);

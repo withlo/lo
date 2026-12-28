@@ -23,12 +23,14 @@ import { MARKDOWN_LIMIT } from '../contract.ts';
 import { HTML_LIMIT, type Rendered } from '../jobs.ts';
 import type { PostRef } from './bodies.ts';
 import { watchNear } from './near.ts';
+import { isGoing } from './outbox.ts';
 import { SourceLink } from './SourceLink.tsx';
 import {
   bodies,
   type Drawn,
   drawnOf,
   keepDrawn,
+  renderedOf,
   treeOf,
   writtenDrawn,
   wroteHere,
@@ -45,6 +47,11 @@ export interface PostProps {
   /** The view of a pull request's tab the post is shown in, whose account reads its HTML. */
   readonly view: string;
   readonly post: PostRef;
+  /**
+   * The ID it was drawn under until GitHub gave it its own, for one sent from here: drawn under
+   * either, it's the same post, whose elements stay.
+   */
+  readonly was?: string | undefined;
   /** Its Markdown, as GitHub gave it with what was read about it. */
   readonly markdown: string;
   /** The pull request it's on, which its references and relative links are read against. */
@@ -134,7 +141,7 @@ interface Failed {
 export function Post(props: PostProps) {
   const id = props.post.kind === 'post' ? props.post.id : '#description';
   // What one post showed is never another's.
-  return <Text key={`${props.view} ${id}`} {...props} id={id} />;
+  return <Text key={`${props.view} ${props.was ?? id}`} {...props} id={id} />;
 }
 
 function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id: string }) {
@@ -179,7 +186,13 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
     if (markdownFailed) return undefined;
     const stop = new AbortController();
     let again: ReturnType<typeof setTimeout> | undefined;
-    treeOf(text, { owner, repo, number }, { html: from, signal: stop.signal })
+    const at = { owner, repo, number };
+    // One the window just sent may have its tree on the way already.
+    const making =
+      from === null && wroteHere(view, text)
+        ? treeOf(text, at)
+        : renderedOf(text, at, { html: from, signal: stop.signal });
+    making
       .then((rendered: Rendered) => {
         if (stop.signal.aborted) return;
         const next = { html: from, markdown: text, rendered };
@@ -236,8 +249,9 @@ function Text({ view, id, markdown, pull, replaced }: PostProps & { readonly id:
     return own ? watchNear(own, setNear) : undefined;
   }, []);
   useEffect(() => {
-    if (near) bodies.want(view, post, text);
-  }, [near, view, post, text]);
+    // GitHub has no rendering of one it hasn't got yet.
+    if (near && !isGoing(id)) bodies.want(view, post, text);
+  }, [near, view, post, id, text]);
 
   return (
     <div ref={element} data-lo-post={id} aria-busy={shown === undefined ? true : undefined}>

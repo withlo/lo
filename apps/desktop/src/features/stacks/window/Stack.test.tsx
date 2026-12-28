@@ -201,6 +201,11 @@ describe('what the left panel shows of a stack', () => {
     });
   });
 
+  it('is the one layer where Lo couldn’t read all that’s around it, and says so', () => {
+    const notes = [{ kind: 'busy' as const, text: 'Some may not be shown' }];
+    expect(sectionOf(lone({ notes }), false)).toMatchObject({ kind: 'lone', rows: [ROW], notes });
+  });
+
   it('is nothing of a pull request in no stack, unless its overview names one', () => {
     expect(sectionOf({ kind: 'none', lone: null }, false)).toBeUndefined();
     expect(sectionOf(lone({ notes: [{ kind: 'lost', merged: true }] }), false)).toBeUndefined();
