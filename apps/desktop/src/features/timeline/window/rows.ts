@@ -1026,6 +1026,11 @@ export function keysIn(row: Row): string[] {
   return [row.key, ...('also' in row ? row.also : [])];
 }
 
+/** The key of the review whose line `key` names, which starts it: empty for no line. */
+export function reviewOf(key: string): string {
+  return key.slice(0, Math.max(0, key.lastIndexOf('/')));
+}
+
 /**
  * The row of `rows` that stands for the item `key` names, by itself or with others: what was a row
  * of its own can be in one with others since, as older events are read.

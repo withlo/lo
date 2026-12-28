@@ -29,7 +29,10 @@ export interface ReviewLine {
   readonly url: string;
   /** How many of the thread's comments are the review's. */
   readonly own: number;
-  /** How many comments came after what the review said there, and who wrote the last of them. */
+  /**
+   * How many comments came once someone else answered what the review said there, and who wrote the
+   * last of them.
+   */
   readonly replies: number;
   readonly last: string | undefined;
   /** How many of its comments are yours, not yet sent. */
@@ -80,6 +83,16 @@ function firstsIn(row: ThreadRow): Map<string, ThreadCommentRow> {
 }
 
 /**
+ * What came of `comment` in its thread `row`, from the first of what someone else wrote after it: its
+ * author going on before that answers nobody.
+ */
+function answersTo(row: ThreadRow, comment: ThreadCommentRow): readonly ThreadCommentRow[] {
+  const after = row.comments.slice(row.comments.indexOf(comment) + 1);
+  const first = after.findIndex((each) => each.author !== comment.author);
+  return first < 0 ? [] : after.slice(first);
+}
+
+/**
  * The line of each of `rows` under each review with a comment in it, by the review's ID, in the
  * files' order. A review that only replied in a thread has a line for it too, with its reply's
  * words.
@@ -91,7 +104,7 @@ export function reviewLines(
   const lines = new Map<string, ReviewLine[]>();
   for (const row of byFile(rows, order).flatMap((file) => file.rows)) {
     for (const [review, comment] of firstsIn(row)) {
-      const replies = row.comments.slice(row.comments.indexOf(comment) + 1);
+      const replies = answersTo(row, comment);
       const line: ReviewLine = {
         thread: row.id,
         path: row.path,

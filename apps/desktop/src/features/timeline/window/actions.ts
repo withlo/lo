@@ -17,7 +17,7 @@ import {
 } from '../../comments/window/shared.ts';
 import { goToThread as followThread, showDiff, type ShowHow } from '../../diff/window/shared.ts';
 import { activeTab, type PullTab } from '../../tab/window/shared.ts';
-import { keysIn, rowNamed, type Row, type RevisionMark } from './rows.ts';
+import { keysIn, reviewOf, rowNamed, type Row, type RevisionMark } from './rows.ts';
 import { expandedRows, focusedRows, newsIn, readingAgain, showHeld, shownHidden } from './store.ts';
 import { revisions, tabs } from './main.ts';
 
@@ -60,8 +60,9 @@ export function focusedRow(timeline: DrawnTimeline): Row | undefined {
 /**
  * The row the keyboard stays on, by its key, as the rows drawn go from `before` to `after`: the one
  * that stands for what `key` names, while there's one. Once it's gone, as a comment deleted, its
- * neighbour: the next of `before` still there, or else the one before it. The first row only when
- * none of them is.
+ * neighbour: the next of `before` still there, or else the one before it. A line under a review
+ * leaves it to another of the review's, or to the review: the one that said some comments couldn't be
+ * read, to the first that came of them. The first row only when none of them is.
  */
 export function keptRow(
   before: readonly Row[],
@@ -70,8 +71,14 @@ export function keptRow(
 ): string | undefined {
   const same = rowNamed(after, key);
   if (same) return same.key;
-  const there = new Set(after.map((row) => row.key));
   const at = before.findIndex((row) => row.key === key);
+  const own = reviewAt(after, key);
+  if (before[at]?.kind === 'unread') {
+    const had = new Set(before.flatMap(keysIn));
+    const came = own.find((row) => keysIn(row).some((each) => !had.has(each))) ?? own[0];
+    if (came) return came.key;
+  }
+  const there = new Set((own.length > 0 ? own : after).map((row) => row.key));
   if (at >= 0) {
     const next = before.slice(at + 1).find((row) => there.has(row.key));
     const previous = before.slice(0, at).findLast((row) => there.has(row.key));
@@ -79,6 +86,13 @@ export function keptRow(
     if (neighbour) return neighbour.key;
   }
   return after[0]?.key;
+}
+
+/** The review among `rows` that the line `key` names is under, and its lines: none for no line. */
+function reviewAt(rows: readonly Row[], key: string | undefined): Row[] {
+  const review = rowNamed(rows, key && reviewOf(key));
+  if (!review) return [];
+  return [review, ...rows.filter((row) => reviewOf(row.key) === review.key)];
 }
 
 /** Where the row the keyboard is on is among `timeline`'s rows. */
@@ -257,6 +271,17 @@ function isReading(row: Row): boolean {
 /** Whether `row` says that comments couldn't be read, and has a way to read them again. */
 export function isUnread(row: Row): boolean {
   return row.kind === 'unread' || (row.kind === 'review' && row.threads === 'unread');
+}
+
+/**
+ * What {@link enterRow} does to the row `target` names, where that's not to show it in the diff:
+ * "Expand review", or "Try again".
+ */
+export function enterName(target: RowTarget): string | undefined {
+  const at = rowAt(target);
+  if (typeof at === 'string') return undefined;
+  if (isUnread(at.row)) return 'Try again';
+  return at.row.kind === 'moreThreads' ? toggleName(target) : undefined;
 }
 
 /** Why {@link enterRow} does nothing on `row` of a timeline. Nothing when it does something. */

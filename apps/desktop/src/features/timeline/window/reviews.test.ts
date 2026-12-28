@@ -45,17 +45,13 @@ function line(thread: string, resolved = false): ReviewLine {
   };
 }
 
-/** What's read of `lines`, `R1`'s, in the files' order unless it isn't known yet. */
-function read(
-  lines: ReviewLine[],
-  status: ReviewThreads['status'] = 'ready',
-  ordered = true,
-): ReviewThreads {
+/** What's read of `lines`, `R1`'s. */
+function read(lines: ReviewLine[], status: ReviewThreads['status'] = 'ready'): ReviewThreads {
   return {
     status,
     lines: new Map(lines.length > 0 ? [['R1', lines]] : []),
     replies: new Map(),
-    ordered,
+    ordered: true,
   };
 }
 
@@ -182,21 +178,6 @@ describe('the lines under a review', () => {
       't6',
       't7',
       '> 1 more, 1 unresolved',
-    ]);
-  });
-
-  it('are chosen once the files’ order is known, not by the order they had before', () => {
-    const front: Front = new Map();
-    const early = withThreads(
-      [review(8)],
-      read(many(8).toReversed(), 'ready', false),
-      front,
-      NOTHING,
-    );
-    expect(said(early).slice(1, 3)).toEqual(['t8', 't7']);
-    expect(said(withThreads([review(8)], read(many(8)), front, NOTHING)).slice(1, 3)).toEqual([
-      't1',
-      't2',
     ]);
   });
 });

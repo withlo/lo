@@ -266,6 +266,19 @@ describe('holding', () => {
     expect(fronts.get(VIEW)).toEqual(new Map([['R1', ['T2']]]));
   });
 
+  test('the threads that show under a review of many stay until the files’ order is known, and are chosen again then', () => {
+    const early = (...threads: string[]) => ({ ...threadsWith(0, ...threads), ordered: false });
+    onTestFinished(look(VIEW, place()));
+    takeReviewThreads(VIEW, early('T1', 'T2', 'T3'));
+    const front = new Map([['R1', ['T1', 'T2', 'T3']]]);
+    fronts.set(VIEW, front);
+    focusedRows.set(VIEW, 'R1/T2');
+    takeReviewThreads(VIEW, early('T1', 'T2', 'T3', 'T4'));
+    expect(fronts.get(VIEW)).toBe(front);
+    takeReviewThreads(VIEW, threadsWith(0, 'T4', 'T3', 'T2', 'T1'));
+    expect(fronts.get(VIEW)).toEqual(new Map([['R1', ['T2']]]));
+  });
+
   test('the store shows at once what moves nothing on screen, and what’s held once it would move nothing', () => {
     takeTimeline(view([said('IC_1', 'One.')]));
     let still = true;

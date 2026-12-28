@@ -16,12 +16,13 @@ import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
 import type { ThreadRow, ThreadsView } from '../../comments/contract.ts';
 import type * as Comments from '../../comments/window/shared.ts';
+import type * as Diff from '../../diff/window/shared.ts';
 import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab, PullView } from '../../tab/window/shared.ts';
 import type { Item, Timeline, TimelineView } from '../contract.ts';
 import { READING } from './actions.ts';
 import feature from './index.ts';
-import { focusedRows, takeTimeline } from './store.ts';
+import { focusedRows, shownThreads, takeReviewThreads, takeTimeline } from './store.ts';
 import { TimelineMiddle } from './TimelineView.tsx';
 
 const HEAD = 'a'.repeat(40);
@@ -35,6 +36,13 @@ vi.mock('../../comments/window/shared.ts', async (original) => ({
   ...(await original<typeof Comments>()),
   readyPosts: () => Promise.resolve(),
   goToThread: toThread,
+}));
+
+/** Has the diff beside follow the keyboard to a thread. */
+const followed = vi.hoisted(() => vi.fn<typeof Diff.goToThread>());
+vi.mock('../../diff/window/shared.ts', async (original) => ({
+  ...(await original<typeof Diff>()),
+  goToThread: followed,
 }));
 
 /** What a click was refused with. */
@@ -69,10 +77,16 @@ vi.mock('@lo/ui/code', () => ({
   },
 }));
 
-const said = vi.hoisted(() => ({ pull: undefined as unknown, tab: undefined as unknown }));
+const said = vi.hoisted(() => ({
+  pull: undefined as unknown,
+  tab: undefined as unknown,
+  /** The code is beside the timeline. */
+  beside: false,
+}));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   activeTab: () => said.tab,
+  besideNow: () => said.beside,
   namedIn: () => said.tab,
   pullOf: () => said.pull,
   usePull: () => said.pull,
@@ -264,6 +278,8 @@ beforeEach(() => {
   rereading = undefined;
   refused.length = 0;
   toThread.mockClear();
+  followed.mockClear();
+  said.beside = false;
   editors.drawn.length = 0;
 });
 
@@ -707,6 +723,7 @@ test('`⏎` on the line that stands for the rest of a review’s threads shows t
   expect(enter.enabled?.({ kind: 'row', row })).toBe(true);
   // Its menu has no Show in diff.
   expect(enter.listed?.({ kind: 'row', row })).toBe(false);
+  expect(enter.labelled?.({ kind: 'row', row })).toBe('Expand review');
   await act(async () => {
     await enter.run({ kind: 'row', row });
   });
@@ -724,6 +741,7 @@ test('comments GitHub left out are read again from their line by `⏎`, which sa
   expect(line.textContent).toBe('Can’t show 2 more commentsTry again');
   const enter = command('timeline.showInDiff');
   const target = { kind: 'row', row: line.dataset['key']! } as const;
+  expect(enter.labelled?.(target)).toBe('Try again');
   await act(async () => {
     await enter.run(target);
   });
@@ -733,4 +751,25 @@ test('comments GitHub left out are read again from their line by `⏎`, which sa
   answer.resolve();
   await settle();
   expect(line.textContent).toBe('Can’t show 2 more commentsTry again');
+});
+
+test('comments read after all take the keyboard from the line that said they couldn’t be, and the diff beside stays', async () => {
+  threads = { ...held('ready', [thread('T1', 41)]), missing: 2 };
+  said.beside = true;
+  const host = await drawTimeline();
+  act(() => takeTimeline(readWith([review(3), { cursor: 'c1', item: comment('IC_1') }])));
+  await settle();
+  act(() => focusedRows.set(VIEW, 'R1/unread'));
+  const read = shownThreads.get(VIEW);
+  const [line] = read.lines.get('R1')!;
+  const lines = ['T1', 'T2', 'T3'].map((id) => ({ ...line!, thread: id }));
+  act(() => takeReviewThreads(VIEW, { ...read, status: 'ready', lines: new Map([['R1', lines]]) }));
+  const on = host.querySelector('[aria-selected="true"]');
+  expect(on?.getAttribute('data-key')).toBe('R1/T2');
+  expect(followed).not.toHaveBeenCalled();
+  // It goes where the reader does.
+  await act(async () => {
+    await command('timeline.down').run(NO_TARGET);
+  });
+  expect(followed.mock.lastCall?.[1]).toBe('T3');
 });

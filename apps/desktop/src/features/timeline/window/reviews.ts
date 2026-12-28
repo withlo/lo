@@ -29,17 +29,15 @@ function frontOf(lines: readonly ReviewLine[], kept: readonly string[]): string[
 
 /**
  * `rows` with each review's threads after it, and, where GitHub left some of its comments out, a line
- * that says so. `front` remembers which show under each review of many, once the files' order is
- * known, so one resolved while the reader is there stays where it is, and `expanded` holds the keys
- * of the rows that are open.
+ * that says so. `front` remembers which show under each review of many, so one resolved while the
+ * reader is there stays where it is, and `expanded` holds the keys of the rows that are open.
  */
 export function withThreads(
   rows: readonly Row[],
-  { status, lines, ordered }: ReviewThreads,
+  { status, lines }: ReviewThreads,
   front: Front,
   expanded: ReadonlySet<string>,
 ): Row[] {
-  const shows = ordered ? front : new Map(front);
   return rows.flatMap((row): Row[] => {
     if (row.kind !== 'review' || row.comments === 0) return [row];
     const own = lines.get(row.id) ?? [];
@@ -58,7 +56,7 @@ export function withThreads(
         : [];
     return [
       { ...row, threads: 'under' },
-      ...under(row.key, row.id, own, shows, expanded),
+      ...under(row.key, row.id, own, front, expanded),
       ...unread,
     ];
   });

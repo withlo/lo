@@ -217,19 +217,26 @@ function firstPosts({ description, items }: Timeline): { post: PostRef; markdown
  */
 export function look(id: string, place: OnScreen): () => void {
   looked.set(id, place);
-  const [front, on] = [fronts.get(id), focusedRows.get(id)];
-  if (front.size > 0) {
-    const kept = [...front].map(([review, threads]): [string, string[]] => [
-      review,
-      threads.filter((thread) => on?.endsWith(`/${thread}`)),
-    ]);
-    fronts.set(id, new Map(kept));
-  }
+  chooseFronts(id);
   return () => {
     if (looked.get(id) !== place) return;
     looked.delete(id);
     showHeld(id);
   };
+}
+
+/**
+ * Has the threads that show under each of view `id`'s reviews of many chosen again, but for the one
+ * the keyboard is on, which stays.
+ */
+function chooseFronts(id: string): void {
+  const [front, on] = [fronts.get(id), focusedRows.get(id)];
+  if (front.size === 0) return;
+  const kept = [...front].map(([review, threads]): [string, string[]] => [
+    review,
+    threads.filter((thread) => on?.endsWith(`/${thread}`)),
+  ]);
+  fronts.set(id, new Map(kept));
 }
 
 /** Whether `threads` were read, in whole or in part. */
@@ -248,13 +255,15 @@ function linesOf({ status, lines }: ReviewThreads): string {
 
 /**
  * Puts `threads`, those under the reviews of view `id`'s timeline, on screen, where what the reader
- * looks at stays as lines come or go. The replies that came to them since they were last taken are
- * new.
+ * looks at stays as lines come or go. Those that show under a review of many are chosen again once
+ * the files' order is known. The replies that came to them since they were last taken are new.
  */
 export function takeReviewThreads(id: string, threads: ReviewThreads): void {
   const before = shownThreads.get(id);
   if (before === threads) return;
-  if (linesOf(before) !== linesOf(threads)) looked.get(id)?.take();
+  const inOrder = threads.ordered && !before.ordered;
+  if (inOrder || linesOf(before) !== linesOf(threads)) looked.get(id)?.take();
+  if (inOrder) chooseFronts(id);
   shownThreads.set(id, threads);
   const [view, waiting] = [timelines.get(id), unseenReplies.get(id)];
   if (!areRead(before) || !areRead(threads) || !view) return;

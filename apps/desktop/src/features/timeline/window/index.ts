@@ -18,6 +18,7 @@ import { middle, showingMiddle, type PullTab } from '../../tab/window/shared.ts'
 import keys from '../keys.ts';
 import {
   compare,
+  enterName,
   enterRow,
   hasCode,
   move,
@@ -101,6 +102,7 @@ const shownInDiff = {
   },
   enabled: (target: RowTarget) => stopWithFocus() !== undefined || entered.enabled(target),
   listed: inDiff.listed,
+  labelled: enterName,
 };
 
 export default {

@@ -592,13 +592,15 @@ const FOCUS = ['focusin', 'focusout'] as const;
  * your `dd` or a delete that came while you looked, moves to its neighbour, with nothing scrolled:
  * never back to the first row. A comment just sent from the box at the end takes the keyboard as
  * it comes while focus is in the list, as the box gives it there, and GitHub's copy of it, which
- * takes its row's place (`landed`), takes the keyboard from it.
+ * takes its row's place (`landed`), takes the keyboard from it. `put` holds the row it was put on
+ * as its own went, which the reader didn't go to.
  */
 function useKeptRow(
   tab: string,
   rows: readonly Row[],
   landed: ReadonlyMap<string, string>,
   list: RefObject<HTMLOListElement | null>,
+  put: RefObject<string | undefined>,
 ): void {
   const before = useRef(rows);
   useLayoutEffect(() => {
@@ -613,8 +615,11 @@ function useKeptRow(
       return;
     }
     if (key === undefined || rows.some((row) => row.key === key)) return;
-    focusedRows.set(tab, landed.get(key) ?? keptRow(was, rows, key));
-  }, [tab, rows, landed, list]);
+    const there = landed.get(key) ?? rowNamed(rows, key)?.key;
+    const kept = there ?? keptRow(was, rows, key);
+    if (there === undefined) put.current = kept;
+    focusedRows.set(tab, kept);
+  }, [tab, rows, landed, list, put]);
 }
 
 /** The command that shows what's new and goes to it. */
@@ -693,7 +698,8 @@ function Rows({
   useReadyPicture(marker);
   const edits = useEditsOnPull(tab.id);
   const findSpot = useHolding(tab.id, shown, root, rows, end);
-  useKeptRow(tab.id, rows, landed, list);
+  const put = useRef<string | undefined>(undefined);
+  useKeptRow(tab.id, rows, landed, list, put);
   useRowsCome(waiting, ahead, list, end);
   // What its end loses on screen, as the box there shrinks, sends or closes, stays as room there,
   // which goes as the reader scrolls it off screen, and so does what was under the box as rows come
@@ -731,12 +737,15 @@ function Rows({
     () => ({ view: 'timeline', at: rowTarget(latest.current) }),
   );
   // With code beside, the keyboard landing on a review or a thread under it, by a key or a click,
-  // has the diff follow it: focus stays on the timeline, and history records nothing.
+  // has the diff follow it: focus stays on the timeline, and history records nothing. Not where it's
+  // put as its row goes, since that's nothing the reader asked to see.
   const followed = useRef(focused);
   useEffect(() => {
     const was = followed.current;
     followed.current = focused;
-    if (!shown || focused === undefined || focused === was || !besideNow()) return;
+    const isPut = focused === put.current;
+    if (isPut) put.current = undefined;
+    if (!shown || isPut || focused === undefined || focused === was || !besideNow()) return;
     if (!root.current?.contains(document.activeElement)) return;
     const row = rows.find((each) => each.key === focused);
     if (row && hasCode(row)) showRowInDiff(tab, row, 'follow');

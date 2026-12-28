@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // How much of a timeline is drawn again as a thread under one of its reviews is resolved: its line
-// alone, and nothing while the timeline isn't on screen.
+// alone, and nothing while the timeline isn't on screen. It counts what the timeline draws of the kit,
+// so not a row the kit draws again by itself, as where the context its rows read isn't kept the same.
 
 import type * as Ui from '@lo/ui';
 import { act, type ReactNode, useSyncExternalStore } from 'react';
