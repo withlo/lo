@@ -1,7 +1,7 @@
 // Each view's review threads and your pending review in the window, as main last sent them, with the
-// comments the reader sent that they don't hold yet (`./outbox.ts`), kept until the view's tab
-// closes; and what places them in the view's diff and counts them for its tree, as the diff and the
-// tree ask.
+// comments the reader sent that they don't hold yet (`./outbox.ts`) and the changes the reader asked
+// that they don't show yet (`./asked.ts`), kept until the view's tab closes; and what places them in
+// the view's diff and counts them for its tree, as the diff and the tree ask.
 
 import type { ThreadView } from '@lo/ui/code';
 
@@ -10,6 +10,7 @@ import type { DrawnDiff } from '../../diff/window/shared.ts';
 import { revisionLabel, revisionsOf } from '../../revisions/window/shared.ts';
 import type { FileThreads } from '../../tree/window/shared.ts';
 import type { ReviewView, ThreadRow, ThreadsView } from '../contract.ts';
+import { type Act, acting, changedWith, reviewWithout } from './asked.ts';
 import { excerpts } from './excerpts.ts';
 import { main } from './main.ts';
 import {
@@ -40,9 +41,14 @@ export function rowsSaid(view: string): readonly ThreadRow[] {
   return said.get(view).threads?.threads ?? [];
 }
 
+/** View `view`'s pending review as main last sent it, with nothing of the reader's laid over it. */
+export function reviewSaid(view: string): ReviewView | undefined {
+  return said.get(view).review;
+}
+
 /**
- * Each view's threads and pending review as the window shows them: as main last sent them, with the
- * comments the reader sent that they don't hold yet.
+ * Each view's threads and pending review as the window shows them: as main last sent them, with what
+ * the reader sent and asked that they don't have yet.
  */
 export const held = tabState<Threads>(() => ({}));
 
@@ -97,27 +103,38 @@ export function threadOfReview(threads: readonly ThreadRow[], review: string): s
   return first?.thread;
 }
 
-/** Main's threads last laid over, with what was going, and what that made. */
-const laid = new WeakMap<ThreadsView, { going: readonly Going[]; made: ThreadsView }>();
+/** What the reader did in a view that main's threads may not have yet. */
+interface Own {
+  /** The comments they sent. */
+  readonly going: readonly Going[];
+  /** The changes they asked. */
+  readonly acts: ReadonlyMap<string, Act>;
+}
 
-/** Main's threads, with the comments going that they don't hold: the same while both are. */
-function threadsOver(read: ThreadsView, going: readonly Going[]): ThreadsView {
+/** Main's threads last laid over, with what the reader had done, and what that made. */
+const laid = new WeakMap<ThreadsView, Own & { made: ThreadsView }>();
+
+/** Main's threads, with what the reader did that they don't have: the same while both are. */
+function threadsOver(read: ThreadsView, { going, acts }: Own): ThreadsView {
   const was = laid.get(read);
-  if (was?.going === going) return was.made;
-  const threads = threadsWith(read.threads, going);
+  if (was?.going === going && was.acts === acts) return was.made;
+  const threads = changedWith(threadsWith(read.threads, going), acts);
   const made = threads === read.threads ? read : { ...read, threads };
-  laid.set(read, { going, made });
+  laid.set(read, { going, acts, made });
   return made;
 }
 
-/** Main's pending review, `found`, with the comments going: `was`, as it was, where it says the same. */
+/**
+ * Main's pending review, `found`, with the comments going and without those deleted: `was`, as it
+ * was, where it says the same.
+ */
 function reviewOver(
   found: ReviewView,
-  going: readonly Going[],
+  { going, acts }: Own,
   read: ThreadsView | undefined,
   was: ReviewView | undefined,
 ): ReviewView {
-  const made = reviewWith(found, going, read);
+  const made = reviewWithout(found, reviewWith(found, going, read), acts, read?.threads ?? []);
   return was && JSON.stringify(made) === JSON.stringify(was) ? was : made;
 }
 
@@ -136,15 +153,15 @@ export function onReview(listener: (review: ReviewView) => void): () => void {
 }
 
 /**
- * Has view `view` hold what main last sent with the comments sent that it doesn't hold: at once, as
- * either changes. Says whether its threads changed.
+ * Has view `view` hold what main last sent with what the reader did that it doesn't have, `acts` the
+ * changes they asked: at once, as either changes. Says whether its threads changed.
  */
-function layOver(view: string): boolean {
+function layOver(view: string, acts = acting.get(view)): boolean {
   const { threads: read, review: found } = said.get(view);
-  const going = outbox.get(view);
+  const own = { going: outbox.get(view), acts };
   const was = held.get(view);
-  const threads = read && threadsOver(read, going);
-  const review = found && reviewOver(found, going, read, was.review);
+  const threads = read && threadsOver(read, own);
+  const review = found && reviewOver(found, own, read, was.review);
   const changed = was.threads !== threads;
   if (changed || was.review !== review) held.set(view, { threads, review });
   if (review && was.review !== review) for (const listener of reviewListeners) listener(review);
@@ -158,7 +175,13 @@ export function takeThreads(view: ThreadsView): boolean {
   said.update(view.id, (now) => ({ ...now, threads: view }));
   holdThreads(view.id, view.threads);
   holdReview(view.id, said.get(view.id).review, view);
-  return layOver(view.id);
+  // A change GitHub took is in them, or something newer is.
+  const acts = [...acting.get(view.id)];
+  const left = new Map(acts.filter(([, { done, thread }]) => done !== true || thread === null));
+  if (left.size === acts.length) return layOver(view.id);
+  const changed = layOver(view.id, left);
+  acting.set(view.id, left);
+  return changed;
 }
 
 /** Takes the pending review main sent. */
@@ -194,6 +217,17 @@ export function layComment(view: string, sent: Outgoing): void {
 export function liftComment(view: string, send: string): void {
   forget(view, send);
   if (layOver(view)) drawAgain(view);
+}
+
+/**
+ * The changes asked of view `view`'s threads are `acts` from here on: its threads are drawn with
+ * those on their way done, wherever they're drawn and counted. What follows how changes stand reads
+ * the threads too, so they come first.
+ */
+export function layActs(view: string, acts: ReadonlyMap<string, Act>): void {
+  const changed = layOver(view, acts);
+  acting.set(view, acts);
+  if (changed) drawAgain(view);
 }
 
 /** Forgets every comment on its way from view `view`, as the account that sent them is left. */

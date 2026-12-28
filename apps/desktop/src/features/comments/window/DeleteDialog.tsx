@@ -1,6 +1,6 @@
 // The dialog that asks before your comment is deleted, in the tab feature's `tab.dialogs` slot: the
 // comment's first line, whether it leaves your pending review, and whether its thread goes with
-// it. Delete comment deletes it, and the card says "Deleting…"; Cancel leaves it.
+// it. Delete comment deletes it, and it's gone from its card at once; Cancel leaves it.
 
 import { Dialog } from '@lo/ui';
 import { useSyncExternalStore, type ReactNode } from 'react';

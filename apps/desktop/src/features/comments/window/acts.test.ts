@@ -12,27 +12,26 @@ import type * as TabShared from '../../tab/window/shared.ts';
 import type * as Threads from './threads.ts';
 import type { ActRow, ThreadCommentRow, ThreadRow } from '../contract.ts';
 import {
-  acting,
   closeAct,
   confirmDelete,
   edit,
   followFailures,
   leaveActs,
   markFailures,
+  remove,
   reply,
   resolveThread,
   setAsking,
-  SETTLE_WAIT,
   takeActs,
   takeEarlyActs,
   threadFor,
   threw,
-  unshown,
   type ThreadKeyTarget,
   whyNotOn,
 } from './acts.ts';
+import { acting, underWay } from './asked.ts';
 import { sentId } from './outbox.ts';
-import { held } from './threads.ts';
+import { held, takeThreads } from './threads.ts';
 
 const said = vi.hoisted(() => ({
   toasts: [] as { title: string; body: string; more: Parameters<typeof Notices.notify>[2] }[],
@@ -94,6 +93,7 @@ vi.mock('./main.ts', () => ({
     remove: () => said.remove(),
     editing: () => Promise.resolve({ kind: 'editing' }),
   }),
+  commentsJobs: () => ({ excerpts: ({ bodies }: { bodies: string[] }) => Promise.resolve(bodies) }),
 }));
 vi.mock('../../../window/inputs.ts', () => ({ inputsSoFar: () => said.inputs }));
 vi.mock('./boxes.ts', () => ({
@@ -215,21 +215,18 @@ function failedOn(): string | undefined {
 
 /** The view's threads are `rows`. */
 function mainHas(...rows: ThreadRow[]): void {
-  held.set(VIEW, {
-    threads: {
-      id: VIEW,
-      status: 'ready',
-      threads: rows,
-      missing: 0,
-      compared: null,
-      problem: null,
-    },
+  takeThreads({
+    id: VIEW,
+    status: 'ready',
+    threads: rows,
+    missing: 0,
+    compared: null,
+    problem: null,
   });
 }
 
 beforeEach(() => {
   mainHas(row());
-  acting.set(VIEW, new Map());
   threw.set(VIEW, new Map());
   Object.assign(said, {
     toasts: [],
@@ -259,7 +256,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.useRealTimers();
   acting.set(VIEW, new Map());
   threw.set(VIEW, new Map());
   document.body.replaceChildren();
@@ -298,7 +294,7 @@ describe('a resolve that didn’t go', () => {
     ]);
     expect(said.toasts[0]!.more?.action?.label).toBe('Show thread');
     // The toast says it to a screen reader: nothing else does.
-    expect(said.told).toEqual(['Resolving…']);
+    expect(said.told).toEqual([]);
     expect(failedOn()).toBe('couldn’t resolve the thread');
     // Said once, however often main says the same again.
     takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('notDone')] });
@@ -325,10 +321,7 @@ describe('a resolve that didn’t go', () => {
     takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
     takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('notDone')] });
     expect(said.toasts).toEqual([]);
-    expect(said.told).toEqual([
-      'Resolving…',
-      'Couldn’t resolve the thread. GitHub didn’t respond.',
-    ]);
+    expect(said.told).toEqual(['Couldn’t resolve the thread. GitHub didn’t respond.']);
     // The mark has the dot all the same, while the card says it.
     expect(failedOn()).toBe('couldn’t resolve the thread');
   });
@@ -634,73 +627,162 @@ function deleting(stands: ActRow['stands']): ActRow {
   return { thread: null, comment: 'IC_1', change: 'delete', stands };
 }
 
-/** Deletes your comment IC_1 on the pull request itself, as the question's Delete does. */
-function deleteOnPull(): Promise<void> {
+/** Deletes your comment `comment` in thread `thread`, as the question's Delete does. */
+function deleteIn(thread: string | null, comment: string): Promise<void> {
   setAsking({
     tab: TAB,
     as: 'rozed-bot',
-    thread: null,
-    comment: 'IC_1',
+    thread,
+    comment,
     body: 'Ship it.',
     pending: false,
-    onlyComment: false,
+    onlyComment: thread !== null,
   });
   return confirmDelete();
 }
 
+/** Deletes your comment IC_1 on the pull request itself. */
+function deleteOnPull(): Promise<void> {
+  return deleteIn(null, 'IC_1');
+}
+
+/** T1 as the window draws it, if it does. */
+function shownT1(): ThreadRow | undefined {
+  return held.get(VIEW).threads?.threads.find(({ id }) => id === 'T1');
+}
+
+/** What main says of changes to the view's threads: `acts`. */
+function mainSays(...acts: ActRow[]): void {
+  takeActs({ id: VIEW, login: said.login, acts });
+}
+
+/** T1 as GitHub has it once it's resolved. */
+const RESOLVED = row({ resolved: true, viewerCanResolve: false, viewerCanUnresolve: true });
+
+describe('a change shows as done from the press', () => {
+  test('a resolve, until main’s threads have it, said once', async () => {
+    const main = answerLater();
+    said.resolve = main.asked;
+    const going = resolveThread(TAB, row());
+    expect(shownT1()).toEqual(RESOLVED);
+    expect(said.told).toEqual(['Resolved thread']);
+    mainSays(resolving('sending'));
+    expect(shownT1()).toEqual(RESOLVED);
+    mainHas(RESOLVED);
+    mainSays();
+    main.answer({ kind: 'done' });
+    await going;
+    expect(shownT1()).toEqual(RESOLVED);
+    expect(acting.get(VIEW).size).toBe(0);
+    expect(said.told).toEqual(['Resolved thread']);
+  });
+
+  test('while it’s on its way, another to the same thread is refused, saying so, and asks nothing', async () => {
+    const main = answerLater();
+    said.resolve = main.asked;
+    const going = resolveThread(TAB, row());
+    await resolveThread(TAB, shownT1()!);
+    remove(TAB, { kind: 'thread', thread: 'T1' });
+    expect(said.refused).toEqual(['Resolving…', 'Resolving…']);
+    expect(said.resolves).toBe(1);
+    // Done, it's the reader's to change again at once, though the threads aren't read yet.
+    main.answer({ kind: 'done' });
+    await going;
+    expect(shownT1()).toEqual(RESOLVED);
+    said.resolve = main.asked;
+    const back = resolveThread(TAB, shownT1()!);
+    expect(shownT1()).toEqual(row());
+    main.answer({ kind: 'done' });
+    await back;
+    expect(shownT1()).toEqual(row());
+    expect(said.refused).toHaveLength(2);
+  });
+
+  test('taken before main’s threads have it, it shows until they’re read again, whatever they say then', async () => {
+    await resolveThread(TAB, row());
+    mainSays(resolving('sending'));
+    mainSays();
+    expect(shownT1()).toEqual(RESOLVED);
+    // Unresolved on github.com since.
+    mainHas(row());
+    expect(shownT1()).toEqual(row());
+    expect(acting.get(VIEW).size).toBe(0);
+  });
+
+  test('a delete of a thread’s only comment takes the thread, which comes back where GitHub refuses it', async () => {
+    const main = answerLater();
+    said.remove = main.asked;
+    const going = deleteIn('T1', 'C1');
+    expect(shownT1()).toBeUndefined();
+    expect(said.told).toEqual(['Deleted comment']);
+    main.answer(REFUSED);
+    await going;
+    expect(shownT1()).toEqual(row());
+    expect(said.refused).toHaveLength(1);
+  });
+
+  test('its answer lost, it shows while Lo looks, and as main finds it', async () => {
+    said.resolve = () => Promise.resolve({ kind: 'lost' });
+    await resolveThread(TAB, row());
+    mainSays(resolving('checking'));
+    expect(shownT1()).toEqual(RESOLVED);
+    mainSays(resolving('notDone'));
+    expect(shownT1()).toEqual(row());
+    expect(failedOn()).toBe('couldn’t resolve the thread');
+    // Found, it shows until the threads are read again.
+    await resolveThread(TAB, row());
+    mainSays(resolving('checking'));
+    mainSays();
+    expect(shownT1()).toEqual(RESOLVED);
+    expect(said.told).toEqual(['Resolved thread', 'Resolved thread']);
+  });
+});
+
 describe('what main’s acts said of a change before its answer, coming after it', () => {
   test('a resolve refused before they said it was on its way shows nothing of it', async () => {
-    vi.useFakeTimers();
     const main = answerLater();
     said.resolve = main.asked;
     const going = resolveThread(TAB, row());
     main.answer(REFUSED);
     await going;
     expect(said.refused).toHaveLength(1);
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('waiting')] });
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
+    mainSays(resolving('waiting'));
+    mainSays(resolving('sending'));
+    expect(shownT1()).toEqual(row());
+    mainSays();
     expect(acting.get(VIEW).size).toBe(0);
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
-    await vi.advanceTimersByTimeAsync(SETTLE_WAIT);
-    expect(acting.get(VIEW).size).toBe(0);
-    expect(said.told).toEqual([]);
     // What main says after its answer is taken as ever.
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
-    expect(said.told).toEqual(['Resolving…']);
+    mainSays(resolving('sending'));
+    expect(shownT1()).toEqual(RESOLVED);
   });
 
-  test('a resolve refused while they said it was on its way goes back at once, and nothing says it went', async () => {
-    vi.useFakeTimers();
+  test('a resolve refused while they said it was on its way goes back at once', async () => {
     const main = answerLater();
     said.resolve = main.asked;
     const going = resolveThread(TAB, row());
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
-    expect(acting.get(VIEW).get('T1')?.stands).toBe('sending');
+    mainSays(resolving('sending'));
     main.answer(REFUSED);
     await going;
+    expect(shownT1()).toEqual(row());
+    mainSays();
     expect(acting.get(VIEW).size).toBe(0);
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
-    await vi.advanceTimersByTimeAsync(SETTLE_WAIT);
-    expect(acting.get(VIEW).size).toBe(0);
-    expect(said.told).toEqual(['Resolving…']);
   });
 
   test('a resolve refused once they said it no longer was goes back at once, as ever', async () => {
-    vi.useFakeTimers();
     const main = answerLater();
     said.resolve = main.asked;
     const going = resolveThread(TAB, row());
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
+    mainSays(resolving('sending'));
+    mainSays();
+    // Main alone says how it went, in its answer.
+    expect(shownT1()).toEqual(RESOLVED);
     main.answer(REFUSED);
     await going;
-    expect(acting.get(VIEW).size).toBe(0);
-    await vi.advanceTimersByTimeAsync(SETTLE_WAIT);
-    expect(said.told).toEqual(['Resolving…']);
+    expect(shownT1()).toEqual(row());
     // Asked again, what main says of it is taken.
-    said.resolve = () => Promise.resolve({ kind: 'done' });
-    await resolveThread(TAB, row());
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
+    said.resolve = () => new Promise(() => {});
+    void resolveThread(TAB, row());
+    mainSays(resolving('sending'));
     expect(acting.get(VIEW).get('T1')?.stands).toBe('sending');
   });
 
@@ -708,62 +790,47 @@ describe('what main’s acts said of a change before its answer, coming after it
     // Another change to it is on its way, from another tab of the pull request.
     said.resolve = () => Promise.resolve({ kind: 'refused', refusal: { kind: 'busy' } });
     await resolveThread(TAB, row());
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
-    expect(acting.get(VIEW).get('T1')?.stands).toBe('sending');
+    expect(shownT1()).toEqual(row());
+    mainSays(resolving('sending'));
+    expect(shownT1()).toEqual(RESOLVED);
   });
 
-  test('a resolve GitHub took, answered first, shows at work as they go on to say, until its threads show it', async () => {
-    await resolveThread(TAB, row());
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
-    expect(acting.get(VIEW).get('T1')?.stands).toBe('sending');
-    expect(said.told).toEqual(['Resolving…']);
-  });
-
-  test('a delete on the pull request refused never says it went, in either order', async () => {
+  test('a delete on the pull request shows until it’s refused, in either order', async () => {
     const main = answerLater();
     said.remove = main.asked;
     let going = deleteOnPull();
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [deleting('sending')] });
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
+    mainSays(deleting('sending'));
+    mainSays();
+    expect(underWay(acting.get(VIEW).get('IC_1'))).toBe(true);
     main.answer(REFUSED);
     await going;
-    expect(said.told).toEqual(['Deleting…']);
-    said.told.length = 0;
+    expect(acting.get(VIEW).size).toBe(0);
     going = deleteOnPull();
     main.answer(REFUSED);
     await going;
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [deleting('sending')] });
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
-    expect(said.told).toEqual([]);
+    mainSays(deleting('sending'));
+    mainSays();
+    expect(acting.get(VIEW).size).toBe(0);
     expect(said.refused).toHaveLength(2);
   });
 
-  test('a delete on the pull request GitHub took says so once, as its answer comes, in either order', async () => {
+  test('a delete on the pull request GitHub took is said once, and stays done, in either order', async () => {
     const main = answerLater();
     said.remove = main.asked;
     let going = deleteOnPull();
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [deleting('sending')] });
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
-    expect(said.told).toEqual(['Deleting…']);
+    mainSays(deleting('sending'));
+    mainSays();
     main.answer({ kind: 'done' });
     await going;
-    expect(said.told).toEqual(['Deleting…', 'Deleted comment']);
-    said.told.length = 0;
+    expect(underWay(acting.get(VIEW).get('IC_1'))).toBe(true);
+    leaveActs(VIEW);
     going = deleteOnPull();
     main.answer({ kind: 'done' });
     await going;
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [deleting('sending')] });
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
-    expect(said.told).toEqual(['Deleted comment']);
-    expect(acting.get(VIEW).size).toBe(0);
-  });
-
-  test('a delete on the pull request whose answer was lost says it went once a look finds it did', () => {
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [deleting('sending')] });
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [deleting('checking')] });
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
-    expect(said.told).toEqual(['Deleting…', 'Deleted comment']);
+    mainSays(deleting('sending'));
+    mainSays();
+    expect(underWay(acting.get(VIEW).get('IC_1'))).toBe(true);
+    expect(said.told).toEqual(['Deleted comment', 'Deleted comment']);
   });
 });
 
@@ -803,20 +870,17 @@ describe('a switch of the repo’s account', () => {
     expect(acting.get(VIEW).get('T1')?.stands).toBe('checking');
   });
 
-  test('leaves nothing of the other’s changes on the cards, nor a wait for one to show', async () => {
-    vi.useFakeTimers();
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [resolving('sending')] });
-    takeActs({ id: VIEW, login: 'rozed-bot', acts: [] });
+  test('leaves nothing of the other’s changes on the cards', () => {
+    mainSays(resolving('sending'));
+    expect(shownT1()).toEqual(RESOLVED);
     threw.set(VIEW, new Map([['T1', { title: 'x', details: 'y', again: 'try', run: () => {} }]]));
-    said.told = [];
     switched();
     expect([acting.get(VIEW).size, threw.get(VIEW).size]).toEqual([0, 0]);
+    expect(shownT1()).toEqual(row());
     expect(failedOn()).toBeUndefined();
-    // The new account's change to the same thread is at work as long as it is.
-    takeActs({ id: VIEW, login: 'elle-kzn', acts: [resolving('sending')] });
-    await vi.advanceTimersByTimeAsync(SETTLE_WAIT);
-    expect(unshown.get(VIEW).size).toBe(0);
-    expect(said.told).toEqual(['Resolving…']);
+    // The new account's change to the same thread is its own.
+    mainSays(resolving('sending'));
+    expect(shownT1()).toEqual(RESOLVED);
   });
 
   test('says in a toast what failed of one asked before it, and touches none of the new account’s', async () => {

@@ -12,7 +12,8 @@ import { createComposer } from '@lo/ui/code';
 import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 
 import { useTabState, type PullTab } from '../../tab/window/shared.ts';
-import { acting, checkAgain, closeAct, closedActs, noteKey, noteOf, threw } from './acts.ts';
+import { checkAgain, closeAct, closedActs, noteKey, noteOf, threw } from './acts.ts';
+import { acting } from './asked.ts';
 import {
   type Box,
   bringToTimeline,

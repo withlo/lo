@@ -61,8 +61,6 @@ import {
   remove,
   reply,
   resolve,
-  resolvedNow,
-  settleActs,
   takeActs,
   takeEarlyActs,
   threadFor,
@@ -176,8 +174,8 @@ function enabled(check: () => PullTab | string) {
 
 /**
  * Whether a thread can be resolved, or a comment of it deleted, on `target`: a comment can be
- * written, and no change to the thread is at work, which is one at a time. Otherwise why not, as
- * the thread's control says it: "Resolving…".
+ * written, and no change to the thread is on its way, which is one at a time. Otherwise why not:
+ * "Resolving…".
  */
 function free(target: ThreadKeyTarget): true | string {
   const tab = writable();
@@ -199,12 +197,12 @@ function onComment(change: 'edit' | 'delete', check: (target: ThreadKeyTarget) =
   };
 }
 
-/** Whether the thread on `target` shows as resolved now, a resolve or unresolve asked counted. */
+/** Whether the thread on `target` shows as resolved. */
 function onResolved(target: ThreadKeyTarget): boolean {
   const tab = activeTab();
   if (tab?.kind !== 'pull') return false;
   const row = threadFor(tab.id, target);
-  return typeof row !== 'string' && resolvedNow(tab.id, row);
+  return typeof row !== 'string' && row.resolved;
 }
 
 /** The pull request's tab on screen, where a comment can be written on `target`, a code block's. */
@@ -485,14 +483,13 @@ export default {
     main().subscribe('threads', (view) => {
       if (!takeThreads(view)) return;
       renameRows(view.id, view.threads);
-      // A change GitHub took that the threads now show is done with, in the same drawing.
-      settleActs(view.id);
       changed(view.id);
       // A reply's or an edit's mark is on its thread's, which may have come only now.
       marksSoon(view.id);
       landEdits(view.id);
     });
-    // A comment sent from here is drawn with them from the press, until they have GitHub's.
+    // A comment sent from here, and a change asked, are drawn with them from the press, until they
+    // have GitHub's.
     drawThreadsWith(changed);
     main().subscribe('review', takeReview);
     main().subscribe('acts', takeActs);
