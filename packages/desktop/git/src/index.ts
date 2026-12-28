@@ -5,6 +5,7 @@ export {
   DEFAULT_CAP,
   DEFAULT_MAINTENANCE,
   GEOMETRIC_LIMIT,
+  IMAGES_FOLDER,
   type MaintenanceTimes,
   PACK_LIMIT,
   UNUSED_FOR,

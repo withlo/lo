@@ -10,7 +10,7 @@ import type { ImageAsked } from '../../../ipc/images.ts';
 import { openDatabase } from '../../../main/database.ts';
 import { migrate } from '../../../main/migrations.ts';
 import type { GithubEvent } from '../../accounts/service.ts';
-import type { BotPicture, MeasuredImage } from '../contract.ts';
+import { measuredImage, type BotPicture, type MeasuredImage } from '../contract.ts';
 import { BotTable } from './bots.ts';
 import { ATTACHMENT_STORE } from './images.ts';
 import { startImages } from './wiring.ts';
@@ -53,6 +53,8 @@ async function started() {
   const database = openDatabase(':memory:');
   migrate(database, migrations);
   const accounts = ['octocat', 'hubot'];
+  /** What the hosts have for every address, and whether Lo can say who its accounts are. */
+  const now = { file: png(), unread: false };
   const drawnAgain: BotPicture[] = [];
   const measured: MeasuredImage[] = [];
   const said: string[] = [];
@@ -67,7 +69,7 @@ async function started() {
           return Promise.resolve(
             url.startsWith('https://github.com/')
               ? Response.redirect(`https://${ATTACHMENT_STORE}/1/a.png`)
-              : new Response(png()),
+              : new Response(now.file),
           );
         },
         // Each tab acts as the account it's named after.
@@ -78,13 +80,15 @@ async function started() {
       folder: join(folder, 'images'),
       github: {
         accounts: () =>
-          Promise.resolve(
-            accounts.map((login) => ({
-              account: { login },
-              signedOut: undefined,
-              needsKeyring: false,
-            })),
-          ),
+          now.unread
+            ? Promise.reject(new Error('the keyring is locked'))
+            : Promise.resolve(
+                accounts.map((login) => ({
+                  account: { login },
+                  signedOut: undefined,
+                  needsKeyring: false,
+                })),
+              ),
         poller: () => Promise.reject(new Error('GitHub isn’t asked here')),
         onEvent: (listener) => {
           heard.push(listener);
@@ -98,7 +102,8 @@ async function started() {
         },
       },
       changed: (bot) => drawnAgain.push(bot),
-      measured: (image) => measured.push(image),
+      // As a topic does, it refuses what the contract does.
+      measured: (image) => measured.push(measuredImage.parse(image)),
       log: (line) => said.push(line),
     });
     return {
@@ -122,6 +127,7 @@ async function started() {
     run,
     database,
     accounts,
+    now,
     measured,
     said,
     /** What kind of folder each picture is in: an account's, or avatars'. */
@@ -134,7 +140,7 @@ async function started() {
 }
 
 describe('startImages', () => {
-  it('keeps nothing an account fetched once it’s removed, but what others did, and no size', async () => {
+  it('keeps nothing an account fetched once it’s removed, but what others did, and its size', async () => {
     const { run, held } = await started();
     const lo = run();
     await lo.load('octocat', attachment(1));
@@ -146,7 +152,7 @@ describe('startImages', () => {
     // What's deleted is before Lo has stopped.
     await lo.served.stop();
     expect(await held()).toEqual(['account', 'avatars']);
-    expect(lo.served.sizes()).toEqual([]);
+    expect(lo.served.sizes()).toEqual([{ address: attachment(1), width: 2, height: 3 }]);
     expect([lo.heard, lo.clears]).toEqual([[], []]);
   });
 
@@ -161,6 +167,31 @@ describe('startImages', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     await next.served.stop();
     expect(await held()).toEqual(['account']);
+  });
+
+  it('keeps what every account fetched when it can’t tell which are there', async () => {
+    const { run, held, now, said } = await started();
+    const lo = run();
+    await lo.load('octocat', attachment(1));
+    await lo.served.stop();
+    now.unread = true;
+    const next = run();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await next.served.stop();
+    expect(await held()).toEqual(['account']);
+    expect(said).toEqual(["Lo's accounts weren't read: Error: the keyring is locked"]);
+  });
+
+  it('shows and keeps an image longer than any the window takes a size for, and says none', async () => {
+    const { run, held, now, measured, said } = await started();
+    const lo = run();
+    now.file = new TextEncoder().encode(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="800" viewBox="0 0 800 20000"><path d="M0 0h800v20000H0z"/></svg>',
+    );
+    await lo.load('octocat', attachment(1));
+    await lo.served.stop();
+    expect(await held()).toEqual(['account']);
+    expect([measured, lo.served.sizes(), said]).toEqual([[], [], []]);
   });
 
   it('keeps nothing as the cache is cleared, and measures each image again after', async () => {

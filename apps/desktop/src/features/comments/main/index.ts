@@ -15,6 +15,7 @@
 
 import { join } from 'node:path';
 
+import { IMAGES_FOLDER } from '@lo/git';
 import { attachmentTarget } from '@lo/github';
 import { app, net, session } from 'electron';
 
@@ -277,7 +278,7 @@ export default defineFeature(contract, {
     served = startImages({
       asking: { ...asking, fetch },
       database,
-      folder: join(cacheFolder, 'images'),
+      folder: join(cacheFolder, IMAGES_FOLDER),
       github: use(github),
       clearing: use(clearing),
       changed: (bot) => publish('bots', bot),

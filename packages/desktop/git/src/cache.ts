@@ -10,6 +10,8 @@
  * - `tmp/`: clones being made, and whatever is being deleted.
  * - `toolchains/`: the toolchains language servers use, which the app downloads. The cap doesn't
  *   count them (`UNCAPPED`), nor does clearing the cache remove them.
+ * - `images/`: the images in comments and avatars, which the app keeps under a cap of their own and
+ *   clears itself. The cap doesn't count them either.
  * - `lo-cache.lock`: the lock that keeps the cache to one process.
  *
  * Folder names are lowercase, since GitHub's owner and repository names aren't case-sensitive.
@@ -242,7 +244,7 @@ export class Cache {
 
   /**
    * How much disk space the cache takes against its cap, in bytes, counting what each file takes on
-   * disk: all of it but the toolchains (`UNCAPPED`).
+   * disk: all of it but the toolchains and the images (`UNCAPPED`).
    */
   size(): Promise<number> {
     return cappedUsage(this.root);

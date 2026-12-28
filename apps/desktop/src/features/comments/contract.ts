@@ -36,7 +36,7 @@ export const postId = z
   .regex(/^[\w+/=-]+$/);
 
 /** The longest address an image's size is kept by. */
-export const MAX_SIZED_ADDRESS = 1_000;
+const MAX_SIZED_ADDRESS = 1_000;
 
 /** An image in a post, by its lasting address, and how big it's drawn unless its text says. */
 export const measuredImage = z.strictObject({

@@ -12,17 +12,20 @@ function open(size: number, cap: number, inUse: string[] = []): NonNullable<Copi
 }
 
 describe('measure', () => {
-  it('says how much room the copies take against the cap, once the cache is open', async () => {
+  it('says how much room the copies take against the cap, once the cache is open, and the images besides', async () => {
     const cache = open(6_657_199_308, 10 * 1024 ** 3);
-    expect(await measure({ cache, status: { status: 'found' } })).toEqual({
+    const rooms = [() => Promise.resolve(4096), () => Promise.resolve(8192)];
+    expect(await measure({ cache, status: { status: 'found' } }, rooms)).toEqual({
       status: 'ready',
       used: 6_657_199_308,
       cap: 10 * 1024 ** 3,
+      images: 12_288,
     });
     expect(await measure({ cache: open(0, 1024 ** 3), status: undefined })).toEqual({
       status: 'ready',
       used: 0,
       cap: 1024 ** 3,
+      images: 0,
     });
   });
 
@@ -33,11 +36,10 @@ describe('measure', () => {
     });
   });
 
-  it('has no cache without a git that works', async () => {
+  it('has no cache without a git that works, but the images all the same', async () => {
     for (const status of ['missing', 'tooOld'] as const) {
-      expect(await measure({ cache: undefined, status: { status } })).toEqual({
-        status: 'unavailable',
-      });
+      const measured = measure({ cache: undefined, status: { status } }, [async () => 4096]);
+      expect(await measured).toEqual({ status: 'unavailable', images: 4096 });
     }
   });
 

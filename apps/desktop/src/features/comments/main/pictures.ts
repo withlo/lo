@@ -5,11 +5,13 @@
 // - **Where:** what an account fetched is in a folder of that account's, what was fetched as nobody
 //   in one of its own, and avatars, which are the same for everyone, in a third. Every name is Lo's
 //   own or a hash, never what a page or GitHub said.
-// - **Written whole:** to a new file, for its owner alone to read, then renamed to its own name.
-//   What's read back is whatever the disk holds, so it's checked as if it had just come (`images.ts`).
+// - **Written whole:** to a new file, for its owner alone to read, then renamed to its own name once
+//   it's on the disk, so one that a power cut left short never has that name. What's read back is
+//   whatever the disk holds, so it's checked as if it had just come (`images.ts`).
 // - **What goes:** an account's folder as the account is removed, renamed out of reach before what's
-//   in it is deleted; if Lo quits before that, it goes as Lo next starts (`sweep`). All of it, as the
-//   cache is cleared. And past a cap, what was used least recently.
+//   in it is deleted, or deleted where it is when it can't be; if Lo quits before that, it goes as Lo
+//   next starts (`sweep`). All of it, as the cache is cleared. And past a cap, what was used least
+//   recently.
 // - **Only what Lo made:** nothing is written, renamed or deleted through a link, and a file or a
 //   folder with a name Lo gives none is left alone.
 
@@ -139,7 +141,7 @@ export class PictureFiles implements KeptPictures {
       if (!(await this.#has(folder))) await mkdir(into, { mode: 0o700 });
       const part = join(into, `${randomUUID()}.part`);
       try {
-        await writeFile(part, bytes, { flag: 'wx', mode: 0o600 });
+        await writeFile(part, bytes, { flag: 'wx', mode: 0o600, flush: true });
         await rename(part, join(into, name));
       } catch (error) {
         await gone(part);
@@ -192,6 +194,13 @@ export class PictureFiles implements KeptPictures {
     });
   }
 
+  /** How much room the pictures take on disk, in bytes. */
+  async room(): Promise<number> {
+    this.#quietly('the pictures could not be counted', () => this.#trim());
+    await this.settled();
+    return this.#room;
+  }
+
   /** Resolves once everything asked for so far is done, or couldn't be. */
   async settled(): Promise<void> {
     await this.#turn;
@@ -233,13 +242,19 @@ export class PictureFiles implements KeptPictures {
       .map(({ name }) => ({ name, path: join(within, name) }));
   }
 
-  /** Renames `folder` out of reach, then deletes what Lo made in it, and it. */
+  /**
+   * Renames `folder` out of reach, then deletes what Lo made in it, and it: where it is when it can't
+   * be renamed, since a file can go where a name can't change, as on a full disk.
+   */
   async #remove(folder: string): Promise<void> {
     if (!(await this.#has(folder))) return;
     const aside = `removed-${randomUUID()}`;
-    await rename(join(this.#root, folder), join(this.#root, aside));
-    await this.#delete(aside, () => true);
-    await rmdir(join(this.#root, aside)).catch((error: unknown) => {
+    const left = await rename(join(this.#root, folder), join(this.#root, aside)).then(
+      () => aside,
+      () => folder,
+    );
+    await this.#delete(left, () => true);
+    await rmdir(join(this.#root, left)).catch((error: unknown) => {
       // What someone else put there stays, and the folder with it, such as Finder's `.DS_Store`.
       if (codeOf(error) !== 'ENOTEMPTY') throw error;
     });

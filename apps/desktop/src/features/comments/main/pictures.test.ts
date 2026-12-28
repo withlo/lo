@@ -110,6 +110,7 @@ describe('PictureFiles', () => {
     await pictures.settled();
     expect(await pictures.read(named('b'))).toBeUndefined();
     for (const name of ['a', 'c']) expect(await pictures.read(named(name))).toBeDefined();
+    expect(await pictures.room()).toBe(7 * 4096);
     expect(PICTURES_CAP).toBe(128 * 1024 * 1024);
 
     const roomy = (await kept()).pictures;
@@ -170,6 +171,19 @@ describe('PictureFiles', () => {
     next.sweep(['octocat']);
     await next.settled();
     expect(await all()).toEqual([]);
+  });
+
+  it('deletes an account’s pictures where they are when their folder can’t be renamed', async () => {
+    const { folder, pictures, all } = await kept();
+    for (const place of [OCTOCAT, HUBOT]) pictures.keep(place, bytes(1));
+    await pictures.settled();
+    await chmod(folder, 0o500);
+    pictures.forgetAccount('octocat');
+    await pictures.settled();
+    expect(await all()).toEqual(
+      [OCTOCAT.folder, HUBOT.folder, `${HUBOT.folder}/${HUBOT.name}`].toSorted(),
+    );
+    await chmod(folder, 0o700);
   });
 
   it('deletes what an earlier run left of accounts that are gone, and of what it was writing', async () => {
