@@ -642,8 +642,12 @@ class Walk {
         for (const { holders } of this.#holders.values()) holders.delete(id);
         this.#open.delete(number);
         this.#again.delete(id);
-        if (open || read)
+        // One Lo shows is read for the others in its GitHub stack.
+        if (seeds.has(number)) {
+          if (read !== 'closed') this.#readAgain(id, number);
+        } else if (open || read) {
           this.#pulls.set(id, { id, number, pull: { kind: 'closed' }, inStack: [] });
+        }
         continue;
       }
       if (this.#heads.get(number) !== head) unseen.push(pull);
@@ -740,6 +744,8 @@ class Walk {
     const leftOut = leading(missing);
     /** Those whose commits may be others' too, for what GitHub hasn't said yet, or doesn't say. */
     const [reading, unknown] = [new Set<number>(), new Set<number>()];
+    /** Those that may sit on one GitHub left out. */
+    const rootless = new Set<number>();
     const stacks = stacksIn(list, rules);
     const { line, up, below } = placed(
       stacks,
@@ -785,7 +791,7 @@ class Walk {
       const left = this.#askBranches(todoOf(number), branches, trunk, paged);
       if (left.size > 0) leftOut.add(number);
       // Whoever sits below it, a merge takes the commits of.
-      if (left.has('unread below')) unknown.add(number);
+      if (left.has('unread below')) rootless.add(number);
     };
     for (const branches of landed) askBranches(branches, few);
     const followed: OpenPullRequest[] = [];
@@ -806,6 +812,10 @@ class Walk {
         for (const number of from) want(todoOf(...from).ids, id, id, number);
       } else for (const number of from) leftOut.add(number);
     }
+
+    for (const number of rootless) unknown.add(number);
+    // One with commits of those, or of what's on them, isn't known to sit there either.
+    for (const number of this.#sharing(placed(stacks, [...rootless]).up)) unknown.add(number);
 
     const taken = new Set<string>();
     for (const number of new Set([...shown.below, ...below])) {
@@ -967,6 +977,16 @@ class Walk {
       if (!this.#waiting.has(key)) want(todo.holders, key, ask, number);
     }
     return state === 'reading' ? state : unread ? 'unread' : 'read';
+  }
+
+  /** The pull requests that hold a commit one of those numbered `numbers` does, these among them. */
+  #sharing(numbers: ReadonlySet<number>): Set<number> {
+    const found = new Set<number>();
+    for (const { holders } of numbers.size > 0 ? this.#holders.values() : []) {
+      const by = [...holders.values()].map(({ number }) => number);
+      if (by.some((number) => numbers.has(number))) for (const number of by) found.add(number);
+    }
+    return found;
   }
 
   /** Asks for the pull request whose node ID is `id`, unless it's read. */
