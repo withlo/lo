@@ -1,5 +1,6 @@
 // Opening pull requests: the open box, from anywhere but a dialog or a palette; the Recent list's
-// keys, in its own scope; what a link's menu does; and installing the `lo` command.
+// keys, in its own scope, with those that act on a row in its right-click menu; what a link's menu
+// does; and installing the `lo` command.
 
 import { defineCommands } from '@lo/ui/commands';
 
@@ -46,13 +47,25 @@ export default defineCommands(
       keys: ['cmd+backspace'],
       when: { scope: 'recent' },
     },
-    /** In Recent, opens the pull request chosen. */
+    /** In Recent, opens the pull request chosen, or the one right-clicked. */
     openRecent: {
       label: 'Open pull request',
       control: 'A click on a row of Recent',
       group: 'Tabs',
       keys: ['enter'],
+      targets: ['row', 'none'],
       when: { scope: 'recent' },
+      menu: { on: 'row', order: 0 },
+    },
+    /** In Recent, the page on GitHub of the pull request chosen, or the one right-clicked. */
+    openOnGithub: {
+      label: 'Open on GitHub',
+      description: 'The pull request’s page.',
+      group: 'Tabs',
+      keys: ['g x'],
+      targets: ['row', 'none'],
+      when: { scope: 'recent' },
+      menu: { on: 'row', order: 10 },
     },
     nextRecent: {
       label: 'Next pull request',

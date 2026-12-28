@@ -124,7 +124,7 @@ export function refusalOf(refusal: MergeRefusal, login: string): ActWhy {
       return { why: 'GitHub is still changing this stack.', details };
     case 'stackChanged':
     case 'unnamedAbove':
-      return { why: QUEUE_CHANGED, details };
+      return { why: QUEUE_CHANGED, details, next: 'ask' };
     case 'headMoved':
       return { why: 'This revision is out of date.', details, next: 'ask' };
     // Refusals of merges and of stacks, which no change to the queue meets.

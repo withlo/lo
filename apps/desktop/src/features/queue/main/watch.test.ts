@@ -564,6 +564,25 @@ describe('the GitHub stacks of a queue’s entries', () => {
     expect(named()[2]).toEqual({ layers: 2, first: 2, last: 3 });
     expect(times()).toBe(3);
   });
+
+  it('are what a change to the queue goes by, once read, and since when it says', async () => {
+    const { source } = leavingSource(
+      [queueOf([1, 2])],
+      () => Promise.reject(new Error('Nothing left the queue here.')),
+      () => new Map<number, number[]>([[1, [1, 2]]]),
+    );
+    const { watch } = watchOf(source);
+    expect(watch.layers(1)).toBeUndefined();
+    watch.show();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(watch.layers(1)).toEqual([1, 2]);
+    // GitHub didn't say of it.
+    expect(watch.layers(2)).toBeUndefined();
+    // Read before then, they aren't what it goes by.
+    expect(watch.layers(1, 1_000_000)).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(WAITING_EVERY);
+    expect(watch.layers(1, 1_000_000)).toEqual([1, 2]);
+  });
 });
 
 describe('those that left the queue', () => {

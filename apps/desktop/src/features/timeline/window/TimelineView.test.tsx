@@ -366,6 +366,7 @@ beforeEach(() => {
   threads = undefined;
   rereading = undefined;
   refused.length = 0;
+  bridge.calls.length = 0;
   toThread.mockClear();
   followed.mockClear();
   said.beside = false;
@@ -864,6 +865,13 @@ test('a review’s threads are lines under it, which `x` resolves', async () => 
   expect(bridge.calls).toContainEqual([
     'comments.resolve',
     { id: VIEW, as: 'rozed-bot', thread: 'T1', resolved: true },
+  ]);
+  // `gx` opens the comment there, not the review.
+  await act(async () => {
+    await command('timeline.openOnGithub').run(target);
+  });
+  expect(went()).toEqual([
+    ['tab.openExternal', { url: 'https://github.com/rozed-dev/e2e/pull/94#discussion_T1' }],
   ]);
 });
 

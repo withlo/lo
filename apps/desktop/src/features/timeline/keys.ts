@@ -15,14 +15,16 @@ export default defineCommands(
   'timeline',
   {
     /**
-     * Shows the timeline in the middle of the pull request's tab on screen: one of the three views
-     * the header's switch lists, so the app menu has it beside the other two, checked while it shows.
+     * Shows the timeline in the middle of the pull request's tab on screen: the last of the three
+     * views the header's switch lists, so the app menu has it beside the other two, checked while it
+     * shows.
      */
     show: {
       label: 'Timeline',
       control: 'Timeline in the pull request’s header',
       group: 'View',
-      keys: [],
+      keys: ['g 3'],
+      when: { except: ['menu', 'dialog', 'palette', 'box'], mode: 'normal' },
       bar: { menu: 'View', section: 'views', order: 30 },
       toggle: 'choice',
     },
@@ -159,9 +161,9 @@ export default defineCommands(
       menu: { on: 'row', order: 20 },
     },
     /**
-     * Opens the row on GitHub: a comment or review where it is, a push's commit, a force-push's
-     * comparison, a mention's source, and anything else, the older events Lo didn't read among
-     * them, the pull request.
+     * Opens the row on GitHub: a comment or review where it is, a thread under a review at what the
+     * review said there, a push's commit, a force-push's comparison, a mention's source, and
+     * anything else, the older events Lo didn't read among them, the pull request.
      */
     openOnGithub: {
       label: 'Open on GitHub',
