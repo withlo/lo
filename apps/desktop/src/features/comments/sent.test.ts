@@ -14,6 +14,7 @@ import {
   REVIEW_THREADS,
   type ReviewThread,
   type ReviewThreadList,
+  type SendHooks,
   type Sent,
 } from '@lo/github';
 import { describe, expect, onTestFinished, test, vi } from 'vitest';
@@ -174,12 +175,7 @@ async function pressed(view: string, { had = [], alike, out = [] }: Beside = {})
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    async sendReview(
-      _pull: PullRef,
-      _write: unknown,
-      _going?: () => void,
-      made?: (sent: Sent) => void,
-    ) {
+    async sendReview(_pull: PullRef, _write: unknown, { made }: SendHooks = {}) {
       posts += 1;
       const one = threadMade(new Date().toISOString());
       github = holding([...had, alike ?? one], out);
