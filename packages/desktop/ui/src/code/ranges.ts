@@ -53,7 +53,7 @@ import {
   type WidgetType,
 } from '@codemirror/view';
 
-import { linesTaken } from './keys.ts';
+import { linesTaken, vimMode } from './keys.ts';
 import { CollapsedWidget, FileNoteWidget, HeaderWidget, SpacerWidget } from './widgets.ts';
 
 /**
@@ -896,8 +896,10 @@ export function selectedFolds(): Extension {
       #mark(): void {
         const view = this.#view;
         const { doc, selection } = view.state;
+        // On a blank line, Vim's visual mode has nothing to select, and takes the line all the same.
+        const visual = vimMode(view) === 'visual';
         const rows = selection.ranges
-          .filter(({ empty }) => !empty)
+          .filter(({ empty }) => !empty || visual)
           .map((range) => linesTaken(doc, range))
           .map(({ first, last }) => ({ from: first, to: last }));
         const marked = new Set<HTMLElement>();
