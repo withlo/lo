@@ -195,8 +195,8 @@ function onFloor(listener: () => void): () => void {
 
 /**
  * Has toasts show over `element`, at the foot of the window, where they'd cover some of it, as a
- * comment box and its buttons there, until the function this returns is called. Those on screen by
- * then stay as high as they are until they've gone, so none moves as `element` goes.
+ * comment box and its buttons there, until the function this returns is called. They go back down
+ * then, once the pointer and focus are off them, so none moves as it's pressed.
  */
 export function toastsOver(element: HTMLElement): () => void {
   const measure = () => {
@@ -251,7 +251,8 @@ export interface ToastStackProps {
  * newest lowest. Each stays four seconds of its own, or eight with a button or Details, which stop
  * while the pointer or focus is on it, its Details is open, or the reader is in another window, and
  * a fourth sends the oldest away. One comes by making its room and rising into it, and goes by
- * fading and giving the room back.
+ * fading and giving the room back. What else is at the foot of the window raises them
+ * ({@link toastsOver}).
  *
  * The region is always there, and isn't atomic, so a screen reader hears each toast as it comes
  * and not the others again.
@@ -292,10 +293,19 @@ export function ToastStack({ toasts, onDismiss, waiting }: ToastStackProps) {
     () => floor,
     () => 0,
   );
+  const region = useRef<HTMLDivElement>(null);
   const from = useRef(0);
-  from.current = drawn.current.length > 0 ? Math.max(from.current, now) : now;
+  from.current = inUse(region.current) ? Math.max(from.current, now) : now;
   return (
-    <div className="toast-floating" style={from.current > 0 ? { bottom: from.current } : undefined}>
+    <div
+      ref={region}
+      className="toast-floating"
+      style={from.current > 0 ? { bottom: from.current } : undefined}
+      onPointerLeave={redraw}
+      onBlur={({ currentTarget, relatedTarget }) => {
+        if (!currentTarget.contains(relatedTarget)) redraw();
+      }}
+    >
       <div role="status" aria-atomic="false" className="flex flex-col">
         {drawn.current.map((toast) => (
           <Collapse
@@ -337,6 +347,11 @@ export function ToastStack({ toasts, onDismiss, waiting }: ToastStackProps) {
       )}
     </div>
   );
+}
+
+/** Whether the pointer is on `region`, or focus in it. */
+function inUse(region: HTMLElement | null): boolean {
+  return region !== null && (region.matches(':hover') || region.contains(document.activeElement));
 }
 
 /**

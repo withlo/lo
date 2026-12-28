@@ -1093,13 +1093,14 @@ const harness = {
   vim(on: boolean): void {
     setVim(on);
   },
-  /** Opens a comment box under `side`'s line `line`, holding `text`, with focus in it. */
-  compose(line: number, text = '', side: 'old' | 'new' = 'new'): void {
-    view().compose({ file: 'a', side, line }, text, {
-      change: ignore,
-      submit: ignore,
-      close: ignore,
-    });
+  /**
+   * Opens a comment box under `side`'s line `line`, holding `text`, with focus in it: `kept`, as one
+   * already open elsewhere that goes on here.
+   */
+  compose(line: number, text = '', side: 'old' | 'new' = 'new', kept = false): void {
+    const on = { change: ignore, submit: ignore, close: ignore };
+    const options = kept ? { kept: { text, editor: undefined } } : {};
+    view().compose({ file: 'a', side, line }, text, on, undefined, options);
   },
   /** Opens a peek under new line `line`, its code `lines` lines long, in its frame. */
   peek(line: number, lines = 9): boolean {

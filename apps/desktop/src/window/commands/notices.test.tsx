@@ -124,7 +124,7 @@ describe('notices', () => {
     expect(notice()).toBeUndefined();
   });
 
-  it('go over what’s at the window’s foot where they’d cover it, and stay there until they’ve gone', () => {
+  it('go over what’s at the window’s foot where they’d cover it, and back down once it’s gone and they aren’t in use', () => {
     let resized: (() => void) | undefined;
     vi.stubGlobal(
       'ResizeObserver',
@@ -146,9 +146,12 @@ describe('notices', () => {
     // Beside where they go, nothing changes.
     is(200, 400);
     let stop: (() => void) | undefined;
-    act(() => {
-      announce('Copied path');
+    const raise = () => {
       stop = toastsOver(box);
+    };
+    act(() => {
+      announce('Merged #264', '', { label: 'Back', onClick: () => {} });
+      raise();
     });
     expect(region()?.style.bottom).toBe('');
     // The panel beside it closed, and it's under them; then it grows as it's typed in.
@@ -159,11 +162,25 @@ describe('notices', () => {
     act(() => resized?.());
     expect(region()?.style.bottom).toBe('268px');
     act(() => stop?.());
+    expect(region()?.style.bottom).toBe('');
+    // The pointer on its button, it's where it's about to be clicked.
+    act(raise);
+    const back = region()!.querySelector('button')!;
+    const over = vi.spyOn(region()!, 'matches').mockReturnValue(true);
+    act(() => stop?.());
     expect(region()?.style.bottom).toBe('268px');
+    over.mockReturnValue(false);
+    const leaves = { bubbles: true, relatedTarget: document.body };
+    act(() => void back.dispatchEvent(new PointerEvent('pointerout', leaves)));
+    expect(region()?.style.bottom).toBe('');
+    // And so with focus in it.
     act(() => {
-      vi.advanceTimersByTime(NOTICE_TIME);
+      raise();
+      back.focus();
     });
-    act(() => announce('Copied link'));
+    act(() => stop?.());
+    expect(region()?.style.bottom).toBe('268px');
+    act(() => back.blur());
     expect(region()?.style.bottom).toBe('');
   });
 
