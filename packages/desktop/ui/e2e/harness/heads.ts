@@ -206,6 +206,7 @@ const heads = {
   /** Draws the diff in `layout`, in a box `width` pixels wide. */
   open(layout: DiffLayout, width: number): void {
     root().style.width = `${width}px`;
+    shown?.destroy();
     shown = createDiffView(
       root(),
       { files: FILES, layout, vimKeys: [], nonce: 'heads' },
@@ -217,6 +218,39 @@ const heads = {
         shown.setDiff(file.id, diffText(before, textOf(file.lines.new)));
       }
     }
+  },
+  /**
+   * Draws the diff as `open` does, `down` pixels down the page, on line `line` of file `file` if it's
+   * given, and says of each of its first frames whether a header is pinned, and where the path of
+   * the first one drawn and the code start, from the view's start.
+   */
+  async opening(
+    layout: DiffLayout,
+    width: number,
+    down: number,
+    at?: { file: string; line: number },
+  ): Promise<{ pinned: string | undefined; path: number; code: number }[]> {
+    root().style.marginTop = `${down}px`;
+    heads.open(layout, width);
+    if (at) shown?.reveal({ kind: 'line', at: { ...at, side: 'new' } });
+    const painted = [];
+    for (let frame = 0; frame < 4; frame += 1) {
+      await window.waits.frames('the diff to be painted');
+      // By its next task, a frame's style, layout and measures are done.
+      await new Promise((resolve) => setTimeout(resolve));
+      const { left } = root().getBoundingClientRect();
+      const [first, pinned] = ['.cm-editor:not([hidden])', '.lo-diffpin:not([hidden])'].map(
+        (each) => document.querySelector(`${each} .lo-diffhead:not(.lo-diffhead--start)`),
+      );
+      const path = (pinned ?? first)!.querySelector('.lo-path')!;
+      const code = document.querySelector('.lo-diffview .cm-editor:not([hidden]) .cm-content')!;
+      painted.push({
+        pinned: pinned instanceof HTMLElement ? pinned.dataset.path : undefined,
+        path: path.getBoundingClientRect().left - left,
+        code: code.getBoundingClientRect().left - left,
+      });
+    }
+    return painted;
   },
   /** Makes the box `width` pixels wide, as a panel opening or closing beside it would. */
   size(width: number): void {
