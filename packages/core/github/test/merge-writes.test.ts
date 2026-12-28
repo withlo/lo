@@ -1639,6 +1639,20 @@ test('an error below the mutation leaves its change made', async () => {
   );
   const error = failure(result);
   expect(error.mayHavePosted()).toBe(true);
+
+  // Nor does one of its errors refusing the change say that it wasn't made, beside one that doesn't.
+  const path = ['enablePullRequestAutoMerge'];
+  const mixed = documentedGraphql('EnablePullRequestAutoMerge', variables, null);
+  mixed.response.body = {
+    data: { enablePullRequestAutoMerge: null },
+    errors: [
+      { type: 'UNPROCESSABLE', path, message: 'Pull request is in clean status' },
+      { path, message: 'Something went wrong while executing your query.' },
+    ],
+  };
+  const { client } = replaying([...before, mixed]);
+  const unsure = await attempt(enableAutoMerge(client, pullOf(passing), passing.nodeId, request));
+  expect(failure(unsure).mayHavePosted()).toBe(true);
 });
 
 /** `json` as an object. */

@@ -4,7 +4,7 @@ import { createServer as createHttpServer, type IncomingMessage, type Server } f
 import { createServer as createHttpsServer } from 'node:https';
 import { connect, createServer as createNetServer, Socket } from 'node:net';
 
-import { classifyNetworkError, type FetchInit } from '@lo/github';
+import { classifyNetworkError, neverSent, type FetchInit } from '@lo/github';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { authorities, onceFetch, routeOf, writesOnce } from './once.ts';
@@ -212,7 +212,7 @@ describe('a write', () => {
     const error = await thrown(writes()(`${origin}/graphql`, comment()));
 
     expect(arrivals).toHaveLength(1);
-    expect(classifyNetworkError(error)).toBe('lost');
+    expect([classifyNetworkError(error), neverSent(error)]).toEqual(['lost', false]);
   });
 
   it.for(['ENETDOWN', 'EHOSTUNREACH', 'ENETUNREACH', 'ERR_SSL_BAD_RECORD_TYPE'])(
@@ -272,6 +272,19 @@ describe('a write', () => {
     const error = await thrown(writes()(`http://localhost:${down}/graphql`, comment()));
 
     expect(classifyNetworkError(error)).toBe('offline');
+  });
+
+  it('whose handshake with GitHub is cut off was never sent, straight or through a proxy', async () => {
+    const cut = await listening(createNetServer((socket) => socket.resetAndDestroy()));
+    const { port } = await httpProxy();
+    const fail = async (proxy: string) => {
+      const error = await thrown(writes(proxy)(`https://localhost:${cut}/graphql`, comment()));
+      // The system says what it says of one cut off on its way.
+      return [classifyNetworkError(error), neverSent(error)];
+    };
+
+    expect(await fail('DIRECT')).toEqual(['lost', true]);
+    expect(await fail(`PROXY 127.0.0.1:${port}`)).toEqual(['lost', true]);
   });
 
   it('a forwarding proxy turns away was never sent', async () => {

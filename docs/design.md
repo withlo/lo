@@ -2040,7 +2040,10 @@ repos and PRs, the theme, the cache, the toolchains language servers use, which 
 - **A write that gets no answer.** Lo says it didn't go only where its connection never opened, or
   Lo held it back. Once it has started on an open connection, GitHub may have done it, whatever
   broke then, as when the network changes under it. So Lo looks before it says how it went, as it
-  does when GitHub answers with an error that doesn't refuse it.
+  does when GitHub answers with an error that doesn't refuse it. A comment, review, edit, resolve or
+  delete that Lo finds there went. One it doesn't find counts as never having gone only 30 seconds
+  after the answer was lost, or after a restart, since what GitHub shows can lag behind what it
+  took. Once GitHub says it has a write, Lo says it went, though saving that on this computer fails.
 - **A proxy that asks Lo to sign in.** Behind a proxy that signs you in with Kerberos, reads work.
   Writes, such as comments, reviews and merges, stop before anything is sent. They say the proxy
   asked Lo to sign in. Writes go over Node's HTTP stack, which can't sign in to a proxy. Lo can't

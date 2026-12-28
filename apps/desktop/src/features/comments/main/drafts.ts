@@ -9,7 +9,7 @@
 // Nothing here calls Electron.
 
 import { PullRef } from '@lo/github';
-import { Drafts, type DraftPlace, type ThreadDraftPlace } from '@lo/review';
+import { Drafts, type DraftPlace, sameCommentText, type ThreadDraftPlace } from '@lo/review';
 
 import type { Database } from '../../../main/database.ts';
 import {
@@ -605,23 +605,34 @@ export class DraftStore {
     this.#put(account, pull, json, { ...was, sent, sentAt: sent === null ? null : at });
   }
 
-  /** Removes the draft at `place` and returns it: once it's posted, or discarded. */
+  /** Removes the draft at `place` and returns it, as once it's discarded. */
   take<P extends StoredPlace>(account: string, pull: PullRef, place: P): Kept<P> | undefined {
-    const own = this.#kept.get(keyOf(account, pull));
-    const json = placeJson(place);
     const was = this.get(account, pull, place);
     if (!was) return undefined;
-    own!.delete(json);
-    if (own!.size === 0) {
-      this.#kept.delete(keyOf(account, pull));
-      this.#named.delete(keyOf(account, pull));
-    }
-    this.#database
-      .prepare(
-        'DELETE FROM comments_drafts WHERE account = ? AND owner = ? AND repo = ? AND number = ? AND place = ?',
-      )
-      .run(account, pull.repo.owner, pull.repo.name, pull.number, json);
+    this.#letGo(account, pull, placeJson(place));
+    this.#delete(account, pull, placeJson(place));
     return was;
+  }
+
+  /**
+   * GitHub has `sent`, sent from the draft at `place`: the draft goes, but text typed there since
+   * stays, as one that was never sent. That holds until Lo quits though it can't be saved, which it
+   * throws: a Lo started again finds the draft marked sent, and looks for it on GitHub. `also` is
+   * saved with it, both or neither.
+   */
+  took(account: string, pull: PullRef, place: StoredPlace, sent: string, also?: () => void): void {
+    const json = placeJson(place);
+    const was = this.get(account, pull, place);
+    const isBlank = was?.text.trim() === '' && was.base === null;
+    const typed = was && !isBlank && !sameCommentText(was.text, sent) ? was : undefined;
+    const rest = typed && { ...typed, sent: null, sentAt: null };
+    if (rest) this.#own(account, pull).set(json, rest);
+    else this.#letGo(account, pull, json);
+    this.#database.transaction(() => {
+      if (rest) this.#save(account, pull, json, rest);
+      else this.#delete(account, pull, json);
+      also?.();
+    });
   }
 
   /**
@@ -696,6 +707,27 @@ export class DraftStore {
 
   #put(account: string, pull: PullRef, json: string, kept: Kept<StoredPlace>): void {
     this.#own(account, pull).set(json, kept);
+    this.#save(account, pull, json, kept);
+  }
+
+  /** Keeps the draft at `json` no more, but in the database. */
+  #letGo(account: string, pull: PullRef, json: string): void {
+    const key = keyOf(account, pull);
+    const own = this.#kept.get(key);
+    if (!own?.delete(json) || own.size > 0) return;
+    this.#kept.delete(key);
+    this.#named.delete(key);
+  }
+
+  #delete(account: string, pull: PullRef, json: string): void {
+    this.#database
+      .prepare(
+        'DELETE FROM comments_drafts WHERE account = ? AND owner = ? AND repo = ? AND number = ? AND place = ?',
+      )
+      .run(account, pull.repo.owner, pull.repo.name, pull.number, json);
+  }
+
+  #save(account: string, pull: PullRef, json: string, kept: Kept<StoredPlace>): void {
     this.#database
       .prepare(
         `INSERT INTO comments_drafts

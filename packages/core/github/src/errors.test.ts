@@ -375,6 +375,21 @@ test('graphql errors map by type and message', () => {
   expect(other.message).toBe("Field 'nope' doesn't exist on type 'PullRequest'");
 });
 
+test('a change one error refuses and another doesn’t may have been made', () => {
+  const path = ['addComment'];
+  const missing = { type: 'NOT_FOUND', path, message: 'Could not resolve to a node' };
+  const limited = { type: 'RATE_LIMITED', path, message: 'API rate limit exceeded' };
+  const wrong = { path, message: 'Something went wrong while executing your query.' };
+  const made = (...errors: GraphQLError[]) => GithubError.fromMutation(errors, new Headers());
+
+  expect(made(missing, wrong).mayHavePosted()).toBe(true);
+  expect(made(wrong, limited).mayHavePosted()).toBe(true);
+  // What refuses it isn't said of it.
+  expect(detail(made(missing, wrong))).toEqual({ kind: 'graphql', errors: [wrong] });
+  // Refused by them all, it's as any request's errors are.
+  expect(detail(made(limited, missing))).toMatchObject({ kind: 'rateLimited' });
+});
+
 test('graphql errors are classified by all of them', () => {
   // An organization's restriction on a fork, after an unrelated error, still reads as the
   // restriction, with its link.

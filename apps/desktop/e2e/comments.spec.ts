@@ -694,31 +694,32 @@ async function draftLines(page: Page, tab: string): Promise<string[]> {
 interface HeldWrite {
   /** Resolves once Lo has sent one. */
   sent: Promise<void>;
-  /** Cuts each write held, and those to come, unanswered, as a network gone would. */
-  drop(): void;
-  /** Holds a write until it's dropped. */
-  hold(): Promise<void>;
+  /** Has GitHub refuse each write held, and those to come. */
+  refuse(): void;
+  /** Holds a write until it's refused, and answers it so. */
+  hold(): Promise<Response>;
 }
 
 /**
  * `onStacks`, whose cassette has no timeline, so each is an empty one: once visited, it draws its box.
- * Each write is held on its way until the test drops it.
+ * Each write is held on its way until the test has GitHub refuse it.
  */
 const withTimeline = onStacks.extend<{ write: HeldWrite }>({
   // oxlint-disable-next-line no-empty-pattern
   write: async ({}, use) => {
     const sent = Promise.withResolvers<void>();
-    const dropped = Promise.withResolvers<void>();
+    const refused = Promise.withResolvers<void>();
     await use({
       sent: sent.promise,
-      drop: () => dropped.resolve(),
+      refuse: () => refused.resolve(),
       hold: async () => {
         sent.resolve();
-        await dropped.promise;
-        throw new Error('dropped');
+        await refused.promise;
+        const errors = [{ type: 'UNPROCESSABLE', message: 'This thread is locked', path: [] }];
+        return Response.json({ data: null, errors });
       },
     });
-    dropped.resolve();
+    refused.resolve();
   },
   githubOrigin: async ({ github, write }, use) => {
     const origin = new URL(github.urls.api).origin;
@@ -1011,9 +1012,9 @@ test.describe('writing in a code block’s popover', () => {
       await page.keyboard.press('Escape');
       await page.keyboard.press('Escape');
       await expect(popover).toBeHidden();
-      write.drop();
+      write.refuse();
       const show = page.getByRole('button', { name: 'Show thread', exact: true });
-      await expect(show).toBeVisible({ timeout: 20_000 });
+      await expect(show).toBeVisible();
       await show.click();
       box = await popoverBox(page);
       await expect(box.locator('.cm-content')).toContainText('Rounded up, x');

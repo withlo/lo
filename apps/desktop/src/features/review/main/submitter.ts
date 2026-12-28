@@ -501,6 +501,8 @@ export class Submitter {
   readonly #looks = new Map<string, { readonly readAt: number; readonly over: Promise<void> }>();
   /** What your reviews of the head said as one was sent, by account and pull request. */
   readonly #before = new Map<string, ReadonlySet<string>>();
+  /** When the answer to each review Lo looks for was lost, by account and pull request. */
+  readonly #lostAt = new Map<string, number>();
   #stopped = false;
 
   constructor(options: SubmitterOptions) {
@@ -760,7 +762,9 @@ export class Submitter {
             sent = await turn.send(planned, press.asker?.going ?? going);
           } catch (error) {
             if (!(error instanceof GithubError) || !error.mayHavePosted()) throw error;
-            this.#lost(target, body, sentAt, this.#now());
+            // No window says what GitHub, or the system, said.
+            this.#options.log(`submitting a review, which may have gone: ${describe(error)}`);
+            this.#lost(target, body, sentAt);
             return { kind: 'lost' };
           }
           // GitHub asked Lo to hold off, so it never came to leave: how submitting stands is by now of
@@ -772,7 +776,8 @@ export class Submitter {
             return { kind: 'refused', refusal: refused };
           }
           const { review: made = null } = sent;
-          this.#submitted(target, body, sentAt, { event, on: at, id: made });
+          // GitHub has it, whatever fails here.
+          this.#safely(() => this.#submitted(target, body, sentAt, { event, on: at, id: made }));
           return { kind: 'submitted', event, id: made };
         });
       } catch (error) {
@@ -1097,11 +1102,10 @@ export class Submitter {
       // It took the last one's place, or Lo can't tell what it says.
       this.#taken.delete(key);
     }
-    this.#summaryChanges(target, () => {
-      const kept = this.#options.drafts.summary(login, pull);
-      if (kept && sameCommentText(kept.text, sent)) this.#options.drafts.takeSummary(login, pull);
-      else this.#options.drafts.markSummarySent(login, pull, null, this.#now());
-    });
+    const { drafts, pressed } = this.#options;
+    // A Lo started again that had only one of them would say it wasn't submitted.
+    const settled = () => drafts.tookSummary(login, pull, sent, () => pressed.drop(login, pull));
+    this.#summaryChanges(target, () => this.#safely(settled));
     this.#settled(target, null, submitted);
     if (submitted?.event !== 'COMMENT') this.#readMerge(target);
   }
@@ -1120,8 +1124,25 @@ export class Submitter {
 
   /** The review wasn't submitted, for `refusal`: the summary stays, as it is. */
   #unsent(target: Target, refusal: SubmitRefusal): void {
-    this.#options.drafts.markSummarySent(target.login, target.pull, null, this.#now());
+    this.#unmark(target);
     this.#refused(target, refusal);
+  }
+
+  /** The summary on `target` was never submitted, as far as GitHub shows: it may be sent again. */
+  #unmark({ login, pull }: Target): void {
+    this.#safely(() => this.#options.drafts.markSummarySent(login, pull, null, this.#now()));
+  }
+
+  /**
+   * Runs `save`, which keeps how a review went. What it throws, as for a full disk, is logged and goes
+   * no further: the review went as it did.
+   */
+  #safely(save: () => void): void {
+    try {
+      save();
+    } catch (error) {
+      this.#options.log(`keeping how a review went: ${describe(error)}`);
+    }
   }
 
   /**
@@ -1153,7 +1174,7 @@ export class Submitter {
 
   /** Keeps why the review pressed on `target` didn't go until a window has been told. */
   #keep(target: Target, why: SubmitRefusal): void {
-    this.#options.pressed.refused(target.login, target.pull, why);
+    this.#safely(() => this.#options.pressed.refused(target.login, target.pull, why));
     if (this.#stopped) return;
     this.#refusals.set(keyOf(target), why);
     this.#settled(target, 'notSubmitted', null);
@@ -1196,13 +1217,17 @@ export class Submitter {
    * GitHub's answer to the review sent with the summary `sent`, at `sentAt` by this computer's
    * clock, was lost: the summary stays marked sent, and submitting is `checking` until Lo knows.
    * Once the wait after it was sent has passed, Lo reads your reviews afresh, then, and looks for
-   * it, and again after each such wait while a read may be from before it. GitHub may have taken it as
-   * late as `lostAt`, so only a read sent {@link CATCHES_UP} after that says it wasn't submitted. When the
-   * read can't be made, as while offline, it stays `checking` and Lo tries again in a while,
-   * {@link LOOKS} times in all, and then it's `unknown`.
+   * it, and again after each such wait while a read may be from before it. GitHub may have taken it
+   * until its answer was lost, so only a read sent {@link CATCHES_UP} after that says it wasn't
+   * submitted. For one sent before Lo started that's when Lo started: nothing of the last one's was
+   * on its way by then. When the read can't be made, as while offline, it stays `checking` and Lo
+   * tries again in a while, {@link LOOKS} times in all, and then it's `unknown`.
    */
-  #lost(target: Target, sent: string, sentAt: number, lostAt = sentAt): void {
+  #lost(target: Target, sent: string, sentAt: number): void {
     const { login, pull } = target;
+    const key = keyOf(target);
+    const lostAt = this.#lostAt.get(key) ?? this.#now();
+    this.#lostAt.set(key, lostAt);
     const settleAfter = this.#options.settleAfter ?? SETTLE_AFTER;
     const retryAfter = this.#options.retryAfter ?? RETRY_AFTER;
     this.#settled(target, 'checking', null);
@@ -1230,7 +1255,7 @@ export class Submitter {
       if (!still()) return;
       // When it was sent, by GitHub's clock.
       const sentThere = sentAt + (read.ahead ?? 0);
-      const asked = this.#pressed.get(keyOf(target));
+      const asked = this.#pressed.get(key);
       const found = submittedAmong(read.reviews, sent, sentThere, asked);
       if (found) {
         this.#submitted(target, sent, sentAt, found);
@@ -1240,9 +1265,9 @@ export class Submitter {
         later(Math.min(settleAfter, Math.max(0, lostAt + CATCHES_UP - this.#now())));
         return;
       }
-      this.#options.drafts.markSummarySent(login, pull, null, this.#now());
+      this.#unmark(target);
       // The window that pressed it hears it here, its answer long gone.
-      const pressedIn = this.#askers.get(keyOf(target)) !== ITSELF;
+      const pressedIn = this.#askers.get(key) !== ITSELF;
       if (pressedIn && this.#hears(target)) this.#settled(target, 'notSubmitted', null);
       else this.#refused(target, { kind: 'unanswered' });
     };
@@ -1296,10 +1321,11 @@ export class Submitter {
     const unsure = this.unsure(login, pull);
     if (now === null) this.#submitting.delete(key);
     else this.#submitting.set(key, now);
+    if (now !== 'checking' && now !== 'unknown') this.#lostAt.delete(key);
     this.#untold.delete(key);
     // Settled, it's nothing for a Lo started again. One no window was told of is once it's told.
     if (now === null || (now === 'notSubmitted' && !this.#refusals.has(key))) {
-      this.#options.pressed.drop(login, pull);
+      this.#safely(() => this.#options.pressed.drop(login, pull));
     }
     if (now === null) {
       this.#pressed.delete(key);

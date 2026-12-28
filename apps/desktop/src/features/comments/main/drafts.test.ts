@@ -285,6 +285,41 @@ test('drafts go with a repository GitHub names anew, each once, but those on the
   }
 });
 
+test('a draft GitHub has goes, but text typed since stays, as never sent', () => {
+  const db = database();
+  const store = new DraftStore(db, () => 500);
+  const [same, typed, cleared] = [on(R1, 'a.ts', 1), on(R1, 'a.ts', 2), on(R1, 'a.ts', 3)];
+  for (const place of [same, typed, cleared]) {
+    store.save('rozed-bot', PULL, place, 'Sent.');
+    store.markSent('rozed-bot', PULL, place, 'Sent.');
+  }
+  store.save('rozed-bot', PULL, typed, 'Typed since.');
+  store.save('rozed-bot', PULL, cleared, '');
+  for (const place of [same, typed, cleared]) store.took('rozed-bot', PULL, place, 'Sent.');
+
+  const left = [{ place: typed, text: 'Typed since.', sent: null, sentAt: null }];
+  for (const each of [store, new DraftStore(db)]) {
+    expect(each.of('rozed-bot', PULL)).toMatchObject(left);
+    expect(each.of('rozed-bot', PULL)).toHaveLength(1);
+  }
+});
+
+test('a draft GitHub has goes until Lo quits though that can’t be saved, and is found marked sent then', () => {
+  const db = database();
+  const store = new DraftStore(db, () => 500);
+  store.save('rozed-bot', PULL, SUMMARY, 'Sent.');
+  store.markSent('rozed-bot', PULL, SUMMARY, 'Sent.');
+  const full = () => {
+    throw new Error('database or disk is full');
+  };
+
+  // Nor is it let go of where what's saved with it can't be.
+  expect(() => store.took('rozed-bot', PULL, SUMMARY, 'Sent.', full)).toThrow(/full/);
+
+  expect(store.get('rozed-bot', PULL, SUMMARY)).toBeUndefined();
+  expect(new DraftStore(db).markedSummaries()).toMatchObject([{ kept: { sent: 'Sent.' } }]);
+});
+
 test('an edit’s draft keeps the text it started from through blank text and a restart', () => {
   const db = database();
   const store = new DraftStore(db, () => 500);
