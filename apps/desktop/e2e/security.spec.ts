@@ -935,7 +935,7 @@ onGithub(
   'a post of fifty of the heaviest SVGs Lo draws never hangs its window',
   async ({ page }) => {
     for (const { name, addresses } of HEAVY) {
-      const longest = await test.step(name, () =>
+      const took = await test.step(name, () =>
         page.evaluate(
           async (all) => {
             const post = document.createElement('div');
@@ -945,23 +945,21 @@ onGithub(
             document.body.append(post);
             // Which fails for one that Lo refuses.
             await Promise.all(images.map((image) => image.decode()));
-            let last = performance.now();
-            let most = 0;
+            // From its start to its end, a screen of it to a frame.
+            const from = performance.now();
             for (let top = 0; top < post.scrollHeight; top += post.clientHeight) {
               post.scrollTop = top;
               await new Promise(requestAnimationFrame);
-              const now = performance.now();
-              most = Math.max(most, now - last);
-              last = now;
             }
+            const until = performance.now();
             post.remove();
-            return most;
+            return until - from;
           },
           addresses.map((address) => postImage('nobody', address)),
         ),
       );
-      // Not how fast it is, which a computer without a graphics card can't say: only that it goes on.
-      expect.soft(longest, `${name}: the longest frame, in ms`).toBeLessThan(5_000);
+      // Far more than it takes, which a computer without a graphics card can't say: it only goes on.
+      expect.soft(took, `${name}: how long going through it took, in ms`).toBeLessThan(5_000);
     }
   },
 );
