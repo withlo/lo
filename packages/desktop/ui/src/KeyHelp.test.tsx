@@ -423,10 +423,10 @@ describe('Palette', () => {
 
     // Scrolled until twelve that aren't drawn yet would show, each 34 high.
     const list = page.querySelector<HTMLElement>('[role="listbox"]')!;
-    const rest = list.querySelector('[aria-hidden]')!;
+    const rest = list.lastElementChild!;
     list.getBoundingClientRect = () => new DOMRect(0, 0, 600, 440);
     rest.getBoundingClientRect = () => new DOMRect(0, 440 - 12 * 34, 600, 52 * 34);
-    act(() => list.dispatchEvent(new Event('scroll')));
+    act(() => void list.dispatchEvent(new Event('scroll')));
     expect(rows()).toHaveLength(84);
 
     // From the first, the arrow goes round to the last, 2,000 down the list, which goes to it.
