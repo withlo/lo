@@ -1,14 +1,21 @@
 // @vitest-environment jsdom
 // The threads panel when its threads couldn't be read: why, and a way to read them again, which
 // waits as the first read did, focus staying in the list, and says it waits so the panel holds it
-// as it holds the first, and says so again if it couldn't even be asked for.
+// as it holds the first, and says so again if it couldn't even be asked for. And what a key in its
+// list acts on, once the row it's for is scrolled out of sight.
 
+import { findScope, scopeTarget } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, expect, onTestFinished, test } from 'vitest';
 
+import { createRegistry } from '../../../window/commands/registry.ts';
 import { installBridge } from '../../../window/test/bridge.ts';
-import { Failed } from './ThreadsPanel.tsx';
+import { scrollPast } from '../../../window/test/scrolled.ts';
+import type { ThreadRow, ThreadsView } from '../contract.ts';
+import { focusedRows } from './panel.ts';
+import { held, listed } from './threads.ts';
+import { Failed, ThreadsPanel } from './ThreadsPanel.tsx';
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
@@ -57,4 +64,60 @@ test('a read again that can’t be asked for shows why the threads can’t be sh
   expect([...element.querySelectorAll('button')].map((each) => each.textContent)).toContain(
     'Details',
   );
+});
+
+/** An unresolved thread on line `line`. */
+function thread(id: string, line: number): ThreadRow {
+  return {
+    id,
+    path: 'src/a.ts',
+    subject: 'LINE',
+    side: 'RIGHT',
+    startSide: null,
+    line,
+    startLine: null,
+    originalLine: line,
+    originalStartLine: null,
+    outdated: false,
+    resolved: false,
+    currentOn: 'a'.repeat(40),
+    writtenOn: 'a'.repeat(40),
+    comments: [],
+    viewerCanReply: true,
+    viewerCanResolve: true,
+    viewerCanUnresolve: true,
+  };
+}
+
+test('a key on a thread scrolled out of sight is told what brings its row back', () => {
+  installBridge();
+  createRegistry([], 'mac');
+  const threads: ThreadsView = {
+    id: 'view-2',
+    status: 'ready',
+    threads: [thread('T1', 4), thread('T2', 9)],
+    missing: 0,
+    compared: null,
+    problem: null,
+  };
+  held.set('view-2', { threads });
+  listed.set('view-2', threads);
+  focusedRows.set('view-2', 'T2');
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  onTestFinished(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+  const tab = { id: 'view-2', kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: 94 } as const;
+  act(() => root.render(<ThreadsPanel tab={tab} />));
+  const row = host.querySelector<HTMLElement>('[data-key="T2"]')!;
+  const pane = row.closest<HTMLElement>('.overflow-auto')!;
+  scrollPast(pane, row);
+  const on = () => scopeTarget(findScope(row));
+  const target = on();
+  expect(target).toMatchObject({ kind: 'thread', thread: 'T2' });
+  if (target.kind === 'thread') target.away?.thread?.();
+  expect(pane.scrollTop).toBe(100);
+  expect(on()).toEqual({ kind: 'thread', thread: 'T2' });
 });

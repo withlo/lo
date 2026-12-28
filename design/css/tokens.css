@@ -113,8 +113,8 @@
   --lo-code-gutter-hover: #a7a398; /* A hovered line number. */
   --lo-code-active-line: #fbf8f20a; /* The cursor line while the view has focus. */
   --lo-code-highlight-line: #a5c5e914; /* Lines a walkthrough step or a link points at. */
-  --lo-code-selection: #a5c5e93d; /* Text selection in code and prose. */
-  --lo-code-line-selected: #a5c5e924; /* Lines picked with v. */
+  --lo-code-selection: #0042c866; /* Text selection in code and prose. Every code color reaches 4.5:1 on it. */
+  --lo-code-line-selected: #a5c5e91b; /* Lines picked with v. */
   --lo-code-cursor: #a5c5e9; /* The text cursor and Vim's block cursor. */
   --lo-code-on-cursor: #15161d; /* The character under the block cursor. */
   --lo-code-match: #ffe49c3d; /* Search matches. */
@@ -286,7 +286,7 @@
   --lo-code-gutter-hover: #66625a;
   --lo-code-active-line: #15161d09;
   --lo-code-highlight-line: #0664b212;
-  --lo-code-selection: #0664b233;
+  --lo-code-selection: #50b4ff3d;
   --lo-code-line-selected: #0664b21c;
   --lo-code-cursor: #0664b2;
   --lo-code-on-cursor: #fbf8f2;
@@ -316,7 +316,7 @@
   --lo-syn-parameter: #a24702;
   --lo-syn-special: #6c329f;
   --lo-syn-punctuation: #53555c;
-  --lo-syn-comment: #706961;
+  --lo-syn-comment: #676058;
   --lo-syn-tag: #be1253;
   --lo-syn-link: #026991;
   --lo-syn-title: #be1253;
@@ -403,8 +403,7 @@
   --lo-palette-input-h: 52px; /* Height of a palette's input. */
   --lo-palette-item-h: 34px; /* Least height of a palette's row. */
   --lo-list-row-h: 46px; /* Least height of a row in a list of pull requests, such as Recent pull requests. */
-  --lo-list-repo-w: 220px; /* Widest the repository column of a list of pull requests grows. */
-  --lo-list-who-w: 150px; /* Width of a list of pull requests' column of people: its author, its account. */
+  --lo-list-who-w: 150px; /* Width of a merge queue's column of how each pull request stands. */
   --lo-list-when-w: 96px; /* Width of a list of pull requests' column of times. */
   --lo-keyhelp-nav-w: 160px; /* Width of the list of areas beside keyboard shortcuts' keys. */
   --lo-settings-nav-w: 220px; /* Width of the list of groups beside Settings. */

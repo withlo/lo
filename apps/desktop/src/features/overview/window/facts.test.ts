@@ -99,7 +99,13 @@ describe('what a tab’s overview is', () => {
       message: 'down',
       retryAt: 5,
     } as const;
-    expect(standingOf(stateOf({ problem }), undefined)).toEqual({ kind: 'failed', problem });
+    const failed = { kind: 'failed', problem, there: false };
+    expect(standingOf(stateOf({ problem }), undefined)).toEqual(failed);
+    // Known to hold one, which couldn't be fetched.
+    expect(standingOf(stateOf({ problem, found: 'commit' }), undefined)).toEqual({
+      ...failed,
+      there: true,
+    });
     expect(standingOf(stateOf({ problem, found: 'none' }), undefined).kind).toBe('none');
   });
 
@@ -207,11 +213,19 @@ describe('the view switch’s mark', () => {
   const commit = commitOf();
   const state = stateOf({ found: 'commit', overview: commit });
 
-  it('is none while Lo finds out, a ring when there’s none, and red when it can’t be shown', () => {
+  it('is none while Lo finds out, a ring when there’s none or Lo couldn’t check, and red when it can’t be shown', () => {
     expect(markOf({ kind: 'reading', coming: true }, undefined)).toBeUndefined();
     expect(markOf({ kind: 'checking', commit }, undefined)).toBeUndefined();
     expect(markOf({ kind: 'none', notCommit: false }, undefined)).toBe('none');
     expect(markOf({ kind: 'newer', commit, format: 2 }, undefined)).toBe('error');
+    const problem = {
+      kind: 'offline',
+      cause: { kind: 'offline' },
+      message: '',
+      retryAt: 5,
+    } as const;
+    expect(markOf({ kind: 'failed', problem, there: false }, undefined)).toBe('unread');
+    expect(markOf({ kind: 'failed', problem, there: true }, undefined)).toBe('error');
   });
 
   it('is current for the newest push, and stale once a push comes after the one it describes', () => {
@@ -222,6 +236,7 @@ describe('the view switch’s mark', () => {
     expect(markWords('stale')).toBe('Overview · out of date');
     expect(markWords('error')).toBe('Overview · can’t show');
     expect(markWords('none')).toBe('No overview yet');
+    expect(markWords('unread')).toBe('Couldn’t check for an overview');
     // One that came after the tab went to another view for want of it.
     expect(markWords('current', true)).toBe('Overview ready');
     expect(markWords('stale', true)).toBe('Overview ready · out of date');

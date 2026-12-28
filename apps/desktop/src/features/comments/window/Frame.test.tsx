@@ -10,7 +10,6 @@ import type * as TabShared from '../../tab/window/shared.ts';
 import type { DraftPlaceRow } from '../contract.ts';
 import { Box } from './boxes.ts';
 import { frameOf } from './Frame.tsx';
-import { wroteHere } from './store.ts';
 
 vi.mock('../../../window/commands/registry.ts', () => ({
   registry: () => ({ keysOf: () => [], system: 'mac' }),
@@ -21,13 +20,12 @@ const said = vi.hoisted(() => ({
   accounts: 1,
   login: 'tess-okafor',
   pending: false,
-  threads: 'between' as 'beside' | 'between',
   newStart: undefined as string | undefined,
 }));
 vi.mock('../../accounts/window/shared.ts', () => ({
   useAccounts: () => Array.from({ length: said.accounts }, (_, at) => ({ login: `account-${at}` })),
 }));
-vi.mock('./mode.ts', () => ({ threadsMode: () => said.threads }));
+vi.mock('./mode.ts', () => ({ threadsMode: () => 'between' }));
 vi.mock('../../tab/window/shared.ts', async (original) => ({
   ...(await original<typeof TabShared>()),
   pullOf: () => ({ acting: { kind: 'account', login: said.login }, connection: { kind: 'live' } }),
@@ -62,7 +60,6 @@ test('the frame is drawn as the box is made, not after', () => {
     head: part(),
     note: part(),
     preview: part(),
-    sent: part(),
     dropzone: part(),
     uploads: part(),
     foot: part(),
@@ -80,7 +77,6 @@ afterEach(() => {
   said.accounts = 1;
   said.login = 'tess-okafor';
   said.pending = false;
-  said.threads = 'between';
   said.newStart = undefined;
 });
 
@@ -91,7 +87,6 @@ test('a box is from the account it’s written as, as it leaves with its view sw
     head: part(),
     note: part(),
     preview: part(),
-    sent: part(),
     dropzone: part(),
     uploads: part(),
     foot: part(),
@@ -113,7 +108,6 @@ test('a comment refused for a base branch that changed says so no more once the 
     head: part(),
     note: part(),
     preview: part(),
-    sent: part(),
     dropzone: part(),
     uploads: part(),
     foot: part(),
@@ -129,82 +123,12 @@ test('a comment refused for a base branch that changed says so no more once the 
   frame.destroy();
 });
 
-test('a box sending its comment notes its text, so the comment’s card shows it until GitHub’s rendering is in', async () => {
-  const box = new Box(
-    'v9',
-    {
-      kind: 'thread',
-      commit: 'a'.repeat(40),
-      path: 'src/backoff.ts',
-      lines: { start: null, end: { side: 'RIGHT', number: 5 } },
-    },
-    'review',
-    '<sup>Sent</sup> with a tag',
-  );
-  const parts = {
-    head: part(),
-    note: part(),
-    preview: part(),
-    sent: part(),
-    dropzone: part(),
-    uploads: part(),
-    foot: part(),
-  };
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the frame reads none of it here.
-  const frame = frameOf(box)(parts, {} as Composer);
-  expect(wroteHere('v9', '<sup>Sent</sup> with a tag')).toBe(false);
-  box.set({ busy: true });
-  await vi.waitFor(() => expect(wroteHere('v9', '<sup>Sent</sup> with a tag')).toBe(true));
-  frame.destroy();
-});
-
 const ON_LINE: DraftPlaceRow = {
   kind: 'thread',
   commit: 'a'.repeat(40),
   path: 'src/backoff.ts',
   lines: { start: null, end: { side: 'RIGHT', number: 5 } },
 };
-
-/**
- * What the head row of the card the comment of a box at `place` is drawn as while it's sent says:
- * its words, before the room its card's buttons will take. Beside lines, it's a popover's head.
- */
-async function sentHead(place: DraftPlaceRow): Promise<string | undefined> {
-  const box = new Box('v10', place, 'now', 'On its way');
-  const parts = {
-    head: part(),
-    note: part(),
-    preview: part(),
-    sent: part(),
-    dropzone: part(),
-    uploads: part(),
-    foot: part(),
-  };
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the frame reads none of it here.
-  const frame = frameOf(box)(parts, {} as Composer);
-  box.set({ busy: true });
-  await vi.waitFor(() => expect(parts.sent.textContent).toContain('1 comment'));
-  const head = parts.sent.querySelector('.border-b');
-  expect(head?.hasAttribute('data-pop-head')).toBe(said.threads === 'beside');
-  const row = head?.firstElementChild?.textContent;
-  frame.destroy();
-  return row;
-}
-
-test('a new thread’s sent comment says what it’s on in its head row, where its card will', async () => {
-  const lines: DraftPlaceRow = {
-    kind: 'thread',
-    commit: 'a'.repeat(40),
-    path: 'src/backoff.ts',
-    lines: { start: { side: 'RIGHT', number: 3 }, end: { side: 'RIGHT', number: 5 } },
-  };
-  // Between lines, a card says its lines where it's on more than one.
-  expect(await sentHead(lines)).toBe('UnresolvedLines 3–51 comment');
-  expect(await sentHead(ON_LINE)).toBe('Unresolved1 comment');
-  // Beside them, its popover's head always says them.
-  said.threads = 'beside';
-  expect(await sentHead(ON_LINE)).toBe('UnresolvedLine 51 comment');
-});
 
 /**
  * What a button is called. One that sends also holds what it says while it's working, out of sight
@@ -225,7 +149,6 @@ function drawn(place: DraftPlaceRow): {
     head: part(),
     note: part(),
     preview: part(),
-    sent: part(),
     dropzone: part(),
     uploads: part(),
     foot: part(),

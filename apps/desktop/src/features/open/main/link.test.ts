@@ -12,7 +12,7 @@ import {
 import { MemoryAccountRows, MemorySecrets, replayFetch } from '@lo/testing';
 import { describe, expect, it } from 'vitest';
 
-import type { Opening } from '../../tab/contract.ts';
+import type { Heading, Opening } from '../../tab/contract.ts';
 import {
   Browser,
   COMES_BACK_WITHIN,
@@ -115,11 +115,15 @@ async function signedIn(logins: readonly string[], fetch: typeof globalThis.fetc
 }
 
 /**
- * The tabs, as far as opening a link needs them: what was opened, and as whom, and the accounts the
- * ones open on its repository act as.
+ * The tabs, as far as opening a link needs them: what was opened, as whom and with what title and
+ * state, and the accounts the ones open on its repository act as.
  */
 function tabs() {
-  const opened: { opening: Opening; as: { login: string } | undefined }[] = [];
+  const opened: {
+    opening: Opening;
+    as: { login: string } | undefined;
+    heading: Heading | undefined;
+  }[] = [];
   const theirs: string[] = [];
   /** The names the open tabs know their repository by. */
   const names = new Set(['e2e']);
@@ -128,8 +132,8 @@ function tabs() {
     names,
     theirs,
     acting: (repo: RepoRef) => (names.has(repo.name) ? [...theirs] : []),
-    open(opening: Opening, as?: { login: string }) {
-      opened.push({ opening, as });
+    open(opening: Opening, as?: { login: string }, heading?: Heading) {
+      opened.push({ opening, as, heading });
       return `t${opened.length}`;
     },
   };
@@ -197,6 +201,8 @@ describe('readLink', () => {
     ['github.com/rozed-dev/e2e/commit/abc', true, 'commit'],
     ['https://github.com/rozed-dev/e2e/tree/main/src', true, 'folder'],
     ['https://example.com/rozed-dev/e2e/pull/80', false, null],
+    ['docs.google.com/document/d/1x', false, null],
+    ['Localhost.example.dev:8443/x', false, null],
   ])('reads %j as a web link for the browser', (text, github, page) => {
     expect(readLink(text)).toMatchObject({ kind: 'web', github, page, secure: true });
   });
@@ -319,6 +325,22 @@ describe('link', () => {
       'rozed-bot',
       'work-bot',
     ]);
+  });
+
+  it('opens as the account the reader’s row named, and remembers nothing for that', async () => {
+    const github = await signedIn(['rozed-bot', 'work-bot'], nothing);
+    const made = options(github);
+    await link(E2E, made.options, { login: 'work-bot' });
+    expect(made.tabs.opened.map(({ as }) => as?.login)).toEqual(['work-bot']);
+    expect(await github.remembered(new RepoRef('rozed-dev', 'e2e'))).toEqual({});
+  });
+
+  it('hands the tab what the reader’s row said of the pull request, and nothing for a link alone', async () => {
+    const made = options(await signedIn(['rozed-bot'], nothing));
+    const heading = { title: TITLE, state: 'draft' } as const;
+    await link(E2E, made.options, { login: 'rozed-bot' }, heading);
+    await link(E2E, made.options);
+    expect(made.tabs.opened.map((each) => each.heading)).toEqual([heading, undefined]);
   });
 
   it('remembers only an account it opens as, and opens as the one its tabs were switched to meanwhile', async () => {
@@ -448,6 +470,22 @@ describe('look', () => {
     );
   });
 
+  it('says when the number is an issue’s', async () => {
+    const seeing = replayFetch('app_e2e');
+    const github = await signedIn(['rozed-bot'], (input, init) =>
+      new Request(input, init).url.endsWith('/issues/9999')
+        ? Promise.resolve(Response.json({ number: 9999, title: 'It hangs' }))
+        : seeing(input, init),
+    );
+    expect(await look('https://github.com/rozed-dev/e2e/pull/9999', looking(github))).toEqual({
+      kind: 'blocked',
+      owner: 'rozed-dev',
+      repo: 'e2e',
+      number: 9999,
+      why: { kind: 'issue' },
+    });
+  });
+
   it('shows GitHub’s link to ask an organization that restricts Lo to approve it', async () => {
     const github = await signedIn(['rozed-bot'], replayFetch('rest_repo_oauth_restricted'));
     expect(await look('https://github.com/rozed-dev/restricted/pull/3', looking(github))).toEqual({
@@ -472,9 +510,21 @@ describe('look', () => {
       ['rozed-bot', 'work-bot'],
       byToken({ 'rozed-bot': seeing, 'work-bot': seeing }, nothing),
     );
+    const asks = { kind: 'ask', logins: ['rozed-bot', 'work-bot'], remember: 'owner' };
     expect(await look(E2E, looking(github))).toMatchObject({
       kind: 'pull',
-      as: { kind: 'ask', logins: ['rozed-bot', 'work-bot'], remember: 'owner' },
+      as: { ...asks, first: null },
+      title: TITLE,
+    });
+    // It opens as the one that opened it last, unless another is chosen.
+    github.opened.push({
+      pull: new PullRef('rozed-dev', 'e2e', 80),
+      title: undefined,
+      login: 'Work-Bot',
+      openedAt: 1,
+    });
+    expect(await look(E2E, looking(github))).toMatchObject({
+      as: { ...asks, first: 'work-bot' },
       title: TITLE,
     });
   });

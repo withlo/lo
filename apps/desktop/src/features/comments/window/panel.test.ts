@@ -5,7 +5,19 @@ import { describe, expect, it } from 'vitest';
 
 import type { ComparisonView, RevisionRow } from '../../revisions/contract.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
-import { comparisonFor, emptyOf, GONE, planShow, threadIn } from './panel.ts';
+import { sentId } from './outbox.ts';
+import {
+  comparisonFor,
+  emptyOf,
+  focusedRows,
+  GONE,
+  planShow,
+  renameRows,
+  shownRows,
+  stoppedOn,
+  stoppedRows,
+  threadIn,
+} from './panel.ts';
 
 const FIRST = 'f'.repeat(40);
 const SECOND = 's'.repeat(40);
@@ -119,6 +131,11 @@ describe('⏎ on a thread', () => {
       kind: 'why',
       why: 'This thread’s lines aren’t in this diff',
     });
+    const onFile = row({ subject: 'FILE', originalLine: null });
+    expect(planShow(onFile, false, revisions({ comparison: first }), undefined)).toEqual({
+      kind: 'why',
+      why: 'This thread’s file isn’t in this diff',
+    });
     expect(planShow(row({ writtenOn: null }), false, revisions(), undefined)).toEqual({
       kind: 'why',
       why: 'This thread’s commit is no longer on GitHub',
@@ -196,16 +213,25 @@ describe('the panel with nothing to list', () => {
     }
   });
 
-  it('says the filter matches none of the threads there are, with Clear filter', () => {
-    const resolved = { ...emptyView('ready'), threads: [row({ resolved: true })] };
-    for (const filter of ['unresolved', 'yours'] as const) {
-      expect(emptyOf(resolved, filter)).toEqual({
-        kind: 'none',
-        icon: 'funnel-x',
-        title: 'No matches',
-        action: 'comments.clearFilter',
-      });
-    }
+  it('says how many threads are resolved where that’s all of them, with a button that lists them', () => {
+    const resolved = ['T1', 'T2', 'T3'].map((id) => row({ id, resolved: true }));
+    expect(emptyOf({ ...emptyView('ready'), threads: resolved }, 'unresolved')).toEqual({
+      kind: 'none',
+      icon: 'circle-check',
+      title: 'All 3 threads resolved',
+      action: 'comments.clearFilter',
+    });
+    const one = { ...emptyView('ready'), threads: resolved.slice(1, 2) };
+    expect(emptyOf(one, 'unresolved')).toMatchObject({ title: '1 thread resolved' });
+  });
+
+  it('says none of the threads are the reader’s, with a button that lists the others', () => {
+    expect(emptyOf({ ...emptyView('ready'), threads: [row()] }, 'yours')).toEqual({
+      kind: 'none',
+      icon: 'funnel-x',
+      title: 'No threads of yours',
+      action: 'comments.clearFilter',
+    });
   });
 });
 
@@ -229,5 +255,39 @@ describe('a row whose thread main no longer holds', () => {
     expect(threadIn(threads(row({ id: 'T2' })), 'T1')).toBe(GONE);
     expect(threadIn(undefined, 'T1')).toBe(GONE);
     expect(GONE).toBe('That thread was deleted elsewhere');
+  });
+});
+
+describe('a row whose comment was on its way', () => {
+  it('goes by the ID GitHub gave its thread, the keyboard still on it', () => {
+    const other = row({ id: 'T2' });
+    const made = row({
+      id: 'T9',
+      comments: [
+        {
+          id: 'C9',
+          author: 'rozed-bot',
+          authorType: 'User',
+          body: 'Mine',
+          state: 'SUBMITTED',
+          createdAt: '2026-11-13T12:00:00Z',
+          url: '',
+          hidden: null,
+          viewerCanUpdate: true,
+          viewerCanDelete: true,
+          review: null,
+          sent: 's1',
+        },
+      ],
+    });
+    stoppedOn('tab', sentId('s1'));
+    shownRows.set('tab', 'T2');
+    renameRows('tab', [other]);
+    expect(focusedRows.get('tab')).toBe(sentId('s1'));
+    renameRows('tab', [other, made]);
+    expect([focusedRows.get('tab'), shownRows.get('tab')]).toEqual(['T9', 'T2']);
+    expect(stoppedRows.get('tab')).toBe('T9');
+    // What was asked of it by the ID it had is asked of it still.
+    expect(threadIn(threads(other, made), sentId('s1'))).toBe(made);
   });
 });

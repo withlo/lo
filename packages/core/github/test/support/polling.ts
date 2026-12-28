@@ -303,9 +303,10 @@ export class Polling {
       accounts: this.accounts,
       login: LOGIN,
       cache: this.cache,
-      // The open pull request in front every 20 s, the schedule these tests were written to;
-      // the governor's tests hold Lo's own intervals.
-      config: { jitter: 0, openInterval: 20_000, ...this.#options.config },
+      // The open pull request in front every 20 s with no glances between, and the others every
+      // 2 minutes, the schedule these tests were written to; the governor's tests hold Lo's own
+      // intervals.
+      config: { jitter: 0, ...PLAIN, ...this.#options.config },
       log: (message) => this.logs.push(message),
       readNeighbours: this.#options.readNeighbours ?? readSeeds,
       guard: this.#options.guard,
@@ -404,6 +405,8 @@ export function describeEvent(event: PollEvent): string {
       return `rulesets of ${event.repo.toString()}`;
     case 'failed':
       return `failed ${event.target.toString()}: ${new GithubError(event.error).message}`;
+    case 'recovered':
+      return `recovered ${event.target.toString()}`;
     case 'read':
       return `read ${event.name} #${event.pull.number}`;
     case 'confirmed':
@@ -414,6 +417,14 @@ export function describeEvent(event: PollEvent): string {
       throw new Error(`a poll event Lo doesn't know: ${JSON.stringify(event satisfies never)}`);
   }
 }
+
+/** The schedule of the tests that don't give their own. */
+const PLAIN: Partial<PollConfig> = {
+  glanceInterval: Infinity,
+  shownGlanceInterval: Infinity,
+  openInterval: 20_000,
+  watchedInterval: 120_000,
+};
 
 /** What a promise came to: its value, or what it threw. */
 export type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown };
@@ -561,11 +572,23 @@ function parseOrNothing(text: string): unknown {
   }
 }
 
-/** PR #1 as GitHub has it: its head, which a push moves, its title, and whether it's merged. */
+/**
+ * PR #1 as GitHub has it: its head, which a push moves, its title, and whether it's merged. Anything
+ * else is as it was recorded unless it's given.
+ */
 export interface PullThere {
   head: string;
   title: string;
   merged?: boolean;
+  base?: string;
+  draft?: boolean;
+  /** How many files it changes, and how many comments it has. */
+  files?: number;
+  comments?: number;
+  /** What its checks come to. */
+  checks?: string;
+  /** The account's viewed mark on its file, as its details have it. */
+  mark?: string;
 }
 
 /** GitHub's answers about PR #1 as `pull` has it when each is asked. */
@@ -575,6 +598,8 @@ export function living(r: readonly Interaction[], pull: PullThere): There {
       return withBody(at(r, 0), (body) => {
         object(body)['title'] = pull.title;
         object(body, 'head')['sha'] = pull.head;
+        if (pull.base !== undefined) object(body, 'base')['ref'] = pull.base;
+        if (pull.draft !== undefined) object(body)['draft'] = pull.draft;
         if (pull.merged) object(body)['merged_at'] = NOON[0];
       });
     }
@@ -583,8 +608,19 @@ export function living(r: readonly Interaction[], pull: PullThere): There {
     return withBody(at(r, index), (body) => {
       const found = object(body, 'data', 'repository', 'pullRequest');
       found['headRefOid'] = pull.head;
+      if (pull.base !== undefined) found['baseRefName'] = pull.base;
+      if (pull.draft !== undefined) found['isDraft'] = pull.draft;
       if (pull.merged) found['state'] = 'MERGED';
-      if (what === 'PullRequest') found['title'] = pull.title;
+      if (what === 'PullRequest') {
+        found['title'] = pull.title;
+        if (pull.mark !== undefined) {
+          object(found['files'], 'nodes', 0)['viewerViewedState'] = pull.mark;
+        }
+        return;
+      }
+      if (pull.files !== undefined) found['changedFiles'] = pull.files;
+      if (pull.comments !== undefined) found['comments'] = { totalCount: pull.comments };
+      if (pull.checks !== undefined) found['statusCheckRollup'] = { state: pull.checks };
     });
   };
 }

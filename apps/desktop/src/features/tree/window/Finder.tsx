@@ -201,6 +201,7 @@ export function Finder() {
       }}
       onClosed={finderClosed}
       label="Go to file"
+      scope="finder"
       placeholder="Filter by name"
       icon="file"
       query={state.query}

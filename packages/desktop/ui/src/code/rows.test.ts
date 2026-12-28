@@ -8,6 +8,7 @@ import {
   fileRows,
   openEnds,
   opening,
+  rowFrom,
   runAt,
   shiftRows,
   shownRuns,
@@ -29,6 +30,16 @@ function describeRows(rows: FileRows): string[] {
 function numbered(count: number): string {
   return Array.from({ length: count }, (_, index) => `line ${index + 1}\n`).join('');
 }
+
+describe('rowFrom', () => {
+  test('is the first row at a line or after it, past rows with nothing on that side', () => {
+    const firsts = Int32Array.from([4, 5, -1, -1, -1, 6, 9, -1]);
+    expect([1, 4, 5, 6, 7, 9].map((line) => rowFrom(firsts, line))).toEqual([0, 0, 1, 2, 6, 6]);
+    // After every row that has a line there, those that have none may come still.
+    expect(rowFrom(firsts, 10)).toBe(7);
+    expect(rowFrom(Int32Array.from([-1, -1]), 1)).toBe(0);
+  });
+});
 
 describe('fileRows', () => {
   test('pairs unchanged lines one for one and a change’s lines by index', () => {
@@ -154,12 +165,12 @@ const lines = (first: number, last: number) => ({ first, last });
 
 describe('opening and closing', () => {
   test('joins lines that meet or overlap, in order', () => {
-    expect(opening([lines(20, 30)], lines(1, 5))).toEqual([lines(1, 5), lines(20, 30)]);
-    expect(opening([lines(1, 5), lines(20, 30)], lines(6, 10))).toEqual([
+    expect(opening([lines(20, 30)], [lines(1, 5)])).toEqual([lines(1, 5), lines(20, 30)]);
+    expect(opening([lines(1, 5), lines(20, 30)], [lines(6, 10)])).toEqual([
       lines(1, 10),
       lines(20, 30),
     ]);
-    expect(opening([lines(1, 5), lines(20, 30)], lines(3, 25))).toEqual([lines(1, 30)]);
+    expect(opening([lines(1, 5), lines(20, 30)], [lines(3, 25)])).toEqual([lines(1, 30)]);
   });
 
   test('takes lines back, from the ends or the middle', () => {

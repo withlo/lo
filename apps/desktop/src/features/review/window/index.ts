@@ -10,6 +10,7 @@ import { createElement } from 'react';
 
 import type { WindowFeature } from '../../../window/features.ts';
 import { defineView } from '../../../window/slots.tsx';
+import { onPendingReview } from '../../comments/window/shared.ts';
 import {
   banners,
   dialogs,
@@ -34,12 +35,12 @@ import {
   sayUnsaid,
   summariesIn,
 } from './actions.ts';
-import { comments, main, revisions } from './main.ts';
+import { main, revisions } from './main.ts';
 import { pendingDetail } from './model.ts';
 import { OtherRevisionBanner, otherRevisionSwitch } from './OtherRevision.tsx';
 import { readNonce } from './page.ts';
 import { PendingItem, ReviewButtons } from './Status.tsx';
-import { pendingNow, takeReview, takeRevisions } from './store.ts';
+import { pendings, takeReview, takeRevisions } from './store.ts';
 import { SubmitDialog } from './SubmitDialog.tsx';
 
 export default {
@@ -66,7 +67,7 @@ export default {
       // "Submit review · 3 pending", while your pending review holds comments.
       detail: () => {
         const tab = pullOnScreen();
-        return typeof tab === 'string' ? undefined : pendingDetail(pendingNow(tab.id));
+        return typeof tab === 'string' ? undefined : pendingDetail(pendings.get(tab.id));
       },
     },
   }),
@@ -96,7 +97,7 @@ export default {
     }),
   ],
   start() {
-    comments().subscribe('review', takeReview);
+    onPendingReview(takeReview);
     revisions().subscribe('comparison', takeRevisions);
     main().subscribe('submitted', heard);
     main().subscribe('refused', sayUnsaid);

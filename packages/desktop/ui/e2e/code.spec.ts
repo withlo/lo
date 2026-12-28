@@ -799,6 +799,18 @@ for (const where of ['above', 'below'] as const) {
   });
 }
 
+test('the whole file drawn again is back where it was, partway down a line, though its cursor is off the screen', async () => {
+  const page = await openWhole();
+  await page.evaluate(() => window.harness.fileScrollTo(20, -8));
+  await frames(page);
+  const before = await onScreen(page);
+  expect(await lineTop(page, 20)).toBeLessThan(0);
+
+  await page.evaluate(() => window.harness.fileAgain(2));
+  await frames(page);
+  await still(page, before);
+});
+
 test('in the whole file, a peek under a line partly above the top of the screen opens under it, the line staying where it is', async () => {
   app = await launch(await harness());
   const page = await app.firstWindow();
@@ -1173,15 +1185,40 @@ for (const layout of ['split', 'inline'] as const) {
     expect(row).toBeGreaterThan(156 + 48);
     for (const mode of ['beside', 'between'] as const) {
       // Line 20 held at the top, as when a file's lines land from the local copy, as threads go.
-      const held = await page.evaluate((next) => {
-        const holding = window.harness.holdTop();
+      await page.evaluate((next) => {
+        window.harness.keepStill();
         window.harness.threadsMode(next);
-        return holding;
       }, mode);
-      expect(held).toBe(true);
       await page.evaluate(() => window.waits.frames('ten frames more, in which nothing moves', 10));
       near([await lineTop(page, 30)], [row]);
     }
+  });
+}
+
+for (const [layout, mode] of [
+  ['split', 'between'],
+  ['inline', 'between'],
+  ['split', 'beside'],
+] as const) {
+  test(`${layout}, threads ${mode} lines, a comment box being written in stays where it is as the lines of a file above it come in`, async () => {
+    app = await launch(await harness());
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => 'harness' in window);
+    await page.evaluate(([shown, threads]) => window.harness.openComing(shown, threads), [
+      layout,
+      mode,
+    ] as const);
+    await frames(page);
+    const box = () => page.evaluate(() => window.harness.top('.lo-diffcomposer'));
+    const before = await box();
+    const scroll = await page.evaluate(async () => {
+      window.harness.come();
+      await window.waits.frames('the file to come in, and what it moves', 10);
+      return document.querySelector('.lo-diffview')!.scrollTop;
+    });
+    near([await box()], [before]);
+    // All its rows are above the box, which the scroll made up for.
+    expect(scroll).toBeGreaterThan(60 * 15);
   });
 }
 
@@ -2061,6 +2098,68 @@ test('inline, a drag from the `+` keeps to its first line’s side, the other si
   ]);
 });
 
+/** New line `line`, as the comment command runs on it. */
+function onLine(line: number) {
+  return { kind: 'line', at: { file: 'a', side: 'new', line } };
+}
+
+test('in a block of code on a page, a line’s number and the `+` beside it comment on the line, a drag from there on the lines of its side it crosses, and Shift with a click on those from the cursor’s', async () => {
+  app = await launch(await harness());
+  const page = await app.firstWindow();
+  await page.waitForFunction(() => 'harness' in window);
+  await page.evaluate(() => window.harness.openExcerpt('between'));
+  await frames(page);
+  await wheelBy(page, 200);
+  const block = 'src/a.ts';
+  const add = page.locator('.lo-gutteradd');
+
+  let at = await plusAt(page, block, 'line 24');
+  // Over the line's number, and as tall as the line.
+  const number = await page.evaluate(() => {
+    const numbers = document.querySelectorAll('.lo-inlinenumbers--new .cm-gutterElement');
+    const beside = [...numbers].find((each) => each.textContent === '24')!;
+    const { left, top, height } = beside.getBoundingClientRect();
+    return { left, top, height };
+  });
+  const box = (await add.boundingBox())!;
+  expect(box.x).toBeLessThanOrEqual(number.left);
+  expect(box.y).toBeCloseTo(number.top, 0);
+  expect(box.height).toBeCloseTo(number.height, 0);
+  await page.mouse.click(at.x, at.y);
+  expect((await picking(page)).commented).toEqual([onLine(24)]);
+  await expect(add).toBeHidden();
+
+  // From new line 26 to 29, over the old line 29 that changed.
+  at = await plusAt(page, block, 'line 26');
+  await page.mouse.down();
+  await dragTo(page, block, 'line 29, changed');
+  let now = await picking(page);
+  expect(now.picked[block]).toEqual(['line 26', 'line 27', 'line 28', 'line 29, changed']);
+  expect(now.tip).toBe('Lines 26–29');
+  await page.mouse.up();
+  await frames(page);
+  now = await picking(page);
+  expect(now.commented.at(-1)).toEqual({
+    kind: 'line',
+    at: { file: 'a', side: 'new', from: 26, to: 29 },
+  });
+  expect(now.picked[block]).toEqual([]);
+
+  // The cursor is on line 22, whose thread's mark takes the `+`'s place, and not its number's.
+  at = await plusAt(page, block, 'line 27');
+  await page.keyboard.down('Shift');
+  await page.mouse.click(at.x, at.y);
+  await page.keyboard.up('Shift');
+  expect((await picking(page)).commented.at(-1)).toEqual({
+    kind: 'line',
+    at: { file: 'a', side: 'new', from: 22, to: 27 },
+  });
+  at = await plusAt(page, block, 'line 22');
+  await expect(page.locator('.lo-gutteradd__plus')).toBeHidden();
+  await page.mouse.click(at.x, at.y);
+  expect((await picking(page)).commented.at(-1)).toMatchObject(onLine(22));
+});
+
 test('a drag from the `+` held near the foot of the pane scrolls it under a still pointer, the end following to the last line that takes a comment, with no tip until the lines that do are known, and then one', async () => {
   const page = await openPicking('split', true);
   await page.evaluate(() => window.harness.setHeight(300));
@@ -2614,7 +2713,7 @@ for (const [layout, mode] of [
 }
 
 for (const mode of ['beside', 'between'] as const) {
-  test(`${mode} lines, a box held as its comment is sent, after its lines changed, gives focus to its new last line`, async () => {
+  test(`${mode} lines, a box whose comment is sent, after its lines changed, gives focus to its new last line`, async () => {
     const page = await openPicking('split');
     await page.evaluate((shown) => window.harness.composeLines(5, 7, shown, 'Kept text'), mode);
     await frames(page);
@@ -2622,7 +2721,7 @@ for (const mode of ['beside', 'between'] as const) {
     await frames(page);
     await page.locator('.lo-diffcomposer .cm-content').focus();
     expect((await boxBy(page, 'After', 'a 9')).focused).toBe(true);
-    await page.evaluate(() => window.harness.holdLines(true));
+    await page.evaluate(() => window.harness.freezeLines());
     expect(await page.evaluate(() => window.harness.focused())).toBe('After');
     const line = await page.evaluate(() => {
       const node = document.getSelection()?.anchorNode;

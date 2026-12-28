@@ -3,26 +3,43 @@ import { createContext, useContext, useRef, type ReactNode } from 'react';
 
 import { Avatar } from './Avatar.tsx';
 import { Button } from './Button.tsx';
+import { CommentTime, type CommentGoing } from './CommentTime.tsx';
 import { useGiveUp } from './giveUp.ts';
 import { Icon } from './Icon.tsx';
 import type { IconName } from './icons.ts';
 import { Key, keyAria } from './Key.tsx';
+import { useWaited } from './Loading.tsx';
 import { MoreButton } from './MoreButton.tsx';
 import { Spinner } from './Spinner.tsx';
 import { Tag, type TagTone } from './Tag.tsx';
 import { announceSlot, EDIT_SLOT } from './edits.ts';
+import { TipsProvider } from './Tips.tsx';
 import { Tooltip } from './Tooltip.tsx';
 
 /** One comment of a thread, as its card shows it. */
 export interface ThreadComment {
   /** What identifies it, as its element's `data-comment` names it to a right-click. */
   id: string;
+  /**
+   * The `id` it was drawn with until now, for one of yours that GitHub has only now named: it's the
+   * comment it was, whose elements stay.
+   */
+  was?: string | undefined;
   /** Who wrote it, by login. */
   author: string;
+  /** A bot wrote it. */
+  bot?: boolean | undefined;
   /** The address of their picture. */
   image?: string | undefined;
   /** How long ago, as the card says it: "2 d ago". */
   when: string;
+  /** When, in ISO 8601, which its time's tooltip says. */
+  at: string;
+  /**
+   * For one of yours on its way to GitHub, how it stands, in its time's place until GitHub has it.
+   * Nothing else of it is drawn otherwise.
+   */
+  going?: CommentGoing | undefined;
   /**
    * It's yours: it says so, and has its own `⋯`, whose menu edits or deletes it, where the thread
    * has a menu. No one else's does.
@@ -75,12 +92,10 @@ export interface ThreadProps {
   /** You can resolve it, or unresolve it once it's resolved. */
   canResolve?: boolean | undefined;
   /**
-   * Resolve or Unresolve was asked and GitHub hasn't answered: `resolved` is already what was asked
-   * for, and the control says it's working.
+   * How a Resolve or Unresolve stands that GitHub hasn't answered for: `resolved` is already what
+   * was asked for, and a spinner says it's on its way once that takes a moment.
    */
-  resolving?: boolean | undefined;
-  /** The comment of yours whose delete was asked and GitHub hasn't answered for, by its `id`. */
-  deleting?: string | undefined;
+  resolving?: Resolving | undefined;
   /**
    * The comments a box is editing, by their `id`s. The box is the comment meanwhile: the open card
    * draws a slot in each one's place, which the box moves into, so a comment's text shows once.
@@ -186,181 +201,35 @@ const Iconic = createContext(false);
 /** The words of the control that closes a thread's popover, and its tooltip. */
 export const CLOSE_THREAD = 'Close thread';
 
-export interface SentPostProps {
-  /**
-   * The state of the thread it starts, for a new thread's comment: "Unresolved", or "Pending" for
-   * one added to a review. Its card then has the head row that thread's will, so nothing moves as
-   * the thread takes the card's place. A reply's or an edit's has none.
-   */
-  state?: 'Unresolved' | 'Pending' | undefined;
-  /**
-   * With `state`, what the thread will be on, in that head row, as its card will say it: in a
-   * popover always, and on a card where it's on more than one line.
-   */
-  lines?: string | undefined;
-  /**
-   * With `state`, its thread will be drawn in a popover beside the lines, whose head row stays one
-   * line and gives up what doesn't fit: its head row does the same.
-   */
-  popover?: boolean | undefined;
-  /** Who it's from: the account that wrote it, where that's known. */
-  author?: string | undefined;
-  image?: string | undefined;
-  /** What's being done with it, where its time will be: "Sending…", or "Saving…" for an edit. */
-  label?: string | undefined;
-  /** Its author opened the pull request, which its card will say. */
-  byAuthor?: boolean | undefined;
-  /**
-   * The thread's row that offers a reply comes under it, as it will under the comment in the card
-   * that takes its place, for a new thread's comment and a reply. It takes nothing until then.
-   */
-  reply?: boolean | undefined;
-  /**
-   * Its text alone, as an edit's in a card whose own head says who wrote it and that it's being
-   * saved: no head, no avatar and no room of its own around it.
-   */
-  bare?: boolean | undefined;
-  /** The text as it will read, already drawn. */
-  body: ReactNode;
-}
-
-/**
- * A comment the reader has sent that GitHub hasn't answered for yet, drawn as it will be on its
- * card, with "Sending…" where its time will be, under the head row of the thread it starts, if it
- * starts one, and over the row that offers a reply, where the card will have one. The comment box
- * draws it in its own place from the moment it's sent, so the text never leaves the screen; the
- * card takes its place when it arrives, with nothing moving.
- */
-export function SentPost({
-  state,
-  lines,
-  popover = false,
-  author,
-  image,
-  label = 'Sending…',
-  byAuthor = false,
-  reply = false,
-  bare = false,
-  body,
-}: SentPostProps) {
-  if (bare) {
-    return (
-      <div data-sent="" className="lo-selectable text-fg read-comment">
-        {body}
-      </div>
-    );
-  }
-  const post = (
-    // Whoever sends it says so to a screen reader: drawn with its words, this would say nothing.
-    <div data-sent="" className="flex gap-8 px-12 py-8">
-      {author !== undefined && <Avatar login={author} image={image} size="sm" />}
-      <div className="min-w-0 flex-1">
-        <div className="flex min-h-24 flex-wrap items-center gap-x-8 gap-y-2 text-fg-muted text-small">
-          {author !== undefined && (
-            <span className="font-semibold whitespace-nowrap text-fg">
-              {author}
-              <span className="font-normal text-fg-muted"> (you)</span>
-            </span>
-          )}
-          <span className="inline-flex items-center gap-6 whitespace-nowrap">
-            <Spinner />
-            {label}
-          </span>
-          {byAuthor && <Tag>Author</Tag>}
-        </div>
-        <div className="lo-selectable mt-2 text-fg read-comment">{body}</div>
-      </div>
-    </div>
-  );
-  // The room of the buttons its thread's head will have, so its words wrap, or give up, where its
-  // thread's will.
-  const room = state !== undefined && (
-    <ControlsRoom resolve={state === 'Unresolved'} popover={popover} />
-  );
-  return (
-    <>
-      {state !== undefined && (
-        <ThreadHead popover={popover}>
-          <HeadWords>
-            <Tag tone="warning">{state}</Tag>
-            {lines !== undefined && (
-              <span data-fit className="min-w-cut truncate">
-                {lines}
-              </span>
-            )}
-            <span data-gives="detail" className="lo-num flex-none">
-              1 comment
-            </span>
-          </HeadWords>
-          {room}
-        </ThreadHead>
-      )}
-      {post}
-      {reply && <ReplyRow />}
-    </>
-  );
-}
-
-/**
- * The room a new thread's head will give its buttons, out of sight and reach, for its comment on
- * its way: Resolve, unless it's in a review, then `⋯`, then Collapse on a card, or Close's room in a
- * popover. Resolve gives up its words for its icon as the head narrows, as the thread's does.
- */
-function ControlsRoom({ resolve, popover }: { resolve: boolean; popover: boolean }) {
-  return (
-    <span aria-hidden="true" inert className="invisible flex flex-none items-center gap-2">
-      {resolve && <ResolveButton resolved={false} />}
-      <MoreButton />
-      {popover ? (
-        <span className="w-control-h-sm flex-none" />
-      ) : (
-        <Button variant="ghost" size="sm" icon aria-label="Collapse thread">
-          <Chevron up />
-        </Button>
-      )}
-    </span>
-  );
-}
-
 interface ReplyRowProps {
   /** Its keys, as this system shows them: shown while it has focus. */
   keys?: readonly string[] | undefined;
-  /** Pressed. Without it, the row only holds its place, as under a comment being sent: inert. */
   onReply?: (() => void) | undefined;
 }
 
 /**
  * The row at the foot of a thread's open card that offers a reply: a field-like button, "Reply",
- * which opens the reply's box in the row's place. Without `onReply` it's the same row, inert, as
- * under a comment on its way, whose card will have it.
+ * which opens the reply's box in the row's place.
  */
 function ReplyRow({ keys, onReply }: ReplyRowProps) {
-  const face =
-    'flex h-control-h w-full items-center gap-8 rounded-sm border border-border bg-bg-well px-8 text-start text-fg-subtle text-ui';
   return (
     <div className="border-t border-border-subtle py-8 ps-40 pe-12">
-      {onReply === undefined ? (
-        <div inert aria-hidden="true" className={face}>
+      {/* Its key: the field says "Reply" already. */}
+      <Tooltip label={keys === undefined ? null : 'Reply'} keys={keys}>
+        <button
+          type="button"
+          {...keyAria(keys, undefined)}
+          className="flex h-control-h w-full items-center gap-8 rounded-sm border border-border bg-bg-well px-8 text-start text-fg-subtle text-ui hover:border-border-strong focus-visible:shadow-ring"
+          onClick={onReply}
+        >
           Reply
-        </div>
-      ) : (
-        // Its key: the field says "Reply" already.
-        <Tooltip label={keys === undefined ? null : 'Reply'} keys={keys}>
-          <button
-            type="button"
-            {...keyAria(keys, undefined)}
-            className={`${face} hover:border-border-strong focus-visible:shadow-ring`}
-            onClick={onReply}
-          >
-            Reply
-            {keys && (
-              <span className="ms-auto">
-                <Key keys={keys} when="focus" quiet decorative />
-              </span>
-            )}
-          </button>
-        </Tooltip>
-      )}
+          {keys && (
+            <span className="ms-auto">
+              <Key keys={keys} when="focus" quiet decorative />
+            </span>
+          )}
+        </button>
+      </Tooltip>
     </div>
   );
 }
@@ -382,22 +251,24 @@ function Face({ icon, children }: { icon: IconName; children: string }) {
 
 /**
  * What a comment's head gives up, in order, as its card narrows, so it stays one line with its
- * name whole for as long as it can: the "Author" tag, the words of a delete at work, which keeps
- * its spinner, and the time. Only then is the name cut short.
+ * name whole for as long as it can: the "Bot" and "Author" tags, and the time. Only then is the name
+ * cut short.
  */
-const HEAD_STEPS = ['tag', 'labels', 'time'];
+const HEAD_STEPS = ['tag', 'time'];
 
 /** A comment's head: who wrote it and when, and the `⋯` of your own. */
 function Head({ children }: { children: ReactNode }) {
   const head = useRef<HTMLDivElement | null>(null);
   useGiveUp(head, HEAD_STEPS);
   return (
-    <div
-      ref={head}
-      className="give-up flex min-h-24 items-center gap-8 whitespace-nowrap text-fg-muted text-small"
-    >
-      {children}
-    </div>
+    <TipsProvider>
+      <div
+        ref={head}
+        className="give-up flex min-h-24 items-center gap-8 whitespace-nowrap text-fg-muted text-small"
+      >
+        {children}
+      </div>
+    </TipsProvider>
   );
 }
 
@@ -434,12 +305,23 @@ function HeadWords({ children }: { children: ReactNode }) {
   );
 }
 
+/** A Resolve or Unresolve on its way to GitHub. */
+export interface Resolving {
+  /** When it was asked, as `Date.now()` gives it. */
+  readonly since: number;
+  /** Its answer was lost, and Lo looks whether it went, which is said. */
+  readonly checking?: boolean | undefined;
+}
+
+/** What says a change's answer was lost, and Lo looks whether it went. */
+const CHECKING = 'Checking…';
+
 interface ResolveButtonProps {
   resolved: boolean;
-  /** Asked already: it shows what was asked for, at work, until GitHub answers. */
-  resolving?: boolean | undefined;
-  /** A delete is at work in the thread, which it says, dimmed: one change to a thread at a time. */
-  deleting?: boolean | undefined;
+  /** Asked already, and GitHub has taken a moment to answer: a spinner stands for its icon. */
+  waiting: boolean;
+  /** Its answer was lost: it says so for its word. */
+  checking: boolean;
   /** Its key, as this system shows it. */
   keys?: readonly string[] | undefined;
   onResolve?: (() => void) | undefined;
@@ -448,15 +330,9 @@ interface ResolveButtonProps {
 /**
  * Resolve, or Unresolve on a resolved thread, in a thread's head, which gives up its words for its
  * icon as the head narrows. Its tooltip names it, with its key, where it has one to give or has
- * given up its words; while a delete is at work, it says so.
+ * given up its words.
  */
-function ResolveButton({
-  resolved,
-  resolving = false,
-  deleting = false,
-  keys,
-  onResolve,
-}: ResolveButtonProps) {
+function ResolveButton({ resolved, waiting, checking, keys, onResolve }: ResolveButtonProps) {
   const iconic = useContext(Iconic);
   const word = resolved ? 'Unresolve' : 'Resolve';
   return (
@@ -465,13 +341,12 @@ function ResolveButton({
       size="sm"
       data-squares="labels"
       // Its words can go: its name stays.
-      aria-label={word}
-      // Asked already, it shows what was asked for: the word is the one being done.
-      busy={resolving}
-      working={<span data-gives="labels">{resolved ? 'Resolving…' : 'Unresolving…'}</span>}
+      aria-label={checking ? CHECKING : word}
+      // It shows what was asked for, and its word stays as it is: only its icon gives way.
+      busy={waiting || checking}
+      working={<span data-gives="labels">{checking ? CHECKING : word}</span>}
       align="end"
-      disabled={deleting}
-      hint={deleting ? 'Deleting…' : keys !== undefined || iconic ? word : null}
+      hint={keys !== undefined || iconic ? word : null}
       hintKeys={keys}
       onClick={onResolve}
     >
@@ -497,8 +372,7 @@ export function Thread({
   focused = false,
   canResolve = false,
   canReply = false,
-  resolving = false,
-  deleting,
+  resolving,
   editing,
   keys = {},
   menu = false,
@@ -512,29 +386,32 @@ export function Thread({
   onClose,
   closeKeys,
 }: ThreadProps) {
+  const waiting = useWaited(resolving?.since ?? null);
+  const checking = resolving?.checking === true;
   const [first] = comments;
   if (first === undefined) return null;
   // A thread you've begun in your review is only yours: there's nothing on GitHub to resolve yet.
   const pendingAll = comments.every((each) => each.pending);
-  const state = pendingAll ? 'pending' : resolved ? 'resolved' : 'unresolved';
-  const word = { pending: 'Pending', resolved: 'Resolved', unresolved: 'Unresolved' }[state];
+  // One whose comments Lo is still looking for may not be there, so its state isn't said.
+  const looked = !pendingAll && comments.every((each) => each.going?.checking);
+  const state = pendingAll ? 'pending' : looked ? 'checking' : resolved ? 'resolved' : 'unresolved';
+  const word = {
+    pending: 'Pending',
+    checking: undefined,
+    resolved: 'Resolved',
+    unresolved: 'Unresolved',
+  }[state];
+  const name = `${word === undefined ? 'Thread' : `${word} thread`} by ${first.author}`;
   const newestMine = comments.findLast((each) => each.mine)?.id;
   const ground = focused ? 'focused' : 'rest';
   const popover = variant === 'popover';
 
   if (!open && !popover) {
     const said = replies(comments);
-    const working = resolving
-      ? resolved
-        ? 'Resolving…'
-        : 'Unresolving…'
-      : deleting !== undefined
-        ? 'Deleting…'
-        : undefined;
     return (
       <div
         role="group"
-        aria-label={`${word} thread by ${first.author}`}
+        aria-label={name}
         data-thread-state={state}
         data-focused={focused ? '' : undefined}
         // Its `⋯` shows under the pointer, with focus in it and while the keyboard is on it.
@@ -556,21 +433,19 @@ export function Thread({
               ) : (
                 <Icon name="message-square" size={12} />
               )}
-              <span className="flex-none">{word}</span>
+              {word !== undefined && <span className="flex-none">{word}</span>}
               <Avatar login={first.author} image={first.image} size="sm" />
               <span className="min-w-0 flex-1 truncate">
                 <span className="font-semibold text-fg">{first.author}</span>
                 {excerpt !== undefined && ` ${excerpt}`}
               </span>
-              {working !== undefined ? (
-                // A change asked from its menu or by its key is at work, as its open card's control says.
+              {(waiting || checking) && (
                 <span className="inline-flex flex-none items-center gap-6">
                   <Spinner />
-                  {working}
+                  {checking && CHECKING}
                 </span>
-              ) : (
-                said !== undefined && <span className="lo-num flex-none">{said}</span>
               )}
+              {said !== undefined && <span className="lo-num flex-none">{said}</span>}
             </button>
           </Tooltip>
           {menu && <MoreButton shy />}
@@ -595,15 +470,15 @@ export function Thread({
   const resolve = canResolve && !pendingAll && (
     <ResolveButton
       resolved={resolved}
-      resolving={resolving}
-      deleting={deleting !== undefined}
+      waiting={waiting}
+      checking={checking}
       keys={keys.resolve}
       onResolve={onResolve}
     />
   );
   const tagged = (
     <>
-      <Tag tone={tone}>{word}</Tag>
+      {word !== undefined && <Tag tone={tone}>{word}</Tag>}
       {outdated && <Tag>Out of date</Tag>}
       {tags.map((tag) => (
         <Tag key={tag.label} tone={tag.tone}>
@@ -615,7 +490,7 @@ export function Thread({
   return (
     <div
       role="group"
-      aria-label={`${word} thread by ${first.author}`}
+      aria-label={name}
       data-thread-state={state}
       data-focused={focused ? '' : undefined}
       data-key-scope=""
@@ -686,10 +561,10 @@ export function Thread({
       </ThreadHead>
       {comments.map((comment, index) =>
         editing?.has(comment.id) ? (
-          <EditSlot key={comment.id} comment={comment.id} first={index === 0} />
+          <EditSlot key={comment.was ?? comment.id} comment={comment.id} first={index === 0} />
         ) : (
           <div
-            key={comment.id}
+            key={comment.was ?? comment.id}
             data-comment={comment.id}
             // Your comment's `⋯` shows under the pointer, with focus in it, and, on a card the
             // keyboard is on, on the comment its keys act on, your newest.
@@ -712,8 +587,13 @@ export function Thread({
                     {comment.author}
                     {comment.mine && <span className="font-normal text-fg-muted"> (you)</span>}
                   </span>
+                  {comment.bot && (
+                    <span data-gives="tag" className="inline-flex flex-none">
+                      <Tag>Bot</Tag>
+                    </span>
+                  )}
                   <span data-gives="time" className="lo-num flex-none">
-                    {comment.when}
+                    <CommentTime when={comment.when} at={comment.at} going={comment.going} />
                   </span>
                   {comment.byAuthor && (
                     <span data-gives="tag" className="inline-flex flex-none">
@@ -722,25 +602,17 @@ export function Thread({
                   )}
                   {comment.pending && !pendingAll && <Tag tone="warning">Pending</Tag>}
                 </span>
-                {comment.mine &&
-                  menu &&
-                  (comment.id === deleting ? (
-                    // A delete asked from its menu or by its key is at work, where its `⋯` was.
-                    <span className="inline-flex flex-none items-center gap-6">
-                      <Spinner />
-                      <span data-gives="labels">Deleting…</span>
-                    </span>
-                  ) : (
-                    // Named for its comment, as every comment's is the same button.
-                    <MoreButton label={`More actions for comment from ${comment.when}`} shy />
-                  ))}
+                {/* Named for its comment, as every comment's is the same button. */}
+                {comment.mine && menu && (
+                  <MoreButton label={`More actions for comment from ${comment.when}`} shy />
+                )}
               </Head>
               <div className="lo-selectable mt-2 text-fg read-comment">{comment.body}</div>
             </div>
           </div>
         ),
       )}
-      {showReply && <ReplyRow keys={keys.reply} onReply={onReply ?? (() => {})} />}
+      {showReply && <ReplyRow keys={keys.reply} onReply={onReply} />}
       {reply !== undefined && (
         <div className="border-t border-border-subtle px-12 py-8">{reply}</div>
       )}

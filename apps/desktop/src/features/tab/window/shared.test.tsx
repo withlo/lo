@@ -26,8 +26,10 @@ import {
   showTabOf,
   tabState,
   useActiveTab,
+  usePostMedia,
   useRunLayers,
   useTabState,
+  waitLeft,
   type PullView,
 } from './shared.ts';
 import { showPull, showTabs } from './store.ts';
@@ -77,6 +79,27 @@ describe('the tab on screen', () => {
   });
 });
 
+describe('a wait for a first read', () => {
+  it('counts from the view’s first coming on screen, and shows nothing at least', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    showTabs({ tabs: [fd, bat], active: 'fd' });
+    vi.advanceTimersByTime(400);
+    expect(waitLeft('fd', 1_000)).toBe(600);
+    // Not on screen yet, it begins now.
+    expect(waitLeft('bat', 1_000)).toBe(1_000);
+    showTabs({ tabs: [fd, bat], active: 'bat' });
+    vi.advanceTimersByTime(400);
+    showTabs({ tabs: [fd, bat], active: 'fd' });
+    expect(waitLeft('fd', 1_000)).toBe(LOADING_DELAY_MS);
+    expect(waitLeft('bat', 1_000)).toBe(600);
+    // Closed and opened again, it begins anew.
+    showTabs({ tabs: [bat], active: 'bat' });
+    showTabs({ tabs: [fd, bat], active: 'fd' });
+    expect(waitLeft('fd', 1_000)).toBe(1_000);
+  });
+});
+
 /** View `id` as main says it. */
 const viewSaid = (id: string): PullView => ({
   id,
@@ -102,6 +125,23 @@ describe('a view of a pull request', () => {
     stop();
     showPull(viewSaid('fd'));
     expect(heard).toHaveBeenCalledTimes(2);
+  });
+});
+
+/** Whether a post in view `tab` loads its picture and its video, from the tab's account. */
+function Media({ tab }: { tab: string }) {
+  const { images, videos } = usePostMedia(tab);
+  const at = 'https://github.com/user-attachments/assets/2b7f1c1e-0a51-4d0b-9f6a-3c1a7f3b8a10';
+  return [images(at), videos(at)].map((address) => (address === undefined ? 'link' : 'drawn'));
+}
+
+describe('a view the window stopped on twice', () => {
+  it('loads none of its posts’ pictures and videos, until it’s drawn whole again', () => {
+    showTabs({ tabs: [fd, bat], active: 'fd', without: { fd: 'media' } });
+    const [stopped, other] = [render(<Media tab="fd" />), render(<Media tab="bat" />)];
+    expect([stopped.text(), other.text()]).toEqual(['linklink', 'drawndrawn']);
+    act(() => showTabs({ tabs: [fd, bat], active: 'fd' }));
+    expect(stopped.text()).toBe('drawndrawn');
   });
 });
 

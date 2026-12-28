@@ -2,8 +2,17 @@
 
 import type { Tab as StripTab } from '@lo/ui';
 
-import { layerOf, runViewId, shownLayerOf, viewId, type PullView, type Tab } from '../contract.ts';
-import { withoutBidi } from './title.ts';
+import { withoutBidi } from '../../../ipc/cause.ts';
+import {
+  layerOf,
+  runViewId,
+  shownLayerOf,
+  viewId,
+  type Header,
+  type PullState,
+  type PullView,
+  type Tab,
+} from '../contract.ts';
 
 /**
  * The id of the view whose pull request the strip names for `tab`: a run's own view, whose pull
@@ -12,6 +21,21 @@ import { withoutBidi } from './title.ts';
 export function stripViewId(tab: Tab): string {
   if (tab.kind !== 'pull') return tab.id;
   return tab.run ? runViewId(tab, tab.run.layers) : viewId(tab, layerOf(tab));
+}
+
+/**
+ * The title and state `tab`, a pull request's, shows, of what's known of them: those the tab holds,
+ * which main keeps as GitHub last gave them, or until it has, as the list it was opened from did.
+ * Its view's `header` may be only what Lo saved longer ago until then, and would take their place for
+ * a moment. It says them for a tab that holds none, and for a run of layers, which shows its top
+ * layer's, and not those the tab holds, of the layer the run was chosen from.
+ */
+export function headingOf(
+  tab: Extract<Tab, { kind: 'pull' }>,
+  header: Header | null | undefined,
+): { title: string | undefined; state: PullState | undefined } {
+  const held = tab.run ? undefined : tab;
+  return { title: held?.title ?? header?.title, state: held?.state ?? header?.state };
 }
 
 /**
@@ -29,18 +53,16 @@ export function stripTab(
   const turning = refreshing ? { refreshing: true } : {};
   switch (tab.kind) {
     case 'pull': {
-      const { id, repo, title, state, stack, run } = tab;
+      const { id, repo, stack } = tab;
       const view = views.get(stripViewId(tab));
-      const header = view?.header;
-      // What the tab holds of its title and state is its layer on screen's, not a run's top layer's.
-      const shownTitle = header?.title ?? (run ? undefined : title);
+      const { title, state } = headingOf(tab, view?.header);
       return {
         kind: 'pull',
         id,
         repo,
         number: shownLayerOf(tab),
-        title: shownTitle === undefined ? undefined : withoutBidi(shownTitle),
-        state: header?.state ?? (run ? undefined : state),
+        title: title === undefined ? undefined : withoutBidi(title),
+        state,
         stack: stack?.layers.length,
         loading: view === undefined || (view.loading && view.problem === null),
         ...turning,

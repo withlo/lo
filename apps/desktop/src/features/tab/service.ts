@@ -1,13 +1,15 @@
 import type { Repo } from '@lo/git';
-import { PullRef, sameLogin, type Remembered, type RepoRef } from '@lo/github';
+import { PullRef, sameLogin, type PullRequest, type Remembered, type RepoRef } from '@lo/github';
 
 import { defineService } from '../../main/services.ts';
-import type { GithubAccess } from '../accounts/service.ts';
+import type { GithubAccess, OpenedPull } from '../accounts/service.ts';
 import type {
   Acting,
   FrontView,
+  Heading,
   LocalState,
   Opening,
+  PlacePart,
   PullState,
   QueueOpening,
   GlossaryOpening,
@@ -132,9 +134,14 @@ export interface TabService {
    * out that one can't see the pull request ({@link accountToOpen}). A repository's merge queues
    * open in one tab for each repository and account, which shows the branch asked for: the tab open
    * for them shows it, else a new one does. A repository's glossary opens the same way, one tab for
-   * each repository and account.
+   * each repository and account. A pull request's tab shows `heading`, what the list it was opened
+   * from said of it, until GitHub says how it is.
    */
-  open(opening: Opening | QueueOpening | GlossaryOpening, as?: { login: string }): string;
+  open(
+    opening: Opening | QueueOpening | GlossaryOpening,
+    as?: { login: string },
+    heading?: Heading,
+  ): string;
   /**
    * The accounts the open tabs of `repo` act as, by any name they know it by: its pull requests', its
    * merge queues' and its glossary's, the tab's on screen first.
@@ -191,10 +198,11 @@ export interface TabService {
    */
   clone(id: string): Promise<Repo> | undefined;
   /**
-   * Says a view's diff is drawn at `head`. If that's the head on screen, it stays there from now
-   * on, until the reader loads a newer one: a head taken from what Lo saved, which GitHub's first
-   * answer would otherwise replace, is no longer replaced, and a newer head from GitHub is offered
-   * as a newer push instead, so the diff never moves under the reader.
+   * Says a view's diff is drawn at `head`: the head on screen, or an earlier revision, which what's
+   * compared ends at. The head on screen stays there from now on, until the reader loads a newer
+   * one: a head taken from what Lo saved, which GitHub's first answer would otherwise replace, is no
+   * longer replaced, and a newer head from GitHub is offered as a newer push instead, so the diff
+   * never moves under the reader.
    */
   drawn(id: string, head: string): void;
   /**
@@ -207,6 +215,16 @@ export interface TabService {
    * reader is done with what they were writing there. Nothing where it starts there already.
    */
   takeStart(id: string): void;
+  /**
+   * Part `part` of where the reader was in view `id`, as it was last kept, by a feature here or in
+   * the window: nothing for a run of layers, for a view that's gone, or where none was.
+   */
+  place(id: string, part: PlacePart): string | undefined;
+  /**
+   * Keeps `place`, JSON the feature that keeps it reads back, as part `part` of where the reader is
+   * in view `id`, or forgets it with nothing, for as long as its tab is open, after a restart too.
+   */
+  keepPlace(id: string, part: PlacePart, place: string | undefined): void;
   /**
    * Begins sending something as `login` from tab `id`, or view `id`, or a run of several: it's under
    * way until the function returned is called, and the tab's repository's account can't be switched
@@ -301,17 +319,51 @@ export async function keptAccounts(
   github: Pick<GithubAccess, 'accounts' | 'remembered' | 'recent'>,
   pull: PullRef,
 ): Promise<KeptAccounts> {
-  const [accounts, remembered] = await Promise.all([
-    github.accounts(),
+  const [signedIn, remembered] = await Promise.all([
+    signedInto(github),
     github.remembered(pull.repo),
   ]);
   return {
-    signedIn: accounts.flatMap(({ account, signedOut }) =>
-      signedOut === undefined ? [account.login] : [],
-    ),
+    signedIn,
     remembered,
     last: github.recent().find((each) => each.pull.equals(pull))?.login,
   };
+}
+
+/** The accounts signed in, oldest first. */
+async function signedInto(github: Pick<GithubAccess, 'accounts'>): Promise<string[]> {
+  const accounts = await github.accounts();
+  return accounts.flatMap(({ account, signedOut }) =>
+    signedOut === undefined ? [account.login] : [],
+  );
+}
+
+/**
+ * Whom each of `opened`, pull requests opened lately, opens as now ({@link accountToOpen}), asking
+ * GitHub nothing.
+ */
+export async function accountsToOpen(
+  opened: readonly OpenedPull[],
+  github: Pick<GithubAccess, 'accounts' | 'remembered'>,
+  acting: TabService['acting'],
+): Promise<(string | undefined)[]> {
+  const repos = new Map(opened.map(({ pull: { repo } }) => [repo.key, repo]));
+  const [signedIn, kept] = await Promise.all([
+    signedInto(github),
+    Promise.all(
+      [...repos].map(async ([key, repo]) => [key, await github.remembered(repo)] as const),
+    ),
+  ]);
+  const remembered = new Map(kept);
+  // One repository's all open as its tabs act.
+  const theirs = new Map([...repos].map(([key, repo]) => [key, acting(repo)]));
+  return opened.map(({ pull: { repo }, login }) =>
+    accountToOpen(theirs.get(repo.key) ?? [], {
+      signedIn,
+      remembered: remembered.get(repo.key) ?? {},
+      last: login,
+    }),
+  );
 }
 
 /**
@@ -336,6 +388,22 @@ export function accountToOpen(
   if (before !== undefined) return before;
   if (remembered.owner !== undefined) return as(remembered.owner);
   return signedIn.length === 1 ? signedIn[0] : undefined;
+}
+
+/** A pull request's state, as its GraphQL details say it. */
+export function detailsState(details: Pick<PullRequest, 'state' | 'isDraft'>): PullState {
+  switch (details.state) {
+    case 'MERGED':
+      return 'merged';
+    case 'CLOSED':
+      return 'closed';
+    case 'OPEN':
+      return details.isDraft ? 'draft' : 'open';
+    default:
+      // A state GitHub adds later reads as open, as its pull request still is to Lo.
+      details.state satisfies never;
+      return details.isDraft ? 'draft' : 'open';
+  }
 }
 
 export const tabs = defineService<TabService>('tab.tabs');

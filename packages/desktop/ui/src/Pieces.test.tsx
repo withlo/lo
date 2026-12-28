@@ -23,7 +23,7 @@ import { Skeleton } from './Spinner.tsx';
 import { StatusItem } from './StatusBar.tsx';
 import { Switch } from './Switch.tsx';
 import { TOAST_LONG_MS, TOAST_MAX, TOAST_MS, ToastStack, type StackedToast } from './Toast.tsx';
-import { TOOLTIP_DELAY, TooltipGroup } from './Tooltip.tsx';
+import { TOOLTIP_DELAY } from './Tooltip.tsx';
 
 beforeAll(() => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
@@ -241,11 +241,9 @@ describe('a button that can’t be pressed now', () => {
     const run = vi.fn<() => void>();
     const host = render(
       <div className="lo-app">
-        <TooltipGroup>
-          <Button disabled hint="Sign in to comment" hintKeys={['c']} onClick={run}>
-            Comment
-          </Button>
-        </TooltipGroup>
+        <Button disabled hint="Sign in to comment" hintKeys={['c']} onClick={run}>
+          Comment
+        </Button>
       </div>,
     );
     const button = host.querySelector('button')!;
@@ -271,11 +269,9 @@ describe('a button that can’t be pressed now', () => {
     onTestFinished(catchFocus(window));
     const host = render(
       <div className="lo-app">
-        <TooltipGroup>
-          <Button hint="Done" hintKeys={['⏎']}>
-            Done
-          </Button>
-        </TooltipGroup>
+        <Button hint="Done" hintKeys={['⏎']}>
+          Done
+        </Button>
       </div>,
     );
     const button = host.querySelector('button')!;
@@ -306,11 +302,9 @@ describe('a button that can’t be pressed now', () => {
     const run = vi.fn<() => void>();
     const host = render(
       <div className="lo-app">
-        <TooltipGroup>
-          <Button disabled hint="" onClick={run}>
-            Back
-          </Button>
-        </TooltipGroup>
+        <Button disabled hint="" onClick={run}>
+          Back
+        </Button>
       </div>,
     );
     const button = host.querySelector('button')!;
@@ -551,6 +545,23 @@ describe('CopyButton', () => {
     expect(reading(alone).said).toBe('Couldn’t copy');
     expect(logged).toHaveBeenCalledTimes(2);
     logged.mockRestore();
+  });
+});
+
+/** The box in `host` that says what went wrong. */
+const alertIn = (host: HTMLElement) => host.querySelector('[role="alert"]');
+
+describe('a problem', () => {
+  it('says only why where what it’s in is titled what failed', () => {
+    const titled = render(<Problem layout="inline" title="Can’t merge #264" reason="Offline." />);
+    expect(alertIn(titled)?.textContent).toBe('Can’t merge #264 Offline.');
+    cleanUp();
+    const only = render(
+      <Problem layout="inline" reason="Offline." others={[{ label: 'Open', onClick: () => {} }]} />,
+    );
+    expect(alertIn(only)?.textContent).toBe('Offline.');
+    expect(alertIn(only)?.children).toHaveLength(1);
+    expect(buttons(only)).toEqual(['Open']);
   });
 });
 
@@ -844,6 +855,45 @@ describe('ToastStack', () => {
     // Taken out by the caller, it leaves.
     rerender(host, <ToastStack toasts={[]} onDismiss={dismiss} />);
     expect(host.querySelector('[role="status"]')?.textContent).toBe('');
+  });
+
+  it('counts no toast’s time while the reader is in another window, one that comes then too', () => {
+    vi.useFakeTimers();
+    const dismiss = vi.fn<(id: string) => void>();
+    const first = toast('1');
+    const host = render(<ToastStack toasts={[first]} onDismiss={dismiss} />);
+    later(TOAST_MS - 1000);
+    // Focus that goes into a frame in the window leaves the reader there.
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    act(() => void window.dispatchEvent(new Event('blur')));
+    later(500);
+    focused.mockReturnValue(false);
+    act(() => void window.dispatchEvent(new Event('blur')));
+    rerender(host, <ToastStack toasts={[first, toast('2')]} onDismiss={dismiss} />);
+    later(TOAST_LONG_MS);
+    expect(dismiss).not.toHaveBeenCalled();
+    act(() => void window.dispatchEvent(new Event('focus')));
+    later(500);
+    expect(dismiss.mock.calls).toEqual([['1']]);
+    later(TOAST_MS - 500);
+    expect(dismiss.mock.calls).toEqual([['1'], ['2']]);
+    focused.mockRestore();
+  });
+
+  it('goes on with a toast’s time at a press or a key in the window, where no focus says the reader’s back', () => {
+    vi.useFakeTimers();
+    const focused = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    for (const back of ['pointerdown', 'keydown']) {
+      const dismiss = vi.fn<(id: string) => void>();
+      const host = render(<ToastStack toasts={[toast('1')]} onDismiss={dismiss} />);
+      act(() => void window.dispatchEvent(new Event('blur')));
+      later(TOAST_LONG_MS);
+      expect(dismiss).not.toHaveBeenCalled();
+      act(() => void host.dispatchEvent(new Event(back, { bubbles: true })));
+      later(TOAST_MS);
+      expect(dismiss.mock.calls).toEqual([['1']]);
+    }
+    focused.mockRestore();
   });
 
   it('starts a toast’s four seconds again when it’s shown again, and not when it’s drawn again', () => {

@@ -410,6 +410,35 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     tab.close();
   });
 
+  it('says a number is an issue’s, and still does as the poller finds no such pull request', async () => {
+    const replayed = replayFetch('app_e2e');
+    let asked = 0;
+    const replay = replayGithub('app_e2e', {
+      fetch: (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (!url.pathname.endsWith('/issues/9999')) return replayed(input, init);
+        asked += 1;
+        return Promise.resolve(Response.json({ number: 9999, title: 'It hangs' }));
+      },
+    });
+    const git = await testGit();
+    const { tab, sent } = tabFor({
+      github: replay.github,
+      git,
+      link: { ...E2E, number: 9999 },
+    });
+    tab.show();
+    await expect.poll(() => sent.pull?.problem).toMatchObject({ kind: 'notFound', issue: true });
+    replay.pollEvent('rozed-bot', {
+      kind: 'failed',
+      target: tab.pull,
+      error: { kind: 'notFound', message: 'Not Found' },
+    });
+    expect(sent.pull?.problem).toMatchObject({ kind: 'notFound', issue: true });
+    expect(asked).toBe(1);
+    tab.close();
+  });
+
   it('reads a repository no account can see without signing in, and says when GitHub has no such pull request', async () => {
     const { github } = replayGithub('app_e2e');
     const git = await testGit();
@@ -629,7 +658,6 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       git: gone,
       login: 'rozed-bot',
       repository: 'rozed-dev/e2e',
-      offlineAfter: 2_000,
     });
     after.tab.show();
     // Not at once: one failed poll in a blip says nothing.
@@ -649,7 +677,10 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       });
     expect(after.sent.pull?.header?.title).toBe(TITLE);
     expect(after.sent.pull?.shown).toBe(APP_PULL.head);
-    await expect.poll(() => after.sent.pull?.connection.kind, { timeout: 10_000 }).toBe('offline');
+    expect(after.sent.pull?.connection.kind).toBe('live');
+    // At once, where the reader asks for what's new.
+    await after.tab.refresh();
+    expect(after.sent.pull?.connection.kind).toBe('offline');
     expect(after.sent.pull?.checked).toEqual(expect.any(Number));
     expect(after.sent.pull?.problem).toBe(null);
     after.tab.close();
@@ -658,7 +689,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
   it('draws what it saved while GitHub says nothing, and fetches nothing', async () => {
     const { cache, git } = await saved(false);
     const silent = replayGithub('app_e2e', { cache, fetch: gated('app_e2e').fetch });
-    const { tab, sent } = tabFor({
+    const { tab, sent, kept } = tabFor({
       github: silent.github,
       git,
       login: 'rozed-bot',
@@ -669,6 +700,9 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     await expect
       .poll(() => sent.local, { timeout: 40_000 })
       .toMatchObject({ kind: 'ready', head: APP_PULL.head, offline: false });
+    // The tab keeps its title as only what Lo saved, so it takes no newer one's place.
+    expect(kept).toContainEqual({ title: TITLE, state: 'open', saved: true });
+    expect(kept.filter((each) => each.title !== undefined && each.saved !== true)).toEqual([]);
     expect(sent.locals.filter(({ state }) => state.kind === 'fetching')).toEqual([]);
     expect(sent.pull).toMatchObject({ shown: APP_PULL.head, newer: null, problem: null });
     expect(sent.pull?.header?.title).toBe(TITLE);
@@ -903,6 +937,10 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     expect(after.tab.info()).toMatchObject({ provisional: false });
     expect(after.tab.info().saved).toBeUndefined();
     expect(after.sent.pull?.header?.title).toBe(TITLE);
+    // What GitHub says is kept as its own though Lo had saved the same, and its poll changes nothing.
+    const titled = after.kept.filter((each) => each.title !== undefined);
+    expect(titled[0]).toEqual({ title: TITLE, state: 'open', saved: true });
+    expect(titled.at(-1)).toEqual({ title: TITLE, state: 'open' });
     after.tab.close();
   });
 
@@ -1137,11 +1175,12 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
   });
 
   it.each([
-    ['its diff is drawn', 'drawn'],
-    ['a review box names it', 'stay'],
+    ['its diff is drawn', 'drawn', APP_PULL.firstHead],
+    ['a comparison that ends at an earlier revision is drawn', 'drawn', APP_PULL.firstBase],
+    ['a review box names it', 'stay', APP_PULL.firstHead],
   ] as const)(
     'keeps a head from the cache on screen once %s, and offers GitHub’s as a newer push',
-    async (_, how) => {
+    async (_, how, head) => {
       const { cache, git } = await saved(true);
       const gate = gated('app_e2e');
       let calls = 0;
@@ -1161,7 +1200,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
       // GitHub can't be asked yet: the cache's older head stands in, and the reader has it in front
       // of them.
       await expect.poll(() => sent.pull?.shown, { timeout: 20_000 }).toBe(APP_PULL.firstHead);
-      tab[how](APP_PULL.firstHead);
+      tab[how](head);
       gate.open();
 
       // GitHub's answer no longer replaces it: it's a newer push to load.
@@ -1375,6 +1414,28 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     reachable = true;
     await expect.poll(() => sent.pull?.header?.title, { timeout: 10_000 }).toBe(TITLE);
     expect(sent.pull).toMatchObject({ problem: null, connection: { kind: 'live' } });
+    tab.close();
+  });
+
+  it('says at once that GitHub is out of reach where the reader asks for what’s new', async () => {
+    const github: TabGithub = {
+      ...replayGithub('app_e2e').github,
+      anonymous: new GithubClient({
+        fetch: () =>
+          Promise.reject(new TypeError('fetch failed', { cause: { code: 'ENOTFOUND' } })),
+        urls: GITHUB,
+      }),
+      accounts: () => Promise.resolve([]),
+    };
+    const { tab, sent, lines } = tabFor({ github, git: await testGit() });
+    tab.show();
+    await expect.poll(() => lines.some((line) => line.startsWith('reading'))).toBe(true);
+    expect(sent.pull).toMatchObject({ problem: null, connection: { kind: 'live' } });
+    await tab.refresh();
+    expect(sent.pull).toMatchObject({
+      problem: { kind: 'failed', cause: { kind: 'offline' } },
+      connection: { kind: 'offline' },
+    });
     tab.close();
   });
 
@@ -1630,7 +1691,7 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
     });
   });
 
-  it('says what reading it ran into, and an organization’s link to fix it', async () => {
+  it('says what reading it ran into, and an organization’s link to fix it, until it can be read', async () => {
     const replay = replayGithub('app_e2e');
     const git = await testGit();
     const { tab, sent } = tabFor({ github: replay.github, git });
@@ -1660,6 +1721,9 @@ describe('a pull request’s tab', { timeout: 60_000 }, () => {
           },
         ],
       });
+    // Nothing about it changed meanwhile, so nothing else says so.
+    replay.pollEvent('rozed-bot', { kind: 'recovered', target: tab.pull });
+    await expect.poll(() => sent.pull?.problem).toBeNull();
     tab.close();
   });
 });

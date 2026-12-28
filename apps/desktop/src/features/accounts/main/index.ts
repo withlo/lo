@@ -81,7 +81,7 @@ function testPolls(): Partial<PollConfig> {
   const watched = watchedEvery(options);
   return {
     ...(open === undefined ? {} : { openInterval: open, shownInterval: open }),
-    ...(watched === undefined ? {} : { watchedInterval: watched }),
+    ...(watched === undefined ? {} : { watchedInterval: watched, stacksInterval: watched }),
   };
 }
 

@@ -220,9 +220,12 @@ async function actOnThreads(page: Page, mode: 'beside' | 'between'): Promise<voi
     await expect(thread.getByRole('button', { name: 'Reply…' })).toHaveCount(0);
     await page.keyboard.type('Three tries at most.');
     await page.keyboard.press('Alt+Enter');
-    await expect(box).toHaveCount(0, { timeout: 20_000 });
-    await page.keyboard.press('Shift');
-    await expect(thread).toContainText('Three tries at most.', { timeout: 20_000 });
+    // It's a comment in the card from the press, and GitHub's own once it has answered, which the
+    // keys below act on.
+    await expect(box).toHaveCount(0);
+    await expect(thread).toContainText('Three tries at most.');
+    await expect(thread.locator('[data-comment^="sent:"]')).toHaveCount(0, { timeout: 20_000 });
+    await expect(thread).toContainText('Three tries at most.');
   });
 
   await test.step('`i` opens the reply’s text in a box, and `⌘⏎` saves the edit', async () => {
@@ -237,9 +240,11 @@ async function actOnThreads(page: Page, mode: 'beside' | 'between'): Promise<voi
     await page.keyboard.press(`${cmd}+Enter`);
     await expect(box).toHaveCount(0, { timeout: 20_000 });
     await page.keyboard.press('Shift');
-    await expect(thread).toContainText('Three tries at most. Then it gives up.', {
-      timeout: 20_000,
-    });
+    // Its card has the new text from the press, and its time once GitHub has it too.
+    const edited = thread
+      .locator('[data-comment]')
+      .filter({ hasText: 'Three tries at most. Then it gives up.' });
+    await expect(edited.locator('time')).toBeVisible({ timeout: 20_000 });
   });
 
   await test.step('`dd` asks first, and `⌘⏎` deletes the reply', async () => {
@@ -268,19 +273,20 @@ async function actOnThreads(page: Page, mode: 'beside' | 'between'): Promise<voi
     await expect(fifth).toHaveAttribute('data-thread-state', 'resolved');
     await page.keyboard.press('x');
     await expect(fifth).toHaveAttribute('data-thread-state', 'unresolved', { timeout: 20_000 });
-    // The card shows what was asked at once, its button at rest once GitHub answers, named for
-    // what it does next: `x` again is for after that. Between lines it opens, as it's unresolved.
-    const working = fifth.locator('button[aria-busy="true"]');
+    // The card shows what was asked at once, its button named for what it does next. Between lines
+    // it opens, as it's unresolved.
     if (!beside) {
       await expect(fifth.getByRole('button', { name: 'Collapse thread' })).toBeVisible({
         timeout: 20_000,
       });
     }
-    await expect(working).toHaveCount(0, { timeout: 20_000 });
     await expect(fifth.getByRole('button', { name: 'Resolve', exact: true })).toBeVisible();
-    await page.keyboard.press('x');
-    await expect(fifth).toHaveAttribute('data-thread-state', 'resolved', { timeout: 20_000 });
-    await expect(working).toHaveCount(0, { timeout: 20_000 });
+    // Until GitHub has answered, `x` again only says the first is on its way.
+    await expect(async () => {
+      await page.keyboard.press('x');
+      await expect(fifth).toHaveAttribute('data-thread-state', 'resolved', { timeout: 500 });
+    }).toPass({ timeout: 20_000 });
+    await expect(fifth.locator('button[aria-busy="true"]')).toHaveCount(0, { timeout: 20_000 });
   });
 }
 
@@ -308,8 +314,6 @@ test.describe('in the timeline', () => {
     const timeline = page.getByRole('listbox', { name: 'Timeline' });
     await expect(timeline).toBeFocused({ timeout: 20_000 });
     const box = page.locator('[data-lo-timeline="box"]');
-    // The box's editor, by its role: while a comment is on its way, the box stands as an empty copy
-    // of itself that readers and their keys skip, and its editor is hidden.
     const editor = box.getByRole('textbox', { name: 'Comment on #94' });
     const comment = timeline
       .locator('li[data-key]')
@@ -328,11 +332,12 @@ test.describe('in the timeline', () => {
       await expect(editor).toBeFocused();
       await page.keyboard.type('Posted from the timeline’s box.');
       await page.keyboard.press(`${cmd}+Enter`);
-      await expect(comment).toContainText('rozed-bot (you) commented', { timeout: 20_000 });
-      // Empty again, it says what it's for.
+      await expect(comment).toContainText('rozed-bot (you) commented');
+      // Empty from then on, it says what it's for, and has focus still: the next key is in it.
       await expect(editor).toHaveText('Comment on #94');
-      // Focus goes back to the list as the sent box goes.
-      await expect(timeline).toBeFocused();
+      await expect(editor).toBeFocused();
+      // GitHub's copy is there, which `i` edits.
+      await expect(timeline.locator('[data-sent]')).toHaveCount(0, { timeout: 20_000 });
     });
 
     await test.step('`i` opens the comment’s text in a box in its card, and `⌘⏎` saves the edit', async () => {
@@ -345,9 +350,9 @@ test.describe('in the timeline', () => {
       await page.keyboard.type(' Then edited.');
       await page.keyboard.press(`${cmd}+Enter`);
       await expect(edit).toHaveCount(0, { timeout: 20_000 });
-      await expect(comment).toContainText('Posted from the timeline’s box. Then edited.', {
-        timeout: 20_000,
-      });
+      await expect(comment).toContainText('Posted from the timeline’s box. Then edited.');
+      // GitHub has it too once its time is back.
+      await expect(comment.locator('time').first()).toBeVisible({ timeout: 20_000 });
     });
 
     await test.step('its `⋯` opens its row’s menu, with Edit and Delete and their keys, and `Esc` closes it', async () => {

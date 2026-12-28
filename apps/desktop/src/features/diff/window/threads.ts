@@ -67,6 +67,10 @@ export interface DiffThreads {
 export interface Threader {
   /** The threads of tab `tab`'s diff, as `drawn` shows it. */
   threadsIn(tab: string, drawn: DrawnDiff): DiffThreads;
+  /** The path of the file thread `thread` of tab `tab`'s diff is on, if it has the thread. */
+  pathOf?(tab: string, thread: string): string | undefined;
+  /** The path of the file whose lines a comment box asked for in tab `tab`'s diff waits for, if any. */
+  sought?(tab: string): string | undefined;
   /**
    * Whether tab `tab`'s threads' first read has ended: with its threads, with why there are none,
    * or with none to read.
@@ -110,8 +114,8 @@ export interface Threader {
 }
 
 /**
- * How long a view's diff, the first time its files are ready, waits for its threads' first read
- * before it's drawn anyway.
+ * How long, in milliseconds, a view's threads' first read has, from the view's first coming on
+ * screen, before its diff is drawn without them.
  */
 export const WAIT_FOR_THREADS = 1_000;
 

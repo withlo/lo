@@ -115,7 +115,8 @@ function commandsIn(features: readonly Declarations[]): Command[] {
 
 /**
  * What a command with no key says in place of one: where it's found instead. Its control, the app
- * menu and its right-click menu are on both systems, and so is the command palette.
+ * menu and its right-click menu are on both systems, and so is the command palette, which never lists
+ * one that only acts on a link, since only a link's own menu gives it one.
  */
 function noKey(command: Command): string {
   if (!keyless(command)) return 'None';
@@ -123,7 +124,7 @@ function noKey(command: Command): string {
     ...(command.control !== undefined ? ['its control'] : []),
     ...(command.bar ? ['the app menu'] : []),
     ...(command.menu ? ['its right-click menu'] : []),
-    'the command palette',
+    ...(command.targets?.every((kind) => kind === 'link') ? [] : ['the command palette']),
   ];
   return `None: ${listed(places, 'or')}`;
 }

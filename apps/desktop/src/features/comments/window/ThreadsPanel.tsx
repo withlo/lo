@@ -6,9 +6,11 @@
 
 import {
   EmptyState,
+  handOffFocus,
   HintButton,
   HintRow,
   Problem,
+  bringBack,
   reveal,
   Skeletons,
   Swap,
@@ -17,7 +19,7 @@ import {
   ThreadList,
   ThreadListSkeleton,
 } from '@lo/ui';
-import { keyLabels, setScopeSource } from '@lo/ui/commands';
+import { keyLabels, setScopeSource, type Target } from '@lo/ui/commands';
 import {
   useCallback,
   useEffect,
@@ -26,25 +28,28 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from 'react';
 
 import { registry, useKeys } from '../../../window/commands/registry.ts';
 import { useSignedIn } from '../../accounts/window/shared.ts';
-import { threadsChanged } from '../../diff/window/shared.ts';
 import { catchUpRevisions, useRevisions } from '../../revisions/window/shared.ts';
 import { usePull, useRun, useTabState, type PullTab } from '../../tab/window/shared.ts';
 import { useFileOrder } from '../../tree/window/shared.ts';
 import type { ThreadsView } from '../contract.ts';
-import { acting as asked, resolvedNow, unshown } from './acts.ts';
 import { useExcerpts } from './excerpts.ts';
-import { filterCounts, focusedIn, rowKeys } from './list.ts';
+import { filterCounts } from './list.ts';
 import {
   emptyOf,
   focusedRows,
-  groupsIn,
   holdFocusInList,
+  leaveKeyboard,
+  leftRows,
   listable,
   moves,
+  panelDrawn,
+  panelLeft,
+  panelRows,
   panelTarget,
   setFilter,
   showThread,
@@ -182,6 +187,62 @@ function EmptyBody({ view, empty, onAsking }: EmptyProps): ReactNode {
   }
 }
 
+/**
+ * The panel's foot: what its keys do, on the thread the keyboard is on. One line always: the
+ * filter's key is on the filter itself, and a foot too narrow for its key chips gives them up, each
+ * hint giving its key in its tooltip. As it goes with focus in it, as once its Resolve takes the
+ * last thread off the list, focus goes to the list.
+ */
+function Foot({
+  target,
+  resolved,
+  list,
+}: {
+  target: Target;
+  /** Whether that thread is resolved, so its Resolve unresolves it. */
+  resolved: boolean;
+  list: RefObject<HTMLElement | null>;
+}): ReactNode {
+  const self = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => () => handOffFocus([self.current], () => [list.current]), [list]);
+  return (
+    <div ref={self} className="flex-none border-t border-border-subtle">
+      <HintRow
+        data-lo-threads-foot
+        className="min-w-0 items-center gap-2 px-8 py-4 text-fg-muted text-small"
+      >
+        <HintButton command="comments.nextThread">Next</HintButton>
+        <HintButton command="comments.previousThread">Previous</HintButton>
+        {/* "Show in diff" with its key is 31 px wider than the panel's 340: on the panel, "in
+            diff" goes, as "thread" does from Next and Previous. */}
+        <HintButton command="comments.showThread" target={target}>
+          Show
+        </HintButton>
+        <HintButton command="comments.resolveInPanel" target={target}>
+          {resolved ? 'Unresolve' : 'Resolve'}
+        </HintButton>
+      </HintRow>
+    </div>
+  );
+}
+
+/** The row of thread `id`, as `list` draws it. */
+function rowElement(list: HTMLElement, id: string): HTMLElement | undefined {
+  const rows = list.querySelectorAll<HTMLElement>('[role="option"]');
+  return [...rows].find((each) => each.dataset['key'] === id);
+}
+
+/**
+ * What a key in `list`, view `view`'s, acts on: the thread the keyboard is on, saying what brings its
+ * row back where that's scrolled out of sight.
+ */
+function keyTarget(view: string, list: HTMLElement): Target {
+  const target = panelTarget(view);
+  const row = target.kind === 'thread' ? rowElement(list, target.thread) : undefined;
+  const thread = row && bringBack(row);
+  return target.kind === 'thread' && thread ? { ...target, away: { thread } } : target;
+}
+
 /** The threads panel of view `tab`, the view on screen. */
 export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
   useKeys();
@@ -193,14 +254,15 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
   // What the list reads, so it's drawn again when any of them changes.
   useFileOrder(view);
   useRevisions(view);
+  useTabState(focusedRows, view);
+  useTabState(leftRows, view);
   const acting = usePull(view)?.acting;
-  const focused = useTabState(focusedRows, view);
   const current = useTabState(shownRows, view);
   const moved = useTabState(moves, view);
 
   useEffect(() => {
     // A view shown before main said anything of its threads asks main once.
-    if (held.get(view).threads === undefined) catchUp(view, () => threadsChanged(view));
+    if (held.get(view).threads === undefined) catchUp(view);
     catchUpRevisions(view);
   }, [view]);
 
@@ -211,16 +273,20 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
     [threads],
   );
   useExcerpts(openings);
-  const groups = groupsIn(view, filter);
+  const { groups, keys, on } = panelRows(view);
   const signed = useSignedIn();
   const empty = emptyOf(threads, filter, run?.layers, signed);
-  const keys = rowKeys(groups);
-  const on = focusedIn(keys, focused);
   // Counted once the threads are read: until then there's nothing true to say.
   const counts =
     threads?.status === 'ready'
       ? filterCounts(listable(threads), acting?.kind === 'account' ? acting.login : undefined)
       : undefined;
+
+  // Where the keyboard is as it's drawn, for what it lists next to go by.
+  useLayoutEffect(() => {
+    panelDrawn(view, on, keys);
+  });
+  useLayoutEffect(() => () => panelLeft(view), [view]);
 
   // Keys in the list act on the thread the keyboard is on.
   const stop = useRef<(() => void) | undefined>(undefined);
@@ -230,7 +296,7 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
       list.current = element;
       stop.current?.();
       stop.current = element
-        ? setScopeSource(element, { target: () => panelTarget(view) })
+        ? setScopeSource(element, { target: () => keyTarget(view, element) })
         : undefined;
     },
     [view],
@@ -258,8 +324,7 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
     const last = scrolled.current;
     scrolled.current = { view, moved };
     if (last.view !== view || last.moved === moved) return;
-    const rows = list.current?.querySelectorAll<HTMLElement>('[role="option"]') ?? [];
-    const row = [...rows].find((each) => each.dataset['key'] === on);
+    const row = list.current && on !== undefined ? rowElement(list.current, on) : undefined;
     // Its own pane scrolls, and nothing else.
     if (row) reveal(row);
   }, [view, moved, on]);
@@ -267,13 +332,10 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
   const filters = keysOf('comments.filterThreads');
   // What the foot's hints act on: the thread the keyboard is on, as their keys do.
   const target = panelTarget(view);
-  // Named by what it would do to that thread, as its card shows it: drawn again as a change asked
-  // of a thread starts or ends.
-  useTabState(asked, view);
-  useTabState(unshown, view);
+  // Named by what it would do to that thread, as its card shows it.
   const onResolved =
     target.kind === 'thread' &&
-    listable(threads).some((row) => row.id === target.thread && resolvedNow(view, row));
+    listable(threads).some((row) => row.id === target.thread && row.resolved);
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-lo-threads={view}>
       {/* The key that opens the panel is on its toggle, not here: it's open already. */}
@@ -296,29 +358,17 @@ export function ThreadsPanel({ tab }: { tab: PullTab }): ReactNode {
           onShow={(key) => showThread(tab, key)}
           empty={<Empty view={view} empty={empty} onAsking={setAsking} />}
           listRef={listRef}
+          onBlur={({ currentTarget, relatedTarget }) => {
+            // It's still there as the window loses it, or as it goes to the list from its button.
+            const next = relatedTarget ?? document.activeElement;
+            if (!currentTarget.contains(next)) leaveKeyboard(view);
+          }}
           className="outline-none"
           data-lo-scope="threads"
         />
       </div>
-      {/* One line always: the filter's key is on the filter itself, and a foot too narrow for
-          its key chips gives them up, each hint giving its key in its tooltip. */}
-      <div className="flex-none border-t border-border-subtle">
-        <HintRow
-          data-lo-threads-foot
-          className="min-w-0 items-center gap-2 px-8 py-4 text-fg-muted text-small"
-        >
-          <HintButton command="comments.nextThread">Next</HintButton>
-          <HintButton command="comments.previousThread">Previous</HintButton>
-          {/* "Show in diff" with its key is 31 px wider than the panel's 340: on the panel, "in
-              diff" goes, as "thread" does from Next and Previous. */}
-          <HintButton command="comments.showThread" target={target}>
-            Show
-          </HintButton>
-          <HintButton command="comments.resolveInPanel" target={target}>
-            {onResolved ? 'Unresolve' : 'Resolve'}
-          </HintButton>
-        </HintRow>
-      </div>
+      {/* There while the panel lists threads for its hints to act on, or waits for them. */}
+      {(reading || keys.length > 0) && <Foot target={target} resolved={onResolved} list={list} />}
     </div>
   );
 }

@@ -65,6 +65,24 @@ function shift(column: Int32Array, by: number): Int32Array {
   return by === 0 ? column : column.map((line) => (line < 0 ? line : line + by));
 }
 
+/**
+ * The first row whose line in `firsts`, one side's column, is document line `line` or after it, or
+ * how many rows there are when none is. Rows with nothing on the side may come before it.
+ */
+export function rowFrom(firsts: Int32Array, line: number): number {
+  let low = 0;
+  let high = firsts.length;
+  while (low < high) {
+    const middle = (low + high) >>> 1;
+    // A row with nothing there says nothing of where it is: the next that has a line does.
+    let at = middle;
+    while (at < high && firsts[at] === -1) at++;
+    if (at < high && firsts[at]! < line) low = at + 1;
+    else high = middle;
+  }
+  return low;
+}
+
 /** A collapsed run of a file's lines, by its lines on each side. Either side may be empty. */
 export interface Collapsed {
   old?: LineRange;
@@ -80,17 +98,15 @@ export interface Keep {
 /** The lines the reader opened out of the collapsed runs, as old lines: ranges in order, apart. */
 export type Open = readonly LineRange[];
 
-/** `open` with `range`'s lines too. */
-export function opening(open: Open, range: LineRange): Open {
-  const apart = open.filter(({ first, last }) => last < range.first - 1 || first > range.last + 1);
-  const joined = open.filter((each) => !apart.includes(each));
-  return [
-    ...apart,
-    {
-      first: Math.min(range.first, ...joined.map(({ first }) => first)),
-      last: Math.max(range.last, ...joined.map(({ last }) => last)),
-    },
-  ].toSorted((a, b) => a.first - b.first);
+/** `open` with `ranges`' lines too: a file may have thousands of either. */
+export function opening(open: Open, ranges: readonly LineRange[]): Open {
+  const joined: LineRange[] = [];
+  for (const { first, last } of [...open, ...ranges].toSorted((a, b) => a.first - b.first)) {
+    const before = joined.at(-1);
+    if (before && first <= before.last + 1) before.last = Math.max(before.last, last);
+    else joined.push({ first, last });
+  }
+  return joined;
 }
 
 /** `open` without `range`'s lines. */
@@ -184,16 +200,24 @@ export function shownRuns(
 ): { old: LineRange; new: LineRange }[] {
   const runs = collapsedRuns(diff, keep, 2, gaps);
   if (open.length === 0) return runs;
+  // Both are in order, so each open range is passed once, however many there are.
+  let next = 0;
   return runs.flatMap((run) => {
     if (inGap(run, gaps)) return [run];
     const offset = run.new.first - run.old.first;
-    return open
-      .reduce<Open>((left, range) => closing(left, range), [run.old])
-      .filter(({ first, last }) => last > first)
-      .map((left) => ({
-        old: left,
-        new: { first: left.first + offset, last: left.last + offset },
-      }));
+    const left: { old: LineRange; new: LineRange }[] = [];
+    let first = run.old.first;
+    const leave = (last: number): void => {
+      if (last <= first) return;
+      left.push({ old: { first, last }, new: { first: first + offset, last: last + offset } });
+    };
+    while (next < open.length && open[next]!.last < first) next++;
+    for (let at = next; at < open.length && open[at]!.first <= run.old.last; at++) {
+      leave(open[at]!.first - 1);
+      first = open[at]!.last + 1;
+    }
+    leave(run.old.last);
+    return left;
   });
 }
 

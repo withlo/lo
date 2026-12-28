@@ -206,17 +206,18 @@ async function invoke(page: Page, channel: string, input: unknown): Promise<unkn
   return reply.value;
 }
 
-/** Imports the accounts, opens #94 as rozed-bot, and waits for its diff to have the keys. */
-async function open(page: Page): Promise<void> {
+/** Imports the accounts, opens #94 as rozed-bot, and waits for its diff to have the keys: its tab. */
+async function open(page: Page): Promise<string> {
   expect(
     JSON.stringify(await invoke(page, 'accounts.importGh', { logins: [...ACCOUNTS] })),
   ).not.toContain('"ok":false');
   const pull = { kind: 'pull', owner: 'rozed-dev', repo: 'e2e', number: COMMENTS_PULL.number };
-  await invoke(page, 'tab.open', pull);
+  const tab = await invoke(page, 'tab.open', pull);
   // Two accounts can see it: the owner's is asked for once.
   await page.getByRole('button', { name: 'Open as rozed-bot' }).click({ timeout: 20_000 });
   await expect(button(page)).toHaveAccessibleName('as rozed-bot');
   await keysToDiff(page);
+  return String(tab);
 }
 
 /** The button that says who the tab acts as. */
@@ -290,16 +291,18 @@ test('`ga` switches the repo’s account in the header’s menu, keeping its dra
     await expect(button(page)).toHaveAccessibleName('as elle-kzn', { timeout: 20_000 });
     await expect(page.getByText('1 draft stays with rozed-bot')).toBeVisible();
     expect(await place(page)).toBe(before);
-    expect(await invoke(page, 'comments.current', { id: await tabId(page) })).toMatchObject({
-      drafts: { login: 'elle-kzn', drafts: [] },
+    expect(await invoke(page, 'comments.currentDrafts', { id: await tabId(page) })).toMatchObject({
+      login: 'elle-kzn',
+      drafts: [],
     });
   });
 
   await test.step('“Switch back” brings it back', async () => {
     await page.getByRole('button', { name: 'Switch back' }).click();
     await expect(button(page)).toHaveAccessibleName('as rozed-bot', { timeout: 20_000 });
-    expect(await invoke(page, 'comments.current', { id: await tabId(page) })).toMatchObject({
-      drafts: { login: 'rozed-bot', drafts: [{ text: 'Start lower.' }] },
+    expect(await invoke(page, 'comments.currentDrafts', { id: await tabId(page) })).toMatchObject({
+      login: 'rozed-bot',
+      drafts: [{ text: 'Start lower.' }],
     });
   });
 });
@@ -338,14 +341,15 @@ test('the repo’s merge queue and its glossary say who they act as, and change 
   sight,
 }) => {
   test.setTimeout(120_000);
-  await open(page);
+  const pull = await open(page);
   for (const key of ['g', 'l']) await page.keyboard.press(key);
   await expect(pageButton(page, 'glossary-tab')).toHaveAccessibleName('as rozed-bot');
   await expect(page.locator('[data-lo-glossary-tab]').getByRole('option')).toHaveCount(1);
   // Its name, and no picture, which is for where it has no room.
   await expect(pageButton(page, 'glossary-tab').locator('img')).toBeHidden();
   await show(page, /#94/);
-  for (const key of ['g', 'q']) await page.keyboard.press(key);
+  // #94's own base has no queue for `gq` to show.
+  await invoke(page, 'queue.show', { id: pull, branch: 'e4/queued' });
   await expect(pageButton(page, 'queue')).toHaveAccessibleName('as rozed-bot');
   await expect(page.getByRole('grid').getByText('#169')).toBeVisible();
 

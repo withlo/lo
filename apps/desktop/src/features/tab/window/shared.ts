@@ -17,6 +17,8 @@ import {
 } from 'react';
 import { useStore } from 'zustand';
 
+import { fail, saidBy } from '../../../window/commands/notices.tsx';
+import { imageSizes, useServedMedia } from '../../../window/images.ts';
 import { defineSlot } from '../../../window/slots.tsx';
 import {
   runViewId,
@@ -28,12 +30,13 @@ import {
   type PullView,
   type Run,
   type Tab,
+  type Without,
 } from '../contract.ts';
 import { Account } from './Account.tsx';
 import { blocked, sendsOff as sendsOffIn } from './banners.ts';
 import { onClosing as hearClosings, type Leaving } from './closing.ts';
 import { holdAbove, holdRows, inSight, type HeldRows } from './heldAbove.ts';
-import { makeTabState, type TabState, useKept } from './kept.ts';
+import { makeTabState, type Saved, type TabState, useKept } from './kept.ts';
 import {
   besideDrawn,
   layout,
@@ -67,6 +70,7 @@ import {
 import { Placeholder, waitedFor } from './Placeholder.tsx';
 import {
   activeOf,
+  firstOnScreen,
   followPages,
   onFront as hearFront,
   pullsStore,
@@ -74,6 +78,7 @@ import {
   type PageTab,
   type TabsState,
 } from './store.ts';
+import { onRefresh as hearRefreshes, type TakesRefresh } from './refreshes.ts';
 import { onSwitch as hearSwitches, type OnSwitch } from './switched.ts';
 
 export type {
@@ -167,6 +172,8 @@ export const left = defineSlot<{ tab: PullTab }>('tab.left');
 export interface MiddleSwitch {
   /** Its name in the switch, a word or two: "Diff". */
   readonly label?: string | undefined;
+  /** The command that shows it, whose key is in its segment's tooltip. */
+  readonly command?: string | undefined;
   /**
    * Which of two views side by side it is, with the code beside: a view to read, on the left, or
    * code, on the right. A view with neither isn't drawn beside another.
@@ -621,6 +628,27 @@ export function useLogin(tab: string): string | undefined {
   });
 }
 
+/** What view `tab` is drawn without, if the window stopped on it more than once. */
+export function useWithout(tab: string): Without | undefined {
+  return useStore(tabsStore, ({ without }) => without?.[tab]);
+}
+
+/** No picture or video, so each shows as its link. */
+const NO_MEDIA: ReturnType<typeof useServedMedia> = {
+  images: () => undefined,
+  videos: () => undefined,
+  sizes: imageSizes,
+};
+
+/**
+ * Where the posts and texts in view `tab` load their images and videos from, as `Markdown` takes
+ * them: main, as the account the view acts as. None where the view is drawn without them.
+ */
+export function usePostMedia(tab: string): ReturnType<typeof useServedMedia> {
+  const served = useServedMedia(tab, useLogin(tab));
+  return useWithout(tab) === undefined ? served : NO_MEDIA;
+}
+
 /**
  * Whether tab `tab` can't show its pull request now, so why takes its view's place, and what's
  * around the view, such as the files beside it, has nothing to show or act on. Re-renders when that
@@ -684,11 +712,29 @@ export function onFront(
 }
 
 /**
+ * How long from now, in milliseconds, what's ready to be drawn in view `id` waits for a first read
+ * from GitHub that main began as the view first came on screen: until that has had `limit`, and
+ * otherwise for as long as a wait shows nothing, in case it's about to answer.
+ */
+export function waitLeft(id: string, limit: number): number {
+  const now = Date.now();
+  return Math.max((firstOnScreen(id) ?? now) + limit - now, LOADING_DELAY_MS);
+}
+
+/**
  * Has a tab closed from the window wait for what `leaving` says of each of its views, until the
  * function it returns is called: what the reader just sent there, which has yet to reach main.
  */
 export function onClosing(leaving: Leaving): () => void {
   return hearClosings(leaving);
+}
+
+/**
+ * Has `takes` asked first each time the reader refreshes a pull request's tab, until the function it
+ * returns is called: what's open over a view may do its refresh in its place, and says whether it did.
+ */
+export function onRefresh(takes: TakesRefresh): () => void {
+  return hearRefreshes(takes);
 }
 
 /** A pull request's tab's local copy, as main last said, read once. */
@@ -761,6 +807,21 @@ export function namedIn(
   if (held?.kind !== 'pull') return undefined;
   const number = layersOf(held).find((layer) => viewId(held, layer) === id);
   return number === undefined ? undefined : { owner: held.owner, repo: held.repo, number };
+}
+
+/** Opens `url`, a page on GitHub, in the browser, and says so if that failed. */
+export async function openOnGithub(url: string): Promise<void> {
+  try {
+    await main().openExternal({ url });
+  } catch (error) {
+    console.error("Lo couldn't open a page on GitHub:", error);
+    fail('Couldn’t open GitHub’s page', saidBy(error));
+  }
+}
+
+/** Opens pull request `number` of `repo`, as owner/repo, on GitHub ({@link openOnGithub}). */
+export function openPullOnGithub(repo: string, number: number): void {
+  void openOnGithub(`https://github.com/${repo}/pull/${number}`);
 }
 
 /**
@@ -884,16 +945,17 @@ export function onTabSwitch(listener: (id: string) => void): () => void {
  * State a feature keeps for each open tab: a value a tab, or a view of a pull request's tab, by its
  * id, forgotten as the tab closes.
  */
-export type { TabState } from './kept.ts';
+export type { Saved, TabState } from './kept.ts';
 
 /**
  * Makes a store of a feature's state for each tab, a Zustand store of its own: what the tree has
  * open, say, so a tab shows it again when it's back on screen. Each view of a pull request's tab
  * has its own value, by the view's id, so each layer keeps its own. A value starts as `initial()`
- * makes it, the first time it's asked for, and goes when its tab closes.
+ * makes it, the first time it's asked for, and goes when its tab closes. With `saved`, main keeps it
+ * across restarts, as one part of where the reader is in the view.
  */
-export function tabState<T>(initial: () => T): TabState<T> {
-  return makeTabState(initial);
+export function tabState<T, K = never>(initial: () => T, saved?: Saved<T, K>): TabState<T> {
+  return makeTabState(initial, saved);
 }
 
 /**

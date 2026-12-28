@@ -1,5 +1,6 @@
 // Opening pull requests: the open box, from anywhere but a dialog or a palette; the Recent list's
-// keys, in its own scope; and installing the `lo` command.
+// keys, in its own scope, with those that act on a row in its right-click menu; what a link's menu
+// does; and installing the `lo` command.
 
 import { defineCommands } from '@lo/ui/commands';
 
@@ -7,14 +8,14 @@ export default defineCommands(
   'open',
   {
     /**
-     * The open box, filled in when the clipboard holds a pull request's link. `⌘L` is the
-     * browser's key for an address, on both systems; `⌘O` too on macOS, since on Linux it would be
-     * Ctrl+O, Vim's `⌃o`.
+     * The open box, which finds a pull request by its number, its title or its link. `⌘L` is the
+     * browser's key for an address, on both systems. On macOS so is `⌘T`, the browser's for a new
+     * tab, and `⌘O`: on Linux they would be Vim's `⌃t`, which indents as you write, and `⌃o`.
      */
     box: {
       label: 'Open pull request…',
       group: 'Tabs',
-      keys: ['cmd+l', { keys: 'cmd+o', on: 'mac' }],
+      keys: ['cmd+l', { keys: 'cmd+t', on: 'mac' }, { keys: 'cmd+o', on: 'mac' }],
       when: { except: ['dialog', 'palette'] },
       bar: { menu: 'File', section: 'open', order: 10 },
     },
@@ -46,17 +47,29 @@ export default defineCommands(
       keys: ['cmd+backspace'],
       when: { scope: 'recent' },
     },
-    /** In Recent, opens the pull request chosen. */
+    /** In Recent, opens the pull request chosen, or the one right-clicked. */
     openRecent: {
       label: 'Open pull request',
       control: 'A click on a row of Recent',
       group: 'Tabs',
       keys: ['enter'],
+      targets: ['row', 'none'],
       when: { scope: 'recent' },
+      menu: { on: 'row', order: 0 },
+    },
+    /** In Recent, the page on GitHub of the pull request chosen, or the one right-clicked. */
+    openOnGithub: {
+      label: 'Open on GitHub',
+      description: 'The pull request’s page.',
+      group: 'Tabs',
+      keys: ['g x'],
+      targets: ['row', 'none'],
+      when: { scope: 'recent' },
+      menu: { on: 'row', order: 10 },
     },
     nextRecent: {
       label: 'Next pull request',
-      control: 'The rows of Recent, each opened by a click',
+      control: 'Next in Recent’s status bar',
       group: 'Tabs',
       keys: ['j', 'down'],
       when: { scope: 'recent' },
@@ -64,11 +77,42 @@ export default defineCommands(
     },
     previousRecent: {
       label: 'Previous pull request',
-      control: 'The rows of Recent, each opened by a click',
+      control: 'Previous in Recent’s status bar',
       group: 'Tabs',
       keys: ['k', 'up'],
       when: { scope: 'recent' },
       repeat: true,
+    },
+    /**
+     * A link's menu, which any link to a web page has in a post, an event or an overview: over code
+     * shown in place of a link to it, to those lines where the diff on screen has them, as a click
+     * goes.
+     */
+    showLink: {
+      label: 'Show in diff',
+      group: 'Tabs',
+      keys: [],
+      targets: ['link'],
+      menu: { on: 'link', order: 0 },
+    },
+    /**
+     * The link's page in the browser, a pull request's too, which a click opens in Lo. One on GitHub
+     * says so.
+     */
+    openLink: {
+      label: 'Open in browser',
+      group: 'Tabs',
+      keys: [],
+      targets: ['link'],
+      menu: { on: 'link', order: 10 },
+    },
+    /** The address the link's writer gave. */
+    copyLink: {
+      label: 'Copy link',
+      group: 'Tabs',
+      keys: [],
+      targets: ['link'],
+      menu: { on: 'link', order: 20 },
     },
     /**
      * Installs `lo`, which reviews a pull request from a terminal: done once, so it has no key. It's

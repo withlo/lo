@@ -248,7 +248,7 @@ item. Nor does “on screen”: write “this revision”, not “the revision o
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
 | Open                      | Bring a pull request, a file or a link into Lo: “Open pull request…”. “Open on GitHub” goes to the browser. A page off GitHub: “Open in browser”.                                                                                                                                                   | Load, Launch, View, Review                           |
 | Show, Hide                | Bring something into view, or put it out of view until it’s shown again: “Show r5”, “Hide whitespace changes”.                                                                                                                                                                                      | Load, Display, See, Toggle                           |
-| Collapse, Expand          | Fold a folder, a file, a thread, an event, a section of an overview or a term’s row, and unfold it: “Collapse file”, then “Expand file”.                                                                                                                                                            | Open, Close, Fold, Toggle                            |
+| Collapse, Expand          | Fold a folder, a file, a thread, an event, a review, a section of an overview or a term’s row, and unfold it: “Collapse file”, then “Expand file”.                                                                                                                                                  | Open, Close, Fold, Toggle                            |
 | Close                     | Put away what was opened, until it’s opened again: a tab, a comment box, definitions. “Close tab”.                                                                                                                                                                                                  | Dismiss, Hide, Exit                                  |
 | Go to                     | Move to a place in the code or the window: “Go to file…”, “Go to definition”.                                                                                                                                                                                                                       | Jump to, Navigate to                                 |
 | Next, Previous            | Step through one kind of thing: “Next change”. Back and Forward are for history alone.                                                                                                                                                                                                              | Prev                                                 |
@@ -257,7 +257,7 @@ item. Nor does “on screen”: write “this revision”, not “the revision o
 | Attach                    | Put a file into a comment: “Attach files…”, “Drop to attach files”, “Couldn’t attach diagram.png”. What the file then does is “upload”, only as a verb: “Uploading…”, “A file is still uploading”.                                                                                                  | Upload, “an upload”, Add file                        |
 | Submit                    | A review: “Submit review…”, or “Approve…” for one that starts as an approval. The header names the verdict in the past, and the revision: “You approved r5”, “Couldn’t approve r5”. A toast away from it names the pull request: “Approved #264”, “Commented on #264”, “Requested changes on #264”. | Send, Finish                                         |
 | Merge                     | Merging, by any method.                                                                                                                                                                                                                                                                             | Ship, Land                                           |
-| Approve and ship          | The one command that approves, then merges, queues or turns on auto-merge. Its result says which: “Approved and merged #264”.                                                                                                                                                                       | “Ship” alone                                         |
+| Approve and merge         | The one command that approves, then merges, queues or turns on auto-merge. Its result says which: “Approved and merged #264”.                                                                                                                                                                       | Approve and ship                                     |
 | Add                       | Put a pull request into a merge queue or a GitHub stack, or a term into the glossary: “Add to merge queue…”, “Add to glossary…”, “Adding…”, “Added #264 to merge queue”.                                                                                                                            | Enqueue, Send to, Put in                             |
 | Define                    | Make a term of the text selected in an overview: “Define…”.                                                                                                                                                                                                                                         | “Add definition”                                     |
 | Remove                    | Take a thing out of what holds it: a pull request out of a merge queue, a placeholder out of a comment, a location out of a photo. “Remove from merge queue”, “Location removed”.                                                                                                                   | Take out, Drop                                       |
@@ -400,7 +400,8 @@ the commands ([README](README.md#empty-states)).
 - **No line that the row above says.** A list in a Settings row is described by the row: its empty
   state is the title alone.
 - **A filter with nothing left:** “No matches”, with “Clear filter”. A search names what was typed:
-  No commands match “queue”
+  No commands match “queue”. A filter that's on by itself says what's true instead, with what shows
+  the rest: “All 3 threads resolved”, with “Show all threads”.
 - **Never:** “Nothing to show yet”, a paragraph on what the feature is.
 
 `open/window/Recent.tsx`:
@@ -422,7 +423,8 @@ Work the reader waits on.
 | Cancel  | Only where it stops the work.                                                    | Cancel                    |
 
 - **On a button:** its own verb, with a spinner. “Merge #264” becomes “Merging…”.
-- **A sent comment** shows at once, marked “Sending…”.
+- **A sent comment** shows at once as the comment it is. A ring marks its wait, with no words but
+  the ones a screen reader hears: “Sending…”.
 - **Never** a sentence: “GitHub is merging it”, “Please wait”, “Cancel stops it”, “You can close
   this”. Never a made-up measure.
 
@@ -467,9 +469,10 @@ carries a risk.
 A command that can’t run now.
 
 - **Its control is dimmed,** and the reason is its tooltip or its menu row.
-- **A key pressed with no control in view** gets a toast with the reason alone.
+- **A key pressed with no control in view** has the reason alone in the status bar, until the next
+  press.
 - **Where the dimmed control says it all, say nothing:** Back with no history.
-- **Several reasons** are a list, one line each.
+- **Several reasons** are a list, one line each, in a toast.
 
 | Reason             | Limit                          | Example                         |
 | ------------------ | ------------------------------ | ------------------------------- |
@@ -678,6 +681,7 @@ What an action did.
 | Retrying in 20 s      | A countdown, which says what it’s waiting for.                                                          |
 | about 5 min           | An estimate. Never `~`. Outside a column that names it, it says what it’s of: “merges in about 12 min”. |
 | 14:05                 | A time of day, in the system’s own format.                                                              |
+| Nov 12, 2026, 14:05   | The day and time, in the system’s own format, in the tooltip of “2 h ago”. “edited” has “Edited” first. |
 
 Never milliseconds. Never “a moment”, “a while” or “soon”.
 

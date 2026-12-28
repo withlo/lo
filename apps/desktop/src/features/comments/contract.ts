@@ -10,14 +10,14 @@
 // of that goes through a request.
 
 import type { AttachmentRefusal } from '@lo/github';
-import { isImageAddress, MAX_IMAGE_SIZE } from '@lo/markdown';
+import { DEFAULT_LIMITS, isImageAddress, MAX_IMAGE_SIZE } from '@lo/markdown';
 import { z } from 'zod';
 
 import { cause } from '../../ipc/cause.ts';
 import { defineContract, reply } from '../../ipc/contract.ts';
 import { login as account } from '../accounts/contract.ts';
 import { comparisonKey } from '../diff/contract.ts';
-import { oid, tabId } from '../tab/contract.ts';
+import { oid, pullOpening, type PullOpening, tabId } from '../tab/contract.ts';
 
 /**
  * The most posts one ask names: what one read asks GitHub for (`RenderedBodies`' `nodes(ids:)`
@@ -57,11 +57,32 @@ export interface RenderedPost {
  * GitHub gave it; each post's GitHub gave; and the posts GitHub gave none for, deleted since or
  * not ones the account can see.
  */
-export interface Bodies {
-  description: string | null;
-  posts: RenderedPost[];
+export interface Bodies extends KeptBodies {
   gone: string[];
 }
+
+/** The HTML Lo kept of the posts asked about: nothing of one it didn't, or that's changed since. */
+export interface KeptBodies {
+  description: string | null;
+  posts: RenderedPost[];
+}
+
+/**
+ * The most characters of a post's Markdown sent: four times GitHub's limit for a body, which counts
+ * characters as code points, and more than `@lo/markdown` reads of it.
+ */
+export const MARKDOWN_LIMIT = 4 * DEFAULT_LIMITS.length;
+
+/** Posts whose HTML is asked for, each with its Markdown as the window has it. */
+const askedPosts = z.strictObject({
+  id: tabId,
+  posts: z
+    .array(z.strictObject({ id: postId, markdown: z.string().max(MARKDOWN_LIMIT) }))
+    .max(POSTS_AN_ASK),
+  /** The description's Markdown, when its HTML is asked for too. */
+  description: z.string().max(MARKDOWN_LIMIT).nullable(),
+});
+export type AskedPosts = z.output<typeof askedPosts>;
 
 /** A node ID, as GitHub gives one. */
 const nodeId = z.string().min(1).max(256);
@@ -86,9 +107,15 @@ const diffSide = z.enum(['LEFT', 'RIGHT']);
 export const BODY_LIMIT = 262_144;
 
 /**
+ * One send of a comment, as the window that sent it names it, or main, for one it found on its way
+ * as Lo started: what tells the comment GitHub made of it from any other.
+ */
+const sendId = z.uuid();
+
+/**
  * A comment in a review thread, as `@lo/review`'s `ThreadComment` has it, with `null` for what
  * GitHub didn't give, and its author's kind of account (`__typename`), which says whether it has an
- * avatar of its own.
+ * avatar of its own. One sent from Lo since it started says which send made it, as `sent`.
  */
 export const threadComment = z.strictObject({
   id: nodeId,
@@ -102,6 +129,7 @@ export const threadComment = z.strictObject({
   viewerCanUpdate: z.boolean(),
   viewerCanDelete: z.boolean(),
   review: nodeId.nullable(),
+  sent: sendId.optional(),
 });
 export type ThreadCommentRow = z.output<typeof threadComment>;
 
@@ -164,6 +192,19 @@ export const threadsView = z.strictObject({
 export type ThreadsView = z.output<typeof threadsView>;
 
 /**
+ * What's sent of a view's review threads as they change (`sendings.ts`): the view, with each thread
+ * that's as it was in the sending before by its ID alone. `turn` counts the sendings, every view's
+ * together, and `after` is the one those IDs go on from: none when it names no thread so.
+ */
+export const threadsSent = z.strictObject({
+  ...threadsView.shape,
+  threads: z.array(z.union([nodeId, reviewThread])),
+  turn: z.int().positive(),
+  after: z.int().positive().nullable(),
+});
+export type ThreadsSent = z.output<typeof threadsSent>;
+
+/**
  * Your pending review on a view's pull request: `loading` until it's read, `none`, `unknown` when
  * GitHub left it out, so Lo can't tell, or `pending`, with the revision it's on (none once GitHub
  * no longer has it) and how many comments it holds.
@@ -181,8 +222,15 @@ export const pendingReview = z.discriminatedUnion('kind', [
 ]);
 export type PendingReviewRow = z.output<typeof pendingReview>;
 
-/** Your pending review on a view's pull request, sent each time it changes. */
-export const reviewView = z.strictObject({ id: tabId, review: pendingReview });
+/**
+ * Your pending review on a view's pull request, sent each time it changes, with the sends it was
+ * read after, newest last: it counts what they added.
+ */
+export const reviewView = z.strictObject({
+  id: tabId,
+  review: pendingReview,
+  sent: z.array(sendId).optional(),
+});
 export type ReviewView = z.output<typeof reviewView>;
 
 /**
@@ -348,10 +396,10 @@ export type Sending = z.output<typeof sending>;
 /**
  * A comment box's draft: where it is, its text, when it was last saved, whether it was saved before
  * Lo started, and how sending it stands, with the text sent while it may be on GitHub, and when, by
- * GitHub's clock, once Lo knows how far it is from this computer's. An
- * edit's has `base`, the comment's text on GitHub when the edit started. One written on an
- * overview's code block has `home`, the block. One on the diff's old side has `old`, what its lines
- * are numbered in.
+ * GitHub's clock, once Lo knows how far it is from this computer's. A comment's on its way, or
+ * looked for, has `send`, which names that send. An edit's has `base`, the comment's text on GitHub
+ * when the edit started. One written on an overview's code block has `home`, the block. One on the
+ * diff's old side has `old`, what its lines are numbered in.
  */
 export const draftRow = z.strictObject({
   place: draftPlace,
@@ -361,6 +409,7 @@ export const draftRow = z.strictObject({
   sending: sending.nullable(),
   sent: z.string().max(BODY_LIMIT).nullable(),
   sentAt: z.number().int().nonnegative().nullable(),
+  send: sendId.optional(),
   base: z.string().max(BODY_LIMIT).nullable(),
   home: draftHome.nullable(),
   old: oldSide.optional(),
@@ -372,8 +421,9 @@ const moves = z.number().int().nonnegative().optional();
 
 /**
  * The drafts of a view's account on its pull request, sent each time they change, with those that
- * just moved, `from` a place `to` another: where their lines are now that the diff starts elsewhere,
- * or after the draft another name of the repository has at `from`. A box open on one goes with it.
+ * just moved, `from` a place `to` another: to a newer push, where their lines are now that the diff
+ * starts elsewhere, or after the draft another name of the repository has at `from`. Its box goes
+ * with it, open or not, with all it holds.
  * `moves` counts the drafts that had gone to another place by then, since Lo started, for a send to
  * say what the window had heard of.
  */
@@ -648,41 +698,68 @@ export const deleteAsked = z.strictObject({
 });
 export type DeleteAsked = z.output<typeof deleteAsked>;
 
+/**
+ * What a comment that was pressed to go, and waits for a file in it to upload, goes in: your pending
+ * review, which waits for it too, or nothing (`alone`), as an edit does.
+ */
+export const draftWaits = z.enum(['review', 'alone']);
+export type DraftWaits = z.output<typeof draftWaits>;
+
+/**
+ * A comment, or an edit, that didn't go, as its window went while it waited for a file in it to
+ * upload: whose draft it is (`as`), on which pull request, and where.
+ */
+export interface UnsaidComment {
+  pull: PullOpening;
+  as: string;
+  place: DraftPlaceRow;
+}
+
 export const contract = defineContract('comments', {
   requests: {
     /**
-     * The HTML GitHub renders for the posts on view `id`'s pull request named by `posts`, and for
-     * its description when `description` is set, read as the view's account at the front of its
-     * queue, with each attachment at its lasting address. Main keeps none of it. Fails as
-     * `missing` for no such view, as `refused` for one that acts as nobody or shows a run of a
-     * stack's layers, and as `failed`, with why, when GitHub couldn't be read.
+     * The HTML GitHub renders for `posts` on view `id`'s pull request, and for its description when
+     * that's given, read as the view's account at the front of its queue, with each attachment at
+     * its lasting address, and kept for {@link kept}. Fails as `missing` for no such view, as
+     * `refused` for one that acts as nobody or shows a run of a stack's layers, and as `failed`,
+     * with why, when GitHub couldn't be read.
      */
-    bodies: {
-      input: z.strictObject({
-        id: tabId,
-        posts: z.array(postId).max(POSTS_AN_ASK),
-        description: z.boolean(),
-      }),
-      reply: reply<Bodies>(),
-    },
+    bodies: { input: askedPosts, reply: reply<Bodies>() },
+    /** What Lo kept of the same as view `id`'s account last read it, in this run or an earlier one. */
+    kept: { input: askedPosts, reply: reply<KeptBodies>() },
     /** How big each image main measured is, in this run or an earlier one: `measured` adds to it. */
     sizes: { input: z.undefined(), reply: reply<MeasuredImage[]>() },
     /**
-     * What main has of a view's review threads, your pending review and your drafts now, which
-     * `threads`, `review` and `drafts` then keep up to date: nothing for a view main doesn't
-     * follow.
+     * What main has of a view's review threads and your pending review now, which `threads` and
+     * `review` then keep up to date: nothing for a view main doesn't follow. `turn` is the sending of
+     * `threads` that said the same.
      */
     current: {
       input: z.strictObject({ id: tabId }),
       reply: reply<{
         threads: ThreadsView | undefined;
+        turn: number | undefined;
         review: ReviewView | undefined;
-        drafts: DraftsView | undefined;
       }>(),
     },
     /**
-     * Reads view `id`'s review threads and your pending review again now, after a read that failed,
-     * which `threads` then says as it goes: it reads nothing for a view whose last read didn't fail.
+     * Your pending review alone, as `current` has it, for what draws none of the threads: a large
+     * pull request's are half a megabyte.
+     */
+    currentReview: {
+      input: z.strictObject({ id: tabId }),
+      reply: reply<ReviewView | undefined>(),
+    },
+    /** What main has of your drafts on a view now, which `drafts` then keeps up to date. */
+    currentDrafts: {
+      input: z.strictObject({ id: tabId }),
+      reply: reply<DraftsView | undefined>(),
+    },
+    /**
+     * Reads view `id`'s review threads again now: with your pending review, after a read that failed,
+     * which `threads` then says as it goes; or, after one that left some comments out, keeping what
+     * it gave, and answering once that's read or can't be. It reads nothing for a view whose last
+     * read gave everything.
      */
     reread: { input: z.strictObject({ id: tabId }), reply: reply<void>() },
     /**
@@ -690,7 +767,8 @@ export const contract = defineContract('comments', {
      * account that wrote it, `as`, which the view acts as, or did: blank text removes it. `home`,
      * when it's given, is the code block the box was written on, or none; otherwise the draft keeps
      * the one it has. A comment on the diff's old side says `on`, what numbers its lines: the view
-     * may start elsewhere by now, and its draft goes to its lines there. A view whose tab has closed
+     * may start elsewhere by now, and its draft goes to its lines there. `waits` says the comment was
+     * pressed to go, and waits for a file in it to upload (`unsaid`). A view whose tab has closed
      * keeps it too: what was typed last can come as the tab goes, unless another view has written it
      * since. Fails as `missing` for no such view, and as `refused` for that, or for an account it
      * never acted as.
@@ -703,6 +781,7 @@ export const contract = defineContract('comments', {
         text: z.string().max(BODY_LIMIT),
         home: draftHome.nullable().optional(),
         on: numbered.optional(),
+        waits: draftWaits.optional(),
       }),
       reply: reply<void>(),
     },
@@ -715,11 +794,23 @@ export const contract = defineContract('comments', {
       reply: reply<void>(),
     },
     /**
-     * Opens the pull request of view `id`, whose tab has closed, in a tab again, as `as`, who wrote
-     * a draft there, unless the repository's other tabs act as another account by now. Replies with
-     * the view that shows it.
+     * Opens the pull request of view `id`, whose tab has closed, or `pull`, as one of `unsaid` names
+     * it, in a tab again, as `as`, who wrote a draft there, unless the repository's other tabs act as
+     * another account by now. Replies with the view that shows it.
      */
-    openAgain: { input: z.strictObject({ id: tabId, as: account }), reply: reply<string>() },
+    openAgain: {
+      input: z.union([
+        z.strictObject({ id: tabId, as: account }),
+        z.strictObject({ pull: pullOpening, as: account }),
+      ]),
+      reply: reply<string>(),
+    },
+    /**
+     * The comments that waited for a file to upload as the window they were pressed in went, so they
+     * didn't go: a window asks as it opens, and says each in a toast. Each is said once, and is a
+     * draft like any other from then on.
+     */
+    unsaid: { input: z.undefined(), reply: reply<UnsaidComment[]>() },
     /**
      * Which comments GitHub takes on the file at `path` (at `previous` in the base, when the pull
      * request renames it), as view `id` shows it, its lines numbered as `on` says, from the local
@@ -747,8 +838,9 @@ export const contract = defineContract('comments', {
      * as the draft until GitHub takes it. One write to a pull request goes at a time: this one waits
      * for the last one's answer. Never sent again by itself. `moves` is what the view's drafts last
      * said: one whose draft has gone from `place` since is sent from where it is. `on` is what numbers
-     * its lines on the old side, as `draft` has it. This and the other writes below are refused as
-     * `account`, and nothing is sent, once the view acts as another account than `as`.
+     * its lines on the old side, as `draft` has it. `send` names this send, for the comment GitHub
+     * makes of it to be told by. This and the other writes below are refused as `account`, and nothing
+     * is sent, once the view acts as another account than `as`.
      */
     send: {
       input: z.strictObject({
@@ -759,6 +851,7 @@ export const contract = defineContract('comments', {
         how: z.enum(['review', 'now']),
         moves,
         on: numbered.optional(),
+        send: sendId,
       }),
       reply: reply<SendOutcome>(),
     },
@@ -861,8 +954,8 @@ export const contract = defineContract('comments', {
     },
   },
   topics: {
-    /** A view's review threads, each time they change. */
-    threads: threadsView,
+    /** A view's review threads, each time they change: whole, but for those that didn't. */
+    threads: threadsSent,
     /** Your pending review on a view's pull request, each time it changes. */
     review: reviewView,
     /** The drafts of a view's account on its pull request, each time they change. */

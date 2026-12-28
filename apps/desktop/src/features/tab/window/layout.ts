@@ -7,9 +7,7 @@
 // so do the keys that size what has focus, which draw the edge as pressed while they're held. What
 // the row has no room for at its minimum is put away, the threads panel first, then the left panel,
 // then the view without focus, but never what was asked for last before the others, and comes back
-// as soon as there's room. A panel asked for, put back by Reset layout, or back as its key or button
-// closes the other, fades in as it arrives; one back as the window widens, or as a drag closes the
-// other, is just there. The layout keeps the old side's share of a side-by-side diff's width too,
+// as soon as there's room. The layout keeps the old side's share of a side-by-side diff's width too,
 // for every one, and whether a diff is side by side where two sides are tight: the diff draws its own
 // sides, and a view with an edge inside it, as that diff has between its sides, has the keys that
 // size what has focus move it (`sizeInView`).
@@ -242,35 +240,13 @@ export function drawable(edge: Edge): true | string {
   return drawn[edge] !== undefined || !drawn.cramped[edge] || 'Widen the window first';
 }
 
-/** The panels that fade in as they're next drawn: asked for, or put back by Reset layout. */
-const arriving = new Set<Edge>();
-
-/** Makes `change`, and has each panel it draws that wasn't drawn fade in as it arrives. */
-function arrive(change: () => void): void {
-  const before = drawnRow();
-  change();
-  const after = drawnRow();
-  for (const edge of EDGES) {
-    if (before[edge] === undefined && after[edge] !== undefined) arriving.add(edge);
-  }
-  // One that isn't drawn by then after all doesn't fade in later, as the window widens.
-  if (arriving.size > 0) requestAnimationFrame(() => arriving.clear());
-}
-
-/** Whether panel `edge` fades in as it's drawn now, which it does once after it's asked for. */
-export function arrives(edge: Edge): boolean {
-  return arriving.delete(edge);
-}
-
 /**
  * Asks for panel `edge`, as its key or its button does: it opens, or if it's open but put away,
  * it's drawn, and the other gives way.
  */
 export function askPanel(edge: Edge): void {
-  arrive(() => {
-    row.setState({ asked: edge });
-    setPanel(edge, { open: true });
-  });
+  row.setState({ asked: edge });
+  setPanel(edge, { open: true });
 }
 
 /**
@@ -288,12 +264,11 @@ export function closePanel(edge: Edge): void {
 
 /**
  * Opens or closes panel `edge`, as its key or its button does: one drawn closes, and one that
- * isn't is asked for. Says which it did. The other panel, put away for this one, fades in as it
- * comes back.
+ * isn't is asked for. Says which it did.
  */
 export function togglePanel(edge: Edge): 'opened' | 'closed' {
   if (panelDrawn(edge)) {
-    arrive(() => closePanel(edge));
+    closePanel(edge);
     return 'closed';
   }
   askPanel(edge);
@@ -387,26 +362,19 @@ function inView(): { edge: ViewEdge; width: number; min: number; max: number } |
   return undefined;
 }
 
-/**
- * Asks for the code beside a reading view, as `o` does: drawn, and what has no room gives way.
- * What a panel put away for it gives back as it closes fades in.
- */
+/** Asks for the code beside a reading view, as `o` does: drawn, and what has no room gives way. */
 export function askBeside(): void {
-  arrive(() => {
-    row.setState({ asked: 'beside' });
-    layout.setState({ beside: true });
-  });
+  row.setState({ asked: 'beside' });
+  layout.setState({ beside: true });
 }
 
 /**
  * Takes the code from beside a reading view, as `o` does again: one view, and a panel put away for
- * the two fades in as it comes back.
+ * the two comes back.
  */
 export function closeBeside(): void {
-  arrive(() => {
-    if (row.getState().asked === 'beside') row.setState({ asked: undefined });
-    layout.setState({ beside: false });
-  });
+  if (row.getState().asked === 'beside') row.setState({ asked: undefined });
+  layout.setState({ beside: false });
 }
 
 /**
@@ -535,16 +503,14 @@ export function firstLayout(): boolean {
 
 /**
  * Puts the layout back as it first was, as Reset layout does: focus in a panel that closes goes
- * back to the middle view, and one that opens fades in.
+ * back to the middle view.
  */
 export function resetLayout(): void {
-  arrive(() => {
-    for (const edge of EDGES) {
-      if (!FIRST_LAYOUT[edge].open) closePanel(edge);
-    }
-    row.setState({ asked: undefined });
-    layout.setState(FIRST_LAYOUT, true);
-  });
+  for (const edge of EDGES) {
+    if (!FIRST_LAYOUT[edge].open) closePanel(edge);
+  }
+  row.setState({ asked: undefined });
+  layout.setState(FIRST_LAYOUT, true);
 }
 
 /** The layout as main last had it, as JSON, so what main sent isn't sent back. */

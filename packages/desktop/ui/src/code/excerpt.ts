@@ -18,7 +18,9 @@
 // or anywhere when no scroll can take them off. Whatever scrolls around it keeps the rest where it
 // is as the excerpt changes height. A thread or a box opening on a line, as the cursor coming
 // there, says so first (`askToShowLine`), so a block around the excerpt that cut the line off shows
-// it whole before anything opens on it.
+// it whole before anything opens on it. By the pointer, a click on a line's number, or on the `+`
+// that comes beside it, comments on that line, and a drag from there on the lines it crosses, as in
+// the diff (`plus.ts`).
 //
 // Callers see none of this: they name the file by their own id, places by that id, a side and a
 // line, and reach the excerpt only through `ExcerptView` (`api.ts`). Keys reach it through the
@@ -41,27 +43,30 @@ import {
   setScopeSource,
   type Target,
 } from '../commands/index.ts';
+import { UNSEARCHED_ATTRIBUTE } from '../find.ts';
 import { handOffFocus } from '../focus.ts';
 import { reveal, ROWS_ATTRIBUTE } from '../reveal.ts';
-import type {
-  BoxFrame,
-  ComposeOptions,
-  Composer,
-  ComposerEvents,
-  DraftMark,
-  ExcerptEvents,
-  ExcerptInit,
-  ExcerptView,
-  Mode,
-  Place,
-  RenderPopover,
-  RenderThread,
-  Side,
-  Span,
-  Spot,
-  ThreadsMode,
-  ThreadView,
-  VimKey,
+import { inSight } from '../sight.ts';
+import {
+  type BoxFrame,
+  type ComposeOptions,
+  type Composer,
+  type ComposerEvents,
+  type DraftMark,
+  type ExcerptEvents,
+  type ExcerptInit,
+  type ExcerptView,
+  type Mode,
+  type Place,
+  type RenderPopover,
+  type RenderThread,
+  type Side,
+  type Span,
+  type Spot,
+  type ThreadsMode,
+  type ThreadView,
+  type VimKey,
+  viewControls,
 } from './api.ts';
 import {
   type At,
@@ -75,6 +80,7 @@ import { CommentBox, placeKey } from './comments.ts';
 import { boxDraftKey, handleEnd, HandleTips, handleTip, linesWords } from './handles.ts';
 import { fileMarks } from './decorations.ts';
 import { askToShowLine, codeEditor } from './editor.ts';
+import { hearFind } from './find.ts';
 import { type FileTokens, highlighting, lineStarts, tokensChanged } from './highlight.ts';
 import {
   addCodeEditor,
@@ -95,6 +101,7 @@ import { landLine } from './landing.ts';
 import { laneUpdate, setLane, threadLane } from './lanes.ts';
 import { marking } from './marks.ts';
 import { type Band, pickLines, restingEnd } from './pick.ts';
+import { Plus, type PlusRow } from './plus.ts';
 import { closeShared, type PopRoom, sharedPop } from './popover.ts';
 import {
   type LaneUpdate,
@@ -110,8 +117,8 @@ import {
   setLit,
   UNLIT,
 } from './ranges.ts';
-import { cardInSight, lineInSight, lineOn } from './sight.ts';
-import { commentIn, type ThreadHost, Threads } from './threads.ts';
+import { lineInSight, lineOn } from './sight.ts';
+import { commentIn, named, newNames, rangeNamed, type ThreadHost, Threads } from './threads.ts';
 import { type Tip, tips } from './tip.ts';
 import { FileNoteWidget, ThreadSizes, ThreadWidget } from './widgets.ts';
 
@@ -282,25 +289,38 @@ const TOUCH = ['pointerdown', KEY_EVENT] as const;
 const PANES: readonly Pane[] = ['inline'];
 
 /**
- * A drag from an end of an open box's bracket, a handle: the end at `anchor` stays and the one at
- * `end` follows the pointer, on the box's side, both lines of it the excerpt shows; `way` holds the
- * end to its side of the other, or, on one line, lets it go either way.
+ * A drag that picks lines: the end at `anchor` stays and the one at `end` follows the pointer, on
+ * one side, both lines of it the excerpt shows.
  */
-interface EndDrag {
-  readonly box: CommentBox;
-  /** The lane's name for the box's lines, its handles' range. */
-  readonly key: string;
+interface Drag {
   readonly side: Side;
   readonly anchor: number;
   end: number;
+  started: boolean;
+  stop: (() => void) | undefined;
+}
+
+/** A drag from the `+`, which comments on the lines it picks. */
+interface PlusDrag extends Drag {
+  /** Where it started, and what a click there comments on, for a drag that ends on its own line. */
+  readonly row: PlusRow;
+  readonly target: Target;
+}
+
+/**
+ * A drag from an end of an open box's bracket, a handle, on the box's side: `way` holds the end that
+ * moves to its side of the other, or, on one line, lets it go either way.
+ */
+interface EndDrag extends Drag {
+  readonly box: CommentBox;
+  /** The lane's name for the box's lines, its handles' range. */
+  readonly key: string;
   readonly way: -1 | 0 | 1;
   /** The box's last line as the drag began, and its first. */
   readonly place: At;
   readonly first: number;
   /** What had focus as it was pressed, which gets it back. */
   readonly had: Element | null;
-  started: boolean;
-  stop: (() => void) | undefined;
 }
 
 /** The nearest box around `element` that scrolls up and down, or else its page's body. */
@@ -373,8 +393,10 @@ class Excerpt implements ExcerptView {
     CommentBox,
     { place: At; from: { side: Side; line: number } | undefined }
   >();
-  /** A drag from an end of an open box's bracket, while one is on. */
-  #drag: EndDrag | undefined;
+  /** The control that follows the pointer down the gutter, with its `+`: a click on it comments. */
+  readonly #plus: Plus;
+  /** A drag from the `+` or an end of an open box's bracket, while one is on. */
+  #drag: PlusDrag | EndDrag | undefined;
   /** Between lines, the box that stepped aside for a drag, and the document line it was under. */
   #aside: { box: CommentBox; line: number } | undefined;
   /** Where that box waits, unseen, until it's drawn again. */
@@ -475,6 +497,7 @@ class Excerpt implements ExcerptView {
       }),
     });
     this.#view = view;
+    hearFind(view, on.find);
     addCodeEditor(view, {
       // Lo's motions stop at changes, files and threads, which an excerpt doesn't go between.
       jump: () => undefined,
@@ -497,6 +520,25 @@ class Excerpt implements ExcerptView {
       tips(this.dom, (control) => this.#tipOf(control)),
     );
     this.dom.addEventListener('contextmenu', (event) => this.#contextMenu(event));
+    this.#plus = new Plus(
+      {
+        // In the editor, so what watches the page for what it draws doesn't hear of it.
+        root: view.dom,
+        // The page around it scrolls, with whatever it's in.
+        scrolls: this.dom.ownerDocument,
+        command: viewControls.commentOnBlock,
+        editors: () => [view],
+        targetAt: (_view, line) => {
+          const target = this.#targetAt(line);
+          return target.kind === 'line' ? target : undefined;
+        },
+        inset: () => 0,
+        band: () => this.#visible(),
+        origin: () => view.dom.getBoundingClientRect(),
+        held: () => this.#drag !== undefined,
+      },
+      this.#pressPlus,
+    );
     // An end of an open box's bracket drags, and its click does nothing.
     this.dom.addEventListener('pointerdown', this.#pressHandle);
     this.#handleTips = new HandleTips(this.dom);
@@ -601,11 +643,12 @@ class Excerpt implements ExcerptView {
     for (const box of this.#boxSpans.keys()) if (box.hasFocus) this.#pickedBox = box;
     if (this.#pickedBox && !this.#boxSpans.has(this.#pickedBox)) this.#pickedBox = undefined;
     const between = this.#mode === 'between' && this.#pickedBox !== undefined;
-    // A drag from an end of a box's bracket keeps the bracket lit, and picks the lines it's on.
+    // The lines a drag picks are picked over everything else, and one from an end of a box's
+    // bracket keeps the bracket lit.
     const dragged = this.#drag?.started === true ? this.#drag : undefined;
     const lit = lightOf({
       pinned: dragged
-        ? { picked: { lane: 'threads', key: dragged.key } }
+        ? { picked: 'box' in dragged ? { lane: 'threads', key: dragged.key } : undefined }
         : this.#mode === 'beside'
           ? this.#beside.pinnedLight()
           : between
@@ -786,9 +829,9 @@ class Excerpt implements ExcerptView {
   }
 
   /**
-   * A bubble's tip: what a click on it does. A draft's own runs its command, whose label and key it
-   * says, or why it can't run, which also dims it. A thread's mark beside lines has none: what the
-   * pointer resting on it shows is its thread.
+   * A control's tip: what a click on it does. The `+` and a draft's own mark run a command, whose
+   * label and key it says, or why it can't run, which also dims it. A thread's mark beside lines has
+   * none: what the pointer resting on it shows is its thread.
    */
   #tipOf(control: HTMLElement): Tip | undefined {
     const end = handleEnd(control);
@@ -796,7 +839,7 @@ class Excerpt implements ExcerptView {
     const { tip, command } = control.dataset;
     if (control.dataset.beside !== undefined) return undefined;
     if (command === undefined) return tip === undefined ? undefined : { label: tip };
-    const target = this.#markTarget(control);
+    const target = control === this.#plus.dom ? this.#plus.target : this.#markTarget(control);
     const shown = target ? controlOf(command, target) : undefined;
     if (!shown) return undefined;
     if (shown.off === undefined) control.removeAttribute('aria-disabled');
@@ -815,11 +858,41 @@ class Excerpt implements ExcerptView {
   }
 
   /**
+   * A click on the `+`, or on its line's number, comments on that line, and with Shift on the lines
+   * from the cursor's to it, while the cursor shows and both are on one side.
+   */
+  #clickedPlus(event: MouseEvent): void {
+    event.preventDefault();
+    // A drag from it ran Comment as it was let go, or dropped it: the click it ends in is none.
+    if (!this.#plus.takesClick()) return;
+    const { target, row } = this.#plus;
+    if (!target || !row) return;
+    const { state, hasFocus } = this.#view;
+    const cursor = this.#placeAt(state.doc.lineAt(state.selection.main.head).number);
+    const { side, line } = this.#placeAt(row.line);
+    this.#plus.hide();
+    const spans = event.shiftKey && hasFocus && cursor.side === side && cursor.line !== line;
+    runControl(
+      viewControls.commentOnBlock,
+      spans ? { kind: 'line', at: this.#spanOf(side, cursor.line, line) } : target,
+    );
+  }
+
+  /** The lines of `side` from `one` to `other`, whichever is first, as the caller names them. */
+  #spanOf(side: Side, one: number, other: number): Span {
+    return { file: this.#id, side, from: Math.min(one, other), to: Math.max(one, other) };
+  }
+
+  /**
    * A click on a thread's bubble collapses its thread, or expands it again. Beside lines, a click
    * on a thread's mark pins its popover and takes focus into it, or closes it, and one on a draft's
    * own opens its box again, as `⏎` on its line does.
    */
   readonly #clicked = (event: MouseEvent): void => {
+    if (event.target instanceof Node && this.#plus.dom.contains(event.target)) {
+      this.#clickedPlus(event);
+      return;
+    }
     if (this.#mode === 'beside') {
       const draft =
         event.target instanceof Element
@@ -876,7 +949,11 @@ class Excerpt implements ExcerptView {
     this.#hosts.render = render;
     this.#given = threads;
     if (options.popover) this.#beside.render = options.popover;
+    this.#rename(threads);
     const next = this.#placed(threads);
+    // A search of the page looks at its code, and not at what's said on it.
+    if (next.size > 0) this.dom.setAttribute(UNSEARCHED_ATTRIBUTE, 'comments');
+    else this.dom.removeAttribute(UNSEARCHED_ATTRIBUTE);
     if (this.#mode === 'beside') {
       this.#placeBeside(next);
       return;
@@ -894,6 +971,24 @@ class Excerpt implements ExcerptView {
       return;
     }
     this.#showThreads(next);
+  }
+
+  /**
+   * The threads drawn that `threads` gives another id go by it from now on, as the diff view's do:
+   * each stays the thread it was, its card, its mark and the pointer on it.
+   */
+  #rename(threads: readonly ThreadView[]): void {
+    const names = newNames(
+      threads,
+      (id) =>
+        this.#hosts.get(id) !== undefined ||
+        [...this.#threads.values()].some((drawn) => drawn.some((thread) => thread.id === id)),
+    );
+    if (names.size === 0) return;
+    this.#hosts.rename(names);
+    this.#setDrawn(new Map([...this.#threads].map(([line, drawn]) => [line, named(drawn, names)])));
+    this.#pointed = rangeNamed(this.#pointed, names);
+    this.#beside.rename(names);
   }
 
   /** The threads on lines the excerpt shows, by the document line they're under. */
@@ -1276,7 +1371,7 @@ class Excerpt implements ExcerptView {
   #closeBox(box: CommentBox, how: 'escape' | 'sent' | 'landed' | 'dismiss'): void {
     // A drag from an end of its bracket ends with it, the box back in its place first.
     const drag = this.#drag;
-    if (drag?.box === box) {
+    if (drag && 'box' in drag && drag.box === box) {
       drag.stop?.();
       this.#endDrag(drag, false);
     }
@@ -1319,7 +1414,92 @@ class Excerpt implements ExcerptView {
     return undefined;
   }
 
-  // Handles ----------------------------------------------------------------------------------
+  // Picking lines ----------------------------------------------------------------------------
+
+  /**
+   * A press on the `+`: a move of 4 px or more starts picking lines from its line, whose far end
+   * follows the pointer's row, held on the lines of its side the excerpt shows, and lets go into
+   * Comment on them. A press let go with no move is the `+`'s click, on its line.
+   */
+  readonly #pressPlus = (event: PointerEvent): void => {
+    const { target, row, dimmed } = this.#plus;
+    // Dimmed, it comments on nothing: its click says why.
+    if (!target || !row || dimmed || this.#drag) return;
+    const { side, line } = this.#placeAt(row.line);
+    const drag: PlusDrag = {
+      row,
+      target,
+      side,
+      anchor: line,
+      end: line,
+      started: false,
+      stop: undefined,
+    };
+    const stop = pickLines(this.#plus.dom, event, {
+      follow: (y) => this.#followPlus(drag, y),
+      band: () => this.#paneBand(),
+      scroll: (by) => this.#scrollPane(by),
+      known: () => true,
+      end: () => {
+        this.#endPlus(drag);
+        // Back on its own line, it's the `+`'s click there; else Comment on the lines it picked.
+        const span = this.#spanOf(side, drag.anchor, drag.end);
+        runControl(
+          viewControls.commentOnBlock,
+          span.from === span.to ? target : { kind: 'line', at: span },
+        );
+      },
+      cancel: () => this.#endPlus(drag),
+      click: () => {
+        if (this.#drag === drag) this.#drag = undefined;
+      },
+    });
+    if (!stop) return;
+    drag.stop = stop;
+    this.#drag = drag;
+  };
+
+  /**
+   * The pointer at `y` in a drag from the `+`: its far end goes to the row there, the rows between
+   * take the picked ground, and the `+` stays filled on its first line. The words its tip says.
+   */
+  #followPlus(drag: PlusDrag, y: number): string {
+    if (!drag.started) {
+      drag.started = true;
+      this.#plus.drag();
+    }
+    drag.end = this.#endAt(drag, y, 0);
+    this.#relight();
+    this.#plus.hold(drag.row.view, drag.row.line);
+    return linesWords(drag.side, drag.anchor, drag.end);
+  }
+
+  /** A drag from the `+` let go or dropped: what it drew goes. */
+  #endPlus(drag: PlusDrag): void {
+    if (this.#drag !== drag) return;
+    this.#drag = undefined;
+    this.#plus.release();
+    this.#relight();
+  }
+
+  /**
+   * Where `drag`'s far end rests with the pointer at `y`: the line of its side on the row there, or
+   * the nearest toward the end that stays, never past that one the way `way` holds it to.
+   */
+  #endAt({ side, anchor }: Drag, y: number, way: -1 | 0 | 1): number {
+    const view = this.#view;
+    const start = this.#docLine(side, anchor);
+    if (start === undefined) return anchor;
+    const band = this.#visible();
+    const at = Math.max(band.top + 1, Math.min(band.bottom - 1, y));
+    const row = view.state.doc.lineAt(view.lineBlockAtHeight(at - view.documentTop).from).number;
+    const toward = way < 0 ? Math.min(row, start) : way > 0 ? Math.max(row, start) : row;
+    const onSide = (line: number): boolean => {
+      const place = this.#placeAt(line);
+      return place.line > 0 && place.side === side;
+    };
+    return this.#placeAt(restingEnd(start, toward, onSide)).line;
+  }
 
   /**
    * A press on an end of an open box's bracket, a handle: a move of 4 px or more drags that end to
@@ -1352,6 +1532,7 @@ class Excerpt implements ExcerptView {
       started: false,
       stop: undefined,
     };
+    this.#plus.hide();
     const stop = pickLines(control, event, {
       follow: (y) => this.#followEnd(drag, y),
       band: () => this.#paneBand(),
@@ -1393,9 +1574,8 @@ class Excerpt implements ExcerptView {
    */
   #followEnd(drag: EndDrag, y: number): string | undefined {
     if (this.#drag !== drag) return undefined;
-    const start = this.#docLine(drag.side, drag.anchor);
     // Its box gone, or threads shown the other way, meanwhile: it's dropped.
-    if (start === undefined || this.#handled(drag.key)?.box !== drag.box) {
+    if (this.#handled(drag.key)?.box !== drag.box) {
       this.#endDrag(drag, false);
       drag.stop?.();
       return undefined;
@@ -1404,16 +1584,7 @@ class Excerpt implements ExcerptView {
       drag.started = true;
       this.#stepAside(drag.box, true);
     }
-    const view = this.#view;
-    const band = this.#visible();
-    const at = Math.max(band.top + 1, Math.min(band.bottom - 1, y));
-    const row = view.state.doc.lineAt(view.lineBlockAtHeight(at - view.documentTop).from).number;
-    const toward = drag.way < 0 ? Math.min(row, start) : drag.way > 0 ? Math.max(row, start) : row;
-    const onSide = (line: number): boolean => {
-      const place = this.#placeAt(line);
-      return place.line > 0 && place.side === drag.side;
-    };
-    drag.end = this.#placeAt(restingEnd(start, toward, onSide)).line;
+    drag.end = this.#endAt(drag, y, drag.way);
     const { key, side, anchor, end } = drag;
     this.#beside.drag({ key, file: 0, side, anchor, end });
     this.#relight();
@@ -1742,6 +1913,7 @@ class Excerpt implements ExcerptView {
       case 'box':
       case 'lines':
       case 'notice':
+      case 'link':
       case 'none':
         return undefined;
       default:
@@ -1763,12 +1935,17 @@ class Excerpt implements ExcerptView {
     return around + view.contentDOM.getBoundingClientRect().height;
   }
 
+  linesOnly(): boolean {
+    const threads = this.#mode === 'between' ? this.#threads.size : 0;
+    return threads + this.#boxes.size === 0 && !this.#holding;
+  }
+
   destroy(): void {
+    // A drag under way is dropped, and nothing comes of it.
     const drag = this.#drag;
-    if (drag) {
-      drag.stop?.();
-      this.#endDrag(drag, false);
-    }
+    drag?.stop?.();
+    if (drag && 'box' in drag) this.#endDrag(drag, false);
+    this.#plus.destroy();
     // Focus in its code or its popover goes to the scroll around it, as the overview, not to the
     // page, once they're gone: the scroll found now, while the excerpt is in it.
     const active = this.dom.ownerDocument.activeElement;
@@ -1844,7 +2021,7 @@ class Excerpt implements ExcerptView {
   #threadInSight(id: string): boolean | undefined {
     if (this.#mode === 'beside') return this.#beside.threadInSight(id);
     const card = this.#hosts.get(id)?.dom;
-    return card && cardInSight(card, this.#visible(), this.#view.defaultLineHeight);
+    return card && inSight(card, this.#visible(), this.#view.defaultLineHeight);
   }
 
   /** Brings thread `id`, the one at the cursor, back in sight: its card, or the line of its mark. */

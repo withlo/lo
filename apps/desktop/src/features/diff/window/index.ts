@@ -102,15 +102,6 @@ function threadStops(target: Target): true | string {
   return drawnNow();
 }
 
-/** The code Find… searches, a file whole on screen or the diff, or why there's none. */
-function findable(): { find(): void } | string {
-  const tab = activeTab();
-  const whole = tab?.kind === 'pull' ? wholeDrawn(tab.id) : undefined;
-  if (whole) return whole.view() ?? 'Go to the diff first';
-  const drawn = onScreen();
-  return typeof drawn === 'string' ? drawn : drawn.view;
-}
-
 /** The whole file on screen, as the keys act on it. */
 interface WholeOn {
   readonly tab: PullTab;
@@ -218,7 +209,7 @@ function shownNote(target: LineTarget | NoteTarget): true | string {
 function otherEndNow(target: LineTarget): true | string {
   const drawn = onScreen();
   if (typeof drawn === 'string') return drawn;
-  return movedNow(drawn.view, placeOf(target.at));
+  return movedNow(drawn, placeOf(target.at));
 }
 
 /** The line a target is on, for a link: the cursor's, or the last of the lines selected. */
@@ -359,16 +350,6 @@ export default {
       },
     },
     otherSide: { run: withDiff(({ view }) => view.otherSide()), enabled: drawnNow },
-    find: {
-      run() {
-        const code = findable();
-        if (typeof code !== 'string') code.find();
-      },
-      enabled() {
-        const code = findable();
-        return typeof code === 'string' ? code : true;
-      },
-    },
     // Checked as the diff is drawn: inline beside a reading view, or where two sides are tight and
     // weren't asked for there, whatever Settings says.
     sideBySide: {
@@ -508,6 +489,7 @@ export default {
       id: DIFF_VIEW,
       order: 20,
       label: 'Diff',
+      command: 'diff.show',
       kind: 'code',
       render: ({ tab, shown }) => createElement(Diff, { tab, shown }),
     }),

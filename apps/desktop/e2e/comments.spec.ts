@@ -33,6 +33,7 @@ import {
   keepMenus,
   KEYCHAIN,
   onStacks,
+  recordCopies,
   STACK,
   tabBanners,
   test as base,
@@ -53,16 +54,20 @@ const test = base.extend<{
   remote: string;
   /** Whether the remote is written only once the test says, so the local copy comes late. */
   lateRemote: boolean;
+  /** Posts' HTML, by their IDs, in place of what the cassette has. */
+  drawn: Readonly<Record<string, string>>;
 }>({
   lateRemote: [false, { option: true }],
+  drawn: [{}, { option: true }],
   // oxlint-disable-next-line no-empty-pattern
   github: async ({}, use) => {
     const server = await serveReplay(CASSETTE);
     await use(server);
     await server.close();
   },
-  githubOrigin: async ({ github }, use) => {
-    const front = await serveBodies(CASSETTE, new URL(github.urls.api).origin);
+  githubOrigin: async ({ github, drawn }, use) => {
+    const behind = new URL(github.urls.api).origin;
+    const front = await serveBodies(CASSETTE, behind, undefined, { drawn });
     await use(front.origin);
     await front.close();
   },
@@ -476,6 +481,32 @@ test.describe('beside lines', () => {
   });
 });
 
+test.describe('code in a comment', () => {
+  test.use({
+    drawn: {
+      // The comment that opens the thread on line 2.
+      PRRC_kwDOVleUfc8AAAABEDy9Eg:
+        '<p dir="auto">Fixture C: Start a little higher?</p><div class="highlight highlight-source-ts" dir="auto"><pre class="notranslate"><span class="pl-k">const</span> FIRST = 500;</pre></div>',
+    },
+  });
+
+  test('is colored in a thread over the diff, and its Copy copies it through main', async ({
+    app,
+    page,
+  }) => {
+    const copied = await recordCopies(app);
+    await open(page, COMMENTS_PULL.number);
+    await expect.poll(() => placed(page), { timeout: 20_000 }).toEqual(AT_HEAD);
+    await page.getByRole('button', { name: 'Unresolved thread · line 2', exact: true }).click();
+    const popover = page.getByRole('dialog', { name: 'Unresolved thread · line 2' });
+    await expect(popover.locator('pre .lo-syn-keyword')).toHaveText('const');
+    const copy = popover.getByRole('button', { name: 'Copy', exact: true });
+    await copy.click();
+    await expect(popover.getByRole('button', { name: 'Copied', exact: true })).toBeVisible();
+    expect(await copied()).toEqual(['const FIRST = 500;']);
+  });
+});
+
 test('a thread under a renamed file’s old line shows in its older column', async ({ page }) => {
   // GitHub names it by the file's new path, docs/guide.md, on the base's side.
   await open(page, COMMENTS_RENAME_PULL.number);
@@ -643,10 +674,13 @@ async function dragToLine(
 
 /** The lines each draft with words in it on tab `tab` is on, as main keeps them: `3–6`, or `6`. */
 async function draftLines(page: Page, tab: string): Promise<string[]> {
-  const reply = await page.evaluate((id) => window.lo.invoke('comments.current', { id }), tab);
+  const reply = await page.evaluate(
+    (id) => window.lo.invoke('comments.currentDrafts', { id }),
+    tab,
+  );
   if (!reply.ok) return [];
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- what the contract says.
-  const { drafts } = reply.value as { drafts: DraftsView | undefined };
+  const drafts = reply.value as DraftsView | undefined;
   const lines: string[] = [];
   for (const { text, place } of drafts?.drafts ?? []) {
     if (text.trim() === '' || place.kind !== 'thread' || place.lines === null) continue;
@@ -1061,7 +1095,7 @@ test.describe('writing in a code block’s popover', () => {
   );
 
   onStacks(
-    '`c` on a code block’s line opens its box in the popover; closed with words, its mark stays beside the line, and opens it again',
+    '`c` on a code block’s line opens its box in the popover, as a click on the `+` beside one does; closed with words, its mark stays beside the line, and opens it again',
     async ({ page }) => {
       test.setTimeout(60_000);
       await open(page, STACK.b);
@@ -1083,6 +1117,14 @@ test.describe('writing in a code block’s popover', () => {
       await mark.click();
       const again = await popoverBox(page);
       await expect(again.locator('.cm-content')).toHaveText('A note');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+      await expect(again).toHaveCount(0);
+      // The block shows lines 3 to 6: by the pointer, on its last.
+      await block.locator('.cm-line:visible').nth(3).hover();
+      await block.getByRole('button', { name: 'Comment', exact: true }).click();
+      const last = await popoverBox(page);
+      await expect(last.getByRole('button', { name: /^Lines? / })).toHaveText('Line 6');
     },
   );
 
@@ -1220,10 +1262,7 @@ onStacks(
     // as read with the layers.
     await expect(panel(page)).toContainText('No threads yet');
     // With nothing listed, there's nothing for Next and Previous to go to.
-    const foot = page.locator('[data-lo-threads-foot]');
-    for (const name of ['Next', 'Previous']) {
-      await expect(foot.getByRole('button', { name })).toHaveAttribute('aria-disabled', 'true');
-    }
+    await expect(page.locator('[data-lo-threads-foot]')).toHaveCount(0);
     await expect(stack.locator('[aria-current="true"]')).toHaveAttribute(
       'data-key',
       String(STACK.a),

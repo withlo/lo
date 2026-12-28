@@ -34,7 +34,7 @@ export interface Away {
    * away: the one the tree marks.
    */
   readonly file?: LineTarget | HeaderTarget | undefined;
-  /** Brings the line, or the header, back in sight, while it's out of it. */
+  /** Brings the line, the header or a list's row back in sight, while it's out of it. */
   readonly line?: (() => void) | undefined;
   /** Brings the thread back in sight, while none of it is. */
   readonly thread?: (() => void) | undefined;
@@ -99,6 +99,8 @@ export interface NoteTarget {
 export interface FileTarget {
   kind: 'file';
   file: string;
+  /** From a key on its row, the row is out of sight: what brings it back is its `line`. */
+  away?: Away;
 }
 
 /**
@@ -127,7 +129,7 @@ export interface ThreadTarget {
   collapsed?: boolean;
   /** The comment of it the keyboard's ring is on, as in a thread's popover: what `i` edits. */
   comment?: string;
-  /** From a key in its popover, it's out of sight. */
+  /** From a key in its popover, or on its row in the threads panel, it's out of sight. */
   away?: Away;
 }
 
@@ -135,6 +137,8 @@ export interface ThreadTarget {
 export interface LayerTarget {
   kind: 'layer';
   layer: number;
+  /** From a key on its row, the row is out of sight: what brings it back is its `line`. */
+  away?: Away;
 }
 
 /** A block of an overview. */
@@ -167,6 +171,8 @@ export interface TermTarget {
    * what its own Accept and Dismiss act on, where `a` and `x` take the oldest.
    */
   suggestion?: { readonly from: number; readonly at: string };
+  /** From a key on its row, the row is out of sight: what brings it back is its `line`. */
+  away?: Away;
 }
 
 /**
@@ -194,6 +200,8 @@ export interface TabTarget {
 export interface RowTarget {
   kind: 'row';
   row: string;
+  /** From a key, the row is out of sight: what brings it back is its `line`. */
+  away?: Away;
 }
 
 /** A comment box, by its caller's name for it: what its frame's buttons do. */
@@ -225,6 +233,15 @@ export interface NoticeTarget {
   pull?: number;
 }
 
+/** A link to a web page in a post, an event or an overview: what its own menu acts on. */
+export interface LinkTarget {
+  kind: 'link';
+  /** The address its writer gave. */
+  url: string;
+  /** Shows in the diff the lines it's to, where the diff on screen has them. */
+  show?: (() => void) | undefined;
+}
+
 /** Nothing in particular: the command acts on the window or the review. */
 export interface NoTarget {
   kind: 'none';
@@ -246,6 +263,7 @@ export type Target =
   | BoxTarget
   | LinesTarget
   | NoticeTarget
+  | LinkTarget
   | NoTarget;
 
 export type TargetKind = Target['kind'];
@@ -270,6 +288,7 @@ export const targetKinds: readonly TargetKind[] = [
   'box',
   'lines',
   'notice',
+  'link',
   'none',
 ];
 
@@ -318,23 +337,21 @@ export function isOn(target: Target, kind: TargetKind | 'card'): boolean {
 
 /** What of `target` is out of sight, if any of it is. */
 export function awayOf(target: Target): Away | undefined {
-  return target.kind === 'line' || target.kind === 'header' || target.kind === 'thread'
-    ? target.away
-    : undefined;
+  return 'away' in target ? target.away : undefined;
 }
 
-/** What's at one line, or a header: out of sight as it is, but for a thread, which has its own card. */
-const AT_LINE: readonly TargetKind[] = ['line', 'header', 'thread', 'draft', 'note'];
+/** What's at one line, a header or a row: out of sight as it is, but for a thread with its own card. */
+const AT_LINE: readonly TargetKind[] = ['line', 'header', 'thread', 'draft', 'note', 'row'];
 
 /**
  * What brings back what a key acts on at `target`, by its `kind`, while that's out of sight: the
- * thread there, or else the line or header itself. Nothing while it's in sight, or for what has no
- * one place on screen, as a file.
+ * thread there, or else the line, header or row itself. Nothing while it's in sight, or for what has
+ * no one place on screen, as the file a line is in.
  */
 export function hiddenOf(target: Target, kind: TargetKind): (() => void) | undefined {
   const away = awayOf(target);
   if (kind === 'thread' && fit(['thread'], target)) return away?.thread;
-  return AT_LINE.includes(kind) ? away?.line : undefined;
+  return kind === target.kind || AT_LINE.includes(kind) ? away?.line : undefined;
 }
 
 function isOneOf<K extends TargetKind>(target: Target, kinds: readonly K[]): target is TargetOf<K> {
@@ -393,6 +410,7 @@ function derive(kind: TargetKind, target: Target): Target | undefined {
     case 'tab':
     case 'row':
     case 'notice':
+    case 'link':
       return undefined;
     default:
       kind satisfies never;
@@ -474,6 +492,8 @@ export function plainTarget(target: Target): Target {
       if (target.pull !== undefined) notice.pull = target.pull;
       return notice;
     }
+    case 'link':
+      return { kind: 'link', url: target.url };
     case 'none':
       return NO_TARGET;
     default:

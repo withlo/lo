@@ -9,12 +9,32 @@
           {
             "name": "node:sqlite",
             "message": "Use the Database from src/main/database.ts, the only module that uses node:sqlite."
+          },
+          {
+            "name": "react-dom/client",
+            "message": "Use rootIn from src/window/root.tsx, which gives a root what the window's own has around it, as its way to copy."
           }
         ]
       }
     ]
   },
   "overrides": [
+    {
+      "files": ["src/window/index.tsx", "src/window/root.tsx", "src/**/*.test.*"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "node:sqlite",
+                "message": "Use the Database from src/main/database.ts, the only module that uses node:sqlite."
+              }
+            ]
+          }
+        ]
+      }
+    },
     {
       "files": ["src/main/database.ts", "e2e/**"],
       "rules": {
@@ -27,6 +47,7 @@
         "src/features/*/contract.ts",
         "src/features/*/jobs.ts",
         "src/features/*/port.ts",
+        "src/features/*/sendings.ts",
         "src/features/*/settings.ts"
       ],
       "rules": {

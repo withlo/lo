@@ -3,7 +3,7 @@ import { createElement } from 'react';
 
 import type { WindowFeature } from '../../../window/features.ts';
 import { defineView } from '../../../window/slots.tsx';
-import { dialogs, kinds, onClosed, onTabSwitch } from '../../tab/window/shared.ts';
+import { dialogs, kinds, onClosed, onSwitch, onTabSwitch } from '../../tab/window/shared.ts';
 import keys from '../keys.ts';
 import {
   act,
@@ -15,6 +15,7 @@ import {
   followQueues,
   offersJump,
   openRow,
+  sayUnsaid,
   sentPlan,
 } from './acting.ts';
 import {
@@ -87,6 +88,9 @@ export default {
     onClosed(forgetQueue);
     onClosed(closedQueue);
     onTabSwitch(closedQueue);
+    // As for a pull request's own tab, asked from its merge panel.
+    onSwitch({ leave: closedQueue });
     followQueues();
+    sayUnsaid();
   },
 } satisfies WindowFeature;

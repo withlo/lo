@@ -41,7 +41,7 @@ import {
 } from '../src/poll/reads.ts';
 import { readPullSummary, type PullSummary } from '../src/pulls.ts';
 import type { RepoRef } from '../src/refs.ts';
-import type { CommentId, ReviewWrite } from '../src/review-writes.ts';
+import type { CommentId, ReviewWrite, Sent } from '../src/review-writes.ts';
 import type { ReviewThread, ReviewThreadList } from '../src/threads.ts';
 import type { PullRequestTimeline } from '../src/timeline.ts';
 
@@ -518,33 +518,29 @@ test('a write fetches what it changed again', async () => {
   await t.run();
   await t.runUntil(5);
   t.requests();
-  let write = postComment(t.poller);
+  await t.finish(postComment(t.poller));
   await t.run();
-  await t.finish(write);
-  await t.run();
-  // At once, and in full, although the check is the same.
+  // At once, and not its details, which a comment changes nothing of.
   expect(t.requests()).toEqual(
-    log(
-      [5, 'POST /issues/1/comments'],
-      [5, 'GET /pulls/1 (since)'],
-      [5, 'PullRequestCheck'],
-      [5, 'PullRequest'],
-    ),
+    log([5, 'POST /issues/1/comments'], [5, 'GET /pulls/1 (since)'], [5, 'PullRequestCheck']),
+  );
+
+  // A viewed mark changes those, though the check is the same.
+  await t.finish(mark(t));
+  await t.run();
+  expect(t.requests()).toEqual(
+    log([6, 'GET /pulls/1 (since)'], [6, 'PullRequestCheck'], [6, 'PullRequest']),
   );
 
   // Not watched, it's forgotten in the cache, so it's fetched in full when it's opened again.
   void t.poller.setOpen(undefined);
   t.poller.unwatch(pr(1));
-  await t.run();
-  write = postComment(t.poller);
-  await t.run();
-  await t.finish(write);
-  await t.run();
-  expect(t.requests()).toEqual(log([6, 'POST /issues/1/comments']));
+  await t.finish(mark(t));
+  expect(t.requests()).toEqual([]);
   void t.poller.setOpen(pr(1));
   await t.run();
   expect(t.requests().filter(([, what]) => what !== 'StackNeighbours')).toEqual(
-    log([6, 'GET /pulls/1 (since)'], [6, 'PullRequestCheck'], [6, 'PullRequest']),
+    log([7, 'GET /pulls/1 (since)'], [7, 'PullRequestCheck'], [7, 'PullRequest']),
   );
 });
 
@@ -589,13 +585,12 @@ test('a stack write reads each pull request and their repository again', async (
   const made = await t.finish(write);
   expect('number' in made ? made.number : made).toBe(3);
   await t.run();
-  // At once, each pull request and the repository's open pull requests, the open one in full.
+  // At once, each pull request and the repository's open pull requests.
   expect(t.requests()).toEqual(
     log(
       [5, 'POST /stacks'],
       [5, 'GET /pulls/1 (since)'],
       [5, 'PullRequestCheck'],
-      [5, 'PullRequest'],
       [5, 'GET /pulls/2 (since)'],
       [5, 'StackNeighbours'],
     ),
@@ -718,10 +713,8 @@ test('a write finishes when its caller stops waiting', async () => {
   await t.run();
   expect(t.requests()).toEqual(log([6, 'POST /issues/1/comments']));
   await t.runUntil(11);
-  // It finished: what it changed is fetched again.
-  expect(t.requests()).toEqual(
-    log([7, 'GET /pulls/1 (since)'], [7, 'PullRequestCheck'], [8, 'PullRequest']),
-  );
+  // It finished: what it changed is asked about again.
+  expect(t.requests()).toEqual(log([7, 'GET /pulls/1 (since)'], [7, 'PullRequestCheck']));
   expect((await write).ok).toBe(true);
 });
 
@@ -952,7 +945,7 @@ test('a review told right before it goes that it may not is never sent, however 
       threads: undefined,
     },
   };
-  const sent = outcome(t.poller.sendReview(pr(1), review, going));
+  const sent = outcome(t.poller.sendReview(pr(1), review, { going }));
   await t.finish(under);
   expect(await t.finish(sent)).toEqual({ ok: false, error: why });
   // It's asked in its turn, once what went before it is over.
@@ -1462,16 +1455,13 @@ test('an edit reads the threads again or the whole timeline', async () => {
 
 test('a write to a thread the check doesnt read reads the threads again', async () => {
   const r = recorded();
-  const resolved = (thread: string) =>
+  const answers = [
     mutation(
       at(r, 1),
       'ResolveReviewThread',
-      { threadId: thread },
-      { data: { resolveReviewThread: { thread: { id: thread, isResolved: true } } } },
-    );
-  const answers = [
-    resolved('PRRT_0'),
-    resolved('PRRT_100'),
+      { threadId: 'PRRT_100' },
+      { data: { resolveReviewThread: { thread: { id: 'PRRT_100', isResolved: true } } } },
+    ),
     mutation(
       at(r, 1),
       'DeletePullRequestReviewComment',
@@ -1497,15 +1487,7 @@ test('a write to a thread the check doesnt read reads the threads again', async 
   ];
   const { t, runs } = await reviewing('threads_past_the_check', answers, reviewThreads(101));
 
-  // The check reads the first 100 threads' state, so resolving one of them is left to it, which
-  // this replay doesn't change.
-  let resolve = t.poller.resolveThread(pr(1), 'PRRT_0', true);
-  await t.run();
-  await t.runUntil(20);
-  await t.finish(resolve);
-  expect(runs.threads).toBe(1);
-  // Past them, the threads are read again.
-  resolve = t.poller.resolveThread(pr(1), 'PRRT_100', true);
+  const resolve = t.poller.resolveThread(pr(1), 'PRRT_100', true);
   await t.run();
   await t.runUntil(30);
   await t.finish(resolve);
@@ -1830,9 +1812,13 @@ test.for<[string, () => ReviewWrite, (like: Interaction) => Interaction]>([
     expect(runs.threads).toBe(2);
 
     t.events();
-    expect(await t.finish(t.poller.sendReview(pr(1), write()))).toMatchObject({
-      comment: 'PRRC_9',
+    // Which comment it made is said before the reads hold it, for whoever draws them.
+    const heard: unknown[] = [];
+    const sent = t.poller.sendReview(pr(1), write(), {
+      made: (posted) => heard.push([posted.comment, comments()]),
     });
+    expect(await t.finish(sent)).toMatchObject({ comment: 'PRRC_9' });
+    expect(heard).toEqual([['PRRC_9', ['PRRC_0']]]);
     expect(comments()).toEqual(['PRRC_0', 'PRRC_9']);
     expect(t.poller.cachedRead(pr(1), PENDING_REVIEW)?.value).toEqual({
       kind: 'read',
@@ -1883,6 +1869,30 @@ test('what a write answered is read again once, though the check after it says n
   expect(states()).toEqual([false]);
   await t.runUntil(100);
   expect([runs.threads, runs.pending]).toEqual([2, 1]);
+});
+
+test('a resolve github answers without its thread has it resolved, for the reader to take back', async () => {
+  const path = ['resolveReviewThread', 'now'];
+  const resolved = mutation(
+    at(recorded(), 1),
+    'ResolveReviewThread',
+    { threadId: 'PRRT_0' },
+    {
+      data: { resolveReviewThread: { thread: { id: 'PRRT_0', isResolved: true }, now: null } },
+      errors: [{ type: 'INTERNAL', path, message: 'Something went wrong.' }],
+    },
+  );
+  const { t, runs } = await reviewing('resolve_unsaid', [resolved], reviewThreads(1), {
+    delay: slowCheck,
+  });
+  expect(await t.finish(t.poller.resolveThread(pr(1), 'PRRT_0', true))).toBeUndefined();
+  expect(t.poller.cachedRead(pr(1), REVIEW_THREADS)?.value.nodes).toMatchObject([
+    { isResolved: true, viewerCanResolve: false, viewerCanUnresolve: true },
+  ]);
+  expect(runs.threads).toBe(1);
+  // Read again since, it's as GitHub has it.
+  await t.runUntil(20);
+  expect(runs.threads).toBe(2);
 });
 
 /** What a listener throws for a view that's gone. */
@@ -2069,22 +2079,26 @@ test('a thread github put on a newer head reads the threads and your pending rev
     const threads = t.poller.cachedRead(pr(1), REVIEW_THREADS)?.value.nodes ?? [];
     for (const { id } of threads) shown.add(id);
   });
+  /** What was said to be made, before the reads were to hold it. */
+  const heard: unknown[] = [];
+  const made = (by: Sent) => heard.push(by.comment);
 
   // Taken back out and refused: the threads and your pending review are read again once the delete,
   // in the add's turn, is done.
-  let sent = t.poller.sendReview(pr(1), addThread(5));
+  let sent = t.poller.sendReview(pr(1), addThread(5), { made });
   await t.run();
   await t.runUntil(20);
   expect(await t.finish(sent)).toEqual({ refusal: 'headMoved', head: pushed });
   expect([runs.threads, runs.pending]).toEqual([2, 2]);
   // Left on the newer head when it couldn't be taken back: read again, so the UI shows it there.
-  sent = t.poller.sendReview(pr(1), addThread(6));
+  sent = t.poller.sendReview(pr(1), addThread(6), { made });
   await t.run();
   await t.runUntil(30);
   expect(await t.finish(sent)).toMatchObject({ comment: 'PRRC_6', landedOn: { head: pushed } });
   expect([runs.threads, runs.pending]).toEqual([3, 3]);
   // Neither showed where it wasn't meant to go, for a second or less.
   expect([...shown]).toEqual(['PRRT_0']);
+  expect(heard).toEqual([]);
   const writes = t.requests().filter(([, what]) => /^(Add|Delete|Review)/.test(what));
   expect(writes.map(([, what]) => what)).toEqual([
     'AddPullRequestReviewThread',

@@ -26,6 +26,7 @@
 import {
   type Cached,
   GithubError,
+  type Now,
   PENDING_REVIEW,
   pendingReview,
   type PendingReviewRead,
@@ -41,12 +42,14 @@ import {
   type ReviewThreadList,
   type ReviewWrite,
   type ReviewWriteRefusal,
+  type SendHooks,
   type Sent,
   type CommentId,
   describeReviewRefusal,
   type GithubClient,
   reviewThreads,
   TIMELINE,
+  tookOf,
 } from '@lo/github';
 import {
   afterLostEdit,
@@ -72,6 +75,7 @@ import {
   type DraftPlaceRow,
   type DraftRow,
   type DraftsView,
+  type DraftWaits,
   type EditPlaceRow,
   type JoinedView,
   type Numbered,
@@ -120,6 +124,7 @@ export type WriterPoller = Pick<
   | 'readSince'
   | 'readOnce'
   | 'onEvent'
+  | 'took'
 >;
 
 export interface WriterOptions {
@@ -138,6 +143,12 @@ export interface WriterOptions {
    * pending review, as its answer would have said.
    */
   readonly publishJoined?: (view: JoinedView) => void;
+  /**
+   * Hears that Lo has learned what became of a comment sent to `pull` as `login`, or enough to tell
+   * it: what's shown of the threads and your pending review may not name its send yet
+   * ({@link Writer.named}, {@link Writer.taken}).
+   */
+  readonly found?: (login: string, pull: PullRef) => void;
   /** Whether a new thread goes on the lines it was written on, as {@link Landing} tells. */
   readonly landing?: Pick<Landing, 'oldSide' | 'asWritten' | 'same' | 'renumbered'>;
   /**
@@ -164,6 +175,13 @@ export interface WriterOptions {
 /** How long after sending a comment whose answer was lost Lo waits before it looks for it. */
 export const SETTLE_AFTER = 10_000;
 
+/** How long after a comment is posted a read of GitHub's may not have it yet. */
+const JUST_POSTED = 10_000;
+
+/** How long Lo waits to look again for a comment just posted, and how many times it does. */
+const LOOK_AGAIN = 1_000;
+const LOOKS_AGAIN = 2;
+
 /** How long Lo waits for your pending review to be read again before it plans a write. */
 export const READ_WAIT = 120_000;
 
@@ -176,10 +194,28 @@ export const RETRY_AFTER = 30_000;
  */
 export const CLOCK_SLACK = 5_000;
 
+/** How many of the sends GitHub took a view's pending review names, at most: the newest. */
+const SENDS_NAMED = 100;
+
 /** A view's account and pull request, as it writes. */
 interface Target {
   readonly login: string;
   readonly pull: PullRef;
+}
+
+/**
+ * A comment in a thread sent and not answered for, its answer on its way or lost: what tells it in
+ * a read of the threads, and which it is once one held it.
+ */
+interface Unanswered {
+  readonly target: Target;
+  readonly place: DraftPlaceRow;
+  readonly text: string;
+  /** When it was sent, by this computer's clock. */
+  readonly at: number;
+  /** Whether its answer was lost: only a read says which it is from then on. */
+  readonly lost: boolean;
+  found?: ThreadCommentRow | undefined;
 }
 
 /**
@@ -295,34 +331,33 @@ function threadOn(thread: ThreadRow, place: DraftPlaceRow): boolean {
 }
 
 /**
- * The comment `login` sent as `sent` at `place`, at `sentAt`, if `threads` hold it: in a thread on
- * its file and lines, or on the file as it is, or the thread replied to, a comment of `login`'s
+ * The comments in `threads` that could be the one `login` sent as `sent` at `place`, at `sentAt`: in
+ * a thread on its file and lines, or on the file as it is, or the thread replied to, `login`'s own
  * whose text is the same, made no earlier than it was sent, give or take {@link CLOCK_SLACK}, and
  * none of `taken`, which other sends made.
  */
-export function findComment(
+function commentsLike(
   threads: readonly ThreadRow[],
   login: string,
   place: DraftPlaceRow,
   sent: string,
   sentAt: number,
   taken?: ReadonlySet<string>,
-): ThreadCommentRow | undefined {
-  for (const thread of threads) {
-    if (!threadOn(thread, place)) continue;
-    const found = thread.comments.find(
-      (comment) =>
-        sameLogin(comment.author, login) &&
-        !taken?.has(comment.id) &&
-        Date.parse(comment.createdAt) >= sentAt - CLOCK_SLACK &&
-        sameCommentText(comment.body, sent),
+): ThreadCommentRow[] {
+  return threads
+    .filter((thread) => threadOn(thread, place))
+    .flatMap(({ comments }) =>
+      comments.filter(
+        (comment) =>
+          sameLogin(comment.author, login) &&
+          !taken?.has(comment.id) &&
+          Date.parse(comment.createdAt) >= sentAt - CLOCK_SLACK &&
+          sameCommentText(comment.body, sent),
+      ),
     );
-    if (found) return found;
-  }
-  return undefined;
 }
 
-/** Whether `threads` hold the comment `login` sent as `sent` at `place`, as {@link findComment}. */
+/** Whether `threads` hold one `login` sent as `sent` at `place`, as {@link commentsLike}. */
 export function holdsComment(
   threads: readonly ThreadRow[],
   login: string,
@@ -330,7 +365,7 @@ export function holdsComment(
   sent: string,
   sentAt: number,
 ): boolean {
-  return findComment(threads, login, place, sent, sentAt) !== undefined;
+  return commentsLike(threads, login, place, sent, sentAt).length > 0;
 }
 
 /** The threads `poller` last read of `pull`, by id: nothing when it hasn't read them. */
@@ -360,19 +395,29 @@ function heldComment(
 }
 
 /**
- * Reads the comment `comment`, in the thread `thread` or, with no thread, on the pull request
- * itself, as GitHub has it now, read as `login`: nothing when it's gone.
+ * The comment `comment` of `login`'s as GitHub has it now, in the thread `thread` or on the pull
+ * request itself: nothing once it's gone. An account that can no longer see the pull request is told
+ * the same of a comment that's still there, so that throws, saying so.
  */
-function readYours(
+async function readYours(
   client: GithubClient,
   pull: PullRef,
   thread: string | null,
   comment: string,
   login: string,
 ): Promise<CommentNow | undefined> {
-  return thread === null
-    ? readPullComment(client, pull, comment, login)
-    : readComment(client, thread, comment);
+  // The timeline is the pull request's own: read, it's there to see.
+  if (thread === null) return readPullComment(client, pull, comment, login);
+  const now = await readComment(client, thread, comment);
+  if (now) return now;
+  try {
+    await pullAt(client, pull);
+    return undefined;
+  } catch (error) {
+    if (!(error instanceof GithubError) || error.detail.kind !== 'notFound') throw error;
+    const message = `${login} can no longer see this pull request.`;
+    throw new GithubError({ kind: 'notFound', message });
+  }
 }
 
 /** The comment `comment`, in the thread `thread` or on the pull request itself, as a write names it. */
@@ -428,6 +473,15 @@ export class Writer {
    * which Lo knew of, and one sent whose answer was lost is none of them, however alike.
    */
   readonly #added = new Set<string>();
+  /** The send of each draft on its way, or looked for, by its account, pull request and place. */
+  readonly #sends = new Map<string, string>();
+  /**
+   * The sends that made comments since Lo started, by the comments' node IDs, in the order GitHub
+   * took them: what each view names its comments' sends by.
+   */
+  readonly #made = new Map<string, string>();
+  /** The comments in threads not answered for, by their drafts' keys, until each is settled. */
+  readonly #unanswered = new Map<string, Unanswered>();
   /** The waits before looking for comments whose answers were lost. */
   readonly #looking = new Set<ReturnType<typeof setTimeout>>();
   /**
@@ -525,8 +579,9 @@ export class Writer {
    * Keeps `text` as the draft at `place` on view `id` of the account that wrote it, `as`, as typed:
    * blank removes it. `home`, when it's given, is the overview's code block its box was written on,
    * or none. `on` is what the window says numbers its lines, on the diff's old side: where the view
-   * starts elsewhere by now, it goes to its lines there. Refused where another view has written it
-   * since this one closed: what's there is newer.
+   * starts elsewhere by now, it goes to its lines there. `waits` says what the comment goes in, for
+   * one pressed to go that waits for a file in it to upload. Refused where another view has written
+   * it since this one closed: what's there is newer.
    */
   save(
     id: string,
@@ -535,6 +590,7 @@ export class Writer {
     text: string,
     home?: DraftHomeRow | null,
     on?: Numbered,
+    waits?: DraftWaits,
   ): void {
     const { login, pull } = this.wrote(id, as);
     const { drafts } = this.#options;
@@ -549,7 +605,7 @@ export class Writer {
     const kept = at === place ? old : (drafts.get(login, pull, at)?.old ?? null);
     const block =
       home && kept && at !== place && at.kind === 'thread' ? homeOn(home, at, kept) : home;
-    if (drafts.save(login, pull, at, text, block, kept)) this.#changed({ login, pull });
+    if (drafts.save(login, pull, at, text, block, kept, waits)) this.#changed({ login, pull });
     this.#toItsLines(id, at, kept);
   }
 
@@ -605,8 +661,8 @@ export class Writer {
 
   /**
    * Runs `send`, of the text at `place` on view `id` written as `as`, its lines on the old side
-   * numbered as `on` says, and keeps it as `as`'s draft where it's refused before it began, as once
-   * the view acts as another account.
+   * numbered as `on` says, and keeps it as `as`'s draft where it's refused before it began: once the
+   * view acts as another account, or its tab has closed.
    */
   async keeping<T>(
     id: string,
@@ -619,7 +675,7 @@ export class Writer {
     try {
       return await send();
     } catch (error) {
-      if (error instanceof IpcError && error.code === 'account') {
+      if (error instanceof IpcError && (error.code === 'account' || error.code === 'missing')) {
         this.save(id, as, place, text, undefined, on);
       }
       throw error;
@@ -634,6 +690,7 @@ export class Writer {
     const target = this.#writes(id, as, place);
     const key = this.#key(target, place);
     const had = this.#sending.delete(key);
+    this.#forgetSend(target, key);
     if (this.#options.drafts.take(target.login, target.pull, place) || had) this.#changed(target);
   }
 
@@ -644,14 +701,18 @@ export class Writer {
    * pressed: one whose draft has gone from `pressed` since is sent from where it is, as `pressed`
    * names other lines now. `on` is what the window says numbers its lines, on the diff's old side:
    * it goes only where GitHub has the same ones, as numbered there or as the view numbers them now.
+   * `send` names the send, for {@link Writer.named}.
    */
   send(
     id: string,
     pressed: DraftPlaceRow,
     text: string,
     how: 'review' | 'now',
-    heard = 0,
-    on?: Numbered,
+    {
+      heard = 0,
+      on,
+      send = crypto.randomUUID(),
+    }: { heard?: number | undefined; on?: Numbered | undefined; send?: string } = {},
   ): Promise<SendOutcome> {
     const info = this.#options.view(id);
     if (!info) throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
@@ -677,6 +738,7 @@ export class Writer {
     const old = place === pressed ? this.#asWritten(id, place, on) : (kept?.old ?? null);
     this.#options.drafts.save(target.login, target.pull, place, text, undefined, old);
     const pull = target.pull.key;
+    this.#sends.set(key, send);
     this.#sending.set(key, this.#lastWrite.has(pull) ? 'waiting' : 'sending');
     this.#changed(target);
     if (onOldSide(place)) this.#options.takeStart?.(id);
@@ -856,7 +918,7 @@ export class Writer {
   /**
    * Deletes your comment `comment` in the thread `thread` on view `id`, or, with no thread, on its
    * pull request itself, once the last write to its pull request has its answer, and only if a read
-   * of it made then finds it as the question showed it, `asked`.
+   * of it made then finds it as the question showed it, `asked`. One that's gone already is done.
    */
   remove(
     id: string,
@@ -869,12 +931,17 @@ export class Writer {
       const held = heldComment(poller, pull, thread, comment);
       const refused = held && changeRefused(held, login, 'delete');
       if (refused) return { kind: 'refused', refusal: refused };
-      const now = await poller.readOnce((client) =>
-        readYours(client, pull, thread, comment, login),
-      );
+      const now = await this.#yours(poller, target, thread, comment);
       if (!now) {
+        // Deleted already, as from github.com: it's as asked, and the reads say so from here on.
+        poller.took(pull, tookOf({ deleted: [comment] }));
         readAgain(poller, pull, thread);
-        return { kind: 'refused', refusal: { kind: 'gone' } };
+        // Your pending review may have gone with it.
+        if (asked.pending) {
+          this.#unsure.add(keyOf(target));
+          poller.readAfresh(pull, PENDING_REVIEW);
+        }
+        return { kind: 'done' };
       }
       if (!now.viewerDidAuthor) {
         return { kind: 'refused', refusal: { kind: 'theirs', author: now.author ?? null } };
@@ -891,7 +958,11 @@ export class Writer {
       }
       return async () => {
         try {
-          return await poller.deleteComment(pull, commentId(thread, comment));
+          const answer = await poller.deleteComment(pull, commentId(thread, comment));
+          if (answer?.refusal !== 'gone') return answer;
+          // Deleted elsewhere since that read, it's as asked.
+          const left = await this.#yours(poller, target, thread, comment);
+          return left === undefined ? undefined : answer;
         } finally {
           // It changes your pending review, perhaps to none.
           if (now.state === 'PENDING') this.#unsure.add(keyOf(target));
@@ -930,7 +1001,7 @@ export class Writer {
         poller,
         review,
         added: this.#added,
-        send: (each, going) => this.#sendReview(poller, target, each, going),
+        send: (each, going) => this.#sendReview(poller, target, each, { going }),
       });
     });
     // The next write waits for this one's answer, whatever it is.
@@ -1029,7 +1100,7 @@ export class Writer {
         there,
       );
       this.#goWith(target, moved);
-      if (moved.length > 0) this.#changed(target);
+      if (moved.length > 0) this.#changed(target, moved);
     }
     if (missed.length > 0) this.#lookIn(id);
   }
@@ -1038,10 +1109,21 @@ export class Writer {
   #goWith(target: Target, moved: readonly DraftMove[]): void {
     const stands = moved.map(({ from, to }) => {
       const was = this.#key(target, from);
-      return { was, now: this.#key(target, to), as: this.#sending.get(was) };
+      return {
+        was,
+        now: this.#key(target, to),
+        as: this.#sending.get(was),
+        by: this.#sends.get(was),
+      };
     });
-    for (const { was } of stands) this.#sending.delete(was);
-    for (const { now, as } of stands) if (as) this.#sending.set(now, as);
+    for (const { was } of stands) {
+      this.#sending.delete(was);
+      this.#sends.delete(was);
+    }
+    for (const { now, as, by } of stands) {
+      if (as) this.#sending.set(now, as);
+      if (by !== undefined) this.#sends.set(now, by);
+    }
   }
 
   /**
@@ -1227,12 +1309,14 @@ export class Writer {
     // From here it may be on GitHub, until GitHub says otherwise: a restart keeps that.
     const sentAt = this.#now();
     this.#options.drafts.markSent(login, pull, place, text, sentAt);
+    this.#awaits(key, { target, place, text, at: sentAt, lost: false });
     this.#changed(target);
     let replanned = false;
     while (!('refusal' in write)) {
       let sent;
       try {
-        sent = await this.#sendReview(poller, target, write);
+        const made = (answer: Sent) => this.#knowMade(key, answer.comment);
+        sent = await this.#sendReview(poller, target, write, { made });
       } catch (error) {
         if (!(error instanceof GithubError) || !error.mayHavePosted()) throw error;
         this.#lost(target, key, place, text, sentAt, how);
@@ -1256,7 +1340,7 @@ export class Writer {
         write = plan();
         continue;
       }
-      if (sent.comment !== undefined) this.#added.add(sent.comment);
+      this.#knowMade(key, sent.comment);
       this.#posted(target, key, place, text);
       // A reply sent to be posted at once joins a pending review Lo hadn't read, quietly: GitHub's
       // answer says so, and the box does too.
@@ -1274,25 +1358,121 @@ export class Writer {
   }
 
   /**
-   * Sends `write` to `target`'s pull request, unless `going` throws right before it goes, and notes
-   * whether the answer says what your pending review is now: where it does, the poller has it by then,
-   * unless it let go of the pull request.
+   * Sends `write` to `target`'s pull request, telling `hooks` as it goes and as GitHub has made it,
+   * and notes whether the answer says what your pending review is now: where it does, the poller has
+   * it by then, unless it let go of the pull request.
    */
   async #sendReview(
     poller: WriterPoller,
     target: Target,
     write: ReviewWrite,
-    going?: () => void,
+    hooks?: SendHooks,
   ): Promise<Sent | ReviewWriteRefusal> {
     const key = keyOf(target);
     const before = this.#unsure.has(key);
     this.#unsure.add(key);
-    const sent = await poller.sendReview(target.pull, write, going);
+    const sent = await poller.sendReview(target.pull, write, hooks);
     // Not sent at all while GitHub asked Lo to hold off: nothing changed.
     const says =
       'refusal' in sent ? sent.refusal === 'paused' && !before : sent.now?.pending !== undefined;
     if (says && poller.cachedRead(target.pull, PENDING_REVIEW)) this.#unsure.delete(key);
     return sent;
+  }
+
+  /** GitHub made `comment` of the draft with key `key`, as it's sent. */
+  #knowMade(key: string, comment: string | undefined): void {
+    if (comment === undefined) return;
+    this.#unanswered.delete(key);
+    this.#added.add(comment);
+    const send = this.#sends.get(key);
+    if (send !== undefined) this.#made.set(comment, send);
+  }
+
+  /** The draft with key `key` was sent as `sent`: a read may hold it before GitHub's answer comes. */
+  #awaits(key: string, sent: Unanswered): void {
+    this.#unanswered.set(key, sent);
+    const { login } = sent.target;
+    if (!this.#ahead.has(login.toLowerCase())) this.#readAhead(login);
+  }
+
+  /**
+   * The comments in `threads` that could be `sent`, with GitHub's clock `ahead` of this computer's:
+   * none that another send is known to have made.
+   */
+  #like(sent: Unanswered, threads: readonly ThreadRow[], ahead: number): ThreadCommentRow[] {
+    const { target, place, text, at } = sent;
+    const taken = new Set(this.#added);
+    for (const { found } of this.#unanswered.values()) if (found) taken.add(found.id);
+    return commentsLike(threads, target.login, place, text, at + ahead, taken);
+  }
+
+  /** The other sends not answered for that could have made `comment`, one of `threads`. */
+  #rivals(
+    sent: Unanswered,
+    comment: ThreadCommentRow,
+    threads: readonly ThreadRow[],
+    ahead: number,
+  ): Unanswered[] {
+    const on = keyOf(sent.target);
+    return [...this.#unanswered.values()].filter(
+      (other) =>
+        other !== sent &&
+        !other.found &&
+        keyOf(other.target) === on &&
+        this.#like(other, threads, ahead).includes(comment),
+    );
+  }
+
+  /**
+   * The comment in `threads` that `sent` made, once only one could be it, and no other send could
+   * have made that one. Of two alike, sent one after the other on one line, neither is known until
+   * GitHub's answer to one tells them apart.
+   */
+  #which(
+    sent: Unanswered,
+    threads: readonly ThreadRow[],
+    ahead: number,
+  ): ThreadCommentRow | undefined {
+    if (sent.found) return sent.found;
+    const [one, another] = this.#like(sent, threads, ahead);
+    if (!one || another) return undefined;
+    return this.#rivals(sent, one, threads, ahead).length === 0 ? one : undefined;
+  }
+
+  /**
+   * `threads`, just read of `pull` as `login`, each comment sent from Lo since it started naming the
+   * send that made it, so whoever drew it on its way draws GitHub's in its place, and never both.
+   * One GitHub hasn't answered for is known here as they first hold it, once Lo knows its clock.
+   */
+  named(login: string, pull: PullRef, threads: readonly ThreadRow[]): ThreadRow[] {
+    const on = keyOf({ login, pull });
+    const ahead = this.#ahead.get(login.toLowerCase());
+    const names = new Map(this.#made);
+    for (const [key, sent] of this.#unanswered) {
+      if (ahead === undefined || keyOf(sent.target) !== on) continue;
+      sent.found = this.#which(sent, threads, ahead);
+      const send = this.#sends.get(key);
+      if (sent.found && send !== undefined) names.set(sent.found.id, send);
+    }
+    return threads.map((thread) =>
+      thread.comments.some(({ id }) => names.has(id))
+        ? {
+            ...thread,
+            comments: thread.comments.map((comment) => {
+              const send = names.get(comment.id);
+              return send === undefined ? comment : { ...comment, sent: send };
+            }),
+          }
+        : thread,
+    );
+  }
+
+  /**
+   * The sends GitHub took by now, newest last, which what's read of your pending review counts: the
+   * last {@link SENDS_NAMED} of them.
+   */
+  taken(): string[] {
+    return [...this.#made.values()].slice(-SENDS_NAMED);
   }
 
   /**
@@ -1375,7 +1555,7 @@ export class Writer {
     this.#changed(target);
     const poller = await this.#options.poller(login);
     const { thread, comment } = place;
-    const now = await poller.readOnce((client) => readYours(client, pull, thread, comment, login));
+    const now = await this.#yours(poller, target, thread, comment);
     const before = beforeEdit(base, text, now);
     switch (before.kind) {
       case 'send':
@@ -1422,6 +1602,30 @@ export class Writer {
     return ahead === undefined
       ? { kind: 'done' }
       : { kind: 'done', editedAt: Math.max(0, Math.round(this.#now() + ahead)) };
+  }
+
+  /**
+   * The comment `comment` of the reader's as GitHub has it now ({@link readYours}): nothing once it's
+   * gone. GitHub's reads can be a moment behind its writes, so one posted just now that isn't found
+   * is looked for again before it counts as gone.
+   */
+  async #yours(
+    poller: WriterPoller,
+    { login, pull }: Target,
+    thread: string | null,
+    comment: string,
+  ): Promise<CommentNow | undefined> {
+    const read = () => poller.readOnce((client) => readYours(client, pull, thread, comment, login));
+    const posted = Date.parse(heldComment(poller, pull, thread, comment)?.createdAt ?? '');
+    let now = await read();
+    if (now || Number.isNaN(posted)) return now;
+    const ahead = (await this.#aheadNow(login, poller).catch(() => undefined)) ?? 0;
+    if (this.#now() + ahead - posted >= JUST_POSTED) return undefined;
+    for (let looks = 0; !now && looks < LOOKS_AGAIN; looks += 1) {
+      await new Promise<void>((resolve) => setTimeout(resolve, LOOK_AGAIN));
+      now = await read();
+    }
+    return now;
   }
 
   /**
@@ -1503,9 +1707,9 @@ export class Writer {
 
   /**
    * GitHub's answer to `asked`, sent at `sentAt`, was lost: it's `checking` until a read shows it
-   * went, or one made a while after it was sent says whether it did. Done, the threads are read
-   * again; otherwise it's `notDone`, or `unknown` when GitHub refuses the read. Nothing's sent
-   * again.
+   * went, or one made a while after it was sent says whether it did. Done, the threads have it
+   * before it's said to be, since what's asked next goes by them, and are read again; otherwise it's
+   * `notDone`, or `unknown` when GitHub refuses the read. Nothing's sent again.
    */
   #actLost(target: Target, key: string, asked: Omit<ActRow, 'stands'>, sentAt: number): void {
     const { login, pull } = target;
@@ -1516,20 +1720,28 @@ export class Writer {
     const { thread, comment } = asked;
     const look = async (poller: WriterPoller): Promise<'again' | undefined> => {
       let done: boolean | 'again';
+      let went: Now | undefined;
       if (comment !== null) {
         const now = await poller.readOnce((client) =>
           readYours(client, pull, thread, comment, login),
         );
         done = now === undefined;
+        went = { deleted: [comment] };
       } else {
         const list = await poller.readOnce((client) => reviewThreads(client, pull));
-        const found = threadRows(list).find((each) => each.id === thread);
-        // A thread that's gone has nothing left to resolve.
-        if (found) done = found.resolved === (asked.change === 'resolve');
-        else done = list.missing > 0 ? 'again' : true;
+        const found = list.nodes.find((each) => each.id === thread);
+        if (found) {
+          const { comments: _, ...fields } = found;
+          done = found.isResolved === (asked.change === 'resolve');
+          went = { fields };
+        } else {
+          // A thread that's gone has nothing left to resolve.
+          done = list.missing > 0 ? 'again' : true;
+        }
       }
       if (!still() || done === 'again') return done === 'again' ? 'again' : undefined;
       if (done) {
+        poller.took(pull, tookOf(went));
         this.#setAct(target, key, undefined);
         readAgain(poller, pull, thread);
       } else {
@@ -1704,6 +1916,8 @@ export class Writer {
     const { login, pull } = target;
     const at = sentAt ?? this.#now();
     this.#sending.set(key, 'checking');
+    // One sent before Lo started has no name: the window draws it by one from here.
+    if (place.kind !== 'edit' && !this.#sends.has(key)) this.#sends.set(key, crypto.randomUUID());
     this.#changed(target);
     // Discarded, or sent again, meanwhile: what's found says nothing of it.
     const still = () =>
@@ -1769,8 +1983,10 @@ export class Writer {
       this.#lookAfter(target, at, still, { held, look }, unknown);
       return;
     }
-    const find = (list: ReviewThreadList, sentThere: number) =>
-      findComment(threadRows(list), login, place, text, sentThere, this.#added);
+    // The threads may have named it already.
+    const { found: known } = this.#unanswered.get(key) ?? {};
+    const missing: Unanswered = { target, place, text, at, lost: true, found: known };
+    this.#awaits(key, missing);
     const look = async (poller: WriterPoller) => {
       const read = await poller.readOnce(async (client) => ({
         list: await reviewThreads(client, pull),
@@ -1778,8 +1994,13 @@ export class Writer {
       }));
       if (!still()) return undefined;
       if (read.ahead !== undefined) this.#knowAhead(login, read.ahead);
-      // When it was sent, by GitHub's clock.
-      const found = find(read.list, at + (read.ahead ?? 0));
+      const rows = threadRows(read.list);
+      const ahead = read.ahead ?? 0;
+      const [like] = this.#like(missing, rows, ahead);
+      const found = this.#which(missing, rows, ahead) ?? like;
+      // One alike still on its way may have made it, which its answer says.
+      const rivals = like && !missing.found ? this.#rivals(missing, like, rows, ahead) : [];
+      if (rivals.some(({ lost }) => !lost)) return 'again';
       // Not found where GitHub left threads out: it may be among them.
       if (read.list.missing > 0 && !found) return 'again';
       this.#look(target, key, place, text, found, how);
@@ -1787,7 +2008,7 @@ export class Writer {
     };
     const held = (poller: WriterPoller, ahead: number): void => {
       const list = poller.cachedRead<ReviewThreadList>(pull, REVIEW_THREADS)?.value;
-      const found = list && find(list, at + ahead);
+      const found = list && this.#which(missing, threadRows(list), ahead);
       if (found) this.#look(target, key, place, text, found, how);
     };
     this.#lookAfter(target, at, still, { held, look }, unknown);
@@ -1913,7 +2134,7 @@ export class Writer {
     const kept = this.#options.drafts.get(login, pull, place);
     if (!kept) return;
     if (found) {
-      this.#added.add(found.id);
+      this.#knowMade(key, found.id);
       // Before the draft goes, so the box that sent it is there to say so.
       if (how === 'now' && found.state === 'PENDING') this.#joined(target, place);
       this.#posted(target, key, place, sent);
@@ -1935,6 +2156,8 @@ export class Writer {
   #settled(target: Target, key: string, now: Sending | null): void {
     if (now === null) this.#sending.delete(key);
     else this.#sending.set(key, now);
+    // One Lo can't tell of may still be found.
+    if (now !== 'unknown') this.#forgetSend(target, key);
     this.#changed(target);
     this.#rename(target.pull.key);
     // The views that passed over it on its way look where it goes, now it isn't. A look adds its view
@@ -1942,6 +2165,13 @@ export class Writer {
     const passed = [...this.#passed];
     this.#passed.clear();
     for (const id of passed) this.#lookIn(id);
+  }
+
+  /** The send of `target`'s draft with key `key` is done with, or was let go. */
+  #forgetSend({ login, pull }: Target, key: string): void {
+    this.#unanswered.delete(key);
+    // What was read before Lo knew what became of it may hold it under no send's name.
+    if (this.#sends.delete(key)) this.#options.found?.(login, pull);
   }
 
   /** The account and pull request view `id` writes as and on, if it acts as an account. */
@@ -1971,7 +2201,7 @@ export class Writer {
   #writes(id: string, as: string, place: DraftPlaceRow): Written {
     const written = this.wrote(id, as);
     if (this.#options.drafts.writes(written.login, written.pull, place, id)) return written;
-    throw new IpcError('refused', 'It was written in another tab since.');
+    throw new IpcError('refused', 'The draft was changed in another tab.');
   }
 
   /** {@link Writer.#targetOf}, or the refusal of a view that can't write. */
@@ -1989,12 +2219,15 @@ export class Writer {
 
   #row(target: Target, kept: Kept): DraftRow {
     const ahead = this.#ahead.get(target.login.toLowerCase());
+    const key = this.#key(target, kept.place);
+    const send = this.#sends.get(key);
     return {
       place: kept.place,
       text: kept.text,
       savedAt: Math.max(0, Math.round(kept.savedAt)),
       restored: kept.restored,
-      sending: this.#standing(this.#key(target, kept.place), kept) ?? null,
+      sending: this.#standing(key, kept) ?? null,
+      ...(send === undefined ? {} : { send }),
       sent: kept.sent,
       sentAt:
         kept.sent === null || kept.sentAt === null || ahead === undefined
@@ -2073,6 +2306,10 @@ export class Writer {
     const was = this.#ahead.get(key);
     if (was !== undefined && Math.abs(was - ahead) < 1000) return;
     this.#ahead.set(key, ahead);
+    // What was read already may hold one not answered for, now its time can be told.
+    for (const { target } of this.#unanswered.values()) {
+      if (sameLogin(target.login, login)) this.#options.found?.(target.login, target.pull);
+    }
     for (const id of this.#views) {
       const target = this.#targetOf(id);
       if (!target || !sameLogin(target.login, login)) continue;

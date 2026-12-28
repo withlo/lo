@@ -5,12 +5,16 @@ import { GithubClient } from './client.ts';
 import { GithubError } from './errors.ts';
 import { unchecked } from './json.ts';
 import {
+  askPull,
   fetchPublicPull,
   fetchPullAs,
+  isIssue,
   pullBody,
   pullIdentity,
   readPullBody,
   readPullToOpen,
+  type PullSeen,
+  type PullSummary,
   type PullToOpen,
 } from './pulls.ts';
 import { PullRef } from './refs.ts';
@@ -73,6 +77,9 @@ function fetchSignedIn(fetch: typeof globalThis.fetch) {
   );
 }
 
+/** What a pull request is asked about by: what's known of it, and what GitHub's last answer left. */
+type Since = [known: PullSummary | undefined, last?: PullSeen];
+
 /** What `promise` rejected with. */
 async function failure(promise: Promise<unknown>): Promise<Error> {
   const thrown = await promise.then(
@@ -93,6 +100,21 @@ async function githubFailure(promise: Promise<unknown>): Promise<GithubError> {
 function read(body: string): PullToOpen {
   return readPullToOpen(JSON.parse(body));
 }
+
+test('tells an issue from a pull request, and from a number that’s neither', async () => {
+  const url = 'https://api.github.com/repos/sharkdp/fd/issues/2212';
+  const asked = (status: number, body: object) =>
+    isIssue(
+      new GithubClient({
+        fetch: replayFetch(new Replay('issue', [answer(url, status, JSON.stringify(body))])),
+      }),
+      PULL,
+    );
+  expect(await asked(200, { number: 2212, title: 'It hangs' })).toBe(true);
+  expect(await asked(200, { number: 2212, pull_request: { url: PULL_URL } })).toBe(false);
+  expect(await asked(404, { message: 'Not Found' })).toBe(false);
+  expect(await asked(410, { message: 'This issue was deleted' })).toBe(false);
+});
 
 test('reads the base branch head and clone url', async () => {
   const fetch = canned(200, FD_2212);
@@ -261,4 +283,56 @@ test('reads a description, and again with its ETag for free, saying only that it
   // Unchanged: none, for the caller to keep what it has.
   expect(await pullBody(client, PULL, etag)).toBeUndefined();
   expect(seen).toEqual([null, etag]);
+});
+
+/** The pull request as REST gives it, last updated at `updated`. */
+function pullUpdated(updated: string, title = 'A title'): string {
+  const branch = { ref: 'main', sha: 'a'.repeat(40), repo: { id: 1, default_branch: 'main' } };
+  return JSON.stringify({
+    number: 2212,
+    node_id: 'PR_1',
+    title,
+    state: 'open',
+    draft: false,
+    merged_at: null,
+    updated_at: updated,
+    head: branch,
+    base: branch,
+    comments: 1,
+    review_comments: 2,
+    mergeable_state: 'clean',
+  });
+}
+
+/** Asks a GitHub that answers `status` and `body`: the conditions sent, and what it came to. */
+async function ask(status: number, body: string | null, ...since: Since) {
+  const sent: (string | null)[] = [];
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    const { headers } = new Request(input, init);
+    sent.push(headers.get('if-none-match'), headers.get('if-modified-since'));
+    return Promise.resolve(new Response(body, { status, headers: { etag: '"b"' } }));
+  };
+  return { sent, asked: await askPull(new GithubClient({ fetch }), PULL, ...since) };
+}
+
+test('asks what changed by the ETag GitHub gave last, or since the pull request was updated', async () => {
+  const first = await ask(200, pullUpdated('2026-11-06T08:15:07Z'), undefined);
+  expect(first.sent).toEqual([null, null]);
+  const rest = { comments: 1, reviewComments: 2, mergeable: 'clean' };
+  expect(first.asked.seen).toEqual({ etag: '"b"', rest });
+  if (first.asked.summary.notModified) throw new Error('nothing was known');
+  const known = first.asked.summary.value;
+
+  // The ETag is what to ask by next. What moved it, GitHub doesn't say.
+  const unchanged = { summary: { notModified: true }, seen: { etag: '"b"', rest: undefined } };
+  expect(await ask(304, null, known)).toEqual({
+    sent: [null, 'Fri, 06 Nov 2026 08:15:07 GMT'],
+    asked: unchanged,
+  });
+  const last = { etag: '"a"', rest };
+  expect(await ask(304, null, known, last)).toEqual({ sent: ['"a"', null], asked: unchanged });
+
+  // One of GitHub's servers that's behind says nothing.
+  const older = await ask(200, pullUpdated('2026-11-06T08:15:06Z', 'Older'), known, last);
+  expect(older.asked).toEqual({ summary: { notModified: true }, seen: undefined });
 });

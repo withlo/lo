@@ -44,9 +44,9 @@ export type PushedAt = z.output<typeof pushedAt>;
 
 /**
  * One revision: its head, its number (r1 for the first push; none for a commit a review was made
- * on that was never pushed), when it was pushed and by whom, whether the push was forced and moved
- * it onto a newer base, and whether Lo can still get it. One GitHub no longer has, which Lo never
- * fetched, is no longer available.
+ * on that was never pushed), when it was pushed and by whom, what its commit says, whether the push
+ * was forced and moved it onto a newer base, and whether Lo can still get it. One GitHub no longer
+ * has, which Lo never fetched, is no longer available.
  */
 export const revision = z.strictObject({
   head: oid,
@@ -55,6 +55,8 @@ export const revision = z.strictObject({
   forced: z.boolean().nullable(),
   /** Who pushed it, when GitHub says. */
   pusher: z.string().nullable(),
+  /** The first line of its commit's message, once the local copy has it. */
+  subject: z.string().optional(),
   /** Whether it starts from another base than the revision before it. */
   rebased: z.boolean(),
   available: z.boolean(),

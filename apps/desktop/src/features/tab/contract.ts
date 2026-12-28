@@ -14,6 +14,33 @@ import { login } from '../accounts/contract.ts';
 export const pullState = z.enum(['open', 'draft', 'merged', 'closed']);
 export type PullState = z.output<typeof pullState>;
 
+/** The longest title Lo opens a tab with, in characters: past the 256 GitHub allows. */
+export const TITLE_LIMIT = 1024;
+
+/**
+ * What a list said of a pull request as the reader opened it: its title and state, for its tab to
+ * show until GitHub says them. They may be old, so nothing is decided by them.
+ */
+export const heading = z.strictObject({ title: z.string().max(TITLE_LIMIT), state: pullState });
+export type Heading = z.output<typeof heading>;
+
+/**
+ * What a list's row says of its pull request that the pull request's tab shows until GitHub does: its
+ * title and state, where the row has both, since one that came after the other would move it.
+ */
+export function headingIn({
+  title,
+  state,
+}: {
+  readonly title: string | null;
+  readonly state: PullState | null;
+}): Heading | undefined {
+  if (title === null || title === '' || title.length > TITLE_LIMIT || state === null) {
+    return undefined;
+  }
+  return { title, state };
+}
+
 /** A tab's id, which main gives it as it opens. */
 export const tabId = z.string().min(1).max(64);
 
@@ -102,11 +129,12 @@ function isRepository({ owner, repo }: { owner: string; repo: string }) {
  * - `pull`, a pull request, or a whole stack, named by the pull request it opened on. It holds a
  *   view of each layer the reader has shown: `layer` is the one on screen when it isn't the tab's
  *   own, and `layers` every layer it has a view of, when that's more than its own. Its title and
- *   state are the layer on screen's, once GitHub has given them, and `stack` the stack that layer
- *   is in, once that's known. The title and state are kept, so a tab that hasn't been shown since
- *   Lo started still says what it holds. `run` is a run of the stack's layers on screen as one
- *   diff, in a view of its own, in place of the layer on screen, which leaving it shows again; it
- *   isn't kept after Lo quits.
+ *   state are the layer on screen's, as the list it was opened from said ({@link heading}) until
+ *   GitHub gives them, and `stack` the stack that layer is in, once that's known. The title and
+ *   state are kept, so a tab that hasn't been shown since Lo started still says what it holds: they
+ *   may be old, and only its view's header says how the pull request stands. `run` is a run of the
+ *   stack's layers on screen as one diff, in a view of its own, in place of the layer on screen,
+ *   which leaving it shows again; it isn't kept after Lo quits.
  * - `recent`, the pull requests opened recently. It stands in for an empty strip: it's there only
  *   while no other tab is, and it can't be closed.
  * - `settings`, Lo's settings, open in one tab at most.
@@ -160,8 +188,67 @@ export type GlossaryTab = Extract<Tab, { kind: 'glossary' }>;
 /** Every kind of tab. */
 export type Kind = Tab['kind'];
 
-/** The tabs in the strip's order, and the one on screen. There's always at least one. */
-export const tabs = z.strictObject({ tabs: z.array(tab).min(1), active: tabId });
+/**
+ * What's kept of where the reader is in a view of a pull request's tab, so the tab comes back there
+ * after Lo restarts:
+ *
+ * - `views`, the middle view on screen, and the last reading view and code view;
+ * - `diff`, the line at the top of the diff, and its cursor's;
+ * - `whole`, the file opened whole, and `wholeLine`, the line at the top of it, and its cursor's;
+ * - `overview`, what's at the top of the overview, and `sections`, those opened and closed in it;
+ * - `code`, how high the code on an overview's first screen was, so its room is there before it is;
+ * - `timeline`, the row at the top of the timeline, and `timelineRow`, the one the keyboard is on;
+ * - `comparison`, the revisions compared.
+ */
+export const placePart = z.enum([
+  'views',
+  'diff',
+  'whole',
+  'wholeLine',
+  'overview',
+  'sections',
+  'code',
+  'timeline',
+  'timelineRow',
+  'comparison',
+]);
+export type PlacePart = z.output<typeof placePart>;
+
+/** The most one part of a view's place may hold, in characters. */
+export const PLACE_LIMIT = 8192;
+
+/**
+ * One part of a view's place, as JSON whose shape is the feature's that keeps it: it reads it back as
+ * carefully as any outside value, so what another version of Lo wrote is left out.
+ */
+const place = z.string().max(PLACE_LIMIT);
+
+/** What's kept of each part of a view's place. */
+export const viewPlace = z.partialRecord(placePart, place);
+export type ViewPlace = z.output<typeof viewPlace>;
+
+/**
+ * What a view of a pull request's tab is drawn without, once the window has stopped on it more than
+ * once: its posts' pictures and videos (`media`), or all of it (`all`).
+ */
+export const without = z.enum(['media', 'all']);
+export type Without = z.output<typeof without>;
+
+/**
+ * The tabs in the strip's order, and the one on screen. There's always at least one. `closed` says
+ * there's a closed one to reopen. `places` has where the reader was in each view of a pull request's
+ * tab, by the view's id, for those anything is kept of: with the tabs, so a tab that's back shows its
+ * place from its first frame. As they change, it has only those of the views that came since the
+ * tabs were last sent. `without` has what a view is drawn without, by its id, with them too, so what
+ * stopped the window isn't drawn.
+ */
+export const tabs = z.strictObject({
+  tabs: z.array(tab).min(1),
+  active: tabId,
+  closed: z.literal(true).optional(),
+  places: z.record(tabId, viewPlace).optional(),
+  without: z.record(tabId, without).optional(),
+});
 export type Tabs = z.output<typeof tabs>;
 
 /**
@@ -339,20 +426,22 @@ export const glossaryOpening = z
 export type GlossaryOpening = z.output<typeof glossaryOpening>;
 
 /**
- * How many tabs the strip shows, the first in the order, while others are folded into its "N
- * more" menu: a step goes no further.
+ * The tabs the strip shows, in its order, while others are folded into its "N more" menu: the first
+ * of the order, but the last, which may be one from further along. A step stays among them, and a
+ * place among them is the tab drawn there.
  */
-const within = z.number().int().min(1).max(1_000_000).optional();
+const strip = z.array(tabId).min(1).max(10_000).optional();
 
 /**
- * Which tab to show: one by its id, by its place in the strip (from 1), the last, or the one
- * after or before the tab on screen, round the ends of the tabs the strip shows.
+ * Which tab to show: one by its id; by its place (from 1), as the strip shows the tabs, and past
+ * those in their order; the last of the order; or the one after or before the tab on screen, round
+ * the ends of the tabs the strip shows.
  */
 export const choice = z.union([
   z.strictObject({ id: tabId }),
-  z.strictObject({ position: z.number().int().min(1).max(1_000_000) }),
+  z.strictObject({ position: z.number().int().min(1).max(1_000_000), strip }),
   z.strictObject({ last: z.literal(true) }),
-  z.strictObject({ step: z.union([z.literal(1), z.literal(-1)]), within }),
+  z.strictObject({ step: z.union([z.literal(1), z.literal(-1)]), strip }),
 ]);
 export type Choice = z.output<typeof choice>;
 
@@ -360,35 +449,34 @@ export type Choice = z.output<typeof choice>;
 export type PlaceChoice = Exclude<Choice, { readonly id: unknown }>;
 
 /**
- * The tab `chosen` names among `tabs`, with `active` on screen: by its place in the strip, the
- * last, or the one after or before `active`, round the ends of the tabs the strip shows. Main shows
+ * The tab `chosen` names among `tabs`, with `active` on screen, as {@link choice} says. Main shows
  * it, and the window asks whether there's one to show.
  */
 export function chosenTab(
   { tabs: listed, active }: { readonly tabs: readonly Tab[]; readonly active: string | undefined },
   chosen: PlaceChoice,
 ): Tab | undefined {
-  if ('position' in chosen) return listed[chosen.position - 1];
   if ('last' in chosen) return listed.at(-1);
-  const strip = listed.slice(0, chosen.within ?? listed.length);
-  const at = strip.findIndex((each) => each.id === active);
+  const shown =
+    chosen.strip?.flatMap((id) => listed.find((each) => each.id === id) ?? []) ?? listed;
+  if ('position' in chosen) return shown[chosen.position - 1] ?? listed[chosen.position - 1];
+  const at = shown.findIndex((each) => each.id === active);
   return at < 0
-    ? strip.at(chosen.step > 0 ? 0 : -1)
-    : strip[(at + chosen.step + strip.length) % strip.length];
+    ? shown.at(chosen.step > 0 ? 0 : -1)
+    : shown[(at + chosen.step + shown.length) % shown.length];
 }
 
 /**
- * Where to move a tab: to a place in the strip, from 0, counted without it, `brought` when it's
- * the tab on screen, brought into the strip's last place from past it; or one place along the tabs
- * the strip shows, but not past their ends. Without an id, a step moves the tab on screen.
+ * Where to move a tab among those the strip shows: to a place, from 0, counted without it; or one
+ * place along, but not past their ends. Without an id, a step moves the tab on screen.
  */
 export const move = z.union([
   z.strictObject({
     id: tabId,
     to: z.number().int().min(0).max(1_000_000),
-    brought: z.literal(true).optional(),
+    strip,
   }),
-  z.strictObject({ id: tabId.optional(), step: z.union([z.literal(1), z.literal(-1)]), within }),
+  z.strictObject({ id: tabId.optional(), step: z.union([z.literal(1), z.literal(-1)]), strip }),
 ]);
 export type Move = z.output<typeof move>;
 
@@ -457,12 +545,18 @@ export const helpLink = z.strictObject({ label: z.string(), url: z.string() });
 /**
  * Why a tab can't show its pull request, each with its `cause` (`ipc/cause.ts`) and what GitHub
  * said, for Details: GitHub has no such pull request, or the account can't see it (`hidden`, or
- * `private` with nobody signed in or no account that can); an organization blocks the account
- * until it's authorized, with GitHub's links to fix that; several accounts can see it, and none
- * was chosen for it; or reading it failed, and Lo tries again at `retryAt`, if it will.
+ * `private` with nobody signed in or no account that can), or its number is an `issue`'s; an
+ * organization blocks the account until it's authorized, with GitHub's links to fix that; several
+ * accounts can see it, and none was chosen for it; or reading it failed, and Lo tries again at
+ * `retryAt`, if it will.
  */
 export const problem = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('notFound'), cause, details: details.optional() }),
+  z.strictObject({
+    kind: z.literal('notFound'),
+    cause,
+    details: details.optional(),
+    issue: z.literal(true).optional(),
+  }),
   z.strictObject({
     kind: z.literal('blocked'),
     cause,
@@ -712,15 +806,21 @@ export const contract = defineContract('tab', {
     open: { input: opening, reply: reply<string>() },
     /** Closes a tab, or without an id, the one on screen. Recent can't be closed. */
     close: { input: z.strictObject({ id: tabId.optional() }), reply: reply<void>() },
+    /**
+     * Opens the tab closed last again and shows it, at its place in the strip and the layer it was
+     * at: nothing with none closed since Lo started that isn't open again.
+     */
+    reopen: { input: z.undefined(), reply: reply<void>() },
     select: { input: choice, reply: reply<void>() },
     /**
      * Shows a pull request's tab, named by its id or one of its views', at layer `number`: its view
      * of that pull request, made the first time, which lives until the tab closes. The pull request
-     * the tab opened on is its own layer. A run of layers on screen is left for it. Replies with
-     * the view's id: nothing when there's no such tab.
+     * the tab opened on is its own layer. A run of layers on screen is left for it. A layer nothing
+     * has been said of yet shows `heading`, what its stack's row said, until GitHub says how it is.
+     * Replies with the view's id: nothing when there's no such tab.
      */
     layer: {
-      input: z.strictObject({ id: tabId, number: pullNumber }),
+      input: z.strictObject({ id: tabId, number: pullNumber, heading: heading.optional() }),
       reply: reply<string | undefined>(),
     },
     /**
@@ -746,6 +846,8 @@ export const contract = defineContract('tab', {
     reload: { input: byId.extend({ head: oid.optional() }), reply: reply<string | undefined>() },
     /** Starts a pull request's tab's diff where GitHub has it start, where it has `moved`. */
     takeStart: { input: byId, reply: reply<void>() },
+    /** Draws all of a view again that was drawn without some of it (`without`). */
+    showWhole: { input: byId, reply: reply<void>() },
     /** Tries again now what failed on a pull request's tab: reading it, and its local copy. */
     retry: { input: byId, reply: reply<void>() },
     /**
@@ -799,6 +901,14 @@ export const contract = defineContract('tab', {
     layout: { input: z.undefined(), reply: reply<WindowLayout>() },
     /** Keeps the window's layout, as it changes, for the next time Lo starts. */
     keepLayout: { input: windowLayout, reply: reply<void>() },
+    /**
+     * Keeps one part of where the reader is in a view of a pull request's tab, for the next time Lo
+     * starts, or forgets it, with `null`. A run of layers' isn't kept, since the run isn't.
+     */
+    keepPlace: {
+      input: z.strictObject({ id: tabId, part: placePart, place: place.nullable() }),
+      reply: reply<void>(),
+    },
     /** Opens a page on github.com in the browser. Nothing else opens. */
     openExternal: {
       input: z.strictObject({
@@ -810,6 +920,8 @@ export const contract = defineContract('tab', {
   topics: {
     /** The tabs, each time they change. */
     tabs,
+    /** The window crashed, and came back by itself with all it had. */
+    crashed: z.literal(true),
     /** A view of a pull request's tab, each time what it shows changes. */
     pull,
     /** The accounts a tab may act as, each time they change, for the tab last asked about. */

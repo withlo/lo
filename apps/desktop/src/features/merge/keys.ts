@@ -1,18 +1,18 @@
 // The merge panel's keys. `m` opens it from anywhere in a pull request's tab, over Vim's `m` in
 // code views in normal mode, as `gv` does the revision picker: Vim's marks are little use in a
-// diff. In it, `j` and `k` move between the reasons, `o` opens the page of the one the keyboard is
-// on, `Tab` and `⇧Tab` step through the merge methods the repository allows, `e` edits the squash
-// commit's title and message, and `]t` goes to the next unresolved thread; each has its control in
-// the panel. As in any dialog, `⌘⏎` presses its main button, from its commit's fields too, which
-// merges, adds the pull request to the merge queue or turns on auto-merge, and `Esc` closes it; from
-// the commit's fields `Esc` goes back to the panel. `a` turns auto-merge on or off, at once. A merge
-// past the base branch's rules has no key, only its button. The header's merge status has a
-// right-click menu that opens the panel, and each reason one that opens its page: both are rows to
-// the menus, which only the merge feature's commands are listed for. When Lo can't tell whether a
-// merge it sent went, the status's menu checks again, as the panel's main button does.
-// `⌘⇧⏎` approves and ships the pull request on screen, from anywhere in its tab but where a box, a
-// dialog, the palette or a menu has the keys, through one dialog that lists each step; the status's
-// menu offers it too.
+// diff. In it, `j` and `k` move between the reasons, `gx` opens the page of the one the keyboard is
+// on, or the pull request's, `Tab` and `⇧Tab` step through the merge methods the repository allows,
+// `i` edits the squash commit's title and message, and `]t` goes to the next unresolved thread; each
+// has its control in the panel. As in any dialog, `⌘⏎` presses its main button, from its commit's
+// fields too, which merges, adds the pull request to the merge queue or turns on auto-merge, and
+// `Esc` closes it; from the commit's fields `Esc` goes back to the panel. `a` turns auto-merge on or
+// off, at once. A merge past the base branch's rules has no key, only its button. The header's merge
+// status has a right-click menu that opens the panel, and each reason one that opens its page: both
+// are rows to the menus, which only the merge feature's commands are listed for. When Lo can't tell
+// whether a merge it sent went, the status's menu checks again, as the panel's main button does.
+// `⌘⇧⏎` opens it on approving first, from anywhere in a pull request's tab but where a box, a dialog,
+// the palette or a menu has the keys, and in the panel turns it to that: its main button then approves
+// the revision on screen and does what follows. The panel's own button and the status's menu do too.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
@@ -28,6 +28,7 @@ export default defineCommands(
       group: 'Merge',
       keys: ['m'],
       targets: ['row', 'none'],
+      acts: 'none',
       overVim: true,
       when: { except: ['menu', 'dialog', 'palette', 'box', 'merge', 'commit'], mode: 'normal' },
       menu: { on: 'row', order: 0 },
@@ -50,13 +51,13 @@ export default defineCommands(
       control: 'Previous reason under the merge panel’s reasons',
     },
     /**
-     * Opens the page of the reason the keyboard is on, or the one right-clicked: a check's run, or
-     * the pull request.
+     * Opens the page of the reason the keyboard is on, or the one right-clicked, such as a check's
+     * run; or the pull request's, where that reason has none.
      */
     open: {
       label: 'Open in browser',
       group: 'Merge',
-      keys: ['o'],
+      keys: ['g x'],
       targets: ['row', 'none'],
       when: panel,
       menu: { on: 'row', order: 0 },
@@ -79,7 +80,7 @@ export default defineCommands(
     edit: {
       label: 'Edit commit message',
       group: 'Merge',
-      keys: ['e'],
+      keys: ['i'],
       when: panel,
       control: 'the merge panel’s Commit title field',
     },
@@ -111,20 +112,22 @@ export default defineCommands(
       group: 'Merge',
       keys: [],
       targets: ['row', 'none'],
+      acts: 'none',
       when: { except: ['menu', 'dialog', 'palette', 'box'] },
       menu: { on: 'row', order: 10 },
     },
     /**
-     * Approves the revision on screen and merges it, adds it to the merge queue or turns on
-     * auto-merge, as GitHub allows once approved, through one dialog that lists each step to
-     * confirm.
+     * Opens the panel on approving the revision on screen, then merging it, adding it to the merge
+     * queue or turning on auto-merge, as GitHub allows once approved: it lists each step, and its main
+     * button does them.
      */
     ship: {
-      label: 'Approve and ship…',
+      label: 'Approve and merge…',
       description: 'Approves, then merges, adds to the merge queue or turns on auto-merge.',
       group: 'Review',
       keys: ['cmd+shift+enter'],
       targets: ['row', 'none'],
+      acts: 'none',
       when: { except: ['box', 'dialog', 'palette', 'menu'] },
       menu: { on: 'row', order: 5 },
       bar: { menu: 'Review', section: 'merge', order: 20 },

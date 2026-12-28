@@ -5,17 +5,18 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import type { OnPull } from '../../comments/window/shared.ts';
+import type { SentReview } from '../../review/window/shared.ts';
 import type { Item, Timeline } from '../contract.ts';
 import type { Row } from './rows.ts';
-import { beforeOf, CLOCK_SLACK, sentKey, sentRows } from './sent.ts';
+import { beforeOf, CLOCK_SLACK, reviewKey, sentKey, sentRows } from './sent.ts';
 
 const AT = '2026-11-13T12:00:00Z';
 /** When the comments on their way were sent, by GitHub's clock: a minute after `AT`. */
 const SENT = Date.parse(AT) + 60_000;
 const ME = { login: 'rozed-bot', type: 'User' };
 const MONA = { login: 'mona', type: 'User' };
-/** What a write's card says while it's on its way, as its box gave it. */
-const LABEL = 'On its way';
+/** How a write's card says it's on its way. */
+const GOING = { since: SENT, uploading: false, checking: false, edit: false };
 
 function said(
   id: string,
@@ -68,6 +69,7 @@ function rows(items: Item[]): Row[] {
             id: item.comment.id,
             author: item.comment.author,
             at: item.comment.createdAt,
+            edited: undefined,
             body: item.comment.body,
             url: item.comment.url,
             byAuthor: false,
@@ -86,11 +88,12 @@ function sent(changes: Partial<OnPull> = {}): OnPull {
     comment: undefined,
     text: 'Ship it.',
     state: 'sending',
-    label: LABEL,
     at: undefined,
     send: 1,
+    wentAt: SENT,
     sentAt: SENT,
     before: undefined,
+    over: [],
     copy: undefined,
     editedAt: undefined,
     ...changes,
@@ -115,7 +118,7 @@ function eitherClock(check: () => void): void {
 }
 
 describe('sentRows', () => {
-  test('a comment on its way is the last row, drawn from its text, saying what’s being done', () => {
+  test('a comment on its way is the last row, drawn from its text, with how it stands', () => {
     const items = [said('IC_1', 'Looks right.')];
     const shown = timeline(items);
     const before = beforeOf(shown, 'Ship it.', ME.login);
@@ -127,14 +130,17 @@ describe('sentRows', () => {
         author: ME,
         body: 'Ship it.',
         byAuthor: true,
-        sending: LABEL,
+        going: GOING,
         at: undefined,
       },
     ]);
     expect(made.shown.size).toBe(0);
+    // Its answer lost, it says it's looked for.
+    const lost = drawn(items, sent({ before, state: 'checking' }));
+    expect(lost.rows[0]).toMatchObject({ going: { checking: true } });
     // Taken, it has its time, and says nothing more.
     const taken = drawn(items, sent({ before, state: 'sent', at: Date.parse(AT) }));
-    expect(taken.rows[0]).toMatchObject({ sending: undefined, at: '2026-11-13T12:00:00.000Z' });
+    expect(taken.rows[0]).toMatchObject({ going: undefined, at: '2026-11-13T12:00:00.000Z' });
   });
 
   test('GitHub’s copy takes its row’s place, and the keyboard on it goes to that copy', () => {
@@ -164,28 +170,25 @@ describe('sentRows', () => {
     expect(landed.landed.get(sentKey(answered))).toBe('IC_7');
   });
 
-  test('while its answer is still to come, with nothing from before, nothing is taken for its copy', () => {
-    const mineSince = said('IC_6', 'Ship it.', { createdAt: since(1000) });
-    expect(drawn([mineSince], sent()).rows.map((row) => row.kind)).toEqual(['sent']);
-  });
-
-  test('its answer lost, with nothing from before, GitHub’s copy is one of theirs made since, by GitHub’s clock', () => {
+  test('with nothing from before, its answer still to come or lost, GitHub’s copy is one of theirs made since, by GitHub’s clock', () => {
     // Sent before the timeline was read, or found on its way as Lo started: an older comment of
     // theirs with its text isn't its copy, one made since is, there already or not, whatever this
     // computer's clock says.
-    eitherClock(() => {
-      const older = said('IC_1', 'Ship it.', { createdAt: since(-CLOCK_SLACK - 1000) });
-      const lost = sent({ state: 'checking' });
-      expect(drawn([older], lost).rows.map((row) => row.kind)).toEqual(['sent']);
-      const copy = said('IC_2', 'Ship it.', { createdAt: since(-1000) });
-      const landed = drawn([older, copy], lost);
-      expect(landed.rows).toEqual([]);
-      expect([...landed.shown]).toEqual(['box-1']);
-      expect(landed.landed.get(sentKey(lost))).toBe('IC_2');
-      // Until main says when it went, nothing is taken for its copy.
-      const unknown = drawn([older, copy], sent({ state: 'checking', sentAt: undefined }));
-      expect(unknown.rows.map((row) => row.kind)).toEqual(['sent']);
-    });
+    for (const state of ['sending', 'checking'] as const) {
+      eitherClock(() => {
+        const older = said('IC_1', 'Ship it.', { createdAt: since(-CLOCK_SLACK - 1000) });
+        const going = sent({ state });
+        expect(drawn([older], going).rows.map((row) => row.kind)).toEqual(['sent']);
+        const copy = said('IC_2', 'Ship it.', { createdAt: since(-1000) });
+        const landed = drawn([older, copy], going);
+        expect(landed.rows).toEqual([]);
+        expect([...landed.shown]).toEqual(['box-1']);
+        expect(landed.landed.get(sentKey(going))).toBe('IC_2');
+        // Until main says when it went, nothing is taken for its copy.
+        const unknown = drawn([older, copy], sent({ state, sentAt: undefined }));
+        expect(unknown.rows.map((row) => row.kind)).toEqual(['sent']);
+      });
+    }
   });
 
   test('someone else’s comment with the same text never takes its place', () => {
@@ -205,12 +208,15 @@ describe('sentRows', () => {
     const saving = sent({ comment: 'IC_1', text: 'Looks right to me.' });
     const made = drawn(items, saving);
     expect(made.rows).toEqual([]);
-    expect(made.edits.get('IC_1')).toEqual({ text: 'Looks right to me.', saving: LABEL });
+    expect(made.edits.get('IC_1')).toEqual({
+      text: 'Looks right to me.',
+      going: { ...GOING, edit: true },
+    });
     // Taken, it keeps the new text, saying nothing more, until the timeline shows the edit.
     const taken = { ...saving, state: 'sent' as const, at: Date.parse(AT) };
     expect(drawn(items, taken).edits.get('IC_1')).toEqual({
       text: 'Looks right to me.',
-      saving: undefined,
+      going: undefined,
     });
     const shown = drawn([said('IC_1', 'Looks right to me.')], taken);
     expect(shown.edits.size).toBe(0);
@@ -253,8 +259,169 @@ describe('sentRows', () => {
     });
   });
 
-  test('with no account to have sent it, a comment draws no row', () => {
+  test('a second edit made seconds after the first shows through it, and through what was before either', () => {
+    const over = ['Looks right.', 'First.'];
+    const first = sent({ key: 'one', comment: 'IC_1', text: 'First.', state: 'sent', at: SENT });
+    const second = sent({
+      key: 'two',
+      comment: 'IC_1',
+      text: 'Second.',
+      over,
+      wentAt: SENT + 1000,
+    });
+    const taken = { ...second, state: 'sent' as const, editedAt: SENT + 1000 };
+    // GitHub's copy says it was edited just before the second was: that's the first.
+    const items = [said('IC_1', 'First.', { lastEditedAt: since(0) })];
+    const shows = (entries: OnPull[], now = items) =>
+      sentRows(entries, timeline(now), rows(now), ME, false);
+    expect(shows([first, second]).edits.get('IC_1')).toMatchObject({ text: 'Second.' });
+    expect([...shows([first, second]).shown]).toEqual(['one']);
+    expect(shows([taken]).edits.get('IC_1')).toMatchObject({ text: 'Second.' });
+    // Once GitHub took the second, the first never comes back, whatever's read late.
+    const late = shows([first, taken], [said('IC_1', 'Looks right.')]);
+    expect(late.edits.get('IC_1')).toMatchObject({ text: 'Second.' });
+    expect([...late.shown]).toEqual(['one']);
+  });
+
+  test('with no account to have sent it, a comment or a review draws no row', () => {
     const items = [said('IC_1', 'Looks right.')];
-    expect(sentRows([sent()], timeline(items), rows(items), undefined, false).rows).toEqual([]);
+    const both = { review: approved(), revision: 2 };
+    const made = sentRows([sent()], timeline(items), rows(items), undefined, false, both);
+    expect(made.rows).toEqual([]);
+  });
+});
+
+const HEAD = 'a'.repeat(40);
+
+/** An approval of rozed-bot's on its way, that took the pending review `PRR_1`. */
+function approved(changes: Partial<SentReview> = {}): SentReview {
+  return {
+    event: 'APPROVE',
+    on: HEAD,
+    text: 'Ship it.',
+    comments: 2,
+    wentAt: SENT,
+    state: 'sending',
+    at: undefined,
+    id: undefined,
+    pending: 'PRR_1',
+    listed: new Set(),
+    ...changes,
+  };
+}
+
+/** GitHub's `approved`, as review `id`, submitted at `submittedAt`. */
+function reviewed(
+  id: string,
+  submittedAt = since(1000),
+  changes: Partial<Extract<Item, { kind: 'review' }>['review']> = {},
+): Item {
+  return {
+    kind: 'review',
+    review: {
+      id,
+      author: ME,
+      body: 'Ship it.',
+      state: 'APPROVED',
+      createdAt: submittedAt,
+      submittedAt,
+      lastEditedAt: undefined,
+      url: `https://github.com/rozed-dev/e2e/pull/94#${id}`,
+      hidden: false,
+      commit: HEAD,
+      comments: 2,
+      ...changes,
+    },
+  };
+}
+
+/** What the timeline on screen shows of `items`, with `review` submitted, and the comments `sends`. */
+function submitted(items: Item[], review: SentReview, sends: readonly OnPull[] = []) {
+  return sentRows(sends, timeline(items), rows(items), ME, false, { review, revision: 2 });
+}
+
+describe('a review the reader submitted', () => {
+  test('is the last row from the press, as GitHub’s will be, with how it stands', () => {
+    const items = [said('IC_1', 'Looks right.')];
+    const review = approved();
+    const going = { since: SENT, checking: false, review: true };
+    const row = {
+      kind: 'review',
+      key: reviewKey(review),
+      id: 'PRR_1',
+      author: ME,
+      at: new Date(SENT).toISOString(),
+      edited: undefined,
+      body: 'Ship it.',
+      url: '',
+      verdict: 'approved',
+      dismissed: false,
+      revision: 2,
+      hidden: false,
+      comments: 2,
+      sent: { going },
+    };
+    expect(submitted(items, review).rows).toEqual([row]);
+    const lost = submitted(items, approved({ state: 'checking' }));
+    expect(lost.rows).toEqual([{ ...row, sent: { going: { ...going, checking: true } } }]);
+    const at = SENT + 900;
+    const taken = submitted(items, approved({ state: 'sent', at, id: 'PRR_1' }));
+    const now = { ...row, at: new Date(at).toISOString(), sent: { going: undefined } };
+    expect(taken.rows).toEqual([now]);
+  });
+
+  test('goes by its pending review’s ID, as GitHub’s copy will, or by a name of Lo’s where it had none', () => {
+    expect(reviewKey(approved())).toBe('PRR_1');
+    expect(reviewKey(approved({ state: 'sent', at: SENT, id: 'PRR_1' }))).toBe('PRR_1');
+    const alone = approved({ pending: undefined, comments: 0 });
+    const named = reviewKey(alone);
+    expect(named).toMatch(/^sent:/);
+    expect(reviewKey({ ...alone, state: 'sent', at: SENT, id: 'PRR_2' })).toBe(named);
+    // GitHub made another, since the pending one was submitted there meanwhile.
+    expect(reviewKey(approved({ id: 'PRR_2' }))).toBe(named);
+  });
+
+  test('comes among the comments sent, in the order they went', () => {
+    const before = sent({ key: 'box-1', wentAt: SENT - 1000 });
+    const after = sent({ key: 'box-2', wentAt: SENT + 1000 });
+    const review = approved();
+    const keys = submitted([], review, [before, after]).rows.map((row) => row.key);
+    expect(keys).toEqual([sentKey(before), reviewKey(review), sentKey(after)]);
+  });
+
+  test('gives its place to GitHub’s: the one its answer named, or the pending review it took', () => {
+    const review = approved();
+    // Its pending review isn't listed until it's submitted.
+    const pending = reviewed('PRR_1', since(0), { state: 'PENDING', submittedAt: undefined });
+    expect(submitted([pending], review).rows).toHaveLength(1);
+    const made = submitted([reviewed('PRR_1', since(1000), { body: 'Edited since.' })], review);
+    expect(made.rows).toEqual([]);
+    expect([...made.shown]).toEqual([reviewKey(review)]);
+    expect([...made.landed]).toEqual([[reviewKey(review), 'PRR_1']]);
+    // An earlier one just like it isn't it.
+    expect(submitted([reviewed('PRR_0')], review).rows).toHaveLength(1);
+    const named = approved({ state: 'sent', at: SENT, id: 'PRR_2' });
+    expect(submitted([reviewed('PRR_1')], named).rows).toHaveLength(1);
+    expect([...submitted([reviewed('PRR_2')], named).landed.values()]).toEqual(['PRR_2']);
+  });
+
+  test('with no pending review, is one like it that wasn’t there at the press, whatever the clocks say', () => {
+    const listed = new Set(['PRR_3']);
+    const review = approved({ pending: undefined, comments: 0, listed });
+    const others = [
+      reviewed('PRR_3', since(1000)),
+      reviewed('PRR_4', since(1000), { state: 'COMMENTED' }),
+      reviewed('PRR_5', since(1000), { commit: 'b'.repeat(40) }),
+      reviewed('PRR_6', since(1000), { body: 'Not yet.' }),
+      reviewed('PRR_7', since(1000), { author: MONA }),
+    ];
+    expect(submitted(others, review).rows).toHaveLength(1);
+    const items = [...others, reviewed('PRR_8', since(-60_000))];
+    expect([...submitted(items, review).landed.values()]).toEqual(['PRR_8']);
+    // What was there isn't known: its own ID tells, once GitHub's answer names it.
+    const unread = { ...review, listed: undefined };
+    expect(submitted(items, unread).rows).toHaveLength(1);
+    const taken = { ...unread, state: 'sent', at: SENT, id: 'PRR_8' } as const;
+    expect([...submitted(items, taken).landed.values()]).toEqual(['PRR_8']);
   });
 });

@@ -89,6 +89,23 @@ describe('the revision picker', () => {
     expect(rows[5]).toMatchObject({ key: BASE, meta: 'at bbbbbbb', base: true });
   });
 
+  it('names each by what its commit says, once that’s known, and what its push did after it', () => {
+    const { revisions } = view();
+    const said = revisions.map((each) => ({
+      ...each,
+      subject: `Fix \u202E${String(each.number)}`,
+    }));
+    const rows = rowsOf(view({ revisions: said }), NOW);
+    expect(rows.map((row) => [row.label, row.line, row.meta.split(' · ')[0]])).toEqual([
+      ['r5', 'Fix 5', 'ravi-k'],
+      ['r4', 'Fix 4', 'Force-pushed'],
+      ['r3', 'Fix 3', 'Force-pushed'],
+      ['r2', 'Fix 2', 'ravi-k'],
+      ['r1', 'No longer on GitHub', 'ravi-k'],
+      ['base', 'main', 'at bbbbbbb'],
+    ]);
+  });
+
   it('shows a commit a review was on, but no push made the head, without a number', () => {
     const rows = rowsOf(view({ revisions: [revision('2', null), revision('5', 1)] }), NOW);
     expect(rows.map((row) => [row.label, row.line])).toEqual([

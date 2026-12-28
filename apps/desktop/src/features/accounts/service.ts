@@ -8,6 +8,7 @@ import type {
   Poller,
   PullFiles,
   PullRef,
+  PullRequestState,
   ReadFiles,
   RecentPull,
   Remembered,
@@ -37,6 +38,22 @@ export interface AccountState {
   needsKeyring: boolean;
 }
 
+/** A pull request opened lately, and how it stood when GitHub last said, once it has. */
+export interface OpenedPull extends RecentPull {
+  readonly stands?: PullStands | undefined;
+}
+
+/** How a pull request opened lately stood when GitHub last said, for its row in a list. */
+export interface PullStands {
+  readonly state: PullRequestState;
+  readonly isDraft: boolean;
+  /** `undefined` for a deleted account. */
+  readonly author: string | undefined;
+  /** How many of its `files` the account it was opened with had viewed. */
+  readonly viewed: number;
+  readonly files: number;
+}
+
 /** What happened to an account, or what its poller saw. */
 export type GithubEvent =
   /** The account was signed out, once each time it is. */
@@ -55,8 +72,7 @@ export type GithubEvent =
    */
   | { kind: 'seen'; login: string; pull: PullRef; heads: readonly string[]; at: number };
 
-/** Why nothing was sent: the tab acts as another account than the one it was asked as. */
-export const ACCOUNT_CHANGED = 'This tab’s account has changed.';
+export { ACCOUNT_CHANGED } from './contract.ts';
 
 /**
  * GitHub, as Lo is signed in to it: each account's client and poller, the account to open a
@@ -115,7 +131,18 @@ export interface GithubAccess {
    */
   rememberAccountForRepo(repo: RepoRef, login: string | undefined): Promise<void>;
   /** The pull requests opened most recently, newest first, `limit` at most. */
-  recent(limit?: number): RecentPull[];
+  recent(limit?: number): OpenedPull[];
+  /**
+   * Reads from GitHub how the recent pull requests stand now, but those read moments ago, each
+   * account's in its poller's queue, after what anyone waits on. An account whose read fails, or that
+   * GitHub's rate limit still holds, keeps what it had.
+   */
+  refreshRecent(): Promise<void>;
+  /**
+   * Calls `listener` when the recent pull requests change: one opened, or how one stands. Until the
+   * returned function is called.
+   */
+  onRecent(listener: () => void): () => void;
   /** Forgets a pull request opened under a name its repository no longer has. */
   forgetRecent(pull: PullRef): void;
   /** Forgets every answer the pollers kept, never the accounts or the recent pull requests. */

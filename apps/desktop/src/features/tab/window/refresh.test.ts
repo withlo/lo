@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Connection, PullView, Tab } from '../contract.ts';
 import { MARKED_MS, refresh, refreshable, refreshingStore } from './refresh.ts';
+import { onRefresh } from './refreshes.ts';
 import { pullsStore, showTabs } from './store.ts';
 
 const seen = vi.hoisted(() => ({
@@ -140,6 +141,27 @@ describe('refreshing the tab on screen', () => {
     expect(done).toBe(true);
     expect(refreshingStore.getState().ids).toEqual(new Set());
     expect(seen.refresh).toHaveBeenCalledOnce();
+  });
+
+  it('leaves it to what’s open over the view, where that takes it', async () => {
+    onScreen(stack);
+    const asked: string[] = [];
+    let takes = true;
+    const stop = onRefresh((view) => {
+      asked.push(view);
+      return takes;
+    });
+    await refresh();
+    expect(asked).toEqual(['a:83']);
+    expect(seen.refresh).not.toHaveBeenCalled();
+    expect(refreshingStore.getState().ids).toEqual(new Set());
+
+    takes = false;
+    await reading()();
+    expect(seen.refresh).toHaveBeenCalledOnce();
+    stop();
+    await reading()();
+    expect(asked).toHaveLength(2);
   });
 
   it('stops marking the tab when main couldn’t be asked', async () => {

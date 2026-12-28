@@ -7,12 +7,13 @@ import {
   type CommentId,
   GithubError,
   type PendingReviewRead,
-  type PullRef,
+  PullRef,
   type ReviewThread,
   type ReviewThreadList,
   type ReviewWrite,
   type ReviewWriteRefusal,
   type Sent,
+  type Took,
 } from '@lo/github';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
@@ -120,7 +121,8 @@ function thread(
   };
 }
 
-type Answer = undefined | Sent | ReviewWriteRefusal | Error | Promise<undefined>;
+type Answer =
+  undefined | Sent | ReviewWriteRefusal | Error | Promise<undefined | ReviewWriteRefusal>;
 
 /** What a write the fake poller was asked to send was. */
 type Asked =
@@ -151,8 +153,14 @@ function poller(answers: Answer[]) {
   const reviews: { held: YourReview; now: YourReview } = { held: undefined, now: undefined };
   /** What a fresh read of each comment finds: an error to throw, or nothing for a comment gone. */
   const comments = new Map<string, Now | Error>();
+  /** Whether the account can still see the pull request, which GitHub says it can't find if not. */
+  const pull = { seen: true };
   const client = {
     githubAhead: () => undefined,
+    get: () =>
+      pull.seen
+        ? Promise.resolve({ id: 'PR_94', headRefOid: HEAD, baseRefOid: HEAD })
+        : Promise.reject(new GithubError({ kind: 'notFound', message: 'Not Found' })),
     graphql(_document: unknown, variables: { comment: string; thread: string }) {
       readAt.push(Date.now());
       const found = comments.get(variables.comment);
@@ -228,6 +236,12 @@ function poller(answers: Answer[]) {
       return { read: 1, generation: afresh.length };
     },
     readSince: () => ({ kind: 'stale' }),
+    took(_pull: PullRef, changes: readonly Took[]) {
+      for (const { name, change } of changes) {
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- it's the threads' own.
+        if (name === 'ReviewThreads') threads.held = change(threads.held) as ReviewThreadList;
+      }
+    },
     readOnce: <T>(request: (made: typeof client) => Promise<T>): Promise<T> => request(client),
     onEvent: () => () => {},
   };
@@ -240,6 +254,7 @@ function poller(answers: Answer[]) {
     threads,
     reviews,
     comments,
+    pull,
   };
 }
 
@@ -271,6 +286,7 @@ function lost(): GithubError {
   return new GithubError({ kind: 'network', failure: 'lost', message: 'reset' });
 }
 
+const PULL = new PullRef('rozed-dev', 'e2e', 94);
 const EDIT: EditPlaceRow = { kind: 'edit', thread: THREAD, comment: MINE };
 
 afterEach(() => {
@@ -421,6 +437,31 @@ describe('resolving', () => {
     expect(refusing.sent).toHaveLength(2);
     expect(unknown.stands()).toEqual([]);
   });
+
+  test('one found to have gone is in the threads as it’s said to be, so taking it back is sent', async () => {
+    vi.useFakeTimers();
+    const fake = poller([lost(), undefined]);
+    const { made, stands } = writer(fake);
+    await made.resolve('t1', THREAD, true);
+    fake.threads.now = {
+      nodes: [
+        thread([{ id: MINE, author: 'rozed-bot', body: 'x' }], {
+          isResolved: true,
+          viewerCanResolve: false,
+          viewerCanUnresolve: true,
+        }),
+      ],
+      missing: 0,
+    };
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(stands()).toEqual([]);
+    // Pressed before the threads are read again.
+    expect(await made.resolve('t1', THREAD, false)).toEqual({ kind: 'done' });
+    expect(fake.sent).toEqual([
+      { kind: 'resolve', thread: THREAD, resolved: true },
+      { kind: 'resolve', thread: THREAD, resolved: false },
+    ]);
+  });
 });
 
 describe('editing', () => {
@@ -439,6 +480,21 @@ describe('editing', () => {
       { kind: 'edit', comment: { kind: 'thread', id: MINE }, body: 'Start at 2?' },
     ]);
     expect(last()).toEqual([]);
+  });
+
+  test('one that waited for its file waits for nothing from the moment it’s saved', async () => {
+    const fake = poller([undefined]);
+    const { made, drafts } = writer(fake);
+    await made.editing('t1', EDIT, 'Start higher?');
+    made.save('t1', 'rozed-bot', EDIT, 'With a file', undefined, undefined, 'alone');
+    expect(drafts.get('rozed-bot', PULL, EDIT)).toMatchObject({ waits: 'alone' });
+    fake.comments.set(MINE, { body: 'Start higher?' });
+    const saved = made.edit('t1', EDIT, 'With its file');
+    expect(drafts.get('rozed-bot', PULL, EDIT)).toMatchObject({
+      text: 'With its file',
+      waits: null,
+    });
+    expect(await saved).toEqual({ kind: 'done' });
   });
 
   test('someone else’s comment, or one GitHub doesn’t let you edit, isn’t started', async () => {
@@ -549,7 +605,7 @@ describe('deleting', () => {
     ]);
   });
 
-  test('is refused, with nothing sent, for a comment changed, gone, or someone else’s', async () => {
+  test('is refused, with nothing sent, for a comment changed, or someone else’s', async () => {
     const fake = poller([]);
     const { made } = writer(fake);
     fake.comments.set(MINE, { body: 'Edited elsewhere.' });
@@ -562,11 +618,6 @@ describe('deleting', () => {
     expect(await made.remove('t1', THREAD, MINE, asked)).toMatchObject({
       refusal: { kind: 'changed' },
     });
-    fake.comments.delete(MINE);
-    expect(await made.remove('t1', THREAD, MINE, asked)).toEqual({
-      kind: 'refused',
-      refusal: { kind: 'gone' },
-    });
     fake.threads.held = {
       nodes: [thread([{ id: MINE, author: 'ravi-k', body: 'Start higher?' }])],
       missing: 0,
@@ -576,7 +627,49 @@ describe('deleting', () => {
       refusal: { kind: 'theirs', author: 'ravi-k' },
     });
     expect(fake.sent).toEqual([]);
-    expect(fake.afresh).toEqual(['ReviewThreads', 'ReviewThreads', 'ReviewThreads']);
+    expect(fake.afresh).toEqual(['ReviewThreads', 'ReviewThreads']);
+  });
+
+  test('of one deleted elsewhere is done, nothing sent, and the threads go without it', async () => {
+    const fake = poller([]);
+    const { made } = writer(fake);
+    expect(await made.remove('t1', THREAD, MINE, { ...asked, pending: true })).toEqual({
+      kind: 'done',
+    });
+    expect(fake.sent).toEqual([]);
+    expect(fake.threads.held.nodes).toEqual([]);
+    expect(fake.afresh).toEqual(['ReviewThreads', 'PendingReview']);
+    // Deleted between the read that found it and the delete.
+    const answer = Promise.withResolvers<ReviewWriteRefusal>();
+    const late = poller([answer.promise]);
+    late.comments.set(MINE, { body: 'Start higher?' });
+    const removing = writer(late).made.remove('t1', THREAD, MINE, asked);
+    await vi.waitFor(() => expect(late.sent).toHaveLength(1));
+    late.comments.delete(MINE);
+    answer.resolve({ refusal: 'gone' });
+    expect(await removing).toEqual({ kind: 'done' });
+    expect(late.sent).toHaveLength(1);
+  });
+
+  test('of one the account can no longer see, with its pull request, is refused, saying so', async () => {
+    vi.useFakeTimers();
+    const fake = poller([lost()]);
+    const { made, stands } = writer(fake);
+    fake.pull.seen = false;
+    expect(await made.remove('t1', THREAD, MINE, asked)).toEqual({
+      kind: 'refused',
+      refusal: { kind: 'github', message: 'rozed-bot can no longer see this pull request.' },
+    });
+    expect(fake.sent).toEqual([]);
+    expect(fake.threads.held.nodes).toHaveLength(1);
+    // Its answer lost, and the pull request out of sight as Lo looks, nobody knows whether it went.
+    fake.pull.seen = true;
+    fake.comments.set(MINE, { body: 'Start higher?' });
+    expect(await made.remove('t1', THREAD, MINE, asked)).toEqual({ kind: 'lost' });
+    fake.comments.delete(MINE);
+    fake.pull.seen = false;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(stands()).toMatchObject([{ change: 'delete', stands: 'unknown' }]);
   });
 
   test('an answer that was lost is settled by whether a read made after finds the comment', async () => {

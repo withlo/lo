@@ -13,6 +13,7 @@ import {
   appEnvironment,
   appFolder,
   barItem,
+  browsed,
   clickBarItem,
   closedPort,
   dataFolder,
@@ -53,6 +54,8 @@ const strip = (page: Page) => page.getByRole('tablist', { name: 'Tabs' });
 const tabs = (page: Page) => strip(page).getByRole('tab');
 /** The tab on screen. */
 const shown = (page: Page) => strip(page).getByRole('tab', { selected: true });
+/** A pull request's tab's number. */
+const numberOf = (tab: Locator) => tab.locator('span', { hasText: /^#\d+$/ });
 
 /** The button that holds the tabs that don't fit, when some don't. */
 const more = (page: Page) => strip(page).getByRole('button', { name: /^\d+ more tabs$/ });
@@ -155,9 +158,8 @@ async function open(page: Page, ...openings: Opening[]): Promise<string[]> {
 }
 
 /**
- * The open tabs in main's order, as the strip names them: `r1 #1`. A tab past those the strip
- * shows moves into its last place as it comes on screen, so the order isn't always the one the
- * tabs opened in.
+ * The open tabs in main's order, as the strip names them: `r1 #1`. The strip shows the first of
+ * them, and in its last place, one from further along that has been on screen.
  */
 async function inOrder(page: Page): Promise<string[]> {
   return page.evaluate(async () => {
@@ -191,8 +193,11 @@ test('with nothing open, Recent pull requests is the only tab, and it can’t be
 });
 
 test('a place past the last tab shows nothing new; ⌘1 to ⌘8 show a tab by its place, and ⌘9 the last however many are open', async ({
+  app,
   page,
 }) => {
+  // Wide enough for eight.
+  await resize(app, page, 1440);
   await test.step('a place past the last tab shows nothing new', async () => {
     await open(page, pull('withlo', 'a', 1), pull('withlo', 'b', 2));
     await page.keyboard.press(`${cmd}+Digit1`);
@@ -202,24 +207,27 @@ test('a place past the last tab shows nothing new; ⌘1 to ⌘8 show a tab by it
     await expect(tabs(page)).toHaveText(['a #1', 'b #2']);
   });
 
-  // The two that are open stay among the ten.
+  // The two that are open stay among the eight.
   await test.step('⌘1 to ⌘8 show a tab by its place, and ⌘9 the last however many are open', async () => {
     const repos = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'];
-    await open(page, ...repos.map((repo, index) => pull('withlo', repo, index + 1)));
-    await expect.poll(() => openCount(page)).toBe(10);
+    const ten = repos.map((repo, index) => pull('withlo', repo, index + 1));
+    await open(page, ...ten.slice(0, 8));
+    await expect.poll(() => openCount(page)).toBe(8);
     for (const place of [1, 2, 3, 4, 5, 6, 7, 8]) {
-      const tab = (await inOrder(page))[place - 1] ?? '';
       await page.keyboard.press(`${cmd}+Digit${place}`);
-      await expect(shown(page)).toHaveText(tab);
-      await expect(page).toHaveTitle(`withlo/${tab.replace(' ', '')}`);
+      await expect(shown(page)).toHaveText(`${repos[place - 1]} #${place}`);
+      await expect(page).toHaveTitle(`withlo/${repos[place - 1]}#${place}`);
     }
-    const last = (await inOrder(page)).at(-1) ?? '';
+    await open(page, ...ten.slice(8));
+    await expect.poll(() => openCount(page)).toBe(10);
+    await page.keyboard.press(`${cmd}+Digit1`);
+    await expect(shown(page)).toHaveText('a #1');
     await page.keyboard.press(`${cmd}+Digit9`);
-    await expect(shown(page)).toHaveText(last);
+    await expect(shown(page)).toHaveText('j #10');
   });
 });
 
-test('⌘W closes the tab on screen and shows the one shown last, until Recent comes back; and two quick ⌘Ws close two tabs', async ({
+test('⌘W closes the tab on screen and shows the one shown last, until Recent comes back; ⌘⇧T opens them again; and two quick ⌘Ws close two tabs', async ({
   page,
 }) => {
   await test.step('⌘W closes the tab on screen and shows the one shown last, until Recent comes back', async () => {
@@ -237,7 +245,17 @@ test('⌘W closes the tab on screen and shows the one shown last, until Recent c
     await expect(page).toHaveTitle('Lo');
   });
 
-  // Recent is all there is: three tabs again.
+  await test.step('⌘⇧T opens them again where they were, the one closed last first', async () => {
+    for (const titles of [['c #3'], ['a #1', 'c #3'], ['a #1', 'b #2', 'c #3']]) {
+      await page.keyboard.press(`${cmd}+Shift+KeyT`);
+      await expect(tabs(page)).toHaveText(titles);
+    }
+    await expect(shown(page)).toHaveText('b #2');
+    await page.keyboard.press(`${cmd}+Shift+KeyT`);
+    await expect(said(page, 'No closed tabs')).toBeVisible();
+  });
+
+  // Each shown again in turn, the last of them on screen.
   await test.step('two quick ⌘Ws close two tabs', async () => {
     await open(page, pull('withlo', 'a', 1), pull('withlo', 'b', 2), pull('withlo', 'c', 3));
     await page.keyboard.press(`${cmd}+Digit1`);
@@ -248,7 +266,7 @@ test('⌘W closes the tab on screen and shows the one shown last, until Recent c
   });
 });
 
-test('a click shows a tab, its button closes it, and its right-click menu closes it', async ({
+test('a click shows a tab, its button closes it, and its right-click menu acts on it, on screen or not', async ({
   page,
 }) => {
   await open(page, pull('withlo', 'a', 1), pull('withlo', 'b', 2), pull('withlo', 'c', 3));
@@ -262,13 +280,32 @@ test('a click shows a tab, its button closes it, and its right-click menu closes
   await expect(tabs(page)).toHaveText(['a #1', 'c #3']);
   await expect(shown(page)).toHaveText('a #1');
 
-  await tabs(page).nth(1).click({ button: 'right' });
   const menu = page.getByRole('menu', { name: 'Tab actions' });
-  const close = menu.getByRole('menuitem', { name: 'Close tab', exact: true });
-  await expect(close).toHaveAttribute('aria-keyshortcuts', mac ? 'Meta+W' : 'Control+W');
-  await close.click();
+  const row = (name: string) => menu.getByRole('menuitem', { name, exact: true });
+  await tabs(page).nth(1).click({ button: 'right' });
+  await expect(row('Close tab')).toHaveAttribute('aria-keyshortcuts', mac ? 'Meta+W' : 'Control+W');
+  await row('Open on GitHub').click();
+  await expect(menu).toBeHidden();
+  await expect.poll(browsed).toEqual(['https://github.com/withlo/c/pull/3']);
+  await expect(shown(page)).toHaveText('a #1');
+
+  await tabs(page).nth(1).click({ button: 'right' });
+  await row('Close tab').click();
   await expect(menu).toBeHidden();
   await expect(tabs(page)).toHaveText(['a #1']);
+
+  // Of three, all but the one right-clicked, which comes on screen.
+  await open(page, pull('withlo', 'b', 2), pull('withlo', 'c', 3));
+  await expect(shown(page)).toHaveText('c #3');
+  await tabs(page).nth(1).click({ button: 'right' });
+  await row('Close other tabs').click();
+  await expect(tabs(page)).toHaveText(['b #2']);
+  await expect(shown(page)).toHaveText('b #2');
+  // They come back one by one, each where it was.
+  await page.keyboard.press(`${cmd}+Shift+KeyT`);
+  await expect(tabs(page)).toHaveCount(2);
+  await page.keyboard.press(`${cmd}+Shift+KeyT`);
+  await expect(tabs(page)).toHaveText(['a #1', 'b #2', 'c #3']);
 });
 
 /** The middle of `locator`, which must be on screen. */
@@ -441,7 +478,7 @@ test('⌃o and ⌃i walk the history of the tab on screen, and each tab keeps it
   ).toBe(0);
 });
 
-test('macOS’s File, View, Go and Window menus list choosing an account, the pull request’s page and link, closing a tab, the panels and code beside, checked when shown, sizing what has focus and resetting the layout, the other view, and stepping through tabs', async ({
+test('macOS’s File, View, Go and Window menus list choosing an account, the pull request’s page, link and branch, closing a tab or several, the panels and code beside, checked when shown, sizing what has focus and resetting the layout, the other view, and stepping through tabs', async ({
   app,
   page,
 }) => {
@@ -465,10 +502,14 @@ test('macOS’s File, View, Go and Window menus list choosing an account, the pu
   await expect
     .poll(items)
     .toEqual([
+      'File: Reopen closed tab Command+Shift+T',
       'File: Choose account… ',
       'File: Open on GitHub ',
       'File: Copy link ',
+      'File: Copy branch name ',
       'File: Close tab Command+W',
+      'File: Close other tabs ',
+      'File: Close merged tabs ',
       'View: Left panel (off) Command+\\',
       'View: Threads panel (off) Command+Shift+\\',
       'View: Code beside (off) ',
@@ -552,11 +593,11 @@ for (const [width, count] of strips) {
     await expectFits(page);
     if (width === 1440) await expect(more(page)).toHaveCount(count > 8 ? 1 : 0);
 
-    // ⌘1, and ⌘9 to the last tab, which comes into the strip if it was folded away.
+    // ⌘1, and ⌘9 to the last tab, which the strip shows however many there are.
     await page.keyboard.press(`${cmd}+Digit1`);
     await expect(shown(page)).toHaveText('r1 #1');
     await expectFits(page);
-    const last = (await inOrder(page)).at(-1) ?? '';
+    const last = `r${count} #${count}`;
     await page.keyboard.press(`${cmd}+Digit9`);
     await expect(shown(page)).toHaveText(last);
     await expectFits(page);
@@ -582,7 +623,9 @@ test('the tabs that don’t fit are in the "N more" menu, and choosing one shows
   app,
   page,
 }) => {
-  await resize(app, page, 1440);
+  // Narrow enough that eight fit at most wherever the system draws its buttons, so ⌘1 to ⌘8 reach
+  // every tab the strip shows.
+  await resize(app, page, 1300);
   await open(page, ...many(16));
   await page.keyboard.press(`${cmd}+Digit1`);
   await expect(shown(page)).toHaveText('r1 #1');
@@ -593,24 +636,36 @@ test('the tabs that don’t fit are in the "N more" menu, and choosing one shows
   await more(page).click();
   const menu = page.getByRole('menu', { name: 'More tabs' });
   const items = menu.getByRole('menuitem');
-  // In the order, after the last tab the strip shows, which is the order they opened in.
-  const order = await inOrder(page);
-  await expect(items).toHaveText(order.slice(16 - folded));
+  // The strip's last place holds the sixteenth, which was on screen last of those past it: the rest
+  // are in the menu, in order.
+  await expect(tabs(page).last()).toHaveText('r16 #16');
   await expect.poll(() => numbersIn(items)).toEqual(upFrom(16 - folded, folded));
-  const chosen = order.at(-1) ?? '';
-  const replaced = order[15 - folded] ?? '';
   await items.last().click();
   await expect(menu).toBeHidden();
-  await expect(shown(page)).toHaveText(chosen);
+  await expect(shown(page)).toHaveText('r15 #15');
   await expectFits(page);
-  // It moves into the strip's last place, in the order too, and the tab that was there folds.
-  await expect(tabs(page).last()).toHaveText(chosen);
-  await expect.poll(async () => (await inOrder(page))[15 - folded]).toBe(chosen);
+  // It takes that place, and the sixteenth folds, last again.
+  await expect(tabs(page).last()).toHaveText('r15 #15');
   await more(page).click();
-  // It opened last, so it folds last.
-  await expect(items.last()).toHaveText(replaced);
   await expect.poll(() => numbersIn(items)).toEqual([...upFrom(16 - folded, folded - 1), 16]);
   await page.keyboard.press('Escape');
+
+  // Its number is the place it's drawn in.
+  const before = await tabs(page).allTextContents();
+  expect(before.length).toBeLessThanOrEqual(8);
+  await page.keyboard.press(`${cmd}+Digit1`);
+  await expect(shown(page)).toHaveText('r1 #1');
+  await page.keyboard.press(`${cmd}+Digit${before.length}`);
+  await expect(shown(page)).toHaveText('r15 #15');
+
+  // A window made narrow for a while leaves the strip as it was, and none of it moved a tab.
+  await resize(app, page, 1000);
+  await expect.poll(() => tabs(page).count()).toBeLessThan(before.length);
+  await expect(shown(page)).toHaveText('r15 #15');
+  await expectFits(page);
+  await resize(app, page, 1300);
+  await expect(tabs(page)).toHaveText(before);
+  expect(await inOrder(page)).toEqual(upFrom(1, 16).map((number) => `r${number} #${number}`));
 });
 
 test('with a tab brought in from "N more", a drag and the keys move exactly what the strip shows', async ({
@@ -684,7 +739,7 @@ test('⌘⇧A opens the tabs that don’t fit, to choose one by key', async ({ a
 
 /** Checks that tab `tab`'s number ends before its close button starts. */
 async function clear(tab: Locator): Promise<void> {
-  const number = await tab.locator('span', { hasText: /^#\d+$/ }).boundingBox();
+  const number = await numberOf(tab).boundingBox();
   const close = await tab.getByRole('button', { name: 'Close tab' }).boundingBox();
   expect((number?.x ?? Infinity) + (number?.width ?? 0)).toBeLessThanOrEqual(close?.x ?? 0);
 }
@@ -698,11 +753,10 @@ function fits(locator: Locator) {
 }
 
 /**
- * Holds every tab in the strip at its narrowest, 120 px, and expects each to keep its repository,
- * cut short, and its number whole. A strip with more tabs than fit shares what's left over among
- * those it shows, so they'd be a little wider.
+ * Holds every tab in the strip at its narrowest, 120 px. A strip with more tabs than fit shares
+ * what's left over among those it shows, so they'd be a little wider.
  */
-async function narrowest(page: Page, repository: string): Promise<void> {
+async function narrowest(page: Page): Promise<void> {
   // Through the page's own stylesheet: its policy takes no style of a test's.
   await page.evaluate(() => {
     const [sheet] = document.styleSheets;
@@ -712,13 +766,7 @@ async function narrowest(page: Page, repository: string): Promise<void> {
     );
   });
   for (const tab of await tabs(page).all()) {
-    expect((await tab.boundingBox())?.width).toBeLessThan(121);
-    const name = tab.getByText(repository, { exact: true });
-    const number = tab.locator('span', { hasText: /^#\d+$/ });
-    // Its first letter and an ellipsis, at least.
-    expect(await fits(name)).toEqual({ width: expect.any(Number), cut: true });
-    expect((await fits(name)).width).toBeGreaterThanOrEqual(12);
-    expect(await fits(number)).toMatchObject({ cut: false });
+    await expect.poll(async () => (await tab.boundingBox())?.width).toBeLessThan(121);
   }
 }
 
@@ -728,7 +776,7 @@ async function clearHovered(page: Page, tab: Locator): Promise<void> {
   await clear(tab);
 }
 
-test('the narrowest tabs keep their repository, cut short, their number whole, and their spinner or state', async () => {
+test('the narrowest tabs keep their mark and the start of their title, or their number until they have one', async () => {
   const long = 'a-repository-with-a-long-name';
   const openings = Array.from({ length: 40 }, (_, index) => pull('withlo', long, 123_456 + index));
   // Each still opening, with a spinner in its state's place, as GitHub stays out of reach for less
@@ -738,17 +786,16 @@ test('the narrowest tabs keep their repository, cut short, their number whole, a
     await resize(first.app, first.page, 1440);
     await open(first.page, ...openings);
     await expect.poll(() => openCount(first.page)).toBe(40);
-    await narrowest(first.page, long);
-    // The number ends before the close button starts, on the tab on screen and one under the
-    // pointer.
+    await narrowest(first.page);
+    // With no title yet, the number is whole and ends before the close button starts, on the tab
+    // on screen and one under the pointer.
     await clear(shown(first.page));
     const opening = strip(first.page).locator(
       '[role="tab"][aria-selected="false"][aria-busy="true"]',
     );
     await expect(opening.first()).toBeVisible();
-    // Its title gives way first: the spinner stays, and the skeleton for the title goes.
     await expect(opening.first().locator('.spinner')).toBeVisible();
-    await expect(opening.first().locator('.skeleton')).toBeHidden();
+    expect(await fits(numberOf(opening.first()))).toMatchObject({ cut: false });
     await clearHovered(first.page, opening.first());
     await expectFits(first.page);
   } finally {
@@ -768,16 +815,23 @@ test('the narrowest tabs keep their repository, cut short, their number whole, a
   try {
     await resize(second.app, second.page, 1440);
     await expect.poll(() => openCount(second.page)).toBe(40);
-    await narrowest(second.page, long);
+    await narrowest(second.page);
     const stated = strip(second.page)
       .getByRole('tab', { selected: false })
       .filter({ hasText: /Make the tab strip narrower$/ })
       .first();
     await expect(stated.locator('[aria-label="Open"]')).toHaveCount(1);
     await expect(stated.locator('[aria-label="Open"]')).toBeVisible();
-    await clearHovered(second.page, stated);
-    // Under the pointer, its close button over its state's ball, it's still named by its state
-    // and its title.
+    // Its title says in a few words what it's about; its repository and number are out of sight.
+    for (const gone of [stated.getByText(long, { exact: true }), numberOf(stated)]) {
+      await expect.poll(async () => (await fits(gone)).width).toBe(1);
+    }
+    const words = await fits(stated.getByText('Make the tab strip narrower', { exact: true }));
+    expect(words).toEqual({ width: expect.any(Number), cut: true });
+    expect(words.width).toBeGreaterThanOrEqual(64);
+    await holdHover(second.page, stated);
+    await expect(stated.getByRole('button', { name: 'Close tab' })).toBeVisible();
+    // They're still in its name.
     await expect(stated).toHaveAccessibleName(/^Open\b.*#\d+ Make the tab strip narrower\b/);
     await expectFits(second.page);
   } finally {

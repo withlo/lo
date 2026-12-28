@@ -11,10 +11,13 @@ export interface PageProps {
   title: string;
   /** How it stands with GitHub: shown only when the connection isn't as usual. */
   connection?: HeaderConnection | undefined;
-  /** Who it acts as, an `AccountButton`, at the title's end. */
+  /** Who it acts as, at the title's end: an `AccountButton`, or for every account's, how many. */
   account: ReactNode;
-  /** What it's about, under its title: its repo, and how many of what. It wraps, and is never cut. */
-  facts: ReactNode;
+  /**
+   * What it's about, under its title: its repo, and how many of what. It wraps, and is never cut.
+   * None where its title says it all.
+   */
+  facts?: ReactNode;
   /** One row of controls over the body: a filter, or a switch of what it shows. */
   tools?: ReactNode;
   /** Names what the body shows: `reading`, `list`, `none`. What's shown fades in as it changes. */
@@ -31,12 +34,13 @@ export interface PageProps {
 }
 
 /**
- * What fills a tab that isn't a pull request's and has no panels, as a repo's glossary and a merge
- * queue: no header and no sheet, the ground from the tab strip to the status bar, in one column.
- * Its head doesn't scroll: its title, with how it stands with GitHub and the account at the end,
- * what it's about, and its controls. The head shows whatever the body does, so the account is there
- * on a page that can't be read. Its body scrolls under it. Room is kept for the scrollbar in both,
- * so they line up and nothing moves as it comes.
+ * What fills a tab that isn't a pull request's and has no panels, as a repo's glossary, a merge
+ * queue and the recent pull requests: no header and no sheet, the ground from the tab strip to the
+ * status bar, in one column. Its head doesn't scroll: its title, with how it stands with GitHub and
+ * the account at the end, what it's about, and its controls. The head shows whatever the body does,
+ * so the account is there on a page that can't be read. Its body scrolls under it. Room is kept for
+ * the scrollbar in both, so they line up and nothing moves as it comes. A press on it anywhere but on
+ * a control goes to what holds it, for its list to take the keys.
  */
 export function Page({
   title,
@@ -50,7 +54,7 @@ export function Page({
   children,
 }: PageProps) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-bg">
+    <div data-lo-page="" className="flex min-h-0 flex-1 flex-col bg-bg">
       <header className="flex-none gutter-stable overflow-hidden page-inset">
         <div className="mx-auto w-full max-w-timeline-w pt-16 pb-12">
           {/* It has room for the account whole, which never gives up its name. */}
@@ -60,18 +64,20 @@ export function Page({
             {connection !== undefined && <ConnectionChip connection={connection} />}
             {account}
           </div>
-          <Swap
-            id={waiting ? 'waiting' : 'known'}
-            className="mt-4 wrap-anywhere text-fg-muted text-small"
-          >
-            {waiting ? (
-              <div className="flex h-1lh items-center">
-                <Skeleton className="w-2/5" />
-              </div>
-            ) : (
-              facts
-            )}
-          </Swap>
+          {facts !== undefined && (
+            <Swap
+              id={waiting ? 'waiting' : 'known'}
+              className="mt-4 wrap-anywhere text-fg-muted text-small"
+            >
+              {waiting ? (
+                <div className="flex h-1lh items-center">
+                  <Skeleton className="w-2/5" />
+                </div>
+              ) : (
+                facts
+              )}
+            </Swap>
+          )}
           {tools !== undefined && (
             // What doesn't fit scrolls sideways in its row, so the head never does. The row's room
             // clears a ring at its edges.

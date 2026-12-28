@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import type { RecentPull } from '../contract.ts';
+import { rowKey, rowLink } from './pulls.ts';
 import {
   acrossAccounts,
   chosenRow,
   filterRecent,
   groupRecent,
-  rowKey,
-  rowLink,
   stepRow,
   whenOpened,
 } from './rows.ts';
@@ -23,6 +22,9 @@ function row(number: number, openedAt: number, more: Partial<RecentPull> = {}): 
     repo: 'e2e',
     number,
     title: `Change ${number}`,
+    state: 'open',
+    author: 'octocat',
+    viewed: null,
     login: 'rozed-bot',
     openedAt,
     ...more,
@@ -32,7 +34,7 @@ function row(number: number, openedAt: number, more: Partial<RecentPull> = {}): 
 const rows = [
   row(78, NOW - HOUR, { title: "App: the pull request Lo's end-to-end tests open" }),
   row(77, NOW - 2 * HOUR, { repo: 'playground', login: 'work-bot' }),
-  row(4, NOW - DAY - HOUR, { owner: 'sharkdp', repo: 'fd', title: null }),
+  row(4, NOW - DAY - HOUR, { owner: 'sharkdp', repo: 'fd', author: 'sharkdp' }),
   row(3, NOW - 3 * DAY),
   row(2, NOW - 30 * DAY),
 ];
@@ -67,13 +69,15 @@ describe('the Recent list', () => {
     expect(groupRecent([], NOW)).toEqual([]);
   });
 
-  it('filters by every word typed, in the repository, number, title or account', () => {
+  it('filters by every word typed, in the repository, number, title, author or account', () => {
     expect(numbers('')).toEqual([78, 77, 4, 3, 2]);
     expect(numbers('E2E')).toEqual([78, 3, 2]);
+    expect(numbers('fd#4')).toEqual([4]);
     expect(numbers('#4')).toEqual([4]);
     expect(numbers('end-to-end 78')).toEqual([78]);
     expect(numbers('work-bot')).toEqual([77]);
     expect(numbers('sharkdp/fd')).toEqual([4]);
+    expect(numbers('octocat 78')).toEqual([78]);
     expect(numbers('nothing like it')).toEqual([]);
   });
 

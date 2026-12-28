@@ -203,7 +203,7 @@ let excerpt: ExcerptView | undefined;
 /** The file the view had the tree follow last, in the scene with a deleted file. */
 let followed: string | undefined;
 
-/** The comment command the `+` runs, in the scene that picks lines, and what it ran on. */
+/** The comment commands the `+` runs, in the diff and in a block of code. */
 const commenting = defineCommands('comments', {
   comment: {
     label: 'Comment',
@@ -212,6 +212,14 @@ const commenting = defineCommands('comments', {
     keys: ['c'],
     targets: ['line'],
     when: { scope: 'diff' },
+  },
+  commentOnBlock: {
+    label: 'Comment on lines',
+    control: 'the + beside a line of a block',
+    group: 'Comments',
+    keys: ['c'],
+    targets: ['line'],
+    when: { scope: 'file' },
   },
   // Lo's keys that change a box's lines, which a handle's tip names.
   ...Object.fromEntries(
@@ -236,6 +244,21 @@ const commenting = defineCommands('comments', {
   ),
 });
 const comments: Target[] = [];
+
+/** Has the comment commands heard, by the `+` and by key, each noted in `comments`. */
+function hearComments(): void {
+  const registry = new Registry({
+    system: 'linux',
+    commands: commandsOf(commenting).map((command) => ({
+      ...command,
+      handler: { run: (target: Target) => void comments.push(target) },
+    })),
+  });
+  holdRegistry(registry);
+  // `c` comments, as in Lo, the key listener taking it before the view hears it.
+  unlisten();
+  unlisten = listen(window, registry);
+}
 /** What each right-click menu was opened on, in the scene that picks lines. */
 const menus: Target[] = [];
 /** The lines each new comment's box asked to move to, in the scene that picks lines, in order. */
@@ -261,6 +284,15 @@ function view(): DiffView {
 function file(): FileView {
   if (!whole) throw new Error('The page has no whole-file view yet.');
   return whole;
+}
+
+/** Draws the file's new version whole. */
+function drawFile(): void {
+  whole = createFileView(
+    root(),
+    { id: 'a', path: 'src/a.ts', lines: changed, vimKeys: [], nonce: 'harness' },
+    { cursor: ignore, mode: ignore, jumped: ignore, menu: ignore },
+  );
 }
 
 /** The code view on the page, whichever it is. */
@@ -428,6 +460,43 @@ const harness = {
     shown.focus();
   },
   /**
+   * Draws two files in `layout`, both added: `src/a.ts`, whose lines are on their way, its header at
+   * the top of the screen, and `src/b.ts` under it, with a comment box open on its line 3 and focus
+   * in it, threads shown `mode`.
+   */
+  openComing(layout: DiffLayout, mode: ThreadsMode): void {
+    const b = linesOf('b', 60);
+    const header = { additions: 60, deletions: 0 };
+    shown = createDiffView(
+      root(),
+      {
+        files: [
+          { id: 'a', path: 'src/a.ts', change: 'added', coming: true, header },
+          { id: 'b', path: 'src/b.ts', change: 'added', lines: { old: [], new: b }, header },
+        ],
+        layout,
+        vimKeys: [],
+        nonce: 'harness',
+        threads: mode,
+      },
+      { cursor: ignore, mode: ignore, file: ignore, jumped: ignore, load: ignore, menu: ignore },
+    );
+    shown.setDiff('b', diffText(undefined, textOf(b)));
+    shown.setThreads([], render, { popover });
+    shown.compose({ file: 'b', side: 'new', line: 3 }, '', {
+      change: ignore,
+      submit: ignore,
+      close: ignore,
+    });
+  },
+  /** `src/a.ts`'s 60 lines come, in the scene where they're on their way, as the app has them come. */
+  come(): void {
+    const a = linesOf('a', 60);
+    const lines = { old: [], new: a };
+    const diff = diffText(undefined, textOf(a));
+    view().keepStill(() => view().setLines([{ id: 'a', lines, diff }]));
+  },
+  /**
    * The file a key on a file acts on, the one the view had the tree follow last, and with the cursor
    * out of sight, the one it says such a key takes, in the scene with a deleted file.
    */
@@ -480,17 +549,7 @@ const harness = {
    * lines of a hunk take a comment, unless `unknown`: the caller can't tell yet.
    */
   openPicking(layout: DiffLayout, unknown = false): void {
-    const registry = new Registry({
-      system: 'linux',
-      commands: commandsOf(commenting).map((command) => ({
-        ...command,
-        handler: { run: (target: Target) => void comments.push(target) },
-      })),
-    });
-    holdRegistry(registry);
-    // `c` comments, as in Lo, the key listener taking it before the view hears it.
-    unlisten();
-    unlisten = listen(window, registry);
+    hearComments();
     known = !unknown;
     const a = Array.from({ length: 80 }, (_, index) => `a ${index + 1}`);
     const changedA = a.map((text, index) =>
@@ -540,7 +599,7 @@ const harness = {
     );
     files.forEach(({ id }, index) => shown!.setDiff(id, diffs[index]!));
   },
-  /** What the `+` ran the comment command on, in the scene that picks lines, in order. */
+  /** What the `+` ran a comment command on, in order. */
   commented(): Target[] {
     return comments;
   },
@@ -598,9 +657,9 @@ const harness = {
     if (moved) view().setDrafts([composing!.mark(at)]);
     return { moved, same: was !== null && document.querySelector('.lo-diffcomposer') === was };
   },
-  /** Holds the box `composeLines` opened, as while its comment is sent, or lets it go. */
-  holdLines(on: boolean): void {
-    composing?.composer.hold(on);
+  /** Takes the text of the box `composeLines` opened, as its comment is sent. */
+  freezeLines(): void {
+    composing?.composer.freeze(true);
   },
   /** The lines each new comment's box asked to move to, in the scene that picks lines. */
   relined(): Span[] {
@@ -655,19 +714,27 @@ const harness = {
   /** Draws the file's new version whole, new line `line` at the top of the screen. */
   openFile(line: number): void {
     setLines(0);
-    whole = createFileView(
-      root(),
-      { id: 'a', path: 'src/a.ts', lines: changed, vimKeys: [], nonce: 'harness' },
-      { cursor: ignore, mode: ignore, jumped: ignore, menu: ignore },
-    );
+    drawFile();
     harness.fileScrollTo(line);
+  },
+  /**
+   * Draws the whole file again, as when its tab is back, with the cursor on line `line` and what was
+   * at the top of the screen put back there.
+   */
+  fileAgain(line: number): void {
+    const was = file().viewport();
+    file().destroy();
+    drawFile();
+    file().reveal({ kind: 'line', at: { file: 'a', side: 'new', line } });
+    file().scrollTo(was);
   },
   /**
    * Draws new lines 20 to 39 of the file's diff in a block, 300 px down a page that scrolls, with
    * thread `t` on line 22, `mode` lines, focus in the code and the cursor on that line; beside
-   * lines, its popover pinned.
+   * lines, its popover pinned. The `+` comments, as where lines are picked.
    */
   openExcerpt(mode: ThreadsMode): void {
+    hearComments();
     setLines(0);
     // As the overview's scroll is, so the popover's layer in it moves with what it scrolls.
     root().style.cssText = 'position: relative; overflow-y: auto';
@@ -869,8 +936,8 @@ const harness = {
    * Holds what's at the top of the screen there while the view measures, as a file's lines landing
    * from the local copy do.
    */
-  holdTop(): boolean {
-    return view().holdTop(view().viewport());
+  keepStill(): void {
+    view().keepStill(() => {});
   },
   /** Goes to thread `id`, as a click on it in the threads panel does. */
   showThread(id: string): boolean {

@@ -17,6 +17,8 @@ import {
   cancelUpload,
   checkUploads,
   endUploads,
+  filesIn,
+  isUploading,
   imageAddress,
   inPlaceOf,
   insertUpload,
@@ -29,7 +31,6 @@ import {
   takeProgress,
   takeUploads,
   clearStranded,
-  uploadsHold,
   WARNING,
   whyNoAttach,
   withoutPlaceholder,
@@ -168,11 +169,6 @@ beforeEach(async () => {
 /** A box's text with one placeholder after "Repro: ", for retry-storm.png. */
 const PLACED = /^Repro: !\[Uploading retry-storm\.png…\]\(lo-upload:[0-9a-f]{16}\)$/;
 
-/** Whether a file is on its way into `box`. */
-function running(box: Attachable): boolean {
-  return uploadsHold(box)?.kind === 'running';
-}
-
 /** What `box` says of its files, each note's title and text. */
 function notes(box: Attachable): (string | undefined)[][] {
   return attachingOf(box).state.notes.map((note) => [note.title, note.text]);
@@ -243,7 +239,7 @@ describe('attaching', () => {
     const box = boxWith();
     attachFiles(box, [png()]);
     expect(box.text()).toMatch(PLACED);
-    expect(running(box)).toBe(true);
+    expect(isUploading(box)).toBe(true);
     const { state } = attachingOf(box);
     expect(state.rows).toMatchObject([{ name: 'retry-storm.png', size: '8 B', uploaded: false }]);
     expect(state.notes[0]).toEqual({ key: 'upload-warning', tone: 'warning', text: WARNING });
@@ -255,7 +251,7 @@ describe('attaching', () => {
     asked.answers[0]!({ kind: 'uploaded', markdown: `![retry-storm](${ASSET})`, viaGh: false });
     await settle();
     expect(box.text()).toBe(`Repro: ![retry-storm](${ASSET})`);
-    expect(running(box)).toBe(false);
+    expect(isUploading(box)).toBe(false);
     expect(attachingOf(box).state.rows).toMatchObject([{ uploaded: true }]);
     expect(attachingOf(box).state.notes.map(({ text }) => text)).toEqual([
       WARNING,
@@ -323,7 +319,7 @@ describe('attaching', () => {
     expect(box.text()).toBe('Repro: ');
     expect(attachingOf(box).state.rows).toEqual([]);
     expect(asked.cancelled).toEqual([sent!.upload]);
-    expect(running(box)).toBe(false);
+    expect(isUploading(box)).toBe(false);
     asked.answers[0]!({ kind: 'cancelled' });
     await settle();
     expect(box.text()).toBe('Repro: ');
@@ -352,7 +348,7 @@ describe('attaching', () => {
     // The file after it in the drop isn't sent either.
     expect(box.text()).toBe('');
     expect(asked.upload).toHaveLength(1);
-    expect(running(box)).toBe(false);
+    expect(isUploading(box)).toBe(false);
     expect(whyNoAttach('v2')).toBe('Sign in to GitHub CLI to attach files');
     const other = boxWith('', 'v2');
     attachFiles(other, [png()]);
@@ -407,7 +403,7 @@ describe('a placeholder whose upload isn’t under way', () => {
   test('goes from the text by itself, with the file named to attach again', () => {
     // As after Lo restarts with a file on its way in: the draft comes back with its placeholder.
     const box = boxWith(`Repro: ${ONE}`);
-    expect(running(box)).toBe(false);
+    expect(isUploading(box)).toBe(false);
     clearStranded(box);
     expect(box.text()).toBe('Repro: ');
     expect(notes(box)).toEqual(LOST);
@@ -449,14 +445,51 @@ describe('a placeholder whose upload isn’t under way', () => {
   test('one under way holds the comment as uploading, and only its own placeholder stays', async () => {
     const box = boxWith(`Old: ${ONE}\n`);
     attachFiles(box, [png()]);
-    expect(running(box)).toBe(true);
+    expect(isUploading(box)).toBe(true);
     clearStranded(box);
     expect(box.text()).toMatch(/^Old: !\[Uploading retry-storm\.png…\]\(lo-upload:[0-9a-f]{16}\)$/);
     await settle();
     asked.answers[0]!({ kind: 'uploaded', markdown: `![retry-storm](${ASSET})`, viaGh: false });
     await settle();
     expect(box.text()).toBe(`Old: ![retry-storm](${ASSET})`);
-    expect(running(box)).toBe(false);
+    expect(isUploading(box)).toBe(false);
+  });
+
+  test('files on their way are waited for: each in the text, or not, as where one failed', async () => {
+    const none = boxWith();
+    expect(await filesIn(none)).toBe(true);
+    const both = boxWith();
+    attachFiles(both, [png('a.png'), png('b.png')]);
+    let all: boolean | undefined;
+    void filesIn(both).then((into) => (all = into));
+    await settle();
+    asked.answers[0]!({ kind: 'uploaded', markdown: '![a](a)', viaGh: false });
+    await settle();
+    expect(all).toBeUndefined();
+    asked.answers[1]!({ kind: 'uploaded', markdown: '![b](b)', viaGh: false });
+    await settle();
+    expect(all).toBe(true);
+
+    attachFiles(both, [png('c.png')]);
+    const failed = filesIn(both);
+    await settle();
+    asked.answers[2]!({ kind: 'failed', message: 'HTTP 500' });
+    expect(await failed).toBe(false);
+  });
+
+  test('one that fails is said at once, the rest still on their way, and one out of the text isn’t waited for', async () => {
+    const box = boxWith();
+    attachFiles(box, [png('a.png'), png('b.png')]);
+    const all = filesIn(box);
+    await settle();
+    asked.answers[0]!({ kind: 'failed', message: 'HTTP 500' });
+    expect(await all).toBe(false);
+    expect(isUploading(box)).toBe(true);
+    // The reader takes b's placeholder out: nothing of the text waits for it.
+    box.composer!.replace(0, box.text().length, 'Repro: ');
+    expect(isUploading(box)).toBe(false);
+    expect(await filesIn(box)).toBe(true);
+    expect(attachingOf(box).state.rows).toMatchObject([{ name: 'b.png', uploaded: false }]);
   });
 
   test('a video goes in a paragraph of its own, which GitHub plays one in, whatever it’s beside', async () => {
@@ -485,7 +518,7 @@ describe('a placeholder whose upload isn’t under way', () => {
     await settle();
     expect(box.text()).toBe('Repro: ');
     expect(attachingOf(box).state.rows).toMatchObject([{ uploaded: true, unplaced: true }]);
-    expect(running(box)).toBe(false);
+    expect(isUploading(box)).toBe(false);
     insertUpload(box, attachingOf(box).state.rows[0]!.key);
     expect(box.text()).toBe(`Repro: ![retry-storm](${ASSET})`);
     expect(attachingOf(box).state.rows).toMatchObject([{ uploaded: true, unplaced: false }]);
@@ -542,19 +575,20 @@ describe('a view whose account can’t write to the repository', () => {
     expect(box.text()).toBe('Repro: ');
     expect(whyNoAttach('v1')).toBe(CANT);
     expect(attachingOf(box).state.rows).toEqual([]);
+    expect(attachingOf(box).state.notes.map(({ text }) => text)).toEqual([CANT]);
   });
 
-  test('once main has said, a file dropped puts nothing in, and nothing is read or sent', async () => {
+  test('once main has said, a file dropped puts nothing in, nothing is read or sent, and only then the box says why', async () => {
     keepUploadsOf(new Set());
     asked.attachable['v1'] = { kind: 'cantWrite', login: 'rozed-bot', repo: 'e2e' };
     await checkUploads('v1');
     const box = boxWith();
+    expect(attachingOf(box).state.notes).toEqual([]);
     attachFiles(box, [png()]);
     expect(box.text()).toBe('Repro: ');
     await settle();
     expect([asked.prepare, asked.upload]).toEqual([[], []]);
-    // Its note is the view's, which the frame shows.
-    expect(attachingOf(box).state.notes).toEqual([]);
+    expect(attachingOf(box).state.notes.map(({ text }) => text)).toEqual([CANT]);
     expect(whyNoAttach('v1')).toBe(CANT);
     expect(whyNoAttach('v2')).toBeUndefined();
   });
@@ -590,7 +624,7 @@ function closedWith(text: string, view = 'v1') {
     },
     rewrite(next) {
       kept.push(next);
-      return Promise.resolve(true);
+      return Promise.resolve('saved');
     },
     missed: (title, why) => missed.push(`${title}: ${why}`),
   };
@@ -614,7 +648,7 @@ async function left(...files: File[]) {
     rewrite(next) {
       text = next;
       kept.push(next);
-      return Promise.resolve(true);
+      return Promise.resolve('saved');
     },
     missed: (title, why) => missed.push(`${title}: ${why}`),
   };
@@ -633,8 +667,8 @@ describe('a box whose tab closes', () => {
     const next = closedWith(draft, 'v2');
     takeUploads(next.box);
     // It holds the next box's comment, and is its to show and to cancel.
-    expect(running(next.box)).toBe(true);
-    expect(running(box)).toBe(false);
+    expect(isUploading(next.box)).toBe(true);
+    expect(isUploading(box)).toBe(false);
     expect(attachingOf(next.box).state.rows).toMatchObject([{ name: 'retry-storm.png' }]);
     void next.box.rewrite(`Rewritten. ${draft.slice('Repro: '.length)}`);
     asked.answers[0]!(uploaded);
@@ -693,7 +727,7 @@ describe('a box whose draft goes', () => {
     endUploads(box);
     expect(asked.cancelled).toEqual([asked.upload[0]!.upload]);
     expect(attachingOf(box).state.rows).toEqual([]);
-    expect(running(box)).toBe(false);
+    expect(isUploading(box)).toBe(false);
     asked.answers[0]!({ kind: 'uploaded', markdown: `![retry-storm](${ASSET})`, viaGh: false });
     await settle();
     expect(box.text()).toBe('');

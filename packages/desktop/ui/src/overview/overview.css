@@ -324,7 +324,8 @@
 
 /*
  * The view switch's mark for the overview: a filled ball when there's one for the newest push,
- * amber when it's out of date, red when it can't be shown, a hollow ring when there's none.
+ * amber when it's out of date, red when it can't be shown, a hollow ring when there's none, and an
+ * amber one when Lo couldn't check.
  */
 .lo-ovmark {
   --mark: var(--lo-accent);
@@ -349,9 +350,14 @@
 button:has(> .lo-ovmark--ready) {
   color: var(--lo-fg);
 }
-.lo-ovmark--none {
+.lo-ovmark--none,
+.lo-ovmark--unread {
+  --mark: var(--lo-fg-dim);
   background: transparent;
-  box-shadow: inset 0 0 0 1.25px var(--lo-fg-dim);
+  box-shadow: inset 0 0 0 1.25px var(--mark);
+}
+.lo-ovmark--unread {
+  --mark: var(--lo-warning);
 }
 /* On the revision the overview describes, in the revision picker. */
 .lo-ovmark--tag {

@@ -71,18 +71,23 @@ export interface HeaderInfo {
 export type HeaderPart = 'start' | 'end' | 'both';
 
 /**
- * The file whose header the keyboard is on, shared by every column's headers and kept by the view:
- * that header's band takes the ring, whichever column the cursor is in. None while the keys aren't
- * the code's, or the cursor is on a line.
+ * The file whose header the cursor is on, shared by every column's headers and kept by the view:
+ * that header's band is marked, whichever column the cursor is in, and `ringed` too while the keys
+ * are the code's and one of them brought it there. None while the cursor is on a line.
  */
-export interface HeaderRing {
+export interface HeaderCursor {
   file: number | undefined;
+  ringed: boolean;
 }
 
-/** The class that rings the band of the file the keyboard is on. */
-export const RING_CLASS = 'is-keyed';
+/** Marks a file's header `head` as `cursor` is on it, or not. */
+export function markHeader(head: Element, file: number, cursor: HeaderCursor): void {
+  const on = cursor.file === file;
+  head.classList.toggle('is-keyed', on);
+  head.classList.toggle('is-ringed', on && cursor.ringed);
+}
 
-/** The row's key a file's header carries, which the ring and the pinned row find it by. */
+/** The row's key a file's header carries, which the cursor's mark and the pinned row find it by. */
 export function headerRow(file: number): string {
   return `h:${file}`;
 }
@@ -258,7 +263,7 @@ export function unwatchHeader(head: HTMLElement): void {
 
 /**
  * A file's header band, or the part of it one column draws. `pinned` for the copy the view pins
- * under its bar, which takes no row's key, so nothing lines it up or rings it. It fits itself to its
+ * under its bar, which takes no row's key, so nothing lines it up or marks it. It fits itself to its
  * band from the frame it's first laid out in (`fitHeader`), until `unwatchHeader`.
  */
 export function drawHeader(
@@ -393,7 +398,7 @@ export class HeaderWidget extends WidgetType {
   readonly part: HeaderPart;
   readonly row: FileRow | undefined;
   readonly under: UnderHeader | undefined;
-  readonly ring: HeaderRing;
+  readonly cursor: HeaderCursor;
   readonly problem: HeaderProblem | undefined;
   readonly bubble: FileBubble | undefined;
   /** Whether its bubble tints from the colour it had, which it does the first time it's drawn. */
@@ -403,7 +408,7 @@ export class HeaderWidget extends WidgetType {
     file: number,
     info: HeaderInfo,
     part: HeaderPart,
-    ring: HeaderRing,
+    cursor: HeaderCursor,
     row?: FileRow,
     under?: UnderHeader,
     problem?: HeaderProblem,
@@ -413,7 +418,7 @@ export class HeaderWidget extends WidgetType {
     this.file = file;
     this.info = info;
     this.part = part;
-    this.ring = ring;
+    this.cursor = cursor;
     this.row = row;
     this.under = under;
     this.problem = problem;
@@ -425,7 +430,7 @@ export class HeaderWidget extends WidgetType {
       other.file === this.file &&
       other.part === this.part &&
       other.info === this.info &&
-      other.ring === this.ring &&
+      other.cursor === this.cursor &&
       other.problem?.dom === this.problem?.dom &&
       other.problem?.drawing === this.problem?.drawing &&
       sameRow(other.row, this.row) &&
@@ -438,7 +443,7 @@ export class HeaderWidget extends WidgetType {
 
   toDOM(): HTMLElement {
     const head = drawHeader(this.file, this.info, this.part);
-    if (this.ring.file === this.file) head.classList.add(RING_CLASS);
+    markHeader(head, this.file, this.cursor);
     const { bubble } = this;
     if (bubble) {
       const control = bubbleElement(bubble.bubble, {

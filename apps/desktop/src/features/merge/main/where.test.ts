@@ -22,17 +22,9 @@ import {
 } from '@lo/stacks';
 import { describe, expect, it } from 'vitest';
 
-import type { OpenPullRequestList } from '@lo/github';
+import { LIST_SLACK, type OpenPullRequestList } from '@lo/github';
 
-import {
-  leftToLookUp,
-  LIST_SLACK,
-  mergedIn,
-  where,
-  type Placed,
-  type Where,
-  type WhereView,
-} from './where.ts';
+import { leftToLookUp, mergedIn, where, type Placed, type Where, type WhereView } from './where.ts';
 
 const NOW = 1_800_000_000_000;
 const EVERY = 120_000;

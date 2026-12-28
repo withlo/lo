@@ -98,6 +98,24 @@ export function withFields(list: ReviewThreadList, fields: ThreadFieldsFragment)
   return inThreads(list, (each) => (each.id === fields.id ? { ...each, ...fields } : each));
 }
 
+/** `list` with the thread `thread` `resolved` or not by the reader, who may then take it back. */
+export function withResolved(
+  list: ReviewThreadList,
+  thread: string,
+  resolved: boolean,
+): ReviewThreadList {
+  return inThreads(list, (each) =>
+    each.id === thread && each.isResolved !== resolved
+      ? {
+          ...each,
+          isResolved: resolved,
+          viewerCanResolve: !resolved,
+          viewerCanUnresolve: resolved,
+        }
+      : each,
+  );
+}
+
 /** `list` with the comments of the review `review`, submitted just now, posted. */
 export function withSubmitted(list: ReviewThreadList, review: string): ReviewThreadList {
   const posted = (held: ReviewThreadComment | null) =>

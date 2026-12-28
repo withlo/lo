@@ -1,6 +1,7 @@
 // The open feature in main: it reads links, from the open box, the Recent list and other apps, and
-// opens each through the tabs, as the account that can see it; hands the window the pull request
-// link on the clipboard, and nothing else from it; and installs the `lo` command.
+// opens each through the tabs, as the account that can see it; lists the pull requests opened lately,
+// and searches GitHub for others; hands the window the pull request link on the clipboard, and
+// nothing else from it; and installs the `lo` command.
 
 import { join } from 'node:path';
 
@@ -12,15 +13,7 @@ import { defineFeature, type FeatureContext } from '../../../main/features.ts';
 import { incomingLinks } from '../../../main/links.ts';
 import { github } from '../../accounts/service.ts';
 import { tabs } from '../../tab/service.ts';
-import {
-  commandState,
-  contract,
-  installed,
-  opened,
-  preview,
-  recentPull,
-  type RecentPull,
-} from '../contract.ts';
+import { commandState, contract, found, installed, opened, preview } from '../contract.ts';
 import {
   BUNDLE_ID,
   commandScript,
@@ -32,11 +25,9 @@ import {
   type Launch,
 } from './command.ts';
 import { Browser, link, look, pullLinkIn, type LinkOptions } from './link.ts';
+import { followRecent, recentPulls, search } from './pulls.ts';
 
 const log = (line: string) => console.error(`open: ${line}`);
-
-/** How many of the pull requests opened lately the Recent list shows: all Lo keeps. */
-const RECENT = 100;
 
 /**
  * Web links go to the system's browser, unless Lo is that browser, which would hand them straight
@@ -92,7 +83,7 @@ function launch(): Launch {
   };
 }
 
-let stopTaking: (() => void) | undefined;
+let stops: (() => void)[] = [];
 
 export default defineFeature(contract, {
   uses: [github, tabs],
@@ -101,26 +92,16 @@ export default defineFeature(contract, {
       // Checked as a push is, so the window gets nothing but what the contract says.
       return preview.parse(await look(text, { github: use(github), tabs: use(tabs) }));
     },
-    async open({ text, chose }, context) {
-      return opened.parse(await link(text, linkOptions(context, false), chose));
+    async open({ text, chose, heading }, context) {
+      return opened.parse(await link(text, linkOptions(context, false), chose, heading));
     },
     async clipboard() {
       return pullLinkIn(await clipboard.readText());
     },
-    recent(_input, { use }) {
-      return use(github)
-        .recent(RECENT)
-        .flatMap(({ pull, title, login, openedAt }): RecentPull[] => {
-          const row = recentPull.safeParse({
-            owner: pull.repo.owner,
-            repo: pull.repo.name,
-            number: pull.number,
-            title: title ?? null,
-            login,
-            openedAt,
-          });
-          return row.success ? [row.data] : [];
-        });
+    recent: (_input, { use }) => recentPulls({ github: use(github), tabs: use(tabs) }),
+    refreshRecent: (_input, { use }) => use(github).refreshRecent(),
+    async search({ text }, { use }) {
+      return found.parse(await search(text, { github: use(github), tabs: use(tabs), log }));
     },
     async command() {
       return commandState.parse(await findCommand(folders(), commandScript(launch())));
@@ -145,15 +126,22 @@ export default defineFeature(contract, {
     // Links other apps hand Lo, those from before it started included, open as a typed one does.
     // One Lo can't open says why in the window.
     const outside = linkOptions(context, true);
-    stopTaking = incomingLinks.take((text) => {
+    const stopTaking = incomingLinks.take((text) => {
       link(text, outside)
         .then((done) => {
           if (done.kind === 'refused') context.publish('refused', { why: done.why });
         })
         .catch((error: unknown) => log(`opening a link from another app: ${String(error)}`));
     });
+    const stopRecent = followRecent({
+      github: context.use(github),
+      tabs: context.use(tabs),
+      send: (pulls) => context.publish('recents', pulls),
+      log,
+    });
+    stops = [stopTaking, stopRecent];
   },
   stop() {
-    stopTaking?.();
+    for (const stop of stops.splice(0)) stop();
   },
 });

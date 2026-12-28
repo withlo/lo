@@ -10,7 +10,7 @@
 import { existsSync } from 'node:fs';
 
 import { RepoRef } from '@lo/github';
-import { app, clipboard, screen, shell, type BrowserWindow } from 'electron';
+import { app, clipboard, dialog, screen, shell, type BrowserWindow } from 'electron';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { openPage } from '../../../main/browser.ts';
@@ -24,6 +24,7 @@ import { login as accountLogin } from '../../accounts/contract.ts';
 import {
   contract,
   glossaryOpening,
+  heading as headingSchema,
   isGithubPage,
   oid,
   opening as openingSchema,
@@ -37,8 +38,10 @@ import {
 import { tabs } from '../service.ts';
 import { before, open as openOn } from '../settings.ts';
 import { carryOver } from './carry.ts';
+import { Crashes } from './crashes.ts';
 import { folderToShow } from './local.ts';
 import { Refreshes } from './refreshes.ts';
+import { revive } from './revive.ts';
 import { TabSends, type TabSubject } from './sends.ts';
 import { Starts } from './starts.ts';
 import { Switcher } from './switch.ts';
@@ -53,6 +56,8 @@ let kept: TabList | undefined;
 let watcher: Watcher | undefined;
 let sends: TabSends | undefined;
 let switcher: Switcher | undefined;
+/** Stops hearing which accounts are removed. */
+let stopAccounts: (() => void) | undefined;
 /** Stops telling the accounts feature who the tabs act as. */
 let stopSends: (() => void) | undefined;
 /** Other features following pull requests' tabs, which may start listening before the watcher. */
@@ -65,6 +70,15 @@ const watchingTabs = new Set<(value: Tabs) => void>();
 
 const log = (line: string) => console.error(`tab: ${line}`);
 
+/** What the window stopped on, crashed or hung. */
+const crashes = new Crashes();
+
+/** The tabs as the window hears of them, with what it draws a view without. */
+function told(value: Tabs): Tabs {
+  const without = crashes.of(viewIds(value.tabs));
+  return without ? { ...value, without } : value;
+}
+
 /** What reads each part of a tab again as the reader asks, all at once. */
 const refreshes = new Refreshes(log);
 
@@ -73,7 +87,7 @@ function tabsOf({ database, publish }: FeatureContext<typeof contract>): TabList
   kept ??= createTabs({
     database,
     changed: (value) => {
-      publish('tabs', value);
+      publish('tabs', told(value));
       watcher?.follow(value);
       const views = viewsOnScreen(value);
       for (const listener of watchingTabs) {
@@ -101,6 +115,9 @@ function windowOf({ database }: FeatureContext<typeof contract>): WindowStore {
 
 /** Stops keeping the windows' places, which the feature does from the time it starts. */
 let stopPlaces: (() => void) | undefined;
+
+/** Stops bringing the windows back, each by its own. */
+const stopRevivals = new Set<() => void>();
 
 /** Stops watching the key `tab.open` replaced. */
 let stopBefore: (() => void) | undefined;
@@ -166,7 +183,7 @@ export default defineFeature(contract, {
     provides(tabs, {
       list: () => viewsOnScreen(tabsOf(context).list()),
       // Checked as a request's input is: what another feature hands over may come from a link.
-      open: (opening, as) =>
+      open: (opening, as, heading) =>
         tabsOf(context).open(
           opening.kind === 'queue'
             ? queueOpening.parse(opening)
@@ -174,6 +191,7 @@ export default defineFeature(contract, {
               ? glossaryOpening.parse(opening)
               : openingSchema.parse(opening),
           as === undefined ? undefined : { login: accountLogin.parse(as.login) },
+          headingSchema.optional().parse(heading),
         ),
       acting: (repo) => tabsOf(context).acting(repo),
       // Checked too: the stack's numbers and branch come from GitHub.
@@ -207,29 +225,38 @@ export default defineFeature(contract, {
       drawn: (id, head) => watcher?.drawn(id, head),
       stay: (id, head) => watcher?.stay(id, head),
       takeStart: (id) => watcher?.takeStart(id),
+      place: (id, part) => tabsOf(context).place(id, part),
+      keepPlace: (id, part, place) => tabsOf(context).keepPlace(id, part, place),
       begin: (id, login) => sending().begin(id, login),
       sending: (id, login, send) => sending().sending(id, login, send),
       onRefresh: (refresher, shows) => refreshes.listen(refresher, shows),
     }),
   ],
   handlers: {
-    list: (_input, context) => tabsOf(context).list(),
+    list: (_input, context) => told(tabsOf(context).whole()),
     open: (opening, context) => tabsOf(context).open(opening),
     close({ id }, context) {
       tabsOf(context).close(id);
     },
+    reopen(_input, context) {
+      tabsOf(context).reopen();
+    },
     select(choice, context) {
       tabsOf(context).select(choice);
     },
-    layer: ({ id, number }, context) => tabsOf(context).layer(id, number),
+    layer: ({ id, number, heading }, context) => tabsOf(context).layer(id, number, heading),
     move: (input, context) =>
       'to' in input
-        ? tabsOf(context).move(input.id, input.to, input.brought)
-        : tabsOf(context).step(input.id, input.step, input.within),
+        ? tabsOf(context).move(input.id, input.to, input.strip)
+        : tabsOf(context).step(input.id, input.step, input.strip),
     state: ({ id }) => watching().snapshot(id),
     reload: ({ id, head }) => pullTab(id).reload(id, head),
     takeStart({ id }) {
       pullTab(id).takeStart(id);
+    },
+    showWhole({ id }, context) {
+      crashes.show(id, Date.now());
+      context.publish('tabs', told(tabsOf(context).list()));
     },
     retry({ id }) {
       pullTab(id).retry(id);
@@ -257,6 +284,9 @@ export default defineFeature(contract, {
     keepLayout(layout, context) {
       windowOf(context).keepLayout(layout);
     },
+    keepPlace({ id, part, place }, context) {
+      tabsOf(context).keepPlace(id, part, place ?? undefined);
+    },
     async openExternal({ url }) {
       // The contract refuses anything else; this holds even if it's loosened.
       if (!isGithubPage(url)) throw new IpcError('refused', 'Only pages on github.com open.');
@@ -273,8 +303,27 @@ export default defineFeature(contract, {
         screen.getAllDisplays().map((display) => display.workArea),
       );
     app.on('browser-window-created', follow);
+    // Each comes back where it was if it crashes or hangs.
+    const reviving = (_event: unknown, window: BrowserWindow) => {
+      const stop = revive(window, {
+        stopped: () => {
+          const { tabs: open, active } = viewsOnScreen(tabsOf(context).list());
+          const shown = open.find((tab) => tab.id === active);
+          return crashes.stopped(shown?.kind === 'pull' ? shown.id : undefined, Date.now());
+        },
+        ask: async (question) => (await dialog.showMessageBox(window, question)).response,
+        asked: () => crashes.asked(),
+        back: () => context.publish('crashed', true),
+        quit: () => app.quit(),
+        log,
+      });
+      stopRevivals.add(stop);
+      window.once('closed', () => stopRevivals.delete(stop));
+    };
+    app.on('browser-window-created', reviving);
     stopPlaces = () => {
       app.off('browser-window-created', follow);
+      app.off('browser-window-created', reviving);
       placing.stop();
     };
     // The window reads it as a pull request's tab opens, and changes it from Settings.
@@ -297,12 +346,15 @@ export default defineFeature(contract, {
       store: {
         kept: (id) => list.kept(id),
         acting: (repo) => list.acting(repo),
-        keep(id, { title, state, login, repository }) {
-          if (title !== undefined && state !== undefined) list.describe(id, { title, state });
+        keep(id, { title, state, saved, login, repository }) {
+          if (title !== undefined && state !== undefined) {
+            list.describe(id, { title, state, saved });
+          }
           if (login !== undefined || repository !== undefined) {
             list.remember(id, { login, repository });
           }
         },
+        forgetAccount: (login) => list.forgetAccount(login),
       },
       starts: new Starts(context.database),
       log,
@@ -312,6 +364,9 @@ export default defineFeature(contract, {
     });
     const reading = watcher;
     const accounts = context.use(github);
+    stopAccounts = accounts.onEvent((event) => {
+      if (event.kind === 'removed') list.forgetAccount(event.login);
+    });
     sends = new TabSends({ sends: accounts.sends, subject: subjectOf });
     stopSends = accounts.sends.follow(actingIn);
     const changing = new Switcher({
@@ -353,11 +408,15 @@ export default defineFeature(contract, {
   stop() {
     stopPlaces?.();
     stopPlaces = undefined;
+    for (const stop of stopRevivals) stop();
+    stopRevivals.clear();
     stopBefore?.();
     stopBefore = undefined;
     following.clear();
     watchingTabs.clear();
     refreshes.clear();
+    stopAccounts?.();
+    stopAccounts = undefined;
     stopSends?.();
     stopSends = undefined;
     switcher?.stop();

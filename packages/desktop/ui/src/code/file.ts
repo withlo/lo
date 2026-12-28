@@ -36,6 +36,7 @@ import type {
   FileEvents,
   FileInit,
   FileView,
+  FileViewport,
   Mark,
   Mode,
   PeekFrame,
@@ -47,6 +48,7 @@ import type {
 } from './api.ts';
 import { drawnBottom, drawnTop, lineOnScreen, partlyOnScreen } from './aligner.ts';
 import { codeEditor } from './editor.ts';
+import { docFinder, findRoom, hearFind } from './find.ts';
 import { type FileTokens, highlighting, lineStarts, tokensChanged } from './highlight.ts';
 import { columnAt, type HintAt, hintRanges, hintsOf, sameHintList } from './hints.ts';
 import { LAND_AT, LAND_ROOM, landLine } from './landing.ts';
@@ -56,7 +58,6 @@ import {
   handlingKey,
   installVim,
   onVimMode,
-  openFind,
   passToVim,
   selectedLines,
   setVimKeys,
@@ -68,7 +69,7 @@ import {
 import { marking, marksChanged } from './marks.ts';
 import { PeekBlock, PeekWidget, peekShownAt } from './peek.ts';
 import { heldByScreenKey } from './screen.ts';
-import { lineInSight } from './sight.ts';
+import { lineInSight, lineOn } from './sight.ts';
 import { watchRests, type Word, wordAnchor, wordUnder } from './words.ts';
 
 /** Opens a whole-file view of `init`'s file in `parent`, which tells `on` what happens in it. */
@@ -109,6 +110,7 @@ const INPUT = ['wheel', KEY_EVENT, 'click'] as const;
 
 class WholeFile implements FileView {
   readonly dom: HTMLElement;
+  readonly finder: FileView['finder'];
   readonly #view: EditorView;
   readonly #on: FileEvents;
   readonly #id: string;
@@ -196,6 +198,14 @@ class WholeFile implements FileView {
       // What a key did is said once Vim is done with it, never what it passed through.
       settled: () => {
         if (view.hasFocus) this.#tell();
+      },
+    });
+    hearFind(view, on.find);
+    this.finder = docFinder(view, {
+      here: () => this.#readerAt(),
+      go: (pos) => {
+        const line = view.state.doc.lineAt(pos);
+        this.#goTo(line.number, pos - line.from);
       },
     });
     this.#stops.push(
@@ -293,16 +303,37 @@ class WholeFile implements FileView {
   reveal(at: Target): boolean {
     const found = this.#lineOf(at);
     if (!found) return false;
-    const line = this.#view.state.doc.line(found.line);
+    this.#goTo(found.line, found.column);
+    return true;
+  }
+
+  /**
+   * Where the reader is, for a search to go on from: at the cursor, or the start of what's selected,
+   * or, once they've scrolled away from its line, before the first line on screen.
+   */
+  #readerAt(): number {
+    const view = this.#view;
+    const { head, from } = view.state.selection.main;
+    if (!this.#showing()) return from;
+    // One a key just moved comes on screen as the editor measures.
+    view.lineBlockAtHeight(0);
+    const screen = this.dom.getBoundingClientRect();
+    if (lineOn(view, view.state.doc.lineAt(head).from, screen)) return from;
+    const top = lineOnScreen(view, screen);
+    return top === undefined ? from : top.pos - 1;
+  }
+
+  /** Moves the cursor to line `number`, at `column`, and brings it on screen. */
+  #goTo(number: number, column: number): void {
+    const line = this.#view.state.doc.line(number);
     // What Vim was in the middle of, such as a count typed before `⌃o`, ends here.
     this.clearPending();
     // What an earlier jump has yet to scroll comes first.
     this.#view.lineBlockAtHeight(0);
     this.#view.dispatch({
-      selection: { anchor: line.from + Math.min(found.column, line.length) },
+      selection: { anchor: line.from + Math.min(column, line.length) },
     });
-    this.#bring(found.line, LAND_ROOM);
-    return true;
+    this.#bring(number, LAND_ROOM);
   }
 
   /**
@@ -321,7 +352,7 @@ class WholeFile implements FileView {
     if (
       top !== undefined &&
       bottom !== undefined &&
-      top >= screen - 1 &&
+      top >= screen + findRoom(view) - 1 &&
       bottom + under <= screen + height + 1
     ) {
       return;
@@ -360,6 +391,7 @@ class WholeFile implements FileView {
       case 'box':
       case 'lines':
       case 'notice':
+      case 'link':
       case 'none':
         return undefined;
       default:
@@ -374,6 +406,19 @@ class WholeFile implements FileView {
 
   showLine(line: number): void {
     this.#showAt(this.#docLine(line), 2 * this.#view.defaultLineHeight);
+  }
+
+  viewport(): FileViewport {
+    const view = this.#view;
+    // What a key or `reveal` moved comes on screen as the editor measures.
+    view.lineBlockAtHeight(0);
+    const top = this.dom.getBoundingClientRect().top - view.documentTop;
+    const block = view.lineBlockAtHeight(Math.max(0, top));
+    return { line: view.state.doc.lineAt(block.from).number, offset: top - block.top };
+  }
+
+  scrollTo({ line, offset }: FileViewport): void {
+    this.#showAt(this.#docLine(line), -offset);
   }
 
   /** Scrolls the box, and nothing around it, to put line `number` `down` pixels under its top. */
@@ -549,11 +594,6 @@ class WholeFile implements FileView {
     this.#view.focus();
     // Said now: CodeMirror hears of focus a little later.
     this.#tell();
-  }
-
-  find(): void {
-    this.focus();
-    openFind(this.#view);
   }
 
   destroy(): void {

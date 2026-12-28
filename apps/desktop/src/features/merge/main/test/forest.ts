@@ -40,6 +40,7 @@ export function forestOf(base: string, more: PullRequest[] = []): Forest {
     defaultBranch: 'main',
     listedAt: LISTED_AT,
     listEvery: 120_000,
+    listing: true,
     whole: true,
     covers: () => true,
     commits: () => 'read',

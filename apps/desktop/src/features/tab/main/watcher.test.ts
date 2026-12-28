@@ -20,6 +20,8 @@ async function watcher(kept: Record<string, { login?: string; repository?: strin
   const git = await testGit();
   const sent = published();
   const changes: [string, Kept][] = [];
+  /** The accounts whose tabs' places were forgotten, each with how many changes came before. */
+  const forgotten: [string, number][] = [];
   const watching = new Watcher({
     github: replay.github,
     git,
@@ -28,16 +30,19 @@ async function watcher(kept: Record<string, { login?: string; repository?: strin
       kept: (id) => kept[id] ?? {},
       keep: (id, change) => changes.push([id, change]),
       acting: () => [],
+      forgetAccount: (login) => forgotten.push([login, changes.length]),
     },
     log: () => undefined,
   });
-  return { watching, sent, changes, replay };
+  return { watching, sent, changes, forgotten, replay };
 }
 
 describe('the watcher', { timeout: 60_000 }, () => {
   it('opens the pull request on screen, and only that one, and says nothing of other kinds of tab', async () => {
     const { watching, sent } = await watcher();
-    const tabs: Tabs = { tabs: [e2e, missing, settings], active: 'p1' };
+    // What the list it was opened from said of the other is only for its tab to show.
+    const listed = { ...missing, title: 'Honor jemalloc', state: 'merged' } as const;
+    const tabs: Tabs = { tabs: [e2e, listed, settings], active: 'p1' };
     watching.follow(tabs);
 
     expect(watching.has('p1')).toBe(true);
@@ -50,6 +55,7 @@ describe('the watcher', { timeout: 60_000 }, () => {
     // The other hasn't been shown, so nothing was read for it.
     expect(sent.pulls.some(({ id }) => id === 'p2')).toBe(false);
     expect(watching.snapshot('p2')?.pull).toMatchObject({ loading: false, header: null });
+    expect(watching.info('p2')?.state).toBe(undefined);
 
     watching.follow({ ...tabs, active: 'p2' });
     await expect.poll(() => watching.snapshot('p2')?.pull.problem?.kind).toBe('notFound');
@@ -103,11 +109,15 @@ describe('the watcher', { timeout: 60_000 }, () => {
   });
 
   it('tells each tab when an account is removed', async () => {
-    const { watching, replay } = await watcher();
+    const { watching, changes, forgotten, replay } = await watcher();
     watching.follow({ tabs: [e2e], active: 'p1' });
     await expect.poll(() => watching.snapshot('p1')?.pull.acting?.kind).toBe('account');
     replay.removeAccount('rozed-bot');
     await expect.poll(() => watching.snapshot('p1')?.pull.acting?.kind).toBe('anonymous');
+    // The store hears of it while the tab still acts as it: just before that's forgotten.
+    expect(forgotten).toEqual([
+      ['rozed-bot', changes.findIndex(([, { login }]) => login === null)],
+    ]);
     watching.stop();
   });
 

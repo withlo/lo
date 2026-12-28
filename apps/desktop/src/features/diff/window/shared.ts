@@ -17,6 +17,7 @@ import type {
   OnFile,
   Place,
   Span,
+  ThreadView,
 } from '@lo/ui/code';
 
 import { defineSlot } from '../../../window/slots.tsx';
@@ -38,7 +39,7 @@ import {
   type ShowWhen,
 } from './places.ts';
 import { noMore as noMoreSaid } from './spent.ts';
-import { drawnFor, loaderOf, onDrawn, useSnapshot } from './tabs.ts';
+import { drawnFor, loaderOf, onDrawn, onLines, useSnapshot } from './tabs.ts';
 import {
   changed as changedThreads,
   changedEverywhere,
@@ -238,6 +239,8 @@ export interface WritingDiff {
    * pull request's base, or hides changes.
    */
   hunks(id: string): readonly HunkShown[] | undefined;
+  /** Whether file `id`'s lines are on their way: {@link onDiffLines} says once they aren't. */
+  awaits(id: string): boolean;
   /**
    * Opens a comment box with `draft` in it, under a line, the last line of a span, a thread, or a
    * file's header, with `frame` drawn around its editor, and focuses it unless `focus` is false. A
@@ -288,9 +291,9 @@ export interface WritingDiff {
   /**
    * The reader acted on review thread `id` by a write that will change it: what next comes under
    * its line is their doing, until the function returned is called (the code view's
-   * `claimThread`).
+   * `claimThread`). One that isn't drawn comes `at` its line.
    */
-  claimThread(id: string): () => void;
+  claimThread(id: string, at?: ThreadView['at']): () => void;
   /** Whether focus is in it. */
   hasFocus(): boolean;
 }
@@ -317,6 +320,7 @@ export function writingDiff(tab: string): WritingDiff | undefined {
             !shown.diff.approximate));
       return hunksShown(shown.diff, !own);
     },
+    awaits: (id) => drawn.awaits(id),
     compose: (at, draft, on, frame, options) => view.compose(at, draft, on, frame, options),
     toTop: (id) => drawn.toTop(id),
     vim: (typed) => view.passKeys(typed),
@@ -328,7 +332,7 @@ export function writingDiff(tab: string): WritingDiff | undefined {
     openDraft: (at) => view.openDraft(at),
     closePopover: () => view.closePopover(),
     threadsDrawn: (at) => view.threadsDrawn(at),
-    claimThread: (id) => view.claimThread(id),
+    claimThread: (id, at) => view.claimThread(id, at),
     hasFocus: () => drawn.hasFocus(),
   };
 }
@@ -339,6 +343,15 @@ export function writingDiff(tab: string): WritingDiff | undefined {
  */
 export function onDiffDrawn(listener: (tab: string) => void): () => void {
   return onDrawn(listener);
+}
+
+/**
+ * Calls `listener` with a pull request's tab's id each time which lines its diff on screen draws
+ * changes: as those of files on their way come, or can't be read, or a file opens. It's said before
+ * they're drawn, or after, in the same task. Returns a function that stops it.
+ */
+export function onDiffLines(listener: (tab: string) => void): () => void {
+  return onLines(listener);
 }
 
 /**

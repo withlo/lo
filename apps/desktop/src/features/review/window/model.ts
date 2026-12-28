@@ -11,13 +11,16 @@ import type { PendingReviewRow, ThreadRow } from '../../comments/contract.ts';
 import type { VerdictRead } from '../../merge/window/shared.ts';
 import type { ComparisonView } from '../../revisions/contract.ts';
 import {
+  APPROVED,
+  CANT_READ,
   CATCHES_UP,
-  holdsNow,
+  holdsUnseen,
   IN_A_LAYER,
   LATE,
   QUIT,
   SIGN_IN,
   SUMMARY_UNSEEN,
+  UPLOADING,
   type ReviewEventRow,
   type SubmitRefusal,
   type Submitting,
@@ -322,6 +325,8 @@ export function reasonOf(
       return 'Write a summary or a comment first';
     case 'ownPullRequest':
       return OWN;
+    case 'approved':
+      return APPROVED;
     case 'paused':
       return refusal.until > now ? pausedReason(refusal.until) : undefined;
     case 'signIn':
@@ -329,9 +334,13 @@ export function reasonOf(
     case 'run':
       return IN_A_LAYER;
     case 'pendingUnseen':
-      return holdsNow(refusal.review.comments);
+      return holdsUnseen(refusal.unseen);
+    case 'pendingUnread':
+      return CANT_READ;
     case 'summaryUnseen':
       return SUMMARY_UNSEEN;
+    case 'uploading':
+      return UPLOADING;
     case 'quit':
       return QUIT;
     case 'late':
@@ -357,6 +366,8 @@ export interface Why {
   readonly reason?: string | undefined;
   /** What GitHub, or the error, said, behind Details. */
   readonly details?: string | undefined;
+  /** It can go on github.com, and not from here. */
+  readonly onGithub?: true;
 }
 
 /** Why a review that was sent didn't go, for `refusal`: a sentence. */
@@ -370,7 +381,8 @@ export function whyOf(
   }
   if (refusal.kind === 'github') return { reason: GITHUB_FAILED, details: refusal.message };
   const reason = reasonOf(refusal, label, now);
-  return { reason: reason && `${reason}.` };
+  const why = { reason: reason && `${reason}.` };
+  return refusal.kind === 'pendingUnread' ? { ...why, onGithub: true } : why;
 }
 
 /** What went wrong with the review last sent, as the line in the dialog says it. */
@@ -383,11 +395,9 @@ export function couldntSubmit(event: ReviewEventRow | undefined, pull: string): 
   return event === undefined ? `Couldn’t submit the review of ${pull}` : `${DIDNT[event]} ${pull}`;
 }
 
-/** What a review that may be on GitHub is titled away from its pull request. */
-export function notConfirmedOn(event: ReviewEventRow | undefined, number: number): string {
-  return event === 'APPROVE'
-    ? `Approval of #${number} not confirmed`
-    : `Review of #${number} not confirmed`;
+/** What a review of `pull` that may be on GitHub is titled away from it. */
+export function notConfirmedOn(event: ReviewEventRow | undefined, pull: string): string {
+  return `${event === 'APPROVE' ? 'Approval' : 'Review'} of ${pull} not confirmed`;
 }
 
 /** What a review that may be on GitHub is titled, by the verdict it was sent with. */

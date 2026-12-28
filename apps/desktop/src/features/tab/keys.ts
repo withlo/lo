@@ -1,25 +1,25 @@
 // The tab strip's keys: a tab by its place, the next and previous tab, moving one, the tabs that
-// don't fit and closing one. They work wherever focus is, a text field included, but not under a
-// dialog or a palette, which hold the keys while they're open. And a pull request's tab's: its left
-// and right panels, the code beside a reading view, the width of what has focus and the window's
-// layout, its middle views and going from one to the other, its local copy's folder, and the
-// account to open it as. And reading the tab on screen from GitHub again.
+// don't fit, closing one or several and opening one again. They work wherever focus is, a text
+// field included, but not under a dialog or a palette, which hold the keys while they're open. And
+// a pull request's tab's: its left and right panels, the code beside a reading view, the width of
+// what has focus and the window's layout, its middle views and going from one to the other, its
+// local copy's folder, and the account to open it as. And reading the tab on screen from GitHub
+// again.
 
 import { defineCommands, type When } from '@lo/ui/commands';
 
 const outside: When = { except: ['dialog', 'palette'] };
 
 /**
- * Where the keys that size what has focus work, and the one that chooses an account: in a pull
- * request's tab, but not in a menu, a dialog, a palette or a comment box, and in code views in
- * normal mode, over Vim's own, as `` ` `` does.
+ * Where a pull request's tab's own keys work: anywhere in it but a menu, a dialog, a palette or a
+ * comment box, and in code views in normal mode, over Vim's own.
  */
-const sizing: When = { except: ['menu', 'dialog', 'palette', 'box'], mode: 'normal' };
+const inTab: When = { except: ['menu', 'dialog', 'palette', 'box'], mode: 'normal' };
 
-/** Where `o` puts the code beside: as the keys that size what has focus, but not in the merge panel. */
-const besideWhen: When = { except: ['menu', 'dialog', 'palette', 'box', 'merge'], mode: 'normal' };
-
-/** The command that shows the tab at `position` in the strip, by `⌘` and its number. */
+/**
+ * The command that shows the tab at `position`, by `⌘` and its number: as the strip shows the tabs,
+ * and past those, in the order they're in.
+ */
 const place = (position: number) => ({
   label: `Tab ${position}`,
   // Keyboard shortcuts lists the eight as one row.
@@ -27,7 +27,7 @@ const place = (position: number) => ({
   group: 'Tabs' as const,
   keys: [`cmd+${position}`],
   when: outside,
-  control: 'the tab in the strip',
+  control: 'the tab in the strip, or in its "N more" menu',
 });
 
 export default defineCommands('tab', {
@@ -48,9 +48,8 @@ export default defineCommands('tab', {
     control: 'the last tab in the strip, or in its "N more" menu',
   },
   /**
-   * Round the ends of the tabs the strip shows: one folded into "N more" moves into the strip as
-   * it's shown, so stepping on to it would only step back. `⌃⇥` too, on both systems, as browsers
-   * have it.
+   * Round the ends of the tabs the strip shows, as they are on screen, past those folded into "N
+   * more". `⌃⇥` too, on both systems, as browsers have it.
    */
   next: {
     label: 'Next tab',
@@ -80,7 +79,7 @@ export default defineCommands('tab', {
     targets: ['tab', 'none'],
     when: outside,
     repeat: true,
-    menu: { on: 'tab', order: 1 },
+    menu: { on: 'tab', order: 10, apart: true },
   },
   moveRight: {
     label: 'Move tab right',
@@ -89,7 +88,7 @@ export default defineCommands('tab', {
     targets: ['tab', 'none'],
     when: outside,
     repeat: true,
-    menu: { on: 'tab', order: 2 },
+    menu: { on: 'tab', order: 11 },
   },
   /**
    * The menu of the tabs that don't fit in the strip, "N more", to show one of them. Browsers
@@ -135,7 +134,7 @@ export default defineCommands('tab', {
     group: 'View',
     keys: ['o'],
     overVim: true,
-    when: besideWhen,
+    when: inTab,
     bar: { menu: 'View', section: 'panels', order: 30 },
     toggle: 'switch',
   },
@@ -147,7 +146,7 @@ export default defineCommands('tab', {
     label: 'Go to other view',
     group: 'Go',
     keys: ['\\'],
-    when: sizing,
+    when: inTab,
     control: 'a click in the other view',
     bar: { menu: 'Go', section: 'history', order: 30 },
   },
@@ -163,7 +162,7 @@ export default defineCommands('tab', {
     keys: ['>'],
     overVim: true,
     repeat: true,
-    when: sizing,
+    when: inTab,
     control: 'the edge beside what has focus, dragged',
     bar: { menu: 'View', section: 'layout', order: 10 },
   },
@@ -174,7 +173,7 @@ export default defineCommands('tab', {
     keys: ['<'],
     overVim: true,
     repeat: true,
-    when: sizing,
+    when: inTab,
     control: 'the edge beside what has focus, dragged',
     bar: { menu: 'View', section: 'layout', order: 20 },
   },
@@ -185,7 +184,7 @@ export default defineCommands('tab', {
     group: 'View',
     keys: ['='],
     overVim: true,
-    when: sizing,
+    when: inTab,
     control: 'a double-click on the edge beside what has focus',
     bar: { menu: 'View', section: 'layout', order: 30 },
   },
@@ -210,7 +209,7 @@ export default defineCommands('tab', {
     group: 'View',
     keys: ['`'],
     overVim: true,
-    when: { except: ['menu', 'dialog', 'palette', 'box'], mode: 'normal' },
+    when: inTab,
     control: 'Overview, Diff and Timeline in the pull request’s header',
   },
   previousView: {
@@ -218,26 +217,41 @@ export default defineCommands('tab', {
     group: 'View',
     keys: ['~'],
     overVim: true,
-    when: { except: ['menu', 'dialog', 'palette', 'box'], mode: 'normal' },
+    when: inTab,
     control: 'Overview, Diff and Timeline in the pull request’s header',
   },
   /**
-   * Opens the pull request on screen on GitHub, in the browser: its page, from anywhere in its tab,
-   * as the File menu has it.
+   * Opens the pull request on screen, or the right-clicked tab's, on GitHub, in the browser: its
+   * page, from anywhere in its tab where `gx` has nothing smaller to open, such as the diff's line
+   * or the timeline's event. Its header's right-click menu is its tab's.
    */
   openOnGithub: {
     label: 'Open on GitHub',
     description: 'The pull request’s page.',
     group: 'Tabs',
-    keys: [],
+    keys: ['g x'],
+    targets: ['tab', 'none'],
+    when: inTab,
     bar: { menu: 'File', section: 'pull', order: 10 },
+    menu: { on: 'tab', order: 3 },
   },
-  /** Copies the link to the pull request on screen, from anywhere in its tab. */
+  /** Copies the link to the pull request on screen, or the right-clicked tab's. */
   copyLink: {
     label: 'Copy link',
     group: 'Tabs',
     keys: [],
+    targets: ['tab', 'none'],
     bar: { menu: 'File', section: 'pull', order: 20 },
+    menu: { on: 'tab', order: 1 },
+  },
+  /** Copies the name of the branch the pull request merges from, to check it out. */
+  copyBranch: {
+    label: 'Copy branch name',
+    group: 'Tabs',
+    keys: [],
+    targets: ['tab', 'none'],
+    bar: { menu: 'File', section: 'pull', order: 30 },
+    menu: { on: 'tab', order: 2 },
   },
   /**
    * Reads what the tab on screen shows from GitHub again, at once: a pull request's tab its pull
@@ -283,7 +297,8 @@ export default defineCommands('tab', {
     group: 'Tabs',
     keys: ['g a'],
     targets: ['row', 'none'],
-    when: sizing,
+    acts: 'none',
+    when: inTab,
     bar: { menu: 'File', section: 'open', order: 20 },
   },
   /**
@@ -320,6 +335,37 @@ export default defineCommands('tab', {
     overVim: true,
     when: outside,
     bar: { menu: 'File', section: 'tab', order: 10 },
-    menu: { on: 'tab', order: 10 },
+    menu: { on: 'tab', order: 20, apart: true },
+  },
+  /** Every tab but the one on screen, or the one right-clicked, which comes on screen. */
+  closeOthers: {
+    label: 'Close other tabs',
+    group: 'Tabs',
+    keys: [],
+    targets: ['tab', 'none'],
+    bar: { menu: 'File', section: 'tab', order: 20 },
+    menu: { on: 'tab', order: 21 },
+  },
+  /** Every tab of one merged pull request: a stack's may have layers that are still open. */
+  closeMerged: {
+    label: 'Close merged tabs',
+    group: 'Tabs',
+    keys: [],
+    targets: ['tab', 'none'],
+    bar: { menu: 'File', section: 'tab', order: 30 },
+    menu: { on: 'tab', order: 22 },
+  },
+  /**
+   * Opens the tab closed last again, where it was in the strip, and then the one before it, as in
+   * browsers. Those closed before Lo started are in the open box and in Recent.
+   */
+  reopen: {
+    label: 'Reopen closed tab',
+    group: 'Tabs',
+    keys: ['cmd+shift+t'],
+    targets: ['tab', 'none'],
+    when: outside,
+    bar: { menu: 'File', section: 'open', order: 15 },
+    menu: { on: 'tab', order: 23 },
   },
 });

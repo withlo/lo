@@ -12,6 +12,7 @@ import type { PullTab } from '../../tab/window/shared.ts';
 import type { ThreadCommentRow, ThreadRow, ThreadsView } from '../contract.ts';
 import { editing, replying } from './boxes.ts';
 import { Card, ThreadCard } from './Card.tsx';
+import { type Going, outbox, sentId, threadsWith } from './outbox.ts';
 import { held } from './threads.ts';
 
 vi.mock('../../../window/commands/registry.ts', () => ({
@@ -73,14 +74,15 @@ function row(overrides: Partial<ThreadRow> = {}): ThreadRow {
 }
 
 /**
- * Draws a card of `thread`, each comment's text as `text: <its body>`, and `excerpt` as the first
- * comment's opening.
+ * Draws a card of `thread`, each comment's text as `text: <its body>`, `excerpt` as the first
+ * comment's opening, and `going` on its way.
  */
 function drawn(
   thread: ThreadRow,
   open: boolean,
   onToggle: () => void = () => undefined,
   excerpt?: string,
+  going?: readonly Going[],
 ) {
   const element = document.createElement('div');
   document.body.append(element);
@@ -94,6 +96,7 @@ function drawn(
         author="rozed-bot"
         body={(each) => <p>text: {each.body}</p>}
         excerpt={excerpt}
+        going={going}
         now={NOW}
       />,
     ),
@@ -168,58 +171,6 @@ test('a thread GitHub put on a later revision says which', () => {
   act(() => root.unmount());
   element.remove();
   expect(drawn(row(), true).textContent).not.toContain('On r5');
-});
-
-/**
- * A resolved-or-not thread's card while a resolve asked of it stands as `stands`, its control at
- * work unless `atWork` says not.
- */
-function resolving(stands: 'sending' | 'notDone', atWork = true): HTMLElement {
-  const element = document.createElement('div');
-  document.body.append(element);
-  const root = createRoot(element);
-  act(() =>
-    root.render(
-      <ThreadCard
-        row={row()}
-        asked={{ thread: 'T1', comment: null, change: 'resolve', stands }}
-        atWork={atWork}
-        open
-        onToggle={() => undefined}
-        author="rozed-bot"
-        body={(each) => <p>{each.body}</p>}
-        login="rozed-bot"
-        actions={{ onReply: () => undefined, onResolve: () => undefined }}
-        now={NOW}
-      />,
-    ),
-  );
-  onTestFinished(() => {
-    act(() => root.unmount());
-    element.remove();
-  });
-  return element;
-}
-
-test('a resolve asked for shows at once, with the control at work, and goes back if it didn’t go', () => {
-  const sending = resolving('sending');
-  expect(sending.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe(
-    'Resolved thread by rozed-bot',
-  );
-  const busy = sending.querySelector('button[aria-busy="true"]');
-  expect(busy?.textContent).toContain('Resolving…');
-  // GitHub never took it: the thread is as it was, with its control to ask again.
-  const back = resolving('notDone');
-  expect(back.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe(
-    'Unresolved thread by rozed-bot',
-  );
-  expect(back.querySelector('button[aria-busy="true"]')).toBeNull();
-  // GitHub took it, and the threads don't show it yet: still resolved, its control its own again.
-  const taken = resolving('sending', false);
-  expect(taken.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe(
-    'Resolved thread by rozed-bot',
-  );
-  expect(taken.querySelector('button[aria-busy="true"]')).toBeNull();
 });
 
 test('a card drawn as its row goes, and comes back, draws nothing meanwhile', () => {
@@ -356,6 +307,95 @@ test('a card says the lines it’s on in its head where it’s on more than one,
   shown(row({ startLine: 3, startSide: 'RIGHT', originalStartLine: 3 }));
   expect(head(false)).toContain('Lines 3–5');
   expect(head(true)).toContain('Lines 3–5');
+});
+
+test('a comment on its way is the card it will be, which is that card still once GitHub has it', () => {
+  installBridge();
+  const tab: PullTab = {
+    id: 'view-going',
+    kind: 'pull',
+    owner: 'rozed-dev',
+    repo: 'e2e',
+    number: 94,
+  };
+  const going: Going = {
+    send: 's1',
+    place: {
+      kind: 'thread',
+      path: 'src/backoff.ts',
+      commit: 'a'.repeat(40),
+      lines: { start: null, end: { side: 'RIGHT', number: 5 } },
+    },
+    text: 'Is doubling enough?',
+    author: 'rozed-bot',
+    on: null,
+    pending: false,
+    state: 'sending',
+    at: Date.now(),
+  };
+  /** Main's threads are `rows`, with `sent` on its way. */
+  const shown = (rows: ThreadRow[], ...sent: Going[]) => {
+    const threads: ThreadsView = {
+      id: tab.id,
+      status: 'ready',
+      threads: threadsWith(rows, sent),
+      missing: 0,
+      compared: null,
+      problem: null,
+    };
+    outbox.set(tab.id, sent);
+    held.set(tab.id, { threads });
+  };
+  shown([], going);
+  const element = document.createElement('div');
+  document.body.append(element);
+  const root = createRoot(element);
+  onTestFinished(() => {
+    act(() => root.unmount());
+    element.remove();
+    shown([]);
+  });
+  const draw = (id: string) =>
+    act(() => root.render(<Card tab={tab} id={id} open onToggle={() => undefined} />));
+  const comments = () => [...element.querySelectorAll<HTMLElement>('[data-comment]')];
+  draw(sentId('s1'));
+  const [drew] = comments();
+  expect(drew?.dataset['comment']).toBe(sentId('s1'));
+  expect(drew?.textContent).toContain('Sending…');
+  // Its answer lost, Lo looks for it.
+  act(() => shown([], { ...going, state: 'checking' }));
+  expect(drew?.textContent).toContain('Checking…');
+  // GitHub took it: its time shows from its answer on, before main's threads have it.
+  act(() => shown([], { ...going, state: 'sent' }));
+  expect(drew?.textContent).toMatch(/just now/);
+  // Then it's GitHub's, under its ID, before the code view draws the card under it and after.
+  const own = comment({ id: 'C9', body: going.text, sent: 's1' });
+  act(() => shown([row({ id: 'T9', comments: [own] })]));
+  expect(comments()).toEqual([drew]);
+  expect(drew?.dataset['comment']).toBe('C9');
+  draw('T9');
+  expect(comments()).toEqual([drew]);
+});
+
+test('a comment whose edit is on its way says so in its time’s place, and no other does', () => {
+  const place = { kind: 'edit', thread: 'T1', comment: 'C1' } as const;
+  const edit: Going = {
+    send: 'box',
+    place,
+    text: 'Edited',
+    author: 'rozed-bot',
+    on: null,
+    pending: false,
+    state: 'sending',
+    at: Date.now(),
+  };
+  const words = (state: Going['state']) => {
+    const card = drawn(row(), true, undefined, undefined, [{ ...edit, state }]);
+    return [...card.querySelectorAll('[data-gives="time"]')].map((time) => time.textContent);
+  };
+  expect(words('sending')).toEqual([expect.stringContaining('Saving…'), '5 min ago']);
+  expect(words('checking')).toEqual(['Checking…', '5 min ago']);
+  expect(words('sent')).toEqual(['5 min ago', '5 min ago']);
 });
 
 test('when a comment was written, in the largest whole unit only', () => {

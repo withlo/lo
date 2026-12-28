@@ -106,6 +106,12 @@ function keysOf(system: 'mac' | 'linux', id: string) {
 const idsOf = (groups: readonly HelpGroup[]) =>
   groups.flatMap((group) => group.rows.map((row) => row.id));
 
+/** Whether "Here" in the diff, inside scopes `within`, lists `diff.escape`, and the palette does. */
+const escapesIn = (within: readonly string[]) => [
+  idsOf(helpHere(registry(), 'diff', NO_TARGET, vim, within)).includes('diff.escape'),
+  paletteItems(registry(), 'diff', NO_TARGET, within).some(({ id }) => id === 'diff.escape'),
+];
+
 describe('keyboard shortcuts', () => {
   it('lists the groups in their fixed order, with each command on this system', () => {
     const groups = helpAll(registry(), vim);
@@ -169,6 +175,11 @@ describe('keyboard shortcuts', () => {
     expect(hereOf('window', ['merge'])).not.toContain('diff.merge');
     expect(hereOf('box')).not.toContain('diff.escape');
     expect(hereOf('diff', [], { kind: 'file', file: 'a.ts' })).toContain('diff.markViewed');
+  });
+
+  it('leaves out one kept out of a scope around where focus is, as its key is, in the palette too', () => {
+    expect(escapesIn([])).toEqual([true, true]);
+    expect(escapesIn(['window', 'menu'])).toEqual([false, false]);
   });
 
   it('gives each area a tab of the keys that work there, in the areas’ order', () => {
@@ -302,6 +313,65 @@ describe('the palette', () => {
     );
   });
 
+  it('lists what’s for where focus was first, then the others run most, then the rest by group', () => {
+    const FILE: Target = { kind: 'file', file: 'a.ts' };
+    const listed = (scope: string, uses: Readonly<Record<string, number>> = {}) =>
+      paletteItems(registry(), scope, FILE, [], new Map(Object.entries(uses))).map(
+        ({ id, heading }) => `${heading}: ${id.replace('diff.', '')}`,
+      );
+    const rest = ['Go: palette', 'Go: open'];
+    expect(listed('tree')).toEqual([
+      'Files: markViewed',
+      'Go: nextFile',
+      ...rest,
+      'Review: merge',
+      'Tabs: escape',
+    ]);
+    // Each is there once, and one that's for where focus was stays there however little it's run.
+    expect(listed('tree', { 'diff.merge': 1, 'diff.nextFile': 3, 'diff.gone': 9 })).toEqual([
+      'Files: markViewed',
+      'Most used: nextFile',
+      'Most used: merge',
+      ...rest,
+      'Tabs: escape',
+    ]);
+    // Of what's for everywhere, none is this place's own.
+    expect(listed('window')[0]).toBe('Go: nextFile');
+  });
+
+  it('lists what’s run most first of what’s for where focus was, and five of the others at most', () => {
+    const go = { group: 'Go', keys: [] } as const;
+    const many = new Registry({
+      system: 'mac',
+      commands: handlers(
+        defineCommands('diff', {
+          one: { ...go, label: 'one' },
+          two: { ...go, label: 'two' },
+          three: { ...go, label: 'three' },
+          four: { ...go, label: 'four' },
+          five: { ...go, label: 'five' },
+          six: { ...go, label: 'six' },
+          here: { ...go, label: 'here', when: { scope: 'diff' } },
+          there: { ...go, label: 'there', when: { scope: 'diff' } },
+        }),
+        { one: run, two: run, three: run, four: run, five: run, six: run, here: run, there: run },
+      ),
+    });
+    const uses = new Map(many.commands().map(({ id }, count) => [id, count + 1]));
+    const items = paletteItems(many, 'diff', NO_TARGET, [], uses);
+    const under = (heading: string) =>
+      items.filter((item) => item.heading === heading).map(({ label }) => label);
+    expect(under('Diff')).toEqual(['there', 'here']);
+    expect(under('Most used')).toEqual(['six', 'five', 'four', 'three', 'two']);
+    expect(under('Go')).toEqual(['one']);
+    // As good a match as another, what's nearer the top comes first.
+    expect(filterPalette(items, 't').map(({ item }) => item.label)).toEqual([
+      'there',
+      'three',
+      'two',
+    ]);
+  });
+
   it('lists one of Lo’s motions on a file’s header, as its key goes from one as from a line', () => {
     const steps = new Registry({
       system: 'mac',
@@ -338,6 +408,7 @@ describe('the palette', () => {
       id: 'diff.palette',
       label: 'Command palette',
       group: 'Go',
+      heading: 'Go',
       keys: ['Ctrl+Shift+P'],
       shortcut: 'Control+Shift+P',
     });

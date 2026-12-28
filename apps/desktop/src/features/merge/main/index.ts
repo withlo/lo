@@ -6,16 +6,15 @@
 // app's one `MergeJobs`, in each pull request's turn among merge writes (`./turns.ts`), which other
 // features take through `merge.writes`: a pull request alone, a GitHub stack's layer with the
 // layers below it, or a chain's bottom layer, whose layers above Lo then moves onto the root
-// (`./chains.ts`); for a pull request in a merge queue, its place there and why it left
-// (`./queued.ts`); approve and ship (`./ship.ts`), which approves through the review feature and
-// merges through the same jobs; and the watch over auto-merge it turned on after your approval
-// (`./watch.ts`), kept in `merge_shipped` for a Lo started again. A merge whose end the window hasn't
-// heard is kept too, in `merge_pressed` (`./pressed.ts`): quitting waits a while for it, and a Lo
-// started again says how it ended, and what it left. The squash commit's text the reader typed is kept
-// until the pull request merges, in `merge_typed` (`./typed.ts`).
+// (`./chains.ts`), or any of them once you've approved it, through the review feature; for a pull
+// request in a merge queue, its place there and why it left (`./queued.ts`); and the watch over
+// auto-merge turned on for a head you approved (`./watch.ts`), kept in `merge_shipped` for a Lo started
+// again. A merge whose end the window hasn't heard is kept too, in `merge_pressed` (`./pressed.ts`):
+// quitting waits a while for it, and a Lo started again says how it ended, and what it left. The squash
+// commit's text the reader typed is kept until the pull request merges, in `merge_typed` (`./typed.ts`).
 
 import { MergeJobs, PullRef, squashText, type Poller } from '@lo/github';
-import { app, BrowserWindow } from 'electron';
+import { app } from 'electron';
 
 import { IpcError } from '../../../ipc/contract.ts';
 import { openPage } from '../../../main/browser.ts';
@@ -38,7 +37,6 @@ import { Placing } from './placing.ts';
 import { PressedStore } from './pressed.ts';
 import { QueueReads } from './queued.ts';
 import { MergeReads } from './reads.ts';
-import { Shipping } from './ship.ts';
 import { NO_OFFERS } from './status.ts';
 import { MergeTurns } from './turns.ts';
 import { TypedStore } from './typed.ts';
@@ -51,7 +49,6 @@ let queues: QueueReads | undefined;
 let merging: Merging | undefined;
 let placing: Placing | undefined;
 let jobs: MergeJobs | undefined;
-let shipping: Shipping | undefined;
 let watch: ShipWatch | undefined;
 let texts: TypedStore | undefined;
 /** The turns of merge writes to pull requests, which other features take too. */
@@ -79,17 +76,12 @@ function merges(): Merging {
   return merging;
 }
 
-/** Approve and ship, once `start` made it. */
-function ships(): Shipping {
-  if (shipping === undefined) throw new IpcError('stopped', '');
-  return shipping;
-}
-
 export default defineFeature(contract, {
   uses: [github, tabs, comparisons, forest, submissions],
   provide: () => [provides(writes, turns)],
   handlers: {
     state: ({ id }) => started().current(id),
+    tryAgain: ({ id }) => started().tryAgain(id),
     async panel({ id }) {
       const reader = started().reader(id);
       // The merge status reads "Checking…" until it's read.
@@ -118,9 +110,10 @@ export default defineFeature(contract, {
     forgetLeft({ id }) {
       queues?.forgetLeft(id);
     },
-    confirm: ({ key, method, title, message, typed }) =>
-      merges().confirm(key, { method, title, message }, typed),
-    hold: ({ id, shown, title, message }) => merges().hold(id, shown, { title, message }),
+    confirm: ({ key, method, title, message, typed, pending }) =>
+      merges().confirm(key, { method, title, message }, { typed, pending }),
+    hold: ({ id, shown, title, message, pending }) =>
+      merges().hold(id, shown, { title, message }, pending),
     letGo({ key }) {
       merging?.letGo(key);
     },
@@ -129,10 +122,7 @@ export default defineFeature(contract, {
       texts?.set(id, { title, message });
     },
     autoMergeOff: ({ id, as }) => merges().autoMergeOff(id, as),
-    cancel({ key }) {
-      shipping?.cancel(key);
-    },
-    sent: () => merging?.list() ?? [],
+    sent: (_input, _context, { page }) => merging?.list(page) ?? [],
     askAgain: ({ key }) => merges().askAgain(key),
     moveLayers: ({ key, as }) => merges().moveLayers(key, as),
     dismiss({ key }) {
@@ -141,8 +131,6 @@ export default defineFeature(contract, {
     dismissWatched({ key }) {
       watch?.dismiss(key);
     },
-    ship: ({ id, afresh }) => ships().plan(id, afresh === true),
-    shipConfirm: ({ key }) => ships().confirm(key),
   },
   start({ use, publish, database }) {
     const service = use(tabs);
@@ -175,6 +163,7 @@ export default defineFeature(contract, {
       return { login: view.acting.login, owner, repo, number: view.number };
     });
     texts = commits;
+    const reviewing = use(submissions);
     const followed = new MergeReads({
       poller: (login) => use(github).poller(login),
       view: (id) => service.pull(id),
@@ -185,6 +174,7 @@ export default defineFeature(contract, {
         const clone = service.clone(id);
         return clone === undefined ? undefined : holdsIn(await clone, tip, head);
       },
+      given: (login, pull, read) => reviewing.given(login, pull, read),
       placing: places,
       offers: (view, poller, facts, place) =>
         merging?.offers(view, poller, facts, place) ?? NO_OFFERS,
@@ -214,13 +204,14 @@ export default defineFeature(contract, {
       begin: (login, repo) => use(github).sends.begin(login, repo),
       // Off again as the account that turned it on, whoever the tabs act as since.
       undo: (login, repo) => use(github).sends.begin(login, repo, { offScreen: true }),
+      approvals: reviewing,
+      keep: (shipped) => watch?.keep(shipped) ?? (() => undefined),
       jobs: following,
       pressed,
       publish(job) {
         commits.heardJob(job);
         publish('jobs', job);
       },
-      listening: () => BrowserWindow.getAllWindows().length > 0,
       log,
     });
     merging = made;
@@ -237,25 +228,7 @@ export default defineFeature(contract, {
       log,
     });
     watch = watching;
-    const reviewing = use(submissions);
-    const shipper = new Shipping({
-      poller: (login) => use(github).poller(login),
-      view: (id) => service.pull(id),
-      headOnScreen,
-      headContainsBase: (id, facts) => followed.headContainsBase(id, facts),
-      method: (repo) => methods.get(repo),
-      converting: (repo) => stacks.converting(repo),
-      turns,
-      begin: (login, repo) => use(github).sends.begin(login, repo),
-      merging: made,
-      summary: (id) => reviewing.summary(id),
-      approve: (id, head, shown, lost) => reviewing.approve(id, head, shown, lost),
-      keep: (shipped) => watching.keep(shipped),
-      publish: (ship) => publish('ships', ship),
-      log,
-    });
-    shipping = shipper;
-    // Auto-merge turned on after your approval before Lo last quit is watched again.
+    // Auto-merge turned on for a head you approved, before Lo last quit, is watched again.
     watching.start();
     stops.push(
       use(github).onEvent((event) => {
@@ -263,12 +236,14 @@ export default defineFeature(contract, {
         pressed.forget(event.login);
         commits.forget(event.login);
       }),
+      // What approving takes with it, which the panel names, as it's typed, and that it's approved, as
+      // soon as GitHub took it.
+      reviewing.onChange((pull, login) => followed.placed(pull, login)),
       // A conversion to a GitHub stack doesn't change the base branches of what Lo is merging.
       stacks.holdConversions((repo, prs) => turns.busy(repo, prs)),
       service.onPull((id) => {
         followed.follow(id);
         inQueue.follow(id);
-        shipper.viewChanged(id);
         const view = service.pull(id);
         if (view?.latest) {
           const { owner, name } = view.repository;
@@ -288,8 +263,6 @@ export default defineFeature(contract, {
     }
   },
   async stop({ use }) {
-    shipping?.stop();
-    shipping = undefined;
     // What was confirmed goes, before anything it needs stops, and no poll holds it up.
     use(github).finishing();
     await merging?.finish(quitLeft());

@@ -1,12 +1,13 @@
 // The threads panel in the window: what it lists, one filter for the whole window; for each view,
 // the thread the keyboard is on and the one last shown; and what its keys and clicks do. `j` and
 // `k` move, `f` steps through the filters, and `⏎` or a click shows a thread in the diff: opened,
-// at the top of the screen, as a jump. A thread the diff on screen doesn't show, as an outdated
-// one, shows in the whole diff of the revision it's on, which Lo compares first, saying so. The
-// last thread asked for is the one shown: a comparison an earlier one asked for that hasn't come
-// yet is called off. A file's own thread shows its file's header. `]t` in the diff goes to the same
-// threads: those the diff shows, and then the rest, each shown as the panel shows it, going on from
-// the last it went to for as long as the reader stays there to read.
+// at the top of the screen, as a jump. The thread the keyboard is on stays listed as it changes, as
+// `x` resolves it, until the keyboard leaves it, so the next key is on it too. A thread the diff on
+// screen doesn't show, as an outdated one, shows in the whole diff of the revision it's on, which Lo
+// compares first, saying so. The last thread asked for is the one shown: a comparison an earlier one
+// asked for that hasn't come yet is called off. A file's own thread shows its file's header. `]t` in
+// the diff goes to the same threads: those the diff shows, and then the rest, each shown as the
+// panel shows it, going on from the last it went to for as long as the reader stays there to read.
 
 import { DEFAULT_PANEL_FILTER, panelShows, place, type PanelFilter } from '@lo/review';
 import type { ThreadListGroup } from '@lo/ui';
@@ -19,7 +20,12 @@ import { refuse, withdraw } from '../../../window/commands/notices.tsx';
 import { registry } from '../../../window/commands/registry.ts';
 import { explain } from '../../../window/explain.ts';
 import { signInAsk, type SignedIn } from '../../accounts/window/shared.ts';
-import { diffStateOf, noMore, showThread as showInDiff } from '../../diff/window/shared.ts';
+import {
+  diffStateOf,
+  goToThread as goInDiff,
+  noMore,
+  showThread as showInDiff,
+} from '../../diff/window/shared.ts';
 import {
   comparedIn,
   comparisonComing,
@@ -35,6 +41,7 @@ import { fileOrder } from '../../tree/window/shared.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
 import { excerptOf } from './excerpts.ts';
 import { focusedIn, nextFilter, rowKeys, stepRow, threadGroups } from './list.ts';
+import { isGoing, threadNamed } from './outbox.ts';
 import { screenOf, threadOf } from './placing.ts';
 import { tell } from './Said.tsx';
 import { held, listed, shownAt } from './threads.ts';
@@ -59,11 +66,75 @@ export function stepFilter(): void {
   setFilter(nextFilter(filterStore.getState().filter));
 }
 
-/** The thread the keyboard is on in each view's panel: the first listed until the reader moves. */
+/** The thread the reader put the keyboard on in each view's panel: none until they do. */
 export const focusedRows = tabState<string | undefined>(() => undefined);
+
+/**
+ * The one of those the reader has left since, in each view's panel, as focus left the list or `j` or
+ * `k` had nowhere to go: it's listed only while the filter lists it.
+ */
+export const leftRows = tabState<string | undefined>(() => undefined);
+
+/** The reader puts the keyboard on thread `id` in view `view`'s panel, where it stays listed. */
+export function putKeyboard(view: string, id: string): void {
+  focusedRows.set(view, id);
+  leftRows.set(view, undefined);
+}
+
+/** The reader leaves the thread the keyboard is on in view `view`'s panel, wherever that is next. */
+export function leaveKeyboard(view: string): void {
+  leftRows.set(view, focusedRows.get(view));
+}
 
 /** The thread each view's panel last showed in the diff: the one on screen. */
 export const shownRows = tabState<string | undefined>(() => undefined);
+
+/** What a view's panel drew last. */
+interface Drawn {
+  /** The thread the keyboard was on, of those it listed, `keys`, in order. */
+  readonly on: string;
+  readonly keys: readonly string[];
+  /** The filter as it was set then: another object each time it's set. */
+  readonly under: object;
+}
+
+/** What each view's panel drew last, while it's drawn with threads in it. */
+const drawn = new Map<string, Drawn>();
+
+/**
+ * View `view`'s panel lists `keys` now, with the keyboard `on` one of them, or lists none, as it's
+ * drawn: that thread stays listed until the reader leaves it, if they put the keyboard there, and
+ * where it goes, the keyboard goes to the nearest.
+ */
+export function panelDrawn(view: string, on: string | undefined, keys: readonly string[]): void {
+  if (on === undefined) drawn.delete(view);
+  else drawn.set(view, { on, keys, under: filterStore.getState() });
+}
+
+/** View `view`'s panel is no longer drawn: the keyboard has left it. */
+export function panelLeft(view: string): void {
+  drawn.delete(view);
+}
+
+/**
+ * View `view`'s threads are `rows` now: a thread the reader's comment started, that the panel's
+ * keyboard was on, that it last showed or that `]t` went to while the comment was on its way, goes
+ * by the ID GitHub gave it.
+ */
+export function renameRows(view: string, rows: readonly ThreadRow[]): void {
+  const named = (id: string | undefined) =>
+    id !== undefined && isGoing(id) ? threadNamed(rows, id)?.id : undefined;
+  for (const state of [focusedRows, leftRows, shownRows, stoppedRows]) {
+    const now = named(state.get(view));
+    if (now !== undefined) state.set(view, now);
+  }
+  const last = lastStops.get(view);
+  const thread = named(last?.thread);
+  if (last && thread !== undefined) lastStops.set(view, { ...last, thread });
+  const was = drawn.get(view);
+  const on = named(was?.on);
+  if (was && on !== undefined) drawn.set(view, { ...was, on });
+}
 
 /**
  * How many times the keyboard moved in each view's panel: the list scrolls the thread it's on
@@ -80,8 +151,11 @@ export type PanelEmpty =
   | { readonly kind: 'reading' }
   | {
       readonly kind: 'none';
-      /** What's absent: the threads, the filter's matches, the layers' threads or an account. */
-      readonly icon: 'message-square' | 'funnel-x' | 'layers' | 'user-round';
+      /**
+       * What's absent: the threads, those left to resolve, the filter's matches, the layers' threads
+       * or an account.
+       */
+      readonly icon: 'message-square' | 'circle-check' | 'funnel-x' | 'layers' | 'user-round';
       readonly title: string;
       readonly line?: string | undefined;
       /** The command its button runs. */
@@ -96,8 +170,18 @@ export type PanelEmpty =
 
 /** What the panel says where the pull request has no threads. */
 const NO_THREADS = 'No threads yet';
-/** What the panel says where it has threads its filter lists none of. */
-const NO_MATCHES = 'No matches';
+
+/** What the panel says, with its icon, where it has `count` threads and `filter` lists none. */
+function noneListed(
+  filter: PanelFilter,
+  count: number,
+): Pick<Extract<PanelEmpty, { kind: 'none' }>, 'icon' | 'title'> {
+  if (filter === 'yours') return { icon: 'funnel-x', title: 'No threads of yours' };
+  return {
+    icon: 'circle-check',
+    title: count === 1 ? '1 thread resolved' : `All ${count} threads resolved`,
+  };
+}
 
 /**
  * What view `view`'s panel shows when it lists nothing, for what main last sent of its threads.
@@ -137,9 +221,13 @@ export function emptyOf(
         reason: threads?.stall ? explain(threads.stall) : (threads?.problem ?? undefined),
       };
     case 'ready':
-      // Where there are threads, the filter hides them all, and its button lists them again.
+      // Where there are threads, the filter hides them all, and its button lists them.
       return threads !== undefined && threads.threads.length > 0 && filter !== 'all'
-        ? { kind: 'none', icon: 'funnel-x', title: NO_MATCHES, action: 'comments.clearFilter' }
+        ? {
+            kind: 'none',
+            ...noneListed(filter, threads.threads.length),
+            action: 'comments.clearFilter',
+          }
         : { kind: 'none', icon: 'message-square', title: NO_THREADS };
     default:
       status satisfies never;
@@ -161,8 +249,8 @@ export function listable(threads: ThreadsView | undefined): readonly ThreadRow[]
   return threads?.status === 'ready' ? threads.threads : [];
 }
 
-/** The groups view `view`'s panel lists now, as `filter` says. */
-export function groupsIn(view: string, filter: PanelFilter): ThreadListGroup[] {
+/** The groups of view `view`'s threads `filter` lists now, with the one that `stays` there. */
+export function groupsIn(view: string, filter: PanelFilter, stays?: string): ThreadListGroup[] {
   const known = revisionsOf(view);
   return threadGroups(listable(listed.get(view)), {
     filter,
@@ -170,7 +258,37 @@ export function groupsIn(view: string, filter: PanelFilter): ThreadListGroup[] {
     order: fileOrder(view),
     label: (head) => revisionLabel(known, head),
     excerpt: excerptOf,
+    stays,
   });
+}
+
+/** What a view's panel lists. */
+export interface PanelRows {
+  readonly groups: ThreadListGroup[];
+  /** Its threads, in order. */
+  readonly keys: readonly string[];
+  /** The one the keyboard is on: none only where it lists none. */
+  readonly on: string | undefined;
+}
+
+/**
+ * What view `view`'s panel lists now: what its filter does, and the thread the reader put the
+ * keyboard on whatever became of it since, as one just resolved, until they leave it or set the
+ * filter. The keyboard is on that thread, or else where it was as the panel was last drawn, or
+ * what's nearest there: what came after it, then before.
+ */
+export function panelRows(view: string): PanelRows {
+  const set = filterStore.getState();
+  const last = drawn.get(view);
+  const put = focusedRows.get(view);
+  const stays = last?.on === put && last?.under === set && leftRows.get(view) !== put;
+  const groups = groupsIn(view, set.filter, stays ? put : undefined);
+  const keys = rowKeys(groups);
+  const at = last ? last.keys.indexOf(last.on) : -1;
+  const near = last
+    ? [...last.keys.slice(at + 1), ...last.keys.slice(0, Math.max(at, 0)).toReversed()]
+    : [];
+  return { groups, keys, on: focusedIn(keys, put, last?.on, ...near) };
 }
 
 /** The pull request's tab on screen, as its view on screen, or why a panel key can't run. */
@@ -189,16 +307,16 @@ export function inPanel(): true | string {
 export function rowsListed(): true | string {
   const tab = pullOnScreen();
   if (typeof tab === 'string') return tab;
-  const keys = rowKeys(groupsIn(tab.id, filterStore.getState().filter));
-  if (keys.length > 0) return true;
-  return listable(listed.get(tab.id)).length > 0 ? NO_MATCHES : NO_THREADS;
+  if (panelRows(tab.id).keys.length > 0) return true;
+  const { length } = listable(listed.get(tab.id));
+  return length > 0 ? noneListed(filterStore.getState().filter, length).title : NO_THREADS;
 }
 
-/** Whether the panel lists through a filter, for Clear filter to take off, or why not. */
-export function canClearFilter(): true | string {
+/** Whether the panel leaves threads out, for Show all threads to list, or why not. */
+export function canShowAll(): true | string {
   const on = inPanel();
   if (on !== true) return on;
-  return filterStore.getState().filter === 'all' ? 'No filter to clear' : true;
+  return filterStore.getState().filter === 'all' ? 'Every thread is listed already' : true;
 }
 
 /** The panel's list, the `threads` scope, which holds its empty state. */
@@ -214,27 +332,30 @@ export function holdFocusInList(): void {
   list?.focus();
 }
 
-/** Clear filter: the panel lists every thread, focus staying in the list. */
-export function clearFilter(): void {
+/** Show all threads: the panel lists every one, focus staying in the list. */
+export function showAll(): void {
   holdFocusInList();
   setFilter('all');
 }
 
-/** `j` (1) and `k` (-1): the keyboard moves a thread on, stopping at the ends. */
+/**
+ * `j` (1) and `k` (-1): the keyboard moves a thread on, stopping at the ends. There it leaves the
+ * thread it's on all the same, so one the filter no longer lists goes.
+ */
 export function moveRow(step: 1 | -1): void {
   const tab = pullOnScreen();
   if (typeof tab === 'string') return;
-  const keys = rowKeys(groupsIn(tab.id, filterStore.getState().filter));
-  const next = stepRow(keys, focusedIn(keys, focusedRows.get(tab.id)), step);
+  const { keys, on } = panelRows(tab.id);
+  const next = stepRow(keys, on, step);
   if (next === undefined) return;
-  focusedRows.set(tab.id, next);
+  putKeyboard(tab.id, next);
+  if (next === on) leaveKeyboard(tab.id);
   moves.update(tab.id, (count) => count + 1);
 }
 
-/** What a key in view `view`'s panel acts on: the thread the keyboard is on, if it's listed. */
+/** The thread the keyboard is on in view `view`'s panel, if it's listed, as a command takes it. */
 export function panelTarget(view: string): Target {
-  const keys = rowKeys(groupsIn(view, filterStore.getState().filter));
-  const on = focusedIn(keys, focusedRows.get(view));
+  const { on } = panelRows(view);
   return on === undefined ? { kind: 'none' } : { kind: 'thread', thread: on };
 }
 
@@ -341,7 +462,7 @@ export function stoppedOn(view: string, id: string | undefined): void {
     const there = { ...walk, waits: false, at: [comparedNext(view)] };
     beyond.set(view, walk.on === id ? there : undefined);
   }
-  focusedRows.set(view, id);
+  putKeyboard(view, id);
   shownRows.set(view, id);
   const said = stopSays(view, id, filterStore.getState().filter);
   if (said !== undefined) tell(said);
@@ -361,7 +482,7 @@ export function strayed(view: string, by: Strayed): void {
 function canShow(view: string, id: string): boolean {
   if (shownAt(view, id) !== undefined) return true;
   const row = threadIn(held.get(view).threads, id);
-  // One the diff on screen would show, but for its file, which isn't in it.
+  // One the diff on screen has a place for doesn't show where its file draws no lines.
   if (typeof row === 'string' || onScreenNow(view, row) !== false) return false;
   return planShow(row, false, revisionsOf(view), comparisonComing(view)).kind !== 'why';
 }
@@ -452,7 +573,7 @@ export const GONE = 'That thread was deleted elsewhere';
 
 /** Thread `id` in the threads main sent, or why there's none to act on. */
 export function threadIn(threads: ThreadsView | undefined, id: string): ThreadRow | string {
-  return threads?.threads.find((row) => row.id === id) ?? GONE;
+  return threadNamed(threads?.threads ?? [], id) ?? GONE;
 }
 
 /** `⏎` in the panel, or Show in diff from the palette. */
@@ -484,8 +605,8 @@ function goToThread(tab: PullTab, id: string): void {
     refuse(row);
     return;
   }
-  focusedRows.set(tab.id, id);
-  shownRows.set(tab.id, id);
+  putKeyboard(tab.id, row.id);
+  shownRows.set(tab.id, row.id);
   const here = onScreenNow(tab.id, row);
   // Before the diff is drawn, it shows the thread once it is, if it has it.
   const plan =
@@ -531,7 +652,19 @@ function goToThread(tab: PullTab, id: string): void {
 }
 
 /**
- * Whether the diff view `view` has on screen, or is drawing, shows `row`: none before it's drawn.
+ * Shows thread `id` of `tab`'s in the diff, from another view, as following a link to code does: a
+ * jump, with focus in the code. One the diff on screen doesn't show, as an outdated one, shows as
+ * the panel shows it, in the whole diff of the revision it's on.
+ */
+export function enterThread(tab: PullTab, id: string): void {
+  const row = threadIn(held.get(tab.id).threads, id);
+  const elsewhere = typeof row !== 'string' && onScreenNow(tab.id, row) === false;
+  if (elsewhere || !goInDiff(tab.id, id)) showThread(tab, id);
+}
+
+/**
+ * Whether the diff view `view` has on screen, or is drawing, has a place for `row`: its file, and
+ * its lines there. Nothing before it's drawn.
  */
 function onScreenNow(view: string, row: ThreadRow): boolean | undefined {
   const state = diffStateOf(view);
@@ -541,6 +674,11 @@ function onScreenNow(view: string, row: ThreadRow): boolean | undefined {
     { at: state.at, comparison, compareFrom, start, files: [] },
     held.get(view).threads?.compared ?? null,
   );
+  // A comparison lists only the files that differ in it.
+  const inFiles = state.files?.some(
+    ({ path, previous }) => path.text === row.path || previous?.text === row.path,
+  );
+  if (inFiles === false) return false;
   const placed = place(threadOf(row), screen);
   return placed.kind === 'lines' || placed.kind === 'file';
 }
@@ -579,7 +717,8 @@ export function planShow(
   const compared: Compared = { from: null, to: elsewhere.head };
   if (sameCompared(coming, compared)) return { kind: 'coming' };
   if (!coming && sameCompared(now, compared)) {
-    return { kind: 'why', why: 'This thread’s lines aren’t in this diff' };
+    const what = row.subject === 'FILE' ? 'file isn’t' : 'lines aren’t';
+    return { kind: 'why', why: `This thread’s ${what} in this diff` };
   }
   return { kind: 'compare', compared, label: elsewhere.label };
 }

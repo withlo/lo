@@ -10,6 +10,7 @@ import {
   causeOf,
   decideAccount,
   GithubError,
+  isIssue,
   PENDING_REVIEW,
   PULL_REQUEST_SIDEBAR,
   PUSH_HISTORY,
@@ -21,6 +22,7 @@ import {
   RepoRef,
   TIMELINE,
   type AccountDecision,
+  type GithubClient,
   type Poller,
   type PollEvent,
   type PullRequest,
@@ -82,6 +84,8 @@ export type TabGithub = Pick<
 export interface Kept {
   readonly title?: string | undefined;
   readonly state?: PullState | undefined;
+  /** Whether that title and state are only as Lo saved them, with GitHub yet to say. */
+  readonly saved?: true | undefined;
   /** The account it acts as, or `null` once it should be worked out again. */
   readonly login?: string | null | undefined;
   /** The repository by the name GitHub gives it now: `owner/name`. */
@@ -161,11 +165,11 @@ export interface PullRefresh {
 
 /**
  * The reads each middle view draws, as a refresh reads them first while it's on screen: the
- * timeline its events, what goes beside its description and its pushes; the diff its review
- * threads and the pending review's. The overview reads nothing of the poller's.
+ * timeline its events, what goes beside its description, its pushes and the threads under its
+ * reviews; the diff its review threads and the pending review's. The overview reads nothing of the poller's.
  */
 const FRONT_READS: Readonly<Record<FrontView, readonly string[]>> = {
-  timeline: [TIMELINE.name, PULL_REQUEST_SIDEBAR.name, PUSH_HISTORY.name],
+  timeline: [TIMELINE.name, PULL_REQUEST_SIDEBAR.name, PUSH_HISTORY.name, REVIEW_THREADS.name],
   diff: [REVIEW_THREADS.name, PENDING_REVIEW.name],
   overview: [],
 };
@@ -209,6 +213,11 @@ export class PullTab {
   /** When GitHub last confirmed what the header shows, for "Checked 5 min ago" while it's stale. */
   #savedAt: number | undefined;
   #problem: Problem | undefined;
+  /**
+   * Whether GitHub said its number is an issue's, to the account it acts as: every "not found" for
+   * the number says so from then on, the poller's too, which asks for a pull request alone.
+   */
+  #issue = false;
   /** Whether any account is signed in, as the last choice of account found. */
   #signedIn = false;
   /**
@@ -235,6 +244,8 @@ export class PullTab {
   #anonymousOfflineSince: number | undefined;
   /** Says the connection again once being offline has lasted. */
   #offlineTimer: ReturnType<typeof setTimeout> | undefined;
+  /** When a refresh the reader asked for last found GitHub out of reach, which it says at once. */
+  #foundOut = -Infinity;
   /**
    * The head and base the poller's cache had, from before Lo started: what the tab shows until
    * GitHub answers, since a push since would make it an old head.
@@ -404,10 +415,18 @@ export class PullTab {
    * pull requests its stack's tree is drawn from. The head on screen stays, and so does where its
    * diff starts: a newer push shows as one, and a changed base branch too, for the window to load.
    * What failed is tried again, as Try again does, and a tab still opening goes on opening. Settles
-   * once that's all in, or can't be read now.
+   * once that's all in, or can't be read now: with GitHub out of reach, the tab says so at once.
    */
-  async refresh({ front = [], list = false }: PullRefresh = {}): Promise<void> {
+  async refresh(options: PullRefresh = {}): Promise<void> {
     if (this.#closed) return;
+    await this.#readAgain(options);
+    const out = this.#anonymousOfflineSince ?? this.#poller?.status().offline?.since;
+    if (out === undefined) return;
+    this.#foundOut = Date.now();
+    this.#publish();
+  }
+
+  async #readAgain({ front = [], list = false }: PullRefresh): Promise<void> {
     if (this.#problem !== undefined || this.#acting === undefined) {
       this.retry();
       await this.#opening;
@@ -483,12 +502,16 @@ export class PullTab {
     this.#publish();
   }
 
-  /** The diff is drawn at `head`, which stays on screen if it's there now. */
+  /**
+   * The diff is drawn at `head`: the head on screen, or an earlier revision, which what's compared
+   * ends at. The head on screen stays either way.
+   */
   drawn(head: string): void {
-    if (this.#closed || head !== this.#shown) return;
-    this.#drawnAt = head;
-    if (this.#provisional) this.stay(head);
-    else this.#tellInfo();
+    const shown = this.#shown;
+    if (this.#closed || shown === undefined) return;
+    if (head === shown) this.#drawnAt = head;
+    if (this.#provisional) this.stay(shown);
+    else if (head === shown) this.#tellInfo();
   }
 
   /**
@@ -664,6 +687,7 @@ export class PullTab {
     this.#readFailures = 0;
     this.#waitingForSignIn = undefined;
     this.#problem = undefined;
+    this.#issue = false;
     this.#outOfReach = undefined;
     this.#found = undefined;
     this.#signedOut = undefined;
@@ -783,6 +807,7 @@ export class PullTab {
     this.#detach();
     if (this.#acting?.kind === 'account') this.#keepActed(this.#acting.login);
     this.#acting = undefined;
+    this.#issue = false;
     this.#options.keep({ login: null });
     this.#closeLocal();
     this.#local = undefined;
@@ -1116,7 +1141,7 @@ export class PullTab {
     const summary = poller.summary(this.pull);
     if (summary && this.#header === undefined) {
       this.#header = withSummary(undefined, summary);
-      this.#keepHeader();
+      this.#keepHeader({ saved: true });
     }
     if (summary) {
       this.#mergedAt = summaryMergedAt(summary);
@@ -1187,6 +1212,7 @@ export class PullTab {
       this.#readFailures = 0;
       this.#reading = false;
       this.#problem = undefined;
+      this.#issue = false;
       this.#outOfReach = undefined;
       this.#anonymousConnection = { kind: 'live' };
       this.#anonymousOfflineSince = undefined;
@@ -1245,9 +1271,16 @@ export class PullTab {
           void this.#open();
           return undefined;
         }
+        if (problem.kind === 'notFound' && acting.kind === 'account') {
+          const issue = this.#issue || (await this.#isIssue(acting.login));
+          if (this.#stale(turn)) return undefined;
+          this.#issue = issue;
+        }
         const again = problem.kind === 'failed' ? this.#scheduleRead() : undefined;
         this.#problem =
-          problem.kind === 'failed' ? { ...problem, retryAt: again ?? null } : problem;
+          problem.kind === 'failed'
+            ? { ...problem, retryAt: again ?? null }
+            : this.#ofIssue(problem);
         this.#options.log(`reading ${this.pull.toString()}: ${describe(error)}`);
         return undefined;
       }
@@ -1263,6 +1296,23 @@ export class PullTab {
         this.#options.log(`reading ${this.pull.toString()}: ${describe(error)}`);
       }
       return undefined;
+    }
+  }
+
+  /** `problem`, saying that the tab's number is an issue's where GitHub has said it is. */
+  #ofIssue(problem: Problem): Problem {
+    return problem.kind === 'notFound' && this.#issue ? { ...problem, issue: true } : problem;
+  }
+
+  /** Whether the tab's number is an issue's, as account `login` sees it. */
+  async #isIssue(login: string): Promise<boolean> {
+    const asked = (client: GithubClient) => isIssue(client, this.pull);
+    try {
+      if (!this.#poller) return await asked(await this.#options.github.client(login));
+      const waited = (): ReadPriority => (this.#active ? 'foreground' : 'background');
+      return await this.#poller.readOnce(asked, this.#reads.signal, waited);
+    } catch {
+      return false;
     }
   }
 
@@ -1329,6 +1379,7 @@ export class PullTab {
       case 'summary':
         if (!event.pull.equals(this.pull)) return;
         this.#problem = undefined;
+        this.#issue = false;
         this.#reading = false;
         this.#takeSummary(event.summary);
         // The poller read it with the account's token, so the token works again.
@@ -1337,6 +1388,7 @@ export class PullTab {
       case 'details':
         if (!event.pull.equals(this.pull)) return;
         this.#problem = undefined;
+        this.#issue = false;
         this.#reading = false;
         this.#takeDetails(event.details, Date.now(), { live: true });
         this.#signedInAgain();
@@ -1352,15 +1404,21 @@ export class PullTab {
           undefined,
         );
         // Only what lasts: a pull request that's gone, or an organization that blocks the account.
-        // Anything else the poller tries again at its next interval, and what's shown stays, since
-        // no event says when a poll that changed nothing went well.
+        // Anything else the poller tries again at its next interval, and what's shown stays.
         if (problem.kind === 'failed') {
           this.#options.log(`polling ${this.pull.toString()}: ${problem.details ?? ''}`);
           return;
         }
-        this.#problem = problem;
+        this.#problem = this.#ofIssue(problem);
         break;
       }
+      case 'recovered':
+        if (!(event.target instanceof PullRef) || !event.target.equals(this.pull)) return;
+        this.#problem = undefined;
+        this.#issue = false;
+        this.#reading = false;
+        this.#signedInAgain();
+        break;
       case 'check':
       case 'openPullRequests':
       case 'trunkRules':
@@ -1394,7 +1452,7 @@ export class PullTab {
     this.#header = headerFromDetails(details);
     this.#learnFork(this.#header, details.isCrossRepository);
     this.#savedAt = fetchedAt;
-    this.#keepHeader();
+    this.#keepHeader({ saved: !live });
     const said = {
       head: details.headRefOid,
       base: { branch: details.baseRefName, sha: details.baseRefOid },
@@ -1489,9 +1547,12 @@ export class PullTab {
     if (!this.#answer) this.#shownBase = said;
   }
 
-  #keepHeader(): void {
+  /** Keeps the header's title and state with the tab: as GitHub said them, or only as `saved`. */
+  #keepHeader({ saved = false } = {}): void {
     const header = this.#header;
-    if (header) this.#options.keep({ title: header.title, state: header.state });
+    if (!header) return;
+    const { title, state } = header;
+    this.#options.keep({ title, state, ...(saved ? { saved } : {}) });
   }
 
   /**
@@ -1615,10 +1676,11 @@ export class PullTab {
   }
 
   /**
-   * Whether GitHub has been out of reach long enough, since `since`, to say so. Until it has, the
-   * tab says it again once it has.
+   * Whether GitHub has been out of reach long enough, since `since`, to say so, or a refresh the
+   * reader asked for has found it so since. Until it has, the tab says it again once it has.
    */
   #lasted(since: number): boolean {
+    if (since <= this.#foundOut) return true;
     const after = this.#options.offlineAfter ?? OFFLINE_AFTER;
     const left = since + after - Date.now();
     if (left <= 0) return true;

@@ -4,8 +4,8 @@
 // closes. When GitHub's answer is lost, main reads your reviews to find out whether it was
 // submitted, and looks again when the reader asks (`check`), and says how that stands on
 // `submitted`, as it says of every review submitted. Nothing is ever sent again until Lo knows it
-// wasn't submitted. One that didn't go once the window that pressed it had closed is kept until a
-// window says it (`unsaid`).
+// wasn't submitted. One that didn't go once the window that pressed it had closed, or its page had
+// crashed, is kept until a window says it (`unsaid`).
 
 import { z } from 'zod';
 
@@ -27,6 +27,13 @@ export type ReviewEventRow = z.output<typeof reviewEvent>;
 export const submitting = z.enum(['sending', 'checking', 'notSubmitted', 'unknown']);
 export type Submitting = z.output<typeof submitting>;
 
+/** Your pending review as GitHub has it now, for the dialog that comes back to show. */
+const heldReview = z.strictObject({
+  id: z.string().min(1).max(256),
+  commit: oid.nullable(),
+  comments: z.number().int().nonnegative(),
+});
+
 /**
  * Why a review wasn't submitted:
  *
@@ -34,10 +41,14 @@ export type Submitting = z.output<typeof submitting>;
  *   longer has it), so it can only go as a comment from the one on screen;
  * - `nothingToSubmit`: a comment or a request for changes with no summary and no pending comment;
  * - `pendingUnknown`: Lo couldn't tell whether you have a pending review, or what it holds;
- * - `pendingUnseen`: your pending review, as GitHub has it, `review`, holds comments the dialog
- *   hadn't shown and that weren't written here since, as ones written on github.com;
+ * - `pendingUnseen`: your pending review, as GitHub has it, `review`, holds `unseen` comments the
+ *   dialog hadn't listed and that weren't written here since, as ones written on github.com;
+ * - `pendingUnread`: `review` holds a comment GitHub leaves out of what it gives Lo, so Lo can't
+ *   list all that would go: until it gives them all, only github.com can submit it;
  * - `summaryUnseen`: Lo keeps a summary the dialog hadn't got yet as it was pressed;
+ * - `uploading`: a comment you pressed to go in it waits for a file in it to upload;
  * - `ownPullRequest`: you opened it, and GitHub takes only comments from its author;
+ * - `approved`: it would approve again, saying nothing more, what GitHub just took your approval of;
  * - `paused`: GitHub asked Lo to hold off writing until `until`;
  * - `busy`: one is being sent, Lo is checking whether one whose answer was lost was submitted, or
  *   couldn't tell (`unknown`), which only a look that finds it wasn't submitted moves on from;
@@ -55,14 +66,14 @@ export const submitRefusal = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('pendingUnknown') }),
   z.strictObject({
     kind: z.literal('pendingUnseen'),
-    review: z.strictObject({
-      id: z.string().min(1).max(256),
-      commit: oid.nullable(),
-      comments: z.number().int().nonnegative(),
-    }),
+    review: heldReview,
+    unseen: z.number().int().positive(),
   }),
+  z.strictObject({ kind: z.literal('pendingUnread'), review: heldReview }),
   z.strictObject({ kind: z.literal('summaryUnseen') }),
+  z.strictObject({ kind: z.literal('uploading') }),
   z.strictObject({ kind: z.literal('ownPullRequest') }),
+  z.strictObject({ kind: z.literal('approved') }),
   z.strictObject({ kind: z.literal('paused'), until: z.number() }),
   z.strictObject({
     kind: z.literal('busy'),
@@ -84,9 +95,10 @@ export type PressedReviewRow = z.output<typeof pressedReview>;
 /**
  * How submitting from a view stands, sent each time it changes, with the view's pull request's
  * number: while it does, the `review` that's of, if Lo knows, and for one that wasn't submitted,
- * why, where that wasn't its lost answer; and, once a review is submitted, what it was: its
- * verdict, or `null` for a review found among yours whose verdict Lo can't name, and the revision
- * it's `on`, if Lo knows.
+ * why, where that wasn't its lost answer; whether it's `untold`, the page that pressed it gone, so a
+ * window is asked to say it if it doesn't go or Lo can't tell (`unsaid`), and who hears it here
+ * doesn't; and, once a review is submitted, what it was: its verdict, or `null` for a review found
+ * among yours whose verdict Lo can't name, the revision it's `on`, and its node ID, if Lo knows.
  */
 export const submission = z.strictObject({
   id: tabId,
@@ -100,13 +112,21 @@ export const submission = z.strictObject({
   state: submitting.nullable(),
   review: pressedReview.nullable(),
   refusal: submitRefusal.nullable(),
-  submitted: z.strictObject({ event: reviewEvent.nullable(), on: oid.nullable() }).nullable(),
+  untold: z.boolean(),
+  submitted: z
+    .strictObject({
+      event: reviewEvent.nullable(),
+      on: oid.nullable(),
+      id: z.string().min(1).max(256).nullable(),
+    })
+    .nullable(),
 });
 export type Submission = z.output<typeof submission>;
 
 /**
- * The comments of your pending review a dialog showed as going with a review: how many, and the
- * node IDs of those it listed, fewer than it counted while the threads aren't all read.
+ * The comments of your pending review the reader was shown as going with a review: how many, and the
+ * node IDs of those listed, fewer than were counted while the threads aren't all read. One counted
+ * and not listed isn't seen.
  */
 export const shownComments = z.strictObject({
   count: z.number().int().nonnegative(),
@@ -120,6 +140,12 @@ export const SIGN_IN = 'Sign in to submit a review';
 /** Why a run of a stack's layers can't take a review: each layer takes its own. */
 export const IN_A_LAYER = 'Show a single layer to submit a review';
 
+/** Why your review can't go yet: a file in what goes with it is on its way in. */
+export const UPLOADING = 'A file is still uploading';
+
+/** Why another approval doesn't go, right after one of the same revision. */
+export const APPROVED = 'You already approved this revision';
+
 /** Why a review pressed before Lo last quit didn't go. */
 export const QUIT = 'It wasn’t sent before Lo quit';
 
@@ -127,24 +153,31 @@ export const QUIT = 'It wasn’t sent before Lo quit';
 export const LATE = 'It took too long to send';
 
 /**
- * How long after GitHub took a verdict what it says of what the merge needs may still be from before
- * it, in milliseconds: from then on, what it says of your verdict is so.
+ * How long after GitHub took a review what it says may still be from before it, in milliseconds: a read
+ * sent sooner that doesn't show the review, or what it changed, says nothing of whether GitHub has it.
  */
-export const CATCHES_UP = 15_000;
+export const CATCHES_UP = 30_000;
 
 /** Why a review waits for another press: Lo keeps a summary the dialog hadn't got yet. */
 export const SUMMARY_UNSEEN = 'You have a draft summary you haven’t seen';
 
-/** Why a review waits for another press: your pending review holds more than was on screen. */
-export function holdsNow(comments: number): string {
-  return `Your pending review has ${comments} ${comments === 1 ? 'comment' : 'comments'} now`;
+/** Why a review waits for another press: your pending review holds `unseen` that weren't listed. */
+export function holdsUnseen(unseen: number): string {
+  const comments = unseen === 1 ? 'comment' : 'comments';
+  return `Your pending review has ${unseen} ${comments} you haven’t seen`;
 }
+
+/** Why a review can't go from here: GitHub leaves out a comment that would go with it. */
+export const CANT_READ = 'Couldn’t read every comment in your pending review';
+
+/** What the button says that opens the pull request on github.com, where that review can go. */
+export const SUBMIT_THERE = 'Submit it on GitHub';
 
 /**
  * What main keeps for the submit dialog on a view: the account it's from (`login`); the `summary`
  * kept from before, if any, and whether it was kept before Lo started; how `submitting` stands, of
- * which `review`, and its `refusal`, as {@link submission} says them; and until when GitHub asked Lo
- * to hold off writing, if it has. The rest, the window has already.
+ * which `review`, its `refusal`, and whether it's `untold`, as {@link submission} says them; and until
+ * when GitHub asked Lo to hold off writing, if it has. The rest, the window has already.
  */
 export interface KeptReview {
   login: string;
@@ -152,14 +185,15 @@ export interface KeptReview {
   submitting: Submitting | null;
   review: PressedReviewRow | null;
   refusal: SubmitRefusal | null;
+  untold: boolean;
   pausedUntil: number | null;
 }
 
 /**
  * Whether main gave `refusal` at once, before it said on `submitted` that the review was on its
- * way: as nothing it can send (`signIn`, `run`, `summaryUnseen`), or while one is sent, looked for
- * or can't be told of (`busy`). Main answers any other submit only once it has said there that the
- * review was on its way (`sending`), then how it stands.
+ * way: as nothing it can send (`signIn`, `run`, `summaryUnseen`, `uploading`), or while one is
+ * sent, looked for or can't be told of (`busy`). Main answers any other submit only once it has said
+ * there that the review was on its way (`sending`), then how it stands.
  */
 export function refusedAtOnce(refusal: SubmitRefusal): boolean {
   switch (refusal.kind) {
@@ -167,12 +201,15 @@ export function refusedAtOnce(refusal: SubmitRefusal): boolean {
     case 'run':
     case 'busy':
     case 'summaryUnseen':
+    case 'uploading':
       return true;
     case 'otherRevision':
     case 'nothingToSubmit':
     case 'pendingUnknown':
     case 'pendingUnseen':
+    case 'pendingUnread':
     case 'ownPullRequest':
+    case 'approved':
     case 'paused':
     case 'quit':
     case 'late':
@@ -186,22 +223,23 @@ export function refusedAtOnce(refusal: SubmitRefusal): boolean {
 }
 
 /**
- * A review that didn't go, as `refusal` says, once the window that pressed it had closed, or Lo had
- * quit: whose it was (`as`), of which pull request, and what it was.
+ * A review that didn't go, as `refusal` says, or, with none, that Lo can't tell of, once the page that
+ * pressed it had gone, or Lo had quit: whose it was (`as`), of which pull request, and what it was.
  */
 export interface UnsaidReview {
   pull: PullOpening;
   as: string;
   review: PressedReviewRow;
-  refusal: SubmitRefusal;
+  refusal: SubmitRefusal | null;
 }
 
 /**
- * What came of submitting: `submitted`, with its verdict; `refused`, the summary kept; or `lost`,
- * when GitHub's answer was lost, and Lo checks whether it was submitted, as `submitted` says.
+ * What came of submitting: `submitted`, with its verdict, and its node ID, if GitHub said;
+ * `refused`, the summary kept; or `lost`, when GitHub's answer was lost, and Lo checks whether it was
+ * submitted, as `submitted` says.
  */
 export type SubmitOutcome =
-  | { kind: 'submitted'; event: ReviewEventRow }
+  | { kind: 'submitted'; event: ReviewEventRow; id: string | null }
   | { kind: 'refused'; refusal: SubmitRefusal }
   | { kind: 'lost' };
 
@@ -274,10 +312,10 @@ export const contract = defineContract('review', {
      */
     check: { input: z.strictObject({ id: tabId }), reply: reply<boolean>() },
     /**
-     * The next review that didn't go that no window has said yet, or `null` with none left: a window
-     * asks as it opens, and as it hears that one didn't (`refused`). It says each in a toast, once,
-     * and asks for the next only when there's room for it. None is of the pull request on screen,
-     * where the header says it.
+     * The next review that didn't go, or that Lo can't tell of, that no window has said yet, or `null`
+     * with none left: a window asks as it opens, and as it hears of one (`refused`). It says each in a
+     * toast, once, and asks for the next only when there's room for it. None is of the pull request on
+     * screen, where the header says it.
      */
     unsaid: { input: z.undefined(), reply: reply<UnsaidReview | null>() },
     /**
@@ -293,7 +331,7 @@ export const contract = defineContract('review', {
   topics: {
     /** How submitting from a view stands, and each review submitted, as it changes. */
     submitted: submission,
-    /** A review didn't go, and the window that pressed it has closed: `unsaid` says which. */
+    /** A review didn't go, or Lo can't tell, and the page that pressed it has gone: see `unsaid`. */
     refused: z.strictObject({}),
   },
 });

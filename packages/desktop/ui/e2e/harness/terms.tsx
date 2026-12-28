@@ -18,7 +18,6 @@ import { TermCard } from '../../src/overview/TermCard.tsx';
 import { TermRow, type TermDetails } from '../../src/overview/TermRow.tsx';
 import { ScopedList } from '../../src/ScopedList.tsx';
 import { SettingsList } from '../../src/Settings.tsx';
-import { TooltipGroup } from '../../src/Tooltip.tsx';
 
 const BUCKET: RowTarget = { kind: 'row', row: 'bucket' };
 
@@ -436,12 +435,12 @@ function Sheet() {
 }
 
 createRoot(document.getElementById('root')!).render(
-  <TooltipGroup>
+  <>
     <div data-sheet="dark">
       <Sheet />
     </div>
     <div data-sheet="light" data-theme="light" data-drawn>
       <Sheet />
     </div>
-  </TooltipGroup>,
+  </>,
 );

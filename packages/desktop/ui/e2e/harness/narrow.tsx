@@ -1,7 +1,7 @@
 // The page the narrow spec drives: an out-of-date overview's callout, and a code block whose lines
 // changed since, each in an overview's frame the spec narrows and widens, a long path in a box of
-// its own, a new thread's comment on its way beside the card that will take its place, between
-// lines, on one line and beside them in a popover, and a card whose head has more than it can say.
+// its own, a thread's card between lines, its comment on its way and on GitHub, on one line, and
+// beside them in a popover, and a card whose head has more than it can say.
 
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -9,12 +9,13 @@ import { createRoot } from 'react-dom/client';
 import { Button } from '../../src/Button.tsx';
 import { CodeBlock, CodeBody, CodeFlag } from '../../src/overview/CodeBlock.tsx';
 import { OutOfDate } from '../../src/overview/Stale.tsx';
-import { SentPost, Thread } from '../../src/Thread.tsx';
+import { Thread } from '../../src/Thread.tsx';
 import { WholePath } from '../../src/WholePath.tsx';
 
 /** What a new thread is on, as its head row says it where it's more than one line. */
 const LINES = 'Line 3, removed, to line 5';
 const SAID = 'This retries forever.';
+const AT = '2026-11-12T14:05:00Z';
 
 /** Says what changed since, as the spec asks, the way a local copy's answer would. */
 let say: (detail: string) => void = () => {};
@@ -60,14 +61,19 @@ function Scene() {
           className="text-fg code-small"
         />
       </div>
-      {/* The two at once, each as wide as the other. */}
+      {/* The two at once, each as wide as the other: sent a while ago, and with GitHub. */}
       <div id="sent" style={{ width: '480px' }}>
-        <SentPost state="Unresolved" lines={LINES} author="tess-okafor" body={<p>{SAID}</p>} />
-      </div>
-      <div id="landed" style={{ width: '480px' }}>
         <Thread
           comments={[
-            { id: 'c1', author: 'tess-okafor', when: 'just now', mine: true, body: <p>{SAID}</p> },
+            {
+              id: 'c1',
+              author: 'tess-okafor',
+              when: 'just now',
+              at: AT,
+              going: { since: 0 },
+              mine: true,
+              body: <p>{SAID}</p>,
+            },
           ]}
           resolved={false}
           open
@@ -76,14 +82,37 @@ function Scene() {
           menu
         />
       </div>
-      {/* A thread on one line, whose card's head says no lines: its comment on its way, and it. */}
-      <div id="sentone" style={{ width: '480px' }}>
-        <SentPost state="Unresolved" author="tess-okafor" body={<p>{SAID}</p>} />
+      <div id="landed" style={{ width: '480px' }}>
+        <Thread
+          comments={[
+            {
+              id: 'c1',
+              author: 'tess-okafor',
+              when: 'just now',
+              at: AT,
+              mine: true,
+              body: <p>{SAID}</p>,
+            },
+          ]}
+          resolved={false}
+          open
+          lines={LINES}
+          canResolve
+          menu
+        />
       </div>
+      {/* A thread on one line, whose card's head says no lines. */}
       <div id="landedone" style={{ width: '480px' }}>
         <Thread
           comments={[
-            { id: 'c1', author: 'tess-okafor', when: 'just now', mine: true, body: <p>{SAID}</p> },
+            {
+              id: 'c1',
+              author: 'tess-okafor',
+              when: 'just now',
+              at: AT,
+              mine: true,
+              body: <p>{SAID}</p>,
+            },
           ]}
           resolved={false}
           open
@@ -95,11 +124,12 @@ function Scene() {
       <div id="crowded" style={{ width: '480px' }}>
         <Thread
           comments={[
-            { id: 'c1', author: 'tess-okafor', when: '2 d ago', body: <p>{SAID}</p> },
+            { id: 'c1', author: 'tess-okafor', when: '2 d ago', at: AT, body: <p>{SAID}</p> },
             {
               id: 'c2',
               author: 'ravi-k',
               when: 'just now',
+              at: AT,
               mine: true,
               pending: true,
               body: <p>Yes.</p>,
@@ -114,20 +144,18 @@ function Scene() {
           menu
         />
       </div>
-      {/* The same beside the lines, in a popover. */}
-      <div id="sentpop" className="bg-bg-overlay" style={{ width: '480px' }}>
-        <SentPost
-          state="Unresolved"
-          lines={LINES}
-          popover
-          author="tess-okafor"
-          body={<p>{SAID}</p>}
-        />
-      </div>
+      {/* The first beside the lines, in a popover. */}
       <div id="landedpop" className="bg-bg-overlay" style={{ width: '480px' }}>
         <Thread
           comments={[
-            { id: 'c1', author: 'tess-okafor', when: 'just now', mine: true, body: <p>{SAID}</p> },
+            {
+              id: 'c1',
+              author: 'tess-okafor',
+              when: 'just now',
+              at: AT,
+              mine: true,
+              body: <p>{SAID}</p>,
+            },
           ]}
           resolved={false}
           open

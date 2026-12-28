@@ -12,9 +12,9 @@ import type * as TabShared from '../../tab/window/shared.ts';
 import type { PullTab } from '../../tab/window/shared.ts';
 import type { Watched } from '../contract.ts';
 import feature from './index.ts';
-import { heardWatched } from './shipping.ts';
-import { watchedWords } from './shipWords.ts';
+import { heardWatched } from './watched.ts';
 import { WatchedBanner, watchedSwitch } from './WatchedBanner.tsx';
+import { watchedWords } from './watchedWords.ts';
 
 /** The state of the tab's pull request, as its header has it, and what hears it change. */
 const pull = vi.hoisted(() => {

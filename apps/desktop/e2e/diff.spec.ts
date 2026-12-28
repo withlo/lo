@@ -20,6 +20,7 @@ import {
   DIFF_FIRST,
   DIFF_FIRST_VIM,
   expect,
+  FIND,
   keepMenus,
   KEYCHAIN,
   keysToDiff,
@@ -29,6 +30,7 @@ import {
   tabBanners,
   test as base,
 } from './app.ts';
+import { holdFiles } from './ports.ts';
 
 declare global {
   interface Window {
@@ -101,21 +103,27 @@ const test = base.extend<{
    * for, as does every request queued after it.
    */
   slowTree: number;
-  /** Where Lo finds GitHub: the replay server, or a slower one in front of it. */
+  /**
+   * How many files GitHub lists after the pull request's own, made here, the last two each with a
+   * review thread.
+   */
+  moreFiles: number;
+  /** Where Lo finds GitHub: the replay server, or one in front of it that's slower or lists more. */
   githubOrigin: string;
 }>({
   noGit: [false, { option: true }],
   cassette: ['app_e2e', { option: true }],
   lateRemote: [false, { option: true }],
   slowTree: [0, { option: true }],
+  moreFiles: [0, { option: true }],
   github: async ({ cassette }, use) => {
     const server = await serveReplay(cassette);
     await use(server);
     await server.close();
   },
-  githubOrigin: async ({ github, slowTree }, use) => {
+  githubOrigin: async ({ github, slowTree, moreFiles }, use) => {
     const origin = new URL(github.urls.api).origin;
-    if (slowTree === 0) {
+    if (slowTree === 0 && moreFiles === 0) {
       await use(origin);
       return;
     }
@@ -146,7 +154,12 @@ const test = base.extend<{
           }
         });
         outgoing.writeHead(response.status, out);
-        outgoing.end(Buffer.from(await response.arrayBuffer()));
+        const answer = Buffer.from(await response.arrayBuffer());
+        const files = incoming.url?.includes(`/pulls/${APP_PULL.number}/files`);
+        if (files && response.ok) outgoing.end(withMore(answer.toString(), moreFiles));
+        else if (moreFiles > 0 && body.includes('"operationName":"ReviewThreads"')) {
+          outgoing.end(threadsOn([madeFile(moreFiles - 2), madeFile(moreFiles - 1)]));
+        } else outgoing.end(answer);
       })().catch(() => {
         // The test has ended, and the replay server with it: the request goes unanswered.
         outgoing.destroy();
@@ -181,6 +194,77 @@ const test = base.extend<{
     });
   },
 });
+
+/** The name of the file {@link withMore} lists as its one at `index`, from 0. */
+function madeFile(index: number): string {
+  return `z-${String(index).padStart(2, '0')}.ts`;
+}
+
+/** GitHub's answer for the review threads, with one on the second line of each of `files`. */
+function threadsOn(files: readonly string[]): string {
+  const last = { hasNextPage: false, endCursor: null };
+  const commit = { oid: APP_PULL.head };
+  const nodes = files.map((path) => ({
+    id: `PRRT_${path}`,
+    path,
+    subjectType: 'LINE',
+    diffSide: 'RIGHT',
+    startDiffSide: null,
+    line: 2,
+    startLine: null,
+    originalLine: 2,
+    originalStartLine: null,
+    isOutdated: false,
+    isResolved: false,
+    viewerCanReply: true,
+    viewerCanResolve: true,
+    viewerCanUnresolve: false,
+    comments: {
+      totalCount: 1,
+      pageInfo: last,
+      nodes: [
+        {
+          id: `PRRC_${path}`,
+          author: { __typename: 'User', login: 'rozed-bot' },
+          body: `Why 3 in ${path}?`,
+          state: 'SUBMITTED',
+          createdAt: '2026-11-06T12:00:00Z',
+          url: `https://github.com/rozed-dev/e2e/pull/${APP_PULL.number}#discussion_r1`,
+          isMinimized: false,
+          minimizedReason: null,
+          viewerCanUpdate: true,
+          viewerCanDelete: true,
+          commit,
+          originalCommit: commit,
+          pullRequestReview: { id: 'PRR_1' },
+        },
+      ],
+    },
+  }));
+  const resetAt = '2026-11-27T05:22:23Z';
+  const rateLimit = { cost: 1, limit: 5000, remaining: 4958, used: 42, resetAt };
+  const reviewThreads = { totalCount: nodes.length, pageInfo: last, nodes };
+  return JSON.stringify({ data: { rateLimit, repository: { pullRequest: { reviewThreads } } } });
+}
+
+/**
+ * GitHub's list of files, `answer`, with `count` more after them, which come last in the left panel
+ * too: `z-00.ts` and on, each with its second line changed.
+ */
+function withMore(answer: string, count: number): string {
+  const listed: unknown = JSON.parse(answer);
+  const own: unknown[] = Array.isArray(listed) ? listed : [];
+  const more = Array.from({ length: count }, (_, index) => ({
+    sha: String(index).padStart(40, '0'),
+    filename: madeFile(index),
+    status: 'modified',
+    additions: 1,
+    deletions: 1,
+    changes: 2,
+    patch: `@@ -1,3 +1,3 @@\n const at = ${index};\n-const next = 2;\n+const next = 3;\n export { at };`,
+  }));
+  return JSON.stringify([...own, ...more]);
+}
 
 // The diff, not the overview, is what these tests open on.
 test.use({ settings: DIFF_FIRST });
@@ -260,9 +344,6 @@ async function cursor(page: Page) {
 async function press(page: Page, ...keys: string[]): Promise<void> {
   for (const key of keys) await page.keyboard.press(key);
 }
-
-/** Find…'s key: `⌘F`, and on Linux, where Ctrl+F is Vim's page down, Ctrl+Shift+F. */
-const FIND = process.platform === 'darwin' ? 'Meta+KeyF' : 'Control+Shift+KeyF';
 
 /** Puts the cursor in the diff, at the first header, on the new side, or inline. */
 async function focusDiff(page: Page): Promise<void> {
@@ -546,24 +627,40 @@ test('the edge between the sides: a drag keeps the old side’s share in the tab
   expect(await old()).toBeCloseTo(room / 2, 0);
 });
 
-test('Find…, by its key in the diff or from the app menu wherever focus is, opens the search at the foot of the diff’s code, and is dimmed with no diff on screen', async ({
+test('Find…, by its key in the diff or from the app menu wherever focus is, opens a bar over the diff that searches it, and is dimmed with no diff on screen', async ({
   app,
   page,
 }) => {
   if (process.platform !== 'darwin') await keepMenus(app);
-  await expect.poll(() => barItem(app, page, 'diff.find', 'enabled')).toBe(false);
+  await expect.poll(() => barItem(app, page, 'find.open', 'enabled')).toBe(false);
   await drawn(page);
-  await expect.poll(() => barItem(app, page, 'diff.find', 'enabled')).toBe(true);
-  const field = page.locator('.lo-codesearch__field');
+  await expect.poll(() => barItem(app, page, 'find.open', 'enabled')).toBe(true);
+  const bar = page.getByRole('search', { name: 'Find' });
+  const field = bar.getByRole('textbox');
   await focusDiff(page);
   await press(page, FIND);
   await expect(field).toBeFocused();
-  await press(page, 'Escape');
-  await expect(field).toHaveCount(0);
-  // From the tree, the menu's Find… opens it in the diff, with focus in it.
-  await page.locator('[role="tree"][data-lo-scope="tree"]').focus();
-  await clickBarItem(app, page, 'diff.find');
+  await page.keyboard.type('export');
+  await expect(bar.getByRole('status')).toHaveText(/^1 of \d+$/);
+  await press(page, 'Enter');
+  await expect(bar.getByRole('status')).toHaveText(/^2 of \d+$/);
   await expect(field).toBeFocused();
+  // The match is on screen, clear of the bar and of the file's header pinned under it.
+  const match = page.locator('.lo-diffview .lo-match.is-current');
+  await expect(match).toHaveText('export');
+  const over = (await bar.boundingBox())!;
+  expect((await match.boundingBox())!.y).toBeGreaterThanOrEqual(over.y + over.height);
+  // Closed, the cursor's on the match's line.
+  await press(page, 'Escape');
+  await expect(bar).toHaveCount(0);
+  await expect(page.locator('.lo-diffview .lo-match')).toHaveCount(0);
+  await expect(page.locator('.lo-diffview .cm-content:focus')).toHaveCount(1);
+  expect(await cursor(page)).toMatchObject({ header: false });
+  // From the tree, the menu's Find… opens it over the diff, with focus in it, on the last search.
+  await page.locator('[role="tree"][data-lo-scope="tree"]').focus();
+  await clickBarItem(app, page, 'find.open');
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue('export');
 });
 
 test('Go’s steps through files and threads are on in the app menu wherever their keys would run, at a header and with focus outside the diff, and go from the diff’s cursor', async ({
@@ -597,13 +694,15 @@ test('Go’s steps through files and threads are on in the app menu wherever the
 test.describe('with Vim keys on', () => {
   test.use({ settings: DIFF_FIRST_VIM });
 
-  test('Find… opens Vim’s prompt, as `/` does', async ({ page }) => {
+  test('`/` opens Vim’s prompt, and Find… the bar all the same', async ({ page }) => {
     await drawn(page);
     await focusDiff(page);
-    await press(page, FIND);
+    await press(page, '/');
     await expect(page.locator('.cm-vim-panel input')).toBeFocused();
     await press(page, 'Escape');
     await expect(page.locator('.cm-vim-panel')).toHaveCount(0);
+    await press(page, FIND);
+    await expect(page.getByRole('search', { name: 'Find' }).getByRole('textbox')).toBeFocused();
   });
 
   test('Vim’s mode shows in the status bar while the diff has focus, and its cursor hides no header', async ({
@@ -1065,6 +1164,58 @@ test.describe('without git', () => {
     await expect.poll(async () => (await cursor(page))?.path).toBe('src/parser.ts');
     await expect(page.locator('.lo-diffview .lo-collapsed.is-missing').first()).toBeVisible();
     expect(await paths(page)).toContain('src/parser.ts');
+  });
+});
+
+test.describe('while files past the first screen’s are on their way', () => {
+  test.use({ noGit: true, moreFiles: 12 });
+
+  test('shows every file’s header, saying which it’s still reading, and ]c goes to a change there once its lines come', async ({
+    app,
+    page,
+  }) => {
+    const letCome = await holdFiles(app, page);
+    await openE2e(page);
+    const view = page.locator('.lo-diffview');
+    await expect(view).toBeVisible({ timeout: 30_000 });
+    const files = await paths(page);
+    expect(files).toHaveLength(19);
+    expect(files.at(-1)).toBe('z-11.ts');
+
+    await focusDiff(page);
+    for (let at = 1; at < files.length; at++) await press(page, ']', 'f');
+    await expect.poll(() => cursor(page)).toMatchObject({ path: 'z-11.ts', header: true });
+    await expect(view.getByText('Reading file…').first()).toBeVisible();
+
+    await press(page, ']', 'c');
+    await letCome();
+    await expect
+      .poll(() => cursor(page))
+      .toMatchObject({ path: 'z-11.ts', header: false, line: 2 });
+    await expect(view.getByText('Reading file…')).toHaveCount(0);
+  });
+
+  test('leaves the threads panel’s keys on the thread the reader went on to, though the file of the one before comes after', async ({
+    app,
+    page,
+  }) => {
+    const letCome = await holdFiles(app, page);
+    await openE2e(page);
+    const view = page.locator('.lo-diffview');
+    await expect(view).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.press(
+      `${process.platform === 'darwin' ? 'Meta' : 'Control'}+Shift+Backslash`,
+    );
+    const on = page.locator('[data-lo-threads] [role="option"][aria-selected="true"]');
+    await expect(on).toContainText('Why 3 in z-10.ts?');
+    await press(page, 'Enter');
+    await expect.poll(() => cursor(page)).toMatchObject({ path: 'z-10.ts', header: true });
+    await press(page, 'j');
+    await expect(on).toContainText('Why 3 in z-11.ts?');
+    await letCome();
+    await expect(view.getByText('Reading file…')).toHaveCount(0);
+    expect(await cursor(page)).toMatchObject({ path: 'z-10.ts', header: true });
+    await expect(on).toContainText('Why 3 in z-11.ts?');
   });
 });
 

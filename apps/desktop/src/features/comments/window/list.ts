@@ -85,22 +85,20 @@ export interface ListOptions {
   readonly label: RevisionLabel;
   /** A comment's opening as one line of plain text, from its Markdown. */
   readonly excerpt: (markdown: string) => string;
+  /** The thread listed whatever `filter` says: the one the keyboard is on, as one just resolved. */
+  readonly stays?: string | undefined;
 }
 
 /**
- * The groups `rows` make in the panel, filtered by `filter`: one for each file, in the left panel's
- * order, then the files it doesn't list, by path. In a group the file's own threads come first,
- * then the rest by line, the old side before the new on one line, and otherwise in GitHub's order.
+ * `rows` by file, in the order `order` lists the files, then the files it doesn't, by path. In a
+ * file its own threads come first, then the rest by line, the old side before the new on one line,
+ * and otherwise in GitHub's order.
  */
-export function threadGroups(
+export function byFile(
   rows: readonly ThreadRow[],
-  { filter, viewer, order, label, excerpt }: ListOptions,
-): ThreadListGroup[] {
-  const listed =
-    viewer === undefined && filter === 'yours'
-      ? []
-      : rows.filter((row) => panelShows(filter, threadOf(row), viewer ?? ''));
-  const byPath = Map.groupBy(listed, (row) => row.path);
+  order: readonly string[],
+): { readonly path: string; readonly rows: readonly ThreadRow[] }[] {
+  const byPath = Map.groupBy(rows, (row) => row.path);
   const place = new Map(order.map((path, index) => [path, index]));
   const paths = [...byPath.keys()].toSorted((a, b) => {
     const at = place.get(a) ?? Infinity;
@@ -109,14 +107,33 @@ export function threadGroups(
     return a < b ? -1 : a > b ? 1 : 0;
   });
   return paths.map((path) => ({
-    key: path,
-    label: path,
+    path,
+    rows: (byPath.get(path) ?? []).toSorted(
+      (a, b) => sortLine(a) - sortLine(b) || (a.side === b.side ? 0 : a.side === 'LEFT' ? -1 : 1),
+    ),
+  }));
+}
+
+/** Whether the panel lists `row` as `filter` says, for the reader with login `viewer`, if any. */
+function lists(filter: PanelFilter, row: ThreadRow, viewer: string | undefined): boolean {
+  if (viewer === undefined && filter === 'yours') return false;
+  return panelShows(filter, threadOf(row), viewer ?? '');
+}
+
+/**
+ * The groups `rows` make in the panel, filtered by `filter`, with the one that `stays` in its
+ * place: one for each file ({@link byFile}).
+ */
+export function threadGroups(
+  rows: readonly ThreadRow[],
+  { filter, viewer, order, label, excerpt, stays }: ListOptions,
+): ThreadListGroup[] {
+  const listed = rows.filter((row) => row.id === stays || lists(filter, row, viewer));
+  return byFile(listed, order).map((file) => ({
+    key: file.path,
+    label: file.path,
     file: true,
-    rows: (byPath.get(path) ?? [])
-      .toSorted(
-        (a, b) => sortLine(a) - sortLine(b) || (a.side === b.side ? 0 : a.side === 'LEFT' ? -1 : 1),
-      )
-      .map((row) => rowOf(row, label, excerpt)),
+    rows: file.rows.map((row) => rowOf(row, label, excerpt)),
   }));
 }
 
@@ -126,14 +143,14 @@ export function rowKeys(groups: readonly ThreadListGroup[]): string[] {
 }
 
 /**
- * The row the keyboard is on among `keys`: `focused`, while it's listed, and otherwise the first
- * row, so a key always has a thread to act on.
+ * The row the keyboard is on among `keys`: the first of `was`, where it was and then what's nearest,
+ * that's listed, and otherwise the first row, so a key always has a thread to act on.
  */
 export function focusedIn(
   keys: readonly string[],
-  focused: string | undefined,
+  ...was: readonly (string | undefined)[]
 ): string | undefined {
-  return focused !== undefined && keys.includes(focused) ? focused : keys[0];
+  return was.find((key) => key !== undefined && keys.includes(key)) ?? keys[0];
 }
 
 /**
