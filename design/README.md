@@ -310,7 +310,7 @@ where the action's target is.
   while its words show.
 - **A command with nothing to say refuses with an empty reason.** A command only some controls
   offer, such as one of a box's notes, gives `''` from `enabled` where none offers it: a key bound
-  to it then does nothing, and no toast says so. So does one whose dimmed label says it all, as Back
+  to it then does nothing, and nothing says so. So does one whose dimmed label says it all, as Back
   and Forward do with nowhere to go: their menu rows dim with no reason under them. And so does Go
   to view with focus already where the middle view puts it and nothing there to close: each middle
   view says where its focus goes (`holds`) and what `Esc` closes there (`escape`), without closing
@@ -714,6 +714,12 @@ that floats.
   click on another mark, or `] t`, moves the pin, a box open in it closing first and keeping its
   draft. To a screen reader it's a dialog that doesn't hold focus in, named for its first thread.
 - **`Tooltip`** names a control and its key: see [Controls](#controls).
+- **Why a press did nothing** is said in the status bar, last of its items, in `lo-fg`
+  (`RefusedStatus`), never over the code: "No more changes". It's of the last press alone, so the
+  next takes it away, or four seconds do. It's a toast only where no bar can say it: in a tab with
+  none, under a dialog's scrim, with several reasons, or with a button for what to do instead. What
+  GitHub refused of something already sent isn't one: the reader may be elsewhere by then, so it's a
+  toast like any other result.
 - **`ToastStack`** shows results at the bottom right, above the status bar: three at most, four
   seconds each, paused under the pointer or focus. One with an action or Details stays eight
   seconds, and stays while its Details is open. A toast is one line, clamped to three, and one

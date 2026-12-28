@@ -1,8 +1,8 @@
 // A pull request's tab: its header, its banner, a row of the left panel, one middle sheet or two,
 // with what goes across the top of the code, and the right panel other features fill, each panel
 // with its edge and its button at an end of the header's cluster, as the window's layout draws
-// them, and its status bar, which ends with the keys held for a command still to come, and Vim's
-// mode while code has focus. With the code beside, the middle is a reading view on the left and
+// them, and its status bar, which says why a key did nothing, and ends with the keys held for a
+// command still to come, and Vim's mode while code has focus. With the code beside, the middle is a reading view on the left and
 // the code on the right, each a sheet. It opens on the middle view Settings names, once Settings is
 // known. A switch to another middle view keeps the one it leaves on screen until the other has laid
 // out (`hold.ts`). Until the diff and the threads arrive, the middle says what's coming, and a pull
@@ -23,6 +23,7 @@ import { useStore } from 'zustand';
 
 import { menuStale } from '../../../window/commands/bar.ts';
 import { useMenuTarget } from '../../../window/commands/menus.tsx';
+import { RefusedStatus } from '../../../window/commands/notices.tsx';
 import { registry } from '../../../window/commands/registry.ts';
 import { Slot, useViews } from '../../../window/slots.tsx';
 import { Account } from './Account.tsx';
@@ -412,8 +413,9 @@ export function PullRequestTab({ tab }: { tab: PullTab }) {
           <>
             <LocalItem tab={tab} local={local} view={view} />
             <Slot slot={status} props={{ tab }} />
-            {/* Last, as it comes and goes, so the items that stay keep their places. */}
+            {/* Last, as they come and go, so the items that stay keep their places. */}
             <LimitItem connection={view?.connection} />
+            <RefusedStatus />
           </>
         }
         end={<FocusedMode />}

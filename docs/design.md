@@ -1782,6 +1782,9 @@ otherwise it says why, as on a repo Lo runs no language server for, and leaves t
 they're on, each view shows its server's hints where it has them and none, quietly, where it
 doesn't, and `gh` again turns them off everywhere.
 
+A key that can't act says why in the status bar, such as "No more changes", and the next press takes
+that away.
+
 A count typed before a key repeats it, as in Vim, for `e`, `yy`, `]s` and `[s`, and `j` and `k` in
 the file tree: `3e` marks three files viewed, and `2yy` copies two lines as they show. A count
 before any other key in the code goes to Vim with it, and `Esc` drops one. The status bar shows the

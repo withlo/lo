@@ -2999,7 +2999,7 @@ function settleLater(relining: BlockRelining, from: Omit<Placing, 'done'>): void
       const text = box.composer?.text ?? box.state.text;
       if (text.trim() !== '') save(box, box.state.place, text, settled);
       markDrafts(view);
-      if (why) refuse(why);
+      if (why) remark(why);
     })
     .catch((error: unknown) => {
       console.error("Lo couldn't change a comment's lines:", error);
@@ -3069,7 +3069,7 @@ function landOnBlock(box: Box, { place, numbered, home }: BlockGoes): void {
 
 /**
  * Changes box `box`'s lines `how`, as its lines button's menu and its keys do: see
- * {@link moveTo}. Where they can't change that way, the key's toast says why.
+ * {@link moveTo}. Where they can't change that way, it says why.
  */
 export function changeLines(box: Box, how: LinesChange): void {
   if (box.drawnIn === 'block') {
@@ -3153,7 +3153,7 @@ async function onceTaken(box: Box): Promise<Relining | BlockRelining | string> {
 /**
  * The reader dragged an end of box `box`'s lines in the gutter, to make them `at`: they're the
  * lines a comment on `at` goes on, as GitHub takes it, where they can be; else the box stays where
- * it was, and a toast says why.
+ * it was, and it says why.
  */
 export function dragLines(box: Box, at: Place | Span): void {
   if (box.drawnIn === 'block') {

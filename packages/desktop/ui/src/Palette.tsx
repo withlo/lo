@@ -109,7 +109,10 @@ export function Palette<T>(props: PaletteProps<T>) {
   return (
     <Dialog.Root open={open} onOpenChange={(next) => onOpenChange(next)}>
       <Dialog.Portal container={container}>
-        <Dialog.Backdrop className="move-scrim fixed inset-0 z-dialog bg-scrim move-scrim-fast" />
+        <Dialog.Backdrop
+          data-lo-scrim=""
+          className="move-scrim fixed inset-0 z-dialog bg-scrim move-scrim-fast"
+        />
         <Dialog.Viewport className="fixed inset-0 z-dialog flex items-start justify-center px-16 pt-64 pb-16">
           <Dialog.Popup
             ref={mounted}

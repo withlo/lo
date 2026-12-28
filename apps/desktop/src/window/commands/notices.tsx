@@ -1,9 +1,11 @@
 // The window's notes: toasts at the bottom of the window that go by themselves. Up to three stack,
 // the newest lowest, each with time of its own, so a second note never wipes out the first: four
 // seconds, or eight for one with a button or Details, which also stays while its Details is open.
+// Something asked for that finished, such as a GitHub stack made, says so here, in a line.
+//
 // A key pressed for a command that can't run, with no control in view to say why, says the reason
-// here, alone. Something asked for that finished, such as a GitHub stack made, says so here too,
-// in a line.
+// alone, in the status bar, and the next press takes it away: what it says is of the last one. Where
+// the bar can't, it's a toast, which goes the same way.
 //
 // A note is one line: the result (`announce`), what came with it (`remark`), or the reason (`refuse`).
 // A failure is said where it
@@ -16,6 +18,7 @@
 // info icon for a reason.
 
 import {
+  StatusItem,
   Ticks,
   TOAST_MAX,
   TOAST_MS,
@@ -24,7 +27,8 @@ import {
   type StackedToast,
   type ToastAction,
 } from '@lo/ui';
-import { useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
+import { isModifier } from '@lo/ui/commands';
+import { useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 
 /**
  * How long a note stays, in ms, while the pointer and focus are off it. One with a button or
@@ -60,12 +64,36 @@ interface Shown {
   readonly id: string;
   readonly note: Note;
   readonly toast: StackedToast;
+  /** How a reason goes ({@link refuse}): nothing for any other note. */
+  readonly refusal?: Refusal | undefined;
+}
+
+/** How the reason a press did nothing shows, and goes: there's one at most, the last press's. */
+interface Refusal {
+  /** Whether the status bar says it, rather than a toast. */
+  readonly inBar: boolean;
+  /** From when a press takes it away, as `Date.now` counts. */
+  readonly until: number;
+  /** Which it is of all said: said again, it's a new one, which a screen reader hears again. */
+  readonly count: number;
 }
 
 /** The notes on screen, oldest first. */
 let shown: readonly Shown[] = [];
 let made = 0;
 const listeners = new Set<() => void>();
+
+/** How many status bars are drawn that say why a press did nothing: one at most, the tab's. */
+let bars = 0;
+
+/** When the reader last pressed a key or the pointer. */
+let pressed = 0;
+
+/** How soon after a press a reason answers it, in ms: the reader is still looking for what it did. */
+const ANSWERS = 300;
+
+/** How long one that comes later stays, in ms, whatever is pressed: it was never seen otherwise. */
+const READ = 1000;
 
 /**
  * How many windows draw the notes. The stack that draws them counts each one's time, which stops
@@ -95,11 +123,11 @@ function subscribe(listener: () => void): () => void {
 function time(id: string): void {
   clearTimeout(timers.get(id));
   timers.delete(id);
-  if (drawing > 0) return;
-  const note = shown.find((each) => each.id === id)?.note;
+  const on = shown.find((each) => each.id === id);
+  if (drawing > 0 && on?.refusal?.inBar !== true) return;
   timers.set(
     id,
-    setTimeout(() => dismiss(id), note === undefined ? NOTICE_TIME : toastTime(note)),
+    setTimeout(() => dismiss(id), on === undefined ? NOTICE_TIME : toastTime(on.note)),
   );
 }
 
@@ -116,16 +144,26 @@ const same = (one: Note, other: Note) =>
   one.details === other.details &&
   one.tone === other.tone;
 
+/** Whether the stack of toasts holds `each`: not a reason the status bar says. */
+const stacked = (each: Shown) => each.refusal?.inBar !== true;
+
+/** Whether the stack holds all the toasts it can. */
+const full = () => shown.filter(stacked).length >= TOAST_MAX;
+
 /**
  * Shows `note` under the others. One already showing that says the same isn't said twice: it's the
- * newest again. Past three, the oldest goes.
+ * newest again. Past three toasts, the oldest goes. A reason, `refusal`, takes the last one's place.
  */
-function show(note: Note): void {
+function show(note: Note, refusal?: Refusal): void {
   const again = shown.find((each) => same(each.note, note));
   if (!again) made += 1;
   const id = again?.id ?? `note-${made}`;
-  const rest = shown.filter((each) => each !== again);
-  set([...rest, { id, note, toast: toastOf(id, note) }].slice(-TOAST_MAX));
+  const rest = shown.filter(
+    (each) => each !== again && (refusal === undefined || each.refusal === undefined),
+  );
+  const next: readonly Shown[] = [...rest, { id, note, toast: toastOf(id, note), refusal }];
+  const kept = new Set(next.filter(stacked).slice(-TOAST_MAX));
+  set(next.filter((each) => !stacked(each) || kept.has(each)));
   time(id);
 }
 
@@ -141,24 +179,65 @@ export function notices(): readonly Note[] {
 
 /** Resolves once another note sends none away: now, or as one of three goes. */
 export function roomForNote(): Promise<void> {
-  if (shown.length < TOAST_MAX) return Promise.resolve();
+  if (!full()) return Promise.resolve();
   return new Promise((resolve) => {
     const stop = subscribe(() => {
-      if (shown.length === TOAST_MAX) return;
+      if (full()) return;
       stop();
       resolve();
     });
   });
 }
 
+/** Whether a dialog's or the palette's scrim is over the window, and its status bar with it. */
+const covered = () => document.querySelector('[data-lo-scrim][data-open]') !== null;
+
 /**
- * Says why a command asked for by its key can't run now, with no control in view to say it: the
- * reason alone, in a line with no full stop, such as "Sign in to comment". Never the command's
- * name. Several reasons are a line each. `action` is its one button, where the next step is one:
- * "Comment on file" for lines that take no comment.
+ * Says why a press did nothing, as a command asked for by its key that can't run now, with no
+ * control in view to say it: the reason alone, in a line with no full stop, such as "Sign in to
+ * comment". Never the command's name. The status bar says it, and the next press takes it away, or
+ * a few seconds do; one that comes a while after the press it answers stays long enough to read.
+ * It's a toast instead where no bar can hold it: in a tab with none, under a dialog, with several
+ * reasons, a line each, or with `action`, its one button, where the next step is one: "Comment on
+ * file" for lines that take no comment. A toast with a button stays through what's pressed next.
  */
 export function refuse(reason: string, action?: ToastAction): void {
-  show({ title: reason, body: '', action });
+  if (action) {
+    show({ title: reason, body: '', action });
+    return;
+  }
+  made += 1;
+  const now = Date.now();
+  show(
+    { title: reason, body: '' },
+    {
+      inBar: bars > 0 && !reason.includes('\n') && !covered(),
+      until: now - pressed > ANSWERS ? now + READ : now,
+      count: made,
+    },
+  );
+}
+
+/** The reader pressed something: what the last press was refused with goes, once it's been read. */
+function heard(event: Event): void {
+  if (event instanceof KeyboardEvent && isModifier(event.key)) return;
+  pressed = Date.now();
+  const over = shown.find((each) => each.refusal !== undefined && each.refusal.until <= pressed);
+  if (over) dismiss(over.id);
+}
+
+/**
+ * Takes away why the last press did nothing as the reader presses anything in `win`: a key, but
+ * for one that only changes others, or the pointer. Returns a function that stops. Start it before
+ * the key listener (`listen`), so what a key is refused with comes after what it takes away.
+ */
+export function hearPresses(win: Window): () => void {
+  win.addEventListener('keydown', heard, true);
+  win.addEventListener('pointerdown', heard, true);
+  return () => {
+    win.removeEventListener('keydown', heard, true);
+    win.removeEventListener('pointerdown', heard, true);
+  };
 }
 
 /**
@@ -261,22 +340,50 @@ function toastOf(id: string, note: Note): StackedToast {
   };
 }
 
+/** The reason the status bar says, if it says one. */
+const inBar = () => shown.find((each) => !stacked(each));
+
+/**
+ * Why the last press did nothing, last of a status bar's items, as it comes and goes and they stay:
+ * whole where the bar has room, up to half of it. The bar that goes takes it along.
+ */
+export function RefusedStatus(): ReactNode {
+  const said = useSyncExternalStore(subscribe, inBar);
+  // Before it's painted, so the first press in a tab just drawn is answered in its bar.
+  useLayoutEffect(() => {
+    bars += 1;
+    return () => {
+      bars -= 1;
+      const left = inBar();
+      if (bars === 0 && left) dismiss(left.id);
+    };
+  }, []);
+  return (
+    <span role="status" className="flex max-w-1/2 flex-none text-fg">
+      {said && (
+        <StatusItem key={said.refusal?.count}>
+          <Ticks text={said.note.title} />
+        </StatusItem>
+      )}
+    </span>
+  );
+}
+
 /**
  * The window's notes, as a stack of toasts, each with its tone's icon: see {@link toastOf}.
  * `waiting` holds the toasts that stay until they're acted on, below the stack.
  */
 export function Notices({ waiting }: { waiting?: ReactNode }) {
   const notes = useSyncExternalStore(subscribe, () => shown);
-  // While this draws them, the stack counts each note's time.
+  // While this draws them, the stack counts each toast's time.
   useEffect(() => {
     drawing += 1;
-    for (const timer of timers.values()) clearTimeout(timer);
-    timers.clear();
+    for (const each of shown) time(each.id);
     return () => {
       drawing -= 1;
       for (const each of shown) time(each.id);
     };
   }, []);
-  const toasts = useMemo(() => notes.map(({ toast }) => toast), [notes]);
+  const toasts = useMemo(() => notes.filter(stacked).map(({ toast }) => toast), [notes]);
   return <ToastStack toasts={toasts} onDismiss={dismiss} waiting={waiting} />;
 }

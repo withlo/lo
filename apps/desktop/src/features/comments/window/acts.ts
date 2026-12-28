@@ -20,7 +20,7 @@ import type { ThreadView } from '@lo/ui/code';
 import type { HeaderTarget, LineTarget, ThreadTarget } from '@lo/ui/commands';
 
 import { Answers, type Asked } from '../../../window/answers.ts';
-import { notify, refuse } from '../../../window/commands/notices.tsx';
+import { notify, refuse, remark } from '../../../window/commands/notices.tsx';
 import { inputsSoFar } from '../../../window/inputs.ts';
 import { diffOnScreen, goToThread, writingDiff } from '../../diff/window/shared.ts';
 import { writingBlockAsked } from '../../overview/window/shared.ts';
@@ -730,9 +730,12 @@ function pendingOnly(row: ThreadRow): boolean {
   return row.comments.every((each) => each.state === 'PENDING');
 }
 
-/** Says why a change asked as account `as` wasn't made. */
+/**
+ * Says why a change asked as account `as` wasn't made, once the answer's in: the card is as it was
+ * again, and the reader may be elsewhere by then, so a toast says it.
+ */
 function refused(refusal: ActRefusal, doing: Doing, as: string | undefined): void {
-  refuse(actText(refusal, doing, as));
+  remark(actText(refusal, doing, as));
 }
 
 /**
@@ -820,7 +823,7 @@ export async function resolveThread(tab: PullTab, row: ThreadRow): Promise<void>
   // What the threads say you can do is of the thread as it was before a change they don't show.
   const stale = asked !== undefined && asked.change !== 'delete';
   if (!stale && !(resolved ? row.viewerCanResolve : row.viewerCanUnresolve)) {
-    refused({ kind: 'cantResolve', resolved }, doing, loginOf(view));
+    refuse(actText({ kind: 'cantResolve', resolved }, doing, loginOf(view)));
     return;
   }
   const away = offline(view);

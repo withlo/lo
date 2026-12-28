@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { StatusBar } from '@lo/ui';
 import { NO_TARGET } from '@lo/ui/commands';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -8,12 +9,15 @@ import keys from '../../features/keys/window/index.ts';
 import {
   announce,
   fail,
+  hearPresses,
   notice,
   notices,
   notify,
   NOTICE_TIME,
   Notices,
+  RefusedStatus,
   refuse,
+  remark,
   roomForNote,
   withdraw,
 } from './notices.tsx';
@@ -43,10 +47,33 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-const status = () => document.querySelector('[role="status"]');
+/** The toasts' live region. */
+const status = () => document.querySelector('.toast-floating [role="status"]');
+/** What the status bar says, code in it as its text. */
+const said = () => document.querySelector('footer')?.textContent;
 /** The file a file place is in. */
 const fileOf = (at: { kind: string; file?: string }) => (at.kind === 'file' ? at.file : '');
 const region = () => document.querySelector('.toast-floating');
+
+/** Draws the window with a tab whose status bar says why a press did nothing, or with none. */
+function draw(bar: boolean): void {
+  act(() =>
+    root?.render(
+      <>
+        {bar && <StatusBar start={<RefusedStatus />} />}
+        <Notices />
+      </>,
+    ),
+  );
+}
+
+/** The reader presses `key`, and `then` is what that press comes to. */
+function press(key: string, then?: () => void): void {
+  act(() => {
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    then?.();
+  });
+}
 
 /** A toast's parts, as a screen reader hears them in order. */
 interface Said {
@@ -311,6 +338,120 @@ describe('notices', () => {
     expect(notice()).toMatchObject({ title: 'Back' });
     vi.advanceTimersByTime(1);
     expect(notice()).toBeUndefined();
+  });
+});
+
+describe('why a press did nothing', () => {
+  beforeEach(() => hearPresses(window));
+
+  it('is in the status bar until the next press, and in no toast', () => {
+    draw(true);
+    press('c', () => refuse('No more changes'));
+    expect(said()).toBe('No more changes');
+    expect(toasts()).toEqual([]);
+    // A key that only changes others is no press.
+    press('Shift');
+    expect(said()).toBe('No more changes');
+    press('j');
+    expect(said()).toBe('');
+    // The pointer's is one.
+    press('c', () => refuse('No more changes'));
+    act(() => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+    expect(said()).toBe('');
+  });
+
+  it('is the last press’s alone, said again as the same key is refused again', () => {
+    draw(true);
+    press('x', () => refuse('Go to a thread first'));
+    press('c', () => refuse('No more changes'));
+    expect(notices().map((each) => each.title)).toEqual(['No more changes']);
+    const item = document.querySelector('footer [role="status"]')?.firstElementChild;
+    press('c', () => refuse('No more changes'));
+    // A new one, for a screen reader to say again.
+    expect(said()).toBe('No more changes');
+    expect(document.querySelector('footer [role="status"]')?.firstElementChild).not.toBe(item);
+  });
+
+  it('goes after a few seconds with nothing pressed', () => {
+    draw(true);
+    press('c', () => refuse('No more changes'));
+    act(() => {
+      vi.advanceTimersByTime(NOTICE_TIME - 1);
+    });
+    expect(said()).toBe('No more changes');
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(said()).toBe('');
+  });
+
+  it('stays long enough to read when it comes a while after its press', () => {
+    draw(true);
+    press('d');
+    act(() => {
+      vi.advanceTimersByTime(500);
+      refuse('No definition of `parse`');
+    });
+    press('j');
+    expect(said()).toBe('No definition of parse');
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    press('j');
+    expect(said()).toBe('');
+  });
+
+  it('takes no toast’s room, and leaves what else is said', () => {
+    draw(true);
+    act(() => {
+      for (const each of ['One', 'Two', 'Three']) announce(each);
+    });
+    press('c', () => refuse('No more changes'));
+    expect(toasts().map((each) => each.title)).toEqual(['One', 'Two', 'Three']);
+    press('j');
+    expect(notices().map((each) => each.title)).toEqual(['One', 'Two', 'Three']);
+  });
+
+  it('is a toast where no bar can say it, and goes with the next press all the same', () => {
+    draw(false);
+    press('c', () => refuse('No more changes'));
+    expect(toasts().map((each) => each.title)).toEqual(['No more changes']);
+    press('j');
+    expect(notices()).toEqual([]);
+    draw(true);
+    // Several reasons are a line each, which a bar has no room for.
+    press('s', () => refuse('One reason\nAnother'));
+    expect(toasts()).toHaveLength(1);
+    expect(said()).toBe('');
+    // A dialog's scrim is over the bar.
+    const scrim = document.createElement('div');
+    scrim.dataset['loScrim'] = '';
+    scrim.dataset['open'] = '';
+    document.body.append(scrim);
+    press('s', () => refuse('Write a comment first'));
+    expect(toast()?.title).toBe('Write a comment first');
+    expect(said()).toBe('');
+  });
+
+  it('stays through what’s pressed next with a button to press, as does what isn’t a refusal', () => {
+    draw(true);
+    const button = { label: 'Comment on file', onClick: () => undefined };
+    press('c', () => refuse('These lines take no comment', button));
+    act(() => remark('GitHub didn’t let rozed-bot resolve this thread'));
+    press('j');
+    expect(toasts().map((each) => each.title)).toEqual([
+      'These lines take no comment',
+      'GitHub didn’t let rozed-bot resolve this thread',
+    ]);
+    expect(said()).toBe('');
+  });
+
+  it('goes with the bar that says it, not to a toast in the next tab', () => {
+    draw(true);
+    press('c', () => refuse('No more changes'));
+    draw(false);
+    expect(notices()).toEqual([]);
+    expect(toasts()).toEqual([]);
   });
 });
 

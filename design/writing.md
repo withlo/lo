@@ -469,9 +469,10 @@ carries a risk.
 A command that can’t run now.
 
 - **Its control is dimmed,** and the reason is its tooltip or its menu row.
-- **A key pressed with no control in view** gets a toast with the reason alone.
+- **A key pressed with no control in view** has the reason alone in the status bar, until the next
+  press.
 - **Where the dimmed control says it all, say nothing:** Back with no history.
-- **Several reasons** are a list, one line each.
+- **Several reasons** are a list, one line each, in a toast.
 
 | Reason             | Limit                          | Example                         |
 | ------------------ | ------------------------------ | ------------------------------- |

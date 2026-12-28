@@ -308,11 +308,11 @@ export function showTarget(target: Target): void {
 }
 
 /**
- * Says why `layers` don't show as one diff: main's reason, which may name a branch, in a toast, as
- * why nothing happened; or, for anything else, that they couldn't be shown, under the tree.
+ * Says why `layers` don't show as one diff: main's reason, which may name a branch, as why nothing
+ * happened; or, for anything else, that they couldn't be shown, under the tree.
  */
 function failed(error: unknown, tab: PullTab, layers: readonly number[]): void {
-  // Main said why it showed nothing: a refusal, said once in a toast.
+  // Main said why it showed nothing: a refusal, said once.
   if (error instanceof IpcError) {
     refuse(withoutBidi(error.message));
     return;
