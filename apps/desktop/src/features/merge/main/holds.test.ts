@@ -10,6 +10,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { PullTabInfo } from '../../tab/service.ts';
 import { holdsIn } from './holds.ts';
 import { MergeReads, type MergePoller } from './reads.ts';
+import { NO_OFFERS } from './status.ts';
 import { testClone } from './test/clone.ts';
 import { factsOf } from './test/facts.ts';
 import { UNPLACED } from './test/placing.ts';
@@ -113,6 +114,7 @@ it('a head behind a base whose rules want it up to date is out of date, from the
         return said;
       },
       placing: UNPLACED,
+      offers: () => NO_OFFERS,
       publish({ view }) {
         if (view.kind === 'known')
           statuses.set(

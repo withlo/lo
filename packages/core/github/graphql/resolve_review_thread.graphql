@@ -1,9 +1,13 @@
 # Resolves a review thread, as its "Resolve conversation" button does.
+# `now` is what Lo's reads would say of it, as in add_pull_request_review.graphql.
 mutation ResolveReviewThread($threadId: ID!) {
   resolveReviewThread(input: { threadId: $threadId }) {
     thread {
       id
       isResolved
+    }
+    now: thread {
+      ...ThreadFields
     }
   }
 }

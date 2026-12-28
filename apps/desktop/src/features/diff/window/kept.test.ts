@@ -4,14 +4,32 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import type { Tab } from '../../tab/contract.ts';
-import { showTabs } from '../../tab/window/store.ts';
+import type * as TabShared from '../../tab/window/shared.ts';
+import type { Saved } from '../../tab/window/shared.ts';
 import { FileIds } from './ids.ts';
 import { places, writePlace } from './kept.ts';
 import type * as Tabs from './tabs.ts';
 import { opened, wholePlaces } from './whole.ts';
 
-const made = vi.hoisted(() => ({ ids: new Map<string, unknown>() }));
+const made = vi.hoisted(() => ({
+  ids: new Map<string, unknown>(),
+  kept: new Map<string, Record<string, unknown>>(),
+}));
+
+// A tab's state starts as main kept it.
+vi.mock('../../tab/window/shared.ts', async (original) => {
+  const shared = await original<typeof TabShared>();
+  return {
+    ...shared,
+    tabState: <T, K>(initial: () => T, saved?: Saved<T, K>) => ({
+      ...shared.tabState(initial, saved),
+      get: (tab: string) => {
+        const kept = saved?.schema.safeParse(made.kept.get(tab)?.[saved.part]);
+        return (kept?.success ? saved?.read(kept.data, tab) : undefined) ?? initial();
+      },
+    }),
+  };
+});
 
 vi.mock('./tabs.ts', async (original) => ({
   ...(await original<typeof Tabs>()),
@@ -23,16 +41,12 @@ function openTab(id: string, keys: string[], kept: Record<string, unknown> = {})
   const ids = new FileIds();
   for (const key of keys) ids.of(key);
   made.ids.set(id, ids);
-  const tab: Tab = { id, kind: 'pull', owner: 'sharkdp', repo: 'fd', number: 2212 };
-  const place = Object.fromEntries(
-    Object.entries(kept).map(([part, value]) => [part, JSON.stringify(value)]),
-  );
-  showTabs({ tabs: [tab], active: id, places: { [id]: place } });
+  made.kept.set(id, kept);
 }
 
 afterEach(() => {
-  showTabs({ tabs: [{ id: 'recent', kind: 'recent' }], active: 'recent' });
   made.ids.clear();
+  made.kept.clear();
 });
 
 describe('where the reader is in the diff', () => {
