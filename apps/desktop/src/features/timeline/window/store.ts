@@ -10,7 +10,7 @@
 import { z } from 'zod';
 
 import { type PostRef, readyPosts, type ReviewThreads } from '../../comments/window/shared.ts';
-import type { ComparisonView } from '../../revisions/contract.ts';
+import { revision, type ComparisonView, type RevisionRow } from '../../revisions/contract.ts';
 import { namedIn, type PullTab, pullOf, tabState } from '../../tab/window/shared.ts';
 import type { Sidebar, SidebarView, Timeline, TimelineView } from '../contract.ts';
 import { atOnce, CLAIM_FOR, type Claim, holding, stillToCome, type Write } from './holding.ts';
@@ -51,8 +51,19 @@ export const shownThreads = tabState<ReviewThreads>(() => ({
 export const readingAgain = tabState<boolean>(() => false);
 /** The reader's own writes whose change each view's timeline shows at once, as it comes. */
 const claims = tabState<readonly Claim[]>(() => []);
+/** What goes beside each view's description. */
 export const sidebars = tabState<Sidebar | undefined>(() => undefined);
-export const comparisons = tabState<ComparisonView | undefined>(() => undefined);
+/**
+ * The revisions each view's pushes are split by, as they were last settled. The ones main hasn't
+ * settled yet, as while the local copy's commits are read, take no one's place: they may still come
+ * and go, and each would split a push, or join two.
+ */
+export const revisionsIn = tabState<readonly RevisionRow[], RevisionRow[]>(() => NO_REVISIONS, {
+  part: 'revisions',
+  schema: z.array(revision),
+  write: (settled) => [...settled],
+  read: (kept) => kept,
+});
 /** The row the keyboard is on, by its key: the first row until the reader moves. */
 export const focusedRows = tabState<string | undefined, string>(() => undefined, {
   part: 'timelineRow',
@@ -101,6 +112,9 @@ export interface OnScreen {
 /** Each view's timeline that's on screen. */
 const looked = new Map<string, OnScreen>();
 
+/** No revisions a timeline's pushes are split by, as before they've settled the first time. */
+const NO_REVISIONS: readonly RevisionRow[] = [];
+
 /** The rows of a timeline that isn't read yet. */
 export const NO_ROWS: readonly Row[] = [];
 
@@ -118,7 +132,7 @@ export function rowsIn(view: TimelineView): readonly Row[] {
   const repository = named ? `${named.owner}/${named.repo}` : '';
   const context: RowsContext = {
     sidebar: sidebars.get(id),
-    revisions: comparisons.get(id),
+    revisions: revisionsIn.get(id),
     author: pullOf(id)?.header?.author ?? undefined,
     // A timeline that's still loading is its newest page, while the older events are read.
     reading: view.status === 'loading',
@@ -356,13 +370,32 @@ export function claim(view: string, write: Write): void {
   showHeld(view);
 }
 
-export function takeSidebar(view: SidebarView): void {
-  sidebars.set(view.id, view.sidebar ?? undefined);
+/** Takes what goes beside view `view.id`'s description, where what the reader looks at stays. */
+export function takeSidebar({ id, sidebar }: SidebarView): void {
+  looked.get(id)?.take();
+  sidebars.set(id, sidebar ?? undefined);
 }
 
-export function takeRevisions(view: ComparisonView): void {
-  comparisons.set(view.id, view);
+/**
+ * Takes a view's revisions once they're settled, which split its pushes: what the reader looks at
+ * stays where it is as rows above it become more.
+ */
+export function takeRevisions({
+  id,
+  settled,
+  revisions: sent,
+}: Pick<ComparisonView, 'id' | 'settled' | 'revisions'>): void {
+  heard.add(id);
+  if (!settled) return;
+  // What their commits say isn't shown here.
+  const now = sent.map(({ subject: _, ...row }) => row);
+  if (JSON.stringify(now) === JSON.stringify(revisionsIn.get(id))) return;
+  looked.get(id)?.take();
+  revisionsIn.set(id, now);
 }
+
+/** The views whose revisions main has sent. */
+const heard = new Set<string>();
 
 /** The pull request of each view whose timeline main was asked for. */
 const asked = new Map<string, PullTab>();
@@ -388,7 +421,7 @@ export function showTimeline(tab: PullTab): void {
   revisions()
     .list({ id })
     .then((view) => {
-      if (view && comparisons.get(id) === undefined) takeRevisions(view);
+      if (view && !heard.has(id)) takeRevisions(view);
     })
     .catch((error: unknown) => console.error("Lo couldn't ask about a tab's revisions:", error));
 }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { buildCss, hasRule } from '../scripts/stylesheet.ts';
 import { cleanUp, click, render, rerender } from '../test/dom.ts';
@@ -145,6 +145,25 @@ describe('FileTree', () => {
     expect(b).toContain('aria-label="1 resolved thread"');
     expect(b).not.toContain('data-open');
     expect(c).not.toContain('thread');
+  });
+
+  it('keeps the row it was asked to bring into view there as rows come above it, until the reader moves in it', () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get');
+    height.mockReturnValue(ROW_HEIGHT * 10);
+    onTestFinished(() => height.mockRestore());
+    const files = (count: number) =>
+      [...Array.from({ length: count }, (_, at) => `a${at}.ts`), 'z.ts'].map(fileRow);
+    const reveal = { key: 'z.ts', count: 1 };
+    const tree = (count: number) => <FileTree rows={files(count)} reveal={reveal} />;
+    const host = render(tree(20));
+    const scroller = host.querySelector('[role="tree"]')!;
+    // At the foot of the ten rows there's room for.
+    expect(scroller.scrollTop).toBe(ROW_HEIGHT * 11);
+    rerender(host, tree(35));
+    expect(scroller.scrollTop).toBe(ROW_HEIGHT * 26);
+    scroller.dispatchEvent(new Event('wheel', { bubbles: true }));
+    rerender(host, tree(50));
+    expect(scroller.scrollTop).toBe(ROW_HEIGHT * 26);
   });
 
   it('draws again only the rows that changed, each with what it says now', () => {
