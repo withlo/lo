@@ -1,16 +1,16 @@
 // What a tab's next diff waits for once it's ready, before it takes the place of the one on screen:
 // nothing the reader is at is taken from under them. That's a comment being written on lines it
 // doesn't have, until GitHub has that, or it's closed; the lines of the files they're at; their hands
-// (`hands.ts`), in the middle of a press, a drag or an input method's word; a dialog, a menu or a
-// popover that's open, which is about the diff they see; and for a second at most, what a key held
-// down or the wheel moves. They can have it at once by `⌘R`, by the note over the diff, or by asking
-// for its revision or for something only it has, but not from under their hands, or a dialog other
-// than the one they ask in.
+// (`hands.ts`), in the middle of a press, a drag, an input method's word or a shortcut of several
+// keys, whose last could be another's alone; a dialog, a menu or a popover that's open, which is
+// about the diff they see; and for a second at most, what a key held down or the wheel moves. They
+// can have it at once by `⌘R`, by the note over the diff, or by asking for its revision or for
+// something only it has, but not from under their hands, or a dialog other than the one they ask in.
 
-import type { Target } from '@lo/ui/commands';
+import { KEY_EVENT, type Target } from '@lo/ui/commands';
 import { useCallback, useEffect, useReducer, useState, useSyncExternalStore } from 'react';
 
-import { isOver, onOver } from '../../../window/commands/registry.ts';
+import { isOver, onOver, registry } from '../../../window/commands/registry.ts';
 import { handsFull, handsMove, onHands } from '../../../window/hands.ts';
 import { onShowNow, showsNow } from '../../revisions/window/shared.ts';
 import { diffOf } from './drawing.ts';
@@ -79,6 +79,20 @@ export function comesTo(tab: string, entries: readonly Entry[], drawn: boolean):
 }
 
 /**
+ * Calls `listener` once each key the reader presses, or shortcut, has done what it does, and as a
+ * shortcut's first keys are held or dropped. Returns a function that stops it.
+ */
+function onKeyDone(listener: () => void): () => void {
+  const done = () => setTimeout(listener);
+  window.addEventListener(KEY_EVENT, done, true);
+  const unhear = registry().onHeldKeys(done);
+  return () => {
+    window.removeEventListener(KEY_EVENT, done, true);
+    unhear();
+  };
+}
+
+/**
  * Whether the reader asked for something in tab `tab` that the diff on screen, as `loader` kept it,
  * doesn't have: a thread, or a place in another comparison, which the next is to show. A place the
  * code beside a reading view only follows to isn't asked for.
@@ -89,6 +103,14 @@ function askedOfNext(tab: string, loader: Loader): boolean {
   if (!wanted || wanted.follows) return false;
   const { held } = loader.snapshot();
   return held !== undefined && wanted.left === drawnName(held.at, held.comparison);
+}
+
+/**
+ * Whether the reader has typed the first keys of a shortcut, or of one of Vim's commands in tab
+ * `tab`'s diff.
+ */
+function halfTyped(tab: string): boolean {
+  return registry().isPending() || drawnFor(tab)?.view.keyState().pending === true;
 }
 
 /**
@@ -112,7 +134,7 @@ function waitsFor(
   const comes = named || !files ? [] : comesTo(tab, files.entries, false);
   if (comes.some((file) => loader.awaits(file))) return 'lines';
   if (!shown) return undefined;
-  if (handsFull()) return 'hands';
+  if (handsFull() || halfTyped(tab)) return 'hands';
   // Asked for in what's open, as in the review's dialog, it comes under that.
   if (!now && isOver()) return 'over';
   return !asked && !past && handsMove() ? 'moving' : undefined;
@@ -140,6 +162,7 @@ export function useWait(
         onWanted(listener),
         onShowNow(listener),
         onHands(listener),
+        onKeyDone(listener),
       ];
       return () => {
         for (const unhear of hearing) unhear();

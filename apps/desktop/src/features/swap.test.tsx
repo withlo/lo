@@ -652,6 +652,20 @@ test.each([
   });
 });
 
+test('a shortcut half typed holds the push back until its last key, which acts on the diff it was started in', async () => {
+  const { host } = await opened();
+  goTo(20);
+  pressIn(document.activeElement, { key: 'g' });
+  loads()();
+  await noteSays(host, 'r5 is ready');
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4, line: 20 });
+  // `gg`, to the top.
+  pressIn(document.activeElement, { key: 'g' });
+  expect(onScreen(host).line).not.toBe(20);
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+});
+
 test('what’s open over the diff holds the push back until it closes, unless the reader asks for it there', async () => {
   const { host } = await opened();
   goTo(20);
