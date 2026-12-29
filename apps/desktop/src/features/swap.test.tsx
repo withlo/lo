@@ -2465,8 +2465,10 @@ test('a push that drops a file shown whole waits for what’s selected there, th
   expect(whole().keyState().target).toEqual(target);
   await act(() => refresh());
   await settled();
+  // The bar is at the push now, and says nothing of what a file that isn't there is to it.
+  expect(host.textContent).toContain(`at ${R7.slice(0, 7)}`);
   expect(host.textContent).toContain('It isn’t in this revision.');
-  expect(host.textContent).toContain('Unchanged');
+  expect(host.textContent).not.toMatch(/Changed|Unchanged|Before changes/);
 });
 
 /** Has lines `from` to `to` of the file shown whole marked. */
