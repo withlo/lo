@@ -1023,6 +1023,16 @@ test('another comparison takes nothing on, so what’s in hand holds it back, un
   const { view } = drawnFor(TAB.id)!;
   expect(view.selected()).toBeUndefined();
   expect(view.left().files.get(fileAt(1))).toMatchObject({ closed: false });
+  // So it is where a comment being written has it go on where they were.
+  await commentOn(0, 12);
+  type('Here too');
+  selects(21, 23);
+  act(() => asksForDiff(TAB.id));
+  act(() => mainAt(R4, FILES));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: false, note: undefined });
+  expect(boxes(host)).toMatchObject([{ text: 'Here too' }]);
+  expect(drawnFor(TAB.id)!.view.selected()).toBeUndefined();
 });
 
 test('files closed stay so in a push that has the file the cursor’s in no more, which goes on where the reader was reading', async () => {
@@ -1042,6 +1052,26 @@ test('files closed stay so in a push that has the file the cursor’s in no more
   expect(view.keyState().target).toMatchObject({ kind: 'line', at: lineOn(23) });
   expect(order.map((id) => view.left().files.get(id)?.closed)).toEqual([false, true]);
 });
+
+test.each(['beside', 'between'])(
+  'lines selected are in the push, and the cursor, with a comment open on others, threads %s the lines',
+  async (how) => {
+    settingsAre({ 'comments.threads': how });
+    onTestFinished(() => settingsAre({}));
+    const { host } = await opened();
+    await commentOn(1, 12);
+    type('Later');
+    selects(21, 23);
+    act(() => mainAt(R5, FILES));
+    moves({ 12: 'Later' });
+    await settled();
+    expect(onScreen(host)).toMatchObject({ held: false, head: R5 });
+    const { view } = drawnFor(TAB.id)!;
+    expect(view.keyState().target).toMatchObject({ at: { file: fileAt(0), from: 24, to: 26 } });
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('After');
+    expect(host.querySelector('.lo-diffcomposer')?.textContent).toContain('Later');
+  },
+);
 
 /** Has the page say its selection changed, as it does itself in a browser. */
 const saysSelection = () => act(() => void document.dispatchEvent(new Event('selectionchange')));
