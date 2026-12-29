@@ -1,5 +1,5 @@
-// The threads panel in the window: what it lists, one filter for the whole window; for each view,
-// the thread the keyboard is on and the one last shown; and what its keys and clicks do. `j` and
+// The threads panel in the window: for each view, what it lists, as its filter says, the thread the
+// keyboard is on and the one last shown; and what its keys and clicks do. `j` and
 // `k` move, `f` steps through the filters, and `⏎` or a click shows a thread in the diff: opened,
 // at the top of the screen, as a jump. The thread the keyboard is on stays listed as it changes, as
 // `x` resolves it, until the keyboard leaves it, so the next key is on it too. A thread the diff on
@@ -13,8 +13,7 @@ import { DEFAULT_PANEL_FILTER, panelShows, type PanelFilter } from '@lo/review';
 import type { ThreadListGroup } from '@lo/ui';
 import type { Strayed } from '@lo/ui/code';
 import { keyLabels, runControl, type Target } from '@lo/ui/commands';
-import { useStore } from 'zustand';
-import { createStore } from 'zustand/vanilla';
+import { z } from 'zod';
 
 import { refuse, withdraw } from '../../../window/commands/notices.tsx';
 import { registry } from '../../../window/commands/registry.ts';
@@ -47,37 +46,48 @@ import {
   pullOf,
   showRight,
   tabState,
+  useTabState,
   type PullTab,
 } from '../../tab/window/shared.ts';
 import { orderFor } from '../../tree/window/shared.ts';
 import type { FileVersions } from '../../diff/contract.ts';
 import type { ThreadRow, ThreadsView } from '../contract.ts';
 import { excerptOf } from './excerpts.ts';
-import { focusedIn, nextFilter, rowKeys, stepRow, threadGroups } from './list.ts';
+import { FILTERS, focusedIn, nextFilter, rowKeys, stepRow, threadGroups } from './list.ts';
 import { isGoing, threadNamed } from './outbox.ts';
 import { placeThreads, threadOf } from './placing.ts';
 import { tell } from './Said.tsx';
 import { comparedBy, held, listed, shownAt } from './threads.ts';
 import { threadWhere } from './writing.ts';
 
-/** What the panel lists, the same in every tab: the unresolved threads until the reader asks. */
-export const filterStore = createStore<{ readonly filter: PanelFilter }>()(() => ({
-  filter: DEFAULT_PANEL_FILTER,
-}));
+/**
+ * What each view's panel lists: the unresolved threads until the reader asks. It's kept across
+ * restarts, as the file tree's filter is.
+ */
+export const filters = tabState<{ readonly filter: PanelFilter }, PanelFilter>(
+  () => ({ filter: DEFAULT_PANEL_FILTER }),
+  {
+    part: 'threads',
+    schema: z.enum(FILTERS),
+    write: ({ filter }) => (filter === DEFAULT_PANEL_FILTER ? undefined : filter),
+    read: (filter) => ({ filter }),
+  },
+);
 
-/** What the panel lists, re-rendering when the reader changes it. */
-export function useFilter(): PanelFilter {
-  return useStore(filterStore, (state) => state.filter);
+/** What view `view`'s panel lists, re-rendering when the reader changes it. */
+export function useFilter(view: string): PanelFilter {
+  return useTabState(filters, view, ({ filter }) => filter);
 }
 
-/** Lists what `filter` says. */
-export function setFilter(filter: PanelFilter): void {
-  filterStore.setState({ filter });
+/** Lists what `filter` says in view `view`'s panel. */
+export function setFilter(view: string, filter: PanelFilter): void {
+  filters.set(view, { filter });
 }
 
 /** `f`: lists the next filter's threads, round the end. */
 export function stepFilter(): void {
-  setFilter(nextFilter(filterStore.getState().filter));
+  const tab = pullOnScreen();
+  if (typeof tab !== 'string') setFilter(tab.id, nextFilter(filters.get(tab.id).filter));
 }
 
 /** The thread the reader put the keyboard on in each view's panel: none until they do. */
@@ -122,7 +132,7 @@ const drawn = new Map<string, Drawn>();
  */
 export function panelDrawn(view: string, on: string | undefined, keys: readonly string[]): void {
   if (on === undefined) drawn.delete(view);
-  else drawn.set(view, { on, keys, under: filterStore.getState() });
+  else drawn.set(view, { on, keys, under: filters.get(view) });
 }
 
 /** View `view`'s panel is no longer drawn: the keyboard has left it. */
@@ -292,7 +302,7 @@ export interface PanelRows {
  * what's nearest there: what came after it, then before.
  */
 export function panelRows(view: string): PanelRows {
-  const set = filterStore.getState();
+  const set = filters.get(view);
   const last = drawn.get(view);
   const put = focusedRows.get(view);
   const stays = last?.on === put && last?.under === set && leftRows.get(view) !== put;
@@ -323,14 +333,14 @@ export function rowsListed(): true | string {
   if (typeof tab === 'string') return tab;
   if (panelRows(tab.id).keys.length > 0) return true;
   const { length } = listable(listed.get(tab.id));
-  return length > 0 ? noneListed(filterStore.getState().filter, length).title : NO_THREADS;
+  return length > 0 ? noneListed(filters.get(tab.id).filter, length).title : NO_THREADS;
 }
 
 /** Whether the panel leaves threads out, for Show all threads to list, or why not. */
 export function canShowAll(): true | string {
-  const on = inPanel();
-  if (on !== true) return on;
-  return filterStore.getState().filter === 'all' ? 'Every thread is listed already' : true;
+  const tab = pullOnScreen();
+  if (typeof tab === 'string') return tab;
+  return filters.get(tab.id).filter === 'all' ? 'Every thread is listed already' : true;
 }
 
 /** The panel's list, the `threads` scope, which holds its empty state. */
@@ -348,8 +358,10 @@ export function holdFocusInList(): void {
 
 /** Show all threads: the panel lists every one, focus staying in the list. */
 export function showAll(): void {
+  const tab = pullOnScreen();
+  if (typeof tab === 'string') return;
   holdFocusInList();
-  setFilter('all');
+  setFilter(tab.id, 'all');
 }
 
 /**
@@ -456,7 +468,7 @@ export function stopsAt(view: string, id: string): boolean {
   if (beyondNow(view)) return false;
   const row = held.get(view).threads?.threads.find((each) => each.id === id);
   // One main hasn't sent yet, as a comment just sent, is there to be stopped at.
-  return !row || panelShows(filterStore.getState().filter, threadOf(row), viewerOf(view) ?? '');
+  return !row || panelShows(filters.get(view).filter, threadOf(row), viewerOf(view) ?? '');
 }
 
 /**
@@ -478,7 +490,7 @@ export function stoppedOn(view: string, id: string | undefined): void {
   }
   putKeyboard(view, id);
   shownRows.set(view, id);
-  const said = stopSays(view, id, filterStore.getState().filter);
+  const said = stopSays(view, id, filters.get(view).filter);
   if (said !== undefined) tell(said);
 }
 
@@ -511,7 +523,7 @@ function canShow(view: string, id: string): boolean {
 export function threadsSpent(view: string, forward: boolean, out: number): void {
   const tab = pullOnScreen();
   if (typeof tab === 'string' || tab.id !== view) return;
-  const { filter } = filterStore.getState();
+  const { filter } = filters.get(view);
   const keys = rowKeys(groupsIn(view, filter));
   const now = beyondNow(view);
   if (
