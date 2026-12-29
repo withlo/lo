@@ -361,6 +361,10 @@ async function opened(): Promise<HTMLElement> {
     host.remove();
   });
   await settled();
+  // By a click, so nothing's left of what the last test pressed.
+  for (const event of ['pointerdown', 'mousedown']) {
+    list(host).dispatchEvent(new MouseEvent(event, { bubbles: true }));
+  }
   list(host).focus();
   return host;
 }
@@ -671,9 +675,20 @@ test('a wait that ends that way with nothing typed closes the box, and says why'
   });
   await settled();
   expect(boxes(host)).toEqual([]);
-  expect(refusal(host)).not.toBe('');
+  const why = refusal(host);
+  expect(why).not.toBe('');
   expect(document.activeElement).toBe(list(host));
   expect(keptAway.get(TAB.id)).toEqual([]);
+  // What the reader types on, not looking, was for the box: `x` resolves nothing, and `f` filters
+  // nothing.
+  const listed = list(host).textContent;
+  for (const key of ['x', 'f']) press(key);
+  await settled();
+  expect(asked('comments.resolve')).toEqual([]);
+  expect(list(host).textContent).toBe(listed);
+  expect(refusal(host)).toBe(why);
+  press('Escape');
+  expect(refusal(host)).toBe('');
 });
 
 test('a thread on screen is written in there at once, with no wait', async () => {

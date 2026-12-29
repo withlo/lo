@@ -1940,7 +1940,11 @@ they're on, each view shows its server's hints where it has them and none, quiet
 doesn't, and `gh` again turns them off everywhere.
 
 A key that can't act says why in the status bar, such as "No more changes", and the next press takes
-that away.
+that away. Where the key would have opened something to type in, as `c` opens a comment box, the
+letters typed on at once were meant for that, so they run no commands: each that comes within 400 ms
+of the one before, or of the reason. The reason is still there when you look up, until the next key
+or click. A key pressed after a look acts as always, and so does any that types nothing, as `Esc`.
+The key you asked with always acts: again, in a word or not, `c` opens the box or says why it can't.
 
 A count typed before a key repeats it, as in Vim, for `e`, `yy`, `]s` and `[s`, and `j` and `k` in
 the file tree: `3e` marks three files viewed, and `2yy` copies two lines as they show. A count
