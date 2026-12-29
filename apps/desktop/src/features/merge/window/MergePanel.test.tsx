@@ -1150,11 +1150,11 @@ describe('left with `Esc` before main has answered, it’s cancelled', () => {
 
 it('a merge cancelled as its base branch moves is said at once, and that branch once GitHub has answered', async () => {
   const title = 'Cancelled the merge of #138';
-  const main = { pr: 138, to: 'main', sure: true };
+  const onMain = { pr: 138, to: 'main', sure: true };
   const unsure = '#138’s base branch move isn’t confirmed.';
   for (const [answers, said] of [
-    [() => Promise.resolve(main), [[title, '#138’s base branch is now main.']]],
-    [() => Promise.resolve({ ...main, sure: false }), [[title, unsure]]],
+    [() => Promise.resolve(onMain), [[title, '#138’s base branch is now main.']]],
+    [() => Promise.resolve({ ...onMain, sure: false }), [[title, unsure]]],
     [() => Promise.reject(new Error('Main went away.')), [[title, unsure]]],
     [() => Promise.resolve(null), []],
   ] as const) {

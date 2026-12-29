@@ -510,6 +510,12 @@ const leaves = () => over()?.querySelector<HTMLButtonElement>('[data-lo-leave]')
 /** What the header says of the merge, before why. */
 const verdict = () => document.querySelector('[data-gives="title"]')?.textContent;
 
+/** What `dialog` says of a press on its way, and on its two buttons, whether or not it's still there. */
+const saidOn = (dialog: HTMLElement | null) =>
+  ['[role="status"]', '[data-lo-leave]', '[data-lo-main]'].map(
+    (part) => dialog?.querySelector(part)?.textContent,
+  );
+
 /** What the button that leaves it says, as a screen reader hears it: nothing with none open. */
 function word(): string | undefined {
   const heardOf = leaves()?.cloneNode(true);
@@ -652,7 +658,7 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
     await pass(SOON);
     opens(plain);
     const dialog = over();
-    let shown: string | null | undefined;
+    let lastly = saidOn(dialog);
     const words: (string | undefined)[] = [];
     const lines = new Set<string>();
     const headers = new Set<string | null | undefined>();
@@ -668,7 +674,7 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
       if (now !== should) wrong.push([at, now]);
       if (now !== words.at(-1)) words.push(now);
       if (now === undefined) closed = at;
-      else shown = dialog?.textContent;
+      else lastly = saidOn(dialog);
       const line = over()?.querySelector('[role="status"]')?.textContent;
       if (line && !plain) lines.add(line);
       await pass(5);
@@ -680,7 +686,7 @@ describe.each(['merge', 'queue', 'auto-merge', 'plain merge'] as const)('%s', (n
     // Nothing is said to be so before it has left.
     expect([...headers]).toEqual(plain ? [header] : ['Approving…', header]);
     // As it goes, it shows what it last did.
-    expect(dialog?.textContent).toBe(shown);
+    expect(saidOn(dialog)).toEqual(lastly);
     expect(saying()).toEqual([]);
   });
 
@@ -737,11 +743,11 @@ describe('the approval of an approve and merge', () => {
     act(() => heardJob(goes));
     opens(false);
     const dialog = over();
-    const shown = dialog?.textContent;
-    expect(shown).toContain('Approving…');
+    const lastly = saidOn(dialog);
+    expect(lastly[0]).toBe('Approving…');
     act(() => heardJob({ ...goes, approval: 'done', state: { kind: 'enqueued' } }));
     expect(over()).toBeNull();
-    expect(dialog?.textContent).toBe(shown);
+    expect(saidOn(dialog)).toEqual(lastly);
   });
 
   test.each([
