@@ -721,7 +721,7 @@ describe('a file under the reader that starts out otherwise in the local copy', 
     expect(told[0]).toBe('lines d0 local hidden');
   });
 
-  it('gives the view the lines its folds open to, but not a patch that leaves some out as well', async () => {
+  it('gives the view the lines its folds open to, and what’s found by them, but not a patch that leaves some out as well', async () => {
     const patched: LoaderWork = {
       ...work,
       files: async (input, signal) => {
@@ -740,12 +740,23 @@ describe('a file under the reader that starts out otherwise in the local copy', 
     expect(loader.shown('d0')).toMatchObject({ versions: { additions: 2 }, gaps: [{ to: 1 }] });
     await frames();
     expect(waits).toEqual([]);
+    const made = drawing!;
+    expect(made.linesOf('d0')).toBe(made.shownAs('d0'));
 
     loader.take(state('shown', 'local'));
     await waitFor(() => waits.length > 0);
     expect(waits).toEqual(['d0 local shown']);
+    expect(made.shownAs('d0')?.from).toBe('github');
+    expect(made.linesOf('d0')?.from).toBe('local');
     // They're all it's given: the file stays as it was.
     expect(told).toEqual([]);
+
+    // Shown from where the reader left off, its older lines are others.
+    const since = { label: 'r1', why: 'viewed' as const };
+    const again = [{ ...versions('shown'), since }];
+    loader.take({ ...state('shown', 'local'), files: again, since: 'since:1' });
+    await waitFor(() => loader.shown('d0')?.versions.since === since);
+    expect(made.linesOf('d0')).toBe(made.shownAs('d0'));
   });
 
   it('is numbered as GitHub’s patch has it until the local copy’s lines are drawn', async () => {
