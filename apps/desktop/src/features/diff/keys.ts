@@ -78,7 +78,6 @@ export default defineCommands('diff', {
     keys: ['] e'],
     targets: ['line', 'header'],
     acts: 'file',
-    overVim: true,
     jump: true,
     when: normal,
   },
@@ -90,7 +89,6 @@ export default defineCommands('diff', {
     // As Next unviewed file.
     targets: ['line', 'header'],
     acts: 'file',
-    overVim: true,
     jump: true,
     when: normal,
   },
