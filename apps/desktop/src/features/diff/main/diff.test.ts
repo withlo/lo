@@ -309,6 +309,10 @@ describe('a pull request’s diff', { timeout: 60_000 }, () => {
     diff.begin();
     diff.begin();
     expect(asked.map((wanted) => wanted())).toEqual([true]);
+    // Never as an account the tab has left.
+    diff.update({ ...fresh, acting: { kind: 'account', login: 'someone-else' } });
+    expect(asked.map((wanted) => wanted())).toEqual([false]);
+    diff.update(fresh);
     // Once GitHub has said the head, whoever reads the files at it wants the page.
     diff.update(known);
     diff.begin();

@@ -9,6 +9,12 @@ import { priorityNow, soonest, type ReadPriorityNow, type RequestQueue } from '.
 /** How long a pull request's files are kept once read, for another feature that asks for them. */
 export const PULL_FILES_KEPT_FOR = 30_000;
 
+/**
+ * How long a first page asked for before the head was known is kept once it's come: a base branch
+ * that moves changes the files too, and nothing in the page says which it was read on.
+ */
+export const FIRST_PAGE_KEPT_FOR = 3000;
+
 /** Someone who asks for a pull request's files ({@link SharedPullFiles}). */
 export interface FilesAsker {
   /** Whether they still want the files: once nobody does as a page's turn comes, the read stops. */
@@ -72,8 +78,11 @@ export class SharedPullFiles {
 
   /**
    * Asks for the first page of `pull`'s files for `asker`, before GitHub has said which head it's
-   * at. {@link SharedPullFiles.read} begins with it where its files name the head asked for, as they
-   * do but for a push in between, and asks again where they don't. It's asked for once.
+   * at. {@link SharedPullFiles.read} begins with it where its files name the head asked for, and
+   * otherwise asks for it again. So it's a request for nothing after a push in between, where none
+   * of its files names a head, as when all are deleted or there's none, once it's
+   * {@link FIRST_PAGE_KEPT_FOR} old, and where nobody comes to read the files: there's no such pull
+   * request, its tab closed or acts as another account, or its diff starts at another layer.
    */
   begin(pull: PullRef, limits: ReadFiles, asker: FilesAsker): void {
     if (!this.#readFirst || this.#begun.has(pull.key)) return;
@@ -85,7 +94,7 @@ export class SharedPullFiles {
     void answer.then(() =>
       setTimeout(() => {
         if (this.#begun.get(pull.key) === entry) this.#begun.delete(pull.key);
-      }, PULL_FILES_KEPT_FOR),
+      }, FIRST_PAGE_KEPT_FOR),
     );
   }
 

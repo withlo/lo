@@ -4,7 +4,12 @@ import type { RequestGate } from '../client.ts';
 import type { FilesPage, PullFiles, ReadFiles } from '../files.ts';
 import { PullRef } from '../refs.ts';
 import { RequestQueue } from './queue.ts';
-import { FilesUnwanted, PULL_FILES_KEPT_FOR, SharedPullFiles } from './shared-files.ts';
+import {
+  FilesUnwanted,
+  FIRST_PAGE_KEPT_FOR,
+  PULL_FILES_KEPT_FOR,
+  SharedPullFiles,
+} from './shared-files.ts';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -142,10 +147,17 @@ test('a first page nobody can use is let go of, and the files are read as ever',
   shared.begin(PULL, LIMITS, { wanted: () => false });
   await vi.advanceTimersByTimeAsync(0);
   expect(log).toEqual([]);
-  // One asked for is kept only so long: after that, it's asked for again.
-  shared.begin(PULL, LIMITS, wanted);
-  await vi.advanceTimersByTimeAsync(PULL_FILES_KEPT_FOR);
-  shared.begin(PULL, LIMITS, wanted);
-  await vi.advanceTimersByTimeAsync(0);
-  expect(log).toEqual(['first page']);
+  // One of the head asked for is used, but only so long after it came: its base may have moved.
+  const file = { filename: 'a', status: 'added' as const, additions: 1, deletions: 0, changes: 1 };
+  const found = { ...page, files: [{ ...file, contents_url: 'https://a.test/a?ref=abc' }] };
+  for (const [after, given] of [
+    [FIRST_PAGE_KEPT_FOR - 1, found],
+    [FIRST_PAGE_KEPT_FOR, undefined],
+  ] as const) {
+    const late = reads(() => Promise.resolve(found));
+    late.shared.begin(PULL, LIMITS, wanted);
+    await vi.advanceTimersByTimeAsync(after);
+    await late.shared.read(PULL, 'abc', LIMITS, wanted);
+    expect(late.given).toEqual([given]);
+  }
 });

@@ -253,7 +253,9 @@ export async function readPullFiles(
   // GitHub lists no more than its 30 pages, whatever a link says.
   const most = Math.min(limits.maxPages, MAX_PAGES);
   const mayRead = () => requestsLeft(client.rateLimits(), limits.keepRequests, new Date());
-  const said = Math.min(Math.max(Math.ceil(count / FILES_PER_PAGE), 1), most, mayRead());
+  // The first page takes no request of what's left where it's been asked for.
+  const left = Math.max(mayRead(), 0) + (first ? 1 : 0);
+  const said = Math.min(Math.max(Math.ceil(count / FILES_PER_PAGE), 1), most, left);
   if (said <= 0) return { files: [], head: undefined, cutShort: 'rateLimit' };
   const known = Array.from({ length: said }, (_, at) => filesPath(pull, at + 1));
   const pages = await Promise.all(

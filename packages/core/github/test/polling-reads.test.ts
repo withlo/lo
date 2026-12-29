@@ -6,6 +6,7 @@ import { cassette, type Interaction, type Json } from '@lo/testing';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import {
+  answer,
   array,
   at,
   comment,
@@ -1354,16 +1355,20 @@ test('a prs first page of files is asked for before its head is known, and used 
     response: {
       status: 200,
       headers: {},
-      body: [
-        {
-          filename: 'README.md',
-          status: 'modified',
-          additions: 1,
-          deletions: 0,
-          changes: 1,
-          contents_url: `https://api.github.com/repos/octo/repo/contents/README.md?ref=${head}`,
-        },
-      ],
+      // The links of one deleted name its base, which says nothing of the head.
+      body: (
+        [
+          ['gone.txt', 'removed', 'the base'],
+          ['README.md', 'modified', head],
+        ] as const
+      ).map(([filename, status, ref]) => ({
+        filename,
+        status,
+        additions: 1,
+        deletions: 0,
+        changes: 1,
+        contents_url: `https://api.github.com/repos/octo/repo/contents/${filename}?ref=${ref}`,
+      })),
     },
   });
   const limits = { maxPages: MAX_PAGES, keepRequests: 0 };
@@ -1394,8 +1399,60 @@ test('a prs first page of files is asked for before its head is known, and used 
       [1, 'GET /pulls/1/files?per_page=100&page=2'],
     ]);
     await t.runUntil(3);
-    expect(await read).toMatchObject({ head: sha, files: [{}, {}] });
+    expect(await read).toMatchObject({ head: sha, files: [{}, {}, {}, {}] });
   }
+});
+
+/** Nobody needs it yet, so it goes only as the account's queue and GitHub's limits let it. */
+test('a prs first page of files asked for early waits its turn, and isnt asked for with none to spare', async () => {
+  const r = recorded();
+  const left: [string, string][] = [
+    ['x-ratelimit-resource', 'core'],
+    ['x-ratelimit-limit', '5000'],
+    ['x-ratelimit-remaining', '4000'],
+    ['x-ratelimit-reset', String(wall(3600) / 1000)],
+  ];
+  const listed = answer(at(r, 0), 200, left, '[]');
+  const message = '{"message":"You have exceeded a secondary rate limit."}';
+  const refused = answer(at(r, 0), 403, [['retry-after', '60']], message);
+  let refuses = false;
+  const t = await Polling.start('pull_files_begun_in_turn', r, {
+    delay: 1000,
+    there: (what) => {
+      if (!what.includes('/files')) return undefined;
+      return refuses ? refused : listed;
+    },
+  });
+  const files = () => t.requests().filter(([, what]) => what.includes('/files'));
+  const limits = { maxPages: MAX_PAGES, keepRequests: 0 };
+  const asker: FilesAsker = { wanted: () => true, priority: () => 'foreground' };
+  // All the places reads have are taken: it waits for one, and takes one the rest of a tab can't.
+  const release = await hold(t.poller, 7);
+  t.poller.beginPullFiles(pr(1), limits, asker);
+  await t.run();
+  expect(files()).toEqual([]);
+  release();
+  await t.run();
+  expect(files()).toEqual([[0, 'GET /pulls/1/files?per_page=100']]);
+  const some = await hold(t.poller, 5);
+  t.poller.beginPullFiles(pr(2), limits, asker);
+  await t.run();
+  expect(files()).toEqual([[0, 'GET /pulls/2/files?per_page=100']]);
+  some();
+  await t.runUntil(1);
+  // No request is left to spare for it.
+  t.poller.beginPullFiles(pr(3), { ...limits, keepRequests: 4000 }, asker);
+  await t.run();
+  expect(files()).toEqual([]);
+  // GitHub tells Lo to wait: no other is asked for until then.
+  refuses = true;
+  t.poller.beginPullFiles(pr(4), limits, asker);
+  await t.runUntil(2);
+  expect(t.status().rateLimit.kind).toBe('paused');
+  expect(files()).toHaveLength(1);
+  t.poller.beginPullFiles(pr(5), limits, asker);
+  await t.run();
+  expect(files()).toEqual([]);
 });
 
 /** A made-up read named as a timeline is: a newest page, then `older` more, a request each. */

@@ -330,14 +330,17 @@ export class DiffTab {
     const info = this.#info;
     if (this.#begun || !info?.fresh || info.compareFrom !== undefined) return;
     if (info.acting?.kind !== 'account') return;
+    const { login } = info.acting;
     this.#begun = true;
+    // Until the head is known, and never as an account the tab has left since.
+    const wanted = () => {
+      const acting = this.#info?.acting;
+      const same = acting?.kind === 'account' && acting.login === login;
+      return same && !this.#closed && this.#at === undefined;
+    };
+    const pull = PullRef.of(repositoryOf(info), info.number);
     this.#options.reads
-      .beginPullFiles(
-        info.acting.login,
-        PullRef.of(repositoryOf(info), info.number),
-        limitsAs(info.acting),
-        () => !this.#closed && this.#at === undefined,
-      )
+      .beginPullFiles(login, pull, limitsAs(info.acting), wanted)
       .catch((error: unknown) =>
         this.#options.log(`asking GitHub for the changed files: ${describe(error)}`),
       );

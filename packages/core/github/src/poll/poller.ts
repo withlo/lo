@@ -2535,9 +2535,11 @@ export class Poller {
   /**
    * Asks for the first page of `pull`'s files for `asker` beside the read that says which head it's
    * at, as whoever opens a pull request on its diff waits for both. {@link Poller.pullFiles} begins
-   * with it ({@link SharedPullFiles.begin}).
+   * with it ({@link SharedPullFiles.begin}). While GitHub has told Lo to wait, nothing is asked for
+   * ahead of when it's needed.
    */
   beginPullFiles(pull: PullRef, limits: ReadFiles, asker: FilesAsker): void {
+    if (this.#status.rateLimit.kind === 'paused') return;
     this.#pullFiles.begin(pull, limits, asker);
   }
 
