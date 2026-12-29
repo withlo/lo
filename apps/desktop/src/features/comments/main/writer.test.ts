@@ -1298,6 +1298,8 @@ describe('sending', () => {
         await made.headShown('t1');
         // Once the window has heard, line 5 is another line, and another comment's.
         drops(published.at(-1)!.moves);
+        // Nor is it known what one had heard whose tab has closed.
+        drops(undefined);
         expect(last()).toMatchObject([{ place: at(7), text: 'Why?' }]);
         drops(heard);
         expect(last()).toEqual([]);

@@ -3148,6 +3148,21 @@ describe('approve and ship', () => {
     expect(run.published.at(-1)?.state.kind).toBe('merged');
   });
 
+  it('with nothing to follow its approval, says nothing at the next start where GitHub took that as Lo quit', async () => {
+    const kept = database();
+    const { approve, says } = approving();
+    const autoMerge = { method: 'SQUASH', enabledBy: 'jun-park' };
+    const facts = reviewing({ ...CHECKING, autoMerge });
+    const { run } = await pressShip('autoMerge', { facts, approve, kept });
+    run.merging.stop();
+    says({ kind: 'approved' });
+    await moment();
+    const next = setup({ facts, kept });
+    next.merging.resume();
+    await moment();
+    expect([next.pressed.list(), next.published]).toEqual([[], []]);
+  });
+
   it('quit before GitHub took the approval, says at the next start that the merge never went', async () => {
     const kept = database();
     const { approve, says } = approving();
