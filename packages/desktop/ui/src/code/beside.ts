@@ -20,6 +20,7 @@ import {
   type NoteTarget,
   type ThreadTarget,
 } from '../commands/index.ts';
+import { keepClearOfLines } from '../clear.ts';
 import { NEW_SLOT, REPLY_SLOT } from '../edits.ts';
 import { land } from '../motion.ts';
 import type {
@@ -1526,6 +1527,7 @@ export class Beside {
       move: (moved, to) => host.moveBox?.(moved, to) ?? false,
       lines: (to) => on.lines?.(to),
     });
+    if (written === undefined) keepClearOfLines(box.dom, host.root);
     const popBox: PopBox = {
       box,
       key,

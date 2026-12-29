@@ -43,6 +43,7 @@ import {
   setScopeSource,
   type Target,
 } from '../commands/index.ts';
+import { keepClearOfLines } from '../clear.ts';
 import { UNSEARCHED_ATTRIBUTE } from '../find.ts';
 import { handOffFocus } from '../focus.ts';
 import { reveal, ROWS_ATTRIBUTE } from '../reveal.ts';
@@ -1198,6 +1199,7 @@ class Excerpt implements ExcerptView {
               { side: at.side, line: Math.max(at.from, at.to) },
             );
       this.#boxSpans.set(box, { from: Math.min(span?.from ?? line, line), to: line });
+      keepClearOfLines(box.dom, this.dom);
     }
     this.#drawBlocks();
     this.#show(line, box.dom);

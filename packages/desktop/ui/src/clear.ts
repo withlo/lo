@@ -1,6 +1,7 @@
 // Where toasts go while a comment box is written in. Their corner, at the window's bottom right, is
-// where a box and its buttons often are, so there they go over it, or to its left where there's no
-// room over it. They move as little as they can: once over a box, they come down only as it goes.
+// where a box and its buttons often are, so there they go over it and the lines it's on, or to its
+// left where there's no room over them. They move as little as they can: once over a box, they come
+// down only as it goes.
 
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 
@@ -31,31 +32,62 @@ function apart(a: Box, b: Box): boolean {
   return a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom;
 }
 
+/** What `pane` shows of `box`, if it shows any. */
+function shownOf(box: Box, pane: Box): Box | undefined {
+  const top = Math.max(box.top, pane.top);
+  const bottom = Math.min(box.bottom, pane.bottom);
+  return top < bottom ? { top, right: box.right, bottom, left: box.left } : undefined;
+}
+
 /**
  * Where toasts go that are at `corner` in their corner and are `was` from it now, to cover none of
- * `box`, a comment box in `pane`, what it scrolls in: where they are, or over the box, or to its
- * left where that would be over the pane too, or, with no room there either, over the pane.
+ * `box`, a comment box in `pane`, what it scrolls in, nor of `lines`, those it's on: where they are,
+ * or over both, or to the box's left where that would be over the pane too. With no room there
+ * either, they're as far over the box as they can be in the pane, or, for a box as tall as that,
+ * over the pane.
  */
-export function clearOf(corner: Box, box: Box, pane: Box, was: Shift): Shift {
-  const seen = {
-    top: Math.max(box.top, pane.top),
-    right: box.right,
-    bottom: Math.min(box.bottom, pane.bottom),
-    left: box.left,
+export function clearOf(corner: Box, box: Box, pane: Box, was: Shift, lines?: Box): Shift {
+  const seen = shownOf(box, pane);
+  if (!seen) return was;
+  const on = lines && shownOf(lines, pane);
+  const covers = ({ left, up }: Shift): boolean => {
+    const there = {
+      top: corner.top - up,
+      right: corner.right - left,
+      bottom: corner.bottom - up,
+      left: corner.left - left,
+    };
+    return !apart(there, seen) || (on !== undefined && !apart(there, on));
   };
-  const now = {
-    top: corner.top - was.up,
-    right: corner.right - was.left,
-    bottom: corner.bottom - was.up,
-    left: corner.left - was.left,
-  };
-  if (seen.bottom <= seen.top || apart(now, seen)) return was;
-  const up = corner.bottom - seen.top + CLEAR;
+  if (!covers(was)) return was;
   const inPane = corner.top - Math.max(pane.top, GAP);
+  const over = corner.bottom - seen.top + CLEAR;
+  const up = on ? Math.max(over, corner.bottom - on.top + CLEAR) : over;
   if (up <= inPane) return { left: 0, up: was.up > 0 ? Math.min(up + LINES, inPane) : up };
-  const left = corner.right - seen.left + CLEAR;
-  if (left <= corner.left - GAP) return { left, up: 0 };
-  return { left: 0, up: Math.min(up, corner.top - GAP) };
+  const beside = { left: corner.right - seen.left + CLEAR, up: 0 };
+  if (beside.left <= corner.left - GAP && !covers(beside)) return beside;
+  return { left: 0, up: over <= inPane ? inPane : Math.min(over, corner.top - GAP) };
+}
+
+/** What the view a new comment's box is in draws in, for each open. */
+const views = new WeakMap<Element, Element>();
+
+/** Has toasts keep clear of the lines that `box`, a new comment's, is on too: those `view` picks. */
+export function keepClearOfLines(box: Element, view: Element): void {
+  views.set(box, view);
+}
+
+/** Where the lines `box` is on are, as far as they're drawn, for one that's a new comment's. */
+function linesOf(box: Element): Box | undefined {
+  const lines = [...(views.get(box)?.querySelectorAll('.lo-picked') ?? [])];
+  if (lines.length === 0) return undefined;
+  const drawn = lines.map((line) => line.getBoundingClientRect());
+  return {
+    top: Math.min(...drawn.map(({ top }) => top)),
+    right: Math.max(...drawn.map(({ right }) => right)),
+    bottom: Math.max(...drawn.map(({ bottom }) => bottom)),
+    left: Math.min(...drawn.map(({ left }) => left)),
+  };
 }
 
 /** The comment box focus is in. */
@@ -131,6 +163,7 @@ class Clear {
         box.getBoundingClientRect(),
         pane.getBoundingClientRect(),
         this.#shift,
+        linesOf(box),
       );
     }
     const { left, up } = this.#shift;
