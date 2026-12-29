@@ -471,13 +471,14 @@ function goesTo(view: string): PanelFilter {
 
 /**
  * Goes to the next unresolved thread of `tab`'s, whatever the panel lists, round to the first after
- * the last: from the diff's cursor, as `next` has `]t` do; and from a view with no diff on screen,
- * to the first, in the diff.
+ * the last: from the diff's cursor, as `next` has `]t` do, which says whether that may be waiting at
+ * a file's header for its lines; and from a view with no diff on screen, to the first, in the diff.
  */
-export function goToUnresolved(tab: PullTab, next: () => void): void {
+export function goToUnresolved(tab: PullTab, next: () => boolean): void {
   if (diffOnScreen(tab.id)) {
     unresolvedNext.set(tab.id, true);
-    next();
+    // Refused, or gone wrong, it's over, and the reader's next `]t` goes by the panel's list.
+    if (!next()) unresolvedNext.set(tab.id, false);
     return;
   }
   const [first] = rowKeys(groupsIn(tab.id, 'unresolved'));
@@ -521,13 +522,14 @@ export function stoppedOn(view: string, id: string | undefined): void {
 }
 
 /**
- * The reader went elsewhere in view `view`'s diff than `]t` took them: it goes on from the cursor.
+ * The reader went elsewhere in view `view`'s diff than `]t` took them, or it stopped `short` at the
+ * header of a file whose lines are on their way: it goes on from the cursor.
  * Beyond the diff it walked, it goes by the panel's list, where moving the cursor by hand keeps its
  * place, so those still to come do; a jump loses it.
  */
 export function strayed(view: string, by: Strayed): void {
   lastStops.set(view, undefined);
-  unresolvedNext.set(view, false);
+  if (by !== 'short') unresolvedNext.set(view, false);
   if (by === 'jump') beyond.set(view, undefined);
 }
 

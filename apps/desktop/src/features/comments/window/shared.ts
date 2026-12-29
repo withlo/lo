@@ -136,9 +136,10 @@ export function goToThread(tab: PullTab, thread: string): void {
 
 /**
  * Goes to the next unresolved thread of tab `tab`'s, whatever the threads panel lists: as `next` has
- * `]t` do from the diff on screen, or from another view, to the first.
+ * `]t` do from the diff on screen, saying whether it may be waiting at a file's header for its lines,
+ * or from another view, to the first.
  */
-export function goToUnresolved(tab: PullTab, next: () => void): void {
+export function goToUnresolved(tab: PullTab, next: () => boolean): void {
   goToNextUnresolved(tab, next);
 }
 

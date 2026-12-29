@@ -3892,6 +3892,24 @@ describe('files on their way', () => {
     },
   );
 
+  test('`]t` says when it stops short at a header, and when the reader leaves it', () => {
+    for (const comes of [false, true]) {
+      const strayed = vi.fn<NonNullable<DiffEvents['strayed']>>();
+      const shown = onTheWay({ ...events(), strayed });
+      shown.reveal(onLine('b', 'new', 10));
+      strayed.mockClear();
+      pressJump(shown, 'thread', 1);
+      expect(shown.probe.cursor()?.at).toEqual(onHeader('a', 'new'));
+      // Waiting there for its lines is no more of a move.
+      if (!comes) pressJump(shown, 'thread', 1);
+      expect(strayed.mock.calls).toEqual([['short']]);
+      if (comes) shown.setLines([brought(a)]);
+      vimIn('After').keys('j');
+      expect(strayed.mock.calls).toEqual([['short'], ['moved']]);
+      closeView(shown);
+    }
+  });
+
   test('from the arrows in its header, with the cursor in another file, the change waits there too', async () => {
     for (const [by, line] of [
       [1, 5],

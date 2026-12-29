@@ -356,7 +356,10 @@ export function nextConversation(): void {
     focusMiddle();
     const tab = activeTab();
     if (tab?.kind !== 'pull' || tab.id !== open.id) return;
-    goToUnresolved(tab, () => runFromBar(registry(), 'diff.nextThread', focusedTarget()));
+    goToUnresolved(tab, () => {
+      const ran = runFromBar(registry(), 'diff.nextThread', focusedTarget());
+      return ran === true && focusedTarget().kind === 'header';
+    });
   };
   requestAnimationFrame(go);
 }
