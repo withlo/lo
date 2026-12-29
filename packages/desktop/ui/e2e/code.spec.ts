@@ -1793,6 +1793,29 @@ test('a row the new side alone has, first under the pinned header, stays where i
   }
 });
 
+test('over the end of 3,000 lines the new side alone has, the wheel moves what’s on screen as far as it turns, both ways, the sides level', async () => {
+  const page = await open('split', { added: 3000 });
+  // The lines after them, line 20 at the top.
+  await page.evaluate(() => window.harness.scrollTo(3020));
+  await frames(page);
+  const { top } = await viewBox(page);
+  const before = await lineTop(page, 22);
+  expect(before).toBeGreaterThan(0);
+  const wheel = async (by: number) => {
+    await wheelBy(page, by, top + 200);
+    expect(await page.evaluate(() => window.harness.misalignment())).toBeLessThan(1);
+  };
+  await wheel(-300);
+  near([await lineTop(page, 22)], [before! + 300]);
+  // On until no line both sides have is drawn, each step within what's drawn off screen, and back.
+  for (let step = 0; step < 8; step += 1) await wheel(-400);
+  expect(await lineTop(page, 22)).toBeUndefined();
+  for (let step = 0; step < 8; step += 1) await wheel(400);
+  near([await lineTop(page, 22)], [before! + 300]);
+  await wheel(300);
+  near([await lineTop(page, 22)], [before]);
+});
+
 test('what’s drawn under the edge between the sides keeps the pointer and the press, even arriving under a pointer at rest, and code gives them to the edge', async () => {
   const page = await open('split');
   const { top } = await viewBox(page);
