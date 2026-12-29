@@ -6846,7 +6846,12 @@ class View implements DiffView {
     return under.closest('.cm-content > *, .cm-gutter, .lo-diffview > *') ?? under;
   }
 
-  /** Shows `pane`, scrolled to `place` with the cursor there, and focus in it unless `focus` is false. */
+  /**
+   * Shows `pane`, with the cursor at `place`, that line in the middle of the screen under the header
+   * pinned over it, and focus in it unless `focus` is false. The editor scrolls there by the heights
+   * it guesses of lines it hasn't drawn, so the line is held there as they're measured, or, by either
+   * end, as near to it as the scroll goes.
+   */
   #show(pane: Pane, place: At, focus: boolean): void {
     const view = this.#viewOf(pane);
     view.requestMeasure();
@@ -6857,6 +6862,17 @@ class View implements DiffView {
       effects: EditorView.scrollIntoView(pos, { y: 'center' }),
     });
     if (focus) view.focus();
+    if (!this.#showing()) return;
+    // The editor knows how tall its lines are once it has measured.
+    this.#measured();
+    const at = this.#spot(place);
+    const over = HEADER_HEIGHT + findRoom(view);
+    const middle = Math.round((over + this.dom.clientHeight - view.defaultLineHeight) / 2);
+    const held = { at, offset: -middle };
+    this.#hold(held, false);
+    this.#putBack(held);
+    const offset = this.dom.getBoundingClientRect().top - this.#lineTop(pane, view, place);
+    if (Math.abs(offset + middle) >= 1) this.#hold({ at, offset }, false);
   }
 
   /**

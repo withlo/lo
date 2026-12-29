@@ -1941,6 +1941,27 @@ test('over the end of 3,000 lines the new side alone has, the wheel moves what�
   near([await lineTop(page, 22)], [before]);
 });
 
+test('a change of layout puts the cursor’s line in the middle of the screen under the file’s header, wherever it was, every time and both ways', async () => {
+  // Lines that wrap, whose heights the editor guesses until it draws them.
+  const page = await open('split', { wrapped: 300 });
+  const tops: (number | undefined)[] = [];
+  let layout: DiffLayout = 'split';
+  for (const line of [40, 120, 210, 90, 160, 60]) {
+    await page.evaluate((at) => window.harness.cursor(at), line);
+    await frames(page);
+    layout = other(layout);
+    await page.evaluate((shown) => window.harness.layout(shown), layout);
+    await frames(page);
+    tops.push(await lineTop(page, line));
+  }
+  near(
+    tops,
+    tops.map(() => tops[0]),
+  );
+  // Its top is half a line over the middle.
+  expect(Math.abs(tops[0]! - (PINNED + (await screenHeight(page))) / 2)).toBeLessThan(20);
+});
+
 test('what’s drawn under the edge between the sides keeps the pointer and the press, even arriving under a pointer at rest, and code gives them to the edge', async () => {
   const page = await open('split');
   const { top } = await viewBox(page);
