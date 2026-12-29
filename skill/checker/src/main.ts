@@ -2,14 +2,14 @@
  * The overview checker's command line. `install` puts the overview skill where a coding agent finds
  * it, for one person, or in a repository with `--repo`; `check` reads an overview from a folder and
  * checks it as Lo would; `commit` checks it, then writes it as a commit to push to its pull
- * request's or its stack's ref. The skill runs `transcript`, `start` and `done` as it writes. `keep`
- * and `fold` are the repository's overview workflow's: they copy a fork's overview, and make the
- * changes a pull request's merge, or its closing, makes to the repository's definitions.
+ * request's or its stack's ref. The skill runs `transcript`, `start` and `done` as it writes.
+ * `catch-up` is the repository's overview workflow's: it copies forks' overviews, and makes the
+ * changes pull requests' merges, or their closing, make to the repository's definitions.
  *
  * `check` and `commit` exit 0 when the overview has no errors (warnings are fine), 1 when it has
  * errors, and 2 when it can't be checked: no git, no repository, the commit its header names isn't
- * there, or a file couldn't be read. `keep` and `fold` exit 0 once they've done what there was to
- * do, which may be nothing, and 2 when they couldn't. The others exit 0 once they've done it, and 2
+ * there, or a file couldn't be read. `catch-up` exits 0 once it's done what there was to do, which
+ * may be nothing, and 2 when it couldn't do all of it. The others exit 0 once they've done it, and 2
  * when they couldn't.
  */
 
@@ -19,12 +19,12 @@ import { resolve } from 'node:path';
 import { ARTIFACT, type Finding, type OnRef } from '@lo/artifact';
 
 import { actionsContext, actionsLog, ContextError, repositoryUrl } from './actions.ts';
+import { catchUp, isFailure } from './catchup.ts';
 import { checkFolder, type FolderCheck } from './check.ts';
 import { refOf, writeCommit, type CommitFile, type Owner, type Written } from './commit.ts';
 import { FolderError } from './folder.ts';
-import { fold } from './fold.ts';
 import { GitError, gitIn } from './git.ts';
-import { gitHubApi, GitHubError } from './github.ts';
+import { gitHubApi } from './github.ts';
 import {
   AGENT_NAMES,
   install,
@@ -33,7 +33,6 @@ import {
   type Agent,
   type Installed,
 } from './install.ts';
-import { keep, WorkflowError, type WorkflowOptions } from './keep.ts';
 import { tokenHeader, Workspace } from './remote.ts';
 import { installRepo, RepoError, type RepoInstalled } from './repo.ts';
 import { PERSONAL_SKILL, REPO_SKILL } from './skill.ts';
@@ -52,8 +51,7 @@ Usage:
   lo-overview transcript --out <folder> (--caller <agent> | --from <file>) [--json]
   lo-overview start <pull request's link> [--repo <folder>] [--json]
   lo-overview done <pull request's link> [--repo <folder>] [--json]
-  lo-overview keep --pr <number>
-  lo-overview fold --pr <number>
+  lo-overview catch-up [--pr <number>]
 
 Commands:
   install   Install the ${PERSONAL_SKILL.name} skill, which teaches a coding agent to write an overview
@@ -81,17 +79,19 @@ Commands:
   start     Mark the overview of the pull request as being written, in the repository's git
             folder or /tmp, so that the skill's hook starts no other writer for it meanwhile.
   done      Say the overview is written. When a push came in meanwhile, it says to write it again.
-  keep      For the repository's workflow: when pull request <number> comes from a fork, copy
-            the fork's refs/lo/pr/<number>, and the stack overview its header names, to
-            refs/lo/kept/pr/<number> and refs/lo/kept/stack/<id> in the repository, when it's an
-            overview Lo shows and the copy moves forward to it.
-  fold      For the repository's workflow: when pull request <number> has merged, add the terms
-            that wait for it to the repository's definitions, refs/lo/terms, and suggest there the
-            changes its overview marks (changed). When it closed without merging, drop the terms
-            that wait for it.
+  catch-up  For the repository's workflow. Add the terms that wait for each pull request that has
+            merged to the repository's definitions, refs/lo/terms, and drop those that wait for one
+            that closed without merging, however long ago. Then, for each pull request the runs
+            before left, and each updated since the last one began, or in the last 90 days the first
+            time: when it comes from a fork, copy the fork's refs/lo/pr/<number>, and the stack
+            overview its header names, to refs/lo/kept/pr/<number> and refs/lo/kept/stack/<id> in
+            the repository, when it's an overview Lo shows and the copy moves forward to it; and
+            when it merged, suggest the changes its overview marks (changed) in the definitions.
+            After 6 minutes it leaves the rest to the next run, at refs/lo/left. With --pr, only
+            pull request <number>, however old.
 
-            Both run in GitHub Actions, in the repository GITHUB_REPOSITORY names, with the token
-            in GITHUB_TOKEN, and fetch nothing but git data, as data.
+            It runs in GitHub Actions, in the repository GITHUB_REPOSITORY names, with the token in
+            GITHUB_TOKEN, and fetches nothing but git data, as data.
 
 Options:
   --claude        Install the skill for Claude Code, in ~/.claude/skills, or in skills in
@@ -116,8 +116,8 @@ Options:
   --help          Print this.
 
 Exit status: check and commit exit 0 when the overview has no errors, 1 when it has errors, and 2
-when it can't be checked. keep and fold exit 0 once they've done what there was to do, and 2 when
-they couldn't. The others exit 0 once they've done it, and 2 when they couldn't.
+when it can't be checked. catch-up exits 0 when nothing went wrong, though it may leave some to the
+next run, and 2 when something did. The others exit 0 once they've done it, and 2 when they couldn't.
 `;
 
 /** What the command line asks for. */
@@ -129,7 +129,7 @@ type Command =
   | { kind: 'commit'; dir: string; owner: Owner; repo: string | undefined; json: boolean }
   | { kind: 'transcript'; out: string; which: Which; json: boolean }
   | { kind: 'start' | 'done'; link: string; repo: string; json: boolean }
-  | { kind: 'keep' | 'fold'; pr: number };
+  | { kind: 'catchUp'; pr: number | undefined };
 
 /** Where the checker writes. */
 export interface Streams {
@@ -194,9 +194,8 @@ export async function main(
         }
         case 'commit':
           return await commit(command, streams);
-        case 'keep':
-        case 'fold':
-          return await workflow(command, streams, env);
+        case 'catchUp':
+          return await workflow(command.pr, streams, env);
         default:
           command satisfies never;
           throw new Error(`Unknown command ${JSON.stringify(command)}`);
@@ -300,14 +299,11 @@ function parse(args: readonly string[]): Command {
     throw new Error("--repo takes the pull request's repository.");
   }
   switch (name) {
-    case 'keep':
-    case 'fold': {
+    case 'catch-up': {
       if (rest.length > 0 || stack !== undefined || repo !== undefined || json) {
-        throw new Error(`${name} takes only --pr, the pull request's number.`);
+        throw new Error("catch-up takes only --pr, a pull request's number.");
       }
-      const number = numberOf(pr, 'pr');
-      if (number === undefined) throw new Error(`${name} needs --pr, the pull request's number.`);
-      return { kind: name, pr: number };
+      return { kind: 'catchUp', pr: numberOf(pr, 'pr') };
     }
     case 'install': {
       if (pr !== undefined || stack !== undefined)
@@ -383,11 +379,12 @@ function numberOf(given: string | undefined, option: 'pr' | 'stack'): number | u
 }
 
 /**
- * Runs `keep` or `fold`, as the repository's workflow does, in a repository of its own that's
- * removed after, and returns the exit status: 2 for anything that kept it from its work.
+ * Runs `catch-up`, as the repository's workflow does, for pull request `pr` alone when it's given,
+ * in a repository of its own that's removed after, and returns the exit status: 2 for anything that
+ * kept it from its work.
  */
 async function workflow(
-  { kind, pr }: Extract<Command, { kind: 'keep' | 'fold' }>,
+  pr: number | undefined,
   streams: Streams,
   env: NodeJS.ProcessEnv,
 ): Promise<number> {
@@ -396,7 +393,7 @@ async function workflow(
   try {
     const context = actionsContext(env);
     workspace = await Workspace.open(env);
-    const options: WorkflowOptions = {
+    await catchUp({
       pr,
       base: {
         name: context.repository,
@@ -410,17 +407,10 @@ async function workflow(
       github: gitHubApi(context.api, context.token),
       log,
       workspace,
-    };
-    if (kind === 'keep') await keep(options);
-    else await fold(options);
+    });
     return 0;
   } catch (error) {
-    if (
-      error instanceof ContextError ||
-      error instanceof WorkflowError ||
-      error instanceof GitHubError ||
-      error instanceof GitError
-    ) {
+    if (error instanceof ContextError || isFailure(error)) {
       log.error(error.message);
       return 2;
     }
@@ -458,7 +448,7 @@ function installed(where: readonly Installed[], json: boolean, streams: Streams)
 
 /** What's said of the workflow when `install --repo` writes one where there was none. */
 const WORKFLOW_NOTICE =
-  "The workflow runs on GitHub for every pull request, forks' too, with a token that can write to the repository. To leave it out, remove it, and pass --no-workflow each time you install.";
+  'The workflow runs on GitHub each time something lands on the default branch, with a token that can write to the repository. To leave it out, remove it, and pass --no-workflow each time you install.';
 
 /** What's said when `install --repo` replaces another of Lo's commands in Codex's file. */
 const REPLACED_NOTICE =
