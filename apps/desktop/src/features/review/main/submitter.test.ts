@@ -2706,6 +2706,9 @@ describe('an approval GitHub took', () => {
     const { made } = setup({ answers: [{ review: 'PRR_3' }] });
     await made.approve('t1', HEAD);
     expect(made.verdict('rozed-bot', PULL, facts(undefined, { on: OLDER }))).toBeUndefined();
+    // Nor does yours of an older one say anything of it, however late it's read.
+    const older = facts('APPROVED', { on: OLDER, head: HEAD, after: CATCHES_UP + 1 });
+    expect(approves(made, older)).toBe(true);
   });
 
   test('isn’t known while its answer is lost, which says so, and again once it’s found', async () => {
