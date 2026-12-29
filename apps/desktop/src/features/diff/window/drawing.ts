@@ -207,6 +207,18 @@ export class Pacer {
   #frame: number | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #stopped = false;
+  #waiting = false;
+
+  /** Holds what's to run until {@link goOn}. */
+  wait(): void {
+    this.#waiting = true;
+    this.#cancel();
+  }
+
+  goOn(): void {
+    this.#waiting = false;
+    if (this.#tasks.length > 0) this.#next();
+  }
 
   /** Runs `task` soon, after those before it. */
   run(task: () => void): void {
@@ -231,13 +243,19 @@ export class Pacer {
   stop(): void {
     this.#stopped = true;
     this.#tasks.length = 0;
+    this.#cancel();
+  }
+
+  #cancel(): void {
     if (this.#frame !== undefined) cancelAnimationFrame(this.#frame);
     clearTimeout(this.#timer);
+    this.#frame = undefined;
+    this.#timer = undefined;
   }
 
   /** Runs the next share once the next frame is painted. */
   #next(): void {
-    if (this.#frame !== undefined || this.#timer !== undefined) return;
+    if (this.#waiting || this.#frame !== undefined || this.#timer !== undefined) return;
     this.#frame = requestAnimationFrame(() => {
       this.#frame = undefined;
       this.#timer = setTimeout(this.#pump, 0);
@@ -952,10 +970,23 @@ export function draw(options: DrawOptions): Drawing {
     pacer.run(() => showMoves(true));
   };
   parent.addEventListener('scroll', scrolled, { capture: true, passive: true });
+  // What comes in can take a box between lines out of the page and put it back, which breaks off a
+  // word an input method has half written in it: it waits until the word is in. The next can start in
+  // the keystroke that ended it.
+  let written: ReturnType<typeof setTimeout> | undefined;
+  const composes = ({ type }: Event) => {
+    clearTimeout(written);
+    if (type === 'compositionstart') pacer.wait();
+    else written = setTimeout(() => pacer.goOn());
+  };
+  const composing = ['compositionstart', 'compositionend', 'focusout'] as const;
+  for (const type of composing) parent.addEventListener(type, composes);
   const stops = [
     () => {
       parent.removeEventListener('scroll', scrolled, { capture: true });
       clearTimeout(still);
+      for (const type of composing) parent.removeEventListener(type, composes);
+      clearTimeout(written);
     },
     keys.subscribe(() => view.setVimKeys(keys.vimKeys())),
     onExplained(tab.id, explain),

@@ -119,6 +119,9 @@ interface Overview {
   blobs: Map<string, Uint8Array>;
 }
 
+/** The overview's text. */
+const ARTIFACT = 'artifact.md';
+
 /** rozed-bot, as GitHub matches the commits it writes. */
 const BOT: Writer = { name: 'rozed-bot', login: 'rozed-bot' };
 
@@ -257,8 +260,15 @@ function json(outgoing: ServerResponse, status: number, body: unknown): void {
   outgoing.end(JSON.stringify(body));
 }
 
-/** Answers what GitHub would for `overview`'s commit, tree or blob at `path`; false for the rest. */
-function answerFor(overview: Overview, path: string, outgoing: ServerResponse): boolean {
+/**
+ * Answers what GitHub would for `overview`'s commit, tree or blob at `path`, or for its text by its
+ * path in the commit, which the query names; false for the rest.
+ */
+function answerFor(
+  overview: Overview,
+  { pathname: path, searchParams: query }: URL,
+  outgoing: ServerResponse,
+): boolean {
   const repo = '/repos/rozed-dev/e2e';
   const { name, login } = overview.writer;
   const who = { name, email: 'writer@example.com', date: '2026-11-11T09:30:00Z' };
@@ -280,6 +290,16 @@ function answerFor(overview: Overview, path: string, outgoing: ServerResponse): 
       })),
       truncated: false,
     });
+    return true;
+  }
+  if (path === `${repo}/contents/${ARTIFACT}` && query.get('ref') === overview.sha) {
+    const sha = overview.entries.find((entry) => entry.path === ARTIFACT)?.sha ?? '';
+    const bytes = overview.blobs.get(sha);
+    if (!bytes) json(outgoing, 404, { message: 'Not Found' });
+    else {
+      const content = Buffer.from(bytes).toString('base64');
+      json(outgoing, 200, { type: 'file', path: ARTIFACT, sha, encoding: 'base64', content });
+    }
     return true;
   }
   const blob = overview.blobs.get(path.slice(`${repo}/git/blobs/`.length));
@@ -410,7 +430,9 @@ async function frontOf(
     void (async () => {
       const body = await buffer(incoming);
       // The replay server serves GitHub's REST API under /api.
-      const path = new URL(incoming.url ?? '/', origin).pathname.replace(/^\/api\//, '/');
+      const asked = new URL(incoming.url ?? '/', origin);
+      asked.pathname = asked.pathname.replace(/^\/api\//, '/');
+      const path = asked.pathname;
       const { holds, terms } = ref;
       if (holds.kind === 'made' && !overviews.includes(holds.overview)) {
         overviews.push(holds.overview);
@@ -437,7 +459,7 @@ async function frontOf(
       if (ref.reading !== undefined && path.includes(APP_PULL.overview)) {
         await new Promise((resolve) => setTimeout(resolve, ref.reading));
       }
-      if (overviews.some((overview) => answerFor(overview, path, outgoing))) return;
+      if (overviews.some((overview) => answerFor(overview, asked, outgoing))) return;
       const method = incoming.method ?? 'GET';
       if (await wroteTerms(ref, written, { method, path, body }, outgoing)) return;
       if (path === '/graphql' && TIMELINE.test(body.toString())) {
