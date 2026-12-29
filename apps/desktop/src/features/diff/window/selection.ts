@@ -1,6 +1,7 @@
 // What's selected in the diff on screen, in the one that comes in its place: a push's has it selected
 // too where all its lines are there as they were, so `⌘C` right after takes what was picked. Where
-// they aren't, the push waits until nothing's selected (`waits.ts`).
+// they aren't, the push waits until nothing's selected, or until something within one line, as a
+// word, is out of sight (`waits.ts`).
 
 import { type DiffView, type Selected, selectedIn } from '@lo/ui/code';
 
@@ -61,6 +62,17 @@ export function selectedNext(
   const next = of.includes('coming') ? 'coming' : thereIn(selected, from, entries, loader);
   said.set(from.view, { of, next });
   return next;
+}
+
+/**
+ * Whether what's selected in `view` is in use, so that nothing takes it from under the reader: lines
+ * are wherever they are, as one may look at something else before commenting on them, and what's
+ * within one line, as a word, only while it can be seen, by what a key at it says.
+ */
+export function inUse(view: Pick<DiffView, 'selected' | 'keyState'>): boolean {
+  const across = view.selected()?.across ?? [];
+  const lines = across.reduce((count, { from, to }) => count + to - from + 1, 0);
+  return lines > 1 || view.keyState().away?.line === undefined;
 }
 
 /** `selected` in `from`, as `entries` have it, whose lines are all in: `gone` where they don't. */

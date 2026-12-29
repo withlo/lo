@@ -14,6 +14,7 @@ import { startCommands } from '../window/commands/index.ts';
 import { Menus, openMenu } from '../window/commands/menus.tsx';
 import { openPalette, Overlays } from '../window/commands/overlays.tsx';
 import { featureViews } from '../window/features.ts';
+import { SCROLLED } from '../window/hands.ts';
 import { Slots } from '../window/slots.tsx';
 import { installBridge } from '../window/test/bridge.ts';
 import {
@@ -946,6 +947,68 @@ test('`v`, or a part of a line, holds the push back too, until `Esc`', async () 
   pressIn(document.activeElement, { key: 'Escape' });
   await settled();
   expect(onScreen(host)).toMatchObject({ held: false, head: R4 });
+});
+
+/**
+ * Scrolls the diff on screen `away` from the line the cursor is on, and `back` to it, as a key or a
+ * press can too: nothing is laid out here, so it's the view that says what's in sight.
+ */
+function scrolling() {
+  const { view } = drawnFor(TAB.id)!;
+  const keyState = view.keyState.bind(view);
+  let away = false;
+  const line = () => {
+    away = false;
+    return true;
+  };
+  vi.spyOn(view, 'keyState').mockImplementation(() => ({
+    ...keyState(),
+    away: away ? { line } : undefined,
+  }));
+  return {
+    isAway: () => away,
+    away: () => {
+      away = true;
+      reader('wheel');
+    },
+    back: line,
+  };
+}
+
+test('a part of a line selected holds the push back only while it can be seen', async () => {
+  const { host } = await opened();
+  selects(22, 22);
+  const scroll = scrolling();
+  scroll.away();
+  act(() => mainAt(R7, null));
+  await settled();
+  scroll.back();
+  act(() => mainAt(R7, FILES));
+  await noteSays(host, 'r7 waits for your selection');
+  scroll.away();
+  await vi.waitFor(() => expect(onScreen(host)).toMatchObject({ held: false, head: R7 }));
+  expect(drawnFor(TAB.id)!.view.selected()).toBeUndefined();
+});
+
+test('lines selected hold it wherever they are, and a press on the note goes back to them', async () => {
+  const { host } = await opened();
+  selects(21, 23);
+  act(() => mainAt(R7, FILES));
+  await noteSays(host, 'r7 waits for your selection');
+  const code = document.activeElement;
+  const scroll = scrolling();
+  scroll.away();
+  await act(() => new Promise((resolve) => setTimeout(resolve, SCROLLED)));
+  await settled();
+  expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
+  const back = [...host.querySelectorAll('button')].find(
+    ({ textContent }) => textContent === 'your selection',
+  );
+  back?.focus();
+  act(() => back?.click());
+  expect(scroll.isAway()).toBe(false);
+  expect(document.activeElement).toBe(code);
+  expect(onScreen(host)).toMatchObject({ held: true, note: 'r7 waits for your selection' });
 });
 
 test('a command of Vim’s half typed holds the push back until its last key, or the window is left', async () => {

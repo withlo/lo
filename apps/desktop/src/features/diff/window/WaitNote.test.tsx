@@ -20,7 +20,15 @@ function Said({ waits, goes }: { waits: Wait | undefined; goes: boolean }) {
   const says = useSaysWait(waits, goes);
   return (
     says && (
-      <WaitNote tab="t1" waits={says} at="b" range="r1 → r3" drawn="a" onShow={() => undefined} />
+      <WaitNote
+        tab="t1"
+        waits={says}
+        at="b"
+        range="r1 → r3"
+        drawn="a"
+        onShow={() => undefined}
+        onBack={() => undefined}
+      />
     )
   );
 }

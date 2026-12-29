@@ -1,14 +1,14 @@
 // What a tab's next diff waits for once it's ready, before it takes the place of the one on screen:
 // nothing the reader is at is taken from under them. That's a comment being written on lines it
-// doesn't have, until GitHub has that, or it's closed; lines they've selected that it doesn't have as
-// they are, until nothing is; a thread open in its popover that it doesn't have, or a peek, until
-// that's closed; the lines of the files they're at; their hands (`hands.ts`), in the middle of a
-// press, a drag, an input method's word or a shortcut of several keys, whose last could be another's
-// alone; a dialog, a menu or a popover that's open, which is about the diff they see, and a command
-// chosen in one, which runs a moment after it closes; and for a second at most, what a key held down
-// or the wheel moves. They can have it at once by `⌘R`, by the note over the diff, or by asking for
-// its revision or for something only it has, but not from under their hands, or a dialog other than
-// the one they ask in.
+// doesn't have, until GitHub has that, or it's closed; lines they've selected that it doesn't have
+// as they are, until nothing is, or a part of one, as a word, until that's out of sight; a thread
+// open in its popover that it doesn't have, or a peek, until that's closed; the lines of the files
+// they're at; their hands (`hands.ts`), in the middle of a press, a drag, an input method's word or
+// a shortcut of several keys, whose last could be another's alone; a dialog, a menu or a popover
+// that's open, which is about the diff they see, and a command chosen in one, which runs a moment
+// after it closes; and for a second at most, what a key held down or the wheel moves. They can have
+// it at once by `⌘R`, by the note over the diff, or by asking for its revision or for something
+// only it has, but not from under their hands, or a dialog other than the one they ask in.
 
 import { KEY_EVENT, type Target } from '@lo/ui/commands';
 import {
@@ -27,7 +27,7 @@ import { onShowNow, showsNow } from '../../revisions/window/shared.ts';
 import { diffOf } from './drawing.ts';
 import { places } from './kept.ts';
 import type { Entry, Loader, Ready } from './loader.ts';
-import { selectedNext } from './selection.ts';
+import { inUse, selectedNext } from './selection.ts';
 import { drawnFor, revealWaiting } from './tabs.ts';
 import { type DrawnDiff, onBoxes, threader } from './threads.ts';
 import { drawnName, onWanted, wantedIn } from './wanted.ts';
@@ -152,7 +152,7 @@ function hasInHand(
   const from = drawnFor(tab);
   if (!from) return undefined;
   const selected = selectedNext(from, entries, loader);
-  if (selected === 'gone') return 'selection';
+  if (selected === 'gone' && inUse(from.view)) return 'selection';
   const goes = (thread: string) => threader()?.goesOn?.(tab, next, thread) !== false;
   if (!from.view.pinned().every(goes)) return 'thread';
   if (from.view.isPeeking()) return 'peek';

@@ -2,13 +2,14 @@
 // comment they're writing, or lines they've selected, that it doesn't have, a thread they've opened
 // that it doesn't have either, a peek, a file whose lines are slow to come, or something of theirs
 // that it comes after by itself, such as a dialog. All but the last have a button that shows it now,
-// as `⌘R` does.
+// as `⌘R` does. A press on "your selection" goes back to that, as a key at it does.
 
 import {
   Button,
   Glyphs,
   Key,
   keyAria,
+  LinkButton,
   LOADING_SLOW_MS,
   Tooltip,
   useControl,
@@ -50,6 +51,7 @@ export function WaitNote({
   range,
   drawn,
   onShow,
+  onBack,
 }: {
   tab: string;
   waits: Wait;
@@ -60,6 +62,8 @@ export function WaitNote({
   /** The head on screen. */
   drawn: string | undefined;
   onShow: () => void;
+  /** Goes back to what's selected in the view on screen. */
+  onBack: () => void;
 }) {
   const refresh = useControl('tab.refresh');
   const revisions = useRevisions(tab);
@@ -67,14 +71,21 @@ export function WaitNote({
   const pushed = range === undefined && at !== drawn;
   const name = range ?? (pushed ? revisionLabel(revisions, at ?? '') : undefined);
   const subject = name ?? (pushed ? 'The newest push' : 'The new base');
-  const text = `${subject} ${saysOf(waits)}`;
+  const says = `${subject} ${saysOf(waits)}`;
+  const text = waits === 'selection' ? `${says} ${SELECTION}` : says;
   const shows = `Show ${name ?? 'latest'}`;
   const keys = refresh?.off === undefined ? refresh?.keys : undefined;
   return (
     <span className="flex min-w-0 items-center gap-8">
       <Tooltip label={text} cut>
         <span role="status" data-fit className="truncate">
-          <Glyphs text={text} />
+          <Glyphs text={says} />
+          {waits === 'selection' && (
+            <>
+              {' '}
+              <LinkButton onClick={onBack}>{SELECTION}</LinkButton>
+            </>
+          )}
         </span>
       </Tooltip>
       {LASTING.has(waits) && (
@@ -96,10 +107,13 @@ export function WaitNote({
   );
 }
 
-/** What the note says of a view that `waits`, after its name. */
+/** What a view waits for that a press goes back to. */
+const SELECTION = 'your selection';
+
+/** What the note says of a view that `waits`, after its name, and before what a press goes back to. */
 function saysOf(waits: Wait): string {
   if (waits === 'comment') return 'waits for your comment';
-  if (waits === 'selection') return 'waits for your selection';
+  if (waits === 'selection') return 'waits for';
   if (waits === 'thread') return 'waits for the open thread';
   if (waits === 'lines') return 'waits for this file’s lines';
   return 'is ready';
