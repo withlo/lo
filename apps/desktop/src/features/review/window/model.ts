@@ -429,7 +429,12 @@ export function couldntSubmit(event: ReviewEventRow | undefined, pull: string): 
   return event === undefined ? `Couldn’t submit the review of ${pull}` : `${DIDNT[event]} ${pull}`;
 }
 
-/** What a review of `pull` that had left by the time it was canceled is titled. */
+/** What's said of a review the reader took back before it left. */
+export function cancelled(event: ReviewEventRow | undefined): string {
+  return `Cancelled your ${event === 'APPROVE' ? 'approval' : 'review'}`;
+}
+
+/** What a review of `pull` that had left by the time it was cancelled is titled. */
 export function couldntCancel(event: ReviewEventRow | undefined, pull: string): string {
   return `Couldn’t cancel the ${event === 'APPROVE' ? 'approval' : 'review'} of ${pull}`;
 }

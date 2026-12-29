@@ -984,12 +984,13 @@ describe('a review that waits for a comment in it', () => {
     expect(takesBack()).toEqual([['review.takeBack', { id: 'v0' }]]);
     // The header says it waits until main has it taken back.
     expect([sents.get('v0')?.stage, submitting.get('v0')]).toEqual(['going', 'waiting']);
+    expect(toasts()).toEqual([]);
     heard(standing(null));
     answer.resolve({ kind: 'takenBack' });
     await answered();
     expect([sents.get('v0'), submitting.get('v0')]).toEqual([undefined, null]);
     expect(written.posted.at(-1)).toBeUndefined();
-    expect(toasts()).toEqual([]);
+    expect(toasts()).toEqual(['Cancelled your approval']);
     // Its summary stays, for the next.
     openDialog(TAB, 'APPROVE');
     expect(dialog()?.text).toBe('Ship it.');
@@ -1031,6 +1032,7 @@ describe('a review that waits for a comment in it', () => {
     leave();
     expect(drafts()).toEqual([{ id: 'v0', as: 'rozed-bot', text: 'Ship it, once green.' }]);
     expect([sents.get('v0'), submitting.get('v0')]).toEqual([undefined, null]);
+    expect(toasts()).toEqual(['Cancelled your approval']);
     before.resolve(undefined);
     await answered();
     expect([sent(), takesBack()]).toEqual([[], []]);
@@ -1066,7 +1068,7 @@ describe('a review that waits for a comment in it', () => {
     await leaves();
     expect(takesBack()).toHaveLength(1);
     expect([sents.get('v0'), submitting.get('v0')]).toEqual([undefined, null]);
-    expect(toasts()).toEqual([]);
+    expect(toasts()).toEqual(['Cancelled your approval']);
   });
 
   test('can’t be taken back once its answer is lost, before that comes here too', async () => {

@@ -349,7 +349,7 @@ const REMOVED = 'The account was removed.';
 const NOT_SHOWN = 'GitHub doesn’t show your approval yet.';
 
 /** Why an approval for approve and ship didn't go that was taken back in the dialog. */
-const CANCELED: SubmitRefusal = { kind: 'github', message: 'The approval was canceled.' };
+const CANCELED: SubmitRefusal = { kind: 'github', message: 'The approval was cancelled.' };
 
 /** Why a review didn't go that Lo quit before. */
 const QUITTING: SubmitRefusal = { kind: 'quit' };

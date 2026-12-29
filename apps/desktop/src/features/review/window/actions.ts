@@ -23,6 +23,7 @@ import {
   refuse,
   onceRoom,
   saidBy,
+  sayInBar,
   withdraw,
   type NoteMore,
 } from '../../../window/commands/notices.tsx';
@@ -75,6 +76,7 @@ import {
 } from '../contract.ts';
 import { comments, main } from './main.ts';
 import {
+  cancelled,
   couldntCancel,
   couldntSubmit,
   headOnScreen,
@@ -494,23 +496,26 @@ export function closeDialog(): void {
 
 /**
  * The dialog's reader leaves it: the review it shows on its way, or waiting to be, is taken back, its
- * summary kept. One main hasn't been handed yet never is. The header says how any other stands until
- * main has it taken back, as its answer says ({@link send}), or it goes on: once it had left, a toast
- * says that.
+ * summary kept, and the status bar says so. One main hasn't been handed yet never is. The header says
+ * how any other stands until main has it taken back, as its answer says ({@link send}), or it goes on:
+ * once it had left, a toast says that.
  */
 export function leave(): void {
   const { dialog } = reviewStore.getState();
   closeDialog();
   if (!dialog || !isGoing(sents.get(dialog.view), submitting.get(dialog.view))) return;
   const { view, number } = dialog;
+  const event = sents.get(view)?.event;
   const unhanded = handing.get(view);
   if (unhanded) {
     unhanded.drop();
+    sayInBar(cancelled(event));
     return;
   }
   main()
     .takeBack({ id: view })
     .then((inTime) => {
+      if (inTime) sayInBar(cancelled(event));
       const sent = sents.get(view);
       // One that didn't go for something else says so itself.
       if (inTime || sent === undefined || sent.stage === 'failed') return;

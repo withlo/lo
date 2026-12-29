@@ -1393,13 +1393,14 @@ trust.
   holds a review the same way, so one you deleted is never published unseen: "1 delete isn't
   confirmed yet", and if it didn't go, "1 comment you deleted is still in your pending review."
   `Esc` in the dialog, opened again, or its Cancel, takes any review back until the moment it
-  leaves, and if it had left, a toast says so; a click outside leaves it be. Deleting or editing a
-  comment in one that waits takes it back too: that goes at once, the header says "Couldn't approve
-  r5", and its tooltip and the dialog say why: "You deleted a comment in it." What you write
-  meanwhile goes after it, and says "After your review". The repo's account can't be switched until
-  it has gone. It has 30 seconds from the answer it waited for, and two minutes in all. Quitting
-  takes it back too, and Lo says so when it next starts. Approve and merge doesn't wait: it's dimmed
-  meanwhile, with "1 comment isn't confirmed yet".
+  leaves. The header has "Approve…" again, and the status bar says "Cancelled your approval"; if it
+  had left, a toast says so. A click outside leaves it be. Deleting or editing a comment in one that
+  waits takes it back too: that goes at once, the header says "Couldn't approve r5", and its tooltip
+  and the dialog say why: "You deleted a comment in it." What you write meanwhile goes after it, and
+  says "After your review". The repo's account can't be switched until it has gone. It has 30
+  seconds from the answer it waited for, and two minutes in all. Quitting takes it back too, and Lo
+  says so when it next starts. Approve and merge doesn't wait: it's dimmed meanwhile, with "1
+  comment isn't confirmed yet".
 - **Shown everywhere.** From the press the review's comments are posted, nothing counts them as
   pending, and the review is in the timeline, with a ring where its time goes while GitHub takes
   more than a moment. What goes with it is what was pending at the press: a comment sent since is on

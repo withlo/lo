@@ -754,7 +754,8 @@ that floats.
   next takes it away, or four seconds do. It's a toast only where no bar can say it: in a tab with
   none, under a dialog's scrim, with several reasons, or with a button for what to do instead. What
   GitHub refused of something already sent isn't one: its card or its box says so, or a toast where
-  that isn't on screen, as the reader may be elsewhere by then.
+  that isn't on screen, as the reader may be elsewhere by then. It says what a press took back too,
+  where the view only goes back to how it was: "Cancelled your approval".
 - **`ToastStack`** shows results at the bottom right, above the status bar: three at most, four
   seconds each, paused under the pointer or focus, and while the reader is in another window. One
   with an action or Details stays eight seconds, and stays while its Details is open. A toast is one

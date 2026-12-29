@@ -1555,7 +1555,7 @@ describe('a review of a comment whose answer was lost', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(state()).toBe('sending');
     expect(made.takeBack('t1')).toBe(true);
-    const why = 'The approval was canceled.';
+    const why = 'The approval was cancelled.';
     await expect(approving).resolves.toEqual({ kind: 'refused', why });
     expect([state(), pressed.list(), sent]).toEqual([null, [], []]);
   });
