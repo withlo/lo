@@ -5421,6 +5421,7 @@ export function keepBoxesOf(kept: ReadonlySet<string>): void {
     dropped.delete(view);
     answers.delete(view);
     if (discarded?.view === view) setDiscarded(undefined);
+    heard.delete(view);
     caught.delete(view);
     early.delete(view);
   }
