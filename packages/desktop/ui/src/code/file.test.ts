@@ -649,6 +649,75 @@ describe('a push', () => {
     }
   });
 
+  test('a line selected with nothing on it goes on too, and ends where it changes', () => {
+    const [empty, more, words] = [
+      ['a', '', 'b'],
+      ['new', 'a', '', 'b'],
+      ['a', 'c', 'b'],
+    ];
+    const shown = open(events(), { lines: empty });
+    shown.focus();
+    shown.reveal(onLine(2));
+    vim().keys('V');
+    const added = [{ old: { start: 1, end: 1 }, new: { start: 1, end: 2 } }];
+    const changed = [{ old: { start: 2, end: 3 }, new: { start: 2, end: 3 } }];
+    expect(shown.keepsSelected(changed)).toBe(false);
+    // Nor where the file has no lines to show any more.
+    expect(shown.keepsSelected(undefined)).toBe(false);
+    expect(shown.keepsSelected(added)).toBe(true);
+    shown.setFile({ lines: more, changes: added, marks: [] });
+    expect(shown.keyState()).toMatchObject({ mode: 'visual', target: { at: { from: 3, to: 3 } } });
+    shown.setFile({
+      lines: empty,
+      changes: [{ old: added[0]!.new, new: added[0]!.old }],
+      marks: [],
+    });
+    shown.setFile({ lines: words, changes: changed, marks: [] });
+    expect(shown.keyState().mode).toBe('normal');
+    expect(shown.keepsSelected(undefined)).toBe(true);
+  });
+
+  test('what’s in hand is the same after it, and as it’s selected again', () => {
+    const shown = open();
+    shown.focus();
+    shown.reveal(onLine(13));
+    vim().keys('V');
+    const { selected } = shown.inHand();
+    expect(selected).toBeDefined();
+    vim().keys('0');
+    shown.setFile({ lines: pushed, changes, marks: [] });
+    expect(shown.inHand().selected).toBe(selected);
+    vim().keys('j');
+    expect(shown.inHand().selected).toBeGreaterThan(selected!);
+  });
+
+  test('its colors, hints and what’s found in it are the push’s at once', () => {
+    const keyword = tokenNames.indexOf('keyword');
+    const hint = (line: number, label: string): Mark => ({
+      kind: 'hint',
+      at: { file: 'a', side: 'new', line },
+      label,
+    });
+    const shown = open(events(), { marks: [hint(1, 'was')] });
+    // Given later, one waits for the reader's next input.
+    Object.defineProperty(parent!.querySelector('.lo-fileview'), 'clientHeight', { value: 600 });
+    shown.setMarks([hint(1, 'late')]);
+    shown.finder.find('another');
+    expect(shown.finder.found?.count).toBe(0);
+    shown.setFile({
+      lines: pushed,
+      changes,
+      tokens: Uint32Array.of(0, 4, keyword),
+      marks: [hint(2, 'now')],
+    });
+    const colored = [...parent!.querySelectorAll('.lo-syn-keyword')];
+    expect(colored.map((each) => each.textContent)).toEqual(['line']);
+    expect(hinted()).toEqual(['line 2now']);
+    vim().content.dispatchEvent(new Event(KEY_EVENT, { bubbles: true }));
+    expect(hinted()).toEqual(['line 2now']);
+    expect(shown.finder.found?.count).toBe(1);
+  });
+
   test('a peek open closes, and focus in it goes to the code', () => {
     const shown = open();
     shown.focus();
@@ -679,6 +748,15 @@ describe('a push', () => {
 });
 
 describe('peeks', () => {
+  test('gone back to, it’s where the cursor is, with focus in the code', () => {
+    const shown = open();
+    shown.peek(at(8), definition());
+    shown.reveal(onLine(30));
+    shown.backTo('peek');
+    expect(cursorAt(shown)).toMatchObject({ at: at(8) });
+    expect(document.activeElement).toBe(vim().content);
+  });
+
   test('a peek opens under its line, and closes, saying whether there was one', () => {
     const shown = open();
     expect(shown.peek(at(3), undefined)).toBe(false);

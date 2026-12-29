@@ -977,6 +977,28 @@ test('a push’s lines come and go above the screen in the whole file, and what�
   }
 });
 
+test('a push leaves the whole file’s cursor its column as it goes on down, and a jump just made where it goes', async () => {
+  const page = await openWhole();
+  // Line 36 is shorter than 37, which the arrow goes to the end of from its own.
+  const down = async (push: boolean) => {
+    await page.evaluate(() => window.harness.fileCursor(37));
+    await page.keyboard.press('End');
+    await page.keyboard.press('ArrowUp');
+    if (push) await page.evaluate(() => window.harness.pushFile(40));
+    await page.keyboard.press('ArrowDown');
+    return page.evaluate(() => window.harness.cursorColumn());
+  };
+  const column = await down(false);
+  expect(column).toBeGreaterThan('line 36'.length);
+  expect(await down(true)).toBe(column);
+  const at = await page.evaluate(() => {
+    window.harness.fileCursor(200);
+    window.harness.pushFile(0);
+    return window.harness.lineTop(160);
+  });
+  expect(at).toBeGreaterThan(0);
+});
+
 test('in the whole file, a search that finds nothing has the screen as it was before it', async () => {
   const page = await openWhole();
   await page.evaluate(() => {

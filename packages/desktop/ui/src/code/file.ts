@@ -194,9 +194,8 @@ class WholeFile implements FileView {
             tokens: () => this.#tokens,
           }),
           peekField,
-          EditorView.updateListener.of(({ selectionSet, docChanged, startState, state }) => {
-            // A push's lines take it with them: it's the same.
-            if (selectionSet && !docChanged && !state.selection.eq(startState.selection)) {
+          EditorView.updateListener.of(({ selectionSet, startState, state }) => {
+            if (selectionSet && !state.selection.eq(startState.selection)) {
               this.#selection = nextInHand();
             }
           }),

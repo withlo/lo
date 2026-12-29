@@ -1186,6 +1186,11 @@ const harness = {
     if (target.kind !== 'line') return undefined;
     return 'line' in target.at ? target.at.line : target.at.to;
   },
+  /** The column the cursor is at. */
+  cursorColumn(): number | undefined {
+    const { target } = (shown ?? file()).keyState();
+    return target.kind === 'line' && 'line' in target.at ? target.at.column : undefined;
+  },
   /** The unchanged lines whose text is all on screen, and how far down it each starts. */
   onScreen(): { line: number; top: number }[] {
     const { height } = screen();
