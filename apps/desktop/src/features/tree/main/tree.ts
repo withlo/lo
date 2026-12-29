@@ -603,8 +603,7 @@ export class TreeTab {
     if (short.length === 0) return NO_ATTRIBUTES;
     const paths = short.map(localPath);
     try {
-      if (download) await repo.downloadAttributes(head, paths);
-      const said = await repo.attribute(head, 'linguist-generated', paths);
+      const said = await repo.attribute(head, 'linguist-generated', paths, { download });
       const each = said.map((attribute) => attribute && linguistBoolean(attribute));
       return {
         of: new Map(short.map((file, index) => [file, each[index]])),

@@ -323,9 +323,9 @@ describe('TreeTab', () => {
     });
     // The copy lacks `.gitattributes`, and GitHub is slow to give it.
     const { promise: answered, resolve: answer } = Promise.withResolvers<void>();
-    const slow = withMethod(repo, 'downloadAttributes', async (rev, paths) => {
-      await answered;
-      return repo.downloadAttributes(rev, paths);
+    const slow = withMethod(repo, 'attribute', async (rev, attribute, paths, options) => {
+      if (options?.download) await answered;
+      return repo.attribute(rev, attribute, paths, options);
     });
     const { tree, settled } = treeTab({ clone: () => Promise.resolve(slow) });
     tree.update({
