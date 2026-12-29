@@ -83,8 +83,8 @@ import {
   type DraftPlaceRow,
   type DraftRow,
   type DraftsView,
-  type DraftWaits,
   type EditPlaceRow,
+  type GoesIn,
   type JoinedView,
   type Numbered,
   type OldSide,
@@ -98,6 +98,7 @@ import {
   type ThreadPlaceRow,
   type ThreadRow,
   type UnsaidAct,
+  type UnsaidComment,
   type Unsettled,
 } from '../contract.ts';
 import { CATCHES_UP, LOOKS } from '../../review/contract.ts';
@@ -785,8 +786,9 @@ export class Writer {
    * blank removes it. `home`, when it's given, is the overview's code block its box was written on,
    * or none. `on` is what the window says numbers its lines, on the diff's old side: where the view
    * starts elsewhere by now, it goes to its lines there. `waits` says what the comment goes in, for
-   * one pressed to go that waits for a file in it to upload. Refused where another view has written
-   * it since this one closed: what's there is newer.
+   * one pressed to go that waits for a file in it to upload, and `pressed`, for one that didn't go,
+   * or that nobody can tell of. Refused where another view has written it since this one closed:
+   * what's there is newer.
    */
   save(
     id: string,
@@ -795,7 +797,7 @@ export class Writer {
     text: string,
     home?: DraftHomeRow | null,
     on?: Numbered,
-    waits?: DraftWaits,
+    { waits, pressed }: { waits?: GoesIn | undefined; pressed?: GoesIn | undefined } = {},
   ): void {
     const { login, pull } = this.wrote(id, as);
     const { drafts } = this.#options;
@@ -811,9 +813,23 @@ export class Writer {
     const block =
       home && kept && at !== place && at.kind === 'thread' ? homeOn(home, at, kept) : home;
     const begun = text.trim() !== '' && drafts.get(login, pull, at) === undefined;
-    if (drafts.save(login, pull, at, text, block, kept, waits)) this.#changed({ login, pull });
+    if (drafts.save(login, pull, at, text, block, kept, waits, pressed)) {
+      this.#changed({ login, pull });
+    }
     this.#toItsLines(id, at, kept);
     if (begun) this.#toLatest(id, at);
+  }
+
+  /**
+   * The comments that waited for a file to upload as the window they were pressed in went, so they
+   * didn't go: each once.
+   */
+  unsaid(): UnsaidComment[] {
+    return this.#options.drafts.takeWaiting().map(({ account, pull, place }) => {
+      this.#changed({ login: account, pull });
+      const { owner, name: repo } = pull.repo;
+      return { pull: { kind: 'pull', owner, repo, number: pull.number }, as: account, place };
+    });
   }
 
   /**
@@ -880,14 +896,15 @@ export class Writer {
 
   /**
    * Runs `send`, of the text at `place` on view `id` written as `as`, its lines on the old side
-   * numbered as `on` says, and keeps it as `as`'s draft where it's refused before it began: once the
-   * view acts as another account, or its tab has closed.
+   * numbered as `on` says, and keeps it as `as`'s draft, which `goes` in the review or alone, where
+   * it's refused before it began: once the view acts as another account, or its tab has closed.
    */
   async keeping<T>(
     id: string,
     as: string,
     place: DraftPlaceRow,
     text: string,
+    goes: GoesIn,
     send: () => Promise<T>,
     on?: Numbered,
   ): Promise<T> {
@@ -895,7 +912,7 @@ export class Writer {
       return await send();
     } catch (error) {
       if (error instanceof IpcError && (error.code === 'account' || error.code === 'missing')) {
-        this.save(id, as, place, text, undefined, on);
+        this.save(id, as, place, text, undefined, on, { pressed: goes });
       }
       throw error;
     }
@@ -921,7 +938,8 @@ export class Writer {
    * pressed: one whose draft has gone from `pressed` since is sent from where it is, as `pressed`
    * names other lines now. `on` is what the window says numbers its lines, on the diff's old side:
    * it goes only where GitHub has the same ones, as numbered there or as the view numbers them now.
-   * `send` names the send, for {@link Writer.named}.
+   * `goes` is what it goes in, as the window has it, and `send` names the send, for
+   * {@link Writer.named}.
    */
   send(
     id: string,
@@ -931,8 +949,14 @@ export class Writer {
     {
       heard = 0,
       on,
+      goes = how === 'review' ? 'review' : 'alone',
       send = crypto.randomUUID(),
-    }: { heard?: number | undefined; on?: Numbered | undefined; send?: string } = {},
+    }: {
+      heard?: number | undefined;
+      on?: Numbered | undefined;
+      goes?: GoesIn;
+      send?: string;
+    } = {},
   ): Promise<SendOutcome> {
     const info = this.#options.view(id);
     if (!info) throw new IpcError('missing', 'There’s no pull request’s tab with that id.');
@@ -956,7 +980,7 @@ export class Writer {
     // window holds what comes after the answer. The refusals above come first (`refusedAtOnce`).
     this.#options.drafts.writes(target.login, target.pull, place, id);
     const old = place === pressed ? this.#asWritten(id, place, on) : (kept?.old ?? null);
-    this.#options.drafts.save(target.login, target.pull, place, text, undefined, old);
+    this.#options.drafts.save(target.login, target.pull, place, text, undefined, old, null, goes);
     const pull = target.pull.key;
     this.#sends.set(key, send);
     this.#sending.set(key, this.#lastWrite.has(pull) ? 'waiting' : 'sending');
@@ -1109,7 +1133,7 @@ export class Writer {
     }
     // As for a comment, the refusals above come before the drafts say anything.
     this.#options.drafts.writes(login, pull, place, id);
-    this.#options.drafts.save(login, pull, place, text);
+    this.#options.drafts.save(login, pull, place, text, undefined, null, null, 'alone');
     this.#sending.set(key, this.#lastWrite.has(pull.key) ? 'waiting' : 'sending');
     this.#changed(target);
     this.#askedSince(place.comment, 'changed');
@@ -2836,6 +2860,7 @@ export class Writer {
       text: kept.text,
       savedAt: Math.max(0, Math.round(kept.savedAt)),
       restored: kept.restored,
+      ...(kept.pressed === null ? {} : { pressed: kept.pressed }),
       sending: this.#standing(key, kept) ?? null,
       ...(send === undefined ? {} : { send }),
       sent: kept.sent,

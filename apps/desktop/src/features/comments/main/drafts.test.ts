@@ -50,6 +50,7 @@ test('a draft is saved as typed, comes back restored, and blank text removes it'
       home: null,
       old: null,
       waits: null,
+      pressed: null,
     },
   ]);
   const again = new DraftStore(db);
@@ -105,8 +106,37 @@ test('a draft pressed to go that waits for a file says so once, through a restar
   expect(again.takeWaiting()).toEqual([{ account: 'rozed-bot', pull: PULL, place: waits }]);
   expect(again.takeWaiting()).toEqual([]);
   expect(new DraftStore(db).takeWaiting()).toEqual([]);
-  // It's a draft like any other from then on.
-  expect(again.get('rozed-bot', PULL, waits)).toMatchObject({ text: 'With a file' });
+  // It didn't go, from then on.
+  const kept = { text: 'With a file', pressed: 'alone' };
+  expect(again.get('rozed-bot', PULL, waits)).toMatchObject(kept);
+  expect(new DraftStore(db).get('rozed-bot', PULL, waits)).toMatchObject(kept);
+});
+
+test('a draft pressed to go says what it was to go in until GitHub has it, whatever’s typed in it since', () => {
+  const db = database();
+  const store = new DraftStore(db);
+  const place = on(R1, 'a.ts', 4);
+  const kept = () => {
+    const now = store.get('rozed-bot', PULL, place)?.pressed;
+    expect(new DraftStore(db).get('rozed-bot', PULL, place)?.pressed).toBe(now);
+    return now;
+  };
+  store.save('rozed-bot', PULL, place, 'Sent', undefined, null, null, 'review');
+  store.markSent('rozed-bot', PULL, place, 'Sent');
+  expect(kept()).toBe('review');
+  // Its answer was lost, and words were added to it before it was found.
+  store.save('rozed-bot', PULL, place, 'Sent, and more', undefined, null, null, 'review');
+  expect(kept()).toBe('review');
+  store.took('rozed-bot', PULL, place, 'Sent');
+  expect(store.get('rozed-bot', PULL, place)).toMatchObject({ text: 'Sent, and more' });
+  expect(kept()).toBeNull();
+  // Refused, it's still that, until the reader takes it back.
+  store.save('rozed-bot', PULL, place, 'Sent, and more', undefined, null, null, 'alone');
+  store.markSent('rozed-bot', PULL, place, 'Sent, and more');
+  store.markSent('rozed-bot', PULL, place, null);
+  expect(kept()).toBe('alone');
+  expect(store.save('rozed-bot', PULL, place, 'Sent, and more')).toBe(true);
+  expect(kept()).toBeNull();
 });
 
 test('a place of a kind Lo doesn’t know is kept in the database and never opened', () => {

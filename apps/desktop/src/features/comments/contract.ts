@@ -420,18 +420,27 @@ export const sending = z.enum([
 export type Sending = z.output<typeof sending>;
 
 /**
+ * What a comment that was pressed to go goes in: your pending review, or nothing (`alone`), as an
+ * edit does, or one posted at once.
+ */
+export const goesIn = z.enum(['review', 'alone']);
+export type GoesIn = z.output<typeof goesIn>;
+
+/**
  * A comment box's draft: where it is, its text, when it was last saved, whether it was saved before
  * Lo started, and how sending it stands, with the text sent while it may be on GitHub, and when, by
  * GitHub's clock, once Lo knows how far it is from this computer's. A comment's on its way, or
  * looked for, has `send`, which names that send. An edit's has `base`, the comment's text on GitHub
  * when the edit started. One written on an overview's code block has `home`, the block. One on the
- * diff's old side has `old`, what its lines are numbered in.
+ * diff's old side has `old`, what its lines are numbered in. One pressed to go has `pressed`, what it
+ * was to go in, until GitHub has it: if it isn't on its way, it didn't go, or Lo can't tell.
  */
 export const draftRow = z.strictObject({
   place: draftPlace,
   text: z.string().max(BODY_LIMIT),
   savedAt: z.number().int().nonnegative(),
   restored: z.boolean(),
+  pressed: goesIn.optional(),
   sending: sending.nullable(),
   sent: z.string().max(BODY_LIMIT).nullable(),
   sentAt: z.number().int().nonnegative().nullable(),
@@ -765,13 +774,6 @@ export const deleteAsked = z.strictObject({
 export type DeleteAsked = z.output<typeof deleteAsked>;
 
 /**
- * What a comment that was pressed to go, and waits for a file in it to upload, goes in: your pending
- * review, which waits for it too, or nothing (`alone`), as an edit does.
- */
-export const draftWaits = z.enum(['review', 'alone']);
-export type DraftWaits = z.output<typeof draftWaits>;
-
-/**
  * A comment, or an edit, that didn't go, as its window went while it waited for a file in it to
  * upload: whose draft it is (`as`), on which pull request, and where.
  */
@@ -846,10 +848,11 @@ export const contract = defineContract('comments', {
      * when it's given, is the code block the box was written on, or none; otherwise the draft keeps
      * the one it has. A comment on the diff's old side says `on`, what numbers its lines: the view
      * may start elsewhere by now, and its draft goes to its lines there. `waits` says the comment was
-     * pressed to go, and waits for a file in it to upload (`unsaid`). A view whose tab has closed
-     * keeps it too: what was typed last can come as the tab goes, unless another view has written it
-     * since. Fails as `missing` for no such view, and as `refused` for that, or for an account it
-     * never acted as.
+     * pressed to go, and waits for a file in it to upload (`unsaid`): the review it goes in waits for
+     * it too. `pressed` says it was pressed and didn't go, or that nobody can tell. A view whose tab
+     * has closed keeps it too: what was typed last can come as the tab goes, unless another view has
+     * written it since. Fails as `missing` for no such view, and as `refused` for that, or for an
+     * account it never acted as.
      */
     draft: {
       input: z.strictObject({
@@ -859,7 +862,8 @@ export const contract = defineContract('comments', {
         text: z.string().max(BODY_LIMIT),
         home: draftHome.nullable().optional(),
         on: numbered.optional(),
-        waits: draftWaits.optional(),
+        waits: goesIn.optional(),
+        pressed: goesIn.optional(),
       }),
       reply: reply<void>(),
     },
@@ -933,8 +937,8 @@ export const contract = defineContract('comments', {
      * as the draft until GitHub takes it. One write to a pull request goes at a time: this one waits
      * for the last one's answer. Never sent again by itself. `moves` is what the view's drafts last
      * said: one whose draft has gone from `place` since is sent from where it is. `on` is what numbers
-     * its lines on the old side, as `draft` has it. `send` names this send, for the comment GitHub
-     * makes of it to be told by. This and the other writes below are refused as `account`, and nothing
+     * its lines on the old side, as `draft` has it. `goes` is what it goes in, as the window has it at
+     * the press. `send` names this send, for the comment GitHub makes of it to be told by. This and the other writes below are refused as `account`, and nothing
      * is sent, once the view acts as another account than `as`.
      */
     send: {
@@ -946,6 +950,7 @@ export const contract = defineContract('comments', {
         how: z.enum(['review', 'now']),
         moves,
         on: numbered.optional(),
+        goes: goesIn,
         send: sendId,
       }),
       reply: reply<SendOutcome>(),

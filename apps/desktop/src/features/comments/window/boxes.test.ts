@@ -103,7 +103,6 @@ import {
   lastDiscarded,
   leaveBoxes,
   leavingFrom,
-  joinReview,
   markDrafts,
   missed,
   undiscard,
@@ -3982,7 +3981,7 @@ describe('sending', () => {
       const again = send(box, 'now');
       expect(last()).toEqual({ ...kept, waits: 'alone' });
       close();
-      expect(last()).toEqual(kept);
+      expect(last()).toEqual({ ...kept, pressed: 'alone' });
       uploaded();
       await again;
       expect(asked('comments.send')).toEqual([]);
@@ -5418,7 +5417,7 @@ function standsOnFive(changes: Partial<DraftRow>): void {
   takeDrafts({
     id: VIEW,
     login: 'rozed-bot',
-    drafts: [row(onLines(null, 5), 'Ship it?', changes)],
+    drafts: [row(onLines(null, 5), 'Ship it?', { pressed: 'review', ...changes })],
   });
 }
 
@@ -5794,8 +5793,40 @@ describe('beside lines', () => {
       // Nor once there's a review it wasn't sent to go in.
       const review = { kind: 'pending', id: 'PRR_1', commit: HEAD, comments: 1 } as const;
       threads.takeReview({ id: VIEW, review });
-      joinReview(VIEW);
       expect(missed.get(VIEW)).toEqual([]);
+    });
+
+    test.each(['before Lo looked again', 'as Lo looked again'])(
+      'one found on GitHub isn’t left out, though words were added to it %s',
+      async (when) => {
+        const { box, drawn } = await reviewed();
+        standsAs('unknown');
+        drawn.at(-1)!.on.change('Ship it now?');
+        const typed = { text: 'Ship it now?' };
+        standsOnFive({ ...typed, sending: 'unknown', sent: 'Ship it?' });
+        expect(missed.get(VIEW)).toEqual([UNSURE]);
+        if (when.startsWith('as')) {
+          standsOnFive({ ...typed, sending: 'checking', sent: 'Ship it?' });
+          expect(missed.get(VIEW)).toEqual([]);
+        }
+        // Main has its new words as a draft that was never pressed.
+        standsOnFive({ ...typed, pressed: undefined });
+        expect(box.state).toMatchObject({ ...typed, sending: null });
+        expect(missed.get(VIEW)).toEqual([]);
+        expect(unsentAmong(VIEW, [sentId(box.send!)])).toBeUndefined();
+      },
+    );
+
+    test('one refused before it reached main is left out after a restart too: main keeps that', async () => {
+      const last = () => asked('comments.draft').at(-1);
+      const kept = { id: VIEW, place: onLines(null, 5), text: 'Ship it?', home: null };
+      const { box } = await opened();
+      answers['comments.send'] = () => ({ kind: 'refused', refusal: { kind: 'busy' } });
+      await send(box, 'review');
+      expect(missed.get(VIEW)).toEqual([NOT_SENT]);
+      expect(last()).toEqual({ ...kept, pressed: 'review' });
+      await send(box, 'now');
+      expect(last()).toEqual({ ...kept, pressed: 'alone' });
     });
 
     test.each(['GitHub refused it', 'Lo found it never came'])(
@@ -5834,39 +5865,35 @@ describe('beside lines', () => {
         const edit = { kind: 'edit', thread: 'T2', comment: 'C_mine' } as const;
         takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: [row(edit, 'Ship it now?')] });
         expect(missed.get(VIEW)).toEqual([]);
-        const drafts = [row(edit, 'Ship it now?', { sending })];
+        const drafts = [row(edit, 'Ship it now?', { sending, pressed: 'alone' })];
         takeDrafts({ id: VIEW, login: 'rozed-bot', drafts });
         expect(missed.get(VIEW)).toEqual([{ edit: 'C_mine', unsure: false }]);
       },
     );
 
-    test('one main sent before this window was there goes in it once the pending review is known', () => {
-      threads.whenReviewComes(joinReview);
-      onTestFinished(() => threads.whenReviewComes(() => undefined));
-      const mine = threadRow('T_mine', 9);
-      mainHas({ ...mine, comments: mine.comments.map((each) => ({ ...each, state: 'PENDING' })) });
+    test('those pressed before this window was there go in the review as they were pressed to', () => {
+      mainHas();
       fakeDiff();
-      const lost = (['checking', 'unknown'] as const).map((sending, at) =>
-        row(onLines(null, 5 + at), 'Ship it?', {
-          sending,
-          sent: 'Ship it?',
-          send: `e1d1a1b2-52a5-4d0b-8a53-0f6a4b0f1a0${at}`,
-          restored: true,
-        }),
-      );
-      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts: lost });
+      const pressed = (at: number, changes: Partial<DraftRow>) =>
+        row(onLines(null, at), 'Ship it?', { restored: true, pressed: 'review', ...changes });
+      const looked = (sending: 'checking' | 'unknown', at: number) => ({
+        sending,
+        sent: 'Ship it?',
+        send: `e1d1a1b2-52a5-4d0b-8a53-0f6a4b0f1a0${at}`,
+      });
+      const drafts = [
+        pressed(5, looked('checking', 5)),
+        pressed(6, { ...looked('checking', 6), pressed: 'alone' }),
+        pressed(7, looked('unknown', 7)),
+        pressed(8, {}),
+        // Posted on their own, or never pressed, they're none of its.
+        pressed(9, { pressed: 'alone' }),
+        pressed(10, { pressed: undefined }),
+        row({ kind: 'conversation' }, 'Ship it?', { pressed: 'alone' }),
+      ];
+      takeDrafts({ id: VIEW, login: 'rozed-bot', drafts });
       expect(shownStates()).toEqual(['PENDING', 'SUBMITTED']);
-      const is = (kind: 'none' | 'pending') =>
-        threads.takeReview({
-          id: VIEW,
-          review: kind === 'none' ? { kind } : { kind, id: 'PRR_1', commit: HEAD, comments: 1 },
-        });
-      // The review it may have started may be read later.
-      is('none');
-      expect([shownStates(), missed.get(VIEW)]).toEqual([['PENDING', 'SUBMITTED'], []]);
-      is('pending');
-      expect([shownStates(), missed.get(VIEW)]).toEqual([['PENDING', 'PENDING'], [UNSURE]]);
-      expect(threads.held.get(VIEW).review?.review).toMatchObject({ comments: 2 });
+      expect(missed.get(VIEW)).toEqual([UNSURE, NOT_SENT]);
     });
 
     test('it says so itself once Lo looks for it again, whatever the review said', async () => {

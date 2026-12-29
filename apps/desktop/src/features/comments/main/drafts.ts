@@ -17,8 +17,8 @@ import {
   draftPlace,
   type DraftHomeRow,
   type DraftPlaceRow,
-  draftWaits,
-  type DraftWaits,
+  goesIn,
+  type GoesIn,
   oldSide,
   type OldSide,
   onOldSide,
@@ -62,7 +62,12 @@ export interface Kept<P extends StoredPlace = DraftPlaceRow> {
    * What it goes in, once it was pressed to go and its window has it wait for a file in it to
    * upload: nothing for one that doesn't wait.
    */
-  readonly waits: DraftWaits | null;
+  readonly waits: GoesIn | null;
+  /**
+   * What it was last pressed to go in, until GitHub has it, whatever's typed in it since: one that
+   * isn't on its way didn't go, or nobody can tell.
+   */
+  readonly pressed: GoesIn | null;
 }
 
 /** A new thread's draft that goes from a place to another. */
@@ -262,7 +267,7 @@ export class DraftStore {
     this.#now = now;
     const rows = database
       .prepare(
-        'SELECT account, owner, repo, number, place, body, sent, sent_at, saved_at, base, home, old_side, waits FROM comments_drafts',
+        'SELECT account, owner, repo, number, place, body, sent, sent_at, saved_at, base, home, old_side, waits, pressed FROM comments_drafts',
       )
       .all();
     for (const row of rows) {
@@ -279,7 +284,8 @@ export class DraftStore {
         base: row.base === null ? null : String(row.base),
         home: readHome(row.home),
         old: readOldSide(row.old_side),
-        waits: draftWaits.safeParse(row.waits).data ?? null,
+        waits: goesIn.safeParse(row.waits).data ?? null,
+        pressed: goesIn.safeParse(row.pressed).data ?? null,
       });
     }
   }
@@ -318,7 +324,7 @@ export class DraftStore {
 
   /**
    * The boxes' drafts whose comments wait for a file to upload, each with its account and pull
-   * request: from here on they're drafts like any other.
+   * request: from here on they didn't go.
    */
   takeWaiting(): { account: string; pull: PullRef; place: DraftPlaceRow }[] {
     const waiting = [...this.#kept].flatMap(([key, own]) => {
@@ -327,7 +333,11 @@ export class DraftStore {
       return named ? kept.map((each) => ({ ...named, kept: each })) : [];
     });
     return waiting.map(({ account, pull, kept }) => {
-      this.#put(account, pull, placeJson(kept.place), { ...kept, waits: null });
+      this.#put(account, pull, placeJson(kept.place), {
+        ...kept,
+        waits: null,
+        pressed: kept.waits,
+      });
       return { account, pull, place: kept.place };
     });
   }
@@ -435,7 +445,7 @@ export class DraftStore {
    * was written on, or none; otherwise it keeps the one it has. `old` is what the old side's lines
    * are numbered in where it's written, for a comment there: a draft keeps what it had where that
    * says nothing. `waits` says what it goes in, for one pressed to go that waits for a file in it
-   * to upload. Says whether anything changed.
+   * to upload, and `pressed`, for one that's sent, or that didn't go. Says whether anything changed.
    */
   save(
     account: string,
@@ -444,7 +454,8 @@ export class DraftStore {
     text: string,
     home?: DraftHomeRow | null,
     old: OldSide | null = null,
-    waits: DraftWaits | null = null,
+    waits: GoesIn | null = null,
+    pressed: GoesIn | null = null,
   ): boolean {
     const json = placeJson(place);
     const was = this.#kept.get(keyOf(account, pull))?.get(json);
@@ -452,7 +463,7 @@ export class DraftStore {
       return this.take(account, pull, place) !== undefined;
     const kept = home === undefined ? (was?.home ?? null) : home;
     const numbered = was && (old === null || old.unsure) ? was.old : old;
-    const same = was?.text === text && was.waits === waits;
+    const same = was?.text === text && was.waits === waits && was.pressed === pressed;
     if (same && sameJson(was.home, kept) && sameJson(was.old, numbered)) return false;
     this.#put(account, pull, json, {
       place,
@@ -465,6 +476,7 @@ export class DraftStore {
       home: kept,
       old: numbered,
       waits,
+      pressed,
     });
     return true;
   }
@@ -579,6 +591,7 @@ export class DraftStore {
       home: null,
       old: null,
       waits: null,
+      pressed: null,
     });
     return true;
   }
@@ -611,6 +624,7 @@ export class DraftStore {
             home: null,
             old: null,
             waits: null,
+            pressed: null,
           }
         : undefined);
     if (!was || (was.sent === null && sent === null)) return;
@@ -637,7 +651,7 @@ export class DraftStore {
     const was = this.get(account, pull, place);
     const isBlank = was?.text.trim() === '' && was.base === null;
     const typed = was && !isBlank && !sameCommentText(was.text, sent) ? was : undefined;
-    const rest = typed && { ...typed, sent: null, sentAt: null };
+    const rest = typed && { ...typed, sent: null, sentAt: null, pressed: null };
     if (rest) this.#own(account, pull).set(json, rest);
     else this.#letGo(account, pull, json);
     this.#database.transaction(() => {
@@ -744,12 +758,12 @@ export class DraftStore {
       .prepare(
         `INSERT INTO comments_drafts
            (account, owner, repo, number, place, body, sent, sent_at, saved_at, base, home, old_side,
-            waits)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            waits, pressed)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (account, owner, repo, number, place) DO UPDATE SET
            body = excluded.body, sent = excluded.sent, sent_at = excluded.sent_at,
            saved_at = excluded.saved_at, base = excluded.base, home = excluded.home,
-           old_side = excluded.old_side, waits = excluded.waits`,
+           old_side = excluded.old_side, waits = excluded.waits, pressed = excluded.pressed`,
       )
       .run(
         account,
@@ -765,6 +779,7 @@ export class DraftStore {
         kept.home === null ? null : JSON.stringify(kept.home),
         kept.old === null ? null : JSON.stringify(kept.old),
         kept.waits,
+        kept.pressed,
       );
   }
 }
