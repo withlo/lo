@@ -595,8 +595,8 @@ describe('a push', () => {
       const shown = open(on);
       shown.focus();
       shown.reveal(onLine(line, column));
-      const { content, keys } = vim();
-      keys('2');
+      const editor = vim();
+      editor.keys('2');
       shown.setFile({
         lines: pushed,
         changes,
@@ -606,7 +606,7 @@ describe('a push', () => {
       expect(cursorAt(shown)).toEqual({ kind: 'line', at: { ...at(1), ...now } });
       expect(on.cursor).toHaveBeenLastCalledWith({ kind: 'line', at: { ...at(1), ...now } });
       // The same editor, with focus, and what was typed of a command.
-      expect(document.activeElement).toBe(content);
+      expect(document.activeElement).toBe(editor.content);
       expect(shown.keyState()).toMatchObject({ pending: true, count: 2 });
       const marked = [...parent!.querySelectorAll('.lo-line-marked')];
       expect(marked.map((each) => each.textContent)).toEqual(['and another']);
@@ -618,17 +618,17 @@ describe('a push', () => {
   test('what’s selected goes on on its lines, and ends where one of them changes, or another comes among them', () => {
     const shown = open();
     shown.focus();
-    const { keys } = vim();
+    const editor = vim();
     expect(shown.keepsSelected(changes)).toBe(true);
     shown.reveal(onLine(13));
-    keys('V', '1', '4', 'G');
+    editor.keys('V', '1', '4', 'G');
     expect(shown.keepsSelected(changes)).toBe(true);
     shown.setFile({ lines: pushed, changes, marks: [] });
     expect(shown.keyState()).toMatchObject({
       mode: 'visual',
       target: { kind: 'line', at: { file: 'a', side: 'new', from: 14, to: 15 } },
     });
-    keys('1', '6', 'G');
+    editor.keys('1', '6', 'G');
     expect(shown.keyState().target).toMatchObject({ at: { from: 14, to: 16 } });
     for (const [from, to, stays] of [
       [4, 5, false],
@@ -639,8 +639,9 @@ describe('a push', () => {
     ] as const) {
       const again = open();
       again.reveal(onLine(from));
-      vim().keys('V', ...String(to), 'G');
+      vim().keys('V', ...String(to).split(''), 'G');
       expect(again.keepsSelected(changes), `${from} to ${to}`).toBe(stays);
+      expect(again.selectedLines()).toBe(to - from + 1);
       // The caller may have it change even so.
       again.setFile({ lines: pushed, changes, marks: [] });
       expect(again.keyState().mode).toBe(stays ? 'visual' : 'normal');

@@ -4,10 +4,14 @@ import { BoxPlace } from './boxplace.ts';
 
 /** A box at `top` on the page, `clientHeight` tall, over 1,000 pixels of content. */
 function boxAt(top: number, clientHeight: number, scrollTop: number) {
-  const box = { top, clientHeight, scrollTop, scrollHeight: 1_000 };
-  const element = Object.assign(box, { getBoundingClientRect: () => ({ top: box.top }) });
-  // Only what a place reads of an element.
-  return { box, place: new BoxPlace(element as unknown as HTMLElement) };
+  const box = {
+    top,
+    clientHeight,
+    scrollTop,
+    scrollHeight: 1_000,
+    getBoundingClientRect: () => ({ top: box.top }),
+  };
+  return { box, place: new BoxPlace(box) };
 }
 
 test('says how far a box took its content, whatever the reader scrolled before', () => {

@@ -3,8 +3,13 @@
 
 import type { EditorView } from '@codemirror/view';
 
+/** What's asked of the box. */
+interface Box extends Pick<Element, 'scrollTop' | 'scrollHeight' | 'clientHeight'> {
+  getBoundingClientRect(): { readonly top: number };
+}
+
 export class BoxPlace {
-  readonly #box: HTMLElement;
+  readonly #box: Box;
   /** Where the content's top was on the page when the reader last put it there. */
   #placed = 0;
   /** The scroll `#placed` counts, to take only what the scroll moved since. */
@@ -12,7 +17,7 @@ export class BoxPlace {
   /** The box's height when its place was last kept, to tell a box that grew. */
   #height = 0;
 
-  constructor(box: HTMLElement) {
+  constructor(box: Box) {
     this.#box = box;
     this.take();
   }

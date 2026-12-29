@@ -2,7 +2,8 @@ import { EditorState } from '@codemirror/state';
 import { diffText } from '@lo/diff';
 import { describe, expect, test } from 'vitest';
 
-import { editsOf, lineAfter, type LineChange, linesStay } from './lines.ts';
+import { lineAfter, type LineChange, linesStay } from './after.ts';
+import { editsOf } from './lines.ts';
 
 /** A file's text, its last line with a line break too, as the diff takes it. */
 const textOf = (lines: readonly string[]) => lines.map((line) => `${line}\n`).join('');
@@ -34,14 +35,17 @@ describe('a file’s lines as a push changes them', () => {
       const was = Array.from({ length: pick(7) }, () => ['', 'x', 'a', 'b'][pick(4)]!);
       const now = edited(was, pick);
       const { changes } = diffText(textOf(was), textOf(now));
-      const said = JSON.stringify({ seed, was, now });
       const state = EditorState.create({ doc: was.join('\n') });
       const { doc } = state.update({ changes: editsOf(state.doc, was.length, changes, now) }).state;
-      expect(doc.toString(), said).toBe(now.join('\n'));
-      was.forEach((line, index) => {
+      const kept = was.map((line, index) => {
         const after = lineAfter(changes, index + 1);
-        if (after.same) expect(now[after.line - 1], said).toBe(line);
-        expect(linesStay(changes, index + 1, index + 1), said).toBe(after.same);
+        return { stays: after.same, is: after.same ? now[after.line - 1] : line };
+      });
+      expect({ was, now, text: doc.toString(), kept }).toEqual({
+        was,
+        now,
+        text: now.join('\n'),
+        kept: was.map((is, index) => ({ stays: linesStay(changes, index + 1, index + 1), is })),
       });
     }
   });

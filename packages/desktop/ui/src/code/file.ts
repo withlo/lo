@@ -51,6 +51,7 @@ import type {
   Spot,
   VimKey,
 } from './api.ts';
+import { lineAfter, linesStay } from './after.ts';
 import { drawnBottom, drawnTop, lineOnScreen, partlyOnScreen } from './aligner.ts';
 import { BoxPlace, hidesCursor } from './boxplace.ts';
 import { codeEditor } from './editor.ts';
@@ -76,7 +77,7 @@ import {
   vimPending,
   plainSelects,
 } from './keys.ts';
-import { editsOf, lineAfter, linesStay } from './lines.ts';
+import { editsOf } from './lines.ts';
 import { marking, marksChanged } from './marks.ts';
 import { PeekBlock, PeekWidget, peekShownAt } from './peek.ts';
 import { heldByScreenKey } from './screen.ts';

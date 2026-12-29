@@ -19,7 +19,7 @@ import type {
 import type { ViewFinder } from '../find.ts';
 import type { SideRoom } from '../fit.ts';
 import type { IconName } from '../icons.ts';
-import type { LineChange } from './lines.ts';
+import type { LineChange } from './after.ts';
 import type { Selected } from './selected.ts';
 
 export type {

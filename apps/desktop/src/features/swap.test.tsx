@@ -5,7 +5,7 @@
 // holds it back. And what the keys of all of them do in a file that closed around the cursor.
 
 import { diffText } from '@lo/diff';
-import { KEY_EVENT } from '@lo/ui/commands';
+import { KEY_EVENT, type KeySource } from '@lo/ui/commands';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
@@ -970,11 +970,11 @@ test('`v`, or a part of a line, holds the push back too, until `Esc`', async () 
 });
 
 /**
- * Scrolls the diff on screen `away` from the line the cursor is on, and `back` to it, as a key or a
- * press can too: nothing is laid out here, so it's the view that says what's in sight.
+ * Scrolls `view`, the diff on screen or another, `away` from the line the cursor is on, and `back` to
+ * it, as a key or a press can too: nothing is laid out here, so it's the view that says what's in
+ * sight.
  */
-function scrolling() {
-  const { view } = drawnFor(TAB.id)!;
+function scrolling(view: KeySource = drawnFor(TAB.id)!.view) {
   const keyState = view.keyState.bind(view);
   let away = false;
   const line = () => {
@@ -993,6 +993,15 @@ function scrolling() {
     },
     back: line,
   };
+}
+
+/** Presses "your selection" in the note over the view at `host`, which takes focus, as a click does. */
+function pressesBack(host: HTMLElement): void {
+  const words = [...host.querySelectorAll('button')].find(
+    ({ textContent }) => textContent === 'your selection',
+  );
+  words?.focus();
+  act(() => words?.click());
 }
 
 test('a part of a line selected holds the push back only while it can be seen', async () => {
@@ -1021,11 +1030,7 @@ test('lines selected hold it wherever they are, and a press on the note goes bac
   await act(() => new Promise((resolve) => setTimeout(resolve, SCROLLED)));
   await settled();
   expect(onScreen(host)).toMatchObject({ held: true, head: R4 });
-  const back = [...host.querySelectorAll('button')].find(
-    ({ textContent }) => textContent === 'your selection',
-  );
-  back?.focus();
-  act(() => back?.click());
+  pressesBack(host);
   expect(scroll.isAway()).toBe(false);
   expect(document.activeElement).toBe(code);
   expect(onScreen(host)).toMatchObject({ held: true, note: 'r7 waits for your selection' });
@@ -1722,9 +1727,34 @@ test('what the reader has selected in a file shown whole, or a peek there, holds
   expect(wholeOnScreen(host)).toMatchObject({ commit: R5.slice(0, 7), note: undefined });
 });
 
+test('in a file shown whole too, a part of a line holds it only while it can be seen, and a press on the bar goes back to lines', async () => {
+  const host = await openedWhole();
+  const code = document.activeElement;
+  const scroll = scrolling(whole());
+  wholeAt(22);
+  pressIn(code, { key: 'ArrowRight', shiftKey: true });
+  act(() => mainAt(R7, FILES));
+  await noteSaysIn(host, 'r7 waits for your selection');
+  scroll.away();
+  await vi.waitFor(() => expect(wholeOnScreen(host).commit).toBe(R7.slice(0, 7)));
+
+  wholeAt(25);
+  pressIn(code, { key: 'ArrowDown', shiftKey: true });
+  scroll.away();
+  act(() => mainAt(R4, FILES));
+  await noteSaysIn(host, 'r4 waits for your selection');
+  pressesBack(host);
+  expect(scroll.isAway()).toBe(false);
+  expect(document.activeElement).toBe(code);
+  expect(wholeOnScreen(host)).toMatchObject({
+    commit: R7.slice(0, 7),
+    note: 'r4 waits for your selection',
+  });
+});
+
 /** Once the bar over the whole file at `host` says `text`. */
 async function noteSaysIn(host: HTMLElement, text: string): Promise<void> {
-  for (let turn = 0; turn < 20 && wholeOnScreen(host).note !== text; turn++) await settled();
+  for (let time = 0; time < 20 && wholeOnScreen(host).note !== text; time++) await settled();
   expect(wholeOnScreen(host).note).toBe(text);
 }
 
