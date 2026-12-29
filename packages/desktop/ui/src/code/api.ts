@@ -1574,6 +1574,8 @@ export interface FileEvents {
   find?: ((key: FindKey) => void) | undefined;
   /** The pointer rested on a word, or left it: see {@link Rested}. */
   rested?: Rested;
+  /** The review thread a key on line `line` acts on, if the caller has one there: it draws none. */
+  threadAt?: ((line: number) => string | undefined) | undefined;
 }
 
 /**

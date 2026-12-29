@@ -205,6 +205,22 @@ function Threads() {
   return lines.map((thread, index) => <TimelineThread key={index} thread={thread} menu />);
 }
 
+/** The files the threads under each review are in, as `Reviews` last drew them, by their review. */
+let reviews: Record<string, readonly string[]> = {};
+
+function Reviews() {
+  return Object.entries(reviews).flatMap(([review, files]) =>
+    files.map((path) => (
+      <TimelineThread
+        key={`${review}/${path}`}
+        review={review}
+        thread={{ ...THREAD, path, outdated: false }}
+        menu
+      />
+    )),
+  );
+}
+
 /** What thread's line `row` gave up, what's still heard of it, and how its file's name shows. */
 function lineOf(row: Element) {
   const name = row.querySelector('bdi')!;
@@ -212,9 +228,12 @@ function lineOf(row: Element) {
   return {
     gaveUp: row.getAttribute('data-gave-up') ?? '',
     says: row.textContent,
-    name: box.width,
+    // The room it has, of which it takes as much as holds whole letters.
+    name: rectOf(name.closest('[data-cuts]')!).width,
     // How far its end is from its place's: none, where a name cut short is cut at its start.
     nameEnd: Math.abs(rectOf(name).right - box.right),
+    // How many of its letters its place has room for.
+    letters: (box.width / rectOf(name).width) * name.textContent.length,
   };
 }
 
@@ -266,6 +285,16 @@ const rows = {
     draw(width, <Threads />);
     await window.waits.frames('the lines drawn', 3);
   },
+  /**
+   * Draws a line for a thread in each file of `under`, by its review, in a pane `width` wide: what
+   * each has given up in the first frame they're painted in.
+   */
+  async reviews(width: number, under: Record<string, readonly string[]>): Promise<string[]> {
+    reviews = under;
+    draw(width, <Reviews />);
+    await window.waits.frames('the reviews’ lines painted', 2);
+    return allLines().map((row) => lineOf(row).gaveUp);
+  },
   /** The first line, once the pane is `width` wide, with nothing drawn again. */
   async first(width: number) {
     pane().style.width = `${width}px`;
@@ -288,12 +317,12 @@ const rows = {
   /** What the last line has given up. */
   last: (): string => lineOf(allLines().at(-1)!).gaveUp,
   /**
-   * The first line says only its file's name and its line, drawn again: what it has given up by the
+   * The first line says only a short name and its words, drawn again: what it has given up by the
    * next frame.
    */
   async firstSaysLess(): Promise<string> {
-    const { path, where, words } = THREAD;
-    lines = [{ path, where, words, replies: 0, resolved: false }, ...lines.slice(1)];
+    const said = { path: 'edit.go', where: 'file', words: THREAD.words };
+    lines = [{ ...said, replies: 0, resolved: false }, ...lines.slice(1)];
     draw(pane().offsetWidth, <Threads />);
     await window.waits.frames('the first line fitted');
     return lineOf(allLines()[0]!).gaveUp;

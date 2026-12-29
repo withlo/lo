@@ -178,6 +178,7 @@ import {
   vimMode,
   vimOn,
   vimPending,
+  plainSelects,
 } from './keys.ts';
 import { laneUpdate, setLane, threadLane } from './lanes.ts';
 import { Layout } from './layout.ts';
@@ -3519,6 +3520,7 @@ class View implements DiffView {
         },
         render: () => this.#renderNotes,
       },
+      spot: (at) => this.#spot(at),
       mode: () => this.#mode,
       threadsIn: (file) => this.#threads[file],
       fileOf: (id) => this.#index.get(id),
@@ -4643,6 +4645,7 @@ class View implements DiffView {
       target,
       away: this.#away(target),
       plain: !vimOn(),
+      selects: plainSelects(view),
     };
   }
 

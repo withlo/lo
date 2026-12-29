@@ -85,6 +85,8 @@ export interface Focus {
     readonly count?: number | undefined;
     /** The view has no Vim, as with Vim keys off: Lo's motions are the registry's to run. */
     readonly plain?: boolean | undefined;
+    /** Something is selected in it, which `Esc` ends there before it's Lo's. */
+    readonly selects?: boolean | undefined;
   };
   /**
    * Whether the key acts on a target of a kind, or a thread's card, for a command's `when.on`.
@@ -409,6 +411,7 @@ export function match(
 ): Step {
   if (press.composing) return { pending, outcome: PASS };
   const { stroke } = press;
+  if (!pending && stroke.id === 'esc' && focus.view?.selects) return { pending, outcome: PASS };
   // Keys held in another scope can't be completed here: focus leaving it drops them before this.
   // Those held with focus nowhere in particular can, once Lo has moved focus to where they go on.
   if (pending && pending.scope !== focus.scope && pending.scope !== 'window') pending = undefined;

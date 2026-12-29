@@ -212,9 +212,9 @@ export function goToTree(tab: string): void {
 /**
  * Shows a file the tree asks for, by key, in `tab`: the diff scrolls to a changed one, the
  * whole-file view opens any. `path` is the file's whole path, as main sent it, which a key made of
- * a long path's digest doesn't hold.
+ * a long path's digest doesn't hold. Focus goes to the file's code where it `enters` it.
  */
-export type ShowFile = (tab: string, file: string, path: TreePath) => void;
+export type ShowFile = (tab: string, file: string, path: TreePath, enters: boolean) => void;
 
 /** The views that show files: the diff, and the whole-file view. */
 export type FileView = 'diff' | 'whole';
@@ -242,11 +242,11 @@ export function canShow(view: FileView): boolean {
   return (showers.get(view)?.length ?? 0) > 0;
 }
 
-/** Shows `file` in `view`, if a view can: returns whether one did. */
-export function showFile(view: FileView, tab: string, file: string): boolean {
+/** Shows `file` in `view`, if a view can, going to its code if it `enters` it: returns whether one did. */
+export function showFile(view: FileView, tab: string, file: string, enters = false): boolean {
   const show = showers.get(view)?.at(-1);
   if (!show) return false;
-  show(tab, file, pathOf(tab, file));
+  show(tab, file, pathOf(tab, file), enters);
   return true;
 }
 

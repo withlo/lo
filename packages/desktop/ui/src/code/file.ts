@@ -66,6 +66,7 @@ import {
   vimMode,
   vimOn,
   vimPending,
+  plainSelects,
 } from './keys.ts';
 import { marking, marksChanged } from './marks.ts';
 import { PeekBlock, PeekWidget, peekShownAt } from './peek.ts';
@@ -630,6 +631,7 @@ class WholeFile implements FileView {
       target,
       away: this.#away(),
       plain: !vimOn(),
+      selects: plainSelects(view),
     };
   }
 
@@ -684,7 +686,9 @@ class WholeFile implements FileView {
   /** What a key or a click on document line `line` acts on: the line, or the header. */
   #targetAt(line: number, column?: number): LineTarget | HeaderTarget {
     const spot = this.#spot(line, column);
-    return spot.kind === 'line' ? { kind: 'line', at: spot.at } : spot;
+    if (spot.kind !== 'line') return spot;
+    const thread = this.#on.threadAt?.(line);
+    return { kind: 'line', at: spot.at, ...(thread !== undefined && { thread }) };
   }
 
   // Events -----------------------------------------------------------------------------------

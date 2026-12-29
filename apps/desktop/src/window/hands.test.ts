@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { KEY_EVENT, listen } from '@lo/ui/commands';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest';
 
 import { createRegistry } from './commands/registry.ts';
 import { handsFull, handsMove, onHands, SCROLLED, WRITTEN } from './hands.ts';
@@ -39,6 +39,11 @@ test('a press is under way until the click it ends in, or until it’s let go wh
   for (const end of [
     () => say('pointercancel'),
     () => say('pointermove', { buttons: 0 }),
+    // The system's menu has the release of the press it opened by.
+    () => {
+      say('contextmenu');
+      vi.advanceTimersByTime(0);
+    },
     () => window.dispatchEvent(new Event('blur')),
   ]) {
     say('pointerdown');
@@ -47,10 +52,34 @@ test('a press is under way until the click it ends in, or until it’s let go wh
   }
   stop();
   say('pointerdown');
-  expect(heard).toHaveBeenCalledTimes(8);
-  // What it lands on takes focus from elsewhere, which ends nothing.
+  expect(heard).toHaveBeenCalledTimes(10);
+  // The mouse goes down with it, and what it lands on takes focus from elsewhere: neither ends it.
+  say('mousedown');
   say('blur');
   expect(handsFull()).toBe(true);
+});
+
+test('a press that starts before the click of the last has come is under way still', () => {
+  say('pointerdown');
+  say('pointerup');
+  say('pointerdown');
+  vi.advanceTimersByTime(0);
+  expect(handsFull()).toBe(true);
+  say('pointerup');
+  vi.advanceTimersByTime(0);
+  expect(handsFull()).toBe(false);
+});
+
+test('a word goes with the field it was half written in, as focus leaves that, and a press doesn’t', () => {
+  const field = document.createElement('textarea');
+  document.body.append(field);
+  onTestFinished(() => field.remove());
+  field.focus();
+  field.dispatchEvent(new Event('compositionstart', { bubbles: true }));
+  expect(handsFull()).toBe(true);
+  // Off the page, it says no more of the word.
+  field.blur();
+  expect(handsFull()).toBe(false);
 });
 
 test('an input method’s word is half written until it’s in, and so is one that starts as it ends', () => {

@@ -9,6 +9,7 @@
 
 import type {
   CommentLines,
+  Place,
   RenderPopover,
   RenderThread,
   Strayed,
@@ -76,6 +77,11 @@ export interface Threader {
   has?(tab: string, thread: string): boolean;
   /** Whether `next`, the diff ready to take the place of tab `tab`'s on screen, has thread `thread`. */
   goesOn?(tab: string, next: DrawnDiff, thread: string): boolean;
+  /**
+   * The thread on the line `at` of tab `tab`'s diff as last drawn, for the file shown whole, which
+   * draws none: the first unresolved one, or else the first.
+   */
+  on?(tab: string, at: Place): string | undefined;
   /** The path of the file whose lines a comment box asked for in tab `tab`'s diff waits for, if any. */
   sought?(tab: string): string | undefined;
   /**
