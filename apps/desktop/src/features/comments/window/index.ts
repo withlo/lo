@@ -49,6 +49,7 @@ import { setLayerCounts } from '../../stacks/window/shared.ts';
 import { viewIds } from '../../tab/contract.ts';
 import {
   activeTab,
+  copy,
   dialogs,
   floating,
   onActiveTab,
@@ -324,6 +325,23 @@ function actOn(run: (tab: PullTab, target: ThreadKeyTarget) => unknown) {
   };
 }
 
+/** Does `act` with the page on GitHub of the comment, or the thread, that `target` names. */
+function onPage(act: (url: string) => Promise<void>) {
+  return {
+    run: async (target: ThreadTarget): Promise<void> => {
+      const tab = pullOnScreen();
+      const page = typeof tab === 'string' ? undefined : pageOf(tab.id, target);
+      if (page && 'url' in page) await act(page.url);
+    },
+    enabled: (target: ThreadTarget): true | string => {
+      const tab = pullOnScreen();
+      if (typeof tab === 'string') return tab;
+      const page = pageOf(tab.id, target);
+      return 'url' in page || page.why;
+    },
+  };
+}
+
 export default {
   commands: handlers(keys, {
     comment: { run: writing('review'), enabled: canComment, named: commentOnNamed },
@@ -422,19 +440,8 @@ export default {
       }),
       enabled: onComment('delete', free),
     },
-    openOnGithub: {
-      run: async (target) => {
-        const tab = pullOnScreen();
-        const page = typeof tab === 'string' ? undefined : pageOf(tab.id, target);
-        if (page && 'url' in page) await tabs().openExternal({ url: page.url });
-      },
-      enabled: (target) => {
-        const tab = pullOnScreen();
-        if (typeof tab === 'string') return tab;
-        const page = pageOf(tab.id, target);
-        return 'url' in page || page.why;
-      },
-    },
+    openOnGithub: onPage((url) => tabs().openExternal({ url })),
+    copyLink: onPage((url) => copy(url, 'link')),
     discard: discarding,
     undiscard: undiscarding,
     sendAnyway: offering('sendAgain'),

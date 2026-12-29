@@ -178,8 +178,9 @@ export const kepts = tabState<KeptReview | undefined>(() => undefined);
  * and which opening of it this is (`round`): `as`, who it's from; `on`, the revision it reviews;
  * `event`, the verdict chosen; `text`, the summary as it stands; `tried`, once it was pressed while
  * it couldn't go, which says why; `checking`, once the reader asked Lo to look again for the review
- * last sent; `back`, where it opened by itself, for a review that didn't go; and `again`, where it did
- * as the window came back after a crash.
+ * last sent; `back`, where it opened by itself, for a review that didn't go; `again`, where it did as the
+ * window came back after a crash; and `ship`, the key of the approve and merge it opened on, which it shows
+ * until that's over.
  */
 export interface Dialog {
   readonly view: string;
@@ -198,6 +199,7 @@ export interface Dialog {
   readonly checking?: boolean | undefined;
   readonly back?: boolean | undefined;
   readonly again?: boolean | undefined;
+  readonly ship?: string | undefined;
   /** A revision "Show r3" couldn't show, and what went wrong. */
   readonly unshown?: { readonly head: string; readonly details: string } | undefined;
 }

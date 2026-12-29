@@ -23,6 +23,7 @@ import {
   type RecordedResponse,
 } from './cassette.ts';
 import { RecordedLists } from './neighbours.ts';
+import { overviewText } from './overviews.ts';
 import { FinishedRuns } from './runs.ts';
 import { emptyTimeline } from './timelines.ts';
 
@@ -198,7 +199,11 @@ export class Replay {
 
   /** The answer to a `GET` nothing recorded answers, from what else was, if anything says. */
   #ofLists(url: URL, ifNoneMatch: string | null): RecordedResponse | undefined {
-    return this.#lists.changes(url, ifNoneMatch) ?? this.#runs.answer(url, ifNoneMatch);
+    return (
+      this.#lists.changes(url, ifNoneMatch) ??
+      this.#runs.answer(url, ifNoneMatch) ??
+      overviewText(url, this.#recorded)
+    );
   }
 
   /** The answer to a read of a resource that changed since the recording, if it did. */

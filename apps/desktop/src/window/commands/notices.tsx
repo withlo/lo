@@ -255,12 +255,20 @@ export function onlyBroughtBack(reason: string): void {
   takeWords(forField?.key, reason);
 }
 
-/** How `reason`, said now, shows and goes. */
-function refusalNow(reason: string): Refusal {
+/**
+ * Says `line` of what the last press did in the status bar, as {@link refuse} says why one did
+ * nothing: that it took something back, where the view only goes back to how it was.
+ */
+export function sayInBar(line: string): void {
+  show({ title: line, body: '' }, refusalNow(line));
+}
+
+/** How `line`, said now of the last press, shows and goes. */
+function refusalNow(line: string): Refusal {
   made += 1;
   const now = Date.now();
   return {
-    inBar: bars > 0 && !reason.includes('\n') && !covered(),
+    inBar: bars > 0 && !line.includes('\n') && !covered(),
     until: now - pressed > ANSWERS ? now + READ : now,
     count: made,
     stays: forField !== undefined,
